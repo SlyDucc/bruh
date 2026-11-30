@@ -7,3 +7,5 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Created the repository from the general project template.
 - Added the `MADR` template `0000`, ADR `0001` (documentation and STE linting), and ADR `0002` (source layout and code style).
 - Configured Vale linting with ASD-STE100 rules (`.vale/styles/STE/`), Google style rules (`.vale/styles/Google/`), and the `Project` vocabulary.
+- Added the reference list [Hebbian networks with global signaling: papers](reference/hebbian-global-signaling-papers.md).
+- Added neuroplasticity and neurogenesis papers to the same reference list.
