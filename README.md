@@ -20,8 +20,27 @@ Each language has its own section.
 ### Python
 
 ```bash
-python -m venv .venv
-.venv/bin/pip install -e '.[dev]'
+uv venv .venv --python 3.12
+uv pip install --python .venv/bin/python -U "jax[cuda12]" flax wandb mediapy tqdm pygame
+uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/python -m pytest
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 ```
+
+## JaxLife and the viewer
+
+JaxLife is a git-ignored checkout in `vendor/jaxlife`. Patch it for current JAX and put it on the venv path:
+
+```bash
+git clone https://github.com/luchris429/jaxlife vendor/jaxlife
+git -C vendor/jaxlife apply ../../patches/jaxlife-0001-jax-tree-map.patch
+scripts/link_jaxlife.sh
+```
+
+Run a world and watch it in the browser at http://localhost:8080:
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.viewer --num-agents 64 --map-size 64
+```
+
+See [How to run the JaxLife viewer](docs/how-to/run-the-jaxlife-viewer.md).

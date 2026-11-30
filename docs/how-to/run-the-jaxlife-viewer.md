@@ -1,0 +1,55 @@
+---
+type: How-To
+title: "How to run the JaxLife viewer"
+description: "Shows how to run a JaxLife world and watch it in a browser on localhost."
+status: active
+tags:
+  - jaxlife
+  - viewer
+  - visualization
+generated:
+  by: human+agent
+  at: "2026-11-30T00:00:00Z"
+stale_after: "2027-05-30"
+---
+
+# How to run the JaxLife viewer
+
+The viewer runs a JaxLife world on the GPU and shows it in a browser.
+The server and the page are in `src/evolutionary_neural_networks/viewer/`.
+
+## Prerequisites
+
+- Set up the venv as the `README.md` file shows.
+- Clone and patch JaxLife in `vendor/jaxlife`, and run `scripts/link_jaxlife.sh` once for each venv.
+
+## Steps
+
+1. Start the server from the repository root:
+
+   ```bash
+   XLA_PYTHON_CLIENT_MEM_FRACTION=0.5 .venv/bin/python -m evolutionary_neural_networks.viewer --num-agents 64 --map-size 64
+   ```
+
+2. Open `http://localhost:8080` in a browser. WSL2 forwards the port to Windows.
+3. Wait for the status to change from `compiling` to `running`. The first compile takes about 45 seconds.
+4. Select a terrain layer in the **Layer** menu. Move the pointer over the map to read the value of a cell.
+5. Click an agent to see its energy, age, and last action. The page follows the agent from tick to tick.
+6. Use **Pause**, **Step**, **Steps/tick**, and **Reset** to control the world. These controls do not compile again.
+7. Press `Ctrl+C` in the terminal to stop the server.
+
+## Options
+
+| Option | Default | Effect |
+| :--- | :--- | :--- |
+| `--port` | `8080` | Port of the server |
+| `--host` | `127.0.0.1` | Interface to bind. Keep the default to stay on localhost. |
+| `--steps-per-tick` | `4` | World steps between two snapshots |
+| `--max-tps` | `30` | Highest number of snapshots each second. `0` removes the limit. |
+| `--num-agents`, `--num-bots`, `--map-size`, `--seed` | JaxLife defaults | World settings. A change needs a restart. |
+
+## Troubleshooting
+
+- **The server prints that JaxLife is not importable:** Run `scripts/link_jaxlife.sh`.
+- **The status shows `error`:** Read the traceback in the terminal.
+- **The world is slow:** JaxLife makes a full copy of the world changes for each agent and each bot. A 64 by 64 map with 64 agents runs at about 17 steps each second on an RTX 5070 Ti Laptop GPU. Use a smaller map or fewer agents.

@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JaxLife viewer</title>
+<style>
+  :root {
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1d1f21; --muted: #6b6f73; --border: #dcdcd6;
+    --accent: #2f6fdf; --line: #2f6fdf; --line2: #c2571a; --bar-pos: #2f9e5a; --bar-neg: #c94040;
+    --select: #1d1f21; --bot: #8a8f96;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15171a; --panel: #1e2125; --text: #e6e6e3; --muted: #9aa0a6; --border: #30343a;
+      --accent: #6ea2ff; --line: #6ea2ff; --line2: #f08a4b; --bar-pos: #4cc27a; --bar-neg: #ef6a6a;
+      --select: #ffffff; --bot: #b5bac1; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px;
+    border-bottom: 1px solid var(--border); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  #status { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #status .err { color: var(--bar-neg); }
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-left: auto; }
+  button, select, input { font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  input[type=number] { width: 7em; }
+  main { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; }
+  #mapwrap { flex: 1 1 480px; min-width: 0; }
+  #map { display: block; width: 100%; aspect-ratio: 1; background: #000; border-radius: 6px; cursor: crosshair;
+    image-rendering: pixelated; }
+  #maprow { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 8px; color: var(--muted); }
+  aside { flex: 0 1 360px; min-width: 280px; display: flex; flex-direction: column; gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .card h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; text-transform: uppercase;
+    letter-spacing: .04em; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-variant-numeric: tabular-nums; }
+  .stats span { color: var(--muted); }
+  .chart { width: 100%; height: 70px; display: block; }
+  .chartlabel { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .bars { display: grid; grid-template-columns: auto 1fr 3.5em; gap: 2px 8px; font-size: 12px; align-items: center; }
+  .bar { position: relative; height: 8px; background: var(--bg); border-radius: 4px; }
+  .bar i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+  .bar::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--border); }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>JaxLife viewer</h1>
+  <div id="status">connecting…</div>
+  <div class="controls">
+    <button id="pause">Pause</button>
+    <button id="step" title="Run one chunk while paused">Step</button>
+    <label>Steps/tick <select id="spt"></select></label>
+    <input id="seed" type="number" title="Seed for reset">
+    <button id="reset">Reset</button>
+  </div>
+</header>
+<main>
+  <div id="mapwrap">
+    <canvas id="map" width="800" height="800"></canvas>
+    <div id="maprow">
+      <label>Layer <select id="layer"></select></label>
+      <span id="legend"></span>
+      <span id="hover"></span>
+    </div>
+  </div>
+  <aside>
+    <div class="card">
+      <h2>World</h2>
+      <div class="stats" id="world"></div>
+    </div>
+    <div class="card">
+      <h2>History</h2>
+      <div id="charts"></div>
+    </div>
+    <div class="card">
+      <h2>Selected agent</h2>
+      <div id="agent" class="muted">Click an agent on the map.</div>
+    </div>
+  </aside>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const CHARTS = [
+  ["num_agents", "Population"],
+  ["mean_energy", "Mean energy"],
+  ["average_age", "Mean age"],
+  ["num_new_childs", "Births per step"],
+];
+// Two-stop colour ramps for each terrain layer (low -> high).
+const RAMPS = {
+  energy_amt: ["#3b2f22", "#62b34c"], max_energy: ["#2b2620", "#9bd46a"], energy_gain: ["#1f2a1c", "#7fe07a"],
+  move_cost: ["#1b2330", "#e08a3c"], push_cost: ["#1b2330", "#d9c04a"], message_cost: ["#1b2330", "#7fb2f0"],
+  reproduce_cost: ["#1b2330", "#e070b0"],
+};
+const MAX_HISTORY = 3000;
+
+let info = null, snap = null, version = -1, status = null;
+let history = [], lastHistStep = -1, epoch = null, layer = "energy_amt", selected = null, terrainCache = {};
+const canvas = $("map"), ctx = canvas.getContext("2d");
+const off = document.createElement("canvas"), offCtx = off.getContext("2d");
+
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function fmt(x, d = 1) { return x === null || x === undefined ? "–" : Number(x).toFixed(d); }
+
+async function post(body) {
+  const r = await fetch("/api/control", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) { alert(j.error || "request failed"); return; }
+  status = j; renderStatus();
+}
+
+function wrapDelta(d) { const w = info.world_size; d = Math.abs(d) % w; return Math.min(d, w - d); }
+
+// ----- terrain -----
+
+function decodeLayer(name) {
+  const L = snap.terrain[name];
+  if (terrainCache.snap === snap && terrainCache.name === name) return terrainCache.value;
+  const bin = atob(L.data), q = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) q[i] = bin.charCodeAt(i);
+  terrainCache = { snap, name, value: { ...L, q } };
+  return terrainCache.value;
+}
+
+function drawTerrain() {
+  const L = decodeLayer(layer);
+  if (off.width !== L.w || off.height !== L.h) { off.width = L.w; off.height = L.h; }
+  const [a, b] = (RAMPS[layer] || ["#000000", "#ffffff"]).map(hexRgb);
+  const img = offCtx.createImageData(L.w, L.h);
+  for (let i = 0; i < L.q.length; i++) {
+    const t = L.q[i] / 255, o = i * 4;
+    img.data[o] = a[0] + (b[0] - a[0]) * t;
+    img.data[o + 1] = a[1] + (b[1] - a[1]) * t;
+    img.data[o + 2] = a[2] + (b[2] - a[2]) * t;
+    img.data[o + 3] = 255;
+  }
+  offCtx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+  $("legend").textContent = `${fmt(L.lo, 2)} → ${fmt(L.hi, 2)}`;
+}
+
+// ----- entities -----
+
+function draw() {
+  if (!snap || !info) return;
+  drawTerrain();
+  const s = canvas.width / info.world_size;
+  const br = Math.max(3, 5 * s);
+  ctx.fillStyle = css("--bot");
+  for (let i = 0; i < snap.bots.x.length; i++) {
+    ctx.fillRect(snap.bots.x[i] * s - br, snap.bots.y[i] * s - br, 2 * br, 2 * br);
+  }
+  const ar = Math.max(2.5, 4 * s), ag = snap.agents;
+  const full = info.initial_energy * 2;
+  for (let i = 0; i < ag.x.length; i++) {
+    const e = Math.max(0, Math.min(1, ag.energy[i] / full));
+    ctx.fillStyle = `hsl(${10 + 45 * e}, 95%, ${40 + 30 * e}%)`;
+    ctx.beginPath(); ctx.arc(ag.x[i] * s, ag.y[i] * s, ar, 0, 2 * Math.PI); ctx.fill();
+  }
+  if (selected && selected.index >= 0) {
+    ctx.strokeStyle = css("--select"); ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ag.x[selected.index] * s, ag.y[selected.index] * s, ar + 5, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+}
+
+// JaxLife re-sorts agents by energy every step, so an index is not an identity. A surviving agent's
+// age goes up by exactly 1 per step, so follow the agent with the expected age that is nearest to the
+// last position. (A newborn appears at its parent's old position, so position alone is not enough.)
+function selectAgent(i) {
+  const ag = snap.agents;
+  selected = { index: i, x: ag.x[i], y: ag.y[i], age: ag.age[i], step: snap.step, lost: false };
+}
+
+function trackSelected() {
+  if (!selected || selected.lost) return;
+  const ag = snap.agents, dsteps = snap.step - selected.step;
+  if (dsteps === 0) return;
+  if (dsteps < 0) { selected.index = -1; selected.lost = true; return; }  // the world was reset
+  const age = selected.age + dsteps, reach = 3 * dsteps + 16;
+  let best = -1, bestD = Infinity;
+  for (let i = 0; i < ag.x.length; i++) {
+    if (Math.abs(ag.age[i] - age) > 0.5) continue;
+    const d = Math.hypot(wrapDelta(ag.x[i] - selected.x), wrapDelta(ag.y[i] - selected.y));
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  if (best >= 0 && bestD <= reach) {
+    selectAgent(best);
+  } else {
+    selected.index = -1; selected.lost = true;
+  }
+}
+
+function renderAgent() {
+  const el = $("agent");
+  if (!selected) { el.className = "muted"; el.textContent = "Click an agent on the map."; return; }
+  if (selected.lost) {
+    el.className = "muted";
+    el.textContent = "Lost track of the agent (it died, the world was reset, or it moved too far).";
+    return;
+  }
+  const ag = snap.agents, i = selected.index;
+  const pos = css("--bar-pos"), neg = css("--bar-neg");
+  let rows = "";
+  info.action_names.forEach((name, k) => {
+    const v = Math.max(-1, Math.min(1, ag.action[i][k]));
+    const left = v >= 0 ? 50 : 50 + v * 50, width = Math.abs(v) * 50;
+    rows += `<span>${name}</span><div class="bar"><i style="left:${left}%;width:${width}%;` +
+      `background:${v >= 0 ? pos : neg}"></i></div><span>${fmt(v, 2)}</span>`;
+  });
+  el.className = "";
+  el.innerHTML = `<div class="stats">
+      <span>Energy</span><b>${fmt(ag.energy[i])}</b>
+      <span>Age</span><b>${fmt(ag.age[i], 0)}</b>
+      <span>Position</span><b>${fmt(ag.x[i], 0)}, ${fmt(ag.y[i], 0)}</b>
+    </div>
+    <h2 style="margin-top:10px">Last action</h2><div class="bars">${rows}</div>`;
+}
+
+canvas.addEventListener("click", (ev) => {
+  if (!snap || !info) return;
+  const r = canvas.getBoundingClientRect();
+  const wx = (ev.clientX - r.left) / r.width * info.world_size, wy = (ev.clientY - r.top) / r.height * info.world_size;
+  const ag = snap.agents, pick = 12 / r.width * info.world_size;
+  let best = -1, bestD = Infinity;
+  for (let i = 0; i < ag.x.length; i++) {
+    const d = Math.hypot(wrapDelta(ag.x[i] - wx), wrapDelta(ag.y[i] - wy));
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  if (best >= 0 && bestD <= pick) selectAgent(best); else selected = null;
+  draw(); renderAgent();
+});
+
+canvas.addEventListener("mousemove", (ev) => {
+  if (!snap || !info) return;
+  const r = canvas.getBoundingClientRect(), L = decodeLayer(layer);
+  const cx = Math.floor((ev.clientX - r.left) / r.width * L.w), cy = Math.floor((ev.clientY - r.top) / r.height * L.h);
+  if (cx < 0 || cy < 0 || cx >= L.w || cy >= L.h) return;
+  const v = L.lo + L.q[cy * L.w + cx] / 255 * (L.hi - L.lo);
+  $("hover").textContent = `cell (${cx}, ${cy}) ${layer} ≈ ${fmt(v, 3)}`;
+});
+canvas.addEventListener("mouseleave", () => { $("hover").textContent = ""; });
+
+// ----- side panel -----
+
+function renderStatus() {
+  if (!status) return;
+  const err = status.error ? ` <span class="err">error (see server log)</span>` : "";
+  $("status").innerHTML = `${status.status} · step ${status.step} · ${fmt(status.steps_per_sec, 0)} steps/s` + err;
+  $("pause").textContent = status.paused ? "Resume" : "Pause";
+  if (document.activeElement !== $("spt")) $("spt").value = String(status.steps_per_tick);
+}
+
+function renderWorld() {
+  if (!snap || !info) return;
+  const last = history.length ? history[history.length - 1] : {};
+  $("world").innerHTML = `
+    <span>Agents alive</span><b>${snap.agents.x.length} / ${info.num_agents}</b>
+    <span>Bots</span><b>${snap.bots.x.length}</b>
+    <span>Mean energy</span><b>${fmt(last.mean_energy)}</b>
+    <span>Mean age</span><b>${fmt(last.average_age, 0)}</b>
+    <span>Map</span><b>${info.map_size} × ${info.map_size}</b>
+    <span>Seed</span><b>${status ? status.seed : info.seed}</b>`;
+}
+
+function setupCharts() {
+  $("charts").innerHTML = CHARTS.map(([key, label]) =>
+    `<div class="chartlabel"><span>${label}</span><span id="v-${key}"></span></div>` +
+    `<canvas class="chart" id="c-${key}"></canvas>`).join("");
+}
+
+function drawChart(key) {
+  const c = $("c-" + key), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const pts = history.filter((r) => r[key] !== null && r[key] !== undefined);
+  $("v-" + key).textContent = pts.length ? fmt(pts[pts.length - 1][key], 2) : "";
+  if (pts.length < 2) return;
+  let lo = Infinity, hi = -Infinity;
+  for (const r of pts) { lo = Math.min(lo, r[key]); hi = Math.max(hi, r[key]); }
+  if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+  const x0 = pts[0].step, x1 = pts[pts.length - 1].step || x0 + 1;
+  g.strokeStyle = css("--line"); g.lineWidth = 1.5; g.beginPath();
+  pts.forEach((r, i) => {
+    const x = (r.step - x0) / Math.max(1, x1 - x0) * (w - 2) + 1;
+    const y = h - 3 - (r[key] - lo) / (hi - lo) * (h - 6);
+    i ? g.lineTo(x, y) : g.moveTo(x, y);
+  });
+  g.stroke();
+  g.fillStyle = css("--muted"); g.font = "10px system-ui";
+  g.fillText(fmt(hi, 1), 2, 10); g.fillText(fmt(lo, 1), 2, h - 2);
+}
+
+// ----- polling -----
+
+async function pollState() {
+  try {
+    const r = await fetch(`/api/state?v=${version}`);
+    if (r.status === 200) {
+      const v = Number(r.headers.get("X-Version"));
+      snap = await r.json();
+      version = v;
+      trackSelected(); draw(); renderAgent(); renderWorld();
+    }
+  } catch (e) { $("status").textContent = "disconnected"; }
+  setTimeout(pollState, 60);
+}
+
+async function pollStatus() {
+  try {
+    status = await (await fetch("/api/status")).json();
+    renderStatus();
+    if (status.epoch !== epoch) { history = []; lastHistStep = -1; epoch = status.epoch; }  // the world was reset
+    const rows = await (await fetch(`/api/history?since=${lastHistStep}`)).json();
+    for (const row of rows) history.push(row);
+    if (history.length > MAX_HISTORY) history = history.slice(-MAX_HISTORY);
+    if (history.length) lastHistStep = history[history.length - 1].step;
+    CHARTS.forEach(([key]) => drawChart(key));
+    renderWorld();
+  } catch (e) { $("status").textContent = "disconnected"; }
+  setTimeout(pollStatus, 500);
+}
+
+async function init() {
+  info = await (await fetch("/api/info")).json();
+  for (const name of info.layers) $("layer").add(new Option(name, name));
+  for (const n of [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]) $("spt").add(new Option(String(n), String(n)));
+  $("seed").value = info.seed;
+  setupCharts();
+  $("layer").onchange = (e) => { layer = e.target.value; draw(); };
+  $("pause").onclick = () => post({ action: status && status.paused ? "resume" : "pause" });
+  $("step").onclick = () => post({ action: "step" });
+  $("spt").onchange = (e) => post({ action: "set", steps_per_tick: Number(e.target.value) });
+  $("reset").onclick = () => {
+    const text = $("seed").value.trim(), seed = Number(text);
+    if (!/^\d+$/.test(text) || seed > 4294967295) { alert("Seed must be an integer from 0 to 4294967295."); return; }
+    selected = null; renderAgent(); post({ action: "reset", seed });
+  };
+  window.addEventListener("resize", () => CHARTS.forEach(([key]) => drawChart(key)));
+  pollState(); pollStatus();
+}
+init();
+</script>
+</body>
+</html>
