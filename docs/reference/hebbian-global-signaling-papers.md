@@ -1,13 +1,15 @@
 ---
 type: Reference
 title: "Hebbian networks with global signaling: papers"
-description: "Lists papers on Hebbian plasticity with a global modulatory signal, evolved plasticity rules for agents, and neurogenesis."
+description: "Lists papers on Hebbian plasticity with a global signal, evolved plasticity rules, neurogenesis, energy cost of network size, and open-ended environments."
 status: draft
 tags:
   - hebbian
   - neuromodulation
   - plasticity
   - neurogenesis
+  - energy
+  - open-endedness
   - evolution
   - literature
 generated:
@@ -71,6 +73,63 @@ sources:
   - id: grown-networks-plasticity
     title: "Hebbian and anti-Hebbian plasticity on developmentally grown networks"
     resource: https://arxiv.org/abs/2604.03386
+  - id: genomic-bottleneck
+    title: "Testing the Genomic Bottleneck Hypothesis in Hebbian Meta-Learning"
+    resource: https://arxiv.org/abs/2011.06811
+  - id: merging-hebbian-rules
+    title: "Evolving and Merging Hebbian Learning Rules: Increasing Generalization by Decreasing the Number of Rules"
+    resource: https://arxiv.org/abs/2104.07959
+  - id: neuromodulated-meta-learning
+    title: "Neuromodulated Meta-Learning"
+    resource: https://arxiv.org/abs/2411.06746
+  - id: two-timescale-neuroevolution
+    title: "Provably Sub-Linear Two-Timescale NeuroEvolution with Online Plasticity"
+    resource: https://arxiv.org/abs/2606.20817
+  - id: sfnn
+    title: "Structurally Flexible Neural Networks: Evolving the Building Blocks for General Agents"
+    resource: https://arxiv.org/abs/2404.15193
+  - id: loss-of-plasticity
+    title: "Loss of plasticity in deep continual learning"
+    resource: https://www.nature.com/articles/s41586-024-07711-7
+  - id: neuroplastic-expansion
+    title: "Neuroplastic Expansion in Deep Reinforcement Learning"
+    resource: https://arxiv.org/abs/2410.07994
+  - id: growing-elastic
+    title: "Plasticity of Growing and Elastic Neural Networks in Online Continual Learning"
+    resource: https://arxiv.org/abs/2608.01475
+  - id: energy-neural-complexity
+    title: "Energy Costs and Neural Complexity Evolution in Changing Environments"
+    resource: https://arxiv.org/abs/2511.20018
+  - id: big-brains
+    title: "Big Brains and Changing Environments: Cause or Consequence?"
+    resource: https://arxiv.org/abs/2609.15569
+  - id: poet
+    title: "Paired Open-Ended Trailblazer (POET)"
+    resource: https://arxiv.org/abs/1901.01753
+  - id: paired
+    title: "Emergent Complexity and Zero-shot Transfer via Unsupervised Environment Design"
+    resource: https://arxiv.org/abs/2012.02096
+  - id: accel
+    title: "Evolving Curricula with Regret-Based Environment Design"
+    resource: https://arxiv.org/abs/2203.01302
+  - id: open-endedness-asi
+    title: "Open-Endedness is Essential for Artificial Superhuman Intelligence"
+    resource: https://arxiv.org/abs/2406.04268
+  - id: omni-epic
+    title: "OMNI-EPIC: Open-endedness via Models of human Notions of Interestingness with Environments Programmed in Code"
+    resource: https://arxiv.org/abs/2405.15568
+  - id: jaxlife-paper
+    title: "JaxLife: An Open-Ended Agentic Simulator"
+    resource: https://arxiv.org/abs/2409.00853
+  - id: jaxued
+    title: "JaxUED: A simple and useable UED library in Jax"
+    resource: https://arxiv.org/abs/2403.13091
+  - id: craftax
+    title: "Craftax: A Lightning-Fast Benchmark for Open-Ended Reinforcement Learning"
+    resource: https://arxiv.org/abs/2402.16801
+  - id: asal
+    title: "Automating the Search for Artificial Life with Foundation Models"
+    resource: https://asal.sakana.ai/
 stale_after: "2027-05-30"
 ---
 
@@ -108,6 +167,10 @@ The papers differ in the source of `M`: an output of the network, the reward, th
 | Evolved plasticity for foraging and predator-prey tasks (Yaman and others) | 2019 | Evolved Hebbian rules use a reinforcement signal from the environment. | [arXiv:1904.01709](https://arxiv.org/abs/1904.01709) |
 | Breaching the Bottleneck | 2024 | Evolved neuromodulated networks change from reward-driven learning to learning without reward. | [arXiv:2404.12631](https://arxiv.org/abs/2404.12631) |
 | Why Evolve When You Can Adapt? | 2025 | The fitness value is the neuromodulator. | [arXiv:2508.03600](https://arxiv.org/abs/2508.03600) |
+| Testing the Genomic Bottleneck Hypothesis in Hebbian Meta-Learning | 2021 | Merges rules for each synapse into a small number of shared rules, and generalization improves. | [arXiv:2011.06811](https://arxiv.org/abs/2011.06811) |
+| Evolving and Merging Hebbian Learning Rules | 2021 | Fewer Hebbian rules give better generalization. | [arXiv:2104.07959](https://arxiv.org/abs/2104.07959) |
+| Neuromodulated Meta-Learning | 2024 | Meta-learning with neuromodulation. | [arXiv:2411.06746](https://arxiv.org/abs/2411.06746) |
+| Two-Timescale NeuroEvolution with Online Plasticity | 2026 | Theory for evolution combined with Hebb, Oja, and BCM rules. Preprint. | [arXiv:2606.20817](https://arxiv.org/abs/2606.20817) |
 
 ## Neuroplasticity and neurogenesis
 
@@ -123,6 +186,36 @@ Neurogenesis adds neurons, and structural plasticity adds or removes synapses.
 | When, where, and how to add new neurons to ANNs (NORTH) | 2022 | Framework for the trigger, location, and initialization of new neurons. | [arXiv:2202.08539](https://arxiv.org/abs/2202.08539) |
 | Self-Expanding Neural Networks | 2023 | Adds neurons during training without a change to the function of the network. | [arXiv:2307.04526](https://arxiv.org/abs/2307.04526) |
 | Neurogenesis as neuron turnover | 2022 | Resets the weights of some hidden neurons during training, and improves generalization. | [PMC9659416](https://pmc.ncbi.nlm.nih.gov/articles/PMC9659416) |
+| Structurally Flexible Neural Networks (Pedersen, Plantec, Nisioti, Montero, Risi) | 2024 | Plasticity rules that work for any network size and any order of inputs and outputs. GECCO 2024. | [arXiv:2404.15193](https://arxiv.org/abs/2404.15193) |
+| Loss of plasticity in deep continual learning (Dohare and others) | 2024 | In long training, units become dormant and the network stops learning. Small networks lose the most plasticity. Nature. | [Nature](https://www.nature.com/articles/s41586-024-07711-7) |
+| Neuroplastic Expansion in Deep RL | 2024 | The network starts small and grows to full size, and keeps more neurons active. | [arXiv:2410.07994](https://arxiv.org/abs/2410.07994) |
+| Plasticity of Growing and Elastic Neural Networks (Kong, Sutton) | 2026 | Networks that add random new units keep high accuracy without loss of plasticity. Preprint. | [arXiv:2608.01475](https://arxiv.org/abs/2608.01475) |
+
+## Energy cost of network size
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| Energy Costs and Neural Complexity Evolution in Changing Environments | 2025 | Agents evolve networks with an energy cost. More seasonal change gives smaller networks, not larger networks. ISAL 2025. | [arXiv:2511.20018](https://arxiv.org/abs/2511.20018) |
+| Big Brains and Changing Environments: Cause or Consequence? | 2026 | Changing environments do not reliably select for larger networks. The cost is linear in neurons plus connections. Preprint. | [arXiv:2609.15569](https://arxiv.org/abs/2609.15569) |
+
+## Environments that get harder
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| POET (Wang, Lehman, Clune, Stanley) | 2019 | Evolves environments and agents together, so environments become harder and more diverse. | [arXiv:1901.01753](https://arxiv.org/abs/1901.01753) |
+| PAIRED (Dennis and others) | 2020 | Unsupervised environment design: an adversary selects environments that challenge the agent. NeurIPS 2020. | [arXiv:2012.02096](https://arxiv.org/abs/2012.02096) |
+| ACCEL (Parker-Holder and others) | 2022 | Edits levels at the limit of the agent ability. ICML 2022. | [arXiv:2203.01302](https://arxiv.org/abs/2203.01302) |
+| Open-Endedness is Essential for Artificial Superhuman Intelligence (Hughes and others) | 2024 | Position paper. Defines open-endedness as novelty plus learnability. ICML 2024. | [arXiv:2406.04268](https://arxiv.org/abs/2406.04268) |
+| OMNI-EPIC (Faldor, Zhang, Cully, Clune) | 2024 | Foundation models write new environments as code, and keep the learnable and interesting environments. | [arXiv:2405.15568](https://arxiv.org/abs/2405.15568) |
+
+## JAX tools
+
+| Tool or paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| JaxLife (Lu and others) | 2024 | The simulator in `vendor/jaxlife`. Also studies how complexity scales with compute. ALIFE 2024. | [arXiv:2409.00853](https://arxiv.org/abs/2409.00853) |
+| JaxUED | 2024 | JAX library with PAIRED, PLR, and ACCEL. | [arXiv:2403.13091](https://arxiv.org/abs/2403.13091) |
+| Craftax | 2024 | Fast JAX benchmark for open-ended reinforcement learning. | [arXiv:2402.16801](https://arxiv.org/abs/2402.16801) |
+| ASAL (Sakana AI) | 2024 | Uses foundation models to search for open-ended artificial life. Written in JAX. | [asal.sakana.ai](https://asal.sakana.ai/) |
 
 ## Related work
 
