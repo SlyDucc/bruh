@@ -9,3 +9,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Configured Vale linting with ASD-STE100 rules (`.vale/styles/STE/`), Google style rules (`.vale/styles/Google/`), and the `Project` vocabulary.
 - Added the reference list [Hebbian networks with global signaling: papers](reference/hebbian-global-signaling-papers.md).
 - Added neuroplasticity and neurogenesis papers to the same reference list.
+- Added draft ADR `0003`: first ideas and open options for Hebbian agents that grow, pay energy for their size, and live in a JaxLife world that gets harder.
