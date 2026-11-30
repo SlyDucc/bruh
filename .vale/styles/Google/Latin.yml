@@ -1,0 +1,7 @@
+extends: existence
+message: "Avoid Latin abbreviation '%s'. Use plain English."
+link: https://developers.google.com/style/abbreviations
+ignorecase: true
+level: warning
+raw:
+  - '\b(?:e\.g\.|i\.e\.|etc\.)'

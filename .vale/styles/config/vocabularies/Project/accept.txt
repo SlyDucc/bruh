@@ -1,0 +1,33 @@
+Evolutionary Neural Networks
+MADR
+ADR
+ADRs
+Diataxis
+ASD-STE100
+STE
+Vale
+OKF
+Open Knowledge Format
+YAML
+CommonMark
+RFC 3339
+Google
+Oxford
+GitHub
+CLI
+API
+CI
+CPU
+GPU
+Linux
+Windows
+Python
+CMake
+uv
+ruff
+pytest
+clang-format
+clang-tidy
+pytest
+venv
+PEP 8

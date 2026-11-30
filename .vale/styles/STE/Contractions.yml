@@ -1,0 +1,9 @@
+extends: existence
+message: "Do not use contractions ('%s'). Write the full words."
+ignorecase: true
+level: error
+tokens:
+  - "(?:don|doesn|didn|won|can|isn|aren|wasn|weren|haven|hasn|hadn|wouldn|shouldn|couldn)'t"
+  - "(?:it|that|there|here|what|who)'s"
+  - "(?:we|you|they)'(?:re|ve|ll|d)"
+  - "I'(?:m|ve|ll|d)"

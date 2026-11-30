@@ -1,0 +1,6 @@
+extends: occurrence
+message: "Keep paragraphs short (max 6 sentences per paragraph)."
+level: warning
+scope: paragraph
+max: 6
+token: '[.!?]+'

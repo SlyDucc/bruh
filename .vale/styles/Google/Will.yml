@@ -1,0 +1,7 @@
+extends: existence
+message: "Avoid future tense '%s'. Use present tense."
+link: https://developers.google.com/style/tense
+ignorecase: true
+level: suggestion
+tokens:
+  - will

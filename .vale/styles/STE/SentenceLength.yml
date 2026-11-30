@@ -1,0 +1,6 @@
+extends: occurrence
+message: "Keep sentences short (max 25 words for descriptions, 20 words for procedures)."
+level: warning
+scope: sentence
+max: 25
+token: '\b\w+\b'

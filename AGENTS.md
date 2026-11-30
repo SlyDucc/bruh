@@ -1,0 +1,39 @@
+# Agent notes
+
+Evolutionary Neural Networks: replace this line with one or two sentences about what the project does.
+Read `README.md` and `docs/adr/` for the design.
+
+## Layout
+
+| Path | Contents |
+| :--- | :--- |
+| `src/` | Project source code, one folder or package for each language |
+| `tests/` | Tests, one folder for each language |
+| `scripts/` | Build, setup, and check scripts |
+| `experiments/` | One-off scripts, benchmarks, and results. Do not import from here. |
+| `docs/` | `OKF` documentation bundle: ADRs, tutorials, how-to guides, reference, and explanation |
+| `vendor/` | Git-ignored upstream checkouts: `vendor/jaxlife` (github.com/luchris429/jaxlife, commit `28d97fe`) |
+
+## Documentation
+
+- Follow `docs/reference/ste-style-guide.md` and `docs/reference/okf-bundle-spec.md`.
+- Start new documents from `docs/templates/`, and record decisions as ADRs in `docs/adr/`.
+- Add a dated entry to `docs/log.md` for each documentation change.
+- Lint: `vale README.md AGENTS.md docs`. Fix every error and warning.
+
+## Code style
+
+- 120-column limit in all languages (`docs/adr/0002-source-layout-and-code-style.md`).
+- Match the surrounding code. Keep changes small and focused.
+
+## Language sections
+
+Each language keeps its tooling in its own section. Remove a section when you remove the language.
+
+### Python
+
+- Package: `src/evolutionary_neural_networks/`. Tests: `tests/python/` (pytest).
+- Environment: `python -m venv .venv`, then `.venv/bin/pip install -e '.[dev]'`.
+- Run programs as `python -m evolutionary_neural_networks.<module>`. Use absolute imports and do not change `sys.path`.
+- Style: PEP 8, 120 columns. Check with `ruff format --check . && ruff check .`.
+- Test: `.venv/bin/python -m pytest`.

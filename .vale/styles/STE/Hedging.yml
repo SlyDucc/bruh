@@ -1,0 +1,22 @@
+extends: existence
+message: "Remove vague or hedging word '%s'."
+ignorecase: true
+level: warning
+tokens:
+  - very
+  - really
+  - basically
+  - actually
+  - simply
+  - just
+  - easily
+  - obviously
+  - clearly
+  - probably
+  - possibly
+  - maybe
+  - hopefully
+  - quite
+  - rather
+  - somewhat
+  - etc

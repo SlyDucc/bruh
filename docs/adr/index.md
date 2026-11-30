@@ -1,0 +1,19 @@
+# Architecture decision records
+
+This directory stores Architecture Decision Records (`ADRs`) in `MADR` and `OKF` format.
+Each ADR records one major technical choice, its context, and its trade-offs.
+
+## ADR lifecycle
+
+- **Proposed:** Authors open the record for review before implementation starts.
+- **Accepted:** The project adopts the decision as active architecture guidance.
+- **Deprecated:** The decision no longer applies to new source code.
+- **Superseded:** A newer ADR replaces this decision and links back to it.
+
+## Index
+
+| ID | Title | Status | Record |
+| :--- | :--- | :--- | :--- |
+| `0000` | `MADR` template | Template | [ADR template](0000-adr-template.md) |
+| `0001` | Documentation, OKF, and STE linting | Accepted | [Documentation, OKF, and STE linting](0001-documentation-and-ste-linting.md) |
+| `0002` | Source layout and code style | Accepted | [Source layout and code style](0002-source-layout-and-code-style.md) |

@@ -1,0 +1,9 @@
+# Knowledge bundle log
+
+This file records chronological updates to the `docs/` Open Knowledge Format (`OKF` v0.2) bundle.
+
+## 2026-11-30
+
+- Created the repository from the general project template.
+- Added the `MADR` template `0000`, ADR `0001` (documentation and STE linting), and ADR `0002` (source layout and code style).
+- Configured Vale linting with ASD-STE100 rules (`.vale/styles/STE/`), Google style rules (`.vale/styles/Google/`), and the `Project` vocabulary.

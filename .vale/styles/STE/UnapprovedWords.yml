@@ -1,0 +1,48 @@
+extends: substitution
+message: "Use '%s' instead of '%s' (ASD-STE100)."
+ignorecase: true
+level: warning
+swap:
+  utilize: use
+  utilizes: uses
+  utilizing: using
+  initiate: start
+  terminate: stop
+  commence: start
+  prior to: before
+  subsequent to: after
+  in order to: to
+  attempt: try
+  obtain: get
+  acquire: get
+  demonstrate: show
+  demonstrates: shows
+  indicate: show
+  indicates: shows
+  perform: do
+  ensure: make sure
+  ensures: makes sure
+  verify: check
+  verifies: checks
+  require: need
+  requires: needs
+  provide: give
+  provides: gives
+  sufficient: enough
+  numerous: many
+  approximately: about
+  currently: now
+  additional: more
+  modify: change
+  modifies: changes
+  assist: help
+  select: choose
+  selects: chooses
+  determine: find
+  determines: finds
+  retain: keep
+  retains: keeps
+  remove: delete
+  removes: deletes
+  enable: allow
+  enables: allows
