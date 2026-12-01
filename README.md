@@ -35,6 +35,7 @@ JaxLife is a git-ignored checkout in `vendor/jaxlife`. Patch it for current JAX,
 git clone https://github.com/luchris429/jaxlife vendor/jaxlife
 git -C vendor/jaxlife apply ../../patches/jaxlife-0001-jax-tree-map.patch
 git -C vendor/jaxlife apply ../../patches/jaxlife-0002-fix-reproduction.patch
+git -C vendor/jaxlife apply ../../patches/jaxlife-0003-metrics-and-wrapped-view.patch
 scripts/link_jaxlife.sh
 ```
 
@@ -45,3 +46,11 @@ Run a world and watch it in the browser at http://localhost:8080:
 ```
 
 See [How to run the JaxLife viewer](docs/how-to/run-the-jaxlife-viewer.md).
+
+Score agents on fixed seeds (a saved population, or fresh genomes without `--snapshot`):
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.bench --snapshot runs/<run>/snapshots/<file>.pkl
+```
+
+See [How to measure agent performance](docs/how-to/measure-agent-performance.md).

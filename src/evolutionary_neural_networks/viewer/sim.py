@@ -9,6 +9,8 @@ other threads, so all shared fields sit behind one lock.
 from __future__ import annotations
 
 import json
+import pathlib
+import pickle
 import threading
 import time
 import traceback
@@ -17,7 +19,10 @@ from collections import deque
 import jax
 import jax.numpy as jnp
 
+from evolutionary_neural_networks import metrics as step_metrics
+from evolutionary_neural_networks import snapshot
 from evolutionary_neural_networks.viewer import encode
+from evolutionary_neural_networks.world.config import DEFAULTS, jaxlife_config  # noqa: F401 - re-exported
 
 # Per-step metrics from World.step that the viewer charts (mean over each chunk).
 METRIC_KEYS = (
@@ -29,116 +34,11 @@ METRIC_KEYS = (
     "main/kardashev_score_norm",
 )
 
-# Defaults of the argparse options in vendor/jaxlife/src/main.py.
-DEFAULTS = {
-    "seed": 42,
-    "num_agents": 128,
-    "num_bots": 32,
-    "cell_size": 8,
-    "map_size": 128,
-    "terrain_alpha": 0.005,
-    "max_terrain_energy": 8,
-    "hsize": 64,
-    "brain": "lstm_brain",
-    "terrain_init": "perlin",
-    "eat_rate": 0.2,
-    "terrain_mod_cost": 0.001,
-    "mut_std": 0.01,
-    "max_terrain_move_cost": 4,
-    "max_terrain_push_cost": 4,
-    "max_terrain_energy_gain": 1,
-    "max_terrain_message_cost": 0.25,
-    "max_terrain_reproduce_cost": 1,
-    "weather_change_speed": 0.001,
-    "perlin_res": 4,
-    "hit_cost": 0.4,
-    "hit_steal_fraction": 0.0,
-    "hit_strength": 1.0,
-    "max_reproduce_cost": 32.0,
-}
-
 MAX_STEPS_PER_TICK = 4096
 MAX_SEED = 2**32 - 1  # jax.random.PRNGKey overflows above the int64 range; keep seeds simple
 # A tick runs in sub-chunks of at most this many steps, and a control command stops the tick between
 # sub-chunks, so pause, step, reset, and speed changes act within about this many steps.
 SUB_CHUNK = 8
-
-
-def jaxlife_config(**overrides) -> dict:
-    """Builds the JaxLife config dict the same way main.py does, from its option names (snake_case)."""
-    unknown = set(overrides) - set(DEFAULTS)
-    if unknown:
-        raise ValueError(f"unknown JaxLife options: {sorted(unknown)}")
-    a = {**DEFAULTS, **overrides}
-    return {
-        "NUM_AGENTS": a["num_agents"],
-        "MIN_AGENTS": a["num_agents"] // 4,
-        "MAP_SIZE": a["map_size"],
-        "AGENT_NUM_VIEW_AGENTS": a["num_agents"] // 8,
-        "AGENT_NUM_VIEW_BOTS": 2,
-        "CELL_SIZE": a["cell_size"],
-        "TERRAIN_VIEW_RANGE": 4,
-        "ACTION_REP_SIZE": 11,
-        "FLATTEN_GRID_OBS": True,
-        "INITIAL_ENERGY": 32.0,
-        "LIFE_COST": 0.25,
-        "AGE_COST": 256.0,
-        "MOVE_COST": 0.5,
-        "MOVE_SPEED": 0.5,
-        "PUSH_COST": 0.25,
-        "PUSH_SPEED": 1.0,
-        "EAT_COST": 0.1,
-        "AGE_SPEED": 1.0,
-        "MESSAGE_COST": 0.0,
-        "MAX_REPRODUCE_COST": a["max_reproduce_cost"],
-        "REPRODUCE_FACTOR": 2,
-        "HIT_STEAL_FRACTION": a["hit_steal_fraction"],
-        "HIT_STRENGTH": a["hit_strength"],
-        "HIT_COST": a["hit_cost"],
-        "HIT_DISTANCE_DECAY": 0.5,
-        "MUTATION_STD": a["mut_std"],
-        "HSIZE": a["hsize"],
-        "ID_SIZE": 8,
-        "EAT_RATE": a["eat_rate"],
-        "IMG_SIZE_H": 512,
-        "IMG_SIZE_W": 512,
-        "FPS": 8,
-        "AGENT_RADIUS": 4,
-        "BOT_RADIUS": 8,
-        "ACT_TERRAIN_ENERGY_GAIN": 0.1,
-        "ACT_TERRAIN_MOVE_COST": 0.1,
-        "ACT_TERRAIN_PUSH_COST": 0.1,
-        "ACT_TERRAIN_MESSSAGE_COST": 0.1,  # sic, JaxLife's key
-        "ACT_TERRAIN_REPRODUCE_COST": 0.1,
-        "MAX_TERRAIN_ENERGY": a["max_terrain_energy"],
-        "MAX_TERRAIN_MOVE_COST": a["max_terrain_move_cost"],
-        "MAX_TERRAIN_PUSH_COST": a["max_terrain_push_cost"],
-        "MAX_TERRAIN_ENERGY_GAIN": a["max_terrain_energy_gain"],
-        "MAX_TERRAIN_MESSAGE_COST": a["max_terrain_message_cost"],
-        "MAX_TERRAIN_REPRODUCE_COST": a["max_terrain_reproduce_cost"],
-        "PERLIN_RES": a["perlin_res"],
-        "WEATHER_CHANGE_SPEED": a["weather_change_speed"],
-        "TERRAIN_ALPHA": a["terrain_alpha"],
-        "TERRAIN_GAIN_SCALING": 1.5,
-        "ONLY_RESET_WHEN_NO_AGENTS": True,
-        "BRAIN": a["brain"],
-        "TERRAIN_INIT": a["terrain_init"],
-        "TERRAIN_MOD_COST": a["terrain_mod_cost"],
-        "TERRAIN_PERIOD": 182.5,
-        "INIT_RNG": a["seed"],
-        "NUM_BOTS": a["num_bots"],
-        "BOT_NUM_VIEW_AGENTS": 4,
-        "BOT_NUM_VIEW_BOTS": 4,
-        "BOT_BRAIN": "complex_program_brain",
-        "BOT_INITIAL_ENERGY": 64.0,
-        "MESSAGE_SIZE": 16,
-        "BOT_MEMORY_SIZE": 16,
-        "BOT_PROGRAM_SIZE": 16,
-        "BOT_STEP_RATIO": 4,
-        "IGNORE_AGENT_UPDATE": False,
-        # The viewer takes its own snapshots; keeping every world state would only use memory.
-        "RETURN_WORLD_STATE": False,
-    }
 
 
 def _extract(world_state) -> dict:
@@ -157,17 +57,44 @@ def _extract(world_state) -> dict:
         "bot_y": b.pos_y,
         "bot_energy": b.energy,
         "terrain": {name: getattr(t, name) for name in encode.LAYERS},
+        "brain_type": step_metrics.brain_types_of(a),
     }
 
 
 class Simulation:
     """A JaxLife world stepped by a background thread. Public methods are safe to call from any thread."""
 
-    def __init__(self, config: dict, steps_per_tick: int = 4, max_tps: float = 30.0, history_len: int = 5000):
+    def __init__(
+        self,
+        config: dict,
+        steps_per_tick: int = 4,
+        max_tps: float = 30.0,
+        history_len: int = 5000,
+        world=None,
+        brain_types: tuple[str, ...] = ("lstm",),
+        log_dir: str | pathlib.Path | None = None,
+        initial_state=None,
+        shares: dict[str, float] | None = None,
+    ):
+        """Optional arguments:
+
+        world: a JaxLife World (default: a plain one from `config`). brain_types: names of its brain types.
+        log_dir: write config.json, metrics.jsonl (one row per tick), and saved snapshots there.
+        initial_state: a world state to start from (from snapshot.load) instead of a new world.
+        shares: the MixedBrain shares (None for a plain brain), stored in snapshots so --load can rebuild the world.
+        """
         from world.world import World  # JaxLife (vendor/jaxlife/src), see scripts/link_jaxlife.sh
 
+        self.brain_types = tuple(brain_types)
+        self._metric_keys = METRIC_KEYS + step_metrics.metric_keys(self.brain_types)
+        self._initial = initial_state
+        self._shares = dict(shares) if shares else None
+        self._log_dir = pathlib.Path(log_dir) if log_dir else None
+        self._log_file = None
+        self._latest_state = None  # newest published world state (immutable arrays), for "save"
+
         self.config = config
-        self._world = World(config)
+        self._world = world if world is not None else World(config)
         # The step count is a runtime value, so changing steps_per_tick does not recompile.
         self._run_chunk = jax.jit(self._chunk)
         self._snapshot = jax.jit(_extract)
@@ -224,6 +151,8 @@ class Simulation:
                 self._reset_seed = seed
             elif action == "set":
                 self._steps_per_tick = self._check_steps(cmd.get("steps_per_tick"))
+            elif action == "save":
+                return {**self._status_locked(), "saved": str(self._save_locked())}
             else:
                 raise ValueError(f"unknown action: {action!r}")
             self._control_gen += 1  # tells a running tick to stop at its next sub-chunk
@@ -244,8 +173,9 @@ class Simulation:
             "seed": c["INIT_RNG"],
             "layers": list(encode.LAYERS),
             "action_names": list(encode.ACTION_NAMES),
-            "metrics": list(METRIC_KEYS),
+            "metrics": list(self._metric_keys),
             "max_steps_per_tick": MAX_STEPS_PER_TICK,
+            "brain_types": list(self.brain_types),
         }
 
     def status(self) -> dict:
@@ -271,6 +201,36 @@ class Simulation:
             raise ValueError(f"steps_per_tick must be an integer from 1 to {MAX_STEPS_PER_TICK}")
         return n
 
+    def _save_locked(self) -> pathlib.Path:
+        """Writes the newest published world state to <log_dir>/snapshots/. Call with the lock held."""
+        if self._log_dir is None:
+            raise ValueError("saving needs a log directory (--log-dir)")
+        if self._latest_state is None:
+            raise ValueError("nothing to save yet")
+        path = self._log_dir / "snapshots" / f"epoch{self._epoch}_step{self._step:08d}.pkl"
+        meta = {"step": self._step, "seed": self._seed, "epoch": self._epoch}
+        try:
+            snapshot.save(path, self.config, self.brain_types, self._latest_state, meta, shares=self._shares)
+        except (OSError, pickle.PicklingError, TypeError, AttributeError) as e:
+            raise ValueError(f"save failed: {e}") from e
+        return path
+
+    def _log(self, row: dict) -> None:
+        """Appends one JSON line to metrics.jsonl (simulation thread only)."""
+        if self._log_dir is None:
+            return
+        if self._log_file is None:
+            self._log_dir.mkdir(parents=True, exist_ok=True)
+            info = {
+                "config": self.config,
+                "brain_types": list(self.brain_types),
+                "shares": self._shares,
+                "time": time.time(),
+            }
+            (self._log_dir / "config.json").write_text(json.dumps(info, indent=1, default=str))
+            self._log_file = open(self._log_dir / "metrics.jsonl", "a", buffering=1)  # noqa: SIM115
+        self._log_file.write(json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n")
+
     def _status_locked(self) -> dict:
         return {
             "status": self._status,
@@ -286,25 +246,28 @@ class Simulation:
     def _chunk(self, world_state, n):
         """Runs n world steps (n is traced) and returns the mean of each metric, skipping NaN steps."""
 
+        num_types = len(self.brain_types)
+
         def body(_, carry):
-            world_state, sums, counts = carry
-            world_state, metrics = self._world.step(world_state, None)
-            vals = jnp.stack([jnp.asarray(metrics[k], jnp.float32) for k in METRIC_KEYS])
+            prev, sums, counts = carry
+            world_state, metrics = self._world.step(prev, None)
+            base = jnp.stack([jnp.asarray(metrics[k], jnp.float32) for k in METRIC_KEYS])
+            vals = jnp.concatenate([base, step_metrics.step_metrics(prev, world_state, metrics, num_types)])
             ok = jnp.isfinite(vals)
             return world_state, sums + jnp.where(ok, vals, 0.0), counts + ok
 
-        zeros = jnp.zeros(len(METRIC_KEYS), jnp.float32)
+        zeros = jnp.zeros(len(self._metric_keys), jnp.float32)
         world_state, sums, counts = jax.lax.fori_loop(0, n, body, (world_state, zeros, zeros))
         means = jnp.where(counts > 0, sums / jnp.maximum(counts, 1.0), jnp.nan)
-        return world_state, {k: means[i] for i, k in enumerate(METRIC_KEYS)}
+        return world_state, {k: means[i] for i, k in enumerate(self._metric_keys)}
 
     def _run_tick(self, world_state, n: int, gen: int):
         """Runs up to n steps in sub-chunks; stops early if a control command arrives.
 
         Returns the new state, the step-weighted mean of each metric over the tick, and the steps done.
         """
-        sums = dict.fromkeys(METRIC_KEYS, 0.0)
-        weights = dict.fromkeys(METRIC_KEYS, 0)
+        sums = dict.fromkeys(self._metric_keys, 0.0)
+        weights = dict.fromkeys(self._metric_keys, 0)
         done = 0
         while done < n:
             k = min(SUB_CHUNK, n - done)
@@ -317,7 +280,7 @@ class Simulation:
             with self._lock:
                 if self._control_gen != gen or self._stop:
                     break
-        means = {key: sums[key] / weights[key] if weights[key] else float("nan") for key in METRIC_KEYS}
+        means = {key: sums[key] / weights[key] if weights[key] else float("nan") for key in self._metric_keys}
         return world_state, means, done
 
     def _publish(self, world_state, metrics: dict | None) -> None:
@@ -329,8 +292,12 @@ class Simulation:
             self._step = payload["step"]
             self._snapshot_json = data
             self._version += 1
+            self._latest_state = world_state
+            epoch = self._epoch
             if row is not None:
                 self._history.append(row)
+        if row is not None:
+            self._log({**row, "epoch": epoch})
 
     def _initial_state(self, seed: int):
         """A fresh world with every leaf a strongly typed array.
@@ -350,7 +317,12 @@ class Simulation:
         try:
             with self._lock:
                 self._status = "initializing"
-            world_state = self._initial_state(self.config["INIT_RNG"])
+            if self._initial is not None:
+                world_state = jax.device_put(self._initial)
+                self._initial = None
+            else:
+                world_state = self._initial_state(self.config["INIT_RNG"])
+            self._log({"event": "start", "step": int(world_state.t), "seed": self._seed})
             self._publish(world_state, None)
             while True:
                 with self._wake:
@@ -373,6 +345,7 @@ class Simulation:
                         self._history.clear()
                         self._epoch += 1
                         self._seed = seed
+                    self._log({"event": "reset", "seed": seed, "epoch": self._epoch})
                     self._publish(world_state, None)
                     continue
 

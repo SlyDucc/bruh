@@ -62,6 +62,7 @@
     <label>Steps/tick <select id="spt"></select></label>
     <input id="seed" type="number" title="Seed for reset">
     <button id="reset">Reset</button>
+    <button id="save" title="Save the whole population to the run's snapshots folder">Save</button>
   </div>
 </header>
 <main>
@@ -92,12 +93,24 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const CHARTS = [
-  ["num_agents", "Population"],
-  ["mean_energy", "Mean energy"],
-  ["average_age", "Mean age"],
-  ["num_new_childs", "Births per step"],
-];
+// Each chart: an id, a label, and its series [{key, label, colour}]. Filled in by buildCharts() once the
+// brain types are known; per-type series use the agent colours on the map.
+let CHARTS = [];
+function buildCharts() {
+  const line = css("--line"), line2 = css("--line2");
+  const perType = (prefix) => info.brain_types.map((name, t) =>
+    ({ key: `${prefix}_${name}`, label: name, colour: `hsl(${typeHue(t, 0.7)}, 85%, 55%)` }));
+  CHARTS = [
+    { id: "pop", label: "Agents by brain type", series: perType("count") },
+    { id: "food", label: "Food per agent per step", series: perType("food_per_agent") },
+    { id: "energy", label: "Mean energy", series: perType("energy") },
+    { id: "age", label: "Mean age", series: perType("age") },
+    { id: "births", label: "Births and deaths per step",
+      series: [{ key: "births", label: "births", colour: line }, { key: "deaths", label: "deaths", colour: line2 }] },
+    { id: "deathage", label: "Age at death", series: [{ key: "death_age", label: "age", colour: line }] },
+    { id: "foodtotal", label: "Food eaten per step (all)", series: [{ key: "food_eaten", label: "food", colour: line }] },
+  ];
+}
 // Two-stop colour ramps for each terrain layer (low -> high).
 const RAMPS = {
   energy_amt: ["#3b2f22", "#62b34c"], max_energy: ["#2b2620", "#9bd46a"], energy_gain: ["#1f2a1c", "#7fe07a"],
@@ -105,6 +118,10 @@ const RAMPS = {
   reproduce_cost: ["#1b2330", "#e070b0"],
 };
 const MAX_HISTORY = 3000;
+// Agent colour by brain type: [hue at low energy, hue at high energy]. Brightness also rises with energy.
+const TYPE_HUES = [[10, 55], [200, 170], [280, 320], [100, 140]];
+function typeHue(t, e) { const [a, b] = TYPE_HUES[t % TYPE_HUES.length]; return a + (b - a) * e; }
+function typeSwatch(t) { return `<span style="color:hsl(${typeHue(t, 0.7)}, 95%, 55%)">●</span>`; }
 
 let info = null, snap = null, version = -1, status = null;
 let history = [], lastHistStep = -1, epoch = null, layer = "energy_amt", selected = null, terrainCache = {};
@@ -204,7 +221,7 @@ function draw() {
   for (let i = 0; i < ag.x.length; i++) {
     if (!inView(ag.x[i], ag.y[i], 8)) continue;
     const e = Math.max(0, Math.min(1, ag.energy[i] / full));
-    ctx.fillStyle = `hsl(${10 + 45 * e}, 95%, ${40 + 30 * e}%)`;
+    ctx.fillStyle = `hsl(${typeHue(ag.type ? ag.type[i] : 0, e)}, 95%, ${40 + 30 * e}%)`;
     ctx.beginPath(); ctx.arc((ag.x[i] - v.x0) * k, (ag.y[i] - v.y0) * k, ar, 0, 2 * Math.PI); ctx.fill();
   }
   if (selected && selected.index >= 0) {
@@ -262,6 +279,7 @@ function renderAgent() {
   });
   el.className = "";
   el.innerHTML = `<div class="stats">
+      <span>Brain</span><b>${typeSwatch(ag.type[i])} ${info.brain_types[ag.type[i]] || ag.type[i]}</b>
       <span>Energy</span><b>${fmt(ag.energy[i])}</b>
       <span>Age</span><b>${fmt(ag.age[i], 0)}</b>
       <span>Position</span><b>${fmt(ag.x[i], 0)}, ${fmt(ag.y[i], 0)}</b>
@@ -347,6 +365,8 @@ function renderWorld() {
   const last = history.length ? history[history.length - 1] : {};
   $("world").innerHTML = `
     <span>Agents alive</span><b>${snap.agents.x.length} / ${info.num_agents}</b>
+    ${info.brain_types.map((name, t) =>
+      `<span>${typeSwatch(t)} ${name}</span><b>${snap.agents.type.filter((x) => x === t).length}</b>`).join("")}
     <span>Bots</span><b>${snap.bots.x.length}</b>
     <span>Mean energy</span><b>${fmt(last.mean_energy)}</b>
     <span>Mean age</span><b>${fmt(last.average_age, 0)}</b>
@@ -355,32 +375,46 @@ function renderWorld() {
 }
 
 function setupCharts() {
-  $("charts").innerHTML = CHARTS.map(([key, label]) =>
-    `<div class="chartlabel"><span>${label}</span><span id="v-${key}"></span></div>` +
-    `<canvas class="chart" id="c-${key}"></canvas>`).join("");
+  $("charts").innerHTML = CHARTS.map((ch) =>
+    `<div class="chartlabel"><span>${ch.label}</span><span id="v-${ch.id}"></span></div>` +
+    `<canvas class="chart" id="c-${ch.id}"></canvas>`).join("");
 }
 
-function drawChart(key) {
-  const c = $("c-" + key), dpr = window.devicePixelRatio || 1;
+function drawCharts() { CHARTS.forEach(drawChart); }
+
+function drawChart(ch) {
+  const c = $("c-" + ch.id), dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth, h = c.clientHeight;
   if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
   const g = c.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
-  const pts = history.filter((r) => r[key] !== null && r[key] !== undefined);
-  $("v-" + key).textContent = pts.length ? fmt(pts[pts.length - 1][key], 2) : "";
-  if (pts.length < 2) return;
+  const has = (r, key) => r[key] !== null && r[key] !== undefined;
+  // Latest value of each series, in its colour.
+  $("v-" + ch.id).innerHTML = ch.series.map((sr) => {
+    const last = [...history].reverse().find((r) => has(r, sr.key));
+    const name = ch.series.length > 1 ? `${sr.label} ` : "";
+    return last ? `<span style="color:${sr.colour}">${name}${fmt(last[sr.key], 2)}</span>` : "";
+  }).join(" ");
   let lo = Infinity, hi = -Infinity;
-  for (const r of pts) { lo = Math.min(lo, r[key]); hi = Math.max(hi, r[key]); }
+  for (const r of history) for (const sr of ch.series) if (has(r, sr.key)) {
+    lo = Math.min(lo, r[sr.key]); hi = Math.max(hi, r[sr.key]);
+  }
+  if (!isFinite(lo) || history.length < 2) return;
   if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
-  const x0 = pts[0].step, x1 = pts[pts.length - 1].step || x0 + 1;
-  g.strokeStyle = css("--line"); g.lineWidth = 1.5; g.beginPath();
-  pts.forEach((r, i) => {
-    const x = (r.step - x0) / Math.max(1, x1 - x0) * (w - 2) + 1;
-    const y = h - 3 - (r[key] - lo) / (hi - lo) * (h - 6);
-    i ? g.lineTo(x, y) : g.moveTo(x, y);
-  });
-  g.stroke();
+  const x0 = history[0].step, x1 = history[history.length - 1].step;
+  for (const sr of ch.series) {
+    g.strokeStyle = sr.colour; g.lineWidth = 1.5; g.beginPath();
+    let started = false;
+    for (const r of history) {
+      if (!has(r, sr.key)) continue;
+      const x = (r.step - x0) / Math.max(1, x1 - x0) * (w - 2) + 1;
+      const y = h - 3 - (r[sr.key] - lo) / (hi - lo) * (h - 6);
+      started ? g.lineTo(x, y) : g.moveTo(x, y);
+      started = true;
+    }
+    g.stroke();
+  }
   g.fillStyle = css("--muted"); g.font = "10px system-ui";
   g.fillText(fmt(hi, 1), 2, 10); g.fillText(fmt(lo, 1), 2, h - 2);
 }
@@ -414,7 +448,7 @@ async function refreshStatus() {
     for (const row of rows) history.push(row);
     if (history.length > MAX_HISTORY) history = history.slice(-MAX_HISTORY);
     if (history.length) lastHistStep = history[history.length - 1].step;
-    CHARTS.forEach(([key]) => drawChart(key));
+    drawCharts();
     renderWorld();
   } catch (e) { $("status").textContent = "disconnected"; }
 }
@@ -424,9 +458,18 @@ async function init() {
   for (const name of info.layers) $("layer").add(new Option(name, name));
   for (const n of [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]) $("spt").add(new Option(String(n), String(n)));
   $("seed").value = info.seed;
+  buildCharts();
   setupCharts();
   resetView();
   $("resetview").onclick = resetView;
+  $("save").onclick = async () => {
+    try {
+      const r = await fetch("/api/control", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save" }) });
+      const j = await r.json();
+      alert(r.ok ? `Saved ${j.saved}` : (j.error || "save failed"));
+    } catch (e) { alert(`Save failed: ${e}`); }
+  };
   new ResizeObserver(resizeCanvas).observe(canvas);
   $("layer").onchange = (e) => { layer = e.target.value; draw(); };
   $("pause").onclick = () => post({ action: status && status.paused ? "resume" : "pause" });
@@ -437,7 +480,7 @@ async function init() {
     if (!/^\d+$/.test(text) || seed > 4294967295) { alert("Seed must be an integer from 0 to 4294967295."); return; }
     selected = null; renderAgent(); post({ action: "reset", seed });
   };
-  window.addEventListener("resize", () => CHARTS.forEach(([key]) => drawChart(key)));
+  window.addEventListener("resize", drawCharts);
   pollState(); pollStatus();
 }
 init();

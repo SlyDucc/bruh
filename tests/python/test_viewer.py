@@ -41,6 +41,7 @@ def _host(n_agents: int = 3) -> dict:
         "bot_y": np.array([9.0]),
         "bot_energy": np.array([64.0]),
         "terrain": {name: np.zeros((4, 4)) for name in encode.LAYERS},
+        "brain_type": np.array([0, 1, 1]),
     }
 
 
@@ -49,6 +50,7 @@ def test_snapshot_payload_keeps_alive_agents_and_is_strict_json() -> None:
     assert payload["step"] == 7
     assert payload["agents"]["x"] == [1.0, 3.0]
     assert payload["agents"]["energy"] == [10.0, 0.0]  # NaN becomes 0
+    assert payload["agents"]["type"] == [0, 1]
     json.dumps(payload, allow_nan=False)
 
 

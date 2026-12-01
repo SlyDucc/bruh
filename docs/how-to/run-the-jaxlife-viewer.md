@@ -21,7 +21,7 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 ## Prerequisites
 
 - Set up the venv as the `README.md` file shows.
-- Clone JaxLife in `vendor/jaxlife`, and apply both patches in `patches/` as the `README.md` file shows.
+- Clone JaxLife in `vendor/jaxlife`, and apply all patches in `patches/` as the `README.md` file shows.
 - Run `scripts/link_jaxlife.sh` once for each venv.
 
 ## Steps
@@ -36,7 +36,7 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 3. Wait for the status to change from `compiling` to `running`. The first compile takes about 45 seconds.
 4. Scroll on the map to zoom, and drag to pan. Double-click the map or click **Reset view** to see the full map.
 5. Select a terrain layer in the **Layer** menu. Move the pointer over the map to read the value of a cell.
-6. Click an agent to see its energy, age, and last action. The page follows the agent from tick to tick.
+6. Click an agent to see its brain type, energy, age, and last action. The page follows the agent from tick to tick.
 7. Use **Pause**, **Step**, **Steps/tick**, and **Reset** to control the world. These controls act within about 8 world steps and do not compile again.
 8. Press `Ctrl+C` in the terminal to stop the server.
 
@@ -49,6 +49,11 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 | `--steps-per-tick` | `4` | World steps between two snapshots |
 | `--max-tps` | `30` | Highest number of snapshots each second. `0` removes the limit. |
 | `--num-agents`, `--num-bots`, `--map-size`, `--seed` | JaxLife defaults | World settings. A change needs a restart. |
+| `--world` | `food` | `food`: food appears at random cells and stays. Agents can only move, eat, and reproduce. `jaxlife`: the original JaxLife world. |
+| `--brains` | `lstm=0.5,mlp=0.5` | Brain types in one population, and their share of agents made from scratch. Types: `lstm`, `mlp`, `random`, `still`, `greedy`. |
+| `--food-initial`, `--food-spawn`, `--food-amount` | `256`, `4`, `32` | Food cells at the start, new food items in each step, and the energy in one item |
+| `--log-dir`, `--no-log` | `runs/viewer-<time>` | Where to write metrics and snapshots, or no logs |
+| `--load` | none | Start from a saved snapshot |
 
 ## Troubleshooting
 

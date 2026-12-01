@@ -1,0 +1,145 @@
+"""Config dicts for JaxLife worlds, built the same way as vendor/jaxlife/src/main.py."""
+
+from __future__ import annotations
+
+# Defaults of the argparse options in vendor/jaxlife/src/main.py.
+DEFAULTS = {
+    "seed": 42,
+    "num_agents": 128,
+    "num_bots": 32,
+    "cell_size": 8,
+    "map_size": 128,
+    "terrain_alpha": 0.005,
+    "max_terrain_energy": 8,
+    "hsize": 64,
+    "brain": "lstm_brain",
+    "terrain_init": "perlin",
+    "eat_rate": 0.2,
+    "terrain_mod_cost": 0.001,
+    "mut_std": 0.01,
+    "max_terrain_move_cost": 4,
+    "max_terrain_push_cost": 4,
+    "max_terrain_energy_gain": 1,
+    "max_terrain_message_cost": 0.25,
+    "max_terrain_reproduce_cost": 1,
+    "weather_change_speed": 0.001,
+    "perlin_res": 4,
+    "hit_cost": 0.4,
+    "hit_steal_fraction": 0.0,
+    "hit_strength": 1.0,
+    "max_reproduce_cost": 32.0,
+}
+
+
+def jaxlife_config(**overrides) -> dict:
+    """Builds the JaxLife config dict the same way main.py does, from its option names (snake_case)."""
+    unknown = set(overrides) - set(DEFAULTS)
+    if unknown:
+        raise ValueError(f"unknown JaxLife options: {sorted(unknown)}")
+    a = {**DEFAULTS, **overrides}
+    return {
+        "NUM_AGENTS": a["num_agents"],
+        "MIN_AGENTS": a["num_agents"] // 4,
+        "MAP_SIZE": a["map_size"],
+        "AGENT_NUM_VIEW_AGENTS": a["num_agents"] // 8,
+        "AGENT_NUM_VIEW_BOTS": 2,
+        "CELL_SIZE": a["cell_size"],
+        "TERRAIN_VIEW_RANGE": 4,
+        "ACTION_REP_SIZE": 11,
+        "FLATTEN_GRID_OBS": True,
+        "INITIAL_ENERGY": 32.0,
+        "LIFE_COST": 0.25,
+        "AGE_COST": 256.0,
+        "MOVE_COST": 0.5,
+        "MOVE_SPEED": 0.5,
+        "PUSH_COST": 0.25,
+        "PUSH_SPEED": 1.0,
+        "EAT_COST": 0.1,
+        "AGE_SPEED": 1.0,
+        "MESSAGE_COST": 0.0,
+        "MAX_REPRODUCE_COST": a["max_reproduce_cost"],
+        "REPRODUCE_FACTOR": 2,
+        "HIT_STEAL_FRACTION": a["hit_steal_fraction"],
+        "HIT_STRENGTH": a["hit_strength"],
+        "HIT_COST": a["hit_cost"],
+        "HIT_DISTANCE_DECAY": 0.5,
+        "MUTATION_STD": a["mut_std"],
+        "HSIZE": a["hsize"],
+        "ID_SIZE": 8,
+        "EAT_RATE": a["eat_rate"],
+        "IMG_SIZE_H": 512,
+        "IMG_SIZE_W": 512,
+        "FPS": 8,
+        "AGENT_RADIUS": 4,
+        "BOT_RADIUS": 8,
+        "ACT_TERRAIN_ENERGY_GAIN": 0.1,
+        "ACT_TERRAIN_MOVE_COST": 0.1,
+        "ACT_TERRAIN_PUSH_COST": 0.1,
+        "ACT_TERRAIN_MESSSAGE_COST": 0.1,  # sic, JaxLife's key
+        "ACT_TERRAIN_REPRODUCE_COST": 0.1,
+        "MAX_TERRAIN_ENERGY": a["max_terrain_energy"],
+        "MAX_TERRAIN_MOVE_COST": a["max_terrain_move_cost"],
+        "MAX_TERRAIN_PUSH_COST": a["max_terrain_push_cost"],
+        "MAX_TERRAIN_ENERGY_GAIN": a["max_terrain_energy_gain"],
+        "MAX_TERRAIN_MESSAGE_COST": a["max_terrain_message_cost"],
+        "MAX_TERRAIN_REPRODUCE_COST": a["max_terrain_reproduce_cost"],
+        "PERLIN_RES": a["perlin_res"],
+        "WEATHER_CHANGE_SPEED": a["weather_change_speed"],
+        "TERRAIN_ALPHA": a["terrain_alpha"],
+        "TERRAIN_GAIN_SCALING": 1.5,
+        "ONLY_RESET_WHEN_NO_AGENTS": True,
+        "BRAIN": a["brain"],
+        "TERRAIN_INIT": a["terrain_init"],
+        "TERRAIN_MOD_COST": a["terrain_mod_cost"],
+        "TERRAIN_PERIOD": 182.5,
+        "INIT_RNG": a["seed"],
+        "NUM_BOTS": a["num_bots"],
+        "BOT_NUM_VIEW_AGENTS": 4,
+        "BOT_NUM_VIEW_BOTS": 4,
+        "BOT_BRAIN": "complex_program_brain",
+        "BOT_INITIAL_ENERGY": 64.0,
+        "MESSAGE_SIZE": 16,
+        "BOT_MEMORY_SIZE": 16,
+        "BOT_PROGRAM_SIZE": 16,
+        "BOT_STEP_RATIO": 4,
+        "IGNORE_AGENT_UPDATE": False,
+        # The viewer takes its own snapshots; keeping every world state would only use memory.
+        "RETURN_WORLD_STATE": False,
+    }
+
+
+# JaxLife settings that switch off everything except moving, eating, reproducing, and living costs.
+FOOD_ONLY_OVERRIDES = {
+    # JaxLife moves 0.5 units per step for MOVE_COST 0.5 per axis: about 8 energy to cross one 8-unit cell, so
+    # an agent starting with 32 energy starves before it reaches food 3 cells away. Four times the speed at
+    # the same cost per step makes a cell cost about 2 energy, so foraging can pay.
+    "MOVE_SPEED": 2.0,
+    "NUM_BOTS": 0,
+    "AGENT_NUM_VIEW_BOTS": 0,
+    "BOT_STEP_RATIO": 0,  # JaxLife's bot update fails with zero bots, so it must not run
+    "HIT_STRENGTH": 0.0,
+    "HIT_COST": 0.0,
+    "PUSH_SPEED": 0.0,
+    "PUSH_COST": 0.0,
+    "MESSAGE_COST": 0.0,
+    "TERRAIN_MOD_COST": 0.0,
+    "ACT_TERRAIN_ENERGY_GAIN": 0.0,
+    "ACT_TERRAIN_MOVE_COST": 0.0,
+    "ACT_TERRAIN_PUSH_COST": 0.0,
+    "ACT_TERRAIN_MESSSAGE_COST": 0.0,  # sic, JaxLife's key
+    "ACT_TERRAIN_REPRODUCE_COST": 0.0,
+}
+
+
+def food_world_config(food: dict | None = None, **overrides) -> dict:
+    """Config for the food-only world: JaxLife defaults, then FOOD_ONLY_OVERRIDES, then the food settings.
+
+    `overrides` are JaxLife option names (as in jaxlife_config); `food` holds FOOD_* keys for RandomFood.
+    """
+    from evolutionary_neural_networks.world.food import FOOD_DEFAULTS
+
+    config = jaxlife_config(**{"num_bots": 0, **overrides})
+    config.update(FOOD_ONLY_OVERRIDES)
+    config.update(FOOD_DEFAULTS)
+    config.update(food or {})
+    return config

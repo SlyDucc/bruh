@@ -33,3 +33,6 @@ dist/
 build/
 .coverage
 htmlcov/
+
+# Viewer and benchmark output
+runs/

@@ -1,0 +1,115 @@
+"""The "food-v1" benchmark: one agent alone in a small food world, on fixed seeds, with no reproduction.
+
+Each arena is a JaxLife food world with only the agent under test alive. The agent can move and eat but not
+reproduce; nothing new is born. The arena keeps the observation shape of the world the agent evolved in
+(same AGENT_NUM_VIEW_AGENTS, bots, and view range), so its genome fits. Food layout, food spawns, and the
+start position depend only on the seed, so every brain meets the same conditions on the same seed.
+
+All arenas in a batch run in parallel: vmap over arenas, scan over steps.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from evolutionary_neural_networks.world.setup import build_world
+
+BENCHMARK = "food-v1"
+# Fixed for food-v1: the same food density and food value as the default food world (FOOD_DEFAULTS), on a
+# 32 x 32 map. Change these only together with the benchmark name.
+ARENA = {
+    "MAP_SIZE": 32,
+    "FOOD_INITIAL_CELLS": 64,
+    "FOOD_SPAWN_PER_STEP": 1,
+    "FOOD_AMOUNT": 32.0,
+    "FOOD_MAX_PER_CELL": 64.0,
+}
+STEPS = 400
+SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
+REFERENCE_BRAINS = ("random", "still", "greedy")
+ARENA_ACTIONS = ("x_move", "y_move", "eat")
+
+
+def arena_config(source_config: dict) -> dict:
+    """The source world's config with the arena map and food, room for the viewed agents, and no spawning."""
+    if "FOOD_AMOUNT" not in source_config:
+        raise ValueError("food-v1 needs agents from the food world")
+    config = dict(source_config)
+    config.update(ARENA)
+    config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + 1  # one agent under test + empty viewed slots
+    config["MIN_AGENTS"] = 0  # no random agents appear when the agent dies
+    return config
+
+
+@dataclasses.dataclass
+class ArenaResult:
+    """Per-arena results, each an array over arenas."""
+
+    food: np.ndarray  # total food eaten
+    steps_alive: np.ndarray
+    food_first_half: np.ndarray
+    food_second_half: np.ndarray
+    final_energy: np.ndarray
+
+
+class Arena:
+    def __init__(self, source_config: dict, source_types: tuple[str, ...], steps: int = STEPS):
+        self.config = arena_config(source_config)
+        self.steps = steps
+        self.names = tuple(source_types) + tuple(r for r in REFERENCE_BRAINS if r not in source_types)
+        self.world = build_world(
+            self.config, food=True, shares=dict.fromkeys(self.names, 1.0), allowed_actions=ARENA_ACTIONS
+        )
+        self.net = self.world.agent.network
+        self._run = jax.jit(jax.vmap(self._run_one))
+
+    def template(self, rng) -> dict:
+        """A complete genome with freshly initialized parameters for every brain type."""
+        from world.structs import AgentObservation  # JaxLife
+
+        carry = self.net.initialize_carry(rng, (self.config["HSIZE"],))
+        return self.net.init(rng, carry, AgentObservation.dummy_obs(self.config))
+
+    def genome(self, brain: str, template: dict, params: dict | None = None) -> dict:
+        """A genome of type `brain`: the template's parameters, with `params` ({type: params}) swapped in."""
+        merged = {**template["params"], **(params or {})}
+        return {"type": jnp.int32(self.names.index(brain)), "params": merged}
+
+    def _run_one(self, genome, key):
+        ws = self.world.initialize(key)
+        a = ws.agent_states
+        n = a.alive.shape[0]
+        alive = jnp.arange(n) == 0
+        a = a.replace(
+            alive=alive,
+            energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0),
+            genome_params=jax.tree.map(lambda x: jnp.broadcast_to(x, (n, *jnp.shape(x))), genome),
+        )
+        ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
+
+        def body(ws, _):
+            ws, metrics = self.world.step(ws, None)
+            s = ws.agent_states
+            return ws, (metrics["eat_gain"].sum(), s.alive.any(), (s.energy * s.alive).sum())
+
+        _, (food, alive_t, energy_t) = jax.lax.scan(body, ws, None, self.steps)
+        half = self.steps // 2
+        return food.sum(), alive_t.sum(), food[:half].sum(), food[half:].sum(), energy_t[-1]
+
+    def run(self, genomes: list[dict], seeds: list[int], batch: int = 64) -> ArenaResult:
+        """Runs every genome on every seed; results are ordered genome-major (all seeds of genome 0 first)."""
+        jobs = [(g, s) for g in range(len(genomes)) for s in seeds]
+        outs = []
+        for start in range(0, len(jobs), batch):
+            part = jobs[start : start + batch]
+            padded = part + [part[-1]] * (batch - len(part))  # one compiled shape for every batch
+            g_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *(genomes[g] for g, _ in padded))
+            keys = jnp.stack([jax.random.PRNGKey(SEED_OFFSET + s) for _, s in padded])
+            res = jax.device_get(self._run(g_batch, keys))
+            outs.append([np.asarray(r)[: len(part)] for r in res])
+        cols = [np.concatenate([o[i] for o in outs]).astype(np.float64) for i in range(5)]
+        return ArenaResult(*cols)

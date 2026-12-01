@@ -62,6 +62,7 @@ def snapshot_payload(host: dict) -> dict:
             "energy": _round(host["energy"][alive]),
             "age": _round(host["age"][alive], 0),
             "action": _round(host["last_action"][alive]),
+            "type": np.asarray(host["brain_type"])[alive].astype(int).tolist(),
         },
         "bots": {
             "x": _round(host["bot_x"][bot_alive]),

@@ -61,6 +61,10 @@ These choices are not decisions yet:
 - **World:** Food appears at random cells and stays until an agent eats it. Bots, hitting, messages, terrain changes, and weather are off.
 - **Global signal:** `M(t)` is the change in agent energy from the previous step.
 - **Weights:** All weights start at zero. The way to start activity from zero is still open (see the options).
+- **Baseline:** JaxLife's evolved LSTM brain lives in the same world as the Hebbian agents.
+  - Both kinds share one population and compete for the same agent slots. A child has the brain type of its parent, so survival and reproduction decide the share of each kind.
+  - Both kinds see each other and interact through the same observations and actions.
+  - The baseline pays only the normal JaxLife living costs. It pays no energy cost for its size.
 
 ## Options under consideration
 

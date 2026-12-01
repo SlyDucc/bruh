@@ -14,3 +14,8 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added the JaxLife web viewer (`evolutionary_neural_networks.viewer`) and [How to run the JaxLife viewer](how-to/run-the-jaxlife-viewer.md).
 - Added JaxLife patch `0002`: children now copy the genome of the agent that reproduced, and each parameter array gets its own mutation noise. Added map zoom and pan to the viewer.
 - Added papers on connection growth (NEAT, SET, Deep Rewiring, RigL) and credit assignment without backpropagation (GHL, feedback alignment, DFA, e-prop) to the reference list. Added the masked-connection idea, the current leaning for the first experiment, and GHL-based options to draft ADR `0003`.
+- Recorded the baseline in draft ADR `0003`: evolved JaxLife LSTM agents share one population with the Hebbian agents, compete for the same slots, and pay no size cost.
+- Added the food-only world (random food that stays in place), a population that mixes brain types (JaxLife's LSTM and a placeholder MLP), and reference brains (random, still, greedy).
+- Added JaxLife patch `0003`: per-agent food and death data in the step metrics, and a terrain view that wraps around the map edges.
+- Set the food world's movement to 4 times JaxLife's speed at the same cost per step, and food items to 32 energy, so that foraging can pay.
+- Added run metrics for each brain type, run logs, population snapshots, and the food-v1 benchmark. See [How to measure agent performance](how-to/measure-agent-performance.md).
