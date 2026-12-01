@@ -31,7 +31,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--benchmark",
         default="food-v1",
-        help="arena: food-v1, patch-v1/v2, water-v1/v2, cue-v1 (food/poison reversal), or flip-v1 (motor axis flip)",
+        help="arena: food/patch/water/cue/cue-mild/cue-rand/flip (-v1, -v2, or -64)",
     )
     p.add_argument("--population", type=int, default=256, help="genomes in each generation")
     p.add_argument("--elites", type=int, default=32, help="best genomes kept unchanged as the parents")

@@ -135,6 +135,7 @@ FOOD_DEFAULTS = {
     "WATER_RADIUS": 3.0,  # the mean radius of a lake, in cells
     # Two-cue food vs poison (world/food.py, world/setup.py). Off by default so existing worlds act as before.
     "FOOD_CUES": False,  # True: two item types (+1 and -1 in Hebbian view); one is food, one is poison
+    "FOOD_CUE_RANDOM": False,  # True: per-episode random item colours in [-1, -0.25] U [0.25, 1], >= 0.5 apart
     "FOOD_CUE_FLIP_EVERY": 0.0,  # 0: polarity stays for the whole run; T > 0: swaps every T steps
     "FOOD_POISON_RATIO": 1.0,  # energy lost per unit of poison eaten, as a multiple of eat_gain
     # Sensorimotor movement-axis flip (world/food.py, world/setup.py). Off by default.

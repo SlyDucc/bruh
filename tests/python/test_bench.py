@@ -218,3 +218,21 @@ def test_bench_save_genomes_needs_snapshot() -> None:
     from evolutionary_neural_networks.bench.__main__ import main
 
     assert main(["--save-genomes", "3"]) == 2
+
+
+def test_cue_rand_benchmarks_and_forager_adapts() -> None:
+    """cue-rand-v1/64 use random colours with mild poison and no mid-life swap; forager beats greedy from obs alone."""
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS, Arena, food_spawned
+
+    for name, size in (("cue-rand-v1", 32), ("cue-rand-64", 64)):
+        b = BENCHMARKS[name]
+        assert b["MAP_SIZE"] == size and b["FOOD_CUES"] and b["FOOD_CUE_RANDOM"]
+        assert b["FOOD_POISON_RATIO"] == 0.25 and b["FOOD_CUE_FLIP_EVERY"] == 0.0
+    assert food_spawned(BENCHMARKS["cue-rand-v1"], 400) == 14848.0
+    assert food_spawned(BENCHMARKS["cue-rand-64"], 400) == 59392.0
+
+    arena = Arena(food_world_config(num_agents=16, map_size=32), ("hebbian",), steps=150, benchmark="cue-rand-v1")
+    tpl = arena.template(jax.random.PRNGKey(0))
+    gs = [arena.genome(n, tpl) for n in ("greedy", "forager")]
+    food = arena.run(gs, seeds=[0, 1, 2, 3], batch=8).food.reshape(2, 4).mean(axis=1)
+    assert food[1] > food[0] * 1.5  # forager discovers the edible colour from obs alone and beats greedy

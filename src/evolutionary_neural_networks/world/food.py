@@ -23,9 +23,10 @@ state with no water (an older snapshot) gets its lakes on the first step with wa
 
 The centers live in `base_terrain.bits` (JaxLife's weather maps use the base terrain; this map has no weather):
 row 0 holds x0, y0, x1, y1, ..., and cell [1, 0] is 1 once the centers are set. Row 2 holds per-episode hidden
-rules when enabled: [2, 0] is the food/poison cue polarity (+1 or -1 for FOOD_CUES), and [2, 1..3] hold the
-movement-axis flip signs (sx, sy) and initialized flag for MOTOR_FLIP. So the world state keeps its structure,
-and older snapshots or configs without these keys act as before.
+rules when enabled: [2, 0] is the food/poison cue polarity (+1 or -1 for FOOD_CUES), [2, 1..3] hold the
+movement-axis flip signs (sx, sy) and initialized flag for MOTOR_FLIP, and [2, 4..6] hold the encoded colours
+(eg_A, eg_B) and initialized flag for FOOD_CUE_RANDOM. So the world state keeps its structure, and older
+snapshots or configs without these keys act as before.
 """
 
 from __future__ import annotations
@@ -40,6 +41,9 @@ CANDIDATES = 64  # random cells tried when a patch center needs a place far enou
 LAKE_DISCS = 4  # discs in one lake: one at the center, the others up to one radius away
 CUE_TYPE_A = 1.0  # stored in terrain.energy_gain (clipped to [0, 2]); HebbianBrain maps Type A -> +food
 CUE_TYPE_B = 2.0  # stored in terrain.energy_gain; HebbianBrain maps Type B -> -food
+CUE_RAND_MIN_ABS = 0.25  # keep random cue colours away from 0 so colour * amount never hides food in Hebbian view
+CUE_RAND_MIN_GAP = 0.5  # minimum |c_A - c_B| separation between the two random cue colours
+CUE_RAND_CANDIDATES = 32  # candidate colour pairs tried per episode
 
 
 class RandomFood:
@@ -67,6 +71,7 @@ class RandomFood:
         if self.lakes < 0 or (self.lakes and self.lake_radius <= 0):
             raise ValueError("WATER_BODIES must be 0 or more, and WATER_RADIUS more than 0")
         self.cues = bool(config.get("FOOD_CUES", False))
+        self.cue_random = bool(config.get("FOOD_CUE_RANDOM", False))
         self.cue_flip_every = int(config.get("FOOD_CUE_FLIP_EVERY", 0))
         if self.cue_flip_every < 0:
             raise ValueError("FOOD_CUE_FLIP_EVERY must be 0 or more")
@@ -132,8 +137,17 @@ class RandomFood:
         cue_map = jnp.where(hit, cue_val, cue_map)
         return energy, cue_map
 
-    def _spawn_cued(self, energy: jnp.ndarray, cue_map: jnp.ndarray, rng, count: int, centers=None):
-        """Spawns `count` items split evenly between Type A (1.0) and Type B (2.0), symmetric in collision order."""
+    def _spawn_cued(
+        self,
+        energy: jnp.ndarray,
+        cue_map: jnp.ndarray,
+        rng,
+        count: int,
+        centers=None,
+        cue_a: float | jnp.ndarray = CUE_TYPE_A,
+        cue_b: float | jnp.ndarray = CUE_TYPE_B,
+    ):
+        """Spawns `count` items split evenly between Type A and Type B, symmetric in collision order."""
         if count <= 0:
             return energy, cue_map
         half = count // 2
@@ -143,23 +157,38 @@ class RandomFood:
         if half > 0:
             xa, ya = self._sample_cells(ra, half, centers)
             xb, yb = self._sample_cells(rb, half, centers)
-            e1, c1 = self._apply_cue_batch(
-                *self._apply_cue_batch(energy, cue_map, xa, ya, CUE_TYPE_A), xb, yb, CUE_TYPE_B
-            )
-            e2, c2 = self._apply_cue_batch(
-                *self._apply_cue_batch(energy, cue_map, xb, yb, CUE_TYPE_B), xa, ya, CUE_TYPE_A
-            )
+            e1, c1 = self._apply_cue_batch(*self._apply_cue_batch(energy, cue_map, xa, ya, cue_a), xb, yb, cue_b)
+            e2, c2 = self._apply_cue_batch(*self._apply_cue_batch(energy, cue_map, xb, yb, cue_b), xa, ya, cue_a)
             energy, cue_map = jnp.where(a_first, e1, e2), jnp.where(a_first, c1, c2)
         if rem > 0:
             r_cell, r_type = jax.random.split(r_rem)
             xr, yr = self._sample_cells(r_cell, rem, centers)
-            cue_val = jnp.where(jax.random.bernoulli(r_type), CUE_TYPE_A, CUE_TYPE_B)
+            cue_val = jnp.where(jax.random.bernoulli(r_type), cue_a, cue_b)
             energy, cue_map = self._apply_cue_batch(energy, cue_map, xr, yr, cue_val)
         return energy, cue_map
 
     @staticmethod
+    def _sample_cue_colours(rng) -> tuple[jnp.ndarray, jnp.ndarray]:
+        """Draws (c_A, c_B) uniformly in [-1, -0.25] U [0.25, 1] with |c_A - c_B| >= 0.5, encoded in [0.5, 1.5]."""
+        ra, rb = jax.random.split(rng)
+        span = 1.0 - CUE_RAND_MIN_ABS
+        ua = jax.random.uniform(ra, (CUE_RAND_CANDIDATES,), minval=-span, maxval=span)
+        ub = jax.random.uniform(rb, (CUE_RAND_CANDIDATES,), minval=-span, maxval=span)
+        ca = jnp.where(ua >= 0.0, ua + CUE_RAND_MIN_ABS, ua - CUE_RAND_MIN_ABS)
+        cb = jnp.where(ub >= 0.0, ub + CUE_RAND_MIN_ABS, ub - CUE_RAND_MIN_ABS)
+        gap = jnp.abs(ca - cb)
+        ok = gap >= CUE_RAND_MIN_GAP
+        pick = jnp.where(ok.any(), jnp.argmax(ok), jnp.argmax(gap))
+        return 1.0 + 0.5 * ca[pick], 1.0 + 0.5 * cb[pick]
+
+    @staticmethod
     def _store_cue_polarity(base: TerrainState, polarity: jnp.ndarray) -> TerrainState:
         return base.replace(bits=base.bits.at[2, 0].set(polarity.astype(base.bits.dtype)))
+
+    @staticmethod
+    def _store_cue_colours(base: TerrainState, cue_a: jnp.ndarray, cue_b: jnp.ndarray) -> TerrainState:
+        bits = base.bits.at[2, 4].set(cue_a.astype(base.bits.dtype)).at[2, 5].set(cue_b.astype(base.bits.dtype))
+        return base.replace(bits=bits.at[2, 6].set(1.0))
 
     @staticmethod
     def _store_motor_flip(base: TerrainState, sx: jnp.ndarray, sy: jnp.ndarray) -> TerrainState:
@@ -212,17 +241,23 @@ class RandomFood:
         empty = jnp.zeros(shape, jnp.float32)
         rng, rng_w = jax.random.split(rng) if self.lakes else (rng, None)
         rng, rng_cue = jax.random.split(rng) if self.cues else (rng, None)
+        rng, rng_col = jax.random.split(rng) if (self.cues and self.cue_random) else (rng, None)
         rng, rng_flip = jax.random.split(rng) if self.motor_flip else (rng, None)
+        cue_a, cue_b = (
+            self._sample_cue_colours(rng_col) if (self.cues and self.cue_random) else (CUE_TYPE_A, CUE_TYPE_B)
+        )
         cue_map = empty
         if self.patches:
             rng_c, rng_f = jax.random.split(rng)
             centers = self._random_centers(rng_c)
             if self.cues:
-                energy, cue_map = self._spawn_cued(empty, empty, rng_f, self.config["FOOD_INITIAL_CELLS"], centers)
+                energy, cue_map = self._spawn_cued(
+                    empty, empty, rng_f, self.config["FOOD_INITIAL_CELLS"], centers, cue_a, cue_b
+                )
             else:
                 energy = self._spawn_in_patches(empty, rng_f, self.config["FOOD_INITIAL_CELLS"], centers)
         elif self.cues:
-            energy, cue_map = self._spawn_cued(empty, empty, rng, self.config["FOOD_INITIAL_CELLS"])
+            energy, cue_map = self._spawn_cued(empty, empty, rng, self.config["FOOD_INITIAL_CELLS"], None, cue_a, cue_b)
         else:
             energy = self._spawn(empty, rng, self.config["FOOD_INITIAL_CELLS"])
         if self.lakes:
@@ -251,6 +286,8 @@ class RandomFood:
         if self.cues:
             pol = jnp.where(jax.random.bernoulli(rng_cue), 1.0, -1.0)
             base = self._store_cue_polarity(base, pol)
+            if self.cue_random:
+                base = self._store_cue_colours(base, cue_a, cue_b)
         if self.motor_flip:
             rx, ry = jax.random.split(rng_flip)
             sx = jnp.where(jax.random.bernoulli(rx), 1.0, -1.0)
@@ -259,7 +296,7 @@ class RandomFood:
         return terrain, base, terrain
 
     def _update_rules(self, base: TerrainState, t, rng) -> TerrainState:
-        """Updates cue polarity and motor-flip signs in `base.bits` row 2 (only when enabled)."""
+        """Updates cue polarity, random colours, and motor-flip signs in `base.bits` row 2 (only when enabled)."""
         if self.cues:
             rng, rc = jax.random.split(rng)
             fresh = jnp.where(jax.random.bernoulli(rc), 1.0, -1.0)
@@ -267,6 +304,12 @@ class RandomFood:
             if self.cue_flip_every > 0:
                 pol = jnp.where(((t + 1) % self.cue_flip_every) == 0, -pol, pol)
             base = self._store_cue_polarity(base, pol)
+            if self.cue_random:
+                rng, rcol = jax.random.split(rng)
+                fa, fb = self._sample_cue_colours(rcol)
+                ca = jnp.where(base.bits[2, 6] > 0.0, base.bits[2, 4], fa)
+                cb = jnp.where(base.bits[2, 6] > 0.0, base.bits[2, 5], fb)
+                base = self._store_cue_colours(base, ca, cb)
         if self.motor_flip:
             rx, ry = jax.random.split(rng)
             fx = jnp.where(jax.random.bernoulli(rx), 1.0, -1.0)
@@ -307,9 +350,14 @@ class RandomFood:
         if self.cues or self.motor_flip:
             rng, rng_rule = jax.random.split(rng)
             base = self._update_rules(base, getattr(world_state, "t", 0), rng_rule)
+        cue_a, cue_b = (
+            (base.bits[2, 4], base.bits[2, 5]) if (self.cues and self.cue_random) else (CUE_TYPE_A, CUE_TYPE_B)
+        )
         if not self.patches:
             if self.cues:
-                energy, cue_map = self._spawn_cued(energy, cue_map, rng, self.config["FOOD_SPAWN_PER_STEP"])
+                energy, cue_map = self._spawn_cued(
+                    energy, cue_map, rng, self.config["FOOD_SPAWN_PER_STEP"], None, cue_a, cue_b
+                )
                 energy = self._dry(energy, terrain)
                 cue_map = jnp.where(energy > 1e-3, cue_map, 0.0)
                 return terrain.replace(energy_amt=energy, energy_gain=cue_map), base, world_state.noise_angles
@@ -321,7 +369,9 @@ class RandomFood:
             jump = jax.random.uniform(rng_jump, (self.patches,)) < 1.0 / self.move_every
             centers = self._move(rng_where, centers, jump)
         if self.cues:
-            energy, cue_map = self._spawn_cued(energy, cue_map, rng_food, self.config["FOOD_SPAWN_PER_STEP"], centers)
+            energy, cue_map = self._spawn_cued(
+                energy, cue_map, rng_food, self.config["FOOD_SPAWN_PER_STEP"], centers, cue_a, cue_b
+            )
             energy = self._dry(energy, terrain)
             cue_map = jnp.where(energy > 1e-3, cue_map, 0.0)
             return (

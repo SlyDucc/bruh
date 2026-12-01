@@ -68,9 +68,15 @@ def water_grid(obs, config: dict) -> jnp.ndarray:
 
 
 def cue_grid(obs, config: dict) -> jnp.ndarray:
-    """+1 for Type A (energy_gain ~ 1), -1 for Type B (energy_gain ~ 2), 0 for empty, as [dy, dx]."""
+    """Item cue colour in [-1, 1] (0 for empty), as [dy, dx], decoded from terrain.energy_gain.
+
+    Fixed-cue worlds (FOOD_CUE_RANDOM False) map 1.0 -> +1 (Type A) and 2.0 -> -1 (Type B).
+    Random-cue worlds encode c in [-1, 1] as 1.0 + 0.5 * c in [0.5, 1.5] (0.0 = empty).
+    """
     side = 2 * config["TERRAIN_VIEW_RANGE"] + 1
     eg = obs.grid.reshape(side, TERRAIN_FIELDS, side)[:, 3, :]
+    if config.get("FOOD_CUE_RANDOM"):
+        return jnp.where(eg >= 0.25, 2.0 * (eg - 1.0), 0.0)
     return jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
 
 
@@ -112,6 +118,10 @@ class ForagerBrain(_NoParams):
     def initialize_carry(rng, input_shape):
         return {
             "cue": jnp.asarray(1.0, jnp.float32),
+            "good_cue": jnp.asarray(99.0, jnp.float32),
+            "bad_cue": jnp.asarray(99.0, jnp.float32),
+            "last_cell_cue": jnp.asarray(0.0, jnp.float32),
+            "last_cell_food": jnp.asarray(0.0, jnp.float32),
             "sx": jnp.asarray(1.0, jnp.float32),
             "sy": jnp.asarray(1.0, jnp.float32),
             "hx": jnp.asarray(1.0, jnp.float32),
@@ -135,13 +145,48 @@ class ForagerBrain(_NoParams):
         started = carry["started"] > 0.5
 
         cue = carry["cue"]
+        good_cue, bad_cue = carry["good_cue"], carry["bad_cue"]
+        cell_cue = jnp.asarray(0.0, jnp.float32)
         if self.config.get("FOOD_CUES"):
             last_ate = obs.self[4 + 3] > 0.5  # Action.to_repr index 3 is eat
-            poisoned = started & last_ate & ((energy - carry["last_energy"]) < -3.0)
-            cue = jnp.where(poisoned, -cue, cue)
             cgrid = cue_grid(obs, self.config)
-            target_food = jnp.where(cgrid * cue > 0.0, food, 0.0)
-            eat_now = (cgrid[r, r] * cue) > 0.0
+            cell_cue = cgrid[r, r]
+            if self.config.get("FOOD_CUE_RANDOM"):
+                age = jnp.exp(obs.self[1])
+                base_cost = (
+                    float(self.config["LIFE_COST"])
+                    + age / float(self.config["AGE_COST"])
+                    + float(self.config["EAT_COST"])
+                    + float(self.config["MOVE_COST"])
+                )
+                d_e = energy - carry["last_energy"]
+                tasted = started & last_ate & (carry["last_cell_food"] > 4.0)
+                ate_good = (d_e + base_cost) > 0.5 * float(self.config["EAT_RATE"]) * carry["last_cell_food"]
+                lc = carry["last_cell_cue"]
+                good_cue = jnp.where(
+                    tasted & ate_good,
+                    lc,
+                    jnp.where(tasted & (~ate_good) & (jnp.abs(good_cue - lc) < 0.15), 99.0, good_cue),
+                )
+                bad_cue = jnp.where(
+                    tasted & (~ate_good),
+                    lc,
+                    jnp.where(tasted & ate_good & (jnp.abs(bad_cue - lc) < 0.15), 99.0, bad_cue),
+                )
+                know_good = good_cue < 10.0
+                know_bad = bad_cue < 10.0
+                edible_mask = jnp.where(
+                    know_good,
+                    jnp.abs(cgrid - good_cue) < 0.15,
+                    jnp.where(know_bad, jnp.abs(cgrid - bad_cue) >= 0.15, jnp.ones_like(cgrid, dtype=bool)),
+                )
+                target_food = jnp.where(edible_mask & (food > 0.5), food, 0.0)
+                eat_now = edible_mask[r, r] & (food[r, r] > 0.5)
+            else:
+                poisoned = started & last_ate & ((energy - carry["last_energy"]) < -3.0)
+                cue = jnp.where(poisoned, -cue, cue)
+                target_food = jnp.where(cgrid * cue > 0.0, food, 0.0)
+                eat_now = (cgrid[r, r] * cue) > 0.0
         else:
             target_food = food
             eat_now = jnp.asarray(True)
@@ -214,6 +259,10 @@ class ForagerBrain(_NoParams):
         logits = logits.at[3].set(jnp.where(eat_now, 1.0, -1.0))
         new_carry = {
             "cue": cue,
+            "good_cue": good_cue,
+            "bad_cue": bad_cue,
+            "last_cell_cue": cell_cue,
+            "last_cell_food": food[r, r],
             "sx": sx,
             "sy": sy,
             "hx": hx,

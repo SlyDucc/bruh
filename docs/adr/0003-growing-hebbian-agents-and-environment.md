@@ -478,6 +478,42 @@ Both benchmarks separate adaptive agents from static solvers. The 917-food `food
 - **Oja term:** after each step, each weight into neuron i shrinks by `eta F_i post_i^2` times its size. Evolution sets `F_i` for each neuron, and fresh genomes start with `F = 0.1`. Weights of active neurons cannot grow to the clip, and a weight that is no longer reinforced fades. The term does not depend on `M(t)`. Older genomes get `F = 0`, which turns it off. A check on `patch-v2` gave the same food as before for the genomes of `runs/best-patch2-from-patch1-600`.
 - **Mild poison:** `cue-mild-v1` and `cue-mild-64` are `cue-v1` and `cue-64` with `FOOD_POISON_RATIO` 0.25. A poison bite costs a quarter of the energy that the item shows. On 32 seeds, greedy eats 148 food on `cue-mild-v1` and 69 on `cue-v1`. The forager eats 859 and 1,272. It finds poison from a drop in energy, so it reacts later when poison is mild.
 
+### Rule-flip arena runs and ablations (2026-12-01)
+
+Direct arena selection (`es`, mutation size 0.03) ran on `cue-v1`, `flip-v1`, `cue-64`, and `flip-64` (held-out seeds `0..31`, top 8 genomes):
+
+| Run | Arena | Gens | Top 8 food (share) | Learning off | `forager` |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| `es-cue-fresh-20261201-1509` | `cue-v1` | 600 | 20.9 (0.1%) | 12.3 | 1,271.9 |
+| `es-cue-from-patch1-20261201-1509` | `cue-v1` | 600 | 33.7 (0.2%) | 29.5 | 1,271.9 |
+| `es-flip-fresh-20261201-1530` | `flip-v1` | 600 | 51.3 (0.3%) | 50.1 | 1,353.5 |
+| `es-flip-from-patch1-20261201-1531` | `flip-v1` | 600 | 99.3 (0.7%) | 75.4 | 1,353.5 |
+| `es-cue64-from-food-20261201-1556` | `cue-64` | 400 | 81.6 (0.1%) | 63.3 | 1,347.7 |
+| `es-flip64-from-food-20261201-1556` | `flip-64` | 400 | 214.3 (0.4%) | 171.8 | 1,417.2 |
+
+- **None of the six runs evolved online rule adaptation.** Even warm-starting from the 917-food `food-v1` solver (`best-es-fresh-810`) stalled flat.
+- **Per-rule breakdown:** `cue-from-patch1` eats only on `+1` seeds (49.6 vs 7.3 on `-1`) and dies after the step-200 flip (`0.1` in half 2). `flip-from-patch1` is a static one-axis forager: it scores 141.9 and 160.8 when `sx = +1`, and 12.2 and 13.0 when `sx = -1`. `flip-fresh` found the mirror one-axis tactic (`sy = -1`: 65.4 and 83.9 vs 19.3 and 25.1).
+- **Ablations confirm no contingent plasticity:** on `flip-v1` (`es-flip-from-patch1`), cross-seed transplanted weights at `t = 50` match live learning (95.7 vs 99.3, `cos(dw2) = +0.95..+0.99`). On `cue-64`, `decay_only` matches live learning (75.7 vs 81.6, `cos(dw1) = +0.99..+1.00`). On `flip-64`, `learning_off_noise_off` matches live learning (199.6 vs 214.3, `-14.7 +/- 25.9`). Leaky memory (`retain`) accounts for the real drop in all three runs.
+
+### Random-appearance cue arenas: cue-rand-v1 and cue-rand-64 (2026-12-01)
+
+`FOOD_CUE_RANDOM` (`world/food.py`, `world/setup.py`) gives each episode two fresh item colours `c_A` and `c_B` so no fixed appearance carries across lives.
+
+- **Design:** each episode draws `c_A, c_B` uniformly from `[-1, -0.25] U [0.25, 1]` with `|c_A - c_B| >= 0.5`. Keeping `|c| >= 0.25` prevents near-zero colours from hiding food in the single-channel Hebbian input (`colour * amount / food_max`, still 83 inputs). Because JaxLife clips `terrain.energy_gain` to `[0, 2]`, occupied cells store `1.0 + 0.5 * c` in `[0.5, 1.5]` (empty is `0.0`), and `cue_grid` decodes it back to `[-1, 1]`. Hidden colours and polarity live in `base_terrain.bits` row 2 (columns 0 and 4 to 6), unobservable in `obs`.
+- **Benchmarks:** `cue-rand-v1` (32 by 32) and `cue-rand-64` (64 by 64) use mild poison (`FOOD_POISON_RATIO` 0.25) and no mid-life swap (`FOOD_CUE_FLIP_EVERY` 0). `ForagerBrain` tastes one item, infers from its energy change whether that colour is food or poison, and locks onto the edible colour from `obs` alone.
+
+Baseline scores on 32 seeds `0..31` (top 8 genomes for evolved checkpoints):
+
+| Brain | `cue-rand-v1` food (share, alive) | `cue-rand-64` food (share, alive) |
+| :--- | ---: | ---: |
+| `random` | 13.2 (0.1%, 50) | 7.9 (0.0%, 44) |
+| `greedy` | 132.3 (0.9%, 159) | 111.2 (0.2%, 135) |
+| `forager` | 1,318.9 (8.9%, 400) | 1,344.2 (2.3%, 400) |
+| `best-es-fresh-810` (on / off) | 70.2 / 75.5 (0.5% / 0.5%, 69) | 27.9 / 22.6 (0.0% / 0.0%, 49) |
+| `best-patch-fresh-600` (on / off) | 15.3 / 17.6 (0.1% / 0.1%, 37) | 12.7 / 11.6 (0.0% / 0.0%, 35) |
+| `best-patch2-fresh-600` (on / off) | 14.5 / 14.1 (0.1% / 0.1%, 41) | 8.9 / 9.7 (0.0% / 0.0%, 36) |
+| `best-patch2-from-patch1-600` (on / off) | 25.1 / 21.3 (0.2% / 0.1%, 44) | 20.2 / 18.7 (0.0% / 0.0%, 42) |
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.

@@ -117,6 +117,7 @@ BENCHMARKS = {
         "FOOD_PATCHES": 0,
         "WATER_BODIES": 0,
         "FOOD_CUES": True,
+        "FOOD_CUE_RANDOM": False,
         "FOOD_CUE_FLIP_EVERY": 200.0,
         "FOOD_POISON_RATIO": 1.0,
         "MOTOR_FLIP": False,
@@ -144,7 +145,14 @@ def _on_a_64_map(name: str) -> dict:
     rule key is set, so nothing comes in from the source world.
     """
     small = BENCHMARKS[name]
-    big = {"FOOD_PATCH_MIN_DISTANCE": 0.0, "FOOD_CUES": False, "MOTOR_FLIP": False, **small, "MAP_SIZE": 64}
+    big = {
+        "FOOD_PATCH_MIN_DISTANCE": 0.0,
+        "FOOD_CUES": False,
+        "FOOD_CUE_RANDOM": False,
+        "MOTOR_FLIP": False,
+        **small,
+        "MAP_SIZE": 64,
+    }
     for key in ("FOOD_INITIAL_CELLS", "FOOD_SPAWN_PER_STEP", "FOOD_PATCHES", "WATER_BODIES"):
         big[key] = small.get(key, 0) * 4
     if big["FOOD_PATCHES"]:
@@ -163,6 +171,16 @@ for _small, _big in (("food-v1", "food-64"), ("patch-v2", "patch-64"), ("water-v
 # step before cue-v1).
 BENCHMARKS["cue-mild-v1"] = {**BENCHMARKS["cue-v1"], "FOOD_POISON_RATIO": 0.25}
 BENCHMARKS["cue-mild-64"] = _on_a_64_map("cue-mild-v1")
+
+# Random-appearance cue arena: each life draws two random colours in [-1, -0.25] U [0.25, 1] at least 0.5 apart
+# (away from 0 so colour * amount never hides food in the 83-input Hebbian view); one is food and one is mild
+# poison (FOOD_POISON_RATIO 0.25), chosen 50/50 per life with no mid-life swap.
+BENCHMARKS["cue-rand-v1"] = {
+    **BENCHMARKS["cue-mild-v1"],
+    "FOOD_CUE_RANDOM": True,
+    "FOOD_CUE_FLIP_EVERY": 0.0,
+}
+BENCHMARKS["cue-rand-64"] = _on_a_64_map("cue-rand-v1")
 
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
@@ -190,6 +208,7 @@ def arena_config(source_config: dict, benchmark: str = BENCHMARK) -> dict:
     if "FOOD_AMOUNT" not in source_config:
         raise ValueError(f"{benchmark} needs agents from the food world")
     config = dict(source_config)
+    config["FOOD_CUE_RANDOM"] = False
     config.update(BENCHMARKS[benchmark])
     config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + 1  # one agent under test + empty viewed slots
     config["MIN_AGENTS"] = 0  # no random agents appear when the agent dies

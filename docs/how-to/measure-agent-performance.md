@@ -94,6 +94,7 @@ The benchmark does these steps:
 - `water-v1` and `water-v2`: `patch-v1` and `patch-v2` with 3 lakes of mean radius 3 cells. Agents cannot enter lakes and must go around them.
 - `cue-v1`: equal Type A (`+food`) and Type B (`-food`) items (128 initial, 2 for each step). Each seed picks 50/50 which type is food (`+32`) and which is poison (`-1x` eaten energy), and swaps them at step 200. Blind `greedy` eats poison; `forager` adapts after one poison bite.
 - `cue-mild-v1` and `cue-mild-64`: `cue-v1` and `cue-64` with mild poison. A poison bite costs a quarter of the energy that the item shows. A mistake does not kill the agent, so evolution can find small gains first.
+- `cue-rand-v1` and `cue-rand-64`: random-appearance cue arenas with mild poison and no mid-life swap. Each episode draws two colours in `[-1, -0.25] U [0.25, 1]` at least `0.5` apart and assigns one to food and one to poison. `forager` tastes one item and adapts from observations alone.
 - `food-64`, `patch-64`, `water-64`, `cue-64`, and `flip-64`: `food-v1`, `patch-v2`, `water-v2`, `cue-v1`, and `flip-v1` on a 64 by 64 map, the size of the open world. They have the same food density: 4 times the food, patches, and lakes on 4 times the area. Patch centers stay at least 12 cells apart. A 64 by 64 arena takes about 2 to 3 times as long as a 32 by 32 arena.
 - `flip-v1`: `food-v1` with random per-episode movement signs `(sx, sy)` in `{-1, +1}^2`, negated at step 200. Blind `greedy` moves away from food on flipped axes; `forager` adapts in one step.
 

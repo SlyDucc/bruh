@@ -372,3 +372,34 @@ def test_hebbian_inputs_encode_cues_as_plus_and_minus() -> None:
     assert len(inp) == side * side + 2
     assert grid[r, r + 1] == pytest.approx(0.5) and grid[r, r - 1] == pytest.approx(-0.5)
     assert grid[r, r] == 0.0
+
+
+def test_hebbian_inputs_encode_random_cue_colours() -> None:
+    """With FOOD_CUE_RANDOM, cells enter as colour * food / food_max and keep the 83-input shape."""
+    config = food_world_config(
+        food={"FOOD_CUES": True, "FOOD_CUE_RANDOM": True, "FOOD_PATCHES": 0}, num_agents=16, map_size=16, seed=0
+    )
+    world = build_world(config, food=True, shares={"hebbian": 1.0})
+    ws = world.initialize(jax.random.PRNGKey(0))
+    c = world.agent.config
+    a = jax.tree.map(lambda x: x[0], ws.agent_states)
+    cx, cy = int(a.pos_x // c["CELL_SIZE"]), int(a.pos_y // c["CELL_SIZE"])
+    c_a, c_b = 0.8, -0.4
+    e = jnp.zeros_like(ws.terrain.energy_amt).at[(cx + 1) % 16, cy].set(32.0).at[(cx - 1) % 16, cy].set(32.0)
+    g = (
+        jnp.zeros_like(ws.terrain.energy_gain)
+        .at[(cx + 1) % 16, cy]
+        .set(1.0 + 0.5 * c_a)
+        .at[(cx - 1) % 16, cy]
+        .set(1.0 + 0.5 * c_b)
+    )
+    ws2 = ws.replace(terrain=ws.terrain.replace(energy_amt=e, energy_gain=g))
+    obs, _ = world.agent.collect_obs(a, 0, ws2)
+    inp = np.asarray(world.agent.network.brains["hebbian"].inputs(obs))
+    r = c["TERRAIN_VIEW_RANGE"]
+    side = 2 * r + 1
+    grid = inp[: side * side].reshape(side, side)
+    assert len(inp) == side * side + 2
+    assert grid[r, r + 1] == pytest.approx(0.5 * c_a, abs=1e-5)
+    assert grid[r, r - 1] == pytest.approx(0.5 * c_b, abs=1e-5)
+    assert grid[r, r] == 0.0

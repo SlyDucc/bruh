@@ -43,6 +43,7 @@ from evolutionary_neural_networks.brains.hebbian import (
     W_MAX,
     HebbianBrain,
     _eligibility,
+    _oja_shrink,
     _rule,
     learning_off,
 )
@@ -83,6 +84,14 @@ def _no_noise(params: dict) -> dict:
     for layer in ("l1", "l2"):
         if layer in out and "log_noise" in out[layer]:
             out[layer] = {**out[layer], "log_noise": jnp.full_like(out[layer]["log_noise"], -jnp.inf)}
+    return out
+
+
+def _no_oja(params: dict) -> dict:
+    out = dict(params)
+    for layer in ("l1", "l2", "lr"):
+        if layer in out and "oja" in out[layer]:
+            out[layer] = {**out[layer], "oja": jnp.zeros_like(out[layer]["oja"])}
     return out
 
 
@@ -137,6 +146,10 @@ class _ControlledHebbian(HebbianBrain):
         h = retain * h_prev + (1.0 - retain) * jnp.tanh(w1 @ x + wr @ h_prev + n1)
         n2 = noise2 * jax.random.normal(k2, (self.n_out,))
         y = jnp.tanh(w2 @ h + n2)
+
+        w1 = w1 * _oja_shrink(genome["l1"], eta1, h)
+        w2 = w2 * _oja_shrink(genome["l2"], eta2, y)
+        wr = wr * _oja_shrink(genome["lr"], etar, h)
 
         e1 = trace1 * carry["e1"] + _eligibility(abcde1, x, h, n1)
         e2 = trace2 * carry["e2"] + _eligibility(abcde2, h, y, n2)
@@ -368,6 +381,7 @@ def main(argv=None) -> int:
         "only_lr": _freeze_layers(top, ("l1", "l2")),
         "no_lr": _freeze_layers(top, ("lr",)),
         "decay_only_M0": _freeze_layers(top, ("l1", "l2", "lr"), keep_decay=True),
+        "oja_off": _no_oja(top),
         "noise_off": _no_noise(top),
         "learning_off_noise_off": _no_noise(learning_off(top)),
     }

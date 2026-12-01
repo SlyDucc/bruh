@@ -207,13 +207,15 @@ def water_blocks_movement(agent, config: dict) -> None:
 def cue_poison_rules(agent, config: dict) -> None:
     """Wraps agent.act for FOOD_CUES worlds: eating a poison cell removes energy instead of adding it.
 
-    Cell cue type lives in terrain.energy_gain (1.0 = Type A -> +1, 2.0 = Type B -> -1), and the current
-    episode polarity lives in base_terrain.bits[2, 0] (+1: Type A is food; -1: Type B is food). On a poison
-    cell, JaxLife's +eat_gain is replaced with -FOOD_POISON_RATIO * eat_gain, and reported eat_gain is 0.
+    With FOOD_CUE_RANDOM False, terrain.energy_gain holds 1.0 (Type A) or 2.0 (Type B). With FOOD_CUE_RANDOM
+    True, terrain.energy_gain holds the encoded per-episode colours eg_A, eg_B in [0.5, 1.5] (stored in
+    base_terrain.bits[2, 4..5]). Episode polarity lives in base_terrain.bits[2, 0] (+1: Type A is food; -1:
+    Type B is food). On a poison cell, +eat_gain becomes -FOOD_POISON_RATIO * eat_gain, and eat_gain is 0.
     """
     poison_ratio = float(config.get("FOOD_POISON_RATIO", 1.0))
     if poison_ratio < 0:
         raise ValueError(f"FOOD_POISON_RATIO must be 0 or more, not {poison_ratio}")
+    cue_random = bool(config.get("FOOD_CUE_RANDOM", False))
     cell, size = config["CELL_SIZE"], config["MAP_SIZE"]
     act = agent.act
 
@@ -222,7 +224,14 @@ def cue_poison_rules(agent, config: dict) -> None:
         gx = (own_state.pos_x // cell).astype(jnp.int32) % size
         gy = (own_state.pos_y // cell).astype(jnp.int32) % size
         eg = world_state.terrain.energy_gain[gx, gy]
-        cell_cue = jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
+        if cue_random:
+            eg_a = world_state.base_terrain.bits[2, 4]
+            eg_b = world_state.base_terrain.bits[2, 5]
+            has_item = eg >= 0.25
+            is_a = jnp.abs(eg - eg_a) <= jnp.abs(eg - eg_b)
+            cell_cue = jnp.where(has_item, jnp.where(is_a, 1.0, -1.0), 0.0)
+        else:
+            cell_cue = jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
         polarity = world_state.base_terrain.bits[2, 0]
         is_poison = (cell_cue * polarity) < 0.0
         delta_e = jnp.where(is_poison & own_state.alive, -(1.0 + poison_ratio) * eat_gain, 0.0)

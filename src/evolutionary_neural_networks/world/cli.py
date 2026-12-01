@@ -32,6 +32,7 @@ WORLD_RULE_KEYS = {
     "water_bodies": "WATER_BODIES",
     "water_radius": "WATER_RADIUS",
     "food_cues": "FOOD_CUES",
+    "food_cue_random": "FOOD_CUE_RANDOM",
     "food_cue_flip_every": "FOOD_CUE_FLIP_EVERY",
     "food_poison_ratio": "FOOD_POISON_RATIO",
     "motor_flip": "MOTOR_FLIP",
@@ -161,6 +162,12 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         help="two item types (+1 and -1 in Hebbian view); one is food and one is poison",
     )
     p.add_argument(
+        "--food-cue-random",
+        action=_FlagRuleOption,
+        default=food["FOOD_CUE_RANDOM"],
+        help="with --food-cues: draw two random item colours in [-1, -0.25] U [0.25, 1] (>= 0.5 apart) per episode",
+    )
+    p.add_argument(
         "--food-cue-flip-every",
         action=_RuleOption,
         type=float,
@@ -270,7 +277,8 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
             "FOOD_PATCH_MIN_DISTANCE": args.food_patch_min_distance,
             "WATER_BODIES": args.water_bodies,
             "WATER_RADIUS": args.water_radius,
-            "FOOD_CUES": args.food_cues,
+            "FOOD_CUES": args.food_cues or args.food_cue_random,
+            "FOOD_CUE_RANDOM": args.food_cue_random,
             "FOOD_CUE_FLIP_EVERY": args.food_cue_flip_every,
             "FOOD_POISON_RATIO": args.food_poison_ratio,
             "MOTOR_FLIP": args.motor_flip,

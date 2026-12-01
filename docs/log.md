@@ -56,3 +56,5 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Recorded the `patch-v2` arena runs in ADR `0003`.
 - Added arenas on a 64 by 64 map (`food-64`, `patch-64`, `water-64`, `cue-64`, `flip-64`) and made the patch arenas faster. See ADR `0003`, "Arenas on a 64 by 64 map".
 - Added an Oja term to the Hebbian rule (off for older genomes) and the mild-poison arenas `cue-mild-v1` and `cue-mild-64`. See ADR `0003`, "Oja term and mild poison".
+- Recorded the six `cue-v1`, `flip-v1`, `cue-64`, and `flip-64` arena runs and ablations in ADR `0003`. None evolved online rule adaptation; all fell back to static one-polarity, one-axis, or decay-driven tactics. Updated `experiments/ablate_plasticity.py` to include the Oja term and an `oja_off` arm.
+- Added random-appearance cue arenas (`cue-rand-v1`, `cue-rand-64`, and `--food-cue-random`) with per-episode random colours in `[-1, -0.25] U [0.25, 1]` (`|c_A - c_B| >= 0.5`), mild poison (`0.25`), and adaptive `ForagerBrain` colour discovery. Recorded baselines in ADR `0003` and updated [How to measure agent performance](how-to/measure-agent-performance.md).
