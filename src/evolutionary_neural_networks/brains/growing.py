@@ -1,4 +1,4 @@
-"""Growing Hebbian brain (ADR 0003, stage 2+): fixed max size with active masks and CTRNN recurrence.
+"""Growing Hebbian brain (ADR 0003, stages 2-3): fixed max size, active masks, CTRNN recurrence, and RigL growth.
 
 The network has fixed array shapes for JAX `vmap`/`jit`:
 - `N_in` input nodes (same view as `hebbian.py`: food/cue/water grid, log energy, and bias 1).
@@ -15,6 +15,12 @@ Each active connection uses three-factor Hebbian plasticity with eligibility tra
     e_ij <- (trace * e_ij + A_i post_i pre_j + B_i pre_j + C_i post_i + D_i + E_i noise_i pre_j) * conn_mask_ij
     w_ij <- clip((1 - decay) * w_ij + eta * M(t) * e_ij, -W_MAX, W_MAX) * conn_mask_ij
     w_ij <- w_ij * clip(1 - eta * max(oja_i, 0) * post_i^2, 0, 1)
+
+Stage 3 (Hebbian RigL growth and pruning during life):
+Each inactive valid synapse tracks a causal running mean `grow_score_ij` of `pre_{t-1,j} * post_{t-1,i} * M(t)`.
+When `|grow_score_ij| > exp(log_theta_grow)`, the synapse turns on with weight 0. An active synapse whose `|w_ij|`
+stays under `exp(log_prune_thresh)` for `exp(log_prune_steps)` consecutive steps prunes back to inactive. A high
+`log_theta_grow` disables lifetime growth so evolution chooses between inherited and lifetime growth.
 
 Gene-free walking-erosion fix for `M(t)`:
 In `hebbian.py`, `M(t)` subtracted a running average of raw `dE` initialized at `-LIFE_COST`. Normal walking
@@ -59,12 +65,29 @@ def _valid_pair_mask(node_mask: jnp.ndarray, n_in: int) -> jnp.ndarray:
 
 
 def learning_off(params: dict) -> dict:
-    """The genome (or batch) with all plasticity and decay off, keeping masks and starting weights."""
-    return {
+    """The genome (or batch) with all plasticity, decay, and lifetime growth/pruning off."""
+    out = {
         **params,
         "log_eta": jnp.full_like(params["log_eta"], -jnp.inf),
         "log_decay": jnp.full_like(params["log_decay"], -jnp.inf),
     }
+    if "log_theta_grow" in out:
+        out["log_theta_grow"] = jnp.full_like(out["log_theta_grow"], jnp.inf)
+    if "log_prune_thresh" in out:
+        out["log_prune_thresh"] = jnp.full_like(out["log_prune_thresh"], -jnp.inf)
+    return out
+
+
+def upgrade_genome(params: dict) -> dict:
+    """Adds Stage 3 lifetime growth/pruning genes (disabled) to older Stage 2 `growing` genomes if missing."""
+    out = dict(params)
+    batch = jnp.shape(params["log_eta"])
+    if "log_theta_grow" not in out:
+        out["log_theta_grow"] = jnp.full(batch, jnp.inf, jnp.float32)
+        out["logit_grow_decay"] = jnp.full(batch, 2.0, jnp.float32)
+        out["log_prune_thresh"] = jnp.full(batch, -jnp.inf, jnp.float32)
+        out["log_prune_steps"] = jnp.full(batch, jnp.log(40.0), jnp.float32)
+    return out
 
 
 def network_size(params: dict) -> tuple[jnp.ndarray, jnp.ndarray]:
@@ -179,14 +202,17 @@ class GrowingBrain:
             raise ValueError("GROW_COST_SYNAPSE and GROW_COST_NEURON must be 0 or more")
 
     def initialize_carry(self, rng, input_shape):
-        """A newborn's state: zero weights, traces, node states, and step-cost tracker."""
+        """A newborn's state: zero weights, traces, growth scores, prune ages, node states, and cost tracker."""
         m, n_nodes = self.m, self.n_nodes
         return {
             "w": jnp.zeros((m, n_nodes), jnp.float32),
             "e": jnp.zeros((m, n_nodes), jnp.float32),
             "conn_mask": jnp.zeros((m, n_nodes), jnp.float32),
             "node_mask": jnp.zeros((m,), jnp.float32),
+            "grow_score": jnp.zeros((m, n_nodes), jnp.float32),
+            "prune_age": jnp.zeros((m, n_nodes), jnp.float32),
             "state": jnp.zeros((m,), jnp.float32),
+            "last_pre": jnp.zeros((n_nodes,), jnp.float32),
             "last_energy": jnp.zeros((), jnp.float32),
             "last_cost": jnp.zeros((), jnp.float32),
             "started": jnp.zeros((), jnp.float32),
@@ -219,6 +245,11 @@ class GrowingBrain:
             "log_noise": jnp.asarray(jnp.log(0.2), jnp.float32),
             "oja": jnp.full((self.m,), OJA_START, jnp.float32),
             "retain": retain,
+            # Stage 3 lifetime growth (Hebbian RigL) and pruning genes: high log_theta_grow disables growth.
+            "log_theta_grow": jnp.asarray(jnp.log(0.25), jnp.float32),
+            "logit_grow_decay": jnp.asarray(2.0, jnp.float32),
+            "log_prune_thresh": jnp.asarray(jnp.log(0.02), jnp.float32),
+            "log_prune_steps": jnp.asarray(jnp.log(40.0), jnp.float32),
         }
 
     def birth_possible(self, energy) -> jnp.ndarray:
@@ -257,14 +288,34 @@ class GrowingBrain:
         net_dE = (energy - carry["last_energy"]) + carry["last_cost"]
         m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh(net_dE / M_SCALE)) * carry["started"]
 
-        # 2. Initialize masks and weights from genome on step 0, then apply masked 3-factor Hebbian update.
+        # 2. Initialize masks and weights from genome on step 0, then apply Stage 3 RigL growth and Hebbian update.
         started = carry["started"] > 0.5
         node_mask = jnp.where(started, carry["node_mask"], (genome["node_mask"] > 0.5).astype(jnp.float32))
         node_mask = node_mask.at[self.h_max :].set(1.0)
         valid = _valid_pair_mask(node_mask, self.n_in).astype(jnp.float32)
         conn_mask = jnp.where(started, carry["conn_mask"], (genome["conn_mask"] > 0.5).astype(jnp.float32)) * valid
         w_prev = jnp.where(started, carry["w"], jnp.clip(genome["w0"], -W_MAX, W_MAX)) * conn_mask
-        w = jnp.clip((1.0 - decay) * w_prev + eta * m * carry["e"], -W_MAX, W_MAX) * conn_mask
+        e_prev = carry["e"] * conn_mask
+
+        # Stage 3 (Hebbian RigL): inactive valid synapses track causal running mean of pre_{t-1} * post_{t-1} * M(t).
+        grow_decay = jax.nn.sigmoid(genome["logit_grow_decay"]) if "logit_grow_decay" in genome else jnp.asarray(0.88)
+        theta_grow = jnp.exp(genome["log_theta_grow"]) if "log_theta_grow" in genome else jnp.asarray(jnp.inf)
+        prune_thresh = jnp.exp(genome["log_prune_thresh"]) if "log_prune_thresh" in genome else jnp.asarray(0.0)
+        prune_steps = (
+            jnp.maximum(jnp.exp(genome["log_prune_steps"]), 1.0)
+            if "log_prune_steps" in genome
+            else jnp.asarray(jnp.inf)
+        )
+        inactive = valid * (1.0 - conn_mask)
+        hebb_corr = carry["state"][:, None] * carry["last_pre"][None, :] * m
+        grow_score = (grow_decay * carry["grow_score"] + (1.0 - grow_decay) * hebb_corr) * inactive
+        sprout = (inactive > 0.5) & (jnp.abs(grow_score) > theta_grow) & (eta > 0.0) & started
+        conn_mask = jnp.where(sprout, 1.0, conn_mask)
+        w_prev = jnp.where(sprout, 0.0, w_prev)
+        e_prev = jnp.where(sprout, 0.0, e_prev)
+        grow_score = jnp.where(sprout, 0.0, grow_score)
+
+        w = jnp.clip((1.0 - decay) * w_prev + eta * m * e_prev, -W_MAX, W_MAX) * conn_mask
 
         # 3. Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort).
         rng, k_n = jax.random.split(carry["rng"])
@@ -281,9 +332,19 @@ class GrowingBrain:
         w = w * jnp.clip(1.0 - eta * oja_f * state**2, 0.0, 1.0)[:, None] * conn_mask
 
         # 5. Update eligibility trace on active connections for the next step's M(t).
-        e = (trace * carry["e"] + _eligibility(genome["abcde"], pre, state, n_vec)) * conn_mask
+        e = (trace * e_prev + _eligibility(genome["abcde"], pre, state, n_vec)) * conn_mask
 
-        # 6. Compute exact expected non-eating cost of this step for the next step's gene-free M(t).
+        # 6. Stage 3 pruning: deactivate active synapses whose |w| stays under prune_thresh for prune_steps.
+        is_weak = (conn_mask > 0.5) & (jnp.abs(w) < prune_thresh) & (~sprout)
+        prune_age = jnp.where(is_weak, carry["prune_age"] + 1.0, 0.0) * conn_mask
+        do_prune = (conn_mask > 0.5) & (prune_age >= prune_steps) & (eta > 0.0) & started
+        conn_mask = jnp.where(do_prune, 0.0, conn_mask)
+        w = w * conn_mask
+        e = e * conn_mask
+        prune_age = prune_age * conn_mask
+        grow_score = jnp.where(do_prune, 0.0, grow_score)
+
+        # 7. Compute exact expected non-eating cost of this step for the next step's gene-free M(t).
         r = self.config["TERRAIN_VIEW_RANGE"]
         side = 2 * r + 1
         move_mult = obs.grid.reshape(side, TERRAIN_FIELDS, side)[r, 1, r]
@@ -301,7 +362,10 @@ class GrowingBrain:
             "e": e,
             "conn_mask": conn_mask,
             "node_mask": node_mask,
+            "grow_score": grow_score,
+            "prune_age": prune_age,
             "state": state,
+            "last_pre": pre,
             "last_energy": energy,
             "last_cost": step_cost,
             "started": jnp.ones((), jnp.float32),

@@ -233,3 +233,85 @@ def test_growing_learning_off_and_es_cli(tmp_path) -> None:
     g = b.init(jax.random.PRNGKey(0), b.initialize_carry(jax.random.PRNGKey(1), (64,)), None)
     off = learning_off(g)
     assert np.isneginf(float(off["log_eta"])) and np.isneginf(float(off["log_decay"]))
+    assert np.isposinf(float(off["log_theta_grow"])) and np.isneginf(float(off["log_prune_thresh"]))
+
+
+def test_stage3_rigl_growth_trigger_and_zero_initial_weight() -> None:
+    """An inactive valid synapse sprouts when |grow_score| > theta_grow with weight 0; high theta_grow disables it."""
+    from world.structs import AgentObservation  # JaxLife
+
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=1)
+    brain = GrowingBrain(cfg)
+    obs0 = AgentObservation.dummy_obs(cfg)
+
+    def obs_with_energy(e: float):
+        s = obs0.self.at[0].set(jnp.log(e + 1e-4)).at[1].set(jnp.log(1.0 + 1e-4))
+        return AgentObservation(**{**obs0.__dict__, "self": s})
+
+    c = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    g = brain.init(jax.random.PRNGKey(1), c, obs0)
+    # Active connection: log_energy (n_in - 2) -> out_0 (h_max) with weight 2.0 so out_0 has strong post > 0.
+    # Target inactive connection: bias (n_in - 1) -> out_0 (h_max).
+    cm = jnp.zeros_like(g["conn_mask"]).at[brain.h_max, brain.n_in - 2].set(1.0)
+    w0 = jnp.zeros_like(g["w0"]).at[brain.h_max, brain.n_in - 2].set(2.0)
+    g_grow = {
+        **g,
+        "conn_mask": cm,
+        "w0": w0,
+        "abcde": jnp.zeros_like(g["abcde"]),
+        "log_eta": jnp.asarray(jnp.log(0.2), jnp.float32),
+        "log_decay": jnp.asarray(-jnp.inf, jnp.float32),
+        "log_noise": jnp.asarray(-jnp.inf, jnp.float32),
+        "oja": jnp.zeros((brain.m,), jnp.float32),
+        "log_theta_grow": jnp.asarray(jnp.log(0.05), jnp.float32),
+        "logit_grow_decay": jnp.asarray(0.0, jnp.float32),  # 0.5 running mean -> passes 0.05 on first big M
+        "log_prune_thresh": jnp.asarray(-jnp.inf, jnp.float32),
+    }
+    g_high = {**g_grow, "log_theta_grow": jnp.asarray(10.0, jnp.float32)}
+
+    # Step 0: initialize at E=32 (out_0 becomes active > 0, bias pre=1).
+    _, c1 = brain.apply(g_grow, c, obs_with_energy(32.0))
+    assert float(c1["conn_mask"][brain.h_max, brain.n_in - 1]) == 0.0
+    # Step 1: energy jumps to 50 -> strong positive M(t) -> grow_score > 0.05 -> synapse sprouts at weight 0.0!
+    _, c2 = brain.apply(g_grow, c1, obs_with_energy(50.0))
+    assert float(c2["conn_mask"][brain.h_max, brain.n_in - 1]) == 1.0
+    assert float(c2["w"][brain.h_max, brain.n_in - 1]) == pytest.approx(0.0, abs=1e-6)
+
+    # High theta_grow (inherited growth only) keeps the inactive synapse off.
+    _, ch1 = brain.apply(g_high, c, obs_with_energy(32.0))
+    _, ch2 = brain.apply(g_high, ch1, obs_with_energy(50.0))
+    assert float(ch2["conn_mask"][brain.h_max, brain.n_in - 1]) == 0.0
+
+
+def test_stage3_pruning_deactivates_weak_synapse_and_respects_learning_off() -> None:
+    """An active synapse with |w| < prune_thresh for prune_steps turns off; learning_off keeps it active."""
+    from world.structs import AgentObservation  # JaxLife
+
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=1)
+    brain = GrowingBrain(cfg)
+    obs = AgentObservation.dummy_obs(cfg)
+    c0 = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    g = brain.init(jax.random.PRNGKey(1), c0, obs)
+    cm = jnp.zeros_like(g["conn_mask"]).at[brain.h_max, brain.n_in - 1].set(1.0)
+    w0 = jnp.zeros_like(g["w0"]).at[brain.h_max, brain.n_in - 1].set(0.005)
+    g_prune = {
+        **g,
+        "conn_mask": cm,
+        "w0": w0,
+        "abcde": jnp.zeros_like(g["abcde"]),
+        "log_eta": jnp.asarray(jnp.log(0.1), jnp.float32),
+        "log_decay": jnp.asarray(-jnp.inf, jnp.float32),
+        "log_noise": jnp.asarray(-jnp.inf, jnp.float32),
+        "oja": jnp.zeros((brain.m,), jnp.float32),
+        "log_theta_grow": jnp.asarray(10.0, jnp.float32),
+        "log_prune_thresh": jnp.asarray(jnp.log(0.05), jnp.float32),
+        "log_prune_steps": jnp.asarray(jnp.log(3.0), jnp.float32),
+    }
+    c_on, c_off = c0, c0
+    g_off = learning_off(g_prune)
+    for _ in range(5):
+        _, c_on = brain.apply(g_prune, c_on, obs)
+        _, c_off = brain.apply(g_off, c_off, obs)
+    assert float(c_on["conn_mask"][brain.h_max, brain.n_in - 1]) == 0.0
+    assert float(c_on["w"][brain.h_max, brain.n_in - 1]) == 0.0
+    assert float(c_off["conn_mask"][brain.h_max, brain.n_in - 1]) == 1.0
