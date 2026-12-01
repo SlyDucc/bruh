@@ -69,7 +69,7 @@ A snapshot is a pickle file. Load only files that you made.
 The benchmark does these steps:
 
 - It takes up to 16 living agents of each brain type (`--agents-per-type`).
-- It puts each agent alone in a 32 by 32 food arena. The food value is the same as in the food world. The arena gets the same new food for each cell as the food world (4 items for each 4,096 cells in each step), but its food does not decay.
+- It puts each agent alone in a 32 by 32 food arena. The food value is the same as in the food world. For each cell, the arena gets the same new food as the food world: 4 items for each 4,096 cells in each step. But the food in the arena does not decay.
 - The agent can move and eat. It cannot reproduce.
 - It runs 400 steps (`--steps`) on 32 fixed seeds (`--seeds`). The seeds start at 1,000,000, so they do not overlap the seeds of evolving worlds.
 - It runs three reference brains on the same seeds:
@@ -99,7 +99,7 @@ A genome file holds only the genomes of some agents, not the world. It is much s
 2. Find `genomes.npz` next to `results.json`.
 3. Read it in Python with `snapshot.load_genomes(path)`. The result has `genome_params` (one row for each agent), `agents` (slot, brain type, food, and skill), `config`, `brain_types`, and `meta` (the source snapshot, its step, and the benchmark seeds).
 
-Only scored agents can be saved. Without `--agents-per-type 64`, the benchmark scores at most 16 agents of each brain type, chosen at random.
+The command saves only agents that it scored. Without `--agents-per-type 64`, the benchmark scores at most 16 agents of each brain type, chosen at random.
 
 The file keeps the genome: for a Hebbian agent, the learning rule. It does not keep what the agent learned during its life. Each new life starts with zero weights, so the genome is enough to make the same brain again. The world config is in the file because a genome fits only a world with the same brain types, sizes, and observations.
 

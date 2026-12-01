@@ -5,7 +5,7 @@ Replace this paragraph with a short description of the project.
 ## Documentation
 
 Start at the [documentation hub](docs/index.md).
-Architecture decisions are in [docs/adr/](docs/adr/index.md).
+Architecture decisions are in the [ADR index](docs/adr/index.md).
 
 ## Documentation lint
 

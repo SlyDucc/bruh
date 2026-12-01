@@ -31,7 +31,7 @@ stale_after: "2027-05-30"
 
 # ADR 0003: growing Hebbian agents in a growing environment
 
-- **Status:** Draft. All options in this record are open. The record collects first ideas, not decisions.
+- **Status:** Draft. All options in this record stay open. The record collects first ideas, not decisions.
 - **Date:** 2026-11-30
 
 ## Context
@@ -41,7 +41,7 @@ The project starts from a few ideas:
 - The environment becomes more complex as the agents learn.
 - The agent networks become larger over time.
 - A larger network costs more energy.
-- The networks use Hebbian plasticity with a global signal, and possibly neurogenesis.
+- The networks use Hebbian plasticity with a global signal. Neurogenesis is an option.
 - All connections start masked, with weight zero. A connection becomes active only if the agent needs it, and each active connection costs energy. Activation can be an inherited trait, a lifetime plasticity process, or both.
 
 JaxLife (`vendor/jaxlife`) is the starting point for the world:
@@ -77,7 +77,7 @@ The code has a first Hebbian brain (`brains/hebbian.py`, brain type `hebbian`). 
 - **Start from zero:** Each neuron adds noise to its input. The noise starts the activity, and the B, D, and E terms can change weights while all weights are zero. The noise is different for each neuron, so the hidden neurons do not stay identical.
 - **Global signal:** `M(t) = tanh((dE - baseline) / 8)`, where `dE` is the energy change from the previous step and `baseline` is its running average.
 
-- **Reproduction (since the first results):** An agent can have a child only with at least 96 energy (`REPRODUCE_THRESHOLD`, 3 times the start energy). The parent pays 48 (`REPRODUCE_COST`), and the child starts with 32. So a birth always removes energy from the world. JaxLife's own cost scales with the number of agents, and with few agents a birth made energy. On the step after a birth, `M(t)` is `+1`, the largest value. The birth cost is not a foraging loss, and a birth is the result that evolution rewards.
+- **Reproduction (since the first results):** An agent can have a child only with at least 96 energy (`REPRODUCE_THRESHOLD`, 3 times the start energy). The parent pays 48 (`REPRODUCE_COST`), and the child starts with 32. So a birth always takes energy out of the world. JaxLife's own cost scales with the number of agents, and with few agents a birth made energy. On the step after a birth, `M(t)` is `+1`, the largest value. The birth cost is not a foraging loss, and a birth is the result that evolution rewards.
 
 Stages 2 to 4 (masks with an energy cost, masks that open during life, and new neurons) are not in the code.
 
@@ -95,11 +95,11 @@ The runs had 64 agents on a 64 by 64 map for 50,000 steps. The scores are food-v
 | Hebbian, evolved in the mixed run | 15.9 | 0.011 |
 | Greedy | 616.5 | 1.000 |
 
-- **Learning during life works.** With the learning rate set to zero, the evolved Hebbian agents eat 7.6 food. With learning, they eat 30.2. The difference is 22.6 ± 10.7 (95% interval, 8 agents and 8 seeds, paired). The food for each step alive goes up with age: 0.35 in steps 0 to 25, then 0.72 in steps 50 to 100, then 1.17 after step 100. Agents that live longer can be better from the start, so this increase is only partly caused by learning.
+- **Learning during life works.** With the learning rate set to zero, the evolved Hebbian agents eat 7.6 food. With learning, they eat 30.2. The difference is 22.6 ± 10.7 (95% interval, 8 agents and 8 seeds, paired). The food for each step alive goes up with age. It is 0.35 in steps 0 to 25, 0.72 in steps 50 to 100, and 1.17 after step 100. Agents that live longer can be better from the start, so this increase is only partly caused by learning.
 - **Evolution of the rule helps a little.** Evolved rules eat about twice as much as rules that are not evolved. The evolved Hebbian agents are not better than the evolved LSTM agents.
-- **The mixed population is not a fair test.** The LSTM agents died out by step 512 in both runs. In the first 256 steps the LSTM agents ate more food for each agent (0.20 against 0.10), but the Hebbian agents had 35 times more children. The exploration noise makes the `reproduce` output positive in about half of the steps.
-- **The world does not select for foraging.** In all runs each agent eats about 1.8 to 2.0 energy for each step. That is the food that appears in each step (4 items of 32 energy) divided by 64 agents. The population stays at its limit, so foraging skill decides little.
-- **The fix to `M(t)` (no signal after a reproduce request) has no effect that these runs can measure** (22.2 against 25.5 food, with overlapping intervals).
+- **The mixed population is not a fair test.** The LSTM agents died out by step 512 in both runs. In the first 256 steps, the LSTM agents ate more food for each agent (0.20 against 0.10). But the Hebbian agents had 35 times more children. The exploration noise makes the `reproduce` output positive in about half of the steps.
+- **The world does not choose good foragers.** In all runs each agent eats about 1.8 to 2.0 energy for each step. That is the food that appears in each step (4 items of 32 energy) divided by 64 agents. The population stays at its limit, so foraging skill decides little.
+- **The fix to `M(t)` (no signal after a reproduce request) has no effect that these runs can measure.** The food is 22.2 against 25.5, and the intervals overlap.
 - **The arena ends lives early.** Agents other than greedy die after 50 to 63 steps of the 400. This is too short to see much learning during life.
 
 #### Results with scarce food (2026-11-30)
@@ -112,7 +112,7 @@ Food changed from 4 to 1 new item for each step (32 energy). Reproduction did no
 | LSTM alone | 16.4 ± 4.2 | 0.015 |
 | LSTM in the mixed run | 28.3 ± 12.1 | 0.031 |
 
-- **No score went up during the runs.** The skill at each snapshot was between 0.005 and 0.09, with no trend.
+- **No score went up during the runs.** The skill at each snapshot stayed between 0.005 and 0.09, with no trend.
 - **The mixed run changed direction.** The Hebbian agents died out by step 1,000, and the LSTM agents stayed. In both food settings, the first 1,000 steps decided the result, before evolution had time to act.
 - **Learning during life still helps, but less:** 9.6 ± 6.2 more food than with a zero learning rate (8 agents, 8 seeds).
 - **Reproduction made energy.** The parent paid 32 times the part of the agent slots that were full, about 20 energy with 40 agents. The child started with 32. Each birth added about 12 energy to the world, so the best plan was to reproduce as often as possible. This result caused the change to the reproduction rules (see the stage 1 section).
@@ -155,10 +155,10 @@ Food now goes away: in each step, each cell loses a part of its food (`FOOD_DECA
 | 0.1% | 4 | 48, 36 | 1 | 56 | 0.438 | 129 |
 
 - **Decay stops the collection of food, but with 1 item for each step the agents starve.** Without decay, food collects on some cells up to 64 energy, and an agent that moves almost at random can live there. With decay, the food is thin, and the agents eat less than they use. A lower threshold for reproduction did not help.
-- **With 4 items for each step and 0.1% decay, the cycles stop.** The only extinction is at the start. With the threshold 96 and the cost 48, the population stays at 30 to 40 of 64, so the share of food that an agent finds still decides if it has children. With the threshold 48 and the cost 36, the population stays near its limit, and almost all agents have children.
+- **With 4 items for each step and 0.1% decay, the cycles stop.** The only extinction is at the start. With the threshold 96 and the cost 48, the population stays at 30 to 40 of 64. So the share of food that an agent finds still decides if it has children. With the threshold 48 and the cost 36, the population stays near its limit, and almost all agents have children.
 - **The new defaults:** 4 items for each step, 0.1% decay, threshold 96, cost 48.
 - **The food-v1 skill stays between 0 and 0.04** in all runs.
-- **A long run with the new defaults** (500,000 steps, the run with 4 items, threshold 96, and cost 48, continued from step 50,000) had no extinction after the start. The population went from about 36 to 41 agents, and the agents ate 73 of the 128 energy that comes in each step (65 at the start). The mean food-v1 skill for each 50,000 steps was 0.005 to 0.010 before step 250,000, and 0.015 to 0.022 after it. The food in the arena went from about 15 to about 20. This is a small improvement, measured on 8 seeds for each snapshot. It is far from a graduation test of 0.3.
+- **A long run with the new defaults** had no extinction after the start. It ran to step 500,000 with 4 items, threshold 96, and cost 48, from step 50,000. The population went from about 36 to 41 agents. The agents ate 73 of the 128 energy that comes in each step (65 at the start). The mean food-v1 skill for each 50,000 steps was about 0.01 before step 250,000, and about 0.02 after it. The food in the arena went from about 15 to about 20. This is a small improvement, measured on 8 seeds for each snapshot. It is far from a graduation test of 0.3.
 
 ## Options under consideration
 
@@ -198,7 +198,7 @@ dw_ij = eta * M(t) * (A * pre_i * post_j + B * pre_i + C * post_j + D)
 - The GHL form: the update size comes from the local Hebbian term, and the global signal gives only the direction: `dw_ij = eta * sign(G_ij) * |Hebb_ij|`. GHL takes `G_ij` from backpropagation. With a scalar `M(t)`, this form becomes a reward-modulated Hebbian rule.
 - A direction for each neuron without backpropagation:
   - **Several modulators with evolved receptors:** The network outputs K modulators. Each neuron has an evolved receptor vector in the genome that sets its response to each modulator.
-  - **Random feedback learning signals (feedback alignment, DFA, e-prop):** An error or reward-prediction signal goes from the outputs to each hidden neuron through fixed random weights.
+  - **Random feedback learning signals (feedback alignment, DFA, e-prop):** An error or reward-prediction signal goes from the outputs to each hidden neuron. It goes through fixed random weights.
 
 ### Energy cost for size
 
@@ -216,20 +216,20 @@ dw_ij = eta * M(t) * (A * pre_i * post_j + B * pre_i + C * post_j + D)
 ### How a masked connection becomes active
 
 - **Inherited:** The genome holds the mask at birth. Mutation switches entries on and off (as in NEAT).
-- **During the lifetime:** Each inactive synapse collects a growth score, for example a running mean of `pre_i * post_j * M(t)`: the Hebbian term that the synapse would get if it existed. The synapse becomes active when the score passes a threshold `theta_grow` (a Hebbian form of RigL). An active weight starts at zero.
+- **During the lifetime:** Each inactive synapse collects a growth score, for example a running mean of `pre_i * post_j * M(t)`. This is the Hebbian term that the synapse would get if it existed. The synapse becomes active when the score passes a threshold `theta_grow` (a Hebbian form of RigL). An active weight starts at zero.
 - **Pruning:** An active synapse whose weight stays near zero for a long time becomes inactive again (as in SET and RigL).
-- **Evolved balance:** The genome holds `theta_grow`, the growth rate, and the pruning rule. A very high `theta_grow` gives inherited growth only. Evolution can then select between inherited and lifetime growth.
+- **Evolved balance:** The genome holds `theta_grow`, the growth rate, and the pruning rule. A high `theta_grow` gives inherited growth only. Evolution can then choose between inherited and lifetime growth.
 
 ### How the environment gets harder
 
-- From population performance, for example when the mean lifespan stays above a threshold.
+- From population performance, for example when the mean lifespan stays higher than a threshold.
 - On a fixed schedule over time.
 - Through the agents, which can already change terrain in JaxLife.
 - The values to change: terrain energy, terrain costs, weather speed, bot count, map size, or new environment features.
 
 ### Curriculum: one new difficulty at a time
 
-The user's plan (2026-12-01): get a checkpoint that does one thing well, then add one more source of difficulty, and continue from that checkpoint.
+The user's plan (2026-12-01): get a checkpoint that does one thing well. Then add one more source of difficulty, and continue from that checkpoint.
 
 1. **Graduation test for each stage.** Choose the test before the run. Example: food-v1 skill of 0.3 or more in 3 snapshots in a row, on 32 seeds. The best snapshot of the stage is its checkpoint.
 2. **No lost skills.** Each later stage runs the benchmarks of the earlier stages again.
@@ -253,10 +253,10 @@ Network growth (masks, an energy cost for size, new neurons) can come at the sta
 
 Design rules for the later stages:
 
-- **Fixed maximum sizes for observations and actions.** JAX needs fixed shapes. If the vectors have space for all planned features from the start, and the unused parts are zero, a checkpoint can go to each later stage. Hebbian weights start at zero, so a new sensor has no effect until the rule learns to use it.
+- **Fixed maximum sizes for observations and actions.** JAX needs fixed shapes. The vectors can have space for all planned features from the start, with zeros in the unused parts. Then a checkpoint can go to each later stage. Hebbian weights start at zero, so a new sensor has no effect until the rule learns to use it.
 - **Energy stays the only currency.** Food, farming, a hit, and a caught prey all change energy, so `M(t)` and selection work the same in all stages.
 - **Delayed rewards need more than the current traces.** Farming pays many steps after the work. The traces now reach back about 8 steps. See "Memory".
-- **Predators bring their own cycles.** Predator and prey populations go up and down (Lotka-Volterra). A crash of one species stops its evolution, so the fixes for the cycles (food that goes away, restart from evolved agents, a minimum population for each species) are more important with predators.
+- **Predators bring their own cycles.** Predator and prey populations go up and down (Lotka-Volterra). A crash of one species stops its evolution. So the fixes for the cycles are more important with predators. These fixes are food that goes away, restarts from evolved agents, and a minimum population for each species.
 - **A benchmark for each new skill.** Examples: a farming arena where planting pays back over a long life, and a predator arena that measures survival.
 
 ### Memory
@@ -284,32 +284,37 @@ Which memory each kind of task needs:
 - Late rewards (farming): a learned value. Long traces alone also give credit to all the unrelated actions between the work and the reward.
 - Habits over a full life: fast and slow weights.
 
-A possible order: leaky neurons and recurrent connections for stages 1 and 2, then the learned value before farming, then the other options when a stage needs them.
+A possible order: leaky neurons and recurrent connections for stages 1 and 2. Then the learned value before farming. Then the other options when a stage needs them.
 
 #### Sparser food and restarts from evolved agents (2026-12-01)
 
-- In the runs with 4 items and 0.1% decay, the map held about 12 energy for each cell, with food on 70% of the cells. The food-v1 arena has about 2 for each cell, on 6% of the cells. The world did not select for foraging: agents that walk at random find food. The agents from these runs live about 46 steps in the arena, as long as random agents. The food-v1 skill stayed at about 0.03 for 1,000,000 steps, with a mutation size of 0.01 or 0.03 (2 seeds each).
+- In the runs with 4 items and 0.1% decay, the map held about 12 energy for each cell. Food was on 70% of the cells. The food-v1 arena has about 2 for each cell, on 6% of the cells. The world did not choose good foragers: agents that walk at random find food. The agents from these runs live about 46 steps in the arena, as long as random agents. The food-v1 skill stayed at about 0.03 for 1,000,000 steps. The mutation size was 0.01 or 0.03, with 2 seeds each.
 - Faster decay (0.2%, 0.4%, 1%) on the best population killed it within about 2,000 steps. After each extinction, JaxLife added random agents, so the evolved genomes were lost.
 - **Change:** after an extinction, the food world now adds mutated children of the 16 agents that lived longest (`RESEED` "evolved", `--reseed`). A dead agent keeps its genome and its age at death in its slot, so these genomes are available at an extinction.
 
 #### Inherited starting weights (added 2026-12-01)
 
 - **Why:** stage 1 tested if learning alone can make a forager: each life started with zero weights, and the genome held only the rule. The runs say no. A newborn knows nothing, and in sparse food it dies after about 50 steps, before it learns. In dense food, an agent that walks at random lives, so evolution cannot see which rule is better. The food-v1 skill stayed at about 0.03 for more than 2,000,000 steps.
-- **Change:** the genome now also holds starting weights `w1_0` (hidden by inputs) and `w2_0` (outputs by hidden). On its first step, an agent takes these weights, and then the rule changes them during its life. Mutation changes them like the rule. So an instinct can be inherited, and learning can improve it (the Baldwin effect). The recurrent weights still start at zero.
+- **Change:** the genome now also holds starting weights `w1_0` (hidden by inputs) and `w2_0` (outputs by hidden). On its first step, an agent takes these weights, and then the rule changes them during its life. Mutation changes them like the rule. So agents can inherit an instinct, and learning can improve it (the Baldwin effect). The recurrent weights still start at zero.
 - **Fresh genomes** get starting weights with a standard deviation of 0.1. **Older genomes** get zero starting weights, which is the old start from zero. A check on the step 2,200,000 snapshot gave the same food and steps alive as before for 16 agents on 8 seeds.
-- **Cost:** the genome grows from about 390 to about 3,170 values. The size now depends on the number of inputs, so a transplant to a world with more inputs must add zero weights for the new inputs.
+- **Cost:** the genome grows from about 390 to about 3,170 values. The size now depends on the number of inputs. So a transplant to a world with more inputs must add zero weights for the new inputs.
 
 #### Leaky neurons and recurrent connections (added 2026-12-01)
 
 The Hebbian brain now has both (`brains/hebbian.py`):
 
-- **Recurrent connections:** the last output of the hidden layer goes back into the hidden layer through plastic weights `wr`. The weights start at zero in each life and change with their own rule block `lr` (A to E for each hidden neuron, and a rate, trace, and decay).
+- **Recurrent connections:** the last output of the hidden layer goes back into the hidden layer through plastic weights `wr`. The weights start at zero in each life. They change with their own rule block `lr`: A to E for each hidden neuron, and a rate, trace, and decay.
 - **Leaky neurons:** `h = retain h_prev + (1 - retain) tanh(w1 x + wr h_prev + noise)`. The genome has one `retain` value for each hidden neuron. The brain clips it to the range from 0 to 0.95, so a neuron keeps its activity for at most about 20 steps.
 - **New genomes** get a random `lr` rule, and `retain` values from 0 to 0.9.
-- **Older genomes start with the memory off:** `retain` is 0 and the A to E values of `lr` are 0, so `wr` stays at zero. `snapshot.load` and `snapshot.load_genomes` add these values to snapshots and genome files from before the memory. A check on the step 2,000,000 snapshot gave the same food, steps alive, and energy as the old brain for 16 agents on 8 food-v1 seeds. Mutation then changes the memory values in the children, so evolution can turn the memory on.
+- **Older genomes start with the memory off:** `retain` is 0 and the A to E values of `lr` are 0, so `wr` stays at zero. `snapshot.load` and `snapshot.load_genomes` add these values to snapshots and genome files from before the memory. A check on the step 2,000,000 snapshot used 16 agents on 8 food-v1 seeds. It gave the same food, steps alive, and energy as the old brain. Mutation then changes the memory values in the children, so evolution can turn the memory on.
 - The genome grows from about 190 to about 390 values for each agent.
 
-Related work: Ba et al. (2016), fast weights. Hasani et al. (2021), liquid time-constant networks. Miconi et al. (2018, 2019), differentiable plasticity and neuromodulation (trained with backpropagation). Fremaux and Gerstner (2016), three-factor rules, also in the temporal-difference form.
+Related work:
+
+- Ba and others (2016): fast weights.
+- Hasani and others (2021): liquid time-constant networks.
+- Miconi and others (2018, 2019): differentiable plasticity and neuromodulation, trained with backpropagation.
+- Fremaux and Gerstner (2016): three-factor rules, also in the temporal-difference form.
 
 ### Metrics
 
@@ -325,7 +330,7 @@ Related work: Ba et al. (2016), fast weights. Hasani et al. (2021), liquid time-
 
 ## Next steps
 
-1. Stop the population cycles: done on 2026-12-01 with 0.1% food decay and 4 food items for each step (see "Results with food decay"). A restart from evolved agents after an extinction is not necessary now.
+1. Stop the population cycles. Done on 2026-12-01 with 0.1% food decay and 4 food items for each step. See "Results with food decay". Since 2026-12-01, a restart after an extinction also uses evolved agents.
 2. Get a stage 0 checkpoint that passes the graduation test.
-3. Add the transplant option, then stage 1. The leaky neurons and recurrent connections are done (2026-12-01).
+3. Add the transplant option, then stage 1. The code has the leaky neurons and recurrent connections since 2026-12-01.
 4. Change the status to `proposed`, and write the chosen options as decisions.

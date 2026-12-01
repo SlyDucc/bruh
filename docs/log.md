@@ -9,30 +9,30 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Configured Vale linting with ASD-STE100 rules (`.vale/styles/STE/`), Google style rules (`.vale/styles/Google/`), and the `Project` vocabulary.
 - Added the reference list [Hebbian networks with global signaling: papers](reference/hebbian-global-signaling-papers.md).
 - Added neuroplasticity and neurogenesis papers to the same reference list.
-- Added draft ADR `0003`: first ideas and open options for Hebbian agents that grow, pay energy for their size, and live in a JaxLife world that gets harder.
+- Added draft ADR `0003`: first ideas and open options for Hebbian agents. The agents grow, pay energy for their size, and live in a JaxLife world that gets harder.
 - Added papers on energy cost of network size, environments that get harder, growing networks, Hebbian rules, and JAX tools to the reference list.
 - Added the JaxLife web viewer (`evolutionary_neural_networks.viewer`) and [How to run the JaxLife viewer](how-to/run-the-jaxlife-viewer.md).
 - Added JaxLife patch `0002`: children now copy the genome of the agent that reproduced, and each parameter array gets its own mutation noise. Added map zoom and pan to the viewer.
 - Added papers on connection growth (NEAT, SET, Deep Rewiring, RigL) and credit assignment without backpropagation (GHL, feedback alignment, DFA, e-prop) to the reference list. Added the masked-connection idea, the current leaning for the first experiment, and GHL-based options to draft ADR `0003`.
-- Recorded the baseline in draft ADR `0003`: evolved JaxLife LSTM agents share one population with the Hebbian agents, compete for the same slots, and pay no size cost.
-- Added the food-only world (random food that stays in place), a population that mixes brain types (JaxLife's LSTM and a placeholder MLP), and reference brains (random, still, greedy).
+- Recorded the baseline in draft ADR `0003`. Evolved JaxLife LSTM agents share one population with the Hebbian agents. They compete for the same slots and pay no size cost.
+- Added the food-only world (random food that stays in place) and reference brains (random, still, greedy). Added a population that mixes brain types (JaxLife's LSTM and a placeholder MLP).
 - Added JaxLife patch `0003`: per-agent food and death data in the step metrics, and a terrain view that wraps around the map edges.
-- Set the food world's movement to 4 times JaxLife's speed at the same cost per step, and food items to 32 energy, so that foraging can pay.
+- Set the food world's movement to 4 times JaxLife's speed at the same cost per step. Set food items to 32 energy, so that foraging can pay.
 - Added run metrics for each brain type, run logs, population snapshots, and the food-v1 benchmark. See [How to measure agent performance](how-to/measure-agent-performance.md).
 - Added the headless trainer (`evolutionary_neural_networks.train`). It saves snapshots at fixed steps and scores each one on food-v1. See [How to run an evolution](how-to/run-an-evolution.md).
-- Made world steps about 25 times faster without a change to JaxLife: `build_world` wraps the agent's `reproduce` so that it makes random genomes only on steps that add random agents. JaxLife made them for every agent slot on every step, which used about 95% of the step time. The world states stay the same.
+- Made world steps about 25 times faster without a change to JaxLife. `build_world` wraps the agent's `reproduce`, so it makes random genomes only on steps that add random agents. JaxLife made them for every agent slot on every step, which used about 95% of the step time. The world states stay the same.
 - Added the experiment dashboard (`evolutionary_neural_networks.dashboard`). It edits experiments in `experiments/`, starts and stops trainer runs, and shows and compares their learning curves. See [How to use the experiment dashboard](how-to/use-the-experiment-dashboard.md).
-- Added the stage 1 Hebbian brain (`hebbian`): weights start at zero in each life and change with a three-factor rule and the energy change as the global signal. The genome holds only the rule. See the stage 1 section in ADR `0003`.
-- Added the **World** panel to the dashboard run page: it starts the world viewer on a saved step of the run and shows it in the page. Added `--start-paused` to the viewer.
-- Added the first stage 1 results to ADR `0003`: learning during life raises food 4 times over a zero learning rate, but the world does not select for foraging, and the mixed population favours the Hebbian agents because they reproduce more often.
-- Made food scarce in the food world: 1 new food item per step instead of 4. A sweep of 1, 2, and 3 items showed that with 1 item the population stays at about 42 of 64 agents, so the share of food that each agent finds decides whether it lives and has children. The food-v1 benchmark does not change.
-- Changed reproduction in the food world: a child needs at least 96 parent energy, and the parent pays 48 for a child that starts with 32, so each birth removes energy. JaxLife's own cost scaled with the number of agents and made energy when there were few agents. A birth now gives the Hebbian brain `M(t) = +1`.
+- Added the stage 1 Hebbian brain (`hebbian`). Weights start at zero in each life. They change with a three-factor rule, with the energy change as the global signal. The genome holds only the rule. See the stage 1 section in ADR `0003`.
+- Added the **World** panel to the dashboard run page. It starts the world viewer on a saved step of the run and shows it in the page. Added `--start-paused` to the viewer.
+- Added the first stage 1 results to ADR `0003`. Learning during life gives 4 times more food than a zero learning rate. But the world does not choose good foragers. The mixed population favours the Hebbian agents because they reproduce more often.
+- Made food scarce in the food world: 1 new food item per step instead of 4. A sweep of 1, 2, and 3 items showed that with 1 item, the population stays at about 42 of 64 agents. So the share of food that each agent finds decides whether it lives and has children. The food-v1 benchmark does not change.
+- Changed reproduction in the food world. A child needs at least 96 parent energy. The parent pays 48 for a child that starts with 32, so each birth takes energy out of the world. JaxLife's own cost scaled with the number of agents and made energy when there were few agents. A birth now gives the Hebbian brain `M(t) = +1`.
 - Recorded the results with scarce food and with the new reproduction rules in ADR `0003`. With the new rules the populations go up and down in cycles of 2,000 to 3,000 steps and often die out. Each extinction replaces the evolved agents with random agents.
 - Added the [handoff of 2026-11-30](explanation/handoff-2026-11-30.md): status, results, the research about population cycles, and the next changes.
 
 ## 2026-12-01
 
-- Added the curriculum plan (one new difficulty at a time, up to farming and predators) and the memory options to ADR `0003`, and a short version to the handoff of 2026-11-30.
+- Added the curriculum plan (one new difficulty at a time, up to farming and predators) and the memory options to ADR `0003`. Added a short version to the handoff of 2026-11-30.
 - Added food decay to the food world: each step, each cell loses a part of its food (`FOOD_DECAY`, option `--food-decay`). The food-v1 benchmark does not change.
 - Tested food decay and the food input in ADR `0003` ("Results with food decay"). The new food world defaults are 4 food items for each step and 0.1% decay. With these, the population stays at 30 to 40 agents and does not die out.
 - Added `--save-genomes N` to the benchmark: it saves the genomes of the N scored agents that eat the most food to `genomes.npz`, with the world config. The results now also give the food and skill of each agent. See [How to measure agent performance](how-to/measure-agent-performance.md).

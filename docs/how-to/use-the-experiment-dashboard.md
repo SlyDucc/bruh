@@ -85,7 +85,7 @@ Only one world shows at a time, because each viewer uses GPU memory. A new choic
 
 ## Compare runs
 
-1. Select the check boxes of the runs in the list.
+1. Choose the check boxes of the runs in the list.
 2. Click **Compare**.
 
 The page shows the food-v1 skill, the food, the number of agents, and the food for each agent of all the selected runs. All runs use the same benchmark seeds, so you can compare their curves at the same step.

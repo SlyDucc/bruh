@@ -49,14 +49,14 @@ Each language needs its own formatter, linter, and build settings.
 
 - **Flat layout without `src/`:** Simpler at the start, but tests can import the source tree instead of the installed package.
 - **80-column limit:** Matches strict Google style, but makes dense numeric code harder to read.
-- **One shared configuration for all languages:** No single tool covers every language, and mixed sections are hard to remove.
+- **One shared configuration for all languages:** No single tool covers every language, and mixed sections are hard to delete.
 
 ## Consequences
 
 ### Positive
 
 - Code, tests, and results stay in separate folders.
-- You can add or remove a language by adding or removing its section.
+- You can add or delete a language when you add or delete its section.
 
 ### Negative and risks
 

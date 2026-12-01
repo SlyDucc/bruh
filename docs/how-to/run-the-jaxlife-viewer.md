@@ -37,7 +37,7 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 2. Open `http://localhost:8080` in a browser. WSL2 forwards the port to Windows.
 3. Wait for the status to change from `compiling` to `running`. The first compile takes about 45 seconds.
 4. Scroll on the map to zoom, and drag to pan. Double-click the map or click **Reset view** to see the full map.
-5. Select a terrain layer in the **Layer** menu. Move the pointer over the map to read the value of a cell.
+5. Choose a terrain layer in the **Layer** menu. Move the pointer over the map to read the value of a cell.
 6. Click an agent to see its brain type, energy, age, and last action. The page follows the agent from tick to tick.
 7. Use **Pause**, **Step**, **Steps/tick**, and **Reset** to control the world. These controls act within about 8 world steps and do not compile again.
 8. Press `Ctrl+C` in the terminal to stop the server.
@@ -49,7 +49,7 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 | `--port` | `8080` | Port of the server |
 | `--host` | `127.0.0.1` | Interface to bind. Keep the default to stay on localhost. |
 | `--steps-per-tick` | `4` | World steps between two snapshots |
-| `--max-tps` | `30` | Highest number of snapshots each second. `0` removes the limit. |
+| `--max-tps` | `30` | Highest number of snapshots each second. `0` means no limit. |
 | `--num-agents`, `--num-bots`, `--map-size`, `--seed` | JaxLife defaults | World settings. A change needs a restart. |
 | `--world` | `food` | `food`: food appears at random cells and stays. Agents can only move, eat, and reproduce. `jaxlife`: the original JaxLife world. |
 | `--brains` | `lstm=0.5,mlp=0.5` | Brain types in one population, and their share of agents made from scratch. Types: `lstm`, `mlp`, `hebbian`, `random`, `still`, `greedy`. |

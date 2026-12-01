@@ -12,7 +12,7 @@ Read `README.md` and `docs/adr/` for the design.
 | `scripts/` | Build, setup, and check scripts |
 | `experiments/` | One-off scripts, benchmarks, and results. Do not import from here. |
 | `docs/` | `OKF` documentation bundle: ADRs, tutorials, how-to guides, reference, and explanation |
-| `vendor/` | Git-ignored upstream checkouts: `vendor/jaxlife` (github.com/luchris429/jaxlife, commit `28d97fe`) |
+| `vendor/` | Git-ignored upstream checkouts: `vendor/jaxlife` (`github.com/luchris429/jaxlife`, commit `28d97fe`) |
 
 ## Documentation
 
@@ -28,7 +28,7 @@ Read `README.md` and `docs/adr/` for the design.
 
 ## Language sections
 
-Each language keeps its tooling in its own section. Remove a section when you remove the language.
+Each language keeps its tooling in its own section. Delete a section when you delete the language.
 
 ### Python
 

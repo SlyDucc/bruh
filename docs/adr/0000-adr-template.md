@@ -1,7 +1,7 @@
 ---
 type: Template
 title: "ADR template"
-description: "Provides the standard MADR and OKF frontmatter template for project architecture decisions."
+description: "Gives the standard MADR and OKF frontmatter template for project architecture decisions."
 status: active
 tags:
   - adr

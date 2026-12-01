@@ -46,11 +46,11 @@ The Hebbian brain (`brains/hebbian.py`) learns from one signal: `M(t)`, the chan
 
 - An agent gets a large `M(t)` only when it eats or has a child. Between these events, `M(t)` is near zero, and the weights do not change.
 - In sparse food, an agent dies after about 50 steps (food-v1 arena), before it eats enough to learn. In dense food, an agent that walks at random lives, so `M(t)` does not separate good actions from bad actions.
-- The food-v1 skill stayed at about 0.03 for more than 2,000,000 steps in all runs of 2026-12-01 (ADR `0003`, "Sparser food and restarts from evolved agents").
+- In all runs of 2026-12-01, the food-v1 skill stayed at about 0.03 for more than 2,000,000 steps. See ADR `0003`, "Sparser food and restarts from evolved agents".
 
-Najarro and Risi (2020) evolved Hebbian rules that helped when the task changed (a damaged leg: 68 to 452), but were worse than fixed weights on a task that did not change (1,604 to 1,051). The stage 1 results agree: learning alone did not make a forager. ADR `0003` now adds inherited starting weights. The runs that test them are not complete.
+Najarro and Risi (2020) evolved Hebbian rules. The rules helped when the task changed (a damaged leg: 68 to 452). On a task that did not change, they were worse than fixed weights (1,604 to 1,051). The stage 1 results agree: learning alone did not make a forager. ADR `0003` now adds inherited starting weights. The runs that test them are not complete.
 
-Predictive coding gives a different signal. A network predicts its next input, and the prediction error changes the weights. Rao and Ballard (1999) proposed this for the visual cortex. Whittington and Bogacz (2017) showed that local Hebbian updates in a predictive coding network approximate backpropagation. Hirokane, Ueno, and Kitsukawa (2026) showed that feedback weights can align with the forward weights through independent Hebbian plasticity, so the network does not need to copy weights.
+Predictive coding gives a different signal. A network predicts its next input, and the prediction error changes the weights. Rao and Ballard (1999) proposed this for the visual cortex. Whittington and Bogacz (2017) showed that local Hebbian updates in a predictive coding network approximate backpropagation. Hirokane, Ueno, and Kitsukawa (2026) showed that feedback weights can align with the forward weights through independent Hebbian plasticity. So the network does not need to copy weights.
 
 For this project, the important property is this: **a prediction error exists on every step**, also when the agent eats nothing. Each step can teach the agent how its view changes when it moves.
 
@@ -61,7 +61,7 @@ The scime atlas summary of 14 recent papers lists the limits of these methods:
 - The theory covers only linear networks.
 - Local rules fall further behind backpropagation in deep networks.
 
-The agent brain has one hidden layer of 32 neurons and makes one step for each world step, so the first two limits are small here. The third and fourth limits mean that the results must come from experiments.
+The agent brain has one hidden layer of 32 neurons. It makes one step for each world step, so the first two limits are small here. The third and fourth limits mean that the results must come from experiments.
 
 ## Decision
 
@@ -80,7 +80,7 @@ Add an optional predictive coding part to the Hebbian brain. Evolution controls 
 The change is good only if these results come true. Use the same seeds as a run without predictive coding, and at least 2 seeds for each setting.
 
 - The prediction error falls during a life. This shows that the agent learns a world model.
-- The food-v1 skill rises above the runs with starting weights only.
+- The food-v1 skill is higher than in the runs with starting weights only.
 - In sparse food (decay 1%), agents live longer than 50 steps in the arena.
 - A knockout test: the same genomes with `eta_p = eta_f = 0` eat less food.
 
@@ -106,5 +106,5 @@ The change is good only if these results come true. Use the same seeds as a run 
 - **More state for each agent.** `P` has 83 by 36 values (32 hidden neurons and 4 actions in, 83 inputs out), and `Q` has 32 by 83 values. That is about 5,700 more values for each agent in the carry, and more compute for each step.
 - **The world model can overwrite the instinct.** Large `eta_f` can move `w1` away from the inherited starting weights. Evolution must find a good balance.
 - **Theory covers only linear networks.** The brain uses `tanh`, so there is no guarantee that the hidden layer learns a useful model.
-- **Results can change with the seed.** Evolved plasticity rules are known to differ between seeds. Each comparison needs several seeds.
+- **Results can change with the seed.** Other studies found that evolved plasticity rules differ between seeds. Each comparison needs several seeds.
 - **Two changes at the same time hide the cause.** Do not start this work until the runs with starting weights are complete and recorded.

@@ -33,7 +33,7 @@ The agents learn by evolution. Agents that find food live longer and have more c
 2. Read the progress lines. Each line shows the step, the steps for each second, the number of agents of each brain type, and the time that remains.
 3. To stop the run, push Ctrl+C. The trainer saves a snapshot of the last step and stops.
 
-With 64 agents on a 64 by 64 map, the trainer runs about 800 steps for each second on the GPU, and the score of one snapshot takes about 4 seconds. Each snapshot is about 34 MB, so a long run with many snapshots needs much disk space.
+With 64 agents on a 64 by 64 map, the trainer runs about 800 steps for each second on the GPU. The score of one snapshot takes about 4 seconds. Each snapshot is about 34 MB, so a long run with many snapshots needs much disk space.
 
 The world options are the same as the viewer options (`--world`, `--brains`, `--food-*`, `--seed`, `--num-agents`, `--map-size`).
 
@@ -74,7 +74,7 @@ The world step continues from the step in the snapshot. The trainer adds rows to
 
 ## After an extinction
 
-If all agents die, the world adds new agents. With `--reseed evolved` (the default in the food world), they are mutated children of the 16 agents that lived longest, so evolution continues. With `--reseed random`, they are new random agents, and evolution starts again. Snapshots from before 2026-12-01 use `random` until you give `--reseed evolved`.
+If all agents die, the world adds new agents. With `--reseed evolved` (the default in the food world), the new agents come from the 16 agents that lived longest, with mutations, so evolution continues. With `--reseed random`, they are new random agents, and evolution starts again. Snapshots from before 2026-12-01 use `random` until you give `--reseed evolved`.
 
 ## Continue a run in a different food world
 

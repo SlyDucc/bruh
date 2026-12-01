@@ -209,7 +209,7 @@ The papers differ in the source of `M`: an output of the network, the reward, th
 ## Neuroplasticity and neurogenesis
 
 These papers change the structure of the network, not only the weights.
-Neurogenesis adds neurons, and structural plasticity adds or removes synapses.
+Neurogenesis adds neurons, and structural plasticity adds or deletes synapses.
 
 | Paper | Year | Contents | Link |
 | :--- | :--- | :--- | :--- |
@@ -227,15 +227,15 @@ Neurogenesis adds neurons, and structural plasticity adds or removes synapses.
 
 ## Connection growth and pruning
 
-These methods add and remove connections. They are the basis for the masked-connection idea in [ADR 0003](../adr/0003-growing-hebbian-agents-and-environment.md).
+These methods add and delete connections. They are the basis for the masked-connection idea in [ADR 0003](../adr/0003-growing-hebbian-agents-and-environment.md).
 Rows marked "not checked" come from memory. Check the link before you cite them.
 
 | Paper | Year | Contents | Link |
 | :--- | :--- | :--- | :--- |
 | NEAT (Stanley, Miikkulainen) | 2002 | Networks start small, and mutation adds connections and neurons over generations. Evolutionary Computation. Not checked. | [DOI](https://doi.org/10.1162/106365602320169811) |
-| Sparse Evolutionary Training (Mocanu and others) | 2018 | A sparse network removes weak connections and adds random new connections during training. Nature Communications. Not checked. | [arXiv:1707.04780](https://arxiv.org/abs/1707.04780) |
+| Sparse Evolutionary Training (Mocanu and others) | 2018 | A sparse network deletes weak connections and adds random new connections during training. Nature Communications. Not checked. | [arXiv:1707.04780](https://arxiv.org/abs/1707.04780) |
 | Deep Rewiring (Bellec and others) | 2018 | Connections switch on and off during learning under a fixed connection budget. ICLR 2018. Not checked. | [arXiv:1711.05136](https://arxiv.org/abs/1711.05136) |
-| RigL (Evci, Gale, Menick, Castro, Elsen) | 2020 | Removes weak connections, and adds connections where the gradient of an inactive weight is largest. ICML 2020. | [arXiv:1911.11134](https://arxiv.org/abs/1911.11134) |
+| RigL (Evci, Gale, Menick, Castro, Elsen) | 2020 | Deletes weak connections, and adds connections where the gradient of an inactive weight is largest. ICML 2020. | [arXiv:1911.11134](https://arxiv.org/abs/1911.11134) |
 
 ## Credit assignment without backpropagation
 
@@ -253,14 +253,14 @@ These papers give each neuron or each weight its own learning direction without 
 | Paper | Year | Contents | Link |
 | :--- | :--- | :--- | :--- |
 | Energy Costs and Neural Complexity Evolution in Changing Environments | 2025 | Agents evolve networks with an energy cost. More seasonal change gives smaller networks, not larger networks. ISAL 2025. | [arXiv:2511.20018](https://arxiv.org/abs/2511.20018) |
-| Big Brains and Changing Environments: Cause or Consequence? | 2026 | Changing environments do not reliably select for larger networks. The cost is linear in neurons plus connections. Preprint. | [arXiv:2609.15569](https://arxiv.org/abs/2609.15569) |
+| Big Brains and Changing Environments: Cause or Consequence? | 2026 | Changing environments do not reliably favour larger networks. The cost is linear in neurons plus connections. Preprint. | [arXiv:2609.15569](https://arxiv.org/abs/2609.15569) |
 
 ## Environments that get harder
 
 | Paper | Year | Contents | Link |
 | :--- | :--- | :--- | :--- |
 | POET (Wang, Lehman, Clune, Stanley) | 2019 | Evolves environments and agents together, so environments become harder and more diverse. | [arXiv:1901.01753](https://arxiv.org/abs/1901.01753) |
-| PAIRED (Dennis and others) | 2020 | Unsupervised environment design: an adversary selects environments that challenge the agent. NeurIPS 2020. | [arXiv:2012.02096](https://arxiv.org/abs/2012.02096) |
+| PAIRED (Dennis and others) | 2020 | Unsupervised environment design: an adversary chooses environments that challenge the agent. NeurIPS 2020. | [arXiv:2012.02096](https://arxiv.org/abs/2012.02096) |
 | ACCEL (Parker-Holder and others) | 2022 | Edits levels at the limit of the agent ability. ICML 2022. | [arXiv:2203.01302](https://arxiv.org/abs/2203.01302) |
 | Open-Endedness is Essential for Artificial Superhuman Intelligence (Hughes and others) | 2024 | Position paper. Defines open-endedness as novelty plus learnability. ICML 2024. | [arXiv:2406.04268](https://arxiv.org/abs/2406.04268) |
 | OMNI-EPIC (Faldor, Zhang, Cully, Clune) | 2024 | Foundation models write new environments as code, and keep the learnable and interesting environments. | [arXiv:2405.15568](https://arxiv.org/abs/2405.15568) |
