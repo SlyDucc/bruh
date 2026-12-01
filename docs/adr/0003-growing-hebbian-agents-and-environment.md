@@ -205,6 +205,67 @@ dw_ij = eta * M(t) * (A * pre_i * post_j + B * pre_i + C * post_j + D)
 - Through the agents, which can already change terrain in JaxLife.
 - The values to change: terrain energy, terrain costs, weather speed, bot count, map size, or new environment features.
 
+### Curriculum: one new difficulty at a time
+
+The user's plan (2026-12-01): get a checkpoint that does one thing well, then add one more source of difficulty, and continue from that checkpoint.
+
+1. **Graduation test for each stage.** Choose the test before the run. Example: food-v1 skill of 0.3 or more in 3 snapshots in a row, on 32 seeds. The best snapshot of the stage is its checkpoint.
+2. **No lost skills.** Each later stage runs the benchmarks of the earlier stages again.
+3. **Transplant.** A new option takes the genomes from a checkpoint and puts them in a world with a different config. (`--load` now loads the world config too.) A Hebbian genome has one rule for each neuron, not for each connection, so new inputs do not change the genome size. New outputs need new rule values. The LSTM cannot take new inputs without new or padded weights.
+4. **Before stage 0 can pass**, the population cycles must stop (see "Results with the new reproduction rules" and the handoff of 2026-11-30).
+
+A possible order of stages:
+
+| Stage | New difficulty | Skill that it tests |
+| :--- | :--- | :--- |
+| 0 | Food at random cells that stays (now) | Foraging |
+| 1 | Food in patches | Search, and staying near good areas |
+| 2 | Patches that move, or seasons | Adaptation during life, where plasticity can do better than fixed weights |
+| 3 | Terrain with different movement costs | Route choice |
+| 4 | Agents can hit or push other agents | Competition |
+| 5 | Messages | Communication |
+| Later | Farming: agents increase how fast food grows on a cell (JaxLife's `terrain_energy_gain` action) | Investment for a delayed reward |
+| Later | Predators: a separate population that gets energy from the agents it catches (JaxLife's `hit` action, or bots) | Escape, and two populations that evolve against each other |
+
+Network growth (masks, an energy cost for size, new neurons) can come at the stage where the brain needs more capacity.
+
+Design rules for the later stages:
+
+- **Fixed maximum sizes for observations and actions.** JAX needs fixed shapes. If the vectors have space for all planned features from the start, and the unused parts are zero, a checkpoint can go to each later stage. Hebbian weights start at zero, so a new sensor has no effect until the rule learns to use it.
+- **Energy stays the only currency.** Food, farming, a hit, and a caught prey all change energy, so `M(t)` and selection work the same in all stages.
+- **Delayed rewards need more than the current traces.** Farming pays many steps after the work. The traces now reach back about 8 steps. See "Memory".
+- **Predators bring their own cycles.** Predator and prey populations go up and down (Lotka-Volterra). A crash of one species stops its evolution, so the fixes for the cycles (food that goes away, restart from evolved agents, a minimum population for each species) are more important with predators.
+- **A benchmark for each new skill.** Examples: a farming arena where planting pays back over a long life, and a predator arena that measures survival.
+
+### Memory
+
+Now the brain has this memory:
+
+- The plastic weights. They keep what an agent learns for the rest of its life, and they decay slowly.
+- The eligibility traces, about 8 steps back.
+- No state in the network: it is feedforward.
+
+Options to add memory. Each one starts off (zero weights or an unused neuron), so a checkpoint keeps its behavior until evolution uses the new part.
+
+| Option | What it keeps | How | New genome values |
+| :--- | :--- | :--- | :--- |
+| Recurrent connections | Recent events, as activity | The hidden layer's last output goes back in as more inputs, with the same plasticity rule | One more rule block |
+| Leaky neurons | Slow averages, for example recent food | `h = (1 - a) h + a tanh(...)`, with `a` evolved for each neuron (continuous-time or liquid neurons) | One value for each neuron |
+| Fast and slow weights | Recent events and long-term habits | Two plastic copies of each weight with different decay rates, added together | A rate and a decay for each layer |
+| Longer or more traces | Which actions came before a late reward | Evolve longer traces, or keep a short and a long trace | One or two values for each layer |
+| Learned value (temporal-difference error) | How good the current state is, before a reward comes | One neuron learns to predict future energy. `M(t)` becomes `reward + gamma V(next) - V(now)`, like dopamine. The credit moves back over long delays, and the rule stays local. | The value neuron's rule, and `gamma` |
+| External memory | What the agent writes | Memory values that the agent writes and reads, or marks on the terrain. JaxLife has self messages and a terrain bit. | None (new outputs and inputs) |
+
+Which memory each kind of task needs:
+
+- Where things are (food patches, the way back): recurrent connections or leaky neurons.
+- Late rewards (farming): a learned value. Long traces alone also give credit to all the unrelated actions between the work and the reward.
+- Habits over a full life: fast and slow weights.
+
+A possible order: leaky neurons and recurrent connections for stages 1 and 2, then the learned value before farming, then the other options when a stage needs them.
+
+Related work: Ba et al. (2016), fast weights. Hasani et al. (2021), liquid time-constant networks. Miconi et al. (2018, 2019), differentiable plasticity and neuromodulation (trained with backpropagation). Fremaux and Gerstner (2016), three-factor rules, also in the temporal-difference form.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.
@@ -219,5 +280,7 @@ dw_ij = eta * M(t) * (A * pre_i * post_j + B * pre_i + C * post_j + D)
 
 ## Next steps
 
-1. Choose the options for a first small experiment.
-2. Change the status to `proposed`, and write the chosen options as decisions.
+1. Stop the population cycles: food that goes away slowly, and a restart from evolved agents after an extinction (see the handoff of 2026-11-30).
+2. Get a stage 0 checkpoint that passes the graduation test.
+3. Add the transplant option, then stage 1 with leaky neurons and recurrent connections.
+4. Change the status to `proposed`, and write the chosen options as decisions.

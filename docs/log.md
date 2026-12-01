@@ -29,3 +29,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Changed reproduction in the food world: a child needs at least 96 parent energy, and the parent pays 48 for a child that starts with 32, so each birth removes energy. JaxLife's own cost scaled with the number of agents and made energy when there were few agents. A birth now gives the Hebbian brain `M(t) = +1`.
 - Recorded the results with scarce food and with the new reproduction rules in ADR `0003`. With the new rules the populations go up and down in cycles of 2,000 to 3,000 steps and often die out. Each extinction replaces the evolved agents with random agents.
 - Added the [handoff of 2026-11-30](explanation/handoff-2026-11-30.md): status, results, the research about population cycles, and the next changes.
+
+## 2026-12-01
+
+- Added the curriculum plan (one new difficulty at a time, up to farming and predators) and the memory options to ADR `0003`, and a short version to the handoff of 2026-11-30.
