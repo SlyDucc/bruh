@@ -52,3 +52,8 @@ def test_food_decay_option() -> None:
     assert arena_config(setup.config)["FOOD_DECAY"] == 0.0  # food-v1 stays without decay
     with pytest.raises(ValueError, match="food-decay"):
         world_from_args(parse_args(TINY + ["--food-decay", "1.5"]))
+
+
+def test_mutation_size_option() -> None:
+    assert world_from_args(parse_args(TINY)).config["MUTATION_STD"] == 0.01
+    assert world_from_args(parse_args(TINY + ["--mut-std", "0.03"])).config["MUTATION_STD"] == 0.03

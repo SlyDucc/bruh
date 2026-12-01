@@ -7,7 +7,17 @@ import dataclasses
 
 from evolutionary_neural_networks.world.config import DEFAULTS, FOOD_DEFAULTS, REPRODUCTION_DEFAULTS
 
-JAXLIFE_OPTIONS = ("seed", "num_agents", "num_bots", "map_size", "cell_size", "hsize", "brain", "terrain_init")
+JAXLIFE_OPTIONS = (
+    "seed",
+    "num_agents",
+    "num_bots",
+    "map_size",
+    "cell_size",
+    "hsize",
+    "brain",
+    "terrain_init",
+    "mut_std",
+)
 DEFAULT_FOOD_BRAINS = "lstm=0.5,mlp=0.5"
 
 
