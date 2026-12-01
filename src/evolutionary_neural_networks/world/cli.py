@@ -37,6 +37,12 @@ WORLD_RULE_KEYS = {
     "food_poison_ratio": "FOOD_POISON_RATIO",
     "motor_flip": "MOTOR_FLIP",
     "motor_flip_every": "MOTOR_FLIP_EVERY",
+    "grow_cost_synapse": "GROW_COST_SYNAPSE",
+    "grow_cost_neuron": "GROW_COST_NEURON",
+    "grow_mut_add_conn": "GROW_MUT_ADD_CONN",
+    "grow_mut_del_conn": "GROW_MUT_DEL_CONN",
+    "grow_mut_add_neuron": "GROW_MUT_ADD_NEURON",
+    "grow_mut_del_neuron": "GROW_MUT_DEL_NEURON",
     "reproduce_threshold": "REPRODUCE_THRESHOLD",
     "reproduce_cost": "REPRODUCE_COST",
     "reseed": "RESEED",
@@ -194,6 +200,60 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         default=food["MOTOR_FLIP_EVERY"],
         help="with --motor-flip: negate both movement axes every this many steps (0: never)",
     )
+    p.add_argument(
+        "--grow-hidden-max",
+        type=int,
+        default=food["GROW_HIDDEN_MAX"],
+        help="growing brain: fixed max hidden neuron slots for JAX vmap",
+    )
+    p.add_argument(
+        "--grow-init-conns",
+        type=int,
+        default=food["GROW_INIT_CONNS"],
+        help="growing brain: initial active input->output connections at birth",
+    )
+    p.add_argument(
+        "--grow-cost-synapse",
+        action=_RuleOption,
+        type=float,
+        default=food["GROW_COST_SYNAPSE"],
+        help="growing brain: energy cost per step per active synapse (0 disables)",
+    )
+    p.add_argument(
+        "--grow-cost-neuron",
+        action=_RuleOption,
+        type=float,
+        default=food["GROW_COST_NEURON"],
+        help="growing brain: energy cost per step per active hidden neuron (0 disables)",
+    )
+    p.add_argument(
+        "--grow-mut-add-conn",
+        action=_RuleOption,
+        type=float,
+        default=food["GROW_MUT_ADD_CONN"],
+        help="growing brain: probability per child of adding a connection",
+    )
+    p.add_argument(
+        "--grow-mut-del-conn",
+        action=_RuleOption,
+        type=float,
+        default=food["GROW_MUT_DEL_CONN"],
+        help="growing brain: probability per child of deleting a connection",
+    )
+    p.add_argument(
+        "--grow-mut-add-neuron",
+        action=_RuleOption,
+        type=float,
+        default=food["GROW_MUT_ADD_NEURON"],
+        help="growing brain: probability per child of splitting a connection with a new hidden neuron",
+    )
+    p.add_argument(
+        "--grow-mut-del-neuron",
+        action=_RuleOption,
+        type=float,
+        default=food["GROW_MUT_DEL_NEURON"],
+        help="growing brain: probability per child of deleting an active hidden neuron",
+    )
     rules = REPRODUCTION_DEFAULTS
     p.add_argument(
         "--reproduce-threshold",
@@ -283,6 +343,14 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
             "FOOD_POISON_RATIO": args.food_poison_ratio,
             "MOTOR_FLIP": args.motor_flip,
             "MOTOR_FLIP_EVERY": args.motor_flip_every,
+            "GROW_HIDDEN_MAX": args.grow_hidden_max,
+            "GROW_INIT_CONNS": args.grow_init_conns,
+            "GROW_COST_SYNAPSE": args.grow_cost_synapse,
+            "GROW_COST_NEURON": args.grow_cost_neuron,
+            "GROW_MUT_ADD_CONN": args.grow_mut_add_conn,
+            "GROW_MUT_DEL_CONN": args.grow_mut_del_conn,
+            "GROW_MUT_ADD_NEURON": args.grow_mut_add_neuron,
+            "GROW_MUT_DEL_NEURON": args.grow_mut_del_neuron,
             "REPRODUCE_THRESHOLD": args.reproduce_threshold,
             "REPRODUCE_COST": args.reproduce_cost,
             "RESEED": args.reseed,

@@ -12,6 +12,7 @@ from evolutionary_neural_networks.brains.mixed import MixedBrain, keep_type_on_m
 def brain_factories() -> dict:
     from agent_brains.lstm_brain import LSTMBrain  # JaxLife
 
+    from evolutionary_neural_networks.brains.growing import GrowingBrain
     from evolutionary_neural_networks.brains.hebbian import HebbianBrain
     from evolutionary_neural_networks.brains.mlp import MLPBrain
     from evolutionary_neural_networks.brains.reference import ForagerBrain, GreedyBrain, RandomBrain, StillBrain
@@ -20,6 +21,7 @@ def brain_factories() -> dict:
         "lstm": LSTMBrain,
         "mlp": MLPBrain,
         "hebbian": HebbianBrain,
+        "growing": GrowingBrain,
         "random": RandomBrain,
         "still": StillBrain,
         "greedy": GreedyBrain,
@@ -280,6 +282,54 @@ def start_on_land(world, config: dict) -> None:
     world.initialize = initialize_on_land
 
 
+def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
+    """Wraps agent.act so living `growing` agents pay energy per active synapse and hidden neuron each step."""
+    from evolutionary_neural_networks.brains.hebbian import OUTPUT_LOGITS
+
+    cost_syn = float(config.get("GROW_COST_SYNAPSE", 0.0))
+    cost_neu = float(config.get("GROW_COST_NEURON", 0.0))
+    if cost_syn < 0 or cost_neu < 0:
+        raise ValueError("GROW_COST_SYNAPSE and GROW_COST_NEURON must be 0 or more")
+    if cost_syn == 0.0 and cost_neu == 0.0:
+        return
+    n_out = len(OUTPUT_LOGITS)
+    act = agent.act
+
+    def act_with_size_cost(own_state, own_idx, world_state):
+        diff, hidden, reproduce, action, energy_cost, eat_gain = act(own_state, own_idx, world_state)
+        is_growing = (own_state.genome_params["type"] == growing_type_idx) & own_state.alive
+        c = hidden["growing"]
+        h_max = c["node_mask"].shape[0] - n_out
+        size_cost = jnp.where(
+            is_growing, cost_syn * c["conn_mask"].sum() + cost_neu * c["node_mask"][:h_max].sum(), 0.0
+        )
+        agents = diff.agent_states
+        diff = diff.replace(agent_states=agents.replace(energy=agents.energy.at[own_idx].add(-size_cost)))
+        return diff, hidden, reproduce, action, energy_cost + size_cost, eat_gain
+
+    agent.act = act_with_size_cost
+
+
+def growing_mutation_rules(agent, config: dict) -> None:
+    """Wraps agent.mutate so `growing` children mutate via `mutate_growing` (keeping binary masks intact)."""
+    from evolutionary_neural_networks.brains.growing import mutate_growing
+
+    std = float(config["MUTATION_STD"])
+    p_add_c = float(config.get("GROW_MUT_ADD_CONN", 0.25))
+    p_del_c = float(config.get("GROW_MUT_DEL_CONN", 0.15))
+    mutate = agent.mutate
+
+    def mutate_with_growing(rng, parent_state):
+        k_base, k_grow = jax.random.split(rng)
+        child = mutate(k_base, parent_state)
+        g_parent = parent_state.genome_params["params"]["growing"]
+        g_child = mutate_growing(k_grow, g_parent, std, p_add_conn=p_add_c, p_del_conn=p_del_c)
+        params = {**child.genome_params["params"], "growing": g_child}
+        return child.replace(genome_params={**child.genome_params, "params": params})
+
+    agent.mutate = mutate_with_growing
+
+
 def build_world(
     config: dict,
     *,
@@ -318,4 +368,8 @@ def build_world(
             allowed_actions = FOOD_ONLY_ACTIONS
         world.agent.network = MixedBrain(brains, shares, allowed_actions)
         keep_type_on_mutation(world.agent)
+        if "growing" in shares:
+            growing_mutation_rules(world.agent, config)
+            if config.get("GROW_COST_SYNAPSE", 0.0) > 0.0 or config.get("GROW_COST_NEURON", 0.0) > 0.0:
+                growing_size_cost_rules(world.agent, config, tuple(brains).index("growing"))
     return world

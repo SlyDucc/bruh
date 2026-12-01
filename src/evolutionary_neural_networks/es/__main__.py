@@ -45,6 +45,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--bench-top", type=int, default=8, help="best genomes (by fitness) scored on val/benchmark seeds")
     p.add_argument("--seed", type=int, default=0, help="random seed for selection, mutation, and training arenas")
     p.add_argument("--out", default=None, help="run directory (default: runs/es-<time>)")
+    p.add_argument("--grow-hidden-max", type=int, default=None, help="growing brain: max hidden neuron slots")
+    p.add_argument("--grow-init-conns", type=int, default=None, help="growing brain: initial active connections")
+    p.add_argument("--grow-cost-synapse", type=float, default=None, help="growing brain: energy cost per synapse/step")
+    p.add_argument("--grow-cost-neuron", type=float, default=None, help="growing brain: energy cost per hidden/step")
+    p.add_argument("--mut-add-conn", type=float, default=None, help="growing brain: add-connection rate per child")
+    p.add_argument("--mut-del-conn", type=float, default=None, help="growing brain: delete-connection rate per child")
     return p.parse_args(argv)
 
 
@@ -53,14 +59,16 @@ def initial_population(args, search, rng):
     import jax
     import jax.numpy as jnp
 
-    from evolutionary_neural_networks.es.search import mutate, rows, take
+    from evolutionary_neural_networks.es.search import rows, take
 
     if args.genomes or args.snapshot:
         params = source_params(args)
         m = rows(params)
         idx = jnp.arange(args.population) % m
         start = take(params, idx)
-        noise = jax.vmap(mutate, in_axes=(0, 0, None))(jax.random.split(rng, args.population), start, args.mut_std)
+        noise = jax.vmap(search.mutate_fn, in_axes=(0, 0, None))(
+            jax.random.split(rng, args.population), start, args.mut_std
+        )
         keep = jnp.arange(args.population) < m
         pop = jax.tree.map(lambda a, b: jnp.where(keep.reshape(-1, *[1] * (a.ndim - 1)), a, b), start, noise)
         return pop, {"genomes" if args.genomes else "snapshot": args.genomes or args.snapshot, "count": int(m)}
@@ -172,15 +180,29 @@ def main(argv=None) -> int:
     from evolutionary_neural_networks import snapshot
     from evolutionary_neural_networks.bench.arena import BENCHMARKS, SEED_OFFSET, food_spawned
     from evolutionary_neural_networks.bench.score import Scorer
-    from evolutionary_neural_networks.brains.hebbian import learning_off
+    from evolutionary_neural_networks.brains.growing import learning_off as growing_learning_off
+    from evolutionary_neural_networks.brains.growing import network_size as growing_size
+    from evolutionary_neural_networks.brains.hebbian import learning_off as hebbian_learning_off
     from evolutionary_neural_networks.es.search import VAL_SEED_START, ArenaSearch, take, train_seeds
 
-    config = source_config(args)
+    config = dict(source_config(args))
+    grow_overrides = {
+        "GROW_HIDDEN_MAX": args.grow_hidden_max,
+        "GROW_INIT_CONNS": args.grow_init_conns,
+        "GROW_COST_SYNAPSE": args.grow_cost_synapse,
+        "GROW_COST_NEURON": args.grow_cost_neuron,
+        "GROW_MUT_ADD_CONN": args.mut_add_conn,
+        "GROW_MUT_DEL_CONN": args.mut_del_conn,
+    }
+    for k, v in grow_overrides.items():
+        if v is not None:
+            config[k] = v
     if args.mut_std is None:
         args.mut_std = float(config["MUTATION_STD"])
     if args.benchmark not in BENCHMARKS:
         print(f"unknown benchmark {args.benchmark!r}; known: {sorted(BENCHMARKS)}", file=sys.stderr)
         return 2
+    off_fn = {"hebbian": hebbian_learning_off, "growing": growing_learning_off}.get(args.brain)
     search = ArenaSearch(config, args.brain, steps=args.steps, batch=args.batch, benchmark=args.benchmark)
     rng = jax.random.PRNGKey(args.seed)
     rng, rng_init = jax.random.split(rng)
@@ -234,11 +256,17 @@ def main(argv=None) -> int:
                     skill_best=_finite(skill.max()),
                     skill_top=_finite(skill.mean()),
                 )
-                if args.brain == "hebbian":  # the same genomes with all learning off: what learning adds
-                    f_off = search.food(learning_off(top), val_seeds).mean(axis=1)
+                if off_fn is not None:  # the same genomes with all learning off: what learning adds
+                    f_off = search.food(off_fn(top), val_seeds).mean(axis=1)
                     row["food_top_learning_off"] = float(f_off.mean())
                     row["share_top_learning_off"] = float(f_off.mean() / spawned) if spawned > 0 else 0.0
                     row["skill_top_learning_off"] = _finite(_skill(f_off, rand_val, greedy_val).mean())
+                if args.brain == "growing":
+                    c_top, h_top = growing_size(top)
+                    row["conns_top_mean"] = float(np.asarray(c_top).mean())
+                    row["conns_top_max"] = float(np.asarray(c_top).max())
+                    row["hidden_top_mean"] = float(np.asarray(h_top).mean())
+                    row["hidden_top_max"] = float(np.asarray(h_top).max())
                 elites = take(pop, g.order[: args.elites])
                 agents = [{"rank": i, "fitness": float(fit[i])} for i in range(args.elites)]
                 for i, (fv, sh, s) in enumerate(zip(food, share, skill, strict=True)):
@@ -262,11 +290,16 @@ def main(argv=None) -> int:
                     if "food_top_learning_off" in row
                     else ""
                 )
+                size_str = (
+                    f", conns {row['conns_top_mean']:.1f}, hid {row['hidden_top_mean']:.1f}"
+                    if "conns_top_mean" in row
+                    else ""
+                )
                 print(
                     f"gen {gen + 1}: fit best {fit[0]:.1f}, mean {row['fitness_mean']:.1f}; "
                     f"{args.benchmark} val rank0 {row['food_rank0']:.1f} ({100.0 * row['share_rank0']:.1f}%), "
                     f"top {args.bench_top} {row['food_top']:.1f} ({100.0 * row['share_top']:.1f}%)"
-                    f"{off} | forager {forager_val:.1f} ({row['sec']:.0f} s)",
+                    f"{off}{size_str} | forager {forager_val:.1f} ({row['sec']:.0f} s)",
                     flush=True,
                 )
                 if last:
@@ -287,8 +320,8 @@ def main(argv=None) -> int:
                         bench_skill_best=_finite(b_skill.max()),
                         bench_skill_top=_finite(b_skill.mean()),
                     )
-                    if args.brain == "hebbian":
-                        bf_off = search.food(learning_off(top), bench_seeds).mean(axis=1)
+                    if off_fn is not None:
+                        bf_off = search.food(off_fn(top), bench_seeds).mean(axis=1)
                         row["bench_food_top_learning_off"] = float(bf_off.mean())
                         row["bench_share_top_learning_off"] = float(bf_off.mean() / spawned) if spawned > 0 else 0.0
                         row["bench_skill_top_learning_off"] = _finite(_skill(bf_off, rand_b, greedy_b).mean())

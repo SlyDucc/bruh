@@ -141,6 +141,15 @@ FOOD_DEFAULTS = {
     # Sensorimotor movement-axis flip (world/food.py, world/setup.py). Off by default.
     "MOTOR_FLIP": False,  # True: per-episode random (sx, sy) in {-1, +1}^2 multiplied into movement
     "MOTOR_FLIP_EVERY": 0.0,  # 0: signs stay for the whole run; T > 0: negates both axes every T steps
+    # Growing Hebbian network (brains/growing.py, ADR 0003 stages 2-4). Zero cost disables size energy cost.
+    "GROW_HIDDEN_MAX": 64,  # fixed max hidden neuron slots for JAX vmap
+    "GROW_INIT_CONNS": 8,  # active input->output connections at birth (minimal start, 0 hidden neurons)
+    "GROW_COST_SYNAPSE": 0.0,  # energy cost per step per active synapse (0 disables)
+    "GROW_COST_NEURON": 0.0,  # energy cost per step per active hidden neuron (0 disables)
+    "GROW_MUT_ADD_CONN": 0.25,  # probability per child of adding a random connection
+    "GROW_MUT_DEL_CONN": 0.15,  # probability per child of deleting an active connection
+    "GROW_MUT_ADD_NEURON": 0.0,  # probability per child of splitting a connection with a new hidden neuron
+    "GROW_MUT_DEL_NEURON": 0.0,  # probability per child of deleting an active hidden neuron
 }
 
 # A water cell has this terrain move_cost (land has 1), so every brain sees water in the move-cost field of its view.

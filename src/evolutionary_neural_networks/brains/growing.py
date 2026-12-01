@@ -1,0 +1,310 @@
+"""Growing Hebbian brain (ADR 0003, stage 2+): fixed max size with active masks and CTRNN recurrence.
+
+The network has fixed array shapes for JAX `vmap`/`jit`:
+- `N_in` input nodes (same view as `hebbian.py`: food/cue/water grid, log energy, and bias 1).
+- `H_max` hidden neuron slots (`GROW_HIDDEN_MAX`, default 64), starting inactive (0 hidden neurons at birth).
+- `N_out` output nodes (`x_move`, `y_move`, `eat`, `reproduce`), always active.
+
+All `M = H_max + N_out` computational nodes read from the full vector of `N_nodes = N_in + M` nodes through
+one weight matrix `w` of shape `(M, N_nodes)` and update once per step (CTRNN-style; arbitrary cycles and
+self-loops are allowed with no topological sort). `node_mask` (shape `(M,)`) and `conn_mask` (shape
+`(M, N_nodes)`) gate every activity, weight update, and noise term so inactive parts have zero effect.
+
+Each active connection uses three-factor Hebbian plasticity with eligibility traces, decay, and Oja shrinkage:
+
+    e_ij <- (trace * e_ij + A_i post_i pre_j + B_i pre_j + C_i post_i + D_i + E_i noise_i pre_j) * conn_mask_ij
+    w_ij <- clip((1 - decay) * w_ij + eta * M(t) * e_ij, -W_MAX, W_MAX) * conn_mask_ij
+    w_ij <- w_ij * clip(1 - eta * max(oja_i, 0) * post_i^2, 0, 1)
+
+Gene-free walking-erosion fix for `M(t)`:
+In `hebbian.py`, `M(t)` subtracted a running average of raw `dE` initialized at `-LIFE_COST`. Normal walking
+steps (`dE` around `-0.75`) therefore gave `M(t) < 0` on every step between bites and eroded plastic steering
+weights. Here the brain computes its own expected metabolic, movement, and brain-size energy cost from its
+observation and action on step `t` (`last_cost`), and defines `net_dE = (energy - last_energy) + last_cost`.
+Every normal non-eating step has `net_dE = 0` (`M(t) = 0`), food gives `M(t) > 0`, poison gives `M(t) < 0`,
+and a birth gives `M(t) = REPRODUCE_SIGNAL`. No extra genes and no hidden world state are used.
+"""
+
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+from agent_brains.brain import logits_to_actions  # JaxLife
+
+from evolutionary_neural_networks.brains.actions import action_logits_size
+from evolutionary_neural_networks.brains.hebbian import (
+    ENERGY_SCALE,
+    INIT_WEIGHT_STD,
+    M_SCALE,
+    OJA_START,
+    OUTPUT_LOGITS,
+    REPRODUCE_SIGNAL,
+    REPRODUCED,
+    RETAIN_MAX,
+    W_MAX,
+    _eligibility,
+    n_inputs,
+)
+from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS, cue_grid, food_grid, water_grid
+
+NEW_CONN_STD = 0.05  # tiny starting weight when an add-connection mutation activates a synapse
+DEFAULT_HIDDEN_MAX = 64
+DEFAULT_INIT_CONNS = 8
+
+
+def _valid_pair_mask(node_mask: jnp.ndarray, n_in: int) -> jnp.ndarray:
+    """Boolean-like float mask `(M, N_in + M)` of pairs `(dst, src)` where both endpoints are active."""
+    src_mask = jnp.concatenate([jnp.ones((n_in,), node_mask.dtype), node_mask])
+    return (node_mask[:, None] > 0.5) & (src_mask[None, :] > 0.5)
+
+
+def learning_off(params: dict) -> dict:
+    """The genome (or batch) with all plasticity and decay off, keeping masks and starting weights."""
+    return {
+        **params,
+        "log_eta": jnp.full_like(params["log_eta"], -jnp.inf),
+        "log_decay": jnp.full_like(params["log_decay"], -jnp.inf),
+    }
+
+
+def network_size(params: dict) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """(active_connections, active_hidden_neurons) for a single genome or a batch (leading axis)."""
+    h_max = params["node_mask"].shape[-1] - len(OUTPUT_LOGITS)
+    n_in = params["conn_mask"].shape[-1] - params["node_mask"].shape[-1]
+    node = (params["node_mask"] > 0.5).astype(jnp.float32)
+    src = jnp.concatenate([jnp.ones((*node.shape[:-1], n_in), jnp.float32), node], axis=-1)
+    eff_conn = (params["conn_mask"] > 0.5).astype(jnp.float32) * node[..., :, None] * src[..., None, :]
+    conns = eff_conn.sum(axis=(-2, -1))
+    hidden = node[..., :h_max].sum(axis=-1)
+    return conns, hidden
+
+
+def enforce_masks(params: dict) -> dict:
+    """Projects `node_mask` and `conn_mask` to valid binary `{0, 1}` masks with outputs active."""
+    h_max = params["node_mask"].shape[-1] - len(OUTPUT_LOGITS)
+    n_in = params["conn_mask"].shape[-1] - params["node_mask"].shape[-1]
+    node = (params["node_mask"] > 0.5).astype(jnp.float32)
+    node = node.at[..., h_max:].set(1.0)
+    src = jnp.concatenate([jnp.ones((*node.shape[:-1], n_in), jnp.float32), node], axis=-1)
+    conn = ((params["conn_mask"] > 0.5) & (node[..., :, None] > 0.5) & (src[..., None, :] > 0.5)).astype(jnp.float32)
+    return {**params, "node_mask": node, "conn_mask": conn}
+
+
+def _add_connection(rng, params: dict, p_add: float) -> dict:
+    """With probability `p_add`, activates one random inactive valid connection with a tiny weight."""
+    k_do, k_pick, k_w = jax.random.split(rng, 3)
+    node = params["node_mask"]
+    conn = params["conn_mask"]
+    w0 = params["w0"]
+    m, n_nodes = conn.shape
+    n_in = n_nodes - m
+    eligible = _valid_pair_mask(node, n_in) & (conn < 0.5)
+    flat_el = eligible.reshape(-1)
+    has_any = flat_el.any()
+    do_it = jax.random.bernoulli(k_do, jnp.clip(p_add, 0.0, 1.0)) & has_any
+    logits = jnp.where(flat_el, 0.0, -1e9)
+    idx = jax.random.categorical(k_pick, logits)
+    dst, src = idx // n_nodes, idx % n_nodes
+    new_w = NEW_CONN_STD * jax.random.normal(k_w, ())
+    conn_new = conn.at[dst, src].set(jnp.where(do_it, 1.0, conn[dst, src]))
+    w0_new = w0.at[dst, src].set(jnp.where(do_it, new_w, w0[dst, src]))
+    return {**params, "conn_mask": conn_new, "w0": w0_new}
+
+
+def _del_connection(rng, params: dict, p_del: float) -> dict:
+    """With probability `p_del`, deactivates one random active connection (keeps at least 1 active)."""
+    k_do, k_pick = jax.random.split(rng, 2)
+    conn = params["conn_mask"]
+    w0 = params["w0"]
+    _, n_nodes = conn.shape
+    active = conn > 0.5
+    flat_act = active.reshape(-1)
+    can_del = flat_act.sum() > 1
+    do_it = jax.random.bernoulli(k_do, jnp.clip(p_del, 0.0, 1.0)) & can_del
+    logits = jnp.where(flat_act, 0.0, -1e9)
+    idx = jax.random.categorical(k_pick, logits)
+    dst, src = idx // n_nodes, idx % n_nodes
+    conn_new = conn.at[dst, src].set(jnp.where(do_it, 0.0, conn[dst, src]))
+    w0_new = w0.at[dst, src].set(jnp.where(do_it, 0.0, w0[dst, src]))
+    return {**params, "conn_mask": conn_new, "w0": w0_new}
+
+
+def mutate_growing(
+    rng,
+    params: dict,
+    std: float,
+    *,
+    p_add_conn: float = 0.25,
+    p_del_conn: float = 0.15,
+) -> dict:
+    """Mutates a single `growing` genome: continuous Gaussian noise plus structural connection mutations.
+
+    Binary masks (`conn_mask`, `node_mask`) are never given Gaussian noise; they change only through
+    structural mutations. Works cleanly under `jax.vmap` and `jax.jit`.
+    """
+    k_cont, k_add, k_del = jax.random.split(rng, 3)
+    mask_keys = ("conn_mask", "node_mask")
+    cont = {k: v for k, v in params.items() if k not in mask_keys}
+    leaves, treedef = jax.tree.flatten(cont)
+    keys = jax.random.split(k_cont, len(leaves))
+    noisy = [x + jax.random.normal(k, x.shape) * std for x, k in zip(leaves, keys, strict=True)]
+    out = {**jax.tree.unflatten(treedef, noisy), "conn_mask": params["conn_mask"], "node_mask": params["node_mask"]}
+    out = enforce_masks(out)
+    out = _add_connection(k_add, out, p_add_conn)
+    out = _del_connection(k_del, out, p_del_conn)
+    # Keep inactive weights at 0 so newly activated connections always start fresh.
+    out = {**out, "w0": out["w0"] * out["conn_mask"]}
+    return out
+
+
+class GrowingBrain:
+    """Duck-typed like JaxLife's Flax brains: initialize_carry, init, apply."""
+
+    def __init__(self, config: dict):
+        self.config = config
+        self.n_in = n_inputs(config)
+        self.h_max = int(config.get("GROW_HIDDEN_MAX", DEFAULT_HIDDEN_MAX))
+        self.n_out = len(OUTPUT_LOGITS)
+        self.m = self.h_max + self.n_out
+        self.n_nodes = self.n_in + self.m
+        self.init_conns = int(config.get("GROW_INIT_CONNS", DEFAULT_INIT_CONNS))
+        self.food_max = float(config.get("FOOD_MAX_PER_CELL", 64.0))
+        self.cost_synapse = float(config.get("GROW_COST_SYNAPSE", 0.0))
+        self.cost_neuron = float(config.get("GROW_COST_NEURON", 0.0))
+        if self.h_max < 0:
+            raise ValueError(f"GROW_HIDDEN_MAX must be 0 or more, not {self.h_max}")
+        if self.init_conns < 1:
+            raise ValueError(f"GROW_INIT_CONNS must be at least 1, not {self.init_conns}")
+        if self.cost_synapse < 0 or self.cost_neuron < 0:
+            raise ValueError("GROW_COST_SYNAPSE and GROW_COST_NEURON must be 0 or more")
+
+    def initialize_carry(self, rng, input_shape):
+        """A newborn's state: zero weights, traces, node states, and step-cost tracker."""
+        m, n_nodes = self.m, self.n_nodes
+        return {
+            "w": jnp.zeros((m, n_nodes), jnp.float32),
+            "e": jnp.zeros((m, n_nodes), jnp.float32),
+            "conn_mask": jnp.zeros((m, n_nodes), jnp.float32),
+            "node_mask": jnp.zeros((m,), jnp.float32),
+            "state": jnp.zeros((m,), jnp.float32),
+            "last_energy": jnp.zeros((), jnp.float32),
+            "last_cost": jnp.zeros((), jnp.float32),
+            "started": jnp.zeros((), jnp.float32),
+            "rng": rng,
+        }
+
+    def init(self, rng, carry, obs):
+        """Minimal start: 0 active hidden neurons, `GROW_INIT_CONNS` random input->output connections."""
+        k_conn, k_w, k_abcde, k_ret = jax.random.split(rng, 4)
+        node_mask = jnp.zeros((self.m,), jnp.float32).at[self.h_max :].set(1.0)
+        # Pick `init_conns` distinct random input -> output edges without replacement.
+        n_io = self.n_out * self.n_in
+        k_pick = min(self.init_conns, n_io)
+        perm = jax.random.permutation(k_conn, n_io)[:k_pick]
+        io_mask = jnp.zeros((n_io,), jnp.float32).at[perm].set(1.0).reshape(self.n_out, self.n_in)
+        conn_mask = jnp.zeros((self.m, self.n_nodes), jnp.float32)
+        conn_mask = conn_mask.at[self.h_max :, : self.n_in].set(io_mask)
+        w0 = INIT_WEIGHT_STD * jax.random.normal(k_w, (self.m, self.n_nodes)) * conn_mask
+        retain = jnp.zeros((self.m,), jnp.float32)
+        if self.h_max > 0:
+            retain = retain.at[: self.h_max].set(jax.random.uniform(k_ret, (self.h_max,), minval=0.0, maxval=0.9))
+        return {
+            "w0": w0,
+            "conn_mask": conn_mask,
+            "node_mask": node_mask,
+            "abcde": 0.3 * jax.random.normal(k_abcde, (5, self.m)),
+            "log_eta": jnp.asarray(jnp.log(0.1), jnp.float32),
+            "logit_trace": jnp.asarray(2.0, jnp.float32),
+            "log_decay": jnp.asarray(jnp.log(1e-3), jnp.float32),
+            "log_noise": jnp.asarray(jnp.log(0.2), jnp.float32),
+            "oja": jnp.full((self.m,), OJA_START, jnp.float32),
+            "retain": retain,
+        }
+
+    def birth_possible(self, energy) -> jnp.ndarray:
+        threshold = self.config.get("REPRODUCE_THRESHOLD")
+        return jnp.asarray(True) if threshold is None else energy >= threshold
+
+    def inputs(self, obs) -> jnp.ndarray:
+        """Same 83-element sensory view as HebbianBrain: food/cue/water grid, log energy, and bias."""
+        food = food_grid(obs, self.config).reshape(-1) / self.food_max
+        if self.config.get("FOOD_CUES"):
+            food = food * cue_grid(obs, self.config).reshape(-1)
+        if self.config.get("WATER_BODIES", 0) > 0:
+            food = food - water_grid(obs, self.config).reshape(-1)
+        return jnp.concatenate([food, obs.self[:1] / ENERGY_SCALE, jnp.ones((1,))])
+
+    def _size_cost(self, conn_mask: jnp.ndarray, node_mask: jnp.ndarray) -> jnp.ndarray:
+        if self.cost_synapse == 0.0 and self.cost_neuron == 0.0:
+            return jnp.asarray(0.0, jnp.float32)
+        conns = conn_mask.sum()
+        hidden = node_mask[: self.h_max].sum()
+        return self.cost_synapse * conns + self.cost_neuron * hidden
+
+    def apply(self, genome, carry, obs):
+        eta = jnp.exp(genome["log_eta"])
+        trace = jax.nn.sigmoid(genome["logit_trace"])
+        decay = jnp.clip(jnp.exp(genome["log_decay"]), 0.0, 1.0)
+        noise = jnp.exp(genome["log_noise"])
+        # Outputs respond immediately (retain = 0); hidden neurons keep evolved leak up to RETAIN_MAX.
+        retain = jnp.clip(genome["retain"], 0.0, RETAIN_MAX).at[self.h_max :].set(0.0)
+
+        # 1. Gene-free M(t) without walking erosion: subtract this agent's own expected step cost so normal
+        #    walking/standing gives net_dE == 0 (M == 0), food gives M > 0, poison gives M < 0, birth gives +1.
+        energy = jnp.maximum(jnp.exp(obs.self[0]) - 1e-4, 0.0)
+        age = jnp.maximum(jnp.exp(obs.self[1]) - 1e-4, 0.0)
+        born = (obs.self[REPRODUCED] > 0.5) & self.birth_possible(carry["last_energy"])
+        net_dE = (energy - carry["last_energy"]) + carry["last_cost"]
+        m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh(net_dE / M_SCALE)) * carry["started"]
+
+        # 2. Initialize masks and weights from genome on step 0, then apply masked 3-factor Hebbian update.
+        started = carry["started"] > 0.5
+        node_mask = jnp.where(started, carry["node_mask"], (genome["node_mask"] > 0.5).astype(jnp.float32))
+        node_mask = node_mask.at[self.h_max :].set(1.0)
+        valid = _valid_pair_mask(node_mask, self.n_in).astype(jnp.float32)
+        conn_mask = jnp.where(started, carry["conn_mask"], (genome["conn_mask"] > 0.5).astype(jnp.float32)) * valid
+        w_prev = jnp.where(started, carry["w"], jnp.clip(genome["w0"], -W_MAX, W_MAX)) * conn_mask
+        w = jnp.clip((1.0 - decay) * w_prev + eta * m * carry["e"], -W_MAX, W_MAX) * conn_mask
+
+        # 3. Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort).
+        rng, k_n = jax.random.split(carry["rng"])
+        x = self.inputs(obs)
+        state_prev = carry["state"] * node_mask
+        pre = jnp.concatenate([x, state_prev])
+        n_vec = noise * jax.random.normal(k_n, (self.m,)) * node_mask
+        raw = jnp.tanh(w @ pre + n_vec)
+        state = (retain * state_prev + (1.0 - retain) * raw) * node_mask
+        y = state[self.h_max :]
+
+        # 4. Oja shrinkage on active connections (same form as hebbian.py; off when eta == 0).
+        oja_f = jnp.maximum(genome["oja"], 0.0)
+        w = w * jnp.clip(1.0 - eta * oja_f * state**2, 0.0, 1.0)[:, None] * conn_mask
+
+        # 5. Update eligibility trace on active connections for the next step's M(t).
+        e = (trace * carry["e"] + _eligibility(genome["abcde"], pre, state, n_vec)) * conn_mask
+
+        # 6. Compute exact expected non-eating cost of this step for the next step's gene-free M(t).
+        r = self.config["TERRAIN_VIEW_RANGE"]
+        side = 2 * r + 1
+        move_mult = obs.grid.reshape(side, TERRAIN_FIELDS, side)[r, 1, r]
+        action_logits = jnp.zeros(action_logits_size(self.config)).at[jnp.array(OUTPUT_LOGITS)].set(y)
+        action = logits_to_actions(action_logits, self.config)
+        step_cost = (
+            float(self.config["LIFE_COST"])
+            + age / float(self.config["AGE_COST"])
+            + float(self.config["MOVE_COST"]) * move_mult * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
+            + self._size_cost(conn_mask, node_mask)
+        )
+
+        new_carry = {
+            "w": w,
+            "e": e,
+            "conn_mask": conn_mask,
+            "node_mask": node_mask,
+            "state": state,
+            "last_energy": energy,
+            "last_cost": step_cost,
+            "started": jnp.ones((), jnp.float32),
+            "rng": rng,
+        }
+        return action, new_carry

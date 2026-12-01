@@ -33,6 +33,21 @@ def mutate(rng, params, std: float):
     return jax.tree.unflatten(treedef, noisy)
 
 
+def mutator(brain: str, config: dict):
+    """Brain-specific `(rng, params, std) -> params` mutation hook (keeps masks intact for `growing`)."""
+    if brain == "growing":
+        from evolutionary_neural_networks.brains.growing import mutate_growing
+
+        p_add_c = float(config.get("GROW_MUT_ADD_CONN", 0.25))
+        p_del_c = float(config.get("GROW_MUT_DEL_CONN", 0.15))
+
+        def _mut(rng, params, std: float):
+            return mutate_growing(rng, params, std, p_add_conn=p_add_c, p_del_conn=p_del_c)
+
+        return _mut
+    return mutate
+
+
 def run_only(net, brain: str) -> None:
     """Makes a MixedBrain run only `brain`, for worlds where every agent has that type.
 
@@ -76,6 +91,7 @@ class ArenaSearch:
         run_only(self._arena.net, brain)  # every arena agent has this type
         self.template = self._arena.template(jax.random.PRNGKey(0))
         self.batch = batch
+        self.mutate_fn = mutator(brain, self._arena.config)
         brain_type = jnp.int32(self._arena.names.index(brain))
         others = {k: v for k, v in self.template["params"].items() if k != brain}
 
@@ -114,7 +130,7 @@ class ArenaSearch:
         order = np.lexsort((np.asarray(jax.random.uniform(rng_tie, (n,))), -fitness))
         best = take(params, jnp.asarray(order[:elites]))
         parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)
-        kids = jax.vmap(mutate, in_axes=(0, 0, None))(
+        kids = jax.vmap(self.mutate_fn, in_axes=(0, 0, None))(
             jax.random.split(rng_mut, n - elites), take(best, parents), mut_std
         )
         new = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), best, kids)
