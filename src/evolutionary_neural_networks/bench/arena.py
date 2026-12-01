@@ -1,4 +1,4 @@
-"""The arena benchmarks (food-v1, patch-v1, water-v1): one agent alone in a small food world, on fixed seeds, no births.
+"""The arena benchmarks (food-v1, patch-v1/v2, water-v1/v2): one agent alone in a small food world, no births.
 
 Each arena is a JaxLife food world with only the agent under test alive. The agent can move and eat but not
 reproduce; nothing new is born. The arena keeps the observation shape of the world the agent evolved in
@@ -47,6 +47,7 @@ BENCHMARKS = {
         "FOOD_PATCHES": 2,
         "FOOD_PATCH_RADIUS": 1.5,
         "FOOD_PATCH_MOVE_EVERY": 100.0,
+        "FOOD_PATCH_MIN_DISTANCE": 0.0,
         "WATER_BODIES": 0,
     },
     # patch-v1 with 3 lakes of mean radius 3 cells (about 10% to 15% of the map) that agents cannot enter. An agent
@@ -61,6 +62,36 @@ BENCHMARKS = {
         "FOOD_PATCHES": 2,
         "FOOD_PATCH_RADIUS": 1.5,
         "FOOD_PATCH_MOVE_EVERY": 100.0,
+        "WATER_BODIES": 3,
+        "WATER_RADIUS": 3.0,
+        "FOOD_PATCH_MIN_DISTANCE": 0.0,
+    },
+    # patch-v1 and water-v1 with the two patch centers always at least 10 cells apart (a 32 x 32 map wraps, so
+    # the farthest two cells can be is about 22). The two patches never overlap, at the start or after a jump.
+    "patch-v2": {
+        "MAP_SIZE": 32,
+        "FOOD_INITIAL_CELLS": 32,
+        "FOOD_SPAWN_PER_STEP": 1,
+        "FOOD_AMOUNT": 32.0,
+        "FOOD_MAX_PER_CELL": 64.0,
+        "FOOD_DECAY": 0.01,
+        "FOOD_PATCHES": 2,
+        "FOOD_PATCH_RADIUS": 1.5,
+        "FOOD_PATCH_MOVE_EVERY": 100.0,
+        "FOOD_PATCH_MIN_DISTANCE": 10.0,
+        "WATER_BODIES": 0,
+    },
+    "water-v2": {
+        "MAP_SIZE": 32,
+        "FOOD_INITIAL_CELLS": 32,
+        "FOOD_SPAWN_PER_STEP": 1,
+        "FOOD_AMOUNT": 32.0,
+        "FOOD_MAX_PER_CELL": 64.0,
+        "FOOD_DECAY": 0.01,
+        "FOOD_PATCHES": 2,
+        "FOOD_PATCH_RADIUS": 1.5,
+        "FOOD_PATCH_MOVE_EVERY": 100.0,
+        "FOOD_PATCH_MIN_DISTANCE": 10.0,
         "WATER_BODIES": 3,
         "WATER_RADIUS": 3.0,
     },

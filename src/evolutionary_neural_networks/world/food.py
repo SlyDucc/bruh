@@ -9,7 +9,12 @@ With `FOOD_PATCHES` = 0 (the default), the cells are random. With K > 0, there a
 item lands near a random center: the offset in each axis is normal with `FOOD_PATCH_RADIUS` cells as the
 standard deviation, and the map wraps. With `FOOD_PATCH_MOVE_EVERY` = T > 0, on each step each center jumps to a
 new random cell with probability 1/T, so a patch stays T steps on average. Then an agent must find the new place,
-and food left at the old place goes away with the decay.
+and food left at the old place goes away with the decay. With `FOOD_PATCH_MIN_DISTANCE` = D > 0, a center
+never starts or lands closer than D cells to another center: it takes the first of CANDIDATES random cells
+that is far enough (or, if none is, the one farthest from the others).
+
+Configs saved before FOOD_PATCHES existed get no patches, and before FOOD_PATCH_MIN_DISTANCE, no minimum, so
+older snapshots and the patch-v1 benchmark act as they did.
 
 With `WATER_BODIES` = L > 0, the map has L lakes of mean radius `WATER_RADIUS` cells. Each lake is a few
 overlapping discs, so its edge is uneven. A water cell has move_cost `WATER_MOVE_COST` (land has 1), so agents
@@ -29,6 +34,7 @@ from world.structs import TerrainState  # JaxLife
 
 from evolutionary_neural_networks.world.config import FOOD_DEFAULTS, WATER_MOVE_COST
 
+CANDIDATES = 64  # random cells tried when a patch center needs a place far enough from the others
 LAKE_DISCS = 4  # discs in one lake: one at the center, the others up to one radius away
 
 
@@ -40,7 +46,8 @@ class RandomFood:
         self.size = self.config["MAP_SIZE"]
         # Configs saved before FOOD_DECAY existed had no decay; keep that when such a snapshot is loaded.
         self.decay = float(config.get("FOOD_DECAY", 0.0))
-        self.patches = int(self.config["FOOD_PATCHES"])
+        self.patches = int(config.get("FOOD_PATCHES", 0))
+        self.min_distance = float(config.get("FOOD_PATCH_MIN_DISTANCE", 0.0))
         self.radius = float(self.config["FOOD_PATCH_RADIUS"])
         self.move_every = float(self.config["FOOD_PATCH_MOVE_EVERY"])
         if self.patches < 0 or 2 * self.patches > self.size:
@@ -49,6 +56,8 @@ class RandomFood:
             raise ValueError("FOOD_PATCH_RADIUS must be more than 0")
         if self.move_every < 0:
             raise ValueError("FOOD_PATCH_MOVE_EVERY must be 0 (patches stay) or more")
+        if self.min_distance < 0:  # a map too small for the distance gets centers as far apart as it can
+            raise ValueError("FOOD_PATCH_MIN_DISTANCE must be 0 or more")
         self.lakes = int(self.config["WATER_BODIES"])
         self.lake_radius = float(self.config["WATER_RADIUS"])
         if self.lakes < 0 or (self.lakes and self.lake_radius <= 0):
@@ -94,7 +103,35 @@ class RandomFood:
         return self._add(energy, cells[:, 0], cells[:, 1])
 
     def _random_centers(self, rng) -> jnp.ndarray:
-        return jax.random.randint(rng, (self.patches, 2), 0, self.size)
+        if self.min_distance <= 0:
+            return jax.random.randint(rng, (self.patches, 2), 0, self.size)
+        centers = jnp.zeros((self.patches, 2), jnp.int32)
+
+        def place(k, centers):
+            others = jnp.arange(self.patches) < k  # the centers placed so far
+            return centers.at[k].set(self._far_cell(jax.random.fold_in(rng, k), centers, others))
+
+        return jax.lax.fori_loop(0, self.patches, place, centers)
+
+    def _far_cell(self, rng, centers: jnp.ndarray, others: jnp.ndarray) -> jnp.ndarray:
+        """A random cell at least min_distance from each center where `others` is True (the map wraps)."""
+        cells = jax.random.randint(rng, (CANDIDATES, 2), 0, self.size)
+        d = jnp.abs(cells[:, None, :] - centers[None, :, :])
+        d = jnp.minimum(d, self.size - d)
+        dist = jnp.where(others[None, :], jnp.sqrt((d**2).sum(-1).astype(jnp.float32)), jnp.inf).min(axis=1)
+        ok = dist >= self.min_distance
+        return cells[jnp.where(ok.any(), jnp.argmax(ok), jnp.argmax(dist))]
+
+    def _move(self, rng, centers: jnp.ndarray, jump: jnp.ndarray) -> jnp.ndarray:
+        """Each center where `jump` is True goes to a new random cell (far enough from the other centers)."""
+        if self.min_distance <= 0:
+            return jnp.where(jump[:, None], self._random_centers(rng), centers)
+
+        def move_one(k, centers):
+            new = self._far_cell(jax.random.fold_in(rng, k), centers, jnp.arange(self.patches) != k)
+            return centers.at[k].set(jnp.where(jump[k], new, centers[k]))
+
+        return jax.lax.fori_loop(0, self.patches, move_one, centers)
 
     def centers(self, base: TerrainState) -> jnp.ndarray:
         """The patch centers stored in a base terrain, shape (K, 2)."""
@@ -152,8 +189,8 @@ class RandomFood:
         fresh = self._random_centers(rng_new)
         centers = jnp.where(base.bits[1, 0] > 0, self.centers(base), fresh)  # set on the first step if missing
         if self.move_every > 0:
-            jump = jax.random.uniform(rng_jump, (self.patches, 1)) < 1.0 / self.move_every
-            centers = jnp.where(jump, self._random_centers(rng_where), centers)
+            jump = jax.random.uniform(rng_jump, (self.patches,)) < 1.0 / self.move_every
+            centers = self._move(rng_where, centers, jump)
         energy = self._spawn_in_patches(energy, rng_food, self.config["FOOD_SPAWN_PER_STEP"], centers)
         return (
             terrain.replace(energy_amt=self._dry(energy, terrain)),

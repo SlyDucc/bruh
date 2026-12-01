@@ -367,6 +367,22 @@ Results with a mutation size of 0.03:
 - **The benchmark `water-v1`:** `patch-v1` with 3 lakes of mean radius 3 cells.
 - **A weak reference in the patch arenas:** the greedy brain stands still when it sees no food. On 128 seeds, it ate nothing on 63% of the `patch-v1` seeds and on 52% of the `water-v1` seeds. Its mean food was 175 in `patch-v1` and 225 in `water-v1`. So in these arenas, a skill of 1 is not a ceiling, and skill values on 32 seeds have a large spread. A greedy brain that searches when it sees no food would be a better reference. That change needs new benchmark names, because it also changes the food-v1 reference.
 
+### Patch distance, new defaults, and the first patch-v1 runs (2026-12-01)
+
+- **Minimum distance:** with `FOOD_PATCH_MIN_DISTANCE` D > 0, no patch center starts or lands closer than D cells to another center. A center takes the first of 64 random cells that is far enough. If no cell is far enough, it takes the cell farthest from the other centers.
+- **New defaults for the open world:** 8 patches, radius 3, a jump every 500 steps on average, and a minimum distance of 12 cells. Configs without these keys (older snapshots) keep random food.
+- **Benchmarks:** `patch-v1` and `water-v1` keep a minimum distance of 0, so their results do not change. `patch-v2` and `water-v2` use a minimum distance of 10 cells.
+- **Arena selection on `patch-v1`** (600 generations each, mutation size 0.03, scores on the 32 benchmark seeds):
+
+| Start | Skill, top 8 | Skill, top 8, learning off |
+| :--- | ---: | ---: |
+| Fresh genomes | 0.55 | 0.27 |
+| The food-v1 genomes of `runs/best-es-fresh-810` | 0.86 | 0.80 |
+
+The values are the means of the last 10 checks. Single checks vary by up to 0.4. These runs used the benchmark seeds for their progress scores, so the values are a little too high (fixed in `f83d644`). The genomes are in `runs/best-patch-fresh-600` and `runs/best-patch-from-food-600`.
+
+- **What this shows:** with fresh genomes, the weight updates during a life add about 0.3 skill. With the food-v1 genomes, the inherited weights do most of the work. The agy agent found a confounder: `learning_off` also keeps the recurrent weights at 0 for the whole life, because they have no inherited start. Its ablation study is to separate the causes.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.

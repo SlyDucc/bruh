@@ -29,7 +29,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--benchmark",
         default="food-v1",
-        help="arena: food-v1 (random cells), patch-v1 (moving patches), or water-v1 (patches and lakes)",
+        help="arena: food-v1 (random cells), patch-v1/v2 (moving patches), or water-v1/v2 (patches and lakes)",
     )
     p.add_argument("--seeds", type=int, default=32, help="number of benchmark seeds")
     p.add_argument("--steps", type=int, default=400, help="steps per arena")

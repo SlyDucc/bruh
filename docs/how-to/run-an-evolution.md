@@ -112,13 +112,20 @@ For Hebbian genomes, each score in `log.jsonl` also has `skill_top_learning_off`
 
 ## Put the food in patches
 
-By default, new food lands at random cells. With `--food-patches K`, it lands near K patch centers. `--food-patch-radius` sets how far it spreads, in cells (the default is 2). With `--food-patch-move-every T`, each center jumps to a new place every T steps on average. With 0 (the default), the patches stay.
+New food lands near patch centers. Since 2026-12-01, a new world has 8 patches that move.
+
+| Option | Default | Meaning |
+| :--- | ---: | :--- |
+| `--food-patches` | 8 | The number of patch centers. With 0, food lands at random cells. |
+| `--food-patch-radius` | 3 | How far the food spreads from a center, in cells |
+| `--food-patch-move-every` | 500 | Each center jumps to a new place every this many steps on average. With 0, the patches stay. |
+| `--food-patch-min-distance` | 12 | The least distance between two centers, in cells, at the start and after each jump |
 
 ```bash
-.venv/bin/python -m evolutionary_neural_networks.train --steps 100000 --food-patches 8 --food-patch-move-every 500 --log-dir runs/patches-1
+.venv/bin/python -m evolutionary_neural_networks.train --steps 100000 --food-patches 0 --log-dir runs/random-food-1
 ```
 
-These options also work with `--load`. Then the patches start on the first step.
+These options also work with `--load`. Then the patches start on the first step. A snapshot from before 2026-12-01 keeps random food until you give `--food-patches`.
 
 ## Add lakes
 

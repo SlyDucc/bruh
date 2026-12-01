@@ -111,6 +111,8 @@ def test_patch_arena_moves_its_patches() -> None:
         arena_config(config, "nope")
     arena = Arena(config, ("mlp",), steps=60, benchmark="patch-v1")
     assert {k: arena.config[k] for k in BENCHMARKS["patch-v1"]} == BENCHMARKS["patch-v1"]
+    assert arena.config["FOOD_PATCH_MIN_DISTANCE"] == 0.0  # a source world's minimum distance does not leak in
+    assert Arena(config, ("mlp",), steps=10, benchmark="patch-v2").config["FOOD_PATCH_MIN_DISTANCE"] == 10.0
     template = arena.template(jax.random.PRNGKey(0))
     res = arena.run([arena.genome(n, template) for n in ("still", "greedy")], seeds=[0, 1], batch=4)
     still, greedy = res.food.reshape(2, 2)

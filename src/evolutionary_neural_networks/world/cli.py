@@ -28,6 +28,7 @@ WORLD_RULE_KEYS = {
     "food_patches": "FOOD_PATCHES",
     "food_patch_radius": "FOOD_PATCH_RADIUS",
     "food_patch_move_every": "FOOD_PATCH_MOVE_EVERY",
+    "food_patch_min_distance": "FOOD_PATCH_MIN_DISTANCE",
     "water_bodies": "WATER_BODIES",
     "water_radius": "WATER_RADIUS",
     "reproduce_threshold": "REPRODUCE_THRESHOLD",
@@ -102,7 +103,7 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         action=_RuleOption,
         type=int,
         default=food["FOOD_PATCHES"],
-        help="0: food appears at random cells; K: new food appears near K patch centers",
+        help="0: food appears at random cells; K: new food appears near K patch centers (default: 8 moving patches)",
     )
     p.add_argument(
         "--food-patch-radius",
@@ -117,6 +118,13 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         type=float,
         default=food["FOOD_PATCH_MOVE_EVERY"],
         help="with --food-patches: each center jumps to a new place every this many steps on average (0: never)",
+    )
+    p.add_argument(
+        "--food-patch-min-distance",
+        action=_RuleOption,
+        type=float,
+        default=food["FOOD_PATCH_MIN_DISTANCE"],
+        help="with --food-patches: the least distance between two patch centers, in cells (0: none)",
     )
     p.add_argument(
         "--water-bodies",
@@ -212,6 +220,7 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
             "FOOD_PATCHES": args.food_patches,
             "FOOD_PATCH_RADIUS": args.food_patch_radius,
             "FOOD_PATCH_MOVE_EVERY": args.food_patch_move_every,
+            "FOOD_PATCH_MIN_DISTANCE": args.food_patch_min_distance,
             "WATER_BODIES": args.water_bodies,
             "WATER_RADIUS": args.water_radius,
             "REPRODUCE_THRESHOLD": args.reproduce_threshold,

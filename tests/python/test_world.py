@@ -29,7 +29,14 @@ def test_food_config_turns_off_extras() -> None:
 
 
 def test_random_food_spawns_and_stays() -> None:
-    c = _config(FOOD_INITIAL_CELLS=10, FOOD_SPAWN_PER_STEP=3, FOOD_AMOUNT=2.0, FOOD_MAX_PER_CELL=4.0, FOOD_DECAY=0.0)
+    c = _config(
+        FOOD_INITIAL_CELLS=10,
+        FOOD_SPAWN_PER_STEP=3,
+        FOOD_AMOUNT=2.0,
+        FOOD_MAX_PER_CELL=4.0,
+        FOOD_DECAY=0.0,
+        FOOD_PATCHES=0,
+    )
     terrain, _, _ = RandomFood(c).initialize(jax.random.PRNGKey(0))
     energy = np.asarray(terrain.energy_amt)
     assert 0 < (energy > 0).sum() <= 10 and energy.max() <= 4.0
@@ -132,6 +139,46 @@ def test_patches_start_on_the_first_step_of_an_old_snapshot() -> None:
     cells = np.argwhere(np.asarray(new.energy_amt) > 0)
     assert _ring_distance(cells, np.asarray(food.centers(new_base)), 32).max() <= 6
     assert float(np.abs(np.asarray(new.bits)).sum()) == 0.0  # the visible terrain keeps its bits
+
+
+def _center_distances(food, centers):
+    d = np.abs(centers[:, None, :] - centers[None, :, :])
+    d = np.minimum(d, food.size - d)
+    return np.sqrt((d**2).sum(-1)) + np.eye(len(centers)) * 1e9
+
+
+def test_new_worlds_have_moving_patches_and_old_configs_do_not() -> None:
+    c = food_world_config(num_agents=16, map_size=64)
+    food = RandomFood(c)
+    assert food.patches == 8 and food.move_every == 500.0 and food.min_distance == 12.0
+    old = {k: v for k, v in c.items() if not k.startswith("FOOD_PATCH")}
+    assert RandomFood(old).patches == 0  # a snapshot from before patches keeps random cells
+    no_min = {k: v for k, v in c.items() if k != "FOOD_PATCH_MIN_DISTANCE"}
+    assert RandomFood(no_min).min_distance == 0.0  # and one from before the minimum distance keeps none
+
+
+def test_patch_centers_keep_the_minimum_distance() -> None:
+    c = food_world_config(food={"FOOD_PATCH_MOVE_EVERY": 5.0}, num_agents=16, map_size=64)
+    food = RandomFood(c)
+    terrain, base, _ = food.initialize(jax.random.PRNGKey(0))
+    assert _center_distances(food, np.asarray(food.centers(base))).min() >= 12.0
+
+    def body(state, rng):
+        t, b = state
+        ws = type("WS", (), {"terrain": t, "base_terrain": b, "noise_angles": t})
+        t2, b2, _ = food.update(ws, rng)
+        return (t2, b2), food.centers(b2)
+
+    _, centers = jax.lax.scan(body, (terrain, base), jax.random.split(jax.random.PRNGKey(1), 400))
+    centers = np.asarray(centers)
+    assert min(_center_distances(food, c).min() for c in centers) >= 12.0
+    assert (centers[1:] != centers[:-1]).any(axis=2).mean() > 0.1  # the centers do move (1 in 5 steps)
+
+
+def test_a_map_too_small_for_the_distance_spreads_the_centers_out() -> None:
+    food = _patch_food(MAP_SIZE=16, FOOD_PATCHES=6, FOOD_PATCH_MIN_DISTANCE=50.0)
+    _, base, _ = food.initialize(jax.random.PRNGKey(0))
+    assert _center_distances(food, np.asarray(food.centers(base))).min() >= 3.0  # far apart, not 50
 
 
 def test_patch_food_checks_its_settings() -> None:

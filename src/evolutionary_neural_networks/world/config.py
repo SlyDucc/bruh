@@ -126,9 +126,11 @@ FOOD_DEFAULTS = {
     "FOOD_AMOUNT": 32.0,  # energy in one food item
     "FOOD_MAX_PER_CELL": 64.0,  # a cell holds at most this much
     "FOOD_DECAY": 0.001,  # share of each cell's food that goes away each step
-    "FOOD_PATCHES": 0,  # 0: food at random cells; K > 0: new food near K patch centers (world/food.py)
-    "FOOD_PATCH_RADIUS": 2.0,  # standard deviation of the distance from the center, in cells
-    "FOOD_PATCH_MOVE_EVERY": 0.0,  # 0: patches stay; T > 0: each center jumps somewhere new every T steps on average
+    # New worlds have moving food patches (configs without these keys, from older snapshots, have none).
+    "FOOD_PATCHES": 8,  # 0: food at random cells; K > 0: new food near K patch centers (world/food.py)
+    "FOOD_PATCH_RADIUS": 3.0,  # standard deviation of the distance from the center, in cells
+    "FOOD_PATCH_MOVE_EVERY": 500.0,  # 0: patches stay; T > 0: each center jumps somewhere new every T steps on average
+    "FOOD_PATCH_MIN_DISTANCE": 12.0,  # cells between any two centers, at the start and after each jump
     "WATER_BODIES": 0,  # lakes that agents cannot enter and where no food grows (world/food.py, world/setup.py)
     "WATER_RADIUS": 3.0,  # the mean radius of a lake, in cells
 }
