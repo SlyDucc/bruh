@@ -19,7 +19,10 @@ import numpy as np
 from evolutionary_neural_networks.bench.arena import BENCHMARK, SEED_OFFSET, STEPS, Arena
 from evolutionary_neural_networks.brains.actions import mask_actions
 
-TRAIN_SEED_START = 1_000_000  # arena keys are SEED_OFFSET + seed; food-v1 uses seeds 0, 1, ..., so these differ
+VAL_SEED_START = 100_000  # progress scores during a search; held-out benchmark seeds are 0..bench_seeds-1
+TRAIN_SEED_START = 1_000_000  # arena keys are SEED_OFFSET + seed; disjoint from benchmark and validation seeds
+TRAIN_SEED_STRIDE = 1_000_000  # disjoint training-seed block per --seed
+TRAIN_SEED_BLOCKS = 2_000  # fits inside signed int32 together with SEED_OFFSET
 
 
 def mutate(rng, params, std: float):
@@ -69,19 +72,19 @@ class ArenaSearch:
         self, source_config: dict, brain: str, steps: int = STEPS, batch: int = 2048, benchmark: str = BENCHMARK
     ):
         self.brain = brain
-        self.arena = Arena(source_config, (brain,), steps=steps, benchmark=benchmark)
-        run_only(self.arena.net, brain)  # every arena agent has this type
-        self.template = self.arena.template(jax.random.PRNGKey(0))
+        self._arena = Arena(source_config, (brain,), steps=steps, benchmark=benchmark)
+        run_only(self._arena.net, brain)  # every arena agent has this type
+        self.template = self._arena.template(jax.random.PRNGKey(0))
         self.batch = batch
-        brain_type = jnp.int32(self.arena.names.index(brain))
+        brain_type = jnp.int32(self._arena.names.index(brain))
         others = {k: v for k, v in self.template["params"].items() if k != brain}
 
         def food_of(params, key):
             genome = {"type": brain_type, "params": {**others, brain: params}}
-            return self.arena._run_one(genome, key)[0]
+            return self._arena._run_one(genome, key)[0]
 
         self._food = jax.jit(jax.vmap(food_of))
-        self._fresh = jax.jit(jax.vmap(lambda k: self.arena.template(k)["params"][brain]))
+        self._fresh = jax.jit(jax.vmap(lambda k: self._arena.template(k)["params"][brain]))
 
     def fresh(self, rng, n: int):
         """n new random genomes of the brain type."""
@@ -106,9 +109,10 @@ class ArenaSearch:
         if not 0 < elites <= n:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
         fitness = self.food(params, seeds).mean(axis=1)
-        order = np.argsort(-fitness, kind="stable")
+        rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+        # Break fitness ties randomly so earlier-indexed elites do not stay locked in on ties (e.g. fitness == 0).
+        order = np.lexsort((np.asarray(jax.random.uniform(rng_tie, (n,))), -fitness))
         best = take(params, jnp.asarray(order[:elites]))
-        rng_pick, rng_mut = jax.random.split(rng)
         parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)
         kids = jax.vmap(mutate, in_axes=(0, 0, None))(
             jax.random.split(rng_mut, n - elites), take(best, parents), mut_std
@@ -117,7 +121,11 @@ class ArenaSearch:
         return Generation(new, fitness, order)
 
 
-def train_seeds(generation: int, per_generation: int) -> list[int]:
-    """The arena seeds of one generation: new in each generation, never the food-v1 benchmark seeds."""
-    start = TRAIN_SEED_START + generation * per_generation
-    return list(range(start, start + per_generation))
+def train_seed_start(run_seed: int = 0) -> int:
+    """First training seed for a new search with `run_seed`; stays inside signed int32 with SEED_OFFSET."""
+    return TRAIN_SEED_START + (int(run_seed) % TRAIN_SEED_BLOCKS) * TRAIN_SEED_STRIDE
+
+
+def train_seeds(start: int, count: int) -> list[int]:
+    """`count` consecutive training seeds starting at `start`."""
+    return list(range(start, start + count))

@@ -449,3 +449,10 @@ def test_next_extinction_reseeds_from_the_newest_generation() -> None:
     after = step(kill_all(ws, age)).agent_states
     parents = {_nearest_parent(before, after, i)[0] for i in np.flatnonzero(np.asarray(after.alive))}
     assert parents == set(young.tolist())  # not the old agents with ages 100 and more
+
+
+def test_evolved_reseed_rejects_partial_refills() -> None:
+    """RESEED 'evolved' only supports extinction-only refills (ONLY_RESET_WHEN_NO_AGENTS=True)."""
+    bad = {**_config(), "RESEED": "evolved", "ONLY_RESET_WHEN_NO_AGENTS": False}
+    with pytest.raises(ValueError, match="ONLY_RESET_WHEN_NO_AGENTS"):
+        build_world(bad, food=True, shares={"hebbian": 1.0})

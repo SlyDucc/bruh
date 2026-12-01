@@ -1,15 +1,18 @@
 diff --git a/src/world/world.py b/src/world/world.py
 --- a/src/world/world.py
 +++ b/src/world/world.py
-@@ -184,6 +184,32 @@
+@@ -184,6 +184,35 @@
          )
          return saliency
  
 +    def _act_all(self, world_state, world_state_no_params):
 +        """Runs Agent.act for every slot, or with config ACT_SLOTS = k, only for the first k living slots.
 +
-+        A dead agent's act changes nothing in the world, so in a world that never has more than k living agents
-+        (a test arena) the result is the same. Dead slots keep their hidden state and get zero actions.
++        Preconditions: the world must never have more than k living agents (any extra living slots are silently
++        skipped). A dead agent's act changes nothing in the world state, so world evolution matches the full path.
++        Caveats: dead slots keep their hidden state and get zero actions, so metrics["actions/*"] differs from the
++        full path (which averages dead slots' raw actions), and changing the vmap batch size can introduce 1-ULP
++        GPU float32 differences across discontinuous thresholds.
 +        """
 +        n = self.config["NUM_AGENTS"]
 +        k = self.config.get("ACT_SLOTS", 0)
@@ -34,7 +37,7 @@ diff --git a/src/world/world.py b/src/world/world.py
      def agent_update(self, world_state: WorldState, metrics):
          rng = world_state.rng
          world_state_no_params = WorldState.clone_no_params(world_state)
-@@ -195,11 +221,7 @@
+@@ -195,11 +224,7 @@
                  all_actions,
                  energy_cost,
                  eat_gain,
@@ -47,7 +50,7 @@ diff --git a/src/world/world.py b/src/world/world.py
              world_state_no_params = jax.tree.map(lambda x, y: x.sum(0) + y, world_state_diff, world_state_no_params)
  
              metrics["main/kardashev_agent"] = jnp.sum(energy_cost)
-@@ -235,45 +257,52 @@
+@@ -235,45 +260,55 @@
              genome_params=world_state.agent_states.genome_params,
          )
  
@@ -76,8 +79,11 @@ diff --git a/src/world/world.py b/src/world/world.py
 -        if self.config["ONLY_RESET_WHEN_NO_AGENTS"]:
 -            num_random = self.config["MIN_AGENTS"] * (num_agents == 0.0)
 +        if self.config.get("NO_BIRTHS"):
-+            # A world with no births or refills (a test arena): skip the sort and the children, which copy every
-+            # genome on every step. The random key advances as on the other path.
++            # Preconditions: MIN_AGENTS == 0 and no births (reproduce masked off); otherwise births and refills
++            # are silently suppressed. Skips the energy sort, [::-1] reversal, and child copies; rng advances the
++            # same as on the other path. Caveat: dead slots stay in fixed slot order instead of reversing each
++            # step, so if two dead agents are equidistant in collect_obs, tie order in obs.agents can differ for
++            # brains that read obs.agents (MLPBrain, LSTMBrain).
 +            rng, _ = jax.random.split(rng)
 +            for key in ("num_new", "num_new_random", "num_new_childs"):
 +                metrics[key] = jnp.int32(0)

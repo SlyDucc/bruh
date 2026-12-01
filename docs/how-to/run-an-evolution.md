@@ -103,8 +103,8 @@ In the open world, selection is indirect and noisy. The `es` command gives each 
    .venv/bin/python -m evolutionary_neural_networks.es --genomes runs/best-mem-mut01-s2-1M/genomes.npz --mut-std 0.03 --generations 300
    ```
 
-2. Read the progress. `runs/es-<time>/log.jsonl` has one row for each generation. Every 10 generations (`--bench-every`), the 8 best genomes get the food-v1 skill on 32 benchmark seeds (`skill_best` and `skill_top`).
-3. Use the result. `runs/es-<time>/genomes.npz` holds the elites, best first. Start a new search from it with `--genomes`.
+2. Read the progress. `runs/es-<time>/log.jsonl` has one row for each generation. Every 10 generations (`--bench-every`), the 8 best genomes get validation scores on 32 held-out validation seeds (`skill_rank0`, `skill_best`, and `skill_top`). At the end of the search, the final 8 best genomes also get scored once on the benchmark seeds 0 to 31 (`bench_skill_rank0`, `bench_skill_best`, and `bench_skill_top`).
+3. Use the result. `runs/es-<time>/genomes.npz` holds the elites, best first. Start a new search from it with `--genomes`. The file stores the next training seed, so a continued search never uses old training seeds again.
 
 Other options: `--population` (default 256), `--elites` (default 32), `--seeds` (training seeds for each genome, default 8), and `--brain` (default `hebbian`). Give `--benchmark patch-v1` to train and score in the arena with moving food patches.
 

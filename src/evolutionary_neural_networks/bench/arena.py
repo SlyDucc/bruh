@@ -82,8 +82,11 @@ def arena_config(source_config: dict, benchmark: str = BENCHMARK) -> dict:
     config.update(BENCHMARKS[benchmark])
     config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + 1  # one agent under test + empty viewed slots
     config["MIN_AGENTS"] = 0  # no random agents appear when the agent dies
-    config["ACT_SLOTS"] = 1  # only the living agent acts, and no genome copies for births (patch 0004);
-    config["NO_BIRTHS"] = True  # the results are the same
+    # Fast path (patch 0004): requires <= 1 living agent, MIN_AGENTS == 0, and reproduce masked off (ARENA_ACTIONS).
+    # Note: metrics["actions/*"] omits dead slots (unused here), and NO_BIRTHS keeps dead slots in fixed order
+    # instead of reversing each step (only affects MLP/LSTM obs.agents if two dead slots are equidistant).
+    config["ACT_SLOTS"] = 1
+    config["NO_BIRTHS"] = True
     return config
 
 

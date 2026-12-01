@@ -120,6 +120,8 @@ def random_agents_only_when_used(agent, config: dict) -> None:
     reseed = config.get("RESEED", "random")
     if reseed not in ("random", "evolved"):
         raise ValueError(f"RESEED must be random or evolved, not {reseed!r}")
+    if reseed == "evolved" and not config["ONLY_RESET_WHEN_NO_AGENTS"]:
+        raise ValueError("RESEED 'evolved' requires ONLY_RESET_WHEN_NO_AGENTS=True (partial refills are unsupported)")
     refill = reseed_from_longest_lived(agent, config) if reseed == "evolved" else reproduce
 
     def reproduce_lazy(rng, parent_idxs, world_state):

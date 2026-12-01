@@ -1,4 +1,4 @@
-"""Evolve genomes by direct selection in the food-v1 arena (es/search.py).
+"""Evolve genomes by direct selection in an arena benchmark (es/search.py).
 
     python -m evolutionary_neural_networks.es --genomes runs/best-mem-mut01-s2-1M/genomes.npz --generations 300
     python -m evolutionary_neural_networks.es --snapshot runs/X/snapshots/step01000000.pkl
@@ -6,8 +6,9 @@
 
 Each generation scores every genome alone in the arena on --seeds new training seeds, keeps the --elites best,
 and fills the population with their mutated children. Every --bench-every generations, the --bench-top best
-genomes get the food-v1 score on the benchmark seeds, and the elites go to <out>/genomes.npz (read it with
-snapshot.load_genomes, or start a new search from it). <out>/log.jsonl has one row for each generation.
+genomes get validation scores on held-out validation seeds, and the elites go to <out>/genomes.npz (read it with
+snapshot.load_genomes, or start a new search from it). At the end of the search, the final --bench-top genomes
+are scored once on the benchmark seeds 0..bench_seeds-1. <out>/log.jsonl has one row for each generation.
 """
 
 from __future__ import annotations
@@ -37,10 +38,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--mut-std", type=float, default=None, help="mutation size (default: the source MUTATION_STD)")
     p.add_argument("--steps", type=int, default=400, help="steps in each arena")
     p.add_argument("--batch", type=int, default=2048, help="arenas run in parallel")
-    p.add_argument("--bench-every", type=int, default=10, help="score the best genomes on food-v1 this often")
-    p.add_argument("--bench-seeds", type=int, default=32, help="food-v1 seeds")
-    p.add_argument("--bench-top", type=int, default=8, help="best genomes (by fitness) scored on food-v1")
-    p.add_argument("--seed", type=int, default=0, help="random seed for selection and mutation")
+    p.add_argument("--bench-every", type=int, default=10, help="score the best genomes on validation seeds this often")
+    p.add_argument("--bench-seeds", type=int, default=32, help="validation seeds and final benchmark seeds")
+    p.add_argument("--bench-top", type=int, default=8, help="best genomes (by fitness) scored on val/benchmark seeds")
+    p.add_argument("--seed", type=int, default=0, help="random seed for selection, mutation, and training arenas")
     p.add_argument("--out", default=None, help="run directory (default: runs/es-<time>)")
     return p.parse_args(argv)
 
@@ -64,14 +65,31 @@ def initial_population(args, search, rng):
     return search.fresh(rng, args.population), {"fresh": args.brain}
 
 
-def first_generation(args) -> int:
-    """0, or after the last generation of the search that wrote --genomes, so a continued search uses new seeds."""
+def resume_state(args) -> tuple[int, int]:
+    """(first_generation, first_train_seed) for a new or continued search.
+
+    Uses `meta["next_train_seed"]` when continuing a search so changing `--seeds` never reuses training seeds,
+    and takes at least `train_seed_start(args.seed)` so branching with a new `--seed` gets a disjoint block.
+    """
+    from evolutionary_neural_networks.es.search import train_seed_start
+
+    base = train_seed_start(args.seed)
     if not args.genomes:
-        return 0
+        return 0, base
     from evolutionary_neural_networks import snapshot
 
     meta = snapshot.load_genomes(args.genomes)["meta"]
-    return int(meta["generation"]) + 1 if "search" in meta and "generation" in meta else 0
+    if "search" not in meta or "generation" not in meta:
+        return 0, base
+    gen = int(meta["generation"]) + 1
+    if "next_train_seed" in meta:
+        return gen, max(base, int(meta["next_train_seed"]))
+    return gen, base + gen * args.seeds  # genome files from before next_train_seed was saved
+
+
+def first_generation(args) -> int:
+    """0, or after the last generation of the search that wrote --genomes, so a continued search uses new seeds."""
+    return resume_state(args)[0]
 
 
 def source_config(args) -> dict:
@@ -110,11 +128,41 @@ def source_params(args):
     return jax.tree.map(lambda x: np.asarray(x)[idx], genome["params"][args.brain])
 
 
+def _skill(food: np.ndarray, rand: float, greedy: float) -> np.ndarray:
+    span = greedy - rand
+    return (food - rand) / span if span > 0 else np.full_like(food, np.nan, dtype=np.float64)
+
+
+def _finite(x: float) -> float | None:
+    v = float(x)
+    return v if np.isfinite(v) else None
+
+
+def _fmt(v: float | None) -> str:
+    return f"{v:.3f}" if v is not None else "n/a"
+
+
+def _ref_food(arena, seeds: list[int], batch: int) -> tuple[float, float]:
+    import jax
+
+    template = arena.template(jax.random.PRNGKey(0))
+    ref_genomes = [arena.genome(ref, template) for ref in ("random", "greedy")]
+    food = arena.run(ref_genomes, seeds, batch=batch).food.reshape(2, len(seeds))
+    return float(food[0].mean()), float(food[1].mean())
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
-    if not 0 < args.elites <= args.population or min(args.seeds, args.generations, args.bench_every) < 1:
-        print("need 0 < --elites <= --population, and --seeds, --generations, --bench-every of at least 1",
-              file=sys.stderr)  # fmt: skip
+    if (
+        not 0 < args.elites <= args.population
+        or not 1 <= args.bench_top <= args.elites
+        or min(args.seeds, args.generations, args.bench_every, args.bench_seeds, args.steps, args.batch) < 1
+    ):
+        print(
+            "need 0 < --elites <= --population, 1 <= --bench-top <= --elites, "
+            "and --seeds, --generations, --bench-every, --bench-seeds, --steps, --batch of at least 1",
+            file=sys.stderr,
+        )
         return 2
     import jax
 
@@ -122,7 +170,7 @@ def main(argv=None) -> int:
     from evolutionary_neural_networks.bench.arena import BENCHMARKS, SEED_OFFSET
     from evolutionary_neural_networks.bench.score import Scorer
     from evolutionary_neural_networks.brains.hebbian import learning_off
-    from evolutionary_neural_networks.es.search import ArenaSearch, take, train_seeds
+    from evolutionary_neural_networks.es.search import VAL_SEED_START, ArenaSearch, take, train_seeds
 
     config = source_config(args)
     if args.mut_std is None:
@@ -142,47 +190,93 @@ def main(argv=None) -> int:
     out = pathlib.Path(args.out or f"runs/es-{time.strftime('%Y%m%d-%H%M%S')}")
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps({"args": vars(args), "source": source, "config": config}, indent=1))
-    refs = Scorer(config, (args.brain,), seeds=args.bench_seeds, steps=args.steps, benchmark=args.benchmark)
-    refs = refs.references()
-    rand, greedy = refs["random"]["food"].mean(), refs["greedy"]["food"].mean()
+    val_seeds = list(range(VAL_SEED_START, VAL_SEED_START + args.bench_seeds))
     bench_seeds = list(range(args.bench_seeds))
+    scorer = Scorer(config, (args.brain,), seeds=args.bench_seeds, steps=args.steps, benchmark=args.benchmark)
+    rand_val, greedy_val = _ref_food(scorer.arena, val_seeds, scorer.batch)
     print(f"{args.population} {args.brain} genomes ({source}), {args.elites} elites, {args.seeds} seeds, "
-          f"mutation {args.mut_std}; {args.benchmark} random {rand:.1f}, greedy {greedy:.1f}")  # fmt: skip
+          f"mutation {args.mut_std}; {args.benchmark} val random {rand_val:.1f}, greedy {greedy_val:.1f}")  # fmt: skip
 
-    log = open(out / "log.jsonl", "a")
     t0 = time.perf_counter()
-    first = first_generation(args)
+    first, next_seed = resume_state(args)
     rng = jax.random.fold_in(rng, first)
-    for gen in range(first, first + args.generations):
-        rng, rng_gen = jax.random.split(rng)
-        g = search.step(rng_gen, pop, train_seeds(gen, args.seeds), args.elites, args.mut_std)
-        fit = g.fitness[g.order]
-        row = {"generation": gen, "fitness_max": fit[0], "fitness_elites": fit[: args.elites].mean(),
-               "fitness_mean": fit.mean(), "sec": round(time.perf_counter() - t0, 1)}  # fmt: skip
-        last = gen == first + args.generations - 1
-        if (gen + 1) % args.bench_every == 0 or last:
-            top = take(pop, g.order[: args.bench_top])
-            food = search.food(top, bench_seeds).mean(axis=1)
-            skill = (food - rand) / (greedy - rand)
-            row.update(skill_best=float(skill.max()), skill_top=float(skill.mean()), food_top=float(food.mean()))
-            if args.brain == "hebbian":  # the same genomes with all learning off: what learning adds
-                frozen = (search.food(learning_off(top), bench_seeds).mean(axis=1) - rand) / (greedy - rand)
-                row["skill_top_learning_off"] = float(frozen.mean())
-            elites = take(pop, g.order[: args.elites])
-            agents = [{"rank": i, "fitness": float(fit[i])} for i in range(args.elites)]
-            for i, s in enumerate(skill):
-                agents[i]["skill"] = float(s)
-            genome = {"type": np.zeros(args.elites, np.int32), "params": {args.brain: elites}}
-            meta = {"search": str(out), "generation": gen, "benchmark": args.benchmark,
-                    "seeds": [SEED_OFFSET + s for s in bench_seeds]}  # fmt: skip
-            snapshot.save_genomes(out / "genomes.npz", config, [args.brain], genome, agents, meta=meta)
-            off = f", learning off {row['skill_top_learning_off']:.3f}" if "skill_top_learning_off" in row else ""
-            print(f"gen {gen + 1}: fitness best {fit[0]:.1f}, elites {row['fitness_elites']:.1f}, "
-                  f"mean {row['fitness_mean']:.1f}; {args.benchmark} skill best {skill.max():.3f}, "
-                  f"top {args.bench_top} {skill.mean():.3f}{off} ({row['sec']:.0f} s)", flush=True)  # fmt: skip
-        log.write(json.dumps({k: float(v) if isinstance(v, np.floating) else v for k, v in row.items()}) + "\n")
-        log.flush()
-        pop = g.params
+    with open(out / "log.jsonl", "a") as log:
+        for gen in range(first, first + args.generations):
+            rng, rng_gen = jax.random.split(rng)
+            seeds_gen = train_seeds(next_seed, args.seeds)
+            next_seed += args.seeds
+            g = search.step(rng_gen, pop, seeds_gen, args.elites, args.mut_std)
+            fit = g.fitness[g.order]
+            row = {"generation": gen, "fitness_max": fit[0], "fitness_elites": fit[: args.elites].mean(),
+                   "fitness_mean": fit.mean(), "sec": round(time.perf_counter() - t0, 1)}  # fmt: skip
+            last = gen == first + args.generations - 1
+            if (gen + 1) % args.bench_every == 0 or last:
+                top = take(pop, g.order[: args.bench_top])
+                food = search.food(top, val_seeds).mean(axis=1)
+                skill = _skill(food, rand_val, greedy_val)
+                row.update(
+                    skill_rank0=_finite(skill[0]),
+                    skill_best=_finite(skill.max()),
+                    skill_top=_finite(skill.mean()),
+                    food_top=float(food.mean()),
+                )
+                if args.brain == "hebbian":  # the same genomes with all learning off: what learning adds
+                    frozen = _skill(search.food(learning_off(top), val_seeds).mean(axis=1), rand_val, greedy_val)
+                    row["skill_top_learning_off"] = _finite(frozen.mean())
+                elites = take(pop, g.order[: args.elites])
+                agents = [{"rank": i, "fitness": float(fit[i])} for i in range(args.elites)]
+                for i, s in enumerate(skill):
+                    agents[i]["val_skill"] = _finite(s)
+                    agents[i]["skill"] = _finite(s)
+                genome = {"type": np.zeros(args.elites, np.int32), "params": {args.brain: elites}}
+                meta = {
+                    "search": str(out),
+                    "generation": gen,
+                    "next_train_seed": next_seed,
+                    "benchmark": args.benchmark,
+                    "val_seeds": [SEED_OFFSET + s for s in val_seeds],
+                }
+                off = f", learning off {_fmt(row['skill_top_learning_off'])}" if "skill_top_learning_off" in row else ""
+                print(
+                    f"gen {gen + 1}: fitness best {fit[0]:.1f}, elites {row['fitness_elites']:.1f}, "
+                    f"mean {row['fitness_mean']:.1f}; {args.benchmark} val rank0 {_fmt(row['skill_rank0'])}, "
+                    f"best {_fmt(row['skill_best'])}, top {args.bench_top} {_fmt(row['skill_top'])}"
+                    f"{off} ({row['sec']:.0f} s)",
+                    flush=True,
+                )
+                if last:
+                    # Score the held-out benchmark seeds 0..bench_seeds-1 once at the end of the search.
+                    rand_b, greedy_b = _ref_food(scorer.arena, bench_seeds, scorer.batch)
+                    b_food = search.food(top, bench_seeds).mean(axis=1)
+                    b_skill = _skill(b_food, rand_b, greedy_b)
+                    row.update(
+                        bench_skill_rank0=_finite(b_skill[0]),
+                        bench_skill_best=_finite(b_skill.max()),
+                        bench_skill_top=_finite(b_skill.mean()),
+                        bench_food_top=float(b_food.mean()),
+                    )
+                    if args.brain == "hebbian":
+                        b_frozen = _skill(search.food(learning_off(top), bench_seeds).mean(axis=1), rand_b, greedy_b)
+                        row["bench_skill_top_learning_off"] = _finite(b_frozen.mean())
+                    for i, s in enumerate(b_skill):
+                        agents[i]["skill"] = _finite(s)
+                    meta["seeds"] = [SEED_OFFSET + s for s in bench_seeds]
+                    b_off = (
+                        f", learning off {_fmt(row['bench_skill_top_learning_off'])}"
+                        if "bench_skill_top_learning_off" in row
+                        else ""
+                    )
+                    print(
+                        f"final {args.benchmark} (held-out seeds 0..{args.bench_seeds - 1}; random {rand_b:.1f}, "
+                        f"greedy {greedy_b:.1f}): rank0 {_fmt(row['bench_skill_rank0'])}, "
+                        f"best {_fmt(row['bench_skill_best'])}, top {args.bench_top} "
+                        f"{_fmt(row['bench_skill_top'])}{b_off}",
+                        flush=True,
+                    )
+                snapshot.save_genomes(out / "genomes.npz", config, [args.brain], genome, agents, meta=meta)
+            log.write(json.dumps({k: float(v) if isinstance(v, np.floating) else v for k, v in row.items()}) + "\n")
+            log.flush()
+            pop = g.params
     print(f"done: {args.generations} generations in {(time.perf_counter() - t0) / 60:.1f} min. Genomes: "
           f"{out / 'genomes.npz'}")  # fmt: skip
     return 0
