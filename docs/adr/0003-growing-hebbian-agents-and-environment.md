@@ -290,7 +290,12 @@ A possible order: leaky neurons and recurrent connections for stages 1 and 2. Th
 
 - In the runs with 4 items and 0.1% decay, the map held about 12 energy for each cell. Food was on 70% of the cells. The food-v1 arena has about 2 for each cell, on 6% of the cells. The world did not choose good foragers: agents that walk at random find food. The agents from these runs live about 46 steps in the arena, as long as random agents. The food-v1 skill stayed at about 0.03 for 1,000,000 steps. The mutation size was 0.01 or 0.03, with 2 seeds each.
 - Faster decay (0.2%, 0.4%, 1%) on the best population killed it within about 2,000 steps. After each extinction, JaxLife added random agents, so the evolved genomes were lost.
-- **Change:** after an extinction, the food world now adds mutated children of the 16 agents that lived longest (`RESEED` "evolved", `--reseed`). A dead agent keeps its genome and its age at death in its slot, so these genomes are available at an extinction.
+- **Change:** after an extinction, the food world now adds mutated children of the agents that lived longest (`RESEED` "evolved", `--reseed`). A dead agent keeps its genome and its age at death in its slot, so these genomes are available at an extinction.
+- **Fault 1:** the ranking also held agents from long ago. A few agents that lived long by luck stayed at the top, and each refill copied them again. Now the ranking holds only the agents since the last refill.
+- **Fault 2:** with 1% decay, no agent had a child. So a generation was the 16 refilled agents, and all 16 were parents. There was no selection. In 2 runs of 1,000,000 steps, the mean age at death fell from 47 to 36 steps. The skill fell to about 0.003 in both runs.
+- **Change:** now only the 4 agents that lived longest are parents, each with 4 children (`RESEED_PARENTS`, `--reseed-parents`).
+- **Result with 4 parents:** the runs used 1% decay, 2 seeds, 1,000,000 steps, and a mutation size of 0.01 for each run. The skill was about 2% of the greedy brain, better than with no selection. But the mean age at death still fell, from 61 to 45 steps and from 56 to 31 steps. There were thousands of generations, so selection had time to act. The code is correct: dead agents do not age, and children start with a new carry. So age at death is mostly luck: the place of the child and the food near it. Selection on this noisy value cannot keep the genomes good against mutation.
+- **Conclusion:** selection inside the world is too noisy with 16 agents. This agrees with "Lessons from studies of evolved plasticity". Each genome needs its own fitness score, such as the food it eats in the arena on several seeds.
 
 #### Inherited starting weights (added 2026-12-01)
 
