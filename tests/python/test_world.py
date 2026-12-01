@@ -267,3 +267,28 @@ def test_extinction_adds_random_agents_when_asked_or_in_older_configs(reseed) ->
     alive = np.flatnonzero(np.asarray(new.alive))
     assert len(alive) == config["MIN_AGENTS"]
     assert all(_nearest_parent(old, new, i)[1] > 10 * config["MUTATION_STD"] for i in alive)
+
+
+def test_next_extinction_reseeds_from_the_newest_generation() -> None:
+    """After a refill, older dead agents get age 0, so the next refill picks only from agents born since."""
+    config = food_world_config(food={"FOOD_SPAWN_PER_STEP": 4}, num_agents=16, map_size=16, seed=0)
+    world = build_world(config, food=True, shares={"hebbian": 1.0})
+    step = jax.jit(lambda s: world.step(s, None)[0])
+    ws = world.initialize(jax.random.PRNGKey(0))
+    n, k = ws.agent_states.alive.shape[0], config["MIN_AGENTS"]
+
+    def kill_all(ws, age):
+        return ws.replace(agent_states=ws.agent_states.replace(alive=jnp.zeros(n, bool), energy=jnp.zeros(n), age=age))
+
+    ws = step(kill_all(ws, 100.0 + jnp.arange(n, dtype=jnp.float32)))  # old agents with high ages
+    a = ws.agent_states
+    alive = np.asarray(a.alive)
+    assert alive.sum() == k and not np.any(np.asarray(a.age)[~alive])  # the old dead are forgotten
+    # The new generation lives a short time (ages 1 to k), then all die again.
+    young = np.flatnonzero(alive)
+    # Other slots keep the ages that the world left in them (0 with the fix, 100 and more without it).
+    age = a.age.at[jnp.asarray(young)].set(jnp.arange(1, k + 1, dtype=jnp.float32))
+    before = kill_all(ws, age).agent_states
+    after = step(kill_all(ws, age)).agent_states
+    parents = {_nearest_parent(before, after, i)[0] for i in np.flatnonzero(np.asarray(after.alive))}
+    assert parents == set(young.tolist())  # not the old agents with ages 100 and more

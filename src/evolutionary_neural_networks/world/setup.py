@@ -66,6 +66,26 @@ def reseed_from_longest_lived(agent, config: dict):
     return reseed
 
 
+def forget_older_dead_after_reseed(world) -> None:
+    """Wraps world.agent_update so that after each extinction refill, dead slots have age 0.
+
+    reseed_from_longest_lived ranks the dead slots by age. A slot keeps its dead agent until a new agent takes it,
+    so without this the ranking would also hold agents from long ago. A few agents that lived long by luck then
+    stay at the top, every refill copies them again, and evolution stops. With the ages of the other dead slots
+    at 0 after a refill, the next refill picks only from agents born since this one.
+    """
+    agent_update = world.agent_update
+
+    def agent_update_then_forget(world_state, metrics):
+        world_state = agent_update(world_state, metrics)
+        a = world_state.agent_states
+        refilled = metrics["num_new_random"] > 0
+        age = jnp.where(refilled & ~a.alive, 0.0, a.age)
+        return world_state.replace(agent_states=a.replace(age=age))
+
+    world.agent_update = agent_update_then_forget
+
+
 def random_agents_only_when_used(agent, config: dict) -> None:
     """Wraps agent.reproduce so it builds random genomes only on steps that add random agents.
 
@@ -158,6 +178,8 @@ def build_world(
 
     world = World(config)
     random_agents_only_when_used(world.agent, config)
+    if config.get("RESEED") == "evolved" and config["MIN_AGENTS"] > 0:
+        forget_older_dead_after_reseed(world)
     if "REPRODUCE_THRESHOLD" in config:  # the food world; older snapshots keep JaxLife's rules
         reproduction_rules(world.agent, config)
     if food:
