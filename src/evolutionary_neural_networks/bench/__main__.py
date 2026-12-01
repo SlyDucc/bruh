@@ -26,7 +26,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--snapshot", default=None, help="population snapshot (.pkl) saved from the viewer")
     p.add_argument("--fresh-types", default="lstm,mlp", help="brain types to test with fresh genomes (no snapshot)")
-    p.add_argument("--benchmark", default="food-v1", help="arena: food-v1 (random cells) or patch-v1 (moving patches)")
+    p.add_argument(
+        "--benchmark",
+        default="food-v1",
+        help="arena: food-v1 (random cells), patch-v1 (moving patches), or water-v1 (patches and lakes)",
+    )
     p.add_argument("--seeds", type=int, default=32, help="number of benchmark seeds")
     p.add_argument("--steps", type=int, default=400, help="steps per arena")
     p.add_argument("--agents-per-type", type=int, default=16, help="agents tested for each brain type")

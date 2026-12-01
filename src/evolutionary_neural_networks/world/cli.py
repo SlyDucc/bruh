@@ -28,6 +28,8 @@ WORLD_RULE_KEYS = {
     "food_patches": "FOOD_PATCHES",
     "food_patch_radius": "FOOD_PATCH_RADIUS",
     "food_patch_move_every": "FOOD_PATCH_MOVE_EVERY",
+    "water_bodies": "WATER_BODIES",
+    "water_radius": "WATER_RADIUS",
     "reproduce_threshold": "REPRODUCE_THRESHOLD",
     "reproduce_cost": "REPRODUCE_COST",
     "reseed": "RESEED",
@@ -116,6 +118,20 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         default=food["FOOD_PATCH_MOVE_EVERY"],
         help="with --food-patches: each center jumps to a new place every this many steps on average (0: never)",
     )
+    p.add_argument(
+        "--water-bodies",
+        action=_RuleOption,
+        type=int,
+        default=food["WATER_BODIES"],
+        help="lakes that agents cannot enter and where no food grows (0: none)",
+    )
+    p.add_argument(
+        "--water-radius",
+        action=_RuleOption,
+        type=float,
+        default=food["WATER_RADIUS"],
+        help="with --water-bodies: the mean radius of a lake, in cells",
+    )
     rules = REPRODUCTION_DEFAULTS
     p.add_argument(
         "--reproduce-threshold",
@@ -196,6 +212,8 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
             "FOOD_PATCHES": args.food_patches,
             "FOOD_PATCH_RADIUS": args.food_patch_radius,
             "FOOD_PATCH_MOVE_EVERY": args.food_patch_move_every,
+            "WATER_BODIES": args.water_bodies,
+            "WATER_RADIUS": args.water_radius,
             "REPRODUCE_THRESHOLD": args.reproduce_threshold,
             "REPRODUCE_COST": args.reproduce_cost,
             "RESEED": args.reseed,

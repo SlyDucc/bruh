@@ -119,3 +119,15 @@ By default, new food lands at random cells. With `--food-patches K`, it lands ne
 ```
 
 These options also work with `--load`. Then the patches start on the first step.
+
+## Add lakes
+
+With `--water-bodies L`, the map has L lakes. `--water-radius` sets their mean radius in cells (the default is 3).
+
+An agent cannot move onto water. If a move ends on water, the agent keeps only the part along one axis that stays on land. So it slides along the shore. It still pays the energy for the whole move. No food stays on water, and agents start on land.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.train --steps 100000 --food-patches 8 --water-bodies 12 --log-dir runs/lakes-1
+```
+
+Water has a higher move cost in the terrain view, so every brain can see it. For a water cell, the Hebbian brain gets a food input of minus one. So its genome does not change size, and a genome from a world without water acts as before on land.

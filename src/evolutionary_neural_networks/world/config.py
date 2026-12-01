@@ -129,7 +129,12 @@ FOOD_DEFAULTS = {
     "FOOD_PATCHES": 0,  # 0: food at random cells; K > 0: new food near K patch centers (world/food.py)
     "FOOD_PATCH_RADIUS": 2.0,  # standard deviation of the distance from the center, in cells
     "FOOD_PATCH_MOVE_EVERY": 0.0,  # 0: patches stay; T > 0: each center jumps somewhere new every T steps on average
+    "WATER_BODIES": 0,  # lakes that agents cannot enter and where no food grows (world/food.py, world/setup.py)
+    "WATER_RADIUS": 3.0,  # the mean radius of a lake, in cells
 }
+
+# A water cell has this terrain move_cost (land has 1), so every brain sees water in the move-cost field of its view.
+WATER_MOVE_COST = 2.0
 
 
 FOOD_ONLY_OVERRIDES = {

@@ -58,6 +58,15 @@ def food_grid(obs, config: dict) -> jnp.ndarray:
     return obs.grid.reshape(side, TERRAIN_FIELDS, side)[:, 0, :]
 
 
+def water_grid(obs, config: dict) -> jnp.ndarray:
+    """1 where the agent's view shows water (move_cost at least WATER_MOVE_COST), else 0, as [dy, dx]."""
+    from evolutionary_neural_networks.world.config import WATER_MOVE_COST
+
+    side = 2 * config["TERRAIN_VIEW_RANGE"] + 1
+    move_cost = obs.grid.reshape(side, TERRAIN_FIELDS, side)[:, 1, :]
+    return (move_cost >= WATER_MOVE_COST).astype(jnp.float32)
+
+
 class GreedyBrain(_NoParams):
     def apply(self, params, carry, obs):
         r, cell = self.config["TERRAIN_VIEW_RANGE"], self.config["CELL_SIZE"]

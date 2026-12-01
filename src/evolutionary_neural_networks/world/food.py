@@ -11,6 +11,11 @@ standard deviation, and the map wraps. With `FOOD_PATCH_MOVE_EVERY` = T > 0, on 
 new random cell with probability 1/T, so a patch stays T steps on average. Then an agent must find the new place,
 and food left at the old place goes away with the decay.
 
+With `WATER_BODIES` = L > 0, the map has L lakes of mean radius `WATER_RADIUS` cells. Each lake is a few
+overlapping discs, so its edge is uneven. A water cell has move_cost `WATER_MOVE_COST` (land has 1), so agents
+see water in their view. Food never stays on water, and world/setup.py stops agents from moving onto it. A world
+state with no water (an older snapshot) gets its lakes on the first step with water.
+
 The centers live in `base_terrain.bits` (JaxLife's weather maps use the base terrain; this map has no weather):
 row 0 holds x0, y0, x1, y1, ..., and cell [1, 0] is 1 once the centers are set. So the world state keeps its
 structure, and a snapshot from a world without patches gets centers on its first step with patches.
@@ -22,7 +27,9 @@ import jax
 import jax.numpy as jnp
 from world.structs import TerrainState  # JaxLife
 
-from evolutionary_neural_networks.world.config import FOOD_DEFAULTS
+from evolutionary_neural_networks.world.config import FOOD_DEFAULTS, WATER_MOVE_COST
+
+LAKE_DISCS = 4  # discs in one lake: one at the center, the others up to one radius away
 
 
 class RandomFood:
@@ -42,6 +49,27 @@ class RandomFood:
             raise ValueError("FOOD_PATCH_RADIUS must be more than 0")
         if self.move_every < 0:
             raise ValueError("FOOD_PATCH_MOVE_EVERY must be 0 (patches stay) or more")
+        self.lakes = int(self.config["WATER_BODIES"])
+        self.lake_radius = float(self.config["WATER_RADIUS"])
+        if self.lakes < 0 or (self.lakes and self.lake_radius <= 0):
+            raise ValueError("WATER_BODIES must be 0 or more, and WATER_RADIUS more than 0")
+
+    def water_map(self, rng) -> jnp.ndarray:
+        """A new (size, size) bool map with `lakes` lakes, each a union of LAKE_DISCS discs; the map wraps."""
+        rc, ro, rr = jax.random.split(rng, 3)
+        centers = jax.random.uniform(rc, (self.lakes, 1, 2), maxval=self.size)
+        offsets = jax.random.uniform(ro, (self.lakes, LAKE_DISCS, 2), minval=-1.0, maxval=1.0) * self.lake_radius
+        offsets = offsets.at[:, 0].set(0.0)
+        radii = self.lake_radius * jax.random.uniform(rr, (self.lakes, LAKE_DISCS), minval=0.5, maxval=1.0)
+        discs = (centers + offsets).reshape(-1, 2)
+        cells = jnp.stack(jnp.meshgrid(jnp.arange(self.size), jnp.arange(self.size), indexing="ij"), -1) + 0.5
+        d = jnp.abs(cells[:, :, None, :] - discs[None, None])
+        d = jnp.minimum(d, self.size - d)
+        return jnp.any(jnp.sqrt((d**2).sum(-1)) < radii.reshape(-1)[None, None], axis=-1)
+
+    @staticmethod
+    def water(terrain: TerrainState) -> jnp.ndarray:
+        return terrain.move_cost >= WATER_MOVE_COST
 
     def _add(self, energy: jnp.ndarray, xs, ys) -> jnp.ndarray:
         energy = energy.at[xs, ys].add(self.config["FOOD_AMOUNT"])
@@ -80,15 +108,22 @@ class RandomFood:
         shape = (self.size, self.size)
         ones = jnp.ones(shape, jnp.float32)
         empty = jnp.zeros(shape, jnp.float32)
+        rng, rng_w = jax.random.split(rng) if self.lakes else (rng, None)
         if self.patches:
             rng_c, rng_f = jax.random.split(rng)
             centers = self._random_centers(rng_c)
             energy = self._spawn_in_patches(empty, rng_f, self.config["FOOD_INITIAL_CELLS"], centers)
         else:
             energy = self._spawn(empty, rng, self.config["FOOD_INITIAL_CELLS"])
+        if self.lakes:
+            water = self.water_map(rng_w)
+            energy = jnp.where(water, 0.0, energy)
+            move_cost = jnp.where(water, WATER_MOVE_COST, 1.0)
+        else:
+            move_cost = ones
         terrain = TerrainState(
             energy_amt=energy,
-            move_cost=ones,
+            move_cost=move_cost,
             push_cost=ones,
             energy_gain=empty,
             message_cost=ones,
@@ -105,9 +140,14 @@ class RandomFood:
     def update(self, world_state, rng):
         terrain, base = world_state.terrain, world_state.base_terrain
         energy = terrain.energy_amt * (1.0 - self.decay) if self.decay > 0 else terrain.energy_amt
+        if self.lakes:
+            rng, rng_w = jax.random.split(rng)
+            water = self.water(terrain)
+            water = jnp.where(jnp.any(water), water, self.water_map(rng_w))  # lakes on the first step if missing
+            terrain = terrain.replace(move_cost=jnp.where(water, WATER_MOVE_COST, jnp.minimum(terrain.move_cost, 1.0)))
         if not self.patches:
             energy = self._spawn(energy, rng, self.config["FOOD_SPAWN_PER_STEP"])
-            return terrain.replace(energy_amt=energy), base, world_state.noise_angles
+            return terrain.replace(energy_amt=self._dry(energy, terrain)), base, world_state.noise_angles
         rng_new, rng_jump, rng_where, rng_food = jax.random.split(rng, 4)
         fresh = self._random_centers(rng_new)
         centers = jnp.where(base.bits[1, 0] > 0, self.centers(base), fresh)  # set on the first step if missing
@@ -115,4 +155,12 @@ class RandomFood:
             jump = jax.random.uniform(rng_jump, (self.patches, 1)) < 1.0 / self.move_every
             centers = jnp.where(jump, self._random_centers(rng_where), centers)
         energy = self._spawn_in_patches(energy, rng_food, self.config["FOOD_SPAWN_PER_STEP"], centers)
-        return terrain.replace(energy_amt=energy), self._store(base, centers), world_state.noise_angles
+        return (
+            terrain.replace(energy_amt=self._dry(energy, terrain)),
+            self._store(base, centers),
+            world_state.noise_angles,
+        )
+
+    def _dry(self, energy: jnp.ndarray, terrain: TerrainState) -> jnp.ndarray:
+        """No food on water."""
+        return jnp.where(self.water(terrain), 0.0, energy) if self.lakes else energy

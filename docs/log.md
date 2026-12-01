@@ -48,3 +48,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added JaxLife patch `0004`. In the arena, only the living agent acts, and the world does not copy genomes for births. The food-v1 results do not change, and the arena is about 15 times faster. Apply it as the `README.md` file shows.
 - Recorded the results of direct selection in the arena in ADR `0003`. Fresh genomes reached a food-v1 skill of 1.5, but learning adds nothing to them.
 - Added food in patches (`--food-patches`, `--food-patch-radius`, `--food-patch-move-every`) and the `patch-v1` benchmark with patches that move. Arena selection now also scores the best genomes with learning off. See ADR `0003`, "Food in patches".
+- Added lakes that agents cannot enter (`--water-bodies`, `--water-radius`) and the `water-v1` benchmark. See ADR `0003`, "Lakes".

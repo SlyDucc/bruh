@@ -27,7 +27,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     src.add_argument("--genomes", default=None, help="start from a genome file (.npz) from the benchmark or a search")
     src.add_argument("--snapshot", default=None, help="start from the living agents of a population snapshot (.pkl)")
     p.add_argument("--brain", default="hebbian", help="the brain type to evolve")
-    p.add_argument("--benchmark", default="food-v1", help="the arena for training and scoring: food-v1 or patch-v1")
+    p.add_argument(
+        "--benchmark", default="food-v1", help="the arena for training and scoring: food-v1, patch-v1, or water-v1"
+    )
     p.add_argument("--population", type=int, default=256, help="genomes in each generation")
     p.add_argument("--elites", type=int, default=32, help="best genomes kept unchanged as the parents")
     p.add_argument("--seeds", type=int, default=8, help="training seeds for each genome in each generation")

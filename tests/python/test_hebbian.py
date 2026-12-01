@@ -162,6 +162,26 @@ def test_learning_off_keeps_the_starting_weights() -> None:
     assert not np.allclose(np.asarray(on["w1"]), np.asarray(carry["w1"]))  # with learning on, they change
 
 
+def test_water_is_minus_one_in_the_food_inputs() -> None:
+    from evolutionary_neural_networks.world.config import WATER_MOVE_COST
+
+    config = food_world_config(food={"WATER_BODIES": 2}, num_agents=16, map_size=16, seed=0)
+    brain = HebbianBrain(config)
+    obs = _obs(brain, 30.0, food_at=(4, 5))
+    side = 2 * config["TERRAIN_VIEW_RANGE"] + 1
+    grid = np.asarray(obs.grid).reshape(side, 7, side).copy()
+    grid[:, 1, :] = 1.0
+    grid[2, 1, 3] = WATER_MOVE_COST
+    obs = obs.replace(grid=jnp.asarray(grid.reshape(-1))) if hasattr(obs, "replace") else obs._replace(
+        grid=jnp.asarray(grid.reshape(-1)))  # fmt: skip
+    x = np.asarray(brain.inputs(obs))
+    assert x.shape == (side * side + 2,)  # the genome size does not change
+    assert x[2 * side + 3] == -1.0 and x[4 * side + 5] > 0
+    assert np.sum(x[: side * side] < 0) == 1
+    dry = np.asarray(_brain().inputs(obs))  # a world without water: move_cost is not read
+    assert dry[2 * side + 3] == 0.0
+
+
 def test_memory_off_is_the_feedforward_brain() -> None:
     """With memory_off genes, wr stays 0 and the last hidden output has no effect on the next step."""
     brain = _brain()

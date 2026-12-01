@@ -115,6 +115,9 @@ def test_patch_arena_moves_its_patches() -> None:
     res = arena.run([arena.genome(n, template) for n in ("still", "greedy")], seeds=[0, 1], batch=4)
     still, greedy = res.food.reshape(2, 2)
     assert np.all(still == 0) and greedy.sum() > 0
+    water = Arena(config, ("mlp",), steps=30, benchmark="water-v1")
+    assert water.config["WATER_BODIES"] == 3 and arena_config(water.config)["WATER_BODIES"] == 0
+    assert water.run([water.genome("greedy", template)], seeds=[0], batch=2).food.shape == (1,)
 
 
 def test_genome_file_round_trip(tmp_path) -> None:

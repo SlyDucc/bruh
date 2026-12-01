@@ -360,6 +360,13 @@ Results with a mutation size of 0.03:
 - **The benchmark `patch-v1`:** the same arena as food-v1, with 2 patches that jump every 100 steps on average, and 1% food decay. It covers curriculum stages 1 and 2 in one arena: an agent must search, stay at a patch, and find it again after a jump.
 - **Learning on and off:** arena selection now also scores the best genomes with all learning off. A difference shows what learning adds.
 
+### Lakes (added 2026-12-01)
+
+- **The food world:** `WATER_BODIES` L > 0 adds L lakes, each made of a few discs with a mean radius of `WATER_RADIUS` cells. This is an early form of curriculum stage 3 (terrain and route choice). A water cell has a move cost of 2 in the terrain, and land has 1. No food stays on water. `world/setup.py` stops an agent from moving onto water: the agent slides along the shore or stays. Agents start on land.
+- **What the agents see:** all brains see the move-cost field in their view. For a water cell, the Hebbian brain gets a food input of minus one. The number of inputs stays the same, so the genomes from the other arenas fit. Where there is no water, they act as before.
+- **The benchmark `water-v1`:** `patch-v1` with 3 lakes of mean radius 3 cells.
+- **A weak reference in the patch arenas:** the greedy brain stands still when it sees no food. On 128 seeds, it ate nothing on 63% of the `patch-v1` seeds and on 52% of the `water-v1` seeds. Its mean food was 175 in `patch-v1` and 225 in `water-v1`. So in these arenas, a skill of 1 is not a ceiling, and skill values on 32 seeds have a large spread. A greedy brain that searches when it sees no food would be a better reference. That change needs new benchmark names, because it also changes the food-v1 reference.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.

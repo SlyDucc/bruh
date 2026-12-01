@@ -164,6 +164,63 @@ def reproduction_rules(agent, config: dict) -> None:
     agent.act = act_with_rules
 
 
+def _is_water(terrain, x, y, config: dict) -> jnp.ndarray:
+    """Whether the cell at world position (x, y) is water (the map wraps)."""
+    from evolutionary_neural_networks.world.config import WATER_MOVE_COST
+
+    cell, size = config["CELL_SIZE"], config["MAP_SIZE"]
+    cx = (jnp.floor(x / cell).astype(jnp.int32)) % size
+    cy = (jnp.floor(y / cell).astype(jnp.int32)) % size
+    return terrain.move_cost[cx, cy] >= WATER_MOVE_COST
+
+
+def water_blocks_movement(agent, config: dict) -> None:
+    """Wraps agent.act so an agent cannot move onto water (WATER_BODIES in world/food.py).
+
+    If the whole move ends on water, the agent keeps the part along x or along y that ends on land (it slides
+    along the shore), else it stays. It still pays the energy for the move it asked for. An agent that is on
+    water (a new agent placed there) moves freely, so it can get out.
+    """
+    act = agent.act
+
+    def act_on_land(own_state, own_idx, world_state):
+        diff, hidden, reproduce, action, energy_cost, eat_gain = act(own_state, own_idx, world_state)
+        a = diff.agent_states
+        x, y = own_state.pos_x, own_state.pos_y
+        dx, dy = a.pos_x[own_idx], a.pos_y[own_idx]
+        t = world_state.terrain
+        free = _is_water(t, x, y, config)
+        whole = ~_is_water(t, x + dx, y + dy, config)
+        only_x = ~_is_water(t, x + dx, y, config)
+        only_y = ~_is_water(t, x, y + dy, config)
+        keep_x = free | whole | only_x
+        keep_y = free | whole | (~only_x & only_y)
+        a = a.replace(pos_x=a.pos_x.at[own_idx].set(dx * keep_x), pos_y=a.pos_y.at[own_idx].set(dy * keep_y))
+        return diff.replace(agent_states=a), hidden, reproduce, action, energy_cost, eat_gain
+
+    agent.act = act_on_land
+
+
+def start_on_land(world, config: dict) -> None:
+    """Wraps world.initialize so agents that start on water move to the middle of a random land cell."""
+    initialize = world.initialize
+    cell, size = config["CELL_SIZE"], config["MAP_SIZE"]
+
+    def initialize_on_land(rng):
+        rng, rng_move = jax.random.split(rng)
+        ws = initialize(rng)
+        a = ws.agent_states
+        wet = _is_water(ws.terrain, a.pos_x, a.pos_y, config)
+        land = ~_is_water(ws.terrain, (jnp.arange(size * size) // size + 0.5) * cell,
+                          (jnp.arange(size * size) % size + 0.5) * cell, config)  # fmt: skip
+        picks = jax.random.categorical(rng_move, jnp.where(land, 0.0, -jnp.inf), shape=wet.shape)
+        x = jnp.where(wet, (picks // size + 0.5) * cell, a.pos_x)
+        y = jnp.where(wet, (picks % size + 0.5) * cell, a.pos_y)
+        return ws.replace(agent_states=a.replace(pos_x=x, pos_y=y))
+
+    world.initialize = initialize_on_land
+
+
 def build_world(
     config: dict,
     *,
@@ -187,6 +244,9 @@ def build_world(
         reproduction_rules(world.agent, config)
     if food:
         world.terrain.terrain = RandomFood(config)
+        if config.get("WATER_BODIES", 0) > 0:
+            water_blocks_movement(world.agent, config)
+            start_on_land(world, config)
         shares = shares or {"lstm": 1.0}  # the food-only action mask lives in MixedBrain
     if shares:
         factories = brain_factories()
