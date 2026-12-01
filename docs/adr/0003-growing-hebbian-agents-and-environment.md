@@ -514,6 +514,11 @@ Baseline scores on 32 seeds `0..31` (top 8 genomes for evolved checkpoints):
 | `best-patch2-fresh-600` (on / off) | 14.5 / 14.1 (0.1% / 0.1%, 41) | 8.9 / 9.7 (0.0% / 0.0%, 36) |
 | `best-patch2-from-patch1-600` (on / off) | 25.1 / 21.3 (0.2% / 0.1%, 44) | 20.2 / 18.7 (0.0% / 0.0%, 42) |
 
+- **Arena selection on `cue-rand-v1`** (600 generations each, mutation size 0.03, held-out seeds `0..31`, top 8):
+  - `runs/es-cuerand-fresh-20261201-1645` (fresh, Oja on): **24.5** food (0.2% share, rank0 26.9) vs **21.8** learning off.
+  - `runs/es-cuerand-from-patch1-20261201-1645` (from `best-patch-fresh-600`): **26.8** food (0.2% share, rank0 33.6) vs **13.4** learning off.
+  - Both stayed flat for all 600 generations, far under blind `greedy` (132.3) and `forager` (1,318.9). Across all eight rule-flip and cue searches (`cue-v1`, `flip-v1`, `cue-64`, `flip-64`, and `cue-rand-v1`), the current `HebbianBrain` and arena ES did not evolve online rule association.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.
