@@ -20,7 +20,7 @@ exceptions:
   - Python
   - CMake
   - C
-  - C++
+  - C\+\+
   - CLI
   - API
   - CI
