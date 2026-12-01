@@ -40,3 +40,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added `--mut-std` to the trainer. With `--load`, the food and reproduction options now change the config of the snapshot. See [How to run an evolution](how-to/run-an-evolution.md).
 - After an extinction, the food world now adds children of the agents that lived longest, not random agents (`--reseed`). Recorded the food density results in ADR `0003`.
 - Added inherited starting weights to the Hebbian genome. Older genomes get zero starting weights and act as before. See ADR `0003`, "Inherited starting weights".
+- Added proposed ADR `0004`: predictive coding as a dense, local learning signal for the Hebbian brain, after the runs with inherited starting weights.

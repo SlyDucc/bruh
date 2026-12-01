@@ -19,3 +19,4 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 | `0001` | Documentation, OKF, and STE linting | Accepted | [Documentation, OKF, and STE linting](0001-documentation-and-ste-linting.md) |
 | `0002` | Source layout and code style | Accepted | [Source layout and code style](0002-source-layout-and-code-style.md) |
 | `0003` | Growing Hebbian agents in a growing environment | Draft | [Growing Hebbian agents in a growing environment](0003-growing-hebbian-agents-and-environment.md) |
+| `0004` | Predictive coding as a dense learning signal | Proposed | [Predictive coding as a dense learning signal](0004-predictive-coding-learning-signal.md) |
