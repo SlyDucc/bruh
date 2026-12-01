@@ -39,8 +39,9 @@ def _obs(brain, energy, food_at=None):
 
 
 def _genome(brain, b=0.0, e=0.0, noise=1e-6, trace=0.0, eta=0.1):
-    """A rule with only the B and E terms, no decay, a chosen trace and noise, and no memory."""
+    """A rule with only the B and E terms, no decay, a chosen trace and noise, no memory, and zero starting weights."""
     g = {**brain.init(jax.random.PRNGKey(0), None, None), **memory_off(brain.hidden)}
+    g["w1_0"], g["w2_0"] = jnp.zeros_like(g["w1_0"]), jnp.zeros_like(g["w2_0"])
     for layer in ("l1", "l2"):
         n = g[layer]["abcde"].shape[1]
         g[layer] = {
@@ -57,7 +58,9 @@ def test_genome_is_small_and_weights_start_at_zero() -> None:
     brain = _brain()
     carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
     genome = brain.init(jax.random.PRNGKey(2), carry, None)
-    assert sum(x.size for x in jax.tree.leaves(genome)) < 500  # about 190 for the rule, 200 for the memory
+    rule = sum(x.size for k, x in genome.items() if k not in ("w1_0", "w2_0") for x in jax.tree.leaves(x))
+    assert rule < 500  # about 190 for the rule, 200 for the memory
+    assert genome["w1_0"].shape == (brain.hidden, brain.n_in) and genome["w2_0"].shape == (brain.n_out, brain.hidden)
     assert not np.any(np.asarray(carry["w1"])) and not np.any(np.asarray(carry["w2"]))
     assert not np.any(np.asarray(carry["wr"])) and not np.any(np.asarray(carry["h"]))
 
@@ -123,6 +126,24 @@ def test_node_perturbation_reinforces_the_noise_that_paid() -> None:
     assert np.all(np.sign(np.asarray(carry2["w1"])[:, bias]) == noise_sign)
 
 
+def test_newborn_starts_with_its_genome_weights() -> None:
+    """On its first step an agent acts with the genome's starting weights; later steps keep the learned ones."""
+    brain = _brain()
+    g = _genome(brain, noise=1e-6)
+    w1_0 = jnp.zeros_like(g["w1_0"]).at[:, -1].set(2.0)  # every hidden neuron gets a strong bias
+    w2_0 = jnp.zeros_like(g["w2_0"]).at[0].set(1.0)  # x_move follows the hidden layer
+    g = {**g, "w1_0": w1_0, "w2_0": w2_0}
+    carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+    assert not np.any(np.asarray(carry["w1"]))  # a newborn's state is still empty
+    action, carry = brain.apply(g, carry, _obs(brain, 30.0))
+    np.testing.assert_allclose(np.asarray(carry["w1"]), np.asarray(w1_0), atol=1e-6)  # no decay in _genome
+    np.testing.assert_allclose(np.asarray(carry["h"]), np.tanh(2.0), atol=1e-4)
+    assert float(action.x_move) > 0.5
+    g2 = {**g, "w1_0": -w1_0}
+    _, carry2 = brain.apply(g2, carry, _obs(brain, 29.75))
+    np.testing.assert_allclose(np.asarray(carry2["w1"]), np.asarray(w1_0), atol=1e-6)  # started: genome ignored
+
+
 def test_memory_off_is_the_feedforward_brain() -> None:
     """With memory_off genes, wr stays 0 and the last hidden output has no effect on the next step."""
     brain = _brain()
@@ -167,10 +188,14 @@ def test_upgrade_adds_memory_that_does_nothing() -> None:
     genome = brain.init(jax.random.PRNGKey(2), None, None)
     old = {"l1": genome["l1"], "l2": genome["l2"]}
     batch = jax.tree.map(lambda x: jnp.stack([x, x, x]), old)
-    up = upgrade_genome(batch)
+    up = upgrade_genome(batch, n_in=brain.n_in)
     assert up["retain"].shape == (3, brain.hidden) and up["lr"]["abcde"].shape == (3, 5, brain.hidden)
     assert not np.any(np.asarray(up["retain"])) and not np.any(np.asarray(up["lr"]["abcde"]))
-    assert upgrade_genome(genome) is genome  # already has memory
+    assert up["w1_0"].shape == (3, brain.hidden, brain.n_in) and not np.any(np.asarray(up["w1_0"]))
+    assert not np.any(np.asarray(up["w2_0"])) and up["w2_0"].shape == (3, brain.n_out, brain.hidden)
+    np.testing.assert_array_equal(upgrade_genome(genome)["w1_0"], genome["w1_0"])  # already complete: unchanged
+    with pytest.raises(ValueError, match="n_in"):
+        upgrade_genome(old)
     carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
     old_carry = jax.tree.map(
         lambda x: jnp.stack([x, x]), {k: v for k, v in carry.items() if k not in ("wr", "er", "h")}
@@ -226,7 +251,7 @@ def test_old_snapshot_loads_with_memory_off(tmp_path) -> None:
     ws = stepper.make_init(world)(jax.random.PRNGKey(0))
     a = ws.agent_states
     genome = a.genome_params
-    old_params = {k: v for k, v in genome["params"]["hebbian"].items() if k in ("l1", "l2")}
+    old_params = {k: v for k, v in genome["params"]["hebbian"].items() if k in ("l1", "l2")}  # rule only
     old_carry = {k: v for k, v in a.hidden_state_params["hebbian"].items() if k not in ("wr", "er", "h")}
     a = a.replace(
         genome_params={**genome, "params": {"hebbian": old_params}}, hidden_state_params={"hebbian": old_carry}
@@ -235,6 +260,7 @@ def test_old_snapshot_loads_with_memory_off(tmp_path) -> None:
     loaded = snapshot.load(path)["world_state"]
     params = loaded.agent_states.genome_params["params"]["hebbian"]
     assert not np.any(params["retain"]) and not np.any(params["lr"]["abcde"])
+    assert not np.any(params["w1_0"]) and not np.any(params["w2_0"])
     assert jax.tree.structure(loaded) == jax.tree.structure(jax.device_get(ws))
     stepped = jax.jit(lambda s: jax.lax.fori_loop(0, 20, lambda _, s: world.step(s, None)[0], s))(loaded)
     assert np.all(np.isfinite(np.asarray(stepped.agent_states.energy)))

@@ -72,7 +72,7 @@ The code has a first Hebbian brain (`brains/hebbian.py`, brain type `hebbian`). 
 
 - **Network:** 83 inputs (the food in the 9 by 9 view, the log energy, and a bias), 32 hidden neurons, and 4 outputs (`x_move`, `y_move`, `eat`, `reproduce`). There are no masks and no energy cost for size.
 - **Weights:** The weights are in the agent state that JaxLife makes new at each birth. All weights start at zero in each life.
-- **Genome:** Only the learning rule, about 190 values. Each neuron has the coefficients A, B, C, D, and E. Each layer has a learning rate, a trace decay, a weight decay, and a noise size.
+- **Genome:** Only the learning rule, about 190 values. (Since 2026-12-01 the genome also holds starting weights. See "Inherited starting weights".) Each neuron has the coefficients A, B, C, D, and E. Each layer has a learning rate, a trace decay, a weight decay, and a noise size.
 - **Rule:** `e = trace * e + A post pre + B pre + C post + D + E noise pre`, and `w = clip((1 - decay) w + eta M(t) e)`. The E term is node perturbation.
 - **Start from zero:** Each neuron adds noise to its input. The noise starts the activity, and the B, D, and E terms can change weights while all weights are zero. The noise is different for each neuron, so the hidden neurons do not stay identical.
 - **Global signal:** `M(t) = tanh((dE - baseline) / 8)`, where `dE` is the energy change from the previous step and `baseline` is its running average.
@@ -291,6 +291,13 @@ A possible order: leaky neurons and recurrent connections for stages 1 and 2, th
 - In the runs with 4 items and 0.1% decay, the map held about 12 energy for each cell, with food on 70% of the cells. The food-v1 arena has about 2 for each cell, on 6% of the cells. The world did not select for foraging: agents that walk at random find food. The agents from these runs live about 46 steps in the arena, as long as random agents. The food-v1 skill stayed at about 0.03 for 1,000,000 steps, with a mutation size of 0.01 or 0.03 (2 seeds each).
 - Faster decay (0.2%, 0.4%, 1%) on the best population killed it within about 2,000 steps. After each extinction, JaxLife added random agents, so the evolved genomes were lost.
 - **Change:** after an extinction, the food world now adds mutated children of the 16 agents that lived longest (`RESEED` "evolved", `--reseed`). A dead agent keeps its genome and its age at death in its slot, so these genomes are available at an extinction.
+
+#### Inherited starting weights (added 2026-12-01)
+
+- **Why:** stage 1 tested if learning alone can make a forager: each life started with zero weights, and the genome held only the rule. The runs say no. A newborn knows nothing, and in sparse food it dies after about 50 steps, before it learns. In dense food, an agent that walks at random lives, so evolution cannot see which rule is better. The food-v1 skill stayed at about 0.03 for more than 2,000,000 steps.
+- **Change:** the genome now also holds starting weights `w1_0` (hidden by inputs) and `w2_0` (outputs by hidden). On its first step, an agent takes these weights, and then the rule changes them during its life. Mutation changes them like the rule. So an instinct can be inherited, and learning can improve it (the Baldwin effect). The recurrent weights still start at zero.
+- **Fresh genomes** get starting weights with a standard deviation of 0.1. **Older genomes** get zero starting weights, which is the old start from zero. A check on the step 2,200,000 snapshot gave the same food and steps alive as before for 16 agents on 8 seeds.
+- **Cost:** the genome grows from about 390 to about 3,170 values. The size now depends on the number of inputs, so a transplant to a world with more inputs must add zero weights for the new inputs.
 
 #### Leaky neurons and recurrent connections (added 2026-12-01)
 

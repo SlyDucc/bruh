@@ -48,16 +48,17 @@ def load(path) -> dict:
 def _upgrade_snapshot(data: dict) -> dict:
     """Adds parts that newer brains have to the genomes and brain states of older snapshots.
 
-    Hebbian agents saved before the memory existed get memory genes that do nothing and an empty memory
-    state (brains/hebbian.py, upgrade_genome), so they act as before.
+    Hebbian agents saved before the memory or the starting weights existed get memory genes that do nothing,
+    zero starting weights, and an empty memory state (brains/hebbian.py, upgrade_genome), so they act as before.
     """
     a = data["world_state"].agent_states
     genome, hidden = a.genome_params, a.hidden_state_params
     if not (isinstance(genome, dict) and "hebbian" in genome.get("params", {}) and "hebbian" in hidden):
         return data
-    from evolutionary_neural_networks.brains.hebbian import upgrade_carry, upgrade_genome
+    from evolutionary_neural_networks.brains.hebbian import n_inputs, upgrade_carry, upgrade_genome
 
-    genome = {**genome, "params": {**genome["params"], "hebbian": upgrade_genome(genome["params"]["hebbian"])}}
+    hebbian = upgrade_genome(genome["params"]["hebbian"], n_in=n_inputs(data["config"]))
+    genome = {**genome, "params": {**genome["params"], "hebbian": hebbian}}
     hidden = {**hidden, "hebbian": upgrade_carry(hidden["hebbian"])}
     a = a.replace(genome_params=jax.device_get(genome), hidden_state_params=jax.device_get(hidden))
     return {**data, "world_state": data["world_state"].replace(agent_states=a)}
@@ -131,8 +132,8 @@ def load_genomes(path) -> dict:
         flat = {k: z[k] for k in z.files if k.startswith("genome/")}
     genome = _unflatten(flat, "genome")
     if "hebbian" in genome.get("params", {}):
-        from evolutionary_neural_networks.brains.hebbian import upgrade_genome
+        from evolutionary_neural_networks.brains.hebbian import n_inputs, upgrade_genome
 
-        hebbian = jax.device_get(upgrade_genome(genome["params"]["hebbian"]))
+        hebbian = jax.device_get(upgrade_genome(genome["params"]["hebbian"], n_in=n_inputs(info["config"])))
         genome = {**genome, "params": {**genome["params"], "hebbian": hebbian}}
     return {**info, "genome_params": genome}

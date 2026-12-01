@@ -1,7 +1,8 @@
 """Hebbian brain, stage 1 (ADR 0003): weights that start at zero and change during life, with memory.
 
-The genome holds only the learning rule. The weights live in the carry, so every agent starts its life
-with all weights at zero and changes them each step with a three-factor rule:
+The genome holds the learning rule and the starting weights (`w1_0`, `w2_0`). The weights live in the carry: on
+its first step an agent takes its starting weights from its genome (an inherited instinct), and then changes them
+each step with a three-factor rule:
 
     M(t)   = tanh((dE - baseline) / M_SCALE)          global signal: change in the agent's own energy,
                                                       minus a running average of that change
@@ -21,6 +22,10 @@ with all weights at zero and changes them each step with a three-factor rule:
   with `retain` evolved per hidden neuron (clipped to [0, RETAIN_MAX]). With retain 0 and an all-zero A..E in `lr`,
   wr stays 0 and the brain is the feedforward stage 1 brain step for step: upgrade_genome() gives genomes
   saved before the memory existed exactly these values, so their behavior does not change.
+- Starting weights (ADR 0003, "Inherited starting weights"): w1 and w2 begin each life at the genome's w1_0 and
+  w2_0 (clipped to W_MAX), and evolve by mutation like the rule. Genomes saved before they existed get zeros
+  (upgrade_genome), which is the old start from zero, so they act as before. The recurrent weights wr still
+  start at zero.
 - Credit is causal: M(t) is the result of the previous step's action, so it updates the weights with the
   trace of the steps before this one, and only then does this step's activity enter the trace.
 
@@ -48,7 +53,14 @@ ENERGY_SCALE = 5.0  # log energy / this, about 0.7 at the start energy of 32
 # AgentState.to_obs: log energy, log age, x, y, then last_action (Action.to_repr), whose index 5 is reproduce.
 REPRODUCED = 4 + 5
 REPRODUCE_SIGNAL = 1.0  # M(t) after a birth: the largest value the energy signal can reach
+INIT_WEIGHT_STD = 0.1  # spread of the starting weights in fresh genomes
 RETAIN_MAX = 0.95  # largest share of a hidden neuron's last output that it keeps (time constant about 20 steps)
+
+
+def n_inputs(config: dict) -> int:
+    """Number of brain inputs: the food in the square view, the log energy, and a bias."""
+    side = 2 * config["TERRAIN_VIEW_RANGE"] + 1
+    return side * side + 2
 
 
 def _layer_genome(rng, n_out: int, noise: bool = True) -> dict:
@@ -78,14 +90,26 @@ def memory_off(hidden: int) -> dict:
     return {"lr": {**lr, "abcde": jnp.zeros((5, hidden))}, "retain": jnp.zeros((hidden,))}
 
 
-def upgrade_genome(params: dict) -> dict:
-    """A Hebbian genome (or a batch of them, leading axes allowed) with memory_off() genes added if missing."""
-    if "lr" in params:
-        return params
+def upgrade_genome(params: dict, n_in: int | None = None, n_out: int | None = None) -> dict:
+    """A Hebbian genome (or a batch of them, leading axes allowed) with the genes of newer brains added if missing.
+
+    Memory genes get memory_off() values, and starting weights get zeros (the old start from zero), so an old
+    genome acts as before. n_in and n_out are needed only for genomes without starting weights; by default they
+    come from the shape of the rule (n_out); a caller passes n_in (n_inputs(config)).
+    """
     batch = jnp.shape(params["l1"]["log_eta"])
     hidden = params["l1"]["abcde"].shape[-1]
-    off = jax.tree.map(lambda x: jnp.broadcast_to(x, (*batch, *jnp.shape(x))), memory_off(hidden))
-    return {**params, **off}
+    out = dict(params)
+    if "lr" not in out:
+        off = jax.tree.map(lambda x: jnp.broadcast_to(x, (*batch, *jnp.shape(x))), memory_off(hidden))
+        out.update(off)
+    if "w1_0" not in out:
+        if n_in is None:
+            raise ValueError("a genome without starting weights needs n_in to add them")
+        n_out = n_out if n_out is not None else params["l2"]["abcde"].shape[-1]
+        out["w1_0"] = jnp.zeros((*batch, hidden, n_in))
+        out["w2_0"] = jnp.zeros((*batch, n_out, hidden))
+    return out
 
 
 def upgrade_carry(carry: dict) -> dict:
@@ -111,8 +135,7 @@ class HebbianBrain:
     def __init__(self, config: dict, hidden: int = 32):
         self.config = config
         self.hidden = hidden
-        side = 2 * config["TERRAIN_VIEW_RANGE"] + 1
-        self.n_in = side * side + 2
+        self.n_in = n_inputs(config)
         self.n_out = len(OUTPUT_LOGITS)
         self.food_max = float(config.get("FOOD_MAX_PER_CELL", 64.0))
 
@@ -134,8 +157,11 @@ class HebbianBrain:
         }
 
     def init(self, rng, carry, obs):
-        k1, k2, kr, kk = jax.random.split(rng, 4)
+        k1, k2, kr, kk, kw1, kw2 = jax.random.split(rng, 6)
         return {
+            # Starting weights: a small random instinct that evolution can shape.
+            "w1_0": INIT_WEIGHT_STD * jax.random.normal(kw1, (self.hidden, self.n_in)),
+            "w2_0": INIT_WEIGHT_STD * jax.random.normal(kw2, (self.n_out, self.hidden)),
             "l1": _layer_genome(k1, self.hidden),
             "l2": _layer_genome(k2, self.n_out),
             "lr": _layer_genome(kr, self.hidden, noise=False),
@@ -172,9 +198,12 @@ class HebbianBrain:
         keep = carry["started"] * (1.0 - born)
         baseline = carry["baseline"] + BASELINE_RATE * (d_energy - carry["baseline"]) * keep
 
-        # 2. Learn from it with the traces of the earlier steps.
-        w1 = jnp.clip((1.0 - decay1) * carry["w1"] + eta1 * m * carry["e1"], -W_MAX, W_MAX)
-        w2 = jnp.clip((1.0 - decay2) * carry["w2"] + eta2 * m * carry["e2"], -W_MAX, W_MAX)
+        # 2. Learn from it with the traces of the earlier steps. On the first step of a life, the weights come
+        #    from the genome (and the traces are still zero, so nothing is learned yet).
+        w1_prev = jnp.where(carry["started"] > 0, carry["w1"], jnp.clip(genome["w1_0"], -W_MAX, W_MAX))
+        w2_prev = jnp.where(carry["started"] > 0, carry["w2"], jnp.clip(genome["w2_0"], -W_MAX, W_MAX))
+        w1 = jnp.clip((1.0 - decay1) * w1_prev + eta1 * m * carry["e1"], -W_MAX, W_MAX)
+        w2 = jnp.clip((1.0 - decay2) * w2_prev + eta2 * m * carry["e2"], -W_MAX, W_MAX)
         wr = jnp.clip((1.0 - decayr) * carry["wr"] + etar * m * carry["er"], -W_MAX, W_MAX)
 
         # 3. Act, with exploration noise on every neuron. The hidden layer also sees its own last output, and
