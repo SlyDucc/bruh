@@ -383,6 +383,35 @@ The values are the means of the last 10 checks. Single checks vary by up to 0.4.
 
 - **What this shows:** with fresh genomes, the weight updates during a life add about 0.3 skill. With the food-v1 genomes, the inherited weights do most of the work. The agy agent found a confounder: `learning_off` also keeps the recurrent weights at 0 for the whole life, because they have no inherited start. Its ablation study is to separate the causes.
 
+### Plasticity ablations on patch-v1 and food-v1 (2026-12-01)
+
+`experiments/ablate_plasticity.py` tested the top 8 genomes of `runs/es-patch-fresh-20261201-140006` (on `patch-v1`, benchmark seeds `0` to `31` and unseen validation seeds `100,000` to `100,031`), `runs/es-patch-from-food-20261201-140006` (`patch-v1`, seeds `0` to `31`), and `runs/best-es-fresh-810` (`food-v1`, seeds `0` to `31`).
+
+| Arm (`es-patch-fresh`, top 8) | `patch-v1` seeds `0..31` (food / skill) | Unseen val seeds `100k+` (food / skill) |
+| :--- | ---: | ---: |
+| Full (`l1`, `l2`, `lr`, `retain`, noise) | 77.6 / 0.612 | 87.4 / 0.410 |
+| `learning_off` | 13.9 / 0.109 | 18.0 / 0.084 |
+| `learning_off`, `retain` 0 | 12.2 / 0.096 | 26.3 / 0.123 |
+| `decay_only` (`M = 0`) | 15.1 / 0.118 | 20.5 / 0.096 |
+| Only `l1` / only `l2` / only `lr` | 17.2 / 39.9 / 31.2 | 20.9 / 83.3 / 38.7 |
+| `noise_off` (learning on) | 102.8 / 0.812 | 93.5 / 0.438 |
+| `learning_off` + `noise_off` | 18.4 / 0.144 | 21.0 / 0.098 |
+| Frozen weights from same seed (`t = 50` / `100` / `200`) | 36.5 / 24.8 / 13.8 | 33.9 / 50.1 / 13.4 |
+| Frozen `wr` only from same seed (`t = 50` / `100` / `200`) | 29.5 / 19.9 / 14.2 | 9.0 / 13.0 / 19.8 |
+| Transplanted weights from another seed (`t = 50` / `100` / `200`) | 36.8 / 7.0 / 3.3 | 44.4 / 11.9 / 6.8 |
+| Transplanted `wr` only from another seed (`t = 50` / `100` / `200`) | 41.9 / 42.6 / 25.9 | 47.2 / 41.2 / 35.6 |
+| Yoked `M(t)` from another seed | 34.4 / 0.271 | 31.5 / 0.148 |
+| Negated `M(t)` / constant `-0.5` / constant `+0.5` | 7.4 / 12.3 / 0.6 | 17.5 / 9.5 / 0.9 |
+
+- **Real online `M(t)` adaptation in `es-patch-fresh`, split into two parts:**
+  - **Self-assembly (about a third of the gain):** transplanted weights at `t = 50` (36.8 and 44.4 food) beat `learning_off` (13.9 and 18.0). Transplanted `wr` (41.9 to 47.2) and yoked `M(t)` from another seed (34.4 and 31.5) do too. Weight changes have high cross-seed cosine similarity (`+0.51` to `+0.88`).
+  - **Contingent online adaptation (about two thirds of the gain):** full learning beats yoked `M(t)` on both seed sets (`-0.341 ± 0.273` on seeds `0` to `31`; `-0.262 ± 0.219` on unseen seeds). It also beats all frozen and transplanted arms. Yoked `M(t)` gets almost no food in the second half (`34.2 -> 0.3` and `30.9 -> 0.6`), while live learning keeps eating (`61.1 -> 16.5` and `72.9 -> 14.4`). Output-layer plasticity (`l2`) and recurrence (`lr`) drive this gain. `l1`, weight decay, and `retain` do not.
+- **Exploration noise is not needed for this learning.** With `noise_off`, `es-patch-fresh` rises to 102.8 food (skill 0.812, `+0.200 ± 0.193` on seeds `0` to `31`) and 93.5 food on unseen seeds. With both learning and noise off, food still drops to 18.4 and 21.0. So the `A` to `D` terms drive the updates, not the `E` noise term.
+- **The two static solvers confirm two different lessons:**
+  - `es-patch-from-food` is a static solver: `learning_off` (72.7 food, skill 0.574) and `learning_off` + `noise_off` (106.8 food, skill 0.843) beat `full` (68.4 food, skill 0.540). So a fixed deterministic network can still beat the plastic network on `patch-v1`.
+  - `best-es-fresh-810` on `food-v1` needs leaky memory, not plasticity. `learning_off` keeps 905.0 of 917.1 food (skill 1.473 against 1.493). With `retain = 0` as well, food falls to 377.5 (skill 0.608, `-0.885 ± 0.165`).
+- **Implication for the next benchmark:** a static solver still reaches skill 0.843 on `patch-v1`. A strict test of lifetime plasticity needs an unobservable rule flip per episode and mid-life, where no fixed-weight policy can beat chance. Examples are a food-against-poison cue flip or a movement-axis flip.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.
