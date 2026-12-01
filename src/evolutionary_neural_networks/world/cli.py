@@ -19,6 +19,24 @@ JAXLIFE_OPTIONS = (
     "mut_std",
 )
 DEFAULT_FOOD_BRAINS = "lstm=0.5,mlp=0.5"
+# Food world options that --load can change, and their config keys. They change only how food and births work,
+# not what agents see or what their genomes look like, so a saved population can continue in the new world.
+WORLD_RULE_KEYS = {
+    "food_spawn": "FOOD_SPAWN_PER_STEP",
+    "food_amount": "FOOD_AMOUNT",
+    "food_decay": "FOOD_DECAY",
+    "reproduce_threshold": "REPRODUCE_THRESHOLD",
+    "reproduce_cost": "REPRODUCE_COST",
+}
+
+
+class _RuleOption(argparse._StoreAction):
+    """Stores the value and remembers that it was given, so --load can apply it over the snapshot's config."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        super().__call__(parser, namespace, values, option_string)
+        given = set(getattr(namespace, "given_rules", None) or ())
+        namespace.given_rules = given | {self.dest}
 
 
 @dataclasses.dataclass
@@ -48,14 +66,26 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         f"(default for --world food: {DEFAULT_FOOD_BRAINS}; for --world jaxlife: JaxLife's --brain only)",
     )
     p.add_argument(
-        "--load", default=None, help="start from a saved snapshot (.pkl); its config replaces the world options"
+        "--load",
+        default=None,
+        help="start from a saved snapshot (.pkl); its config replaces the world options, except the food and "
+        "reproduction options (--food-spawn, --food-amount, --food-decay, --reproduce-*) that are given",
     )
     food = FOOD_DEFAULTS
     p.add_argument("--food-initial", type=int, default=food["FOOD_INITIAL_CELLS"], help="cells with food at the start")
-    p.add_argument("--food-spawn", type=int, default=food["FOOD_SPAWN_PER_STEP"], help="new food items per step")
-    p.add_argument("--food-amount", type=float, default=food["FOOD_AMOUNT"], help="energy in one food item")
+    p.add_argument(
+        "--food-spawn",
+        action=_RuleOption,
+        type=int,
+        default=food["FOOD_SPAWN_PER_STEP"],
+        help="new food items per step",
+    )
+    p.add_argument(
+        "--food-amount", action=_RuleOption, type=float, default=food["FOOD_AMOUNT"], help="energy in one food item"
+    )
     p.add_argument(
         "--food-decay",
+        action=_RuleOption,
         type=float,
         default=food["FOOD_DECAY"],
         help="share of each cell's food that goes away each step (0 to 1; 0 turns decay off)",
@@ -63,12 +93,14 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
     rules = REPRODUCTION_DEFAULTS
     p.add_argument(
         "--reproduce-threshold",
+        action=_RuleOption,
         type=float,
         default=rules["REPRODUCE_THRESHOLD"],
         help="food world: energy an agent needs to have a child",
     )
     p.add_argument(
         "--reproduce-cost",
+        action=_RuleOption,
         type=float,
         default=rules["REPRODUCE_COST"],
         help="food world: energy the parent pays for a child (more than the child's start energy of 32)",
@@ -83,6 +115,8 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
     from evolutionary_neural_networks.world.config import food_world_config, jaxlife_config
     from evolutionary_neural_networks.world.setup import build_world, parse_shares
 
+    if not 0.0 <= args.food_decay < 1.0:
+        raise ValueError("--food-decay must be from 0 to less than 1")
     overrides = {k: getattr(args, k) for k in JAXLIFE_OPTIONS}
     food = args.world == "food"
     brains = args.brains or (DEFAULT_FOOD_BRAINS if food else None)
@@ -92,8 +126,13 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
         from evolutionary_neural_networks import snapshot
 
         loaded = snapshot.load(args.load)
-        config = loaded["config"]
+        config = dict(loaded["config"])
         food = "FOOD_AMOUNT" in config
+        given = sorted(getattr(args, "given_rules", None) or ())
+        if given and not food:
+            raise ValueError("--food-* and --reproduce-* options need a food world snapshot")
+        for dest in given:
+            config[WORLD_RULE_KEYS[dest]] = getattr(args, dest)
         genome = loaded["world_state"].agent_states.genome_params
         mixed = isinstance(genome, dict) and "type" in genome
         # A mixed population needs the same brain types in the same order; the shares only matter for
@@ -105,8 +144,6 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
                 raise ValueError(f"--brains must name {loaded['brain_types']} in that order for this snapshot")
             shares = asked
     elif food:
-        if not 0.0 <= args.food_decay < 1.0:
-            raise ValueError("--food-decay must be from 0 to less than 1")
         overrides.pop("num_bots")
         food_settings = {
             "FOOD_INITIAL_CELLS": args.food_initial,

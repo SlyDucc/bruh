@@ -72,4 +72,12 @@ The trainer scores each snapshot on a small number of seeds, so a small change c
 
 The world step continues from the step in the snapshot. The trainer adds rows to the end of the log files.
 
+## Continue a run in a different food world
+
+With `--load`, the trainer uses the world config of the snapshot. These options change it: `--food-spawn`, `--food-amount`, `--food-decay`, `--reproduce-threshold`, and `--reproduce-cost`. They change only how food and births work, so the population can continue. Use a new log directory, because `config.json` keeps the config of the first start.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.train --steps 100000 --load runs/evo-1/snapshots/step00100000.pkl --food-decay 0.003 --log-dir runs/evo-1-sparse
+```
+
 To watch a population, start the viewer with `--load` and a snapshot.

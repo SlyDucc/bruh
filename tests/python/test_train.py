@@ -5,6 +5,7 @@ import os
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
+import jax  # noqa: E402
 import pytest  # noqa: E402
 
 pytest.importorskip("world.world", reason="JaxLife is not importable; run scripts/link_jaxlife.sh")
@@ -57,3 +58,26 @@ def test_food_decay_option() -> None:
 def test_mutation_size_option() -> None:
     assert world_from_args(parse_args(TINY)).config["MUTATION_STD"] == 0.01
     assert world_from_args(parse_args(TINY + ["--mut-std", "0.03"])).config["MUTATION_STD"] == 0.03
+
+
+def test_load_applies_given_food_options(tmp_path) -> None:
+    """--load keeps the snapshot's config, except the food and reproduction options on the command line."""
+    setup = world_from_args(parse_args(TINY + ["--food-decay", "0.002"]))
+    path = snapshot.save(
+        tmp_path / "s.pkl",
+        setup.config,
+        setup.brain_types,
+        setup.world.initialize(jax.random.PRNGKey(0)),
+        {"step": 0},
+        setup.shares,
+    )
+    kept = world_from_args(parse_args(["--load", str(path), "--seed", "9"]))
+    assert (
+        kept.config["FOOD_DECAY"] == 0.002 and kept.config["FOOD_SPAWN_PER_STEP"] == setup.config["FOOD_SPAWN_PER_STEP"]
+    )
+    changed = world_from_args(
+        parse_args(["--load", str(path), "--food-decay", "0.01", "--food-spawn", "2", "--reproduce-cost", "50"])
+    )
+    c = changed.config
+    assert (c["FOOD_DECAY"], c["FOOD_SPAWN_PER_STEP"], c["REPRODUCE_COST"]) == (0.01, 2, 50.0)
+    assert c["NUM_AGENTS"] == setup.config["NUM_AGENTS"] and changed.initial_state is not None
