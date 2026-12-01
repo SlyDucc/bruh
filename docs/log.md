@@ -46,3 +46,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Recorded the results of restarts with 4 parents in ADR `0003`. The skill rose a little, but age at death still fell. Selection inside the world is too noisy, so the next step is direct selection in the arena.
 - Added direct selection in the food-v1 arena (`python -m evolutionary_neural_networks.es`). See [How to run an evolution](how-to/run-an-evolution.md).
 - Added JaxLife patch `0004`. In the arena, only the living agent acts, and the world does not copy genomes for births. The food-v1 results do not change, and the arena is about 15 times faster. Apply it as the `README.md` file shows.
+- Recorded the results of direct selection in the arena in ADR `0003`. Fresh genomes reached a food-v1 skill of 1.5, but learning adds nothing to them.

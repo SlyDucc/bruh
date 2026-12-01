@@ -338,6 +338,22 @@ Changes that follow from these lessons, in order:
 3. **A weight-dependent term in the rule.** Add an Oja term, `- F_i post_i^2 w_ij`, with `F` evolved for each neuron. Older genomes get `F = 0`, so they act as before.
 4. **Worlds that change during a life.** Test learning in the curriculum stages with moving food patches or seasons. Compare each genome with and without plasticity.
 
+### Direct selection in the arena (2026-12-01)
+
+The `es` command (`src/evolutionary_neural_networks/es/`) gives each genome its own fitness: the mean food that it eats alone in the food-v1 arena on 8 training seeds. Each generation keeps the 32 best of 256 genomes and fills the rest with their mutated children. The training seeds are new in each generation and are never the benchmark seeds. JaxLife patch `0004` makes the arena about 15 times faster, with the same results.
+
+Results with a mutation size of 0.03:
+
+| Start | Generations | Food-v1 skill, best | Food-v1 skill, top 8 |
+| :--- | ---: | ---: | ---: |
+| Fresh genomes | 810 | 1.59 | 1.49 |
+| Best population of the open world | 480 | 0.07 | 0.05 |
+
+- **The skill passes the graduation bar of 0.3.** The best genomes eat more food than the greedy brain. They live for 364 of 400 steps on average. A check with the full arena (without patch `0004`) gave the same skill.
+- **The genomes are static solvers.** With all learning rates and weight decays at 0, the skill stays the same (1.38 to 1.60 for the 8 genomes). Evolution made the learning rates small: the hidden layer rate went from 0.1 to about 0.003. The inherited starting weights do the foraging. The world of the arena does not change during a life, so learning has no value there. This agrees with "Lessons from studies of evolved plasticity".
+- **The open-world population did not improve.** Its genomes started with zero starting weights and with learning rules that evolved for the open world. Fresh genomes with random starting weights were a better start.
+- **Next:** test learning in worlds that change during a life, for example food patches that move. Compare each genome with learning on and off. Then put arena-selected genomes into the open world.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.
@@ -354,6 +370,6 @@ Changes that follow from these lessons, in order:
 ## Next steps
 
 1. Stop the population cycles. Done on 2026-12-01 with 0.1% food decay and 4 food items for each step. See "Results with food decay". Since 2026-12-01, a restart after an extinction also uses evolved agents.
-2. Get a stage 0 checkpoint that passes the graduation test. Use the changes in "Lessons from studies of evolved plasticity": first the frozen-plasticity score, then direct selection in the arena.
+2. Get a stage 0 checkpoint that passes the graduation test. Done on 2026-12-01 with direct selection in the arena (skill 1.5). The checkpoint is a static solver: learning adds nothing. See "Direct selection in the arena".
 3. Add the transplant option, then stage 1. The code has the leaky neurons and recurrent connections since 2026-12-01.
 4. Change the status to `proposed`, and write the chosen options as decisions.
