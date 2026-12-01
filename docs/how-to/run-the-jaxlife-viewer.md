@@ -15,6 +15,8 @@ stale_after: "2027-05-30"
 
 # How to run the JaxLife viewer
 
+To see the world of a training run, use the **World** panel of the experiment dashboard. See [How to use the experiment dashboard](use-the-experiment-dashboard.md). Use the viewer directly only to watch a new world without a training run.
+
 The viewer runs a JaxLife world on the GPU and shows it in a browser.
 The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 
@@ -50,7 +52,7 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 | `--max-tps` | `30` | Highest number of snapshots each second. `0` removes the limit. |
 | `--num-agents`, `--num-bots`, `--map-size`, `--seed` | JaxLife defaults | World settings. A change needs a restart. |
 | `--world` | `food` | `food`: food appears at random cells and stays. Agents can only move, eat, and reproduce. `jaxlife`: the original JaxLife world. |
-| `--brains` | `lstm=0.5,mlp=0.5` | Brain types in one population, and their share of agents made from scratch. Types: `lstm`, `mlp`, `random`, `still`, `greedy`. |
+| `--brains` | `lstm=0.5,mlp=0.5` | Brain types in one population, and their share of agents made from scratch. Types: `lstm`, `mlp`, `hebbian`, `random`, `still`, `greedy`. |
 | `--food-initial`, `--food-spawn`, `--food-amount` | `256`, `4`, `32` | Food cells at the start, new food items in each step, and the energy in one item |
 | `--log-dir`, `--no-log` | `runs/viewer-<time>` | Where to write metrics and snapshots, or no logs |
 | `--load` | none | Start from a saved snapshot |

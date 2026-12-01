@@ -15,6 +15,9 @@
     POST /api/runs/<run>/stop               {}
     POST /api/runs/<run>/resume             {"steps"}
     POST /api/runs/<run>/notes              {"notes"}
+    GET  /api/viewer                        the world viewer: snapshot, port, alive, ready
+    POST /api/viewer/start                  {"snapshot"}: show this snapshot (stops the previous viewer)
+    POST /api/viewer/stop                   {}
 
 The dashboard starts processes and has no login, so it serves only a loopback address (use an SSH tunnel
 from another computer). It accepts only a Host header that names localhost (no DNS rebinding), and a POST
@@ -44,13 +47,16 @@ GPU_FIELDS = "name,memory.used,memory.total,utilization.gpu"
 class DashboardServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], project: pathlib.Path, runs: Runs, experiments: Experiments):
+    def __init__(
+        self, address: tuple[str, int], project: pathlib.Path, runs: Runs, experiments: Experiments, viewer=None
+    ):
         if address[0] not in LOOPBACK:
             raise ValueError("the dashboard starts processes and has no login, so it serves only localhost")
         super().__init__(address, _Handler)
         self.project = project
         self.runs = runs
         self.experiments = experiments
+        self.viewer = viewer  # ViewerProcess, or None (no world view)
         port = self.server_address[1]
         self.allowed_hosts = {f"{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]")}
 
@@ -119,6 +125,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(s.runs.list())
             elif parts == ["api", "gpu"]:
                 self._json(gpu_status())
+            elif parts == ["api", "viewer"]:
+                self._json(s.viewer.status() if s.viewer else None)
             elif len(parts) == 3 and parts[:2] == ["api", "runs"]:
                 self._json(s.runs.detail(parts[2]))
             elif len(parts) == 4 and parts[:2] == ["api", "runs"]:
@@ -179,6 +187,13 @@ class _Handler(BaseHTTPRequestHandler):
             )
         if parts == ["api", "experiments", "delete"]:
             s.experiments.delete(body.get("name"))
+            return {"ok": True}
+        if parts[:2] == ["api", "viewer"] and s.viewer is None:
+            raise ValueError("this dashboard has no world viewer")
+        if parts == ["api", "viewer", "start"]:
+            return s.viewer.start(body.get("snapshot"))
+        if parts == ["api", "viewer", "stop"]:
+            s.viewer.stop()
             return {"ok": True}
         if parts == ["api", "runs", "start"]:
             return {"run": s.runs.start(body.get("experiment"), options, body.get("name"))}

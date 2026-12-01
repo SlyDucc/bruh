@@ -14,12 +14,14 @@ import sys
 
 from evolutionary_neural_networks.dashboard.server import DashboardServer
 from evolutionary_neural_networks.dashboard.store import Experiments, Runs
+from evolutionary_neural_networks.dashboard.viewer_proc import ViewerProcess
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--host", default="127.0.0.1", help="loopback address to bind (127.0.0.1, localhost or ::1)")
     p.add_argument("--port", type=int, default=8090)
+    p.add_argument("--viewer-port", type=int, default=8091, help="port of the world viewer the dashboard starts")
     p.add_argument("--project", default=".", help="project root (default: the current directory)")
     args = p.parse_args(argv)
 
@@ -30,7 +32,8 @@ def main(argv: list[str] | None = None) -> int:
     runs = Runs(project / "runs", project)
     experiments = Experiments(project / "experiments")
     try:
-        server = DashboardServer((args.host, args.port), project, runs, experiments)
+        viewer = ViewerProcess(project, project / "runs", args.viewer_port)
+        server = DashboardServer((args.host, args.port), project, runs, experiments, viewer)
     except ValueError as e:
         print(f"{e}. To use it from another computer, forward the port: ssh -L 8090:localhost:8090 <host>",
               file=sys.stderr)  # fmt: skip
@@ -42,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     finally:
         server.server_close()
+        viewer.stop()
     return 0
 
 

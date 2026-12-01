@@ -1,0 +1,12 @@
+{
+ "name": "hebbian-only",
+ "description": "Stage 1 Hebbian brain alone: does in-life learning plus evolution of the rule improve foraging?",
+ "options": {
+  "brains": "hebbian",
+  "steps": 50000,
+  "snapshot_every": 5000,
+  "num_agents": 64,
+  "map_size": 64,
+  "mem_fraction": 0.25
+ }
+}

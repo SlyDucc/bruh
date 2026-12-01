@@ -12,10 +12,18 @@ from evolutionary_neural_networks.brains.mixed import MixedBrain, keep_type_on_m
 def brain_factories() -> dict:
     from agent_brains.lstm_brain import LSTMBrain  # JaxLife
 
+    from evolutionary_neural_networks.brains.hebbian import HebbianBrain
     from evolutionary_neural_networks.brains.mlp import MLPBrain
     from evolutionary_neural_networks.brains.reference import GreedyBrain, RandomBrain, StillBrain
 
-    return {"lstm": LSTMBrain, "mlp": MLPBrain, "random": RandomBrain, "still": StillBrain, "greedy": GreedyBrain}
+    return {
+        "lstm": LSTMBrain,
+        "mlp": MLPBrain,
+        "hebbian": HebbianBrain,
+        "random": RandomBrain,
+        "still": StillBrain,
+        "greedy": GreedyBrain,
+    }
 
 
 def parse_shares(text: str) -> dict[str, float]:

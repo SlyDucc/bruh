@@ -66,6 +66,19 @@ These choices are not decisions yet:
   - Both kinds see each other and interact through the same observations and actions.
   - The baseline pays only the normal JaxLife living costs. It pays no energy cost for its size.
 
+### Stage 1 prototype
+
+The code has a first Hebbian brain (`brains/hebbian.py`, brain type `hebbian`). It is a prototype to test the current leaning. It is not a decision.
+
+- **Network:** 83 inputs (the food in the 9 by 9 view, the log energy, and a bias), 32 hidden neurons, and 4 outputs (`x_move`, `y_move`, `eat`, `reproduce`). There are no masks and no energy cost for size.
+- **Weights:** The weights are in the agent state that JaxLife makes new at each birth. All weights start at zero in each life.
+- **Genome:** Only the learning rule, about 190 values. Each neuron has the coefficients A, B, C, D, and E. Each layer has a learning rate, a trace decay, a weight decay, and a noise size.
+- **Rule:** `e = trace * e + A post pre + B pre + C post + D + E noise pre`, and `w = clip((1 - decay) w + eta M(t) e)`. The E term is node perturbation.
+- **Start from zero:** Each neuron adds noise to its input. The noise starts the activity, and the B, D, and E terms can change weights while all weights are zero. The noise is different for each neuron, so the hidden neurons do not stay identical.
+- **Global signal:** `M(t) = tanh((dE - baseline) / 8)`, where `dE` is the energy change from the previous step and `baseline` is its running average.
+
+Stages 2 to 4 (masks with an energy cost, masks that open during life, and new neurons) are not in the code.
+
 ## Options under consideration
 
 ### How much of JaxLife to keep

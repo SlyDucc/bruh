@@ -247,3 +247,63 @@ def test_continued_runs_rewind_rows(project) -> None:
 def test_dashboard_refuses_other_addresses(project) -> None:
     with pytest.raises(ValueError, match="localhost"):
         DashboardServer(("0.0.0.0", 0), project, Runs(project / "runs", project), Experiments(project / "e"))
+
+
+FAKE_VIEWER = """#!{python}
+import socket, sys, time
+port = int(sys.argv[sys.argv.index("--port") + 1])
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", port)); s.listen()
+paused = "paused" if "--start-paused" in sys.argv else ""
+print("viewer for", sys.argv[sys.argv.index("--load") + 1], paused, flush=True)
+time.sleep(60)
+"""
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_world_viewer_process(project) -> None:
+    from evolutionary_neural_networks.dashboard.viewer_proc import ViewerProcess
+
+    fake = project / "fake-viewer"
+    fake.write_text(FAKE_VIEWER.format(python=sys.executable))
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    snaps = project / "runs" / "r1" / "snapshots"
+    snaps.mkdir(parents=True)
+    (snaps / "step00000010.pkl").write_bytes(b"x")
+    (snaps / "step00000020.pkl").write_bytes(b"x")
+    (project / "outside.pkl").write_bytes(b"x")
+
+    viewer = ViewerProcess(project, project / "runs", _free_port(), python=str(fake))
+    for bad in ("outside.pkl", "runs/r1/snapshots/nope.pkl", "runs/../outside.pkl", "runs/r1/run.json", None):
+        with pytest.raises(ValueError):
+            viewer.start(bad)
+    try:
+        viewer.start("runs/r1/snapshots/step00000010.pkl")
+        assert _wait(lambda: viewer.status()["ready"])
+        assert viewer.status()["snapshot"] == "runs/r1/snapshots/step00000010.pkl"
+        assert "paused" in viewer.log_tail()
+        viewer.start("runs/r1/snapshots/step00000020.pkl")  # switching stops the first viewer
+        assert _wait(lambda: viewer.status()["ready"])
+        assert viewer.status()["snapshot"].endswith("step00000020.pkl")
+    finally:
+        viewer.stop()
+    s = viewer.status()
+    assert not s["alive"] and s["snapshot"] is None
+
+
+def test_api_without_a_viewer(project) -> None:
+    server = DashboardServer(("127.0.0.1", 0), project, Runs(project / "runs", project), Experiments(project / "e"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        assert _request(port, "/api/viewer") == (200, None)
+        assert _request(port, "/api/viewer/start", {"snapshot": "runs/x.pkl"})[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()

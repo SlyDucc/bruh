@@ -75,6 +75,8 @@ pre { background: var(--input); border: 1px solid var(--line); border-radius: 6p
 .toast.show { opacity: .95; }
 .toast.err { background: var(--bad); color: #fff; }
 .empty { color: var(--muted); padding: 40px; text-align: center; }
+#worldFrame { width: 100%; height: min(900px, calc(100vh - 60px)); border: 1px solid var(--line); border-radius: 8px; margin-top: 10px; background: var(--bg); display: block; }
+#worldFrame[hidden] { display: none; }
 code { font-size: 12px; background: var(--hover); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
 @media (max-width: 760px) {
   .layout { grid-template-columns: 1fr; }
@@ -140,7 +142,7 @@ function lineChart(canvas, series, { yLabel = "", yMin = null } = {}) {
   const pts = series.flatMap((s) => s.points.filter((p) => p[1] !== null && Number.isFinite(p[1])));
   const muted = cssVar("--muted"), line = cssVar("--line");
   g.font = "11px system-ui, sans-serif";
-  if (!pts.length) { g.fillStyle = muted; g.fillText("no data yet", 10, 20); canvas._chart = null; return; }
+  if (!pts.length) { g.fillStyle = muted; g.fillText("no data yet (scores appear at each snapshot)", 10, 20); canvas._chart = null; return; }
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   if (yMin !== null) y0 = Math.min(y0, yMin);
@@ -317,7 +319,10 @@ function openEditor(exp, originalName) {
 }
 
 // ---------- run view ----------
-function stopPolling() { clearInterval(state.timer); state.timer = null; }
+function stopPolling() {
+  clearInterval(state.timer); state.timer = null;
+  clearInterval(state.worldTimer); state.worldTimer = null;
+}
 const METRIC_CHARTS = [
   ["Agents of each type", "count"],
   ["Food per agent per step", "food_per_agent"],
@@ -333,6 +338,50 @@ async function openRun(name) {
   $("#main").innerHTML = `<div class="empty">Loading ${esc(name)}…</div>`;
   try { await loadRun(true); } catch (e) { $("#main").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   state.timer = setInterval(() => loadRun(false).catch(() => {}), 3000);
+  const pollWorld = () => api("/api/viewer").then((v) => showViewer(v, name)).catch(() => {});
+  pollWorld();
+  state.worldTimer = setInterval(pollWorld, 1000);
+}
+
+// ---------- world viewer ----------
+function snapLabel(path) {
+  const m = /step0*(\d+)\.pkl$/.exec(path);
+  return m ? `step ${fmtNum(+m[1])}` : path.split("/").pop();
+}
+function refreshSnapshots(d) {
+  const sel = $("#snapSel");
+  if (!sel || sel.dataset.list === d.snapshots.join("|")) return;
+  const cur = sel.value;
+  sel.dataset.list = d.snapshots.join("|");
+  sel.innerHTML = [...d.snapshots].reverse().map((s) => `<option value="${esc(s)}">${esc(snapLabel(s))}</option>`).join("");
+  if (cur && d.snapshots.includes(cur)) sel.value = cur;
+  $("#showWorld").disabled = !d.snapshots.length;
+  if (!d.snapshots.length) $("#worldLine").textContent = "No saved world yet. The trainer saves one every snapshot_every steps.";
+}
+function showViewer(v, runName) {
+  const frame = $("#worldFrame"), line = $("#worldLine");
+  if (!frame || state.view?.name !== runName) return;
+  if (v === null) { line.textContent = "This dashboard has no world viewer."; $("#showWorld").disabled = true; return; }
+  const mine = !!v.snapshot && v.snapshot.startsWith(`runs/${runName}/`);
+  $("#stopWorld").hidden = !v.alive;
+  if (mine && v.ready) {
+    const key = `${v.port}|${v.snapshot}`;
+    if (frame.dataset.key !== key) { frame.src = `http://${location.hostname}:${v.port}/`; frame.dataset.key = key; }
+    frame.hidden = false;
+    line.textContent = `Showing the world at ${snapLabel(v.snapshot)}. It starts paused at the saved state; press Resume in the viewer to play the run on from there.`;
+  } else if (mine && v.alive) {
+    frame.hidden = true;
+    line.textContent = "Starting the viewer: loading JAX and the snapshot (a few seconds), then it compiles the world.";
+  } else if (v.exit_code !== undefined && v.exit_code !== null) {
+    frame.hidden = true;
+    line.textContent = `The viewer stopped (exit code ${v.exit_code}). ${v.log ? "Its last output: " + v.log.split("\n").slice(-3).join(" | ") : ""}`;
+  } else if (v.alive) {
+    frame.hidden = true;
+    line.textContent = `The viewer is showing ${v.snapshot}. Choose a step here and click Show world to switch to this run.`;
+  } else {
+    frame.hidden = true; frame.dataset.key = "";
+    if ($("#snapSel").options.length) line.textContent = "Choose a saved step and click Show world to see the agents and the food.";
+  }
 }
 async function loadRun(first) {
   const v = state.view;
@@ -366,6 +415,14 @@ function renderRunShell(d) {
       <div class="muted" id="runLine" style="margin-top:6px"></div>
       <div class="progress"><div id="runProg" style="width:0"></div></div>
     </div>
+    <div class="card" id="worldCard">
+      <div class="row"><h3 class="grow" style="margin:0">World</h3>
+        <select id="snapSel" title="Saved world states of this run"></select>
+        <button class="primary" id="showWorld">Show world</button>
+        <button id="stopWorld" hidden>Stop viewer</button></div>
+      <div class="muted" id="worldLine" style="margin-top:6px"></div>
+      <iframe id="worldFrame" hidden title="World viewer"></iframe>
+    </div>
     <div class="charts">
       ${chartBox("food-v1 skill (0 = random, 1 = greedy)", "c-skill")}
       ${chartBox("food-v1 food eaten", "c-food")}
@@ -392,6 +449,19 @@ function renderRunShell(d) {
       toast("Continuing from the newest snapshot"); refreshLists();
     } catch (e) { toast(e.message, true); }
   };
+  $("#showWorld").onclick = async () => {
+    const snap = $("#snapSel").value;
+    if (!snap) return;
+    try {
+      $("#worldLine").textContent = "Starting the viewer…";
+      $("#worldFrame").hidden = true;
+      $("#worldFrame").dataset.key = "";
+      showViewer(await api("/api/viewer/start", { snapshot: snap }), d.name);
+    } catch (e) { toast(e.message, true); }
+  };
+  $("#stopWorld").onclick = async () => {
+    try { await api("/api/viewer/stop", {}); showViewer(await api("/api/viewer"), d.name); } catch (e) { toast(e.message, true); }
+  };
   $("#editAs").onclick = () => {
     const launches = (state.view.detail?.run?.launches) || [];
     const options = structuredClone(launches.length ? launches[launches.length - 1].options : {});
@@ -401,6 +471,7 @@ function renderRunShell(d) {
 }
 function updateRun(d, rows, bench, log) {
   state.view.detail = d;
+  refreshSnapshots(d);
   const badge = $("#runBadge");
   badge.textContent = d.status; badge.className = `badge ${d.status}`;
   $("#stopBtn").hidden = d.status !== "running";
@@ -414,6 +485,9 @@ function updateRun(d, rows, bench, log) {
       line += ` · ${fmtNum(sps)} steps/s`;
       if (d.end) line += ` · about ${fmtNum((d.end - d.step) / sps / 60, 1)} min left`;
     }
+  }
+  if (!rows.length && d.status === "running") {
+    line = "starting: compiling the world and the food-v1 benchmark, which takes 1 to 3 minutes. The charts fill in after the first chunk of steps.";
   }
   if (d.time) line += ` · updated ${ago(d.time)}`;
   if (d.experiment) line += ` · experiment ${esc(d.experiment)}`;
@@ -442,7 +516,6 @@ function updateRun(d, rows, bench, log) {
     <div>World</div><div>${esc(cfg.NUM_AGENTS ?? "–")} agents · ${esc(cfg.MAP_SIZE ?? "–")}×${esc(cfg.MAP_SIZE ?? "–")} map · seed ${esc(cfg.INIT_RNG ?? "–")}</div>
     <div>Launches</div><div>${launch.map((l) => `${new Date(l.time * 1000).toLocaleString()}: <code>${esc(l.argv.join(" "))}</code>`).join("<br>") || "not started from the dashboard"}</div>
     <div>Snapshots</div><div>${d.snapshots.length}${snap ? ` · newest <code>${esc(snap)}</code>` : ""}</div>
-    ${snap ? `<div>Watch it</div><div><code>.venv/bin/python -m evolutionary_neural_networks.viewer --load ${esc(snap)}</code></div>` : ""}
   </div>`;
 }
 

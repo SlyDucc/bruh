@@ -1,0 +1,143 @@
+"""Hebbian brain, stage 1 (ADR 0003): weights that start at zero and change during life.
+
+The genome holds only the learning rule. The weights live in the carry, so every agent starts its life
+with all weights at zero and changes them each step with a three-factor rule:
+
+    M(t)   = tanh((dE - baseline) / M_SCALE)          global signal: change in the agent's own energy,
+                                                      minus a running average of that change (0 on the
+                                                      step after a reproduce request, which costs energy)
+    e_ij  <- trace * e_ij + A_i post_i pre_j + B_i pre_j + C_i post_i + D_i + E_i noise_i pre_j
+    w_ij  <- clip((1 - decay) * w_ij + eta * M(t) * e_ij)
+
+- pre_j: input or hidden activity; post_i: the neuron's output after tanh; noise_i: the exploration noise
+  added to the neuron's input this step. The E term is node perturbation: noise that came before more
+  energy is made more likely.
+- A..E, eta, trace, decay and the noise size are evolved, per neuron (A..E) or per layer (the others).
+- Credit is causal: M(t) is the result of the previous step's action, so it updates the weights with the
+  trace of the steps before this one, and only then does this step's activity enter the trace.
+
+Inputs: the food in the 9 x 9 view (scaled to [0, 1]), the agent's log energy, and a constant 1 (bias).
+Outputs: x_move, y_move, eat, reproduce; all other action logits are 0. No masks or size cost yet (stage 2).
+"""
+
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+from agent_brains.brain import logits_to_actions  # JaxLife
+
+from evolutionary_neural_networks.brains.actions import action_logits_size
+from evolutionary_neural_networks.brains.reference import food_grid
+
+# Logit indexes that logits_to_actions reads as x_move, y_move, eat (> 0) and reproduce (> 0).
+OUTPUT_LOGITS = (0, 1, 3, 4)
+# Energy change that gives M = tanh(1). One step of eating takes EAT_RATE (20%) of the cell, about +6 from a
+# cell of 32; one step costs LIFE_COST (0.25) + age / 256 plus up to 1 for moving.
+M_SCALE = 8.0
+BASELINE_RATE = 0.05  # running-average rate of the energy change
+W_MAX = 4.0
+ENERGY_SCALE = 5.0  # log energy / this, about 0.7 at the start energy of 32
+# AgentState.to_obs: log energy, log age, x, y, then last_action (Action.to_repr), whose index 5 is reproduce.
+REPRODUCED = 4 + 5
+
+
+def _layer_genome(rng, n_out: int) -> dict:
+    """Per-layer rule parameters in unconstrained form (JaxLife's mutation adds Gaussian noise to each)."""
+    return {
+        "abcde": 0.3 * jax.random.normal(rng, (5, n_out)),  # A, B, C, D, E per post-synaptic neuron
+        "log_eta": jnp.log(0.1),
+        "logit_trace": jnp.asarray(2.0),  # sigmoid -> 0.88: credit reaches back about 8 steps
+        "log_decay": jnp.log(1e-3),
+        "log_noise": jnp.log(0.3),
+    }
+
+
+def _rule(g: dict):
+    eta = jnp.exp(g["log_eta"])
+    trace = jax.nn.sigmoid(g["logit_trace"])
+    decay = jnp.clip(jnp.exp(g["log_decay"]), 0.0, 1.0)
+    noise = jnp.exp(g["log_noise"])
+    return g["abcde"], eta, trace, decay, noise
+
+
+def _eligibility(abcde, pre, post, noise):
+    """A post pre + B pre + C post + D + E noise pre, shape (n_out, n_in)."""
+    a, b, c, d, e = (x[:, None] for x in abcde)
+    pre, post, noise = pre[None, :], post[:, None], noise[:, None]
+    return a * post * pre + b * pre + c * post + d + e * noise * pre
+
+
+class HebbianBrain:
+    """Duck-typed like JaxLife's Flax brains: initialize_carry, init, apply."""
+
+    def __init__(self, config: dict, hidden: int = 32):
+        self.config = config
+        self.hidden = hidden
+        side = 2 * config["TERRAIN_VIEW_RANGE"] + 1
+        self.n_in = side * side + 2
+        self.n_out = len(OUTPUT_LOGITS)
+        self.food_max = float(config.get("FOOD_MAX_PER_CELL", 64.0))
+
+    def initialize_carry(self, rng, input_shape):
+        """A newborn's state: zero weights and traces, no energy seen yet, and its own random key."""
+        h, n_in, n_out = self.hidden, self.n_in, self.n_out
+        return {
+            "w1": jnp.zeros((h, n_in)),
+            "w2": jnp.zeros((n_out, h)),
+            "e1": jnp.zeros((h, n_in)),
+            "e2": jnp.zeros((n_out, h)),
+            "last_energy": jnp.zeros(()),
+            "baseline": jnp.asarray(-self.config["LIFE_COST"], jnp.float32),  # every step costs at least this
+            "started": jnp.zeros(()),
+            "rng": rng,
+        }
+
+    def init(self, rng, carry, obs):
+        k1, k2 = jax.random.split(rng)
+        return {"l1": _layer_genome(k1, self.hidden), "l2": _layer_genome(k2, self.n_out)}
+
+    def inputs(self, obs) -> jnp.ndarray:
+        food = food_grid(obs, self.config).reshape(-1) / self.food_max
+        return jnp.concatenate([food, obs.self[:1] / ENERGY_SCALE, jnp.ones((1,))])
+
+    def apply(self, genome, carry, obs):
+        abcde1, eta1, trace1, decay1, noise1 = _rule(genome["l1"])
+        abcde2, eta2, trace2, decay2, noise2 = _rule(genome["l2"])
+
+        # 1. The global signal: what the previous action did to this agent's energy. A reproduce request costs
+        #    the parent 16 to 32 energy, more than any step of eating gains; that drop is not a foraging
+        #    result, so M is 0 on that step and the baseline does not change.
+        energy = jnp.exp(obs.self[0])
+        valid = carry["started"] * (obs.self[REPRODUCED] <= 0.5)
+        d_energy = energy - carry["last_energy"]
+        m = jnp.tanh((d_energy - carry["baseline"]) / M_SCALE) * valid
+        baseline = carry["baseline"] + BASELINE_RATE * (d_energy - carry["baseline"]) * valid
+
+        # 2. Learn from it with the traces of the earlier steps.
+        w1 = jnp.clip((1.0 - decay1) * carry["w1"] + eta1 * m * carry["e1"], -W_MAX, W_MAX)
+        w2 = jnp.clip((1.0 - decay2) * carry["w2"] + eta2 * m * carry["e2"], -W_MAX, W_MAX)
+
+        # 3. Act, with exploration noise on every neuron.
+        rng, k1, k2 = jax.random.split(carry["rng"], 3)
+        x = self.inputs(obs)
+        n1 = noise1 * jax.random.normal(k1, (self.hidden,))
+        h = jnp.tanh(w1 @ x + n1)
+        n2 = noise2 * jax.random.normal(k2, (self.n_out,))
+        y = jnp.tanh(w2 @ h + n2)
+
+        # 4. This step's activity enters the traces; the next step's M(t) judges it.
+        e1 = trace1 * carry["e1"] + _eligibility(abcde1, x, h, n1)
+        e2 = trace2 * carry["e2"] + _eligibility(abcde2, h, y, n2)
+
+        logits = jnp.zeros(action_logits_size(self.config)).at[jnp.array(OUTPUT_LOGITS)].set(y)
+        new_carry = {
+            "w1": w1,
+            "w2": w2,
+            "e1": e1,
+            "e2": e2,
+            "last_energy": energy,
+            "baseline": baseline,
+            "started": jnp.ones(()),
+            "rng": rng,
+        }
+        return logits_to_actions(logits, self.config), new_carry

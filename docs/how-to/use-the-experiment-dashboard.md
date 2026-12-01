@@ -60,9 +60,22 @@ Click a run in the list. The run page shows these items:
 - The food-v1 skill and food of each snapshot. This is the learning curve.
 - The number of agents, food, energy, age, births, and deaths of each brain type.
 - The trainer output.
-- The launch commands, the snapshots, and a viewer command for the newest snapshot.
+- The world at each saved step (see the next section).
+- The launch commands and the snapshots.
 
 Write notes about the run in **Notes** and click **Save notes**. The notes go in `runs/<run>/run.json`.
+
+## See the world of a run
+
+The trainer saves the whole world at each snapshot: all agents, their genomes and state, the food, and the random state.
+
+1. Open a run.
+2. In **World**, choose a saved step.
+3. Click **Show world**.
+
+The dashboard starts the world viewer on that snapshot and shows it in the run page. The viewer starts paused at the saved state. Click **Resume** in the viewer to continue the simulation from that step. On the same code and computer, it shows what the run did after that step.
+
+Only one world shows at a time, because each viewer uses GPU memory. A new choice stops the old viewer. The viewer stops when the dashboard stops. It uses port 8091; to change it, start the dashboard with `--viewer-port`.
 
 ## Stop or continue a run
 

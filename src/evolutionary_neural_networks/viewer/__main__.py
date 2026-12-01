@@ -21,6 +21,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="where to write config.json, metrics.jsonl and saved snapshots (default: runs/viewer-<time>)",
     )
     p.add_argument("--no-log", action="store_true", help="do not write logs (the Save button then fails)")
+    p.add_argument("--start-paused", action="store_true", help="show the first state and wait for Resume")
     add_world_args(p)
     return p.parse_args(argv)
 
@@ -59,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"World: {'food' if setup.food else 'jaxlife'}, brain types: {', '.join(setup.brain_types)}")
     print(f"Logging to {log_dir}" if log_dir else "Not logging (--no-log)")
     print(f"Viewer on http://{args.host}:{args.port}  (first chunk compiles; the page shows the status)")
+    if args.start_paused:
+        sim.control({"action": "pause"})
     sim.start()
     try:
         server.serve_forever()

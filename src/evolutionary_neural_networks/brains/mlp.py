@@ -1,4 +1,4 @@
-"""A small evolved MLP brain: the placeholder second brain type until the Hebbian brain exists."""
+"""A small evolved MLP brain: a second fixed-weight baseline next to JaxLife's LSTM."""
 
 from __future__ import annotations
 
