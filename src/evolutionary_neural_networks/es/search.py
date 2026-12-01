@@ -17,6 +17,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.bench.arena import SEED_OFFSET, STEPS, Arena
+from evolutionary_neural_networks.brains.actions import mask_actions
 
 TRAIN_SEED_START = 1_000_000  # arena keys are SEED_OFFSET + seed; food-v1 uses seeds 0, 1, ..., so these differ
 
@@ -27,6 +28,22 @@ def mutate(rng, params, std: float):
     keys = jax.random.split(rng, len(leaves))
     noisy = [x + jax.random.normal(k, x.shape) * std for x, k in zip(leaves, keys, strict=True)]
     return jax.tree.unflatten(treedef, noisy)
+
+
+def run_only(net, brain: str) -> None:
+    """Makes a MixedBrain run only `brain`, for worlds where every agent has that type.
+
+    MixedBrain runs every brain type and keeps the action of each agent's own type. The other brains keep their
+    carry. The carry keys are the same as before, so the chosen brain acts exactly as in the full MixedBrain.
+    """
+
+    def apply(genome, carry, obs):
+        action, own = net.brains[brain].apply(genome["params"][brain], carry[brain], obs)
+        if net.allowed_actions is not None:
+            action = mask_actions(action, net.allowed_actions)
+        return action, {**carry, brain: own}
+
+    net.apply = apply
 
 
 def take(params, idx):
@@ -48,9 +65,10 @@ class Generation:
 class ArenaSearch:
     """Evolves the parameters of one brain type by their food in the arena."""
 
-    def __init__(self, source_config: dict, brain: str, steps: int = STEPS, batch: int = 256):
+    def __init__(self, source_config: dict, brain: str, steps: int = STEPS, batch: int = 2048):
         self.brain = brain
         self.arena = Arena(source_config, (brain,), steps=steps)
+        run_only(self.arena.net, brain)  # every arena agent has this type
         self.template = self.arena.template(jax.random.PRNGKey(0))
         self.batch = batch
         brain_type = jnp.int32(self.arena.names.index(brain))

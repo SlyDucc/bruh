@@ -79,6 +79,29 @@ def test_arena_reference_brains() -> None:
     assert np.all(res.steps_alive <= 100)
 
 
+def test_arena_fast_path_gives_the_same_results(monkeypatch) -> None:
+    """ACT_SLOTS and NO_BIRTHS (JaxLife patch 0004) skip work for the empty slots; the food must not change."""
+    from evolutionary_neural_networks.bench import arena as arena_module
+
+    def run(fast: bool):
+        config = food_world_config(num_agents=16, map_size=16)
+        if not fast:
+            original = arena_module.arena_config
+            monkeypatch.setattr(
+                arena_module, "arena_config", lambda c: {**original(c), "ACT_SLOTS": 0, "NO_BIRTHS": False}
+            )
+        arena = arena_module.Arena(config, ("mlp",), steps=60)
+        monkeypatch.undo()
+        template = arena.template(jax.random.PRNGKey(0))
+        genomes = [arena.genome(name, template) for name in ("mlp", "greedy", "random")]
+        return arena.run(genomes, seeds=[0, 1], batch=6)
+
+    fast, slow = run(True), run(False)
+    for field in ("food", "steps_alive", "final_energy"):
+        np.testing.assert_allclose(getattr(fast, field), getattr(slow, field), rtol=1e-6)
+    assert fast.food.sum() > 0
+
+
 def test_genome_file_round_trip(tmp_path) -> None:
     rows = {"params": {"mlp": {"w": np.arange(6.0).reshape(3, 2)}}, "type": np.array([0, 1, 0], np.int32)}
     agents = [{"slot": s, "type": "mlp", "food": 1.0} for s in (4, 9, 2)]

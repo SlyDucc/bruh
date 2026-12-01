@@ -19,7 +19,7 @@ The agents learn by evolution. Agents that find food live longer and have more c
 
 ## Prerequisites
 
-- Set up the venv and JaxLife as the `README.md` file shows. Apply all three patches in `patches/`.
+- Set up the venv and JaxLife as the `README.md` file shows. Apply all four patches in `patches/`.
 - Stop other programs that use much GPU memory, or set `XLA_PYTHON_CLIENT_MEM_FRACTION` to share the GPU.
 
 ## Start a run

@@ -33,7 +33,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--generations", type=int, default=200)
     p.add_argument("--mut-std", type=float, default=None, help="mutation size (default: the source MUTATION_STD)")
     p.add_argument("--steps", type=int, default=400, help="steps in each arena")
-    p.add_argument("--batch", type=int, default=256, help="arenas run in parallel")
+    p.add_argument("--batch", type=int, default=2048, help="arenas run in parallel")
     p.add_argument("--bench-every", type=int, default=10, help="score the best genomes on food-v1 this often")
     p.add_argument("--bench-seeds", type=int, default=32, help="food-v1 seeds")
     p.add_argument("--bench-top", type=int, default=8, help="best genomes (by fitness) scored on food-v1")

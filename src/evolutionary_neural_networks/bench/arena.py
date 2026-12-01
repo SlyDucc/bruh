@@ -43,6 +43,8 @@ def arena_config(source_config: dict) -> dict:
     config.update(ARENA)
     config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + 1  # one agent under test + empty viewed slots
     config["MIN_AGENTS"] = 0  # no random agents appear when the agent dies
+    config["ACT_SLOTS"] = 1  # only the living agent acts, and no genome copies for births (patch 0004);
+    config["NO_BIRTHS"] = True  # the results are the same
     return config
 
 

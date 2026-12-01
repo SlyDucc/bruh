@@ -1,0 +1,140 @@
+diff --git a/src/world/world.py b/src/world/world.py
+--- a/src/world/world.py
++++ b/src/world/world.py
+@@ -184,6 +184,32 @@
+         )
+         return saliency
+ 
++    def _act_all(self, world_state, world_state_no_params):
++        """Runs Agent.act for every slot, or with config ACT_SLOTS = k, only for the first k living slots.
++
++        A dead agent's act changes nothing in the world, so in a world that never has more than k living agents
++        (a test arena) the result is the same. Dead slots keep their hidden state and get zero actions.
++        """
++        n = self.config["NUM_AGENTS"]
++        k = self.config.get("ACT_SLOTS", 0)
++        if not k or k >= n:
++            return jax.vmap(self.agent.act, in_axes=(0, 0, None))(
++                world_state.agent_states, jnp.arange(n), world_state_no_params
++            )
++        idx = jnp.argsort(~world_state.agent_states.alive, stable=True)[:k]  # living slots first
++        states = jax.tree.map(lambda x: x[idx], world_state.agent_states)
++        diff, hidden, reproduce, actions, energy_cost, eat_gain = jax.vmap(self.agent.act, in_axes=(0, 0, None))(
++            states, idx, world_state_no_params
++        )
++
++        def scatter(part, full=None):
++            full = jnp.zeros((n, *part.shape[1:]), part.dtype) if full is None else full
++            return full.at[idx].set(part)
++
++        hidden = jax.tree.map(scatter, hidden, world_state.agent_states.hidden_state_params)
++        actions = jax.tree.map(scatter, actions)
++        return diff, hidden, scatter(reproduce), actions, scatter(energy_cost), scatter(eat_gain)
++
+     def agent_update(self, world_state: WorldState, metrics):
+         rng = world_state.rng
+         world_state_no_params = WorldState.clone_no_params(world_state)
+@@ -195,11 +221,7 @@
+                 all_actions,
+                 energy_cost,
+                 eat_gain,
+-            ) = jax.vmap(self.agent.act, in_axes=(0, 0, None))(
+-                world_state.agent_states,
+-                jnp.arange(self.config["NUM_AGENTS"]),
+-                world_state_no_params,
+-            )
++            ) = self._act_all(world_state, world_state_no_params)
+             world_state_no_params = jax.tree.map(lambda x, y: x.sum(0) + y, world_state_diff, world_state_no_params)
+ 
+             metrics["main/kardashev_agent"] = jnp.sum(energy_cost)
+@@ -235,45 +257,52 @@
+             genome_params=world_state.agent_states.genome_params,
+         )
+ 
+-        # Sort by energy DESC
+-        idx_sorted = jnp.argsort(-agent_states.energy, axis=-1)
+-        agent_states = jax.tree.map(lambda x: x[idx_sorted], agent_states)
+-        print("*" * 10)
+-        print(f"reproduce_acts.shape: {reproduce_acts.shape}")
+-        reproduce_acts = reproduce_acts[idx_sorted]
+-
+-        # Make in new agents
+-        parent_idxs = jnp.where(
+-            reproduce_acts,
+-            size=self.config["NUM_AGENTS"],
+-            fill_value=-1,
+-        )[0]
+-        rng, rng_reproduce = jax.random.split(rng)
+-        # new_agent_states = self.agent.reproduce(world_state, parent_idxs, rng_reproduce)
+-        # parent_idxs index the energy-sorted agent_states, so children must copy from those (not from the
+-        # unsorted world_state.agent_states, which made children inherit from the wrong agent).
+-        new_agent_states = self.agent.reproduce(
+-            rng_reproduce, parent_idxs, world_state.replace(agent_states=agent_states)
+-        )
+-        num_new_childs = jnp.sum(parent_idxs != -1)
+-        num_agents = jnp.sum(agent_states.alive) + num_new_childs
+-        if self.config["ONLY_RESET_WHEN_NO_AGENTS"]:
+-            num_random = self.config["MIN_AGENTS"] * (num_agents == 0.0)
++        if self.config.get("NO_BIRTHS"):
++            # A world with no births or refills (a test arena): skip the sort and the children, which copy every
++            # genome on every step. The random key advances as on the other path.
++            rng, _ = jax.random.split(rng)
++            for key in ("num_new", "num_new_random", "num_new_childs"):
++                metrics[key] = jnp.int32(0)
+         else:
+-            num_random = (self.config["MIN_AGENTS"] - num_agents) * (num_agents < self.config["MIN_AGENTS"])
+-        num_new = num_random + num_new_childs
+-        metrics["num_new"] = num_new
+-        metrics["num_new_random"] = num_random
+-        metrics["num_new_childs"] = num_new_childs
+-
+-        # Sort by energy ASC
+-        agent_states = jax.tree.map(lambda x: x[::-1], agent_states)
+-
+-        agent_states = tree_where(
+-            jnp.logical_and(~agent_states.alive, jnp.arange(self.config["NUM_AGENTS"]) < num_new),
+-            new_agent_states,
+-            agent_states,
+-        )
++            # Sort by energy DESC
++            idx_sorted = jnp.argsort(-agent_states.energy, axis=-1)
++            agent_states = jax.tree.map(lambda x: x[idx_sorted], agent_states)
++            print("*" * 10)
++            print(f"reproduce_acts.shape: {reproduce_acts.shape}")
++            reproduce_acts = reproduce_acts[idx_sorted]
++
++            # Make in new agents
++            parent_idxs = jnp.where(
++                reproduce_acts,
++                size=self.config["NUM_AGENTS"],
++                fill_value=-1,
++            )[0]
++            rng, rng_reproduce = jax.random.split(rng)
++            # new_agent_states = self.agent.reproduce(world_state, parent_idxs, rng_reproduce)
++            # parent_idxs index the energy-sorted agent_states, so children must copy from those (not from the
++            # unsorted world_state.agent_states, which made children inherit from the wrong agent).
++            new_agent_states = self.agent.reproduce(
++                rng_reproduce, parent_idxs, world_state.replace(agent_states=agent_states)
++            )
++            num_new_childs = jnp.sum(parent_idxs != -1)
++            num_agents = jnp.sum(agent_states.alive) + num_new_childs
++            if self.config["ONLY_RESET_WHEN_NO_AGENTS"]:
++                num_random = self.config["MIN_AGENTS"] * (num_agents == 0.0)
++            else:
++                num_random = (self.config["MIN_AGENTS"] - num_agents) * (num_agents < self.config["MIN_AGENTS"])
++            num_new = num_random + num_new_childs
++            metrics["num_new"] = num_new
++            metrics["num_new_random"] = num_random
++            metrics["num_new_childs"] = num_new_childs
++
++            # Sort by energy ASC
++            agent_states = jax.tree.map(lambda x: x[::-1], agent_states)
++
++            agent_states = tree_where(
++                jnp.logical_and(~agent_states.alive, jnp.arange(self.config["NUM_AGENTS"]) < num_new),
++                new_agent_states,
++                agent_states,
++            )
+ 
+         new_world_state = world_state.replace(
+             terrain=world_state_no_params.terrain,

@@ -22,7 +22,7 @@ Use two kinds of measurement:
 
 ## Prerequisites
 
-- Set up the venv and JaxLife as the `README.md` file shows. Apply all three patches in `patches/`. Patch `0003` adds the food and death data that the metrics use.
+- Set up the venv and JaxLife as the `README.md` file shows. Apply all four patches in `patches/`. Patch `0003` adds the food and death data that the metrics use. Patch `0004` makes the arena about 15 times faster, with the same results.
 
 ## Read the run metrics
 

@@ -45,3 +45,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Fixed two faults in the restarts after an extinction. The ranking kept agents from long ago, so evolution stopped. Then all agents of a generation were parents, so there was no selection. Now the 4 agents that lived longest since the last refill are the parents (`--reseed-parents`).
 - Recorded the results of restarts with 4 parents in ADR `0003`. The skill rose a little, but age at death still fell. Selection inside the world is too noisy, so the next step is direct selection in the arena.
 - Added direct selection in the food-v1 arena (`python -m evolutionary_neural_networks.es`). See [How to run an evolution](how-to/run-an-evolution.md).
+- Added JaxLife patch `0004`. In the arena, only the living agent acts, and the world does not copy genomes for births. The food-v1 results do not change, and the arena is about 15 times faster. Apply it as the `README.md` file shows.
