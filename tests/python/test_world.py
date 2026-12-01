@@ -128,12 +128,23 @@ def test_patches_move_about_every_T_steps() -> None:
     assert 0.03 < rate < 0.07  # 1/20, minus the rare jumps to the same cell
 
 
-def test_patches_start_on_the_first_step_of_an_old_snapshot() -> None:
+class _State:
+    """The parts of WorldState that RandomFood.prepare and update use, with replace()."""
+
+    def __init__(self, terrain, base_terrain, noise_angles=None):
+        self.terrain, self.base_terrain = terrain, base_terrain
+        self.noise_angles = terrain if noise_angles is None else noise_angles
+
+    def replace(self, **kw):
+        return _State(**{"terrain": self.terrain, "base_terrain": self.base_terrain, **kw})
+
+
+def test_an_old_snapshot_gets_patch_centers_when_it_is_prepared() -> None:
     """A base terrain without centers (a world that had no patches) gets centers, and food lands near them."""
     old = RandomFood(_config(MAP_SIZE=32, FOOD_INITIAL_CELLS=0, FOOD_DECAY=0.0))
     terrain, base, _ = old.initialize(jax.random.PRNGKey(0))
     food = _patch_food(FOOD_SPAWN_PER_STEP=50)
-    ws = type("WS", (), {"terrain": terrain, "base_terrain": base, "noise_angles": terrain})
+    ws = food.prepare(_State(terrain, base), jax.random.PRNGKey(2))
     new, new_base, _ = food.update(ws, jax.random.PRNGKey(1))
     assert float(new_base.bits[1, 0]) == 1.0
     cells = np.argwhere(np.asarray(new.energy_amt) > 0)
@@ -210,11 +221,14 @@ def test_lakes_have_no_food_and_are_seen_in_move_cost() -> None:
     assert not np.any(np.asarray(new.energy_amt)[water])
 
 
-def test_old_world_gets_lakes_on_its_first_step_with_water() -> None:
+def test_an_old_snapshot_gets_lakes_when_it_is_prepared() -> None:
     old = RandomFood(_water_config(WATER_BODIES=0))
     terrain, base, _ = old.initialize(jax.random.PRNGKey(0))
-    ws = type("WS", (), {"terrain": terrain, "base_terrain": base, "noise_angles": terrain})
-    new, _, _ = RandomFood(_water_config()).update(ws, jax.random.PRNGKey(1))
+    food = RandomFood(_water_config())
+    ws = food.prepare(_State(terrain, base), jax.random.PRNGKey(2))
+    again = food.prepare(ws, jax.random.PRNGKey(3))
+    np.testing.assert_array_equal(np.asarray(again.terrain.move_cost), np.asarray(ws.terrain.move_cost))  # once
+    new, _, _ = food.update(ws, jax.random.PRNGKey(1))
     water = np.asarray(RandomFood.water(new))
     assert water.any() and not np.any(np.asarray(new.energy_amt)[water])
 

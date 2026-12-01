@@ -284,6 +284,11 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
     else:
         config = jaxlife_config(**overrides)
     world = build_world(config, food=food, shares=shares)
+    initial_state = loaded["world_state"] if loaded else None
+    if initial_state is not None and food:  # lakes and patch centers for a snapshot from a world without them
+        import jax
+
+        initial_state = world.terrain.terrain.prepare(initial_state, jax.random.PRNGKey(int(config["INIT_RNG"])))
     mixed_world = hasattr(world.agent.network, "names")
     brain_types = tuple(world.agent.network.names) if mixed_world else (str(config["BRAIN"]),)
     return WorldSetup(
@@ -292,6 +297,6 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
         food=food,
         brain_types=brain_types,
         shares=shares if mixed_world else None,
-        initial_state=loaded["world_state"] if loaded else None,
+        initial_state=initial_state,
         meta=dict(loaded.get("meta") or {}) if loaded else {},
     )

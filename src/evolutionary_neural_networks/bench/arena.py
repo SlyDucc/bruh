@@ -136,6 +136,28 @@ BENCHMARKS = {
         "MOTOR_FLIP_EVERY": 200.0,
     },
 }
+
+
+def _on_a_64_map(name: str) -> dict:
+    """The 32 x 32 arena `name` on a 64 x 64 map with the same food density: 4 times the initial food, the spawns,
+    the patches, and the lakes. Patch centers stay at least 12 cells apart (the open world's default), and every
+    rule key is set, so nothing comes in from the source world.
+    """
+    small = BENCHMARKS[name]
+    big = {"FOOD_PATCH_MIN_DISTANCE": 0.0, "FOOD_CUES": False, "MOTOR_FLIP": False, **small, "MAP_SIZE": 64}
+    for key in ("FOOD_INITIAL_CELLS", "FOOD_SPAWN_PER_STEP", "FOOD_PATCHES", "WATER_BODIES"):
+        big[key] = small.get(key, 0) * 4
+    if big["FOOD_PATCHES"]:
+        big["FOOD_PATCH_MIN_DISTANCE"] = 12.0
+    return big
+
+
+# The same tests on a 64 x 64 map (the open world's size). On 32 x 32, the map wraps after 4 views across, so an
+# agent soon meets its own path again, and a patch that jumps often lands near the old place.
+for _small, _big in (("food-v1", "food-64"), ("patch-v2", "patch-64"), ("water-v2", "water-64"),
+                     ("cue-v1", "cue-64"), ("flip-v1", "flip-64")):  # fmt: skip
+    BENCHMARKS[_big] = _on_a_64_map(_small)
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds

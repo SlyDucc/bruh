@@ -149,6 +149,19 @@ def test_cue_flip_and_forager_scoring() -> None:
     assert 0.0 <= scored["groups"]["forager"]["food_share"]["mean"] <= 1.0
 
 
+def test_64_arenas_scale_the_32_arenas() -> None:
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS
+
+    for small, big in (("food-v1", "food-64"), ("patch-v2", "patch-64"), ("water-v2", "water-64"),
+                       ("cue-v1", "cue-64"), ("flip-v1", "flip-64")):  # fmt: skip
+        s, b = BENCHMARKS[small], BENCHMARKS[big]
+        assert b["MAP_SIZE"] == 64 and s["MAP_SIZE"] == 32
+        for key in ("FOOD_INITIAL_CELLS", "FOOD_SPAWN_PER_STEP", "FOOD_PATCHES", "WATER_BODIES"):
+            assert b[key] == 4 * s.get(key, 0)  # the same density on 4 times the area
+        assert {k: b[k] for k in ("FOOD_AMOUNT", "FOOD_DECAY")} == {k: s[k] for k in ("FOOD_AMOUNT", "FOOD_DECAY")}
+        assert "FOOD_CUES" in b and "MOTOR_FLIP" in b and "FOOD_PATCH_MIN_DISTANCE" in b  # nothing from the source
+
+
 def test_genome_file_round_trip(tmp_path) -> None:
     rows = {"params": {"mlp": {"w": np.arange(6.0).reshape(3, 2)}}, "type": np.array([0, 1, 0], np.int32)}
     agents = [{"slot": s, "type": "mlp", "food": 1.0} for s in (4, 9, 2)]

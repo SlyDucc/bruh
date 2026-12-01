@@ -93,6 +93,7 @@ The benchmark does these steps:
 - `patch-v1` and `patch-v2`: 2 moving patches (jump every 100 steps on average, 1% food decay). `patch-v2` keeps patch centers at least 10 cells apart.
 - `water-v1` and `water-v2`: `patch-v1` and `patch-v2` with 3 lakes of mean radius 3 cells. Agents cannot enter lakes and must go around them.
 - `cue-v1`: equal Type A (`+food`) and Type B (`-food`) items (128 initial, 2 for each step). Each seed picks 50/50 which type is food (`+32`) and which is poison (`-1x` eaten energy), and swaps them at step 200. Blind `greedy` eats poison; `forager` adapts after one poison bite.
+- `food-64`, `patch-64`, `water-64`, `cue-64`, and `flip-64`: `food-v1`, `patch-v2`, `water-v2`, `cue-v1`, and `flip-v1` on a 64 by 64 map, the size of the open world. They have the same food density: 4 times the food, patches, and lakes on 4 times the area. Patch centers stay at least 12 cells apart. A 64 by 64 arena takes about 2 to 3 times as long as a 32 by 32 arena.
 - `flip-v1`: `food-v1` with random per-episode movement signs `(sx, sy)` in `{-1, +1}^2`, negated at step 200. Blind `greedy` moves away from food on flipped axes; `forager` adapts in one step.
 
 Each score in a changing arena must also show the score with all learning off. See [How to run an evolution](run-an-evolution.md). If the two scores are the same, learning adds nothing.

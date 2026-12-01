@@ -191,11 +191,12 @@ class RandomFood:
         if self.min_distance <= 0:
             return jnp.where(jump[:, None], self._random_centers(rng), centers)
 
-        def move_one(k, centers):
+        # A Python loop, not lax.fori_loop: unrolled, the K small steps fuse into the world step. As a loop, each
+        # step was a separate GPU launch, and the arena with 8 patches ran about 3 times slower.
+        for k in range(self.patches):
             new = self._far_cell(jax.random.fold_in(rng, k), centers, jnp.arange(self.patches) != k)
-            return centers.at[k].set(jnp.where(jump[k], new, centers[k]))
-
-        return jax.lax.fori_loop(0, self.patches, move_one, centers)
+            centers = centers.at[k].set(jnp.where(jump[k], new, centers[k]))
+        return centers
 
     def centers(self, base: TerrainState) -> jnp.ndarray:
         """The patch centers stored in a base terrain, shape (K, 2)."""
@@ -279,14 +280,29 @@ class RandomFood:
             base = self._store_motor_flip(base, sx, sy)
         return base
 
+    def prepare(self, world_state, rng):
+        """A loaded world state with this map's lakes and patch centers added if it has none (a snapshot from a
+        world without them). Call it once before the first step; update() expects them. Not for use under jit.
+        """
+        terrain, base = world_state.terrain, world_state.base_terrain
+        rng_w, rng_c = jax.random.split(rng)
+        if self.lakes and not bool(jnp.any(self.water(terrain))):
+            water = self.water_map(rng_w)
+            terrain = terrain.replace(
+                move_cost=jnp.where(water, WATER_MOVE_COST, jnp.minimum(terrain.move_cost, 1.0)),
+                energy_amt=jnp.where(water, 0.0, terrain.energy_amt),
+            )
+        if self.patches and not float(base.bits[1, 0]) > 0:
+            base = self._store(base, self._random_centers(rng_c))
+        return world_state.replace(terrain=terrain, base_terrain=base)
+
     def update(self, world_state, rng):
         terrain, base = world_state.terrain, world_state.base_terrain
         energy = terrain.energy_amt * (1.0 - self.decay) if self.decay > 0 else terrain.energy_amt
         cue_map = jnp.where(energy > 1e-3, terrain.energy_gain, 0.0) if self.cues else terrain.energy_gain
         if self.lakes:
             rng, rng_w = jax.random.split(rng)
-            water = self.water(terrain)
-            water = jnp.where(jnp.any(water), water, self.water_map(rng_w))  # lakes on the first step if missing
+            water = self.water(terrain)  # a loaded snapshot gets its lakes from prepare(), once
             terrain = terrain.replace(move_cost=jnp.where(water, WATER_MOVE_COST, jnp.minimum(terrain.move_cost, 1.0)))
         if self.cues or self.motor_flip:
             rng, rng_rule = jax.random.split(rng)
@@ -300,8 +316,7 @@ class RandomFood:
             energy = self._spawn(energy, rng, self.config["FOOD_SPAWN_PER_STEP"])
             return terrain.replace(energy_amt=self._dry(energy, terrain)), base, world_state.noise_angles
         rng_new, rng_jump, rng_where, rng_food = jax.random.split(rng, 4)
-        fresh = self._random_centers(rng_new)
-        centers = jnp.where(base.bits[1, 0] > 0, self.centers(base), fresh)  # set on the first step if missing
+        centers = self.centers(base)  # a loaded snapshot gets its centers from prepare(), once
         if self.move_every > 0:
             jump = jax.random.uniform(rng_jump, (self.patches,)) < 1.0 / self.move_every
             centers = self._move(rng_where, centers, jump)

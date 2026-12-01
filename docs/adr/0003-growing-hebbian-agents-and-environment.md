@@ -458,6 +458,20 @@ Baseline scores on 32 seeds `0..31` (top 8 genomes for evolved checkpoints, 14,8
 
 Both benchmarks separate adaptive agents from static solvers. The 917-food `food-v1` static solver falls to 52.0 food (0.0 in the second half) on `cue-v1` and 199.9 food on `flip-v1`.
 
+### Arenas on a 64 by 64 map (2026-12-01)
+
+- **Why:** the 32 by 32 arenas are small. The map wraps after about 4 views across. So an agent soon crosses its own path, and a patch that jumps often lands near its old place.
+- **Change:** `food-64`, `patch-64`, `water-64`, `cue-64`, and `flip-64` are the newest 32 by 32 arenas on a 64 by 64 map, with the same food density. The 32 by 32 arenas stay for comparisons with older results.
+- **Speed:** the minimum distance between patch centers made `patch-64` 6 times slower than `patch-v2`. Two changes fixed it, with the same results. The placement loop over the centers is now unrolled. And the setup of lakes and centers for an older snapshot runs once at load time (`RandomFood.prepare`), not on every step. Now a generation of 2,048 arenas takes 1.3 s on `patch-v2` and 3.2 s on `patch-64`.
+- **Baselines** (food on 32 seeds; the evolved values are the top 8 genomes of `runs/best-patch2-from-patch1-600`):
+
+| Arena | Greedy | Forager | Evolved |
+| :--- | ---: | ---: | ---: |
+| `patch-v2` | 180 | 806 | 306 |
+| `patch-64` | 293 | 847 | 362 |
+| `water-v2` | 234 | 695 | 293 |
+| `water-64` | 257 | 690 | 236 |
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.
