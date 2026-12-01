@@ -27,7 +27,7 @@ uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 ```
 
-## JaxLife and the viewer
+## JaxLife, the viewer, and the trainer
 
 JaxLife is a git-ignored checkout in `vendor/jaxlife`. Patch it for current JAX, fix its reproduction bug, and put it on the venv path:
 
@@ -54,3 +54,11 @@ Score agents on fixed seeds (a saved population, or fresh genomes without `--sna
 ```
 
 See [How to measure agent performance](docs/how-to/measure-agent-performance.md).
+
+Run evolution without the viewer. The trainer saves a snapshot every 10,000 steps and scores it, so `runs/evo-1/bench.jsonl` is the learning curve:
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.train --steps 100000 --num-agents 64 --map-size 64 --log-dir runs/evo-1
+```
+
+See [How to run an evolution](docs/how-to/run-an-evolution.md).

@@ -1,0 +1,75 @@
+---
+type: How-To
+title: "How to run an evolution"
+description: "Shows how to run evolution without the viewer, read the learning curve, and continue a run."
+status: active
+tags:
+  - training
+  - evolution
+  - benchmark
+generated:
+  by: human+agent
+  at: "2026-11-30T00:00:00Z"
+stale_after: "2027-05-30"
+---
+
+# How to run an evolution
+
+The agents learn by evolution. Agents that find food live longer and have more children, and each child gets a mutated copy of the genome of its parent. The trainer runs this process without the viewer. It saves the population at fixed steps and scores each saved population on the food-v1 benchmark.
+
+## Prerequisites
+
+- Set up the venv and JaxLife as the `README.md` file shows. Apply all three patches in `patches/`.
+- Stop other programs that use much GPU memory, or set `XLA_PYTHON_CLIENT_MEM_FRACTION` to share the GPU.
+
+## Start a run
+
+1. Run the trainer:
+
+   ```bash
+   .venv/bin/python -m evolutionary_neural_networks.train --steps 100000 --num-agents 64 --map-size 64 --log-dir runs/evo-1
+   ```
+
+2. Read the progress lines. Each line shows the step, the steps for each second, the number of agents of each brain type, and the time that remains.
+3. To stop the run, push Ctrl+C. The trainer saves a snapshot of the last step and stops.
+
+With 64 agents on a 64 by 64 map, the trainer runs about 800 steps for each second on the GPU, and the score of one snapshot takes about 4 seconds. Each snapshot is about 34 MB, so a long run with many snapshots needs much disk space.
+
+The world options are the same as the viewer options (`--world`, `--brains`, `--food-*`, `--seed`, `--num-agents`, `--map-size`).
+
+| Option | Default | Meaning |
+| :--- | ---: | :--- |
+| `--steps` | 100,000 | World steps to run |
+| `--chunk` | 256 | World steps in one compiled call and one metrics row |
+| `--snapshot-every` | 10,000 | Save and score the population at each multiple of this step |
+| `--bench-seeds` | 8 | food-v1 seeds for each snapshot. Use 0 to turn off the scores. |
+| `--bench-agents` | 8 | Agents of each brain type that the benchmark scores |
+
+## Read the results
+
+The run directory holds these files:
+
+| File | Contents |
+| :--- | :--- |
+| `config.json` | The world config, the brain types, and their shares |
+| `metrics.jsonl` | One row for each chunk. The columns are the same as the viewer log. |
+| `snapshots/stepNNNNNNNN.pkl` | The whole population at that step |
+| `bench.jsonl` | One row for each snapshot: `food_<brain>` and `skill_<brain>` for each brain type and reference brain |
+| `bench/stepNNNNNNNN.json` | The full food-v1 results for that snapshot |
+
+The `bench.jsonl` file is the learning curve. If evolution works, `skill_<brain>` goes up from about 0 as the step goes up.
+
+The trainer scores each snapshot on a small number of seeds, so a small change can be noise. Score an important snapshot again with more seeds. See [How to measure agent performance](measure-agent-performance.md).
+
+## Continue a run
+
+1. Find the last snapshot in `runs/evo-1/snapshots/`.
+2. Start the trainer with `--load` and the same log directory:
+
+   ```bash
+   .venv/bin/python -m evolutionary_neural_networks.train --steps 100000 --load runs/evo-1/snapshots/step00100000.pkl --log-dir runs/evo-1
+   ```
+
+The world step continues from the step in the snapshot. The trainer adds rows to the end of the log files.
+
+To watch a population, start the viewer with `--load` and a snapshot.

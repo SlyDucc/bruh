@@ -1,0 +1,98 @@
+"""Command-line options for building a world, shared by the viewer and the trainer."""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+
+from evolutionary_neural_networks.world.config import DEFAULTS
+
+JAXLIFE_OPTIONS = ("seed", "num_agents", "num_bots", "map_size", "cell_size", "hsize", "brain", "terrain_init")
+DEFAULT_FOOD_BRAINS = "lstm=0.5,mlp=0.5"
+
+
+@dataclasses.dataclass
+class WorldSetup:
+    """A world built from the options, ready to step."""
+
+    config: dict
+    world: object  # JaxLife World
+    food: bool
+    brain_types: tuple[str, ...]
+    shares: dict[str, float] | None  # MixedBrain shares; None for a plain JaxLife brain
+    initial_state: object | None  # world state from --load, else None
+    meta: dict  # the loaded snapshot's meta, else {}
+
+
+def add_world_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--world",
+        choices=("food", "jaxlife"),
+        default="food",
+        help="food: random static food, only move/eat/reproduce (default); jaxlife: the original world",
+    )
+    p.add_argument(
+        "--brains",
+        default=None,
+        help=f"brain types and their share of new random agents, e.g. {DEFAULT_FOOD_BRAINS} "
+        f"(default for --world food: {DEFAULT_FOOD_BRAINS}; for --world jaxlife: JaxLife's --brain only)",
+    )
+    p.add_argument(
+        "--load", default=None, help="start from a saved snapshot (.pkl); its config replaces the world options"
+    )
+    p.add_argument("--food-initial", type=int, default=256, help="cells with food at the start")
+    p.add_argument("--food-spawn", type=int, default=4, help="new food items per step")
+    p.add_argument("--food-amount", type=float, default=32.0, help="energy in one food item")
+    for name in JAXLIFE_OPTIONS:
+        default = DEFAULTS[name]
+        p.add_argument("--" + name.replace("_", "-"), type=type(default), default=default)
+
+
+def world_from_args(args: argparse.Namespace) -> WorldSetup:
+    """Builds the world that the options describe. Raises ValueError for bad options."""
+    from evolutionary_neural_networks.world.config import food_world_config, jaxlife_config
+    from evolutionary_neural_networks.world.setup import build_world, parse_shares
+
+    overrides = {k: getattr(args, k) for k in JAXLIFE_OPTIONS}
+    food = args.world == "food"
+    brains = args.brains or (DEFAULT_FOOD_BRAINS if food else None)
+    shares = parse_shares(brains) if brains else None
+    loaded = None
+    if args.load:
+        from evolutionary_neural_networks import snapshot
+
+        loaded = snapshot.load(args.load)
+        config = loaded["config"]
+        food = "FOOD_AMOUNT" in config
+        genome = loaded["world_state"].agent_states.genome_params
+        mixed = isinstance(genome, dict) and "type" in genome
+        # A mixed population needs the same brain types in the same order; the shares only matter for
+        # agents made from scratch. Older snapshots have no shares, so they get equal shares.
+        shares = (loaded.get("shares") or dict.fromkeys(loaded["brain_types"], 1.0)) if mixed else None
+        if mixed and args.brains:
+            asked = parse_shares(args.brains)
+            if list(asked) != list(loaded["brain_types"]):
+                raise ValueError(f"--brains must name {loaded['brain_types']} in that order for this snapshot")
+            shares = asked
+    elif food:
+        overrides.pop("num_bots")
+        food_settings = {
+            "FOOD_INITIAL_CELLS": args.food_initial,
+            "FOOD_SPAWN_PER_STEP": args.food_spawn,
+            "FOOD_AMOUNT": args.food_amount,
+        }
+        config = food_world_config(food=food_settings, **overrides)
+    else:
+        config = jaxlife_config(**overrides)
+    world = build_world(config, food=food, shares=shares)
+    mixed_world = hasattr(world.agent.network, "names")
+    brain_types = tuple(world.agent.network.names) if mixed_world else (str(config["BRAIN"]),)
+    return WorldSetup(
+        config=config,
+        world=world,
+        food=food,
+        brain_types=brain_types,
+        shares=shares if mixed_world else None,
+        initial_state=loaded["world_state"] if loaded else None,
+        meta=dict(loaded.get("meta") or {}) if loaded else {},
+    )

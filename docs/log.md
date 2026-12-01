@@ -19,3 +19,5 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added JaxLife patch `0003`: per-agent food and death data in the step metrics, and a terrain view that wraps around the map edges.
 - Set the food world's movement to 4 times JaxLife's speed at the same cost per step, and food items to 32 energy, so that foraging can pay.
 - Added run metrics for each brain type, run logs, population snapshots, and the food-v1 benchmark. See [How to measure agent performance](how-to/measure-agent-performance.md).
+- Added the headless trainer (`evolutionary_neural_networks.train`). It saves snapshots at fixed steps and scores each one on food-v1. See [How to run an evolution](how-to/run-an-evolution.md).
+- Made world steps about 25 times faster without a change to JaxLife: `build_world` wraps the agent's `reproduce` so that it makes random genomes only on steps that add random agents. JaxLife made them for every agent slot on every step, which used about 95% of the step time. The world states stay the same.

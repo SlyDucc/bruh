@@ -1,7 +1,7 @@
 """Runs a JaxLife world in a background thread and keeps the latest snapshot for the viewer.
 
 JaxLife must be importable (`scripts/link_jaxlife.sh`). The world steps in compiled chunks of
-`steps_per_tick` steps (`jax.lax.fori_loop` with a runtime count, so changing it does not recompile).
+`steps_per_tick` steps (world/stepper.py; changing the count does not recompile).
 After each chunk the thread publishes a snapshot and one metrics row. The HTTP server reads them from
 other threads, so all shared fields sit behind one lock.
 """
@@ -22,17 +22,10 @@ import jax.numpy as jnp
 from evolutionary_neural_networks import metrics as step_metrics
 from evolutionary_neural_networks import snapshot
 from evolutionary_neural_networks.viewer import encode
+from evolutionary_neural_networks.world import stepper
 from evolutionary_neural_networks.world.config import DEFAULTS, jaxlife_config  # noqa: F401 - re-exported
 
-# Per-step metrics from World.step that the viewer charts (mean over each chunk).
-METRIC_KEYS = (
-    "num_agents",
-    "mean_energy",
-    "average_age",
-    "num_new_childs",
-    "num_died",
-    "main/kardashev_score_norm",
-)
+METRIC_KEYS = stepper.BASE_METRIC_KEYS  # per-step metrics from World.step that the viewer charts
 
 MAX_STEPS_PER_TICK = 4096
 MAX_SEED = 2**32 - 1  # jax.random.PRNGKey overflows above the int64 range; keep seeds simple
@@ -86,7 +79,7 @@ class Simulation:
         from world.world import World  # JaxLife (vendor/jaxlife/src), see scripts/link_jaxlife.sh
 
         self.brain_types = tuple(brain_types)
-        self._metric_keys = METRIC_KEYS + step_metrics.metric_keys(self.brain_types)
+        self._metric_keys = stepper.metric_keys(self.brain_types)
         self._initial = initial_state
         self._shares = dict(shares) if shares else None
         self._log_dir = pathlib.Path(log_dir) if log_dir else None
@@ -96,9 +89,9 @@ class Simulation:
         self.config = config
         self._world = world if world is not None else World(config)
         # The step count is a runtime value, so changing steps_per_tick does not recompile.
-        self._run_chunk = jax.jit(self._chunk)
+        self._run_chunk = stepper.make_chunk(self._world, self.brain_types)
         self._snapshot = jax.jit(_extract)
-        self._init = jax.jit(self._init_strong)  # compiled, so a reset takes milliseconds
+        self._init = stepper.make_init(self._world)  # compiled, so a reset takes milliseconds
         self._compiled = False
 
         self._lock = threading.Lock()
@@ -243,24 +236,6 @@ class Simulation:
             "error": self._error,
         }
 
-    def _chunk(self, world_state, n):
-        """Runs n world steps (n is traced) and returns the mean of each metric, skipping NaN steps."""
-
-        num_types = len(self.brain_types)
-
-        def body(_, carry):
-            prev, sums, counts = carry
-            world_state, metrics = self._world.step(prev, None)
-            base = jnp.stack([jnp.asarray(metrics[k], jnp.float32) for k in METRIC_KEYS])
-            vals = jnp.concatenate([base, step_metrics.step_metrics(prev, world_state, metrics, num_types)])
-            ok = jnp.isfinite(vals)
-            return world_state, sums + jnp.where(ok, vals, 0.0), counts + ok
-
-        zeros = jnp.zeros(len(self._metric_keys), jnp.float32)
-        world_state, sums, counts = jax.lax.fori_loop(0, n, body, (world_state, zeros, zeros))
-        means = jnp.where(counts > 0, sums / jnp.maximum(counts, 1.0), jnp.nan)
-        return world_state, {k: means[i] for i, k in enumerate(self._metric_keys)}
-
     def _run_tick(self, world_state, n: int, gen: int):
         """Runs up to n steps in sub-chunks; stops early if a control command arrives.
 
@@ -300,18 +275,7 @@ class Simulation:
             self._log({**row, "epoch": epoch})
 
     def _initial_state(self, seed: int):
-        """A fresh world with every leaf a strongly typed array.
-
-        World.initialize leaves t as a Python int and some leaves weakly typed. After one step they become
-        strongly typed arrays, so without this the compiled chunk would compile again on its second call
-        and after every reset.
-        """
         return self._init(jax.random.PRNGKey(seed))
-
-    def _init_strong(self, key):
-        world_state = self._world.initialize(key)
-        world_state = world_state.replace(t=jnp.int32(world_state.t))
-        return jax.tree.map(lambda x: jax.lax.convert_element_type(jnp.asarray(x), jnp.asarray(x).dtype), world_state)
 
     def _loop(self) -> None:
         try:

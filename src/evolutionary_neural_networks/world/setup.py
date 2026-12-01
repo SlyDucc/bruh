@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import jax
+import jax.numpy as jnp
+
 from evolutionary_neural_networks.brains.actions import FOOD_ONLY_ACTIONS
 from evolutionary_neural_networks.brains.mixed import MixedBrain, keep_type_on_mutation
 
@@ -28,6 +31,43 @@ def parse_shares(text: str) -> dict[str, float]:
     return shares
 
 
+def random_agents_only_when_used(agent, config: dict) -> None:
+    """Wraps agent.reproduce so it builds random genomes only on steps that add random agents.
+
+    JaxLife's reproduce makes a child for every slot, and a fresh random agent (a full network init) for
+    every slot, then keeps the random ones only where no parent reproduced. World.agent_update uses those
+    random agents only when the population is below MIN_AGENTS (or empty, with ONLY_RESET_WHEN_NO_AGENTS),
+    which is rare, but the network init took about 95% of each step. On other steps this runs only the
+    children part. The slots that agent_update uses get the same values, with the same random keys.
+
+    Under jax.vmap the cond runs both branches, so this saves nothing in vmapped worlds. With MIN_AGENTS 0
+    (the benchmark arena, which runs under vmap) no random agent is ever added, so only the children part
+    is built.
+    """
+    reproduce = agent.reproduce
+
+    def children_only(rng, parent_idxs, world_state):
+        rng, rng_child, _ = jax.random.split(rng, 3)  # the same keys as JaxLife's reproduce
+        rng_childs = jax.random.split(rng_child, parent_idxs.shape[0])
+        parent_states = jax.tree.map(lambda x: x[parent_idxs], world_state.agent_states)
+        return jax.vmap(agent.mutate)(rng_childs, parent_states)
+
+    if config["MIN_AGENTS"] == 0:
+        agent.reproduce = children_only
+        return
+
+    def reproduce_lazy(rng, parent_idxs, world_state):
+        # The same count as World.agent_update, which passes the agent states it then counts.
+        num_agents = jnp.sum(world_state.agent_states.alive) + jnp.sum(parent_idxs != -1)
+        if config["ONLY_RESET_WHEN_NO_AGENTS"]:
+            needs_random = num_agents == 0
+        else:
+            needs_random = num_agents < config["MIN_AGENTS"]
+        return jax.lax.cond(needs_random, reproduce, children_only, rng, parent_idxs, world_state)
+
+    agent.reproduce = reproduce_lazy
+
+
 def build_world(
     config: dict,
     *,
@@ -44,6 +84,7 @@ def build_world(
     from evolutionary_neural_networks.world.food import RandomFood
 
     world = World(config)
+    random_agents_only_when_used(world.agent, config)
     if food:
         world.terrain.terrain = RandomFood(config)
         shares = shares or {"lstm": 1.0}  # the food-only action mask lives in MixedBrain

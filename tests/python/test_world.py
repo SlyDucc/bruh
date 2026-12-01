@@ -89,3 +89,45 @@ def test_child_keeps_parent_type_and_masked_actions(mixed_world) -> None:
     # Action.to_repr order: push=2, hit=4, message_other=6, terrain edits=7..10 are masked to zero.
     assert np.all(last[:, [2, 4, 6, 7, 8, 9, 10]] == 0)
     assert int(ws.t) == 3
+
+
+@pytest.mark.parametrize(
+    ("shares", "only_reset", "min_agents_zero"),
+    [
+        ({"mlp": 0.5, "lstm": 0.5}, True, False),
+        ({"mlp": 0.5, "lstm": 0.5}, False, False),
+        ({"still": 1.0}, True, False),
+        ({"still": 1.0}, False, False),
+        ({"mlp": 0.5, "lstm": 0.5}, True, True),  # the benchmark arena's setting
+    ],
+)
+def test_lazy_random_agents_match_jaxlife(shares, only_reset, min_agents_zero) -> None:
+    """The lazy reproduce gives the same world as JaxLife's own: with births, with an extinction (still),
+    for both respawn rules, and with MIN_AGENTS 0."""
+    from evolutionary_neural_networks.world import stepper
+
+    c = {**_config(), "ONLY_RESET_WHEN_NO_AGENTS": only_reset}
+    # JaxLife makes MIN_AGENTS agents alive at the start, so start from a populated world in every case.
+    s0 = stepper.make_init(build_world(c, food=True, shares=shares))(jax.random.PRNGKey(1))
+    if min_agents_zero:
+        c = {**c, "MIN_AGENTS": 0}
+    fast = build_world(c, food=True, shares=shares)
+    slow = build_world(c, food=True, shares=shares)
+    del slow.agent.reproduce  # back to JaxLife's own method
+
+    def runner(world):
+        def body(s, _):
+            s, metrics = world.step(s, None)
+            return s, (metrics["num_new_random"], metrics["num_new_childs"])
+
+        return jax.jit(lambda s: jax.lax.scan(body, s, None, 150))
+
+    (a, (respawn_a, births_a)), (b, (respawn_b, births_b)) = runner(fast)(s0), runner(slow)(s0)
+    np.testing.assert_array_equal(respawn_a, respawn_b)
+    np.testing.assert_array_equal(births_a, births_b)
+    if "still" in shares:
+        assert respawn_a.max() > 0  # the still agents starve and random agents replace them
+    else:
+        assert births_a.sum() > 0
+    for x, y in zip(jax.tree.leaves(a), jax.tree.leaves(b), strict=True):
+        np.testing.assert_array_equal(np.asarray(x), np.asarray(y))
