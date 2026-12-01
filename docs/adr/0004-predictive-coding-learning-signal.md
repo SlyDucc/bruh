@@ -72,8 +72,9 @@ Add an optional predictive coding part to the Hebbian brain. Evolution controls 
 3. **Learning the prediction.** `P <- P + eta_p err [h(t), a(t)]^T`. This is a delta rule: the error unit times the presynaptic activity.
 4. **Learning the hidden layer from the error.** The error goes back to the hidden layer through feedback weights `Q`: `delta_h = Q err`. Then `w1 <- w1 + eta_f delta_h x(t)^T`, and `wr` gets the same kind of update. `Q` learns with its own Hebbian rule, as in loop alignment, so it moves toward the transpose of `P`. If that does not work, `Q` stays fixed and random, as in feedback alignment (Lillicrap et al., 2016).
 5. **Two signals together.** The update from `M(t)` stays as it is. The prediction error adds an unsupervised update to `w1` and `wr` only. `w2` (the actions) still learns only from `M(t)`. So the hidden layer learns a model of the world, and `M(t)` learns which actions are good.
-6. **Genome.** New values: `eta_p`, `eta_f`, a decay for `P` and `Q`, and a gate for each part. Older genomes get gates of zero, so they act as before. Fresh genomes get small random values. This is the same method as the memory and the starting weights in ADR `0003`.
-7. **Value prediction (a later step).** One more output predicts the next energy change. Its error is a temporal-difference error, `r + gamma V(t+1) - V(t)`. It can replace the running-average baseline in `M(t)`. ADR `0003` names this "learned value" in its memory options. It comes after steps 1 to 6 work.
+6. **Homeostasis.** Each hidden neuron scales its input weights slowly toward a target activity level. Wang and others (2026) found that a recurrent network that predicts its next observation needs homeostatic scaling. Without it, the network does not learn new rooms after the first room.
+7. **Genome.** New values: `eta_p`, `eta_f`, a decay for `P` and `Q`, and a gate for each part. Older genomes get gates of zero, so they act as before. Fresh genomes get small random values. This is the same method as the memory and the starting weights in ADR `0003`.
+8. **Value prediction (a later step).** One more output predicts the next energy change. Its error is a temporal-difference error, `r + gamma V(t+1) - V(t)`. It can replace the running-average baseline in `M(t)`. ADR `0003` names this "learned value" in its memory options. It comes after steps 1 to 7 work.
 
 ## Measurements
 
@@ -107,4 +108,5 @@ The change is good only if these results come true. Use the same seeds as a run 
 - **The world model can overwrite the instinct.** Large `eta_f` can move `w1` away from the inherited starting weights. Evolution must find a good balance.
 - **Theory covers only linear networks.** The brain uses `tanh`, so there is no guarantee that the hidden layer learns a useful model.
 - **Results can change with the seed.** Other studies found that evolved plasticity rules differ between seeds. Each comparison needs several seeds.
+- **A static solver can hide the effect.** Evolution can find inherited weights that forage with no learning (Larsen and others, 2026). Compare each result with the same genomes and all learning off.
 - **Two changes at the same time hide the cause.** Do not start this work until the runs with starting weights are complete and recorded.

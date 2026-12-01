@@ -41,3 +41,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - After an extinction, the food world now adds children of the agents that lived longest, not random agents (`--reseed`). Recorded the food density results in ADR `0003`.
 - Added inherited starting weights to the Hebbian genome. Older genomes get zero starting weights and act as before. See ADR `0003`, "Inherited starting weights".
 - Added proposed ADR `0004`: predictive coding as a dense, local learning signal for the Hebbian brain, after the runs with inherited starting weights.
+- Recorded lessons from studies of evolved plasticity (scime atlas) in ADR `0003`. The plan: a frozen-plasticity score, direct selection in the arena, an Oja term, and worlds that change during a life. Added homeostasis to ADR `0004`. Added 8 papers to the reference list.

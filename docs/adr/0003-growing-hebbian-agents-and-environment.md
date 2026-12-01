@@ -316,6 +316,23 @@ Related work:
 - Miconi and others (2018, 2019): differentiable plasticity and neuromodulation, trained with backpropagation.
 - Fremaux and Gerstner (2016): three-factor rules, also in the temporal-difference form.
 
+### Lessons from studies of evolved plasticity (2026-12-01)
+
+Sources: the scime atlas page on synaptic plasticity rules. The reference list has the papers, in "Evolved plasticity rules in agents" and "Plasticity rules fit to data". An AI made the summaries on the site, so check the papers before you use their numbers.
+
+- **Learning pays when the world changes during a life.** Bell and others (2024) found that an evolved rule beat a fixed rule only when connections changed during life. Najarro and Risi (2020) found the same with a damaged leg. The food world does not change during a life, so evolution has no reason to make learning useful. This agrees with the flat skill in all runs. Learning can matter in the curriculum stages with food patches that move, and with seasons.
+- **Successful studies give each genome its own fitness score.** Shen and others (2025), Najarro and Risi (2020), and Bell and others (2024) test each genome on the task, often on many episodes. In the food world, selection is indirect. An agent has children if it gets 96 energy. The population has 16 to 40 agents, and luck has a large effect. This selection is weak and noisy.
+- **An evolved plastic network can be a static solver.** Larsen and others (2026) found that evolved plastic networks often do equally well with plasticity off. With inherited starting weights, this can also happen here. Each result must show the score with plasticity off.
+- **The rule needs a term that depends on the weight.** Mehta and others (2024) found that rules with only a reward factor push weights in one direction until they saturate. Bell and others (2024) found a form of Oja's rule. The Hebbian brain has no such term, and its weights reach the clip at 4. The recurrent weights did in the memory run.
+- **Results change with the seed.** The scime atlas lists this as an open problem. Each comparison needs 2 or more seeds.
+
+Changes that follow from these lessons, in order:
+
+1. **A frozen-plasticity score.** The benchmark also scores each genome with all learning rates at 0. The difference shows what learning adds to the instinct. This is a small change in `bench/`.
+2. **Direct selection to start foraging.** Evolution strategies score each genome in the food-v1 arena, with food eaten as the fitness. The best foragers then go into the open world. Shen and others (2025) and Najarro and Risi (2020) used this kind of selection.
+3. **A weight-dependent term in the rule.** Add an Oja term, `- F_i post_i^2 w_ij`, with `F` evolved for each neuron. Older genomes get `F = 0`, so they act as before.
+4. **Worlds that change during a life.** Test learning in the curriculum stages with moving food patches or seasons. Compare each genome with and without plasticity.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.
@@ -327,10 +344,11 @@ Related work:
 - Hebbian weights without bounds can diverge.
 - With zero weights and one shared rule, hidden neurons stay identical and some may never become active.
 - One scalar global signal assigns credit slowly, and more slowly as the network grows. Several modulators or random feedback signals can help.
+- Evolution can find static solvers: inherited weights that do the task, with plasticity that adds nothing. Always compare a score with plasticity off.
 
 ## Next steps
 
 1. Stop the population cycles. Done on 2026-12-01 with 0.1% food decay and 4 food items for each step. See "Results with food decay". Since 2026-12-01, a restart after an extinction also uses evolved agents.
-2. Get a stage 0 checkpoint that passes the graduation test.
+2. Get a stage 0 checkpoint that passes the graduation test. Use the changes in "Lessons from studies of evolved plasticity": first the frozen-plasticity score, then direct selection in the arena.
 3. Add the transplant option, then stage 1. The code has the leaky neurons and recurrent connections since 2026-12-01.
 4. Change the status to `proposed`, and write the chosen options as decisions.

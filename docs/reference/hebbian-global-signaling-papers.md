@@ -205,6 +205,21 @@ The papers differ in the source of `M`: an output of the network, the reward, th
 | Two-Timescale NeuroEvolution with Online Plasticity | 2026 | Theory for evolution combined with Hebb, Oja, and BCM rules. Preprint. | [arXiv:2606.20817](https://arxiv.org/abs/2606.20817) |
 | Evolving Hebbian Learning Rules in Voxel-Based Soft Robots (Ferigo, Iacca, Medvet, Pigozzi) | 2022 | Evolves a Hebbian rule for each synapse. The weights start at zero, not at random values. IEEE TCDS. | [IEEE](https://ieeexplore.ieee.org/document/9969925) |
 | Network bottlenecks and task structure control the evolution of interpretable learning rules in a foraging agent (Giannakakis, Khajehabdollahi, Levina) | 2024 | Foraging agents evolve reward-modulated plasticity rules. A plastic sensory network learns food values, and an evolved motor network stays fixed. Artificial Life 2025. | [arXiv:2403.13649](https://arxiv.org/abs/2403.13649) |
+| Discovering plasticity rules that organize and maintain neural circuits (Bell, Duffy, Fairhall) | 2024 | CMA-ES finds a rule with 3 main terms, a form of Oja's rule. It beats a fixed rule only when the test deletes and adds connections during life. Different seeds find different rules. NeurIPS 2024. | [scime atlas](https://atlas.scime.ai/paper/73856/discovering-plasticity-rules-that-organize-and-maintain-neural-circuits) |
+| Learning the Plasticity: Plasticity-Driven Learning Framework in Spiking Neural Networks (Shen and others) | 2025 | Evolution strategies evolve the coefficients of a local rule, not the weights. On control tasks, this beats evolution of the weights by large margins. Each genome gets a fitness score on the task. NeurIPS 2025. | [scime atlas](https://atlas.scime.ai/paper/78534/learning-the-plasticity-plasticity-driven-learning-framework-in-spiking-neural) |
+| Discovering heterogeneous synaptic plasticity rules via large-scale neural evolution (Ye and others) | 2026 | Evolves a different rule for each type of synapse. A reward term in the rule gave no clear effect. ICLR 2026. | [scime atlas](https://atlas.scime.ai/paper/87939/discovering-heterogeneous-synaptic-plasticity-rules-via-large-scale-neural) |
+| When evolution cheats: frozen-weights baselines reveal static-solvers interference in evolved plastic spiking neural networks (Larsen and others) | 2026 | Evolved plastic networks often do equally well with plasticity off. Always test a genome with plasticity off and the weights at their start values. NeurIPS 2026. | [scime atlas](https://atlas.scime.ai/paper/89642/when-evolution-cheats-frozen-weights-baselines-reveal-static-solvers) |
+
+The scime atlas rows come from summaries that an AI made from the papers (read on 2026-12-01). Check the papers before you cite numbers.
+
+## Plasticity rules fit to data, and world models from prediction
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| Model Based Inference of Synaptic Plasticity Rules (Mehta and others) | 2024 | Fits rules to fly data. Rules with only reward, and no expected reward or weight term, push weights in one direction until they saturate. The best fit has a negative weight term (active forgetting). NeurIPS 2024. | [scime atlas](https://atlas.scime.ai/paper/74086/model-based-inference-of-synaptic-plasticity-rules) |
+| Flexible inference for animal learning rules using neural networks (Liu, Geadah, Pillow) | 2025 | Fits learning rules to mouse choices. A negative baseline in the rule matters. NeurIPS 2025. | [scime atlas](https://atlas.scime.ai/paper/77932/flexible-inference-for-animal-learning-rules-using-neural-networks) |
+| A simple model of co-emergence of grid and place fields (Wang and others) | 2026 | A recurrent network that predicts its next observation makes grid cells and place cells. Without homeostatic scaling, it does not learn new rooms. NeurIPS 2026. | [scime atlas](https://atlas.scime.ai/paper/92390/a-simple-model-of-co-emergence-of-grid-and-place-fields) |
+| Ubiquity of Emergent Hebbian Dynamics in Regularized Learning (Koplow, Poggio, Ziyin) | 2026 | Weight decay makes Hebbian alignment appear in networks that learn with gradients. ICML 2026. | [scime atlas](https://atlas.scime.ai/paper/53429/ubiquity-of-emergent-hebbian-dynamics-in-regularized-learning) |
 
 ## Neuroplasticity and neurogenesis
 
