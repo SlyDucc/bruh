@@ -138,6 +138,28 @@ The rules: a child needs 96 parent energy, and the parent pays 48 for a child th
   - More food: slightly more than all 64 agents use when they move at full speed (about 88 energy for each step). The population then cannot eat faster than food comes.
   - After an extinction, start again from the last evolved agents, not from random agents.
 
+#### Results with food decay (2026-12-01)
+
+Food now goes away: in each step, each cell loses a part of its food (`FOOD_DECAY`). All runs used the Hebbian brain alone, 64 agent slots, a 64 by 64 map, and 50,000 steps.
+
+| Decay | Food items for each step | Threshold and cost | Chunks with an extinction | Agents (mean) | Births for each step | Age at death |
+| ---: | ---: | :--- | ---: | ---: | ---: | ---: |
+| 0 | 1 | 96, 48 | 25 | 17 | 0.065 | 242 |
+| 1% | 1 | 96, 48 | 200 | 12 | 0 | 54 |
+| 0.1% | 1 | 96, 48 | 199 | 8 | 0 | 76 |
+| 0.1% | 1 | 64, 40 | 199 | 8 | 0.002 | 73 |
+| 0.1% | 1 | 48, 36 | 196 | 8 | 0.011 | 71 |
+| 0.1% | 2 | 96, 48 | 71 | 6 | 0.010 | 222 |
+| 0.1% | 2 | 48, 36 | 34 | 10 | 0.070 | 129 |
+| 0.1% | 4 | 96, 48 | 1 | 36 | 0.116 | 318 |
+| 0.1% | 4 | 48, 36 | 1 | 56 | 0.438 | 129 |
+
+- **Decay stops the collection of food, but with 1 item for each step the agents starve.** Without decay, food collects on some cells up to 64 energy, and an agent that moves almost at random can live there. With decay, the food is thin, and the agents eat less than they use. A lower threshold for reproduction did not help.
+- **With 4 items for each step and 0.1% decay, the cycles stop.** The only extinction is at the start. With the threshold 96 and the cost 48, the population stays at 30 to 40 of 64, so the share of food that an agent finds still decides if it has children. With the threshold 48 and the cost 36, the population stays near its limit, and almost all agents have children.
+- **The new defaults:** 4 items for each step, 0.1% decay, threshold 96, cost 48.
+- **The food-v1 skill stays between 0 and 0.04** in all runs.
+- **A long run with the new defaults** (500,000 steps, the run with 4 items, threshold 96, and cost 48, continued from step 50,000) had no extinction after the start. The population went from about 36 to 41 agents, and the agents ate 73 of the 128 energy that comes in each step (65 at the start). The mean food-v1 skill for each 50,000 steps was 0.005 to 0.010 before step 250,000, and 0.015 to 0.022 after it. The food in the arena went from about 15 to about 20. This is a small improvement, measured on 8 seeds for each snapshot. It is far from a graduation test of 0.3.
+
 ## Options under consideration
 
 ### How much of JaxLife to keep
@@ -239,7 +261,7 @@ Design rules for the later stages:
 
 ### Memory
 
-Now the brain has this memory:
+Before 2026-12-01, the brain had this memory:
 
 - The plastic weights. They keep what an agent learns for the rest of its life, and they decay slowly.
 - The eligibility traces, about 8 steps back.
@@ -264,6 +286,16 @@ Which memory each kind of task needs:
 
 A possible order: leaky neurons and recurrent connections for stages 1 and 2, then the learned value before farming, then the other options when a stage needs them.
 
+#### Leaky neurons and recurrent connections (added 2026-12-01)
+
+The Hebbian brain now has both (`brains/hebbian.py`):
+
+- **Recurrent connections:** the last output of the hidden layer goes back into the hidden layer through plastic weights `wr`. The weights start at zero in each life and change with their own rule block `lr` (A to E for each hidden neuron, and a rate, trace, and decay).
+- **Leaky neurons:** `h = retain h_prev + (1 - retain) tanh(w1 x + wr h_prev + noise)`. The genome has one `retain` value for each hidden neuron. The brain clips it to the range from 0 to 0.95, so a neuron keeps its activity for at most about 20 steps.
+- **New genomes** get a random `lr` rule, and `retain` values from 0 to 0.9.
+- **Older genomes start with the memory off:** `retain` is 0 and the A to E values of `lr` are 0, so `wr` stays at zero. `snapshot.load` and `snapshot.load_genomes` add these values to snapshots and genome files from before the memory. A check on the step 2,000,000 snapshot gave the same food, steps alive, and energy as the old brain for 16 agents on 8 food-v1 seeds. Mutation then changes the memory values in the children, so evolution can turn the memory on.
+- The genome grows from about 190 to about 390 values for each agent.
+
 Related work: Ba et al. (2016), fast weights. Hasani et al. (2021), liquid time-constant networks. Miconi et al. (2018, 2019), differentiable plasticity and neuromodulation (trained with backpropagation). Fremaux and Gerstner (2016), three-factor rules, also in the temporal-difference form.
 
 ### Metrics
@@ -280,7 +312,7 @@ Related work: Ba et al. (2016), fast weights. Hasani et al. (2021), liquid time-
 
 ## Next steps
 
-1. Stop the population cycles: food that goes away slowly, and a restart from evolved agents after an extinction (see the handoff of 2026-11-30).
+1. Stop the population cycles: done on 2026-12-01 with 0.1% food decay and 4 food items for each step (see "Results with food decay"). A restart from evolved agents after an extinction is not necessary now.
 2. Get a stage 0 checkpoint that passes the graduation test.
-3. Add the transplant option, then stage 1 with leaky neurons and recurrent connections.
+3. Add the transplant option, then stage 1. The leaky neurons and recurrent connections are done (2026-12-01).
 4. Change the status to `proposed`, and write the chosen options as decisions.

@@ -1,5 +1,6 @@
 """Metrics, reference brains, snapshots, and the food-v1 arena, on CPU with tiny worlds. Needs JaxLife."""
 
+import json
 import os
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
@@ -76,3 +77,50 @@ def test_arena_reference_brains() -> None:
     assert np.all(greedy_a > 0)  # finds food
     np.testing.assert_array_equal(greedy_a, greedy_b)  # same genome, same seeds -> same result
     assert np.all(res.steps_alive <= 100)
+
+
+def test_genome_file_round_trip(tmp_path) -> None:
+    rows = {"params": {"mlp": {"w": np.arange(6.0).reshape(3, 2)}}, "type": np.array([0, 1, 0], np.int32)}
+    agents = [{"slot": s, "type": "mlp", "food": 1.0} for s in (4, 9, 2)]
+    path = snapshot.save_genomes(tmp_path / "g.npz", _config(), ["mlp", "greedy"], rows, agents, meta={"step": 5})
+    g = snapshot.load_genomes(path)
+    assert g["brain_types"] == ["mlp", "greedy"] and g["agents"] == agents and g["meta"] == {"step": 5}
+    assert g["config"]["FOOD_AMOUNT"] == 32.0
+    np.testing.assert_array_equal(g["genome_params"]["params"]["mlp"]["w"], rows["params"]["mlp"]["w"])
+    np.testing.assert_array_equal(g["genome_params"]["type"], rows["type"])
+    with pytest.raises(ValueError, match="rows"):
+        snapshot.save_genomes(tmp_path / "bad.npz", _config(), ["mlp"], rows, agents[:2])
+
+
+def test_bench_saves_best_genomes_that_score_the_same(tmp_path, world_and_state) -> None:
+    """--save-genomes keeps the agents with the most food, and their genomes score the same when loaded."""
+    from evolutionary_neural_networks.bench.__main__ import main
+    from evolutionary_neural_networks.bench.arena import Arena
+
+    world, ws = world_and_state
+    snap = snapshot.save(tmp_path / "s.pkl", _config(), ["mlp", "greedy"], ws, {"step": 0}, {"mlp": 1, "greedy": 1})
+    out = tmp_path / "b" / "results.json"
+    argv = ["--snapshot", str(snap), "--seeds", "2", "--steps", "30", "--agents-per-type", "3", "--batch", "8"]
+    assert main([*argv, "--save-genomes", "2", "--out", str(out)]) == 0
+
+    scored = json.loads(out.read_text())["per_agent"]
+    g = snapshot.load_genomes(out.parent / "genomes.npz")
+    best = sorted(scored, key=lambda a: a["food"], reverse=True)[:2]
+    assert g["agents"] == best and g["meta"]["step"] == 0
+    types = np.asarray(ws.agent_states.genome_params["type"])
+    np.testing.assert_array_equal(g["genome_params"]["type"], types[[a["slot"] for a in best]])
+
+    arena = Arena(g["config"], tuple(g["brain_types"]), steps=30)
+    template = arena.template(jax.random.PRNGKey(0))
+    genomes = [
+        arena.genome(a["type"], template, jax.tree.map(lambda x, k=k: x[k], g["genome_params"]["params"]))
+        for k, a in enumerate(g["agents"])
+    ]
+    food = arena.run(genomes, seeds=[0, 1], batch=8).food.reshape(2, 2).mean(axis=1)
+    np.testing.assert_allclose(food, [a["food"] for a in best], rtol=1e-6)
+
+
+def test_bench_save_genomes_needs_snapshot() -> None:
+    from evolutionary_neural_networks.bench.__main__ import main
+
+    assert main(["--save-genomes", "3"]) == 2

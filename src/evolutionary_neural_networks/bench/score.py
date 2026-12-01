@@ -61,12 +61,14 @@ class Scorer:
         self.batch = batch
         self._references: dict | None = None
 
-    def _per_seed(self, genomes: list, groups: list[str]) -> dict[str, dict[str, np.ndarray]]:
-        """{group: {metric: per-seed values}}; a group's value on a seed is the mean over its genomes."""
-        if not genomes:
-            return {}
+    def _table(self, genomes: list) -> dict[str, np.ndarray]:
+        """{metric: values with shape (genomes, seeds)}."""
         res = self.arena.run(genomes, self.seeds, batch=self.batch)
-        table = {m: getattr(res, m).reshape(len(genomes), len(self.seeds)) for m in METRICS}
+        return {m: getattr(res, m).reshape(len(genomes), len(self.seeds)) for m in METRICS}
+
+    @staticmethod
+    def _by_group(table: dict[str, np.ndarray], groups: list[str]) -> dict[str, dict[str, np.ndarray]]:
+        """{group: {metric: per-seed values}}; a group's value on a seed is the mean over its genomes."""
         out = {}
         for name in dict.fromkeys(groups):
             rows = [k for k, g in enumerate(groups) if g == name]
@@ -77,15 +79,16 @@ class Scorer:
         if self._references is None:
             template = self.arena.template(jax.random.PRNGKey(0))
             genomes = [self.arena.genome(ref, template) for ref in REFERENCE_BRAINS]
-            self._references = self._per_seed(genomes, list(REFERENCE_BRAINS))
+            self._references = self._by_group(self._table(genomes), list(REFERENCE_BRAINS))
         return self._references
 
     def score(self, world_state=None, rng: np.random.Generator | None = None) -> dict:
         """Scores up to agents_per_type living agents of each type from `world_state` (a mixed population).
 
         Without a world state, scores fresh genomes of each type. Returns the benchmark results: the
-        settings, the agents scored, and for each group (brain types, then the reference brains) the
-        summaries of each metric, the skill, and the paired differences to random and greedy.
+        settings, the agents scored, the mean food and skill of each agent ("per_agent", with its world slot),
+        and for each group (brain types, then the reference brains) the summaries of each metric, the skill,
+        and the paired differences to random and greedy.
         """
         t0 = time.perf_counter()
         rng = rng if rng is not None else np.random.default_rng(0)
@@ -102,11 +105,18 @@ class Scorer:
                 params = None if params_of is None else jax.tree.map(lambda x, i=i: x[i], params_of)
                 genomes.append(self.arena.genome(name, template, params))
                 groups.append(name)
-        per_seed = {**self.references(), **self._per_seed(genomes, groups)}
+        table = self._table(genomes) if genomes else None
+        per_seed = {**self.references(), **(self._by_group(table, groups) if genomes else {})}
         order = [n for n in self.source_types if n in per_seed] + [r for r in REFERENCE_BRAINS if r in per_seed]
 
         rand, greedy = per_seed["random"]["food"], per_seed["greedy"]["food"]
         span = greedy.mean() - rand.mean()
+        per_agent = []  # each scored agent alone, for picking the best genomes
+        slots = [i for name in self.source_types for i in picked[name]]
+        for k, (name, slot) in enumerate(zip(groups, slots, strict=True)):
+            food = float(table["food"][k].mean())
+            skill = float((food - rand.mean()) / span) if span > 0 else None
+            per_agent.append({"slot": int(slot), "type": name, "food": food, "skill": skill})
         out_groups = {}
         for name in order:
             vals = per_seed[name]
@@ -124,6 +134,7 @@ class Scorer:
             "steps": self.steps,
             "seeds": [SEED_OFFSET + s for s in self.seeds],
             "agents": picked,
+            "per_agent": per_agent,
             "elapsed_sec": round(time.perf_counter() - t0, 1),
             "groups": out_groups,
         }

@@ -13,7 +13,13 @@ pytest.importorskip("world.world", reason="JaxLife is not importable; run script
 
 from world.structs import AgentObservation  # noqa: E402
 
-from evolutionary_neural_networks.brains.hebbian import HebbianBrain  # noqa: E402
+from evolutionary_neural_networks.brains.hebbian import (  # noqa: E402
+    RETAIN_MAX,
+    HebbianBrain,
+    memory_off,
+    upgrade_carry,
+    upgrade_genome,
+)
 from evolutionary_neural_networks.world.config import food_world_config  # noqa: E402
 from evolutionary_neural_networks.world.setup import build_world  # noqa: E402
 
@@ -33,8 +39,8 @@ def _obs(brain, energy, food_at=None):
 
 
 def _genome(brain, b=0.0, e=0.0, noise=1e-6, trace=0.0, eta=0.1):
-    """A rule with only the B and E terms, no decay, and a chosen trace and noise."""
-    g = brain.init(jax.random.PRNGKey(0), None, None)
+    """A rule with only the B and E terms, no decay, a chosen trace and noise, and no memory."""
+    g = {**brain.init(jax.random.PRNGKey(0), None, None), **memory_off(brain.hidden)}
     for layer in ("l1", "l2"):
         n = g[layer]["abcde"].shape[1]
         g[layer] = {
@@ -51,8 +57,9 @@ def test_genome_is_small_and_weights_start_at_zero() -> None:
     brain = _brain()
     carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
     genome = brain.init(jax.random.PRNGKey(2), carry, None)
-    assert sum(x.size for x in jax.tree.leaves(genome)) < 300
+    assert sum(x.size for x in jax.tree.leaves(genome)) < 500  # about 190 for the rule, 200 for the memory
     assert not np.any(np.asarray(carry["w1"])) and not np.any(np.asarray(carry["w2"]))
+    assert not np.any(np.asarray(carry["wr"])) and not np.any(np.asarray(carry["h"]))
 
 
 def test_no_learning_when_energy_changes_as_expected() -> None:
@@ -116,6 +123,62 @@ def test_node_perturbation_reinforces_the_noise_that_paid() -> None:
     assert np.all(np.sign(np.asarray(carry2["w1"])[:, bias]) == noise_sign)
 
 
+def test_memory_off_is_the_feedforward_brain() -> None:
+    """With memory_off genes, wr stays 0 and the last hidden output has no effect on the next step."""
+    brain = _brain()
+    g = _genome(brain, b=1.0, e=1.0, noise=0.3, trace=0.5)
+    carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+    for k in range(5):
+        _, carry = brain.apply(g, carry, _obs(brain, 30.0 + 3 * k, food_at=(k, 4)))
+    assert not np.any(np.asarray(carry["wr"])) and np.any(np.asarray(carry["h"]))
+    obs = _obs(brain, 40.0, food_at=(1, 1))
+    _, a = brain.apply(g, carry, obs)
+    _, b = brain.apply(g, {**carry, "h": jnp.zeros_like(carry["h"])}, obs)
+    np.testing.assert_array_equal(np.asarray(a["h"]), np.asarray(b["h"]))
+
+
+def test_leaky_neurons_keep_part_of_their_last_output() -> None:
+    brain = _brain()
+    g = {**_genome(brain, noise=1e-6), "retain": jnp.full((brain.hidden,), 0.8)}
+    carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+    carry = {**carry, "h": jnp.full((brain.hidden,), 0.5)}  # weights 0, so tanh(...) is about 0
+    _, carry = brain.apply(g, carry, _obs(brain, 30.0))
+    np.testing.assert_allclose(np.asarray(carry["h"]), 0.4, atol=1e-5)
+    g = {**g, "retain": jnp.full((brain.hidden,), 5.0)}
+    _, after = brain.apply(g, carry, _obs(brain, 30.0))
+    np.testing.assert_allclose(np.asarray(after["h"]), RETAIN_MAX * 0.4, atol=1e-5)  # clipped
+
+
+def test_recurrent_weights_learn_with_their_own_rule() -> None:
+    """B term of the recurrent rule: after a rise in energy, weights from hidden neurons that were active grow."""
+    brain = _brain()
+    g = _genome(brain, noise=1e-6)
+    g = {**g, "lr": {**g["lr"], "abcde": g["lr"]["abcde"].at[1].set(1.0)}}  # B = 1 for every hidden neuron
+    carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+    carry = {**carry, "h": jnp.zeros((brain.hidden,)).at[3].set(0.9)}
+    _, carry = brain.apply(g, carry, _obs(brain, 30.0))  # first step: M = 0; the trace is B h_prev
+    _, carry = brain.apply(g, carry, _obs(brain, 36.0))  # it ate, M > 0
+    wr = np.asarray(carry["wr"])
+    assert np.all(wr[:, 3] > 0) and np.allclose(np.delete(wr, 3, axis=1), 0.0)
+
+
+def test_upgrade_adds_memory_that_does_nothing() -> None:
+    brain = _brain()
+    genome = brain.init(jax.random.PRNGKey(2), None, None)
+    old = {"l1": genome["l1"], "l2": genome["l2"]}
+    batch = jax.tree.map(lambda x: jnp.stack([x, x, x]), old)
+    up = upgrade_genome(batch)
+    assert up["retain"].shape == (3, brain.hidden) and up["lr"]["abcde"].shape == (3, 5, brain.hidden)
+    assert not np.any(np.asarray(up["retain"])) and not np.any(np.asarray(up["lr"]["abcde"]))
+    assert upgrade_genome(genome) is genome  # already has memory
+    carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+    old_carry = jax.tree.map(
+        lambda x: jnp.stack([x, x]), {k: v for k, v in carry.items() if k not in ("wr", "er", "h")}
+    )
+    new_carry = upgrade_carry(old_carry)
+    assert new_carry["wr"].shape == (2, brain.hidden, brain.hidden) and new_carry["h"].shape == (2, brain.hidden)
+
+
 def _run(shares, steps=60):
     from evolutionary_neural_networks.world import stepper
 
@@ -151,6 +214,30 @@ def test_every_newborn_starts_from_zero() -> None:
     ws = stepper.make_init(world)(jax.random.PRNGKey(0))
     _, (born, worst) = jax.jit(lambda s: jax.lax.scan(body, s, None, 300))(ws)
     assert int(born.sum()) > 0 and float(worst.max()) == 0.0
+
+
+def test_old_snapshot_loads_with_memory_off(tmp_path) -> None:
+    """A snapshot saved before the memory existed gets memory_off genes and an empty memory, and still runs."""
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.world import stepper
+
+    config = food_world_config(food={"FOOD_SPAWN_PER_STEP": 4}, num_agents=16, map_size=16, seed=0)
+    world = build_world(config, food=True, shares={"hebbian": 1.0})
+    ws = stepper.make_init(world)(jax.random.PRNGKey(0))
+    a = ws.agent_states
+    genome = a.genome_params
+    old_params = {k: v for k, v in genome["params"]["hebbian"].items() if k in ("l1", "l2")}
+    old_carry = {k: v for k, v in a.hidden_state_params["hebbian"].items() if k not in ("wr", "er", "h")}
+    a = a.replace(
+        genome_params={**genome, "params": {"hebbian": old_params}}, hidden_state_params={"hebbian": old_carry}
+    )
+    path = snapshot.save(tmp_path / "old.pkl", config, ["hebbian"], ws.replace(agent_states=a), {}, {"hebbian": 1})
+    loaded = snapshot.load(path)["world_state"]
+    params = loaded.agent_states.genome_params["params"]["hebbian"]
+    assert not np.any(params["retain"]) and not np.any(params["lr"]["abcde"])
+    assert jax.tree.structure(loaded) == jax.tree.structure(jax.device_get(ws))
+    stepped = jax.jit(lambda s: jax.lax.fori_loop(0, 20, lambda _, s: world.step(s, None)[0], s))(loaded)
+    assert np.all(np.isfinite(np.asarray(stepped.agent_states.energy)))
 
 
 def test_hebbian_and_lstm_share_a_world() -> None:

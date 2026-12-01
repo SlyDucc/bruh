@@ -33,3 +33,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 ## 2026-12-01
 
 - Added the curriculum plan (one new difficulty at a time, up to farming and predators) and the memory options to ADR `0003`, and a short version to the handoff of 2026-11-30.
+- Added food decay to the food world: each step, each cell loses a part of its food (`FOOD_DECAY`, option `--food-decay`). The food-v1 benchmark does not change.
+- Tested food decay and the food input in ADR `0003` ("Results with food decay"). The new food world defaults are 4 food items for each step and 0.1% decay. With these, the population stays at 30 to 40 agents and does not die out.
+- Added `--save-genomes N` to the benchmark: it saves the genomes of the N scored agents that eat the most food to `genomes.npz`, with the world config. The results now also give the food and skill of each agent. See [How to measure agent performance](how-to/measure-agent-performance.md).
+- Added leaky hidden neurons and plastic recurrent connections to the Hebbian brain. Snapshots and genome files from before this change load with the memory off, and these agents act as before. See ADR `0003`, "Leaky neurons and recurrent connections".

@@ -1,4 +1,4 @@
-"""Hebbian brain, stage 1 (ADR 0003): weights that start at zero and change during life.
+"""Hebbian brain, stage 1 (ADR 0003): weights that start at zero and change during life, with memory.
 
 The genome holds only the learning rule. The weights live in the carry, so every agent starts its life
 with all weights at zero and changes them each step with a three-factor rule:
@@ -15,6 +15,12 @@ with all weights at zero and changes them each step with a three-factor rule:
   added to the neuron's input this step. The E term is node perturbation: noise that came before more
   energy is made more likely.
 - A..E, eta, trace, decay and the noise size are evolved, per neuron (A..E) or per layer (the others).
+- Memory (ADR 0003, "Memory"): the hidden layer is recurrent and leaky. Its previous output h_prev is a second
+  input to it, through plastic weights wr (zero at birth) with their own evolved rule block `lr`, and
+      h = retain * h_prev + (1 - retain) * tanh(w1 x + wr h_prev + noise)
+  with `retain` evolved per hidden neuron (clipped to [0, RETAIN_MAX]). With retain 0 and an all-zero A..E in `lr`,
+  wr stays 0 and the brain is the feedforward stage 1 brain step for step: upgrade_genome() gives genomes
+  saved before the memory existed exactly these values, so their behavior does not change.
 - Credit is causal: M(t) is the result of the previous step's action, so it updates the weights with the
   trace of the steps before this one, and only then does this step's activity enter the trace.
 
@@ -42,25 +48,54 @@ ENERGY_SCALE = 5.0  # log energy / this, about 0.7 at the start energy of 32
 # AgentState.to_obs: log energy, log age, x, y, then last_action (Action.to_repr), whose index 5 is reproduce.
 REPRODUCED = 4 + 5
 REPRODUCE_SIGNAL = 1.0  # M(t) after a birth: the largest value the energy signal can reach
+RETAIN_MAX = 0.95  # largest share of a hidden neuron's last output that it keeps (time constant about 20 steps)
 
 
-def _layer_genome(rng, n_out: int) -> dict:
+def _layer_genome(rng, n_out: int, noise: bool = True) -> dict:
     """Per-layer rule parameters in unconstrained form (JaxLife's mutation adds Gaussian noise to each)."""
-    return {
+    g = {
         "abcde": 0.3 * jax.random.normal(rng, (5, n_out)),  # A, B, C, D, E per post-synaptic neuron
         "log_eta": jnp.log(0.1),
         "logit_trace": jnp.asarray(2.0),  # sigmoid -> 0.88: credit reaches back about 8 steps
         "log_decay": jnp.log(1e-3),
-        "log_noise": jnp.log(0.3),
     }
+    if noise:
+        g["log_noise"] = jnp.log(0.3)
+    return g
 
 
 def _rule(g: dict):
     eta = jnp.exp(g["log_eta"])
     trace = jax.nn.sigmoid(g["logit_trace"])
     decay = jnp.clip(jnp.exp(g["log_decay"]), 0.0, 1.0)
-    noise = jnp.exp(g["log_noise"])
+    noise = jnp.exp(g["log_noise"]) if "log_noise" in g else None
     return g["abcde"], eta, trace, decay, noise
+
+
+def memory_off(hidden: int) -> dict:
+    """Memory genes that do nothing: a recurrent rule with A..E all zero (wr stays 0) and retain 0 (no leak)."""
+    lr = _layer_genome(jax.random.PRNGKey(0), hidden, noise=False)
+    return {"lr": {**lr, "abcde": jnp.zeros((5, hidden))}, "retain": jnp.zeros((hidden,))}
+
+
+def upgrade_genome(params: dict) -> dict:
+    """A Hebbian genome (or a batch of them, leading axes allowed) with memory_off() genes added if missing."""
+    if "lr" in params:
+        return params
+    batch = jnp.shape(params["l1"]["log_eta"])
+    hidden = params["l1"]["abcde"].shape[-1]
+    off = jax.tree.map(lambda x: jnp.broadcast_to(x, (*batch, *jnp.shape(x))), memory_off(hidden))
+    return {**params, **off}
+
+
+def upgrade_carry(carry: dict) -> dict:
+    """A Hebbian carry (or a batch) with the memory state added if missing: zero wr, er, and h_prev."""
+    if "wr" in carry:
+        return carry
+    batch = carry["w1"].shape[:-2]
+    hidden = carry["w1"].shape[-2]
+    zeros = jnp.zeros((*batch, hidden, hidden), carry["w1"].dtype)
+    return {**carry, "wr": zeros, "er": zeros, "h": jnp.zeros((*batch, hidden), carry["w1"].dtype)}
 
 
 def _eligibility(abcde, pre, post, noise):
@@ -89,6 +124,9 @@ class HebbianBrain:
             "w2": jnp.zeros((n_out, h)),
             "e1": jnp.zeros((h, n_in)),
             "e2": jnp.zeros((n_out, h)),
+            "wr": jnp.zeros((h, h)),
+            "er": jnp.zeros((h, h)),
+            "h": jnp.zeros((h,)),  # the hidden layer's last output
             "last_energy": jnp.zeros(()),
             "baseline": jnp.asarray(-self.config["LIFE_COST"], jnp.float32),  # every step costs at least this
             "started": jnp.zeros(()),
@@ -96,8 +134,14 @@ class HebbianBrain:
         }
 
     def init(self, rng, carry, obs):
-        k1, k2 = jax.random.split(rng)
-        return {"l1": _layer_genome(k1, self.hidden), "l2": _layer_genome(k2, self.n_out)}
+        k1, k2, kr, kk = jax.random.split(rng, 4)
+        return {
+            "l1": _layer_genome(k1, self.hidden),
+            "l2": _layer_genome(k2, self.n_out),
+            "lr": _layer_genome(kr, self.hidden, noise=False),
+            # Fresh genomes get a spread of time constants, from no memory to about 10 steps.
+            "retain": jax.random.uniform(kk, (self.hidden,), minval=0.0, maxval=0.9),
+        }
 
     def birth_possible(self, energy) -> jnp.ndarray:
         """Whether a reproduce request with this energy gives a child (world/setup.py, reproduction_rules).
@@ -114,6 +158,8 @@ class HebbianBrain:
     def apply(self, genome, carry, obs):
         abcde1, eta1, trace1, decay1, noise1 = _rule(genome["l1"])
         abcde2, eta2, trace2, decay2, noise2 = _rule(genome["l2"])
+        abcder, etar, tracer, decayr, _ = _rule(genome["lr"])
+        retain = jnp.clip(genome["retain"], 0.0, RETAIN_MAX)
 
         # 1. The global signal: what the previous action did to this agent's energy, or a birth. A birth costs
         #    the parent much energy; that drop is not a foraging loss, so the step after a birth gets
@@ -129,18 +175,22 @@ class HebbianBrain:
         # 2. Learn from it with the traces of the earlier steps.
         w1 = jnp.clip((1.0 - decay1) * carry["w1"] + eta1 * m * carry["e1"], -W_MAX, W_MAX)
         w2 = jnp.clip((1.0 - decay2) * carry["w2"] + eta2 * m * carry["e2"], -W_MAX, W_MAX)
+        wr = jnp.clip((1.0 - decayr) * carry["wr"] + etar * m * carry["er"], -W_MAX, W_MAX)
 
-        # 3. Act, with exploration noise on every neuron.
+        # 3. Act, with exploration noise on every neuron. The hidden layer also sees its own last output, and
+        #    keeps part of it (leaky neurons).
         rng, k1, k2 = jax.random.split(carry["rng"], 3)
         x = self.inputs(obs)
+        h_prev = carry["h"]
         n1 = noise1 * jax.random.normal(k1, (self.hidden,))
-        h = jnp.tanh(w1 @ x + n1)
+        h = retain * h_prev + (1.0 - retain) * jnp.tanh(w1 @ x + wr @ h_prev + n1)
         n2 = noise2 * jax.random.normal(k2, (self.n_out,))
         y = jnp.tanh(w2 @ h + n2)
 
         # 4. This step's activity enters the traces; the next step's M(t) judges it.
         e1 = trace1 * carry["e1"] + _eligibility(abcde1, x, h, n1)
         e2 = trace2 * carry["e2"] + _eligibility(abcde2, h, y, n2)
+        er = tracer * carry["er"] + _eligibility(abcder, h_prev, h, n1)
 
         logits = jnp.zeros(action_logits_size(self.config)).at[jnp.array(OUTPUT_LOGITS)].set(y)
         new_carry = {
@@ -148,6 +198,9 @@ class HebbianBrain:
             "w2": w2,
             "e1": e1,
             "e2": e2,
+            "wr": wr,
+            "er": er,
+            "h": h,
             "last_energy": energy,
             "baseline": baseline,
             "started": jnp.ones(()),

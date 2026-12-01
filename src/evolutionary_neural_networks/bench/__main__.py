@@ -2,10 +2,13 @@
 
     python -m evolutionary_neural_networks.bench --snapshot runs/viewer-.../snapshots/X.pkl
     python -m evolutionary_neural_networks.bench            # fresh (unevolved) genomes of each type
+    python -m evolutionary_neural_networks.bench --snapshot X.pkl --agents-per-type 64 --save-genomes 8
 
 Scores agents from a saved population (or fresh random genomes) and the reference brains (random, still,
 greedy) on the same seeds, and writes results.json. The main score is food eaten in the arena; "skill" is
-that score placed between random (0) and greedy (1).
+that score placed between random (0) and greedy (1). With --save-genomes N, also writes the genomes of the N
+scored agents with the most food (of all types) to genomes.npz next to results.json; read it with
+snapshot.load_genomes().
 """
 
 from __future__ import annotations
@@ -28,11 +31,22 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--agents-per-type", type=int, default=16, help="agents tested for each brain type")
     p.add_argument("--batch", type=int, default=64, help="arenas run in parallel")
     p.add_argument("--out", default=None, help="results path (default: runs/bench-<time>/results.json)")
+    p.add_argument(
+        "--save-genomes",
+        type=int,
+        default=0,
+        metavar="N",
+        help="with --snapshot: save the genomes of the N scored agents with the most food to genomes.npz "
+        "(only scored agents count; use --agents-per-type 64 to score all of them)",
+    )
     return p.parse_args(argv)
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.save_genomes < 0 or (args.save_genomes and not args.snapshot):
+        print("--save-genomes needs --snapshot and a number of at least 1", file=sys.stderr)
+        return 2
     import jax
 
     from evolutionary_neural_networks.bench.arena import BENCHMARK, arena_config
@@ -75,7 +89,27 @@ def main(argv=None) -> int:
     path.write_text(json.dumps(out, indent=1))
     print("\n" + format_table(out["groups"]))
     print(f"\n{out['elapsed_sec']:.0f} s. Results: {path}")
+    if args.save_genomes:
+        saved = save_best_genomes(data, out, args.save_genomes, path.with_name("genomes.npz"), str(args.snapshot))
+        print(f"Genomes of the best {len(saved['agents'])} agents: {saved['path']}")
     return 0
+
+
+def save_best_genomes(data: dict, results: dict, n: int, path, source: str) -> dict:
+    """Saves the genomes of the n agents in results["per_agent"] with the most food; returns {path, agents}."""
+    import jax
+
+    from evolutionary_neural_networks import snapshot
+
+    best = sorted(results["per_agent"], key=lambda a: a["food"], reverse=True)[:n]
+    slots = np.array([a["slot"] for a in best], dtype=np.int64)
+    genomes = jax.tree.map(lambda x: np.asarray(x)[slots], data["world_state"].agent_states.genome_params)
+    meta = {"source": source, "step": data["meta"].get("step"), "benchmark": results["benchmark"]}
+    meta["seeds"] = results["seeds"]
+    written = snapshot.save_genomes(
+        path, data["config"], data["brain_types"], genomes, best, shares=data.get("shares"), meta=meta
+    )
+    return {"path": written, "agents": best}
 
 
 if __name__ == "__main__":

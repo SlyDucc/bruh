@@ -69,7 +69,7 @@ A snapshot is a pickle file. Load only files that you made.
 The benchmark does these steps:
 
 - It takes up to 16 living agents of each brain type (`--agents-per-type`).
-- It puts each agent alone in a 32 by 32 food arena. The food value is the same as in the food world. The arena gets 4 times more new food for each cell than the food world, which was the world default when food-v1 was made.
+- It puts each agent alone in a 32 by 32 food arena. The food value is the same as in the food world. The arena gets the same new food for each cell as the food world (4 items for each 4,096 cells in each step), but its food does not decay.
 - The agent can move and eat. It cannot reproduce.
 - It runs 400 steps (`--steps`) on 32 fixed seeds (`--seeds`). The seeds start at 1,000,000, so they do not overlap the seeds of evolving worlds.
 - It runs three reference brains on the same seeds:
@@ -84,6 +84,26 @@ The benchmark does these steps:
 | `skill` | The food score on a scale from random (0) to greedy (1) |
 | `food_vs_random`, `food_vs_greedy` | Paired differences on the same seeds, with a 95% confidence interval |
 | `food_first_half`, `food_second_half` | Food in the first and second half of the arena. A brain that learns during its life eats more in the second half. |
+| `per_agent` | The food and skill of each scored agent, with its slot in the world |
+
+## Save the best brains
+
+A genome file holds only the genomes of some agents, not the world. It is much smaller than a snapshot (about 2 KB for each Hebbian agent).
+
+1. Score all living agents and save the genomes of the 8 agents that eat the most food:
+
+   ```bash
+   .venv/bin/python -m evolutionary_neural_networks.bench --snapshot runs/my-run/snapshots/<file>.pkl --agents-per-type 64 --save-genomes 8
+   ```
+
+2. Find `genomes.npz` next to `results.json`.
+3. Read it in Python with `snapshot.load_genomes(path)`. The result has `genome_params` (one row for each agent), `agents` (slot, brain type, food, and skill), `config`, `brain_types`, and `meta` (the source snapshot, its step, and the benchmark seeds).
+
+Only scored agents can be saved. Without `--agents-per-type 64`, the benchmark scores at most 16 agents of each brain type, chosen at random.
+
+The file keeps the genome: for a Hebbian agent, the learning rule. It does not keep what the agent learned during its life. Each new life starts with zero weights, so the genome is enough to make the same brain again. The world config is in the file because a genome fits only a world with the same brain types, sizes, and observations.
+
+A genome file does not use pickle, so it is safe to open.
 
 ## Rules for comparisons
 
