@@ -29,13 +29,14 @@
   button { cursor: pointer; }
   button:hover { border-color: var(--accent); }
   input[type=number] { width: 7em; }
-  main { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; }
+  main { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; padding: 16px; }
   #mapwrap { flex: 1 1 360px; min-width: 0; max-width: 760px; }
   /* Fit the map in the window so the whole page needs no scrolling. */
-  #map { display: block; width: min(100%, calc(100vh - 150px), 760px); aspect-ratio: 1; background: #000;
+  #map { display: block; margin: 0 auto; width: min(100%, calc(100vh - 150px), 760px); aspect-ratio: 1; background: #000;
     border-radius: 6px; cursor: grab; touch-action: none; image-rendering: pixelated; }
   #map.dragging { cursor: grabbing; }
-  #maprow { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 8px; color: var(--muted); }
+  #maprow { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px; align-items: center; margin-top: 8px;
+    color: var(--muted); }
   aside { flex: 0 1 360px; min-width: 280px; display: flex; flex-direction: column; gap: 12px; }
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
   .card h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; text-transform: uppercase;
