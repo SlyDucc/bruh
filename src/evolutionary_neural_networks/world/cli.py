@@ -27,6 +27,7 @@ WORLD_RULE_KEYS = {
     "food_decay": "FOOD_DECAY",
     "reproduce_threshold": "REPRODUCE_THRESHOLD",
     "reproduce_cost": "REPRODUCE_COST",
+    "reseed": "RESEED",
 }
 
 
@@ -69,7 +70,7 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         "--load",
         default=None,
         help="start from a saved snapshot (.pkl); its config replaces the world options, except the food and "
-        "reproduction options (--food-spawn, --food-amount, --food-decay, --reproduce-*) that are given",
+        "reproduction options (--food-spawn, --food-amount, --food-decay, --reproduce-*, --reseed) that are given",
     )
     food = FOOD_DEFAULTS
     p.add_argument("--food-initial", type=int, default=food["FOOD_INITIAL_CELLS"], help="cells with food at the start")
@@ -105,6 +106,14 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         default=rules["REPRODUCE_COST"],
         help="food world: energy the parent pays for a child (more than the child's start energy of 32)",
     )
+    p.add_argument(
+        "--reseed",
+        action=_RuleOption,
+        choices=("evolved", "random"),
+        default=rules["RESEED"],
+        help="food world: after an extinction, add children of the longest-lived dead agents (evolved) or new "
+        "random agents (random)",
+    )
     for name in JAXLIFE_OPTIONS:
         default = DEFAULTS[name]
         p.add_argument("--" + name.replace("_", "-"), type=type(default), default=default)
@@ -130,7 +139,7 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
         food = "FOOD_AMOUNT" in config
         given = sorted(getattr(args, "given_rules", None) or ())
         if given and not food:
-            raise ValueError("--food-* and --reproduce-* options need a food world snapshot")
+            raise ValueError("--food-*, --reproduce-* and --reseed options need a food world snapshot")
         for dest in given:
             config[WORLD_RULE_KEYS[dest]] = getattr(args, dest)
         genome = loaded["world_state"].agent_states.genome_params
@@ -152,6 +161,7 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
             "FOOD_DECAY": args.food_decay,
             "REPRODUCE_THRESHOLD": args.reproduce_threshold,
             "REPRODUCE_COST": args.reproduce_cost,
+            "RESEED": args.reseed,
         }
         config = food_world_config(food=food_settings, **overrides)
     else:

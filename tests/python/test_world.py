@@ -143,7 +143,7 @@ def test_lazy_random_agents_match_jaxlife(shares, only_reset, min_agents_zero) -
     for both respawn rules, and with MIN_AGENTS 0."""
     from evolutionary_neural_networks.world import stepper
 
-    c = {**_config(), "ONLY_RESET_WHEN_NO_AGENTS": only_reset}
+    c = {**_config(), "ONLY_RESET_WHEN_NO_AGENTS": only_reset, "RESEED": "random"}  # JaxLife's random agents
     # JaxLife makes MIN_AGENTS agents alive at the start, so start from a populated world in every case.
     s0 = stepper.make_init(build_world(c, food=True, shares=shares))(jax.random.PRNGKey(1))
     if min_agents_zero:
@@ -223,3 +223,47 @@ def test_reproduction_rules_refuse_settings_that_make_energy() -> None:
     for bad in ({"REPRODUCE_COST": 30.0}, {"REPRODUCE_THRESHOLD": 40.0}, {"MAX_REPRODUCE_COST": 32.0}):
         with pytest.raises(ValueError):
             reproduction_rules(Agent(), {**_config(), **bad})
+
+
+def _after_extinction(reseed):
+    """Kills every agent (slot i dies at age i) and steps once; returns (old state, new state)."""
+    food = {"FOOD_SPAWN_PER_STEP": 4} if reseed is None else {"FOOD_SPAWN_PER_STEP": 4, "RESEED": reseed}
+    config = food_world_config(food=food, num_agents=16, map_size=16, seed=0)
+    if reseed is None:
+        del config["RESEED"]  # an older config
+    world = build_world(config, food=True, shares={"hebbian": 1.0})
+    ws = world.initialize(jax.random.PRNGKey(0))
+    a = ws.agent_states
+    n = a.alive.shape[0]
+    a = a.replace(alive=jnp.zeros(n, bool), energy=jnp.zeros(n), age=jnp.arange(n, dtype=jnp.float32))
+    ws = ws.replace(agent_states=a)
+    return config, a, jax.jit(lambda s: world.step(s, None)[0])(ws).agent_states
+
+
+def _nearest_parent(old, new, i):
+    """Slot of the old agent whose genome is closest to new agent i, and that distance."""
+    g_old = np.asarray(old.genome_params["params"]["hebbian"]["l1"]["abcde"])
+    g_new = np.asarray(new.genome_params["params"]["hebbian"]["l1"]["abcde"])[i]
+    dist = np.abs(g_old - g_new).max(axis=(1, 2))
+    return int(dist.argmin()), float(dist.min())
+
+
+def test_extinction_reseeds_from_the_longest_lived() -> None:
+    config, old, new = _after_extinction("evolved")
+    alive = np.flatnonzero(np.asarray(new.alive))
+    k = config["MIN_AGENTS"]
+    assert len(alive) == k
+    n = old.alive.shape[0]
+    longest = set(range(n - k, n))  # slot i died at age i
+    parents = {_nearest_parent(old, new, i) for i in alive}
+    assert {p for p, _ in parents} == longest  # one child of each of the k longest-lived agents
+    assert all(d < 10 * config["MUTATION_STD"] for _, d in parents)  # mutated copies, not new genomes
+    assert np.all(np.asarray(new.energy)[alive] == config["INITIAL_ENERGY"]) and np.all(np.asarray(new.age)[alive] == 0)
+
+
+@pytest.mark.parametrize("reseed", ["random", None])
+def test_extinction_adds_random_agents_when_asked_or_in_older_configs(reseed) -> None:
+    config, old, new = _after_extinction(reseed)
+    alive = np.flatnonzero(np.asarray(new.alive))
+    assert len(alive) == config["MIN_AGENTS"]
+    assert all(_nearest_parent(old, new, i)[1] > 10 * config["MUTATION_STD"] for i in alive)

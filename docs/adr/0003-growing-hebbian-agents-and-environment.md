@@ -286,6 +286,12 @@ Which memory each kind of task needs:
 
 A possible order: leaky neurons and recurrent connections for stages 1 and 2, then the learned value before farming, then the other options when a stage needs them.
 
+#### Sparser food and restarts from evolved agents (2026-12-01)
+
+- In the runs with 4 items and 0.1% decay, the map held about 12 energy for each cell, with food on 70% of the cells. The food-v1 arena has about 2 for each cell, on 6% of the cells. The world did not select for foraging: agents that walk at random find food. The agents from these runs live about 46 steps in the arena, as long as random agents. The food-v1 skill stayed at about 0.03 for 1,000,000 steps, with a mutation size of 0.01 or 0.03 (2 seeds each).
+- Faster decay (0.2%, 0.4%, 1%) on the best population killed it within about 2,000 steps. After each extinction, JaxLife added random agents, so the evolved genomes were lost.
+- **Change:** after an extinction, the food world now adds mutated children of the 16 agents that lived longest (`RESEED` "evolved", `--reseed`). A dead agent keeps its genome and its age at death in its slot, so these genomes are available at an extinction.
+
 #### Leaky neurons and recurrent connections (added 2026-12-01)
 
 The Hebbian brain now has both (`brains/hebbian.py`):

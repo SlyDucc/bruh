@@ -38,3 +38,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added `--save-genomes N` to the benchmark: it saves the genomes of the N scored agents that eat the most food to `genomes.npz`, with the world config. The results now also give the food and skill of each agent. See [How to measure agent performance](how-to/measure-agent-performance.md).
 - Added leaky hidden neurons and plastic recurrent connections to the Hebbian brain. Snapshots and genome files from before this change load with the memory off, and these agents act as before. See ADR `0003`, "Leaky neurons and recurrent connections".
 - Added `--mut-std` to the trainer. With `--load`, the food and reproduction options now change the config of the snapshot. See [How to run an evolution](how-to/run-an-evolution.md).
+- After an extinction, the food world now adds children of the agents that lived longest, not random agents (`--reseed`). Recorded the food density results in ADR `0003`.

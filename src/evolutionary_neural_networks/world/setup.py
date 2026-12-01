@@ -39,6 +39,33 @@ def parse_shares(text: str) -> dict[str, float]:
     return shares
 
 
+def reseed_from_longest_lived(agent, config: dict):
+    """A replacement for JaxLife's random agents after an extinction: children of the longest-lived dead agents.
+
+    A dead agent keeps its genome and its age at death in its slot until a new agent takes the slot, so at an
+    extinction the slots hold the last agents' genomes. The MIN_AGENTS slots with the highest age each give a
+    mutated child (the same mutation as a birth) at a random place with INITIAL_ENERGY. Evolution then goes on
+    from the best recent survivors, not from scratch. Same signature as Agent.reproduce; slot i of the result
+    is a child of the i-th longest-lived agent, repeated if more slots are filled than MIN_AGENTS.
+    """
+    k = max(int(config["MIN_AGENTS"]), 1)
+    size = config["MAP_SIZE"] * config["CELL_SIZE"]
+
+    def reseed(rng, parent_idxs, world_state):
+        a = world_state.agent_states
+        n = parent_idxs.shape[0]
+        picks = jnp.argsort(-a.age)[jnp.arange(n) % k]
+        rng_m, rng_x, rng_y = jax.random.split(rng, 3)
+        parents = jax.tree.map(lambda x: x[picks], a)
+        kids = jax.vmap(agent.mutate)(jax.random.split(rng_m, n), parents)
+        return kids.replace(
+            pos_x=jax.random.uniform(rng_x, (n,), minval=0, maxval=size),
+            pos_y=jax.random.uniform(rng_y, (n,), minval=0, maxval=size),
+        )
+
+    return reseed
+
+
 def random_agents_only_when_used(agent, config: dict) -> None:
     """Wraps agent.reproduce so it builds random genomes only on steps that add random agents.
 
@@ -47,6 +74,9 @@ def random_agents_only_when_used(agent, config: dict) -> None:
     random agents only when the population is below MIN_AGENTS (or empty, with ONLY_RESET_WHEN_NO_AGENTS),
     which is rare, but the network init took about 95% of each step. On other steps this runs only the
     children part. The slots that agent_update uses get the same values, with the same random keys.
+
+    With config RESEED "evolved" (the food world default), the agents added after an extinction are children of
+    the longest-lived dead agents (reseed_from_longest_lived), not random agents.
 
     Under jax.vmap the cond runs both branches, so this saves nothing in vmapped worlds. With MIN_AGENTS 0
     (the benchmark arena, which runs under vmap) no random agent is ever added, so only the children part
@@ -64,6 +94,11 @@ def random_agents_only_when_used(agent, config: dict) -> None:
         agent.reproduce = children_only
         return
 
+    reseed = config.get("RESEED", "random")
+    if reseed not in ("random", "evolved"):
+        raise ValueError(f"RESEED must be random or evolved, not {reseed!r}")
+    refill = reseed_from_longest_lived(agent, config) if reseed == "evolved" else reproduce
+
     def reproduce_lazy(rng, parent_idxs, world_state):
         # The same count as World.agent_update, which passes the agent states it then counts.
         num_agents = jnp.sum(world_state.agent_states.alive) + jnp.sum(parent_idxs != -1)
@@ -71,7 +106,7 @@ def random_agents_only_when_used(agent, config: dict) -> None:
             needs_random = num_agents == 0
         else:
             needs_random = num_agents < config["MIN_AGENTS"]
-        return jax.lax.cond(needs_random, reproduce, children_only, rng, parent_idxs, world_state)
+        return jax.lax.cond(needs_random, refill, children_only, rng, parent_idxs, world_state)
 
     agent.reproduce = reproduce_lazy
 

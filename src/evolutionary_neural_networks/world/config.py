@@ -160,6 +160,10 @@ FOOD_ONLY_OVERRIDES = {
 REPRODUCTION_DEFAULTS = {
     "REPRODUCE_THRESHOLD": 96.0,
     "REPRODUCE_COST": 48.0,
+    # After an extinction: "evolved" adds children of the longest-lived dead agents, "random" adds new random
+    # agents (JaxLife's way, which loses the evolved genomes). Configs without this key (older snapshots) use
+    # "random" (world/setup.py).
+    "RESEED": "evolved",
 }
 
 
@@ -167,7 +171,7 @@ def food_world_config(food: dict | None = None, **overrides) -> dict:
     """Config for the food-only world: JaxLife defaults, then FOOD_ONLY_OVERRIDES, then the food settings.
 
     `overrides` are JaxLife option names (as in jaxlife_config); `food` holds FOOD_* keys for RandomFood and
-    the REPRODUCE_* keys of REPRODUCTION_DEFAULTS.
+    the keys of REPRODUCTION_DEFAULTS.
     """
 
     config = jaxlife_config(**{"num_bots": 0, **overrides})
