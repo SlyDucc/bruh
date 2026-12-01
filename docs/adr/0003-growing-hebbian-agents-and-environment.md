@@ -472,6 +472,12 @@ Both benchmarks separate adaptive agents from static solvers. The 917-food `food
 | `water-v2` | 234 | 695 | 293 |
 | `water-64` | 257 | 690 | 236 |
 
+### Oja term and mild poison (2026-12-01)
+
+- **Why:** in `cue-v1`, the arena searches of the agy agent stayed at about 20 food after 600 generations (the forager gets 1,272). Each poison bite costs as much energy as a food item gives, so an agent that eats both types gains nothing. Evolution then has no small steps to climb. A learner also must reverse its rule at step 200. But the Hebbian rule has no term that makes an old weight smaller when nothing reinforces it.
+- **Oja term:** after each step, each weight into neuron i shrinks by `eta F_i post_i^2` times its size. Evolution sets `F_i` for each neuron, and fresh genomes start with `F = 0.1`. Weights of active neurons cannot grow to the clip, and a weight that is no longer reinforced fades. The term does not depend on `M(t)`. Older genomes get `F = 0`, which turns it off. A check on `patch-v2` gave the same food as before for the genomes of `runs/best-patch2-from-patch1-600`.
+- **Mild poison:** `cue-mild-v1` and `cue-mild-64` are `cue-v1` and `cue-64` with `FOOD_POISON_RATIO` 0.25. A poison bite costs a quarter of the energy that the item shows. On 32 seeds, greedy eats 148 food on `cue-mild-v1` and 69 on `cue-v1`. The forager eats 859 and 1,272. It finds poison from a drop in energy, so it reacts later when poison is mild.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.

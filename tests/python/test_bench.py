@@ -162,6 +162,17 @@ def test_64_arenas_scale_the_32_arenas() -> None:
         assert "FOOD_CUES" in b and "MOTOR_FLIP" in b and "FOOD_PATCH_MIN_DISTANCE" in b  # nothing from the source
 
 
+def test_mild_cue_arenas_differ_from_cue_v1_only_in_the_poison() -> None:
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS
+
+    mild, full = BENCHMARKS["cue-mild-v1"], BENCHMARKS["cue-v1"]
+    assert mild["FOOD_POISON_RATIO"] == 0.25 and full["FOOD_POISON_RATIO"] == 1.0
+    assert {k: v for k, v in mild.items() if k != "FOOD_POISON_RATIO"} == {
+        k: v for k, v in full.items() if k != "FOOD_POISON_RATIO"
+    }
+    assert BENCHMARKS["cue-mild-64"]["MAP_SIZE"] == 64 and BENCHMARKS["cue-mild-64"]["FOOD_POISON_RATIO"] == 0.25
+
+
 def test_genome_file_round_trip(tmp_path) -> None:
     rows = {"params": {"mlp": {"w": np.arange(6.0).reshape(3, 2)}}, "type": np.array([0, 1, 0], np.int32)}
     agents = [{"slot": s, "type": "mlp", "food": 1.0} for s in (4, 9, 2)]

@@ -55,3 +55,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Replaced greedy-normalized skill with `food` and `food_share` (`food / food_spawned`) as primary scores, added the scripted `forager` reference, and marked `skill` deprecated. Added the `cue-v1` (food against poison reversal) and `flip-v1` (movement-axis flip) benchmarks and their open-world options (`--food-cues`, `--motor-flip`). Recorded all baseline results in ADR `0003` and updated [How to measure agent performance](how-to/measure-agent-performance.md).
 - Recorded the `patch-v2` arena runs in ADR `0003`.
 - Added arenas on a 64 by 64 map (`food-64`, `patch-64`, `water-64`, `cue-64`, `flip-64`) and made the patch arenas faster. See ADR `0003`, "Arenas on a 64 by 64 map".
+- Added an Oja term to the Hebbian rule (off for older genomes) and the mild-poison arenas `cue-mild-v1` and `cue-mild-64`. See ADR `0003`, "Oja term and mild poison".

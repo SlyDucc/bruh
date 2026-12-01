@@ -158,6 +158,12 @@ for _small, _big in (("food-v1", "food-64"), ("patch-v2", "patch-64"), ("water-v
                      ("cue-v1", "cue-64"), ("flip-v1", "flip-64")):  # fmt: skip
     BENCHMARKS[_big] = _on_a_64_map(_small)
 
+# cue-v1 with mild poison: a poison bite costs a quarter of the energy it shows (FOOD_POISON_RATIO 0.25), not all of
+# it. A mistake does not kill, so evolution can see small gains while agents learn which cue is safe (a curriculum
+# step before cue-v1).
+BENCHMARKS["cue-mild-v1"] = {**BENCHMARKS["cue-v1"], "FOOD_POISON_RATIO": 0.25}
+BENCHMARKS["cue-mild-64"] = _on_a_64_map("cue-mild-v1")
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds

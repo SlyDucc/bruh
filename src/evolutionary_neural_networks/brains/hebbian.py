@@ -26,6 +26,11 @@ each step with a three-factor rule:
   w2_0 (clipped to W_MAX), and evolve by mutation like the rule. Genomes saved before they existed get zeros
   (upgrade_genome), which is the old start from zero, so they act as before. The recurrent weights wr still
   start at zero.
+- Oja term (ADR 0003, "Lessons from studies of evolved plasticity"): after each step, every weight into neuron i
+  shrinks by its own size times the neuron's squared output, w_ij <- w_ij * (1 - eta * F_i * post_i^2), with
+  F_i = max(oja_i, 0) evolved per neuron. Active neurons cannot keep growing their weights to the clip, and a weight
+  that is no longer reinforced fades, so a rule can be unlearned. It does not depend on M(t). Genomes saved before
+  it existed get oja = 0 (upgrade_genome), which turns it off; with learning off (eta 0) it is off too.
 - Credit is causal: M(t) is the result of the previous step's action, so it updates the weights with the
   trace of the steps before this one, and only then does this step's activity enter the trace.
 
@@ -55,6 +60,7 @@ REPRODUCED = 4 + 5
 REPRODUCE_SIGNAL = 1.0  # M(t) after a birth: the largest value the energy signal can reach
 INIT_WEIGHT_STD = 0.1  # spread of the starting weights in fresh genomes
 RETAIN_MAX = 0.95  # largest share of a hidden neuron's last output that it keeps (time constant about 20 steps)
+OJA_START = 0.1  # the Oja strength F of fresh genomes; older genomes get 0 (off)
 
 
 def n_inputs(config: dict) -> int:
@@ -70,6 +76,7 @@ def _layer_genome(rng, n_out: int, noise: bool = True) -> dict:
         "log_eta": jnp.log(0.1),
         "logit_trace": jnp.asarray(2.0),  # sigmoid -> 0.88: credit reaches back about 8 steps
         "log_decay": jnp.log(1e-3),
+        "oja": jnp.full((n_out,), OJA_START),  # F = max(oja, 0) for each post-synaptic neuron
     }
     if noise:
         g["log_noise"] = jnp.log(0.3)
@@ -84,10 +91,19 @@ def _rule(g: dict):
     return g["abcde"], eta, trace, decay, noise
 
 
+def _oja_shrink(g: dict, eta, post) -> jnp.ndarray:
+    """The factor (n_out, 1) that the Oja term multiplies a layer's weights by: 1 - eta F post^2, in [0, 1]."""
+    if "oja" not in g:
+        return jnp.ones((post.shape[0], 1))
+    f = jnp.maximum(g["oja"], 0.0)
+    return jnp.clip(1.0 - eta * f * post**2, 0.0, 1.0)[:, None]
+
+
 def memory_off(hidden: int) -> dict:
     """Memory genes that do nothing: a recurrent rule with A..E all zero (wr stays 0) and retain 0 (no leak)."""
     lr = _layer_genome(jax.random.PRNGKey(0), hidden, noise=False)
-    return {"lr": {**lr, "abcde": jnp.zeros((5, hidden))}, "retain": jnp.zeros((hidden,))}
+    lr = {**lr, "abcde": jnp.zeros((5, hidden)), "oja": jnp.zeros((hidden,))}
+    return {"lr": lr, "retain": jnp.zeros((hidden,))}
 
 
 def learning_off(params: dict) -> dict:
@@ -107,9 +123,10 @@ def learning_off(params: dict) -> dict:
 def upgrade_genome(params: dict, n_in: int | None = None, n_out: int | None = None) -> dict:
     """A Hebbian genome (or a batch of them, leading axes allowed) with the genes of newer brains added if missing.
 
-    Memory genes get memory_off() values, and starting weights get zeros (the old start from zero), so an old
-    genome acts as before. n_in and n_out are needed only for genomes without starting weights; by default they
-    come from the shape of the rule (n_out); a caller passes n_in (n_inputs(config)).
+    Memory genes get memory_off() values, starting weights get zeros (the old start from zero), and the Oja term
+    gets oja = 0 (off), so an old genome acts as before. n_in and n_out are needed only for genomes without
+    starting weights; by default they come from the shape of the rule (n_out); a caller passes n_in
+    (n_inputs(config)).
     """
     batch = jnp.shape(params["l1"]["log_eta"])
     hidden = params["l1"]["abcde"].shape[-1]
@@ -123,6 +140,10 @@ def upgrade_genome(params: dict, n_in: int | None = None, n_out: int | None = No
         n_out = n_out if n_out is not None else params["l2"]["abcde"].shape[-1]
         out["w1_0"] = jnp.zeros((*batch, hidden, n_in))
         out["w2_0"] = jnp.zeros((*batch, n_out, hidden))
+    for layer in ("l1", "l2", "lr"):
+        if "oja" not in out[layer]:
+            n = out[layer]["abcde"].shape[-1]
+            out[layer] = {**out[layer], "oja": jnp.zeros((*batch, n))}
     return out
 
 
@@ -238,7 +259,12 @@ class HebbianBrain:
         n2 = noise2 * jax.random.normal(k2, (self.n_out,))
         y = jnp.tanh(w2 @ h + n2)
 
-        # 4. This step's activity enters the traces; the next step's M(t) judges it.
+        # 4. The Oja term: each weight into an active neuron shrinks in proportion to its size.
+        w1 = w1 * _oja_shrink(genome["l1"], eta1, h)
+        w2 = w2 * _oja_shrink(genome["l2"], eta2, y)
+        wr = wr * _oja_shrink(genome["lr"], etar, h)
+
+        # 5. This step's activity enters the traces; the next step's M(t) judges it.
         e1 = trace1 * carry["e1"] + _eligibility(abcde1, x, h, n1)
         e2 = trace2 * carry["e2"] + _eligibility(abcde2, h, y, n2)
         er = tracer * carry["er"] + _eligibility(abcder, h_prev, h, n1)

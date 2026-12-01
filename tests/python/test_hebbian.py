@@ -182,6 +182,40 @@ def test_water_is_minus_one_in_the_food_inputs() -> None:
     assert dry[2 * side + 3] == 0.0
 
 
+def test_oja_term_shrinks_the_weights_of_active_neurons() -> None:
+    """With no Hebbian terms and no decay, only the Oja term changes the weights: the larger the output, the more."""
+    brain = _brain()
+    g = _genome(brain, noise=1e-6)
+    w1_0 = jnp.zeros_like(g["w1_0"]).at[:, -1].set(2.0)  # every hidden neuron gets a strong bias: h near 1
+    w2_0 = jnp.zeros_like(g["w2_0"]).at[0].set(1.0)
+    g = {**g, "w1_0": w1_0, "w2_0": w2_0}
+    with_oja = {**g, "l1": {**g["l1"], "oja": jnp.full((brain.hidden,), 1.0)},
+                "l2": {**g["l2"], "oja": jnp.full((brain.n_out,), 1.0)}}  # fmt: skip
+    carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+    _, plain = brain.apply({**g, "l1": {**g["l1"], "oja": jnp.zeros(brain.hidden)}}, carry, _obs(brain, 30.0))
+    np.testing.assert_allclose(np.asarray(plain["w1"]), np.asarray(w1_0), atol=1e-6)  # oja 0: unchanged
+    _, shrunk = brain.apply(with_oja, carry, _obs(brain, 30.0))
+    h = np.asarray(shrunk["h"])
+    expected = 2.0 * (1.0 - 0.1 * h**2)  # eta 0.1 in _genome
+    np.testing.assert_allclose(np.asarray(shrunk["w1"])[:, -1], expected, rtol=1e-5)
+    assert np.all(np.asarray(shrunk["w1"])[:, -1] < 2.0)
+
+
+def test_genomes_without_oja_get_it_off_and_act_as_before() -> None:
+    brain = _brain()
+    g = brain.init(jax.random.PRNGKey(5), None, None)
+    old = {k: ({kk: vv for kk, vv in v.items() if kk != "oja"} if isinstance(v, dict) else v) for k, v in g.items()}
+    up = upgrade_genome(old, n_in=brain.n_in)
+    for layer in ("l1", "l2", "lr"):
+        assert np.all(np.asarray(up[layer]["oja"]) == 0.0)
+        assert np.all(np.asarray(g[layer]["oja"]) > 0.0)  # fresh genomes start with it on
+    carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+    a_old, c_old = brain.apply(old, carry, _obs(brain, 30.0, food_at=(4, 5)))
+    a_up, c_up = brain.apply(up, carry, _obs(brain, 30.0, food_at=(4, 5)))
+    for k in ("w1", "w2", "wr", "h"):
+        np.testing.assert_array_equal(np.asarray(c_old[k]), np.asarray(c_up[k]))
+
+
 def test_memory_off_is_the_feedforward_brain() -> None:
     """With memory_off genes, wr stays 0 and the last hidden output has no effect on the next step."""
     brain = _brain()
