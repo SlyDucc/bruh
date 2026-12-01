@@ -42,6 +42,7 @@ The project starts from a few ideas:
 - The agent networks become larger over time.
 - A larger network costs more energy.
 - The networks use Hebbian plasticity with a global signal, and possibly neurogenesis.
+- All connections start masked, with weight zero. A connection becomes active only if the agent needs it, and each active connection costs energy. Activation can be an inherited trait, a lifetime plasticity process, or both.
 
 JaxLife (`vendor/jaxlife`) is the starting point for the world:
 
@@ -52,6 +53,14 @@ JaxLife (`vendor/jaxlife`) is the starting point for the world:
 - JAX compiles each step for fixed array shapes, and `vmap` runs all agents with the same shapes.
 
 The [papers reference](../reference/hebbian-global-signaling-papers.md) lists related work.
+
+### Current leaning for the first experiment
+
+These choices are not decisions yet:
+
+- **World:** Food appears at random cells and stays until an agent eats it. Bots, hitting, messages, terrain changes, and weather are off.
+- **Global signal:** `M(t)` is the change in agent energy from the previous step.
+- **Weights:** All weights start at zero. The way to start activity from zero is still open (see the options).
 
 ## Options under consideration
 
@@ -77,7 +86,10 @@ dw_ij = eta * M(t) * (A * pre_i * post_j + B * pre_i + C * post_j + D)
 
 - Rule coefficients for each synapse (Najarro and Risi), for each neuron, for a small number of rule types, or one rule for all synapses.
 - Plastic weights only, or fixed weights plus plastic weights (Backpropamine).
-- Bounds on the weights: clipping, normalization, or decay.
+- Bounds on the weights: clipping, normalization, decay, or Oja's term (`- post_j^2 * w_ij`, as in GHL).
+- Competition between neurons in a layer: soft winner-take-all (as in GHL). Competition also makes neurons that start from zero become different.
+- Eligibility traces: a decaying memory of `pre_i * post_j` for each synapse, so that a later energy change can reach the synapses that caused it.
+- Start from zero weights: the `B`, `C`, and `D` terms, a few connections active at birth, or a short phase of spontaneous activity (LNDP). With one shared rule and zero weights, all hidden neurons stay identical.
 
 ### Global signal `M(t)`
 
@@ -85,6 +97,10 @@ dw_ij = eta * M(t) * (A * pre_i * post_j + B * pre_i + C * post_j + D)
 - The change in agent energy, or another direct reward.
 - A mix: the energy change is an input, and the network computes `M(t)`.
 - More than one global signal, for example one for learning and one for growth.
+- The GHL form: the update size comes from the local Hebbian term, and the global signal gives only the direction: `dw_ij = eta * sign(G_ij) * |Hebb_ij|`. GHL takes `G_ij` from backpropagation. With a scalar `M(t)`, this form becomes a reward-modulated Hebbian rule.
+- A direction for each neuron without backpropagation:
+  - **Several modulators with evolved receptors:** The network outputs K modulators. Each neuron has an evolved receptor vector in the genome that sets its response to each modulator.
+  - **Random feedback learning signals (feedback alignment, DFA, e-prop):** An error or reward-prediction signal goes from the outputs to each hidden neuron through fixed random weights.
 
 ### Energy cost for size
 
@@ -98,6 +114,13 @@ dw_ij = eta * M(t) * (A * pre_i * post_j + B * pre_i + C * post_j + D)
 - During the lifetime, through neurogenesis and structural plasticity (LNDP).
 - Both.
 - New neurons only, new synapses only, or both. Pruning of neurons and synapses.
+
+### How a masked connection becomes active
+
+- **Inherited:** The genome holds the mask at birth. Mutation switches entries on and off (as in NEAT).
+- **During the lifetime:** Each inactive synapse collects a growth score, for example a running mean of `pre_i * post_j * M(t)`: the Hebbian term that the synapse would get if it existed. The synapse becomes active when the score passes a threshold `theta_grow` (a Hebbian form of RigL). An active weight starts at zero.
+- **Pruning:** An active synapse whose weight stays near zero for a long time becomes inactive again (as in SET and RigL).
+- **Evolved balance:** The genome holds `theta_grow`, the growth rate, and the pruning rule. A very high `theta_grow` gives inherited growth only. Evolution can then select between inherited and lifetime growth.
 
 ### How the environment gets harder
 
@@ -115,6 +138,8 @@ dw_ij = eta * M(t) * (A * pre_i * post_j + B * pre_i + C * post_j + D)
 - A difficulty that goes up too fast can kill the population. JaxLife resets only when zero agents are alive (`ONLY_RESET_WHEN_NO_AGENTS`).
 - If the size cost is too high, networks stay small. If the cost is too low, size has no effect.
 - Hebbian weights without bounds can diverge.
+- With zero weights and one shared rule, hidden neurons stay identical and some may never become active.
+- One scalar global signal assigns credit slowly, and more slowly as the network grows. Several modulators or random feedback signals can help.
 
 ## Next steps
 

@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Hebbian networks with global signaling: papers"
-description: "Lists papers on Hebbian plasticity with a global signal, evolved plasticity rules, neurogenesis, energy cost of network size, and open-ended environments."
+description: "Lists papers on Hebbian plasticity with a global signal, evolved plasticity rules, neurogenesis, connection growth, credit assignment without backprop, energy cost, and open-ended environments."
 status: draft
 tags:
   - hebbian
@@ -10,6 +10,8 @@ tags:
   - neurogenesis
   - energy
   - open-endedness
+  - credit-assignment
+  - sparse-connectivity
   - evolution
   - literature
 generated:
@@ -130,6 +132,36 @@ sources:
   - id: asal
     title: "Automating the Search for Artificial Life with Foundation Models"
     resource: https://asal.sakana.ai/
+  - id: ghl
+    title: "Hebbian Learning with Global Direction (GHL)"
+    resource: https://arxiv.org/abs/2601.21367
+  - id: feedback-alignment
+    title: "Random synaptic feedback weights support error backpropagation for deep learning"
+    resource: https://arxiv.org/abs/1411.0247
+  - id: dfa
+    title: "Direct Feedback Alignment Provides Learning in Deep Neural Networks"
+    resource: https://arxiv.org/abs/1609.01596
+  - id: e-prop
+    title: "A solution to the learning dilemma for recurrent networks of spiking neurons (e-prop)"
+    resource: https://arxiv.org/abs/1901.09049
+  - id: neat
+    title: "Evolving Neural Networks through Augmenting Topologies (NEAT)"
+    resource: https://doi.org/10.1162/106365602320169811
+  - id: set
+    title: "Scalable training of artificial neural networks with adaptive sparse connectivity inspired by network science"
+    resource: https://arxiv.org/abs/1707.04780
+  - id: rigl
+    title: "Rigging the Lottery: Making All Tickets Winners"
+    resource: https://arxiv.org/abs/1911.11134
+  - id: deep-rewiring
+    title: "Deep Rewiring: Training very sparse deep networks"
+    resource: https://arxiv.org/abs/1711.05136
+  - id: hebbian-vsr
+    title: "Evolving Hebbian Learning Rules in Voxel-Based Soft Robots"
+    resource: https://ieeexplore.ieee.org/document/9969925
+  - id: foraging-rules
+    title: "Network bottlenecks and task structure control the evolution of interpretable learning rules in a foraging agent"
+    resource: https://arxiv.org/abs/2403.13649
 stale_after: "2027-05-30"
 ---
 
@@ -171,6 +203,8 @@ The papers differ in the source of `M`: an output of the network, the reward, th
 | Evolving and Merging Hebbian Learning Rules | 2021 | Fewer Hebbian rules give better generalization. | [arXiv:2104.07959](https://arxiv.org/abs/2104.07959) |
 | Neuromodulated Meta-Learning | 2024 | Meta-learning with neuromodulation. | [arXiv:2411.06746](https://arxiv.org/abs/2411.06746) |
 | Two-Timescale NeuroEvolution with Online Plasticity | 2026 | Theory for evolution combined with Hebb, Oja, and BCM rules. Preprint. | [arXiv:2606.20817](https://arxiv.org/abs/2606.20817) |
+| Evolving Hebbian Learning Rules in Voxel-Based Soft Robots (Ferigo, Iacca, Medvet, Pigozzi) | 2022 | Evolves a Hebbian rule for each synapse. The weights start at zero, not at random values. IEEE TCDS. | [IEEE](https://ieeexplore.ieee.org/document/9969925) |
+| Network bottlenecks and task structure control the evolution of interpretable learning rules in a foraging agent (Giannakakis, Khajehabdollahi, Levina) | 2024 | Foraging agents evolve reward-modulated plasticity rules. A plastic sensory network learns food values, and an evolved motor network stays fixed. Artificial Life 2025. | [arXiv:2403.13649](https://arxiv.org/abs/2403.13649) |
 
 ## Neuroplasticity and neurogenesis
 
@@ -190,6 +224,29 @@ Neurogenesis adds neurons, and structural plasticity adds or removes synapses.
 | Loss of plasticity in deep continual learning (Dohare and others) | 2024 | In long training, units become dormant and the network stops learning. Small networks lose the most plasticity. Nature. | [Nature](https://www.nature.com/articles/s41586-024-07711-7) |
 | Neuroplastic Expansion in Deep RL | 2024 | The network starts small and grows to full size, and keeps more neurons active. | [arXiv:2410.07994](https://arxiv.org/abs/2410.07994) |
 | Plasticity of Growing and Elastic Neural Networks (Kong, Sutton) | 2026 | Networks that add random new units keep high accuracy without loss of plasticity. Preprint. | [arXiv:2608.01475](https://arxiv.org/abs/2608.01475) |
+
+## Connection growth and pruning
+
+These methods add and remove connections. They are the basis for the masked-connection idea in [ADR 0003](../adr/0003-growing-hebbian-agents-and-environment.md).
+Rows marked "not checked" come from memory. Check the link before you cite them.
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| NEAT (Stanley, Miikkulainen) | 2002 | Networks start small, and mutation adds connections and neurons over generations. Evolutionary Computation. Not checked. | [DOI](https://doi.org/10.1162/106365602320169811) |
+| Sparse Evolutionary Training (Mocanu and others) | 2018 | A sparse network removes weak connections and adds random new connections during training. Nature Communications. Not checked. | [arXiv:1707.04780](https://arxiv.org/abs/1707.04780) |
+| Deep Rewiring (Bellec and others) | 2018 | Connections switch on and off during learning under a fixed connection budget. ICLR 2018. Not checked. | [arXiv:1711.05136](https://arxiv.org/abs/1711.05136) |
+| RigL (Evci, Gale, Menick, Castro, Elsen) | 2020 | Removes weak connections, and adds connections where the gradient of an inactive weight is largest. ICML 2020. | [arXiv:1911.11134](https://arxiv.org/abs/1911.11134) |
+
+## Credit assignment without backpropagation
+
+These papers give each neuron or each weight its own learning direction without a backward pass through the weights.
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| GHL: Hebbian Learning with Global Direction (Hua and others) | 2026 | Update size comes from a local Oja and soft winner-take-all term. Update direction comes from the sign of the backpropagated gradient for each weight. Close to backpropagation on ImageNet (ResNet-50: 73.1% against 76.0% top-1). Does not test a non-gradient signal. ICASSP 2026. Code: [huawjcn/GHL](https://github.com/huawjcn/GHL). | [arXiv:2601.21367](https://arxiv.org/abs/2601.21367) |
+| Feedback alignment (Lillicrap and others) | 2016 | Sends the error backward through fixed random weights, not the transposed forward weights. Nature Communications. Not checked. | [arXiv:1411.0247](https://arxiv.org/abs/1411.0247) |
+| Direct Feedback Alignment (Nøkland) | 2016 | Sends the output error directly to each hidden layer through fixed random weights. Almost as good as backpropagation on MNIST and CIFAR for fully connected networks. NeurIPS 2016. | [arXiv:1609.01596](https://arxiv.org/abs/1609.01596) |
+| e-prop (Bellec and others) | 2020 | Local eligibility traces multiplied by a learning signal for each neuron, broadcast from the outputs. Works for reinforcement learning in recurrent networks. Nature Communications. | [arXiv:1901.09049](https://arxiv.org/abs/1901.09049) |
 
 ## Energy cost of network size
 
