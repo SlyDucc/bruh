@@ -91,3 +91,18 @@ They change only how food and births work, so the population can continue. Use a
 ```
 
 To watch a population, start the viewer with `--load` and a snapshot.
+
+## Choose genomes in the arena
+
+In the open world, selection is indirect and noisy. The `es` command gives each genome its own fitness: the food that it eats alone in the food-v1 arena. Each generation runs the genomes on new training seeds, keeps the best genomes (the elites), and fills the population with their mutated children. The training seeds are never the benchmark seeds.
+
+1. Start from a genome file, a snapshot, or fresh genomes:
+
+   ```bash
+   .venv/bin/python -m evolutionary_neural_networks.es --genomes runs/best-mem-mut01-s2-1M/genomes.npz --mut-std 0.03 --generations 300
+   ```
+
+2. Read the progress. `runs/es-<time>/log.jsonl` has one row for each generation. Every 10 generations (`--bench-every`), the 8 best genomes get the food-v1 skill on 32 benchmark seeds (`skill_best` and `skill_top`).
+3. Use the result. `runs/es-<time>/genomes.npz` holds the elites, best first. Start a new search from it with `--genomes`.
+
+Other options: `--population` (default 256), `--elites` (default 32), `--seeds` (training seeds for each genome, default 8), and `--brain` (default `hebbian`). With 256 genomes and 8 seeds, one generation runs 2,048 arenas.
