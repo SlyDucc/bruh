@@ -37,5 +37,6 @@ htmlcov/
 # Viewer and benchmark output
 runs/
 
-# Review mailbox between agents (see .review/PROTOCOL.md)
-.review/
+# Mailbox between the two agents (see .mailbox/PROTOCOL.md)
+.mailbox/
+.review
