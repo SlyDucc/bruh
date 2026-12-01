@@ -62,3 +62,11 @@ Run evolution without the viewer. The trainer saves a snapshot every 10,000 step
 ```
 
 See [How to run an evolution](docs/how-to/run-an-evolution.md).
+
+Edit experiments, start runs, and compare their learning curves in the browser at http://localhost:8090:
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.dashboard
+```
+
+See [How to use the experiment dashboard](docs/how-to/use-the-experiment-dashboard.md).

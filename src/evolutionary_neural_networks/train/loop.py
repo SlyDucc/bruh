@@ -14,6 +14,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import os
 import pathlib
 import signal
 import time
@@ -138,7 +139,7 @@ def train(setup: WorldSetup, log_dir, opts: TrainOptions, out: Callable[[str], N
 
     old_term = signal.signal(signal.SIGTERM, on_term)
     old_int = signal.getsignal(signal.SIGINT)
-    write({"event": "start", "step": start, "end": end, "seed": seed, "time": time.time()})
+    write({"event": "start", "step": start, "end": end, "seed": seed, "pid": os.getpid(), "time": time.time()})
     out(f"running steps {start} -> {end} in chunks of {opts.chunk}; logging to {log_dir}")
     step, interrupted = start, False
     t_start = t_last = time.perf_counter()

@@ -1,0 +1,78 @@
+---
+type: How-To
+title: "How to use the experiment dashboard"
+description: "Shows how to start the dashboard, edit experiments, start and stop runs, and compare their learning curves."
+status: active
+tags:
+  - dashboard
+  - training
+  - experiments
+generated:
+  by: human+agent
+  at: "2026-11-30T00:00:00Z"
+stale_after: "2027-05-30"
+---
+
+# How to use the experiment dashboard
+
+The dashboard is a local web page. Use it to edit experiments, start training runs, and watch the results. It runs the trainer (`evolutionary_neural_networks.train`) for you. See [How to run an evolution](run-an-evolution.md) for the trainer.
+
+## Prerequisites
+
+- Set up the venv and JaxLife as the `README.md` file shows.
+
+## Start the dashboard
+
+1. Go to the project root.
+2. Run the dashboard:
+
+   ```bash
+   .venv/bin/python -m evolutionary_neural_networks.dashboard
+   ```
+
+3. Open `http://localhost:8090` in a browser.
+
+The dashboard accepts requests only from this computer. To use a different port, add `--port`.
+
+## Make or edit an experiment
+
+An experiment is a saved set of trainer options. The dashboard keeps each experiment in `experiments/<name>.json`. Add these files to git, so that the options of each result stay on record.
+
+1. Click **+ New**, or click an experiment in the list.
+2. Type a name and a description.
+3. Set the options. An empty field uses the trainer default, which shows in grey. A field that you change shows in blue. Hover over a field to see its meaning.
+4. Click **Save**. To keep the old version, click **Save as copy**.
+
+The `mem_fraction` option sets the part of the GPU memory that the run can use. To run 2 or 3 experiments at the same time, keep it at 0.3 or less.
+
+## Start a run
+
+1. Open the experiment.
+2. Click **Save and run**.
+
+The dashboard starts the trainer as a separate process and writes its files to `runs/<experiment>-<time>/`. The run continues when you close the page or stop the dashboard. A new dashboard finds the run again. A tool that stops the dashboard together with all its child processes also stops the runs. Push Ctrl+C to stop only the dashboard.
+
+## Watch a run
+
+Click a run in the list. The run page shows these items:
+
+- The status, the step, the steps for each second, and the time that remains.
+- The food-v1 skill and food of each snapshot. This is the learning curve.
+- The number of agents, food, energy, age, births, and deaths of each brain type.
+- The trainer output.
+- The launch commands, the snapshots, and a viewer command for the newest snapshot.
+
+Write notes about the run in **Notes** and click **Save notes**. The notes go in `runs/<run>/run.json`.
+
+## Stop or continue a run
+
+- To stop a run, click **Stop**. The trainer saves a snapshot of its last step and stops.
+- To continue a stopped or finished run, type a number of steps and click **Continue**. The run continues from its newest snapshot, in the same directory.
+- To try changed options, click **Edit as new experiment**. The dashboard opens a new experiment with the options of the run.
+
+## Compare runs
+
+1. Select the check boxes of the runs in the list.
+2. Click **Compare**.
+
+The page shows the food-v1 skill, the food, the number of agents, and the food for each agent of all the selected runs. All runs use the same benchmark seeds, so you can compare their curves at the same step.

@@ -16,6 +16,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "evolutionary_neural_networks.viewer" = ["static/*.html"]
+"evolutionary_neural_networks.dashboard" = ["static/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]

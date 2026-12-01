@@ -17,7 +17,8 @@ import time
 from evolutionary_neural_networks.world.cli import add_world_args, world_from_args
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def build_parser() -> argparse.ArgumentParser:
+    """The trainer's options (the dashboard builds its form from them)."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--steps", type=int, default=100_000, help="world steps to run (after the loaded snapshot's step)")
     p.add_argument("--log-dir", default=None, help="run directory (default: runs/train-<time>)")
@@ -28,7 +29,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--bench-steps", type=int, default=400, help="steps per food-v1 arena")
     p.add_argument("--bench-batch", type=int, default=64, help="arenas run in parallel")
     add_world_args(p)
-    return p.parse_args(argv)
+    return p
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    return build_parser().parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:

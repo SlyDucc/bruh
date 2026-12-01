@@ -1,0 +1,249 @@
+"""The experiment dashboard: options, experiment files, run processes and the HTTP API, without JAX.
+
+Runs use a stand-in for the trainer (a small script) that writes the trainer's start and stop rows and a
+snapshot, and stops cleanly on SIGTERM.
+"""
+
+import json
+import os
+import pathlib
+import stat
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+from evolutionary_neural_networks.dashboard import options as opts
+from evolutionary_neural_networks.dashboard.server import DashboardServer
+from evolutionary_neural_networks.dashboard.store import Experiments, Runs
+
+FAKE_TRAINER = """#!{python}
+import json, os, pathlib, signal, sys, time
+args = sys.argv[3:]  # after "-m evolutionary_neural_networks.train"
+opt = dict(zip(args[::2], args[1::2]))
+d = pathlib.Path(opt["--log-dir"])
+(d / "snapshots").mkdir(parents=True, exist_ok=True)
+start = 10 if "--load" in opt else 0
+end = start + int(opt.get("--steps", "100"))
+log = open(d / "metrics.jsonl", "a", buffering=1)
+log.write(json.dumps({{"event": "start", "step": start, "end": end}}) + "\\n")
+print("args", args, "mem", os.environ.get("XLA_PYTHON_CLIENT_MEM_FRACTION"), flush=True)
+def stop(*_):
+    log.write(json.dumps({{"event": "stop", "step": start + 10, "interrupted": True}}) + "\\n")
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+log.write(json.dumps({{"step": start + 10, "count_lstm": 5.0, "time": time.time()}}) + "\\n")
+(d / "snapshots" / f"step{{start + 10:08d}}.pkl").write_bytes(b"x")
+(d / "bench.jsonl").open("a").write(json.dumps({{"step": start + 10, "skill_lstm": 0.1}}) + "\\n")
+if opt.get("--steps") == "1":
+    log.write(json.dumps({{"event": "stop", "step": start + 10, "interrupted": False}}) + "\\n")
+    sys.exit(0)
+time.sleep(60)
+"""
+
+
+@pytest.fixture
+def project(tmp_path):
+    (tmp_path / "pyproject.toml").write_text("")
+    (tmp_path / "runs").mkdir()
+    fake = tmp_path / "fake-python"
+    fake.write_text(FAKE_TRAINER.format(python=sys.executable))
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    return tmp_path
+
+
+def _wait(cond, timeout=10.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_schema_comes_from_the_trainer() -> None:
+    fields = {f["key"]: f for f in opts.schema()}
+    assert fields["steps"]["type"] == "int" and fields["steps"]["group"] == "Run"
+    assert fields["world"]["choices"] == ["food", "jaxlife"] and fields["world"]["group"] == "World"
+    assert fields["bench_seeds"]["group"] == "Benchmark"
+    assert "log_dir" not in fields and "mem_fraction" in fields
+
+
+def test_clean_and_argv(project) -> None:
+    clean = opts.clean({"steps": "2000", "food_amount": 16, "brains": "lstm", "mem_fraction": 0.2, "seed": ""}, project)
+    assert clean == {"steps": 2000, "food_amount": 16.0, "brains": "lstm", "mem_fraction": 0.2}
+    assert opts.to_argv(clean) == ["--steps", "2000", "--food-amount", "16.0", "--brains", "lstm"]
+    for bad in ({"nope": 1}, {"world": "mars"}, {"steps": 1.5}, {"steps": 0}, {"mem_fraction": 2.0}):
+        with pytest.raises(ValueError):
+            opts.clean(bad, project)
+    with pytest.raises(ValueError, match="load"):
+        opts.clean({"load": "../../etc/passwd"}, project)
+
+
+def test_experiments_save_rename_delete(project) -> None:
+    ex = Experiments(project / "experiments")
+    ex.save("lstm-a", "first", {"brains": "lstm"}, project)
+    ex.save("lstm-b", "renamed", {"brains": "lstm", "steps": 10}, project, old_name="lstm-a")
+    assert [e["name"] for e in ex.list()] == ["lstm-b"]
+    assert ex.get("lstm-b")["options"] == {"brains": "lstm", "steps": 10}
+    with pytest.raises(ValueError):
+        ex.save("../x", "", {}, project)
+    ex.delete("lstm-b")
+    assert ex.list() == []
+
+
+def test_run_start_stop_resume(project) -> None:
+    runs = Runs(project / "runs", project, python=str(project / "fake-python"))
+    name = runs.start("lstm-a", {"steps": 100, "brains": "lstm", "mem_fraction": 0.25})
+    assert _wait(lambda: runs.summary(name)["step"] == 10)
+    s = runs.summary(name)
+    assert s["status"] == "running" and s["end"] == 100 and s["bench"]["skill_lstm"] == 0.1
+    assert "mem 0.25" in runs.log(name) and "--brains" in runs.log(name)
+    assert runs.metrics(name)[0]["count_lstm"] == 5.0 and runs.metrics(name, since=10) == []
+
+    with pytest.raises(ValueError, match="still running"):
+        runs.resume(name, 50)
+    runs.stop(name)
+    assert _wait(lambda: runs.summary(name)["status"] == "stopped")
+    assert _wait(lambda: runs.detail(name)["run"]["exit_code"] == 0)
+
+    runs.set_notes(name, "looks fine")
+    runs.resume(name, 1)  # the stand-in stops on its own with --steps 1
+    assert _wait(lambda: runs.summary(name)["status"] == "finished")
+    d = runs.detail(name)
+    assert d["notes"] == "looks fine" and len(d["run"]["launches"]) == 2
+    assert d["run"]["launches"][1]["options"]["load"] == f"runs/{name}/snapshots/step00000010.pkl"
+    assert [r["name"] for r in runs.list()] == [name]
+
+
+def test_run_that_dies_is_failed(project) -> None:
+    runs = Runs(project / "runs", project, python=str(project / "fake-python"))
+    name = runs.start("x", {"steps": 100})
+    assert _wait(lambda: runs.summary(name)["step"] == 10)
+    os.kill(runs.detail(name)["run"]["pid"], 9)
+    assert _wait(lambda: runs.summary(name)["status"] == "failed")
+
+
+def _request(port, path, body=None, host=None, content_type="application/json", origin=None):
+    data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data)
+    if body is not None:
+        req.add_header("Content-Type", content_type)
+    if host:
+        req.add_header("Host", host)
+    if origin:
+        req.add_header("Origin", origin)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"null")
+
+
+def test_http_api_and_guards(project) -> None:
+    runs = Runs(project / "runs", project, python=str(project / "fake-python"))
+    server = DashboardServer(("127.0.0.1", 0), project, runs, Experiments(project / "experiments"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        status, fields = _request(port, "/api/options")
+        assert status == 200 and any(f["key"] == "steps" for f in fields)
+        assert _request(port, "/api/runs", host="evil.example")[0] == 403
+        assert _request(port, "/api/experiments/save", b"name=x", content_type="text/plain")[0] == 415
+        exp = {"name": "e1", "description": "d", "options": {"steps": 1}}
+        assert _request(port, "/api/experiments/save", exp, origin="http://evil.example")[0] == 403
+        assert _request(port, "/api/experiments/save", exp)[0] == 200
+        assert _request(port, "/api/experiments")[1][0]["name"] == "e1"
+        assert _request(port, "/api/experiments/save", {**exp, "options": {"bad": 1}})[0] == 400
+        status, out = _request(port, "/api/runs/start", {"experiment": "e1", "options": {"steps": 1}})
+        assert status == 200
+        assert _wait(lambda: _request(port, f"/api/runs/{out['run']}")[1]["status"] == "finished")
+        assert _request(port, f"/api/runs/{out['run']}/bench")[1][0]["skill_lstm"] == 0.1
+        assert _request(port, "/api/runs/..%2Fetc")[0] in (400, 404)
+        assert _request(port, "/api/runs/nope/stop", {})[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_page_is_served(project) -> None:
+    page = pathlib.Path(opts.__file__).parent / "static" / "index.html"
+    assert "<title>Experiment Dashboard</title>" in page.read_text()
+
+
+def test_failed_rename_keeps_the_experiment_and_names_are_not_overwritten(project) -> None:
+    ex = Experiments(project / "experiments")
+    ex.save("a", "", {"steps": 5}, project)
+    ex.save("b", "", {"steps": 6}, project)
+    with pytest.raises(ValueError):
+        ex.save("c", "", {"steps": 0}, project, old_name="a")  # bad options: nothing changes
+    with pytest.raises(ValueError, match="already exists"):
+        ex.save("b", "", {"steps": 7}, project)  # a new experiment with a taken name
+    with pytest.raises(ValueError, match="already exists"):
+        ex.save("b", "", {"steps": 7}, project, old_name="a")  # a rename onto a taken name
+    assert {e["name"]: e["options"]["steps"] for e in ex.list()} == {"a": 5, "b": 6}
+    with pytest.raises(ValueError):
+        opts.clean({"food_amount": float("inf")}, project)
+
+
+def _write_run(project, name, rows, run=None):
+    d = project / "runs" / name
+    d.mkdir(parents=True)
+    (d / "metrics.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    if run is not None:
+        (d / "run.json").write_text(json.dumps(run))
+    return d
+
+
+def test_status_from_rows_exit_codes_and_processes(project) -> None:
+    runs = Runs(project / "runs", project)
+    now = time.time()
+    start = {"event": "start", "step": 0, "end": 100, "time": now}
+    _write_run(project, "done", [start, {"step": 100}, {"event": "stop", "step": 100, "interrupted": False}])
+    _write_run(project, "crash", [start, {"step": 10}, {"event": "stop", "step": 10, "interrupted": False}])
+    _write_run(project, "stopped", [start, {"step": 10}, {"event": "stop", "step": 10, "interrupted": True}])
+    stop = {"event": "stop", "step": 10, "interrupted": True}
+    _write_run(project, "bad-resume", [start, stop], {"launches": [{"time": now}], "pid": 1, "exit_code": 1})
+    _write_run(project, "viewer", [{"event": "start", "step": 0, "seed": 1}])
+    # A trainer started from the command line: found through the pid in its start row. This test process
+    # stands in for it only if its command line names the trainer, which it does not, so it is not running.
+    _write_run(project, "cli", [{**start, "pid": os.getpid()}])
+    status = {r["name"]: r["status"] for r in runs.list()}
+    assert status == {
+        "done": "finished",
+        "crash": "failed",
+        "stopped": "stopped",
+        "bad-resume": "failed",
+        "viewer": "viewer",
+        "cli": "failed",
+    }
+
+
+def test_trainer_alive_rejects_reused_pids(project) -> None:
+    from evolutionary_neural_networks.dashboard.store import trainer_alive
+
+    runs = Runs(project / "runs", project, python=str(project / "fake-python"))
+    name = runs.start("x", {"steps": 100})
+    assert _wait(lambda: runs.summary(name)["step"] == 10)  # its stop handler is set up
+    pid = runs.detail(name)["run"]["pid"]
+    assert trainer_alive(pid, time.time())
+    assert not trainer_alive(pid, time.time() - 3600)  # the pid was recorded before this process started
+    assert not trainer_alive(os.getpid(), time.time())  # not a trainer
+    runs.stop(name)
+    assert _wait(lambda: runs.summary(name)["status"] == "stopped")
+
+
+def test_continued_runs_rewind_rows(project) -> None:
+    runs = Runs(project / "runs", project)
+    rows = [{"step": s} for s in (10, 20, 30)] + [{"event": "start", "step": 20, "end": 40}, {"step": 30}, {"step": 40}]
+    _write_run(project, "r", rows)
+    assert [r["step"] for r in runs.metrics("r")] == [10, 20, 30, 40]
+    assert [r["step"] for r in runs.metrics("r", since=20)] == [30, 40]
+
+
+def test_dashboard_refuses_other_addresses(project) -> None:
+    with pytest.raises(ValueError, match="localhost"):
+        DashboardServer(("0.0.0.0", 0), project, Runs(project / "runs", project), Experiments(project / "e"))
