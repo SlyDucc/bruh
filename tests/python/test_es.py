@@ -72,5 +72,6 @@ def test_cli_starts_from_a_genome_file(tmp_path, monkeypatch) -> None:
     search = ArenaSearch(food_world_config(num_agents=16, map_size=16), "hebbian", steps=8, batch=4)
     pop, source = es_main.initial_population(args, search, jax.random.PRNGKey(0))
     assert source["count"] == 2 and rows(pop) == 5
+    assert es_main.first_generation(args) == 2  # the earlier search ended with generation 1
     assert all(jax.tree.leaves(jax.tree.map(lambda a, b: np.allclose(a[:2], b), pop, src)))
     assert not all(jax.tree.leaves(jax.tree.map(lambda a, b: np.allclose(a[2:4], b), pop, src)))

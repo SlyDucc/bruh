@@ -61,6 +61,16 @@ def initial_population(args, search, rng):
     return search.fresh(rng, args.population), {"fresh": args.brain}
 
 
+def first_generation(args) -> int:
+    """0, or after the last generation of the search that wrote --genomes, so a continued search uses new seeds."""
+    if not args.genomes:
+        return 0
+    from evolutionary_neural_networks import snapshot
+
+    meta = snapshot.load_genomes(args.genomes)["meta"]
+    return int(meta["generation"]) + 1 if "search" in meta and "generation" in meta else 0
+
+
 def source_config(args) -> dict:
     from evolutionary_neural_networks import snapshot
 
@@ -133,13 +143,15 @@ def main(argv=None) -> int:
 
     log = open(out / "log.jsonl", "a")
     t0 = time.perf_counter()
-    for gen in range(args.generations):
+    first = first_generation(args)
+    rng = jax.random.fold_in(rng, first)
+    for gen in range(first, first + args.generations):
         rng, rng_gen = jax.random.split(rng)
         g = search.step(rng_gen, pop, train_seeds(gen, args.seeds), args.elites, args.mut_std)
         fit = g.fitness[g.order]
         row = {"generation": gen, "fitness_max": fit[0], "fitness_elites": fit[: args.elites].mean(),
                "fitness_mean": fit.mean(), "sec": round(time.perf_counter() - t0, 1)}  # fmt: skip
-        last = gen == args.generations - 1
+        last = gen == first + args.generations - 1
         if (gen + 1) % args.bench_every == 0 or last:
             top = take(pop, g.order[: args.bench_top])
             food = search.food(top, bench_seeds).mean(axis=1)
