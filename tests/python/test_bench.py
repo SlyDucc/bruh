@@ -88,7 +88,7 @@ def test_arena_fast_path_gives_the_same_results(monkeypatch) -> None:
         if not fast:
             original = arena_module.arena_config
             monkeypatch.setattr(
-                arena_module, "arena_config", lambda c: {**original(c), "ACT_SLOTS": 0, "NO_BIRTHS": False}
+                arena_module, "arena_config", lambda c, b: {**original(c, b), "ACT_SLOTS": 0, "NO_BIRTHS": False}
             )
         arena = arena_module.Arena(config, ("mlp",), steps=60)
         monkeypatch.undo()
@@ -100,6 +100,21 @@ def test_arena_fast_path_gives_the_same_results(monkeypatch) -> None:
     for field in ("food", "steps_alive", "final_energy"):
         np.testing.assert_allclose(getattr(fast, field), getattr(slow, field), rtol=1e-6)
     assert fast.food.sum() > 0
+
+
+def test_patch_arena_moves_its_patches() -> None:
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS, Arena, arena_config
+
+    config = food_world_config(num_agents=16, map_size=16)
+    assert arena_config(config)["FOOD_PATCHES"] == 0  # food-v1 never takes patches from the source world
+    with pytest.raises(ValueError, match="unknown benchmark"):
+        arena_config(config, "nope")
+    arena = Arena(config, ("mlp",), steps=60, benchmark="patch-v1")
+    assert {k: arena.config[k] for k in BENCHMARKS["patch-v1"]} == BENCHMARKS["patch-v1"]
+    template = arena.template(jax.random.PRNGKey(0))
+    res = arena.run([arena.genome(n, template) for n in ("still", "greedy")], seeds=[0, 1], batch=4)
+    still, greedy = res.food.reshape(2, 2)
+    assert np.all(still == 0) and greedy.sum() > 0
 
 
 def test_genome_file_round_trip(tmp_path) -> None:

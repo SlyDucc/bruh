@@ -11,7 +11,7 @@ import time
 import jax
 import numpy as np
 
-from evolutionary_neural_networks.bench.arena import ARENA, BENCHMARK, REFERENCE_BRAINS, SEED_OFFSET, STEPS, Arena
+from evolutionary_neural_networks.bench.arena import BENCHMARK, BENCHMARKS, REFERENCE_BRAINS, SEED_OFFSET, STEPS, Arena
 
 METRICS = ("food", "steps_alive", "food_first_half", "food_second_half", "final_energy")
 
@@ -51,10 +51,12 @@ class Scorer:
         steps: int = STEPS,
         agents_per_type: int = 16,
         batch: int = 64,
+        benchmark: str = BENCHMARK,
     ):
-        """Raises ValueError if the source world is not the food world."""
+        """Raises ValueError if the source world is not the food world or the benchmark is unknown."""
         self.source_types = tuple(source_types)
-        self.arena = Arena(source_config, self.source_types, steps=steps)
+        self.benchmark = benchmark
+        self.arena = Arena(source_config, self.source_types, steps=steps, benchmark=benchmark)
         self.seeds = list(range(seeds))
         self.steps = steps
         self.agents_per_type = agents_per_type
@@ -129,8 +131,8 @@ class Scorer:
             entry["agents"] = groups.count(name) or 1
             out_groups[name] = entry
         return {
-            "benchmark": BENCHMARK,
-            "arena": ARENA,
+            "benchmark": self.benchmark,
+            "arena": BENCHMARKS[self.benchmark],
             "steps": self.steps,
             "seeds": [SEED_OFFSET + s for s in self.seeds],
             "agents": picked,

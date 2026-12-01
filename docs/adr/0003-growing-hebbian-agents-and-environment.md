@@ -354,6 +354,12 @@ Results with a mutation size of 0.03:
 - **The open-world population did not improve.** Its genomes started with zero starting weights and with learning rules that evolved for the open world. Fresh genomes with random starting weights were a better start.
 - **Next:** test learning in worlds that change during a life, for example food patches that move. Compare each genome with learning on and off. Then put arena-selected genomes into the open world.
 
+### Food in patches (added 2026-12-01)
+
+- **The food world:** `FOOD_PATCHES` K > 0 puts new food near K patch centers (`world/food.py`). `FOOD_PATCH_RADIUS` sets the spread. With `FOOD_PATCH_MOVE_EVERY` T > 0, each center jumps to a random new place every T steps on average. The centers are in the base terrain, which this map does not use for anything else. So the world state keeps its structure, and older snapshots can go into a world with patches.
+- **The benchmark `patch-v1`:** the same arena as food-v1, with 2 patches that jump every 100 steps on average, and 1% food decay. It covers curriculum stages 1 and 2 in one arena: an agent must search, stay at a patch, and find it again after a jump.
+- **Learning on and off:** arena selection now also scores the best genomes with all learning off. A difference shows what learning adds.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.

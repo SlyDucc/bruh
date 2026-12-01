@@ -126,6 +126,9 @@ FOOD_DEFAULTS = {
     "FOOD_AMOUNT": 32.0,  # energy in one food item
     "FOOD_MAX_PER_CELL": 64.0,  # a cell holds at most this much
     "FOOD_DECAY": 0.001,  # share of each cell's food that goes away each step
+    "FOOD_PATCHES": 0,  # 0: food at random cells; K > 0: new food near K patch centers (world/food.py)
+    "FOOD_PATCH_RADIUS": 2.0,  # standard deviation of the distance from the center, in cells
+    "FOOD_PATCH_MOVE_EVERY": 0.0,  # 0: patches stay; T > 0: each center jumps somewhere new every T steps on average
 }
 
 

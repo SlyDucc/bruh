@@ -30,7 +30,7 @@ def skill(f):
 def run(p, slow=False):
     orig = A.arena_config
     if slow:
-        A.arena_config = lambda c: {**orig(c), "ACT_SLOTS": 0, "NO_BIRTHS": False}
+        A.arena_config = lambda c, b="food-v1": {**orig(c, b), "ACT_SLOTS": 0, "NO_BIRTHS": False}
     ar = A.Arena(cfg, ("hebbian",))
     A.arena_config = orig
     t = ar.template(jax.random.PRNGKey(0))

@@ -81,6 +81,7 @@ If all agents die, the world adds new agents. With `--reseed evolved` (the defau
 With `--load`, the trainer uses the world config of the snapshot. These options change it:
 
 - `--food-spawn`, `--food-amount`, and `--food-decay`
+- `--food-patches`, `--food-patch-radius`, and `--food-patch-move-every`
 - `--reproduce-threshold` and `--reproduce-cost`
 - `--reseed` and `--reseed-parents`
 
@@ -105,4 +106,16 @@ In the open world, selection is indirect and noisy. The `es` command gives each 
 2. Read the progress. `runs/es-<time>/log.jsonl` has one row for each generation. Every 10 generations (`--bench-every`), the 8 best genomes get the food-v1 skill on 32 benchmark seeds (`skill_best` and `skill_top`).
 3. Use the result. `runs/es-<time>/genomes.npz` holds the elites, best first. Start a new search from it with `--genomes`.
 
-Other options: `--population` (default 256), `--elites` (default 32), `--seeds` (training seeds for each genome, default 8), and `--brain` (default `hebbian`). With 256 genomes and 8 seeds, one generation runs 2,048 arenas.
+Other options: `--population` (default 256), `--elites` (default 32), `--seeds` (training seeds for each genome, default 8), and `--brain` (default `hebbian`). Give `--benchmark patch-v1` to train and score in the arena with moving food patches.
+
+For Hebbian genomes, each score in `log.jsonl` also has `skill_top_learning_off`: the skill of the same genomes with all learning rates and weight decays at 0. If it is equal to `skill_top`, the genomes are static solvers. With 256 genomes and 8 seeds, one generation runs 2,048 arenas.
+
+## Put the food in patches
+
+By default, new food lands at random cells. With `--food-patches K`, it lands near K patch centers. `--food-patch-radius` sets how far it spreads, in cells (the default is 2). With `--food-patch-move-every T`, each center jumps to a new place every T steps on average. With 0 (the default), the patches stay.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.train --steps 100000 --food-patches 8 --food-patch-move-every 500 --log-dir runs/patches-1
+```
+
+These options also work with `--load`. Then the patches start on the first step.

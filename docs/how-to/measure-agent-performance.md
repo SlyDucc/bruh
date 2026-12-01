@@ -86,6 +86,12 @@ The benchmark does these steps:
 | `food_first_half`, `food_second_half` | Food in the first and second half of the arena. A brain that learns during its life eats more in the second half. |
 | `per_agent` | The food and skill of each scored agent, with its slot in the world |
 
+### The patch-v1 benchmark
+
+Give `--benchmark patch-v1` to use a different arena. The food has the same value and comes at the same rate, but it lands in 2 patches. Each patch jumps to a new place every 100 steps on average, so it moves about 4 times in 400 steps. Food at the old place goes away at 1% for each step. To eat well, an agent must find a patch, stay at it, and find the new place after a jump. The world changes during a life, so learning and memory can help here.
+
+Each score in an arena with patches must also show the score with all learning off (see "Arena selection" in [How to run an evolution](run-an-evolution.md)). If the two scores are the same, learning adds nothing.
+
 ## Save the best brains
 
 A genome file holds only the genomes of some agents, not the world. It is much smaller than a snapshot (about 2 KB for each Hebbian agent).

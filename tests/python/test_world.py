@@ -80,6 +80,67 @@ def test_random_food_without_decay_key_keeps_old_behavior() -> None:
     np.testing.assert_array_equal(np.asarray(new.energy_amt), np.asarray(terrain.energy_amt))
 
 
+def _patch_food(**kw):
+    settings = {"MAP_SIZE": 32, "FOOD_INITIAL_CELLS": 40, "FOOD_SPAWN_PER_STEP": 4, "FOOD_AMOUNT": 1.0,
+                "FOOD_MAX_PER_CELL": 1e6, "FOOD_DECAY": 0.0, "FOOD_PATCHES": 2, "FOOD_PATCH_RADIUS": 1.0}  # fmt: skip
+    return RandomFood(_config(**{**settings, **kw}))
+
+
+def _ring_distance(cells, centers, size):
+    d = np.abs(cells[:, None, :] - centers[None, :, :])
+    d = np.minimum(d, size - d)
+    return d.max(axis=2).min(axis=1)  # to the nearest center, in the larger axis
+
+
+def test_patch_food_lands_near_the_centers() -> None:
+    food = _patch_food()
+    terrain, base, _ = food.initialize(jax.random.PRNGKey(0))
+    centers = np.asarray(food.centers(base))
+    assert centers.shape == (2, 2)
+    cells = np.argwhere(np.asarray(terrain.energy_amt) > 0)
+    assert len(cells) > 0 and _ring_distance(cells, centers, 32).max() <= 6  # 6 standard deviations
+    ws = type("WS", (), {"terrain": terrain, "base_terrain": base, "noise_angles": terrain})
+    new, new_base, _ = food.update(ws, jax.random.PRNGKey(1))
+    np.testing.assert_array_equal(np.asarray(food.centers(new_base)), centers)  # no moving by default
+    assert float(new.energy_amt.sum()) == pytest.approx(float(terrain.energy_amt.sum()) + 4.0)
+
+
+def test_patches_move_about_every_T_steps() -> None:
+    food = _patch_food(FOOD_PATCH_MOVE_EVERY=20.0)
+    terrain, base, _ = food.initialize(jax.random.PRNGKey(0))
+
+    def body(state, rng):
+        t, b = state
+        ws = type("WS", (), {"terrain": t, "base_terrain": b, "noise_angles": t})
+        t2, b2, _ = food.update(ws, rng)
+        moved = jnp.any(food.centers(b2) != food.centers(b), axis=1)
+        return (t2, b2), moved
+
+    _, moved = jax.lax.scan(body, (terrain, base), jax.random.split(jax.random.PRNGKey(1), 2000))
+    rate = float(np.asarray(moved).mean())
+    assert 0.03 < rate < 0.07  # 1/20, minus the rare jumps to the same cell
+
+
+def test_patches_start_on_the_first_step_of_an_old_snapshot() -> None:
+    """A base terrain without centers (a world that had no patches) gets centers, and food lands near them."""
+    old = RandomFood(_config(MAP_SIZE=32, FOOD_INITIAL_CELLS=0, FOOD_DECAY=0.0))
+    terrain, base, _ = old.initialize(jax.random.PRNGKey(0))
+    food = _patch_food(FOOD_SPAWN_PER_STEP=50)
+    ws = type("WS", (), {"terrain": terrain, "base_terrain": base, "noise_angles": terrain})
+    new, new_base, _ = food.update(ws, jax.random.PRNGKey(1))
+    assert float(new_base.bits[1, 0]) == 1.0
+    cells = np.argwhere(np.asarray(new.energy_amt) > 0)
+    assert _ring_distance(cells, np.asarray(food.centers(new_base)), 32).max() <= 6
+    assert float(np.abs(np.asarray(new.bits)).sum()) == 0.0  # the visible terrain keeps its bits
+
+
+def test_patch_food_checks_its_settings() -> None:
+    with pytest.raises(ValueError, match="FOOD_PATCHES"):
+        _patch_food(FOOD_PATCHES=17)
+    with pytest.raises(ValueError, match="RADIUS"):
+        RandomFood(_config(FOOD_PATCHES=2, FOOD_PATCH_RADIUS=0.0))
+
+
 def test_mask_actions_keeps_only_allowed() -> None:
     from world.structs import Action
 

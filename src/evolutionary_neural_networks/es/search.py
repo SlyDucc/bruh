@@ -16,7 +16,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.bench.arena import SEED_OFFSET, STEPS, Arena
+from evolutionary_neural_networks.bench.arena import BENCHMARK, SEED_OFFSET, STEPS, Arena
 from evolutionary_neural_networks.brains.actions import mask_actions
 
 TRAIN_SEED_START = 1_000_000  # arena keys are SEED_OFFSET + seed; food-v1 uses seeds 0, 1, ..., so these differ
@@ -65,9 +65,11 @@ class Generation:
 class ArenaSearch:
     """Evolves the parameters of one brain type by their food in the arena."""
 
-    def __init__(self, source_config: dict, brain: str, steps: int = STEPS, batch: int = 2048):
+    def __init__(
+        self, source_config: dict, brain: str, steps: int = STEPS, batch: int = 2048, benchmark: str = BENCHMARK
+    ):
         self.brain = brain
-        self.arena = Arena(source_config, (brain,), steps=steps)
+        self.arena = Arena(source_config, (brain,), steps=steps, benchmark=benchmark)
         run_only(self.arena.net, brain)  # every arena agent has this type
         self.template = self.arena.template(jax.random.PRNGKey(0))
         self.batch = batch

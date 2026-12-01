@@ -61,6 +61,17 @@ def test_cli_writes_log_and_genome_file(tmp_path, monkeypatch) -> None:
     assert data["brain_types"] == ["hebbian"] and len(data["agents"]) == 2
     assert data["meta"]["generation"] == 1
     assert rows(data["genome_params"]["params"]["hebbian"]) == 2
+    assert '"skill_top_learning_off"' in log[-1]
+
+
+def test_cli_trains_in_the_patch_arena(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    out = tmp_path / "es"
+    argv = ["--population", "4", "--elites", "2", "--seeds", "1", "--generations", "1", "--steps", "8"]
+    argv += ["--batch", "4", "--bench-seeds", "2", "--bench-top", "2", "--benchmark", "patch-v1", "--out", str(out)]
+    assert es_main.main(argv) == 0
+    assert snapshot.load_genomes(out / "genomes.npz")["meta"]["benchmark"] == "patch-v1"
+    assert es_main.main([*argv[:-2], "--benchmark", "nope", "--out", str(tmp_path / "x")]) == 2
 
 
 def test_cli_starts_from_a_genome_file(tmp_path, monkeypatch) -> None:

@@ -27,6 +27,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     src.add_argument("--genomes", default=None, help="start from a genome file (.npz) from the benchmark or a search")
     src.add_argument("--snapshot", default=None, help="start from the living agents of a population snapshot (.pkl)")
     p.add_argument("--brain", default="hebbian", help="the brain type to evolve")
+    p.add_argument("--benchmark", default="food-v1", help="the arena for training and scoring: food-v1 or patch-v1")
     p.add_argument("--population", type=int, default=256, help="genomes in each generation")
     p.add_argument("--elites", type=int, default=32, help="best genomes kept unchanged as the parents")
     p.add_argument("--seeds", type=int, default=8, help="training seeds for each genome in each generation")
@@ -116,14 +117,18 @@ def main(argv=None) -> int:
     import jax
 
     from evolutionary_neural_networks import snapshot
-    from evolutionary_neural_networks.bench.arena import BENCHMARK, SEED_OFFSET
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS, SEED_OFFSET
     from evolutionary_neural_networks.bench.score import Scorer
+    from evolutionary_neural_networks.brains.hebbian import learning_off
     from evolutionary_neural_networks.es.search import ArenaSearch, take, train_seeds
 
     config = source_config(args)
     if args.mut_std is None:
         args.mut_std = float(config["MUTATION_STD"])
-    search = ArenaSearch(config, args.brain, steps=args.steps, batch=args.batch)
+    if args.benchmark not in BENCHMARKS:
+        print(f"unknown benchmark {args.benchmark!r}; known: {sorted(BENCHMARKS)}", file=sys.stderr)
+        return 2
+    search = ArenaSearch(config, args.brain, steps=args.steps, batch=args.batch, benchmark=args.benchmark)
     rng = jax.random.PRNGKey(args.seed)
     rng, rng_init = jax.random.split(rng)
     try:
@@ -135,11 +140,12 @@ def main(argv=None) -> int:
     out = pathlib.Path(args.out or f"runs/es-{time.strftime('%Y%m%d-%H%M%S')}")
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps({"args": vars(args), "source": source, "config": config}, indent=1))
-    refs = Scorer(config, (args.brain,), seeds=args.bench_seeds, steps=args.steps).references()
+    refs = Scorer(config, (args.brain,), seeds=args.bench_seeds, steps=args.steps, benchmark=args.benchmark)
+    refs = refs.references()
     rand, greedy = refs["random"]["food"].mean(), refs["greedy"]["food"].mean()
     bench_seeds = list(range(args.bench_seeds))
     print(f"{args.population} {args.brain} genomes ({source}), {args.elites} elites, {args.seeds} seeds, "
-          f"mutation {args.mut_std}; {BENCHMARK} random {rand:.1f}, greedy {greedy:.1f}; {jax.devices()}")  # fmt: skip
+          f"mutation {args.mut_std}; {args.benchmark} random {rand:.1f}, greedy {greedy:.1f}")  # fmt: skip
 
     log = open(out / "log.jsonl", "a")
     t0 = time.perf_counter()
@@ -157,17 +163,21 @@ def main(argv=None) -> int:
             food = search.food(top, bench_seeds).mean(axis=1)
             skill = (food - rand) / (greedy - rand)
             row.update(skill_best=float(skill.max()), skill_top=float(skill.mean()), food_top=float(food.mean()))
+            if args.brain == "hebbian":  # the same genomes with all learning off: what learning adds
+                frozen = (search.food(learning_off(top), bench_seeds).mean(axis=1) - rand) / (greedy - rand)
+                row["skill_top_learning_off"] = float(frozen.mean())
             elites = take(pop, g.order[: args.elites])
             agents = [{"rank": i, "fitness": float(fit[i])} for i in range(args.elites)]
             for i, s in enumerate(skill):
                 agents[i]["skill"] = float(s)
             genome = {"type": np.zeros(args.elites, np.int32), "params": {args.brain: elites}}
-            meta = {"search": str(out), "generation": gen, "benchmark": BENCHMARK,
+            meta = {"search": str(out), "generation": gen, "benchmark": args.benchmark,
                     "seeds": [SEED_OFFSET + s for s in bench_seeds]}  # fmt: skip
             snapshot.save_genomes(out / "genomes.npz", config, [args.brain], genome, agents, meta=meta)
+            off = f", learning off {row['skill_top_learning_off']:.3f}" if "skill_top_learning_off" in row else ""
             print(f"gen {gen + 1}: fitness best {fit[0]:.1f}, elites {row['fitness_elites']:.1f}, "
-                  f"mean {row['fitness_mean']:.1f}; {BENCHMARK} skill best {skill.max():.3f}, "
-                  f"top {args.bench_top} {skill.mean():.3f} ({row['sec']:.0f} s)", flush=True)  # fmt: skip
+                  f"mean {row['fitness_mean']:.1f}; {args.benchmark} skill best {skill.max():.3f}, "
+                  f"top {args.bench_top} {skill.mean():.3f}{off} ({row['sec']:.0f} s)", flush=True)  # fmt: skip
         log.write(json.dumps({k: float(v) if isinstance(v, np.floating) else v for k, v in row.items()}) + "\n")
         log.flush()
         pop = g.params

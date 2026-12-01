@@ -25,6 +25,9 @@ WORLD_RULE_KEYS = {
     "food_spawn": "FOOD_SPAWN_PER_STEP",
     "food_amount": "FOOD_AMOUNT",
     "food_decay": "FOOD_DECAY",
+    "food_patches": "FOOD_PATCHES",
+    "food_patch_radius": "FOOD_PATCH_RADIUS",
+    "food_patch_move_every": "FOOD_PATCH_MOVE_EVERY",
     "reproduce_threshold": "REPRODUCE_THRESHOLD",
     "reproduce_cost": "REPRODUCE_COST",
     "reseed": "RESEED",
@@ -91,6 +94,27 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         type=float,
         default=food["FOOD_DECAY"],
         help="share of each cell's food that goes away each step (0 to 1; 0 turns decay off)",
+    )
+    p.add_argument(
+        "--food-patches",
+        action=_RuleOption,
+        type=int,
+        default=food["FOOD_PATCHES"],
+        help="0: food appears at random cells; K: new food appears near K patch centers",
+    )
+    p.add_argument(
+        "--food-patch-radius",
+        action=_RuleOption,
+        type=float,
+        default=food["FOOD_PATCH_RADIUS"],
+        help="with --food-patches: spread of the food around a center (standard deviation, in cells)",
+    )
+    p.add_argument(
+        "--food-patch-move-every",
+        action=_RuleOption,
+        type=float,
+        default=food["FOOD_PATCH_MOVE_EVERY"],
+        help="with --food-patches: each center jumps to a new place every this many steps on average (0: never)",
     )
     rules = REPRODUCTION_DEFAULTS
     p.add_argument(
@@ -169,6 +193,9 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
             "FOOD_SPAWN_PER_STEP": args.food_spawn,
             "FOOD_AMOUNT": args.food_amount,
             "FOOD_DECAY": args.food_decay,
+            "FOOD_PATCHES": args.food_patches,
+            "FOOD_PATCH_RADIUS": args.food_patch_radius,
+            "FOOD_PATCH_MOVE_EVERY": args.food_patch_move_every,
             "REPRODUCE_THRESHOLD": args.reproduce_threshold,
             "REPRODUCE_COST": args.reproduce_cost,
             "RESEED": args.reseed,

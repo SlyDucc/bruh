@@ -90,6 +90,20 @@ def memory_off(hidden: int) -> dict:
     return {"lr": {**lr, "abcde": jnp.zeros((5, hidden))}, "retain": jnp.zeros((hidden,))}
 
 
+def learning_off(params: dict) -> dict:
+    """The genome (or a batch of them) with all learning off: every rate and weight decay 0, so each weight keeps
+    its starting value for the whole life. The exploration noise and the leak stay. A genome that does as well
+    like this as with learning on is a static solver: its inherited weights do the task.
+    """
+    off = dict(params)
+    for layer in ("l1", "l2", "lr"):
+        if layer in off:
+            g = off[layer]
+            off[layer] = {**g, "log_eta": jnp.full_like(g["log_eta"], -jnp.inf),
+                          "log_decay": jnp.full_like(g["log_decay"], -jnp.inf)}  # fmt: skip
+    return off
+
+
 def upgrade_genome(params: dict, n_in: int | None = None, n_out: int | None = None) -> dict:
     """A Hebbian genome (or a batch of them, leading axes allowed) with the genes of newer brains added if missing.
 

@@ -16,6 +16,7 @@ from world.structs import AgentObservation  # noqa: E402
 from evolutionary_neural_networks.brains.hebbian import (  # noqa: E402
     RETAIN_MAX,
     HebbianBrain,
+    learning_off,
     memory_off,
     upgrade_carry,
     upgrade_genome,
@@ -142,6 +143,23 @@ def test_newborn_starts_with_its_genome_weights() -> None:
     g2 = {**g, "w1_0": -w1_0}
     _, carry2 = brain.apply(g2, carry, _obs(brain, 29.75))
     np.testing.assert_allclose(np.asarray(carry2["w1"]), np.asarray(w1_0), atol=1e-6)  # started: genome ignored
+
+
+def test_learning_off_keeps_the_starting_weights() -> None:
+    """With learning off, the weights stay at the genome's starting weights even when energy changes a lot."""
+    brain = _brain()
+    g = brain.init(jax.random.PRNGKey(3), None, None)  # a fresh genome: learning, decay, and memory on
+    off = learning_off(g)
+    carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+    for energy, food in ((30.0, (4, 5)), (40.0, None), (20.0, (1, 1)), (35.0, None)):
+        _, carry = brain.apply(off, carry, _obs(brain, energy, food_at=food))
+    np.testing.assert_allclose(np.asarray(carry["w1"]), np.clip(np.asarray(g["w1_0"]), -4, 4), atol=1e-6)
+    np.testing.assert_allclose(np.asarray(carry["w2"]), np.clip(np.asarray(g["w2_0"]), -4, 4), atol=1e-6)
+    assert not np.any(np.asarray(carry["wr"]))
+    on = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+    for energy, food in ((30.0, (4, 5)), (40.0, None)):
+        _, on = brain.apply(g, on, _obs(brain, energy, food_at=food))
+    assert not np.allclose(np.asarray(on["w1"]), np.asarray(carry["w1"]))  # with learning on, they change
 
 
 def test_memory_off_is_the_feedforward_brain() -> None:

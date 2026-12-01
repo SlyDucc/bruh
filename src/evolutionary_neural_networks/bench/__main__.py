@@ -26,6 +26,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--snapshot", default=None, help="population snapshot (.pkl) saved from the viewer")
     p.add_argument("--fresh-types", default="lstm,mlp", help="brain types to test with fresh genomes (no snapshot)")
+    p.add_argument("--benchmark", default="food-v1", help="arena: food-v1 (random cells) or patch-v1 (moving patches)")
     p.add_argument("--seeds", type=int, default=32, help="number of benchmark seeds")
     p.add_argument("--steps", type=int, default=400, help="steps per arena")
     p.add_argument("--agents-per-type", type=int, default=16, help="agents tested for each brain type")
@@ -49,7 +50,11 @@ def main(argv=None) -> int:
         return 2
     import jax
 
-    from evolutionary_neural_networks.bench.arena import BENCHMARK, arena_config
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS, arena_config
+
+    if args.benchmark not in BENCHMARKS:
+        print(f"unknown benchmark {args.benchmark!r}; known: {sorted(BENCHMARKS)}", file=sys.stderr)
+        return 2
     from evolutionary_neural_networks.bench.score import Scorer, format_table
 
     ws = None
@@ -60,7 +65,7 @@ def main(argv=None) -> int:
         source_config, source_types = data["config"], tuple(data["brain_types"])
         ws = data["world_state"]
         try:
-            arena_config(source_config)
+            arena_config(source_config, args.benchmark)
         except ValueError as e:
             print(f"{args.snapshot}: {e}", file=sys.stderr)
             return 2
@@ -75,11 +80,13 @@ def main(argv=None) -> int:
         source_types = tuple(t.strip() for t in args.fresh_types.split(",") if t.strip())
         source = {"fresh": list(source_types)}
 
-    scorer = Scorer(source_config, source_types, args.seeds, args.steps, args.agents_per_type, args.batch)
+    scorer = Scorer(
+        source_config, source_types, args.seeds, args.steps, args.agents_per_type, args.batch, args.benchmark
+    )
     if source_config.get("FOOD_AMOUNT") != scorer.arena.config["FOOD_AMOUNT"]:
         print(f"note: agents evolved with FOOD_AMOUNT={source_config.get('FOOD_AMOUNT')}, "
-              f"but {BENCHMARK} uses {scorer.arena.config['FOOD_AMOUNT']}")  # fmt: skip
-    print(f"{BENCHMARK}: up to {args.agents_per_type} agents per type + references x {args.seeds} seeds "
+              f"but {args.benchmark} uses {scorer.arena.config['FOOD_AMOUNT']}")  # fmt: skip
+    print(f"{args.benchmark}: up to {args.agents_per_type} agents per type + references x {args.seeds} seeds "
           f"x {args.steps} steps (batches of {args.batch}); devices {jax.devices()}")  # fmt: skip
     out = scorer.score(ws, np.random.default_rng(0))
     out["source"] = {**source, "agents": out["agents"]} if ws is not None else source

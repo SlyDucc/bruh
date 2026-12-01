@@ -1,4 +1,4 @@
-"""The "food-v1" benchmark: one agent alone in a small food world, on fixed seeds, with no reproduction.
+"""The arena benchmarks (food-v1, patch-v1): one agent alone in a small food world, on fixed seeds, no births.
 
 Each arena is a JaxLife food world with only the agent under test alive. The agent can move and eat but not
 reproduce; nothing new is born. The arena keeps the observation shape of the world the agent evolved in
@@ -18,29 +18,51 @@ import numpy as np
 
 from evolutionary_neural_networks.world.setup import build_world
 
-BENCHMARK = "food-v1"
-# Fixed for food-v1: the food density and food value that the food world had when food-v1 was made (4 new items
-# per 4,096 cells per step), on a 32 x 32 map, with no food decay. Change these only together with the benchmark name.
-ARENA = {
-    "MAP_SIZE": 32,
-    "FOOD_INITIAL_CELLS": 64,
-    "FOOD_SPAWN_PER_STEP": 1,
-    "FOOD_AMOUNT": 32.0,
-    "FOOD_MAX_PER_CELL": 64.0,
-    "FOOD_DECAY": 0.0,
+BENCHMARK = "food-v1"  # the default benchmark
+# The arena of each benchmark: map and food settings over the source world's config. Change a benchmark's settings
+# only together with its name.
+BENCHMARKS = {
+    # The food density and value that the food world had when food-v1 was made (4 new items per 4,096 cells per
+    # step), on a 32 x 32 map, with no food decay, at random cells.
+    "food-v1": {
+        "MAP_SIZE": 32,
+        "FOOD_INITIAL_CELLS": 64,
+        "FOOD_SPAWN_PER_STEP": 1,
+        "FOOD_AMOUNT": 32.0,
+        "FOOD_MAX_PER_CELL": 64.0,
+        "FOOD_DECAY": 0.0,
+        "FOOD_PATCHES": 0,
+    },
+    # The same food value and spawn rate, but in 2 patches that each jump to a new place every 100 steps on
+    # average (about 4 jumps for each patch in a 400-step arena). Food left behind goes away at 1% per step. An
+    # agent must find a patch, stay at it, and find it again after it moves: a world that changes during a life.
+    "patch-v1": {
+        "MAP_SIZE": 32,
+        "FOOD_INITIAL_CELLS": 32,
+        "FOOD_SPAWN_PER_STEP": 1,
+        "FOOD_AMOUNT": 32.0,
+        "FOOD_MAX_PER_CELL": 64.0,
+        "FOOD_DECAY": 0.01,
+        "FOOD_PATCHES": 2,
+        "FOOD_PATCH_RADIUS": 1.5,
+        "FOOD_PATCH_MOVE_EVERY": 100.0,
+    },
 }
+ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
 REFERENCE_BRAINS = ("random", "still", "greedy")
 ARENA_ACTIONS = ("x_move", "y_move", "eat")
 
 
-def arena_config(source_config: dict) -> dict:
+def arena_config(source_config: dict, benchmark: str = BENCHMARK) -> dict:
     """The source world's config with the arena map and food, room for the viewed agents, and no spawning."""
+    if benchmark not in BENCHMARKS:
+        raise ValueError(f"unknown benchmark {benchmark!r}; known: {sorted(BENCHMARKS)}")
     if "FOOD_AMOUNT" not in source_config:
-        raise ValueError("food-v1 needs agents from the food world")
+        raise ValueError(f"{benchmark} needs agents from the food world")
     config = dict(source_config)
-    config.update(ARENA)
+    config.update(BENCHMARKS[benchmark])
     config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + 1  # one agent under test + empty viewed slots
     config["MIN_AGENTS"] = 0  # no random agents appear when the agent dies
     config["ACT_SLOTS"] = 1  # only the living agent acts, and no genome copies for births (patch 0004);
@@ -60,8 +82,11 @@ class ArenaResult:
 
 
 class Arena:
-    def __init__(self, source_config: dict, source_types: tuple[str, ...], steps: int = STEPS):
-        self.config = arena_config(source_config)
+    def __init__(
+        self, source_config: dict, source_types: tuple[str, ...], steps: int = STEPS, benchmark: str = BENCHMARK
+    ):
+        self.benchmark = benchmark
+        self.config = arena_config(source_config, benchmark)
         self.steps = steps
         self.names = tuple(source_types) + tuple(r for r in REFERENCE_BRAINS if r not in source_types)
         self.world = build_world(
