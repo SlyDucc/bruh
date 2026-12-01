@@ -382,6 +382,15 @@ Results with a mutation size of 0.03:
 The values are the means of the last 10 checks. Single checks vary by up to 0.4. These runs used the benchmark seeds for their progress scores, so the values are a little too high (fixed in `f83d644`). The genomes are in `runs/best-patch-fresh-600` and `runs/best-patch-from-food-600`.
 
 - **What this shows:** with fresh genomes, the weight updates during a life add about 0.3 skill. With the food-v1 genomes, the inherited weights do most of the work. The agy agent found a confounder: `learning_off` also keeps the recurrent weights at 0 for the whole life, because they have no inherited start. Its ablation study is to separate the causes.
+- **Arena selection on `patch-v2`** (600 generations each, mutation size 0.03). The search used validation seeds for its progress scores. The table gives the food of the top 8 genomes on the 32 benchmark seeds, which the search did not use:
+
+| Start | Food | Food, learning off |
+| :--- | ---: | ---: |
+| Fresh genomes | 206 | 157 |
+| `runs/best-patch-from-food-600` (static solver) | 306 | 285 |
+| References: random 2, greedy 180, forager 806 | | |
+
+The fresh genomes use learning (about 30% more food). The genomes that started as a static solver stay one. Both eat more than the greedy brain, but only 25% to 40% of the food of the scripted forager. The genomes are in `runs/best-patch2-fresh-600` and `runs/best-patch2-from-patch1-600`.
 
 ### Plasticity ablations on patch-v1 and food-v1 (2026-12-01)
 
