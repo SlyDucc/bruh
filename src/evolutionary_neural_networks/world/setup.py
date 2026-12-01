@@ -317,13 +317,23 @@ def growing_mutation_rules(agent, config: dict) -> None:
     std = float(config["MUTATION_STD"])
     p_add_c = float(config.get("GROW_MUT_ADD_CONN", 0.25))
     p_del_c = float(config.get("GROW_MUT_DEL_CONN", 0.15))
+    p_add_n = float(config.get("GROW_MUT_ADD_NEURON", 0.08))
+    p_del_n = float(config.get("GROW_MUT_DEL_NEURON", 0.04))
     mutate = agent.mutate
 
     def mutate_with_growing(rng, parent_state):
         k_base, k_grow = jax.random.split(rng)
         child = mutate(k_base, parent_state)
         g_parent = parent_state.genome_params["params"]["growing"]
-        g_child = mutate_growing(k_grow, g_parent, std, p_add_conn=p_add_c, p_del_conn=p_del_c)
+        g_child = mutate_growing(
+            k_grow,
+            g_parent,
+            std,
+            p_add_conn=p_add_c,
+            p_del_conn=p_del_c,
+            p_add_neuron=p_add_n,
+            p_del_neuron=p_del_n,
+        )
         params = {**child.genome_params["params"], "growing": g_child}
         return child.replace(genome_params={**child.genome_params, "params": params})
 

@@ -16,7 +16,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.bench.arena import BENCHMARK, SEED_OFFSET, STEPS, Arena
+from evolutionary_neural_networks.bench.arena import BENCHMARK, SEED_OFFSET, STEPS, Arena, food_spawned
 from evolutionary_neural_networks.brains.actions import mask_actions
 
 VAL_SEED_START = 100_000  # progress scores during a search; held-out benchmark seeds are 0..bench_seeds-1
@@ -40,12 +40,61 @@ def mutator(brain: str, config: dict):
 
         p_add_c = float(config.get("GROW_MUT_ADD_CONN", 0.25))
         p_del_c = float(config.get("GROW_MUT_DEL_CONN", 0.15))
+        p_add_n = float(config.get("GROW_MUT_ADD_NEURON", 0.08))
+        p_del_n = float(config.get("GROW_MUT_DEL_NEURON", 0.04))
 
         def _mut(rng, params, std: float):
-            return mutate_growing(rng, params, std, p_add_conn=p_add_c, p_del_conn=p_del_c)
+            return mutate_growing(
+                rng,
+                params,
+                std,
+                p_add_conn=p_add_c,
+                p_del_conn=p_del_c,
+                p_add_neuron=p_add_n,
+                p_del_neuron=p_del_n,
+            )
 
         return _mut
     return mutate
+
+
+def select_elites(order: np.ndarray, params, elites: int, reserve: int = 0, brain: str = "") -> np.ndarray:
+    """Reorders fitness-ranked `order` so the first `elites` entries are the selected parents.
+
+    Light NEAT speciation (`brain == "growing"` and `reserve > 0`): keeps the top `elites - reserve` genomes by
+    fitness, then fills up to `reserve` slots with the highest-fitness remaining genomes whose structural
+    signature `(active_hidden, active_conns // 4)` is not yet represented among the chosen elites. Remaining
+    non-elite indices follow in fitness order so the returned array is always a full permutation of `order`.
+    """
+    if reserve <= 0 or brain != "growing" or elites <= 1:
+        return order
+    from evolutionary_neural_networks.brains.growing import network_size
+
+    conns, hidden = network_size(params)
+    conns_np = np.asarray(conns, dtype=np.int32)
+    hidden_np = np.asarray(hidden, dtype=np.int32)
+    sigs = [(int(hidden_np[i]), int(conns_np[i]) // 4) for i in range(len(order))]
+
+    main_k = max(1, elites - min(reserve, elites - 1))
+    chosen = list(order[:main_k])
+    chosen_set = set(chosen)
+    seen = {sigs[i] for i in chosen}
+    for idx in order[main_k:]:
+        if len(chosen) >= elites:
+            break
+        if sigs[idx] not in seen:
+            chosen.append(idx)
+            chosen_set.add(idx)
+            seen.add(sigs[idx])
+    if len(chosen) < elites:
+        for idx in order[main_k:]:
+            if len(chosen) >= elites:
+                break
+            if idx not in chosen_set:
+                chosen.append(idx)
+                chosen_set.add(idx)
+    rest = [idx for idx in order if idx not in chosen_set]
+    return np.asarray(chosen + rest, dtype=order.dtype)
 
 
 def run_only(net, brain: str) -> None:
@@ -119,7 +168,7 @@ class ArenaSearch:
             out.append(np.asarray(jax.device_get(self._food(take(params, jnp.asarray(gi[pad])), keys)))[: len(idx)])
         return np.concatenate(out).astype(np.float64).reshape(g, len(seeds))
 
-    def step(self, rng, params, seeds: list[int], elites: int, mut_std: float) -> Generation:
+    def step(self, rng, params, seeds: list[int], elites: int, mut_std: float, *, reserve: int = 0) -> Generation:
         """Scores the population on `seeds`, then makes the next one: the elites and their mutated children."""
         n = rows(params)
         if not 0 < elites <= n:
@@ -128,6 +177,68 @@ class ArenaSearch:
         rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
         # Break fitness ties randomly so earlier-indexed elites do not stay locked in on ties (e.g. fitness == 0).
         order = np.lexsort((np.asarray(jax.random.uniform(rng_tie, (n,))), -fitness))
+        order = select_elites(order, params, elites, reserve=reserve, brain=self.brain)
+        best = take(params, jnp.asarray(order[:elites]))
+        parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)
+        kids = jax.vmap(self.mutate_fn, in_axes=(0, 0, None))(
+            jax.random.split(rng_mut, n - elites), take(best, parents), mut_std
+        )
+        new = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), best, kids)
+        return Generation(new, fitness, order)
+
+
+class MultiArenaSearch:
+    """Evolves one brain type across several arenas simultaneously; fitness is mean food_share across arenas."""
+
+    def __init__(
+        self,
+        source_config: dict,
+        brain: str,
+        benchmarks: tuple[str, ...],
+        steps: int = STEPS,
+        batch: int = 2048,
+    ):
+        if not benchmarks:
+            raise ValueError("need at least one benchmark")
+        self.brain = brain
+        self.benchmarks = tuple(benchmarks)
+        self.searches = {
+            b: ArenaSearch(source_config, brain, steps=steps, batch=batch, benchmark=b) for b in benchmarks
+        }
+        self.spawned = {b: food_spawned(s._arena.config, steps) for b, s in self.searches.items()}
+        first = self.searches[self.benchmarks[0]]
+        self.template = first.template
+        self.mutate_fn = first.mutate_fn
+
+    def fresh(self, rng, n: int):
+        return self.searches[self.benchmarks[0]].fresh(rng, n)
+
+    def food(self, params, seeds: list[int], benchmark: str) -> np.ndarray:
+        return self.searches[benchmark].food(params, seeds)
+
+    def step(
+        self,
+        rng,
+        params,
+        seeds_by_bench: dict[str, list[int]],
+        elites: int,
+        mut_std: float,
+        *,
+        reserve: int = 0,
+    ) -> Generation:
+        """Scores the population across all training benchmarks using mean food_share, then selects and mutates."""
+        n = rows(params)
+        if not 0 < elites <= n:
+            raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
+        shares = []
+        for b in self.benchmarks:
+            f = self.searches[b].food(params, seeds_by_bench[b]).mean(axis=1)
+            sp = self.spawned[b]
+            shares.append(f / sp if sp > 0 else np.zeros_like(f))
+        fitness = np.mean(shares, axis=0)
+        rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+        order = np.lexsort((np.asarray(jax.random.uniform(rng_tie, (n,))), -fitness))
+        order = select_elites(order, params, elites, reserve=reserve, brain=self.brain)
         best = take(params, jnp.asarray(order[:elites]))
         parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)
         kids = jax.vmap(self.mutate_fn, in_axes=(0, 0, None))(

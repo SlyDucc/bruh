@@ -31,7 +31,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--benchmark",
         default="food-v1",
-        help="arena: food/patch/water/cue/cue-mild/cue-rand/flip (-v1, -v2, or -64)",
+        help="arena or comma-separated list for mixed training (food/patch/water/cue/cue-mild/cue-rand/flip)",
+    )
+    p.add_argument(
+        "--held-out",
+        default=None,
+        help="optional extra held-out arena scored once at the end on seeds 0..bench_seeds-1",
     )
     p.add_argument("--population", type=int, default=256, help="genomes in each generation")
     p.add_argument("--elites", type=int, default=32, help="best genomes kept unchanged as the parents")
@@ -51,6 +56,14 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--grow-cost-neuron", type=float, default=None, help="growing brain: energy cost per hidden/step")
     p.add_argument("--mut-add-conn", type=float, default=None, help="growing brain: add-connection rate per child")
     p.add_argument("--mut-del-conn", type=float, default=None, help="growing brain: delete-connection rate per child")
+    p.add_argument("--mut-add-neuron", type=float, default=None, help="growing brain: add-neuron split rate per child")
+    p.add_argument("--mut-del-neuron", type=float, default=None, help="growing brain: delete-neuron rate per child")
+    p.add_argument(
+        "--speciate-reserve",
+        type=int,
+        default=None,
+        help="growing brain: elite slots reserved for novel structure (default: 4 for growing, 0 otherwise)",
+    )
     return p.parse_args(argv)
 
 
@@ -183,7 +196,13 @@ def main(argv=None) -> int:
     from evolutionary_neural_networks.brains.growing import learning_off as growing_learning_off
     from evolutionary_neural_networks.brains.growing import network_size as growing_size
     from evolutionary_neural_networks.brains.hebbian import learning_off as hebbian_learning_off
-    from evolutionary_neural_networks.es.search import VAL_SEED_START, ArenaSearch, take, train_seeds
+    from evolutionary_neural_networks.es.search import (
+        VAL_SEED_START,
+        ArenaSearch,
+        MultiArenaSearch,
+        take,
+        train_seeds,
+    )
 
     config = dict(source_config(args))
     grow_overrides = {
@@ -193,17 +212,30 @@ def main(argv=None) -> int:
         "GROW_COST_NEURON": args.grow_cost_neuron,
         "GROW_MUT_ADD_CONN": args.mut_add_conn,
         "GROW_MUT_DEL_CONN": args.mut_del_conn,
+        "GROW_MUT_ADD_NEURON": args.mut_add_neuron,
+        "GROW_MUT_DEL_NEURON": args.mut_del_neuron,
     }
     for k, v in grow_overrides.items():
         if v is not None:
             config[k] = v
     if args.mut_std is None:
         args.mut_std = float(config["MUTATION_STD"])
-    if args.benchmark not in BENCHMARKS:
-        print(f"unknown benchmark {args.benchmark!r}; known: {sorted(BENCHMARKS)}", file=sys.stderr)
+    benchmarks = tuple(b.strip() for b in args.benchmark.split(",") if b.strip())
+    unknown = [b for b in (*benchmarks, *([args.held_out] if args.held_out else ())) if b not in BENCHMARKS]
+    if not benchmarks or unknown:
+        print(f"unknown benchmark {unknown!r}; known: {sorted(BENCHMARKS)}", file=sys.stderr)
+        return 2
+    reserve = (4 if args.brain == "growing" else 0) if args.speciate_reserve is None else args.speciate_reserve
+    if reserve < 0:
+        print("need --speciate-reserve >= 0", file=sys.stderr)
         return 2
     off_fn = {"hebbian": hebbian_learning_off, "growing": growing_learning_off}.get(args.brain)
-    search = ArenaSearch(config, args.brain, steps=args.steps, batch=args.batch, benchmark=args.benchmark)
+    mixed = len(benchmarks) > 1
+    search = (
+        MultiArenaSearch(config, args.brain, benchmarks, steps=args.steps, batch=args.batch)
+        if mixed
+        else ArenaSearch(config, args.brain, steps=args.steps, batch=args.batch, benchmark=benchmarks[0])
+    )
     rng = jax.random.PRNGKey(args.seed)
     rng, rng_init = jax.random.split(rng)
     try:
@@ -217,13 +249,65 @@ def main(argv=None) -> int:
     (out / "config.json").write_text(json.dumps({"args": vars(args), "source": source, "config": config}, indent=1))
     val_seeds = list(range(VAL_SEED_START, VAL_SEED_START + args.bench_seeds))
     bench_seeds = list(range(args.bench_seeds))
-    scorer = Scorer(config, (args.brain,), seeds=args.bench_seeds, steps=args.steps, benchmark=args.benchmark)
+
+    def _eval_held_out(top_params, row_dict: dict, meta_dict: dict) -> None:
+        if not args.held_out:
+            return
+        ho_search = ArenaSearch(config, args.brain, steps=args.steps, batch=args.batch, benchmark=args.held_out)
+        ho_sp = food_spawned(ho_search._arena.config, args.steps)
+        ho_refs = _ref_food(ho_search._arena, bench_seeds, min(args.batch, 256))
+        ho_f = ho_search.food(top_params, bench_seeds).mean(axis=1)
+        ho_sh = ho_f / ho_sp if ho_sp > 0 else np.zeros_like(ho_f)
+        row_dict["held_out_benchmark"] = args.held_out
+        row_dict["held_out_food_rank0"] = float(ho_f[0])
+        row_dict["held_out_food_top"] = float(ho_f.mean())
+        row_dict["held_out_share_top"] = float(ho_sh.mean())
+        row_dict["held_out_forager"] = ho_refs["forager"]
+        ho_off_str = ""
+        if off_fn is not None:
+            ho_off = ho_search.food(off_fn(top_params), bench_seeds).mean(axis=1)
+            row_dict["held_out_food_top_learning_off"] = float(ho_off.mean())
+            row_dict["held_out_share_top_learning_off"] = float(ho_off.mean() / ho_sp) if ho_sp > 0 else 0.0
+            ho_off_str = f", off {row_dict['held_out_food_top_learning_off']:.1f}"
+        meta_dict["held_out"] = {
+            "benchmark": args.held_out,
+            "food_spawned": ho_sp,
+            "references": ho_refs,
+            "food_top": row_dict["held_out_food_top"],
+            "share_top": row_dict["held_out_share_top"],
+        }
+        print(
+            f"held-out {args.held_out} (seeds 0..{args.bench_seeds - 1}; forager {ho_refs['forager']:.1f}): "
+            f"rank0 {row_dict['held_out_food_rank0']:.1f}, top {args.bench_top} "
+            f"{row_dict['held_out_food_top']:.1f} ({100.0 * row_dict['held_out_share_top']:.1f}%){ho_off_str}",
+            flush=True,
+        )
+
+    if mixed:
+        return _run_mixed(
+            args,
+            config,
+            benchmarks,
+            search,
+            pop,
+            source,
+            out,
+            val_seeds,
+            bench_seeds,
+            reserve,
+            off_fn,
+            growing_size,
+            _eval_held_out,
+            rng,
+        )
+
+    scorer = Scorer(config, (args.brain,), seeds=args.bench_seeds, steps=args.steps, benchmark=benchmarks[0])
     spawned = food_spawned(scorer.arena.config, args.steps)
     refs_val = _ref_food(scorer.arena, val_seeds, scorer.batch)
     rand_val, greedy_val, forager_val = refs_val["random"], refs_val["greedy"], refs_val["forager"]
     print(
-        f"{args.population} {args.brain} genomes ({source}), {args.elites} elites, {args.seeds} seeds, "
-        f"mutation {args.mut_std}; {args.benchmark} val random {rand_val:.1f}, "
+        f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
+        f"{args.seeds} seeds, mutation {args.mut_std}; {benchmarks[0]} val random {rand_val:.1f}, "
         f"forager {forager_val:.1f} ({100.0 * forager_val / spawned:.1f}%)"
     )
 
@@ -235,7 +319,7 @@ def main(argv=None) -> int:
             rng, rng_gen = jax.random.split(rng)
             seeds_gen = train_seeds(next_seed, args.seeds)
             next_seed += args.seeds
-            g = search.step(rng_gen, pop, seeds_gen, args.elites, args.mut_std)
+            g = search.step(rng_gen, pop, seeds_gen, args.elites, args.mut_std, reserve=reserve)
             fit = g.fitness[g.order]
             row = {"generation": gen, "fitness_max": fit[0], "fitness_elites": fit[: args.elites].mean(),
                    "fitness_mean": fit.mean(), "sec": round(time.perf_counter() - t0, 1)}  # fmt: skip
@@ -345,6 +429,122 @@ def main(argv=None) -> int:
                         f"{b_off}",
                         flush=True,
                     )
+                    _eval_held_out(top, row, meta)
+                snapshot.save_genomes(out / "genomes.npz", config, [args.brain], genome, agents, meta=meta)
+            log.write(json.dumps({k: float(v) if isinstance(v, np.floating) else v for k, v in row.items()}) + "\n")
+            log.flush()
+            pop = g.params
+    print(f"done: {args.generations} generations in {(time.perf_counter() - t0) / 60:.1f} min. Genomes: "
+          f"{out / 'genomes.npz'}")  # fmt: skip
+    return 0
+
+
+def _run_mixed(
+    args,
+    config,
+    benchmarks,
+    search,
+    pop,
+    source,
+    out,
+    val_seeds,
+    bench_seeds,
+    reserve,
+    off_fn,
+    growing_size,
+    eval_held_out,
+    rng,
+) -> int:
+    import jax
+
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.bench.arena import SEED_OFFSET
+    from evolutionary_neural_networks.es.search import take, train_seeds
+
+    print(
+        f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
+        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}"
+    )
+    t0 = time.perf_counter()
+    first, next_seed = resume_state(args)
+    rng = jax.random.fold_in(rng, first)
+    k_b = len(benchmarks)
+    with open(out / "log.jsonl", "a") as log:
+        for gen in range(first, first + args.generations):
+            rng, rng_gen = jax.random.split(rng)
+            # Distribute seeds across training benchmarks (at least 1 seed per benchmark per generation).
+            per_b = max(1, (args.seeds + k_b - 1) // k_b)
+            seeds_by_b = {}
+            for b in benchmarks:
+                seeds_by_b[b] = train_seeds(next_seed, per_b)
+                next_seed += per_b
+            g = search.step(rng_gen, pop, seeds_by_b, args.elites, args.mut_std, reserve=reserve)
+            fit = g.fitness[g.order]
+            row: dict = {
+                "generation": gen,
+                "fitness_max": float(fit[0]),
+                "fitness_elites": float(fit[: args.elites].mean()),
+                "fitness_mean": float(fit.mean()),
+                "sec": round(time.perf_counter() - t0, 1),
+            }
+            last = gen == first + args.generations - 1
+            if (gen + 1) % args.bench_every == 0 or last:
+                top = take(pop, g.order[: args.bench_top])
+                val_shares, off_shares, parts = [], [], []
+                for b in benchmarks:
+                    f = search.food(top, val_seeds, b).mean(axis=1)
+                    sh = f / search.spawned[b] if search.spawned[b] > 0 else np.zeros_like(f)
+                    row[f"val_{b}_food_top"] = float(f.mean())
+                    row[f"val_{b}_share_top"] = float(sh.mean())
+                    val_shares.append(float(sh.mean()))
+                    parts.append(f"{b}={f.mean():.1f}")
+                    if off_fn is not None:
+                        fo = search.food(off_fn(top), val_seeds, b).mean(axis=1)
+                        row[f"val_{b}_food_off"] = float(fo.mean())
+                        off_shares.append(float(fo.mean() / search.spawned[b]) if search.spawned[b] > 0 else 0.0)
+                row["share_top"] = float(np.mean(val_shares))
+                if off_shares:
+                    row["share_top_learning_off"] = float(np.mean(off_shares))
+                size_str = ""
+                if args.brain == "growing":
+                    c_top, h_top = growing_size(top)
+                    row["conns_top_mean"] = float(np.asarray(c_top).mean())
+                    row["conns_top_max"] = float(np.asarray(c_top).max())
+                    row["hidden_top_mean"] = float(np.asarray(h_top).mean())
+                    row["hidden_top_max"] = float(np.asarray(h_top).max())
+                    size_str = f", conns {row['conns_top_mean']:.1f}, hid {row['hidden_top_mean']:.1f}"
+                elites = take(pop, g.order[: args.elites])
+                agents = [{"rank": i, "fitness": float(fit[i])} for i in range(args.elites)]
+                genome = {"type": np.zeros(args.elites, np.int32), "params": {args.brain: elites}}
+                meta: dict = {
+                    "search": str(out),
+                    "generation": gen,
+                    "next_train_seed": next_seed,
+                    "benchmarks": list(benchmarks),
+                    "val_seeds": [SEED_OFFSET + s for s in val_seeds],
+                }
+                off_s = f", off {100.0 * row['share_top_learning_off']:.2f}%" if off_shares else ""
+                print(
+                    f"gen {gen + 1}: mean_share {100.0 * row['share_top']:.2f}%{off_s}{size_str} | "
+                    f"{', '.join(parts)} ({row['sec']:.0f} s)",
+                    flush=True,
+                )
+                if last:
+                    b_parts = []
+                    for b in benchmarks:
+                        bf = search.food(top, bench_seeds, b).mean(axis=1)
+                        bsh = bf / search.spawned[b] if search.spawned[b] > 0 else np.zeros_like(bf)
+                        row[f"bench_{b}_food_top"] = float(bf.mean())
+                        row[f"bench_{b}_share_top"] = float(bsh.mean())
+                        off_p = ""
+                        if off_fn is not None:
+                            bfo = search.food(off_fn(top), bench_seeds, b).mean(axis=1)
+                            row[f"bench_{b}_food_off"] = float(bfo.mean())
+                            off_p = f" (off {bfo.mean():.1f})"
+                        b_parts.append(f"{b}={bf.mean():.1f}{off_p}")
+                    meta["seeds"] = [SEED_OFFSET + s for s in bench_seeds]
+                    print(f"final mixed (seeds 0..{args.bench_seeds - 1}): {', '.join(b_parts)}", flush=True)
+                    eval_held_out(top, row, meta)
                 snapshot.save_genomes(out / "genomes.npz", config, [args.brain], genome, agents, meta=meta)
             log.write(json.dumps({k: float(v) if isinstance(v, np.floating) else v for k, v in row.items()}) + "\n")
             log.flush()

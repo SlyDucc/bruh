@@ -315,3 +315,125 @@ def test_stage3_pruning_deactivates_weak_synapse_and_respects_learning_off() -> 
     assert float(c_on["conn_mask"][brain.h_max, brain.n_in - 1]) == 0.0
     assert float(c_on["w"][brain.h_max, brain.n_in - 1]) == 0.0
     assert float(c_off["conn_mask"][brain.h_max, brain.n_in - 1]) == 1.0
+
+
+def test_stage4_add_neuron_split_is_function_preserving() -> None:
+    """Splitting A->B into A->h_new->B activates 1 hidden neuron and preserves steady-state output."""
+    from world.structs import AgentObservation  # JaxLife
+
+    cfg = _cfg(GROW_HIDDEN_MAX=6, GROW_INIT_CONNS=1)
+    brain = GrowingBrain(cfg)
+    obs = AgentObservation.dummy_obs(cfg)
+    c0 = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    g = brain.init(jax.random.PRNGKey(1), c0, obs)
+    cm = jnp.zeros_like(g["conn_mask"]).at[brain.h_max, brain.n_in - 1].set(1.0)
+    w0 = jnp.zeros_like(g["w0"]).at[brain.h_max, brain.n_in - 1].set(0.8)
+    g_base = learning_off({**g, "conn_mask": cm, "w0": w0, "log_noise": jnp.asarray(-jnp.inf, jnp.float32)})
+    g_split = mutate_growing(
+        jax.random.PRNGKey(2),
+        g_base,
+        0.0,
+        p_add_conn=0.0,
+        p_del_conn=0.0,
+        p_add_neuron=1.0,
+        p_del_neuron=0.0,
+    )
+    conns, hidden = network_size(g_split)
+    assert float(hidden) == 1.0 and float(conns) == 2.0
+    assert float(g_split["conn_mask"][brain.h_max, brain.n_in - 1]) == 0.0  # original direct edge replaced
+
+    # Step both 3 times on constant obs so the 1-step CTRNN pipeline reaches steady state.
+    cb, cs = c0, c0
+    for _ in range(3):
+        ab, cb = brain.apply(g_base, cb, obs)
+        as_, cs = brain.apply(g_split, cs, obs)
+    assert float(as_.x_move) == pytest.approx(float(ab.x_move), abs=0.02)
+
+
+def test_stage4_del_neuron_clears_incident_connections() -> None:
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=2)
+    brain = GrowingBrain(cfg)
+    c0 = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    g = brain.init(jax.random.PRNGKey(1), c0, None)
+    g1 = mutate_growing(
+        jax.random.PRNGKey(2), g, 0.0, p_add_conn=0.0, p_del_conn=0.0, p_add_neuron=1.0, p_del_neuron=0.0
+    )
+    assert float(network_size(g1)[1]) == 1.0
+    g2 = mutate_growing(
+        jax.random.PRNGKey(3), g1, 0.0, p_add_conn=0.0, p_del_conn=0.0, p_add_neuron=0.0, p_del_neuron=1.0
+    )
+    assert float(network_size(g2)[1]) == 0.0
+    assert np.all(np.asarray(g2["conn_mask"])[0] == 0.0)
+    assert np.all(np.asarray(g2["conn_mask"])[:, brain.n_in] == 0.0)
+
+
+def test_stage4_speciation_reserves_novel_structure() -> None:
+    from evolutionary_neural_networks.es.search import select_elites
+
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=4)
+    brain = GrowingBrain(cfg)
+    c0 = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    gs = [brain.init(jax.random.PRNGKey(i), c0, None) for i in range(8)]
+    # Give genome 7 (lowest fitness) a novel hidden neuron.
+    gs[7] = mutate_growing(
+        jax.random.PRNGKey(99), gs[7], 0.0, p_add_conn=0.0, p_del_conn=0.0, p_add_neuron=1.0, p_del_neuron=0.0
+    )
+    pop = jax.tree.map(lambda *xs: jnp.stack(xs), *gs)
+    order = np.arange(8, dtype=np.int64)  # 0 is best fitness, 7 is worst
+    plain = select_elites(order, pop, elites=4, reserve=0, brain="growing")
+    spec = select_elites(order, pop, elites=4, reserve=1, brain="growing")
+    assert list(plain[:4]) == [0, 1, 2, 3]
+    assert 7 in set(spec[:4]) and len(spec) == 8 and set(spec) == set(range(8))
+
+
+def test_stage4_mixed_arena_and_held_out_es_cli(tmp_path) -> None:
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+
+    out = tmp_path / "es-mixed"
+    rc = es_main(
+        [
+            "--brain",
+            "growing",
+            "--benchmark",
+            "food-v1,patch-v2",
+            "--held-out",
+            "cue-rand-v1",
+            "--population",
+            "6",
+            "--elites",
+            "2",
+            "--seeds",
+            "2",
+            "--generations",
+            "2",
+            "--steps",
+            "20",
+            "--batch",
+            "16",
+            "--bench-every",
+            "1",
+            "--bench-seeds",
+            "2",
+            "--bench-top",
+            "2",
+            "--grow-hidden-max",
+            "6",
+            "--grow-init-conns",
+            "4",
+            "--mut-add-neuron",
+            "0.5",
+            "--speciate-reserve",
+            "1",
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    rows = [json.loads(line) for line in (out / "log.jsonl").read_text().splitlines()]
+    assert len(rows) == 2
+    last = rows[-1]
+    assert "val_food-v1_food_top" in last and "val_patch-v2_food_top" in last
+    assert "bench_food-v1_food_top" in last and "bench_patch-v2_food_top" in last
+    assert last["held_out_benchmark"] == "cue-rand-v1"
+    assert "held_out_food_top" in last and "held_out_food_top_learning_off" in last
+    assert "conns_top_mean" in last and "hidden_top_mean" in last

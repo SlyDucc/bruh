@@ -148,8 +148,8 @@ FOOD_DEFAULTS = {
     "GROW_COST_NEURON": 0.0,  # energy cost per step per active hidden neuron (0 disables)
     "GROW_MUT_ADD_CONN": 0.25,  # probability per child of adding a random connection
     "GROW_MUT_DEL_CONN": 0.15,  # probability per child of deleting an active connection
-    "GROW_MUT_ADD_NEURON": 0.0,  # probability per child of splitting a connection with a new hidden neuron
-    "GROW_MUT_DEL_NEURON": 0.0,  # probability per child of deleting an active hidden neuron
+    "GROW_MUT_ADD_NEURON": 0.08,  # probability per child of splitting a connection with a new hidden neuron
+    "GROW_MUT_DEL_NEURON": 0.04,  # probability per child of deleting an active hidden neuron
 }
 
 # A water cell has this terrain move_cost (land has 1), so every brain sees water in the move-cost field of its view.

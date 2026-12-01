@@ -152,6 +152,75 @@ def _del_connection(rng, params: dict, p_del: float) -> dict:
     return {**params, "conn_mask": conn_new, "w0": w0_new}
 
 
+def _add_neuron(rng, params: dict, p_add: float) -> dict:
+    """With probability `p_add`, splits a random active connection A->B into A->h_new->B (function-preserving)."""
+    k_do, k_pick = jax.random.split(rng, 2)
+    node = params["node_mask"]
+    conn = params["conn_mask"]
+    w0 = params["w0"]
+    m, n_nodes = conn.shape
+    n_in = n_nodes - m
+    h_max = m - len(OUTPUT_LOGITS)
+    if h_max <= 0:
+        return params
+    free = node[:h_max] < 0.5
+    has_free = free.any()
+    h_new = jnp.argmax(free)
+    flat_act = (conn > 0.5).reshape(-1)
+    has_conn = flat_act.any()
+    do_it = jax.random.bernoulli(k_do, jnp.clip(p_add, 0.0, 1.0)) & has_free & has_conn
+
+    idx = jax.random.categorical(k_pick, jnp.where(flat_act, 0.0, -1e9))
+    dst, src = idx // n_nodes, idx % n_nodes
+    w_old = w0[dst, src]
+    # Small linear-regime gain alpha >= 0.25 so tanh(alpha * u) * (w_old / alpha) approximates w_old * u.
+    alpha = jnp.maximum(0.25, jnp.abs(w_old) / W_MAX)
+    w_in = alpha
+    w_out = jnp.clip(w_old / alpha, -W_MAX, W_MAX)
+
+    node_new = node.at[h_new].set(jnp.where(do_it, 1.0, node[h_new]))
+    conn_split = conn.at[dst, src].set(0.0).at[h_new, src].set(1.0).at[dst, n_in + h_new].set(1.0)
+    w0_split = w0.at[dst, src].set(0.0).at[h_new, src].set(w_in).at[dst, n_in + h_new].set(w_out)
+    retain_split = params["retain"].at[h_new].set(0.0)
+    abcde_split = params["abcde"].at[:, h_new].set(0.0)
+    oja_split = params["oja"].at[h_new].set(OJA_START)
+    return {
+        **params,
+        "node_mask": node_new,
+        "conn_mask": jnp.where(do_it, conn_split, conn),
+        "w0": jnp.where(do_it, w0_split, w0),
+        "retain": jnp.where(do_it, retain_split, params["retain"]),
+        "abcde": jnp.where(do_it, abcde_split, params["abcde"]),
+        "oja": jnp.where(do_it, oja_split, params["oja"]),
+    }
+
+
+def _del_neuron(rng, params: dict, p_del: float) -> dict:
+    """With probability `p_del`, removes a random active hidden neuron and its incident connections."""
+    k_do, k_pick = jax.random.split(rng, 2)
+    node = params["node_mask"]
+    conn = params["conn_mask"]
+    w0 = params["w0"]
+    m, n_nodes = conn.shape
+    n_in = n_nodes - m
+    h_max = m - len(OUTPUT_LOGITS)
+    if h_max <= 0:
+        return params
+    act_h = node[:h_max] > 0.5
+    has_h = act_h.any()
+    h_del = jax.random.categorical(k_pick, jnp.where(act_h, 0.0, -1e9))
+    # Only delete if at least one active connection remains outside the deleted neuron's row/column.
+    row_mask = jnp.arange(m)[:, None] != h_del
+    col_mask = jnp.arange(n_nodes)[None, :] != (n_in + h_del)
+    keep_conn = row_mask & col_mask
+    remaining = (conn * keep_conn).sum()
+    do_it = jax.random.bernoulli(k_do, jnp.clip(p_del, 0.0, 1.0)) & has_h & (remaining >= 1.0)
+    node_new = node.at[h_del].set(jnp.where(do_it, 0.0, node[h_del]))
+    conn_new = jnp.where(do_it, conn * keep_conn, conn)
+    w0_new = jnp.where(do_it, w0 * keep_conn, w0)
+    return {**params, "node_mask": node_new, "conn_mask": conn_new, "w0": w0_new}
+
+
 def mutate_growing(
     rng,
     params: dict,
@@ -159,13 +228,15 @@ def mutate_growing(
     *,
     p_add_conn: float = 0.25,
     p_del_conn: float = 0.15,
+    p_add_neuron: float = 0.08,
+    p_del_neuron: float = 0.04,
 ) -> dict:
-    """Mutates a single `growing` genome: continuous Gaussian noise plus structural connection mutations.
+    """Mutates a single `growing` genome: continuous Gaussian noise plus structural connection/neuron mutations.
 
     Binary masks (`conn_mask`, `node_mask`) are never given Gaussian noise; they change only through
     structural mutations. Works cleanly under `jax.vmap` and `jax.jit`.
     """
-    k_cont, k_add, k_del = jax.random.split(rng, 3)
+    k_cont, k_add_c, k_del_c, k_add_n, k_del_n = jax.random.split(rng, 5)
     mask_keys = ("conn_mask", "node_mask")
     cont = {k: v for k, v in params.items() if k not in mask_keys}
     leaves, treedef = jax.tree.flatten(cont)
@@ -173,8 +244,10 @@ def mutate_growing(
     noisy = [x + jax.random.normal(k, x.shape) * std for x, k in zip(leaves, keys, strict=True)]
     out = {**jax.tree.unflatten(treedef, noisy), "conn_mask": params["conn_mask"], "node_mask": params["node_mask"]}
     out = enforce_masks(out)
-    out = _add_connection(k_add, out, p_add_conn)
-    out = _del_connection(k_del, out, p_del_conn)
+    out = _add_connection(k_add_c, out, p_add_conn)
+    out = _del_connection(k_del_c, out, p_del_conn)
+    out = _add_neuron(k_add_n, out, p_add_neuron)
+    out = _del_neuron(k_del_n, out, p_del_neuron)
     # Keep inactive weights at 0 so newly activated connections always start fresh.
     out = {**out, "w0": out["w0"] * out["conn_mask"]}
     return out
