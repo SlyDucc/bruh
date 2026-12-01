@@ -12,3 +12,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added draft ADR `0003`: first ideas and open options for Hebbian agents that grow, pay energy for their size, and live in a JaxLife world that gets harder.
 - Added papers on energy cost of network size, environments that get harder, growing networks, Hebbian rules, and JAX tools to the reference list.
 - Added the JaxLife web viewer (`evolutionary_neural_networks.viewer`) and [How to run the JaxLife viewer](how-to/run-the-jaxlife-viewer.md).
+- Added JaxLife patch `0002`: children now copy the genome of the agent that reproduced, and each parameter array gets its own mutation noise. Added map zoom and pan to the viewer.

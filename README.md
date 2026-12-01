@@ -29,11 +29,12 @@ uv pip install --python .venv/bin/python -e '.[dev]'
 
 ## JaxLife and the viewer
 
-JaxLife is a git-ignored checkout in `vendor/jaxlife`. Patch it for current JAX and put it on the venv path:
+JaxLife is a git-ignored checkout in `vendor/jaxlife`. Patch it for current JAX, fix its reproduction bug, and put it on the venv path:
 
 ```bash
 git clone https://github.com/luchris429/jaxlife vendor/jaxlife
 git -C vendor/jaxlife apply ../../patches/jaxlife-0001-jax-tree-map.patch
+git -C vendor/jaxlife apply ../../patches/jaxlife-0002-fix-reproduction.patch
 scripts/link_jaxlife.sh
 ```
 

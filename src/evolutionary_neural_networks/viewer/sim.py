@@ -59,6 +59,9 @@ DEFAULTS = {
 
 MAX_STEPS_PER_TICK = 4096
 MAX_SEED = 2**32 - 1  # jax.random.PRNGKey overflows above the int64 range; keep seeds simple
+# A tick runs in sub-chunks of at most this many steps, and a control command stops the tick between
+# sub-chunks, so pause, step, reset, and speed changes act within about this many steps.
+SUB_CHUNK = 8
 
 
 def jaxlife_config(**overrides) -> dict:
@@ -168,6 +171,7 @@ class Simulation:
         # The step count is a runtime value, so changing steps_per_tick does not recompile.
         self._run_chunk = jax.jit(self._chunk)
         self._snapshot = jax.jit(_extract)
+        self._init = jax.jit(self._init_strong)  # compiled, so a reset takes milliseconds
         self._compiled = False
 
         self._lock = threading.Lock()
@@ -176,6 +180,7 @@ class Simulation:
         self._pending_steps = 0
         self._steps_per_tick = self._check_steps(steps_per_tick)
         self._reset_seed: int | None = None
+        self._control_gen = 0  # counts control commands
         self._seed = config["INIT_RNG"]  # seed of the current world
         self._stop = False
         self._max_tps = max_tps
@@ -221,6 +226,7 @@ class Simulation:
                 self._steps_per_tick = self._check_steps(cmd.get("steps_per_tick"))
             else:
                 raise ValueError(f"unknown action: {action!r}")
+            self._control_gen += 1  # tells a running tick to stop at its next sub-chunk
             self._wake.notify_all()
             return self._status_locked()
 
@@ -292,6 +298,28 @@ class Simulation:
         means = jnp.where(counts > 0, sums / jnp.maximum(counts, 1.0), jnp.nan)
         return world_state, {k: means[i] for i, k in enumerate(METRIC_KEYS)}
 
+    def _run_tick(self, world_state, n: int, gen: int):
+        """Runs up to n steps in sub-chunks; stops early if a control command arrives.
+
+        Returns the new state, the step-weighted mean of each metric over the tick, and the steps done.
+        """
+        sums = dict.fromkeys(METRIC_KEYS, 0.0)
+        weights = dict.fromkeys(METRIC_KEYS, 0)
+        done = 0
+        while done < n:
+            k = min(SUB_CHUNK, n - done)
+            world_state, metrics = self._run_chunk(world_state, jnp.int32(k))
+            for key, value in jax.device_get(metrics).items():
+                if encode.finite(value) is not None:
+                    sums[key] += float(value) * k
+                    weights[key] += k
+            done += k
+            with self._lock:
+                if self._control_gen != gen or self._stop:
+                    break
+        means = {key: sums[key] / weights[key] if weights[key] else float("nan") for key in METRIC_KEYS}
+        return world_state, means, done
+
     def _publish(self, world_state, metrics: dict | None) -> None:
         host = jax.device_get(self._snapshot(world_state))
         payload = encode.snapshot_payload(host)
@@ -311,7 +339,10 @@ class Simulation:
         strongly typed arrays, so without this the compiled chunk would compile again on its second call
         and after every reset.
         """
-        world_state = self._world.initialize(jax.random.PRNGKey(seed))
+        return self._init(jax.random.PRNGKey(seed))
+
+    def _init_strong(self, key):
+        world_state = self._world.initialize(key)
         world_state = world_state.replace(t=jnp.int32(world_state.t))
         return jax.tree.map(lambda x: jax.lax.convert_element_type(jnp.asarray(x), jnp.asarray(x).dtype), world_state)
 
@@ -331,6 +362,7 @@ class Simulation:
                         return
                     seed, self._reset_seed = self._reset_seed, None
                     n = self._steps_per_tick
+                    gen = self._control_gen
                     if seed is None and self._paused:
                         self._pending_steps -= 1
                     self._status = "running" if self._compiled else "compiling"
@@ -345,11 +377,11 @@ class Simulation:
                     continue
 
                 t0 = time.perf_counter()
-                world_state, metrics = self._run_chunk(world_state, jnp.int32(n))
+                world_state, metrics, done = self._run_tick(world_state, n, gen)
                 self._publish(world_state, metrics)
                 dt = time.perf_counter() - t0
                 if self._compiled:
-                    sps = n / max(dt, 1e-6)
+                    sps = done / max(dt, 1e-6)
                     with self._lock:
                         self._sps = 0.8 * self._sps + 0.2 * sps if self._sps else sps
                 self._compiled = True

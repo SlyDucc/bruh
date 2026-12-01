@@ -30,9 +30,11 @@
   button:hover { border-color: var(--accent); }
   input[type=number] { width: 7em; }
   main { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; }
-  #mapwrap { flex: 1 1 480px; min-width: 0; }
-  #map { display: block; width: 100%; aspect-ratio: 1; background: #000; border-radius: 6px; cursor: crosshair;
-    image-rendering: pixelated; }
+  #mapwrap { flex: 1 1 360px; min-width: 0; max-width: 760px; }
+  /* Fit the map in the window so the whole page needs no scrolling. */
+  #map { display: block; width: min(100%, calc(100vh - 150px), 760px); aspect-ratio: 1; background: #000;
+    border-radius: 6px; cursor: grab; touch-action: none; image-rendering: pixelated; }
+  #map.dragging { cursor: grabbing; }
   #maprow { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 8px; color: var(--muted); }
   aside { flex: 0 1 360px; min-width: 280px; display: flex; flex-direction: column; gap: 12px; }
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
@@ -63,9 +65,10 @@
 </header>
 <main>
   <div id="mapwrap">
-    <canvas id="map" width="800" height="800"></canvas>
+    <canvas id="map" width="760" height="760" title="Scroll to zoom, drag to pan, double-click to reset the view"></canvas>
     <div id="maprow">
       <label>Layer <select id="layer"></select></label>
+      <span><span id="zoom">1×</span> <button id="resetview">Reset view</button></span>
       <span id="legend"></span>
       <span id="hover"></span>
     </div>
@@ -117,6 +120,7 @@ async function post(body) {
   const j = await r.json();
   if (!r.ok) { alert(j.error || "request failed"); return; }
   status = j; renderStatus();
+  setTimeout(refreshStatus, 150);  // show the effect without waiting for the next poll
 }
 
 function wrapDelta(d) { const w = info.world_size; d = Math.abs(d) % w; return Math.min(d, w - d); }
@@ -146,8 +150,39 @@ function drawTerrain() {
   }
   offCtx.putImageData(img, 0, 0);
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+  const v = viewRect(), c = info.cell_size;
+  ctx.drawImage(off, v.x0 / c, v.y0 / c, v.w / c, v.w / c, 0, 0, canvas.width, canvas.height);
   $("legend").textContent = `${fmt(L.lo, 2)} → ${fmt(L.hi, 2)}`;
+}
+
+// ----- view (zoom and pan) -----
+
+const MAX_ZOOM = 32;
+let view = { z: 1, cx: 0, cy: 0 };  // zoom factor and the world point at the centre of the canvas
+
+function viewRect() { const w = info.world_size / view.z; return { x0: view.cx - w / 2, y0: view.cy - w / 2, w }; }
+
+function clampView() {
+  const half = info.world_size / view.z / 2;
+  view.cx = Math.min(Math.max(view.cx, half), info.world_size - half);
+  view.cy = Math.min(Math.max(view.cy, half), info.world_size - half);
+  $("zoom").textContent = `${view.z < 10 ? view.z.toFixed(1) : view.z.toFixed(0)}×`;
+}
+
+function resetView() { view = { z: 1, cx: info.world_size / 2, cy: info.world_size / 2 }; clampView(); draw(); }
+
+// Fraction of the canvas (0..1) under the pointer, and the world point there.
+function pointerFrac(ev) {
+  const r = canvas.getBoundingClientRect();
+  return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height];
+}
+function toWorld(ev) { const [fx, fy] = pointerFrac(ev), v = viewRect(); return [v.x0 + fx * v.w, v.y0 + fy * v.w]; }
+
+// Match the canvas pixels to its size on screen, so it stays sharp at any size and browser zoom.
+function resizeCanvas() {
+  const size = Math.max(1, Math.round(canvas.clientWidth * (window.devicePixelRatio || 1)));
+  if (canvas.width !== size) { canvas.width = size; canvas.height = size; }
+  draw();
 }
 
 // ----- entities -----
@@ -155,23 +190,27 @@ function drawTerrain() {
 function draw() {
   if (!snap || !info) return;
   drawTerrain();
-  const s = canvas.width / info.world_size;
-  const br = Math.max(3, 5 * s);
+  const v = viewRect(), k = canvas.width / v.w, dpr = window.devicePixelRatio || 1;
+  const inView = (x, y, pad) => x > v.x0 - pad && x < v.x0 + v.w + pad && y > v.y0 - pad && y < v.y0 + v.w + pad;
+  const br = Math.max(3 * dpr, 5 * k);
   ctx.fillStyle = css("--bot");
   for (let i = 0; i < snap.bots.x.length; i++) {
-    ctx.fillRect(snap.bots.x[i] * s - br, snap.bots.y[i] * s - br, 2 * br, 2 * br);
+    const x = snap.bots.x[i], y = snap.bots.y[i];
+    if (inView(x, y, 8)) ctx.fillRect((x - v.x0) * k - br, (y - v.y0) * k - br, 2 * br, 2 * br);
   }
-  const ar = Math.max(2.5, 4 * s), ag = snap.agents;
+  const ar = Math.max(2.5 * dpr, 4 * k), ag = snap.agents;
   const full = info.initial_energy * 2;
   for (let i = 0; i < ag.x.length; i++) {
+    if (!inView(ag.x[i], ag.y[i], 8)) continue;
     const e = Math.max(0, Math.min(1, ag.energy[i] / full));
     ctx.fillStyle = `hsl(${10 + 45 * e}, 95%, ${40 + 30 * e}%)`;
-    ctx.beginPath(); ctx.arc(ag.x[i] * s, ag.y[i] * s, ar, 0, 2 * Math.PI); ctx.fill();
+    ctx.beginPath(); ctx.arc((ag.x[i] - v.x0) * k, (ag.y[i] - v.y0) * k, ar, 0, 2 * Math.PI); ctx.fill();
   }
   if (selected && selected.index >= 0) {
-    ctx.strokeStyle = css("--select"); ctx.lineWidth = 2;
+    ctx.strokeStyle = css("--select"); ctx.lineWidth = 2 * dpr;
     ctx.beginPath();
-    ctx.arc(ag.x[selected.index] * s, ag.y[selected.index] * s, ar + 5, 0, 2 * Math.PI);
+    const i = selected.index;
+    ctx.arc((ag.x[i] - v.x0) * k, (ag.y[i] - v.y0) * k, ar + 5 * dpr, 0, 2 * Math.PI);
     ctx.stroke();
   }
 }
@@ -229,11 +268,9 @@ function renderAgent() {
     <h2 style="margin-top:10px">Last action</h2><div class="bars">${rows}</div>`;
 }
 
-canvas.addEventListener("click", (ev) => {
-  if (!snap || !info) return;
-  const r = canvas.getBoundingClientRect();
-  const wx = (ev.clientX - r.left) / r.width * info.world_size, wy = (ev.clientY - r.top) / r.height * info.world_size;
-  const ag = snap.agents, pick = 12 / r.width * info.world_size;
+function pickAgent(ev) {
+  const [wx, wy] = toWorld(ev), ag = snap.agents;
+  const pick = 12 / canvas.getBoundingClientRect().width * viewRect().w;  // 12 screen pixels
   let best = -1, bestD = Infinity;
   for (let i = 0; i < ag.x.length; i++) {
     const d = Math.hypot(wrapDelta(ag.x[i] - wx), wrapDelta(ag.y[i] - wy));
@@ -241,17 +278,58 @@ canvas.addEventListener("click", (ev) => {
   }
   if (best >= 0 && bestD <= pick) selectAgent(best); else selected = null;
   draw(); renderAgent();
-});
+}
 
-canvas.addEventListener("mousemove", (ev) => {
-  if (!snap || !info) return;
-  const r = canvas.getBoundingClientRect(), L = decodeLayer(layer);
-  const cx = Math.floor((ev.clientX - r.left) / r.width * L.w), cy = Math.floor((ev.clientY - r.top) / r.height * L.h);
+function showHover(ev) {
+  const L = decodeLayer(layer), [wx, wy] = toWorld(ev);
+  const cx = Math.floor(wx / info.cell_size), cy = Math.floor(wy / info.cell_size);
   if (cx < 0 || cy < 0 || cx >= L.w || cy >= L.h) return;
   const v = L.lo + L.q[cy * L.w + cx] / 255 * (L.hi - L.lo);
   $("hover").textContent = `cell (${cx}, ${cy}) ${layer} ≈ ${fmt(v, 3)}`;
+}
+
+// Scroll (or pinch, which browsers send as ctrl+wheel) zooms around the pointer. preventDefault stops
+// the page from scrolling or the browser from zooming the whole page while the pointer is on the map.
+canvas.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  if (!info) return;
+  const [wx, wy] = toWorld(ev), [fx, fy] = pointerFrac(ev);
+  const scale = ev.deltaMode === 1 ? 40 : 1;  // lines to pixels
+  const z = Math.min(MAX_ZOOM, Math.max(1, view.z * Math.exp(-ev.deltaY * scale * (ev.ctrlKey ? 0.01 : 0.002))));
+  const w = info.world_size / z;
+  view = { z, cx: wx - (fx - 0.5) * w, cy: wy - (fy - 0.5) * w };
+  clampView(); draw();
+}, { passive: false });
+
+// Drag to pan; a press that does not move is a click that selects an agent.
+let drag = null;
+canvas.addEventListener("pointerdown", (ev) => {
+  if (!info || ev.button !== 0) return;
+  canvas.setPointerCapture(ev.pointerId);
+  drag = { x: ev.clientX, y: ev.clientY, cx: view.cx, cy: view.cy, moved: false };
 });
-canvas.addEventListener("mouseleave", () => { $("hover").textContent = ""; });
+canvas.addEventListener("pointermove", (ev) => {
+  if (!snap || !info) return;
+  if (drag) {
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; canvas.classList.add("dragging"); }
+    if (drag.moved) {
+      const perPx = viewRect().w / canvas.getBoundingClientRect().width;
+      view.cx = drag.cx - dx * perPx; view.cy = drag.cy - dy * perPx;
+      clampView(); draw();
+    }
+  }
+  showHover(ev);
+});
+canvas.addEventListener("pointerup", (ev) => {
+  if (!drag) return;
+  const clicked = !drag.moved;
+  drag = null; canvas.classList.remove("dragging");
+  if (clicked && snap) pickAgent(ev);
+});
+canvas.addEventListener("pointercancel", () => { drag = null; canvas.classList.remove("dragging"); });
+canvas.addEventListener("dblclick", () => { if (info) resetView(); });
+canvas.addEventListener("pointerleave", () => { $("hover").textContent = ""; });
 
 // ----- side panel -----
 
@@ -322,6 +400,11 @@ async function pollState() {
 }
 
 async function pollStatus() {
+  await refreshStatus();
+  setTimeout(pollStatus, 500);
+}
+
+async function refreshStatus() {
   try {
     status = await (await fetch("/api/status")).json();
     renderStatus();
@@ -333,7 +416,6 @@ async function pollStatus() {
     CHARTS.forEach(([key]) => drawChart(key));
     renderWorld();
   } catch (e) { $("status").textContent = "disconnected"; }
-  setTimeout(pollStatus, 500);
 }
 
 async function init() {
@@ -342,6 +424,9 @@ async function init() {
   for (const n of [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]) $("spt").add(new Option(String(n), String(n)));
   $("seed").value = info.seed;
   setupCharts();
+  resetView();
+  $("resetview").onclick = resetView;
+  new ResizeObserver(resizeCanvas).observe(canvas);
   $("layer").onchange = (e) => { layer = e.target.value; draw(); };
   $("pause").onclick = () => post({ action: status && status.paused ? "resume" : "pause" });
   $("step").onclick = () => post({ action: "step" });

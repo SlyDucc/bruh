@@ -21,7 +21,8 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 ## Prerequisites
 
 - Set up the venv as the `README.md` file shows.
-- Clone and patch JaxLife in `vendor/jaxlife`, and run `scripts/link_jaxlife.sh` once for each venv.
+- Clone JaxLife in `vendor/jaxlife`, and apply both patches in `patches/` as the `README.md` file shows.
+- Run `scripts/link_jaxlife.sh` once for each venv.
 
 ## Steps
 
@@ -33,10 +34,11 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 
 2. Open `http://localhost:8080` in a browser. WSL2 forwards the port to Windows.
 3. Wait for the status to change from `compiling` to `running`. The first compile takes about 45 seconds.
-4. Select a terrain layer in the **Layer** menu. Move the pointer over the map to read the value of a cell.
-5. Click an agent to see its energy, age, and last action. The page follows the agent from tick to tick.
-6. Use **Pause**, **Step**, **Steps/tick**, and **Reset** to control the world. These controls do not compile again.
-7. Press `Ctrl+C` in the terminal to stop the server.
+4. Scroll on the map to zoom, and drag to pan. Double-click the map or click **Reset view** to see the full map.
+5. Select a terrain layer in the **Layer** menu. Move the pointer over the map to read the value of a cell.
+6. Click an agent to see its energy, age, and last action. The page follows the agent from tick to tick.
+7. Use **Pause**, **Step**, **Steps/tick**, and **Reset** to control the world. These controls act within about 8 world steps and do not compile again.
+8. Press `Ctrl+C` in the terminal to stop the server.
 
 ## Options
 
