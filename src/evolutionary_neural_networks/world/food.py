@@ -11,15 +11,7 @@ import jax
 import jax.numpy as jnp
 from world.structs import TerrainState  # JaxLife
 
-# In the food world (MOVE_SPEED 2.0, see FOOD_ONLY_OVERRIDES) crossing one cell costs about 2 energy, so a
-# 32-energy food item is worth many cells of travel. These defaults (for a 64 x 64 map) give food on 6% of
-# cells at the start and one new item per 1,024 cells per step.
-FOOD_DEFAULTS = {
-    "FOOD_INITIAL_CELLS": 256,  # cells with food at the start
-    "FOOD_SPAWN_PER_STEP": 4,  # new food items each step
-    "FOOD_AMOUNT": 32.0,  # energy in one food item
-    "FOOD_MAX_PER_CELL": 64.0,  # a cell holds at most this much
-}
+from evolutionary_neural_networks.world.config import FOOD_DEFAULTS
 
 
 class RandomFood:

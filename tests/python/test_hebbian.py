@@ -81,14 +81,28 @@ def test_more_energy_strengthens_the_inputs_that_were_active() -> None:
     assert np.all(np.asarray(carry2["w1"])[:, food_input] < 0)
 
 
-def test_the_reproduction_cost_is_not_a_learning_signal() -> None:
+def test_a_birth_is_a_reward_and_its_cost_is_not_a_loss() -> None:
+    """After a birth, M = +1 even though the parent lost the birth cost; a failed request is no birth."""
     brain = _brain()
-    g, carry = _genome(brain, b=1.0), brain.initialize_carry(jax.random.PRNGKey(1), (64,))
-    _, carry = brain.apply(g, carry, _obs(brain, 60.0, food_at=(4, 5)))
-    obs = _obs(brain, 30.0)
-    obs = AgentObservation(obs.grid, obs.agents, obs.bots, obs.self.at[4 + 5].set(1.0))  # it asked to reproduce
-    _, after = brain.apply(g, carry, obs)
-    assert not np.any(np.asarray(after["w1"])) and float(after["baseline"]) == float(carry["baseline"])
+    c = brain.config
+    g = _genome(brain, b=1.0)
+
+    def after_request(energy_before):
+        carry = brain.initialize_carry(jax.random.PRNGKey(1), (64,))
+        _, carry = brain.apply(g, carry, _obs(brain, energy_before, food_at=(4, 5)))
+        paid = c["REPRODUCE_COST"] if energy_before >= c["REPRODUCE_THRESHOLD"] else 0.0
+        obs = _obs(brain, energy_before - paid)
+        obs = AgentObservation(obs.grid, obs.agents, obs.bots, obs.self.at[4 + 5].set(1.0))  # it asked to reproduce
+        _, after = brain.apply(g, carry, obs)
+        return carry, after
+
+    food_input = 4 * 9 + 5
+    carry, after = after_request(c["REPRODUCE_THRESHOLD"] + 4.0)
+    w = np.asarray(after["w1"])[:, food_input]
+    np.testing.assert_allclose(w, 0.1 * 1.0 * np.asarray(carry["e1"])[:, food_input], rtol=1e-5)  # eta * M(=1) * e
+    assert np.all(w > 0) and float(after["baseline"]) == float(carry["baseline"])
+    _, failed = after_request(c["REPRODUCE_THRESHOLD"] - 4.0)  # no child, no cost: energy unchanged
+    assert np.all(np.abs(np.asarray(failed["w1"])[:, food_input]) < np.abs(w).min() / 10)
 
 
 def test_node_perturbation_reinforces_the_noise_that_paid() -> None:
@@ -105,7 +119,8 @@ def test_node_perturbation_reinforces_the_noise_that_paid() -> None:
 def _run(shares, steps=60):
     from evolutionary_neural_networks.world import stepper
 
-    world = build_world(food_world_config(num_agents=16, map_size=16, seed=0), food=True, shares=shares)
+    config = food_world_config(food={"FOOD_SPAWN_PER_STEP": 4}, num_agents=16, map_size=16, seed=0)
+    world = build_world(config, food=True, shares=shares)
     ws = stepper.make_init(world)(jax.random.PRNGKey(0))
     return jax.jit(lambda s: jax.lax.fori_loop(0, steps, lambda _, s: world.step(s, None)[0], s))(ws)
 
@@ -119,12 +134,23 @@ def test_hebbian_agents_learn_in_the_world() -> None:
 
 
 def test_every_newborn_starts_from_zero() -> None:
-    """Children and random agents start with zero weights and no energy seen."""
-    a = _run({"hebbian": 1.0}, steps=150).agent_states
-    newborn = np.asarray(a.alive) & (np.asarray(a.age) == 0)
-    carry = a.hidden_state_params["hebbian"]
-    assert newborn.any()
-    assert not np.any(np.asarray(carry["w1"])[newborn]) and not np.any(np.asarray(carry["started"])[newborn])
+    """At every step, children and random agents start with zero weights and no energy seen."""
+    from evolutionary_neural_networks.world import stepper
+
+    food = {"FOOD_SPAWN_PER_STEP": 4, "REPRODUCE_THRESHOLD": 40.0, "REPRODUCE_COST": 36.0}  # births come soon
+    config = food_world_config(food=food, num_agents=16, map_size=16, seed=0)
+    world = build_world(config, food=True, shares={"hebbian": 1.0})
+
+    def body(s, _):
+        s, _ = world.step(s, None)
+        a, carry = s.agent_states, s.agent_states.hidden_state_params["hebbian"]
+        newborn = a.alive & (a.age == 0)
+        w = jnp.abs(carry["w1"]).max(axis=(1, 2)) + carry["started"]
+        return s, (newborn.sum(), jnp.where(newborn, w, 0.0).max())
+
+    ws = stepper.make_init(world)(jax.random.PRNGKey(0))
+    _, (born, worst) = jax.jit(lambda s: jax.lax.scan(body, s, None, 300))(ws)
+    assert int(born.sum()) > 0 and float(worst.max()) == 0.0
 
 
 def test_hebbian_and_lstm_share_a_world() -> None:

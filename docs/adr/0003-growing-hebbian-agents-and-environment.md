@@ -77,7 +77,66 @@ The code has a first Hebbian brain (`brains/hebbian.py`, brain type `hebbian`). 
 - **Start from zero:** Each neuron adds noise to its input. The noise starts the activity, and the B, D, and E terms can change weights while all weights are zero. The noise is different for each neuron, so the hidden neurons do not stay identical.
 - **Global signal:** `M(t) = tanh((dE - baseline) / 8)`, where `dE` is the energy change from the previous step and `baseline` is its running average.
 
+- **Reproduction (since the first results):** An agent can have a child only with at least 96 energy (`REPRODUCE_THRESHOLD`, 3 times the start energy). The parent pays 48 (`REPRODUCE_COST`), and the child starts with 32. So a birth always removes energy from the world. JaxLife's own cost scales with the number of agents, and with few agents a birth made energy. On the step after a birth, `M(t)` is `+1`, the largest value. The birth cost is not a foraging loss, and a birth is the result that evolution rewards.
+
 Stages 2 to 4 (masks with an energy cost, masks that open during life, and new neurons) are not in the code.
+
+#### First results (2026-11-30)
+
+The runs had 64 agents on a 64 by 64 map for 50,000 steps. The scores are food-v1 scores on 32 seeds, 16 agents of each type. These are single runs, so the results are not final.
+
+| Agents | Food in the arena | Skill |
+| :--- | ---: | ---: |
+| Random | 9.2 | 0.000 |
+| Hebbian, not evolved | 11.9 | 0.004 |
+| LSTM, not evolved | 18.2 | 0.015 |
+| Hebbian, evolved alone | 22.2 | 0.025 |
+| LSTM, evolved alone | 25.5 | 0.030 |
+| Hebbian, evolved in the mixed run | 15.9 | 0.011 |
+| Greedy | 616.5 | 1.000 |
+
+- **Learning during life works.** With the learning rate set to zero, the evolved Hebbian agents eat 7.6 food. With learning, they eat 30.2. The difference is 22.6 ± 10.7 (95% interval, 8 agents and 8 seeds, paired). The food for each step alive goes up with age: 0.35 in steps 0 to 25, then 0.72 in steps 50 to 100, then 1.17 after step 100. Agents that live longer can be better from the start, so this increase is only partly caused by learning.
+- **Evolution of the rule helps a little.** Evolved rules eat about twice as much as rules that are not evolved. The evolved Hebbian agents are not better than the evolved LSTM agents.
+- **The mixed population is not a fair test.** The LSTM agents died out by step 512 in both runs. In the first 256 steps the LSTM agents ate more food for each agent (0.20 against 0.10), but the Hebbian agents had 35 times more children. The exploration noise makes the `reproduce` output positive in about half of the steps.
+- **The world does not select for foraging.** In all runs each agent eats about 1.8 to 2.0 energy for each step. That is the food that appears in each step (4 items of 32 energy) divided by 64 agents. The population stays at its limit, so foraging skill decides little.
+- **The fix to `M(t)` (no signal after a reproduce request) has no effect that these runs can measure** (22.2 against 25.5 food, with overlapping intervals).
+- **The arena ends lives early.** Agents other than greedy die after 50 to 63 steps of the 400. This is too short to see much learning during life.
+
+#### Results with scarce food (2026-11-30)
+
+Food changed from 4 to 1 new item for each step (32 energy). Reproduction did not change yet (JaxLife's cost). The runs had 50,000 steps, and the scores use 32 seeds.
+
+| Agents | Food in the arena | Skill |
+| :--- | ---: | ---: |
+| Hebbian alone | 21.2 ± 7.7 | 0.023 |
+| LSTM alone | 16.4 ± 4.2 | 0.015 |
+| LSTM in the mixed run | 28.3 ± 12.1 | 0.031 |
+
+- **No score went up during the runs.** The skill at each snapshot was between 0.005 and 0.09, with no trend.
+- **The mixed run changed direction.** The Hebbian agents died out by step 1,000, and the LSTM agents stayed. In both food settings, the first 1,000 steps decided the result, before evolution had time to act.
+- **Learning during life still helps, but less:** 9.6 ± 6.2 more food than with a zero learning rate (8 agents, 8 seeds).
+- **Reproduction made energy.** The parent paid 32 times the part of the agent slots that were full, about 20 energy with 40 agents. The child started with 32. Each birth added about 12 energy to the world, so the best plan was to reproduce as often as possible. This result caused the change to the reproduction rules (see the stage 1 section).
+
+#### Results with the new reproduction rules (2026-11-30)
+
+The rules: a child needs 96 parent energy, and the parent pays 48 for a child that starts with 32. Food was 1 item for each step. The runs had 50,000 steps.
+
+| Run | Agents (mean) | Births for each step | Age at death | Food in the arena (32 seeds) | Skill |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Hebbian alone | 17 | 0.07 | 250 | 11.4 ± 6.2 | 0.007 |
+| LSTM alone | 23 | 0.10 | 200 | 32.4 ± 9.9 | 0.041 |
+| Mixed (11 Hebbian, 9 LSTM) | 20 | 0.09 | 220 | LSTM 41.6 ± 10.1 | 0.053 |
+
+- **The two brain types now live together** in the mixed run, and neither dies out early. The Hebbian agents eat more food each (1.65 against 1.23 for each step), but fewer of them fit in the world.
+- **The population goes up and down in cycles, and often dies out.** Each run had 25 to 28 chunks of 256 steps with an extinction, until near the end of the run. A cycle takes 2,000 to 3,000 steps:
+  1. While the population is small, food that nobody eats collects on the map.
+  2. A few agents get much energy and have children. In the LSTM run near step 31,000, the population went from 5 to 57 in about 1,000 steps.
+  3. The population eats the collected food faster than new food comes, and most agents die together (57, then 21, 7, and 2).
+  4. Often the last agents die. JaxLife then adds 16 random agents, and the evolved genomes are lost.
+- **So evolution starts again every few thousand steps.** This is a probable cause of the flat scores. The final scores show mostly how long ago the last restart was, not what the brain can learn.
+- **Possible fixes, not made yet:**
+  - More food: slightly more than all 64 agents use when they move at full speed (about 88 energy for each step). The population then cannot eat faster than food comes.
+  - After an extinction, start again from the last evolved agents, not from random agents.
 
 ## Options under consideration
 

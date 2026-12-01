@@ -109,6 +109,20 @@ def jaxlife_config(**overrides) -> dict:
 
 
 # JaxLife settings that switch off everything except moving, eating, reproducing, and living costs.
+# In the food world (MOVE_SPEED 2.0, see FOOD_ONLY_OVERRIDES) crossing one cell costs about 2 energy, so a
+# 32-energy food item is worth many cells of travel. These defaults (for a 64 x 64 map) give food on 6% of
+# cells at the start and one new item per step. Food is scarce: 64 agents eat all of it and the population
+# settles at about 42 (2026-11-30 sweep), so an agent's share of the food decides whether it lives and
+# breeds. With 4 items per step (the default before) the population stayed at its limit of 64 and every
+# agent ate about the same.
+FOOD_DEFAULTS = {
+    "FOOD_INITIAL_CELLS": 256,  # cells with food at the start
+    "FOOD_SPAWN_PER_STEP": 1,  # new food items each step
+    "FOOD_AMOUNT": 32.0,  # energy in one food item
+    "FOOD_MAX_PER_CELL": 64.0,  # a cell holds at most this much
+}
+
+
 FOOD_ONLY_OVERRIDES = {
     # JaxLife moves 0.5 units per step for MOVE_COST 0.5 per axis: about 8 energy to cross one 8-unit cell, so
     # an agent starting with 32 energy starves before it reaches food 3 cells away. Four times the speed at
@@ -128,18 +142,31 @@ FOOD_ONLY_OVERRIDES = {
     "ACT_TERRAIN_PUSH_COST": 0.0,
     "ACT_TERRAIN_MESSSAGE_COST": 0.0,  # sic, JaxLife's key
     "ACT_TERRAIN_REPRODUCE_COST": 0.0,
+    # JaxLife's reproduction cost and threshold scale with the share of filled slots, so with few agents a
+    # birth costs the parent less than the child's start energy: reproduction made energy. The food world
+    # turns that off and uses REPRODUCTION_DEFAULTS instead (world/setup.py, reproduction_rules).
+    "MAX_REPRODUCE_COST": 0.0,
+}
+
+# Reproduction in the food world: an agent can have a child only with at least REPRODUCE_THRESHOLD energy,
+# and it then pays REPRODUCE_COST. The child starts with INITIAL_ENERGY (32), less than the cost, so every
+# birth removes energy from the world; only agents that gather much food can reproduce.
+REPRODUCTION_DEFAULTS = {
+    "REPRODUCE_THRESHOLD": 96.0,
+    "REPRODUCE_COST": 48.0,
 }
 
 
 def food_world_config(food: dict | None = None, **overrides) -> dict:
     """Config for the food-only world: JaxLife defaults, then FOOD_ONLY_OVERRIDES, then the food settings.
 
-    `overrides` are JaxLife option names (as in jaxlife_config); `food` holds FOOD_* keys for RandomFood.
+    `overrides` are JaxLife option names (as in jaxlife_config); `food` holds FOOD_* keys for RandomFood and
+    the REPRODUCE_* keys of REPRODUCTION_DEFAULTS.
     """
-    from evolutionary_neural_networks.world.food import FOOD_DEFAULTS
 
     config = jaxlife_config(**{"num_bots": 0, **overrides})
     config.update(FOOD_ONLY_OVERRIDES)
     config.update(FOOD_DEFAULTS)
+    config.update(REPRODUCTION_DEFAULTS)
     config.update(food or {})
     return config

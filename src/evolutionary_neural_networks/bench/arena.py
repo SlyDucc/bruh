@@ -19,7 +19,8 @@ import numpy as np
 from evolutionary_neural_networks.world.setup import build_world
 
 BENCHMARK = "food-v1"
-# Fixed for food-v1: the same food density and food value as the default food world (FOOD_DEFAULTS), on a
+# Fixed for food-v1: the food density and food value that the food world had when food-v1 was made (4 new items
+# per 4,096 cells per step; the world now has 1, see FOOD_DEFAULTS), on a
 # 32 x 32 map. Change these only together with the benchmark name.
 ARENA = {
     "MAP_SIZE": 32,

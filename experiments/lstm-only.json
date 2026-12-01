@@ -1,0 +1,12 @@
+{
+ "name": "lstm-only",
+ "description": "Control: JaxLife LSTM alone, evolved weights, no learning during life",
+ "options": {
+  "brains": "lstm",
+  "steps": 50000,
+  "snapshot_every": 5000,
+  "num_agents": 64,
+  "map_size": 64,
+  "mem_fraction": 0.25
+ }
+}

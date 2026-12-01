@@ -69,7 +69,7 @@ A snapshot is a pickle file. Load only files that you made.
 The benchmark does these steps:
 
 - It takes up to 16 living agents of each brain type (`--agents-per-type`).
-- It puts each agent alone in a 32 by 32 food arena, with the same food density and food value as the default food world.
+- It puts each agent alone in a 32 by 32 food arena. The food value is the same as in the food world. The arena gets 4 times more new food for each cell than the food world, which was the world default when food-v1 was made.
 - The agent can move and eat. It cannot reproduce.
 - It runs 400 steps (`--steps`) on 32 fixed seeds (`--seeds`). The seeds start at 1,000,000, so they do not overlap the seeds of evolving worlds.
 - It runs three reference brains on the same seeds:

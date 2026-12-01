@@ -25,6 +25,7 @@ def test_food_config_turns_off_extras() -> None:
     c = _config(FOOD_SPAWN_PER_STEP=5)
     assert c["NUM_BOTS"] == 0 and c["BOT_STEP_RATIO"] == 0 and c["HIT_STRENGTH"] == 0.0
     assert c["FOOD_SPAWN_PER_STEP"] == 5 and c["FOOD_AMOUNT"] == 32.0
+    assert _config()["FOOD_SPAWN_PER_STEP"] == 1  # scarce food by default (see FOOD_DEFAULTS)
 
 
 def test_random_food_spawns_and_stays() -> None:
@@ -131,3 +132,58 @@ def test_lazy_random_agents_match_jaxlife(shares, only_reset, min_agents_zero) -
         assert births_a.sum() > 0
     for x, y in zip(jax.tree.leaves(a), jax.tree.leaves(b), strict=True):
         np.testing.assert_array_equal(np.asarray(x), np.asarray(y))
+
+
+class _AlwaysReproduce:
+    """A brain that asks to reproduce every step and does nothing else."""
+
+    def __init__(self, config):
+        self.config = config
+
+    def initialize_carry(self, rng, input_shape):
+        return jnp.zeros((1,))
+
+    def init(self, rng, carry, obs):
+        return {}
+
+    def apply(self, params, carry, obs):
+        from agent_brains.brain import logits_to_actions
+
+        from evolutionary_neural_networks.brains.actions import action_logits_size
+
+        return logits_to_actions(jnp.zeros(action_logits_size(self.config)).at[4].set(1.0), self.config), carry
+
+
+def test_reproduction_needs_high_energy_and_always_costs_energy() -> None:
+    from evolutionary_neural_networks.brains.mixed import MixedBrain
+    from evolutionary_neural_networks.world import stepper
+
+    c = _config()
+    assert c["MAX_REPRODUCE_COST"] == 0.0 and c["REPRODUCE_COST"] > c["INITIAL_ENERGY"]
+    world = build_world(c, food=True, shares={"still": 1.0})
+    world.agent.network = MixedBrain({"always": _AlwaysReproduce(c)}, {"always": 1.0}, FOOD_ONLY_ACTIONS)
+    ws = stepper.make_init(world)(jax.random.PRNGKey(0))
+    a = ws.agent_states
+    n = a.alive.shape[0]
+    rich, poor = c["REPRODUCE_THRESHOLD"] + 4.0, c["REPRODUCE_THRESHOLD"] - 4.0
+    alive = jnp.arange(n) < 2
+    energy = jnp.array([rich, poor] + [0.0] * (n - 2))
+    ws = ws.replace(agent_states=a.replace(alive=alive, energy=energy))
+
+    nxt, m = world.step(ws, None)
+    assert int(m["num_new_childs"]) == 1  # only the agent above the threshold had a child
+    e = np.sort(np.asarray(nxt.agent_states.energy)[np.asarray(nxt.agent_states.alive)])[::-1]
+    life = c["LIFE_COST"]
+    np.testing.assert_allclose(e, [poor - life, rich - c["REPRODUCE_COST"] - life, c["INITIAL_ENERGY"]], rtol=1e-5)
+    assert e.sum() < rich + poor - 2 * life  # the birth removed energy from the world
+
+
+def test_reproduction_rules_refuse_settings_that_make_energy() -> None:
+    from evolutionary_neural_networks.world.setup import reproduction_rules
+
+    class Agent:
+        act = None
+
+    for bad in ({"REPRODUCE_COST": 30.0}, {"REPRODUCE_THRESHOLD": 40.0}, {"MAX_REPRODUCE_COST": 32.0}):
+        with pytest.raises(ValueError):
+            reproduction_rules(Agent(), {**_config(), **bad})

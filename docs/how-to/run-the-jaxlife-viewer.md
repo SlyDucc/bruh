@@ -53,7 +53,8 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 | `--num-agents`, `--num-bots`, `--map-size`, `--seed` | JaxLife defaults | World settings. A change needs a restart. |
 | `--world` | `food` | `food`: food appears at random cells and stays. Agents can only move, eat, and reproduce. `jaxlife`: the original JaxLife world. |
 | `--brains` | `lstm=0.5,mlp=0.5` | Brain types in one population, and their share of agents made from scratch. Types: `lstm`, `mlp`, `hebbian`, `random`, `still`, `greedy`. |
-| `--food-initial`, `--food-spawn`, `--food-amount` | `256`, `4`, `32` | Food cells at the start, new food items in each step, and the energy in one item |
+| `--food-initial`, `--food-spawn`, `--food-amount` | `256`, `1`, `32` | Food cells at the start, new food items in each step, and the energy in one item |
+| `--reproduce-threshold`, `--reproduce-cost` | `96`, `48` | Food world: the energy an agent needs to have a child, and the energy that the parent pays. The cost must be more than the start energy of a child (32). |
 | `--log-dir`, `--no-log` | `runs/viewer-<time>` | Where to write metrics and snapshots, or no logs |
 | `--load` | none | Start from a saved snapshot |
 

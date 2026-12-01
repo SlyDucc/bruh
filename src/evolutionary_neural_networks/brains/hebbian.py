@@ -4,8 +4,10 @@ The genome holds only the learning rule. The weights live in the carry, so every
 with all weights at zero and changes them each step with a three-factor rule:
 
     M(t)   = tanh((dE - baseline) / M_SCALE)          global signal: change in the agent's own energy,
-                                                      minus a running average of that change (0 on the
-                                                      step after a reproduce request, which costs energy)
+                                                      minus a running average of that change
+    M(t)   = REPRODUCE_SIGNAL                         instead, on the step after the agent had a child: the
+                                                      birth cost is not a foraging loss, and a birth is the
+                                                      outcome that evolution rewards
     e_ij  <- trace * e_ij + A_i post_i pre_j + B_i pre_j + C_i post_i + D_i + E_i noise_i pre_j
     w_ij  <- clip((1 - decay) * w_ij + eta * M(t) * e_ij)
 
@@ -39,6 +41,7 @@ W_MAX = 4.0
 ENERGY_SCALE = 5.0  # log energy / this, about 0.7 at the start energy of 32
 # AgentState.to_obs: log energy, log age, x, y, then last_action (Action.to_repr), whose index 5 is reproduce.
 REPRODUCED = 4 + 5
+REPRODUCE_SIGNAL = 1.0  # M(t) after a birth: the largest value the energy signal can reach
 
 
 def _layer_genome(rng, n_out: int) -> dict:
@@ -96,6 +99,14 @@ class HebbianBrain:
         k1, k2 = jax.random.split(rng)
         return {"l1": _layer_genome(k1, self.hidden), "l2": _layer_genome(k2, self.n_out)}
 
+    def birth_possible(self, energy) -> jnp.ndarray:
+        """Whether a reproduce request with this energy gives a child (world/setup.py, reproduction_rules).
+
+        Worlds without REPRODUCE_THRESHOLD (JaxLife's own rules, older snapshots) count every request.
+        """
+        threshold = self.config.get("REPRODUCE_THRESHOLD")
+        return jnp.asarray(True) if threshold is None else energy >= threshold
+
     def inputs(self, obs) -> jnp.ndarray:
         food = food_grid(obs, self.config).reshape(-1) / self.food_max
         return jnp.concatenate([food, obs.self[:1] / ENERGY_SCALE, jnp.ones((1,))])
@@ -104,14 +115,16 @@ class HebbianBrain:
         abcde1, eta1, trace1, decay1, noise1 = _rule(genome["l1"])
         abcde2, eta2, trace2, decay2, noise2 = _rule(genome["l2"])
 
-        # 1. The global signal: what the previous action did to this agent's energy. A reproduce request costs
-        #    the parent 16 to 32 energy, more than any step of eating gains; that drop is not a foraging
-        #    result, so M is 0 on that step and the baseline does not change.
+        # 1. The global signal: what the previous action did to this agent's energy, or a birth. A birth costs
+        #    the parent much energy; that drop is not a foraging loss, so the step after a birth gets
+        #    REPRODUCE_SIGNAL and the baseline does not change.
         energy = jnp.exp(obs.self[0])
-        valid = carry["started"] * (obs.self[REPRODUCED] <= 0.5)
         d_energy = energy - carry["last_energy"]
-        m = jnp.tanh((d_energy - carry["baseline"]) / M_SCALE) * valid
-        baseline = carry["baseline"] + BASELINE_RATE * (d_energy - carry["baseline"]) * valid
+        born = (obs.self[REPRODUCED] > 0.5) & self.birth_possible(carry["last_energy"])
+        m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh((d_energy - carry["baseline"]) / M_SCALE))
+        m = m * carry["started"]
+        keep = carry["started"] * (1.0 - born)
+        baseline = carry["baseline"] + BASELINE_RATE * (d_energy - carry["baseline"]) * keep
 
         # 2. Learn from it with the traces of the earlier steps.
         w1 = jnp.clip((1.0 - decay1) * carry["w1"] + eta1 * m * carry["e1"], -W_MAX, W_MAX)

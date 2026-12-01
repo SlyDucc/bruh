@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 
-from evolutionary_neural_networks.world.config import DEFAULTS
+from evolutionary_neural_networks.world.config import DEFAULTS, FOOD_DEFAULTS, REPRODUCTION_DEFAULTS
 
 JAXLIFE_OPTIONS = ("seed", "num_agents", "num_bots", "map_size", "cell_size", "hsize", "brain", "terrain_init")
 DEFAULT_FOOD_BRAINS = "lstm=0.5,mlp=0.5"
@@ -40,9 +40,23 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--load", default=None, help="start from a saved snapshot (.pkl); its config replaces the world options"
     )
-    p.add_argument("--food-initial", type=int, default=256, help="cells with food at the start")
-    p.add_argument("--food-spawn", type=int, default=4, help="new food items per step")
-    p.add_argument("--food-amount", type=float, default=32.0, help="energy in one food item")
+    food = FOOD_DEFAULTS
+    p.add_argument("--food-initial", type=int, default=food["FOOD_INITIAL_CELLS"], help="cells with food at the start")
+    p.add_argument("--food-spawn", type=int, default=food["FOOD_SPAWN_PER_STEP"], help="new food items per step")
+    p.add_argument("--food-amount", type=float, default=food["FOOD_AMOUNT"], help="energy in one food item")
+    rules = REPRODUCTION_DEFAULTS
+    p.add_argument(
+        "--reproduce-threshold",
+        type=float,
+        default=rules["REPRODUCE_THRESHOLD"],
+        help="food world: energy an agent needs to have a child",
+    )
+    p.add_argument(
+        "--reproduce-cost",
+        type=float,
+        default=rules["REPRODUCE_COST"],
+        help="food world: energy the parent pays for a child (more than the child's start energy of 32)",
+    )
     for name in JAXLIFE_OPTIONS:
         default = DEFAULTS[name]
         p.add_argument("--" + name.replace("_", "-"), type=type(default), default=default)
@@ -80,6 +94,8 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
             "FOOD_INITIAL_CELLS": args.food_initial,
             "FOOD_SPAWN_PER_STEP": args.food_spawn,
             "FOOD_AMOUNT": args.food_amount,
+            "REPRODUCE_THRESHOLD": args.reproduce_threshold,
+            "REPRODUCE_COST": args.reproduce_cost,
         }
         config = food_world_config(food=food_settings, **overrides)
     else:

@@ -76,6 +76,36 @@ def random_agents_only_when_used(agent, config: dict) -> None:
     agent.reproduce = reproduce_lazy
 
 
+def reproduction_rules(agent, config: dict) -> None:
+    """Wraps agent.act so reproduction needs REPRODUCE_THRESHOLD energy and costs the parent REPRODUCE_COST.
+
+    JaxLife's own cost and threshold are off in the food world (MAX_REPRODUCE_COST 0), so its act lets every
+    living agent that asks reproduce, for free. This keeps a request only when the parent's energy at the
+    start of the step is at least the threshold, and takes the cost from the parent. The child starts with
+    INITIAL_ENERGY, which must be less than the cost, so a birth never adds energy to the world.
+
+    The parent pays even if no free slot is left for the child (as in JaxLife).
+    """
+    threshold, cost, child = config["REPRODUCE_THRESHOLD"], config["REPRODUCE_COST"], config["INITIAL_ENERGY"]
+    if not cost > child:
+        raise ValueError(f"REPRODUCE_COST ({cost}) must be more than the child's INITIAL_ENERGY ({child})")
+    if not threshold >= cost:
+        raise ValueError(f"REPRODUCE_THRESHOLD ({threshold}) must be at least REPRODUCE_COST ({cost})")
+    if config.get("MAX_REPRODUCE_COST", 0.0) != 0.0:
+        raise ValueError("set MAX_REPRODUCE_COST to 0: JaxLife's own reproduction cost would be charged too")
+    act = agent.act
+
+    def act_with_rules(own_state, own_idx, world_state):
+        diff, hidden, reproduce, action, energy_cost, eat_gain = act(own_state, own_idx, world_state)
+        born = jnp.logical_and(jnp.asarray(reproduce) > 0, own_state.energy >= threshold)
+        agents = diff.agent_states
+        diff = diff.replace(agent_states=agents.replace(energy=agents.energy.at[own_idx].add(-cost * born)))
+        born = born.astype(jnp.asarray(reproduce).dtype)
+        return diff, hidden, born, action, energy_cost + cost * born, eat_gain
+
+    agent.act = act_with_rules
+
+
 def build_world(
     config: dict,
     *,
@@ -93,6 +123,8 @@ def build_world(
 
     world = World(config)
     random_agents_only_when_used(world.agent, config)
+    if "REPRODUCE_THRESHOLD" in config:  # the food world; older snapshots keep JaxLife's rules
+        reproduction_rules(world.agent, config)
     if food:
         world.terrain.terrain = RandomFood(config)
         shares = shares or {"lstm": 1.0}  # the food-only action mask lives in MixedBrain
