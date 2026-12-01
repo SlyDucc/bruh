@@ -519,6 +519,19 @@ Baseline scores on 32 seeds `0..31` (top 8 genomes for evolved checkpoints):
   - `runs/es-cuerand-from-patch1-20261201-1645` (from `best-patch-fresh-600`): **26.8** food (0.2% share, rank0 33.6) vs **13.4** learning off.
   - Both stayed flat for all 600 generations, far under blind `greedy` (132.3) and `forager` (1,318.9). Across all eight rule-flip and cue searches (`cue-v1`, `flip-v1`, `cue-64`, `flip-64`, and `cue-rand-v1`), the current `HebbianBrain` and arena ES did not evolve online rule association.
 
+### One-bite cue-learning diagnosis (2026-12-01)
+
+`experiments/diagnose_one_bite.py` and `experiments/diagnose_arena_cue.py` isolated why `HebbianBrain` and arena ES stalled on all cue arenas.
+
+1. **The 3-factor rule and arena ES bind colour to reward in isolation.** On a 2-choice 1-bite task (chance 0.50), unmodified `HebbianBrain` reached **0.911** (`0.833` pre-flip, `0.989` post-flip). Learning off scored `0.500`. That run used fixed `+1/-1`, 4 travel steps, and full poison. Zeroing negative travel `M(t)` raised it to **0.999**. On random colours (`[-1, -0.25] U [0.25, 1]`), unmodified `HebbianBrain` reached **0.940** (0 travel) and **0.998** (4 travel, `0.487` off). Arena truncation ES (`32` of `256`, `8` seeds, mutation 0.03) also solved it from scratch (`0.711` pre, `0.687` post, `0.501` off). Adding `d_energy` and `last_action` inputs or raising seeds to 64 showed no missing synthetic capability.
+2. **Why the real 2D arena breaks it (three causes):**
+   - **Spatial non-sharing and motor credit mismatch:** `w1` has 81 separate pixel weights, and `w2` has separate rows for `x_move`, `y_move`, and `eat`. A single bite at `(0, 0)` cannot update the other 80 visual cells or idle movement axes.
+   - **Negative `M(t)` travel erosion:** `baseline` starts at `-LIFE_COST` (`-0.25`) and rises after eating (`+0.26`). Normal walking (`dE` around `-0.6`) then drives `M(t) < 0` on every step, eroding plastic steering weights (`w2[my, 1]` fell from `+1.74` to `+0.46` in 15 steps) and cross-wiring `w2[eat, x_grad]`.
+   - **Static single-polarity local optimum:** even with 5 fixed spatial features and OpenAI-ES on real `cue-v1`, all four arms chose static `+1` chasing. They scored 194 to 229 food (`h2` near 0). Changing fitness to `mean(log1p(food))` still hit the same ridge (265 to 302 on `+1`, 0.5 on `-1`). Even forcing `min(pos, neg) + 0.5 * h2` on `cue-mild-v1` kept all three arms at 20.9 to 35.2 food (`h2` 0.0 to 1.9).
+3. **Minimal proposed brain change — a weight-shared plastic cell-valence receptor:** apply a shared 6-weight receptor (`v(cell) = tanh(phi(colour) @ w_val)` over 6 RBFs) to all 81 cells before `w1`. Update `w_val` locally from 3-factor `M(t)` at the center cell when eating, with homeostatic decay toward `w_val_0`.
+   - **Proof of concept (`experiments/diagnose_arena_cue.py --mode valence`):** the test prepended this 6-weight receptor to unmodified `runs/best-es-fresh-810/genomes.npz` (zero retraining, 32 seeds). `cue-mild-v1` jumped to **452.8** ON (`228.5 -> 224.4` across the step-200 swap) vs **63.9** OFF. `cue-rand-v1` jumped to **558.5** ON vs **71.1** OFF, and `cue-rand-64` jumped to **429.5** ON vs **74.2** OFF. `cue-v1` rose to **115.6** ON vs **28.4** OFF. With clean spatial steering, it reached **707.6** on `cue-rand-v1` and **613.9** on `cue-rand-64` (vs 173.0 and 183.6 OFF).
+   - **Next:** if approved, evolve `w_val_0`, `eta_val`, `decay_val`, and `abcde_val` inside `HebbianBrain`. Keep the 83-input downstream shape, and default older genomes to identity pass-through.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.
