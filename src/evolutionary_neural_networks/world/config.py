@@ -164,6 +164,7 @@ REPRODUCTION_DEFAULTS = {
     # agents (JaxLife's way, which loses the evolved genomes). Configs without this key (older snapshots) use
     # "random" (world/setup.py).
     "RESEED": "evolved",
+    "RESEED_PARENTS": 4,  # with "evolved": the longest-lived dead agents that the refilled agents descend from
 }
 
 

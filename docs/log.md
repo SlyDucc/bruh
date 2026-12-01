@@ -42,3 +42,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added inherited starting weights to the Hebbian genome. Older genomes get zero starting weights and act as before. See ADR `0003`, "Inherited starting weights".
 - Added proposed ADR `0004`: predictive coding as a dense, local learning signal for the Hebbian brain, after the runs with inherited starting weights.
 - Recorded lessons from studies of evolved plasticity (scime atlas) in ADR `0003`. The plan: a frozen-plasticity score, direct selection in the arena, an Oja term, and worlds that change during a life. Added homeostasis to ADR `0004`. Added 8 papers to the reference list.
+- Fixed two faults in the restarts after an extinction. The ranking kept agents from long ago, so evolution stopped. Then all agents of a generation were parents, so there was no selection. Now the 4 agents that lived longest since the last refill are the parents (`--reseed-parents`).

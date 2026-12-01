@@ -28,6 +28,7 @@ WORLD_RULE_KEYS = {
     "reproduce_threshold": "REPRODUCE_THRESHOLD",
     "reproduce_cost": "REPRODUCE_COST",
     "reseed": "RESEED",
+    "reseed_parents": "RESEED_PARENTS",
 }
 
 
@@ -114,6 +115,13 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         help="food world: after an extinction, add children of the longest-lived dead agents (evolved) or new "
         "random agents (random)",
     )
+    p.add_argument(
+        "--reseed-parents",
+        action=_RuleOption,
+        type=int,
+        default=rules["RESEED_PARENTS"],
+        help="food world, --reseed evolved: how many of the longest-lived dead agents are parents of the new agents",
+    )
     for name in JAXLIFE_OPTIONS:
         default = DEFAULTS[name]
         p.add_argument("--" + name.replace("_", "-"), type=type(default), default=default)
@@ -126,6 +134,8 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
 
     if not 0.0 <= args.food_decay < 1.0:
         raise ValueError("--food-decay must be from 0 to less than 1")
+    if args.reseed_parents < 1:
+        raise ValueError("--reseed-parents must be at least 1")
     overrides = {k: getattr(args, k) for k in JAXLIFE_OPTIONS}
     food = args.world == "food"
     brains = args.brains or (DEFAULT_FOOD_BRAINS if food else None)
@@ -162,6 +172,7 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
             "REPRODUCE_THRESHOLD": args.reproduce_threshold,
             "REPRODUCE_COST": args.reproduce_cost,
             "RESEED": args.reseed,
+            "RESEED_PARENTS": args.reseed_parents,
         }
         config = food_world_config(food=food_settings, **overrides)
     else:

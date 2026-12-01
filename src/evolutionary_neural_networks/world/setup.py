@@ -43,12 +43,15 @@ def reseed_from_longest_lived(agent, config: dict):
     """A replacement for JaxLife's random agents after an extinction: children of the longest-lived dead agents.
 
     A dead agent keeps its genome and its age at death in its slot until a new agent takes the slot, so at an
-    extinction the slots hold the last agents' genomes. The MIN_AGENTS slots with the highest age each give a
-    mutated child (the same mutation as a birth) at a random place with INITIAL_ENERGY. Evolution then goes on
-    from the best recent survivors, not from scratch. Same signature as Agent.reproduce; slot i of the result
-    is a child of the i-th longest-lived agent, repeated if more slots are filled than MIN_AGENTS.
+    extinction the slots hold the last agents' genomes. The RESEED_PARENTS slots with the highest age (at most
+    MIN_AGENTS) are the parents, and each gives mutated children (the same mutation as a birth) at random places
+    with INITIAL_ENERGY. Evolution then goes on from the best recent survivors, not from scratch. Same signature
+    as Agent.reproduce; slot i of the result is a child of the (i mod parents)-th longest-lived agent.
+
+    The parents must be fewer than the agents of one generation. In a world with no births, a generation is the
+    MIN_AGENTS refilled agents, and picking all of them would be no selection: the genomes only drift.
     """
-    k = max(int(config["MIN_AGENTS"]), 1)
+    k = max(min(int(config.get("RESEED_PARENTS", 4)), int(config["MIN_AGENTS"])), 1)
     size = config["MAP_SIZE"] * config["CELL_SIZE"]
 
     def reseed(rng, parent_idxs, world_state):

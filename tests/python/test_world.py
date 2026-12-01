@@ -225,9 +225,11 @@ def test_reproduction_rules_refuse_settings_that_make_energy() -> None:
             reproduction_rules(Agent(), {**_config(), **bad})
 
 
-def _after_extinction(reseed):
+def _after_extinction(reseed, parents=None):
     """Kills every agent (slot i dies at age i) and steps once; returns (old state, new state)."""
     food = {"FOOD_SPAWN_PER_STEP": 4} if reseed is None else {"FOOD_SPAWN_PER_STEP": 4, "RESEED": reseed}
+    if parents is not None:
+        food["RESEED_PARENTS"] = parents
     config = food_world_config(food=food, num_agents=16, map_size=16, seed=0)
     if reseed is None:
         del config["RESEED"]  # an older config
@@ -259,6 +261,15 @@ def test_extinction_reseeds_from_the_longest_lived() -> None:
     assert {p for p, _ in parents} == longest  # one child of each of the k longest-lived agents
     assert all(d < 10 * config["MUTATION_STD"] for _, d in parents)  # mutated copies, not new genomes
     assert np.all(np.asarray(new.energy)[alive] == config["INITIAL_ENERGY"]) and np.all(np.asarray(new.age)[alive] == 0)
+
+
+def test_extinction_reseeds_from_only_the_best_parents() -> None:
+    """With RESEED_PARENTS 2, the refilled agents descend from the 2 longest-lived agents only."""
+    config, old, new = _after_extinction("evolved", parents=2)
+    alive = np.flatnonzero(np.asarray(new.alive))
+    n = old.alive.shape[0]
+    assert len(alive) == config["MIN_AGENTS"] > 2
+    assert {_nearest_parent(old, new, i)[0] for i in alive} == {n - 1, n - 2}
 
 
 @pytest.mark.parametrize("reseed", ["random", None])
