@@ -31,7 +31,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--benchmark",
         default="food-v1",
-        help="the arena for training and scoring: food-v1, patch-v1/v2, or water-v1/v2",
+        help="arena: food-v1, patch-v1/v2, water-v1/v2, cue-v1 (food/poison reversal), or flip-v1 (motor axis flip)",
     )
     p.add_argument("--population", type=int, default=256, help="genomes in each generation")
     p.add_argument("--elites", type=int, default=32, help="best genomes kept unchanged as the parents")
@@ -144,13 +144,14 @@ def _fmt(v: float | None) -> str:
     return f"{v:.3f}" if v is not None else "n/a"
 
 
-def _ref_food(arena, seeds: list[int], batch: int) -> tuple[float, float]:
+def _ref_food(arena, seeds: list[int], batch: int) -> dict[str, float]:
     import jax
 
+    names = ("random", "greedy", "forager")
     template = arena.template(jax.random.PRNGKey(0))
-    ref_genomes = [arena.genome(ref, template) for ref in ("random", "greedy")]
-    food = arena.run(ref_genomes, seeds, batch=batch).food.reshape(2, len(seeds))
-    return float(food[0].mean()), float(food[1].mean())
+    ref_genomes = [arena.genome(ref, template) for ref in names]
+    food = arena.run(ref_genomes, seeds, batch=batch).food.reshape(len(names), len(seeds))
+    return {n: float(food[i].mean()) for i, n in enumerate(names)}
 
 
 def main(argv=None) -> int:
@@ -169,7 +170,7 @@ def main(argv=None) -> int:
     import jax
 
     from evolutionary_neural_networks import snapshot
-    from evolutionary_neural_networks.bench.arena import BENCHMARKS, SEED_OFFSET
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS, SEED_OFFSET, food_spawned
     from evolutionary_neural_networks.bench.score import Scorer
     from evolutionary_neural_networks.brains.hebbian import learning_off
     from evolutionary_neural_networks.es.search import VAL_SEED_START, ArenaSearch, take, train_seeds
@@ -195,9 +196,14 @@ def main(argv=None) -> int:
     val_seeds = list(range(VAL_SEED_START, VAL_SEED_START + args.bench_seeds))
     bench_seeds = list(range(args.bench_seeds))
     scorer = Scorer(config, (args.brain,), seeds=args.bench_seeds, steps=args.steps, benchmark=args.benchmark)
-    rand_val, greedy_val = _ref_food(scorer.arena, val_seeds, scorer.batch)
-    print(f"{args.population} {args.brain} genomes ({source}), {args.elites} elites, {args.seeds} seeds, "
-          f"mutation {args.mut_std}; {args.benchmark} val random {rand_val:.1f}, greedy {greedy_val:.1f}")  # fmt: skip
+    spawned = food_spawned(scorer.arena.config, args.steps)
+    refs_val = _ref_food(scorer.arena, val_seeds, scorer.batch)
+    rand_val, greedy_val, forager_val = refs_val["random"], refs_val["greedy"], refs_val["forager"]
+    print(
+        f"{args.population} {args.brain} genomes ({source}), {args.elites} elites, {args.seeds} seeds, "
+        f"mutation {args.mut_std}; {args.benchmark} val random {rand_val:.1f}, "
+        f"forager {forager_val:.1f} ({100.0 * forager_val / spawned:.1f}%)"
+    )
 
     t0 = time.perf_counter()
     first, next_seed = resume_state(args)
@@ -215,19 +221,30 @@ def main(argv=None) -> int:
             if (gen + 1) % args.bench_every == 0 or last:
                 top = take(pop, g.order[: args.bench_top])
                 food = search.food(top, val_seeds).mean(axis=1)
-                skill = _skill(food, rand_val, greedy_val)
+                share = food / spawned if spawned > 0 else np.zeros_like(food)
+                skill = _skill(food, rand_val, greedy_val)  # deprecated greedy-normalized score
                 row.update(
+                    food_rank0=float(food[0]),
+                    food_best=float(food.max()),
+                    food_top=float(food.mean()),
+                    share_rank0=float(share[0]),
+                    share_top=float(share.mean()),
+                    val_forager=forager_val,
                     skill_rank0=_finite(skill[0]),
                     skill_best=_finite(skill.max()),
                     skill_top=_finite(skill.mean()),
-                    food_top=float(food.mean()),
                 )
                 if args.brain == "hebbian":  # the same genomes with all learning off: what learning adds
-                    frozen = _skill(search.food(learning_off(top), val_seeds).mean(axis=1), rand_val, greedy_val)
-                    row["skill_top_learning_off"] = _finite(frozen.mean())
+                    f_off = search.food(learning_off(top), val_seeds).mean(axis=1)
+                    row["food_top_learning_off"] = float(f_off.mean())
+                    row["share_top_learning_off"] = float(f_off.mean() / spawned) if spawned > 0 else 0.0
+                    row["skill_top_learning_off"] = _finite(_skill(f_off, rand_val, greedy_val).mean())
                 elites = take(pop, g.order[: args.elites])
                 agents = [{"rank": i, "fitness": float(fit[i])} for i in range(args.elites)]
-                for i, s in enumerate(skill):
+                for i, (fv, sh, s) in enumerate(zip(food, share, skill, strict=True)):
+                    agents[i]["val_food"] = float(fv)
+                    agents[i]["food"] = float(fv)
+                    agents[i]["food_share"] = float(sh)
                     agents[i]["val_skill"] = _finite(s)
                     agents[i]["skill"] = _finite(s)
                 genome = {"type": np.zeros(args.elites, np.int32), "params": {args.brain: elites}}
@@ -236,43 +253,63 @@ def main(argv=None) -> int:
                     "generation": gen,
                     "next_train_seed": next_seed,
                     "benchmark": args.benchmark,
+                    "food_spawned": spawned,
                     "val_seeds": [SEED_OFFSET + s for s in val_seeds],
+                    "val_references": refs_val,
                 }
-                off = f", learning off {_fmt(row['skill_top_learning_off'])}" if "skill_top_learning_off" in row else ""
+                off = (
+                    f", off {row['food_top_learning_off']:.1f} ({100.0 * row['share_top_learning_off']:.1f}%)"
+                    if "food_top_learning_off" in row
+                    else ""
+                )
                 print(
-                    f"gen {gen + 1}: fitness best {fit[0]:.1f}, elites {row['fitness_elites']:.1f}, "
-                    f"mean {row['fitness_mean']:.1f}; {args.benchmark} val rank0 {_fmt(row['skill_rank0'])}, "
-                    f"best {_fmt(row['skill_best'])}, top {args.bench_top} {_fmt(row['skill_top'])}"
-                    f"{off} ({row['sec']:.0f} s)",
+                    f"gen {gen + 1}: fit best {fit[0]:.1f}, mean {row['fitness_mean']:.1f}; "
+                    f"{args.benchmark} val rank0 {row['food_rank0']:.1f} ({100.0 * row['share_rank0']:.1f}%), "
+                    f"top {args.bench_top} {row['food_top']:.1f} ({100.0 * row['share_top']:.1f}%)"
+                    f"{off} | forager {forager_val:.1f} ({row['sec']:.0f} s)",
                     flush=True,
                 )
                 if last:
                     # Score the held-out benchmark seeds 0..bench_seeds-1 once at the end of the search.
-                    rand_b, greedy_b = _ref_food(scorer.arena, bench_seeds, scorer.batch)
+                    refs_b = _ref_food(scorer.arena, bench_seeds, scorer.batch)
+                    rand_b, greedy_b, forager_b = refs_b["random"], refs_b["greedy"], refs_b["forager"]
                     b_food = search.food(top, bench_seeds).mean(axis=1)
+                    b_share = b_food / spawned if spawned > 0 else np.zeros_like(b_food)
                     b_skill = _skill(b_food, rand_b, greedy_b)
                     row.update(
+                        bench_food_rank0=float(b_food[0]),
+                        bench_food_best=float(b_food.max()),
+                        bench_food_top=float(b_food.mean()),
+                        bench_share_rank0=float(b_share[0]),
+                        bench_share_top=float(b_share.mean()),
+                        bench_forager=forager_b,
                         bench_skill_rank0=_finite(b_skill[0]),
                         bench_skill_best=_finite(b_skill.max()),
                         bench_skill_top=_finite(b_skill.mean()),
-                        bench_food_top=float(b_food.mean()),
                     )
                     if args.brain == "hebbian":
-                        b_frozen = _skill(search.food(learning_off(top), bench_seeds).mean(axis=1), rand_b, greedy_b)
-                        row["bench_skill_top_learning_off"] = _finite(b_frozen.mean())
-                    for i, s in enumerate(b_skill):
+                        bf_off = search.food(learning_off(top), bench_seeds).mean(axis=1)
+                        row["bench_food_top_learning_off"] = float(bf_off.mean())
+                        row["bench_share_top_learning_off"] = float(bf_off.mean() / spawned) if spawned > 0 else 0.0
+                        row["bench_skill_top_learning_off"] = _finite(_skill(bf_off, rand_b, greedy_b).mean())
+                    for i, (fv, sh, s) in enumerate(zip(b_food, b_share, b_skill, strict=True)):
+                        agents[i]["food"] = float(fv)
+                        agents[i]["food_share"] = float(sh)
                         agents[i]["skill"] = _finite(s)
                     meta["seeds"] = [SEED_OFFSET + s for s in bench_seeds]
+                    meta["references"] = refs_b
                     b_off = (
-                        f", learning off {_fmt(row['bench_skill_top_learning_off'])}"
-                        if "bench_skill_top_learning_off" in row
+                        f", off {row['bench_food_top_learning_off']:.1f} "
+                        f"({100.0 * row['bench_share_top_learning_off']:.1f}%)"
+                        if "bench_food_top_learning_off" in row
                         else ""
                     )
                     print(
                         f"final {args.benchmark} (held-out seeds 0..{args.bench_seeds - 1}; random {rand_b:.1f}, "
-                        f"greedy {greedy_b:.1f}): rank0 {_fmt(row['bench_skill_rank0'])}, "
-                        f"best {_fmt(row['bench_skill_best'])}, top {args.bench_top} "
-                        f"{_fmt(row['bench_skill_top'])}{b_off}",
+                        f"forager {forager_b:.1f} [{100.0 * forager_b / spawned:.1f}%]): "
+                        f"rank0 {row['bench_food_rank0']:.1f} ({100.0 * row['bench_share_rank0']:.1f}%), "
+                        f"top {args.bench_top} {row['bench_food_top']:.1f} ({100.0 * row['bench_share_top']:.1f}%)"
+                        f"{b_off}",
                         flush=True,
                     )
                 snapshot.save_genomes(out / "genomes.npz", config, [args.brain], genome, agents, meta=meta)

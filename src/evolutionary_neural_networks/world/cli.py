@@ -31,6 +31,11 @@ WORLD_RULE_KEYS = {
     "food_patch_min_distance": "FOOD_PATCH_MIN_DISTANCE",
     "water_bodies": "WATER_BODIES",
     "water_radius": "WATER_RADIUS",
+    "food_cues": "FOOD_CUES",
+    "food_cue_flip_every": "FOOD_CUE_FLIP_EVERY",
+    "food_poison_ratio": "FOOD_POISON_RATIO",
+    "motor_flip": "MOTOR_FLIP",
+    "motor_flip_every": "MOTOR_FLIP_EVERY",
     "reproduce_threshold": "REPRODUCE_THRESHOLD",
     "reproduce_cost": "REPRODUCE_COST",
     "reseed": "RESEED",
@@ -40,6 +45,15 @@ WORLD_RULE_KEYS = {
 
 class _RuleOption(argparse._StoreAction):
     """Stores the value and remembers that it was given, so --load can apply it over the snapshot's config."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        super().__call__(parser, namespace, values, option_string)
+        given = set(getattr(namespace, "given_rules", None) or ())
+        namespace.given_rules = given | {self.dest}
+
+
+class _FlagRuleOption(argparse._StoreTrueAction):
+    """Stores True and remembers that it was given, so --load can turn a rule on."""
 
     def __call__(self, parser, namespace, values, option_string=None):
         super().__call__(parser, namespace, values, option_string)
@@ -140,6 +154,39 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         default=food["WATER_RADIUS"],
         help="with --water-bodies: the mean radius of a lake, in cells",
     )
+    p.add_argument(
+        "--food-cues",
+        action=_FlagRuleOption,
+        default=food["FOOD_CUES"],
+        help="two item types (+1 and -1 in Hebbian view); one is food and one is poison",
+    )
+    p.add_argument(
+        "--food-cue-flip-every",
+        action=_RuleOption,
+        type=float,
+        default=food["FOOD_CUE_FLIP_EVERY"],
+        help="with --food-cues: swap food and poison every this many steps (0: never)",
+    )
+    p.add_argument(
+        "--food-poison-ratio",
+        action=_RuleOption,
+        type=float,
+        default=food["FOOD_POISON_RATIO"],
+        help="with --food-cues: energy lost per unit of poison eaten, as a multiple of eat_gain",
+    )
+    p.add_argument(
+        "--motor-flip",
+        action=_FlagRuleOption,
+        default=food["MOTOR_FLIP"],
+        help="multiply movement (x, y) by per-episode random signs in {-1, +1}^2",
+    )
+    p.add_argument(
+        "--motor-flip-every",
+        action=_RuleOption,
+        type=float,
+        default=food["MOTOR_FLIP_EVERY"],
+        help="with --motor-flip: negate both movement axes every this many steps (0: never)",
+    )
     rules = REPRODUCTION_DEFAULTS
     p.add_argument(
         "--reproduce-threshold",
@@ -223,6 +270,11 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
             "FOOD_PATCH_MIN_DISTANCE": args.food_patch_min_distance,
             "WATER_BODIES": args.water_bodies,
             "WATER_RADIUS": args.water_radius,
+            "FOOD_CUES": args.food_cues,
+            "FOOD_CUE_FLIP_EVERY": args.food_cue_flip_every,
+            "FOOD_POISON_RATIO": args.food_poison_ratio,
+            "MOTOR_FLIP": args.motor_flip,
+            "MOTOR_FLIP_EVERY": args.motor_flip_every,
             "REPRODUCE_THRESHOLD": args.reproduce_threshold,
             "REPRODUCE_COST": args.reproduce_cost,
             "RESEED": args.reseed,

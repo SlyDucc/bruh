@@ -67,6 +67,13 @@ def water_grid(obs, config: dict) -> jnp.ndarray:
     return (move_cost >= WATER_MOVE_COST).astype(jnp.float32)
 
 
+def cue_grid(obs, config: dict) -> jnp.ndarray:
+    """+1 for Type A (energy_gain ~ 1), -1 for Type B (energy_gain ~ 2), 0 for empty, as [dy, dx]."""
+    side = 2 * config["TERRAIN_VIEW_RANGE"] + 1
+    eg = obs.grid.reshape(side, TERRAIN_FIELDS, side)[:, 3, :]
+    return jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
+
+
 class GreedyBrain(_NoParams):
     def apply(self, params, carry, obs):
         r, cell = self.config["TERRAIN_VIEW_RANGE"], self.config["CELL_SIZE"]
@@ -86,3 +93,137 @@ class GreedyBrain(_NoParams):
         logits = logits.at[1].set(jnp.where(has_food, jnp.clip((target_y - py) / 2.0, -1.0, 1.0), 0.0))
         logits = logits.at[3].set(1.0)  # always eat; eating costs nothing in JaxLife
         return logits_to_actions(logits, self.config), carry
+
+
+class ForagerBrain(_NoParams):
+    """Stronger scripted reference: chases rich visible food, sweeps when empty, slides around water, adapts to flips.
+
+    - Scores visible edible food by `food / (1 + 0.8 * dist)` so it leaves nearly-empty cells for rich ones.
+    - When no edible food is visible, pauses briefly (4 steps) if it recently saw food (waiting for a patch
+      spawn), then sweeps along a torus-covering diagonal `(1.0, 0.69)`, turning on a water shore or after 96
+      sweep steps.
+    - When WATER_BODIES > 0, checks whether the next step enters water and slides along the open axis (or turns).
+    - On FOOD_CUES worlds, flips its preferred cue (+1/-1) after any poison bite (energy drop > 3 while eating)
+      and eats only cells matching its current guess (zero hidden-state cheating).
+    - On MOTOR_FLIP worlds, infers each axis sign (sx, sy) in one step from wrapped displacement vs last move.
+    """
+
+    @staticmethod
+    def initialize_carry(rng, input_shape):
+        return {
+            "cue": jnp.asarray(1.0, jnp.float32),
+            "sx": jnp.asarray(1.0, jnp.float32),
+            "sy": jnp.asarray(1.0, jnp.float32),
+            "hx": jnp.asarray(1.0, jnp.float32),
+            "hy": jnp.asarray(0.69, jnp.float32),  # incommensurate diagonal sweeps torus with max area/energy
+            "sweep": jnp.asarray(0, jnp.int32),
+            "empty": jnp.asarray(0, jnp.int32),
+            "seen": jnp.asarray(0, jnp.int32),
+            "last_energy": jnp.asarray(0.0, jnp.float32),
+            "last_pos": jnp.zeros((2,), jnp.float32),
+            "last_cmd": jnp.zeros((2,), jnp.float32),
+            "started": jnp.asarray(0.0, jnp.float32),
+        }
+
+    def apply(self, params, carry, obs):
+        r, cell = self.config["TERRAIN_VIEW_RANGE"], self.config["CELL_SIZE"]
+        world_size = float(self.config["MAP_SIZE"] * cell)
+        half = 0.5 * world_size
+        food = food_grid(obs, self.config)
+        energy = jnp.exp(obs.self[0])
+        px, py = obs.self[2], obs.self[3]
+        started = carry["started"] > 0.5
+
+        cue = carry["cue"]
+        if self.config.get("FOOD_CUES"):
+            last_ate = obs.self[4 + 3] > 0.5  # Action.to_repr index 3 is eat
+            poisoned = started & last_ate & ((energy - carry["last_energy"]) < -3.0)
+            cue = jnp.where(poisoned, -cue, cue)
+            cgrid = cue_grid(obs, self.config)
+            target_food = jnp.where(cgrid * cue > 0.0, food, 0.0)
+            eat_now = (cgrid[r, r] * cue) > 0.0
+        else:
+            target_food = food
+            eat_now = jnp.asarray(True)
+
+        sx, sy = carry["sx"], carry["sy"]
+        if self.config.get("MOTOR_FLIP"):
+            dx_obs = (px - carry["last_pos"][0] + half) % world_size - half
+            dy_obs = (py - carry["last_pos"][1] + half) % world_size - half
+            ok_x = started & (jnp.abs(carry["last_cmd"][0]) > 0.1) & (jnp.abs(dx_obs) > 0.05)
+            ok_y = started & (jnp.abs(carry["last_cmd"][1]) > 0.1) & (jnp.abs(dy_obs) > 0.05)
+            sx = jnp.where(ok_x, jnp.where(dx_obs * carry["last_cmd"][0] > 0.0, 1.0, -1.0), sx)
+            sy = jnp.where(ok_y, jnp.where(dy_obs * carry["last_cmd"][1] > 0.0, 1.0, -1.0), sy)
+
+        offsets = jnp.arange(-r, r + 1)
+        dy, dx = jnp.meshgrid(offsets, offsets, indexing="ij")
+        dist = jnp.hypot(dx, dy)
+        # Value per travel step: leave drained cells (< 2 energy) when richer food is in view.
+        score = jnp.where(target_food > 0.5, target_food / (1.0 + 0.8 * dist), -1.0)
+        best = jnp.argmax(score)
+        tx, ty = dx.reshape(-1)[best], dy.reshape(-1)[best]
+        has_food = score.reshape(-1)[best] > 0
+        target_x = (jnp.floor(px / cell) + tx + 0.5) * cell
+        target_y = (jnp.floor(py / cell) + ty + 0.5) * cell
+        chase_x = jnp.clip((target_x - px) / 2.0, -1.0, 1.0)
+        chase_y = jnp.clip((target_y - py) / 2.0, -1.0, 1.0)
+
+        # Wait briefly (4 steps) at a recently active patch before launching a torus-covering sweep.
+        seen = jnp.where(has_food, jnp.int32(1), carry["seen"])
+        empty = jnp.where(has_food, jnp.int32(0), carry["empty"] + jnp.int32(1))
+        wait_patch = (~has_food) & (seen > 0) & (empty <= 4)
+        sweeping = (~has_food) & (~wait_patch)
+
+        hx, hy = carry["hx"], carry["hy"]
+        sweep = jnp.where(sweeping, carry["sweep"] + jnp.int32(1), jnp.int32(0))
+        turn = sweeping & (sweep >= 96)
+        hx = jnp.where(turn, -carry["hy"], hx)
+        hy = jnp.where(turn, carry["hx"], hy)
+        sweep = jnp.where(turn, jnp.int32(0), sweep)
+
+        raw_x = jnp.where(has_food, chase_x, jnp.where(wait_patch, 0.0, hx))
+        raw_y = jnp.where(has_food, chase_y, jnp.where(wait_patch, 0.0, hy))
+
+        # Slide around water if the next step enters a water cell.
+        if self.config.get("WATER_BODIES", 0) > 0:
+            wgrid = water_grid(obs, self.config)
+            speed = float(self.config["MOVE_SPEED"])
+            cx0 = jnp.floor(px / cell).astype(jnp.int32)
+            cy0 = jnp.floor(py / cell).astype(jnp.int32)
+
+            def is_wet(mx, my):
+                dcx = jnp.clip(jnp.floor((px + speed * mx) / cell).astype(jnp.int32) - cx0, -r, r)
+                dcy = jnp.clip(jnp.floor((py + speed * my) / cell).astype(jnp.int32) - cy0, -r, r)
+                return wgrid[r + dcy, r + dcx] > 0.5
+
+            blocked = is_wet(raw_x, raw_y)
+            slide_x = ~is_wet(raw_x, 0.0) & (jnp.abs(raw_x) > 0.1)
+            slide_y = ~is_wet(0.0, raw_y) & (jnp.abs(raw_y) > 0.1)
+            alt_x = jnp.where(slide_x, raw_x, jnp.where(slide_y, 0.0, -raw_y))
+            alt_y = jnp.where(slide_x, 0.0, jnp.where(slide_y, raw_y, raw_x))
+            raw_x = jnp.where(blocked, alt_x, raw_x)
+            raw_y = jnp.where(blocked, alt_y, raw_y)
+            shore_turn = blocked & sweeping
+            hx = jnp.where(shore_turn, -hy, hx)
+            hy = jnp.where(shore_turn, carry["hx"], hy)
+
+        cmd_x, cmd_y = raw_x * sx, raw_y * sy
+        logits = jnp.zeros(action_logits_size(self.config))
+        logits = logits.at[0].set(cmd_x)
+        logits = logits.at[1].set(cmd_y)
+        logits = logits.at[3].set(jnp.where(eat_now, 1.0, -1.0))
+        new_carry = {
+            "cue": cue,
+            "sx": sx,
+            "sy": sy,
+            "hx": hx,
+            "hy": hy,
+            "sweep": sweep,
+            "empty": empty,
+            "seen": seen,
+            "last_energy": energy,
+            "last_pos": jnp.array([px, py], jnp.float32),
+            "last_cmd": jnp.array([cmd_x, cmd_y], jnp.float32),
+            "started": jnp.asarray(1.0, jnp.float32),
+        }
+        return logits_to_actions(logits, self.config), new_carry

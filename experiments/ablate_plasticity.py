@@ -30,7 +30,7 @@ import numpy as np
 from agent_brains.brain import logits_to_actions  # JaxLife
 
 from evolutionary_neural_networks import snapshot
-from evolutionary_neural_networks.bench.arena import BENCHMARKS, SEED_OFFSET, STEPS, Arena
+from evolutionary_neural_networks.bench.arena import BENCHMARKS, SEED_OFFSET, STEPS, Arena, food_spawned
 from evolutionary_neural_networks.bench.score import paired, summarize
 from evolutionary_neural_networks.brains.actions import action_logits_size
 from evolutionary_neural_networks.brains.hebbian import (
@@ -278,20 +278,17 @@ def _cos_sim_across_seeds(deltas: np.ndarray) -> float:
     return float(np.mean(sims)) if sims else float("nan")
 
 
-def _summarize_arm(food: np.ndarray, alive: np.ndarray, f1: np.ndarray, f2: np.ndarray, full_food, rand, greedy):
-    """food has shape (G, S). Aggregates per-seed mean over genomes (same convention as bench/score.py)."""
-    span = greedy - rand
+def _summarize_arm(food: np.ndarray, alive: np.ndarray, f1: np.ndarray, f2: np.ndarray, full_food, spawned: float):
+    """food has shape (G, S). Primary metrics: food eaten, food_share, and paired delta food vs full."""
     per_seed = food.mean(axis=0)
     full_per_seed = full_food.mean(axis=0)
-    skill_per_seed = (per_seed - rand) / span
-    full_skill_per_seed = (full_per_seed - rand) / span
-    diff = paired(skill_per_seed, full_skill_per_seed)
-    per_genome_skill = (food.mean(axis=1) - rand) / span
+    share_per_seed = per_seed / spawned if spawned > 0 else per_seed * 0.0
+    diff = paired(per_seed, full_per_seed)
     return {
         "food": summarize(per_seed),
-        "skill": summarize(skill_per_seed),
-        "delta_skill_vs_full": diff,
-        "skill_per_genome": [round(float(x), 4) for x in per_genome_skill],
+        "food_share": summarize(share_per_seed),
+        "delta_food_vs_full": diff,
+        "food_per_genome": [round(float(x), 2) for x in food.mean(axis=1)],
         "steps_alive": float(alive.mean()),
         "food_first_half": float(f1.mean()),
         "food_second_half": float(f2.mean()),
@@ -318,13 +315,18 @@ def main(argv=None) -> int:
 
     # Reference brains on the exact same seeds
     ref_arena = Arena(cfg, ("hebbian",), steps=args.steps, benchmark=benchmark)
+    spawned = food_spawned(ref_arena.config, args.steps)
     tpl = ref_arena.template(jax.random.PRNGKey(0))
+    ref_names = ("random", "greedy", "forager")
     ref_food = ref_arena.run(
-        [ref_arena.genome(n, tpl) for n in ("random", "greedy")], seeds, batch=min(64, 2 * len(seeds))
-    ).food.reshape(2, len(seeds))
-    rand, greedy = float(ref_food[0].mean()), float(ref_food[1].mean())
+        [ref_arena.genome(n, tpl) for n in ref_names], seeds, batch=min(64, len(ref_names) * len(seeds))
+    ).food.reshape(len(ref_names), len(seeds))
+    refs = {n: float(ref_food[i].mean()) for i, n in enumerate(ref_names)}
     print(f"{args.genomes} ({benchmark}, top {k}, {len(seeds)} seeds from {seed_start}, steps {args.steps})")
-    print(f"references: random={rand:.2f}, greedy={greedy:.2f} | devices={jax.devices()}\n")
+    print(
+        f"food_spawned={spawned:.0f} | random={refs['random']:.1f}, greedy={refs['greedy']:.1f}, "
+        f"forager={refs['forager']:.1f} ({100.0 * refs['forager'] / spawned:.1f}%) | devices={jax.devices()}\n"
+    )
 
     # 1. Record full trajectories + snapshots
     rec_arena = _make_controlled_arena(cfg, benchmark, args.steps, mode="record")
@@ -354,7 +356,7 @@ def main(argv=None) -> int:
     np.testing.assert_allclose(check_food, full_food, rtol=1e-5, atol=1e-5)
 
     results: dict[str, dict] = {}
-    results["full"] = _summarize_arm(full_food, full_alive, full_f1, full_f2, full_food, rand, greedy)
+    results["full"] = _summarize_arm(full_food, full_alive, full_f1, full_f2, full_food, spawned)
 
     # 2. Parameter ablations
     param_arms = {
@@ -370,7 +372,7 @@ def main(argv=None) -> int:
         "learning_off_noise_off": _no_noise(learning_off(top)),
     }
     for name, p in param_arms.items():
-        results[name] = _summarize_arm(*eval_params(p), full_food, rand, greedy)
+        results[name] = _summarize_arm(*eval_params(p), full_food, spawned)
 
     # 3. Freeze same-seed and cross-seed weight transplant controls
     inj_eval = _make_eval_fn(rec_arena, inject_wr=True, yoked=False)
@@ -385,12 +387,12 @@ def main(argv=None) -> int:
         wr_same = jnp.asarray(wr_t.reshape(g * s, *wr_t.shape[2:]))
         res = jax.device_get(inj_eval(p_same, keys, wr_same, dummy_m))
         results[f"freeze_all_same_t{step}"] = _summarize_arm(
-            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, rand, greedy
+            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, spawned
         )
         # (b) Same-seed frozen (wr only; w1_0, w2_0 unchanged)
         res = jax.device_get(inj_eval(off_flat, keys, wr_same, dummy_m))
         results[f"freeze_wr_same_t{step}"] = _summarize_arm(
-            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, rand, greedy
+            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, spawned
         )
         # (c) Cross-seed transplant (all weights from donor seed)
         w1_d, w2_d, wr_d = w1_t[:, donor_shift], w2_t[:, donor_shift], wr_t[:, donor_shift]
@@ -399,12 +401,12 @@ def main(argv=None) -> int:
         wr_donor = jnp.asarray(wr_d.reshape(g * s, *wr_d.shape[2:]))
         res = jax.device_get(inj_eval(p_donor, keys, wr_donor, dummy_m))
         results[f"transplant_all_cross_t{step}"] = _summarize_arm(
-            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, rand, greedy
+            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, spawned
         )
         # (d) Cross-seed transplant (wr only from donor seed)
         res = jax.device_get(inj_eval(off_flat, keys, wr_donor, dummy_m))
         results[f"transplant_wr_cross_t{step}"] = _summarize_arm(
-            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, rand, greedy
+            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, spawned
         )
 
     # 4. Modulator controls: yoked-M (cross-seed), negated-M, const_neg, const_pos
@@ -413,7 +415,7 @@ def main(argv=None) -> int:
     m_donor = jnp.asarray(m_seq[:, donor_shift].reshape(g * s, args.steps))
     res = jax.device_get(yoked_eval(p_flat, keys, dummy_wr, m_donor))
     results["yoked_M_cross"] = _summarize_arm(
-        *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, rand, greedy
+        *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, spawned
     )
     # Sanity check: yoked with SAME seed's M(t) must match full!
     res_self = jax.device_get(yoked_eval(p_flat, keys, dummy_wr, jnp.asarray(m_seq.reshape(g * s, args.steps))))
@@ -424,7 +426,7 @@ def main(argv=None) -> int:
         m_eval = _make_eval_fn(m_arena, inject_wr=False, yoked=False)
         res = jax.device_get(m_eval(p_flat, keys, dummy_wr, dummy_m))
         results[f"M_{mode}"] = _summarize_arm(
-            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, rand, greedy
+            *(np.asarray(r, dtype=np.float64).reshape(g, s) for r in res), full_food, spawned
         )
 
     # 5. Weight-change diagnostics across seeds
@@ -448,14 +450,14 @@ def main(argv=None) -> int:
         }
 
     # Print summary table
-    print(f"{'arm':<30} {'food':>7} {'skill':>7} {'delta vs full (95% CI)':>24} {'alive':>6} {'1st -> 2nd':>15}")
+    print(f"{'arm':<30} {'food':>7} {'share':>7} {'delta food (95% CI)':>24} {'alive':>6} {'1st -> 2nd':>15}")
     print("-" * 95)
     for name, r in results.items():
-        d = r["delta_skill_vs_full"]
+        d = r["delta_food_vs_full"]
         half = d["ci95"][1] - d["mean"]
         print(
-            f"{name:<30} {r['food']['mean']:>7.1f} {r['skill']['mean']:>7.3f} "
-            f"{d['mean']:>+8.3f} +/- {half:<7.3f} {r['steps_alive']:>6.0f} "
+            f"{name:<30} {r['food']['mean']:>7.1f} {100.0 * r['food_share']['mean']:>6.2f}% "
+            f"{d['mean']:>+8.1f} +/- {half:<7.1f} {r['steps_alive']:>6.0f} "
             f"{r['food_first_half']:>6.1f} -> {r['food_second_half']:<6.1f}"
         )
 
@@ -480,7 +482,8 @@ def main(argv=None) -> int:
             "top": k,
             "seeds": seeds,
             "steps": args.steps,
-            "references": {"random": rand, "greedy": greedy},
+            "food_spawned": spawned,
+            "references": refs,
             "arms": results,
             "weight_stats": weight_stats,
             "elapsed_sec": round(elapsed, 1),

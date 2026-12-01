@@ -1,4 +1,4 @@
-"""The arena benchmarks (food-v1, patch-v1/v2, water-v1/v2): one agent alone in a small food world, no births.
+"""The arena benchmarks (food-v1, patch-v1/v2, water-v1/v2, cue-v1, flip-v1): one agent alone, no births.
 
 Each arena is a JaxLife food world with only the agent under test alive. The agent can move and eat but not
 reproduce; nothing new is born. The arena keeps the observation shape of the world the agent evolved in
@@ -33,6 +33,8 @@ BENCHMARKS = {
         "FOOD_DECAY": 0.0,
         "FOOD_PATCHES": 0,
         "WATER_BODIES": 0,
+        "FOOD_CUES": False,
+        "MOTOR_FLIP": False,
     },
     # The same food value and spawn rate, but in 2 patches that each jump to a new place every 100 steps on
     # average (about 4 jumps for each patch in a 400-step arena). Food left behind goes away at 1% per step. An
@@ -49,6 +51,8 @@ BENCHMARKS = {
         "FOOD_PATCH_MOVE_EVERY": 100.0,
         "FOOD_PATCH_MIN_DISTANCE": 0.0,
         "WATER_BODIES": 0,
+        "FOOD_CUES": False,
+        "MOTOR_FLIP": False,
     },
     # patch-v1 with 3 lakes of mean radius 3 cells (about 10% to 15% of the map) that agents cannot enter. An agent
     # must go around water to reach a patch.
@@ -65,6 +69,8 @@ BENCHMARKS = {
         "WATER_BODIES": 3,
         "WATER_RADIUS": 3.0,
         "FOOD_PATCH_MIN_DISTANCE": 0.0,
+        "FOOD_CUES": False,
+        "MOTOR_FLIP": False,
     },
     # patch-v1 and water-v1 with the two patch centers always at least 10 cells apart (a 32 x 32 map wraps, so
     # the farthest two cells can be is about 22). The two patches never overlap, at the start or after a jump.
@@ -80,6 +86,8 @@ BENCHMARKS = {
         "FOOD_PATCH_MOVE_EVERY": 100.0,
         "FOOD_PATCH_MIN_DISTANCE": 10.0,
         "WATER_BODIES": 0,
+        "FOOD_CUES": False,
+        "MOTOR_FLIP": False,
     },
     "water-v2": {
         "MAP_SIZE": 32,
@@ -94,13 +102,57 @@ BENCHMARKS = {
         "FOOD_PATCH_MIN_DISTANCE": 10.0,
         "WATER_BODIES": 3,
         "WATER_RADIUS": 3.0,
+        "FOOD_CUES": False,
+        "MOTOR_FLIP": False,
+    },
+    # Two-cue food-vs-poison reversal arena: equal Type A (+food in Hebbian view) and Type B (-food) items; one
+    # is food (+32) and the other is poison (-1x eat_gain), chosen 50/50 per seed and swapped at step 200.
+    "cue-v1": {
+        "MAP_SIZE": 32,
+        "FOOD_INITIAL_CELLS": 128,
+        "FOOD_SPAWN_PER_STEP": 2,
+        "FOOD_AMOUNT": 32.0,
+        "FOOD_MAX_PER_CELL": 64.0,
+        "FOOD_DECAY": 0.0,
+        "FOOD_PATCHES": 0,
+        "WATER_BODIES": 0,
+        "FOOD_CUES": True,
+        "FOOD_CUE_FLIP_EVERY": 200.0,
+        "FOOD_POISON_RATIO": 1.0,
+        "MOTOR_FLIP": False,
+    },
+    # food-v1 with random per-episode movement-axis signs (sx, sy in {-1, +1}^2) that negate at step 200.
+    "flip-v1": {
+        "MAP_SIZE": 32,
+        "FOOD_INITIAL_CELLS": 64,
+        "FOOD_SPAWN_PER_STEP": 1,
+        "FOOD_AMOUNT": 32.0,
+        "FOOD_MAX_PER_CELL": 64.0,
+        "FOOD_DECAY": 0.0,
+        "FOOD_PATCHES": 0,
+        "WATER_BODIES": 0,
+        "FOOD_CUES": False,
+        "MOTOR_FLIP": True,
+        "MOTOR_FLIP_EVERY": 200.0,
     },
 }
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
-REFERENCE_BRAINS = ("random", "still", "greedy")
+# `forager` goes last so JAX's PRNG split gives earlier brains the exact same keys as before.
+REFERENCE_BRAINS = ("random", "still", "greedy", "forager")
 ARENA_ACTIONS = ("x_move", "y_move", "eat")
+
+
+def food_spawned(config: dict, steps: int) -> float:
+    """Nominal edible food energy spawned in an arena over `steps` steps (including initial food).
+
+    With FOOD_CUES, half of the spawned items are poison and excluded from the edible food budget.
+    Agent-independent and reference-independent, so `food_share = food / food_spawned` stays in [0, 1].
+    """
+    items = float(config["FOOD_INITIAL_CELLS"]) + float(steps) * float(config["FOOD_SPAWN_PER_STEP"])
+    edible = 0.5 * items if config.get("FOOD_CUES") else items
+    return edible * float(config["FOOD_AMOUNT"])
 
 
 def arena_config(source_config: dict, benchmark: str = BENCHMARK) -> dict:

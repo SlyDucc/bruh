@@ -497,8 +497,8 @@ function updateRun(d, rows, bench, log) {
   const types = d.brain_types;
   const groups = bench.length ? Object.keys(bench[bench.length - 1]).filter((k) => k.startsWith("skill_")).map((k) => k.slice(6)) : [];
   const ordered = [...types.filter((t) => groups.includes(t)), ...groups.filter((g) => !types.includes(g))];
-  const colorOf = (n) => seriesColor([...types, "random", "still", "greedy"].indexOf(n));
-  drawChart("c-skill", ordered.filter((g) => !["random", "still", "greedy"].includes(g)).map((g) => ({ name: g, color: colorOf(g), points: bench.map((r) => [r.step, r[`skill_${g}`]]) })), { yMin: 0 });
+  const colorOf = (n) => seriesColor([...types, "random", "still", "greedy", "forager"].indexOf(n));
+  drawChart("c-skill", ordered.filter((g) => !["random", "still", "greedy", "forager"].includes(g)).map((g) => ({ name: g, color: colorOf(g), points: bench.map((r) => [r.step, r[`skill_${g}`]]) })), { yMin: 0 });
   drawChart("c-food", ordered.map((g) => ({ name: g, color: colorOf(g), points: bench.map((r) => [r.step, r[`food_${g}`]]) })), { yMin: 0 });
   METRIC_CHARTS.forEach(([, key], i) => {
     drawChart(`c-m${i}`, types.map((t) => ({ name: t, color: colorOf(t), points: rows.map((r) => [r.step, r[`${key}_${t}`]]) })), { yMin: key === "energy" || key === "age" ? null : 0 });

@@ -316,3 +316,25 @@ def test_arena_scores_a_hebbian_genome() -> None:
     template = arena.template(jax.random.PRNGKey(0))
     res = arena.run([arena.genome("hebbian", template)], seeds=[0, 1], batch=2)
     assert np.all(np.isfinite(res.food)) and np.all(np.isfinite(res.final_energy))  # it runs; no score claimed
+
+
+def test_hebbian_inputs_encode_cues_as_plus_and_minus() -> None:
+    """With FOOD_CUES, Type A cells enter as +food/food_max and Type B cells enter as -food/food_max."""
+    config = food_world_config(food={"FOOD_CUES": True, "FOOD_PATCHES": 0}, num_agents=16, map_size=16, seed=0)
+    world = build_world(config, food=True, shares={"hebbian": 1.0})
+    ws = world.initialize(jax.random.PRNGKey(0))
+    c = world.agent.config
+    a = jax.tree.map(lambda x: x[0], ws.agent_states)
+    cx, cy = int(a.pos_x // c["CELL_SIZE"]), int(a.pos_y // c["CELL_SIZE"])
+    e = jnp.zeros_like(ws.terrain.energy_amt).at[(cx + 1) % 16, cy].set(32.0).at[(cx - 1) % 16, cy].set(32.0)
+    g = jnp.zeros_like(ws.terrain.energy_gain).at[(cx + 1) % 16, cy].set(1.0).at[(cx - 1) % 16, cy].set(2.0)
+    ws2 = ws.replace(terrain=ws.terrain.replace(energy_amt=e, energy_gain=g))
+    obs, _ = world.agent.collect_obs(a, 0, ws2)
+    brain = world.agent.network.brains["hebbian"]
+    inp = np.asarray(brain.inputs(obs))
+    r = c["TERRAIN_VIEW_RANGE"]
+    side = 2 * r + 1
+    grid = inp[: side * side].reshape(side, side)
+    assert len(inp) == side * side + 2
+    assert grid[r, r + 1] == pytest.approx(0.5) and grid[r, r - 1] == pytest.approx(-0.5)
+    assert grid[r, r] == 0.0

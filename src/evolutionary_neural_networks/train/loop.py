@@ -57,6 +57,8 @@ def _curve_row(step: int, results: dict) -> dict:
     row = {"step": step, "bench_sec": results["elapsed_sec"]}
     for name, e in results["groups"].items():
         row[f"food_{name}"] = round(e["food"]["mean"], 3)
+        if "food_share" in e:
+            row[f"share_{name}"] = round(e["food_share"]["mean"], 5)
         row[f"skill_{name}"] = None if e["skill"] is None else round(e["skill"], 4)
     return row
 

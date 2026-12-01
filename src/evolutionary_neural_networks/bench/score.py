@@ -1,7 +1,8 @@
-"""Scores a population on food-v1, for the benchmark command and the trainer.
+"""Scores a population in an arena benchmark, for the benchmark command and the trainer.
 
-A Scorer compiles the arena once and runs the reference brains (random, still, greedy) once, so scoring
-many snapshots of one run costs only the population's own arenas.
+Primary scores are food eaten and `food_share` (food eaten / edible food spawned in the arena). Neither depends
+on a reference brain. Reference brains (`random`, `still`, `greedy`, `forager`) are reported for context; the
+older greedy-normalized `skill` is kept (deprecated) only so old logs stay comparable.
 """
 
 from __future__ import annotations
@@ -11,7 +12,15 @@ import time
 import jax
 import numpy as np
 
-from evolutionary_neural_networks.bench.arena import BENCHMARK, BENCHMARKS, REFERENCE_BRAINS, SEED_OFFSET, STEPS, Arena
+from evolutionary_neural_networks.bench.arena import (
+    BENCHMARK,
+    BENCHMARKS,
+    REFERENCE_BRAINS,
+    SEED_OFFSET,
+    STEPS,
+    Arena,
+    food_spawned,
+)
 
 METRICS = ("food", "steps_alive", "food_first_half", "food_second_half", "final_energy")
 
@@ -111,21 +120,25 @@ class Scorer:
         per_seed = {**self.references(), **(self._by_group(table, groups) if genomes else {})}
         order = [n for n in self.source_types if n in per_seed] + [r for r in REFERENCE_BRAINS if r in per_seed]
 
+        spawned = food_spawned(self.arena.config, self.steps)
         rand, greedy = per_seed["random"]["food"], per_seed["greedy"]["food"]
         span = greedy.mean() - rand.mean()
         per_agent = []  # each scored agent alone, for picking the best genomes
         slots = [i for name in self.source_types for i in picked[name]]
         for k, (name, slot) in enumerate(zip(groups, slots, strict=True)):
             food = float(table["food"][k].mean())
-            skill = float((food - rand.mean()) / span) if span > 0 else None
-            per_agent.append({"slot": int(slot), "type": name, "food": food, "skill": skill})
+            share = float(food / spawned) if spawned > 0 else 0.0
+            skill = float((food - rand.mean()) / span) if span > 0 else None  # deprecated: greedy-normalized
+            per_agent.append({"slot": int(slot), "type": name, "food": food, "food_share": share, "skill": skill})
         out_groups = {}
         for name in order:
             vals = per_seed[name]
             entry = {m: summarize(vals[m]) for m in METRICS}
-            entry["skill"] = float((vals["food"].mean() - rand.mean()) / span) if span > 0 else None
+            entry["food_share"] = summarize(vals["food"] / spawned) if spawned > 0 else summarize(vals["food"] * 0.0)
+            entry["skill"] = float((vals["food"].mean() - rand.mean()) / span) if span > 0 else None  # deprecated
             entry["food_vs_random"] = paired(vals["food"], rand)
             entry["food_vs_greedy"] = paired(vals["food"], greedy)
+            entry["food_vs_forager"] = paired(vals["food"], per_seed["forager"]["food"])
             # A reference brain that is also a population type falls back to the reference run if that
             # type has died out; the numbers are the same (no parameters), and it counts as one genome.
             entry["agents"] = groups.count(name) or 1
@@ -134,6 +147,8 @@ class Scorer:
             "benchmark": self.benchmark,
             "arena": BENCHMARKS[self.benchmark],
             "steps": self.steps,
+            "food_spawned": spawned,
+            "skill_deprecated": True,
             "seeds": [SEED_OFFSET + s for s in self.seeds],
             "agents": picked,
             "per_agent": per_agent,
@@ -143,11 +158,15 @@ class Scorer:
 
 
 def format_table(groups: dict) -> str:
-    lines = [f"{'brain':<8} {'agents':>6} {'food':>14} {'alive steps':>12} {'skill':>6}  food 1st->2nd half"]
+    lines = [
+        f"{'brain':<8} {'agents':>6} {'food':>14} {'share':>7} {'alive steps':>12} {'skill*':>7}  food 1st->2nd half"
+    ]
     for name, e in groups.items():
         f, a = e["food"], e["steps_alive"]
+        share = "-" if "food_share" not in e else f"{100.0 * e['food_share']['mean']:5.1f}%"
         skill = "-" if e["skill"] is None else f"{e['skill']:.2f}"
         halves = f"{e['food_first_half']['mean']:.1f} -> {e['food_second_half']['mean']:.1f}"
         lines.append(f"{name:<8} {e['agents']:>6} {f['mean']:>7.1f} ±{f['ci95'][1] - f['mean']:<5.1f} "
-                     f"{a['mean']:>12.0f} {skill:>6}  {halves}")  # fmt: skip
+                     f"{share:>7} {a['mean']:>12.0f} {skill:>7}  {halves}")  # fmt: skip
+    lines.append("(*skill is deprecated greedy-normalized score; use food, share, and forager)")
     return "\n".join(lines)

@@ -122,6 +122,33 @@ def test_patch_arena_moves_its_patches() -> None:
     assert water.run([water.genome("greedy", template)], seeds=[0], batch=2).food.shape == (1,)
 
 
+def test_cue_flip_and_forager_scoring() -> None:
+    """cue-v1 and flip-v1 beat blind greedy with `forager`; food_share and food_spawned work cleanly."""
+    from evolutionary_neural_networks.bench.arena import Arena, arena_config, food_spawned
+    from evolutionary_neural_networks.bench.score import Scorer
+
+    config = food_world_config(num_agents=16, map_size=16)
+    f_cfg = arena_config(config, "food-v1")
+    c_cfg = arena_config(config, "cue-v1")
+    assert food_spawned(f_cfg, 400) == (64 + 400) * 32.0
+    assert food_spawned(c_cfg, 400) == 0.5 * (128 + 800) * 32.0  # poison excluded
+
+    for bench in ("cue-v1", "flip-v1"):
+        ar = Arena(config, ("hebbian",), steps=80, benchmark=bench)
+        assert "forager" in ar.names
+        assert not arena_config(ar.config, "food-v1")["FOOD_CUES"]
+        assert not arena_config(ar.config, "food-v1")["MOTOR_FLIP"]
+        tpl = ar.template(jax.random.PRNGKey(0))
+        res = ar.run([ar.genome(n, tpl) for n in ("greedy", "forager")], seeds=[0, 1, 2, 3], batch=8)
+        greedy, forager = res.food.reshape(2, 4).mean(axis=1)
+        assert forager > greedy and forager > 10.0
+
+    scored = Scorer(config, ("mlp",), seeds=2, steps=20, agents_per_type=1, batch=8, benchmark="cue-v1").score()
+    assert scored["skill_deprecated"] is True and scored["food_spawned"] == food_spawned(c_cfg, 20)
+    assert "forager" in scored["groups"] and "food_share" in scored["groups"]["forager"]
+    assert 0.0 <= scored["groups"]["forager"]["food_share"]["mean"] <= 1.0
+
+
 def test_genome_file_round_trip(tmp_path) -> None:
     rows = {"params": {"mlp": {"w": np.arange(6.0).reshape(3, 2)}}, "type": np.array([0, 1, 0], np.int32)}
     agents = [{"slot": s, "type": "mlp", "food": 1.0} for s in (4, 9, 2)]

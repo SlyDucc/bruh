@@ -14,7 +14,7 @@ def brain_factories() -> dict:
 
     from evolutionary_neural_networks.brains.hebbian import HebbianBrain
     from evolutionary_neural_networks.brains.mlp import MLPBrain
-    from evolutionary_neural_networks.brains.reference import GreedyBrain, RandomBrain, StillBrain
+    from evolutionary_neural_networks.brains.reference import ForagerBrain, GreedyBrain, RandomBrain, StillBrain
 
     return {
         "lstm": LSTMBrain,
@@ -23,6 +23,7 @@ def brain_factories() -> dict:
         "random": RandomBrain,
         "still": StillBrain,
         "greedy": GreedyBrain,
+        "forager": ForagerBrain,
     }
 
 
@@ -203,6 +204,53 @@ def water_blocks_movement(agent, config: dict) -> None:
     agent.act = act_on_land
 
 
+def cue_poison_rules(agent, config: dict) -> None:
+    """Wraps agent.act for FOOD_CUES worlds: eating a poison cell removes energy instead of adding it.
+
+    Cell cue type lives in terrain.energy_gain (1.0 = Type A -> +1, 2.0 = Type B -> -1), and the current
+    episode polarity lives in base_terrain.bits[2, 0] (+1: Type A is food; -1: Type B is food). On a poison
+    cell, JaxLife's +eat_gain is replaced with -FOOD_POISON_RATIO * eat_gain, and reported eat_gain is 0.
+    """
+    poison_ratio = float(config.get("FOOD_POISON_RATIO", 1.0))
+    if poison_ratio < 0:
+        raise ValueError(f"FOOD_POISON_RATIO must be 0 or more, not {poison_ratio}")
+    cell, size = config["CELL_SIZE"], config["MAP_SIZE"]
+    act = agent.act
+
+    def act_with_cues(own_state, own_idx, world_state):
+        diff, hidden, reproduce, action, energy_cost, eat_gain = act(own_state, own_idx, world_state)
+        gx = (own_state.pos_x // cell).astype(jnp.int32) % size
+        gy = (own_state.pos_y // cell).astype(jnp.int32) % size
+        eg = world_state.terrain.energy_gain[gx, gy]
+        cell_cue = jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
+        polarity = world_state.base_terrain.bits[2, 0]
+        is_poison = (cell_cue * polarity) < 0.0
+        delta_e = jnp.where(is_poison & own_state.alive, -(1.0 + poison_ratio) * eat_gain, 0.0)
+        agents = diff.agent_states
+        diff = diff.replace(agent_states=agents.replace(energy=agents.energy.at[own_idx].add(delta_e)))
+        real_food = jnp.where(is_poison, jnp.zeros_like(eat_gain), eat_gain)
+        return diff, hidden, reproduce, action, energy_cost, real_food
+
+    agent.act = act_with_cues
+
+
+def motor_flip_rules(agent, config: dict) -> None:
+    """Wraps agent.act for MOTOR_FLIP worlds: multiplies movement (dx, dy) by base_terrain.bits[2, 1..2]."""
+    act = agent.act
+
+    def act_flipped(own_state, own_idx, world_state):
+        diff, hidden, reproduce, action, energy_cost, eat_gain = act(own_state, own_idx, world_state)
+        sx = world_state.base_terrain.bits[2, 1]
+        sy = world_state.base_terrain.bits[2, 2]
+        sx = jnp.where(sx == 0.0, 1.0, sx)
+        sy = jnp.where(sy == 0.0, 1.0, sy)
+        a = diff.agent_states
+        a = a.replace(pos_x=a.pos_x.at[own_idx].multiply(sx), pos_y=a.pos_y.at[own_idx].multiply(sy))
+        return diff.replace(agent_states=a), hidden, reproduce, action, energy_cost, eat_gain
+
+    agent.act = act_flipped
+
+
 def start_on_land(world, config: dict) -> None:
     """Wraps world.initialize so agents that start on water move to the middle of a random land cell."""
     initialize = world.initialize
@@ -246,6 +294,10 @@ def build_world(
         reproduction_rules(world.agent, config)
     if food:
         world.terrain.terrain = RandomFood(config)
+        if config.get("FOOD_CUES"):
+            cue_poison_rules(world.agent, config)
+        if config.get("MOTOR_FLIP"):
+            motor_flip_rules(world.agent, config)
         if config.get("WATER_BODIES", 0) > 0:
             water_blocks_movement(world.agent, config)
             start_on_land(world, config)

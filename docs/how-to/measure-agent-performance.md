@@ -72,29 +72,30 @@ The benchmark does these steps:
 - It puts each agent alone in a 32 by 32 food arena. The food value is the same as in the food world. For each cell, the arena gets the same new food as the food world: 4 items for each 4,096 cells in each step. But the food in the arena does not decay.
 - The agent can move and eat. It cannot reproduce.
 - It runs 400 steps (`--steps`) on 32 fixed seeds (`--seeds`). The seeds start at 1,000,000, so they do not overlap the seeds of evolving worlds.
-- It runs three reference brains on the same seeds:
+- It runs four reference brains on the same seeds:
   - **random:** random outputs (the floor).
   - **still:** does nothing (the cost of living alone).
-  - **greedy:** goes to the nearest visible food and eats it (a practical ceiling).
+  - **greedy:** goes to the nearest visible food and eats it (older reference; stalls when no food is visible and eats poison on `cue-v1`).
+  - **forager:** chases rich visible food, sweeps when it sees none, slides around water, and adapts to flips on `cue-v1` and `flip-v1`. Report it for context; do not divide by it.
 
 | Result | Meaning |
 | :--- | :--- |
-| `food` | Food that the agent eats in the arena. This is the main score. |
+| `food` | Food that the agent eats in the arena. Primary score. |
+| `food_share` | `food` divided by `food_spawned` (all edible food that appeared, including initial food). Primary score, independent of reference brains. |
 | `steps_alive` | Steps until the agent dies, at most `--steps` |
-| `skill` | The food score on a scale from random (0) to greedy (1) |
-| `food_vs_random`, `food_vs_greedy` | Paired differences on the same seeds, with a 95% confidence interval |
+| `skill` | Deprecated greedy-normalized score from random (0) to greedy (1). Kept only so old logs stay comparable. |
+| `food_vs_random`, `food_vs_greedy`, `food_vs_forager` | Paired differences on the same seeds, with a 95% confidence interval |
 | `food_first_half`, `food_second_half` | Food in the first and second half of the arena. A brain that learns during its life eats more in the second half. |
-| `per_agent` | The food and skill of each scored agent, with its slot in the world |
+| `per_agent` | The food, `food_share`, and deprecated `skill` of each scored agent, with its slot in the world |
 
-### The patch-v1 benchmark
+### Other benchmarks
 
-Give `--benchmark patch-v1` to use a different arena. The food has the same value and comes at the same rate, but it lands in 2 patches. Each patch jumps to a new place every 100 steps on average, so it moves about 4 times in 400 steps. Food at the old place goes away at 1% for each step. To eat well, an agent must find a patch, stay at it, and find the new place after a jump. The world changes during a life, so learning and memory can help here.
+- `patch-v1` and `patch-v2`: 2 moving patches (jump every 100 steps on average, 1% food decay). `patch-v2` keeps patch centers at least 10 cells apart.
+- `water-v1` and `water-v2`: `patch-v1` and `patch-v2` with 3 lakes of mean radius 3 cells. Agents cannot enter lakes and must go around them.
+- `cue-v1`: equal Type A (`+food`) and Type B (`-food`) items (128 initial, 2 for each step). Each seed picks 50/50 which type is food (`+32`) and which is poison (`-1x` eaten energy), and swaps them at step 200. Blind `greedy` eats poison; `forager` adapts after one poison bite.
+- `flip-v1`: `food-v1` with random per-episode movement signs `(sx, sy)` in `{-1, +1}^2`, negated at step 200. Blind `greedy` moves away from food on flipped axes; `forager` adapts in one step.
 
-`patch-v2` and `water-v2` are `patch-v1` and `water-v1` with the two patch centers always at least 10 cells apart. In `patch-v1` and `water-v1`, the two patches can overlap.
-
-`--benchmark water-v1` is `patch-v1` with 3 lakes of mean radius 3 cells. Agents cannot enter the lakes, so they must go around them to reach a patch. The greedy brain does not plan a path, so it can get stuck at a shore.
-
-Each score in an arena with patches must also show the score with all learning off (see "Arena selection" in [How to run an evolution](run-an-evolution.md)). If the two scores are the same, learning adds nothing.
+Each score in a changing arena must also show the score with all learning off. See [How to run an evolution](run-an-evolution.md). If the two scores are the same, learning adds nothing.
 
 ## Save the best brains
 

@@ -133,6 +133,13 @@ FOOD_DEFAULTS = {
     "FOOD_PATCH_MIN_DISTANCE": 12.0,  # cells between any two centers, at the start and after each jump
     "WATER_BODIES": 0,  # lakes that agents cannot enter and where no food grows (world/food.py, world/setup.py)
     "WATER_RADIUS": 3.0,  # the mean radius of a lake, in cells
+    # Two-cue food vs poison (world/food.py, world/setup.py). Off by default so existing worlds act as before.
+    "FOOD_CUES": False,  # True: two item types (+1 and -1 in Hebbian view); one is food, one is poison
+    "FOOD_CUE_FLIP_EVERY": 0.0,  # 0: polarity stays for the whole run; T > 0: swaps every T steps
+    "FOOD_POISON_RATIO": 1.0,  # energy lost per unit of poison eaten, as a multiple of eat_gain
+    # Sensorimotor movement-axis flip (world/food.py, world/setup.py). Off by default.
+    "MOTOR_FLIP": False,  # True: per-episode random (sx, sy) in {-1, +1}^2 multiplied into movement
+    "MOTOR_FLIP_EVERY": 0.0,  # 0: signs stay for the whole run; T > 0: negates both axes every T steps
 }
 
 # A water cell has this terrain move_cost (land has 1), so every brain sees water in the move-cost field of its view.

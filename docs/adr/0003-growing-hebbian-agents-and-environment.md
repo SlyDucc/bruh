@@ -412,6 +412,43 @@ The values are the means of the last 10 checks. Single checks vary by up to 0.4.
   - `best-es-fresh-810` on `food-v1` needs leaky memory, not plasticity. `learning_off` keeps 905.0 of 917.1 food (skill 1.473 against 1.493). With `retain = 0` as well, food falls to 377.5 (skill 0.608, `-0.885 ± 0.165`).
 - **Implication for the next benchmark:** a static solver still reaches skill 0.843 on `patch-v1`. A strict test of lifetime plasticity needs an unobservable rule flip per episode and mid-life, where no fixed-weight policy can beat chance. Examples are a food-against-poison cue flip or a movement-axis flip.
 
+### Primary scoring without greedy skill (2026-12-01)
+
+`skill = (food - random) / (greedy - random)` is now deprecated. Evolved agents already beat `greedy` on `food-v1` (917 against 616.5). On patch arenas, `greedy` stands still when it sees no food and eats nothing on more than half the seeds. On `cue-v1`, `greedy` eats poison. Dividing by `greedy` also puts `greedy`'s per-seed luck into every score.
+
+- **Primary scores:** `food` eaten and `food_share = food / food_spawned`. `food_spawned` is the total edible food energy spawned in the arena over `steps`, including initial food (half of the items on `cue-v1`, because half are poison). Neither metric depends on a reference brain.
+- **New scripted reference (`forager`):** chases rich visible food (`food / (1 + 0.8 * dist)`), pauses briefly after a patch clears, sweeps diagonally when no food is visible, and slides around water. On `cue-v1` and `flip-v1`, it adapts from observations alone in 1 bite or 1 step. All benchmarks report `forager` for context, without dividing by it.
+- **Compatibility:** benchmark names stay the same. Results and logs keep the old `skill` fields (marked deprecated) and add `food_share` and `forager`. Adding `forager` at the end of `REFERENCE_BRAINS` leaves the PRNG keys and scores of all older brains unchanged (`food-v1` greedy stays 616.5; `patch-v1` greedy stays 126.6).
+
+| Benchmark (32 seeds `0..31`) | Budget | `random` | `greedy` | `forager` (share, alive) |
+| :--- | ---: | ---: | ---: | ---: |
+| `food-v1` | 14,848 | 7.2 (0.0%) | 616.5 (4.2%) | 1,398.1 (9.4%, 400) |
+| `patch-v1` | 13,824 | 0.2 (0.0%) | 126.6 (0.9%) | 442.2 (3.2%, 132) |
+| `water-v1` | 13,824 | 4.7 (0.0%) | 258.1 (1.9%) | 615.7 (4.5%, 187) |
+| `patch-v2` | 13,824 | 2.1 (0.0%) | 179.9 (1.3%) | 805.5 (5.8%, 203) |
+| `water-v2` | 13,824 | 10.9 (0.1%) | 234.4 (1.7%) | 694.7 (5.0%, 219) |
+| `cue-v1` | 14,848 | 10.5 (0.1%) | 68.6 (0.5%) | 1,271.9 (8.6%, 388) |
+| `flip-v1` | 14,848 | 14.8 (0.1%) | 93.2 (0.6%) | 1,353.5 (9.1%, 400) |
+
+### Rule-flip benchmarks: cue-v1 and flip-v1 (2026-12-01)
+
+Both mechanics live in `world/food.py` and `world/setup.py` behind config keys (`FOOD_CUES`, `FOOD_CUE_FLIP_EVERY`, `FOOD_POISON_RATIO`, `MOTOR_FLIP`, `MOTOR_FLIP_EVERY`), off by default so older worlds act as before. Hidden per-episode rules live in `base_terrain.bits` row 2, so `WorldState` keeps its structure and no brain sees the rule in `obs`.
+
+- **`cue-v1` (food against poison reversal):** equal Type A (`+food/food_max` in the Hebbian view) and Type B (`-food/food_max`) items (128 initial, 2 for each step). Each seed picks 50/50 which type is food (`+32`) and which is poison (`-1x eat_gain`, reported `eat_gain = 0`), and swaps them at step 200.
+- **`flip-v1` (movement-axis flip):** `food-v1` with random per-episode movement signs `(sx, sy)` in `{-1, +1}^2`, negated at step 200.
+
+Baseline scores on 32 seeds `0..31` (top 8 genomes for evolved checkpoints, 14,848 edible budget):
+
+| Brain | `cue-v1` food (share, 1st -> 2nd) | `flip-v1` food (share, 1st -> 2nd) |
+| :--- | ---: | ---: |
+| `random` | 10.5 (0.1%, 10.5 -> 0.0) | 14.8 (0.1%, 14.8 -> 0.0) |
+| `greedy` (blind) | 68.6 (0.5%, 65.4 -> 3.2) | 93.2 (0.6%, 91.8 -> 1.4) |
+| `forager` (adaptive) | 1,271.9 (8.6%, 538.6 -> 733.3) | 1,353.5 (9.1%, 565.7 -> 787.8) |
+| `food-v1` static (`best-es-fresh-810`), learning on / off | 52.0 / 42.6 (0.4% / 0.3%, 2nd: 0.0) | 199.9 / 179.5 (1.3% / 1.2%) |
+| `patch-v1` learner (`best-patch-fresh-600`), learning on / off | 13.4 / 13.0 (0.1% / 0.1%, 2nd: 0.0) | 49.1 / 30.8 (0.3% / 0.2%) |
+
+Both benchmarks separate adaptive agents from static solvers. The 917-food `food-v1` static solver falls to 52.0 food (0.0 in the second half) on `cue-v1` and 199.9 food on `flip-v1`.
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.

@@ -83,7 +83,10 @@ def test_cli_writes_log_and_genome_file(tmp_path, monkeypatch) -> None:
     rows_log = [json.loads(line) for line in (out / "log.jsonl").read_text().splitlines()]
     assert len(rows_log) == 2
     assert "skill_rank0" in rows_log[0] and "bench_skill_top" not in rows_log[0]
+    assert "food_rank0" in rows_log[0] and "share_top" in rows_log[0] and "val_forager" in rows_log[0]
     assert "skill_best" in rows_log[-1] and "skill_top_learning_off" in rows_log[-1]
+    assert "food_top_learning_off" in rows_log[-1] and "share_top_learning_off" in rows_log[-1]
+    assert "bench_food_rank0" in rows_log[-1] and "bench_share_top" in rows_log[-1] and "bench_forager" in rows_log[-1]
     assert "bench_skill_rank0" in rows_log[-1] and "bench_skill_top" in rows_log[-1]
     assert "bench_skill_top_learning_off" in rows_log[-1]
     data = snapshot.load_genomes(out / "genomes.npz")

@@ -40,7 +40,7 @@ import jax.numpy as jnp
 from agent_brains.brain import logits_to_actions  # JaxLife
 
 from evolutionary_neural_networks.brains.actions import action_logits_size
-from evolutionary_neural_networks.brains.reference import food_grid, water_grid
+from evolutionary_neural_networks.brains.reference import cue_grid, food_grid, water_grid
 
 # Logit indexes that logits_to_actions reads as x_move, y_move, eat (> 0) and reproduce (> 0).
 OUTPUT_LOGITS = (0, 1, 3, 4)
@@ -192,10 +192,13 @@ class HebbianBrain:
         return jnp.asarray(True) if threshold is None else energy >= threshold
 
     def inputs(self, obs) -> jnp.ndarray:
-        """Each view cell gives one input: its food (0 to 1), or -1 for water. So a world with water does not
-        change the genome size, and a genome from a world without water acts as before on land.
+        """Each view cell gives one input: food (0 to 1), +/-food with FOOD_CUES, or -1 for water.
+
+        Genome size stays fixed, and a genome from a world without cues or water acts as before.
         """
         food = food_grid(obs, self.config).reshape(-1) / self.food_max
+        if self.config.get("FOOD_CUES"):
+            food = food * cue_grid(obs, self.config).reshape(-1)
         if self.config.get("WATER_BODIES", 0) > 0:
             food = food - water_grid(obs, self.config).reshape(-1)
         return jnp.concatenate([food, obs.self[:1] / ENERGY_SCALE, jnp.ones((1,))])
