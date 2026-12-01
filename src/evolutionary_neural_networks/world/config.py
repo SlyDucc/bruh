@@ -111,15 +111,21 @@ def jaxlife_config(**overrides) -> dict:
 # JaxLife settings that switch off everything except moving, eating, reproducing, and living costs.
 # In the food world (MOVE_SPEED 2.0, see FOOD_ONLY_OVERRIDES) crossing one cell costs about 2 energy, so a
 # 32-energy food item is worth many cells of travel. These defaults (for a 64 x 64 map) give food on 6% of
-# cells at the start and one new item per step. Food is scarce: 64 agents eat all of it and the population
-# settles at about 42 (2026-11-30 sweep), so an agent's share of the food decides whether it lives and
-# breeds. With 4 items per step (the default before) the population stayed at its limit of 64 and every
-# agent ate about the same.
+# cells at the start and 4 new items per step.
+# Food also goes away: each step every cell loses FOOD_DECAY of its food, so food that nobody eats cannot
+# collect without limit (at most about FOOD_SPAWN_PER_STEP x FOOD_AMOUNT / FOOD_DECAY on the map, 128,000
+# energy for these defaults). Without decay, food collected while the population was small and fed a population
+# boom, then a crash, often to extinction (ADR 0003, "Results with the new reproduction rules").
+# With decay, 1 or 2 items per step spread the food too thin: agents starved and the population died out again
+# and again. With 4 items, 0.1% decay, and REPRODUCTION_DEFAULTS, the population stays at about 30 to 40 of 64
+# with no extinctions after the start, so an agent's share of the food still decides whether it breeds
+# (2026-12-01 runs, ADR 0003).
 FOOD_DEFAULTS = {
     "FOOD_INITIAL_CELLS": 256,  # cells with food at the start
-    "FOOD_SPAWN_PER_STEP": 1,  # new food items each step
+    "FOOD_SPAWN_PER_STEP": 4,  # new food items each step
     "FOOD_AMOUNT": 32.0,  # energy in one food item
     "FOOD_MAX_PER_CELL": 64.0,  # a cell holds at most this much
+    "FOOD_DECAY": 0.001,  # share of each cell's food that goes away each step
 }
 
 

@@ -20,14 +20,14 @@ from evolutionary_neural_networks.world.setup import build_world
 
 BENCHMARK = "food-v1"
 # Fixed for food-v1: the food density and food value that the food world had when food-v1 was made (4 new items
-# per 4,096 cells per step; the world now has 1, see FOOD_DEFAULTS), on a
-# 32 x 32 map. Change these only together with the benchmark name.
+# per 4,096 cells per step), on a 32 x 32 map, with no food decay. Change these only together with the benchmark name.
 ARENA = {
     "MAP_SIZE": 32,
     "FOOD_INITIAL_CELLS": 64,
     "FOOD_SPAWN_PER_STEP": 1,
     "FOOD_AMOUNT": 32.0,
     "FOOD_MAX_PER_CELL": 64.0,
+    "FOOD_DECAY": 0.0,
 }
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds

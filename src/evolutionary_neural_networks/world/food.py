@@ -1,8 +1,9 @@
-"""A JaxLife map where food appears at random cells and stays there until agents eat it.
+"""A JaxLife map where food appears at random cells and slowly goes away if agents do not eat it.
 
 Food is the terrain's `energy_amt`. All costs are flat and nothing drifts (no weather, no regrowth):
-each step, `FOOD_SPAWN_PER_STEP` random cells each get `FOOD_AMOUNT` more energy, up to
-`FOOD_MAX_PER_CELL`. JaxLife's own eat action (`EAT_RATE` x cell energy per step) removes it.
+each step, every cell first loses `FOOD_DECAY` of its food, then `FOOD_SPAWN_PER_STEP` random cells each
+get `FOOD_AMOUNT` more energy, up to `FOOD_MAX_PER_CELL`. JaxLife's own eat action (`EAT_RATE` x cell energy
+per step) removes it.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ class RandomFood:
     def __init__(self, config: dict):
         self.config = {**FOOD_DEFAULTS, **config}
         self.size = self.config["MAP_SIZE"]
+        # Configs saved before FOOD_DECAY existed had no decay; keep that when such a snapshot is loaded.
+        self.decay = float(config.get("FOOD_DECAY", 0.0))
 
     def _spawn(self, energy: jnp.ndarray, rng, count: int) -> jnp.ndarray:
         if count <= 0:
@@ -50,6 +53,7 @@ class RandomFood:
 
     def update(self, world_state, rng):
         terrain = world_state.terrain
-        energy = self._spawn(terrain.energy_amt, rng, self.config["FOOD_SPAWN_PER_STEP"])
+        energy = terrain.energy_amt * (1.0 - self.decay) if self.decay > 0 else terrain.energy_amt
+        energy = self._spawn(energy, rng, self.config["FOOD_SPAWN_PER_STEP"])
         new_terrain = terrain.replace(energy_amt=energy)
         return new_terrain, world_state.base_terrain, world_state.noise_angles

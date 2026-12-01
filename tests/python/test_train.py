@@ -42,3 +42,13 @@ def test_train_logs_snapshots_and_scores(tmp_path) -> None:
     assert (more["start"], more["end"]) == (20, 24)
     data = snapshot.load(more["snapshots"][-1])
     assert data["meta"] == {"step": 24, "seed": 3} and data["brain_types"] == ["mlp", "greedy"]
+
+
+def test_food_decay_option() -> None:
+    from evolutionary_neural_networks.bench.arena import arena_config
+
+    setup = world_from_args(parse_args(TINY + ["--food-decay", "0.02"]))
+    assert setup.config["FOOD_DECAY"] == 0.02
+    assert arena_config(setup.config)["FOOD_DECAY"] == 0.0  # food-v1 stays without decay
+    with pytest.raises(ValueError, match="food-decay"):
+        world_from_args(parse_args(TINY + ["--food-decay", "1.5"]))

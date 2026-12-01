@@ -25,11 +25,11 @@ def test_food_config_turns_off_extras() -> None:
     c = _config(FOOD_SPAWN_PER_STEP=5)
     assert c["NUM_BOTS"] == 0 and c["BOT_STEP_RATIO"] == 0 and c["HIT_STRENGTH"] == 0.0
     assert c["FOOD_SPAWN_PER_STEP"] == 5 and c["FOOD_AMOUNT"] == 32.0
-    assert _config()["FOOD_SPAWN_PER_STEP"] == 1  # scarce food by default (see FOOD_DEFAULTS)
+    assert _config()["FOOD_SPAWN_PER_STEP"] == 4  # with FOOD_DECAY (see FOOD_DEFAULTS)
 
 
 def test_random_food_spawns_and_stays() -> None:
-    c = _config(FOOD_INITIAL_CELLS=10, FOOD_SPAWN_PER_STEP=3, FOOD_AMOUNT=2.0, FOOD_MAX_PER_CELL=4.0)
+    c = _config(FOOD_INITIAL_CELLS=10, FOOD_SPAWN_PER_STEP=3, FOOD_AMOUNT=2.0, FOOD_MAX_PER_CELL=4.0, FOOD_DECAY=0.0)
     terrain, _, _ = RandomFood(c).initialize(jax.random.PRNGKey(0))
     energy = np.asarray(terrain.energy_amt)
     assert 0 < (energy > 0).sum() <= 10 and energy.max() <= 4.0
@@ -41,7 +41,43 @@ def test_random_food_spawns_and_stays() -> None:
 
     new, _, _ = RandomFood(c).update(WS(terrain), jax.random.PRNGKey(1))
     added = np.asarray(new.energy_amt) - energy
-    assert np.all(added >= 0) and 0 < added.sum() <= 3 * 2.0  # food only appears, never moves or decays
+    assert np.all(added >= 0) and 0 < added.sum() <= 3 * 2.0  # with FOOD_DECAY 0, food only appears
+
+
+class _WS:  # the parts of WorldState that RandomFood.update reads
+    def __init__(self, t):
+        self.terrain = self.base_terrain = self.noise_angles = t
+
+
+def test_random_food_decays() -> None:
+    assert _config()["FOOD_DECAY"] == 0.001  # on by default (see FOOD_DEFAULTS)
+    c = _config(FOOD_INITIAL_CELLS=10, FOOD_SPAWN_PER_STEP=0, FOOD_DECAY=0.1)
+    terrain, _, _ = RandomFood(c).initialize(jax.random.PRNGKey(0))
+    new, _, _ = RandomFood(c).update(_WS(terrain), jax.random.PRNGKey(1))
+    np.testing.assert_allclose(np.asarray(new.energy_amt), 0.9 * np.asarray(terrain.energy_amt), rtol=1e-6)
+
+
+def test_random_food_decay_bounds_the_total() -> None:
+    """With no eating, the food on the map goes to about spawn x amount / decay and stays there."""
+    c = _config(FOOD_INITIAL_CELLS=0, FOOD_SPAWN_PER_STEP=2, FOOD_AMOUNT=1.0, FOOD_MAX_PER_CELL=1e6, FOOD_DECAY=0.05)
+    food = RandomFood(c)
+    terrain, _, _ = food.initialize(jax.random.PRNGKey(0))
+
+    def body(t, rng):
+        t, _, _ = food.update(_WS(t), rng)
+        return t, t.energy_amt.sum()
+
+    _, totals = jax.lax.scan(body, terrain, jax.random.split(jax.random.PRNGKey(1), 400))
+    assert float(totals[-1]) == pytest.approx(2 * 1.0 / 0.05, rel=0.01)  # 40; the decay is 0.95^400 from done
+
+
+def test_random_food_without_decay_key_keeps_old_behavior() -> None:
+    """A config saved before FOOD_DECAY existed (an old snapshot) gets no decay, not the new default."""
+    c = _config(FOOD_SPAWN_PER_STEP=0)
+    del c["FOOD_DECAY"]
+    terrain, _, _ = RandomFood(c).initialize(jax.random.PRNGKey(0))
+    new, _, _ = RandomFood(c).update(_WS(terrain), jax.random.PRNGKey(1))
+    np.testing.assert_array_equal(np.asarray(new.energy_amt), np.asarray(terrain.energy_amt))
 
 
 def test_mask_actions_keeps_only_allowed() -> None:

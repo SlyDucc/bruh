@@ -44,6 +44,12 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--food-initial", type=int, default=food["FOOD_INITIAL_CELLS"], help="cells with food at the start")
     p.add_argument("--food-spawn", type=int, default=food["FOOD_SPAWN_PER_STEP"], help="new food items per step")
     p.add_argument("--food-amount", type=float, default=food["FOOD_AMOUNT"], help="energy in one food item")
+    p.add_argument(
+        "--food-decay",
+        type=float,
+        default=food["FOOD_DECAY"],
+        help="share of each cell's food that goes away each step (0 to 1; 0 turns decay off)",
+    )
     rules = REPRODUCTION_DEFAULTS
     p.add_argument(
         "--reproduce-threshold",
@@ -89,11 +95,14 @@ def world_from_args(args: argparse.Namespace) -> WorldSetup:
                 raise ValueError(f"--brains must name {loaded['brain_types']} in that order for this snapshot")
             shares = asked
     elif food:
+        if not 0.0 <= args.food_decay < 1.0:
+            raise ValueError("--food-decay must be from 0 to less than 1")
         overrides.pop("num_bots")
         food_settings = {
             "FOOD_INITIAL_CELLS": args.food_initial,
             "FOOD_SPAWN_PER_STEP": args.food_spawn,
             "FOOD_AMOUNT": args.food_amount,
+            "FOOD_DECAY": args.food_decay,
             "REPRODUCE_THRESHOLD": args.reproduce_threshold,
             "REPRODUCE_COST": args.reproduce_cost,
         }
