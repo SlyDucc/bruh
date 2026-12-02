@@ -167,10 +167,19 @@ class ArenaSearch:
             self._n_out = 4
         brain_type = jnp.int32(self._arena.names.index(brain))
         others = {k: v for k, v in self.template["params"].items() if k != brain}
+        k_alive = self._arena.num_alive
 
-        def food_of(params, key):
-            genome = {"type": brain_type, "params": {**others, brain: params}}
-            return self._arena._run_one(genome, key)[0]
+        if k_alive == 1:
+
+            def food_of(params, key):
+                genome = {"type": brain_type, "params": {**others, brain: params}}
+                return self._arena._run_one(genome, key)[0]
+        else:
+
+            def food_of(params, key):
+                genome = {"type": brain_type, "params": {**others, brain: params}}
+                group = jax.tree.map(lambda x: jnp.broadcast_to(x, (k_alive, *jnp.shape(x))), genome)
+                return self._arena._run_group(group, key)[0].mean()
 
         self._food = jax.jit(jax.vmap(food_of))
         self._fresh = jax.jit(jax.vmap(lambda k: self._arena.template(k)["params"][brain]))

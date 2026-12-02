@@ -92,10 +92,32 @@ Every cooperative run and ablation must report five concrete numbers:
 ## Planned build order
 
 1. **Sensory and signaling inputs (in code, 2026-12-02):** wired `obs.agents` neighbour and message inputs (`GROW_SOCIAL`, `GROW_VIEW_AGENTS`, `GROW_MSG_CHANNELS`) and JaxLife message outputs (`message_other`, `self_message`, `other_message`) into `GrowingBrain` (`brains/growing.py`). Added `VISION_RANGE` grid masking, signed neighbour offsets, and distance-decayed `HEAR_RANGE` gating in `world/setup.py` (`sensory_range_rules`), plus multi-agent fast-path support (`num_alive`, `ACT_SLOTS = num_alive`, `Arena.run_group`) in `bench/arena.py`. All new keys default off; 32-seed `patch-v3` parity against `es-grow-patch3` stays exact (`935.8`, `rank0` `1,013.0`), and 3-agent fast path matches the slow path.
-2. **Clonal cooperative arena (`coop-v1`, Stage A):** 2 to 4 clones, `r_vis = 2`, `r_hear = 10`, ephemeral super-patches, `START_NEAR_FOOD`. Measure all five social metrics and run the matched-input social-brain control.
+2. **Clonal cooperative arena (`coop-v1`, Stage A; done, 2026-12-02):** added `coop-v1` (4 clones, `r_vis = 2`, `r_hear = 10`, 2 moving patches, `START_NEAR_FOOD = 1`). Added the matched-input solo control `coop-v1-ctrl`, clonal group scoring in `es/search.py`, and `experiments/ablate_social.py`. See the following section for results.
 3. **Physical predator arena (`pred-v1`, Stage A then Stage B):** add `hit`-based predators on top of `coop-v1`, then test mixed-genome Stage B groups for free-rider resistance.
 4. **Sexual crossover in ES, then open world:** add neuron-atomic crossover to `es/search.py` and check that it beats mutation-only. Then port local pair mating to a large-population open world.
-5. **Cultural transmission (later):** add behavioral imitation inputs/modulator or stigmergy and run the cross-fostering test.
+5. **Cultural transmission (later):** add behavioral imitation inputs or stigmergy and run the cross-fostering test.
+
+## Step 2 results for `coop-v1`
+
+Both runs trained `growing` (`H_max = 32`, 97 inputs, 9 outputs, `mut_std = 0.05`) for 600 generations (`batch = 128`).
+Each run paid `0.0002` energy per synapse and `0.002` per hidden neuron, with 32 validation seeds and 32 held-out seeds (`0..31`).
+Winnability check on 96 seeds (`0..31` held-out and 64 train seeds) gave zero failed agents for `forager` on both arenas.
+On `coop-v1`, `forager` ate `1,488.8` per agent (`0/128` zeros; `still = 0.0`, `random = 90.7`).
+On `coop-v1-ctrl`, `forager` ate `2,004.6` (`0/32` zeros; `still = 0.0`, `random = 93.0`).
+
+| Run (checkpoint) | Held-out ON (group / solo) | Held-out OFF | `msg_zero` drop | `msg_shuf` drop | `I(msg; food)` (null) | `nn_dist` (vis / hear) | `conns` / `hidden` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `es-grow-coop1` (best g560) | `1,162.7` / `1,540.0` | `702.1` | `0.0` | `0.0` | `0.050` (`0.000`) bits | `5.12` (`45%` / `81%`) | `70.8` / `20.0` |
+| `es-grow-coop1` (final g600) | `1,187.1` / `1,550.9` | `686.3` | `0.0` | `0.0` | `0.051` (`0.000`) bits | `5.26` (`43%` / `80%`) | `76.9` / `23.5` |
+| `es-grow-coop1-ctrl` (best g570) | `649.4` / `1,231.0` | `667.6` | n/a | n/a | n/a | n/a | `52.1` / `11.1` |
+| `es-grow-coop1-ctrl` (final g600) | `647.4` / `1,194.1` | `683.0` | n/a | n/a | n/a | n/a | `52.5` / `12.5` |
+
+Key findings from Step 2:
+
+- **No functional signaling evolved in `coop-v1`:** zeroing or shuffling received messages changes mean food by `0.0` (`1,162.7` and `1,187.1` stay exact). Social-input wiring stays small (`3.0` to `3.9` synapses, against `3.6` to `4.3` in the solo control). Those edges feed only dead-end hidden slots or the disabled `reproduce` output. The `0.05` bits of `I(msg; food)` come from neutral drift in hidden-to-message edges (`9.9` edges in both runs).
+- **Group foraging grew a larger plastic brain:** `es-grow-coop1` grew `+18.6` to `+24.4` more synapses and `+8.9` to `+11.0` more hidden neurons than the control. The extra edges are visual-to-hidden (`29.8` against `13.4` at gen 600) and recurrent hidden-to-hidden (`11.8` against `6.4`). On `coop-v1`, `es-grow-coop1` reaches `1,187.1` per agent (`80%` of `forager`, `+500.8` plasticity gain) and beats the solo control (`647.4`, `+83%`). It also beats the solo control on solo `coop-v1-ctrl` (`1,550.9` against `1,194.1`, `+30%`).
+- **Why signaling did not pay in `coop-v1`:** finite food competition makes solo food higher than group food for the same genome (`1,550.9` against `1,187.1`). Calling clones to a patch cannot beat fast independent plastic foraging. Group selection still pushed larger visual-recurrent brains because 4 agents deplete patches faster and give 4 times as many rollouts per seed.
+- **Implication for Step 3:** to create `group > solo` pressure and functional calls, the world needs a threat that defeats a lone agent (`pred-v1`).
 
 ## Open questions and risks
 

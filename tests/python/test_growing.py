@@ -665,3 +665,52 @@ def test_adr5_step1_default_off_exact_parity_including_es_grow_patch3() -> None:
         res_off = ar_off.run([g_off], seeds=[0, 1, 2, 3], batch=4)
         np.testing.assert_array_equal(res.food, res_off.food)
         assert float(res.food.mean()) > 500.0  # strong evolved forager intact
+
+
+def test_adr5_step2_coop_v1_and_ctrl_clonal_es(tmp_path) -> None:
+    """coop-v1 (4 clones) and coop-v1-ctrl (matched 97-in / 9-out solo) run end-to-end in ES and save social config."""
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+
+    assert BENCHMARKS["coop-v1"]["ARENA_NUM_ALIVE"] == 4
+    assert BENCHMARKS["coop-v1-ctrl"]["ARENA_NUM_ALIVE"] == 1
+    for bench in ("coop-v1", "coop-v1-ctrl"):
+        out = tmp_path / bench
+        rc = es_main(
+            [
+                "--brain",
+                "growing",
+                "--benchmark",
+                bench,
+                "--population",
+                "4",
+                "--elites",
+                "2",
+                "--seeds",
+                "2",
+                "--generations",
+                "1",
+                "--steps",
+                "12",
+                "--batch",
+                "8",
+                "--bench-every",
+                "1",
+                "--bench-seeds",
+                "2",
+                "--bench-top",
+                "2",
+                "--grow-hidden-max",
+                "4",
+                "--grow-init-conns",
+                "4",
+                "--out",
+                str(out),
+            ]
+        )
+        assert rc == 0
+        saved = snapshot.load_genomes(out / "genomes-best.npz")
+        assert saved["config"]["GROW_SOCIAL"] is True
+        gp = saved["genome_params"]["params"]["growing"]
+        assert gp["conn_mask"].shape == (2, 13, 97 + 13)  # H_max=4 + 9 social outputs, 97 social inputs

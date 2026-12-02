@@ -219,6 +219,35 @@ BENCHMARKS["cue-rand-v1"] = {
 }
 BENCHMARKS["cue-rand-64"] = _on_a_64_map("cue-rand-v1")
 
+# ADR 0005 Step 2: cooperative clonal arena (`coop-v1`, 4 clones) and matched-input solo control (`coop-v1-ctrl`).
+# Limited vision (r_vis=2, 5x5 inside 9x9), longer-range sound calls (r_hear=10), small message cost, and ephemeral
+# super-patches (deep 128-energy cells with 2.5% decay and jumps every 90 steps so a single agent cannot drain a
+# patch before it decays). Both share identical 97-input / 9-output GrowingBrain shapes for the social-brain test.
+BENCHMARKS["coop-v1"] = {
+    "MAP_SIZE": 32,
+    "FOOD_INITIAL_CELLS": 64,
+    "FOOD_SPAWN_PER_STEP": 3,
+    "FOOD_AMOUNT": 32.0,
+    "FOOD_MAX_PER_CELL": 128.0,
+    "FOOD_DECAY": 0.025,
+    "FOOD_PATCHES": 2,
+    "FOOD_PATCH_RADIUS": 1.8,
+    "FOOD_PATCH_MOVE_EVERY": 90.0,
+    "FOOD_PATCH_MIN_DISTANCE": 10.0,
+    "WATER_BODIES": 0,
+    "START_NEAR_FOOD": 1,
+    "FOOD_CUES": False,
+    "MOTOR_FLIP": False,
+    "GROW_SOCIAL": True,
+    "GROW_VIEW_AGENTS": 2,
+    "GROW_MSG_CHANNELS": 2,
+    "VISION_RANGE": 2,
+    "HEAR_RANGE": 10.0,
+    "MESSAGE_COST": 0.02,
+    "ARENA_NUM_ALIVE": 4,
+}
+BENCHMARKS["coop-v1-ctrl"] = {**BENCHMARKS["coop-v1"], "ARENA_NUM_ALIVE": 1}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
@@ -239,27 +268,36 @@ def food_spawned(config: dict, steps: int) -> float:
     return edible * float(config["FOOD_AMOUNT"])
 
 
-def arena_config(source_config: dict, benchmark: str = BENCHMARK, *, num_alive: int = 1) -> dict:
+def arena_config(source_config: dict, benchmark: str = BENCHMARK, *, num_alive: int | None = None) -> dict:
     """The source world's config with the arena map and food, room for the viewed agents, and no spawning.
 
     `num_alive` sets both the number of living agents in the arena and `ACT_SLOTS` on the fast path (patch 0004),
-    so multi-agent arenas (`num_alive > 1`) never silently drop active slots.
+    so multi-agent arenas (`num_alive > 1`) never silently drop active slots. Defaults to the benchmark's
+    `ARENA_NUM_ALIVE` (1 for all solo arenas).
     """
     if benchmark not in BENCHMARKS:
         raise ValueError(f"unknown benchmark {benchmark!r}; known: {sorted(BENCHMARKS)}")
     if "FOOD_AMOUNT" not in source_config:
         raise ValueError(f"{benchmark} needs agents from the food world")
-    if num_alive < 1:
-        raise ValueError(f"num_alive must be at least 1, not {num_alive}")
+    bench_spec = BENCHMARKS[benchmark]
+    k_alive = int(bench_spec.get("ARENA_NUM_ALIVE", 1)) if num_alive is None else int(num_alive)
+    if k_alive < 1:
+        raise ValueError(f"num_alive must be at least 1, not {k_alive}")
     config = dict(source_config)
     config["FOOD_CUE_RANDOM"] = False
     config["START_NEAR_FOOD"] = 0
-    config.update(BENCHMARKS[benchmark])
-    config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + num_alive
+    config.update(bench_spec)
+    config["ARENA_NUM_ALIVE"] = k_alive
+    if config.get("GROW_SOCIAL"):
+        # Ensure at least GROW_VIEW_AGENTS neighbour slots exist even if source_config came from a tiny world.
+        min_view = int(config.get("GROW_VIEW_AGENTS", 2))
+        if int(config.get("AGENT_NUM_VIEW_AGENTS", 0)) < min_view:
+            config["AGENT_NUM_VIEW_AGENTS"] = min_view
+    config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + k_alive
     config["MIN_AGENTS"] = 0  # no random agents appear when agents die
     # Fast path (patch 0004): requires <= ACT_SLOTS living agents, MIN_AGENTS == 0, and reproduce masked off.
-    # Setting ACT_SLOTS = num_alive keeps the fast path exact for both solo (1) and cooperative (> 1) arenas.
-    config["ACT_SLOTS"] = num_alive
+    # Setting ACT_SLOTS = k_alive keeps the fast path exact for both solo (1) and cooperative (> 1) arenas.
+    config["ACT_SLOTS"] = k_alive
     config["NO_BIRTHS"] = True
     return config
 
@@ -292,15 +330,15 @@ class Arena:
         steps: int = STEPS,
         benchmark: str = BENCHMARK,
         *,
-        num_alive: int = 1,
+        num_alive: int | None = None,
     ):
         self.benchmark = benchmark
-        self.num_alive = num_alive
         self.config = (
             arena_config(source_config, benchmark)
-            if num_alive == 1
+            if num_alive is None
             else arena_config(source_config, benchmark, num_alive=num_alive)
         )
+        self.num_alive = int(self.config["ARENA_NUM_ALIVE"])
         self.steps = steps
         self.names = tuple(source_types) + tuple(r for r in REFERENCE_BRAINS if r not in source_types)
         actions = SOCIAL_ARENA_ACTIONS if self.config.get("GROW_SOCIAL") else ARENA_ACTIONS
