@@ -119,6 +119,27 @@ def crop_vision_enabled(config: dict) -> bool:
     return bool(config.get("GROW_CROP_VISION", False)) and int(config.get("VISION_RANGE", 0)) > 0
 
 
+def growing_n_hormones(config: dict) -> int:
+    """Number of unlabeled evolved slow hormone channels (`GROW_HORMONES`, default 0 = off)."""
+    k = int(config.get("GROW_HORMONES", 0))
+    if k < 0:
+        raise ValueError(f"GROW_HORMONES must be 0 or more, not {k}")
+    return k
+
+
+_HORMONE_NODE_KEYS = ("hormone_emit", "hormone_rec_gain", "hormone_rec_bias", "hormone_rec_plast")
+_HORMONE_CHAN_KEYS = ("hormone_logit_decay", "hormone_m_emit", "hormone_rec_eta", "hormone_rec_noise")
+_HORMONE_ZERO_KEYS = (
+    "hormone_emit",
+    "hormone_m_emit",
+    "hormone_rec_gain",
+    "hormone_rec_bias",
+    "hormone_rec_plast",
+    "hormone_rec_eta",
+    "hormone_rec_noise",
+)
+
+
 def growing_n_inputs(config: dict) -> int:
     """Input count for `GrowingBrain`: base grid+energy+bias, plus social if GROW_SOCIAL, plus 4 if PREDATORS."""
     if crop_vision_enabled(config):
@@ -152,6 +173,15 @@ def learning_off(params: dict) -> dict:
         out["log_theta_grow"] = jnp.full_like(out["log_theta_grow"], jnp.inf)
     if "log_prune_thresh" in out:
         out["log_prune_thresh"] = jnp.full_like(out["log_prune_thresh"], -jnp.inf)
+    return out
+
+
+def hormones_off(params: dict) -> dict:
+    """The genome (or batch) with all evolved hormone emission and receptor weights zeroed (causal ablation)."""
+    out = dict(params)
+    for k in _HORMONE_ZERO_KEYS:
+        if k in out:
+            out[k] = jnp.zeros_like(out[k])
     return out
 
 
@@ -261,7 +291,7 @@ def _add_neuron(rng, params: dict, p_add: float, n_out: int = len(OUTPUT_LOGITS)
     retain_split = params["retain"].at[h_new].set(0.0)
     abcde_split = params["abcde"].at[:, h_new].set(0.0)
     oja_split = params["oja"].at[h_new].set(OJA_START)
-    return {
+    out = {
         **params,
         "node_mask": node_new,
         "conn_mask": jnp.where(do_it, conn_split, conn),
@@ -270,6 +300,10 @@ def _add_neuron(rng, params: dict, p_add: float, n_out: int = len(OUTPUT_LOGITS)
         "abcde": jnp.where(do_it, abcde_split, params["abcde"]),
         "oja": jnp.where(do_it, oja_split, params["oja"]),
     }
+    for hk in _HORMONE_NODE_KEYS:
+        if hk in out:
+            out[hk] = jnp.where(do_it, out[hk].at[:, h_new].set(0.0), out[hk])
+    return out
 
 
 def _del_neuron(rng, params: dict, p_del: float, n_out: int = len(OUTPUT_LOGITS)) -> dict:
@@ -295,7 +329,11 @@ def _del_neuron(rng, params: dict, p_del: float, n_out: int = len(OUTPUT_LOGITS)
     node_new = node.at[h_del].set(jnp.where(do_it, 0.0, node[h_del]))
     conn_new = jnp.where(do_it, conn * keep_conn, conn)
     w0_new = jnp.where(do_it, w0 * keep_conn, w0)
-    return {**params, "node_mask": node_new, "conn_mask": conn_new, "w0": w0_new}
+    out = {**params, "node_mask": node_new, "conn_mask": conn_new, "w0": w0_new}
+    for hk in _HORMONE_NODE_KEYS:
+        if hk in out:
+            out[hk] = jnp.where(do_it, out[hk].at[:, h_del].set(0.0), out[hk])
+    return out
 
 
 def mutate_growing(
@@ -366,7 +404,7 @@ def crossover_growing(
     n_in = n_nodes - m
     h_max = m - n_out
 
-    k_h, k_o, k_io, k_sc = jax.random.split(rng, 4)
+    k_h, k_o, k_io, k_sc, k_hrm = jax.random.split(rng, 5)
     take_h = jax.random.bernoulli(k_h, 0.5, (h_max,)) if h_max > 0 else jnp.zeros((0,), jnp.bool_)
     take_o = jax.random.bernoulli(k_o, 0.5, (n_out,))
     take_m = jnp.concatenate([take_h, take_o])  # (m,)
@@ -383,6 +421,10 @@ def crossover_growing(
     take_hid_rows = jnp.broadcast_to(take_h[:, None], (h_max, n_nodes))  # (h_max, n_nodes)
     take_edge = jnp.concatenate([take_hid_rows, take_out_rows], axis=0)  # (m, n_nodes)
 
+    take_hrm = None
+    if "hormone_logit_decay" in p1_clean:
+        take_hrm = jax.random.bernoulli(k_hrm, 0.5, p1_clean["hormone_logit_decay"].shape)
+
     scalar_keys = [k for k, v in p1_clean.items() if jnp.ndim(v) == 0]
     sc_keys = jax.random.split(k_sc, max(len(scalar_keys), 1))
     child = {}
@@ -393,8 +435,10 @@ def crossover_growing(
             child[k] = jnp.where(take_edge, v2, v1)
         elif k in ("node_mask", "retain", "oja"):
             child[k] = jnp.where(take_m, v2, v1)
-        elif k == "abcde":
+        elif k == "abcde" or k in _HORMONE_NODE_KEYS:
             child[k] = jnp.where(take_m[None, :], v2, v1)
+        elif k in _HORMONE_CHAN_KEYS and take_hrm is not None:
+            child[k] = jnp.where(take_hrm, v2, v1)
         elif jnp.ndim(v1) == 0:
             coin = jax.random.bernoulli(sc_keys[sc_idx], 0.5)
             sc_idx += 1
@@ -416,6 +460,7 @@ class GrowingBrain:
         self.social = social_enabled(config)
         self.predators = predators_enabled(config)
         self.crop_vision = crop_vision_enabled(config)
+        self.n_hormones = growing_n_hormones(config)
         self.vision_range = int(config.get("VISION_RANGE", 0))
         self.n_in = growing_n_inputs(config)
         self.out_logits = growing_output_logits(config)
@@ -450,7 +495,7 @@ class GrowingBrain:
     def initialize_carry(self, rng, input_shape):
         """A newborn's state: zero weights, traces, growth scores, prune ages, node states, and cost tracker."""
         m, n_nodes = self.m, self.n_nodes
-        return {
+        carry = {
             "w": jnp.zeros((m, n_nodes), jnp.float32),
             "e": jnp.zeros((m, n_nodes), jnp.float32),
             "conn_mask": jnp.zeros((m, n_nodes), jnp.bool_),
@@ -464,6 +509,9 @@ class GrowingBrain:
             "started": jnp.zeros((), jnp.bool_),
             "rng": rng,
         }
+        if self.n_hormones > 0:
+            carry["hormones"] = jnp.zeros((self.n_hormones,), jnp.float32)
+        return carry
 
     def init(self, rng, carry, obs):
         """Minimal start: 0 active hidden neurons, `GROW_INIT_CONNS` random input->output connections."""
@@ -480,7 +528,7 @@ class GrowingBrain:
         retain = jnp.zeros((self.m,), jnp.float32)
         if self.h_max > 0:
             retain = retain.at[: self.h_max].set(jax.random.uniform(k_ret, (self.h_max,), minval=0.0, maxval=0.9))
-        return {
+        params = {
             "w0": w0,
             "conn_mask": conn_mask,
             "node_mask": node_mask,
@@ -497,6 +545,22 @@ class GrowingBrain:
             "log_prune_thresh": jnp.asarray(jnp.log(0.02), jnp.float32),
             "log_prune_steps": jnp.asarray(jnp.log(40.0), jnp.float32),
         }
+        if self.n_hormones > 0:
+            kh = self.n_hormones
+            # Unlabeled slow hormone channels (ADR 0006): zero-init glands/receptors keep step-0 behavior clean.
+            params.update(
+                {
+                    "hormone_logit_decay": jnp.linspace(0.5, 3.5, kh, dtype=jnp.float32),
+                    "hormone_emit": jnp.zeros((kh, self.m), jnp.float32),
+                    "hormone_m_emit": jnp.zeros((kh,), jnp.float32),
+                    "hormone_rec_gain": jnp.zeros((kh, self.m), jnp.float32),
+                    "hormone_rec_bias": jnp.zeros((kh, self.m), jnp.float32),
+                    "hormone_rec_plast": jnp.zeros((kh, self.m), jnp.float32),
+                    "hormone_rec_eta": jnp.zeros((kh,), jnp.float32),
+                    "hormone_rec_noise": jnp.zeros((kh,), jnp.float32),
+                }
+            )
+        return params
 
     def birth_possible(self, energy) -> jnp.ndarray:
         threshold = self.config.get("REPRODUCE_THRESHOLD")
@@ -591,31 +655,51 @@ class GrowingBrain:
             if "log_prune_steps" in genome
             else jnp.asarray(jnp.inf)
         )
+        state_prev = carry["state"] * node_mask
+        if self.n_hormones > 0:
+            # ADR 0006: unlabeled slow hormone channels released by active neurons + M(t) modulate gain/bias/plasticity.
+            h_prev = carry["hormones"]
+            h_decay = jnp.clip(jax.nn.sigmoid(genome["hormone_logit_decay"]), 0.0, 0.99)
+            release = jnp.tanh(genome["hormone_emit"] @ state_prev + genome["hormone_m_emit"] * m)
+            hormones = jnp.where(started, h_decay * h_prev + (1.0 - h_decay) * release, jnp.zeros_like(h_prev))
+            m_eff = jnp.clip(m + hormones @ genome["hormone_rec_plast"], -2.0, 2.0) * started.astype(jnp.float32)
+            eta_eff = eta * jnp.exp(jnp.clip(hormones @ genome["hormone_rec_eta"], -2.0, 2.0))
+            noise_eff = noise * jnp.exp(jnp.clip(hormones @ genome["hormone_rec_noise"], -2.0, 2.0))
+            h_gain = jnp.clip(1.0 + hormones @ genome["hormone_rec_gain"], 0.1, 3.0)
+            h_bias = hormones @ genome["hormone_rec_bias"]
+            m_col = m_eff[:, None]
+        else:
+            hormones = None
+            eta_eff = eta
+            noise_eff = noise
+            h_gain = 1.0
+            h_bias = 0.0
+            m_col = m
+
         inactive_b = valid_b & (~conn_mask_b)
-        hebb_corr = carry["state"][:, None] * carry["last_pre"][None, :] * m
+        hebb_corr = carry["state"][:, None] * carry["last_pre"][None, :] * m_col
         grow_score = jnp.where(inactive_b, grow_decay * carry["grow_score"] + (1.0 - grow_decay) * hebb_corr, 0.0)
-        sprout = inactive_b & (jnp.abs(grow_score) > theta_grow) & (eta > 0.0) & started
+        sprout = inactive_b & (jnp.abs(grow_score) > theta_grow) & (eta_eff > 0.0) & started
         conn_mask_b = conn_mask_b | sprout
         conn_mask = conn_mask_b.astype(jnp.float32)
         w_prev = jnp.where(sprout, 0.0, w_prev)
         e_prev = jnp.where(sprout, 0.0, e_prev)
         grow_score = jnp.where(sprout, 0.0, grow_score)
 
-        w = jnp.clip((1.0 - decay) * w_prev + eta * m * e_prev, -W_MAX, W_MAX) * conn_mask
+        w = jnp.clip((1.0 - decay) * w_prev + eta_eff * m_col * e_prev, -W_MAX, W_MAX) * conn_mask
 
         # 3. Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort).
         rng, k_n = jax.random.split(carry["rng"])
         x = self.inputs(obs)
-        state_prev = carry["state"] * node_mask
         pre = jnp.concatenate([x, state_prev])
-        n_vec = noise * jax.random.normal(k_n, (self.m,)) * node_mask
-        raw = jnp.tanh(w @ pre + n_vec)
+        n_vec = noise_eff * jax.random.normal(k_n, (self.m,)) * node_mask
+        raw = jnp.tanh(h_gain * (w @ pre) + h_bias + n_vec)
         state = (retain * state_prev + (1.0 - retain) * raw) * node_mask
         y = state[self.h_max :]
 
         # 4. Oja shrinkage on active connections (same form as hebbian.py; off when eta == 0).
         oja_f = jnp.maximum(genome["oja"], 0.0)
-        w = w * jnp.clip(1.0 - eta * oja_f * state**2, 0.0, 1.0)[:, None] * conn_mask
+        w = w * jnp.clip(1.0 - eta_eff * oja_f * state**2, 0.0, 1.0)[:, None] * conn_mask
 
         # 5. Update eligibility trace on active connections for the next step's M(t).
         e = (trace * e_prev + _eligibility(genome["abcde"], pre, state, n_vec)) * conn_mask
@@ -624,7 +708,7 @@ class GrowingBrain:
         is_weak = conn_mask_b & (jnp.abs(w) < prune_thresh) & (~sprout)
         prune_age_prev = jnp.asarray(carry["prune_age"], jnp.int16)
         prune_age = jnp.where(is_weak, jnp.minimum(prune_age_prev + jnp.int16(1), jnp.int16(32000)), jnp.int16(0))
-        do_prune = conn_mask_b & (prune_age.astype(jnp.float32) >= prune_steps) & (eta > 0.0) & started
+        do_prune = conn_mask_b & (prune_age.astype(jnp.float32) >= prune_steps) & (eta_eff > 0.0) & started
         conn_mask_b = conn_mask_b & (~do_prune)
         conn_mask = conn_mask_b.astype(jnp.float32)
         w = w * conn_mask
@@ -669,4 +753,6 @@ class GrowingBrain:
             "started": jnp.asarray(True, jnp.bool_),
             "rng": rng,
         }
+        if hormones is not None:
+            new_carry["hormones"] = hormones
         return action, new_carry

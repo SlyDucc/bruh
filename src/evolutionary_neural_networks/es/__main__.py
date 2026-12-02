@@ -65,6 +65,12 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="growing brain: when VISION_RANGE > 0, crop grid inputs to the active (2R+1)^2 patch",
     )
     p.add_argument(
+        "--grow-hormones",
+        type=int,
+        default=None,
+        help="growing brain: number of unlabeled evolved slow hormone channels (ADR 0006, 0 = off)",
+    )
+    p.add_argument(
         "--speciate-reserve",
         type=int,
         default=None,
@@ -243,6 +249,7 @@ def main(argv=None) -> int:
         "GROW_MUT_ADD_NEURON": args.mut_add_neuron,
         "GROW_MUT_DEL_NEURON": args.mut_del_neuron,
         "GROW_CROP_VISION": True if args.grow_crop_vision else None,
+        "GROW_HORMONES": args.grow_hormones,
     }
     for k, v in grow_overrides.items():
         if v is not None:

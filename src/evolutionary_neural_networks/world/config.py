@@ -151,6 +151,7 @@ FOOD_DEFAULTS = {
     "GROW_MUT_DEL_CONN": 0.15,  # probability per child of deleting an active connection
     "GROW_MUT_ADD_NEURON": 0.08,  # probability per child of splitting a connection with a new hidden neuron
     "GROW_MUT_DEL_NEURON": 0.04,  # probability per child of deleting an active hidden neuron
+    "GROW_HORMONES": 0,  # 0: scalar M(t) only; K > 0: K unlabeled evolved slow hormone channels (ADR 0006)
     # ADR 0005 step 1: neighbour + message I/O and sensory ranges (all off by default so older runs stay identical).
     "GROW_SOCIAL": False,  # True: wire obs.agents neighbour/message inputs and JaxLife message outputs into growing
     "GROW_VIEW_AGENTS": 2,  # nearest neighbours read from obs.agents when GROW_SOCIAL is True

@@ -1008,3 +1008,126 @@ def test_adr5_step4_es_crossover_cli_and_zero_rate_parity() -> None:
         assert rc == 0
         saved = snapshot.load_genomes(out / "genomes-best.npz")
         assert np.all(np.isfinite(saved["genome_params"]["params"]["growing"]["w0"]))
+
+
+def test_adr6_evolved_artificial_hormones_and_crossover() -> None:
+    """Unlabeled slow hormones (ADR 0006): zero-init parity, slow decay, receptors, hormones_off, atomic crossover."""
+    import dataclasses
+    import pathlib
+    import tempfile
+
+    from world.structs import AgentObservation  # JaxLife
+
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.brains.growing import crossover_growing, hormones_off, learning_off
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+
+    # GROW_HORMONES=0 omits hormone keys cleanly.
+    cfg0 = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6, GROW_HORMONES=0)
+    b0 = GrowingBrain(cfg0)
+    c0 = b0.initialize_carry(jax.random.PRNGKey(0), (cfg0["HSIZE"],))
+    g0 = b0.init(jax.random.PRNGKey(1), c0, AgentObservation.dummy_obs(cfg0))
+    assert "hormones" not in c0 and "hormone_emit" not in g0
+
+    # GROW_HORMONES=4 starts at exact zero modulation (matches hormones_off).
+    cfg4 = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6, GROW_HORMONES=4)
+    b4 = GrowingBrain(cfg4)
+    obs = AgentObservation.dummy_obs(cfg4)
+    c4 = b4.initialize_carry(jax.random.PRNGKey(0), (cfg4["HSIZE"],))
+    g4 = b4.init(jax.random.PRNGKey(1), c4, obs)
+    assert c4["hormones"].shape == (4,)
+    assert g4["hormone_emit"].shape == (4, b4.m)
+    _, c_init = b4.apply(g4, c4, obs)
+    _, c_init_off = b4.apply(hormones_off(g4), c4, obs)
+    np.testing.assert_allclose(c_init["state"], c_init_off["state"])
+    np.testing.assert_allclose(c_init["hormones"], 0.0)
+
+    # Active glands & receptors drive slow hormone buildup, modulate state/weights, and stop under hormones_off.
+    g_active = {
+        **g4,
+        "hormone_emit": jnp.full_like(g4["hormone_emit"], 0.5),
+        "hormone_m_emit": jnp.full_like(g4["hormone_m_emit"], 0.8),
+        "hormone_rec_gain": jnp.full_like(g4["hormone_rec_gain"], 0.6),
+        "hormone_rec_bias": jnp.full_like(g4["hormone_rec_bias"], 0.5),
+        "hormone_rec_plast": jnp.full_like(g4["hormone_rec_plast"], 0.7),
+        "hormone_rec_eta": jnp.full_like(g4["hormone_rec_eta"], 0.3),
+        "hormone_rec_noise": jnp.full_like(g4["hormone_rec_noise"], -0.2),
+        "log_noise": jnp.asarray(-20.0, jnp.float32),
+    }
+    obs_eat = dataclasses.replace(obs, **{"self": obs.self.at[0].set(jnp.log(64.0 + 1e-4))})
+    c_on, c_off = c4, c4
+    for step_i in range(4):
+        cur_obs = obs_eat if step_i == 1 else obs
+        _, c_on = b4.apply(g_active, c_on, cur_obs)
+        _, c_off = b4.apply(hormones_off(g_active), c_off, cur_obs)
+    assert float(jnp.abs(c_on["hormones"]).max()) > 0.05
+    assert float(jnp.abs(c_off["hormones"]).max()) == 0.0
+    assert float(jnp.abs(c_on["state"] - c_off["state"]).max()) > 0.05
+
+    # learning_off freezes weights even when hormone_rec_plast and hormone_rec_eta are active.
+    _, c_l0 = b4.apply(learning_off(g_active), c4, obs)
+    _, c_l1 = b4.apply(learning_off(g_active), c_l0, obs_eat)
+    np.testing.assert_allclose(c_l1["w"], c_l0["w"])
+
+    # Neuron-atomic crossover keeps each hidden slot's hormone columns aligned with its retain/oja/abcde.
+    p1 = {
+        **g_active,
+        "node_mask": jnp.ones_like(g_active["node_mask"]),
+        "retain": jnp.full_like(g_active["retain"], 0.1),
+    }
+    p2 = {
+        **g_active,
+        "node_mask": jnp.ones_like(g_active["node_mask"]),
+        "retain": jnp.full_like(g_active["retain"], 0.7),
+        "hormone_emit": jnp.full_like(g_active["hormone_emit"], -0.5),
+        "hormone_rec_gain": jnp.full_like(g_active["hormone_rec_gain"], -0.6),
+    }
+    child = crossover_growing(jax.random.PRNGKey(7), p1, p2, overlap_min=0.3, n_out=b4.n_out)
+    for h in range(b4.h_max):
+        ref = p1 if abs(float(child["retain"][h]) - 0.1) < 1e-5 else p2
+        np.testing.assert_allclose(child["hormone_emit"][:, h], ref["hormone_emit"][:, h])
+        np.testing.assert_allclose(child["hormone_rec_gain"][:, h], ref["hormone_rec_gain"][:, h])
+
+    # End-to-end ES CLI with --grow-hormones 4 and --crossover-rate 0.5.
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp) / "es-hrm"
+        rc = es_main(
+            [
+                "--brain",
+                "growing",
+                "--benchmark",
+                "patch-v3",
+                "--population",
+                "4",
+                "--elites",
+                "2",
+                "--seeds",
+                "1",
+                "--generations",
+                "2",
+                "--steps",
+                "10",
+                "--batch",
+                "4",
+                "--bench-every",
+                "2",
+                "--bench-seeds",
+                "2",
+                "--bench-top",
+                "2",
+                "--grow-hidden-max",
+                "4",
+                "--grow-init-conns",
+                "4",
+                "--grow-hormones",
+                "4",
+                "--crossover-rate",
+                "0.5",
+                "--out",
+                str(out),
+            ]
+        )
+        assert rc == 0
+        saved = snapshot.load_genomes(out / "genomes-best.npz")
+        assert int(saved["config"]["GROW_HORMONES"]) == 4
+        assert saved["genome_params"]["params"]["growing"]["hormone_emit"].shape == (2, 4, 8)

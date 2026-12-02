@@ -162,6 +162,21 @@ sources:
   - id: foraging-rules
     title: "Network bottlenecks and task structure control the evolution of interpretable learning rules in a foraging agent"
     resource: https://arxiv.org/abs/2403.13649
+  - id: gasnets
+    title: "Better Living Through Chemistry: Evolving GasNets for Robot Control"
+    resource: https://doi.org/10.1080/095400998116404
+  - id: doya-neuromodulation
+    title: "Metalearning and neuromodulation"
+    resource: https://doi.org/10.1016/s0893-6080(02)00044-8
+  - id: neal-timmis-aes
+    title: "Timidity: A Useful Emotional Mechanism for Robot Control?"
+    resource: https://kar.kent.ac.uk/13852/
+  - id: soltoggio-neuromod
+    title: "Evolutionary Advantages of Neuromodulated Plasticity in Dynamic, Reward-based Scenarios"
+    resource: https://repository.lboro.ac.uk/articles/chapter/Evolutionary_advantages_of_neuromodulated_plasticity_in_dynamic_reward-based_scenarios/9403985
+  - id: anml
+    title: "Learning to Continually Learn"
+    resource: https://arxiv.org/abs/2002.09571
 stale_after: "2027-05-30"
 ---
 
@@ -288,6 +303,20 @@ These papers give each neuron or each weight its own learning direction without 
 | JaxUED | 2024 | JAX library with PAIRED, PLR, and ACCEL. | [arXiv:2403.13091](https://arxiv.org/abs/2403.13091) |
 | Craftax | 2024 | Fast JAX benchmark for open-ended reinforcement learning. | [arXiv:2402.16801](https://arxiv.org/abs/2402.16801) |
 | ASAL (Sakana AI) | 2024 | Uses foundation models to search for open-ended artificial life. Written in JAX. | [asal.sakana.ai](https://asal.sakana.ai/) |
+
+## Artificial hormones and multi-channel neuromodulation
+
+These papers add slow broadcast chemicals or dedicated modulatory signals to switch network modes and gate selective plasticity.
+They are the basis for the unlabeled evolved hormone channels in [ADR 0006](../adr/0006-evolved-artificial-hormones.md).
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| Better Living Through Chemistry: Evolving GasNets for Robot Control (Husbands, Smith, Jakobi, O'Shea) | 1998 | Neurons emit slow diffusing gases that modulate nearby neuron transfer functions. GasNets evolved faster and with smaller networks than standard CTRNNs. Connection Science. | [DOI](https://doi.org/10.1080/095400998116404) |
+| Metalearning and neuromodulation (Doya) | 2002 | Maps dopamine, serotonin, noradrenaline, and acetylcholine onto reward error, time horizon, exploration noise, and learning rate. Neural Networks. | [DOI](https://doi.org/10.1016/s0893-6080(02)00044-8) |
+| Timidity: A Useful Emotional Mechanism for Robot Control? (Neal, Timmis) | 2003 | Artificial Endocrine System couples slow-decaying hormones to robot state for smooth mode persistence and hysteresis in small controllers. Informatica. | [Kent repository](https://kar.kent.ac.uk/13852/) |
+| Evolutionary Advantages of Neuromodulated Plasticity in Dynamic, Reward-based Scenarios (Soltoggio, Bullinaria, Mattiussi, Dürr, Floreano) | 2008 | Evolves modulatory neurons that gate local Hebbian updates, solving changing-reward T-maze foraging where fixed networks fail. ALIFE XI. | [Loughborough repository](https://repository.lboro.ac.uk/articles/chapter/Evolutionary_advantages_of_neuromodulated_plasticity_in_dynamic_reward-based_scenarios/9403985) |
+| Diffusion-based neuromodulation (Velez, Clune) | 2017 | A spatially diffused modulator gates selective Hebbian updates and reduces catastrophic forgetting in small networks. PLOS ONE. | [arXiv:1705.07241](https://arxiv.org/abs/1705.07241) |
+| Learning to Continually Learn: ANML (Beaulieu, Frati, Miconi, Lehman, Stanley, Clune, Cheney) | 2020 | Meta-learns a neuromodulatory network that gates activations and selective plasticity without hard-coded task boundaries. ECAI 2020. | [arXiv:2002.09571](https://arxiv.org/abs/2002.09571) |
 
 ## Related work
 
