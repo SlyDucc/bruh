@@ -16,7 +16,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.world.setup import build_world
+from evolutionary_neural_networks.brains.actions import food_world_actions
+from evolutionary_neural_networks.world.setup import build_world, fast_food_arena_step
 
 BENCHMARK = "food-v1"  # the default benchmark
 # The arena of each benchmark: map and food settings over the source world's config. Change a benchmark's settings
@@ -248,6 +249,33 @@ BENCHMARKS["coop-v1"] = {
 }
 BENCHMARKS["coop-v1-ctrl"] = {**BENCHMARKS["coop-v1"], "ARENA_NUM_ALIVE": 1}
 
+# ADR 0005 Step 3: cooperative predator-defense arena (`pred-v1`, 4 agents, 2 physical hit-based predators) and
+# matched-input solo control (`pred-v1-ctrl`, 1 agent, identical 101-in / 10-out brain and predators).
+# No magic neighbor-count flee rules: prey physically damage predators via `action.hit`; 1 prey struggles 1-on-1
+# against `PRED_DAMAGE` + `PRED_REGEN`, while 2+ prey hitting together drive off or kill the predator for 120 steps.
+BENCHMARKS["pred-v1"] = {
+    **BENCHMARKS["coop-v1"],
+    "GROW_CROP_VISION": True,
+    "PREDATORS": 3,
+    "NUM_BOTS": 3,
+    "AGENT_NUM_VIEW_BOTS": 1,
+    "BOT_STEP_RATIO": 1,
+    "HIT_STRENGTH": 8.0,
+    "HIT_COST": 0.2,
+    "HIT_DISTANCE_DECAY": 0.08,
+    "HIT_STEAL_FRACTION": 0.0,
+    "PRED_SPEED": 1.6,
+    "PRED_SIGHT_RANGE": 12.0,
+    "PRED_ATTACK_RANGE": 1.5,
+    "PRED_DAMAGE": 6.0,
+    "PRED_INITIAL_ENERGY": 24.0,
+    "PRED_RETREAT_ENERGY": 8.0,
+    "PRED_REGEN": 1.0,
+    "PRED_RESPAWN_STEPS": 120,
+    "PRED_SPAWN_MIN_DIST": 8.0,
+}
+BENCHMARKS["pred-v1-ctrl"] = {**BENCHMARKS["pred-v1"], "ARENA_NUM_ALIVE": 1}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
@@ -286,8 +314,13 @@ def arena_config(source_config: dict, benchmark: str = BENCHMARK, *, num_alive: 
     config = dict(source_config)
     config["FOOD_CUE_RANDOM"] = False
     config["START_NEAR_FOOD"] = 0
+    config["PREDATORS"] = 0
     config.update(bench_spec)
     config["ARENA_NUM_ALIVE"] = k_alive
+    if int(config.get("PREDATORS", 0)) == 0:
+        config["NUM_BOTS"] = 0
+        config["AGENT_NUM_VIEW_BOTS"] = 0
+        config["BOT_STEP_RATIO"] = 0
     if config.get("GROW_SOCIAL"):
         # Ensure at least GROW_VIEW_AGENTS neighbour slots exist even if source_config came from a tiny world.
         min_view = int(config.get("GROW_VIEW_AGENTS", 2))
@@ -341,9 +374,28 @@ class Arena:
         self.num_alive = int(self.config["ARENA_NUM_ALIVE"])
         self.steps = steps
         self.names = tuple(source_types) + tuple(r for r in REFERENCE_BRAINS if r not in source_types)
-        actions = SOCIAL_ARENA_ACTIONS if self.config.get("GROW_SOCIAL") else ARENA_ACTIONS
+        # Compact dead agent padding slots only when every brain ignores extra obs.agents slots
+        # (LSTM and MLP flatten obs.agents into their input layer, so their weights depend on AGENT_NUM_VIEW_AGENTS).
+        # Keep at least num_alive - 1 view slots so broadcasts/hits still reach every living neighbour identically.
+        if set(self.names) <= {"growing", "hebbian", "greedy", "forager", "still", "random"}:
+            min_view = max(
+                int(self.config.get("GROW_VIEW_AGENTS", 2)) if self.config.get("GROW_SOCIAL") else 1,
+                self.num_alive - 1,
+            )
+            if int(self.config["AGENT_NUM_VIEW_AGENTS"]) > min_view:
+                self.config["AGENT_NUM_VIEW_AGENTS"] = min_view
+                self.config["NUM_AGENTS"] = min_view + self.num_alive
+        actions = food_world_actions(self.config, allow_reproduce=False)
         self.world = build_world(self.config, food=True, shares=dict.fromkeys(self.names, 1.0), allowed_actions=actions)
         self.net = self.world.agent.network
+        can_fast = (
+            bool(self.config.get("NO_BIRTHS", False))
+            and float(self.config.get("PUSH_SPEED", 0.0)) == 0.0
+            and float(self.config.get("ACT_TERRAIN_ENERGY_GAIN", 0.0)) == 0.0
+            and float(self.config.get("ACT_TERRAIN_MOVE_COST", 0.0)) == 0.0
+        )
+        grow_idx = self.names.index("growing") if "growing" in self.names else None
+        self._step_fast = fast_food_arena_step(self.world, self.config, grow_idx) if can_fast else None
         self._run = jax.jit(jax.vmap(self._run_one))
         self._run_grp = jax.jit(jax.vmap(self._run_group))
 
@@ -364,6 +416,22 @@ class Arena:
         a = ws.agent_states
         n = a.alive.shape[0]
         alive = jnp.arange(n) == 0
+        use_fast = self._step_fast is not None and bool(self.config.get("NO_BIRTHS", False))
+        if use_fast:
+            k = self.num_alive
+            active_genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (k, *jnp.shape(x))), genome)
+            a = a.replace(alive=alive, energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0), genome_params=None)
+            ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
+
+            def body(ws, _):
+                ws, eat_k = self._step_fast(ws, active_genomes)
+                s = ws.agent_states
+                return ws, (eat_k[0], s.alive[0], jnp.where(s.alive[0], s.energy[0], 0.0))
+
+            _, (food, alive_t, energy_t) = jax.lax.scan(body, ws, None, self.steps)
+            half = self.steps // 2
+            return food.sum(), alive_t.sum(), food[:half].sum(), food[half:].sum(), energy_t[-1]
+
         a = a.replace(
             alive=alive,
             energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0),
@@ -401,6 +469,20 @@ class Arena:
         n = a.alive.shape[0]
         k = self.num_alive
         alive = jnp.arange(n) < k
+        no_births = bool(self.config.get("NO_BIRTHS", False))
+        if self._step_fast is not None and no_births:
+            # Fast path: keep read-only group_genomes out of the scan carry and skip full-world diffs.
+            a = a.replace(alive=alive, energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0), genome_params=None)
+            ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
+
+            def body(ws, _):
+                ws, eat_k = self._step_fast(ws, group_genomes)
+                s = ws.agent_states
+                return ws, (eat_k, s.alive[:k].astype(jnp.float32), s.energy[:k] * s.alive[:k])
+
+            _, (food, alive_t, energy_t) = jax.lax.scan(body, ws, None, self.steps)
+            return food.sum(axis=0), alive_t.sum(axis=0), energy_t[-1]
+
         # Place the k group genomes in slots 0..k-1 and pad remaining dead slots with slot 0's shape/values.
         idx = jnp.minimum(jnp.arange(n), k - 1)
         gp = jax.tree.map(lambda x: x[idx], group_genomes)
@@ -410,7 +492,6 @@ class Arena:
             genome_params=gp,
         )
         ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
-        no_births = bool(self.config.get("NO_BIRTHS", False))
         init_ids = ws.agent_states.id[:k]
 
         def body(ws, _):

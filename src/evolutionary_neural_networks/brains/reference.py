@@ -253,10 +253,33 @@ class ForagerBrain(_NoParams):
             hy = jnp.where(shore_turn, carry["hx"], hy)
 
         cmd_x, cmd_y = raw_x * sx, raw_y * sy
+        hit_val = jnp.asarray(0.0, jnp.float32)
+        if int(self.config.get("PREDATORS", 0)) > 0 and obs.bots.shape[0] > 0:
+            b0 = obs.bots[0]
+            b_energy = jnp.maximum(jnp.exp(b0[0]) - 1e-4, 0.0)
+            b_seen = b_energy > 1e-3
+            b_dx, b_dy = b0[1], b0[2]
+            b_dist = jnp.hypot(b_dx, b_dy)
+            # Hit whenever a predator is within strike range; if alone, flee away while striking; if an ally is
+            # visible nearby, hold ground/engage so two agents physically defeat the predator together.
+            ally_seen = (
+                jnp.any(jnp.maximum(jnp.exp(obs.agents[:, 0]) - 1e-4, 0.0) > 1e-3)
+                if obs.agents.shape[0] > 0
+                else jnp.asarray(False)
+            )
+            hit_val = jnp.where(b_seen & (b_dist <= 2.2 * cell), 1.0, 0.0)
+            flee = b_seen & (~ally_seen) & (b_dist <= 2.4 * cell)
+            b_norm = jnp.maximum(b_dist, 1e-5)
+            flee_x = jnp.clip(-b_dx / b_norm, -1.0, 1.0) * sx
+            flee_y = jnp.clip(-b_dy / b_norm, -1.0, 1.0) * sy
+            cmd_x = jnp.where(flee, flee_x, cmd_x)
+            cmd_y = jnp.where(flee, flee_y, cmd_y)
         logits = jnp.zeros(action_logits_size(self.config))
         logits = logits.at[0].set(cmd_x)
         logits = logits.at[1].set(cmd_y)
         logits = logits.at[3].set(jnp.where(eat_now, 1.0, -1.0))
+        if int(self.config.get("PREDATORS", 0)) > 0:
+            logits = logits.at[5].set(hit_val)
         new_carry = {
             "cue": cue,
             "good_cue": good_cue,

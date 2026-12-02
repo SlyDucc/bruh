@@ -151,9 +151,19 @@ class ArenaSearch:
     """Evolves the parameters of one brain type by their food in the arena."""
 
     def __init__(
-        self, source_config: dict, brain: str, steps: int = STEPS, batch: int = 2048, benchmark: str = BENCHMARK
+        self,
+        source_config: dict,
+        brain: str,
+        steps: int = STEPS,
+        batch: int = 2048,
+        benchmark: str = BENCHMARK,
+        *,
+        group_mode: str = "clonal",
     ):
+        if group_mode not in ("clonal", "mixed"):
+            raise ValueError(f"group_mode must be 'clonal' or 'mixed', not {group_mode!r}")
         self.brain = brain
+        self.group_mode = group_mode
         self._arena = Arena(source_config, (brain,), steps=steps, benchmark=benchmark)
         run_only(self._arena.net, brain)  # every arena agent has this type
         self.template = self._arena.template(jax.random.PRNGKey(0))
@@ -174,12 +184,22 @@ class ArenaSearch:
             def food_of(params, key):
                 genome = {"type": brain_type, "params": {**others, brain: params}}
                 return self._arena._run_one(genome, key)[0]
+
+            self._food_group = None
         else:
 
             def food_of(params, key):
                 genome = {"type": brain_type, "params": {**others, brain: params}}
                 group = jax.tree.map(lambda x: jnp.broadcast_to(x, (k_alive, *jnp.shape(x))), genome)
                 return self._arena._run_group(group, key)[0].mean()
+
+            def food_of_group(group_params, key):
+                bt = jnp.broadcast_to(brain_type, (k_alive,))
+                oth = jax.tree.map(lambda x: jnp.broadcast_to(x, (k_alive, *jnp.shape(x))), others)
+                group = {"type": bt, "params": {**oth, brain: group_params}}
+                return self._arena._run_group(group, key)[0]
+
+            self._food_group = jax.jit(jax.vmap(food_of_group))
 
         self._food = jax.jit(jax.vmap(food_of))
         self._fresh = jax.jit(jax.vmap(lambda k: self._arena.template(k)["params"][brain]))
@@ -204,12 +224,60 @@ class ArenaSearch:
             out.append(np.asarray(jax.device_get(self._food(take(params, jnp.asarray(gi[pad])), keys)))[: len(idx)])
         return np.concatenate(out).astype(np.float64).reshape(g, len(seeds))
 
+    def food_mixed(self, params, seeds: list[int]) -> np.ndarray:
+        """Stage B (r = 0) per-agent food in random mixed-genome groups of `num_alive`: shape (genomes, seeds)."""
+        k = self._arena.num_alive
+        if k == 1 or self._food_group is None:
+            return self.food(params, seeds)
+        g = rows(params)
+        n_seeds = len(seeds)
+        if g == 0 or n_seeds == 0:
+            return np.zeros((g, n_seeds), dtype=np.float64)
+        # Partition the population into random groups of k for each seed; pad the tail if g % k != 0.
+        n_groups = (g + k - 1) // k
+        grp_idx = np.empty((n_seeds * n_groups, k), dtype=np.int32)
+        grp_seeds = np.empty((n_seeds * n_groups,), dtype=np.int64)
+        valid_counts = np.empty((n_seeds * n_groups,), dtype=np.int32)
+        for s_i, s in enumerate(seeds):
+            perm = np.random.default_rng(int(s) + SEED_OFFSET).permutation(g)
+            rem = n_groups * k - g
+            if rem > 0:
+                extra = np.resize(perm, rem)
+                full = np.concatenate([perm, extra])
+            else:
+                full = perm
+            sl = slice(s_i * n_groups, (s_i + 1) * n_groups)
+            grp_idx[sl] = full.reshape(n_groups, k)
+            grp_seeds[sl] = s
+            counts = np.full(n_groups, k, dtype=np.int32)
+            if rem > 0:
+                counts[-1] = k - rem
+            valid_counts[sl] = counts
+        total = len(grp_seeds)
+        batch = min(self.batch, total)
+        raw_out = []
+        for start in range(0, total, batch):
+            idx = np.arange(start, min(start + batch, total))
+            pad = np.concatenate([idx, np.full(batch - len(idx), idx[-1])])
+            g_sel = jnp.asarray(grp_idx[pad])  # (batch, k)
+            g_params = take(params, g_sel)
+            keys = jax.vmap(jax.random.PRNGKey)(jnp.asarray(grp_seeds[pad] + SEED_OFFSET))
+            raw_out.append(np.asarray(jax.device_get(self._food_group(g_params, keys)))[: len(idx)])
+        all_food = np.concatenate(raw_out, axis=0)  # (total, k)
+        res = np.zeros((g, n_seeds), dtype=np.float64)
+        for row_i in range(total):
+            s_i = row_i // n_groups
+            cnt = valid_counts[row_i]
+            res[grp_idx[row_i, :cnt], s_i] = all_food[row_i, :cnt]
+        return res
+
     def step(self, rng, params, seeds: list[int], elites: int, mut_std: float, *, reserve: int = 0) -> Generation:
         """Scores the population on `seeds`, then makes the next one: the elites and their mutated children."""
         n = rows(params)
         if not 0 < elites <= n:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
-        fitness = self.food(params, seeds).mean(axis=1)
+        scores = self.food_mixed(params, seeds) if self.group_mode == "mixed" else self.food(params, seeds)
+        fitness = scores.mean(axis=1)
         rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
         order = _rank_population(rng_tie, fitness, elites)
         order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)

@@ -58,12 +58,18 @@ DEFAULT_HIDDEN_MAX = 64
 DEFAULT_INIT_CONNS = 8
 DEFAULT_VIEW_AGENTS = 2
 DEFAULT_MSG_CHANNELS = 2
+HIT_LOGIT = 5  # logits_to_actions index for hit (vendor/jaxlife/src/agent_brains/brain.py)
 MESSAGE_OTHER_LOGIT = 6  # logits_to_actions index for message_other (vendor/jaxlife/src/agent_brains/brain.py)
 
 
 def social_enabled(config: dict) -> bool:
     """Whether ADR 0005 neighbour/message I/O is enabled on `GrowingBrain`."""
     return bool(config.get("GROW_SOCIAL", False))
+
+
+def predators_enabled(config: dict) -> bool:
+    """Whether ADR 0005 Step 3 physical predator inputs and `hit` output are enabled on `GrowingBrain`."""
+    return int(config.get("PREDATORS", 0)) > 0
 
 
 def growing_view_agents(config: dict) -> int:
@@ -86,35 +92,47 @@ def growing_msg_channels(config: dict) -> int:
 def growing_output_logits(config: dict) -> tuple[int, ...]:
     """Action logit indices driven by `GrowingBrain` outputs.
 
-    With GROW_SOCIAL False (default), returns OUTPUT_LOGITS (x_move, y_move, eat, reproduce).
+    With GROW_SOCIAL False and PREDATORS 0 (default), returns OUTPUT_LOGITS (x_move, y_move, eat, reproduce).
     With GROW_SOCIAL True, appends JaxLife's message_other (6), self_message[:C], and other_message[:C].
+    With PREDATORS > 0, appends JaxLife's hit (5).
     """
-    if not social_enabled(config):
-        return OUTPUT_LOGITS
-    c = growing_msg_channels(config)
-    msg_size = int(config["MESSAGE_SIZE"])
-    self_start = MESSAGE_OTHER_LOGIT + 1
-    other_start = self_start + msg_size
-    return (
-        *OUTPUT_LOGITS,
-        MESSAGE_OTHER_LOGIT,
-        *range(self_start, self_start + c),
-        *range(other_start, other_start + c),
-    )
+    out = list(OUTPUT_LOGITS)
+    if social_enabled(config):
+        c = growing_msg_channels(config)
+        msg_size = int(config["MESSAGE_SIZE"])
+        self_start = MESSAGE_OTHER_LOGIT + 1
+        other_start = self_start + msg_size
+        out.append(MESSAGE_OTHER_LOGIT)
+        out.extend(range(self_start, self_start + c))
+        out.extend(range(other_start, other_start + c))
+    if predators_enabled(config):
+        out.append(HIT_LOGIT)
+    return tuple(out)
 
 
 def growing_n_outputs(config: dict) -> int:
     return len(growing_output_logits(config))
 
 
+def crop_vision_enabled(config: dict) -> bool:
+    """Whether GrowingBrain crops its visual grid input to the active `(2*VISION_RANGE+1)^2` patch."""
+    return bool(config.get("GROW_CROP_VISION", False)) and int(config.get("VISION_RANGE", 0)) > 0
+
+
 def growing_n_inputs(config: dict) -> int:
-    """Input count for `GrowingBrain`: 83 base inputs, plus own received messages and K nearest neighbours."""
-    base = n_inputs(config)
-    if not social_enabled(config):
-        return base
-    k = growing_view_agents(config)
-    c = growing_msg_channels(config)
-    return base + c + k * (4 + c)
+    """Input count for `GrowingBrain`: base grid+energy+bias, plus social if GROW_SOCIAL, plus 4 if PREDATORS."""
+    if crop_vision_enabled(config):
+        r_vis = int(config["VISION_RANGE"])
+        total = (2 * r_vis + 1) ** 2 + 2
+    else:
+        total = n_inputs(config)
+    if social_enabled(config):
+        k = growing_view_agents(config)
+        c = growing_msg_channels(config)
+        total += c + k * (4 + c)
+    if predators_enabled(config):
+        total += 4  # nearest visible predator: (dx_norm, dy_norm, present, health_norm)
+    return total
 
 
 def _valid_pair_mask(node_mask: jnp.ndarray, n_in: int) -> jnp.ndarray:
@@ -319,6 +337,9 @@ class GrowingBrain:
     def __init__(self, config: dict):
         self.config = config
         self.social = social_enabled(config)
+        self.predators = predators_enabled(config)
+        self.crop_vision = crop_vision_enabled(config)
+        self.vision_range = int(config.get("VISION_RANGE", 0))
         self.n_in = growing_n_inputs(config)
         self.out_logits = growing_output_logits(config)
         self.h_max = int(config.get("GROW_HIDDEN_MAX", DEFAULT_HIDDEN_MAX))
@@ -329,15 +350,19 @@ class GrowingBrain:
         self.food_max = float(config.get("FOOD_MAX_PER_CELL", 64.0))
         self.cost_synapse = float(config.get("GROW_COST_SYNAPSE", 0.0))
         self.cost_neuron = float(config.get("GROW_COST_NEURON", 0.0))
+        r_vis = int(config.get("VISION_RANGE", 0))
+        r_hear = float(config.get("HEAR_RANGE", 0.0))
+        r_base = float(config["TERRAIN_VIEW_RANGE"])
+        cell_px = float(config["CELL_SIZE"])
         if self.social:
             self.view_agents = growing_view_agents(config)
             self.msg_channels = growing_msg_channels(config)
             self.self_msg_off = 4 + int(config["ACTION_REP_SIZE"]) + int(config["ID_SIZE"])
             self.other_msg_off = self.self_msg_off + int(config["MESSAGE_SIZE"])
-            r_vis = int(config.get("VISION_RANGE", 0))
-            r_hear = float(config.get("HEAR_RANGE", 0.0))
-            r_base = float(config["TERRAIN_VIEW_RANGE"])
-            self.pos_norm_px = max(r_hear, float(r_vis) if r_vis > 0 else r_base, r_base) * float(config["CELL_SIZE"])
+            self.pos_norm_px = max(r_hear, float(r_vis) if r_vis > 0 else r_base, r_base) * cell_px
+        if self.predators:
+            self.pred_pos_norm_px = (float(r_vis) if r_vis > 0 else r_base) * cell_px
+            self.pred_max_energy = max(float(config.get("PRED_INITIAL_ENERGY", 24.0)), 1.0)
         if self.h_max < 0:
             raise ValueError(f"GROW_HIDDEN_MAX must be 0 or more, not {self.h_max}")
         if self.init_conns < 1:
@@ -351,15 +376,15 @@ class GrowingBrain:
         return {
             "w": jnp.zeros((m, n_nodes), jnp.float32),
             "e": jnp.zeros((m, n_nodes), jnp.float32),
-            "conn_mask": jnp.zeros((m, n_nodes), jnp.float32),
-            "node_mask": jnp.zeros((m,), jnp.float32),
+            "conn_mask": jnp.zeros((m, n_nodes), jnp.bool_),
+            "node_mask": jnp.zeros((m,), jnp.bool_),
             "grow_score": jnp.zeros((m, n_nodes), jnp.float32),
-            "prune_age": jnp.zeros((m, n_nodes), jnp.float32),
+            "prune_age": jnp.zeros((m, n_nodes), jnp.int16),
             "state": jnp.zeros((m,), jnp.float32),
             "last_pre": jnp.zeros((n_nodes,), jnp.float32),
             "last_energy": jnp.zeros((), jnp.float32),
             "last_cost": jnp.zeros((), jnp.float32),
-            "started": jnp.zeros((), jnp.float32),
+            "started": jnp.zeros((), jnp.bool_),
             "rng": rng,
         }
 
@@ -401,32 +426,47 @@ class GrowingBrain:
         return jnp.asarray(True) if threshold is None else energy >= threshold
 
     def inputs(self, obs) -> jnp.ndarray:
-        """83-element base view (food/cue/water grid, log energy, bias), plus neighbour/message view if GROW_SOCIAL."""
-        food = food_grid(obs, self.config).reshape(-1) / self.food_max
+        """Grid+energy+bias view, plus neighbour/message view if GROW_SOCIAL, plus nearest predator if PREDATORS."""
+        f_grid = food_grid(obs, self.config) / self.food_max
         if self.config.get("FOOD_CUES"):
-            food = food * cue_grid(obs, self.config).reshape(-1)
+            f_grid = f_grid * cue_grid(obs, self.config)
         if self.config.get("WATER_BODIES", 0) > 0:
-            food = food - water_grid(obs, self.config).reshape(-1)
-        base = jnp.concatenate([food, obs.self[:1] / ENERGY_SCALE, jnp.ones((1,))])
-        if not self.social:
-            return base
-        c = self.msg_channels
-        own_inbox = obs.self[self.other_msg_off : self.other_msg_off + c]
-        if self.view_agents == 0:
-            return jnp.concatenate([base, own_inbox])
-        nbr = obs.agents[: self.view_agents]
-        nbr_msg = nbr[:, self.self_msg_off : self.self_msg_off + c]
-        nbr_energy = jnp.maximum(jnp.exp(nbr[:, 0]) - 1e-4, 0.0)
-        seen = nbr_energy > 1e-3
-        heard = jnp.max(jnp.abs(nbr_msg), axis=-1) > 1e-3
-        present = (seen | heard).astype(jnp.float32)
-        energy_norm = jnp.where(seen, jnp.clip(nbr[:, 0] / ENERGY_SCALE, -1.0, 1.0), 0.0)
-        dx_norm = jnp.clip(nbr[:, 2] / self.pos_norm_px, -1.0, 1.0) * present
-        dy_norm = jnp.clip(nbr[:, 3] / self.pos_norm_px, -1.0, 1.0) * present
-        nbr_feats = jnp.concatenate(
-            [dx_norm[:, None], dy_norm[:, None], present[:, None], energy_norm[:, None], nbr_msg], axis=-1
-        ).reshape(-1)
-        return jnp.concatenate([base, own_inbox, nbr_feats])
+            f_grid = f_grid - water_grid(obs, self.config)
+        if self.crop_vision:
+            r_max = int(self.config["TERRAIN_VIEW_RANGE"])
+            rv = self.vision_range
+            f_grid = f_grid[r_max - rv : r_max + rv + 1, r_max - rv : r_max + rv + 1]
+        food = f_grid.reshape(-1)
+        parts = [jnp.concatenate([food, obs.self[:1] / ENERGY_SCALE, jnp.ones((1,))])]
+        if self.social:
+            c = self.msg_channels
+            parts.append(obs.self[self.other_msg_off : self.other_msg_off + c])
+            if self.view_agents > 0:
+                nbr = obs.agents[: self.view_agents]
+                nbr_msg = nbr[:, self.self_msg_off : self.self_msg_off + c]
+                nbr_energy = jnp.maximum(jnp.exp(nbr[:, 0]) - 1e-4, 0.0)
+                seen = nbr_energy > 1e-3
+                heard = jnp.max(jnp.abs(nbr_msg), axis=-1) > 1e-3
+                present = (seen | heard).astype(jnp.float32)
+                energy_norm = jnp.where(seen, jnp.clip(nbr[:, 0] / ENERGY_SCALE, -1.0, 1.0), 0.0)
+                dx_norm = jnp.clip(nbr[:, 2] / self.pos_norm_px, -1.0, 1.0) * present
+                dy_norm = jnp.clip(nbr[:, 3] / self.pos_norm_px, -1.0, 1.0) * present
+                nbr_feats = jnp.concatenate(
+                    [dx_norm[:, None], dy_norm[:, None], present[:, None], energy_norm[:, None], nbr_msg], axis=-1
+                ).reshape(-1)
+                parts.append(nbr_feats)
+        if self.predators:
+            if obs.bots.shape[0] > 0:
+                b0 = obs.bots[0]
+                b_energy = jnp.maximum(jnp.exp(b0[0]) - 1e-4, 0.0)
+                b_present = (b_energy > 1e-3).astype(jnp.float32)
+                b_dx = jnp.clip(b0[1] / self.pred_pos_norm_px, -1.0, 1.0) * b_present
+                b_dy = jnp.clip(b0[2] / self.pred_pos_norm_px, -1.0, 1.0) * b_present
+                b_hp = jnp.clip(b_energy / self.pred_max_energy, 0.0, 1.0) * b_present
+                parts.append(jnp.array([b_dx, b_dy, b_present, b_hp], jnp.float32))
+            else:
+                parts.append(jnp.zeros((4,), jnp.float32))
+        return parts[0] if len(parts) == 1 else jnp.concatenate(parts)
 
     def _size_cost(self, conn_mask: jnp.ndarray, node_mask: jnp.ndarray) -> jnp.ndarray:
         if self.cost_synapse == 0.0 and self.cost_neuron == 0.0:
@@ -449,14 +489,19 @@ class GrowingBrain:
         age = jnp.maximum(jnp.exp(obs.self[1]) - 1e-4, 0.0)
         born = (obs.self[REPRODUCED] > 0.5) & self.birth_possible(carry["last_energy"])
         net_dE = (energy - carry["last_energy"]) + carry["last_cost"]
-        m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh(net_dE / M_SCALE)) * carry["started"]
+        started = jnp.asarray(carry["started"], jnp.bool_)
+        m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh(net_dE / M_SCALE)) * started.astype(jnp.float32)
 
         # 2. Initialize masks and weights from genome on step 0, then apply Stage 3 RigL growth and Hebbian update.
-        started = carry["started"] > 0.5
-        node_mask = jnp.where(started, carry["node_mask"], (genome["node_mask"] > 0.5).astype(jnp.float32))
-        node_mask = node_mask.at[self.h_max :].set(1.0)
-        valid = _valid_pair_mask(node_mask, self.n_in).astype(jnp.float32)
-        conn_mask = jnp.where(started, carry["conn_mask"], (genome["conn_mask"] > 0.5).astype(jnp.float32)) * valid
+        node_mask_b = jnp.where(started, jnp.asarray(carry["node_mask"], jnp.bool_), genome["node_mask"] > 0.5)
+        node_mask_b = node_mask_b.at[self.h_max :].set(True)
+        node_mask = node_mask_b.astype(jnp.float32)
+        src_mask_b = jnp.concatenate([jnp.ones((self.n_in,), jnp.bool_), node_mask_b])
+        valid_b = node_mask_b[:, None] & src_mask_b[None, :]
+        conn_mask_b = (
+            jnp.where(started, jnp.asarray(carry["conn_mask"], jnp.bool_), genome["conn_mask"] > 0.5) & valid_b
+        )
+        conn_mask = conn_mask_b.astype(jnp.float32)
         w_prev = jnp.where(started, carry["w"], jnp.clip(genome["w0"], -W_MAX, W_MAX)) * conn_mask
         e_prev = carry["e"] * conn_mask
 
@@ -469,11 +514,12 @@ class GrowingBrain:
             if "log_prune_steps" in genome
             else jnp.asarray(jnp.inf)
         )
-        inactive = valid * (1.0 - conn_mask)
+        inactive_b = valid_b & (~conn_mask_b)
         hebb_corr = carry["state"][:, None] * carry["last_pre"][None, :] * m
-        grow_score = (grow_decay * carry["grow_score"] + (1.0 - grow_decay) * hebb_corr) * inactive
-        sprout = (inactive > 0.5) & (jnp.abs(grow_score) > theta_grow) & (eta > 0.0) & started
-        conn_mask = jnp.where(sprout, 1.0, conn_mask)
+        grow_score = jnp.where(inactive_b, grow_decay * carry["grow_score"] + (1.0 - grow_decay) * hebb_corr, 0.0)
+        sprout = inactive_b & (jnp.abs(grow_score) > theta_grow) & (eta > 0.0) & started
+        conn_mask_b = conn_mask_b | sprout
+        conn_mask = conn_mask_b.astype(jnp.float32)
         w_prev = jnp.where(sprout, 0.0, w_prev)
         e_prev = jnp.where(sprout, 0.0, e_prev)
         grow_score = jnp.where(sprout, 0.0, grow_score)
@@ -498,13 +544,15 @@ class GrowingBrain:
         e = (trace * e_prev + _eligibility(genome["abcde"], pre, state, n_vec)) * conn_mask
 
         # 6. Stage 3 pruning: deactivate active synapses whose |w| stays under prune_thresh for prune_steps.
-        is_weak = (conn_mask > 0.5) & (jnp.abs(w) < prune_thresh) & (~sprout)
-        prune_age = jnp.where(is_weak, carry["prune_age"] + 1.0, 0.0) * conn_mask
-        do_prune = (conn_mask > 0.5) & (prune_age >= prune_steps) & (eta > 0.0) & started
-        conn_mask = jnp.where(do_prune, 0.0, conn_mask)
+        is_weak = conn_mask_b & (jnp.abs(w) < prune_thresh) & (~sprout)
+        prune_age_prev = jnp.asarray(carry["prune_age"], jnp.int16)
+        prune_age = jnp.where(is_weak, jnp.minimum(prune_age_prev + jnp.int16(1), jnp.int16(32000)), jnp.int16(0))
+        do_prune = conn_mask_b & (prune_age.astype(jnp.float32) >= prune_steps) & (eta > 0.0) & started
+        conn_mask_b = conn_mask_b & (~do_prune)
+        conn_mask = conn_mask_b.astype(jnp.float32)
         w = w * conn_mask
         e = e * conn_mask
-        prune_age = prune_age * conn_mask
+        prune_age = jnp.where(conn_mask_b, prune_age, jnp.int16(0))
         grow_score = jnp.where(do_prune, 0.0, grow_score)
 
         # 7. Compute exact expected non-eating cost of this step for the next step's gene-free M(t).
@@ -514,6 +562,10 @@ class GrowingBrain:
         move_mult = grid_view[r, 1, r]
         action_logits = jnp.zeros(action_logits_size(self.config)).at[jnp.array(self.out_logits)].set(y)
         action = logits_to_actions(action_logits, self.config)
+        if self.predators:
+            # Clamp hit >= 0: JaxLife's logits_to_actions passes raw signed logit to hit, where negative hit would
+            # invert HIT_COST into free energy and heal bots.
+            action = action.replace(hit=jnp.maximum(action.hit, 0.0))
         step_cost = (
             float(self.config["LIFE_COST"])
             + age / float(self.config["AGE_COST"])
@@ -523,19 +575,21 @@ class GrowingBrain:
         if self.social:
             msg_mult = grid_view[r, 4, r]
             step_cost = step_cost + float(self.config.get("MESSAGE_COST", 0.0)) * msg_mult * action.message_other
+        if self.predators:
+            step_cost = step_cost + float(self.config.get("HIT_COST", 0.0)) * action.hit
 
         new_carry = {
             "w": w,
             "e": e,
-            "conn_mask": conn_mask,
-            "node_mask": node_mask,
+            "conn_mask": conn_mask_b,
+            "node_mask": node_mask_b,
             "grow_score": grow_score,
             "prune_age": prune_age,
             "state": state,
             "last_pre": pre,
             "last_energy": energy,
             "last_cost": step_cost,
-            "started": jnp.ones((), jnp.float32),
+            "started": jnp.asarray(True, jnp.bool_),
             "rng": rng,
         }
         return action, new_carry

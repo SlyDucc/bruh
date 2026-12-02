@@ -59,10 +59,22 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--mut-add-neuron", type=float, default=None, help="growing brain: add-neuron split rate per child")
     p.add_argument("--mut-del-neuron", type=float, default=None, help="growing brain: delete-neuron rate per child")
     p.add_argument(
+        "--grow-crop-vision",
+        action="store_true",
+        default=False,
+        help="growing brain: when VISION_RANGE > 0, crop grid inputs to the active (2R+1)^2 patch",
+    )
+    p.add_argument(
         "--speciate-reserve",
         type=int,
         default=None,
         help="growing brain: elite slots reserved for novel structure (default: 4 for growing, 0 otherwise)",
+    )
+    p.add_argument(
+        "--group-mode",
+        choices=("clonal", "mixed"),
+        default="clonal",
+        help="multi-agent arena mode: clonal (Stage A, r=1, mean group food) or mixed (Stage B, r=0, individual food)",
     )
     return p.parse_args(argv)
 
@@ -218,6 +230,7 @@ def main(argv=None) -> int:
         "GROW_MUT_DEL_CONN": args.mut_del_conn,
         "GROW_MUT_ADD_NEURON": args.mut_add_neuron,
         "GROW_MUT_DEL_NEURON": args.mut_del_neuron,
+        "GROW_CROP_VISION": True if args.grow_crop_vision else None,
     }
     for k, v in grow_overrides.items():
         if v is not None:
@@ -239,17 +252,37 @@ def main(argv=None) -> int:
     search = (
         MultiArenaSearch(config, args.brain, benchmarks, steps=args.steps, batch=args.batch)
         if mixed
-        else ArenaSearch(config, args.brain, steps=args.steps, batch=args.batch, benchmark=benchmarks[0])
+        else ArenaSearch(
+            config, args.brain, steps=args.steps, batch=args.batch, benchmark=benchmarks[0], group_mode=args.group_mode
+        )
     )
-    if not mixed and search._arena.config.get("GROW_SOCIAL"):
+    if not mixed and (search._arena.config.get("GROW_SOCIAL") or int(search._arena.config.get("PREDATORS", 0)) > 0):
         for key in (
             "GROW_SOCIAL",
             "GROW_VIEW_AGENTS",
             "GROW_MSG_CHANNELS",
+            "GROW_CROP_VISION",
             "VISION_RANGE",
             "HEAR_RANGE",
             "MESSAGE_COST",
             "AGENT_NUM_VIEW_AGENTS",
+            "PREDATORS",
+            "NUM_BOTS",
+            "AGENT_NUM_VIEW_BOTS",
+            "BOT_STEP_RATIO",
+            "HIT_STRENGTH",
+            "HIT_COST",
+            "HIT_DISTANCE_DECAY",
+            "HIT_STEAL_FRACTION",
+            "PRED_SPEED",
+            "PRED_SIGHT_RANGE",
+            "PRED_ATTACK_RANGE",
+            "PRED_DAMAGE",
+            "PRED_INITIAL_ENERGY",
+            "PRED_RETREAT_ENERGY",
+            "PRED_REGEN",
+            "PRED_RESPAWN_STEPS",
+            "PRED_SPAWN_MIN_DIST",
         ):
             if key in search._arena.config:
                 config[key] = search._arena.config[key]
@@ -358,7 +391,8 @@ def main(argv=None) -> int:
             last = gen == first + args.generations - 1
             if (gen + 1) % args.bench_every == 0 or last:
                 top = take(pop, g.order[: args.bench_top])
-                food = search.food(top, val_seeds).mean(axis=1)
+                eval_food = search.food_mixed if args.group_mode == "mixed" else search.food
+                food = eval_food(top, val_seeds).mean(axis=1)
                 share = food * group_mult / spawned if spawned > 0 else np.zeros_like(food)
                 skill = _skill(food, rand_val, greedy_val)  # deprecated greedy-normalized score
                 row.update(
@@ -373,7 +407,7 @@ def main(argv=None) -> int:
                     skill_top=_finite(skill.mean()),
                 )
                 if off_fn is not None:  # the same genomes with all learning off: what learning adds
-                    f_off = search.food(off_fn(top), val_seeds).mean(axis=1)
+                    f_off = eval_food(off_fn(top), val_seeds).mean(axis=1)
                     row["food_top_learning_off"] = float(f_off.mean())
                     row["share_top_learning_off"] = float(f_off.mean() * group_mult / spawned) if spawned > 0 else 0.0
                     row["skill_top_learning_off"] = _finite(_skill(f_off, rand_val, greedy_val).mean())
@@ -422,7 +456,7 @@ def main(argv=None) -> int:
                     # Score the held-out benchmark seeds 0..bench_seeds-1 once at the end of the search.
                     refs_b = _ref_food(scorer.arena, bench_seeds, scorer.batch)
                     rand_b, greedy_b, forager_b = refs_b["random"], refs_b["greedy"], refs_b["forager"]
-                    b_food = search.food(top, bench_seeds).mean(axis=1)
+                    b_food = eval_food(top, bench_seeds).mean(axis=1)
                     b_share = b_food * group_mult / spawned if spawned > 0 else np.zeros_like(b_food)
                     b_skill = _skill(b_food, rand_b, greedy_b)
                     row.update(
@@ -437,7 +471,7 @@ def main(argv=None) -> int:
                         bench_skill_top=_finite(b_skill.mean()),
                     )
                     if off_fn is not None:
-                        bf_off = search.food(off_fn(top), bench_seeds).mean(axis=1)
+                        bf_off = eval_food(off_fn(top), bench_seeds).mean(axis=1)
                         row["bench_food_top_learning_off"] = float(bf_off.mean())
                         row["bench_share_top_learning_off"] = (
                             float(bf_off.mean() * group_mult / spawned) if spawned > 0 else 0.0

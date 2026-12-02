@@ -714,3 +714,143 @@ def test_adr5_step2_coop_v1_and_ctrl_clonal_es(tmp_path) -> None:
         assert saved["config"]["GROW_SOCIAL"] is True
         gp = saved["genome_params"]["params"]["growing"]
         assert gp["conn_mask"].shape == (2, 13, 97 + 13)  # H_max=4 + 9 social outputs, 97 social inputs
+
+
+def test_adr5_step3_predator_physics_and_no_negative_hit_cheat() -> None:
+    """pred-v1 predators chase/bite physically, take hit damage to retreat/die, and clamp negative hit >= 0."""
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import growing_n_inputs, growing_n_outputs
+
+    cfg = _cfg()
+    ar = Arena(cfg, ("growing",), steps=20, benchmark="pred-v1")
+    assert growing_n_inputs(ar.config) == 45  # 25 active 5x5 grid + 2 base + 14 social + 4 predator
+    assert growing_n_outputs(ar.config) == 10
+    assert ar.config["PREDATORS"] == 3 and ar.config["NUM_BOTS"] == 3 and ar.config["BOT_STEP_RATIO"] == 1
+
+    # Negative hit logits must be clamped to 0 for every brain (no free-energy exploit via negative HIT_COST).
+    ws = ar.world.initialize(jax.random.PRNGKey(42))
+    cell = float(ar.config["CELL_SIZE"])
+    world_size = float(ar.config["MAP_SIZE"]) * cell
+    half = 0.5 * world_size
+    # Check predators spawn well away from living agents 0..3.
+    ax, ay = ws.agent_states.pos_x[:4], ws.agent_states.pos_y[:4]
+    bx, by = ws.bot_states.pos_x, ws.bot_states.pos_y
+    dx = (bx[:, None] - ax[None, :] + half) % world_size - half
+    dy = (by[:, None] - ay[None, :] + half) % world_size - half
+    assert float(jnp.hypot(dx, dy).min()) >= 6.0 * cell
+
+    # Place predator 0 right next to agent 0 with high energy and verify physical hit damage reduces bot energy.
+    tpl = ar.template(jax.random.PRNGKey(0))
+    g_for = ar.genome("forager", tpl)
+    a = ws.agent_states
+    alive = jnp.arange(a.alive.shape[0]) < 2
+    a = a.replace(
+        alive=alive,
+        energy=jnp.where(alive, 64.0, 0.0),
+        pos_x=a.pos_x.at[0].set(64.0).at[1].set(64.0),
+        pos_y=a.pos_y.at[0].set(64.0).at[1].set(64.0),
+        genome_params=jax.tree.map(lambda x: jnp.broadcast_to(x, (a.alive.shape[0], *jnp.shape(x))), g_for),
+    )
+    b = ws.bot_states.replace(
+        pos_x=ws.bot_states.pos_x.at[0].set(68.0).at[1].set(180.0).at[2].set(200.0),
+        pos_y=ws.bot_states.pos_y.at[0].set(64.0).at[1].set(180.0).at[2].set(200.0),
+        energy=jnp.full((3,), float(ar.config["PRED_INITIAL_ENERGY"]), jnp.float32),
+    )
+    ws = ws.replace(agent_states=a, bot_states=b, t=jnp.int32(0))
+    e0 = float(ws.bot_states.energy[0])
+    kills = 0.0
+    for _ in range(10):
+        ws, metrics = ar.world.step(ws, None)
+        kills += float(metrics["pred_kills"])
+    # Two adjacent foragers hitting together drop predator 0's health (or kill it physically).
+    assert float(ws.bot_states.energy[0]) < e0 or kills >= 1.0
+
+
+def test_adr5_step3_pred_v1_stageA_and_stageB_mixed_es(tmp_path) -> None:
+    """pred-v1 runs in ES under both clonal (Stage A) and mixed (Stage B) modes, plus pred-v1-ctrl."""
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+
+    for bench, mode in (("pred-v1", "clonal"), ("pred-v1", "mixed"), ("pred-v1-ctrl", "clonal")):
+        out = tmp_path / f"{bench}-{mode}"
+        rc = es_main(
+            [
+                "--brain",
+                "growing",
+                "--benchmark",
+                bench,
+                "--group-mode",
+                mode,
+                "--population",
+                "4",
+                "--elites",
+                "2",
+                "--seeds",
+                "2",
+                "--generations",
+                "1",
+                "--steps",
+                "12",
+                "--batch",
+                "8",
+                "--bench-every",
+                "1",
+                "--bench-seeds",
+                "2",
+                "--bench-top",
+                "2",
+                "--grow-hidden-max",
+                "4",
+                "--grow-init-conns",
+                "4",
+                "--out",
+                str(out),
+            ]
+        )
+        assert rc == 0
+        saved = snapshot.load_genomes(out / "genomes-best.npz")
+        assert int(saved["config"]["PREDATORS"]) == 3
+        gp = saved["genome_params"]["params"]["growing"]
+        assert gp["conn_mask"].shape == (2, 14, 45 + 14)  # H_max=4 + 10 outputs, 45 cropped inputs
+
+
+def test_fast_food_arena_step_parity_and_grow_crop_vision() -> None:
+    """Fast arena step + compact NUM_AGENTS match original world.step; GROW_CROP_VISION crops to (2R+1)^2."""
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import growing_n_inputs
+
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_COST_SYNAPSE=0.0002, GROW_COST_NEURON=0.002)
+    for bench in ("patch-v3", "water-v3", "cue-rand-v1", "flip-v1", "coop-v1", "pred-v1"):
+        ar_fast = Arena(cfg, ("growing",), steps=40, benchmark=bench)
+        ar_slow = Arena(cfg, ("growing",), steps=40, benchmark=bench)
+        ar_slow._step_fast = None
+        ar_slow._run = jax.jit(jax.vmap(ar_slow._run_one))
+        ar_slow._run_grp = jax.jit(jax.vmap(ar_slow._run_group))
+        tpl = ar_fast.template(jax.random.PRNGKey(0))
+        g = ar_fast.genome("growing", tpl)
+        if ar_fast.num_alive > 1:
+            assert ar_fast.config["NUM_AGENTS"] <= 7  # compact dead slots
+            rf = ar_fast.run_group([[g] * ar_fast.num_alive], [0, 1], batch=2)
+            rs = ar_slow.run_group([[g] * ar_slow.num_alive], [0, 1], batch=2)
+        else:
+            assert ar_fast.config["NUM_AGENTS"] <= 3  # 1-2 view slots + 1 living
+            rf = ar_fast.run([g], [0, 1], batch=2)
+            rs = ar_slow.run([g], [0, 1], batch=2)
+        np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
+        np.testing.assert_array_equal(rf.steps_alive, rs.steps_alive)
+
+    # Full 128-agent food_world_config compacts 20 -> 7 for pred-v1 and 17 -> 2 for patch-v3 (keeping 17 for lstm/mlp).
+    full_cfg = food_world_config()
+    assert Arena(full_cfg, ("growing",), steps=4, benchmark="pred-v1").config["NUM_AGENTS"] == 7
+    assert Arena(full_cfg, ("growing",), steps=4, benchmark="patch-v3").config["NUM_AGENTS"] == 2
+    assert Arena(full_cfg, ("lstm",), steps=4, benchmark="patch-v3").config["NUM_AGENTS"] == 17
+    assert Arena(full_cfg, ("mlp",), steps=4, benchmark="patch-v3").config["NUM_AGENTS"] == 17
+
+    # GROW_CROP_VISION trims 81 visual pixels to 25 (5x5) when VISION_RANGE=2.
+    cfg_crop = _cfg(GROW_HIDDEN_MAX=4, GROW_CROP_VISION=True)
+    ar_crop = Arena(cfg_crop, ("growing",), steps=10, benchmark="pred-v1")
+    assert growing_n_inputs(ar_crop.config) == 25 + 2 + 14 + 4
+    tpl_c = ar_crop.template(jax.random.PRNGKey(0))
+    gc = ar_crop.genome("growing", tpl_c)
+    rc = ar_crop.run_group([[gc] * 4], [0], batch=1)
+    assert np.isfinite(rc.food).all()

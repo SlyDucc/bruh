@@ -53,9 +53,15 @@ def _social_wiring_stats(gp: dict, cfg: dict) -> dict[str, float]:
     n_in = cm.shape[-1] - nm.shape[-1]
     src = np.concatenate([np.ones((*nm.shape[:-1], n_in), dtype=np.float32), (nm > 0.5).astype(np.float32)], axis=-1)
     eff = (cm > 0.5).astype(np.float32) * (nm > 0.5).astype(np.float32)[:, :, None] * src[:, None, :]
-    # Base inputs: 0..82; social inputs: 83..n_in-1. Base outputs: h_max..h_max+3; message outputs: h_max+4..
-    from_social_in = eff[:, :, 83:n_in].sum(axis=(1, 2))
-    to_msg_out = eff[:, h_max + 4 :, :].sum(axis=(1, 2))
+    # Base inputs: 0..base_in-1; social inputs: base_in..soc_end-1; predator inputs (if any): soc_end..n_in-1.
+    has_pred = growing.predators_enabled(cfg)
+    base_in = (2 * int(cfg["VISION_RANGE"]) + 1) ** 2 + 2 if growing.crop_vision_enabled(cfg) else 83
+    soc_end = n_in - 4 if has_pred else n_in
+    msg_end = h_max + n_out - (1 if has_pred else 0)
+    from_social_in = eff[:, :, base_in:soc_end].sum(axis=(1, 2))
+    from_pred_in = eff[:, :, soc_end:n_in].sum(axis=(1, 2)) if has_pred else np.zeros(len(conns))
+    to_msg_out = eff[:, h_max + 4 : msg_end, :].sum(axis=(1, 2))
+    to_hit_out = eff[:, msg_end : h_max + n_out, :].sum(axis=(1, 2)) if has_pred else np.zeros(len(conns))
     return {
         "conns_mean": float(np.mean(conns)),
         "conns_min": float(np.min(conns)),
@@ -64,7 +70,9 @@ def _social_wiring_stats(gp: dict, cfg: dict) -> dict[str, float]:
         "hidden_min": float(np.min(hid)),
         "hidden_max": float(np.max(hid)),
         "from_social_in_mean": float(np.mean(from_social_in)),
+        "from_pred_in_mean": float(np.mean(from_pred_in)),
         "to_msg_out_mean": float(np.mean(to_msg_out)),
+        "to_hit_out_mean": float(np.mean(to_hit_out)),
     }
 
 
@@ -167,6 +175,9 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
             has_ally = jnp.any(valid_pair, axis=1)
             msg_out = s.self_message[:k, :c]
             other_in = s.other_message[:k, :c]
+            hit_val = s.last_action[:k, 4]  # Action.to_repr index 4 is hit
+            pred_kills = metrics.get("pred_kills", jnp.asarray(0.0, jnp.float32))
+            pred_dmg = metrics.get("pred_damage", jnp.asarray(0.0, jnp.float32))
             return ws, (
                 metrics["eat_gain"][:k],
                 al.astype(jnp.float32),
@@ -175,6 +186,9 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
                 f_quad,
                 b_quad,
                 jnp.where(has_ally, nn_dist, -1.0),
+                hit_val,
+                pred_kills,
+                pred_dmg,
             )
 
         _, traces = jax.lax.scan(step_fn, ws, None, arena.steps)
@@ -186,8 +200,8 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
         part = seeds[start : start + batch]
         keys = jnp.stack([jax.random.PRNGKey(SEED_OFFSET + s) for s in part])
         outs.append([np.asarray(x) for x in jax.device_get(run_vmap(keys))])
-    merged = [np.concatenate([o[i] for o in outs], axis=0) for i in range(7)]
-    eat, alive, msg_out, other_in, f_quad, b_quad, nn_dist = merged
+    merged = [np.concatenate([o[i] for o in outs], axis=0) for i in range(10)]
+    eat, alive, msg_out, other_in, f_quad, b_quad, nn_dist, hit_val, pred_kills, pred_dmg = merged
 
     # Also run message-shuffled ablation: replay recorded (msg_out, other_in) from seed (s + 1) % S into seed s.
     shifted_self = jnp.asarray(np.roll(msg_out, 1, axis=0))
@@ -260,6 +274,9 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
         "mi_pred_bits": mi_pred,
         "mi_pred_null_bits": mi_pred_null,
         "msg_std": msg_std,
+        "hit_mean": float(hit_val[live_mask].mean()) if live_mask.any() else 0.0,
+        "pred_kills_per_ep": float(pred_kills.sum(axis=1).mean()),
+        "pred_damage_per_ep": float(pred_dmg.sum(axis=1).mean()),
     }
 
 
@@ -352,6 +369,9 @@ def main(argv=None) -> int:
         "nn_dist_cells": mean_trace["nn_dist_cells"],
         "frac_in_vision": mean_trace["frac_in_vision"],
         "frac_in_hearing": mean_trace["frac_in_hearing"],
+        "hit_mean": mean_trace["hit_mean"],
+        "pred_kills_per_ep": mean_trace["pred_kills_per_ep"],
+        "pred_damage_per_ep": mean_trace["pred_damage_per_ep"],
         "wiring_coop": wiring_coop,
     }
 

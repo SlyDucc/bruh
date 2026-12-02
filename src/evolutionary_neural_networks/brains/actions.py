@@ -33,6 +33,16 @@ FOOD_ONLY_ACTIONS = ("x_move", "y_move", "eat", "reproduce")
 SOCIAL_FOOD_ACTIONS = (*FOOD_ONLY_ACTIONS, "message_other", "self_message", "other_message")
 
 
+def food_world_actions(config: dict, *, allow_reproduce: bool = True) -> tuple[str, ...]:
+    """Allowed action fields for a food world or arena config (adds messages and/or hit only when enabled)."""
+    base = list(FOOD_ONLY_ACTIONS if allow_reproduce else ("x_move", "y_move", "eat"))
+    if config.get("GROW_SOCIAL"):
+        base.extend(("message_other", "self_message", "other_message"))
+    if int(config.get("PREDATORS", 0)) > 0:
+        base.append("hit")
+    return tuple(base)
+
+
 def mask_actions(action, allowed: tuple[str, ...]):
     """Sets every action field that is not in `allowed` to zero (or False)."""
     unknown = set(allowed) - set(ACTION_FIELDS)

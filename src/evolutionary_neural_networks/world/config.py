@@ -156,7 +156,19 @@ FOOD_DEFAULTS = {
     "GROW_VIEW_AGENTS": 2,  # nearest neighbours read from obs.agents when GROW_SOCIAL is True
     "GROW_MSG_CHANNELS": 2,  # prefix of MESSAGE_SIZE channels read/written when GROW_SOCIAL is True
     "VISION_RANGE": 0,  # 0: full TERRAIN_VIEW_RANGE; R > 0: zero-mask grid outside Chebyshev radius R
+    "GROW_CROP_VISION": False,  # True with VISION_RANGE > 0: crop GrowingBrain grid input to (2R+1)^2 active cells
     "HEAR_RANGE": 0.0,  # 0: unlimited JaxLife message range; R > 0: distance-decayed hearing/message cutoff in cells
+    # ADR 0005 step 3: physical hit-based predators (all off by default when PREDATORS == 0).
+    "PREDATORS": 0,  # number of physical predator bots (requires NUM_BOTS == PREDATORS, BOT_STEP_RATIO == 1)
+    "PRED_SPEED": 1.4,  # predator movement speed in world units per step (0.7 * MOVE_SPEED)
+    "PRED_SIGHT_RANGE": 10.0,  # predator prey-detection radius in cells
+    "PRED_ATTACK_RANGE": 1.5,  # predator bite radius in cells
+    "PRED_DAMAGE": 5.0,  # prey energy lost per predator bite step
+    "PRED_INITIAL_ENERGY": 24.0,  # starting predator health (reduced physically by prey action.hit)
+    "PRED_RETREAT_ENERGY": 8.0,  # predator flees away from prey when health drops below this threshold
+    "PRED_REGEN": 1.0,  # passive stamina regen per step while active (so 1 prey struggles 1v1, 2+ prey win)
+    "PRED_RESPAWN_STEPS": 120,  # steps a killed predator stays off-map before respawning
+    "PRED_SPAWN_MIN_DIST": 8.0,  # minimum spawn distance in cells from living prey
 }
 
 # A water cell has this terrain move_cost (land has 1), so every brain sees water in the move-cost field of its view.

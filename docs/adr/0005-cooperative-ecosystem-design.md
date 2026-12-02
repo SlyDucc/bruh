@@ -93,7 +93,7 @@ Every cooperative run and ablation must report five concrete numbers:
 
 1. **Sensory and signaling inputs (in code, 2026-12-02):** wired `obs.agents` neighbour and message inputs (`GROW_SOCIAL`, `GROW_VIEW_AGENTS`, `GROW_MSG_CHANNELS`) and JaxLife message outputs (`message_other`, `self_message`, `other_message`) into `GrowingBrain` (`brains/growing.py`). Added `VISION_RANGE` grid masking, signed neighbour offsets, and distance-decayed `HEAR_RANGE` gating in `world/setup.py` (`sensory_range_rules`), plus multi-agent fast-path support (`num_alive`, `ACT_SLOTS = num_alive`, `Arena.run_group`) in `bench/arena.py`. All new keys default off; 32-seed `patch-v3` parity against `es-grow-patch3` stays exact (`935.8`, `rank0` `1,013.0`), and 3-agent fast path matches the slow path.
 2. **Clonal cooperative arena (`coop-v1`, Stage A; done, 2026-12-02):** added `coop-v1` (4 clones, `r_vis = 2`, `r_hear = 10`, 2 moving patches, `START_NEAR_FOOD = 1`). Added the matched-input solo control `coop-v1-ctrl`, clonal group scoring in `es/search.py`, and `experiments/ablate_social.py`. See the following section for results.
-3. **Physical predator arena (`pred-v1`, Stage A then Stage B):** add `hit`-based predators on top of `coop-v1`, then test mixed-genome Stage B groups for free-rider resistance.
+3. **Physical predator arena (`pred-v1`, Stage A and Stage B; done, 2026-12-02):** added physical `hit`-based predators (`predator_bot_rules`), `pred-v1`, `pred-v1-ctrl` (`GROW_CROP_VISION = True`), and Stage B mixed-group ES (`--group-mode mixed`). Added 4 arena GPU optimizations (`fast_food_arena_step`, compact dead agent slots, `bool`/`int16` carry, closure-captured `genome_params`). See the Step 3 section for results.
 4. **Sexual crossover in ES, then open world:** add neuron-atomic crossover to `es/search.py` and check that it beats mutation-only. Then port local pair mating to a large-population open world.
 5. **Cultural transmission (later):** add behavioral imitation inputs or stigmergy and run the cross-fostering test.
 
@@ -109,15 +109,57 @@ On `coop-v1-ctrl`, `forager` ate `2,004.6` (`0/32` zeros; `still = 0.0`, `random
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `es-grow-coop1` (best g560) | `1,162.7` / `1,540.0` | `702.1` | `0.0` | `0.0` | `0.050` (`0.000`) bits | `5.12` (`45%` / `81%`) | `70.8` / `20.0` |
 | `es-grow-coop1` (final g600) | `1,187.1` / `1,550.9` | `686.3` | `0.0` | `0.0` | `0.051` (`0.000`) bits | `5.26` (`43%` / `80%`) | `76.9` / `23.5` |
-| `es-grow-coop1-ctrl` (best g570) | `649.4` / `1,231.0` | `667.6` | n/a | n/a | n/a | n/a | `52.1` / `11.1` |
-| `es-grow-coop1-ctrl` (final g600) | `647.4` / `1,194.1` | `683.0` | n/a | n/a | n/a | n/a | `52.5` / `12.5` |
+| `es-grow-coop1-ctrl` (8 seeds, best g570) | `649.4` / `1,231.0` | `667.6` | n/a | n/a | n/a | n/a | `52.1` / `11.1` |
+| `es-grow-coop1-ctrl` (8 seeds, final g600) | `647.4` / `1,194.1` | `683.0` | n/a | n/a | n/a | n/a | `52.5` / `12.5` |
+| `es-grow-coop1-ctrl-s32` (32 seeds, best g590) | `868.2` / `1,287.8` | `874.6` | n/a | n/a | n/a | n/a | `68.1` / `13.9` |
+| `es-grow-coop1-ctrl-s32` (32 seeds, final g600) | `859.2` / `1,312.7` | `945.4` | n/a | n/a | n/a | n/a | `71.0` / `14.8` |
 
 Key findings from Step 2:
 
-- **No functional signaling evolved in `coop-v1`:** zeroing or shuffling received messages changes mean food by `0.0` (`1,162.7` and `1,187.1` stay exact). Social-input wiring stays small (`3.0` to `3.9` synapses, against `3.6` to `4.3` in the solo control). Those edges feed only dead-end hidden slots or the disabled `reproduce` output. The `0.05` bits of `I(msg; food)` come from neutral drift in hidden-to-message edges (`9.9` edges in both runs).
-- **Group foraging grew a larger plastic brain:** `es-grow-coop1` grew `+18.6` to `+24.4` more synapses and `+8.9` to `+11.0` more hidden neurons than the control. The extra edges are visual-to-hidden (`29.8` against `13.4` at gen 600) and recurrent hidden-to-hidden (`11.8` against `6.4`). On `coop-v1`, `es-grow-coop1` reaches `1,187.1` per agent (`80%` of `forager`, `+500.8` plasticity gain) and beats the solo control (`647.4`, `+83%`). It also beats the solo control on solo `coop-v1-ctrl` (`1,550.9` against `1,194.1`, `+30%`).
-- **Why signaling did not pay in `coop-v1`:** finite food competition makes solo food higher than group food for the same genome (`1,550.9` against `1,187.1`). Calling clones to a patch cannot beat fast independent plastic foraging. Group selection still pushed larger visual-recurrent brains because 4 agents deplete patches faster and give 4 times as many rollouts per seed.
-- **Implication for Step 3:** to create `group > solo` pressure and functional calls, the world needs a threat that defeats a lone agent (`pred-v1`).
+- **No functional signaling evolved in `coop-v1`:** zeroing or shuffling received messages changes mean food by `0.0` (`1,162.7` and `1,187.1` stay exact). Social-input wiring stays small (`3.0` to `3.9` synapses, against `7.1` to `7.4` in the 32-seed solo control). Those edges feed only dead-end hidden slots or the disabled `reproduce` output. The `0.05` bits of `I(msg; food)` come from neutral drift in hidden-to-message edges (`9.9` edges in `coop1` against `19.8` in `ctrl-s32`).
+- **Matching agent-lives cuts most of the synapse gap:** `coop-v1` runs 4 clones across 8 seeds (`32` agent-lives per genome per generation). When `coop-v1-ctrl` also runs `32` seeds (`es-grow-coop1-ctrl-s32`), the synapse delta shrinks from `+18.6` to `+2.6` (best) and from `+24.4` to `+5.9` (final). Variance reduction drove `76%` to `86%` of the raw synapse difference.
+- **Competition still improves foraging and hidden depth:** against the 32-seed noise-matched control, `es-grow-coop1` keeps `+6.1` to `+8.8` more hidden neurons (`23.5` against `14.8` at gen 600). It also beats `ctrl-s32` on held-out `coop-v1` (`1,187.1` against `859.2`, `+38%`) and solo `coop-v1-ctrl` (`1,550.9` against `1,312.7`, `+18%`), with a larger plasticity gain (`+500.8` against `+367.3`).
+- **Why signaling did not pay in `coop-v1`:** finite food competition makes solo food higher than group food for the same genome (`1,550.9` against `1,187.1`). Calling clones to a patch cannot beat fast independent plastic foraging.
+- **Implication for Step 3:** to create `group > solo` pressure and functional calls, the world needs a threat that defeats a lone agent (`pred-v1`). Every Step 3 comparison must also match `32` agent-lives per genome (`pred-v1` clonal `8` seeds, `pred-v1` mixed `32` seeds, and `pred-v1-ctrl` `32` seeds).
+
+## Step 3 results for `pred-v1`
+
+Step 3 adds 3 physical predators on top of `coop-v1`.
+Each predator uses `PRED_SPEED = 1.6`, `PRED_INITIAL_ENERGY = 24.0`, `PRED_RETREAT_ENERGY = 8.0`, `PRED_REGEN = 1.0`, `PRED_DAMAGE = 6.0`, and `PRED_RESPAWN_STEPS = 120`.
+Prey strike with `HIT_STRENGTH = 8.0`, `HIT_COST = 0.2`, and `HIT_DISTANCE_DECAY = 0.08`.
+`GROW_CROP_VISION = True` trims the 9 by 9 grid to the visible 5 by 5 window (`45` inputs, `10` outputs including clamped non-negative `hit`).
+Four arena optimizations (`fast_food_arena_step`, compact dead agent slots, `bool`/`int16` carry, and closure-captured `genome_params`) sped up `pred-v1` by `4.4` times (`30` min against `135` min).
+Parity error against `world.step` stayed `0.00e+00` on 6 arenas and `3.05e-05` on `pred-v1`.
+
+Winnability check on 96 seeds (`0..31` held-out and 64 train seeds) gave zero failed agents for `forager` on both arenas.
+It also gave a `+37.5%` physical group gain: `forager` ate `1,328.3` per agent on `pred-v1` (`0/128` zeros; `random = 42.1`) against `966.1` on `pred-v1-ctrl` (`0/32` zeros; `random = 35.9`).
+
+All three `growing` runs (`H_max = 32`, `mut_std = 0.05`, size costs `0.0002 / 0.002`) matched `32` agent-lives per genome per generation for 600 generations (`batch = 512` group, `1024` solo):
+
+| Run (checkpoint) | Held-out ON (group / solo) | Held-out OFF | `msg_zero` / `msg_shuf` drop | `hit_mean` / `pred_kills` (group / solo) | Alive (group / solo) | `conns` / `hidden` (`from_soc`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `pred1-stageA` clonal (best g520) | `1,212.4` / `1,515.6` | `706.5` | `+2.9` / `+7.8` | `0.074` / `5.22` (`3.06` solo) | `321.7` / `338.7` | `57.8` / `19.0` (`7.5`) |
+| `pred1-stageA` clonal (final g600) | `1,170.3` / `1,514.6` | `576.3` | `+13.8` / `-18.0` | `0.078` / `5.12` (`n/a`) | `318.4` / `336.4` | `60.0` / `16.0` (`7.4`) |
+| `pred1-stageB` mixed (best/final g600) | `712.9` / `1,400.4` | `618.0` | `-26.1` / `+29.5` | `0.965` / `4.34` (`2.97` solo) | `182.2` / `334.3` | `66.4` / `24.5` (`9.6`) |
+| `pred1-ctrl-s32` solo (best/final g600) | `810.0` / `1,426.0` | `335.5` | n/a | n/a (`2.51` solo) | `245.6` / `345.5` | `44.2` / `10.2` (`4.2`) |
+
+Head-to-head invasion tests on held-out seeds `0..31` (top 8 genomes of Stage A best, Stage B final, and `ctrl-s32` best):
+
+| Group mix | Mean food by role | Mean steps alive by role | Group mean food |
+| :--- | :--- | :--- | :--- |
+| `4A` (all Stage A) | `A = 1,212.4` | `A = 321.7` | `1,212.4` |
+| `3A + 1B` (1 Hawk invades 3 Doves) | `A = 956.8`, **`B = 1,198.5`** | `A = 253.1`, **`B = 341.1`** | `1,017.2` |
+| `2A + 2B` | `A = 857.3`, **`B = 873.3`** | `A = 207.0`, **`B = 244.4`** | `865.3` |
+| `4B` (all Stage B) | `B = 712.9` | `B = 182.2` | `712.9` |
+| `3A + 1C` (1 solo control with 3 Stage A) | `A = 1,144.5`, `C = 1,140.2` | `A = 297.9`, `C = 323.2` | `1,143.4` |
+| `4C` (all solo control) | `C = 810.2` | `C = 245.6` | `810.2` |
+
+Key findings from Step 3:
+
+- **Physical predator combat evolved without magic rules:** all three runs learned to fight and kill predators with `action.hit`. Solo episodes killed `2.51` to `3.06` predators, and group episodes killed `4.34` to `5.22`.
+- **Kin alignment (`r = 1`) against unrelated groups (`r = 0`) produced a Hawk-Dove Tragedy of the Commons:** JaxLife's `hit` damages nearby agents as well as predators. Under `r = 1`, Stage A evolved restraint (`hit_mean = 0.074`, `to_hit_out = 1.0`), lived `321.7` steps in group, stayed closer (`nn_dist = 5.60`), killed more predators (`5.22`), and ate `1,212.4`. Under `r = 0`, Stage B evolved near-constant hitting (`hit_mean = 0.965`, `to_hit_out = 4.88`). One Stage B invader beats 3 Stage A residents by `+241.7` food (`1,198.5` against `956.8`) and `+88` survival steps (`341.1` against `253.1`). Stage B still wins at `2A + 2B`. Once Stage B takes over (`4B`), conspecific violence cuts survival from `334.3` solo to `182.2` and drops group food by `41%` (`712.9` against `1,212.4`).
+- **Large unconfounded social brain delta:** all runs matched `32` agent-lives per genome per generation. Stage A grew `+13.5` to `+15.8` more synapses and `+5.8` to `+8.8` more hidden neurons than `pred1-ctrl-s32`. Stage B grew `+22.1` synapses and `+14.2` hidden neurons (`from_social_in = 7.5` to `9.6` against `4.2`). Stage A also beat `pred1-ctrl-s32` in both group (`1,212.4` against `810.0`, `+50%`) and solo (`1,515.6` against `1,426.0`, `+6.3%`).
+- **Still no reliable informative signaling:** message ablation signs flipped between checkpoints. Shuffled drop moved from `+7.8` at Stage A gen 520 to `-18.0` at gen 600, and Stage B zeroed drop was `-26.1`. Mutual information `I(msg; pred)` stayed `0.003` bits in Stage A (`0.092` in Stage B). One plastic agent can already solo-kill a `24`-HP predator (`1,515.6` solo against `1,212.4` group), so alarm calls were not yet required. Harder predators (higher HP and regen so solo kills fail) stay an open option for future signaling tests.
 
 ## Open questions and risks
 

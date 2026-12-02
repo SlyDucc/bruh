@@ -5,7 +5,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.brains.actions import FOOD_ONLY_ACTIONS, SOCIAL_FOOD_ACTIONS
+from evolutionary_neural_networks.brains.actions import food_world_actions
 from evolutionary_neural_networks.brains.mixed import MixedBrain, keep_type_on_mutation
 
 
@@ -364,6 +364,8 @@ def sensory_range_rules(agent, config: dict) -> None:
         grid_mask = None
 
     collect_obs = agent.collect_obs
+    n_bots = int(config.get("NUM_BOTS", 0))
+    n_view_bots = int(config.get("AGENT_NUM_VIEW_BOTS", 0))
 
     def collect_with_ranges(own_state, own_idx, world_state):
         obs, infos = collect_obs(own_state, own_idx, world_state)
@@ -389,7 +391,31 @@ def sensory_range_rules(agent, config: dict) -> None:
         agents = agents.at[:, 2].set(jnp.where(detectable, raw_dx, 0.0))
         agents = agents.at[:, 3].set(jnp.where(detectable, raw_dy, 0.0))
         agents = agents.at[:, self_msg_off:other_msg_off].set(nbr_self_msg)
-        return obs.replace(grid=grid, agents=agents), infos
+        bots = obs.bots
+        if n_bots > 0 and n_view_bots > 0:
+            from world.structs import BotState  # JaxLife
+
+            b_dx = (world_state.bot_states.pos_x - own_state.pos_x + half) % world_size - half
+            b_dy = (world_state.bot_states.pos_y - own_state.pos_y + half) % world_size - half
+            b_dist = jnp.hypot(b_dx, b_dy)
+            b_active = world_state.bot_states.energy > 1e-3
+            b_sort = b_dist + jnp.where(b_active, 0.0, 1e6 * world_size)
+            b_idxs = jnp.argsort(b_sort)[:n_view_bots]
+            vis_bots = jax.tree.map(lambda x: x[b_idxs], world_state.bot_states)
+            bots_raw = jax.vmap(BotState.to_obs)(vis_bots)
+            b_seen = b_active[b_idxs] & (b_dist[b_idxs] <= vis_px)
+            bots = jnp.where(b_seen[:, None], bots_raw, 0.0)
+            bots = bots.at[:, 0].set(jnp.where(b_seen, bots_raw[:, 0], jnp.log(1e-4)))
+            bots = bots.at[:, 1].set(jnp.where(b_seen, b_dx[b_idxs], 0.0))
+            bots = bots.at[:, 2].set(jnp.where(b_seen, b_dy[b_idxs], 0.0))
+            # Keep infos synced so agent.act's hit targets the nearest active predator (0 damage to dead bots).
+            eff_diffs = jnp.where(
+                b_active[:, None],
+                jnp.stack([jnp.abs(b_dx), jnp.abs(b_dy)], axis=-1),
+                jnp.full((n_bots, 2), 1e4, jnp.float32),
+            )
+            infos = {**infos, "bot_idxs": b_idxs, "bot_diffs": eff_diffs}
+        return obs.replace(grid=grid, agents=agents, bots=bots), infos
 
     agent.collect_obs = collect_with_ranges
 
@@ -470,6 +496,383 @@ def growing_mutation_rules(agent, config: dict) -> None:
     agent.mutate = mutate_with_growing
 
 
+def _clamp_nonneg_hit(brain):
+    """Wraps brain.apply so action.hit >= 0 (prevents JaxLife's signed hit from inverting HIT_COST)."""
+    orig_apply = brain.apply
+
+    def apply_nonneg_hit(genome, carry, obs):
+        action, new_carry = orig_apply(genome, carry, obs)
+        return action.replace(hit=jnp.maximum(action.hit, 0.0)), new_carry
+
+    brain.apply = apply_nonneg_hit
+
+
+def predator_bot_rules(world, config: dict) -> None:
+    """Physical `hit`-based predators on JaxLife's BotState (ADR 0005 Step 3; no magic neighbor-count flee rules).
+
+    Predators stalk the nearest living prey within `PRED_SIGHT_RANGE` at `PRED_SPEED` and deal `PRED_DAMAGE` within
+    `PRED_ATTACK_RANGE`. Prey damage predators physically via JaxLife's existing `action.hit` (`HIT_STRENGTH`,
+    `HIT_DISTANCE_DECAY`). A predator retreats away from prey only when accumulated hit damage drops its health under
+    `PRED_RETREAT_ENERGY`, and dies (respawning after `PRED_RESPAWN_STEPS`) when health hits 0.
+    """
+    n_pred = int(config.get("PREDATORS", 0))
+    if n_pred <= 0:
+        return
+    if int(config["NUM_BOTS"]) != n_pred:
+        raise ValueError(f"PREDATORS ({n_pred}) must equal NUM_BOTS ({config['NUM_BOTS']})")
+    if int(config["BOT_STEP_RATIO"]) != 1:
+        raise ValueError(f"PREDATORS requires BOT_STEP_RATIO == 1, not {config['BOT_STEP_RATIO']}")
+
+    cell = float(config["CELL_SIZE"])
+    world_size = float(config["MAP_SIZE"]) * cell
+    half = 0.5 * world_size
+    speed = float(config.get("PRED_SPEED", 1.4))
+    sight_px = float(config.get("PRED_SIGHT_RANGE", 10.0)) * cell
+    attack_px = float(config.get("PRED_ATTACK_RANGE", 1.5)) * cell
+    damage = float(config.get("PRED_DAMAGE", 5.0))
+    init_e = float(config.get("PRED_INITIAL_ENERGY", 24.0))
+    retreat_e = float(config.get("PRED_RETREAT_ENERGY", 8.0))
+    regen = float(config.get("PRED_REGEN", 1.0))
+    respawn_steps = float(config.get("PRED_RESPAWN_STEPS", 120))
+    min_spawn_px = float(config.get("PRED_SPAWN_MIN_DIST", 8.0)) * cell
+    init_prey_slots = min(int(config.get("ARENA_NUM_ALIVE", config["NUM_AGENTS"])), int(config["NUM_AGENTS"]))
+
+    def _pick_safe_pos(rng, prey_x, prey_y, prey_alive):
+        # Sample 16 candidate positions per predator; pick the first >= min_spawn_px from all prey (else farthest).
+        k_x, k_y, k_ang = jax.random.split(rng, 3)
+        cand_x = jax.random.uniform(k_x, (n_pred, 16), minval=0.0, maxval=world_size)
+        cand_y = jax.random.uniform(k_y, (n_pred, 16), minval=0.0, maxval=world_size)
+        dx = (cand_x[:, :, None] - prey_x[None, None, :] + half) % world_size - half
+        dy = (cand_y[:, :, None] - prey_y[None, None, :] + half) % world_size - half
+        d = jnp.hypot(dx, dy) + jnp.where(prey_alive[None, None, :], 0.0, 1e6 * world_size)
+        min_d = d.min(axis=-1)
+        ok = min_d >= min_spawn_px
+        best = jnp.where(ok.any(axis=-1), jnp.argmax(ok, axis=-1), jnp.argmax(min_d, axis=-1))
+        rows = jnp.arange(n_pred)
+        ang = jax.random.uniform(k_ang, (n_pred,), minval=0.0, maxval=2.0 * jnp.pi)
+        return cand_x[rows, best], cand_y[rows, best], jnp.cos(ang), jnp.sin(ang)
+
+    init_orig = world.initialize
+
+    def init_with_predators(key):
+        ws = init_orig(key)
+        rng, k_spawn = jax.random.split(ws.rng)
+        a = ws.agent_states
+        prey_mask = jnp.arange(a.alive.shape[0]) < init_prey_slots
+        px, py, hx, hy = _pick_safe_pos(k_spawn, a.pos_x, a.pos_y, prey_mask)
+        mem = jnp.zeros_like(ws.bot_states.memory)
+        mem = mem.at[:, 0].set(0.0).at[:, 2].set(hx).at[:, 3].set(hy)
+        bots = ws.bot_states.replace(
+            alive=jnp.ones((n_pred,), dtype=bool),
+            energy=jnp.full((n_pred,), init_e, jnp.float32),
+            pos_x=px,
+            pos_y=py,
+            memory=mem,
+        )
+        return ws.replace(bot_states=bots, rng=rng)
+
+    def bot_update_predators(world_state, metrics):
+        rng, k_turn, k_resp = jax.random.split(world_state.rng, 3)
+        b = world_state.bot_states
+        a = world_state.agent_states
+        # Store respawn countdown normalized in [0, 1] so JaxLife's _clip_state(memory, -1, 1) preserves it.
+        timer = b.memory[:, 0]
+        step_dec = 1.0 / max(respawn_steps, 1.0)
+        was_active = timer <= 1e-6
+        killed = was_active & (b.energy <= 1e-3)
+        new_timer = jnp.where(killed, 1.0, jnp.maximum(timer - step_dec, 0.0))
+        respawn_now = (timer > 1e-6) & (new_timer <= 1e-6)
+        active_now = was_active & (~killed)
+
+        # Nearest living prey for every predator.
+        dx_a = (a.pos_x[None, :] - b.pos_x[:, None] + half) % world_size - half
+        dy_a = (a.pos_y[None, :] - b.pos_y[:, None] + half) % world_size - half
+        dist_a = jnp.hypot(dx_a, dy_a) + jnp.where(a.alive[None, :], 0.0, 1e6 * world_size)
+        j_min = jnp.argmin(dist_a, axis=-1)
+        rows = jnp.arange(n_pred)
+        d_min = dist_a[rows, j_min]
+        tx = dx_a[rows, j_min]
+        ty = dy_a[rows, j_min]
+        t_norm = jnp.maximum(d_min, 1e-5)
+        ux, uy = tx / t_norm, ty / t_norm
+
+        any_prey = a.alive.any()
+        retreating = any_prey & (b.energy < retreat_e)
+        chasing = any_prey & (~retreating) & (d_min <= sight_px)
+
+        # Patrol heading with gentle random drift when no prey is in sight.
+        hx, hy = b.memory[:, 2], b.memory[:, 3]
+        dtheta = 0.25 * jax.random.normal(k_turn, (n_pred,))
+        c_t, s_t = jnp.cos(dtheta), jnp.sin(dtheta)
+        nhx = hx * c_t - hy * s_t
+        nhy = hx * s_t + hy * c_t
+        h_norm = jnp.maximum(jnp.hypot(nhx, nhy), 1e-5)
+        nhx, nhy = nhx / h_norm, nhy / h_norm
+
+        vx = jnp.where(retreating, -ux * speed, jnp.where(chasing, ux * speed, nhx * 0.5 * speed))
+        vy = jnp.where(retreating, -uy * speed, jnp.where(chasing, uy * speed, nhy * 0.5 * speed))
+        next_x = (b.pos_x + jnp.where(active_now, vx, 0.0)) % world_size
+        next_y = (b.pos_y + jnp.where(active_now, vy, 0.0)) % world_size
+
+        # Respawn killed predators after cooldown at a safe position.
+        rx, ry, rhx, rhy = _pick_safe_pos(k_resp, a.pos_x, a.pos_y, a.alive)
+        pos_x = jnp.where(respawn_now, rx, next_x)
+        pos_y = jnp.where(respawn_now, ry, next_y)
+        out_hx = jnp.where(respawn_now, rhx, nhx)
+        out_hy = jnp.where(respawn_now, rhy, nhy)
+        regened = jnp.minimum(init_e, b.energy + regen)
+        energy = jnp.where(respawn_now, init_e, jnp.where(active_now, regened, 0.0))
+        mem = b.memory.at[:, 0].set(new_timer).at[:, 2].set(out_hx).at[:, 3].set(out_hy)
+        bots_new = b.replace(alive=active_now | respawn_now, energy=energy, pos_x=pos_x, pos_y=pos_y, memory=mem)
+
+        # Apply physical bite damage from active, non-retreating predators within attack range.
+        bites = active_now & chasing & (d_min <= attack_px)
+        dmg_per_agent = jnp.zeros_like(a.energy).at[j_min].add(jnp.where(bites, damage, 0.0))
+        a_energy = jnp.maximum(a.energy - dmg_per_agent, 0.0)
+        a_alive = a.alive & (a_energy > 0.0)
+        agents_new = a.replace(energy=a_energy, alive=a_alive)
+
+        metrics["pred_active"] = (active_now | respawn_now).sum()
+        metrics["pred_kills"] = killed.sum()
+        metrics["pred_damage"] = dmg_per_agent.sum()
+        return world_state.replace(agent_states=agents_new, bot_states=bots_new, rng=rng)
+
+    world.initialize = init_with_predators
+    world.bot_update = bot_update_predators
+
+
+def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
+    """Lightweight `step(ws_no_params, active_genomes)` for NO_BIRTHS food arenas.
+
+    Eliminates JaxLife's per-agent full-world diff allocations (24 full MAP_SIZE x MAP_SIZE terrain/base/noise
+    arrays + NUM_AGENTS diffs summed per step) and keeps read-only `active_genomes` out of the `lax.scan` carry.
+    Preserves exact physics for food, cues, motor flips, water, sensory ranges, size costs, messages, and predators.
+    """
+    from world.structs import Action  # JaxLife
+
+    from evolutionary_neural_networks.brains.growing import growing_n_outputs
+
+    k = int(config["ACT_SLOTS"])
+    cell = float(config["CELL_SIZE"])
+    size = int(config["MAP_SIZE"])
+    world_size = float(size) * cell
+    half = 0.5 * world_size
+    move_speed = float(config["MOVE_SPEED"])
+    move_cost = float(config["MOVE_COST"])
+    eat_rate = float(config["EAT_RATE"])
+    age_speed = float(config["AGE_SPEED"])
+    age_cost = float(config["AGE_COST"])
+    life_cost = float(config["LIFE_COST"])
+    msg_cost = float(config["MESSAGE_COST"])
+    hit_cost = float(config["HIT_COST"])
+    hit_strength = float(config["HIT_STRENGTH"])
+    hit_decay = float(config["HIT_DISTANCE_DECAY"])
+    hit_steal = float(config["HIT_STEAL_FRACTION"])
+    has_cues = bool(config.get("FOOD_CUES", False))
+    cue_random = bool(config.get("FOOD_CUE_RANDOM", False))
+    poison_ratio = float(config.get("FOOD_POISON_RATIO", 1.0))
+    has_flip = bool(config.get("MOTOR_FLIP", False))
+    has_water = int(config.get("WATER_BODIES", 0)) > 0
+    has_social = bool(config.get("GROW_SOCIAL", False))
+    r_hear = float(config.get("HEAR_RANGE", 0.0))
+    hear_px = r_hear * cell if r_hear > 0.0 else jnp.inf
+    cost_syn = float(config.get("GROW_COST_SYNAPSE", 0.0))
+    cost_neu = float(config.get("GROW_COST_NEURON", 0.0))
+    has_size_cost = growing_type_idx is not None and (cost_syn > 0.0 or cost_neu > 0.0)
+    grow_n_out = growing_n_outputs(config) if has_size_cost else 4
+    has_bots = int(config.get("NUM_BOTS", 0)) > 0 and int(config.get("AGENT_NUM_VIEW_BOTS", 0)) > 0
+    bot_ratio = int(config.get("BOT_STEP_RATIO", 0))
+    idxs_k = jnp.arange(k)
+
+    def one_agent(own_state, genome, own_idx, ws):
+        obs, infos = world.agent.collect_obs(own_state, own_idx, ws)
+        action, hidden_new = world.agent.network.apply(genome, own_state.hidden_state_params, obs)
+        alive = own_state.alive
+        gx = (own_state.pos_x // cell).astype(jnp.int32)
+        gy = (own_state.pos_y // cell).astype(jnp.int32)
+        t_energy = ws.terrain.energy_amt[gx, gy]
+        t_move = ws.terrain.move_cost[gx, gy]
+        t_msg = ws.terrain.message_cost[gx, gy]
+
+        dx = move_speed * action.x_move
+        dy = move_speed * action.y_move
+        if has_flip:
+            sx = ws.base_terrain.bits[2, 1]
+            sy = ws.base_terrain.bits[2, 2]
+            dx = dx * jnp.where(sx == 0.0, 1.0, sx)
+            dy = dy * jnp.where(sy == 0.0, 1.0, sy)
+        if has_water:
+            x0, y0 = own_state.pos_x, own_state.pos_y
+            free = _is_water(ws.terrain, x0, y0, config)
+            whole = ~_is_water(ws.terrain, x0 + dx, y0 + dy, config)
+            only_x = ~_is_water(ws.terrain, x0 + dx, y0, config)
+            only_y = ~_is_water(ws.terrain, x0, y0 + dy, config)
+            keep_x = free | whole | only_x
+            keep_y = free | whole | (~only_x & only_y)
+            dx = dx * keep_x
+            dy = dy * keep_y
+
+        raw_eat = jnp.where(alive, eat_rate * t_energy * action.eat, 0.0)
+        if has_cues:
+            eg = ws.terrain.energy_gain[gx % size, gy % size]
+            if cue_random:
+                eg_a = ws.base_terrain.bits[2, 4]
+                eg_b = ws.base_terrain.bits[2, 5]
+                is_a = jnp.abs(eg - eg_a) <= jnp.abs(eg - eg_b)
+                cell_cue = jnp.where(eg >= 0.25, jnp.where(is_a, 1.0, -1.0), 0.0)
+            else:
+                cell_cue = jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
+            is_poison = (cell_cue * ws.base_terrain.bits[2, 0]) < 0.0
+            eat_e_delta = jnp.where(is_poison, -poison_ratio * raw_eat, raw_eat)
+            real_eat = jnp.where(is_poison, 0.0, raw_eat)
+        else:
+            eat_e_delta = raw_eat
+            real_eat = raw_eat
+
+        size_cost = jnp.asarray(0.0, jnp.float32)
+        if has_size_cost:
+            is_grow = (genome["type"] == growing_type_idx) & alive
+            c = hidden_new["growing"]
+            h_max = c["node_mask"].shape[0] - grow_n_out
+            size_cost = jnp.where(
+                is_grow, cost_syn * c["conn_mask"].sum() + cost_neu * c["node_mask"][:h_max].sum(), 0.0
+            )
+
+        e_cost = (
+            move_cost * t_move * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
+            + msg_cost * t_msg * action.message_other
+            + hit_cost * action.hit
+            + own_state.age / age_cost
+            + life_cost
+            + size_cost
+        )
+        self_de = jnp.where(alive, -e_cost + eat_e_delta, 0.0)
+
+        a_idxs = infos["agent_idxs"]
+        if has_social:
+            raw_om = (-ws.agent_states.other_message[a_idxs] + action.other_message) * action.message_other
+            if r_hear > 0.0:
+                adx = (ws.agent_states.pos_x[a_idxs] - own_state.pos_x + half) % world_size - half
+                ady = (ws.agent_states.pos_y[a_idxs] - own_state.pos_y + half) % world_size - half
+                adist = jnp.hypot(adx, ady)
+                in_h = ws.agent_states.alive[a_idxs] & (adist <= hear_px)
+                atten = jnp.where(in_h, jnp.clip(1.0 - adist / hear_px, 0.0, 1.0), 0.0)
+                raw_om = raw_om * atten[:, None]
+            other_msg_delta = jnp.where(alive, raw_om, 0.0)
+            self_msg_delta = jnp.where(alive, action.self_message, 0.0)
+        else:
+            other_msg_delta = None
+            self_msg_delta = None
+
+        if hit_strength != 0.0:
+            hit_v = action.hit
+            norms_ag = jnp.linalg.norm(infos["agent_diffs"][a_idxs], axis=-1, keepdims=True) + 0.1
+            hit_ag = jnp.where(alive, hit_v * hit_strength * jnp.exp(-norms_ag * hit_decay), 0.0)[:, 0]
+            self_de = self_de + hit_ag.sum() * hit_steal
+            if has_bots:
+                b_idxs = infos["bot_idxs"]
+                norms_b = jnp.linalg.norm(infos["bot_diffs"][b_idxs], axis=-1, keepdims=True) + 0.1
+                hit_b = jnp.where(alive, hit_v * hit_strength * jnp.exp(-norms_b * hit_decay), 0.0)[:, 0]
+                self_de = self_de + hit_b.sum() * hit_steal
+            else:
+                b_idxs, hit_b = None, None
+        else:
+            hit_ag, b_idxs, hit_b = None, None, None
+
+        return (
+            hidden_new,
+            gx,
+            gy,
+            jnp.where(alive, dx, 0.0),
+            jnp.where(alive, dy, 0.0),
+            jnp.where(alive, age_speed, 0.0),
+            self_de,
+            raw_eat,
+            real_eat,
+            jnp.where(alive, Action.to_repr(action), own_state.last_action),
+            a_idxs,
+            other_msg_delta,
+            self_msg_delta,
+            hit_ag,
+            b_idxs,
+            hit_b,
+        )
+
+    def step_fast(ws, active_genomes):
+        a = ws.agent_states
+        states_k = jax.tree.map(lambda x: x[:k], a)
+        (
+            hidden_k,
+            gx_k,
+            gy_k,
+            dx_k,
+            dy_k,
+            dage_k,
+            de_k,
+            raw_eat_k,
+            real_eat_k,
+            last_act_k,
+            a_idxs_k,
+            om_delta_k,
+            sm_delta_k,
+            hit_ag_k,
+            b_idxs_k,
+            hit_b_k,
+        ) = jax.vmap(one_agent, in_axes=(0, 0, 0, None))(states_k, active_genomes, idxs_k, ws)
+
+        # Scatter only the k scalar food bites onto terrain.energy_amt (zero terrain_diff allocations).
+        t_e = jnp.clip(ws.terrain.energy_amt.at[gx_k, gy_k].add(-raw_eat_k), 0.0, ws.terrain.max_energy)
+        terrain_new = ws.terrain.replace(energy_amt=t_e)
+
+        # Update active agent slots 0..k-1 directly in place.
+        energy = a.energy.at[:k].add(de_k)
+        if hit_ag_k is not None:
+            energy = energy.at[a_idxs_k.reshape(-1)].add(-hit_ag_k.reshape(-1))
+        alive = jnp.logical_and(a.alive, energy > 0.0)
+        energy = jnp.clip(energy, min=0.0)
+        pos_x = a.pos_x.at[:k].add(dx_k) % world_size
+        pos_y = a.pos_y.at[:k].add(dy_k) % world_size
+        age = a.age.at[:k].add(dage_k)
+        last_action = a.last_action.at[:k].set(last_act_k)
+        hidden_all = jax.tree.map(lambda full, part: full.at[:k].set(part), a.hidden_state_params, hidden_k)
+        if has_social:
+            self_msg = jnp.tanh(a.self_message.at[:k].add(sm_delta_k))
+            other_msg = jnp.tanh(
+                a.other_message.at[a_idxs_k.reshape(-1)].add(om_delta_k.reshape(-1, a.other_message.shape[-1]))
+            )
+        else:
+            self_msg = a.self_message
+            other_msg = a.other_message
+        a_new = a.replace(
+            alive=alive,
+            energy=energy,
+            age=age,
+            pos_x=pos_x,
+            pos_y=pos_y,
+            self_message=self_msg,
+            other_message=other_msg,
+            last_action=last_action,
+            hidden_state_params=hidden_all,
+        )
+
+        bots = ws.bot_states
+        if hit_b_k is not None:
+            b_e = jnp.clip(bots.energy.at[b_idxs_k.reshape(-1)].add(-hit_b_k.reshape(-1)), min=0.0)
+            bots = bots.replace(energy=b_e)
+        # Advance rng identically to World.agent_update (vendor/jaxlife/src/world/world.py:269).
+        rng, _ = jax.random.split(ws.rng)
+        ws = ws.replace(agent_states=a_new, bot_states=bots, terrain=terrain_new, rng=rng)
+
+        metrics = {}
+        for _ in range(bot_ratio):
+            ws = world.bot_update(ws, metrics)
+        ws = world.terrain_update(ws, metrics)
+        ws = ws.replace(t=ws.t + 1)
+        return ws, real_eat_k
+
+    return step_fast
+
+
 def build_world(
     config: dict,
     *,
@@ -491,6 +894,7 @@ def build_world(
         forget_older_dead_after_reseed(world)
     if "REPRODUCE_THRESHOLD" in config:  # the food world; older snapshots keep JaxLife's rules
         reproduction_rules(world.agent, config)
+    has_predators = int(config.get("PREDATORS", 0)) > 0
     if food:
         world.terrain.terrain = RandomFood(config)
         if config.get("FOOD_CUES"):
@@ -506,14 +910,20 @@ def build_world(
             config.get("GROW_SOCIAL")
             or int(config.get("VISION_RANGE", 0)) > 0
             or float(config.get("HEAR_RANGE", 0.0)) > 0.0
+            or has_predators
         ):
             sensory_range_rules(world.agent, config)
+        if has_predators:
+            predator_bot_rules(world, config)
         shares = shares or {"lstm": 1.0}  # the food-only action mask lives in MixedBrain
     if shares:
         factories = brain_factories()
         brains = {name: factories[name](config) for name in shares}
+        if has_predators:
+            for b in brains.values():
+                _clamp_nonneg_hit(b)
         if allowed_actions is None and food:
-            allowed_actions = SOCIAL_FOOD_ACTIONS if config.get("GROW_SOCIAL") else FOOD_ONLY_ACTIONS
+            allowed_actions = food_world_actions(config, allow_reproduce=True)
         world.agent.network = MixedBrain(brains, shares, allowed_actions)
         keep_type_on_mutation(world.agent)
         if "growing" in shares:
