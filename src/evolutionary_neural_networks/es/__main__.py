@@ -54,6 +54,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--grow-init-conns", type=int, default=None, help="growing brain: initial active connections")
     p.add_argument("--grow-cost-synapse", type=float, default=None, help="growing brain: energy cost per synapse/step")
     p.add_argument("--grow-cost-neuron", type=float, default=None, help="growing brain: energy cost per hidden/step")
+    p.add_argument(
+        "--grow-cost-hormone", type=float, default=None, help="growing brain: energy cost per active hormone weight"
+    )
     p.add_argument("--mut-add-conn", type=float, default=None, help="growing brain: add-connection rate per child")
     p.add_argument("--mut-del-conn", type=float, default=None, help="growing brain: delete-connection rate per child")
     p.add_argument("--mut-add-neuron", type=float, default=None, help="growing brain: add-neuron split rate per child")
@@ -244,6 +247,7 @@ def main(argv=None) -> int:
         "GROW_INIT_CONNS": args.grow_init_conns,
         "GROW_COST_SYNAPSE": args.grow_cost_synapse,
         "GROW_COST_NEURON": args.grow_cost_neuron,
+        "GROW_COST_HORMONE": args.grow_cost_hormone,
         "GROW_MUT_ADD_CONN": args.mut_add_conn,
         "GROW_MUT_DEL_CONN": args.mut_del_conn,
         "GROW_MUT_ADD_NEURON": args.mut_add_neuron,

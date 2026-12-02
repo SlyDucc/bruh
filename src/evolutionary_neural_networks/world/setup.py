@@ -437,16 +437,18 @@ def sensory_range_rules(agent, config: dict) -> None:
 
 
 def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
-    """Wraps agent.act so living `growing` agents pay energy per active synapse and hidden neuron each step."""
-    from evolutionary_neural_networks.brains.growing import growing_n_outputs
+    """Wraps agent.act so living `growing` agents pay energy per active synapse, hidden neuron, and hormone weight."""
+    from evolutionary_neural_networks.brains.growing import growing_n_outputs, hormone_weight_count
 
     cost_syn = float(config.get("GROW_COST_SYNAPSE", 0.0))
     cost_neu = float(config.get("GROW_COST_NEURON", 0.0))
-    if cost_syn < 0 or cost_neu < 0:
-        raise ValueError("GROW_COST_SYNAPSE and GROW_COST_NEURON must be 0 or more")
-    if cost_syn == 0.0 and cost_neu == 0.0:
+    cost_hrm = float(config.get("GROW_COST_HORMONE", 0.0))
+    if cost_syn < 0 or cost_neu < 0 or cost_hrm < 0:
+        raise ValueError("GROW_COST_SYNAPSE, GROW_COST_NEURON, and GROW_COST_HORMONE must be 0 or more")
+    if cost_syn == 0.0 and cost_neu == 0.0 and cost_hrm == 0.0:
         return
     n_out = growing_n_outputs(config)
+    n_hrm = int(config.get("GROW_HORMONES", 0))
     act = agent.act
 
     def act_with_size_cost(own_state, own_idx, world_state):
@@ -454,9 +456,12 @@ def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
         is_growing = (own_state.genome_params["type"] == growing_type_idx) & own_state.alive
         c = hidden["growing"]
         h_max = c["node_mask"].shape[0] - n_out
-        size_cost = jnp.where(
-            is_growing, cost_syn * c["conn_mask"].sum() + cost_neu * c["node_mask"][:h_max].sum(), 0.0
-        )
+        raw_cost = cost_syn * c["conn_mask"].sum() + cost_neu * c["node_mask"][:h_max].sum()
+        if cost_hrm > 0.0 and n_hrm > 0:
+            raw_cost = raw_cost + cost_hrm * hormone_weight_count(
+                own_state.genome_params["params"]["growing"], c["node_mask"]
+            )
+        size_cost = jnp.where(is_growing, raw_cost, 0.0)
         agents = diff.agent_states
         diff = diff.replace(agent_states=agents.replace(energy=agents.energy.at[own_idx].add(-size_cost)))
         return diff, hidden, reproduce, action, energy_cost + size_cost, eat_gain
@@ -665,7 +670,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
     """
     from world.structs import Action  # JaxLife
 
-    from evolutionary_neural_networks.brains.growing import growing_n_outputs
+    from evolutionary_neural_networks.brains.growing import growing_n_outputs, hormone_weight_count
 
     k = int(config["ACT_SLOTS"])
     cell = float(config["CELL_SIZE"])
@@ -693,7 +698,9 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
     hear_px = r_hear * cell if r_hear > 0.0 else jnp.inf
     cost_syn = float(config.get("GROW_COST_SYNAPSE", 0.0))
     cost_neu = float(config.get("GROW_COST_NEURON", 0.0))
-    has_size_cost = growing_type_idx is not None and (cost_syn > 0.0 or cost_neu > 0.0)
+    cost_hrm = float(config.get("GROW_COST_HORMONE", 0.0))
+    n_hrm = int(config.get("GROW_HORMONES", 0))
+    has_size_cost = growing_type_idx is not None and (cost_syn > 0.0 or cost_neu > 0.0 or cost_hrm > 0.0)
     grow_n_out = growing_n_outputs(config) if has_size_cost else 4
     has_bots = int(config.get("NUM_BOTS", 0)) > 0 and int(config.get("AGENT_NUM_VIEW_BOTS", 0)) > 0
     bot_ratio = int(config.get("BOT_STEP_RATIO", 0))
@@ -749,9 +756,10 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             is_grow = (genome["type"] == growing_type_idx) & alive
             c = hidden_new["growing"]
             h_max = c["node_mask"].shape[0] - grow_n_out
-            size_cost = jnp.where(
-                is_grow, cost_syn * c["conn_mask"].sum() + cost_neu * c["node_mask"][:h_max].sum(), 0.0
-            )
+            raw_sc = cost_syn * c["conn_mask"].sum() + cost_neu * c["node_mask"][:h_max].sum()
+            if cost_hrm > 0.0 and n_hrm > 0:
+                raw_sc = raw_sc + cost_hrm * hormone_weight_count(genome["params"]["growing"], c["node_mask"])
+            size_cost = jnp.where(is_grow, raw_sc, 0.0)
 
         e_cost = (
             move_cost * t_move * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
@@ -943,6 +951,10 @@ def build_world(
         keep_type_on_mutation(world.agent)
         if "growing" in shares:
             growing_mutation_rules(world.agent, config)
-            if config.get("GROW_COST_SYNAPSE", 0.0) > 0.0 or config.get("GROW_COST_NEURON", 0.0) > 0.0:
+            if (
+                config.get("GROW_COST_SYNAPSE", 0.0) > 0.0
+                or config.get("GROW_COST_NEURON", 0.0) > 0.0
+                or config.get("GROW_COST_HORMONE", 0.0) > 0.0
+            ):
                 growing_size_cost_rules(world.agent, config, tuple(brains).index("growing"))
     return world

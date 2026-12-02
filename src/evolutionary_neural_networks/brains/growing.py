@@ -138,6 +138,29 @@ _HORMONE_ZERO_KEYS = (
     "hormone_rec_eta",
     "hormone_rec_noise",
 )
+HORMONE_WEIGHT_THRESH = 0.05
+
+
+def hormone_weight_count(
+    params: dict,
+    node_mask: jnp.ndarray | None = None,
+    *,
+    thresh: float = HORMONE_WEIGHT_THRESH,
+) -> jnp.ndarray:
+    """Count of active hormone emission/receptor weights (`|w| > thresh` on active nodes) for fair size costing."""
+    if "hormone_emit" not in params:
+        nm = params["node_mask"] if node_mask is None else node_mask
+        return jnp.zeros(nm.shape[:-1], jnp.float32)
+    nm = (params["node_mask"] if node_mask is None else node_mask) > 0.5
+    total = jnp.zeros(nm.shape[:-1], jnp.float32)
+    for hk in _HORMONE_NODE_KEYS:
+        if hk in params:
+            act = (jnp.abs(params[hk]) > thresh) & nm[..., None, :]
+            total = total + act.sum(axis=(-2, -1)).astype(jnp.float32)
+    for hk in ("hormone_m_emit", "hormone_rec_eta", "hormone_rec_noise"):
+        if hk in params:
+            total = total + (jnp.abs(params[hk]) > thresh).sum(axis=-1).astype(jnp.float32)
+    return total
 
 
 def growing_n_inputs(config: dict) -> int:
@@ -472,6 +495,7 @@ class GrowingBrain:
         self.food_max = float(config.get("FOOD_MAX_PER_CELL", 64.0))
         self.cost_synapse = float(config.get("GROW_COST_SYNAPSE", 0.0))
         self.cost_neuron = float(config.get("GROW_COST_NEURON", 0.0))
+        self.cost_hormone = float(config.get("GROW_COST_HORMONE", 0.0))
         r_vis = int(config.get("VISION_RANGE", 0))
         r_hear = float(config.get("HEAR_RANGE", 0.0))
         r_base = float(config["TERRAIN_VIEW_RANGE"])
@@ -489,8 +513,8 @@ class GrowingBrain:
             raise ValueError(f"GROW_HIDDEN_MAX must be 0 or more, not {self.h_max}")
         if self.init_conns < 1:
             raise ValueError(f"GROW_INIT_CONNS must be at least 1, not {self.init_conns}")
-        if self.cost_synapse < 0 or self.cost_neuron < 0:
-            raise ValueError("GROW_COST_SYNAPSE and GROW_COST_NEURON must be 0 or more")
+        if self.cost_synapse < 0 or self.cost_neuron < 0 or self.cost_hormone < 0:
+            raise ValueError("GROW_COST_SYNAPSE, GROW_COST_NEURON, and GROW_COST_HORMONE must be 0 or more")
 
     def initialize_carry(self, rng, input_shape):
         """A newborn's state: zero weights, traces, growth scores, prune ages, node states, and cost tracker."""
@@ -609,12 +633,15 @@ class GrowingBrain:
                 parts.append(jnp.zeros((4,), jnp.float32))
         return parts[0] if len(parts) == 1 else jnp.concatenate(parts)
 
-    def _size_cost(self, conn_mask: jnp.ndarray, node_mask: jnp.ndarray) -> jnp.ndarray:
-        if self.cost_synapse == 0.0 and self.cost_neuron == 0.0:
+    def _size_cost(self, conn_mask: jnp.ndarray, node_mask: jnp.ndarray, genome: dict | None = None) -> jnp.ndarray:
+        if self.cost_synapse == 0.0 and self.cost_neuron == 0.0 and self.cost_hormone == 0.0:
             return jnp.asarray(0.0, jnp.float32)
         conns = conn_mask.sum()
         hidden = node_mask[: self.h_max].sum()
-        return self.cost_synapse * conns + self.cost_neuron * hidden
+        cost = self.cost_synapse * conns + self.cost_neuron * hidden
+        if self.cost_hormone > 0.0 and self.n_hormones > 0 and genome is not None:
+            cost = cost + self.cost_hormone * hormone_weight_count(genome, node_mask)
+        return cost
 
     def apply(self, genome, carry, obs):
         eta = jnp.exp(genome["log_eta"])
@@ -731,7 +758,7 @@ class GrowingBrain:
             float(self.config["LIFE_COST"])
             + age / float(self.config["AGE_COST"])
             + float(self.config["MOVE_COST"]) * move_mult * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
-            + self._size_cost(conn_mask, node_mask)
+            + self._size_cost(conn_mask, node_mask, genome)
         )
         if self.social:
             msg_mult = grid_view[r, 4, r]

@@ -76,25 +76,29 @@ To avoid hard-coding semantics (such as "stress", "hunger", or "oxytocin"), `Gro
 Every run with `GROW_HORMONES > 0` must compare against a same-seed `GROW_HORMONES = 0` control and run `hormones_off(params)`.
 `hormones_off` zeroes all emission and receptor weights on the exact same genome to measure the causal contribution of evolved hormones.
 
-## First results on 5-arena `mixed3` (2026-12-02)
+## First results and verification on 5-arena `mixed3` (2026-12-02)
 
-A paired 600-generation test ran `es-grow-mixed3-xover50-hrm4` (`--grow-hormones 4`, `--crossover-rate 0.5`, `--seed 0`, `17.2` min) against `es-grow-mixed3-xover50` (`14.9` min).
-All scores use held-out seeds `0..31` (top 8 genomes).
-The best checkpoint (gen `569`) used `18.4` synapses and `9.0` hidden neurons, against `61.6` synapses and `17.2` hidden neurons without hormones:
+Three 600-generation runs (`--grow-hormones 4`, `--crossover-rate 0.5`) ran against `es-grow-mixed3-xover50` (`0` hormones, `61.6` synapses, `17.2` hidden).
+`hrm4-s0` (seed `0`) and `hrm4-s1` (seed `1`) used `GROW_COST_HORMONE = 0`.
+`hrm4-costed` (seed `0`) used `GROW_COST_HORMONE = 0.0002`, charging the synapse energy price for every active hormone weight (`|w| > 0.05` on active nodes).
+All scores use held-out seeds `0..31` (top 8 genomes; best validation checkpoint, plus final gen `600` for `hrm4-costed`):
 
-| Arena (`seeds 0..31`) | No hormones (`61.6` conns) ON (`OFF`) | **4 Hormones (`18.4` conns, g569) FULL** | `hormones_OFF` | `learning_OFF` | `both_OFF` |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| `food-v1` | `380.1` (`420.2`) | **`654.2`** | `53.0` (`-92%`) | `194.5` (`-70%`) | `14.2` |
-| `cue-rand-v1` | `56.8` (`64.1`) | **`187.8`** | `30.3` (`-84%`) | `47.3` (`-75%`) | `13.6` |
-| `flip-v1` | `102.3` (`109.7`) | **`259.6`** | `38.8` (`-85%`) | `75.3` (`-71%`) | `26.1` |
-| `patch-v3` | **`974.8`** (`845.0`) | `539.5` | `9.7` (`-98%`) | `21.4` (`-96%`) | `5.3` |
-| `water-v3` | **`656.6`** (`574.2`) | `375.0` | `12.8` (`-97%`) | `32.9` (`-91%`) | `9.4` |
-| Unseen `water-64-v2` | **`849.3`** (`766.7`) | `437.6` | `12.6` (`-97%`) | `38.6` (`-91%`) | `15.5` |
+| Run (checkpoint) | `conns` + `hrm_w` = `TOTAL_W` (`hid`) | `food-v1` (hrm/lrn OFF) | `patch-v3` | `water-v3` | `cue-rand-v1` (`>` / `<` pol) | `flip-v1` (quads solved) | Unseen `water-64-v2` |
+| :--- | :--- | :--- | ---: | ---: | :--- | :--- | ---: |
+| `no-hrm` (`s0`, g600) | `61.6 + 0 = 61.6` (`17.2`) | `380.1` (`n/a` / `420.2`) | **`974.8`** | **`656.6`** | `56.8` (`97.1` / `10.4`) | `102.3` (`1/4`: `240`) | **`849.3`** |
+| `hrm4-s0` (best g569) | `18.4 + 206.5 = 224.9` (`9.0`) | `654.2` (`53.0` / `194.5`) | `539.5` | `375.0` | `187.8` (`369.1` / `25.0`) | `259.6` (`2/4`: `403, 432`) | `437.6` |
+| `hrm4-s1` (best g600) | `14.5 + 139.8 = 154.2` (`4.9`) | **`787.2`** (`12.3` / `40.4`) | `346.8` | `272.3` | `85.5` (`315.3` / `24.9`) | `174.0` (`1/4`: `500`) | `377.0` |
+| `hrm4-costed` (best g590) | `18.4 + 120.0 = 138.4` (`3.4`) | `583.0` (`41.9` / `264.3`) | `573.5` | `448.3` | `144.2` (`299.0` / `25.0`) | `247.0` (`2/4`: `429, 366`) | `563.4` |
+| `hrm4-costed` (final g600) | `18.6 + 121.8 = 140.4` (`3.6`) | `648.7` (`57.4` / `298.4`) | `397.2` | `332.5` | `144.8` (`323.6` / `33.9`) | **`288.3`** (`2/4`: `506, 424`) | `386.4` |
 
-Final gen `600` (`23.0` conns / `10.6` hidden) kept the same pattern: `food-v1 = 554.5` (`34.4` hormones off), `cue-rand-v1 = 163.0` (`24.6`), `flip-v1 = 219.2` (`47.5`), `patch-v3 = 561.2` (`7.3`), `water-v3 = 382.0` (`7.1`), and unseen `water-64-v2 = 451.7` (`10.9`).
-Evolved decay rates split into one fast channel (`0.22`), two medium channels (`0.49` to `0.52`), and one slow mood channel (`0.96`).
+Evolved decay rates split into fast (`0.22`), medium (`0.49` to `0.52`), and slow mood (`0.96`) channels.
+Within-life `cue-rand-v1` trajectories (64 seeds by 8 genomes = 512 episodes) checked poison-bite fraction across steps `0` to `50`, `50` to `100`, `100` to `200`, and `200` to `400`:
 
-Key findings:
+- **Pooled `hrm4-s0`:** `0.423 -> 0.285 -> 0.220 -> 0.239` (against `hormones_OFF`: `0.436 -> 0.429 -> 0.422`; `forager`: `0.032 -> 0.000`).
+- **Within-survivors only (`alive >= 150`, `n = 136`):** `0.149 -> 0.175 -> 0.233` (against `no-hrm` `n = 48`: `0.160 -> 0.154 -> 0.255`).
 
-- **Strong hormone-plasticity synergy broke the static-solver trap:** without hormones, `mixed3-xover50` stayed `90%` static (`2.95%` OFF against `3.27%` ON) and added zero plastic gain on `cue-rand-v1` or `flip-v1`. With 4 hormones, neither hormones alone (`learning_OFF`) nor Hebbian updates alone (`hormones_OFF`) solved the tasks. Both together jumped `cue-rand-v1` to `187.8` (first evolved brain to beat `greedy = 132.3`) and `flip-v1` to `259.6` (`2.5` times the prior best).
-- **Compact network with honest metabolic caveat:** `mixed3-hrm4` used `70%` fewer synapses (`18.4` against `61.6`), though it trailed the 62-synapse static visual solver on pure navigation (`patch-v3`, `water-v3`, `water-64-v2`). Because hormone parameters pay no size cost yet, evolution saved energy by pruning visual synapses. Adding a small per-channel hormone cost stays an open follow-up.
+Key verified findings:
+
+- **`cue-rand-v1` was NOT online colour-reversal learning:** across all three hormone runs, `edible > poison` scored `299` to `369` while `edible < poison` stayed at `25` to `34`. The pooled poison-fraction drop (`0.423 -> 0.220`) was survivor bias because opposite-polarity episodes died before step `50`. Within surviving episodes, poison fraction did not fall. The spatial non-sharing bottleneck from ADR `0003` stays open.
+- **Fair weight-count check corrects the size claim:** uncosted `hrm4-s0` had `224.9` total active weights (`18.4` synapses plus `206.5` hormone weights with `|w| > 0.05`), more than `no-hrm`'s `61.6`. Charging `GROW_COST_HORMONE = 0.0002` cut hidden neurons from `9.0` to `3.4` and hormone weights from `206.5` to `120.0` (`138.4` total). It still improved peak validation share (`3.07%` against `2.94%`), `water-64-v2` (`563.4` against `437.6`), and `flip-v1` (`288.3` final).
+- **What hormones genuinely changed across seeds and fair costing:** all three runs broke out of the static-solver regime (`55%` to `98%` drops under `learning_OFF` and `hormones_OFF`). They raised `food-v1` (`583` to `787` against `380`), positive-polarity `cue-rand-v1` (`299` to `369` against `97`), and 2-quadrant `flip-v1` (`247` to `288` against `102`, solving `sy = +1` and `-1` when `sx = +1`). They still trailed `no-hrm`'s 62-synapse static visual solver on pure navigation (`patch-v3`, `water-v3`, `water-64-v2`).

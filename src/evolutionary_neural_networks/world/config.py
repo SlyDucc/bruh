@@ -147,6 +147,7 @@ FOOD_DEFAULTS = {
     "GROW_INIT_CONNS": 8,  # active input->output connections at birth (minimal start, 0 hidden neurons)
     "GROW_COST_SYNAPSE": 0.0,  # energy cost per step per active synapse (0 disables)
     "GROW_COST_NEURON": 0.0,  # energy cost per step per active hidden neuron (0 disables)
+    "GROW_COST_HORMONE": 0.0,  # energy cost per step per active hormone weight |w| > 0.05 (0 disables)
     "GROW_MUT_ADD_CONN": 0.25,  # probability per child of adding a random connection
     "GROW_MUT_DEL_CONN": 0.15,  # probability per child of deleting an active connection
     "GROW_MUT_ADD_NEURON": 0.08,  # probability per child of splitting a connection with a new hidden neuron

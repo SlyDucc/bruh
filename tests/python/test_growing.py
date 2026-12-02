@@ -1132,6 +1132,25 @@ def test_adr6_evolved_artificial_hormones_and_crossover() -> None:
         assert int(saved["config"]["GROW_HORMONES"]) == 4
         assert saved["genome_params"]["params"]["growing"]["hormone_emit"].shape == (2, 4, 8)
 
+    # Fair hormone size cost (GROW_COST_HORMONE): charges exact energy per active hormone weight & matches slow step.
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import hormone_weight_count
+
+    assert float(hormone_weight_count(g4)) == 0.0
+    # 4 output nodes active * 4 node-keys * 4 channels + 3 chan-keys * 4 channels = 64 + 12 = 76 active weights.
+    assert float(hormone_weight_count(g_active)) == 76.0
+    cfg_cost = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6, GROW_HORMONES=4, GROW_COST_HORMONE=0.002)
+    ar_f = Arena(cfg_cost, ("growing",), steps=15, benchmark="patch-v3")
+    ar_s = Arena(cfg_cost, ("growing",), steps=15, benchmark="patch-v3")
+    ar_s._step_fast = None
+    ar_s._run = jax.jit(jax.vmap(ar_s._run_one))
+    tpl = ar_f.template(jax.random.PRNGKey(0))
+    g_w = ar_f.genome("growing", {**tpl, "params": {**tpl["params"], "growing": g_active}})
+    rf = ar_f.run([g_w], [0, 1], batch=2)
+    rs = ar_s.run([g_w], [0, 1], batch=2)
+    np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(rf.final_energy, rs.final_energy, rtol=1e-4, atol=1e-4)
+
 
 def test_pred_v2_carcass_drop_and_fast_step_parity() -> None:
     """pred-v2 drops physical carcass food on predator death and matches slow world.step."""
