@@ -46,11 +46,23 @@ def test_search_hides_internal_arena(search) -> None:
     assert not hasattr(search, "arena")
 
 
-def test_step_breaks_fitness_ties_randomly(search, monkeypatch) -> None:
+def test_step_preserves_elites_on_ties_and_breaks_child_ties_randomly(search, monkeypatch) -> None:
     pop = search.fresh(jax.random.PRNGKey(2), 6)
     monkeypatch.setattr(search, "food", lambda params, seeds: np.zeros((rows(params), len(seeds)), dtype=np.float64))
-    seen = {tuple(search.step(jax.random.PRNGKey(k), pop, [1], elites=2, mut_std=0.1).order[:2]) for k in range(10)}
-    assert len(seen) > 1 and seen != {(0, 1)}
+    seen_elites = set()
+    seen_children = set()
+    for k in range(10):
+        order = search.step(jax.random.PRNGKey(k), pop, [1], elites=2, mut_std=0.1).order
+        seen_elites.add(tuple(order[:2]))
+        seen_children.add(tuple(order[2:]))
+    assert seen_elites == {(0, 1)}  # all-zero batch keeps prior elites intact in order
+    assert len(seen_children) > 1  # ties among non-elites still break randomly
+
+    # A child with strictly higher fitness takes rank 0; remaining tied elite slots stay with prior elites.
+    scores = np.array([[0.0], [0.0], [0.0], [10.0], [0.0], [0.0]], dtype=np.float64)
+    monkeypatch.setattr(search, "food", lambda params, seeds: scores)
+    order = search.step(jax.random.PRNGKey(0), pop, [1], elites=2, mut_std=0.1).order
+    assert tuple(order[:2]) == (3, 0)
 
 
 def test_food_matches_one_arena_at_a_time(search) -> None:
@@ -96,6 +108,35 @@ def test_cli_writes_log_and_genome_file(tmp_path, monkeypatch) -> None:
     assert data["meta"]["seeds"] == [SEED_OFFSET, SEED_OFFSET + 1]
     assert data["meta"]["val_seeds"] == [SEED_OFFSET + VAL_SEED_START, SEED_OFFSET + VAL_SEED_START + 1]
     assert rows(data["genome_params"]["params"]["hebbian"]) == 2
+    assert (out / "genomes-best.npz").exists()
+
+
+def test_cli_saves_best_validation_genomes_on_drop(tmp_path, monkeypatch) -> None:
+    """genomes-best.npz retains the highest-validation generation even if a later generation scores lower."""
+    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    val_scores = iter([50.0, 10.0])  # gen 0 val > gen 1 val
+    orig_food = ArenaSearch.food
+
+    def fake_food(self, params, seeds):
+        if seeds and seeds[0] >= VAL_SEED_START and seeds[0] < 1_000_000:
+            # Validation check (called twice per gen: ON then OFF); return the scripted peak on ON, 0 on OFF.
+            if not hasattr(self, "_val_toggle"):
+                self._val_toggle = 0
+            self._val_toggle += 1
+            val = next(val_scores) if (self._val_toggle % 2 == 1) else 0.0
+            return np.full((rows(params), len(seeds)), val, dtype=np.float64)
+        return orig_food(self, params, seeds)
+
+    monkeypatch.setattr(ArenaSearch, "food", fake_food)
+    out = tmp_path / "es_best"
+    argv = ["--population", "4", "--elites", "2", "--seeds", "1", "--generations", "2", "--steps", "8"]
+    argv += ["--batch", "4", "--bench-every", "1", "--bench-seeds", "2", "--bench-top", "2", "--out", str(out)]
+    assert es_main.main(argv) == 0
+    latest = snapshot.load_genomes(out / "genomes.npz")
+    best = snapshot.load_genomes(out / "genomes-best.npz")
+    assert latest["meta"]["generation"] == 1
+    assert best["meta"]["best_generation"] == 0
+    assert best["meta"]["best_val_score"] == pytest.approx(50.0)
 
 
 def test_cli_validates_options() -> None:

@@ -133,6 +133,7 @@ FOOD_DEFAULTS = {
     "FOOD_PATCH_MIN_DISTANCE": 12.0,  # cells between any two centers, at the start and after each jump
     "WATER_BODIES": 0,  # lakes that agents cannot enter and where no food grows (world/food.py, world/setup.py)
     "WATER_RADIUS": 3.0,  # the mean radius of a lake, in cells
+    "START_NEAR_FOOD": 0,  # 0: random start; D > 0: start on an empty land cell within 1..D cells of a food patch
     # Two-cue food vs poison (world/food.py, world/setup.py). Off by default so existing worlds act as before.
     "FOOD_CUES": False,  # True: two item types (+1 and -1 in Hebbian view); one is food, one is poison
     "FOOD_CUE_RANDOM": False,  # True: per-episode random item colours in [-1, -0.25] U [0.25, 1], >= 0.5 apart

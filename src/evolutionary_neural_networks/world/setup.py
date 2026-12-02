@@ -282,6 +282,52 @@ def start_on_land(world, config: dict) -> None:
     world.initialize = initialize_on_land
 
 
+def start_near_food(world, config: dict) -> None:
+    """Wraps world.initialize so agents start on an empty land cell within 1..START_NEAR_FOOD cells of a patch.
+
+    Prefers cells near a rich patch cluster (>= 96 energy in its 3x3 neighborhood) so agents do not spawn next
+    to an isolated lake-edge crumb, and keeps `still` at 0 food because the starting cell itself is empty.
+    """
+    max_dist = int(config.get("START_NEAR_FOOD", 0))
+    if max_dist < 0:
+        raise ValueError(f"START_NEAR_FOOD must be 0 or more, not {max_dist}")
+    if max_dist == 0:
+        return
+    initialize = world.initialize
+    cell, size = config["CELL_SIZE"], config["MAP_SIZE"]
+    coords = jnp.arange(size * size)
+    xs_world = (coords // size + 0.5) * cell
+    ys_world = (coords % size + 0.5) * cell
+
+    def initialize_near_food(rng):
+        rng, rng_pick = jax.random.split(rng)
+        ws = initialize(rng)
+        a = ws.agent_states
+        land = ~_is_water(ws.terrain, xs_world, ys_world, config).reshape(size, size)
+        has_food = ws.terrain.energy_amt > 1.0
+        nbr_sum = jnp.zeros((size, size), dtype=jnp.float32)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                nbr_sum = nbr_sum + jnp.roll(jnp.roll(ws.terrain.energy_amt, dx, axis=0), dy, axis=1)
+        rich = nbr_sum >= 96.0
+        target = jnp.where(rich.any(), rich, has_food)
+        near = jnp.zeros((size, size), dtype=bool)
+        for dx in range(-max_dist, max_dist + 1):
+            for dy in range(-max_dist, max_dist + 1):
+                if dx == 0 and dy == 0:
+                    continue
+                near = near | jnp.roll(jnp.roll(target, dx, axis=0), dy, axis=1)
+        cand = land & (~has_food) & near
+        fallback = land & near
+        valid = jnp.where(cand.any(), cand, jnp.where(fallback.any(), fallback, land)).reshape(-1)
+        picks = jax.random.categorical(rng_pick, jnp.where(valid, 0.0, -jnp.inf), shape=a.pos_x.shape)
+        x = (picks // size + 0.5) * cell
+        y = (picks % size + 0.5) * cell
+        return ws.replace(agent_states=a.replace(pos_x=x, pos_y=y))
+
+    world.initialize = initialize_near_food
+
+
 def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
     """Wraps agent.act so living `growing` agents pay energy per active synapse and hidden neuron each step."""
     from evolutionary_neural_networks.brains.hebbian import OUTPUT_LOGITS
@@ -370,6 +416,8 @@ def build_world(
         if config.get("WATER_BODIES", 0) > 0:
             water_blocks_movement(world.agent, config)
             start_on_land(world, config)
+        if int(config.get("START_NEAR_FOOD", 0)) > 0:
+            start_near_food(world, config)
         shares = shares or {"lstm": 1.0}  # the food-only action mask lives in MixedBrain
     if shares:
         factories = brain_factories()

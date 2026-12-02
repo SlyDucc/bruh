@@ -58,6 +58,20 @@ def mutator(brain: str, config: dict):
     return mutate
 
 
+def _rank_population(rng_tie, fitness: np.ndarray, elites: int) -> np.ndarray:
+    """Ranks genomes by descending fitness.
+
+    On equal fitness, keeps last generation's elites (`index < elites`, in their prior order) ahead of children
+    and breaks ties randomly among non-elites. An all-zero or tied batch therefore never overwrites proven elites.
+    """
+    n = len(fitness)
+    idx = np.arange(n)
+    is_non_elite = (idx >= elites).astype(np.int32)
+    prior_rank = np.where(idx < elites, idx, 0)
+    rand_tie = np.asarray(jax.random.uniform(rng_tie, (n,)))
+    return np.lexsort((rand_tie, prior_rank, is_non_elite, -fitness))
+
+
 def select_elites(order: np.ndarray, params, elites: int, reserve: int = 0, brain: str = "") -> np.ndarray:
     """Reorders fitness-ranked `order` so the first `elites` entries are the selected parents.
 
@@ -175,8 +189,7 @@ class ArenaSearch:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
         fitness = self.food(params, seeds).mean(axis=1)
         rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
-        # Break fitness ties randomly so earlier-indexed elites do not stay locked in on ties (e.g. fitness == 0).
-        order = np.lexsort((np.asarray(jax.random.uniform(rng_tie, (n,))), -fitness))
+        order = _rank_population(rng_tie, fitness, elites)
         order = select_elites(order, params, elites, reserve=reserve, brain=self.brain)
         best = take(params, jnp.asarray(order[:elites]))
         parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)
@@ -237,7 +250,7 @@ class MultiArenaSearch:
             shares.append(f / sp if sp > 0 else np.zeros_like(f))
         fitness = np.mean(shares, axis=0)
         rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
-        order = np.lexsort((np.asarray(jax.random.uniform(rng_tie, (n,))), -fitness))
+        order = _rank_population(rng_tie, fitness, elites)
         order = select_elites(order, params, elites, reserve=reserve, brain=self.brain)
         best = take(params, jnp.asarray(order[:elites]))
         parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)

@@ -105,6 +105,42 @@ BENCHMARKS = {
         "FOOD_CUES": False,
         "MOTOR_FLIP": False,
     },
+    # Winnable patch/water arenas: same layout and moving patches as v2, but the agent starts on an empty land cell
+    # within 1..3 cells of a rich patch cluster so every seed has visible food at step 0 (0% unwinnable spawns,
+    # still = 0, and moving patches still require search and lake navigation).
+    "patch-v3": {
+        "MAP_SIZE": 32,
+        "FOOD_INITIAL_CELLS": 32,
+        "FOOD_SPAWN_PER_STEP": 1,
+        "FOOD_AMOUNT": 32.0,
+        "FOOD_MAX_PER_CELL": 64.0,
+        "FOOD_DECAY": 0.01,
+        "FOOD_PATCHES": 2,
+        "FOOD_PATCH_RADIUS": 1.5,
+        "FOOD_PATCH_MOVE_EVERY": 100.0,
+        "FOOD_PATCH_MIN_DISTANCE": 10.0,
+        "WATER_BODIES": 0,
+        "START_NEAR_FOOD": 3,
+        "FOOD_CUES": False,
+        "MOTOR_FLIP": False,
+    },
+    "water-v3": {
+        "MAP_SIZE": 32,
+        "FOOD_INITIAL_CELLS": 32,
+        "FOOD_SPAWN_PER_STEP": 1,
+        "FOOD_AMOUNT": 32.0,
+        "FOOD_MAX_PER_CELL": 64.0,
+        "FOOD_DECAY": 0.01,
+        "FOOD_PATCHES": 2,
+        "FOOD_PATCH_RADIUS": 1.5,
+        "FOOD_PATCH_MOVE_EVERY": 100.0,
+        "FOOD_PATCH_MIN_DISTANCE": 10.0,
+        "WATER_BODIES": 3,
+        "WATER_RADIUS": 3.0,
+        "START_NEAR_FOOD": 3,
+        "FOOD_CUES": False,
+        "MOTOR_FLIP": False,
+    },
     # Two-cue food-vs-poison reversal arena: equal Type A (+food in Hebbian view) and Type B (-food) items; one
     # is food (+32) and the other is poison (-1x eat_gain), chosen 50/50 per seed and swapped at step 200.
     "cue-v1": {
@@ -163,6 +199,7 @@ def _on_a_64_map(name: str) -> dict:
 # The same tests on a 64 x 64 map (the open world's size). On 32 x 32, the map wraps after 4 views across, so an
 # agent soon meets its own path again, and a patch that jumps often lands near the old place.
 for _small, _big in (("food-v1", "food-64"), ("patch-v2", "patch-64"), ("water-v2", "water-64"),
+                     ("patch-v3", "patch-64-v2"), ("water-v3", "water-64-v2"),
                      ("cue-v1", "cue-64"), ("flip-v1", "flip-64")):  # fmt: skip
     BENCHMARKS[_big] = _on_a_64_map(_small)
 
@@ -209,6 +246,7 @@ def arena_config(source_config: dict, benchmark: str = BENCHMARK) -> dict:
         raise ValueError(f"{benchmark} needs agents from the food world")
     config = dict(source_config)
     config["FOOD_CUE_RANDOM"] = False
+    config["START_NEAR_FOOD"] = 0
     config.update(BENCHMARKS[benchmark])
     config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + 1  # one agent under test + empty viewed slots
     config["MIN_AGENTS"] = 0  # no random agents appear when the agent dies

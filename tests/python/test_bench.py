@@ -236,3 +236,29 @@ def test_cue_rand_benchmarks_and_forager_adapts() -> None:
     gs = [arena.genome(n, tpl) for n in ("greedy", "forager")]
     food = arena.run(gs, seeds=[0, 1, 2, 3], batch=8).food.reshape(2, 4).mean(axis=1)
     assert food[1] > food[0] * 1.5  # forager discovers the edible colour from obs alone and beats greedy
+
+
+def test_winnable_patch_and_water_v3_arenas() -> None:
+    """patch-v3, water-v3, patch-64-v2, water-64-v2 keep old v1/v2 untouched and make every seed winnable."""
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS, Arena, arena_config
+
+    cfg = food_world_config(num_agents=16, map_size=32)
+    for name, base, size in (
+        ("patch-v3", "patch-v2", 32),
+        ("water-v3", "water-v2", 32),
+        ("patch-64-v2", "patch-64", 64),
+        ("water-64-v2", "water-64", 64),
+    ):
+        b = BENCHMARKS[name]
+        assert b["MAP_SIZE"] == size and b["START_NEAR_FOOD"] == 3
+        assert BENCHMARKS[base].get("START_NEAR_FOOD", 0) == 0
+        assert arena_config({**cfg, "START_NEAR_FOOD": 3}, base)["START_NEAR_FOOD"] == 0
+
+    for name in ("patch-v3", "water-v3"):
+        arena = Arena(cfg, ("hebbian",), steps=120, benchmark=name)
+        tpl = arena.template(jax.random.PRNGKey(0))
+        res = arena.run([arena.genome(n, tpl) for n in ("still", "forager")], seeds=[0, 1, 2, 3], batch=8)
+        still_f, forager_f = res.food.reshape(2, 4)
+        _, forager_alive = res.steps_alive.reshape(2, 4)
+        assert np.all(still_f == 0.0)
+        assert np.all(forager_f > 0.0) and np.all(forager_alive > 100)

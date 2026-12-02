@@ -314,6 +314,8 @@ def main(argv=None) -> int:
     t0 = time.perf_counter()
     first, next_seed = resume_state(args)
     rng = jax.random.fold_in(rng, first)
+    best_val = -np.inf
+    best_gen = -1
     with open(out / "log.jsonl", "a") as log:
         for gen in range(first, first + args.generations):
             rng, rng_gen = jax.random.split(rng)
@@ -431,11 +433,20 @@ def main(argv=None) -> int:
                     )
                     _eval_held_out(top, row, meta)
                 snapshot.save_genomes(out / "genomes.npz", config, [args.brain], genome, agents, meta=meta)
+                if row["food_top"] > best_val:
+                    best_val = row["food_top"]
+                    best_gen = gen
+                    best_meta = {**meta, "best_val_score": float(best_val), "best_generation": gen}
+                    snapshot.save_genomes(
+                        out / "genomes-best.npz", config, [args.brain], genome, agents, meta=best_meta
+                    )
             log.write(json.dumps({k: float(v) if isinstance(v, np.floating) else v for k, v in row.items()}) + "\n")
             log.flush()
             pop = g.params
-    print(f"done: {args.generations} generations in {(time.perf_counter() - t0) / 60:.1f} min. Genomes: "
-          f"{out / 'genomes.npz'}")  # fmt: skip
+    print(
+        f"done: {args.generations} generations in {(time.perf_counter() - t0) / 60:.1f} min. Genomes: "
+        f"{out / 'genomes.npz'} (best val gen {best_gen + 1}: {best_val:.1f} in {out / 'genomes-best.npz'})"
+    )
     return 0
 
 
@@ -469,6 +480,8 @@ def _run_mixed(
     first, next_seed = resume_state(args)
     rng = jax.random.fold_in(rng, first)
     k_b = len(benchmarks)
+    best_val = -np.inf
+    best_gen = -1
     with open(out / "log.jsonl", "a") as log:
         for gen in range(first, first + args.generations):
             rng, rng_gen = jax.random.split(rng)
@@ -546,11 +559,19 @@ def _run_mixed(
                     print(f"final mixed (seeds 0..{args.bench_seeds - 1}): {', '.join(b_parts)}", flush=True)
                     eval_held_out(top, row, meta)
                 snapshot.save_genomes(out / "genomes.npz", config, [args.brain], genome, agents, meta=meta)
+                if row["share_top"] > best_val:
+                    best_val = row["share_top"]
+                    best_gen = gen
+                    best_meta = {**meta, "best_val_score": float(best_val), "best_generation": gen}
+                    snapshot.save_genomes(
+                        out / "genomes-best.npz", config, [args.brain], genome, agents, meta=best_meta
+                    )
             log.write(json.dumps({k: float(v) if isinstance(v, np.floating) else v for k, v in row.items()}) + "\n")
             log.flush()
             pop = g.params
     print(f"done: {args.generations} generations in {(time.perf_counter() - t0) / 60:.1f} min. Genomes: "
-          f"{out / 'genomes.npz'}")  # fmt: skip
+          f"{out / 'genomes.npz'} (best val gen {best_gen + 1}: {100.0 * best_val:.2f}% in "
+          f"{out / 'genomes-best.npz'})")  # fmt: skip
     return 0
 
 
