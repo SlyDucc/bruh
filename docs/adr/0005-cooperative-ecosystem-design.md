@@ -94,7 +94,7 @@ Every cooperative run and ablation must report five concrete numbers:
 1. **Sensory and signaling inputs (in code, 2026-12-02):** wired `obs.agents` neighbour and message inputs (`GROW_SOCIAL`, `GROW_VIEW_AGENTS`, `GROW_MSG_CHANNELS`) and JaxLife message outputs (`message_other`, `self_message`, `other_message`) into `GrowingBrain` (`brains/growing.py`). Added `VISION_RANGE` grid masking, signed neighbour offsets, and distance-decayed `HEAR_RANGE` gating in `world/setup.py` (`sensory_range_rules`), plus multi-agent fast-path support (`num_alive`, `ACT_SLOTS = num_alive`, `Arena.run_group`) in `bench/arena.py`. All new keys default off; 32-seed `patch-v3` parity against `es-grow-patch3` stays exact (`935.8`, `rank0` `1,013.0`), and 3-agent fast path matches the slow path.
 2. **Clonal cooperative arena (`coop-v1`, Stage A; done, 2026-12-02):** added `coop-v1` (4 clones, `r_vis = 2`, `r_hear = 10`, 2 moving patches, `START_NEAR_FOOD = 1`). Added the matched-input solo control `coop-v1-ctrl`, clonal group scoring in `es/search.py`, and `experiments/ablate_social.py`. See the following section for results.
 3. **Physical predator arena (`pred-v1`, Stage A and Stage B; done, 2026-12-02):** added physical `hit`-based predators (`predator_bot_rules`), `pred-v1`, `pred-v1-ctrl` (`GROW_CROP_VISION = True`), and Stage B mixed-group ES (`--group-mode mixed`). Added 4 arena GPU optimizations (`fast_food_arena_step`, compact dead agent slots, `bool`/`int16` carry, closure-captured `genome_params`). See the Step 3 section for results.
-4. **Sexual crossover in ES, then open world:** add neuron-atomic crossover to `es/search.py` and check that it beats mutation-only. Then port local pair mating to a large-population open world.
+4. **Sexual crossover in ES (done, 2026-12-02; open-world port deferred):** added neuron-atomic, Jaccard-overlap-gated crossover (`crossover_growing`) and `--crossover-rate` / `--crossover-overlap` in `es/search.py`. Crossover won 3 of 4 paired 600-generation runs (`patch-v3` seeds 0 and 1, `mixed3`) by `+20%` to `+36%` and lost 1 (`pred-v1`, `-11.6%`). Open-world local pair mating stays deferred until open-world selection itself works. See the Step 4 section for results.
 5. **Cultural transmission (later):** add behavioral imitation inputs or stigmergy and run the cross-fostering test.
 
 ## Step 2 results for `coop-v1`
@@ -160,6 +160,28 @@ Key findings from Step 3:
 - **Kin alignment (`r = 1`) against unrelated groups (`r = 0`) produced a Hawk-Dove Tragedy of the Commons:** JaxLife's `hit` damages nearby agents as well as predators. Under `r = 1`, Stage A evolved restraint (`hit_mean = 0.074`, `to_hit_out = 1.0`), lived `321.7` steps in group, stayed closer (`nn_dist = 5.60`), killed more predators (`5.22`), and ate `1,212.4`. Under `r = 0`, Stage B evolved near-constant hitting (`hit_mean = 0.965`, `to_hit_out = 4.88`). One Stage B invader beats 3 Stage A residents by `+241.7` food (`1,198.5` against `956.8`) and `+88` survival steps (`341.1` against `253.1`). Stage B still wins at `2A + 2B`. Once Stage B takes over (`4B`), conspecific violence cuts survival from `334.3` solo to `182.2` and drops group food by `41%` (`712.9` against `1,212.4`).
 - **Large unconfounded social brain delta:** all runs matched `32` agent-lives per genome per generation. Stage A grew `+13.5` to `+15.8` more synapses and `+5.8` to `+8.8` more hidden neurons than `pred1-ctrl-s32`. Stage B grew `+22.1` synapses and `+14.2` hidden neurons (`from_social_in = 7.5` to `9.6` against `4.2`). Stage A also beat `pred1-ctrl-s32` in both group (`1,212.4` against `810.0`, `+50%`) and solo (`1,515.6` against `1,426.0`, `+6.3%`).
 - **Still no reliable informative signaling:** message ablation signs flipped between checkpoints. Shuffled drop moved from `+7.8` at Stage A gen 520 to `-18.0` at gen 600, and Stage B zeroed drop was `-26.1`. Mutual information `I(msg; pred)` stayed `0.003` bits in Stage A (`0.092` in Stage B). One plastic agent can already solo-kill a `24`-HP predator (`1,515.6` solo against `1,212.4` group), so alarm calls were not yet required. Harder predators (higher HP and regen so solo kills fail) stay an open option for future signaling tests.
+
+## Step 4 results for neuron-atomic sexual crossover
+
+`crossover_growing` in `brains/growing.py` gates mating on active-connection Jaccard overlap (`--crossover-overlap 0.3`, with asexual fallback under threshold).
+It crosses global scalars and direct `in -> out` edges uniformly.
+Each hidden neuron slot `h` moves as one intact module: `node_mask[h]`, `abcde[:, h]`, `retain[h]`, `oja[h]`, its incoming row, and its outgoing motor column all stay together from the same parent.
+
+All four paired tests ran `growing` (`H_max = 32`, `mut_std = 0.05`, size costs `0.0002 / 0.002`) for 600 generations with `--crossover-rate 0.5` against `--crossover-rate 0.0` on identical seeds:
+
+| Benchmark (seed) | Mutation-only (`0.0`) held-out ON / unseen `water-64-v2` | Crossover (`0.5`) held-out ON / unseen `water-64-v2` | Delta (in-dist / unseen) | `conns` / `hidden` (mut vs xover) |
+| :--- | :--- | :--- | :--- | :--- |
+| `patch-v3` (seed 0) | `894.9` (`best 935.8`) / `578.0` | **`1,135.2`** (`rank0 1,164.1`) / **`740.5`** | **`+26.9%`** / **`+28.1%`** | `57.2 / 10.9` vs `56.6 / 18.9` |
+| `patch-v3` (seed 1) | `998.5` (`rank0 1,067.5`) / `591.3` | **`1,195.0`** (`rank0 1,285.0`) / **`740.8`** | **`+19.7%`** / **`+25.3%`** | `72.6 / 17.1` vs `73.0 / 21.4` |
+| `mixed3` (5 arenas, seed 0) | `2.61%` (`patch 678.5`, `water 500.8`) / `623.5` | **`3.27%`** (`best 3.44%`, `patch 974.8`, `water 656.6`) / **`849.3`** | **`+25.3%`** / **`+36.2%`** | `49.9 / 12.0` vs `61.6 / 17.2` |
+| `pred-v1` Stage A (seed 0) | **`1,170.4`** (`best 1,212.4`) / n/a | `1,034.7` (`best val 1,039.2`) / n/a | `-11.6%` / n/a | `60.0 / 16.0` vs `55.0 / 14.4` |
+
+Key findings from Step 4:
+
+- **Strong, repeatable foraging and generalization win:** crossover beat mutation-only on both `patch-v3` seeds (`+26.9%` and `+19.7%` in-distribution) and raised unseen `water-64-v2` transfer from `578–591` to `740.5–740.8` (`+25%` to `+28%`). On 5-arena `mixed3`, crossover raised validation `mean_share` from `2.61%` to `3.27%` (`3.44%` peak) and unseen `water-64-v2` from `623.5` to `849.3` (`+36.2%`).
+- **Faster sample efficiency:** on `patch-v3`, crossover reached `900` validation food by gen `180` to `200` (against gen `340` to `450` for mutation-only). On `mixed3`, crossover matched mutation-only's gen-600 share (`2.64%`) by gen `290`.
+- **Honest exception on `pred-v1`:** crossover lagged mutation-only on `pred-v1` Stage A (`1,034.7` against `1,170.4`, `-11.6%`). Recombining elites early on the tighter 45-input combat task slowed the gen 80 to 160 ramp (`525` against `948`).
+- **Open-world mating stays deferred:** local pair mating moves to the open world only after open-world selection itself works.
 
 ## Open questions and risks
 

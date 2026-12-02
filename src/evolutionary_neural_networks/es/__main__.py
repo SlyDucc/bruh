@@ -76,6 +76,18 @@ def parse_args(argv=None) -> argparse.Namespace:
         default="clonal",
         help="multi-agent arena mode: clonal (Stage A, r=1, mean group food) or mixed (Stage B, r=0, individual food)",
     )
+    p.add_argument(
+        "--crossover-rate",
+        type=float,
+        default=0.0,
+        help="fraction of children produced via sexual crossover between two elites before mutation (0 = asexual)",
+    )
+    p.add_argument(
+        "--crossover-overlap",
+        type=float,
+        default=0.3,
+        help="growing brain: minimum Jaccard connection-mask overlap for sexual crossover (else asexual fallback)",
+    )
     return p.parse_args(argv)
 
 
@@ -247,6 +259,9 @@ def main(argv=None) -> int:
     if reserve < 0:
         print("need --speciate-reserve >= 0", file=sys.stderr)
         return 2
+    if not (0.0 <= args.crossover_rate <= 1.0) or not (0.0 <= args.crossover_overlap <= 1.0):
+        print("need 0.0 <= --crossover-rate, --crossover-overlap <= 1.0", file=sys.stderr)
+        return 2
     off_fn = {"hebbian": hebbian_learning_off, "growing": growing_learning_off}.get(args.brain)
     mixed = len(benchmarks) > 1
     search = (
@@ -364,10 +379,11 @@ def main(argv=None) -> int:
     group_mult = float(scorer.arena.num_alive)
     refs_val = _ref_food(scorer.arena, val_seeds, scorer.batch)
     rand_val, greedy_val, forager_val = refs_val["random"], refs_val["greedy"], refs_val["forager"]
+    cross_str = f", crossover {args.crossover_rate} (ov>={args.crossover_overlap})" if args.crossover_rate > 0 else ""
     print(
         f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
-        f"{args.seeds} seeds, mutation {args.mut_std}; {benchmarks[0]} (n={scorer.arena.num_alive}) val random "
-        f"{rand_val:.1f}, forager {forager_val:.1f} ({100.0 * forager_val * group_mult / spawned:.1f}%)"
+        f"{args.seeds} seeds, mutation {args.mut_std}{cross_str}; {benchmarks[0]} (n={scorer.arena.num_alive}) "
+        f"val random {rand_val:.1f}, forager {forager_val:.1f} ({100.0 * forager_val * group_mult / spawned:.1f}%)"
     )
 
     t0 = time.perf_counter()
@@ -384,7 +400,16 @@ def main(argv=None) -> int:
             rng, rng_gen = jax.random.split(rng)
             seeds_gen = train_seeds(next_seed, args.seeds)
             next_seed += args.seeds
-            g = search.step(rng_gen, pop, seeds_gen, args.elites, args.mut_std, reserve=reserve)
+            g = search.step(
+                rng_gen,
+                pop,
+                seeds_gen,
+                args.elites,
+                args.mut_std,
+                reserve=reserve,
+                crossover_rate=args.crossover_rate,
+                crossover_overlap=args.crossover_overlap,
+            )
             fit = g.fitness[g.order]
             row = {"generation": gen, "fitness_max": fit[0], "fitness_elites": fit[: args.elites].mean(),
                    "fitness_mean": fit.mean(), "sec": round(time.perf_counter() - t0, 1)}  # fmt: skip
@@ -538,9 +563,10 @@ def _run_mixed(
     from evolutionary_neural_networks.bench.arena import SEED_OFFSET
     from evolutionary_neural_networks.es.search import take, train_seeds
 
+    cross_str = f", crossover {args.crossover_rate} (ov>={args.crossover_overlap})" if args.crossover_rate > 0 else ""
     print(
         f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
-        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}"
+        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}{cross_str}"
     )
     t0 = time.perf_counter()
     first, next_seed = resume_state(args)
@@ -561,7 +587,16 @@ def _run_mixed(
             for b in benchmarks:
                 seeds_by_b[b] = train_seeds(next_seed, per_b)
                 next_seed += per_b
-            g = search.step(rng_gen, pop, seeds_by_b, args.elites, args.mut_std, reserve=reserve)
+            g = search.step(
+                rng_gen,
+                pop,
+                seeds_by_b,
+                args.elites,
+                args.mut_std,
+                reserve=reserve,
+                crossover_rate=args.crossover_rate,
+                crossover_overlap=args.crossover_overlap,
+            )
             fit = g.fitness[g.order]
             row: dict = {
                 "generation": gen,

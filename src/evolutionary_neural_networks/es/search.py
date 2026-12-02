@@ -33,6 +33,55 @@ def mutate(rng, params, std: float):
     return jax.tree.unflatten(treedef, noisy)
 
 
+def crossover_uniform(rng, p1, p2):
+    """Uniform per-element 50/50 crossover between two parameter pytrees."""
+    l1, treedef = jax.tree.flatten(p1)
+    l2 = jax.tree.leaves(p2)
+    keys = jax.random.split(rng, len(l1))
+    out = [jnp.where(jax.random.bernoulli(k, 0.5, a.shape), b, a) for a, b, k in zip(l1, l2, keys, strict=True)]
+    return jax.tree.unflatten(treedef, out)
+
+
+def crosser(brain: str, config: dict, *, overlap_min: float = 0.3):
+    """Brain-specific `(rng, p1, p2) -> child` crossover hook (neuron-atomic + overlap-gated for `growing`)."""
+    if brain == "growing":
+        from evolutionary_neural_networks.brains.growing import crossover_growing, growing_n_outputs
+
+        n_out = growing_n_outputs(config)
+
+        def _cross(rng, p1, p2):
+            return crossover_growing(rng, p1, p2, overlap_min=overlap_min, n_out=n_out)
+
+        return _cross
+    return crossover_uniform
+
+
+def _make_children(
+    rng_pick,
+    rng_mut,
+    best,
+    elites: int,
+    n_kids: int,
+    mut_std: float,
+    mutate_fn,
+    *,
+    crossover_fn=None,
+    crossover_rate: float = 0.0,
+):
+    """Creates `n_kids` children from `best`, using optional sexual crossover before mutation."""
+    parents = jax.random.randint(rng_pick, (n_kids,), 0, elites)
+    p1 = take(best, parents)
+    if crossover_rate > 0.0 and crossover_fn is not None and elites > 1:
+        k_do, k_off, k_cr, k_mut = jax.random.split(rng_mut, 4)
+        offset = jax.random.randint(k_off, (n_kids,), 1, elites)
+        p2 = take(best, (parents + offset) % elites)
+        crossed = jax.vmap(crossover_fn)(jax.random.split(k_cr, n_kids), p1, p2)
+        do_cr = jax.random.bernoulli(k_do, jnp.clip(crossover_rate, 0.0, 1.0), (n_kids,))
+        base = jax.tree.map(lambda c, a: jnp.where(do_cr.reshape(-1, *[1] * (a.ndim - 1)), c, a), crossed, p1)
+        return jax.vmap(mutate_fn, in_axes=(0, 0, None))(jax.random.split(k_mut, n_kids), base, mut_std)
+    return jax.vmap(mutate_fn, in_axes=(0, 0, None))(jax.random.split(rng_mut, n_kids), p1, mut_std)
+
+
 def mutator(brain: str, config: dict):
     """Brain-specific `(rng, params, std) -> params` mutation hook (keeps masks intact for `growing`)."""
     if brain == "growing":
@@ -271,7 +320,18 @@ class ArenaSearch:
             res[grp_idx[row_i, :cnt], s_i] = all_food[row_i, :cnt]
         return res
 
-    def step(self, rng, params, seeds: list[int], elites: int, mut_std: float, *, reserve: int = 0) -> Generation:
+    def step(
+        self,
+        rng,
+        params,
+        seeds: list[int],
+        elites: int,
+        mut_std: float,
+        *,
+        reserve: int = 0,
+        crossover_rate: float = 0.0,
+        crossover_overlap: float = 0.3,
+    ) -> Generation:
         """Scores the population on `seeds`, then makes the next one: the elites and their mutated children."""
         n = rows(params)
         if not 0 < elites <= n:
@@ -282,9 +342,19 @@ class ArenaSearch:
         order = _rank_population(rng_tie, fitness, elites)
         order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
         best = take(params, jnp.asarray(order[:elites]))
-        parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)
-        kids = jax.vmap(self.mutate_fn, in_axes=(0, 0, None))(
-            jax.random.split(rng_mut, n - elites), take(best, parents), mut_std
+        cross_fn = (
+            crosser(self.brain, self._arena.config, overlap_min=crossover_overlap) if crossover_rate > 0 else None
+        )
+        kids = _make_children(
+            rng_pick,
+            rng_mut,
+            best,
+            elites,
+            n - elites,
+            mut_std,
+            self.mutate_fn,
+            crossover_fn=cross_fn,
+            crossover_rate=crossover_rate,
         )
         new = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), best, kids)
         return Generation(new, fitness, order)
@@ -329,6 +399,8 @@ class MultiArenaSearch:
         mut_std: float,
         *,
         reserve: int = 0,
+        crossover_rate: float = 0.0,
+        crossover_overlap: float = 0.3,
     ) -> Generation:
         """Scores the population across all training benchmarks using mean food_share, then selects and mutates."""
         n = rows(params)
@@ -344,9 +416,18 @@ class MultiArenaSearch:
         order = _rank_population(rng_tie, fitness, elites)
         order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
         best = take(params, jnp.asarray(order[:elites]))
-        parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)
-        kids = jax.vmap(self.mutate_fn, in_axes=(0, 0, None))(
-            jax.random.split(rng_mut, n - elites), take(best, parents), mut_std
+        first_cfg = self.searches[self.benchmarks[0]]._arena.config
+        cross_fn = crosser(self.brain, first_cfg, overlap_min=crossover_overlap) if crossover_rate > 0 else None
+        kids = _make_children(
+            rng_pick,
+            rng_mut,
+            best,
+            elites,
+            n - elites,
+            mut_std,
+            self.mutate_fn,
+            crossover_fn=cross_fn,
+            crossover_rate=crossover_rate,
         )
         new = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), best, kids)
         return Generation(new, fitness, order)

@@ -854,3 +854,157 @@ def test_fast_food_arena_step_parity_and_grow_crop_vision() -> None:
     gc = ar_crop.genome("growing", tpl_c)
     rc = ar_crop.run_group([[gc] * 4], [0], batch=1)
     assert np.isfinite(rc.food).all()
+
+
+def test_adr5_step4_neuron_atomic_crossover_and_overlap_gate() -> None:
+    """Neuron-atomic crossover keeps each hidden slot's row/col/params together and gates by mask Jaccard overlap."""
+    from world.structs import AgentObservation  # JaxLife
+
+    from evolutionary_neural_networks.brains.growing import crossover_growing, growing_n_outputs
+
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    brain = GrowingBrain(cfg)
+    n_out = growing_n_outputs(cfg)
+    h_max = brain.h_max
+    n_in = brain.n_in
+    carry = brain.initialize_carry(jax.random.PRNGKey(0), (cfg["HSIZE"],))
+    obs = AgentObservation.dummy_obs(cfg)
+    p1 = brain.init(jax.random.PRNGKey(1), carry, obs)
+    p2 = brain.init(jax.random.PRNGKey(2), carry, obs)
+
+    # Give p1 and p2 shared direct edges (high Jaccard) plus distinct active hidden neurons with distinct weights.
+    shared_io = jnp.zeros((n_out, n_in), jnp.float32).at[:, :6].set(1.0)
+    cm1 = jnp.zeros_like(p1["conn_mask"]).at[h_max:, :n_in].set(shared_io)
+    cm2 = jnp.zeros_like(p2["conn_mask"]).at[h_max:, :n_in].set(shared_io)
+    nm1 = jnp.array([1.0, 1.0, 1.0, 0.0, *([1.0] * n_out)], jnp.float32)
+    nm2 = jnp.array([1.0, 1.0, 0.0, 1.0, *([1.0] * n_out)], jnp.float32)
+    for h in range(3):
+        cm1 = cm1.at[h, h].set(1.0).at[h_max, n_in + h].set(1.0)
+    for h in (0, 1, 3):
+        cm2 = cm2.at[h, h + 10].set(1.0).at[h_max + 1, n_in + h].set(1.0)
+
+    p1 = {
+        **p1,
+        "node_mask": nm1,
+        "conn_mask": cm1,
+        "w0": jnp.full_like(p1["w0"], 1.5) * cm1,
+        "retain": jnp.full_like(p1["retain"], 0.1),
+        "oja": jnp.full_like(p1["oja"], 0.2),
+        "abcde": jnp.full_like(p1["abcde"], 0.3),
+        "log_eta": jnp.asarray(-2.0, jnp.float32),
+    }
+    p2 = {
+        **p2,
+        "node_mask": nm2,
+        "conn_mask": cm2,
+        "w0": jnp.full_like(p2["w0"], -1.5) * cm2,
+        "retain": jnp.full_like(p2["retain"], 0.7),
+        "oja": jnp.full_like(p2["oja"], 0.8),
+        "abcde": jnp.full_like(p2["abcde"], -0.4),
+        "log_eta": jnp.asarray(-1.0, jnp.float32),
+    }
+
+    # vmap + jit across 32 keys; verify atomicity for every hidden slot and valid masks on every child.
+    batch_cross = jax.jit(jax.vmap(lambda k: crossover_growing(k, p1, p2, overlap_min=0.3, n_out=n_out)))
+    kids = batch_cross(jax.random.split(jax.random.PRNGKey(42), 32))
+    saw_from_p1, saw_from_p2 = False, False
+    for i in range(32):
+        cm = np.asarray(kids["conn_mask"][i])
+        nm = np.asarray(kids["node_mask"][i])
+        w0 = np.asarray(kids["w0"][i])
+        # Inactive weights must be strictly zero, outputs always active, at least 1 active edge.
+        assert np.all(w0[cm < 0.5] == 0.0)
+        assert np.all(nm[h_max:] == 1.0)
+        assert cm.sum() >= 1.0
+        for h in range(h_max):
+            from_p1 = abs(float(kids["retain"][i, h]) - 0.1) < 1e-5
+            from_p2 = abs(float(kids["retain"][i, h]) - 0.7) < 1e-5
+            assert from_p1 ^ from_p2
+            ref = p1 if from_p1 else p2
+            saw_from_p1 = saw_from_p1 or from_p1
+            saw_from_p2 = saw_from_p2 or from_p2
+            assert float(nm[h]) == float(ref["node_mask"][h])
+            np.testing.assert_allclose(kids["oja"][i, h], ref["oja"][h])
+            np.testing.assert_allclose(kids["abcde"][i, :, h], ref["abcde"][:, h])
+            # Atomic incoming row for inputs and outgoing motor column for active hidden neuron.
+            np.testing.assert_allclose(cm[h, :n_in], np.asarray(ref["conn_mask"][h, :n_in]))
+            np.testing.assert_allclose(w0[h, :n_in], np.asarray(ref["w0"][h, :n_in]))
+            np.testing.assert_allclose(cm[h_max:, n_in + h], np.asarray(ref["conn_mask"][h_max:, n_in + h]))
+            np.testing.assert_allclose(w0[h_max:, n_in + h], np.asarray(ref["w0"][h_max:, n_in + h]))
+    assert saw_from_p1 and saw_from_p2
+
+    # Overlap gate: disjoint parents with overlap_min=0.5 must fall back identically to p1.
+    p2_disjoint = {
+        **p2,
+        "conn_mask": jnp.zeros_like(cm2).at[h_max:, 20:26].set(1.0),
+        "w0": jnp.zeros_like(p2["w0"]).at[h_max:, 20:26].set(-1.5),
+    }
+    fallback = crossover_growing(jax.random.PRNGKey(9), p1, p2_disjoint, overlap_min=0.5, n_out=n_out)
+    for k in p1:
+        np.testing.assert_allclose(fallback[k], p1[k])
+
+
+def test_adr5_step4_es_crossover_cli_and_zero_rate_parity() -> None:
+    """ES --crossover-rate 0.5 runs cleanly and --crossover-rate 0.0 matches default asexual step identically."""
+    import pathlib
+    import tempfile
+
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+    from evolutionary_neural_networks.es.search import ArenaSearch
+
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    search = ArenaSearch(cfg, "growing", steps=10, batch=8, benchmark="patch-v3")
+    pop = search.fresh(jax.random.PRNGKey(0), 6)
+    g0 = search.step(jax.random.PRNGKey(1), pop, [10, 11], elites=2, mut_std=0.05)
+    g_zero = search.step(jax.random.PRNGKey(1), pop, [10, 11], elites=2, mut_std=0.05, crossover_rate=0.0)
+    for k in g0.params:
+        np.testing.assert_array_equal(g0.params[k], g_zero.params[k])
+
+    g_cross = search.step(
+        jax.random.PRNGKey(1), pop, [10, 11], elites=2, mut_std=0.05, crossover_rate=0.5, crossover_overlap=0.0
+    )
+    assert np.all(np.isfinite(g_cross.fitness))
+    assert np.all(np.asarray(g_cross.params["conn_mask"]).sum(axis=(-2, -1)) >= 1.0)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp) / "es-cross"
+        rc = es_main(
+            [
+                "--brain",
+                "growing",
+                "--benchmark",
+                "patch-v3",
+                "--population",
+                "4",
+                "--elites",
+                "2",
+                "--seeds",
+                "1",
+                "--generations",
+                "2",
+                "--steps",
+                "10",
+                "--batch",
+                "4",
+                "--bench-every",
+                "2",
+                "--bench-seeds",
+                "2",
+                "--bench-top",
+                "2",
+                "--grow-hidden-max",
+                "4",
+                "--grow-init-conns",
+                "4",
+                "--crossover-rate",
+                "0.5",
+                "--crossover-overlap",
+                "0.2",
+                "--out",
+                str(out),
+            ]
+        )
+        assert rc == 0
+        saved = snapshot.load_genomes(out / "genomes-best.npz")
+        assert np.all(np.isfinite(saved["genome_params"]["params"]["growing"]["w0"]))

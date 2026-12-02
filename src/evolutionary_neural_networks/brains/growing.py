@@ -331,6 +331,83 @@ def mutate_growing(
     return out
 
 
+def crossover_growing(
+    rng,
+    p1: dict,
+    p2: dict,
+    *,
+    overlap_min: float = 0.3,
+    n_out: int = len(OUTPUT_LOGITS),
+) -> dict:
+    """Neuron-atomic sexual crossover between two `growing` genomes (compatible with `jax.vmap` / `jax.jit`).
+
+    - Structural compatibility gate: computes Jaccard overlap of active `conn_mask` entries; if below
+      `overlap_min`, falls back to an asexual copy of `p1` so incompatible topologies do not scramble.
+    - Global plasticity/growth scalars: independent uniform 50/50 choice per scalar key.
+    - Hidden neurons (`0..H_max-1`): swapped atomically per slot `h` — `node_mask[h]`, `abcde[:, h]`,
+      `retain[h]`, `oja[h]`, the entire incoming row `[h, :]`, and the outgoing motor column `[H_max:, n_in + h]`
+      all come from the same parent.
+    - Direct `input -> output` edges recombine uniformly per edge; output node parameters and `out -> out`
+      edges follow a per-output coin. Masks are enforced and inactive `w0` zeroed.
+    """
+    p1_clean = enforce_masks(p1, n_out=n_out)
+    p1_clean = {**p1_clean, "w0": p1_clean["w0"] * p1_clean["conn_mask"]}
+    p2_clean = enforce_masks(p2, n_out=n_out)
+    p2_clean = {**p2_clean, "w0": p2_clean["w0"] * p2_clean["conn_mask"]}
+
+    c1 = p1_clean["conn_mask"] > 0.5
+    c2 = p2_clean["conn_mask"] > 0.5
+    inter = (c1 & c2).sum().astype(jnp.float32)
+    union = (c1 | c2).sum().astype(jnp.float32)
+    jaccard = inter / jnp.maximum(union, 1.0)
+    compat = jaccard >= float(overlap_min)
+
+    m, n_nodes = p1_clean["conn_mask"].shape
+    n_in = n_nodes - m
+    h_max = m - n_out
+
+    k_h, k_o, k_io, k_sc = jax.random.split(rng, 4)
+    take_h = jax.random.bernoulli(k_h, 0.5, (h_max,)) if h_max > 0 else jnp.zeros((0,), jnp.bool_)
+    take_o = jax.random.bernoulli(k_o, 0.5, (n_out,))
+    take_m = jnp.concatenate([take_h, take_o])  # (m,)
+
+    # Build edge selection mask (m, n_nodes):
+    # - Hidden rows [0:h_max, :] follow take_h[h]
+    # - Output rows [h_max:m, :n_in] follow uniform per-edge coin
+    # - Output rows [h_max:m, n_in:n_in+h_max] follow take_h[h] (atomic outgoing column of hidden neuron h)
+    # - Output rows [h_max:m, n_in+h_max:] follow take_o[o]
+    take_io = jax.random.bernoulli(k_io, 0.5, (n_out, n_in))
+    take_ho = jnp.broadcast_to(take_h[None, :], (n_out, h_max))
+    take_oo = jnp.broadcast_to(take_o[:, None], (n_out, n_out))
+    take_out_rows = jnp.concatenate([take_io, take_ho, take_oo], axis=1)  # (n_out, n_nodes)
+    take_hid_rows = jnp.broadcast_to(take_h[:, None], (h_max, n_nodes))  # (h_max, n_nodes)
+    take_edge = jnp.concatenate([take_hid_rows, take_out_rows], axis=0)  # (m, n_nodes)
+
+    scalar_keys = [k for k, v in p1_clean.items() if jnp.ndim(v) == 0]
+    sc_keys = jax.random.split(k_sc, max(len(scalar_keys), 1))
+    child = {}
+    sc_idx = 0
+    for k in p1_clean:
+        v1, v2 = p1_clean[k], p2_clean[k]
+        if k in ("conn_mask", "w0"):
+            child[k] = jnp.where(take_edge, v2, v1)
+        elif k in ("node_mask", "retain", "oja"):
+            child[k] = jnp.where(take_m, v2, v1)
+        elif k == "abcde":
+            child[k] = jnp.where(take_m[None, :], v2, v1)
+        elif jnp.ndim(v1) == 0:
+            coin = jax.random.bernoulli(sc_keys[sc_idx], 0.5)
+            sc_idx += 1
+            child[k] = jnp.where(coin, v2, v1)
+        else:
+            child[k] = v1
+
+    child = enforce_masks(child, n_out=n_out)
+    child = {**child, "w0": child["w0"] * child["conn_mask"]}
+    use_child = compat & (child["conn_mask"].sum() >= 1.0)
+    return jax.tree.map(lambda c, a: jnp.where(use_child, c, a), child, p1_clean)
+
+
 class GrowingBrain:
     """Duck-typed like JaxLife's Flax brains: initialize_carry, init, apply."""
 
