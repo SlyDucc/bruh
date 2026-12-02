@@ -285,6 +285,7 @@ def main(argv=None) -> int:
     if not mixed and (search._arena.config.get("GROW_SOCIAL") or int(search._arena.config.get("PREDATORS", 0)) > 0):
         for key in (
             "GROW_SOCIAL",
+            "GROW_IMITATION",
             "GROW_VIEW_AGENTS",
             "GROW_MSG_CHANNELS",
             "GROW_CROP_VISION",

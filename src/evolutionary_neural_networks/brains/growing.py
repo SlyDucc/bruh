@@ -67,6 +67,11 @@ def social_enabled(config: dict) -> bool:
     return bool(config.get("GROW_SOCIAL", False))
 
 
+def imitation_enabled(config: dict) -> bool:
+    """Whether ADR 0005 Step 5 neighbour action inputs and imitation M(t) term are enabled on `GrowingBrain`."""
+    return bool(config.get("GROW_IMITATION", False)) and social_enabled(config)
+
+
 def predators_enabled(config: dict) -> bool:
     """Whether ADR 0005 Step 3 physical predator inputs and `hit` output are enabled on `GrowingBrain`."""
     return int(config.get("PREDATORS", 0)) > 0
@@ -173,7 +178,8 @@ def growing_n_inputs(config: dict) -> int:
     if social_enabled(config):
         k = growing_view_agents(config)
         c = growing_msg_channels(config)
-        total += c + k * (4 + c)
+        per_nbr = (4 + c + 3) if imitation_enabled(config) else (4 + c)
+        total += c + k * per_nbr
     if predators_enabled(config):
         total += 4  # nearest visible predator: (dx_norm, dy_norm, present, health_norm)
     return total
@@ -203,6 +209,15 @@ def hormones_off(params: dict) -> dict:
     """The genome (or batch) with all evolved hormone emission and receptor weights zeroed (causal ablation)."""
     out = dict(params)
     for k in _HORMONE_ZERO_KEYS:
+        if k in out:
+            out[k] = jnp.zeros_like(out[k])
+    return out
+
+
+def imitation_off(params: dict) -> dict:
+    """The genome (or batch) with evolved behavioral imitation weights zeroed (causal ablation)."""
+    out = dict(params)
+    for k in ("imitation_w", "social_eat_w"):
         if k in out:
             out[k] = jnp.zeros_like(out[k])
     return out
@@ -481,6 +496,7 @@ class GrowingBrain:
     def __init__(self, config: dict):
         self.config = config
         self.social = social_enabled(config)
+        self.imitation = imitation_enabled(config)
         self.predators = predators_enabled(config)
         self.crop_vision = crop_vision_enabled(config)
         self.n_hormones = growing_n_hormones(config)
@@ -584,6 +600,9 @@ class GrowingBrain:
                     "hormone_rec_noise": jnp.zeros((kh,), jnp.float32),
                 }
             )
+        if self.imitation:
+            params["imitation_w"] = jnp.asarray(0.0, jnp.float32)
+            params["social_eat_w"] = jnp.asarray(0.0, jnp.float32)
         return params
 
     def birth_possible(self, energy) -> jnp.ndarray:
@@ -616,9 +635,12 @@ class GrowingBrain:
                 energy_norm = jnp.where(seen, jnp.clip(nbr[:, 0] / ENERGY_SCALE, -1.0, 1.0), 0.0)
                 dx_norm = jnp.clip(nbr[:, 2] / self.pos_norm_px, -1.0, 1.0) * present
                 dy_norm = jnp.clip(nbr[:, 3] / self.pos_norm_px, -1.0, 1.0) * present
-                nbr_feats = jnp.concatenate(
-                    [dx_norm[:, None], dy_norm[:, None], present[:, None], energy_norm[:, None], nbr_msg], axis=-1
-                ).reshape(-1)
+                nbr_cols = [dx_norm[:, None], dy_norm[:, None], present[:, None], energy_norm[:, None], nbr_msg]
+                if self.imitation:
+                    # JaxLife Action.to_repr(): 0=x_move, 1=y_move, 3=eat (offset +4 in obs.agents).
+                    nbr_act = jnp.stack([nbr[:, 4], nbr[:, 5], nbr[:, 7]], axis=-1) * seen[:, None]
+                    nbr_cols.append(nbr_act)
+                nbr_feats = jnp.concatenate(nbr_cols, axis=-1).reshape(-1)
                 parts.append(nbr_feats)
         if self.predators:
             if obs.bots.shape[0] > 0:
@@ -659,6 +681,14 @@ class GrowingBrain:
         net_dE = (energy - carry["last_energy"]) + carry["last_cost"]
         started = jnp.asarray(carry["started"], jnp.bool_)
         m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh(net_dE / M_SCALE)) * started.astype(jnp.float32)
+        if self.imitation and self.view_agents > 0 and obs.agents.shape[0] > 0:
+            # ADR 0005 Step 5 (Candidate A): gene-weighted social imitation modulation in M(t).
+            nbr0 = obs.agents[0]
+            seen0 = (jnp.maximum(jnp.exp(nbr0[0]) - 1e-4, 0.0) > 1e-3).astype(jnp.float32)
+            own_prev_y = carry["state"][self.h_max :]
+            align = (own_prev_y[0] * nbr0[4] + own_prev_y[1] * nbr0[5] + jax.nn.sigmoid(own_prev_y[2]) * nbr0[7]) / 3.0
+            m_social = jnp.tanh(genome["imitation_w"] * align + genome["social_eat_w"] * nbr0[7]) * seen0
+            m = jnp.clip(m + m_social, -2.0, 2.0) * started.astype(jnp.float32)
 
         # 2. Initialize masks and weights from genome on step 0, then apply Stage 3 RigL growth and Hebbian update.
         node_mask_b = jnp.where(started, jnp.asarray(carry["node_mask"], jnp.bool_), genome["node_mask"] > 0.5)

@@ -1180,3 +1180,40 @@ def test_pred_v2_carcass_drop_and_fast_step_parity() -> None:
     rs = ar_slow.run_group([[g] * 4], [0, 1], batch=2)
     np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
     np.testing.assert_array_equal(rf.steps_alive, rs.steps_alive)
+
+
+def test_adr5_step5_imitation_culture_two_gen_and_reversal() -> None:
+    """Step 5: GROW_IMITATION inputs/M(t), 2-gen run_two_gen (no weight copy), and unseen reversal drop-in worlds."""
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import growing_n_inputs, imitation_off
+
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    ar = Arena(cfg, ("growing",), steps=20, benchmark="culture-v1")
+    # 25 cropped visual + 2 (energy, bias) + 2 own_msg + 1 nbr * (4 pos/en + 2 msg + 3 act) = 38 inputs.
+    assert growing_n_inputs(ar.config) == 25 + 2 + 2 + 9
+    tpl = ar.template(jax.random.PRNGKey(0))
+    gp = tpl["params"]["growing"]
+    assert "imitation_w" in gp and "social_eat_w" in gp
+    assert float(gp["imitation_w"]) == 0.0 and float(gp["social_eat_w"]) == 0.0
+
+    # Non-zero imitation weights zero cleanly under imitation_off.
+    gp_on = {**gp, "imitation_w": jnp.asarray(1.5, jnp.float32), "social_eat_w": jnp.asarray(0.8, jnp.float32)}
+    gp_off = imitation_off(gp_on)
+    assert float(gp_off["imitation_w"]) == 0.0 and float(gp_off["social_eat_w"]) == 0.0
+
+    g_learn = ar.genome("growing", {**tpl, "params": {**tpl["params"], "growing": gp_on}})
+    g_demo = ar.genome("forager", tpl)
+    r_foster = ar.run_two_gen([(g_demo, g_learn)], [0, 1], demo_steps=10, learn_steps=15, solo_orphan=False, batch=2)
+    r_orphan = ar.run_two_gen([(g_demo, g_learn)], [0, 1], demo_steps=10, learn_steps=15, solo_orphan=True, batch=2)
+    assert r_foster.learner_food_t.shape == (2, 15)
+    assert r_orphan.learner_food_t.shape == (2, 15)
+    assert np.all(np.isfinite(r_foster.learner_food))
+    assert np.all(np.isfinite(r_orphan.learner_food))
+
+    # Unseen mid-life reversal drop-in arenas run cleanly with fast_food_arena_step.
+    for bench in ("reversal-cue-v1", "reversal-flip-v1"):
+        ar_r = Arena(cfg, ("growing",), steps=20, benchmark=bench)
+        tpl_r = ar_r.template(jax.random.PRNGKey(0))
+        gr = ar_r.genome("growing", tpl_r)
+        res = ar_r.run([gr], [0, 1], batch=2)
+        assert np.all(np.isfinite(res.food))

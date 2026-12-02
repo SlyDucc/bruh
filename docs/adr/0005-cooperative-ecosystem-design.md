@@ -95,7 +95,7 @@ Every cooperative run and ablation must report five concrete numbers:
 2. **Clonal cooperative arena (`coop-v1`, Stage A; done, 2026-12-02):** added `coop-v1` (4 clones, `r_vis = 2`, `r_hear = 10`, 2 moving patches, `START_NEAR_FOOD = 1`). Added the matched-input solo control `coop-v1-ctrl`, clonal group scoring in `es/search.py`, and `experiments/ablate_social.py`. See the following section for results.
 3. **Physical predator arena (`pred-v1`, Stage A and Stage B; done, 2026-12-02):** added physical `hit`-based predators (`predator_bot_rules`), `pred-v1`, `pred-v1-ctrl` (`GROW_CROP_VISION = True`), and Stage B mixed-group ES (`--group-mode mixed`). Added 4 arena GPU optimizations (`fast_food_arena_step`, compact dead agent slots, `bool`/`int16` carry, closure-captured `genome_params`). See the Step 3 section for results.
 4. **Sexual crossover in ES (done, 2026-12-02; open-world port deferred):** added neuron-atomic, Jaccard-overlap-gated crossover (`crossover_growing`) and `--crossover-rate` / `--crossover-overlap` in `es/search.py`. Crossover won 3 of 4 paired 600-generation runs (`patch-v3` seeds 0 and 1, `mixed3`) by `+20%` to `+36%` and lost 1 (`pred-v1`, `-11.6%`). Open-world local pair mating stays deferred until open-world selection itself works. See the Step 4 section for results.
-5. **Cultural transmission (later):** add behavioral imitation inputs or stigmergy and run the cross-fostering test.
+5. **Cultural transmission (Step 5 baseline done, 2026-12-02):** added observed neighbour actions and an evolved imitation term in `M(t)` (`GROW_IMITATION`), `culture-v1`, `Arena.run_two_gen`, and `experiments/ablate_culture.py`. Also added the unseen mid-life reversal drop-in suite (`reversal-cue-v1`, `reversal-flip-v1`, `experiments/test_plasticity_dropin.py`). See the Step 5 section for results.
 
 ## Step 2 results for `coop-v1`
 
@@ -204,6 +204,39 @@ Key findings from Step 4:
 - **Faster sample efficiency:** on `patch-v3`, crossover reached `900` validation food by gen `180` to `200` (against gen `340` to `450` for mutation-only). On `mixed3`, crossover matched mutation-only's gen-600 share (`2.64%`) by gen `290`.
 - **Honest exception on `pred-v1`:** crossover lagged mutation-only on `pred-v1` Stage A (`1,034.7` against `1,170.4`, `-11.6%`). Recombining elites early on the tighter 45-input combat task slowed the gen 80 to 160 ramp (`525` against `948`).
 - **Open-world mating stays deferred:** local pair mating moves to the open world only after open-world selection itself works.
+
+## Step 5 results for cultural transmission and unseen reversal drop-in
+
+### Cultural transmission (`culture-v1`, Candidate A behavioral imitation)
+
+`GROW_IMITATION = True` appends visible neighbour actions `(x_move, y_move, eat)` to `GrowingBrain` inputs and adds evolved `imitation_w` and `social_eat_w` modulation to `M(t)`.
+`Arena.run_two_gen` runs a demonstrator alone for `200` steps, spawns a naive newborn learner with fresh `initialize_carry` (no Lamarckian weight copying) `1` cell away, and scores `400` shared steps.
+
+A 400-generation `culture-v1` run (`es-grow-culture1`, `--crossover-rate 0.5`, `11.4` min) reached `37.9` held-out (`44.5` best val at gen `260`, `31.7` OFF; `random = 16.1`, `forager = 769.3`).
+Cross-fostering evaluation (`experiments/ablate_culture.py`, seeds `0..31`, top 8 genomes of `genomes-best.npz`, `imitation_w = 0.66`, `social_eat_w = 0.98`):
+
+| Cross-fostering arm | Learner food | Learner steps alive | Demonstrator food | Steps `0-50` food/step |
+| :--- | ---: | ---: | ---: | ---: |
+| `cross_foster_forager` (live learner + `forager`) | `16.8` | `52.0` | `564.7` | `0.33` |
+| `cross_foster_imitation_off` (`imitation_w = social_eat_w = 0`) | `16.2` | `56.2` | `573.2` | `0.30` |
+| `cross_foster_learning_off` (`eta = 0`) | `15.9` | `54.3` | `601.8` | `0.29` |
+| `two_gen_conspecific` (same evolved genome) | `11.1` | `55.5` | `0.0` | `0.12` |
+| `solo_orphan` (no demonstrator, same world warmup) | `10.8` | `55.4` | `0.0` | `0.12` |
+
+- **Honest negative on cultural colour transmission:** cross-fostered newborns ate `+6.0` (`+55%`) more than solo orphans (`16.8` against `10.8`), yet `imitation_off` (`16.2`) and `learning_off` (`15.9`) kept almost the entire gain. The `+6.0` gain came from spatial local enhancement (spawning beside `forager` inside an active food patch), not learned cultural imitation of the edible colour. Because `GrowingBrain` still lacks shared visual cue encoders (ADR `0003`) or dense local prediction errors (ADR `0004`), neither conspecific demonstrators nor learners solved arbitrary food-vs-poison cues.
+
+### Specialized unseen mid-life reversal drop-in test (`experiments/test_plasticity_dropin.py`)
+
+Trained `mixed3` checkpoints ran in unseen mid-life reversal worlds (`reversal-cue-v1` flips polarity at step `200`; `reversal-flip-v1` flips motor axes at step `200`; `32` seeds, top 8 genomes).
+Each checkpoint ran live against `freeze_at_200` (weights frozen right before the reversal) and `learning_off`:
+
+| Checkpoint | `reversal-cue-v1` pre / post food (`post_poison`) | `reversal-flip-v1` pre / post food (`live` vs `freeze_at_200` vs `lrn_OFF`) |
+| :--- | :--- | :--- |
+| `mixed3-xover50` (`0` hormones) | `43.2` / `0.4` (`0.874`; `freeze_at_200 = 0.4`) | `83.0` / `6.9` vs `7.5` vs `5.5` |
+| `mixed3-xover50-hrm4-costed` (`4` hormones) | `86.1` / `7.6` (`0.694`; `freeze_at_200 = 7.0`) | `174.4` / `93.8` vs `103.8` vs `56.3` (`hrm_OFF = 7.5`) |
+| `forager` (adaptive reference) | `297.3` / `397.4` (`0.016`) | `600.6` / `793.9` |
+
+- **`freeze_at_200` cleanly separates self-assembly from reversal learning:** on `reversal-flip-v1`, `mixed3-hrm4-costed` beat `learning_off` post-reversal (`93.8` against `56.3`), yet freezing weights at step `200` scored `103.8`. The post-reversal gain over `learning_off` came from pre-reversal self-assembly (`0` to `199`), not online re-learning after the step-200 flip. Solving mid-life reversal and cultural colour transmission points directly to shared sensory encoders or predictive coding (ADR `0004`).
 
 ## Open questions and risks
 

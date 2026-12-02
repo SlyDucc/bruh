@@ -155,6 +155,7 @@ FOOD_DEFAULTS = {
     "GROW_HORMONES": 0,  # 0: scalar M(t) only; K > 0: K unlabeled evolved slow hormone channels (ADR 0006)
     # ADR 0005 step 1: neighbour + message I/O and sensory ranges (all off by default so older runs stay identical).
     "GROW_SOCIAL": False,  # True: wire obs.agents neighbour/message inputs and JaxLife message outputs into growing
+    "GROW_IMITATION": False,  # True with GROW_SOCIAL: add observed neighbour actions + evolved imitation term in M(t)
     "GROW_VIEW_AGENTS": 2,  # nearest neighbours read from obs.agents when GROW_SOCIAL is True
     "GROW_MSG_CHANNELS": 2,  # prefix of MESSAGE_SIZE channels read/written when GROW_SOCIAL is True
     "VISION_RANGE": 0,  # 0: full TERRAIN_VIEW_RANGE; R > 0: zero-mask grid outside Chebyshev radius R

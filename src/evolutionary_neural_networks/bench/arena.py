@@ -296,6 +296,34 @@ BENCHMARKS["pred-v2"] = {
 }
 BENCHMARKS["pred-v2-ctrl"] = {**BENCHMARKS["pred-v2"], "ARENA_NUM_ALIVE": 1}
 
+# ADR 0005 Step 5: 2-generation cultural transmission arena (`culture-v1`) and solo orphan control (`culture-v1-ctrl`).
+# Two fixed-cue colours (+1 / -1) have random polarity per episode so newborns cannot know the edible colour innately.
+# GROW_IMITATION wires visible neighbour actions (x_move, y_move, eat) and an evolved imitation term in M(t).
+BENCHMARKS["culture-v1"] = {
+    **BENCHMARKS["coop-v1"],
+    "GROW_CROP_VISION": True,
+    "GROW_IMITATION": True,
+    "GROW_VIEW_AGENTS": 1,
+    "FOOD_CUES": True,
+    "FOOD_CUE_RANDOM": False,
+    "FOOD_POISON_RATIO": 0.5,
+    "ARENA_NUM_ALIVE": 2,
+}
+BENCHMARKS["culture-v1-ctrl"] = {**BENCHMARKS["culture-v1"], "ARENA_NUM_ALIVE": 1}
+
+# Unseen specialized drop-in mid-life reversal worlds (rules invert at step 200 of 400):
+# no fixed static weight matrix can solve both halves, providing a clean drop-in plasticity proof test.
+BENCHMARKS["reversal-cue-v1"] = {
+    **BENCHMARKS["cue-mild-v1"],
+    "FOOD_CUE_FLIP_EVERY": 200.0,
+    "START_NEAR_FOOD": 1,
+}
+BENCHMARKS["reversal-flip-v1"] = {
+    **BENCHMARKS["flip-v1"],
+    "MOTOR_FLIP_EVERY": 200.0,
+    "START_NEAR_FOOD": 1,
+}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
@@ -362,6 +390,18 @@ class GroupArenaResult:
     food: np.ndarray  # food eaten per agent slot 0..num_alive-1
     steps_alive: np.ndarray
     final_energy: np.ndarray
+
+
+@dataclasses.dataclass
+class TwoGenArenaResult:
+    """2-generation cultural transmission results (ADR 0005 Step 5): demonstrator + naive newborn learner."""
+
+    learner_food: np.ndarray  # (pairs * seeds,) total learner food in phase 2
+    learner_steps_alive: np.ndarray  # (pairs * seeds,)
+    demo_food: np.ndarray  # (pairs * seeds,) demonstrator food in phase 2
+    demo_steps_alive: np.ndarray  # (pairs * seeds,)
+    learner_food_t: np.ndarray  # (pairs * seeds, learn_steps) per-step learner food
+    learner_alive_t: np.ndarray  # (pairs * seeds, learn_steps) per-step learner alive mask
 
 
 @dataclasses.dataclass
@@ -550,3 +590,87 @@ class Arena:
             outs.append([np.asarray(r)[: len(part)] for r in res])
         cols = [np.concatenate([o[i] for o in outs], axis=0).astype(np.float64) for i in range(3)]
         return GroupArenaResult(*cols)
+
+    def run_two_gen(
+        self,
+        pairs: list[tuple[dict, dict]],
+        seeds: list[int],
+        *,
+        demo_steps: int = 200,
+        learn_steps: int = 400,
+        solo_orphan: bool = False,
+        batch: int = 64,
+    ) -> TwoGenArenaResult:
+        """ADR 0005 Step 5 2-generation episode: demonstrator runs `demo_steps`, then naive learner is born fresh.
+
+        Zero Lamarckian weight copying: slot 1's hidden state (`carry`) is freshly initialized at birth via
+        `net.initialize_carry`, placed 1 cell from the living demonstrator (or kept dead in phase 1 if
+        `solo_orphan=True`, so solo orphan and cross-fostered learners see identical food/polarity states).
+        """
+        if self.num_alive < 2:
+            raise ValueError(f"run_two_gen requires num_alive >= 2, got {self.num_alive}")
+        if self._step_fast is None:
+            raise ValueError("run_two_gen requires a NO_BIRTHS fast-step food arena")
+        cell = float(self.config["CELL_SIZE"])
+        world_size = float(self.config["MAP_SIZE"]) * cell
+        hsize = int(self.config["HSIZE"])
+        init_e = float(self.config["INITIAL_ENERGY"])
+
+        def _one_two_gen(pair_genomes, key):
+            k_init, k_born = jax.random.split(key)
+            ws = self.world.initialize(k_init)
+            a = ws.agent_states
+            n = a.alive.shape[0]
+            # Phase 1: only slot 0 (demonstrator) lives when not solo_orphan; slot 1 stays unborn (dead).
+            alive1 = (jnp.arange(n) == 0) if not solo_orphan else jnp.zeros((n,), dtype=bool)
+            a1 = a.replace(alive=alive1, energy=jnp.where(alive1, init_e, 0.0), genome_params=None)
+            ws = ws.replace(agent_states=a1, t=jnp.int32(ws.t))
+
+            def step_p1(ws, _):
+                ws, _ = self._step_fast(ws, pair_genomes)
+                return ws, None
+
+            ws, _ = jax.lax.scan(step_p1, ws, None, demo_steps)
+
+            # Phase 2 birth: spawn slot 1 with brand-new carry (NO weight copying) 1 cell from demonstrator.
+            s = ws.agent_states
+            fresh_carry = self.net.initialize_carry(k_born, (hsize,))
+            hidden2 = jax.tree.map(lambda full, c: full.at[1].set(c), s.hidden_state_params, fresh_carry)
+            demo_alive = s.alive[0]
+            lx = jnp.where(demo_alive, (s.pos_x[0] + cell) % world_size, s.pos_x[1])
+            ly = jnp.where(demo_alive, s.pos_y[0], s.pos_y[1])
+            a2 = s.replace(
+                alive=s.alive.at[1].set(True),
+                energy=s.energy.at[1].set(init_e),
+                age=s.age.at[1].set(0.0),
+                pos_x=s.pos_x.at[1].set(lx),
+                pos_y=s.pos_y.at[1].set(ly),
+                hidden_state_params=hidden2,
+            )
+            ws = ws.replace(agent_states=a2)
+
+            def step_p2(ws, _):
+                ws, eat_k = self._step_fast(ws, pair_genomes)
+                st = ws.agent_states
+                return ws, (eat_k[1], st.alive[1].astype(jnp.float32), eat_k[0], st.alive[0].astype(jnp.float32))
+
+            _, (l_eat, l_al, d_eat, d_al) = jax.lax.scan(step_p2, ws, None, learn_steps)
+            return l_eat.sum(), l_al.sum(), d_eat.sum(), d_al.sum(), l_eat, l_al
+
+        run_fn = jax.jit(jax.vmap(_one_two_gen))
+        k = self.num_alive
+        stacked = []
+        for demo_g, learn_g in pairs:
+            grp = [demo_g, learn_g] + [learn_g] * (k - 2)
+            stacked.append(jax.tree.map(lambda *xs: jnp.stack(xs), *grp))
+        jobs = [(g, s) for g in range(len(stacked)) for s in seeds]
+        outs = []
+        for start in range(0, len(jobs), batch):
+            part = jobs[start : start + batch]
+            padded = part + [part[-1]] * (batch - len(part))
+            g_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *(stacked[g] for g, _ in padded))
+            keys = jnp.stack([jax.random.PRNGKey(SEED_OFFSET + s) for _, s in padded])
+            res = jax.device_get(run_fn(g_batch, keys))
+            outs.append([np.asarray(r)[: len(part)] for r in res])
+        cols = [np.concatenate([o[i] for o in outs], axis=0).astype(np.float64) for i in range(6)]
+        return TwoGenArenaResult(*cols)
