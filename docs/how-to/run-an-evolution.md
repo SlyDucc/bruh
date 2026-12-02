@@ -106,9 +106,11 @@ In the open world, selection is indirect and noisy. The `es` command gives each 
 2. Read the progress. `runs/es-<time>/log.jsonl` has one row for each generation. Every 10 generations (`--bench-every`), the 8 best genomes get validation scores on 32 held-out validation seeds (`food_rank0`, `food_top`, `share_top`, and `val_forager`; old `skill_*` fields stay for compatibility). At the end of the search, the final 8 best genomes also get scored once on the benchmark seeds 0 to 31 (`bench_food_rank0`, `bench_food_top`, `bench_share_top`, and `bench_forager`).
 3. Use the result. `runs/es-<time>/genomes.npz` holds the elites, best first. Start a new search from it with `--genomes`. The file stores the next training seed, so a continued search never uses old training seeds again.
 
-Other options: `--population` (default 256), `--elites` (default 32), `--seeds` (training seeds for each genome, default 8), and `--brain` (default `hebbian`). Give `--benchmark` to choose `food-v1`, `patch-v1`, `patch-v2`, `water-v1`, `water-v2`, `cue-v1`, or `flip-v1`.
+Other options: `--population` (default 256), `--elites` (default 32), `--seeds` (training seeds for each genome, default 8), and `--brain` (default `hebbian`, or `growing` for the Stages 2 to 4 masked CTRNN). Give `--benchmark` to choose `food-v1`, `patch-v1`, `patch-v2`, `water-v1`, `water-v2`, `cue-v1`, `cue-mild-v1`, `cue-rand-v1`, `flip-v1`, or their `-64` variants. Pass a comma-separated list to `--benchmark` to train on mixed arenas (mean `food_share`), and `--held-out` to score one extra unseen arena at the end.
 
-For Hebbian genomes, each score in `log.jsonl` also has `food_top_learning_off` and `share_top_learning_off`: the score of the same genomes with all learning rates and weight decays at 0. If it is equal to `food_top`, the genomes are static solvers. With 256 genomes and 8 seeds, one generation runs 2,048 arenas.
+For `growing` genomes, `--grow-cost-synapse` and `--grow-cost-neuron` set per-step size energy costs. `--mut-add-conn`, `--mut-del-conn`, `--mut-add-neuron`, and `--mut-del-neuron` set structural mutation rates. `--speciate-reserve` (default 4) reserves elite slots for new network sizes. `log.jsonl` records `conns_top_mean` and `hidden_top_mean` at each validation check.
+
+For `hebbian` and `growing` genomes, each score in `log.jsonl` also has `food_top_learning_off` and `share_top_learning_off`: the score of the same genomes with plasticity turned off. If it is equal to `food_top`, the genomes are static solvers. With 256 genomes and 8 seeds, one generation runs 2,048 arenas.
 
 ## Put the food in patches
 

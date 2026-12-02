@@ -79,7 +79,7 @@ The code has a first Hebbian brain (`brains/hebbian.py`, brain type `hebbian`). 
 
 - **Reproduction (since the first results):** An agent can have a child only with at least 96 energy (`REPRODUCE_THRESHOLD`, 3 times the start energy). The parent pays 48 (`REPRODUCE_COST`), and the child starts with 32. So a birth always takes energy out of the world. JaxLife's own cost scales with the number of agents, and with few agents a birth made energy. On the step after a birth, `M(t)` is `+1`, the largest value. The birth cost is not a foraging loss, and a birth is the result that evolution rewards.
 
-Stages 2 to 4 (masks with an energy cost, masks that open during life, and new neurons) are not in the code.
+Stages 2 to 4 are now in the code in `brains/growing.py` (brain type `growing`, leaving `brains/hebbian.py` unchanged). See "Growing Hebbian brain: stages 2 to 4".
 
 #### First results (2026-11-30)
 
@@ -531,6 +531,33 @@ Baseline scores on 32 seeds `0..31` (top 8 genomes for evolved checkpoints):
 3. **Minimal proposed brain change — a weight-shared plastic cell-valence receptor:** apply a shared 6-weight receptor (`v(cell) = tanh(phi(colour) @ w_val)` over 6 RBFs) to all 81 cells before `w1`. Update `w_val` locally from 3-factor `M(t)` at the center cell when eating, with homeostatic decay toward `w_val_0`.
    - **Proof of concept (`experiments/diagnose_arena_cue.py --mode valence`):** the test prepended this 6-weight receptor to unmodified `runs/best-es-fresh-810/genomes.npz` (zero retraining, 32 seeds). `cue-mild-v1` jumped to **452.8** ON (`228.5 -> 224.4` across the step-200 swap) vs **63.9** OFF. `cue-rand-v1` jumped to **558.5** ON vs **71.1** OFF, and `cue-rand-64` jumped to **429.5** ON vs **74.2** OFF. `cue-v1` rose to **115.6** ON vs **28.4** OFF. With clean spatial steering, it reached **707.6** on `cue-rand-v1` and **613.9** on `cue-rand-64` (vs 173.0 and 183.6 OFF).
    - **Next:** if approved, evolve `w_val_0`, `eta_val`, `decay_val`, and `abcde_val` inside `HebbianBrain`. Keep the 83-input downstream shape, and default older genomes to identity pass-through.
+
+### Growing Hebbian brain: stages 2 to 4 (2026-12-01)
+
+A new brain type `growing` (`src/evolutionary_neural_networks/brains/growing.py`) adds stages 2 to 4 while leaving `brains/hebbian.py` unchanged.
+
+- **Stage 2 (masked CTRNN, size cost, and gene-free `M(t)`):** the network is a fixed-max-size CTRNN (`N_in` inputs, `H_max = 64` hidden slots, 4 outputs). Its `68 x 151` weight matrix lets arbitrary cycles and self-loops run with no topological sort. Genomes start with 0 hidden neurons and 8 active `input -> output` connections (`GROW_INIT_CONNS`). Binary masks (`conn_mask`, `node_mask`) stay strictly `{0, 1}` under Gaussian weight mutation (`es/search.py` mutator hook). Connection add (`GROW_MUT_ADD_CONN` 0.25) and delete (`GROW_MUT_DEL_CONN` 0.15) mutations flip mask entries. Each step deducts `GROW_COST_SYNAPSE * active_conns + GROW_COST_NEURON * active_hidden` energy (0 turns the cost off). To stop walking from eroding weights, `GrowingBrain` computes exact step cost (`last_cost`) on step `t`. On step `t + 1`, `net_dE = (energy - last_energy) + last_cost`, so walking gives `M(t) = 0` with no extra genes.
+- **Stage 3 (lifetime Hebbian RigL growth and pruning):** inactive synapses between active endpoints track a causal running mean of `pre * post * M(t)` (`grow_score`, decay `sigmoid(logit_grow_decay)`). When `|grow_score| > exp(log_theta_grow)`, the synapse turns on at weight `0` for the rest of the life. Active synapses that stay under `exp(log_prune_thresh)` for `exp(log_prune_steps)` steps turn off. Evolution controls these genes, so a large `log_theta_grow` turns lifetime growth off. `learning_off` sets learning rates, decays, Oja terms, and pruning off, and sets `log_theta_grow` to `+inf`.
+- **Stage 4 (neuron split, speciation, and mixed-arena ES):** add-neuron mutation (`GROW_MUT_ADD_NEURON` 0.08) splits an active edge `A -> B` into `A -> h_new -> B`. It sets `w_in = alpha`, `w_out = clip(w_old / alpha)`, `retain = 0`, and `abcde = 0`, keeping the parent's behavior. Delete-neuron mutation (`GROW_MUT_DEL_NEURON` 0.04) deletes a hidden neuron and its incident edges. `select_elites` (`es/search.py`) reserves `--speciate-reserve` slots (default 4 for `growing`) for each `(active_hidden, active_conns // 4)` structure bin. `es` accepts comma-separated `--benchmark` lists (mean `food_share`) and `--held-out` for one-shot final scoring.
+
+Verification runs (`mut_std` 0.05, size costs `0.0002` per synapse and `0.002` per hidden neuron, `--speciate-reserve 4`, stopped early after checking growth and learning):
+
+- **`runs/es-grow-patch2-20261201-1851`** (`patch-v2`, stopped at gen 320): size grew from `10.0` connections and `2.6` hidden neurons (gen 10) to `22.6 / 7.5` (gen 200). At gen 300 it reached `39.6 / 15.5` with peak validation `75.2` ON against `19.4` OFF (`rank0` `88.6`). At gen 320 it had `40.6 / 15.9` (`val 36.6` ON against `23.0` OFF; median `theta_grow` 0.439, `prune_thresh` 0.0101, `prune_steps` 18.0).
+- **`runs/es-grow-mixed-20261201-1851`** (`food-v1,patch-v2,water-v2,cue-rand-v1,flip-v1`, stopped at gen 130): size grew from `11.4 / 0.9` (gen 10) to `32.9 / 7.5` (gen 50) and `44.9 / 11.0` (gen 100). At gen 130 it reached `50.8 / 15.6` with validation `mean_share` `0.11%` ON against `0.07%` OFF. Median evolved RigL genes were `theta_grow` 0.274, `prune_thresh` 0.0094, and `prune_steps` 162.6.
+
+Held-out benchmark comparison on seeds `0..31` (top 8 genomes, food and `food_share`, learning ON / OFF):
+
+| Run (brain, gens, size) | `patch-v2` ON / OFF | `cue-rand-v1` ON / OFF | `water-64` (unseen) ON / OFF |
+| :--- | ---: | ---: | ---: |
+| `forager` (reference) | 805.5 (5.83%) | 1,318.9 (8.88%) | 690.3 (1.25%) |
+| `es-grow-patch2` (`growing`, 320, 41 conns / 16 hid) | 11.2 (0.08%) / 3.8 (0.03%) | 12.7 (0.09%) / 14.8 (0.10%) | 17.8 (0.03%) / 8.6 (0.02%) |
+| `es-grow-mixed` (`growing`, 130, 51 conns / 16 hid) | 2.9 (0.02%) / 2.9 (0.02%) | 24.0 (0.16%) / 16.6 (0.11%) | 4.4 (0.01%) / 5.6 (0.01%) |
+| `best-patch2-fresh-600` (`hebbian`, 600, 3,808 weights) | 205.7 (1.49%) / 157.3 (1.14%) | 14.5 (0.10%) / 14.1 (0.10%) | 161.0 (0.29%) / 141.3 (0.26%) |
+| `best-patch2-from-patch1-600` (`hebbian`, 600, 3,808 weights) | 305.9 (2.21%) / 284.8 (2.06%) | 25.1 (0.17%) / 21.3 (0.14%) | 235.5 (0.43%) / 245.9 (0.44%) |
+| `es-cuerand-fresh-20261201-1645` (`hebbian`, 600, 3,808 weights) | 8.5 (0.06%) / 12.1 (0.09%) | 24.6 (0.17%) / 21.8 (0.15%) | 8.4 (0.02%) / 16.9 (0.03%) |
+
+- **What works:** under positive energy cost, networks grow from 8 to 40–51 synapses and 0 to 16 hidden neurons. They keep evolved RigL growth active and show a clear plasticity gap (`es-grow-patch2`: `75.2` against `19.4` on validation at gen 300). On seeds `0..31`, `es-grow-patch2` scores `11.2` against `3.8` on `patch-v2` and `17.8` against `8.6` on unseen `water-64`. `es-grow-mixed` matches 600-gen `hebbian` on `cue-rand-v1` (`24.0` against `16.6` OFF) with ~75 times fewer weights.
+- **Two bottlenecks found:** first, starting with 8 random connections on 81 inputs leaves newborns nearly blind for 150–200 generations. The `68 x 151` carry also makes each generation about 3 times slower than `hebbian`. Second, on sparse `patch-v2`, an all-zero batch (gen 317) ties all 256 genomes at `0.0`. Random tie-breaking then overwrites the best elites (`75.2` validation at gen 300 dropped to `36.6` at gen 320). On `cue-rand-v1`, neither dense `hebbian` nor sparse `growing` solves random-colour association without spatial sharing.
 
 ### Metrics
 
