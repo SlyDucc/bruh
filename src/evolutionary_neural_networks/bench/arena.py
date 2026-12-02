@@ -276,6 +276,26 @@ BENCHMARKS["pred-v1"] = {
 }
 BENCHMARKS["pred-v1-ctrl"] = {**BENCHMARKS["pred-v1"], "ARENA_NUM_ALIVE": 1}
 
+# Stag Hunt predator arena (`pred-v2`): higher HIT_COST eliminates Stage B's constant melee-aura spam,
+# higher predator HP/regen makes 1v1 solo kills physically impossible, and killing a predator drops a
+# physical 256-energy food carcass onto the grid that 2+ hunters split.
+BENCHMARKS["pred-v2"] = {
+    **BENCHMARKS["pred-v1"],
+    "FOOD_SPAWN_PER_STEP": 2,
+    "HIT_STRENGTH": 7.0,
+    "HIT_COST": 1.5,
+    "HIT_DISTANCE_DECAY": 0.08,
+    "HIT_STEAL_FRACTION": 0.0,
+    "PRED_SPEED": 1.6,
+    "PRED_DAMAGE": 7.0,
+    "PRED_INITIAL_ENERGY": 44.0,
+    "PRED_RETREAT_ENERGY": 8.0,
+    "PRED_REGEN": 4.0,
+    "PRED_RESPAWN_STEPS": 100,
+    "PRED_CARCASS_FOOD": 256.0,
+}
+BENCHMARKS["pred-v2-ctrl"] = {**BENCHMARKS["pred-v2"], "ARENA_NUM_ALIVE": 1}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds

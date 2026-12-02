@@ -1131,3 +1131,33 @@ def test_adr6_evolved_artificial_hormones_and_crossover() -> None:
         saved = snapshot.load_genomes(out / "genomes-best.npz")
         assert int(saved["config"]["GROW_HORMONES"]) == 4
         assert saved["genome_params"]["params"]["growing"]["hormone_emit"].shape == (2, 4, 8)
+
+
+def test_pred_v2_carcass_drop_and_fast_step_parity() -> None:
+    """pred-v2 drops physical carcass food on predator death and matches slow world.step."""
+    from evolutionary_neural_networks.bench.arena import Arena
+
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    ar_fast = Arena(cfg, ("growing",), steps=30, benchmark="pred-v2")
+    ar_slow = Arena(cfg, ("growing",), steps=30, benchmark="pred-v2")
+    ar_slow._step_fast = None
+    ar_slow._run_grp = jax.jit(jax.vmap(ar_slow._run_group))
+    assert float(ar_fast.config["HIT_COST"]) == 1.5
+    assert float(ar_fast.config["PRED_CARCASS_FOOD"]) == 256.0
+
+    # Verify exact carcass drop when a predator dies in bot_update.
+    ws = ar_fast.world.initialize(jax.random.PRNGKey(0))
+    ws_zero_food = ws.replace(terrain=ws.terrain.replace(energy_amt=jnp.zeros_like(ws.terrain.energy_amt)))
+    ws_kill = ws_zero_food.replace(bot_states=ws_zero_food.bot_states.replace(energy=jnp.array([0.0, 44.0, 44.0])))
+    metrics: dict = {}
+    ws_after = ar_fast.world.bot_update(ws_kill, metrics)
+    assert float(metrics["pred_kills"]) == 1.0
+    np.testing.assert_allclose(float(ws_after.terrain.energy_amt.sum()), 256.0, atol=1e-3)
+
+    # Verify fast_food_arena_step parity on pred-v2.
+    tpl = ar_fast.template(jax.random.PRNGKey(0))
+    g = ar_fast.genome("growing", tpl)
+    rf = ar_fast.run_group([[g] * 4], [0, 1], batch=2)
+    rs = ar_slow.run_group([[g] * 4], [0, 1], batch=2)
+    np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
+    np.testing.assert_array_equal(rf.steps_alive, rs.steps_alive)

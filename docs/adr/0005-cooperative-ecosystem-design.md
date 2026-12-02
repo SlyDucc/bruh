@@ -161,6 +161,28 @@ Key findings from Step 3:
 - **Large unconfounded social brain delta:** all runs matched `32` agent-lives per genome per generation. Stage A grew `+13.5` to `+15.8` more synapses and `+5.8` to `+8.8` more hidden neurons than `pred1-ctrl-s32`. Stage B grew `+22.1` synapses and `+14.2` hidden neurons (`from_social_in = 7.5` to `9.6` against `4.2`). Stage A also beat `pred1-ctrl-s32` in both group (`1,212.4` against `810.0`, `+50%`) and solo (`1,515.6` against `1,426.0`, `+6.3%`).
 - **Still no reliable informative signaling:** message ablation signs flipped between checkpoints. Shuffled drop moved from `+7.8` at Stage A gen 520 to `-18.0` at gen 600, and Stage B zeroed drop was `-26.1`. Mutual information `I(msg; pred)` stayed `0.003` bits in Stage A (`0.092` in Stage B). One plastic agent can already solo-kill a `24`-HP predator (`1,515.6` solo against `1,212.4` group), so alarm calls were not yet required. Harder predators (higher HP and regen so solo kills fail) stay an open option for future signaling tests.
 
+### Step 3b follow-up: `pred-v2` Stag Hunt (higher `HIT_COST` + tough predators + physical carcass)
+
+To stop Stage B's constant melee-aura exploit and prevent solo kills, `pred-v2` raises `HIT_COST` from `0.2` to `1.5` and lowers `HIT_STRENGTH` to `7.0`.
+Predators now have `44.0` health, `4.0` regen, and `7.0` bite damage (`FOOD_SPAWN_PER_STEP = 2`).
+When a predator dies, it drops a physical `256`-energy carcass across a 5-cell plus pattern (`PRED_CARCASS_FOOD = 256.0`).
+On 96 seeds, `forager` had zero failed agents and a `+31.4%` physical group gain (`831.1` on `pred-v2` against `632.4` on `pred-v2-ctrl`; `random = 20.7`).
+
+All three 600-generation runs matched `32` agent-lives per genome per generation (`seeds 0..31` held-out, top 8 genomes):
+
+| Run (checkpoint) | Held-out ON (group / solo) | Held-out OFF | `hit_mean` / `pred_kills` | Alive (group / solo) | `conns` / `hidden` (`from_pred` / `to_hit`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `pred2-stageA` clonal (best/final g600) | **`476.3`** / `348.3` (`+36.8%`) | `281.7` | `0.0026` / `0.0` | **`226.9`** / `162.1` | `55.5` / `16.5` (`4.0` / `3.0`) |
+| `pred2-stageB` mixed (best g570; final `491.2`) | **`470.3`** / `374.2` (`+25.7%`) | `315.0` | `0.0067` / `0.0` | **`237.9`** / `178.5` | `42.6` / `7.5` (`3.6` / `0.0`) |
+| `pred2-ctrl-s32` solo (best g550; final `353.5`) | `313.1` / `338.8` | `226.1` | n/a / `0.0` | n/a | `51.2` / `7.4` (`3.0` / `3.0`) |
+
+Key findings from `pred-v2`:
+
+- **Higher `HIT_COST` eliminated the Hawk-Dove collapse:** Stage B pruned `to_hit_out` to `0.0` synapses (`hit_mean = 0.0067`), lived `237.9` steps in group, and matched Stage A (`491.2` final against `476.3`), reversing `pred-v1`'s `-41%` collapse.
+- **First true `group > solo` advantage for evolved genomes:** Stage A scored `+36.8%` higher in a group than solo (`476.3` against `348.3`; `+40%` survival). Stage B scored `+25.7%` higher in a group than solo (`470.3` against `374.2`; `+33%` survival). Both beat `pred2-ctrl-s32` in groups by `+50%` to `+52%` (`476.3` and `470.3` against `313.1`).
+- **Evolved Hare equilibrium (evasion and selfish-herd dilution), not Stag hunting:** both runs wired `3.6` to `4.0` predator-vision synapses (triple `pred-v1`) and dodged predators cleanly (`0.0` kills). The `256`-energy carcasses went unharvested (`forager` reached `831.1`). Because a lone attacker loses energy against `4.0` regen and `1.5` hit cost, fresh genomes hit a classic Stag Hunt coordination valley. Curriculum transfer from `pred-v1` killers into `pred-v2` stays an open follow-up to cross that valley.
+- **Messages remained non-causal:** `msg_zero` and `msg_shuf` drops stayed near zero (`+0.3` to `+0.6` in Stage B, `-1.8` shuffled in Stage A).
+
 ## Step 4 results for neuron-atomic sexual crossover
 
 `crossover_growing` in `brains/growing.py` gates mating on active-connection Jaccard overlap (`--crossover-overlap 0.3`, with asexual fallback under threshold).

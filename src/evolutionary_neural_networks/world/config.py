@@ -170,6 +170,7 @@ FOOD_DEFAULTS = {
     "PRED_REGEN": 1.0,  # passive stamina regen per step while active (so 1 prey struggles 1v1, 2+ prey win)
     "PRED_RESPAWN_STEPS": 120,  # steps a killed predator stays off-map before respawning
     "PRED_SPAWN_MIN_DIST": 8.0,  # minimum spawn distance in cells from living prey
+    "PRED_CARCASS_FOOD": 0.0,  # physical food energy dropped on terrain when a predator dies (0 = off)
 }
 
 # A water cell has this terrain move_cost (land has 1), so every brain sees water in the move-cost field of its view.

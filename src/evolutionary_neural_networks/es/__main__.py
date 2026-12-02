@@ -305,6 +305,7 @@ def main(argv=None) -> int:
             "PRED_REGEN",
             "PRED_RESPAWN_STEPS",
             "PRED_SPAWN_MIN_DIST",
+            "PRED_CARCASS_FOOD",
         ):
             if key in search._arena.config:
                 config[key] = search._arena.config[key]

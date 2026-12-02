@@ -535,6 +535,9 @@ def predator_bot_rules(world, config: dict) -> None:
     regen = float(config.get("PRED_REGEN", 1.0))
     respawn_steps = float(config.get("PRED_RESPAWN_STEPS", 120))
     min_spawn_px = float(config.get("PRED_SPAWN_MIN_DIST", 8.0)) * cell
+    carcass_food = float(config.get("PRED_CARCASS_FOOD", 0.0))
+    map_size = int(config["MAP_SIZE"])
+    max_cell = float(config.get("FOOD_MAX_PER_CELL", 128.0))
     init_prey_slots = min(int(config.get("ARENA_NUM_ALIVE", config["NUM_AGENTS"])), int(config["NUM_AGENTS"]))
 
     def _pick_safe_pos(rng, prey_x, prey_y, prey_alive):
@@ -632,10 +635,22 @@ def predator_bot_rules(world, config: dict) -> None:
         a_alive = a.alive & (a_energy > 0.0)
         agents_new = a.replace(energy=a_energy, alive=a_alive)
 
+        if carcass_food > 0.0:
+            # Physical carcass drop on predator death: 5-cell plus pattern (25% center, 18.75% each cardinal).
+            bx = jnp.floor(b.pos_x / cell).astype(jnp.int32) % map_size
+            by = jnp.floor(b.pos_y / cell).astype(jnp.int32) % map_size
+            amt = jnp.where(killed, carcass_food, 0.0)
+            t_e = world_state.terrain.energy_amt.at[bx, by].add(0.25 * amt)
+            for ox, oy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                t_e = t_e.at[(bx + ox) % map_size, (by + oy) % map_size].add(0.1875 * amt)
+            terrain_new = world_state.terrain.replace(energy_amt=jnp.minimum(t_e, max_cell))
+        else:
+            terrain_new = world_state.terrain
+
         metrics["pred_active"] = (active_now | respawn_now).sum()
         metrics["pred_kills"] = killed.sum()
         metrics["pred_damage"] = dmg_per_agent.sum()
-        return world_state.replace(agent_states=agents_new, bot_states=bots_new, rng=rng)
+        return world_state.replace(agent_states=agents_new, bot_states=bots_new, terrain=terrain_new, rng=rng)
 
     world.initialize = init_with_predators
     world.bot_update = bot_update_predators
