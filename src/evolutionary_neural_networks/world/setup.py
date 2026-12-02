@@ -5,7 +5,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.brains.actions import FOOD_ONLY_ACTIONS
+from evolutionary_neural_networks.brains.actions import FOOD_ONLY_ACTIONS, SOCIAL_FOOD_ACTIONS
 from evolutionary_neural_networks.brains.mixed import MixedBrain, keep_type_on_mutation
 
 
@@ -328,9 +328,91 @@ def start_near_food(world, config: dict) -> None:
     world.initialize = initialize_near_food
 
 
+def sensory_range_rules(agent, config: dict) -> None:
+    """Wraps agent.collect_obs (and agent.act when HEAR_RANGE > 0) for ADR 0005 vision/hearing ranges.
+
+    - `VISION_RANGE` (R > 0): zero-masks `obs.grid` cells outside Chebyshev radius R (keeping 9x9 shape) and
+      limits visual detection of silent neighbours to `(R + 0.5) * CELL_SIZE`.
+    - Signed wrapped `(dx, dy)` in `obs.agents[:, 2:4]` replace JaxLife's unsigned `abs` offsets when
+      `GROW_SOCIAL`, `VISION_RANGE > 0`, or `HEAR_RANGE > 0` is active.
+    - `HEAR_RANGE` (H > 0): attenuates neighbour broadcast `self_message` and `message_other` delivery linearly
+      to 0 at `H * CELL_SIZE`, and lets an agent detect the direction of an active call beyond `VISION_RANGE`.
+    """
+    from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS
+
+    r_max = int(config["TERRAIN_VIEW_RANGE"])
+    r_vis = int(config.get("VISION_RANGE", 0))
+    r_hear = float(config.get("HEAR_RANGE", 0.0))
+    if r_vis < 0 or r_vis > r_max:
+        raise ValueError(f"VISION_RANGE must be from 0 to TERRAIN_VIEW_RANGE ({r_max}), not {r_vis}")
+    if r_hear < 0.0:
+        raise ValueError(f"HEAR_RANGE must be 0 or more, not {r_hear}")
+    cell = float(config["CELL_SIZE"])
+    world_size = float(config["MAP_SIZE"]) * cell
+    half = 0.5 * world_size
+    side = 2 * r_max + 1
+    self_msg_off = 4 + int(config["ACTION_REP_SIZE"]) + int(config["ID_SIZE"])
+    other_msg_off = self_msg_off + int(config["MESSAGE_SIZE"])
+    vis_px = (float(r_vis) + 0.5) * cell if r_vis > 0 else jnp.inf
+    hear_px = r_hear * cell if r_hear > 0.0 else jnp.inf
+
+    if r_vis > 0:
+        offsets = jnp.arange(-r_max, r_max + 1)
+        dy_g, dx_g = jnp.meshgrid(offsets, offsets, indexing="ij")
+        grid_mask = ((jnp.abs(dx_g) <= r_vis) & (jnp.abs(dy_g) <= r_vis)).astype(jnp.float32)[:, None, :]
+    else:
+        grid_mask = None
+
+    collect_obs = agent.collect_obs
+
+    def collect_with_ranges(own_state, own_idx, world_state):
+        obs, infos = collect_obs(own_state, own_idx, world_state)
+        grid = obs.grid
+        if grid_mask is not None:
+            grid = (grid.reshape(side, TERRAIN_FIELDS, side) * grid_mask).reshape(-1)
+        idxs = infos["agent_idxs"]
+        raw_dx = (world_state.agent_states.pos_x[idxs] - own_state.pos_x + half) % world_size - half
+        raw_dy = (world_state.agent_states.pos_y[idxs] - own_state.pos_y + half) % world_size - half
+        dist = jnp.hypot(raw_dx, raw_dy)
+        nbr_alive = world_state.agent_states.alive[idxs] & (idxs != own_idx)
+        seen = nbr_alive & (dist <= vis_px)
+        audible = nbr_alive & (dist <= hear_px)
+        if r_hear > 0.0:
+            atten = jnp.where(audible, jnp.clip(1.0 - dist / hear_px, 0.0, 1.0), 0.0)
+        else:
+            atten = audible.astype(jnp.float32)
+        nbr_self_msg = obs.agents[:, self_msg_off:other_msg_off] * atten[:, None]
+        has_msg = jnp.max(jnp.abs(nbr_self_msg), axis=-1) > 1e-3
+        detectable = seen | (audible & has_msg)
+        agents = jnp.where(seen[:, None], obs.agents, 0.0)
+        agents = agents.at[:, 0].set(jnp.where(seen, obs.agents[:, 0], jnp.log(1e-4)))
+        agents = agents.at[:, 2].set(jnp.where(detectable, raw_dx, 0.0))
+        agents = agents.at[:, 3].set(jnp.where(detectable, raw_dy, 0.0))
+        agents = agents.at[:, self_msg_off:other_msg_off].set(nbr_self_msg)
+        return obs.replace(grid=grid, agents=agents), infos
+
+    agent.collect_obs = collect_with_ranges
+
+    if r_hear > 0.0:
+        act = agent.act
+
+        def act_with_hear_range(own_state, own_idx, world_state):
+            diff, hidden, reproduce, action, energy_cost, eat_gain = act(own_state, own_idx, world_state)
+            all_dx = (world_state.agent_states.pos_x - own_state.pos_x + half) % world_size - half
+            all_dy = (world_state.agent_states.pos_y - own_state.pos_y + half) % world_size - half
+            all_dist = jnp.hypot(all_dx, all_dy)
+            in_hear = world_state.agent_states.alive & (all_dist <= hear_px)
+            atten = jnp.where(in_hear, jnp.clip(1.0 - all_dist / hear_px, 0.0, 1.0), 0.0)
+            a = diff.agent_states
+            a = a.replace(other_message=a.other_message * atten[:, None])
+            return diff.replace(agent_states=a), hidden, reproduce, action, energy_cost, eat_gain
+
+        agent.act = act_with_hear_range
+
+
 def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
     """Wraps agent.act so living `growing` agents pay energy per active synapse and hidden neuron each step."""
-    from evolutionary_neural_networks.brains.hebbian import OUTPUT_LOGITS
+    from evolutionary_neural_networks.brains.growing import growing_n_outputs
 
     cost_syn = float(config.get("GROW_COST_SYNAPSE", 0.0))
     cost_neu = float(config.get("GROW_COST_NEURON", 0.0))
@@ -338,7 +420,7 @@ def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
         raise ValueError("GROW_COST_SYNAPSE and GROW_COST_NEURON must be 0 or more")
     if cost_syn == 0.0 and cost_neu == 0.0:
         return
-    n_out = len(OUTPUT_LOGITS)
+    n_out = growing_n_outputs(config)
     act = agent.act
 
     def act_with_size_cost(own_state, own_idx, world_state):
@@ -358,13 +440,14 @@ def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
 
 def growing_mutation_rules(agent, config: dict) -> None:
     """Wraps agent.mutate so `growing` children mutate via `mutate_growing` (keeping binary masks intact)."""
-    from evolutionary_neural_networks.brains.growing import mutate_growing
+    from evolutionary_neural_networks.brains.growing import growing_n_outputs, mutate_growing
 
     std = float(config["MUTATION_STD"])
     p_add_c = float(config.get("GROW_MUT_ADD_CONN", 0.25))
     p_del_c = float(config.get("GROW_MUT_DEL_CONN", 0.15))
     p_add_n = float(config.get("GROW_MUT_ADD_NEURON", 0.08))
     p_del_n = float(config.get("GROW_MUT_DEL_NEURON", 0.04))
+    n_out = growing_n_outputs(config)
     mutate = agent.mutate
 
     def mutate_with_growing(rng, parent_state):
@@ -379,6 +462,7 @@ def growing_mutation_rules(agent, config: dict) -> None:
             p_del_conn=p_del_c,
             p_add_neuron=p_add_n,
             p_del_neuron=p_del_n,
+            n_out=n_out,
         )
         params = {**child.genome_params["params"], "growing": g_child}
         return child.replace(genome_params={**child.genome_params, "params": params})
@@ -418,12 +502,18 @@ def build_world(
             start_on_land(world, config)
         if int(config.get("START_NEAR_FOOD", 0)) > 0:
             start_near_food(world, config)
+        if (
+            config.get("GROW_SOCIAL")
+            or int(config.get("VISION_RANGE", 0)) > 0
+            or float(config.get("HEAR_RANGE", 0.0)) > 0.0
+        ):
+            sensory_range_rules(world.agent, config)
         shares = shares or {"lstm": 1.0}  # the food-only action mask lives in MixedBrain
     if shares:
         factories = brain_factories()
         brains = {name: factories[name](config) for name in shares}
         if allowed_actions is None and food:
-            allowed_actions = FOOD_ONLY_ACTIONS
+            allowed_actions = SOCIAL_FOOD_ACTIONS if config.get("GROW_SOCIAL") else FOOD_ONLY_ACTIONS
         world.agent.network = MixedBrain(brains, shares, allowed_actions)
         keep_type_on_mutation(world.agent)
         if "growing" in shares:

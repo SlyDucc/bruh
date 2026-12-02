@@ -91,7 +91,7 @@ Every cooperative run and ablation must report five concrete numbers:
 
 ## Planned build order
 
-1. **Sensory and signaling inputs:** wire `obs.agents` neighbor/message inputs and `message_other` / `hit` outputs into `GrowingBrain` (zero-masked for old checkpoints).
+1. **Sensory and signaling inputs (in code, 2026-12-02):** wired `obs.agents` neighbour and message inputs (`GROW_SOCIAL`, `GROW_VIEW_AGENTS`, `GROW_MSG_CHANNELS`) and JaxLife message outputs (`message_other`, `self_message`, `other_message`) into `GrowingBrain` (`brains/growing.py`). Added `VISION_RANGE` grid masking, signed neighbour offsets, and distance-decayed `HEAR_RANGE` gating in `world/setup.py` (`sensory_range_rules`), plus multi-agent fast-path support (`num_alive`, `ACT_SLOTS = num_alive`, `Arena.run_group`) in `bench/arena.py`. All new keys default off; 32-seed `patch-v3` parity against `es-grow-patch3` stays exact (`935.8`, `rank0` `1,013.0`), and 3-agent fast path matches the slow path.
 2. **Clonal cooperative arena (`coop-v1`, Stage A):** 2 to 4 clones, `r_vis = 2`, `r_hear = 10`, ephemeral super-patches, `START_NEAR_FOOD`. Measure all five social metrics and run the matched-input social-brain control.
 3. **Physical predator arena (`pred-v1`, Stage A then Stage B):** add `hit`-based predators on top of `coop-v1`, then test mixed-genome Stage B groups for free-rider resistance.
 4. **Sexual crossover in ES, then open world:** add neuron-atomic crossover to `es/search.py` and check that it beats mutation-only. Then port local pair mating to a large-population open world.

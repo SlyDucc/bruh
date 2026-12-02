@@ -225,6 +225,7 @@ SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used f
 # `forager` goes last so JAX's PRNG split gives earlier brains the exact same keys as before.
 REFERENCE_BRAINS = ("random", "still", "greedy", "forager")
 ARENA_ACTIONS = ("x_move", "y_move", "eat")
+SOCIAL_ARENA_ACTIONS = (*ARENA_ACTIONS, "message_other", "self_message", "other_message")
 
 
 def food_spawned(config: dict, steps: int) -> float:
@@ -238,24 +239,38 @@ def food_spawned(config: dict, steps: int) -> float:
     return edible * float(config["FOOD_AMOUNT"])
 
 
-def arena_config(source_config: dict, benchmark: str = BENCHMARK) -> dict:
-    """The source world's config with the arena map and food, room for the viewed agents, and no spawning."""
+def arena_config(source_config: dict, benchmark: str = BENCHMARK, *, num_alive: int = 1) -> dict:
+    """The source world's config with the arena map and food, room for the viewed agents, and no spawning.
+
+    `num_alive` sets both the number of living agents in the arena and `ACT_SLOTS` on the fast path (patch 0004),
+    so multi-agent arenas (`num_alive > 1`) never silently drop active slots.
+    """
     if benchmark not in BENCHMARKS:
         raise ValueError(f"unknown benchmark {benchmark!r}; known: {sorted(BENCHMARKS)}")
     if "FOOD_AMOUNT" not in source_config:
         raise ValueError(f"{benchmark} needs agents from the food world")
+    if num_alive < 1:
+        raise ValueError(f"num_alive must be at least 1, not {num_alive}")
     config = dict(source_config)
     config["FOOD_CUE_RANDOM"] = False
     config["START_NEAR_FOOD"] = 0
     config.update(BENCHMARKS[benchmark])
-    config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + 1  # one agent under test + empty viewed slots
-    config["MIN_AGENTS"] = 0  # no random agents appear when the agent dies
-    # Fast path (patch 0004): requires <= 1 living agent, MIN_AGENTS == 0, and reproduce masked off (ARENA_ACTIONS).
-    # Note: metrics["actions/*"] omits dead slots (unused here), and NO_BIRTHS keeps dead slots in fixed order
-    # instead of reversing each step (only affects MLP/LSTM obs.agents if two dead slots are equidistant).
-    config["ACT_SLOTS"] = 1
+    config["NUM_AGENTS"] = config["AGENT_NUM_VIEW_AGENTS"] + num_alive
+    config["MIN_AGENTS"] = 0  # no random agents appear when agents die
+    # Fast path (patch 0004): requires <= ACT_SLOTS living agents, MIN_AGENTS == 0, and reproduce masked off.
+    # Setting ACT_SLOTS = num_alive keeps the fast path exact for both solo (1) and cooperative (> 1) arenas.
+    config["ACT_SLOTS"] = num_alive
     config["NO_BIRTHS"] = True
     return config
+
+
+@dataclasses.dataclass
+class GroupArenaResult:
+    """Per-agent results for multi-agent arenas (`num_alive >= 1`), shape `(groups * seeds, num_alive)`."""
+
+    food: np.ndarray  # food eaten per agent slot 0..num_alive-1
+    steps_alive: np.ndarray
+    final_energy: np.ndarray
 
 
 @dataclasses.dataclass
@@ -271,17 +286,28 @@ class ArenaResult:
 
 class Arena:
     def __init__(
-        self, source_config: dict, source_types: tuple[str, ...], steps: int = STEPS, benchmark: str = BENCHMARK
+        self,
+        source_config: dict,
+        source_types: tuple[str, ...],
+        steps: int = STEPS,
+        benchmark: str = BENCHMARK,
+        *,
+        num_alive: int = 1,
     ):
         self.benchmark = benchmark
-        self.config = arena_config(source_config, benchmark)
+        self.num_alive = num_alive
+        self.config = (
+            arena_config(source_config, benchmark)
+            if num_alive == 1
+            else arena_config(source_config, benchmark, num_alive=num_alive)
+        )
         self.steps = steps
         self.names = tuple(source_types) + tuple(r for r in REFERENCE_BRAINS if r not in source_types)
-        self.world = build_world(
-            self.config, food=True, shares=dict.fromkeys(self.names, 1.0), allowed_actions=ARENA_ACTIONS
-        )
+        actions = SOCIAL_ARENA_ACTIONS if self.config.get("GROW_SOCIAL") else ARENA_ACTIONS
+        self.world = build_world(self.config, food=True, shares=dict.fromkeys(self.names, 1.0), allowed_actions=actions)
         self.net = self.world.agent.network
         self._run = jax.jit(jax.vmap(self._run_one))
+        self._run_grp = jax.jit(jax.vmap(self._run_group))
 
     def template(self, rng) -> dict:
         """A complete genome with freshly initialized parameters for every brain type."""
@@ -329,3 +355,59 @@ class Arena:
             outs.append([np.asarray(r)[: len(part)] for r in res])
         cols = [np.concatenate([o[i] for o in outs]).astype(np.float64) for i in range(5)]
         return ArenaResult(*cols)
+
+    def _run_group(self, group_genomes, key):
+        """Runs `self.num_alive` living agents together (`group_genomes` has leading axis `num_alive`)."""
+        ws = self.world.initialize(key)
+        a = ws.agent_states
+        n = a.alive.shape[0]
+        k = self.num_alive
+        alive = jnp.arange(n) < k
+        # Place the k group genomes in slots 0..k-1 and pad remaining dead slots with slot 0's shape/values.
+        idx = jnp.minimum(jnp.arange(n), k - 1)
+        gp = jax.tree.map(lambda x: x[idx], group_genomes)
+        a = a.replace(
+            alive=alive,
+            energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0),
+            genome_params=gp,
+        )
+        ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
+        no_births = bool(self.config.get("NO_BIRTHS", False))
+        init_ids = ws.agent_states.id[:k]
+
+        def body(ws, _):
+            if no_births:
+                ws, metrics = self.world.step(ws, None)
+                s = ws.agent_states
+                return ws, (metrics["eat_gain"][:k], s.alive[:k].astype(jnp.float32), s.energy[:k] * s.alive[:k])
+            # Slow path (NO_BIRTHS=False) sorts and reverses agent slots each step; track each agent via its id.
+            pre_idx = jnp.argmax(jnp.all(ws.agent_states.id[:, None, :] == init_ids[None, :, :], axis=-1), axis=0)
+            ws, metrics = self.world.step(ws, None)
+            s = ws.agent_states
+            post_idx = jnp.argmax(jnp.all(s.id[:, None, :] == init_ids[None, :, :], axis=-1), axis=0)
+            return ws, (
+                metrics["eat_gain"][pre_idx],
+                s.alive[post_idx].astype(jnp.float32),
+                s.energy[post_idx] * s.alive[post_idx],
+            )
+
+        _, (food, alive_t, energy_t) = jax.lax.scan(body, ws, None, self.steps)
+        return food.sum(axis=0), alive_t.sum(axis=0), energy_t[-1]
+
+    def run_group(self, groups: list[list[dict]], seeds: list[int], batch: int = 64) -> GroupArenaResult:
+        """Runs each group of `num_alive` genomes on every seed; ordered group-major, shape `(G * S, num_alive)`."""
+        for grp in groups:
+            if len(grp) != self.num_alive:
+                raise ValueError(f"each group must have {self.num_alive} genomes, got {len(grp)}")
+        stacked = [jax.tree.map(lambda *xs: jnp.stack(xs), *grp) for grp in groups]
+        jobs = [(g, s) for g in range(len(stacked)) for s in seeds]
+        outs = []
+        for start in range(0, len(jobs), batch):
+            part = jobs[start : start + batch]
+            padded = part + [part[-1]] * (batch - len(part))
+            g_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *(stacked[g] for g, _ in padded))
+            keys = jnp.stack([jax.random.PRNGKey(SEED_OFFSET + s) for _, s in padded])
+            res = jax.device_get(self._run_grp(g_batch, keys))
+            outs.append([np.asarray(r)[: len(part)] for r in res])
+        cols = [np.concatenate([o[i] for o in outs], axis=0).astype(np.float64) for i in range(3)]
+        return GroupArenaResult(*cols)

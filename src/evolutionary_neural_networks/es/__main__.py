@@ -193,8 +193,9 @@ def main(argv=None) -> int:
     from evolutionary_neural_networks import snapshot
     from evolutionary_neural_networks.bench.arena import BENCHMARKS, SEED_OFFSET, food_spawned
     from evolutionary_neural_networks.bench.score import Scorer
+    from evolutionary_neural_networks.brains.growing import growing_n_outputs
     from evolutionary_neural_networks.brains.growing import learning_off as growing_learning_off
-    from evolutionary_neural_networks.brains.growing import network_size as growing_size
+    from evolutionary_neural_networks.brains.growing import network_size as _growing_size
     from evolutionary_neural_networks.brains.hebbian import learning_off as hebbian_learning_off
     from evolutionary_neural_networks.es.search import (
         VAL_SEED_START,
@@ -218,6 +219,11 @@ def main(argv=None) -> int:
     for k, v in grow_overrides.items():
         if v is not None:
             config[k] = v
+    growing_n_out = growing_n_outputs(config) if args.brain == "growing" else 4
+
+    def growing_size(params):
+        return _growing_size(params, n_out=growing_n_out)
+
     if args.mut_std is None:
         args.mut_std = float(config["MUTATION_STD"])
     benchmarks = tuple(b.strip() for b in args.benchmark.split(",") if b.strip())

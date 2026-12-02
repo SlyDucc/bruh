@@ -30,6 +30,7 @@ ACTION_FIELDS = (
 )
 
 FOOD_ONLY_ACTIONS = ("x_move", "y_move", "eat", "reproduce")
+SOCIAL_FOOD_ACTIONS = (*FOOD_ONLY_ACTIONS, "message_other", "self_message", "other_message")
 
 
 def mask_actions(action, allowed: tuple[str, ...]):

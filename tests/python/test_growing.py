@@ -437,3 +437,231 @@ def test_stage4_mixed_arena_and_held_out_es_cli(tmp_path) -> None:
     assert last["held_out_benchmark"] == "cue-rand-v1"
     assert "held_out_food_top" in last and "held_out_food_top_learning_off" in last
     assert "conns_top_mean" in last and "hidden_top_mean" in last
+
+
+def test_adr5_step1_social_io_shapes_mutation_and_message_delivery() -> None:
+    """GROW_SOCIAL wires obs.agents neighbour/message inputs and JaxLife message outputs with exact M(t) cost."""
+    from evolutionary_neural_networks.brains.growing import growing_n_inputs, growing_n_outputs
+
+    cfg = food_world_config(
+        food={
+            "GROW_HIDDEN_MAX": 6,
+            "GROW_INIT_CONNS": 4,
+            "GROW_SOCIAL": True,
+            "GROW_VIEW_AGENTS": 2,
+            "GROW_MSG_CHANNELS": 2,
+            "MESSAGE_COST": 0.2,
+        },
+        map_size=16,
+        num_agents=16,
+    )
+    assert growing_n_inputs(cfg) == 83 + 2 + 2 * 6
+    assert growing_n_outputs(cfg) == 4 + 1 + 2 + 2
+    brain = GrowingBrain(cfg)
+    c0 = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    g = brain.init(jax.random.PRNGKey(1), c0, None)
+    assert g["conn_mask"].shape == (15, 97 + 15)
+    assert float(network_size(g, n_out=9)[0]) == 4.0 and float(network_size(g, n_out=9)[1]) == 0.0
+
+    g_mut = mutate_growing(
+        jax.random.PRNGKey(2), g, 0.05, p_add_conn=1.0, p_del_conn=0.0, p_add_neuron=1.0, p_del_neuron=0.0, n_out=9
+    )
+    conns, hid = network_size(g_mut, n_out=9)
+    assert float(hid) == 1.0 and float(conns) == 6.0  # +1 add_conn, +1 net from split
+    assert np.all(np.asarray(g_mut["node_mask"])[6:] == 1.0)
+
+    # Wire two living agents in a social world: agent 0 broadcasts self_message & sends other_message to agent 1.
+    world = build_world(cfg, food=True, shares={"growing": 1.0})
+    ws = world.initialize(jax.random.PRNGKey(0))
+    n = ws.agent_states.alive.shape[0]
+    alive = jnp.arange(n) < 2
+    cell = float(cfg["CELL_SIZE"])
+    pos_x = ws.agent_states.pos_x.at[0].set(4.5 * cell).at[1].set(6.5 * cell)
+    pos_y = ws.agent_states.pos_y.at[0].set(4.5 * cell).at[1].set(4.5 * cell)
+    # Bias input index 82 drives outputs: message_other (out 4), self_msg[0] (out 5), other_msg[0] (out 7).
+    gp = jax.tree.map(lambda x: x, ws.agent_states.genome_params)
+    g_p = gp["params"]["growing"]
+    cm = jnp.zeros_like(g_p["conn_mask"])
+    w0 = jnp.zeros_like(g_p["w0"])
+    cm = cm.at[0, 6 + 4, 82].set(1.0).at[0, 6 + 5, 82].set(1.0).at[0, 6 + 7, 82].set(1.0)
+    w0 = w0.at[0, 6 + 4, 82].set(2.0).at[0, 6 + 5, 82].set(2.0).at[0, 6 + 7, 82].set(2.0)
+    g_p = {
+        **g_p,
+        "conn_mask": cm,
+        "w0": w0,
+        "log_noise": jnp.full_like(g_p["log_noise"], -jnp.inf),
+        "log_eta": jnp.full_like(g_p["log_eta"], -jnp.inf),
+    }
+    gp = {**gp, "params": {**gp["params"], "growing": g_p}}
+    ws = ws.replace(
+        terrain=ws.terrain.replace(energy_amt=jnp.zeros_like(ws.terrain.energy_amt)),
+        agent_states=ws.agent_states.replace(
+            alive=alive,
+            energy=jnp.where(alive, 32.0, 0.0),
+            pos_x=pos_x,
+            pos_y=pos_y,
+            genome_params=gp,
+        ),
+    )
+    e0_before = float(ws.agent_states.energy[0])
+    ws1, _ = world.step(ws, None)
+    # Find the two living slots after world.step (which sorts living agents by energy DESC).
+    living = np.flatnonzero(np.asarray(ws1.agent_states.alive))
+    assert len(living) == 2
+    # Check exact energy cost match (including MESSAGE_COST * message_other) for the sender slot.
+    sender = int(living[np.argmin(np.asarray(ws1.agent_states.pos_x)[living])])
+    receiver = int(living[np.argmax(np.asarray(ws1.agent_states.pos_x)[living])])
+    e_drop = e0_before - float(ws1.agent_states.energy[sender])
+    predicted_cost = float(ws1.agent_states.hidden_state_params["growing"]["last_cost"][sender])
+    assert e_drop == pytest.approx(predicted_cost, abs=1e-4)
+
+    # Receiver observes sender's other_message in own inbox (inputs[83]) and signed dx < 0 + self_message in nbr slot 0.
+    rec_state = jax.tree.map(lambda x: x[receiver], ws1.agent_states)
+    obs_rec, _ = world.agent.collect_obs(rec_state, receiver, ws1)
+    x_rec = np.asarray(brain.inputs(obs_rec))
+    assert x_rec[83] > 0.5  # received other_message[0]
+    assert x_rec[85] < -0.1  # signed dx < 0 (sender is 2 cells to the left of receiver)
+    assert x_rec[87] == pytest.approx(1.0)  # present == 1
+    assert x_rec[89] > 0.5  # sender's broadcast self_message[0]
+
+
+def test_adr5_step1_vision_mask_and_hearing_range() -> None:
+    """VISION_RANGE masks outer 9x9 grid cells; HEAR_RANGE gates calls beyond vision and zeroes distant calls."""
+    from evolutionary_neural_networks.brains.reference import food_grid
+
+    cfg = food_world_config(
+        food={
+            "GROW_HIDDEN_MAX": 4,
+            "GROW_SOCIAL": True,
+            "GROW_VIEW_AGENTS": 2,
+            "GROW_MSG_CHANNELS": 2,
+            "VISION_RANGE": 2,
+            "HEAR_RANGE": 6.0,
+        },
+        map_size=32,
+        num_agents=16,
+    )
+    world = build_world(cfg, food=True, shares={"growing": 1.0})
+    ws = world.initialize(jax.random.PRNGKey(0))
+    cell = float(cfg["CELL_SIZE"])
+    n = ws.agent_states.alive.shape[0]
+    alive = jnp.arange(n) < 2
+    # Place agent 0 at cell (10, 10); put food at (11, 10) [inside r_vis=2] and (13, 10) [outside r_vis=2].
+    energy_amt = jnp.zeros_like(ws.terrain.energy_amt).at[11, 10].set(32.0).at[13, 10].set(32.0)
+    brain = GrowingBrain(cfg)
+
+    def _obs_at(nbr_dx_cells: float, nbr_self_msg: float):
+        px = ws.agent_states.pos_x.at[0].set(10.5 * cell).at[1].set((10.5 + nbr_dx_cells) * cell)
+        py = ws.agent_states.pos_y.at[0].set(10.5 * cell).at[1].set(10.5 * cell)
+        sm = jnp.zeros_like(ws.agent_states.self_message).at[1, 0].set(nbr_self_msg)
+        ws_t = ws.replace(
+            terrain=ws.terrain.replace(energy_amt=energy_amt),
+            agent_states=ws.agent_states.replace(
+                alive=alive, energy=jnp.where(alive, 32.0, 0.0), pos_x=px, pos_y=py, self_message=sm
+            ),
+        )
+        a0 = jax.tree.map(lambda x: x[0], ws_t.agent_states)
+        obs, _ = world.agent.collect_obs(a0, 0, ws_t)
+        return obs, np.asarray(brain.inputs(obs))
+
+    # 1. Vision mask: sees food at dx=+1, zeroes food at dx=+3 while keeping 9x9 shape.
+    obs, x_silent_mid = _obs_at(4.0, 0.0)
+    fg = np.asarray(food_grid(obs, cfg))
+    assert fg.shape == (9, 9) and fg[4, 5] == pytest.approx(32.0) and fg[4, 7] == 0.0
+    # 2. Silent neighbour at 4 cells (outside r_vis=2, inside r_hear=6): invisible and silent -> present == 0.
+    assert x_silent_mid[87] == 0.0 and x_silent_mid[85] == 0.0 and x_silent_mid[88] == 0.0
+    # 3. Calling neighbour at 4 cells: audible! present == 1, signed dx > 0, energy == 0, attenuated msg == 1 - 4/6.
+    _, x_call_mid = _obs_at(4.0, 1.0)
+    assert x_call_mid[87] == pytest.approx(1.0)
+    assert x_call_mid[85] > 0.5 and x_call_mid[88] == 0.0
+    assert x_call_mid[89] == pytest.approx(1.0 - 4.0 / 6.0, abs=1e-4)
+    # 4. Calling neighbour at 8 cells (beyond r_hear=6): completely silent and invisible.
+    _, x_call_far = _obs_at(8.0, 1.0)
+    assert x_call_far[87] == 0.0 and x_call_far[85] == 0.0 and x_call_far[89] == 0.0
+
+
+def test_adr5_step1_multi_alive_arena_fast_path_matches_slow_path(monkeypatch) -> None:
+    """Arena with num_alive > 1 sets ACT_SLOTS = num_alive and matches the slow path (ACT_SLOTS=0, NO_BIRTHS=False)."""
+    from evolutionary_neural_networks.bench import arena as arena_module
+
+    cfg = food_world_config(
+        food={
+            "GROW_HIDDEN_MAX": 4,
+            "GROW_INIT_CONNS": 6,
+            "GROW_SOCIAL": True,
+            "VISION_RANGE": 2,
+            "HEAR_RANGE": 8.0,
+        },
+        map_size=32,
+        num_agents=16,
+    )
+    assert arena_module.arena_config(cfg, "patch-v3", num_alive=3)["ACT_SLOTS"] == 3
+    assert arena_module.arena_config(cfg, "patch-v3", num_alive=3)["NUM_AGENTS"] == cfg["AGENT_NUM_VIEW_AGENTS"] + 3
+    with pytest.raises(ValueError, match="num_alive"):
+        arena_module.arena_config(cfg, "patch-v3", num_alive=0)
+
+    def _run(fast: bool):
+        if not fast:
+            orig = arena_module.arena_config
+            monkeypatch.setattr(
+                arena_module,
+                "arena_config",
+                lambda c, b="food-v1", *, num_alive=1: {
+                    **orig(c, b, num_alive=num_alive),
+                    "ACT_SLOTS": 0,
+                    "NO_BIRTHS": False,
+                },
+            )
+        ar = arena_module.Arena(cfg, ("growing",), steps=40, benchmark="patch-v3", num_alive=3)
+        monkeypatch.undo()
+        gs = [ar.genome("growing", ar.template(jax.random.PRNGKey(k))) for k in range(3)]
+        return ar.run_group([gs], seeds=[0, 1], batch=2)
+
+    fast_res, slow_res = _run(True), _run(False)
+    assert fast_res.food.shape == (2, 3)
+    np.testing.assert_allclose(fast_res.food, slow_res.food, rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(fast_res.steps_alive, slow_res.steps_alive, rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(fast_res.final_energy, slow_res.final_energy, rtol=1e-5, atol=1e-5)
+
+
+def test_adr5_step1_default_off_exact_parity_including_es_grow_patch3() -> None:
+    """With GROW_SOCIAL=False / VISION_RANGE=0 / HEAR_RANGE=0, existing growing genomes score identically."""
+    from pathlib import Path
+
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.bench.arena import Arena
+
+    # 1. Self-contained parity: config without new keys vs explicit default-off keys gives bit-for-bit same food.
+    base_cfg = {
+        k: v
+        for k, v in _cfg(map_size=32, GROW_HIDDEN_MAX=4).items()
+        if k not in ("GROW_SOCIAL", "VISION_RANGE", "HEAR_RANGE")
+    }
+    off_cfg = {**base_cfg, "GROW_SOCIAL": False, "VISION_RANGE": 0, "HEAR_RANGE": 0.0}
+    a1 = Arena(base_cfg, ("growing",), steps=60, benchmark="patch-v3")
+    a2 = Arena(off_cfg, ("growing",), steps=60, benchmark="patch-v3")
+    g1 = a1.genome("growing", a1.template(jax.random.PRNGKey(7)))
+    g2 = a2.genome("growing", a2.template(jax.random.PRNGKey(7)))
+    r1 = a1.run([g1], seeds=[0, 1], batch=2)
+    r2 = a2.run([g2], seeds=[0, 1], batch=2)
+    np.testing.assert_array_equal(r1.food, r2.food)
+    np.testing.assert_array_equal(r1.steps_alive, r2.steps_alive)
+
+    # 2. Recorded es-grow-patch3 checkpoint parity on patch-v3 (when local runs/ is present).
+    ckpt = Path("runs/es-grow-patch3-20261201-2308/genomes-best.npz")
+    if ckpt.exists():
+        data = snapshot.load_genomes(ckpt)
+        gp0 = jax.tree.map(lambda a: jnp.asarray(a[0]), data["genome_params"]["params"]["growing"])
+        ar = Arena(data["config"], ("growing",), steps=400, benchmark="patch-v3")
+        g = ar.genome("growing", ar.template(jax.random.PRNGKey(0)), {"growing": gp0})
+        res = ar.run([g], seeds=[0, 1, 2, 3], batch=4)
+        ar_off = Arena(
+            {**data["config"], "GROW_SOCIAL": False, "VISION_RANGE": 0, "HEAR_RANGE": 0.0},
+            ("growing",),
+            steps=400,
+            benchmark="patch-v3",
+        )
+        g_off = ar_off.genome("growing", ar_off.template(jax.random.PRNGKey(0)), {"growing": gp0})
+        res_off = ar_off.run([g_off], seeds=[0, 1, 2, 3], batch=4)
+        np.testing.assert_array_equal(res.food, res_off.food)
+        assert float(res.food.mean()) > 500.0  # strong evolved forager intact

@@ -36,12 +36,13 @@ def mutate(rng, params, std: float):
 def mutator(brain: str, config: dict):
     """Brain-specific `(rng, params, std) -> params` mutation hook (keeps masks intact for `growing`)."""
     if brain == "growing":
-        from evolutionary_neural_networks.brains.growing import mutate_growing
+        from evolutionary_neural_networks.brains.growing import growing_n_outputs, mutate_growing
 
         p_add_c = float(config.get("GROW_MUT_ADD_CONN", 0.25))
         p_del_c = float(config.get("GROW_MUT_DEL_CONN", 0.15))
         p_add_n = float(config.get("GROW_MUT_ADD_NEURON", 0.08))
         p_del_n = float(config.get("GROW_MUT_DEL_NEURON", 0.04))
+        n_out = growing_n_outputs(config)
 
         def _mut(rng, params, std: float):
             return mutate_growing(
@@ -52,6 +53,7 @@ def mutator(brain: str, config: dict):
                 p_del_conn=p_del_c,
                 p_add_neuron=p_add_n,
                 p_del_neuron=p_del_n,
+                n_out=n_out,
             )
 
         return _mut
@@ -72,7 +74,9 @@ def _rank_population(rng_tie, fitness: np.ndarray, elites: int) -> np.ndarray:
     return np.lexsort((rand_tie, prior_rank, is_non_elite, -fitness))
 
 
-def select_elites(order: np.ndarray, params, elites: int, reserve: int = 0, brain: str = "") -> np.ndarray:
+def select_elites(
+    order: np.ndarray, params, elites: int, reserve: int = 0, brain: str = "", n_out: int = 4
+) -> np.ndarray:
     """Reorders fitness-ranked `order` so the first `elites` entries are the selected parents.
 
     Light NEAT speciation (`brain == "growing"` and `reserve > 0`): keeps the top `elites - reserve` genomes by
@@ -84,7 +88,7 @@ def select_elites(order: np.ndarray, params, elites: int, reserve: int = 0, brai
         return order
     from evolutionary_neural_networks.brains.growing import network_size
 
-    conns, hidden = network_size(params)
+    conns, hidden = network_size(params, n_out=n_out)
     conns_np = np.asarray(conns, dtype=np.int32)
     hidden_np = np.asarray(hidden, dtype=np.int32)
     sigs = [(int(hidden_np[i]), int(conns_np[i]) // 4) for i in range(len(order))]
@@ -155,6 +159,12 @@ class ArenaSearch:
         self.template = self._arena.template(jax.random.PRNGKey(0))
         self.batch = batch
         self.mutate_fn = mutator(brain, self._arena.config)
+        if brain == "growing":
+            from evolutionary_neural_networks.brains.growing import growing_n_outputs
+
+            self._n_out = growing_n_outputs(self._arena.config)
+        else:
+            self._n_out = 4
         brain_type = jnp.int32(self._arena.names.index(brain))
         others = {k: v for k, v in self.template["params"].items() if k != brain}
 
@@ -193,7 +203,7 @@ class ArenaSearch:
         fitness = self.food(params, seeds).mean(axis=1)
         rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
         order = _rank_population(rng_tie, fitness, elites)
-        order = select_elites(order, params, elites, reserve=reserve, brain=self.brain)
+        order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
         best = take(params, jnp.asarray(order[:elites]))
         parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)
         kids = jax.vmap(self.mutate_fn, in_axes=(0, 0, None))(
@@ -225,6 +235,7 @@ class MultiArenaSearch:
         first = self.searches[self.benchmarks[0]]
         self.template = first.template
         self.mutate_fn = first.mutate_fn
+        self._n_out = first._n_out
 
     def fresh(self, rng, n: int):
         return self.searches[self.benchmarks[0]].fresh(rng, n)
@@ -254,7 +265,7 @@ class MultiArenaSearch:
         fitness = np.mean(shares, axis=0)
         rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
         order = _rank_population(rng_tie, fitness, elites)
-        order = select_elites(order, params, elites, reserve=reserve, brain=self.brain)
+        order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
         best = take(params, jnp.asarray(order[:elites]))
         parents = jax.random.randint(rng_pick, (n - elites,), 0, elites)
         kids = jax.vmap(self.mutate_fn, in_axes=(0, 0, None))(

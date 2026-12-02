@@ -56,6 +56,65 @@ from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS, cue_gr
 NEW_CONN_STD = 0.05  # tiny starting weight when an add-connection mutation activates a synapse
 DEFAULT_HIDDEN_MAX = 64
 DEFAULT_INIT_CONNS = 8
+DEFAULT_VIEW_AGENTS = 2
+DEFAULT_MSG_CHANNELS = 2
+MESSAGE_OTHER_LOGIT = 6  # logits_to_actions index for message_other (vendor/jaxlife/src/agent_brains/brain.py)
+
+
+def social_enabled(config: dict) -> bool:
+    """Whether ADR 0005 neighbour/message I/O is enabled on `GrowingBrain`."""
+    return bool(config.get("GROW_SOCIAL", False))
+
+
+def growing_view_agents(config: dict) -> int:
+    """Number of nearest neighbours read from `obs.agents` when `GROW_SOCIAL` is enabled."""
+    k = int(config.get("GROW_VIEW_AGENTS", DEFAULT_VIEW_AGENTS))
+    if k < 0:
+        raise ValueError(f"GROW_VIEW_AGENTS must be 0 or more, not {k}")
+    return min(k, int(config["AGENT_NUM_VIEW_AGENTS"]))
+
+
+def growing_msg_channels(config: dict) -> int:
+    """Number of message channels (prefix of MESSAGE_SIZE) used when `GROW_SOCIAL` is enabled."""
+    c = int(config.get("GROW_MSG_CHANNELS", DEFAULT_MSG_CHANNELS))
+    msg_size = int(config["MESSAGE_SIZE"])
+    if not 1 <= c <= msg_size:
+        raise ValueError(f"GROW_MSG_CHANNELS must be from 1 to MESSAGE_SIZE ({msg_size}), not {c}")
+    return c
+
+
+def growing_output_logits(config: dict) -> tuple[int, ...]:
+    """Action logit indices driven by `GrowingBrain` outputs.
+
+    With GROW_SOCIAL False (default), returns OUTPUT_LOGITS (x_move, y_move, eat, reproduce).
+    With GROW_SOCIAL True, appends JaxLife's message_other (6), self_message[:C], and other_message[:C].
+    """
+    if not social_enabled(config):
+        return OUTPUT_LOGITS
+    c = growing_msg_channels(config)
+    msg_size = int(config["MESSAGE_SIZE"])
+    self_start = MESSAGE_OTHER_LOGIT + 1
+    other_start = self_start + msg_size
+    return (
+        *OUTPUT_LOGITS,
+        MESSAGE_OTHER_LOGIT,
+        *range(self_start, self_start + c),
+        *range(other_start, other_start + c),
+    )
+
+
+def growing_n_outputs(config: dict) -> int:
+    return len(growing_output_logits(config))
+
+
+def growing_n_inputs(config: dict) -> int:
+    """Input count for `GrowingBrain`: 83 base inputs, plus own received messages and K nearest neighbours."""
+    base = n_inputs(config)
+    if not social_enabled(config):
+        return base
+    k = growing_view_agents(config)
+    c = growing_msg_channels(config)
+    return base + c + k * (4 + c)
 
 
 def _valid_pair_mask(node_mask: jnp.ndarray, n_in: int) -> jnp.ndarray:
@@ -90,9 +149,9 @@ def upgrade_genome(params: dict) -> dict:
     return out
 
 
-def network_size(params: dict) -> tuple[jnp.ndarray, jnp.ndarray]:
+def network_size(params: dict, n_out: int = len(OUTPUT_LOGITS)) -> tuple[jnp.ndarray, jnp.ndarray]:
     """(active_connections, active_hidden_neurons) for a single genome or a batch (leading axis)."""
-    h_max = params["node_mask"].shape[-1] - len(OUTPUT_LOGITS)
+    h_max = params["node_mask"].shape[-1] - n_out
     n_in = params["conn_mask"].shape[-1] - params["node_mask"].shape[-1]
     node = (params["node_mask"] > 0.5).astype(jnp.float32)
     src = jnp.concatenate([jnp.ones((*node.shape[:-1], n_in), jnp.float32), node], axis=-1)
@@ -102,9 +161,9 @@ def network_size(params: dict) -> tuple[jnp.ndarray, jnp.ndarray]:
     return conns, hidden
 
 
-def enforce_masks(params: dict) -> dict:
+def enforce_masks(params: dict, n_out: int = len(OUTPUT_LOGITS)) -> dict:
     """Projects `node_mask` and `conn_mask` to valid binary `{0, 1}` masks with outputs active."""
-    h_max = params["node_mask"].shape[-1] - len(OUTPUT_LOGITS)
+    h_max = params["node_mask"].shape[-1] - n_out
     n_in = params["conn_mask"].shape[-1] - params["node_mask"].shape[-1]
     node = (params["node_mask"] > 0.5).astype(jnp.float32)
     node = node.at[..., h_max:].set(1.0)
@@ -152,7 +211,7 @@ def _del_connection(rng, params: dict, p_del: float) -> dict:
     return {**params, "conn_mask": conn_new, "w0": w0_new}
 
 
-def _add_neuron(rng, params: dict, p_add: float) -> dict:
+def _add_neuron(rng, params: dict, p_add: float, n_out: int = len(OUTPUT_LOGITS)) -> dict:
     """With probability `p_add`, splits a random active connection A->B into A->h_new->B (function-preserving)."""
     k_do, k_pick = jax.random.split(rng, 2)
     node = params["node_mask"]
@@ -160,7 +219,7 @@ def _add_neuron(rng, params: dict, p_add: float) -> dict:
     w0 = params["w0"]
     m, n_nodes = conn.shape
     n_in = n_nodes - m
-    h_max = m - len(OUTPUT_LOGITS)
+    h_max = m - n_out
     if h_max <= 0:
         return params
     free = node[:h_max] < 0.5
@@ -195,7 +254,7 @@ def _add_neuron(rng, params: dict, p_add: float) -> dict:
     }
 
 
-def _del_neuron(rng, params: dict, p_del: float) -> dict:
+def _del_neuron(rng, params: dict, p_del: float, n_out: int = len(OUTPUT_LOGITS)) -> dict:
     """With probability `p_del`, removes a random active hidden neuron and its incident connections."""
     k_do, k_pick = jax.random.split(rng, 2)
     node = params["node_mask"]
@@ -203,7 +262,7 @@ def _del_neuron(rng, params: dict, p_del: float) -> dict:
     w0 = params["w0"]
     m, n_nodes = conn.shape
     n_in = n_nodes - m
-    h_max = m - len(OUTPUT_LOGITS)
+    h_max = m - n_out
     if h_max <= 0:
         return params
     act_h = node[:h_max] > 0.5
@@ -230,6 +289,7 @@ def mutate_growing(
     p_del_conn: float = 0.15,
     p_add_neuron: float = 0.08,
     p_del_neuron: float = 0.04,
+    n_out: int = len(OUTPUT_LOGITS),
 ) -> dict:
     """Mutates a single `growing` genome: continuous Gaussian noise plus structural connection/neuron mutations.
 
@@ -243,11 +303,11 @@ def mutate_growing(
     keys = jax.random.split(k_cont, len(leaves))
     noisy = [x + jax.random.normal(k, x.shape) * std for x, k in zip(leaves, keys, strict=True)]
     out = {**jax.tree.unflatten(treedef, noisy), "conn_mask": params["conn_mask"], "node_mask": params["node_mask"]}
-    out = enforce_masks(out)
+    out = enforce_masks(out, n_out=n_out)
     out = _add_connection(k_add_c, out, p_add_conn)
     out = _del_connection(k_del_c, out, p_del_conn)
-    out = _add_neuron(k_add_n, out, p_add_neuron)
-    out = _del_neuron(k_del_n, out, p_del_neuron)
+    out = _add_neuron(k_add_n, out, p_add_neuron, n_out=n_out)
+    out = _del_neuron(k_del_n, out, p_del_neuron, n_out=n_out)
     # Keep inactive weights at 0 so newly activated connections always start fresh.
     out = {**out, "w0": out["w0"] * out["conn_mask"]}
     return out
@@ -258,15 +318,26 @@ class GrowingBrain:
 
     def __init__(self, config: dict):
         self.config = config
-        self.n_in = n_inputs(config)
+        self.social = social_enabled(config)
+        self.n_in = growing_n_inputs(config)
+        self.out_logits = growing_output_logits(config)
         self.h_max = int(config.get("GROW_HIDDEN_MAX", DEFAULT_HIDDEN_MAX))
-        self.n_out = len(OUTPUT_LOGITS)
+        self.n_out = len(self.out_logits)
         self.m = self.h_max + self.n_out
         self.n_nodes = self.n_in + self.m
         self.init_conns = int(config.get("GROW_INIT_CONNS", DEFAULT_INIT_CONNS))
         self.food_max = float(config.get("FOOD_MAX_PER_CELL", 64.0))
         self.cost_synapse = float(config.get("GROW_COST_SYNAPSE", 0.0))
         self.cost_neuron = float(config.get("GROW_COST_NEURON", 0.0))
+        if self.social:
+            self.view_agents = growing_view_agents(config)
+            self.msg_channels = growing_msg_channels(config)
+            self.self_msg_off = 4 + int(config["ACTION_REP_SIZE"]) + int(config["ID_SIZE"])
+            self.other_msg_off = self.self_msg_off + int(config["MESSAGE_SIZE"])
+            r_vis = int(config.get("VISION_RANGE", 0))
+            r_hear = float(config.get("HEAR_RANGE", 0.0))
+            r_base = float(config["TERRAIN_VIEW_RANGE"])
+            self.pos_norm_px = max(r_hear, float(r_vis) if r_vis > 0 else r_base, r_base) * float(config["CELL_SIZE"])
         if self.h_max < 0:
             raise ValueError(f"GROW_HIDDEN_MAX must be 0 or more, not {self.h_max}")
         if self.init_conns < 1:
@@ -330,13 +401,32 @@ class GrowingBrain:
         return jnp.asarray(True) if threshold is None else energy >= threshold
 
     def inputs(self, obs) -> jnp.ndarray:
-        """Same 83-element sensory view as HebbianBrain: food/cue/water grid, log energy, and bias."""
+        """83-element base view (food/cue/water grid, log energy, bias), plus neighbour/message view if GROW_SOCIAL."""
         food = food_grid(obs, self.config).reshape(-1) / self.food_max
         if self.config.get("FOOD_CUES"):
             food = food * cue_grid(obs, self.config).reshape(-1)
         if self.config.get("WATER_BODIES", 0) > 0:
             food = food - water_grid(obs, self.config).reshape(-1)
-        return jnp.concatenate([food, obs.self[:1] / ENERGY_SCALE, jnp.ones((1,))])
+        base = jnp.concatenate([food, obs.self[:1] / ENERGY_SCALE, jnp.ones((1,))])
+        if not self.social:
+            return base
+        c = self.msg_channels
+        own_inbox = obs.self[self.other_msg_off : self.other_msg_off + c]
+        if self.view_agents == 0:
+            return jnp.concatenate([base, own_inbox])
+        nbr = obs.agents[: self.view_agents]
+        nbr_msg = nbr[:, self.self_msg_off : self.self_msg_off + c]
+        nbr_energy = jnp.maximum(jnp.exp(nbr[:, 0]) - 1e-4, 0.0)
+        seen = nbr_energy > 1e-3
+        heard = jnp.max(jnp.abs(nbr_msg), axis=-1) > 1e-3
+        present = (seen | heard).astype(jnp.float32)
+        energy_norm = jnp.where(seen, jnp.clip(nbr[:, 0] / ENERGY_SCALE, -1.0, 1.0), 0.0)
+        dx_norm = jnp.clip(nbr[:, 2] / self.pos_norm_px, -1.0, 1.0) * present
+        dy_norm = jnp.clip(nbr[:, 3] / self.pos_norm_px, -1.0, 1.0) * present
+        nbr_feats = jnp.concatenate(
+            [dx_norm[:, None], dy_norm[:, None], present[:, None], energy_norm[:, None], nbr_msg], axis=-1
+        ).reshape(-1)
+        return jnp.concatenate([base, own_inbox, nbr_feats])
 
     def _size_cost(self, conn_mask: jnp.ndarray, node_mask: jnp.ndarray) -> jnp.ndarray:
         if self.cost_synapse == 0.0 and self.cost_neuron == 0.0:
@@ -420,8 +510,9 @@ class GrowingBrain:
         # 7. Compute exact expected non-eating cost of this step for the next step's gene-free M(t).
         r = self.config["TERRAIN_VIEW_RANGE"]
         side = 2 * r + 1
-        move_mult = obs.grid.reshape(side, TERRAIN_FIELDS, side)[r, 1, r]
-        action_logits = jnp.zeros(action_logits_size(self.config)).at[jnp.array(OUTPUT_LOGITS)].set(y)
+        grid_view = obs.grid.reshape(side, TERRAIN_FIELDS, side)
+        move_mult = grid_view[r, 1, r]
+        action_logits = jnp.zeros(action_logits_size(self.config)).at[jnp.array(self.out_logits)].set(y)
         action = logits_to_actions(action_logits, self.config)
         step_cost = (
             float(self.config["LIFE_COST"])
@@ -429,6 +520,9 @@ class GrowingBrain:
             + float(self.config["MOVE_COST"]) * move_mult * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
             + self._size_cost(conn_mask, node_mask)
         )
+        if self.social:
+            msg_mult = grid_view[r, 4, r]
+            step_cost = step_cost + float(self.config.get("MESSAGE_COST", 0.0)) * msg_mult * action.message_other
 
         new_carry = {
             "w": w,
