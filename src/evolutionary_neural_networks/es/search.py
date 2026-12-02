@@ -174,10 +174,13 @@ class ArenaSearch:
         g = rows(params)
         gi = np.repeat(np.arange(g), len(seeds))
         si = np.tile(np.asarray(seeds), g)
+        if len(gi) == 0:
+            return np.zeros((g, len(seeds)), dtype=np.float64)
+        batch = min(self.batch, len(gi))  # avoid padding small mixed/val calls up to full self.batch
         out = []
-        for start in range(0, len(gi), self.batch):
-            idx = np.arange(start, min(start + self.batch, len(gi)))
-            pad = np.concatenate([idx, np.full(self.batch - len(idx), idx[-1])])  # one compiled shape
+        for start in range(0, len(gi), batch):
+            idx = np.arange(start, min(start + batch, len(gi)))
+            pad = np.concatenate([idx, np.full(batch - len(idx), idx[-1])])  # one compiled shape per chunk size
             keys = jax.vmap(jax.random.PRNGKey)(jnp.asarray(si[pad] + SEED_OFFSET))
             out.append(np.asarray(jax.device_get(self._food(take(params, jnp.asarray(gi[pad])), keys)))[: len(idx)])
         return np.concatenate(out).astype(np.float64).reshape(g, len(seeds))

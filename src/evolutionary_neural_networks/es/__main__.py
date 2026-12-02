@@ -253,9 +253,12 @@ def main(argv=None) -> int:
     def _eval_held_out(top_params, row_dict: dict, meta_dict: dict) -> None:
         if not args.held_out:
             return
+        from evolutionary_neural_networks.bench.arena import Arena
+
         ho_search = ArenaSearch(config, args.brain, steps=args.steps, batch=args.batch, benchmark=args.held_out)
-        ho_sp = food_spawned(ho_search._arena.config, args.steps)
-        ho_refs = _ref_food(ho_search._arena, bench_seeds, min(args.batch, 256))
+        ho_ref_arena = Arena(config, (args.brain,), steps=args.steps, benchmark=args.held_out)
+        ho_sp = food_spawned(ho_ref_arena.config, args.steps)
+        ho_refs = _ref_food(ho_ref_arena, bench_seeds, min(args.batch, 256))
         ho_f = ho_search.food(top_params, bench_seeds).mean(axis=1)
         ho_sh = ho_f / ho_sp if ho_sp > 0 else np.zeros_like(ho_f)
         row_dict["held_out_benchmark"] = args.held_out
@@ -316,6 +319,10 @@ def main(argv=None) -> int:
     rng = jax.random.fold_in(rng, first)
     best_val = -np.inf
     best_gen = -1
+    if (out / "genomes-best.npz").exists():
+        bmeta = snapshot.load_genomes(out / "genomes-best.npz").get("meta", {})
+        best_val = float(bmeta.get("best_val_score", -np.inf))
+        best_gen = int(bmeta.get("best_generation", -1))
     with open(out / "log.jsonl", "a") as log:
         for gen in range(first, first + args.generations):
             rng, rng_gen = jax.random.split(rng)
@@ -482,6 +489,10 @@ def _run_mixed(
     k_b = len(benchmarks)
     best_val = -np.inf
     best_gen = -1
+    if (out / "genomes-best.npz").exists():
+        bmeta = snapshot.load_genomes(out / "genomes-best.npz").get("meta", {})
+        best_val = float(bmeta.get("best_val_score", -np.inf))
+        best_gen = int(bmeta.get("best_generation", -1))
     with open(out / "log.jsonl", "a") as log:
         for gen in range(first, first + args.generations):
             rng, rng_gen = jax.random.split(rng)

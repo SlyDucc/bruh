@@ -20,3 +20,4 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 | `0002` | Source layout and code style | Accepted | [Source layout and code style](0002-source-layout-and-code-style.md) |
 | `0003` | Growing Hebbian agents in a growing environment | Draft | [Growing Hebbian agents in a growing environment](0003-growing-hebbian-agents-and-environment.md) |
 | `0004` | Predictive coding as a dense learning signal | Proposed | [Predictive coding as a dense learning signal](0004-predictive-coding-learning-signal.md) |
+| `0005` | Biologically grounded cooperative ecosystem | Draft | [Biologically grounded cooperative ecosystem](0005-cooperative-ecosystem-design.md) |

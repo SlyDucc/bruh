@@ -559,6 +559,30 @@ Held-out benchmark comparison on seeds `0..31` (top 8 genomes, food and `food_sh
 - **What works:** under positive energy cost, networks grow from 8 to 40–51 synapses and 0 to 16 hidden neurons. They keep evolved RigL growth active and show a clear plasticity gap (`es-grow-patch2`: `75.2` against `19.4` on validation at gen 300). On seeds `0..31`, `es-grow-patch2` scores `11.2` against `3.8` on `patch-v2` and `17.8` against `8.6` on unseen `water-64`. `es-grow-mixed` matches 600-gen `hebbian` on `cue-rand-v1` (`24.0` against `16.6` OFF) with ~75 times fewer weights.
 - **Two bottlenecks found:** first, starting with 8 random connections on 81 inputs leaves newborns nearly blind for 150–200 generations. The `68 x 151` carry also makes each generation about 3 times slower than `hebbian`. Second, on sparse `patch-v2`, an all-zero batch (gen 317) ties all 256 genomes at `0.0`. Random tie-breaking then overwrites the best elites (`75.2` validation at gen 300 dropped to `36.6` at gen 320). On `cue-rand-v1`, neither dense `hebbian` nor sparse `growing` solves random-colour association without spatial sharing.
 
+### Winnable patch/water arenas (v3) and 600-gen growing runs (2026-12-02)
+
+An audit of all 14 arenas with `forager` on seeds `0..31` and 64 training seeds confirmed why `patch-v2` had zero-fitness generations.
+On `patch-v2`, `water-v2`, `patch-64`, and `water-64`, about half of seeds (`14/32` to `16/32` benchmark, `26/64` to `37/64` training) spawn out of patch view. On those seeds `forager` starves at step 26 with `0` food.
+`food-*`, `flip-*`, and `cue-rand-*` passed 96 of 96 seeds (`min_alive = 400`).
+`cue-mild-*` has full uniform food density, though `ForagerBrain`'s fixed `-3.0` poison threshold misses mild `-2.6` bites.
+
+- **Winnable arenas (`world/setup.py`, `bench/arena.py`):** added `START_NEAR_FOOD = 3` (off by default, leaving `v1`/`v2` unchanged). It spawns the agent on an empty land cell 1 to 3 cells from a rich patch (`>= 96` energy in 3 by 3). All four new arenas (`patch-v3`, `water-v3`, `patch-64-v2`, `water-64-v2`) passed 96 of 96 seeds (`min_alive >= 193`, `min_food >= 179.6`, `still = 0`).
+- **ES fixes (`es/search.py`, `es/__main__.py`):** `_rank_population` keeps prior elites ahead of tied children while breaking child ties randomly. Searches now save peak-validation elites to `genomes-best.npz` next to `genomes.npz`. `ArenaSearch.food` caps chunk size to `min(batch, jobs)`, giving a 5 times speedup on 5-arena mixed runs (`10.7 -> 2.2 s/gen`).
+
+600-generation runs (`growing` with `--grow-hidden-max 32`, `mut_std` 0.05, size costs `0.0002 / 0.002`, `--speciate-reserve 4`; `hebbian` fresh baseline with `mut_std` 0.03, zero size cost). Held-out seeds `0..31`, top 8 elites from `genomes-best.npz` (gen 590 for all three new runs):
+
+| Run (brain, active size) | `patch-v3` ON / OFF | `cue-rand-v1` ON / OFF | `water-64-v2` (unseen) ON / OFF |
+| :--- | ---: | ---: | ---: |
+| `greedy` / `forager` | 472.3 / 1,615.3 | 132.3 / 1,318.9 | 480.6 / 1,456.4 |
+| `es-grow-patch3` (`growing`, 58 conns / 11 hid) | 935.8 (6.8%) / 571.0 (4.1%) | 17.9 (0.1%) / 16.9 (0.1%) | 571.5 (1.0%) / 428.4 (0.8%) |
+| `es-grow-mixed3` (`growing`, 48 conns / 10 hid) | 704.9 (5.1%) / 649.5 (4.7%) | 77.4 (0.5%) / 82.0 (0.6%) | 622.1 (1.1%) / 581.8 (1.1%) |
+| `es-hebb-patch3` (`hebbian`, 3,808 weights) | 1,078.8 (7.8%) / 1,023.0 (7.4%) | 24.7 (0.2%) / 32.7 (0.2%) | 705.2 (1.3%) / 638.7 (1.2%) |
+| `best-patch2-from-patch1-600` (`hebbian`, 3,808) | 1,076.3 (7.8%) / 1,057.9 (7.7%) | 25.1 (0.2%) / 21.3 (0.1%) | 700.4 (1.3%) / 670.4 (1.2%) |
+| `es-cuerand-fresh-20261201-1645` (`hebbian`, 3,808) | 54.7 (0.4%) / 32.8 (0.2%) | 24.6 (0.2%) / 21.8 (0.2%) | 49.1 (0.1%) / 26.8 (0.1%) |
+
+- **Growth, efficiency, and real plasticity:** `es-grow-patch3` grew from 8 to 58 synapses (`14.1` `in->out`, `32.0` `in->hid`, `5.4` `hid->hid`, `5.2` `hid->out`, `0.9` motor feedback; `11.4` hidden). It climbed about 1.8 times faster in episodes than `es-hebb-patch3` (`733` at gen 200 against `326`), reaching `935.8` (`rank0` `1,013.0`) with 66 times fewer weights. Ablation on `genomes-best.npz` showed `rigl_off = 935.5` (evolution raised `theta_grow` from `0.25` to `0.80`, turning lifetime RigL off), `oja_off = 937.7`, `noise_off = 919.4` (`616.0` on `water-64-v2`), and `no_hebb_drive = 534.5`. So three-factor `A` to `E` Hebbian plasticity drives the `+365` food gain, while `es-hebb-patch3` settled into a static solver (`1,078.8` against `1,023.0` OFF).
+- **Generalist mixed brain:** `es-grow-mixed3` (48 synapses, 10 hidden) transferred better to unseen `water-64-v2` (`622.1`, `rank0` `695.5`) than specialist `es-grow-patch3` (`571.5`). It also scored `452.5` on `food-v1`, `500.8` on `water-v3`, `96.0` on `flip-v1`, and `77.4` on `cue-rand-v1` (3 times 600-gen `es-cuerand-fresh`, though still static on `cue-rand-v1` without spatial weight sharing).
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.
