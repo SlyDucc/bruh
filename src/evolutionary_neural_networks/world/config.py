@@ -166,6 +166,10 @@ FOOD_DEFAULTS = {
     "GROW_CROP_VISION": False,  # True with VISION_RANGE > 0: crop GrowingBrain grid input to (2R+1)^2 active cells
     "HEAR_RANGE": 0.0,  # 0: unlimited JaxLife message range; R > 0: distance-decayed hearing/message cutoff in cells
     "DEATH_PENALTY": 0.0,  # >0: energy lost by every surviving agent per peer death (triggers negative M(t) shock)
+    "MAX_ENERGY": 0.0,  # 0: uncapped stomach; >0: cap agent energy (e.g. 104 with REPRODUCE_COST 76 makes birth costly)
+    "ALLOW_CARRY": False,  # True: 1 per-agent storage slot (type, amount, cue) with pickup/drop via push logit
+    "CARRY_CAPACITY": 32.0,  # maximum food energy held in the storage slot (1 full food item)
+    "CARRY_MOVE_COST": 0.1,  # extra movement energy cost per axis while carrying an item
     # ADR 0005 step 3: physical hit-based predators (all off by default when PREDATORS == 0).
     "PREDATORS": 0,  # number of physical predator bots (requires NUM_BOTS == PREDATORS, BOT_STEP_RATIO == 1)
     "PRED_SPEED": 1.4,  # predator movement speed in world units per step (0.7 * MOVE_SPEED)

@@ -324,6 +324,26 @@ BENCHMARKS["reversal-flip-v1"] = {
     "START_NEAR_FOOD": 1,
 }
 
+# Cooperative provisioning & costly-reproduction arena (`provision-v1`):
+# Bounded stomach (MAX_ENERGY=104 vs REPRODUCE_THRESHOLD=96, REPRODUCE_COST=76 -> parent drops to 20..28 energy),
+# 1 per-agent storage slot (ALLOW_CARRY=True, CARRY_CAPACITY=32, CARRY_MOVE_COST=0.1), and peer-death shock
+# (DEATH_PENALTY=8.0) on ephemeral patches. Controls: solo (`provision-v1-ctrl`) and no-carry (`provision-v1-nocarry`).
+BENCHMARKS["provision-v1"] = {
+    **BENCHMARKS["coop-v1"],
+    "GROW_CROP_VISION": True,
+    "GROW_VIEW_AGENTS": 1,
+    "ARENA_NUM_ALIVE": 2,
+    "MAX_ENERGY": 104.0,
+    "REPRODUCE_THRESHOLD": 96.0,
+    "REPRODUCE_COST": 76.0,
+    "ALLOW_CARRY": True,
+    "CARRY_CAPACITY": 32.0,
+    "CARRY_MOVE_COST": 0.1,
+    "DEATH_PENALTY": 8.0,
+}
+BENCHMARKS["provision-v1-ctrl"] = {**BENCHMARKS["provision-v1"], "ARENA_NUM_ALIVE": 1}
+BENCHMARKS["provision-v1-nocarry"] = {**BENCHMARKS["provision-v1"], "ALLOW_CARRY": False}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
@@ -553,18 +573,18 @@ class Arena:
             genome_params=gp,
         )
         ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
-        init_ids = ws.agent_states.id[:k]
+        init_ids = ws.agent_states.id[:k, :-3]
 
         def body(ws, _):
             if no_births:
                 ws, metrics = self.world.step(ws, None)
                 s = ws.agent_states
                 return ws, (metrics["eat_gain"][:k], s.alive[:k].astype(jnp.float32), s.energy[:k] * s.alive[:k])
-            # Slow path (NO_BIRTHS=False) sorts and reverses agent slots each step; track each agent via its id.
-            pre_idx = jnp.argmax(jnp.all(ws.agent_states.id[:, None, :] == init_ids[None, :, :], axis=-1), axis=0)
+            # Slow path (NO_BIRTHS=False) sorts and reverses agent slots each step; track via immutable id[:-3].
+            pre_idx = jnp.argmax(jnp.all(ws.agent_states.id[:, None, :-3] == init_ids[None, :, :], axis=-1), axis=0)
             ws, metrics = self.world.step(ws, None)
             s = ws.agent_states
-            post_idx = jnp.argmax(jnp.all(s.id[:, None, :] == init_ids[None, :, :], axis=-1), axis=0)
+            post_idx = jnp.argmax(jnp.all(s.id[:, None, :-3] == init_ids[None, :, :], axis=-1), axis=0)
             return ws, (
                 metrics["eat_gain"][pre_idx],
                 s.alive[post_idx].astype(jnp.float32),

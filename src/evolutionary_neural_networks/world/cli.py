@@ -45,6 +45,10 @@ WORLD_RULE_KEYS = {
     "grow_mut_del_neuron": "GROW_MUT_DEL_NEURON",
     "reproduce_threshold": "REPRODUCE_THRESHOLD",
     "reproduce_cost": "REPRODUCE_COST",
+    "max_energy": "MAX_ENERGY",
+    "allow_carry": "ALLOW_CARRY",
+    "carry_capacity": "CARRY_CAPACITY",
+    "carry_move_cost": "CARRY_MOVE_COST",
     "death_penalty": "DEATH_PENALTY",
     "reseed": "RESEED",
     "reseed_parents": "RESEED_PARENTS",
@@ -276,6 +280,33 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         type=float,
         default=food["DEATH_PENALTY"],
         help="food world: energy penalty on every surviving agent per peer death (triggers negative M(t) shock; 0 off)",
+    )
+    p.add_argument(
+        "--max-energy",
+        action=_RuleOption,
+        type=float,
+        default=food["MAX_ENERGY"],
+        help="food world: maximum agent energy cap (0 uncapped; >= reproduce_threshold when set)",
+    )
+    p.add_argument(
+        "--allow-carry",
+        action=_FlagRuleOption,
+        default=food["ALLOW_CARRY"],
+        help="food world: give each agent 1 storage slot to pick up and drop items (food first, extensible later)",
+    )
+    p.add_argument(
+        "--carry-capacity",
+        action=_RuleOption,
+        type=float,
+        default=food["CARRY_CAPACITY"],
+        help="with --allow-carry: max food energy held in one storage slot",
+    )
+    p.add_argument(
+        "--carry-move-cost",
+        action=_RuleOption,
+        type=float,
+        default=food["CARRY_MOVE_COST"],
+        help="with --allow-carry: extra movement energy cost per axis while carrying an item",
     )
     p.add_argument(
         "--reseed",

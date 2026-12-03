@@ -154,6 +154,9 @@ def reproduction_rules(agent, config: dict) -> None:
         raise ValueError(f"REPRODUCE_COST ({cost}) must be more than the child's INITIAL_ENERGY ({child})")
     if not threshold >= cost:
         raise ValueError(f"REPRODUCE_THRESHOLD ({threshold}) must be at least REPRODUCE_COST ({cost})")
+    max_e = float(config.get("MAX_ENERGY", 0.0))
+    if max_e > 0.0 and max_e < threshold:
+        raise ValueError(f"MAX_ENERGY ({max_e}) must be at least REPRODUCE_THRESHOLD ({threshold})")
     if config.get("MAX_REPRODUCE_COST", 0.0) != 0.0:
         raise ValueError("set MAX_REPRODUCE_COST to 0: JaxLife's own reproduction cost would be charged too")
     act = agent.act
@@ -705,6 +708,11 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
     has_bots = int(config.get("NUM_BOTS", 0)) > 0 and int(config.get("AGENT_NUM_VIEW_BOTS", 0)) > 0
     bot_ratio = int(config.get("BOT_STEP_RATIO", 0))
     death_penalty = float(config.get("DEATH_PENALTY", 0.0))
+    max_energy = float(config.get("MAX_ENERGY", 0.0))
+    allow_carry = bool(config.get("ALLOW_CARRY", False))
+    carry_cap = float(config.get("CARRY_CAPACITY", 32.0))
+    carry_move_cost = float(config.get("CARRY_MOVE_COST", 0.1))
+    carry_thresh = 0.3
     idxs_k = jnp.arange(k)
 
     def one_agent(own_state, genome, own_idx, ws):
@@ -736,6 +744,36 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             dy = dy * keep_y
 
         raw_eat = jnp.where(alive, eat_rate * t_energy * action.eat, 0.0)
+        if allow_carry:
+            t_cue = ws.terrain.energy_gain[gx % size, gy % size]
+            avail = jnp.maximum(t_energy - raw_eat, 0.0)
+            old_type, old_amt, old_cue = own_state.id[-3], own_state.id[-2], own_state.id[-1]
+            is_empty = old_amt <= 1e-3
+            has_item = ~is_empty
+            do_pick = alive & (action.push > carry_thresh) & is_empty & (avail > 0.5)
+            pick_amt = jnp.where(do_pick, jnp.minimum(avail, carry_cap), 0.0)
+            do_drop = alive & (action.push < -carry_thresh) & has_item
+            drop_amt = jnp.where(do_drop, old_amt, 0.0)
+            new_slot = jnp.array(
+                [
+                    jnp.where(do_pick, 1.0, jnp.where(do_drop, 0.0, old_type)),
+                    jnp.where(do_pick, pick_amt, jnp.where(do_drop, 0.0, old_amt)),
+                    jnp.where(do_pick, t_cue, jnp.where(do_drop, 0.0, old_cue)),
+                ],
+                jnp.float32,
+            )
+            carry_t_de = drop_amt - pick_amt
+            carry_t_dcue = jnp.where(do_drop & (t_energy <= 0.5), old_cue - t_cue, 0.0)
+            carry_m_cost = jnp.where(
+                alive & has_item,
+                carry_move_cost * (jnp.abs(action.x_move) + jnp.abs(action.y_move)),
+                0.0,
+            )
+        else:
+            new_slot = None
+            carry_t_de = jnp.asarray(0.0, jnp.float32)
+            carry_t_dcue = None
+            carry_m_cost = jnp.asarray(0.0, jnp.float32)
         if has_cues:
             eg = ws.terrain.energy_gain[gx % size, gy % size]
             if cue_random:
@@ -769,6 +807,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             + own_state.age / age_cost
             + life_cost
             + size_cost
+            + carry_m_cost
         )
         self_de = jnp.where(alive, -e_cost + eat_e_delta, 0.0)
 
@@ -820,6 +859,9 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             hit_ag,
             b_idxs,
             hit_b,
+            new_slot,
+            carry_t_de,
+            carry_t_dcue,
         )
 
     def step_fast(ws, active_genomes):
@@ -843,11 +885,18 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             hit_ag_k,
             b_idxs_k,
             hit_b_k,
+            new_slot_k,
+            carry_t_de_k,
+            carry_t_dcue_k,
         ) = jax.vmap(one_agent, in_axes=(0, 0, 0, None))(states_k, active_genomes, idxs_k, ws)
 
-        # Scatter only the k scalar food bites onto terrain.energy_amt (zero terrain_diff allocations).
-        t_e = jnp.clip(ws.terrain.energy_amt.at[gx_k, gy_k].add(-raw_eat_k), 0.0, ws.terrain.max_energy)
-        terrain_new = ws.terrain.replace(energy_amt=t_e)
+        # Scatter only the k scalar food bites (and optional carry pickup/drop) onto terrain.
+        t_e = jnp.clip(ws.terrain.energy_amt.at[gx_k, gy_k].add(-raw_eat_k + carry_t_de_k), 0.0, ws.terrain.max_energy)
+        if allow_carry:
+            t_eg = jnp.clip(ws.terrain.energy_gain.at[gx_k % size, gy_k % size].add(carry_t_dcue_k), 0.0, 2.0)
+            terrain_new = ws.terrain.replace(energy_amt=t_e, energy_gain=t_eg)
+        else:
+            terrain_new = ws.terrain.replace(energy_amt=t_e)
 
         # Update active agent slots 0..k-1 directly in place.
         energy = a.energy.at[:k].add(de_k)
@@ -855,10 +904,13 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             energy = energy.at[a_idxs_k.reshape(-1)].add(-hit_ag_k.reshape(-1))
         alive = jnp.logical_and(a.alive, energy > 0.0)
         energy = jnp.clip(energy, min=0.0)
+        if max_energy > 0.0:
+            energy = jnp.minimum(energy, max_energy)
         pos_x = a.pos_x.at[:k].add(dx_k) % world_size
         pos_y = a.pos_y.at[:k].add(dy_k) % world_size
         age = a.age.at[:k].add(dage_k)
         last_action = a.last_action.at[:k].set(last_act_k)
+        agent_id = a.id.at[:k, -3:].set(new_slot_k) if allow_carry else a.id
         hidden_all = jax.tree.map(lambda full, part: full.at[:k].set(part), a.hidden_state_params, hidden_k)
         if has_social:
             self_msg = jnp.tanh(a.self_message.at[:k].add(sm_delta_k))
@@ -872,6 +924,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             alive=alive,
             energy=energy,
             age=age,
+            id=agent_id,
             pos_x=pos_x,
             pos_y=pos_y,
             self_message=self_msg,
@@ -927,6 +980,94 @@ def death_penalty_rules(world, config: dict) -> None:
     world.step = step_with_death_penalty
 
 
+def max_energy_rules(world, config: dict) -> None:
+    """Caps every agent's energy at MAX_ENERGY after agent_update (making internal hoarding bounded)."""
+    max_e = float(config.get("MAX_ENERGY", 0.0))
+    if max_e <= 0.0:
+        return
+    au_orig = world.agent_update
+
+    def agent_update_capped(world_state, metrics):
+        ws = au_orig(world_state, metrics)
+        e_cap = jnp.minimum(ws.agent_states.energy, max_e)
+        return ws.replace(agent_states=ws.agent_states.replace(energy=e_cap))
+
+    world.agent_update = agent_update_capped
+
+
+def carry_rules(world, config: dict) -> None:
+    """Adds 1 per-agent storage slot in `agent_states.id[-3:]` = (item_type, item_amt, item_cue).
+
+    `action.push > 0.3` picks up food from the current cell into an empty slot (up to `CARRY_CAPACITY`);
+    `action.push < -0.3` drops the carried item onto the current cell, preserving its cue colour.
+    Newborns and initial agents start empty-handed (`id[-3:] == 0`).
+    """
+    carry_cap = float(config.get("CARRY_CAPACITY", 32.0))
+    carry_move_cost = float(config.get("CARRY_MOVE_COST", 0.1))
+    eat_rate = float(config["EAT_RATE"])
+    cell = float(config["CELL_SIZE"])
+    size = int(config["MAP_SIZE"])
+    carry_thresh = 0.3
+
+    init_orig = world.initialize
+
+    def init_empty_carry(rng):
+        ws = init_orig(rng)
+        return ws.replace(agent_states=ws.agent_states.replace(id=ws.agent_states.id.at[:, -3:].set(0.0)))
+
+    world.initialize = init_empty_carry
+
+    rep_orig = world.agent.reproduce
+
+    def reproduce_empty_carry(rng, parent_idxs, world_state):
+        children = rep_orig(rng, parent_idxs, world_state)
+        return children.replace(id=children.id.at[:, -3:].set(0.0))
+
+    world.agent.reproduce = reproduce_empty_carry
+
+    act_orig = world.agent.act
+
+    def act_with_carry(own_state, own_idx, world_state):
+        diff, hidden, reproduce, action, energy_cost, eat_gain = act_orig(own_state, own_idx, world_state)
+        alive = own_state.alive
+        gx = (own_state.pos_x // cell).astype(jnp.int32) % size
+        gy = (own_state.pos_y // cell).astype(jnp.int32) % size
+        t_energy = world_state.terrain.energy_amt[gx, gy]
+        t_cue = world_state.terrain.energy_gain[gx, gy]
+        raw_eat = jnp.where(alive, eat_rate * t_energy * action.eat, 0.0)
+        avail = jnp.maximum(t_energy - raw_eat, 0.0)
+        old_type, old_amt, old_cue = own_state.id[-3], own_state.id[-2], own_state.id[-1]
+        is_empty = old_amt <= 1e-3
+        has_item = ~is_empty
+        do_pick = alive & (action.push > carry_thresh) & is_empty & (avail > 0.5)
+        pick_amt = jnp.where(do_pick, jnp.minimum(avail, carry_cap), 0.0)
+        do_drop = alive & (action.push < -carry_thresh) & has_item
+        drop_amt = jnp.where(do_drop, old_amt, 0.0)
+        new_type = jnp.where(do_pick, 1.0, jnp.where(do_drop, 0.0, old_type))
+        new_amt = jnp.where(do_pick, pick_amt, jnp.where(do_drop, 0.0, old_amt))
+        new_cue = jnp.where(do_pick, t_cue, jnp.where(do_drop, 0.0, old_cue))
+        slot_delta = jnp.array([new_type - old_type, new_amt - old_amt, new_cue - old_cue], jnp.float32)
+        c_move = jnp.where(
+            alive & has_item,
+            carry_move_cost * (jnp.abs(action.x_move) + jnp.abs(action.y_move)),
+            0.0,
+        )
+        ag = diff.agent_states
+        tr = diff.terrain
+        ag = ag.replace(
+            id=ag.id.at[own_idx, -3:].add(slot_delta),
+            energy=ag.energy.at[own_idx].add(-c_move),
+        )
+        tr = tr.replace(
+            energy_amt=tr.energy_amt.at[gx, gy].add(drop_amt - pick_amt),
+            energy_gain=tr.energy_gain.at[gx, gy].add(jnp.where(do_drop & (t_energy <= 0.5), old_cue - t_cue, 0.0)),
+        )
+        diff = diff.replace(agent_states=ag, terrain=tr)
+        return diff, hidden, reproduce, action, energy_cost + c_move, eat_gain
+
+    world.agent.act = act_with_carry
+
+
 def build_world(
     config: dict,
     *,
@@ -969,6 +1110,8 @@ def build_world(
             sensory_range_rules(world.agent, config)
         if has_predators:
             predator_bot_rules(world, config)
+        if float(config.get("MAX_ENERGY", 0.0)) > 0.0:
+            max_energy_rules(world, config)
         if float(config.get("DEATH_PENALTY", 0.0)) > 0.0:
             death_penalty_rules(world, config)
         shares = shares or {"lstm": 1.0}  # the food-only action mask lives in MixedBrain
@@ -990,4 +1133,6 @@ def build_world(
                 or config.get("GROW_COST_HORMONE", 0.0) > 0.0
             ):
                 growing_size_cost_rules(world.agent, config, tuple(brains).index("growing"))
+    if food and bool(config.get("ALLOW_CARRY", False)):
+        carry_rules(world, config)
     return world

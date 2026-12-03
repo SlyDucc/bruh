@@ -58,8 +58,14 @@ DEFAULT_HIDDEN_MAX = 64
 DEFAULT_INIT_CONNS = 8
 DEFAULT_VIEW_AGENTS = 2
 DEFAULT_MSG_CHANNELS = 2
+CARRY_LOGIT = 2  # logits_to_actions index for push, reused for signed pickup (>0.3) / drop (<-0.3)
 HIT_LOGIT = 5  # logits_to_actions index for hit (vendor/jaxlife/src/agent_brains/brain.py)
 MESSAGE_OTHER_LOGIT = 6  # logits_to_actions index for message_other (vendor/jaxlife/src/agent_brains/brain.py)
+
+
+def carry_enabled(config: dict) -> bool:
+    """Whether per-agent item storage slot (`ALLOW_CARRY`) is enabled on `GrowingBrain`."""
+    return bool(config.get("ALLOW_CARRY", False))
 
 
 def social_enabled(config: dict) -> bool:
@@ -112,6 +118,8 @@ def growing_output_logits(config: dict) -> tuple[int, ...]:
         out.extend(range(other_start, other_start + c))
     if predators_enabled(config):
         out.append(HIT_LOGIT)
+    if carry_enabled(config):
+        out.append(CARRY_LOGIT)
     return tuple(out)
 
 
@@ -211,9 +219,13 @@ def growing_n_inputs(config: dict) -> int:
         k = growing_view_agents(config)
         c = growing_msg_channels(config)
         per_nbr = (4 + c + 3) if imitation_enabled(config) else (4 + c)
+        if carry_enabled(config):
+            per_nbr += 1  # visible neighbour carried amount normalized to [0, 1]
         total += c + k * per_nbr
     if predators_enabled(config):
         total += 4  # nearest visible predator: (dx_norm, dy_norm, present, health_norm)
+    if carry_enabled(config):
+        total += 3  # own storage slot: (item_type, item_amt_norm, item_cue_norm)
     return total
 
 
@@ -572,6 +584,7 @@ class GrowingBrain:
         self.social = social_enabled(config)
         self.imitation = imitation_enabled(config)
         self.predators = predators_enabled(config)
+        self.carry = carry_enabled(config)
         self.crop_vision = crop_vision_enabled(config)
         self.n_hormones = growing_n_hormones(config)
         self.hormones_phasic = hormones_phasic_enabled(config)
@@ -603,6 +616,10 @@ class GrowingBrain:
         if self.predators:
             self.pred_pos_norm_px = (float(r_vis) if r_vis > 0 else r_base) * cell_px
             self.pred_max_energy = max(float(config.get("PRED_INITIAL_ENERGY", 24.0)), 1.0)
+        if self.carry:
+            self.carry_off = 4 + int(config["ACTION_REP_SIZE"]) + int(config["ID_SIZE"]) - 3
+            self.carry_cap = max(float(config.get("CARRY_CAPACITY", 32.0)), 1.0)
+            self.carry_move_cost = float(config.get("CARRY_MOVE_COST", 0.1))
         if self.h_max < 0:
             raise ValueError(f"GROW_HIDDEN_MAX must be 0 or more, not {self.h_max}")
         if self.init_conns < 1:
@@ -787,6 +804,9 @@ class GrowingBrain:
                     # JaxLife Action.to_repr(): 0=x_move, 1=y_move, 3=eat (offset +4 in obs.agents).
                     nbr_act = jnp.stack([nbr[:, 4], nbr[:, 5], nbr[:, 7]], axis=-1) * seen[:, None]
                     nbr_cols.append(nbr_act)
+                if self.carry:
+                    nbr_carry = jnp.clip(nbr[:, self.carry_off + 1] / self.carry_cap, 0.0, 1.0) * seen
+                    nbr_cols.append(nbr_carry[:, None])
                 nbr_feats = jnp.concatenate(nbr_cols, axis=-1).reshape(-1)
                 parts.append(nbr_feats)
         if self.predators:
@@ -800,6 +820,20 @@ class GrowingBrain:
                 parts.append(jnp.array([b_dx, b_dy, b_present, b_hp], jnp.float32))
             else:
                 parts.append(jnp.zeros((4,), jnp.float32))
+        if self.carry:
+            slot_type = obs.self[self.carry_off]
+            slot_amt = obs.self[self.carry_off + 1]
+            slot_raw_cue = obs.self[self.carry_off + 2]
+            has_slot = (slot_amt > 1e-3).astype(jnp.float32)
+            slot_amt_norm = jnp.clip(slot_amt / self.carry_cap, 0.0, 1.0) * has_slot
+            if self.config.get("FOOD_CUES"):
+                if self.config.get("FOOD_CUE_RANDOM"):
+                    slot_cue = jnp.where(slot_raw_cue >= 0.25, 2.0 * (slot_raw_cue - 1.0), 0.0) * has_slot
+                else:
+                    slot_cue = jnp.where(slot_raw_cue >= 1.5, -1.0, jnp.where(slot_raw_cue >= 0.5, 1.0, 0.0)) * has_slot
+            else:
+                slot_cue = jnp.asarray(0.0, jnp.float32)
+            parts.append(jnp.array([slot_type * has_slot, slot_amt_norm, slot_cue], jnp.float32))
         return parts[0] if len(parts) == 1 else jnp.concatenate(parts)
 
     def _size_cost(self, conn_mask: jnp.ndarray, node_mask: jnp.ndarray, genome: dict | None = None) -> jnp.ndarray:
@@ -1054,6 +1088,9 @@ class GrowingBrain:
             step_cost = step_cost + float(self.config.get("MESSAGE_COST", 0.0)) * msg_mult * action.message_other
         if self.predators:
             step_cost = step_cost + float(self.config.get("HIT_COST", 0.0)) * action.hit
+        if self.carry:
+            has_item = (obs.self[self.carry_off + 1] > 1e-3).astype(jnp.float32)
+            step_cost = step_cost + self.carry_move_cost * has_item * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
 
         new_carry = {
             "w": w,

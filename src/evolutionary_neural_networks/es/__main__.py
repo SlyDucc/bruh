@@ -133,6 +133,42 @@ def parse_args(argv=None) -> argparse.Namespace:
         default=0.0,
         help="ES fitness penalty * group survival shortfall (1 - steps_alive / steps) to reward keeping all alive",
     )
+    p.add_argument(
+        "--max-energy",
+        type=float,
+        default=None,
+        help="world rule: maximum agent energy cap (0 uncapped; >= reproduce_threshold when set)",
+    )
+    p.add_argument(
+        "--allow-carry",
+        action="store_true",
+        default=False,
+        help="world rule: enable 1 per-agent item storage slot (pickup/drop via push logit)",
+    )
+    p.add_argument(
+        "--carry-capacity",
+        type=float,
+        default=None,
+        help="with --allow-carry: max food energy held in one storage slot (default 32)",
+    )
+    p.add_argument(
+        "--carry-move-cost",
+        type=float,
+        default=None,
+        help="with --allow-carry: extra movement energy cost per axis while carrying an item (default 0.1)",
+    )
+    p.add_argument(
+        "--reproduce-threshold",
+        type=float,
+        default=None,
+        help="world rule: minimum energy to reproduce in open-world rollouts",
+    )
+    p.add_argument(
+        "--reproduce-cost",
+        type=float,
+        default=None,
+        help="world rule: energy paid by parent on reproduction in open-world rollouts",
+    )
     return p.parse_args(argv)
 
 
@@ -295,6 +331,12 @@ def main(argv=None) -> int:
         "GROW_RETINA": True if args.grow_retina else None,
         "GROW_PREDICTIVE": True if args.grow_predictive else None,
         "DEATH_PENALTY": args.death_penalty,
+        "MAX_ENERGY": args.max_energy,
+        "ALLOW_CARRY": True if args.allow_carry else None,
+        "CARRY_CAPACITY": args.carry_capacity,
+        "CARRY_MOVE_COST": args.carry_move_cost,
+        "REPRODUCE_THRESHOLD": args.reproduce_threshold,
+        "REPRODUCE_COST": args.reproduce_cost,
     }
     for k, v in grow_overrides.items():
         if v is not None:
@@ -336,7 +378,13 @@ def main(argv=None) -> int:
             death_fitness_penalty=args.death_fitness_penalty,
         )
     )
-    if not mixed and (search._arena.config.get("GROW_SOCIAL") or int(search._arena.config.get("PREDATORS", 0)) > 0):
+    if not mixed and (
+        search._arena.config.get("GROW_SOCIAL")
+        or int(search._arena.config.get("PREDATORS", 0)) > 0
+        or bool(search._arena.config.get("ALLOW_CARRY", False))
+        or float(search._arena.config.get("MAX_ENERGY", 0.0)) > 0.0
+        or float(search._arena.config.get("DEATH_PENALTY", 0.0)) > 0.0
+    ):
         for key in (
             "GROW_SOCIAL",
             "GROW_IMITATION",
@@ -347,6 +395,13 @@ def main(argv=None) -> int:
             "HEAR_RANGE",
             "MESSAGE_COST",
             "AGENT_NUM_VIEW_AGENTS",
+            "ALLOW_CARRY",
+            "CARRY_CAPACITY",
+            "CARRY_MOVE_COST",
+            "MAX_ENERGY",
+            "DEATH_PENALTY",
+            "REPRODUCE_THRESHOLD",
+            "REPRODUCE_COST",
             "PREDATORS",
             "NUM_BOTS",
             "AGENT_NUM_VIEW_BOTS",

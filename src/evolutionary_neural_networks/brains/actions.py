@@ -34,12 +34,14 @@ SOCIAL_FOOD_ACTIONS = (*FOOD_ONLY_ACTIONS, "message_other", "self_message", "oth
 
 
 def food_world_actions(config: dict, *, allow_reproduce: bool = True) -> tuple[str, ...]:
-    """Allowed action fields for a food world or arena config (adds messages and/or hit only when enabled)."""
+    """Allowed action fields for a food world or arena config (adds messages, hit, and/or carry push when enabled)."""
     base = list(FOOD_ONLY_ACTIONS if allow_reproduce else ("x_move", "y_move", "eat"))
     if config.get("GROW_SOCIAL"):
         base.extend(("message_other", "self_message", "other_message"))
     if int(config.get("PREDATORS", 0)) > 0:
         base.append("hit")
+    if config.get("ALLOW_CARRY"):
+        base.append("push")
     return tuple(base)
 
 

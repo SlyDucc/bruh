@@ -1814,3 +1814,196 @@ def test_death_penalty_negative_response_and_fitness(tmp_path) -> None:
     assert rc == 0
     saved = snapshot.load_genomes(out / "genomes-best.npz")
     assert float(saved["config"]["DEATH_PENALTY"]) == 10.0
+
+
+def test_energy_cap_costly_reproduction_and_carry_slot(tmp_path) -> None:
+    """MAX_ENERGY cap, costly reproduction, 1-item storage slot pickup/drop, fast/slow parity, and provision-v1 ES."""
+    import pytest
+
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import CARRY_LOGIT, growing_output_logits
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+    from evolutionary_neural_networks.world.setup import build_world
+
+    # 1. Invalid MAX_ENERGY < REPRODUCE_THRESHOLD raises ValueError cleanly.
+    bad_cfg = _cfg(MAX_ENERGY=80.0, REPRODUCE_THRESHOLD=96.0, REPRODUCE_COST=76.0)
+    with pytest.raises(ValueError, match="MAX_ENERGY"):
+        build_world(bad_cfg, food=True, shares={"growing": 1.0})
+
+    # 2. Storage slot pickup & drop conserve food + cue, cap energy at MAX_ENERGY, and newborns start empty-handed.
+    cfg = _cfg(
+        GROW_HIDDEN_MAX=4,
+        GROW_INIT_CONNS=6,
+        GROW_SOCIAL=True,
+        GROW_CROP_VISION=True,
+        GROW_VIEW_AGENTS=1,
+        VISION_RANGE=2,
+        FOOD_CUES=True,
+        MAX_ENERGY=104.0,
+        REPRODUCE_THRESHOLD=96.0,
+        REPRODUCE_COST=76.0,
+        ALLOW_CARRY=True,
+        CARRY_CAPACITY=32.0,
+        CARRY_MOVE_COST=0.1,
+    )
+    out_logits = growing_output_logits(cfg)
+    assert CARRY_LOGIT in out_logits
+    carry_out_idx = out_logits.index(CARRY_LOGIT)
+    ar = Arena(cfg, ("growing",), steps=10, benchmark="provision-v1", num_alive=2)
+    ws = ar.world.initialize(jax.random.PRNGKey(0))
+    # Initialized agents start empty-handed.
+    np.testing.assert_allclose(np.asarray(ws.agent_states.id[:, -3:]), 0.0, atol=1e-6)
+
+    # Set up slot 0 on cell (4,4) with 40 food + Type B cue (eg=2.0), and make bias drive carry_out > +0.8 (pick up).
+    cell = float(ar.config["CELL_SIZE"])
+    tpl = ar.template(jax.random.PRNGKey(1))
+    gp_base = tpl["params"]["growing"]
+    h_max = int(ar.config["GROW_HIDDEN_MAX"])
+    bias_in = (2 * int(ar.config["VISION_RANGE"]) + 1) ** 2 + 1  # bias=1 input index
+    zeros_w = jnp.zeros_like(gp_base["w0"])
+    cm_pick = jnp.zeros_like(gp_base["conn_mask"]).at[h_max + carry_out_idx, bias_in].set(1.0)
+    gp_pick = {
+        **gp_base,
+        "conn_mask": cm_pick,
+        "w0": zeros_w.at[h_max + carry_out_idx, bias_in].set(2.0),
+        "log_eta": jnp.asarray(-jnp.inf, jnp.float32),
+        "log_noise": jnp.asarray(-jnp.inf, jnp.float32),
+    }
+    gp_drop = {**gp_pick, "w0": zeros_w.at[h_max + carry_out_idx, bias_in].set(-2.0)}
+    g_pick = ar.genome("growing", {**tpl, "params": {**tpl["params"], "growing": gp_pick}})
+    g_drop = ar.genome("growing", {**tpl, "params": {**tpl["params"], "growing": gp_drop}})
+
+    n = ws.agent_states.alive.shape[0]
+    alive2 = jnp.arange(n) < 2
+    a0 = ws.agent_states.replace(
+        alive=alive2,
+        energy=jnp.zeros((n,), jnp.float32).at[0].set(104.0).at[1].set(50.0),
+        pos_x=ws.agent_states.pos_x.at[0].set(4.5 * cell).at[1].set(5.5 * cell),
+        pos_y=ws.agent_states.pos_y.at[0].set(4.5 * cell).at[1].set(4.5 * cell),
+        genome_params=None,
+    )
+    t0 = ws.terrain.replace(
+        energy_amt=jnp.zeros_like(ws.terrain.energy_amt).at[4, 4].set(40.0),
+        energy_gain=jnp.zeros_like(ws.terrain.energy_gain).at[4, 4].set(2.0),
+    )
+    ws_p = ws.replace(agent_states=a0, terrain=t0)
+    grp_pick = jax.tree.map(lambda x: jnp.stack([x, x]), g_pick)
+    ws_p1, _ = ar._step_fast(ws_p, grp_pick)
+    # Slot 0 picked up 32.0 food with cue 2.0, leaving ~8.0 on cell (4,4) (minus tiny decay).
+    np.testing.assert_allclose(np.asarray(ws_p1.agent_states.id[0, -3:]), [1.0, 32.0, 2.0], atol=1e-4)
+    assert 7.0 <= float(ws_p1.terrain.energy_amt[4, 4]) <= 8.5
+    assert float(ws_p1.agent_states.energy[0]) <= 104.0
+
+    # Move slot 0 to empty cell (6,6) and drop: cell (6,6) gains 32.0 food + cue 2.0, and slot empties!
+    h_drop = {
+        **ws_p1.agent_states.hidden_state_params,
+        "growing": {
+            **ws_p1.agent_states.hidden_state_params["growing"],
+            "started": jnp.zeros_like(ws_p1.agent_states.hidden_state_params["growing"]["started"]),
+        },
+    }
+    ws_m = ws_p1.replace(
+        agent_states=ws_p1.agent_states.replace(
+            pos_x=ws_p1.agent_states.pos_x.at[0].set(6.5 * cell),
+            pos_y=ws_p1.agent_states.pos_y.at[0].set(6.5 * cell),
+            hidden_state_params=h_drop,
+        ),
+        terrain=ws_p1.terrain.replace(
+            energy_amt=ws_p1.terrain.energy_amt.at[6, 6].set(0.0),
+            energy_gain=ws_p1.terrain.energy_gain.at[6, 6].set(0.0),
+        ),
+    )
+    grp_drop = jax.tree.map(lambda x: jnp.stack([x, x]), g_drop)
+    ws_d1, _ = ar._step_fast(ws_m, grp_drop)
+    np.testing.assert_allclose(np.asarray(ws_d1.agent_states.id[0, -3:]), [0.0, 0.0, 0.0], atol=1e-5)
+    assert 30.0 <= float(ws_d1.terrain.energy_amt[6, 6]) <= 32.5
+    np.testing.assert_allclose(float(ws_d1.terrain.energy_gain[6, 6]), 2.0, atol=1e-4)
+
+    # 3. Fast-vs-slow Arena parity on provision-v1 (ALLOW_CARRY + MAX_ENERGY + DEATH_PENALTY).
+    ar_f = Arena(cfg, ("growing",), steps=25, benchmark="provision-v1")
+    ar_s = Arena(cfg, ("growing",), steps=25, benchmark="provision-v1")
+    ar_s._step_fast = None
+    ar_s._run_grp = jax.jit(jax.vmap(ar_s._run_group))
+    g_rand = ar_f.genome("growing", tpl)
+    rf = ar_f.run_group([[g_rand, g_rand]], [0, 1], batch=2)
+    rs = ar_s.run_group([[g_rand, g_rand]], [0, 1], batch=2)
+    np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(rf.steps_alive, rs.steps_alive, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(rf.final_energy, rs.final_energy, rtol=1e-4, atol=1e-4)
+
+    # 4. Open-world costly reproduction (cap=104, thresh=96, cost=76) leaves parent low and newborn empty-handed.
+    w_open = build_world(cfg, food=True, shares={"growing": 1.0})
+    ws_o = w_open.initialize(jax.random.PRNGKey(2))
+    # Give agent 0 max energy (104), a carried item, and force reproduce=True.
+    rep_out_idx = out_logits.index(4)
+    gp_rep = {
+        **gp_base,
+        "conn_mask": jnp.zeros_like(gp_base["conn_mask"]).at[h_max + rep_out_idx, bias_in].set(1.0),
+        "w0": zeros_w.at[h_max + rep_out_idx, bias_in].set(3.0),
+        "log_eta": jnp.asarray(-jnp.inf, jnp.float32),
+        "log_noise": jnp.asarray(-jnp.inf, jnp.float32),
+    }
+    gp_rep_full = {**ws_o.agent_states.genome_params}
+    gp_rep_full["params"] = {
+        **gp_rep_full["params"],
+        "growing": jax.tree.map(lambda a, v: a.at[0].set(v), gp_rep_full["params"]["growing"], gp_rep),
+    }
+    al_one = jnp.arange(ws_o.agent_states.alive.shape[0]) == 0
+    ws_o = ws_o.replace(
+        agent_states=ws_o.agent_states.replace(
+            alive=al_one,
+            energy=jnp.where(al_one, 104.0, 0.0),
+            id=ws_o.agent_states.id.at[0, -3:].set(jnp.array([1.0, 32.0, 1.0])),
+            genome_params=gp_rep_full,
+        )
+    )
+    ws_o1, _ = w_open.step(ws_o, None)
+    al_e = np.sort(np.asarray(ws_o1.agent_states.energy)[np.asarray(ws_o1.agent_states.alive)])
+    assert len(al_e) == 2
+    assert al_e[0] < 29.0  # parent dropped from 104 by 76 cost -> ~27.7 (costly!)
+    np.testing.assert_allclose(al_e[1], 32.0, atol=1e-4)  # newborn at INITIAL_ENERGY=32
+    # Newborn (the one with energy 32) starts empty-handed (no duplicated food).
+    alive_ids = np.asarray(ws_o1.agent_states.id)[np.asarray(ws_o1.agent_states.alive)]
+    assert float(alive_ids[:, -2].sum()) == pytest.approx(32.0, abs=1e-4)
+
+    # 5. End-to-end ES CLI on provision-v1 saves MAX_ENERGY, ALLOW_CARRY, REPRODUCE_COST, DEATH_PENALTY.
+    out = tmp_path / "es-prov"
+    rc = es_main(
+        [
+            "--brain",
+            "growing",
+            "--benchmark",
+            "provision-v1",
+            "--population",
+            "4",
+            "--elites",
+            "2",
+            "--seeds",
+            "1",
+            "--generations",
+            "2",
+            "--steps",
+            "15",
+            "--batch",
+            "4",
+            "--bench-every",
+            "2",
+            "--bench-seeds",
+            "2",
+            "--bench-top",
+            "2",
+            "--grow-hidden-max",
+            "4",
+            "--grow-init-conns",
+            "4",
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    saved = snapshot.load_genomes(out / "genomes-best.npz")
+    assert bool(saved["config"]["ALLOW_CARRY"]) is True
+    assert float(saved["config"]["MAX_ENERGY"]) == 104.0
+    assert float(saved["config"]["REPRODUCE_COST"]) == 76.0
+    assert float(saved["config"]["DEATH_PENALTY"]) == 8.0
