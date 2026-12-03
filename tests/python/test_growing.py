@@ -1217,3 +1217,154 @@ def test_adr5_step5_imitation_culture_two_gen_and_reversal() -> None:
         gr = ar_r.genome("growing", tpl_r)
         res = ar_r.run([gr], [0, 1], batch=2)
         assert np.all(np.isfinite(res.food))
+
+
+def test_adr4_predictive_coding_loop_alignment_and_knockout(tmp_path) -> None:
+    """ADR 0004: prediction error drops, Q aligns to P_h^T, only hidden rows update, homeostasis, pc_off, parity, ES."""
+    from world.structs import AgentObservation  # JaxLife
+
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import crossover_growing, pc_off
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+
+    # 1. Default off omits all pc_* keys cleanly.
+    cfg_off = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    b_off = GrowingBrain(cfg_off)
+    obs0 = AgentObservation.dummy_obs(cfg_off)
+    c_off = b_off.initialize_carry(jax.random.PRNGKey(0), ())
+    g_off = b_off.init(jax.random.PRNGKey(1), c_off, obs0)
+    assert not any(k.startswith("pc_") for k in c_off)
+    assert not any(k.startswith("pc_") for k in g_off)
+
+    # 2. GROW_PREDICTIVE=True: build an agent with 4 active hidden neurons and verify error drop + loop alignment.
+    cfg_pc = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6, GROW_PREDICTIVE=True)
+    b_pc = GrowingBrain(cfg_pc)
+    c0 = b_pc.initialize_carry(jax.random.PRNGKey(2), ())
+    g0 = b_pc.init(jax.random.PRNGKey(3), c0, obs0)
+    assert c0["pc_P"].shape == (b_pc.n_in, b_pc.m)
+    assert c0["pc_Q"].shape == (4, b_pc.n_in)
+    # Turn on all 4 hidden neurons + dense active connections, disable M(t) Hebbian so only PC acts.
+    node_on = jnp.ones((b_pc.m,), jnp.float32)
+    conn_on = jnp.ones((b_pc.m, b_pc.n_nodes), jnp.float32)
+    w0_rand = 0.25 * jax.random.normal(jax.random.PRNGKey(4), (b_pc.m, b_pc.n_nodes))
+    g_pc = {
+        **g0,
+        "node_mask": node_on,
+        "conn_mask": conn_on,
+        "w0": w0_rand,
+        "log_eta": jnp.asarray(-jnp.inf, jnp.float32),
+        "log_decay": jnp.asarray(-jnp.inf, jnp.float32),
+        "log_noise": jnp.asarray(jnp.log(0.05), jnp.float32),
+        "pc_log_eta_p": jnp.asarray(jnp.log(0.05), jnp.float32),
+        "pc_log_eta_f": jnp.asarray(jnp.log(0.03), jnp.float32),
+        "pc_log_eta_q": jnp.asarray(jnp.log(0.05), jnp.float32),
+        "pc_log_decay": jnp.asarray(jnp.log(0.05), jnp.float32),
+        "pc_log_homeo": jnp.asarray(-jnp.inf, jnp.float32),
+    }
+
+    # Build a synthetic repeating 2-step sensory stream to verify within-life error drop and Q <-> P_h^T alignment.
+    g_a = jax.random.uniform(jax.random.PRNGKey(10), obs0.grid.shape, minval=0.0, maxval=32.0)
+    g_b = jax.random.uniform(jax.random.PRNGKey(11), obs0.grid.shape, minval=0.0, maxval=32.0)
+    obs_a = obs0.replace(grid=g_a)
+    obs_b = obs0.replace(grid=g_b)
+    carry = c0
+    errs = []
+    for t in range(40):
+        obs_t = obs_a if (t % 2 == 0) else obs_b
+        _, carry = b_pc.apply(g_pc, carry, obs_t)
+        if t >= 1:
+            errs.append(float(carry["pc_err_mse"]))
+    # Prediction error drops sharply from initial step to end of episode.
+    assert errs[-1] < 0.25 * errs[0]
+    # Loop alignment: cosine similarity between Q and P_h^T becomes strongly positive (> 0.6).
+    p_h = np.asarray(carry["pc_P"][:, :4])  # (n_in, 4)
+    q_m = np.asarray(carry["pc_Q"])  # (4, n_in)
+    cos_align = float(np.sum(q_m * p_h.T) / (np.linalg.norm(q_m) * np.linalg.norm(p_h.T) + 1e-12))
+    assert cos_align > 0.6
+    # Hidden-only update (ADR 0004 step 5): hidden rows changed, output rows bit-for-bit identical to w0.
+    w_final = np.asarray(carry["w"])
+    assert not np.allclose(w_final[:4, :], np.asarray(w0_rand[:4, :]))
+    np.testing.assert_allclose(w_final[4:, :], np.asarray(w0_rand[4:, :]), atol=1e-6)
+
+    # 3. Homeostasis (ADR 0004 step 6): scales hidden weights toward target_act while leaving output rows unchanged.
+    g_hom = {
+        **pc_off(g_pc),
+        "pc_log_homeo": jnp.asarray(jnp.log(0.1), jnp.float32),
+        "pc_logit_target": jnp.asarray(3.0, jnp.float32),  # target_act ~ 0.95 > initial 0.25 -> scale up
+    }
+    c_hom = c0
+    for _ in range(5):
+        _, c_hom = b_pc.apply(g_hom, c_hom, obs_a)
+    assert float(jnp.abs(c_hom["w"][:4, :]).mean()) > float(jnp.abs(w0_rand[:4, :]).mean())
+    np.testing.assert_allclose(np.asarray(c_hom["w"][4:, :]), np.asarray(w0_rand[4:, :]), atol=1e-6)
+
+    # 4. Causal knockout: pc_off freezes P, Q, and hidden weights completely when Hebbian is also off.
+    g_ko = pc_off(g_pc)
+    c_ko = c0
+    for _ in range(5):
+        _, c_ko = b_pc.apply(g_ko, c_ko, obs_a)
+    np.testing.assert_allclose(np.asarray(c_ko["pc_P"]), 0.0, atol=1e-7)
+    np.testing.assert_allclose(np.asarray(c_ko["pc_Q"]), np.asarray(c0["pc_Q"]), atol=1e-7)
+    np.testing.assert_allclose(np.asarray(c_ko["w"]), np.asarray(w0_rand), atol=1e-6)
+    g_lo = learning_off(g_pc)
+    assert float(jnp.exp(g_lo["pc_log_eta_p"])) == 0.0 and float(jnp.exp(g_lo["pc_log_eta_f"])) == 0.0
+
+    # 5. Mutation, crossover, and fast-vs-slow Arena parity.
+    g_m1 = mutate_growing(jax.random.PRNGKey(5), g_pc, 0.05)
+    g_m2 = mutate_growing(jax.random.PRNGKey(6), g_pc, 0.05)
+    g_xo = crossover_growing(jax.random.PRNGKey(7), g_m1, g_m2, overlap_min=0.0)
+    assert "pc_log_eta_p" in g_xo and np.isfinite(float(g_xo["pc_log_eta_p"]))
+
+    ar_f = Arena(cfg_pc, ("growing",), steps=15, benchmark="patch-v3")
+    ar_s = Arena(cfg_pc, ("growing",), steps=15, benchmark="patch-v3")
+    ar_s._step_fast = None
+    ar_s._run = jax.jit(jax.vmap(ar_s._run_one))
+    tpl = ar_f.template(jax.random.PRNGKey(0))
+    gw = ar_f.genome("growing", {**tpl, "params": {**tpl["params"], "growing": g_pc}})
+    rf = ar_f.run([gw], [0, 1], batch=2)
+    rs = ar_s.run([gw], [0, 1], batch=2)
+    np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(rf.final_energy, rs.final_energy, rtol=1e-4, atol=1e-4)
+
+    # 6. End-to-end ES CLI with --grow-predictive saves config and pc_* genome keys.
+    out = tmp_path / "es-pc"
+    rc = es_main(
+        [
+            "--brain",
+            "growing",
+            "--benchmark",
+            "patch-v3",
+            "--population",
+            "4",
+            "--elites",
+            "2",
+            "--seeds",
+            "1",
+            "--generations",
+            "2",
+            "--steps",
+            "10",
+            "--batch",
+            "4",
+            "--bench-every",
+            "2",
+            "--bench-seeds",
+            "2",
+            "--bench-top",
+            "2",
+            "--grow-hidden-max",
+            "4",
+            "--grow-init-conns",
+            "4",
+            "--grow-predictive",
+            "--crossover-rate",
+            "0.5",
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    saved = snapshot.load_genomes(out / "genomes-best.npz")
+    assert bool(saved["config"]["GROW_PREDICTIVE"]) is True
+    assert "pc_log_eta_p" in saved["genome_params"]["params"]["growing"]

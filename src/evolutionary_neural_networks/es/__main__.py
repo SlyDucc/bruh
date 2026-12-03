@@ -74,6 +74,12 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="growing brain: number of unlabeled evolved slow hormone channels (ADR 0006, 0 = off)",
     )
     p.add_argument(
+        "--grow-predictive",
+        action="store_true",
+        default=False,
+        help="growing brain: enable ADR 0004 local predictive coding (P/Q loop alignment + homeostasis)",
+    )
+    p.add_argument(
         "--speciate-reserve",
         type=int,
         default=None,
@@ -254,6 +260,7 @@ def main(argv=None) -> int:
         "GROW_MUT_DEL_NEURON": args.mut_del_neuron,
         "GROW_CROP_VISION": True if args.grow_crop_vision else None,
         "GROW_HORMONES": args.grow_hormones,
+        "GROW_PREDICTIVE": True if args.grow_predictive else None,
     }
     for k, v in grow_overrides.items():
         if v is not None:

@@ -132,6 +132,11 @@ def growing_n_hormones(config: dict) -> int:
     return k
 
 
+def predictive_enabled(config: dict) -> bool:
+    """Whether ADR 0004 local predictive coding (P, Q loop alignment, homeostasis) is enabled on `GrowingBrain`."""
+    return bool(config.get("GROW_PREDICTIVE", False))
+
+
 _HORMONE_NODE_KEYS = ("hormone_emit", "hormone_rec_gain", "hormone_rec_bias", "hormone_rec_plast")
 _HORMONE_CHAN_KEYS = ("hormone_logit_decay", "hormone_m_emit", "hormone_rec_eta", "hormone_rec_noise")
 _HORMONE_ZERO_KEYS = (
@@ -191,8 +196,17 @@ def _valid_pair_mask(node_mask: jnp.ndarray, n_in: int) -> jnp.ndarray:
     return (node_mask[:, None] > 0.5) & (src_mask[None, :] > 0.5)
 
 
+def pc_off(params: dict) -> dict:
+    """The genome (or batch) with ADR 0004 predictive coding and homeostasis disabled (causal knockout)."""
+    out = dict(params)
+    for k in ("pc_log_eta_p", "pc_log_eta_f", "pc_log_eta_q", "pc_log_decay", "pc_log_homeo"):
+        if k in out:
+            out[k] = jnp.full_like(out[k], -jnp.inf)
+    return out
+
+
 def learning_off(params: dict) -> dict:
-    """The genome (or batch) with all plasticity, decay, and lifetime growth/pruning off."""
+    """The genome (or batch) with all plasticity, decay, lifetime growth/pruning, and predictive coding off."""
     out = {
         **params,
         "log_eta": jnp.full_like(params["log_eta"], -jnp.inf),
@@ -202,7 +216,7 @@ def learning_off(params: dict) -> dict:
         out["log_theta_grow"] = jnp.full_like(out["log_theta_grow"], jnp.inf)
     if "log_prune_thresh" in out:
         out["log_prune_thresh"] = jnp.full_like(out["log_prune_thresh"], -jnp.inf)
-    return out
+    return pc_off(out)
 
 
 def hormones_off(params: dict) -> dict:
@@ -500,6 +514,7 @@ class GrowingBrain:
         self.predators = predators_enabled(config)
         self.crop_vision = crop_vision_enabled(config)
         self.n_hormones = growing_n_hormones(config)
+        self.predictive = predictive_enabled(config)
         self.vision_range = int(config.get("VISION_RANGE", 0))
         self.n_in = growing_n_inputs(config)
         self.out_logits = growing_output_logits(config)
@@ -551,6 +566,16 @@ class GrowingBrain:
         }
         if self.n_hormones > 0:
             carry["hormones"] = jnp.zeros((self.n_hormones,), jnp.float32)
+        if self.predictive:
+            # ADR 0004: plastic prediction P (n_in, m), feedback Q (h_max, n_in), last prediction, and homeo tracker.
+            k_rng, k_q = jax.random.split(rng)
+            carry["rng"] = k_rng
+            carry["pc_P"] = jnp.zeros((self.n_in, m), jnp.float32)
+            q_scale = 1.0 / jnp.sqrt(max(self.n_in, 1))
+            carry["pc_Q"] = q_scale * jax.random.normal(k_q, (self.h_max, self.n_in), dtype=jnp.float32)
+            carry["pc_x_hat"] = jnp.zeros((self.n_in,), jnp.float32)
+            carry["pc_err_mse"] = jnp.zeros((), jnp.float32)
+            carry["pc_h_act"] = jnp.full((self.h_max,), 0.25, jnp.float32)
         return carry
 
     def init(self, rng, carry, obs):
@@ -603,6 +628,18 @@ class GrowingBrain:
         if self.imitation:
             params["imitation_w"] = jnp.asarray(0.0, jnp.float32)
             params["social_eat_w"] = jnp.asarray(0.0, jnp.float32)
+        if self.predictive:
+            # ADR 0004: local predictive coding learning rates, decay, loop alignment Q rate, and homeostasis.
+            params.update(
+                {
+                    "pc_log_eta_p": jnp.asarray(jnp.log(0.02), jnp.float32),
+                    "pc_log_eta_f": jnp.asarray(jnp.log(0.02), jnp.float32),
+                    "pc_log_eta_q": jnp.asarray(jnp.log(0.02), jnp.float32),
+                    "pc_log_decay": jnp.asarray(jnp.log(0.01), jnp.float32),
+                    "pc_log_homeo": jnp.asarray(jnp.log(0.005), jnp.float32),
+                    "pc_logit_target": jnp.asarray(-1.1, jnp.float32),
+                }
+            )
         return params
 
     def birth_possible(self, energy) -> jnp.ndarray:
@@ -748,6 +785,36 @@ class GrowingBrain:
         # 3. Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort).
         rng, k_n = jax.random.split(carry["rng"])
         x = self.inputs(obs)
+        if self.predictive:
+            # ADR 0004: local prediction error err = x(t) - P [h(t-1), y(t-1)] updates P (delta rule), Q (loop
+            # alignment toward P_h^T), and hidden-only weights w[:h_max, :] (output rows still learn only from M(t)).
+            eta_p = jnp.exp(genome["pc_log_eta_p"])
+            eta_f = jnp.exp(genome["pc_log_eta_f"])
+            eta_q = jnp.exp(genome["pc_log_eta_q"])
+            pc_decay = jnp.clip(jnp.exp(genome["pc_log_decay"]), 0.0, 1.0)
+            eta_homeo = jnp.exp(genome["pc_log_homeo"])
+            target_act = jax.nn.sigmoid(genome["pc_logit_target"])
+            started_f = started.astype(jnp.float32)
+            err = jnp.clip(x - carry["pc_x_hat"], -2.0, 2.0) * started_f
+            pc_err_mse = jnp.mean(err**2)
+            pc_P = (
+                jnp.clip((1.0 - pc_decay) * carry["pc_P"] + eta_p * jnp.outer(err, state_prev), -W_MAX, W_MAX)
+                * node_mask[None, :]
+            )
+            q_prev = carry["pc_Q"] * node_mask[: self.h_max, None]
+            pc_Q = (
+                jnp.where(
+                    started,
+                    jnp.clip(
+                        (1.0 - pc_decay) * q_prev + eta_q * jnp.outer(state_prev[: self.h_max], err), -W_MAX, W_MAX
+                    ),
+                    q_prev,
+                )
+                * node_mask[: self.h_max, None]
+            )
+            delta_h = jnp.clip(q_prev @ err, -2.0, 2.0) * node_mask[: self.h_max]
+            dw_pc_h = eta_f * jnp.outer(delta_h, carry["last_pre"])
+            w = w.at[: self.h_max, :].set(jnp.clip(w[: self.h_max, :] + dw_pc_h, -W_MAX, W_MAX)) * conn_mask
         pre = jnp.concatenate([x, state_prev])
         n_vec = noise_eff * jax.random.normal(k_n, (self.m,)) * node_mask
         raw = jnp.tanh(h_gain * (w @ pre) + h_bias + n_vec)
@@ -757,6 +824,23 @@ class GrowingBrain:
         # 4. Oja shrinkage on active connections (same form as hebbian.py; off when eta == 0).
         oja_f = jnp.maximum(genome["oja"], 0.0)
         w = w * jnp.clip(1.0 - eta_eff * oja_f * state**2, 0.0, 1.0)[:, None] * conn_mask
+        if self.predictive:
+            # ADR 0004 step 6 (Wang et al., 2026): slow homeostatic scaling on hidden weights toward target_act.
+            pc_h_act = jnp.where(
+                started,
+                0.95 * carry["pc_h_act"] + 0.05 * (state[: self.h_max] ** 2),
+                carry["pc_h_act"],
+            )
+            homeo_scale = jnp.where(
+                started,
+                jnp.clip(1.0 + eta_homeo * (target_act - pc_h_act), 0.95, 1.05),
+                1.0,
+            )
+            w = (
+                w.at[: self.h_max, :].set(jnp.clip(w[: self.h_max, :] * homeo_scale[:, None], -W_MAX, W_MAX))
+                * conn_mask
+            )
+            pc_x_hat = pc_P @ state
 
         # 5. Update eligibility trace on active connections for the next step's M(t).
         e = (trace * e_prev + _eligibility(genome["abcde"], pre, state, n_vec)) * conn_mask
@@ -812,4 +896,10 @@ class GrowingBrain:
         }
         if hormones is not None:
             new_carry["hormones"] = hormones
+        if self.predictive:
+            new_carry["pc_P"] = pc_P
+            new_carry["pc_Q"] = pc_Q
+            new_carry["pc_x_hat"] = pc_x_hat
+            new_carry["pc_err_mse"] = pc_err_mse
+            new_carry["pc_h_act"] = pc_h_act
         return action, new_carry
