@@ -102,3 +102,28 @@ Key verified findings:
 - **`cue-rand-v1` was NOT online colour-reversal learning:** across all three hormone runs, `edible > poison` scored `299` to `369` while `edible < poison` stayed at `25` to `34`. The pooled poison-fraction drop (`0.423 -> 0.220`) was survivor bias because opposite-polarity episodes died before step `50`. Within surviving episodes, poison fraction did not fall. The spatial non-sharing bottleneck from ADR `0003` stays open.
 - **Fair weight-count check corrects the size claim:** uncosted `hrm4-s0` had `224.9` total active weights (`18.4` synapses plus `206.5` hormone weights with `|w| > 0.05`), more than `no-hrm`'s `61.6`. Charging `GROW_COST_HORMONE = 0.0002` cut hidden neurons from `9.0` to `3.4` and hormone weights from `206.5` to `120.0` (`138.4` total). It still improved peak validation share (`3.07%` against `2.94%`), `water-64-v2` (`563.4` against `437.6`), and `flip-v1` (`288.3` final).
 - **What hormones genuinely changed across seeds and fair costing:** all three runs broke out of the static-solver regime (`55%` to `98%` drops under `learning_OFF` and `hormones_OFF`). They raised `food-v1` (`583` to `787` against `380`), positive-polarity `cue-rand-v1` (`299` to `369` against `97`), and 2-quadrant `flip-v1` (`247` to `288` against `102`, solving `sy = +1` and `-1` when `sx = +1`). They still trailed `no-hrm`'s 62-synapse static visual solver on pure navigation (`patch-v3`, `water-v3`, `water-64-v2`).
+
+## Phasic contrast and local STDP follow-up (2026-12-02)
+
+After ADR `0004` failed with hardcoded 83-input prediction matrices, the project tested an un-hardcoded predictive alternative in `GrowingBrain` (`brains/growing.py`). Both options stay off by default (`GROW_HORMONES_PHASIC = False`, `GROW_STDP = False`) and pay fair per-weight energy cost (`GROW_COST_HORMONE`):
+
+- **Phasic hormone contrast (`--grow-hormones-phasic`):** computes `phasic = release - h_prev` (instantaneous release minus each channel's slow tonic level; Schultz et al. 1997, Niv et al. 2007). Zero-init receptors (`hormone_rec_phasic_plast`, `hormone_rec_phasic_bias`) let evolution discover surprise-gated plasticity with no hardcoded target.
+- **Local differential Hebbian / STDP (`--grow-stdp`):** adds `stdp_f * (post_t - post_{t-1}) * pre_j` into the eligibility trace (Rao and Sejnowski 2001, Frémaux and Gerstner 2016, Bengio et al. 2017).
+
+Paired 600-generation `mixed3` run (`es-grow-mixed3-xover50-hrm4-costed-phasic-stdp-s0`, seed 0, `GROW_HORMONES = 4`, `GROW_COST_HORMONE = 0.0002`, held-out seeds `0..31`, top-8 elites via `experiments/ablate_phasic_stdp.py` and `experiments/test_plasticity_dropin.py`):
+
+| Metric | Tonic `hrm4-costed` | + Phasic + STDP | `phasic_off` (`delta`) | `stdp_off` (`delta`) | `hormones_off` | `learning_off` |
+|---|---:|---:|---:|---:|---:|---:|
+| `food-v1` | **626.8** | 581.7 | 536.7 (`-45.0`) | 582.7 (`+1.0`) | 76.5 | 161.2 |
+| `patch-v3` | **442.8** | 99.4 | 107.6 (`+8.2`) | 99.0 (`-0.4`) | 26.0 | 46.9 |
+| `water-v3` | **468.8** | 78.6 | 85.1 (`+6.4`) | 77.6 (`-1.0`) | 24.1 | 53.8 |
+| `cue-rand-v1` | **156.9** | 149.6 | 153.6 (`+4.0`) | 145.6 (`-4.0`) | 16.4 | 52.9 |
+| `flip-v1` | 288.3 | **337.0** | 336.9 (`0.0`) | 347.5 (`+10.6`) | 55.2 | 102.8 |
+| Unseen `water-64-v2` | **563.4** | 122.0 | 125.6 (`+3.6`) | 124.0 (`+2.0`) | 41.2 | 64.5 |
+| Total active weights | **138.4** | 163.5 | — | — | — | — |
+
+Honest verdict:
+
+- **Genuine phasic signal on sparse food only:** `phasic_off` caused a `-45.0` drop on `food-v1` (`294.1 -> 277.1` survival steps), while `stdp_off` stayed near zero across all 6 arenas.
+- **No online reversal breakthrough:** `cue-rand-v1` stayed one-polarity (`273.6` on `edible > poison` against `40.3` on `edible < poison`), and `flip-v1 = 337.0` stayed 2-quadrant (`++ = 585.8`, `+- = 428.2`, `-+ = 50.9`, `-- = 55.4`). On unseen `reversal-flip-v1`, `freeze_at_200` (`308.8`, post `127.6`) still beat `live` (`302.9`, post `121.7`).
+- **Keep off by default:** adding phasic and STDP parameters lowered `mixed3` mean share (`1.91%` peak against `3.07%` tonic-only) and collapsed navigation (`patch-v3`, `water-v3`, `water-64-v2`). Keep both flags optional (`False` by default) until training directly rewards mid-life reversals or shared spatial representations.

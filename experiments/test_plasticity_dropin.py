@@ -21,7 +21,7 @@ import numpy as np
 
 from evolutionary_neural_networks import snapshot
 from evolutionary_neural_networks.bench.arena import SEED_OFFSET, Arena
-from evolutionary_neural_networks.brains.growing import hormones_off, learning_off, pc_off
+from evolutionary_neural_networks.brains.growing import hormones_off, learning_off, pc_off, phasic_off, stdp_off
 
 
 def _eval_dropin(ar: Arena, genomes: list[dict], seeds: list[int], *, freeze_at: int | None = None, batch: int = 64):
@@ -117,6 +117,8 @@ def main(argv=None) -> int:
     k = min(args.top, int(gp["w0"].shape[0]))
     seeds = list(range(args.seeds))
     has_hormones = int(cfg.get("GROW_HORMONES", 0)) > 0
+    has_phasic = bool(cfg.get("GROW_HORMONES_PHASIC", False)) and has_hormones
+    has_stdp = bool(cfg.get("GROW_STDP", False))
     has_pc = bool(cfg.get("GROW_PREDICTIVE", False))
 
     results: dict = {"genomes": args.genomes, "top": k, "seeds": args.seeds, "benchmarks": {}}
@@ -143,6 +145,10 @@ def main(argv=None) -> int:
         }
         if has_hormones:
             arm_res["hormones_off"] = _eval_dropin(ar, _wrap(hormones_off(gp)), seeds, batch=args.batch)
+        if has_phasic:
+            arm_res["phasic_off"] = _eval_dropin(ar, _wrap(phasic_off(gp)), seeds, batch=args.batch)
+        if has_stdp:
+            arm_res["stdp_off"] = _eval_dropin(ar, _wrap(stdp_off(gp)), seeds, batch=args.batch)
         if has_pc:
             arm_res["pc_off"] = _eval_dropin(ar, _wrap(pc_off(gp)), seeds, batch=args.batch)
         results["benchmarks"][bench] = arm_res

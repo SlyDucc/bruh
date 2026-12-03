@@ -74,6 +74,18 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="growing brain: number of unlabeled evolved slow hormone channels (ADR 0006, 0 = off)",
     )
     p.add_argument(
+        "--grow-hormones-phasic",
+        action="store_true",
+        default=False,
+        help="growing brain: expose phasic surprise (release - tonic) hormone receptors alongside tonic channels",
+    )
+    p.add_argument(
+        "--grow-stdp",
+        action="store_true",
+        default=False,
+        help="growing brain: add evolved local differential Hebbian / STDP (post_t - post_{t-1}) * pre_j trace term",
+    )
+    p.add_argument(
         "--grow-predictive",
         action="store_true",
         default=False,
@@ -260,6 +272,8 @@ def main(argv=None) -> int:
         "GROW_MUT_DEL_NEURON": args.mut_del_neuron,
         "GROW_CROP_VISION": True if args.grow_crop_vision else None,
         "GROW_HORMONES": args.grow_hormones,
+        "GROW_HORMONES_PHASIC": True if args.grow_hormones_phasic else None,
+        "GROW_STDP": True if args.grow_stdp else None,
         "GROW_PREDICTIVE": True if args.grow_predictive else None,
     }
     for k, v in grow_overrides.items():

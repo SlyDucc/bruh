@@ -318,6 +318,19 @@ They are the basis for the unlabeled evolved hormone channels in [ADR 0006](../a
 | Diffusion-based neuromodulation (Velez, Clune) | 2017 | A spatially diffused modulator gates selective Hebbian updates and reduces catastrophic forgetting in small networks. PLOS ONE. | [arXiv:1705.07241](https://arxiv.org/abs/1705.07241) |
 | Learning to Continually Learn: ANML (Beaulieu, Frati, Miconi, Lehman, Stanley, Clune, Cheney) | 2020 | Meta-learns a neuromodulatory network that gates activations and selective plasticity without hard-coded task boundaries. ECAI 2020. | [arXiv:2002.09571](https://arxiv.org/abs/2002.09571) |
 
+## Phasic neuromodulation and local temporal-difference plasticity
+
+These papers replace separate prediction matrices with local temporal differences (`post(t) - post(t-1)`), dendritic prediction, and tonic-against-phasic neuromodulator contrast.
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| A Neural Substrate of Prediction and Reward (Schultz, Dayan, Montague) | 1997 | Midbrain dopamine bursts encode temporal-difference reward prediction errors. They shift from reward delivery to predictive cues and drop when expected rewards fail to arrive. Science. | [DOI](https://doi.org/10.1126/science.275.5306.1593) |
+| Spike-Timing-Dependent Hebbian Plasticity as Temporal Difference Learning (Rao, Sejnowski) | 2001 | Shows that asymmetric STDP implements local temporal-difference prediction learning, letting recurrent cortical neurons predict upcoming inputs without separate predictor modules. Neural Computation. | [DOI](https://doi.org/10.1162/089976601750541787) |
+| Tonic dopamine: opportunity costs and the control of response vigor (Niv, Daw, Joel, Dayan) | 2007 | Separates slow tonic dopamine (average reward rate and vigor) from fast phasic dopamine bursts (prediction errors), motivating dual tonic/phasic hormone channels. Psychopharmacology. | [DOI](https://doi.org/10.1007/s00213-006-0502-4) |
+| Learning by the Dendritic Prediction of Somatic Spiking (Urbanczik, Senn) | 2014 | Local two-compartment neurons minimize the error between somatic activity and dendritic prediction inside one recurrent graph, with no separate error units. Neuron. | [DOI](https://doi.org/10.1016/j.neuron.2013.11.030) |
+| Neuromodulated Spike-Timing-Dependent Plasticity, and Theory of Three-Factor Learning Rules (Frémaux, Gerstner) | 2016 | Reviews three-factor R-STDP rules where local STDP eligibility traces wait for a broadcast neuromodulator (such as phasic surprise) before changing weights. Frontiers in Neural Circuits. | [DOI](https://doi.org/10.3389/fncir.2015.00085) |
+| STDP-Compatible Approximation of Backpropagation in an Energy-Based Model (Bengio, Mesnard, Fischer, Zhang, Wu) | 2017 | Links `dw_ij` proportional to `pre_j * (post_i(t) - post_i(t-1))` to local gradient descent in recurrent networks. Neural Computation. | [DOI](https://doi.org/10.1162/NECO_a_00934) |
+
 ## Related work
 
 | Paper | Year | Contents | Link |

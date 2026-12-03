@@ -1368,3 +1368,144 @@ def test_adr4_predictive_coding_loop_alignment_and_knockout(tmp_path) -> None:
     saved = snapshot.load_genomes(out / "genomes-best.npz")
     assert bool(saved["config"]["GROW_PREDICTIVE"]) is True
     assert "pc_log_eta_p" in saved["genome_params"]["params"]["growing"]
+
+
+def test_adr6_phasic_hormones_and_stdp(tmp_path) -> None:
+    """Phasic surprise receptors (release - tonic) and local STDP trace term: parity, costing, knockouts, ES CLI."""
+    from world.structs import AgentObservation  # JaxLife
+
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import (
+        crossover_growing,
+        hormone_weight_count,
+        hormones_off,
+        phasic_off,
+        stdp_off,
+    )
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+
+    # 1. Default off omits phasic receptor and STDP keys.
+    cfg_base = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6, GROW_HORMONES=4)
+    obs0 = AgentObservation.dummy_obs(cfg_base)
+    b_base = GrowingBrain(cfg_base)
+    g_base = b_base.init(jax.random.PRNGKey(0), b_base.initialize_carry(jax.random.PRNGKey(1), ()), obs0)
+    assert "hormone_rec_phasic_plast" not in g_base and "stdp_f" not in g_base
+
+    # 2. Enabled: zero-init keeps step-0 behavior identical to base hormones, and active weights count fairly.
+    cfg_ps = _cfg(
+        GROW_HIDDEN_MAX=4,
+        GROW_INIT_CONNS=6,
+        GROW_HORMONES=4,
+        GROW_HORMONES_PHASIC=True,
+        GROW_STDP=True,
+        GROW_COST_HORMONE=0.002,
+    )
+    b_ps = GrowingBrain(cfg_ps)
+    c0 = b_ps.initialize_carry(jax.random.PRNGKey(1), ())
+    g0 = b_ps.init(jax.random.PRNGKey(0), c0, obs0)
+    assert g0["hormone_rec_phasic_plast"].shape == (4, 8)
+    assert g0["hormone_rec_phasic_bias"].shape == (4, 8)
+    assert g0["stdp_f"].shape == (8,)
+    assert float(hormone_weight_count(g0)) == 0.0
+
+    # Turn on phasic bias + phasic plasticity + STDP and verify phasic surprise drives output and weight changes.
+    g_on = {
+        **g0,
+        "abcde": jnp.zeros_like(g0["abcde"]),
+        "log_noise": jnp.asarray(-jnp.inf, jnp.float32),
+        "hormone_m_emit": jnp.array([2.0, 0.0, 0.0, 0.0], jnp.float32),
+        "hormone_emit": jnp.ones_like(g0["hormone_emit"]) * 0.5,
+        "hormone_rec_phasic_plast": jnp.ones_like(g0["hormone_rec_phasic_plast"]) * 0.8,
+        "hormone_rec_phasic_bias": jnp.ones_like(g0["hormone_rec_phasic_bias"]) * 0.6,
+        "stdp_f": jnp.ones_like(g0["stdp_f"]) * 1.5,
+    }
+    # 4 active output nodes * (emit + phasic_plast + phasic_bias = 3 node keys * 4 ch = 48) + 1 chan weight = 49.
+    assert float(hormone_weight_count(g_on)) == 49.0
+
+    obs_hi = obs0.replace(grid=jnp.ones_like(obs0.grid) * 32.0)
+    c_on, c_poff, c_soff = c0, c0, c0
+    g_poff = phasic_off(g_on)
+    g_soff = stdp_off(g_on)
+    assert float(jnp.abs(g_poff["hormone_rec_phasic_plast"]).sum()) == 0.0
+    assert float(jnp.abs(g_poff["hormone_rec_phasic_bias"]).sum()) == 0.0
+    assert float(jnp.abs(g_soff["stdp_f"]).sum()) == 0.0
+    assert float(jnp.abs(hormones_off(g_on)["hormone_rec_phasic_plast"]).sum()) == 0.0
+
+    for t in range(4):
+        obs_t = obs0 if t == 0 else obs_hi
+        a_on, c_on = b_ps.apply(g_on, c_on, obs_t)
+        a_poff, c_poff = b_ps.apply(g_poff, c_poff, obs_t)
+        _, c_soff = b_ps.apply(g_soff, c_soff, obs_t)
+    # Phasic receptors change behavior and weights relative to phasic_off.
+    assert not np.allclose(np.asarray(c_on["state"]), np.asarray(c_poff["state"]))
+    assert not np.allclose(np.asarray(c_on["w"]), np.asarray(c_poff["w"]))
+    # With abcde == 0, STDP creates non-zero trace e while stdp_off leaves e strictly zero!
+    assert float(jnp.abs(c_on["e"]).sum()) > 1e-4
+    assert float(jnp.abs(c_soff["e"]).sum()) == 0.0
+
+    # 3. Mutation, crossover, and fast-vs-slow Arena parity (including GROW_COST_HORMONE on phasic weights).
+    g_m1 = mutate_growing(jax.random.PRNGKey(2), g_on, 0.05)
+    g_m2 = mutate_growing(jax.random.PRNGKey(3), g_on, 0.05)
+    g_xo = crossover_growing(jax.random.PRNGKey(4), g_m1, g_m2, overlap_min=0.0)
+    assert "hormone_rec_phasic_plast" in g_xo and "stdp_f" in g_xo
+
+    ar_f = Arena(cfg_ps, ("growing",), steps=15, benchmark="patch-v3")
+    ar_s = Arena(cfg_ps, ("growing",), steps=15, benchmark="patch-v3")
+    ar_s._step_fast = None
+    ar_s._run = jax.jit(jax.vmap(ar_s._run_one))
+    tpl = ar_f.template(jax.random.PRNGKey(0))
+    gw = ar_f.genome("growing", {**tpl, "params": {**tpl["params"], "growing": g_on}})
+    rf = ar_f.run([gw], [0, 1], batch=2)
+    rs = ar_s.run([gw], [0, 1], batch=2)
+    np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(rf.final_energy, rs.final_energy, rtol=1e-4, atol=1e-4)
+
+    # 4. End-to-end ES CLI with --grow-hormones-phasic --grow-stdp saves flags and arrays cleanly.
+    out = tmp_path / "es-phasic-stdp"
+    rc = es_main(
+        [
+            "--brain",
+            "growing",
+            "--benchmark",
+            "patch-v3",
+            "--population",
+            "4",
+            "--elites",
+            "2",
+            "--seeds",
+            "1",
+            "--generations",
+            "2",
+            "--steps",
+            "10",
+            "--batch",
+            "4",
+            "--bench-every",
+            "2",
+            "--bench-seeds",
+            "2",
+            "--bench-top",
+            "2",
+            "--grow-hidden-max",
+            "4",
+            "--grow-init-conns",
+            "4",
+            "--grow-hormones",
+            "4",
+            "--grow-cost-hormone",
+            "0.0002",
+            "--grow-hormones-phasic",
+            "--grow-stdp",
+            "--crossover-rate",
+            "0.5",
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    saved = snapshot.load_genomes(out / "genomes-best.npz")
+    assert bool(saved["config"]["GROW_HORMONES_PHASIC"]) is True
+    assert bool(saved["config"]["GROW_STDP"]) is True
+    assert "hormone_rec_phasic_plast" in saved["genome_params"]["params"]["growing"]
+    assert "stdp_f" in saved["genome_params"]["params"]["growing"]

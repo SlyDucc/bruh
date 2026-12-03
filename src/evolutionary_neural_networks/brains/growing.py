@@ -137,7 +137,24 @@ def predictive_enabled(config: dict) -> bool:
     return bool(config.get("GROW_PREDICTIVE", False))
 
 
-_HORMONE_NODE_KEYS = ("hormone_emit", "hormone_rec_gain", "hormone_rec_bias", "hormone_rec_plast")
+def hormones_phasic_enabled(config: dict) -> bool:
+    """Whether phasic surprise receptors (`release - tonic`) are enabled on `GrowingBrain` hormone channels."""
+    return bool(config.get("GROW_HORMONES_PHASIC", False)) and growing_n_hormones(config) > 0
+
+
+def stdp_enabled(config: dict) -> bool:
+    """Whether local differential Hebbian / STDP (`(post_t - post_{t-1}) * pre_j`) is enabled in the trace."""
+    return bool(config.get("GROW_STDP", False))
+
+
+_HORMONE_NODE_KEYS = (
+    "hormone_emit",
+    "hormone_rec_gain",
+    "hormone_rec_bias",
+    "hormone_rec_plast",
+    "hormone_rec_phasic_plast",
+    "hormone_rec_phasic_bias",
+)
 _HORMONE_CHAN_KEYS = ("hormone_logit_decay", "hormone_m_emit", "hormone_rec_eta", "hormone_rec_noise")
 _HORMONE_ZERO_KEYS = (
     "hormone_emit",
@@ -145,6 +162,8 @@ _HORMONE_ZERO_KEYS = (
     "hormone_rec_gain",
     "hormone_rec_bias",
     "hormone_rec_plast",
+    "hormone_rec_phasic_plast",
+    "hormone_rec_phasic_bias",
     "hormone_rec_eta",
     "hormone_rec_noise",
 )
@@ -225,6 +244,23 @@ def hormones_off(params: dict) -> dict:
     for k in _HORMONE_ZERO_KEYS:
         if k in out:
             out[k] = jnp.zeros_like(out[k])
+    return out
+
+
+def phasic_off(params: dict) -> dict:
+    """The genome (or batch) with phasic surprise hormone receptors zeroed while tonic hormones stay live."""
+    out = dict(params)
+    for k in ("hormone_rec_phasic_plast", "hormone_rec_phasic_bias"):
+        if k in out:
+            out[k] = jnp.zeros_like(out[k])
+    return out
+
+
+def stdp_off(params: dict) -> dict:
+    """The genome (or batch) with the local differential Hebbian / STDP trace term (`stdp_f`) zeroed."""
+    out = dict(params)
+    if "stdp_f" in out:
+        out["stdp_f"] = jnp.zeros_like(out["stdp_f"])
     return out
 
 
@@ -355,6 +391,8 @@ def _add_neuron(rng, params: dict, p_add: float, n_out: int = len(OUTPUT_LOGITS)
     for hk in _HORMONE_NODE_KEYS:
         if hk in out:
             out[hk] = jnp.where(do_it, out[hk].at[:, h_new].set(0.0), out[hk])
+    if "stdp_f" in out:
+        out["stdp_f"] = jnp.where(do_it, out["stdp_f"].at[h_new].set(0.0), out["stdp_f"])
     return out
 
 
@@ -385,6 +423,8 @@ def _del_neuron(rng, params: dict, p_del: float, n_out: int = len(OUTPUT_LOGITS)
     for hk in _HORMONE_NODE_KEYS:
         if hk in out:
             out[hk] = jnp.where(do_it, out[hk].at[:, h_del].set(0.0), out[hk])
+    if "stdp_f" in out:
+        out["stdp_f"] = jnp.where(do_it, out["stdp_f"].at[h_del].set(0.0), out["stdp_f"])
     return out
 
 
@@ -485,7 +525,7 @@ def crossover_growing(
         v1, v2 = p1_clean[k], p2_clean[k]
         if k in ("conn_mask", "w0"):
             child[k] = jnp.where(take_edge, v2, v1)
-        elif k in ("node_mask", "retain", "oja"):
+        elif k in ("node_mask", "retain", "oja", "stdp_f"):
             child[k] = jnp.where(take_m, v2, v1)
         elif k == "abcde" or k in _HORMONE_NODE_KEYS:
             child[k] = jnp.where(take_m[None, :], v2, v1)
@@ -514,6 +554,8 @@ class GrowingBrain:
         self.predators = predators_enabled(config)
         self.crop_vision = crop_vision_enabled(config)
         self.n_hormones = growing_n_hormones(config)
+        self.hormones_phasic = hormones_phasic_enabled(config)
+        self.stdp = stdp_enabled(config)
         self.predictive = predictive_enabled(config)
         self.vision_range = int(config.get("VISION_RANGE", 0))
         self.n_in = growing_n_inputs(config)
@@ -625,6 +667,13 @@ class GrowingBrain:
                     "hormone_rec_noise": jnp.zeros((kh,), jnp.float32),
                 }
             )
+            if self.hormones_phasic:
+                # Phasic surprise receptors (`release - tonic`): zero-init keeps step-0 behavior clean.
+                params["hormone_rec_phasic_plast"] = jnp.zeros((kh, self.m), jnp.float32)
+                params["hormone_rec_phasic_bias"] = jnp.zeros((kh, self.m), jnp.float32)
+        if self.stdp:
+            # Local differential Hebbian / asymmetric STDP coefficient F_i * (post_t - post_{t-1}) * pre_j.
+            params["stdp_f"] = jnp.zeros((self.m,), jnp.float32)
         if self.imitation:
             params["imitation_w"] = jnp.asarray(0.0, jnp.float32)
             params["social_eat_w"] = jnp.asarray(0.0, jnp.float32)
@@ -756,11 +805,21 @@ class GrowingBrain:
             h_decay = jnp.clip(jax.nn.sigmoid(genome["hormone_logit_decay"]), 0.0, 0.99)
             release = jnp.tanh(genome["hormone_emit"] @ state_prev + genome["hormone_m_emit"] * m)
             hormones = jnp.where(started, h_decay * h_prev + (1.0 - h_decay) * release, jnp.zeros_like(h_prev))
-            m_eff = jnp.clip(m + hormones @ genome["hormone_rec_plast"], -2.0, 2.0) * started.astype(jnp.float32)
+            if self.hormones_phasic:
+                # Phasic contrast (`release - h_prev`): instantaneous surge/dip relative to each channel's tonic level.
+                phasic = jnp.where(started, release - h_prev, jnp.zeros_like(h_prev))
+                m_eff = jnp.clip(
+                    m + hormones @ genome["hormone_rec_plast"] + phasic @ genome["hormone_rec_phasic_plast"],
+                    -2.0,
+                    2.0,
+                ) * started.astype(jnp.float32)
+                h_bias = hormones @ genome["hormone_rec_bias"] + phasic @ genome["hormone_rec_phasic_bias"]
+            else:
+                m_eff = jnp.clip(m + hormones @ genome["hormone_rec_plast"], -2.0, 2.0) * started.astype(jnp.float32)
+                h_bias = hormones @ genome["hormone_rec_bias"]
             eta_eff = eta * jnp.exp(jnp.clip(hormones @ genome["hormone_rec_eta"], -2.0, 2.0))
             noise_eff = noise * jnp.exp(jnp.clip(hormones @ genome["hormone_rec_noise"], -2.0, 2.0))
             h_gain = jnp.clip(1.0 + hormones @ genome["hormone_rec_gain"], 0.1, 3.0)
-            h_bias = hormones @ genome["hormone_rec_bias"]
             m_col = m_eff[:, None]
         else:
             hormones = None
@@ -843,7 +902,12 @@ class GrowingBrain:
             pc_x_hat = pc_P @ state
 
         # 5. Update eligibility trace on active connections for the next step's M(t).
-        e = (trace * e_prev + _eligibility(genome["abcde"], pre, state, n_vec)) * conn_mask
+        elig = _eligibility(genome["abcde"], pre, state, n_vec)
+        if self.stdp:
+            # Local differential Hebbian / asymmetric STDP term: F_i * (post_i(t) - post_i(t-1)) * pre_j(t).
+            d_post = (state - state_prev) * started.astype(jnp.float32)
+            elig = elig + (genome["stdp_f"] * d_post)[:, None] * pre[None, :]
+        e = (trace * e_prev + elig) * conn_mask
 
         # 6. Stage 3 pruning: deactivate active synapses whose |w| stays under prune_thresh for prune_steps.
         is_weak = conn_mask_b & (jnp.abs(w) < prune_thresh) & (~sprout)
