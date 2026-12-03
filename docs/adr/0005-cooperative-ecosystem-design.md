@@ -259,11 +259,18 @@ To create genuine evolutionary pressure for referential communication without mo
 - **Top-down retinal modulation (`ret_msg_w`, `ret_scent_w`):** with `GROW_RETINA` plus `GROW_SOCIAL` or `ASYM_CUE_POLARITY`, zero-initialized weights let heard messages (`nbr0_msg`) and private scent modulate retinal valence across the grid. Both signs and gains evolve freely, and legacy checkpoints without these keys stay backward-compatible.
 - **Two asymmetric benchmarks and role-split ablations:** `signal-cue-v1` (2 clones, uniform `1.5` times poison, `ASYM_CUE_POLARITY = True`, `4..7`-cell spawn annulus, `DEATH_PENALTY = 8`) and `scout-pred-v1` (`pred-v2` with `VISION_RANGE = 1` peers and `SCOUT_VISION_RANGE = 4` scout). `experiments/ablate_social.py` now reports `I(msg_slot0; polarity)` and separate scout (`role0`) against receiver (`role1`) food across `full`, `msg_zero`, and `msg_shuffled`.
 
-First 800-generation baseline on `signal-cue-v1` (`es-grow-signal-cue1-retina-s0`, `--grow-retina`, `pop 256`, `mut_std 0.05`, `21.8` min):
+First 800-generation baseline and 2,000-generation follow-up on `signal-cue-v1`, plus 1,000-generation `scout-pred-v1` (`pop 256`, `mut_std 0.05`, `ablate_social.py`, 32 held-out seeds, top 8 elites):
 
-- Held-out `signal-cue-v1` reached `256.5` top 8 (`rank0 = 270.3`, `off = 114.3`, `best val gen 800 = 296.5`, still rising steeply from `11.0` at gen 50).
-- Role-split causal ablation (`experiments/ablate_social.py`, 32 seeds, top 8): `role0 = 245.4` (`144.5` steps alive), `role1 = 267.6` (`149.1` steps alive), `msg_zero_drop = -2.5`, `msg_shuffled_drop = -1.1`, `I(msg_slot0; polarity) = 0.075` bits (against `0.0004` null, `180` times null).
-- **Honest diagnosis:** at gen 800, the population is still climbing out of a single-polarity foraging basin (`ret_w0[1] = -1.35`, `ret_scent_w[1] = -0.04`). It evolved nonzero polarity encoding (`0.075` bits, `4.6` message output synapses) and a strong receiver channel (`ret_msg_w[0, 1] = -2.56`). However, it has not yet linked private scent polarity to full-strength broadcast signaling (`~1.0` bit). Continuing from gen 800 (or running a mild-to-lethal poison curriculum) and testing `scout-pred-v1` are the direct next steps.
+| Run | Gens | Held-out full (`off`) | Scout `role0` full (`alive`) | Receiver `role1` full (`alive`) | `role1` `msg_zero` / `shuf` drop | Key MI & wiring |
+| :--- | ---: | :--- | :--- | :--- | :--- | :--- |
+| `signal-cue1-retina-s0` | 800 | `256.5` (`114.3`) | `245.4` (`144.5`) | `267.6` (`149.1`) | `-8.6` / `+2.3` | `I(msg; pol) = 0.075` bits, `msg_std = 0.325` |
+| `signal-cue1-retina-s0-2000` | 2,000 | `326.6` (`83.4`) | **`397.5`** (`224.2`; solo `476.7`) | `255.7` (`148.4`) | `-9.0` / `-8.9` | `I(msg; pol) = 0.001` bits, `msg_std = 0.014`, `0` scent edges |
+| `scout-pred1-s0` (`DP 8`, `fit-DP 200`) | 1,000 | **`519.6`** (`348.3`; solo `480.2`) | **`745.4`** (`315.1`) | `444.3` (`207.2`) | `-2.2` / `-1.1` | `I(msg; pred) = 0.025` bits, `msg_std = 0.622`, `0.38` social-in |
+
+- **Honest diagnosis — the sparse sender-receiver bootstrap valley:** both asymmetric arenas created massive role fitness gaps (`+141.8` to `+221.0` food in `signal-cue-v1`; `+301.2` food in `scout-pred-v1`). Yet neither evolved causal referential communication.
+  - In `signal-cue-v1` at gen 2,000, the scout solved private scent foraging via dense `ret_scent_w` (`ret_scent_w[1] = -0.62`, jumping `role0` to `397.5` and solo to `476.7`). However, sparse mutation left `0` connections from `scent_polarity` (`input 35`) to message outputs while unused `ret_msg_w` drifted to `-4.54` on the food channel. Once the unused decoder turned toxic, evolution silenced broadcasts (`msg_std: 0.325 -> 0.014`).
+  - In `scout-pred-v1` at gen 1,000, the `9` by `9` scout reached `745.4` (`315.1` steps alive) and emitted loud calls (`msg_std = 0.622`, `13.6` message-output synapses). Near-blind `3` by `3` peers stayed in hearing range `71.9%` of the time. Yet peers wired only `0.375` social-input synapses on average, so `msg_zero` and `msg_shuffled` stayed flat (`-2.2` / `-1.1`), and the `+39.4` `group > solo` gain came from predator dilution.
+- **Architectural takeaway:** evolving sparse sender encoding and sparse or drifting receiver decoding in one ES loop hits a double-mutation bootstrap valley. Breaking it needs a dense communication head with weight decay on silent channels, or a staged curriculum with a fixed beacon first.
 
 ### Specialized unseen mid-life reversal drop-in test (`experiments/test_plasticity_dropin.py`)
 
