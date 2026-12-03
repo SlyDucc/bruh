@@ -1509,3 +1509,125 @@ def test_adr6_phasic_hormones_and_stdp(tmp_path) -> None:
     assert bool(saved["config"]["GROW_STDP"]) is True
     assert "hormone_rec_phasic_plast" in saved["genome_params"]["params"]["growing"]
     assert "stdp_f" in saved["genome_params"]["params"]["growing"]
+
+
+def test_evolved_plastic_retina(tmp_path) -> None:
+    """GROW_RETINA: 4-weight translation-invariant plastic filter flips valence across 81 cells from 1 center bite."""
+    import dataclasses
+
+    from world.structs import AgentObservation  # JaxLife
+
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import crossover_growing, retina_off
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+
+    # 1. Default off omits ret_* keys cleanly.
+    cfg_off = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    b_off = GrowingBrain(cfg_off)
+    obs0 = AgentObservation.dummy_obs(cfg_off)
+    c_off = b_off.initialize_carry(jax.random.PRNGKey(0), ())
+    g_off = b_off.init(jax.random.PRNGKey(1), c_off, obs0)
+    assert not any(k.startswith("ret_") for k in c_off)
+    assert not any(k.startswith("ret_") for k in g_off)
+
+    # 2. One-bite translation-invariant valence flip: center poison bite updates ret_w and flips a distant cell too.
+    cfg_ret = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6, GROW_RETINA=True, FOOD_CUES=True, FOOD_CUE_RANDOM=True)
+    b_ret = GrowingBrain(cfg_ret)
+    c0 = b_ret.initialize_carry(jax.random.PRNGKey(2), ())
+    g0 = b_ret.init(jax.random.PRNGKey(3), c0, obs0)
+    assert c0["ret_w"].shape == (4,) and g0["ret_w0"].shape == (4,)
+
+    # Put a colour=+0.8 item at the center (4,4) AND at a distant cell (0,0); start with ret_w0 preferring +0.8.
+    side = 2 * cfg_ret["TERRAIN_VIEW_RANGE"] + 1
+    grid = jnp.zeros((side, 7, side), jnp.float32)
+    grid = grid.at[4, 0, 4].set(32.0).at[4, 3, 4].set(1.4)  # center: food=32, cue=+0.8
+    grid = grid.at[0, 0, 0].set(32.0).at[0, 3, 0].set(1.4)  # distant (0,0): same colour +0.8
+    obs_eat = dataclasses.replace(obs0, grid=grid.reshape(-1), **{"self": obs0.self.at[0].set(jnp.log(32.0 + 1e-4))})
+    # Next step: energy dropped to 20 (poison bite -> M < 0).
+    obs_after = dataclasses.replace(obs_eat, **{"self": obs0.self.at[0].set(jnp.log(20.0 + 1e-4))})
+
+    g_test = {
+        **g0,
+        "ret_w0": jnp.array([0.0, 2.0, 0.0, 0.0], jnp.float32),
+        "ret_a": jnp.asarray(0.0, jnp.float32),
+        "ret_b": jnp.asarray(2.0, jnp.float32),
+        "ret_log_eta": jnp.asarray(jnp.log(4.0), jnp.float32),
+        "ret_logit_trace": jnp.asarray(-6.0, jnp.float32),
+        "ret_log_decay": jnp.asarray(-jnp.inf, jnp.float32),
+    }
+    _, c1 = b_ret.apply(g_test, c0, obs_eat)
+    # Before poison M arrives, ret_w == ret_w0 so distant (0,0) has positive valence.
+    u_ret, _ = b_ret._retina_features(obs_eat)
+    val_before = float(jnp.tanh(jnp.dot(u_ret[0, 0], c1["ret_w"])))
+    assert val_before > 0.5
+    _, c2 = b_ret.apply(g_test, c1, obs_after)
+    val_after = float(jnp.tanh(jnp.dot(u_ret[0, 0], c2["ret_w"])))
+    # After 1 center poison bite (M < 0), distant cell (0,0) flipped valence downward sharply!
+    assert val_after < val_before - 0.5
+
+    # retina_off freezes ret_w at ret_w0; learning_off also calls retina_off.
+    g_roff = retina_off(g_test)
+    _, cr1 = b_ret.apply(g_roff, c0, obs_eat)
+    _, cr2 = b_ret.apply(g_roff, cr1, obs_after)
+    np.testing.assert_allclose(np.asarray(cr2["ret_w"]), np.asarray(g_test["ret_w0"]), atol=1e-6)
+    assert float(jnp.exp(learning_off(g_test)["ret_log_eta"])) == 0.0
+
+    # 3. Mutation, crossover, and fast-vs-slow Arena parity on reversal-cue-v1.
+    g_m1 = mutate_growing(jax.random.PRNGKey(4), g_test, 0.05)
+    g_m2 = mutate_growing(jax.random.PRNGKey(5), g_test, 0.05)
+    g_xo = crossover_growing(jax.random.PRNGKey(6), g_m1, g_m2, overlap_min=0.0)
+    assert g_xo["ret_w0"].shape == (4,)
+
+    ar_f = Arena(cfg_ret, ("growing",), steps=20, benchmark="reversal-cue-v1")
+    ar_s = Arena(cfg_ret, ("growing",), steps=20, benchmark="reversal-cue-v1")
+    ar_s._step_fast = None
+    ar_s._run = jax.jit(jax.vmap(ar_s._run_one))
+    tpl = ar_f.template(jax.random.PRNGKey(0))
+    gw = ar_f.genome("growing", {**tpl, "params": {**tpl["params"], "growing": g_test}})
+    rf = ar_f.run([gw], [0, 1], batch=2)
+    rs = ar_s.run([gw], [0, 1], batch=2)
+    np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(rf.final_energy, rs.final_energy, rtol=1e-4, atol=1e-4)
+
+    # 4. End-to-end ES CLI with --grow-retina saves GROW_RETINA=True and ret_w0.
+    out = tmp_path / "es-retina"
+    rc = es_main(
+        [
+            "--brain",
+            "growing",
+            "--benchmark",
+            "reversal-cue-v1",
+            "--population",
+            "4",
+            "--elites",
+            "2",
+            "--seeds",
+            "1",
+            "--generations",
+            "2",
+            "--steps",
+            "10",
+            "--batch",
+            "4",
+            "--bench-every",
+            "2",
+            "--bench-seeds",
+            "2",
+            "--bench-top",
+            "2",
+            "--grow-hidden-max",
+            "4",
+            "--grow-init-conns",
+            "4",
+            "--grow-retina",
+            "--crossover-rate",
+            "0.5",
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    saved = snapshot.load_genomes(out / "genomes-best.npz")
+    assert bool(saved["config"]["GROW_RETINA"]) is True
+    assert saved["genome_params"]["params"]["growing"]["ret_w0"].shape == (2, 4)

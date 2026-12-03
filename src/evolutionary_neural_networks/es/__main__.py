@@ -86,6 +86,12 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="growing brain: add evolved local differential Hebbian / STDP (post_t - post_{t-1}) * pre_j trace term",
     )
     p.add_argument(
+        "--grow-retina",
+        action="store_true",
+        default=False,
+        help="growing brain: enable 4-weight evolved translation-invariant plastic retinal filter across grid cells",
+    )
+    p.add_argument(
         "--grow-predictive",
         action="store_true",
         default=False,
@@ -274,6 +280,7 @@ def main(argv=None) -> int:
         "GROW_HORMONES": args.grow_hormones,
         "GROW_HORMONES_PHASIC": True if args.grow_hormones_phasic else None,
         "GROW_STDP": True if args.grow_stdp else None,
+        "GROW_RETINA": True if args.grow_retina else None,
         "GROW_PREDICTIVE": True if args.grow_predictive else None,
     }
     for k, v in grow_overrides.items():

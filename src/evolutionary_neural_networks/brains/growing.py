@@ -147,6 +147,14 @@ def stdp_enabled(config: dict) -> bool:
     return bool(config.get("GROW_STDP", False))
 
 
+RETINA_CHANNELS = 4  # per-cell translation-invariant sensory channels: [food, food*cue, food*(2*cue^2-1), water]
+
+
+def retina_enabled(config: dict) -> bool:
+    """Whether the 4-weight evolved translation-invariant plastic retinal filter is enabled on `GrowingBrain`."""
+    return bool(config.get("GROW_RETINA", False))
+
+
 _HORMONE_NODE_KEYS = (
     "hormone_emit",
     "hormone_rec_gain",
@@ -224,8 +232,17 @@ def pc_off(params: dict) -> dict:
     return out
 
 
+def retina_off(params: dict) -> dict:
+    """The genome (or batch) with online retinal plasticity and decay disabled (ret_w stays frozen at ret_w0)."""
+    out = dict(params)
+    for k in ("ret_log_eta", "ret_log_decay"):
+        if k in out:
+            out[k] = jnp.full_like(out[k], -jnp.inf)
+    return out
+
+
 def learning_off(params: dict) -> dict:
-    """The genome (or batch) with all plasticity, decay, lifetime growth/pruning, and predictive coding off."""
+    """The genome (or batch) with all plasticity, decay, lifetime growth/pruning, retina, and PC off."""
     out = {
         **params,
         "log_eta": jnp.full_like(params["log_eta"], -jnp.inf),
@@ -235,7 +252,7 @@ def learning_off(params: dict) -> dict:
         out["log_theta_grow"] = jnp.full_like(out["log_theta_grow"], jnp.inf)
     if "log_prune_thresh" in out:
         out["log_prune_thresh"] = jnp.full_like(out["log_prune_thresh"], -jnp.inf)
-    return pc_off(out)
+    return retina_off(pc_off(out))
 
 
 def hormones_off(params: dict) -> dict:
@@ -496,7 +513,7 @@ def crossover_growing(
     n_in = n_nodes - m
     h_max = m - n_out
 
-    k_h, k_o, k_io, k_sc, k_hrm = jax.random.split(rng, 5)
+    k_h, k_o, k_io, k_sc, k_hrm, k_ret = jax.random.split(rng, 6)
     take_h = jax.random.bernoulli(k_h, 0.5, (h_max,)) if h_max > 0 else jnp.zeros((0,), jnp.bool_)
     take_o = jax.random.bernoulli(k_o, 0.5, (n_out,))
     take_m = jnp.concatenate([take_h, take_o])  # (m,)
@@ -516,6 +533,7 @@ def crossover_growing(
     take_hrm = None
     if "hormone_logit_decay" in p1_clean:
         take_hrm = jax.random.bernoulli(k_hrm, 0.5, p1_clean["hormone_logit_decay"].shape)
+    take_ret = jax.random.bernoulli(k_ret, 0.5)
 
     scalar_keys = [k for k, v in p1_clean.items() if jnp.ndim(v) == 0]
     sc_keys = jax.random.split(k_sc, max(len(scalar_keys), 1))
@@ -531,6 +549,8 @@ def crossover_growing(
             child[k] = jnp.where(take_m[None, :], v2, v1)
         elif k in _HORMONE_CHAN_KEYS and take_hrm is not None:
             child[k] = jnp.where(take_hrm, v2, v1)
+        elif k == "ret_w0":
+            child[k] = jnp.where(take_ret, v2, v1)
         elif jnp.ndim(v1) == 0:
             coin = jax.random.bernoulli(sc_keys[sc_idx], 0.5)
             sc_idx += 1
@@ -556,6 +576,7 @@ class GrowingBrain:
         self.n_hormones = growing_n_hormones(config)
         self.hormones_phasic = hormones_phasic_enabled(config)
         self.stdp = stdp_enabled(config)
+        self.retina = retina_enabled(config)
         self.predictive = predictive_enabled(config)
         self.vision_range = int(config.get("VISION_RANGE", 0))
         self.n_in = growing_n_inputs(config)
@@ -608,6 +629,9 @@ class GrowingBrain:
         }
         if self.n_hormones > 0:
             carry["hormones"] = jnp.zeros((self.n_hormones,), jnp.float32)
+        if self.retina:
+            carry["ret_w"] = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
+            carry["ret_e"] = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
         if self.predictive:
             # ADR 0004: plastic prediction P (n_in, m), feedback Q (h_max, n_in), last prediction, and homeo tracker.
             k_rng, k_q = jax.random.split(rng)
@@ -674,6 +698,19 @@ class GrowingBrain:
         if self.stdp:
             # Local differential Hebbian / asymmetric STDP coefficient F_i * (post_t - post_{t-1}) * pre_j.
             params["stdp_f"] = jnp.zeros((self.m,), jnp.float32)
+        if self.retina:
+            # 4-weight translation-invariant plastic retinal filter: all weights and learning rule signs evolved.
+            k_rw, k_ra, k_rb = jax.random.split(jax.random.fold_in(rng, 101), 3)
+            params.update(
+                {
+                    "ret_w0": 0.3 * jax.random.normal(k_rw, (RETINA_CHANNELS,), jnp.float32),
+                    "ret_a": 0.3 * jax.random.normal(k_ra, (), jnp.float32),
+                    "ret_b": 0.3 * jax.random.normal(k_rb, (), jnp.float32),
+                    "ret_log_eta": jnp.asarray(jnp.log(0.2), jnp.float32),
+                    "ret_logit_trace": jnp.asarray(-2.0, jnp.float32),
+                    "ret_log_decay": jnp.asarray(jnp.log(0.005), jnp.float32),
+                }
+            )
         if self.imitation:
             params["imitation_w"] = jnp.asarray(0.0, jnp.float32)
             params["social_eat_w"] = jnp.asarray(0.0, jnp.float32)
@@ -695,17 +732,33 @@ class GrowingBrain:
         threshold = self.config.get("REPRODUCE_THRESHOLD")
         return jnp.asarray(True) if threshold is None else energy >= threshold
 
-    def inputs(self, obs) -> jnp.ndarray:
-        """Grid+energy+bias view, plus neighbour/message view if GROW_SOCIAL, plus nearest predator if PREDATORS."""
-        f_grid = food_grid(obs, self.config) / self.food_max
-        if self.config.get("FOOD_CUES"):
-            f_grid = f_grid * cue_grid(obs, self.config)
-        if self.config.get("WATER_BODIES", 0) > 0:
-            f_grid = f_grid - water_grid(obs, self.config)
+    def _retina_features(self, obs) -> tuple[jnp.ndarray, int]:
+        """Per-cell local sensory features `(side, side, 4)` and center cell index for translation-invariant retina."""
+        f_raw = food_grid(obs, self.config) / self.food_max
+        c_raw = cue_grid(obs, self.config) if self.config.get("FOOD_CUES") else jnp.zeros_like(f_raw)
+        w_raw = water_grid(obs, self.config) if self.config.get("WATER_BODIES", 0) > 0 else jnp.zeros_like(f_raw)
+        u = jnp.stack([f_raw, f_raw * c_raw, f_raw * (2.0 * c_raw**2 - 1.0), w_raw], axis=-1)
+        r_max = int(self.config["TERRAIN_VIEW_RANGE"])
         if self.crop_vision:
-            r_max = int(self.config["TERRAIN_VIEW_RANGE"])
             rv = self.vision_range
-            f_grid = f_grid[r_max - rv : r_max + rv + 1, r_max - rv : r_max + rv + 1]
+            u = u[r_max - rv : r_max + rv + 1, r_max - rv : r_max + rv + 1, :]
+            return u, rv
+        return u, r_max
+
+    def inputs(self, obs, grid_override: jnp.ndarray | None = None) -> jnp.ndarray:
+        """Grid+energy+bias view, plus neighbour/message view if GROW_SOCIAL, plus nearest predator if PREDATORS."""
+        if grid_override is not None:
+            f_grid = grid_override
+        else:
+            f_grid = food_grid(obs, self.config) / self.food_max
+            if self.config.get("FOOD_CUES"):
+                f_grid = f_grid * cue_grid(obs, self.config)
+            if self.config.get("WATER_BODIES", 0) > 0:
+                f_grid = f_grid - water_grid(obs, self.config)
+            if self.crop_vision:
+                r_max = int(self.config["TERRAIN_VIEW_RANGE"])
+                rv = self.vision_range
+                f_grid = f_grid[r_max - rv : r_max + rv + 1, r_max - rv : r_max + rv + 1]
         food = f_grid.reshape(-1)
         parts = [jnp.concatenate([food, obs.self[:1] / ENERGY_SCALE, jnp.ones((1,))])]
         if self.social:
@@ -843,7 +896,21 @@ class GrowingBrain:
 
         # 3. Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort).
         rng, k_n = jax.random.split(carry["rng"])
-        x = self.inputs(obs)
+        if self.retina:
+            # Update the 4 shared retinal weights from M(t) and the previous center-cell trace before viewing obs(t).
+            ret_w_prev = jnp.where(started, carry["ret_w"], jnp.clip(genome["ret_w0"], -W_MAX, W_MAX))
+            ret_eta = jnp.exp(genome["ret_log_eta"])
+            ret_decay = jnp.clip(jnp.exp(genome["ret_log_decay"]), 0.0, 1.0)
+            ret_trace = jax.nn.sigmoid(genome["ret_logit_trace"])
+            ret_w = jnp.clip((1.0 - ret_decay) * ret_w_prev + ret_eta * m * carry["ret_e"], -W_MAX, W_MAX)
+            u_ret, c_idx = self._retina_features(obs)
+            val_grid = jnp.tanh(jnp.einsum("ijk,k->ij", u_ret, ret_w))
+            x = self.inputs(obs, grid_override=val_grid)
+            u_c = u_ret[c_idx, c_idx]
+            v_c = val_grid[c_idx, c_idx]
+            ret_e = ret_trace * carry["ret_e"] + genome["ret_a"] * v_c * u_c + genome["ret_b"] * u_c
+        else:
+            x = self.inputs(obs)
         if self.predictive:
             # ADR 0004: local prediction error err = x(t) - P [h(t-1), y(t-1)] updates P (delta rule), Q (loop
             # alignment toward P_h^T), and hidden-only weights w[:h_max, :] (output rows still learn only from M(t)).
@@ -960,6 +1027,9 @@ class GrowingBrain:
         }
         if hormones is not None:
             new_carry["hormones"] = hormones
+        if self.retina:
+            new_carry["ret_w"] = ret_w
+            new_carry["ret_e"] = ret_e
         if self.predictive:
             new_carry["pc_P"] = pc_P
             new_carry["pc_Q"] = pc_Q

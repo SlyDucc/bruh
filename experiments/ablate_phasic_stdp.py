@@ -17,6 +17,7 @@ from evolutionary_neural_networks.brains.growing import (
     learning_off,
     network_size,
     phasic_off,
+    retina_off,
     stdp_off,
 )
 
@@ -44,6 +45,13 @@ def _summarize_genes(gp: dict, k: int) -> dict:
         sf = sub["stdp_f"] * nm
         out["stdp_f_rms"] = float(np.sqrt(np.mean(sf**2)))
         out["stdp_f_active"] = float(np.mean(((np.abs(sub["stdp_f"]) > 0.05) & nm).sum(axis=1)))
+    if "ret_w0" in sub:
+        out["ret_w0_mean"] = [round(float(x), 3) for x in sub["ret_w0"].mean(axis=0)]
+        out["ret_a_mean"] = float(np.mean(sub["ret_a"]))
+        out["ret_b_mean"] = float(np.mean(sub["ret_b"]))
+        out["ret_eta_median"] = float(np.median(np.exp(sub["ret_log_eta"])))
+        out["ret_trace_median"] = float(np.median(1.0 / (1.0 + np.exp(-sub["ret_logit_trace"]))))
+        out["ret_decay_median"] = float(np.median(np.exp(sub["ret_log_decay"])))
     return out
 
 
@@ -139,6 +147,8 @@ def main(argv=None) -> int:
         conds.append(("phasic_off", phasic_off))
     if bool(cfg.get("GROW_STDP", False)):
         conds.append(("stdp_off", stdp_off))
+    if bool(cfg.get("GROW_RETINA", False)):
+        conds.append(("retina_off", retina_off))
     if int(cfg.get("GROW_HORMONES", 0)) > 0:
         conds.append(("hormones_off", hormones_off))
     conds.append(("learning_off", learning_off))

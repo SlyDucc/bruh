@@ -583,6 +583,24 @@ On `patch-v2`, `water-v2`, `patch-64`, and `water-64`, about half of seeds (`14/
 - **Growth, efficiency, and real plasticity:** `es-grow-patch3` grew from 8 to 58 synapses (`14.1` `in->out`, `32.0` `in->hid`, `5.4` `hid->hid`, `5.2` `hid->out`, `0.9` motor feedback; `11.4` hidden). It climbed about 1.8 times faster in episodes than `es-hebb-patch3` (`733` at gen 200 against `326`), reaching `935.8` (`rank0` `1,013.0`) with 66 times fewer weights. Ablation on `genomes-best.npz` showed `rigl_off = 935.5` (evolution raised `theta_grow` from `0.25` to `0.80`, turning lifetime RigL off), `oja_off = 937.7`, `noise_off = 919.4` (`616.0` on `water-64-v2`), and `no_hebb_drive = 534.5`. So three-factor `A` to `E` Hebbian plasticity drives the `+365` food gain, while `es-hebb-patch3` settled into a static solver (`1,078.8` against `1,023.0` OFF).
 - **Generalist mixed brain:** `es-grow-mixed3` (48 synapses, 10 hidden) transferred better to unseen `water-64-v2` (`622.1`, `rank0` `695.5`) than specialist `es-grow-patch3` (`571.5`). It also scored `452.5` on `food-v1`, `500.8` on `water-v3`, `96.0` on `flip-v1`, and `77.4` on `cue-rand-v1` (3 times 600-gen `es-cuerand-fresh`, though still static on `cue-rand-v1` without spatial weight sharing).
 
+#### Evolved translation-invariant plastic retina and mid-life reversal learning (2026-12-02)
+
+To solve the 81-pixel spatial non-sharing bottleneck without hardcoding valence rules, the project added an optional 4-weight evolved plastic retina (`GROW_RETINA = False`, `--grow-retina`, `retina_off`) to `GrowingBrain`. Each grid cell gives four local channels (`[food, food * cue, food * (2 * cue^2 - 1), water]`) projected through one shared weight vector `ret_w` (`tanh(u @ ret_w)`). A local three-factor rule updates `ret_w` from `M(t)` and the center-cell eligibility trace `ret_e`, with all starting weights and signs (`ret_w0`, `ret_a`, `ret_b`, `ret_eta`, `ret_trace`, `ret_decay`) evolved from scratch.
+
+A 2 by 2 matrix of 600-generation runs (`growing`, `H_max = 32`, `--crossover-rate 0.5`, seed 0) tested mid-life reversal pressure with and without `--grow-retina`. `revmix` mixes 5 arenas including `reversal-cue-v1` and `reversal-flip-v1`, while `revcue` trains on `reversal-cue-v1` alone. All scores use held-out seeds `0..31` and top-8 elites via `experiments/test_plasticity_dropin.py` and `experiments/ablate_phasic_stdp.py`:
+
+| Run | `reversal-cue-v1` total (`pre` / `post`) | `freeze_at_200` `post` | `post` ratio (`live / freeze`) | `post_poison_frac` (`live` against `freeze`) | Unseen `cue-rand-v1` (`live` / `off`) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `es-grow-revmix-ctrl-s0` (best, no retina) | 74.7 (71.7 / 3.0) | 2.9 | 1.04x | 0.707 against 0.717 | — |
+| `es-grow-revmix-retina-s0` (best, +retina) | 79.2 (76.3 / 3.0) | 3.1 | 0.95x | 0.704 against 0.696 | 84.6 / 62.8 (`retina_off` 75.4) |
+| `es-grow-revcue-ctrl-s0` (no retina) | 105.2 (86.0 / 19.2) | 10.8 | 1.78x | 0.405 against 0.521 | 71.6 / 102.2 |
+| `es-grow-revcue-retina-s0` (+retina) | **161.8** (107.9 / **53.9**; `rank0` **199.2**) | 15.9 | **3.39x** | **0.390** against 0.632 | **109.4** / 29.1 (`rank0` **148.1**; `retina_off` 46.1) |
+
+Key findings:
+
+- **First causally proven online mid-life reversal learning:** In `es-grow-revcue-retina-s0`, `live` and `freeze_at_200` share the exact same pre-reversal trajectory (`107.9` food, `25.4%` alive at step 200). After the step-200 rule inversion, live plasticity raised post-reversal food by `3.39` times (`53.9` against `15.9`). It also doubled post-reversal survival (`27.9` against `14.6` steps) and dropped `post_poison_frac` by `24.2` percentage points (`0.632 -> 0.390`).
+- **Both pressure and spatial weight sharing matter:** In 5-arena `revmix`, non-cue navigation dominated fitness (`revmix-retina` hit `3.62%` peak share, `patch-v3 = 1,019.7`, `water-v3 = 932.2`, unseen `water-64-v2 = 817.2`, with `-62.3` `retina_off` on `food-v1`), so evolution kept slow `ret_eta = 0.016`. Under 100% reversal pressure (`revcue`), evolution raised `ret_eta` 31 times to `0.50` (`ret_trace = 0.15`, `ret_decay = 0.024`). Without the retina, `revcue-ctrl` achieved weaker reversal (`19.2` against `10.8`) and failed zero-shot transfer to unseen `cue-rand-v1` (`71.6` live against `102.2` off). With the retina, `revcue-retina` transferred zero-shot to unseen `cue-rand-v1` (`109.4` live against `46.1` `retina_off` and `29.1` `learning_off`).
+
 ### Metrics
 
 - Difficulty level, active network size (mean and spread), mean energy, mean lifespan, and population size.
