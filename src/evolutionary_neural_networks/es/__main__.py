@@ -169,6 +169,18 @@ def parse_args(argv=None) -> argparse.Namespace:
         default=None,
         help="world rule: energy paid by parent on reproduction in open-world rollouts",
     )
+    p.add_argument(
+        "--scout-vision-range",
+        type=int,
+        default=None,
+        help="world rule: wider vision radius in cells for slot 0 scout while peers use VISION_RANGE (0 off)",
+    )
+    p.add_argument(
+        "--asym-cue-polarity",
+        action="store_true",
+        default=False,
+        help="world rule: give slot 0 private polarity sensing (+1/-1) while peers see 0 (information asymmetry)",
+    )
     return p.parse_args(argv)
 
 
@@ -337,6 +349,8 @@ def main(argv=None) -> int:
         "CARRY_MOVE_COST": args.carry_move_cost,
         "REPRODUCE_THRESHOLD": args.reproduce_threshold,
         "REPRODUCE_COST": args.reproduce_cost,
+        "SCOUT_VISION_RANGE": args.scout_vision_range,
+        "ASYM_CUE_POLARITY": True if args.asym_cue_polarity else None,
     }
     for k, v in grow_overrides.items():
         if v is not None:
@@ -392,6 +406,10 @@ def main(argv=None) -> int:
             "GROW_MSG_CHANNELS",
             "GROW_CROP_VISION",
             "VISION_RANGE",
+            "SCOUT_VISION_RANGE",
+            "ASYM_CUE_POLARITY",
+            "SPAWN_MIN_SEP",
+            "SPAWN_MAX_SEP",
             "HEAR_RANGE",
             "MESSAGE_COST",
             "AGENT_NUM_VIEW_AGENTS",

@@ -49,6 +49,8 @@ WORLD_RULE_KEYS = {
     "allow_carry": "ALLOW_CARRY",
     "carry_capacity": "CARRY_CAPACITY",
     "carry_move_cost": "CARRY_MOVE_COST",
+    "scout_vision_range": "SCOUT_VISION_RANGE",
+    "asym_cue_polarity": "ASYM_CUE_POLARITY",
     "death_penalty": "DEATH_PENALTY",
     "reseed": "RESEED",
     "reseed_parents": "RESEED_PARENTS",
@@ -307,6 +309,19 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         type=float,
         default=food["CARRY_MOVE_COST"],
         help="with --allow-carry: extra movement energy cost per axis while carrying an item",
+    )
+    p.add_argument(
+        "--scout-vision-range",
+        action=_RuleOption,
+        type=int,
+        default=food["SCOUT_VISION_RANGE"],
+        help="food world: wider vision radius in cells for slot 0 scout while other agents use VISION_RANGE (0 off)",
+    )
+    p.add_argument(
+        "--asym-cue-polarity",
+        action=_FlagRuleOption,
+        default=food["ASYM_CUE_POLARITY"],
+        help="with --food-cues: give slot 0 private polarity sensing (+1/-1) while peers see 0 (information asymmetry)",
     )
     p.add_argument(
         "--reseed",

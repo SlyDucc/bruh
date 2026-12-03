@@ -355,6 +355,8 @@ class ArenaSearch:
 
     def train_scores(self, params, seeds: list[int]) -> np.ndarray:
         """Training fitness per genome/seed (food minus optional group survival-shortfall penalty)."""
+        if self.death_fitness_penalty == 0.0:
+            return self.food_mixed(params, seeds) if self.group_mode == "mixed" else self.food(params, seeds)
         if self.group_mode == "mixed":
             return self._eval_mixed(self._train_food_group, self._train_food, params, seeds)
         return self._eval_clonal(self._train_food, params, seeds)

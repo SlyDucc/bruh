@@ -53,15 +53,22 @@ def _social_wiring_stats(gp: dict, cfg: dict) -> dict[str, float]:
     n_in = cm.shape[-1] - nm.shape[-1]
     src = np.concatenate([np.ones((*nm.shape[:-1], n_in), dtype=np.float32), (nm > 0.5).astype(np.float32)], axis=-1)
     eff = (cm > 0.5).astype(np.float32) * (nm > 0.5).astype(np.float32)[:, :, None] * src[:, None, :]
-    # Base inputs: 0..base_in-1; social inputs: base_in..soc_end-1; predator inputs (if any): soc_end..n_in-1.
+    # Base inputs: 0..base_in-1; social inputs: base_in..soc_end-1; pred (+4), carry (+3), asym_cue (+2) at tail.
     has_pred = growing.predators_enabled(cfg)
+    has_carry = growing.carry_enabled(cfg)
+    has_asym = growing.asym_cue_enabled(cfg)
     base_in = (2 * int(cfg["VISION_RANGE"]) + 1) ** 2 + 2 if growing.crop_vision_enabled(cfg) else 83
-    soc_end = n_in - 4 if has_pred else n_in
-    msg_end = h_max + n_out - (1 if has_pred else 0)
+    tail_in = (4 if has_pred else 0) + (3 if has_carry else 0) + (2 if has_asym else 0)
+    soc_end = n_in - tail_in
+    pred_start = soc_end
+    pred_end = pred_start + (4 if has_pred else 0)
+    tail_out = (1 if has_pred else 0) + (1 if has_carry else 0)
+    msg_end = h_max + n_out - tail_out
+    hit_end = msg_end + (1 if has_pred else 0)
     from_social_in = eff[:, :, base_in:soc_end].sum(axis=(1, 2))
-    from_pred_in = eff[:, :, soc_end:n_in].sum(axis=(1, 2)) if has_pred else np.zeros(len(conns))
+    from_pred_in = eff[:, :, pred_start:pred_end].sum(axis=(1, 2)) if has_pred else np.zeros(len(conns))
     to_msg_out = eff[:, h_max + 4 : msg_end, :].sum(axis=(1, 2))
-    to_hit_out = eff[:, msg_end : h_max + n_out, :].sum(axis=(1, 2)) if has_pred else np.zeros(len(conns))
+    to_hit_out = eff[:, msg_end:hit_end, :].sum(axis=(1, 2)) if has_pred else np.zeros(len(conns))
     return {
         "conns_mean": float(np.mean(conns)),
         "conns_min": float(np.min(conns)),
@@ -81,12 +88,12 @@ def _wrap_msg_zero(arena: Arena) -> None:
     cfg = arena.config
     self_msg_off = 4 + int(cfg["ACTION_REP_SIZE"]) + int(cfg["ID_SIZE"])
     other_msg_off = self_msg_off + int(cfg["MESSAGE_SIZE"])
-    msg_size = int(cfg["MESSAGE_SIZE"])
+    c = growing.growing_msg_channels(cfg)
     orig_collect = arena.world.agent.collect_obs
 
     def collect_msg_zero(own_state, own_idx, world_state):
         obs, infos = orig_collect(own_state, own_idx, world_state)
-        self_obs = obs.self.at[other_msg_off : other_msg_off + msg_size].set(0.0)
+        self_obs = obs.self.at[other_msg_off : other_msg_off + c].set(0.0)
         agents = obs.agents.at[:, self_msg_off:other_msg_off].set(0.0)
         # Re-hide invisible silent neighbours (energy == 0 -> log(1e-4)): zero dx/dy if only detectable via call.
         seen = (jnp.exp(agents[:, 0]) - 1e-4) > 1e-3
@@ -108,8 +115,11 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
     half = 0.5 * world_size
     r = int(cfg["TERRAIN_VIEW_RANGE"])
     r_vis = int(cfg.get("VISION_RANGE", 0))
+    r_scout = int(cfg.get("SCOUT_VISION_RANGE", 0))
     vis_cells = (float(r_vis) + 0.5) if r_vis > 0 else float(r) + 0.5
+    scout_vis_cells = (float(r_scout) + 0.5) if r_scout > 0 else vis_cells
     hear_cells = float(cfg.get("HEAR_RANGE", 0.0))
+    has_cues = bool(cfg.get("FOOD_CUES", False))
     c = growing.growing_msg_channels(cfg)
     self_msg_off = 4 + int(cfg["ACTION_REP_SIZE"]) + int(cfg["ID_SIZE"])
     other_msg_off = self_msg_off + int(cfg["MESSAGE_SIZE"])
@@ -150,7 +160,8 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
                     bdy = (ws.bot_states.pos_y - st.pos_y + half) % world_size - half
                     bdist = jnp.hypot(bdx, bdy) + (1.0 - ws.bot_states.alive) * 1e6
                     bi = jnp.argmin(bdist)
-                    b_near = bdist[bi] <= (vis_cells * cell)
+                    my_vis = jnp.where(i == 0, scout_vis_cells, vis_cells)
+                    b_near = bdist[bi] <= (my_vis * cell)
                     bquad = jnp.where(
                         b_near,
                         1 + (bdx[bi] < 0).astype(jnp.int32) + 2 * (bdy[bi] < 0).astype(jnp.int32),
@@ -161,6 +172,7 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
                 return quad, bquad
 
             f_quad, b_quad = jax.vmap(one_obs)(jnp.arange(k))
+            pol_bin = (ws.base_terrain.bits[2, 0] > 0.0).astype(jnp.int32)
             ws, metrics = arena.world.step(ws, None)
             s = ws.agent_states
             # Pairwise distances among slots 0..k-1 (cells)
@@ -189,6 +201,7 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
                 hit_val,
                 pred_kills,
                 pred_dmg,
+                pol_bin,
             )
 
         _, traces = jax.lax.scan(step_fn, ws, None, arena.steps)
@@ -200,8 +213,8 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
         part = seeds[start : start + batch]
         keys = jnp.stack([jax.random.PRNGKey(SEED_OFFSET + s) for s in part])
         outs.append([np.asarray(x) for x in jax.device_get(run_vmap(keys))])
-    merged = [np.concatenate([o[i] for o in outs], axis=0) for i in range(10)]
-    eat, alive, msg_out, other_in, f_quad, b_quad, nn_dist, hit_val, pred_kills, pred_dmg = merged
+    merged = [np.concatenate([o[i] for o in outs], axis=0) for i in range(11)]
+    eat, alive, msg_out, other_in, f_quad, b_quad, nn_dist, hit_val, pred_kills, pred_dmg, pol_bin = merged
 
     # Also run message-shuffled ablation: replay recorded (msg_out, other_in) from seed (s + 1) % S into seed s.
     shifted_self = jnp.asarray(np.roll(msg_out, 1, axis=0))
@@ -225,22 +238,23 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
             om = ws.agent_states.other_message.at[:k, :c].set(o_msg_t)
             ws = ws.replace(agent_states=ws.agent_states.replace(self_message=sm, other_message=om))
             ws, metrics = arena.world.step(ws, None)
-            return ws, metrics["eat_gain"][:k]
+            return ws, (metrics["eat_gain"][:k], ws.agent_states.alive[:k].astype(jnp.float32))
 
-        _, f_sh = jax.lax.scan(step_sh, ws, (sh_self, sh_other))
-        return f_sh.sum(axis=0)
+        _, (f_sh, al_sh) = jax.lax.scan(step_sh, ws, (sh_self, sh_other))
+        return f_sh.sum(axis=0), al_sh.sum(axis=0)
 
     sh_vmap = jax.jit(jax.vmap(run_shuffled))
-    sh_foods = []
+    sh_foods, sh_alives = [], []
     for start in range(0, len(seeds), batch):
         part = seeds[start : start + batch]
         keys = jnp.stack([jax.random.PRNGKey(SEED_OFFSET + s) for s in part])
-        sh_foods.append(
-            np.asarray(
-                jax.device_get(sh_vmap(keys, shifted_self[start : start + batch], shifted_other[start : start + batch]))
-            )
+        f_part, al_part = jax.device_get(
+            sh_vmap(keys, shifted_self[start : start + batch], shifted_other[start : start + batch])
         )
+        sh_foods.append(np.asarray(f_part))
+        sh_alives.append(np.asarray(al_part))
     food_shuffled = np.concatenate(sh_foods, axis=0)
+    alive_shuffled = np.concatenate(sh_alives, axis=0)
     arena.world.agent.collect_obs = orig_collect
 
     # Geometry & MI over living steps
@@ -259,13 +273,31 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
     msg_bin = b0 * 3 + b1
     mi_food, mi_food_null = _mutual_info_bits(msg_bin, f_quad[live_mask], n_x=9, n_y=5)
     mi_pred, mi_pred_null = _mutual_info_bits(msg_bin, b_quad[live_mask], n_x=9, n_y=5)
+    if has_cues:
+        live0 = alive[:, :, 0] > 0.5
+        m0 = msg_out[:, :, 0, :][live0]
+        m0_b0 = np.where(m0[:, 0] < -0.1, 0, np.where(m0[:, 0] > 0.1, 2, 1))
+        m0_b1 = np.where(m0[:, 1] < -0.1, 0, np.where(m0[:, 1] > 0.1, 2, 1)) if c > 1 else np.zeros_like(m0_b0)
+        mi_pol, mi_pol_null = _mutual_info_bits(m0_b0 * 3 + m0_b1, pol_bin[live0], n_x=9, n_y=2)
+    else:
+        mi_pol, mi_pol_null = 0.0, 0.0
     msg_std = float(np.std(m_live)) if len(m_live) > 0 else 0.0
     _ = (self_msg_off, other_msg_off)
 
+    eat_ep = eat.sum(axis=1)  # (S, k)
+    alive_ep = alive.sum(axis=1)  # (S, k)
     return {
-        "food_full": float(eat.sum(axis=1).mean()),
+        "food_full": float(eat_ep.mean()),
         "food_shuffled": float(food_shuffled.mean()),
-        "steps_alive": float(alive.sum(axis=1).mean()),
+        "steps_alive": float(alive_ep.mean()),
+        "role0_food_full": float(eat_ep[:, 0].mean()),
+        "role1_food_full": float(eat_ep[:, 1:].mean()) if k > 1 else float("nan"),
+        "role0_food_shuffled": float(food_shuffled[:, 0].mean()),
+        "role1_food_shuffled": float(food_shuffled[:, 1:].mean()) if k > 1 else float("nan"),
+        "role0_alive_full": float(alive_ep[:, 0].mean()),
+        "role1_alive_full": float(alive_ep[:, 1:].mean()) if k > 1 else float("nan"),
+        "role0_alive_shuffled": float(alive_shuffled[:, 0].mean()),
+        "role1_alive_shuffled": float(alive_shuffled[:, 1:].mean()) if k > 1 else float("nan"),
         "nn_dist_cells": mean_nn,
         "frac_in_vision": frac_vis,
         "frac_in_hearing": frac_hear,
@@ -273,6 +305,8 @@ def _record_and_eval_episode(arena: Arena, genome: dict, seeds: list[int], *, ba
         "mi_food_null_bits": mi_food_null,
         "mi_pred_bits": mi_pred,
         "mi_pred_null_bits": mi_pred_null,
+        "mi_polarity_bits": mi_pol,
+        "mi_polarity_null_bits": mi_pol_null,
         "msg_std": msg_std,
         "hit_mean": float(hit_val[live_mask].mean()) if live_mask.any() else 0.0,
         "pred_kills_per_ep": float(pred_kills.sum(axis=1).mean()),
@@ -365,6 +399,24 @@ def main(argv=None) -> int:
         "mi_food_null_bits": mean_trace["mi_food_null_bits"],
         "mi_pred_bits": mean_trace["mi_pred_bits"],
         "mi_pred_null_bits": mean_trace["mi_pred_null_bits"],
+        "mi_polarity_bits": mean_trace["mi_polarity_bits"],
+        "mi_polarity_null_bits": mean_trace["mi_polarity_null_bits"],
+        "role0_food_full": float(res_on.food[:, 0].mean()),
+        "role0_food_msg_zero": float(res_zero.food[:, 0].mean()),
+        "role0_food_msg_shuffled": mean_trace["role0_food_shuffled"],
+        "role0_steps_alive_full": float(res_on.steps_alive[:, 0].mean()),
+        "role0_steps_alive_msg_zero": float(res_zero.steps_alive[:, 0].mean()),
+        "role0_steps_alive_msg_shuffled": mean_trace["role0_alive_shuffled"],
+        "role1_food_full": float(res_on.food[:, 1:].mean()) if k > 1 else float("nan"),
+        "role1_food_msg_zero": float(res_zero.food[:, 1:].mean()) if k > 1 else float("nan"),
+        "role1_food_msg_shuffled": mean_trace["role1_food_shuffled"],
+        "role1_msg_zero_drop": float(res_on.food[:, 1:].mean() - res_zero.food[:, 1:].mean()) if k > 1 else 0.0,
+        "role1_msg_shuffled_drop": (
+            float(res_on.food[:, 1:].mean() - mean_trace["role1_food_shuffled"]) if k > 1 else 0.0
+        ),
+        "role1_steps_alive_full": float(res_on.steps_alive[:, 1:].mean()) if k > 1 else float("nan"),
+        "role1_steps_alive_msg_zero": float(res_zero.steps_alive[:, 1:].mean()) if k > 1 else float("nan"),
+        "role1_steps_alive_msg_shuffled": mean_trace["role1_alive_shuffled"],
         "msg_std": mean_trace["msg_std"],
         "nn_dist_cells": mean_trace["nn_dist_cells"],
         "frac_in_vision": mean_trace["frac_in_vision"],

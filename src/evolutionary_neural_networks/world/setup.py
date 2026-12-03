@@ -331,23 +331,74 @@ def start_near_food(world, config: dict) -> None:
     world.initialize = initialize_near_food
 
 
+def spawn_separation_rules(world, config: dict) -> None:
+    """Wraps world.initialize so slots 1..N-1 spawn at toroidal distance [SPAWN_MIN_SEP, SPAWN_MAX_SEP] from slot 0."""
+    min_sep = float(config.get("SPAWN_MIN_SEP", 0.0))
+    max_sep = float(config.get("SPAWN_MAX_SEP", 0.0))
+    if min_sep < 0.0 or max_sep < 0.0 or (max_sep > 0.0 and max_sep < min_sep):
+        raise ValueError(f"invalid SPAWN_MIN_SEP ({min_sep}) / SPAWN_MAX_SEP ({max_sep})")
+    if min_sep == 0.0 and max_sep == 0.0:
+        return
+    initialize = world.initialize
+    cell, size = config["CELL_SIZE"], config["MAP_SIZE"]
+    coords = jnp.arange(size * size)
+    gx_grid = (coords // size).reshape(size, size)
+    gy_grid = (coords % size).reshape(size, size)
+    xs_world = (coords // size + 0.5) * cell
+    ys_world = (coords % size + 0.5) * cell
+    half_c = size // 2
+
+    def initialize_separated(rng):
+        rng, rng_pick = jax.random.split(rng)
+        ws = initialize(rng)
+        a = ws.agent_states
+        cx0 = (jnp.floor(a.pos_x[0] / cell).astype(jnp.int32)) % size
+        cy0 = (jnp.floor(a.pos_y[0] / cell).astype(jnp.int32)) % size
+        dx = ((gx_grid - cx0 + half_c) % size) - half_c
+        dy = ((gy_grid - cy0 + half_c) % size) - half_c
+        dist = jnp.hypot(dx.astype(jnp.float32), dy.astype(jnp.float32))
+        land = ~_is_water(ws.terrain, xs_world, ys_world, config).reshape(size, size)
+        has_food = ws.terrain.energy_amt > 1.0
+        in_band = dist >= min_sep
+        if max_sep > 0.0:
+            in_band = in_band & (dist <= max_sep)
+        cand = land & (~has_food) & in_band
+        fallback = land & in_band
+        valid = jnp.where(cand.any(), cand, jnp.where(fallback.any(), fallback, land)).reshape(-1)
+        picks = jax.random.categorical(rng_pick, jnp.where(valid, 0.0, -jnp.inf), shape=a.pos_x.shape)
+        is_slot0 = jnp.arange(a.pos_x.shape[0]) == 0
+        x = jnp.where(is_slot0, a.pos_x, (picks // size + 0.5) * cell)
+        y = jnp.where(is_slot0, a.pos_y, (picks % size + 0.5) * cell)
+        return ws.replace(agent_states=a.replace(pos_x=x, pos_y=y))
+
+    world.initialize = initialize_separated
+
+
 def sensory_range_rules(agent, config: dict) -> None:
-    """Wraps agent.collect_obs (and agent.act when HEAR_RANGE > 0) for ADR 0005 vision/hearing ranges.
+    """Wraps agent.collect_obs (and agent.act when HEAR_RANGE > 0) for ADR 0005 vision/hearing ranges and asymmetry.
 
     - `VISION_RANGE` (R > 0): zero-masks `obs.grid` cells outside Chebyshev radius R (keeping 9x9 shape) and
-      limits visual detection of silent neighbours to `(R + 0.5) * CELL_SIZE`.
+      limits visual detection of silent neighbours and predators to `(R + 0.5) * CELL_SIZE`.
+    - `SCOUT_VISION_RANGE` (S > 0): gives slot 0 Chebyshev radius S while peers keep `VISION_RANGE`.
+    - `ASYM_CUE_POLARITY`: writes `(polarity, 1.0)` for slot 0 and `(0.0, 0.0)` for peers into `obs.self[-2:]`.
     - Signed wrapped `(dx, dy)` in `obs.agents[:, 2:4]` replace JaxLife's unsigned `abs` offsets when
-      `GROW_SOCIAL`, `VISION_RANGE > 0`, or `HEAR_RANGE > 0` is active.
+      `GROW_SOCIAL`, `VISION_RANGE > 0`, `SCOUT_VISION_RANGE > 0`, `ASYM_CUE_POLARITY`, or `HEAR_RANGE > 0` is active.
     - `HEAR_RANGE` (H > 0): attenuates neighbour broadcast `self_message` and `message_other` delivery linearly
       to 0 at `H * CELL_SIZE`, and lets an agent detect the direction of an active call beyond `VISION_RANGE`.
     """
+    import dataclasses
+
     from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS
 
     r_max = int(config["TERRAIN_VIEW_RANGE"])
     r_vis = int(config.get("VISION_RANGE", 0))
+    r_scout = int(config.get("SCOUT_VISION_RANGE", 0))
     r_hear = float(config.get("HEAR_RANGE", 0.0))
+    asym_cue = bool(config.get("ASYM_CUE_POLARITY", False))
     if r_vis < 0 or r_vis > r_max:
         raise ValueError(f"VISION_RANGE must be from 0 to TERRAIN_VIEW_RANGE ({r_max}), not {r_vis}")
+    if r_scout < 0 or r_scout > r_max:
+        raise ValueError(f"SCOUT_VISION_RANGE must be from 0 to TERRAIN_VIEW_RANGE ({r_max}), not {r_scout}")
     if r_hear < 0.0:
         raise ValueError(f"HEAR_RANGE must be 0 or more, not {r_hear}")
     cell = float(config["CELL_SIZE"])
@@ -356,15 +407,20 @@ def sensory_range_rules(agent, config: dict) -> None:
     side = 2 * r_max + 1
     self_msg_off = 4 + int(config["ACTION_REP_SIZE"]) + int(config["ID_SIZE"])
     other_msg_off = self_msg_off + int(config["MESSAGE_SIZE"])
-    vis_px = (float(r_vis) + 0.5) * cell if r_vis > 0 else jnp.inf
+    vis_px_base = (float(r_vis) + 0.5) * cell if r_vis > 0 else jnp.inf
+    vis_px_scout = (float(r_scout) + 0.5) * cell if r_scout > 0 else vis_px_base
     hear_px = r_hear * cell if r_hear > 0.0 else jnp.inf
 
-    if r_vis > 0:
-        offsets = jnp.arange(-r_max, r_max + 1)
-        dy_g, dx_g = jnp.meshgrid(offsets, offsets, indexing="ij")
-        grid_mask = ((jnp.abs(dx_g) <= r_vis) & (jnp.abs(dy_g) <= r_vis)).astype(jnp.float32)[:, None, :]
-    else:
-        grid_mask = None
+    offsets = jnp.arange(-r_max, r_max + 1)
+    dy_g, dx_g = jnp.meshgrid(offsets, offsets, indexing="ij")
+    grid_mask_base = (
+        ((jnp.abs(dx_g) <= r_vis) & (jnp.abs(dy_g) <= r_vis)).astype(jnp.float32)[:, None, :] if r_vis > 0 else None
+    )
+    grid_mask_scout = (
+        ((jnp.abs(dx_g) <= r_scout) & (jnp.abs(dy_g) <= r_scout)).astype(jnp.float32)[:, None, :]
+        if r_scout > 0
+        else None
+    )
 
     collect_obs = agent.collect_obs
     n_bots = int(config.get("NUM_BOTS", 0))
@@ -372,9 +428,15 @@ def sensory_range_rules(agent, config: dict) -> None:
 
     def collect_with_ranges(own_state, own_idx, world_state):
         obs, infos = collect_obs(own_state, own_idx, world_state)
+        is_scout = own_idx == 0
+        vis_px = jnp.where(is_scout, vis_px_scout, vis_px_base) if r_scout > 0 else vis_px_base
         grid = obs.grid
-        if grid_mask is not None:
-            grid = (grid.reshape(side, TERRAIN_FIELDS, side) * grid_mask).reshape(-1)
+        if r_scout > 0:
+            m_base = grid_mask_base if grid_mask_base is not None else jnp.ones((side, 1, side), jnp.float32)
+            g_mask = jnp.where(is_scout, grid_mask_scout, m_base)
+            grid = (grid.reshape(side, TERRAIN_FIELDS, side) * g_mask).reshape(-1)
+        elif grid_mask_base is not None:
+            grid = (grid.reshape(side, TERRAIN_FIELDS, side) * grid_mask_base).reshape(-1)
         idxs = infos["agent_idxs"]
         raw_dx = (world_state.agent_states.pos_x[idxs] - own_state.pos_x + half) % world_size - half
         raw_dy = (world_state.agent_states.pos_y[idxs] - own_state.pos_y + half) % world_size - half
@@ -418,7 +480,11 @@ def sensory_range_rules(agent, config: dict) -> None:
                 jnp.full((n_bots, 2), 1e4, jnp.float32),
             )
             infos = {**infos, "bot_idxs": b_idxs, "bot_diffs": eff_diffs}
-        return obs.replace(grid=grid, agents=agents, bots=bots), infos
+        self_obs = obs.self
+        if asym_cue:
+            pol = world_state.base_terrain.bits[2, 0]
+            self_obs = self_obs.at[-2].set(jnp.where(is_scout, pol, 0.0)).at[-1].set(jnp.where(is_scout, 1.0, 0.0))
+        return dataclasses.replace(obs, **{"self": self_obs, "grid": grid, "agents": agents, "bots": bots}), infos
 
     agent.collect_obs = collect_with_ranges
 
@@ -1107,9 +1173,13 @@ def build_world(
             start_on_land(world, config)
         if int(config.get("START_NEAR_FOOD", 0)) > 0:
             start_near_food(world, config)
+        if float(config.get("SPAWN_MIN_SEP", 0.0)) > 0.0 or float(config.get("SPAWN_MAX_SEP", 0.0)) > 0.0:
+            spawn_separation_rules(world, config)
         if (
             config.get("GROW_SOCIAL")
             or int(config.get("VISION_RANGE", 0)) > 0
+            or int(config.get("SCOUT_VISION_RANGE", 0)) > 0
+            or bool(config.get("ASYM_CUE_POLARITY", False))
             or float(config.get("HEAR_RANGE", 0.0)) > 0.0
             or has_predators
         ):

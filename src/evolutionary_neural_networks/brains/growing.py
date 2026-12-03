@@ -68,6 +68,11 @@ def carry_enabled(config: dict) -> bool:
     return bool(config.get("ALLOW_CARRY", False))
 
 
+def asym_cue_enabled(config: dict) -> bool:
+    """Whether asymmetric private polarity sensing (`ASYM_CUE_POLARITY`) is enabled on `GrowingBrain`."""
+    return bool(config.get("ASYM_CUE_POLARITY", False))
+
+
 def social_enabled(config: dict) -> bool:
     """Whether ADR 0005 neighbour/message I/O is enabled on `GrowingBrain`."""
     return bool(config.get("GROW_SOCIAL", False))
@@ -226,6 +231,8 @@ def growing_n_inputs(config: dict) -> int:
         total += 4  # nearest visible predator: (dx_norm, dy_norm, present, health_norm)
     if carry_enabled(config):
         total += 3  # own storage slot: (item_type, item_amt_norm, item_cue_norm)
+    if asym_cue_enabled(config):
+        total += 2  # private episode polarity (+1/-1 for slot 0, 0 for peers) and role indicator (1 for slot 0, 0 else)
     return total
 
 
@@ -561,7 +568,7 @@ def crossover_growing(
             child[k] = jnp.where(take_m[None, :], v2, v1)
         elif k in _HORMONE_CHAN_KEYS and take_hrm is not None:
             child[k] = jnp.where(take_hrm, v2, v1)
-        elif k == "ret_w0":
+        elif k in ("ret_w0", "ret_msg_w", "ret_scent_w"):
             child[k] = jnp.where(take_ret, v2, v1)
         elif jnp.ndim(v1) == 0:
             coin = jax.random.bernoulli(sc_keys[sc_idx], 0.5)
@@ -585,6 +592,7 @@ class GrowingBrain:
         self.imitation = imitation_enabled(config)
         self.predators = predators_enabled(config)
         self.carry = carry_enabled(config)
+        self.asym_cue = asym_cue_enabled(config)
         self.crop_vision = crop_vision_enabled(config)
         self.n_hormones = growing_n_hormones(config)
         self.hormones_phasic = hormones_phasic_enabled(config)
@@ -604,17 +612,22 @@ class GrowingBrain:
         self.cost_neuron = float(config.get("GROW_COST_NEURON", 0.0))
         self.cost_hormone = float(config.get("GROW_COST_HORMONE", 0.0))
         r_vis = int(config.get("VISION_RANGE", 0))
+        r_scout = int(config.get("SCOUT_VISION_RANGE", 0))
         r_hear = float(config.get("HEAR_RANGE", 0.0))
         r_base = float(config["TERRAIN_VIEW_RANGE"])
         cell_px = float(config["CELL_SIZE"])
         if self.social:
             self.view_agents = growing_view_agents(config)
             self.msg_channels = growing_msg_channels(config)
+            max_asym_c = int(config["MESSAGE_SIZE"]) - 2
+            if self.asym_cue and self.msg_channels > max_asym_c:
+                raise ValueError(f"ASYM_CUE_POLARITY requires GROW_MSG_CHANNELS <= {max_asym_c}")
             self.self_msg_off = 4 + int(config["ACTION_REP_SIZE"]) + int(config["ID_SIZE"])
             self.other_msg_off = self.self_msg_off + int(config["MESSAGE_SIZE"])
-            self.pos_norm_px = max(r_hear, float(r_vis) if r_vis > 0 else r_base, r_base) * cell_px
+            self.pos_norm_px = max(r_hear, float(r_scout), float(r_vis) if r_vis > 0 else r_base, r_base) * cell_px
         if self.predators:
-            self.pred_pos_norm_px = (float(r_vis) if r_vis > 0 else r_base) * cell_px
+            r_pred = max(r_scout, r_vis) if r_vis > 0 else r_base
+            self.pred_pos_norm_px = float(r_pred) * cell_px
             self.pred_max_energy = max(float(config.get("PRED_INITIAL_ENERGY", 24.0)), 1.0)
         if self.carry:
             self.carry_off = 4 + int(config["ACTION_REP_SIZE"]) + int(config["ID_SIZE"]) - 3
@@ -732,6 +745,12 @@ class GrowingBrain:
                     "ret_log_decay": jnp.asarray(jnp.log(0.005), jnp.float32),
                 }
             )
+            if self.social:
+                # Zero-init top-down auditory/message modulation of retinal valence: evolution discovers sign/gain.
+                params["ret_msg_w"] = jnp.zeros((self.msg_channels, RETINA_CHANNELS), jnp.float32)
+            if self.asym_cue:
+                # Zero-init top-down private scent polarity modulation of retinal valence (0 for non-scouts).
+                params["ret_scent_w"] = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
         if self.imitation:
             params["imitation_w"] = jnp.asarray(0.0, jnp.float32)
             params["social_eat_w"] = jnp.asarray(0.0, jnp.float32)
@@ -834,6 +853,8 @@ class GrowingBrain:
             else:
                 slot_cue = jnp.asarray(0.0, jnp.float32)
             parts.append(jnp.array([slot_type * has_slot, slot_amt_norm, slot_cue], jnp.float32))
+        if self.asym_cue:
+            parts.append(obs.self[-2:])
         return parts[0] if len(parts) == 1 else jnp.concatenate(parts)
 
     def _size_cost(self, conn_mask: jnp.ndarray, node_mask: jnp.ndarray, genome: dict | None = None) -> jnp.ndarray:
@@ -966,8 +987,15 @@ class GrowingBrain:
                     nbr_e_r = jnp.asarray(0.0, jnp.float32)
                     seen0_b = jnp.asarray(False, jnp.bool_)
             ret_w = jnp.clip((1.0 - ret_decay) * ret_w_prev + ret_eta * ret_dw, -W_MAX, W_MAX)
+            ret_w_eff = ret_w
+            if self.social and self.view_agents > 0 and obs.agents.shape[0] > 0 and "ret_msg_w" in genome:
+                nbr0_msg_r = obs.agents[0, self.self_msg_off : self.self_msg_off + self.msg_channels]
+                ret_w_eff = ret_w_eff + nbr0_msg_r @ genome["ret_msg_w"]
+            if self.asym_cue and "ret_scent_w" in genome:
+                ret_w_eff = ret_w_eff + obs.self[-2] * genome["ret_scent_w"]
+            ret_w_eff = jnp.clip(ret_w_eff, -W_MAX, W_MAX)
             u_ret, c_idx = self._retina_features(obs)
-            val_grid = jnp.tanh(jnp.einsum("ijk,k->ij", u_ret, ret_w))
+            val_grid = jnp.tanh(jnp.einsum("ijk,k->ij", u_ret, ret_w_eff))
             x = self.inputs(obs, grid_override=val_grid)
             u_c = u_ret[c_idx, c_idx]
             v_c = val_grid[c_idx, c_idx]

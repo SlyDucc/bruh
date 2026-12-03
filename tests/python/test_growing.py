@@ -2023,3 +2023,164 @@ def test_energy_cap_costly_reproduction_and_carry_slot(tmp_path) -> None:
     assert float(saved["config"]["MAX_ENERGY"]) == 104.0
     assert float(saved["config"]["REPRODUCE_COST"]) == 76.0
     assert float(saved["config"]["DEATH_PENALTY"]) == 8.0
+
+
+def test_information_asymmetry_scout_and_signal_cue(tmp_path) -> None:
+    """Information asymmetry: scout vision, asymmetric cue polarity, spawn annulus, ret_msg_w, fast/slow parity."""
+    import dataclasses
+
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import crossover_growing
+    from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS, food_grid
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+
+    # 1. SCOUT_VISION_RANGE=4 vs VISION_RANGE=1 on scout-pred-v1: slot 0 sees offset 3 food & predator; slot 1 does not.
+    cfg_sp = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    ar_sp = Arena(cfg_sp, ("growing",), steps=15, benchmark="scout-pred-v1")
+    ws = ar_sp.world.initialize(jax.random.PRNGKey(0))
+    cell = float(ar_sp.config["CELL_SIZE"])
+    cx, cy = 10, 10
+    px, py = (cx + 0.5) * cell, (cy + 0.5) * cell
+    t_amt = jnp.zeros_like(ws.terrain.energy_amt).at[cx + 3, cy].set(32.0)
+    b_x = ws.bot_states.pos_x.at[0].set((cx + 3.5) * cell)
+    b_y = ws.bot_states.pos_y.at[0].set(py)
+    b_e = ws.bot_states.energy.at[0].set(30.0)
+    a_x = ws.agent_states.pos_x.at[:2].set(px)
+    a_y = ws.agent_states.pos_y.at[:2].set(py)
+    a_al = ws.agent_states.alive.at[:2].set(True)
+    ws_test = ws.replace(
+        terrain=ws.terrain.replace(energy_amt=t_amt),
+        bot_states=ws.bot_states.replace(pos_x=b_x, pos_y=b_y, energy=b_e),
+        agent_states=ws.agent_states.replace(pos_x=a_x, pos_y=a_y, alive=a_al),
+    )
+    st0 = jax.tree.map(lambda x: x[0], ws_test.agent_states)
+    st1 = jax.tree.map(lambda x: x[1], ws_test.agent_states)
+    obs0, _ = ar_sp.world.agent.collect_obs(st0, jnp.int32(0), ws_test)
+    obs1, _ = ar_sp.world.agent.collect_obs(st1, jnp.int32(1), ws_test)
+    assert float(food_grid(obs0, ar_sp.config).max()) == pytest.approx(32.0, abs=1e-4)
+    assert float(food_grid(obs1, ar_sp.config).max()) == 0.0
+    assert float(jnp.exp(obs0.bots[0, 0]) - 1e-4) == pytest.approx(30.0, abs=1e-3)
+    assert float(jnp.exp(obs1.bots[0, 0]) - 1e-4) == pytest.approx(0.0, abs=1e-3)
+
+    # Fast-vs-slow Arena.run_group parity on scout-pred-v1.
+    ar_sp_s = Arena(cfg_sp, ("growing",), steps=15, benchmark="scout-pred-v1")
+    ar_sp_s._step_fast = None
+    ar_sp_s._run_grp = jax.jit(jax.vmap(ar_sp_s._run_group))
+    g_sp = ar_sp.genome("growing", ar_sp.template(jax.random.PRNGKey(2)))
+    r_sp_f = ar_sp.run_group([[g_sp] * 4], [0, 1], batch=2)
+    r_sp_s = ar_sp_s.run_group([[g_sp] * 4], [0, 1], batch=2)
+    np.testing.assert_allclose(r_sp_f.food, r_sp_s.food, atol=1e-4)
+    np.testing.assert_allclose(r_sp_f.final_energy, r_sp_s.final_energy, atol=1e-4)
+
+    # 2. ASYM_CUE_POLARITY + SPAWN_MIN_SEP/MAX_SEP on signal-cue-v1: annulus distance & private polarity sensing.
+    cfg_sc = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6, GROW_RETINA=True)
+    ar_sc = Arena(cfg_sc, ("growing",), steps=15, benchmark="signal-cue-v1")
+    world_size = float(ar_sc.config["MAP_SIZE"]) * float(ar_sc.config["CELL_SIZE"])
+    half = 0.5 * world_size
+    c_px = float(ar_sc.config["CELL_SIZE"])
+    pols_seen = set()
+    for seed in range(6):
+        ws_c = ar_sc.world.initialize(jax.random.PRNGKey(100 + seed))
+        dx = float(((ws_c.agent_states.pos_x[1] - ws_c.agent_states.pos_x[0] + half) % world_size - half) / c_px)
+        dy = float(((ws_c.agent_states.pos_y[1] - ws_c.agent_states.pos_y[0] + half) % world_size - half) / c_px)
+        dist_c = float(np.hypot(dx, dy))
+        assert 4.0 - 1e-4 <= dist_c <= 7.0 + 1e-4
+        o0, _ = ar_sc.world.agent.collect_obs(jax.tree.map(lambda x: x[0], ws_c.agent_states), jnp.int32(0), ws_c)
+        o1, _ = ar_sc.world.agent.collect_obs(jax.tree.map(lambda x: x[1], ws_c.agent_states), jnp.int32(1), ws_c)
+        pol = float(ws_c.base_terrain.bits[2, 0])
+        pols_seen.add(pol)
+        np.testing.assert_allclose(o0.self[-2:], [pol, 1.0], atol=1e-5)
+        np.testing.assert_allclose(o1.self[-2:], [0.0, 0.0], atol=1e-5)
+    assert pols_seen == {-1.0, 1.0}
+
+    # 3. Top-down ret_msg_w modulation flips receiver's visual valence across the grid from heard call alone.
+    br = GrowingBrain(ar_sc.config)
+    ws_c = ar_sc.world.initialize(jax.random.PRNGKey(7))
+    o_rec, _ = ar_sc.world.agent.collect_obs(jax.tree.map(lambda x: x[1], ws_c.agent_states), jnp.int32(1), ws_c)
+    carry0 = br.initialize_carry(jax.random.PRNGKey(0), (ar_sc.config["HSIZE"],))
+    g_ret = br.init(jax.random.PRNGKey(1), carry0, o_rec)
+    assert g_ret["ret_msg_w"].shape == (2, 4)
+    assert g_ret["ret_scent_w"].shape == (4,)
+    # Backward compatibility: legacy genome without ret_msg_w / ret_scent_w still runs cleanly.
+    g_legacy = {k: v for k, v in g_ret.items() if k not in ("ret_msg_w", "ret_scent_w")}
+    br.apply(g_legacy, carry0, o_rec)
+    # Place a known cue=+1 food cell at center, wire ret_msg_w[0, 1] = 2.0, and compare msg=+1 vs msg=-1.
+    g_mod = {
+        **g_ret,
+        "ret_w0": jnp.zeros((4,), jnp.float32),
+        "ret_msg_w": jnp.zeros((2, 4), jnp.float32).at[0, 1].set(2.0),
+        "ret_log_eta": jnp.asarray(-jnp.inf, jnp.float32),
+        "log_noise": jnp.asarray(-20.0, jnp.float32),
+        "conn_mask": jnp.zeros_like(g_ret["conn_mask"]).at[br.h_max, 12].set(1.0),
+        "w0": jnp.zeros_like(g_ret["w0"]).at[br.h_max, 12].set(2.0),
+    }
+    r_max = int(ar_sc.config["TERRAIN_VIEW_RANGE"])
+    side = 2 * r_max + 1
+    grid_cube = jnp.zeros((side, TERRAIN_FIELDS, side), jnp.float32)
+    grid_cube = grid_cube.at[r_max, 0, r_max].set(32.0).at[r_max, 3, r_max].set(1.0)
+    ag_pos = o_rec.agents.at[0, br.self_msg_off].set(1.0)
+    ag_neg = o_rec.agents.at[0, br.self_msg_off].set(-1.0)
+    o_pos = dataclasses.replace(o_rec, grid=grid_cube.reshape(-1), agents=ag_pos)
+    o_neg = dataclasses.replace(o_rec, grid=grid_cube.reshape(-1), agents=ag_neg)
+    act_pos, _ = br.apply(g_mod, carry0, o_pos)
+    act_neg, _ = br.apply(g_mod, carry0, o_neg)
+    assert float(act_pos.x_move) > 0.5
+    assert float(act_neg.x_move) < -0.5
+
+    # Crossover keeps ret_msg_w and ret_scent_w shapes & values intact.
+    g_cross = crossover_growing(jax.random.PRNGKey(3), g_ret, g_mod, overlap_min=0.0, n_out=br.n_out)
+    assert g_cross["ret_msg_w"].shape == (2, 4) and g_cross["ret_scent_w"].shape == (4,)
+
+    # Fast-vs-slow Arena.run_group parity on signal-cue-v1.
+    ar_sc_s = Arena(cfg_sc, ("growing",), steps=15, benchmark="signal-cue-v1")
+    ar_sc_s._step_fast = None
+    ar_sc_s._run_grp = jax.jit(jax.vmap(ar_sc_s._run_group))
+    g_sc = ar_sc.genome("growing", ar_sc.template(jax.random.PRNGKey(5)))
+    r_sc_f = ar_sc.run_group([[g_sc] * 2], [0, 1], batch=2)
+    r_sc_s = ar_sc_s.run_group([[g_sc] * 2], [0, 1], batch=2)
+    np.testing.assert_allclose(r_sc_f.food, r_sc_s.food, atol=1e-4)
+    np.testing.assert_allclose(r_sc_f.final_energy, r_sc_s.final_energy, atol=1e-4)
+
+    # 4. End-to-end ES CLI on signal-cue-v1 --grow-retina saves ASYM_CUE_POLARITY and ret_msg_w.
+    out = tmp_path / "es-sig"
+    rc = es_main(
+        [
+            "--brain",
+            "growing",
+            "--benchmark",
+            "signal-cue-v1",
+            "--grow-retina",
+            "--population",
+            "4",
+            "--elites",
+            "2",
+            "--seeds",
+            "1",
+            "--generations",
+            "2",
+            "--steps",
+            "15",
+            "--batch",
+            "4",
+            "--bench-every",
+            "2",
+            "--bench-seeds",
+            "2",
+            "--bench-top",
+            "2",
+            "--grow-hidden-max",
+            "4",
+            "--grow-init-conns",
+            "4",
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    saved = snapshot.load_genomes(out / "genomes-best.npz")
+    assert bool(saved["config"]["ASYM_CUE_POLARITY"]) is True
+    assert float(saved["config"]["SPAWN_MIN_SEP"]) == 4.0
+    assert float(saved["config"]["SPAWN_MAX_SEP"]) == 7.0
+    assert saved["genome_params"]["params"]["growing"]["ret_msg_w"].shape == (2, 2, 4)
+    assert saved["genome_params"]["params"]["growing"]["ret_scent_w"].shape == (2, 4)

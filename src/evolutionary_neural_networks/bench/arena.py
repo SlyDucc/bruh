@@ -344,6 +344,53 @@ BENCHMARKS["provision-v1"] = {
 BENCHMARKS["provision-v1-ctrl"] = {**BENCHMARKS["provision-v1"], "ARENA_NUM_ALIVE": 1}
 BENCHMARKS["provision-v1-nocarry"] = {**BENCHMARKS["provision-v1"], "ALLOW_CARRY": False}
 
+# Information-asymmetry referential signaling arena (`signal-cue-v1`):
+# Two clonal agents on a uniform cue-poison map (FOOD_POISON_RATIO=1.5, random +/-1 episode polarity).
+# Slot 0 (scout) privately senses episode polarity (+1/-1); slot 1 (receiver) senses (0, 0) and spawns 4..7 cells away
+# (outside VISION_RANGE=2 so visual copying is impossible at start, inside HEAR_RANGE=10 so vocal calls reach).
+BENCHMARKS["signal-cue-v1"] = {
+    "MAP_SIZE": 32,
+    "FOOD_INITIAL_CELLS": 128,
+    "FOOD_SPAWN_PER_STEP": 4,
+    "FOOD_AMOUNT": 32.0,
+    "FOOD_MAX_PER_CELL": 64.0,
+    "FOOD_DECAY": 0.005,
+    "FOOD_PATCHES": 0,
+    "WATER_BODIES": 0,
+    "START_NEAR_FOOD": 0,
+    "FOOD_CUES": True,
+    "FOOD_CUE_RANDOM": False,
+    "FOOD_CUE_FLIP_EVERY": 0.0,
+    "FOOD_POISON_RATIO": 1.5,
+    "MOTOR_FLIP": False,
+    "GROW_SOCIAL": True,
+    "GROW_VIEW_AGENTS": 1,
+    "GROW_MSG_CHANNELS": 2,
+    "VISION_RANGE": 2,
+    "GROW_CROP_VISION": True,
+    "HEAR_RANGE": 10.0,
+    "MESSAGE_COST": 0.02,
+    "ASYM_CUE_POLARITY": True,
+    "SPAWN_MIN_SEP": 4.0,
+    "SPAWN_MAX_SEP": 7.0,
+    "DEATH_PENALTY": 8.0,
+    "ARENA_NUM_ALIVE": 2,
+}
+BENCHMARKS["signal-cue-v1-ctrl"] = {**BENCHMARKS["signal-cue-v1"], "ARENA_NUM_ALIVE": 1}
+
+# Information-asymmetry predator scout arena (`scout-pred-v1`):
+# Based on pred-v2 with near-blind peers (VISION_RANGE=1, 3x3) and one long-range scout in slot 0
+# (SCOUT_VISION_RANGE=4, full 9x9) plus HEAR_RANGE=10 and DEATH_PENALTY=8.
+BENCHMARKS["scout-pred-v1"] = {
+    **BENCHMARKS["pred-v2"],
+    "GROW_CROP_VISION": False,
+    "VISION_RANGE": 1,
+    "SCOUT_VISION_RANGE": 4,
+    "HEAR_RANGE": 10.0,
+    "DEATH_PENALTY": 8.0,
+}
+BENCHMARKS["scout-pred-v1-ctrl"] = {**BENCHMARKS["scout-pred-v1"], "ARENA_NUM_ALIVE": 1}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds

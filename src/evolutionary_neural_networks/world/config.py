@@ -163,6 +163,10 @@ FOOD_DEFAULTS = {
     "GROW_VIEW_AGENTS": 2,  # nearest neighbours read from obs.agents when GROW_SOCIAL is True
     "GROW_MSG_CHANNELS": 2,  # prefix of MESSAGE_SIZE channels read/written when GROW_SOCIAL is True
     "VISION_RANGE": 0,  # 0: full TERRAIN_VIEW_RANGE; R > 0: zero-mask grid outside Chebyshev radius R
+    "SCOUT_VISION_RANGE": 0,  # >0: slot 0 uses this wider vision radius while other agents use VISION_RANGE
+    "ASYM_CUE_POLARITY": False,  # True with FOOD_CUES: slot 0 senses episode polarity (+1/-1) while peers do not
+    "SPAWN_MIN_SEP": 0.0,  # >0: minimum initial distance (cells) of slots 1..N-1 from slot 0
+    "SPAWN_MAX_SEP": 0.0,  # >0: maximum initial distance (cells) of slots 1..N-1 from slot 0 (annulus)
     "GROW_CROP_VISION": False,  # True with VISION_RANGE > 0: crop GrowingBrain grid input to (2R+1)^2 active cells
     "HEAR_RANGE": 0.0,  # 0: unlimited JaxLife message range; R > 0: distance-decayed hearing/message cutoff in cells
     "DEATH_PENALTY": 0.0,  # >0: energy lost by every surviving agent per peer death (triggers negative M(t) shock)

@@ -248,6 +248,23 @@ Cross-fostering audit (`experiments/ablate_culture.py`, seeds `0..31`, top 8 of 
 - **Peer-death penalty options added for follow-up runs:** `DEATH_PENALTY` (`--death-penalty`, default `0.0`) subtracts `DEATH_PENALTY * n_died` energy from every surviving agent when any peer dies. That uncompensated energy drop triggers an immediate negative `M(t)` response in `GrowingBrain`. `--death-fitness-penalty` (default `0.0` in `es/search.py` and `es/__main__.py`) also subtracts `penalty * (1 - steps_alive / steps)` from ES training fitness while keeping reported validation food pure.
 - **2026-12-03 overnight follow-ups (`MAX_ENERGY`, `ALLOW_CARRY`, `provision-v1`, and 1,000-gen `DEATH_PENALTY` runs):** Full tables and causal ablations appear in [2026-12-03 Overnight Experiments Report](../reports/2026-12-03-overnight-experiments.md). Peer-death penalties lifted clonal `pred-v2` `+48.6%` to `707.7` (`+27.9` `msg_zero` drop, `+4.2` `msg_shuffled` drop, `0.0` kills) and lifted `culture-v1` to `242.6` (still individual retinal learning). Adding `MAX_ENERGY = 104`, `REPRODUCE_COST = 76`, and 1-item `ALLOW_CARRY` gave `+41.5` to `+86.4` causal carry gains over `carry_off` after fixing a simultaneous same-cell pickup duplication bug in `world/setup.py`.
 
+### Information asymmetry for referential signaling (`signal-cue-v1`, `scout-pred-v1`)
+
+In `pred2-dp-stageA`, symmetric sensors produced a contact beacon (`msg_zero` drop `-27.9`), not content-bearing signaling (`msg_shuffled` drop `-4.2`, `I(msg; pred) = 0.020` bits).
+To create genuine evolutionary pressure for referential communication without modifying `vendor/jaxlife`, three optional asymmetry rules now exist (all off by default):
+
+- **`SCOUT_VISION_RANGE` (`--scout-vision-range`, default `0`):** slot `0` uses a wider Chebyshev vision radius for grid cells, peers, and predators while slots `1..N-1` keep `VISION_RANGE`.
+- **`ASYM_CUE_POLARITY` (`--asym-cue-polarity`, default `False`):** in `FOOD_CUES` worlds, slot `0` privately senses `(episode_polarity, 1.0)` in `obs.self[-2:]` (`+2` inputs on `GrowingBrain`), while peers read `(0.0, 0.0)`.
+- **`SPAWN_MIN_SEP` / `SPAWN_MAX_SEP` (default `0.0`):** `spawn_separation_rules` places slots `1..N-1` in a toroidal annulus around slot `0` (for example, `4` to `7` cells: outside `VISION_RANGE = 2`, inside `HEAR_RANGE = 10`).
+- **Top-down retinal modulation (`ret_msg_w`, `ret_scent_w`):** with `GROW_RETINA` plus `GROW_SOCIAL` or `ASYM_CUE_POLARITY`, zero-initialized weights let heard messages (`nbr0_msg`) and private scent modulate retinal valence across the grid. Both signs and gains evolve freely, and legacy checkpoints without these keys stay backward-compatible.
+- **Two asymmetric benchmarks and role-split ablations:** `signal-cue-v1` (2 clones, uniform `1.5` times poison, `ASYM_CUE_POLARITY = True`, `4..7`-cell spawn annulus, `DEATH_PENALTY = 8`) and `scout-pred-v1` (`pred-v2` with `VISION_RANGE = 1` peers and `SCOUT_VISION_RANGE = 4` scout). `experiments/ablate_social.py` now reports `I(msg_slot0; polarity)` and separate scout (`role0`) against receiver (`role1`) food across `full`, `msg_zero`, and `msg_shuffled`.
+
+First 800-generation baseline on `signal-cue-v1` (`es-grow-signal-cue1-retina-s0`, `--grow-retina`, `pop 256`, `mut_std 0.05`, `21.8` min):
+
+- Held-out `signal-cue-v1` reached `256.5` top 8 (`rank0 = 270.3`, `off = 114.3`, `best val gen 800 = 296.5`, still rising steeply from `11.0` at gen 50).
+- Role-split causal ablation (`experiments/ablate_social.py`, 32 seeds, top 8): `role0 = 245.4` (`144.5` steps alive), `role1 = 267.6` (`149.1` steps alive), `msg_zero_drop = -2.5`, `msg_shuffled_drop = -1.1`, `I(msg_slot0; polarity) = 0.075` bits (against `0.0004` null, `180` times null).
+- **Honest diagnosis:** at gen 800, the population is still climbing out of a single-polarity foraging basin (`ret_w0[1] = -1.35`, `ret_scent_w[1] = -0.04`). It evolved nonzero polarity encoding (`0.075` bits, `4.6` message output synapses) and a strong receiver channel (`ret_msg_w[0, 1] = -2.56`). However, it has not yet linked private scent polarity to full-strength broadcast signaling (`~1.0` bit). Continuing from gen 800 (or running a mild-to-lethal poison curriculum) and testing `scout-pred-v1` are the direct next steps.
+
 ### Specialized unseen mid-life reversal drop-in test (`experiments/test_plasticity_dropin.py`)
 
 Trained `mixed3` checkpoints ran in unseen mid-life reversal worlds (`reversal-cue-v1` flips polarity at step `200`; `reversal-flip-v1` flips motor axes at step `200`; `32` seeds, top 8 genomes).
