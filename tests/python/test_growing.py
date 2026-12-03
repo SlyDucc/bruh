@@ -1920,6 +1920,22 @@ def test_energy_cap_costly_reproduction_and_carry_slot(tmp_path) -> None:
     assert 30.0 <= float(ws_d1.terrain.energy_amt[6, 6]) <= 32.5
     np.testing.assert_allclose(float(ws_d1.terrain.energy_gain[6, 6]), 2.0, atol=1e-4)
 
+    # Simultaneous same-cell pickup by 2 agents strictly conserves mass (splits 32 food into 16+16, never 32+32).
+    a_same = ws.agent_states.replace(
+        alive=alive2,
+        energy=jnp.zeros((n,), jnp.float32).at[0].set(80.0).at[1].set(80.0),
+        pos_x=ws.agent_states.pos_x.at[0].set(4.5 * cell).at[1].set(4.5 * cell),
+        pos_y=ws.agent_states.pos_y.at[0].set(4.5 * cell).at[1].set(4.5 * cell),
+        genome_params=None,
+    )
+    t_same = ws.terrain.replace(
+        energy_amt=jnp.zeros_like(ws.terrain.energy_amt).at[4, 4].set(32.0),
+        energy_gain=jnp.zeros_like(ws.terrain.energy_gain).at[4, 4].set(1.0),
+    )
+    ws_same1, _ = ar._step_fast(ws.replace(agent_states=a_same, terrain=t_same), grp_pick)
+    picked_sum = float(ws_same1.agent_states.id[:2, -2].sum())
+    assert picked_sum <= 32.0 + 1e-4 and float(ws_same1.terrain.energy_amt[4, 4]) <= 0.1
+
     # 3. Fast-vs-slow Arena parity on provision-v1 (ALLOW_CARRY + MAX_ENERGY + DEATH_PENALTY).
     ar_f = Arena(cfg, ("growing",), steps=25, benchmark="provision-v1")
     ar_s = Arena(cfg, ("growing",), steps=25, benchmark="provision-v1")

@@ -746,7 +746,10 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
         raw_eat = jnp.where(alive, eat_rate * t_energy * action.eat, 0.0)
         if allow_carry:
             t_cue = ws.terrain.energy_gain[gx % size, gy % size]
-            avail = jnp.maximum(t_energy - raw_eat, 0.0)
+            all_gx = (ws.agent_states.pos_x // cell).astype(jnp.int32) % size
+            all_gy = (ws.agent_states.pos_y // cell).astype(jnp.int32) % size
+            n_cell = jnp.maximum(((all_gx == (gx % size)) & (all_gy == (gy % size)) & ws.agent_states.alive).sum(), 1)
+            avail = jnp.maximum(t_energy / n_cell.astype(jnp.float32) - raw_eat, 0.0)
             old_type, old_amt, old_cue = own_state.id[-3], own_state.id[-2], own_state.id[-1]
             is_empty = old_amt <= 1e-3
             has_item = ~is_empty
@@ -1035,7 +1038,10 @@ def carry_rules(world, config: dict) -> None:
         t_energy = world_state.terrain.energy_amt[gx, gy]
         t_cue = world_state.terrain.energy_gain[gx, gy]
         raw_eat = jnp.where(alive, eat_rate * t_energy * action.eat, 0.0)
-        avail = jnp.maximum(t_energy - raw_eat, 0.0)
+        all_gx = (world_state.agent_states.pos_x // cell).astype(jnp.int32) % size
+        all_gy = (world_state.agent_states.pos_y // cell).astype(jnp.int32) % size
+        n_cell = jnp.maximum(((all_gx == gx) & (all_gy == gy) & world_state.agent_states.alive).sum(), 1)
+        avail = jnp.maximum(t_energy / n_cell.astype(jnp.float32) - raw_eat, 0.0)
         old_type, old_amt, old_cue = own_state.id[-3], own_state.id[-2], own_state.id[-1]
         is_empty = old_amt <= 1e-3
         has_item = ~is_empty
