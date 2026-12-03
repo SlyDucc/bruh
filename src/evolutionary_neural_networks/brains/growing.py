@@ -284,7 +284,7 @@ def stdp_off(params: dict) -> dict:
 def imitation_off(params: dict) -> dict:
     """The genome (or batch) with evolved behavioral imitation weights zeroed (causal ablation)."""
     out = dict(params)
-    for k in ("imitation_w", "social_eat_w"):
+    for k in ("imitation_w", "social_eat_w", "ret_soc_eat_w", "ret_soc_de_w"):
         if k in out:
             out[k] = jnp.zeros_like(out[k])
     return out
@@ -632,6 +632,10 @@ class GrowingBrain:
         if self.retina:
             carry["ret_w"] = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
             carry["ret_e"] = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
+            if self.imitation:
+                carry["ret_e_soc"] = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
+                carry["last_nbr_energy"] = jnp.zeros((), jnp.float32)
+                carry["last_nbr_seen"] = jnp.zeros((), jnp.bool_)
         if self.predictive:
             # ADR 0004: plastic prediction P (n_in, m), feedback Q (h_max, n_in), last prediction, and homeo tracker.
             k_rng, k_q = jax.random.split(rng)
@@ -714,6 +718,10 @@ class GrowingBrain:
         if self.imitation:
             params["imitation_w"] = jnp.asarray(0.0, jnp.float32)
             params["social_eat_w"] = jnp.asarray(0.0, jnp.float32)
+            if self.retina:
+                # Zero-init observational/vicarious retinal weights: evolution discovers sign and gain.
+                params["ret_soc_eat_w"] = jnp.asarray(0.0, jnp.float32)
+                params["ret_soc_de_w"] = jnp.asarray(0.0, jnp.float32)
         if self.predictive:
             # ADR 0004: local predictive coding learning rates, decay, loop alignment Q rate, and homeostasis.
             params.update(
@@ -902,13 +910,49 @@ class GrowingBrain:
             ret_eta = jnp.exp(genome["ret_log_eta"])
             ret_decay = jnp.clip(jnp.exp(genome["ret_log_decay"]), 0.0, 1.0)
             ret_trace = jax.nn.sigmoid(genome["ret_logit_trace"])
-            ret_w = jnp.clip((1.0 - ret_decay) * ret_w_prev + ret_eta * m * carry["ret_e"], -W_MAX, W_MAX)
+            ret_dw = m * carry["ret_e"]
+            if self.imitation:
+                if self.view_agents > 0 and obs.agents.shape[0] > 0:
+                    nbr0_r = obs.agents[0]
+                    nbr_e_r = jnp.maximum(jnp.exp(nbr0_r[0]) - 1e-4, 0.0)
+                    seen0_b = nbr_e_r > 1e-3
+                    nbr_de = jnp.where(
+                        seen0_b & carry["last_nbr_seen"] & started, nbr_e_r - carry["last_nbr_energy"], 0.0
+                    )
+                    m_ret_soc = (
+                        jnp.tanh(
+                            genome["ret_soc_eat_w"] * nbr0_r[7] + genome["ret_soc_de_w"] * jnp.tanh(nbr_de / M_SCALE)
+                        )
+                        * seen0_b.astype(jnp.float32)
+                        * started.astype(jnp.float32)
+                    )
+                    ret_dw = ret_dw + m_ret_soc * carry["ret_e_soc"]
+                else:
+                    nbr0_r = None
+                    nbr_e_r = jnp.asarray(0.0, jnp.float32)
+                    seen0_b = jnp.asarray(False, jnp.bool_)
+            ret_w = jnp.clip((1.0 - ret_decay) * ret_w_prev + ret_eta * ret_dw, -W_MAX, W_MAX)
             u_ret, c_idx = self._retina_features(obs)
             val_grid = jnp.tanh(jnp.einsum("ijk,k->ij", u_ret, ret_w))
             x = self.inputs(obs, grid_override=val_grid)
             u_c = u_ret[c_idx, c_idx]
             v_c = val_grid[c_idx, c_idx]
             ret_e = ret_trace * carry["ret_e"] + genome["ret_a"] * v_c * u_c + genome["ret_b"] * u_c
+            if self.imitation:
+                if nbr0_r is not None:
+                    cell_px = float(self.config["CELL_SIZE"])
+                    ox = jnp.floor((jnp.mod(obs.self[2], cell_px) + nbr0_r[2]) / cell_px).astype(jnp.int32)
+                    oy = jnp.floor((jnp.mod(obs.self[3], cell_px) + nbr0_r[3]) / cell_px).astype(jnp.int32)
+                    in_vis = seen0_b & (jnp.abs(ox) <= c_idx) & (jnp.abs(oy) <= c_idx)
+                    ix = jnp.clip(c_idx + ox, 0, u_ret.shape[1] - 1)
+                    iy = jnp.clip(c_idx + oy, 0, u_ret.shape[0] - 1)
+                    u_nbr = jnp.where(in_vis, u_ret[iy, ix], jnp.zeros((RETINA_CHANNELS,), jnp.float32))
+                    v_nbr = jnp.where(in_vis, val_grid[iy, ix], jnp.asarray(0.0, jnp.float32))
+                    ret_e_soc = (
+                        ret_trace * carry["ret_e_soc"] + genome["ret_a"] * v_nbr * u_nbr + genome["ret_b"] * u_nbr
+                    )
+                else:
+                    ret_e_soc = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
         else:
             x = self.inputs(obs)
         if self.predictive:
@@ -1030,6 +1074,10 @@ class GrowingBrain:
         if self.retina:
             new_carry["ret_w"] = ret_w
             new_carry["ret_e"] = ret_e
+            if self.imitation:
+                new_carry["ret_e_soc"] = ret_e_soc
+                new_carry["last_nbr_energy"] = nbr_e_r
+                new_carry["last_nbr_seen"] = seen0_b
         if self.predictive:
             new_carry["pc_P"] = pc_P
             new_carry["pc_Q"] = pc_Q

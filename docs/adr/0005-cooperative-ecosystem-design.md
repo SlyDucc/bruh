@@ -225,6 +225,28 @@ Cross-fostering evaluation (`experiments/ablate_culture.py`, seeds `0..31`, top 
 
 - **Honest negative on cultural colour transmission:** cross-fostered newborns ate `+6.0` (`+55%`) more than solo orphans (`16.8` against `10.8`), yet `imitation_off` (`16.2`) and `learning_off` (`15.9`) kept almost the entire gain. The `+6.0` gain came from spatial local enhancement (spawning beside `forager` inside an active food patch), not learned cultural imitation of the edible colour. Because `GrowingBrain` still lacks shared visual cue encoders (ADR `0003`) or dense local prediction errors (ADR `0004`), neither conspecific demonstrators nor learners solved arbitrary food-vs-poison cues.
 
+### Step 5b follow-up: `culture-v1` with observational plastic retina and peer-death penalty
+
+When both `GROW_RETINA` and `GROW_IMITATION` are active, `GrowingBrain` tracks a 4-weight social trace `ret_e_soc` at the nearest visible neighbour's exact grid cell.
+Two zero-initialized evolved weights (`ret_soc_eat_w` for neighbour `eat` and `ret_soc_de_w` for neighbour energy change) can update `ret_w` from observation alone, and `imitation_off` zeros all four social terms (`imitation_w`, `social_eat_w`, `ret_soc_eat_w`, `ret_soc_de_w`).
+
+A matched 400-generation `culture-v1` run with `--grow-retina` (`es-grow-culture1-retina-s0`, `12.9` min) reached `201.4` best val (`rank0 = 208.8`, `off = 93.7`) and `160.9` held-out (`off = 106.2`), a `4.25` times jump over the `37.9` non-retina baseline.
+Cross-fostering audit (`experiments/ablate_culture.py`, seeds `0..31`, top 8 of `genomes-best.npz`, `ret_eta = 0.374`, `ret_trace = 0.112`, `imitation_w = 0.99`, `ret_soc_eat_w = -0.27`, `ret_soc_de_w = +0.42`):
+
+| Cross-fostering arm (`es-grow-culture1-retina-s0`) | Learner food | Learner steps alive | Demonstrator food (`alive`) | Steps `150-400` food/step |
+| :--- | ---: | ---: | ---: | ---: |
+| `cross_foster_forager` (live learner + `forager`) | `55.1` | `73.5` | `570.0` (`272.0`) | `1.65` |
+| `cross_foster_imitation_off` | `66.9` | `80.5` | `568.0` (`273.6`) | `1.44` |
+| `cross_foster_retina_off` | `36.8` | `60.6` | `584.4` (`272.6`) | `0.93` |
+| `cross_foster_learning_off` | `37.8` | `63.9` | `576.7` (`273.6`) | `0.39` |
+| `two_gen_conspecific` | `36.4` | `68.5` | `19.3` (`22.1`) | `0.67` |
+| `two_gen_conspecific_imitation_off` | `37.8` | `69.0` | `17.7` (`21.6`) | `0.67` |
+| `solo_orphan` | `37.4` | `68.9` | `0.0` (`0.0`) | `0.44` |
+
+- **Strong individual retinal learning, still no evolved teaching:** adding `--grow-retina` tripled cross-fostered learner food (`55.1` live and `66.9` `imitation_off` against `16.8` before; `36.8` `retina_off`). Conspecific demonstrators also survived into phase 2 (`19.3` food, `22.1` steps against `0.0` before).
+- **Honest negative on `imitation_off`:** turning imitation off raised cross-fostered food (`66.9` against `55.1`, `-11.9` drop) and slightly raised conspecific food (`37.8` against `36.4`). Evolution solved `culture-v1` through fast individual 1-bite retinal trial-and-error (`ret_eta = 0.374`) because `es` trained two naive simultaneous clones (`run_group`) with no penalty when a peer died.
+- **Peer-death penalty options added for follow-up runs:** `DEATH_PENALTY` (`--death-penalty`, default `0.0`) subtracts `DEATH_PENALTY * n_died` energy from every surviving agent when any peer dies. That uncompensated energy drop triggers an immediate negative `M(t)` response in `GrowingBrain`. `--death-fitness-penalty` (default `0.0` in `es/search.py` and `es/__main__.py`) also subtracts `penalty * (1 - steps_alive / steps)` from ES training fitness while keeping reported validation food pure.
+
 ### Specialized unseen mid-life reversal drop-in test (`experiments/test_plasticity_dropin.py`)
 
 Trained `mixed3` checkpoints ran in unseen mid-life reversal worlds (`reversal-cue-v1` flips polarity at step `200`; `reversal-flip-v1` flips motor axes at step `200`; `32` seeds, top 8 genomes).

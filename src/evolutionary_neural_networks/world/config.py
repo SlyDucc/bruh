@@ -165,6 +165,7 @@ FOOD_DEFAULTS = {
     "VISION_RANGE": 0,  # 0: full TERRAIN_VIEW_RANGE; R > 0: zero-mask grid outside Chebyshev radius R
     "GROW_CROP_VISION": False,  # True with VISION_RANGE > 0: crop GrowingBrain grid input to (2R+1)^2 active cells
     "HEAR_RANGE": 0.0,  # 0: unlimited JaxLife message range; R > 0: distance-decayed hearing/message cutoff in cells
+    "DEATH_PENALTY": 0.0,  # >0: energy lost by every surviving agent per peer death (triggers negative M(t) shock)
     # ADR 0005 step 3: physical hit-based predators (all off by default when PREDATORS == 0).
     "PREDATORS": 0,  # number of physical predator bots (requires NUM_BOTS == PREDATORS, BOT_STEP_RATIO == 1)
     "PRED_SPEED": 1.4,  # predator movement speed in world units per step (0.7 * MOVE_SPEED)

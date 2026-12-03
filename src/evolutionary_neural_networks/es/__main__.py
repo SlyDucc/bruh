@@ -121,6 +121,18 @@ def parse_args(argv=None) -> argparse.Namespace:
         default=0.3,
         help="growing brain: minimum Jaccard connection-mask overlap for sexual crossover (else asexual fallback)",
     )
+    p.add_argument(
+        "--death-penalty",
+        type=float,
+        default=None,
+        help="world rule: energy penalty on every surviving agent per peer death (triggers negative M(t) shock; 0 off)",
+    )
+    p.add_argument(
+        "--death-fitness-penalty",
+        type=float,
+        default=0.0,
+        help="ES fitness penalty * group survival shortfall (1 - steps_alive / steps) to reward keeping all alive",
+    )
     return p.parse_args(argv)
 
 
@@ -282,6 +294,7 @@ def main(argv=None) -> int:
         "GROW_STDP": True if args.grow_stdp else None,
         "GROW_RETINA": True if args.grow_retina else None,
         "GROW_PREDICTIVE": True if args.grow_predictive else None,
+        "DEATH_PENALTY": args.death_penalty,
     }
     for k, v in grow_overrides.items():
         if v is not None:
@@ -304,10 +317,23 @@ def main(argv=None) -> int:
     off_fn = {"hebbian": hebbian_learning_off, "growing": growing_learning_off}.get(args.brain)
     mixed = len(benchmarks) > 1
     search = (
-        MultiArenaSearch(config, args.brain, benchmarks, steps=args.steps, batch=args.batch)
+        MultiArenaSearch(
+            config,
+            args.brain,
+            benchmarks,
+            steps=args.steps,
+            batch=args.batch,
+            death_fitness_penalty=args.death_fitness_penalty,
+        )
         if mixed
         else ArenaSearch(
-            config, args.brain, steps=args.steps, batch=args.batch, benchmark=benchmarks[0], group_mode=args.group_mode
+            config,
+            args.brain,
+            steps=args.steps,
+            batch=args.batch,
+            benchmark=benchmarks[0],
+            group_mode=args.group_mode,
+            death_fitness_penalty=args.death_fitness_penalty,
         )
     )
     if not mixed and (search._arena.config.get("GROW_SOCIAL") or int(search._arena.config.get("PREDATORS", 0)) > 0):

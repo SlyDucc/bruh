@@ -402,6 +402,7 @@ class TwoGenArenaResult:
     demo_steps_alive: np.ndarray  # (pairs * seeds,)
     learner_food_t: np.ndarray  # (pairs * seeds, learn_steps) per-step learner food
     learner_alive_t: np.ndarray  # (pairs * seeds, learn_steps) per-step learner alive mask
+    learner_poison_t: np.ndarray  # (pairs * seeds, learn_steps) per-step learner poison bite indicator (0 or 1)
 
 
 @dataclasses.dataclass
@@ -650,12 +651,21 @@ class Arena:
             ws = ws.replace(agent_states=a2)
 
             def step_p2(ws, _):
+                e_prev = ws.agent_states.energy[1]
+                al_prev = ws.agent_states.alive[1]
                 ws, eat_k = self._step_fast(ws, pair_genomes)
                 st = ws.agent_states
-                return ws, (eat_k[1], st.alive[1].astype(jnp.float32), eat_k[0], st.alive[0].astype(jnp.float32))
+                poison = (al_prev & (eat_k[1] <= 0.0) & ((e_prev - st.energy[1]) > 3.0)).astype(jnp.float32)
+                return ws, (
+                    eat_k[1],
+                    st.alive[1].astype(jnp.float32),
+                    eat_k[0],
+                    st.alive[0].astype(jnp.float32),
+                    poison,
+                )
 
-            _, (l_eat, l_al, d_eat, d_al) = jax.lax.scan(step_p2, ws, None, learn_steps)
-            return l_eat.sum(), l_al.sum(), d_eat.sum(), d_al.sum(), l_eat, l_al
+            _, (l_eat, l_al, d_eat, d_al, l_poi) = jax.lax.scan(step_p2, ws, None, learn_steps)
+            return l_eat.sum(), l_al.sum(), d_eat.sum(), d_al.sum(), l_eat, l_al, l_poi
 
         run_fn = jax.jit(jax.vmap(_one_two_gen))
         k = self.num_alive
@@ -672,5 +682,5 @@ class Arena:
             keys = jnp.stack([jax.random.PRNGKey(SEED_OFFSET + s) for _, s in padded])
             res = jax.device_get(run_fn(g_batch, keys))
             outs.append([np.asarray(r)[: len(part)] for r in res])
-        cols = [np.concatenate([o[i] for o in outs], axis=0).astype(np.float64) for i in range(6)]
+        cols = [np.concatenate([o[i] for o in outs], axis=0).astype(np.float64) for i in range(7)]
         return TwoGenArenaResult(*cols)

@@ -45,6 +45,7 @@ WORLD_RULE_KEYS = {
     "grow_mut_del_neuron": "GROW_MUT_DEL_NEURON",
     "reproduce_threshold": "REPRODUCE_THRESHOLD",
     "reproduce_cost": "REPRODUCE_COST",
+    "death_penalty": "DEATH_PENALTY",
     "reseed": "RESEED",
     "reseed_parents": "RESEED_PARENTS",
 }
@@ -268,6 +269,13 @@ def add_world_args(p: argparse.ArgumentParser) -> None:
         type=float,
         default=rules["REPRODUCE_COST"],
         help="food world: energy the parent pays for a child (more than the child's start energy of 32)",
+    )
+    p.add_argument(
+        "--death-penalty",
+        action=_RuleOption,
+        type=float,
+        default=food["DEATH_PENALTY"],
+        help="food world: energy penalty on every surviving agent per peer death (triggers negative M(t) shock; 0 off)",
     )
     p.add_argument(
         "--reseed",

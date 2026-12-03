@@ -704,6 +704,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
     grow_n_out = growing_n_outputs(config) if has_size_cost else 4
     has_bots = int(config.get("NUM_BOTS", 0)) > 0 and int(config.get("AGENT_NUM_VIEW_BOTS", 0)) > 0
     bot_ratio = int(config.get("BOT_STEP_RATIO", 0))
+    death_penalty = float(config.get("DEATH_PENALTY", 0.0))
     idxs_k = jnp.arange(k)
 
     def one_agent(own_state, genome, own_idx, ws):
@@ -823,6 +824,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
 
     def step_fast(ws, active_genomes):
         a = ws.agent_states
+        alive_start = a.alive
         states_k = jax.tree.map(lambda x: x[:k], a)
         (
             hidden_k,
@@ -890,10 +892,39 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
         for _ in range(bot_ratio):
             ws = world.bot_update(ws, metrics)
         ws = world.terrain_update(ws, metrics)
+        if death_penalty > 0.0:
+            al_end = ws.agent_states.alive
+            n_died = (alive_start & (~al_end)).sum().astype(jnp.float32)
+            pen = death_penalty * n_died
+            e_pen = jnp.where(al_end, jnp.maximum(ws.agent_states.energy - pen, 0.0), ws.agent_states.energy)
+            al_pen = al_end & (e_pen > 0.0)
+            ws = ws.replace(agent_states=ws.agent_states.replace(energy=e_pen, alive=al_pen))
         ws = ws.replace(t=ws.t + 1)
         return ws, real_eat_k
 
     return step_fast
+
+
+def death_penalty_rules(world, config: dict) -> None:
+    """Subtracts DEATH_PENALTY * n_died energy from every surviving agent whenever any agent dies on a step."""
+    death_penalty = float(config.get("DEATH_PENALTY", 0.0))
+    if death_penalty <= 0.0:
+        return
+    step_orig = world.step
+
+    def step_with_death_penalty(world_state, action):
+        n_alive_before = world_state.agent_states.alive.sum()
+        ws, metrics = step_orig(world_state, action)
+        n_new = metrics.get("num_new", jnp.int32(0))
+        al_end = ws.agent_states.alive
+        n_died = jnp.maximum(n_alive_before + n_new - al_end.sum(), 0).astype(jnp.float32)
+        pen = death_penalty * n_died
+        e_pen = jnp.where(al_end, jnp.maximum(ws.agent_states.energy - pen, 0.0), ws.agent_states.energy)
+        al_pen = al_end & (e_pen > 0.0)
+        ws = ws.replace(agent_states=ws.agent_states.replace(energy=e_pen, alive=al_pen))
+        return ws, metrics
+
+    world.step = step_with_death_penalty
 
 
 def build_world(
@@ -938,6 +969,8 @@ def build_world(
             sensory_range_rules(world.agent, config)
         if has_predators:
             predator_bot_rules(world, config)
+        if float(config.get("DEATH_PENALTY", 0.0)) > 0.0:
+            death_penalty_rules(world, config)
         shares = shares or {"lstm": 1.0}  # the food-only action mask lives in MixedBrain
     if shares:
         factories = brain_factories()

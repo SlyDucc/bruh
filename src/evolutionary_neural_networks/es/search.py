@@ -208,11 +208,15 @@ class ArenaSearch:
         benchmark: str = BENCHMARK,
         *,
         group_mode: str = "clonal",
+        death_fitness_penalty: float = 0.0,
     ):
         if group_mode not in ("clonal", "mixed"):
             raise ValueError(f"group_mode must be 'clonal' or 'mixed', not {group_mode!r}")
+        if death_fitness_penalty < 0.0:
+            raise ValueError(f"death_fitness_penalty must be 0 or more, not {death_fitness_penalty}")
         self.brain = brain
         self.group_mode = group_mode
+        self.death_fitness_penalty = float(death_fitness_penalty)
         self._arena = Arena(source_config, (brain,), steps=steps, benchmark=benchmark)
         run_only(self._arena.net, brain)  # every arena agent has this type
         self.template = self._arena.template(jax.random.PRNGKey(0))
@@ -227,6 +231,8 @@ class ArenaSearch:
         brain_type = jnp.int32(self._arena.names.index(brain))
         others = {k: v for k, v in self.template["params"].items() if k != brain}
         k_alive = self._arena.num_alive
+        pen = self.death_fitness_penalty
+        steps_f = float(max(steps, 1))
 
         if k_alive == 1:
 
@@ -234,7 +240,13 @@ class ArenaSearch:
                 genome = {"type": brain_type, "params": {**others, brain: params}}
                 return self._arena._run_one(genome, key)[0]
 
+            def train_of(params, key):
+                genome = {"type": brain_type, "params": {**others, brain: params}}
+                res = self._arena._run_one(genome, key)
+                return res[0] - pen * (1.0 - res[1] / steps_f)
+
             self._food_group = None
+            self._train_food_group = None
         else:
 
             def food_of(params, key):
@@ -242,23 +254,37 @@ class ArenaSearch:
                 group = jax.tree.map(lambda x: jnp.broadcast_to(x, (k_alive, *jnp.shape(x))), genome)
                 return self._arena._run_group(group, key)[0].mean()
 
+            def train_of(params, key):
+                genome = {"type": brain_type, "params": {**others, brain: params}}
+                group = jax.tree.map(lambda x: jnp.broadcast_to(x, (k_alive, *jnp.shape(x))), genome)
+                f, al, _ = self._arena._run_group(group, key)
+                return (f - pen * (1.0 - al / steps_f)).mean()
+
             def food_of_group(group_params, key):
                 bt = jnp.broadcast_to(brain_type, (k_alive,))
                 oth = jax.tree.map(lambda x: jnp.broadcast_to(x, (k_alive, *jnp.shape(x))), others)
                 group = {"type": bt, "params": {**oth, brain: group_params}}
                 return self._arena._run_group(group, key)[0]
 
+            def train_of_group(group_params, key):
+                bt = jnp.broadcast_to(brain_type, (k_alive,))
+                oth = jax.tree.map(lambda x: jnp.broadcast_to(x, (k_alive, *jnp.shape(x))), others)
+                group = {"type": bt, "params": {**oth, brain: group_params}}
+                f, al, _ = self._arena._run_group(group, key)
+                return f - pen * (1.0 - al / steps_f).mean()
+
             self._food_group = jax.jit(jax.vmap(food_of_group))
+            self._train_food_group = jax.jit(jax.vmap(train_of_group)) if pen > 0.0 else self._food_group
 
         self._food = jax.jit(jax.vmap(food_of))
+        self._train_food = jax.jit(jax.vmap(train_of)) if pen > 0.0 else self._food
         self._fresh = jax.jit(jax.vmap(lambda k: self._arena.template(k)["params"][brain]))
 
     def fresh(self, rng, n: int):
         """n new random genomes of the brain type."""
         return self._fresh(jax.random.split(rng, n))
 
-    def food(self, params, seeds: list[int]) -> np.ndarray:
-        """The food that each genome eats on each seed: shape (genomes, seeds)."""
+    def _eval_clonal(self, fn, params, seeds: list[int]) -> np.ndarray:
         g = rows(params)
         gi = np.repeat(np.arange(g), len(seeds))
         si = np.tile(np.asarray(seeds), g)
@@ -270,14 +296,17 @@ class ArenaSearch:
             idx = np.arange(start, min(start + batch, len(gi)))
             pad = np.concatenate([idx, np.full(batch - len(idx), idx[-1])])  # one compiled shape per chunk size
             keys = jax.vmap(jax.random.PRNGKey)(jnp.asarray(si[pad] + SEED_OFFSET))
-            out.append(np.asarray(jax.device_get(self._food(take(params, jnp.asarray(gi[pad])), keys)))[: len(idx)])
+            out.append(np.asarray(jax.device_get(fn(take(params, jnp.asarray(gi[pad])), keys)))[: len(idx)])
         return np.concatenate(out).astype(np.float64).reshape(g, len(seeds))
 
-    def food_mixed(self, params, seeds: list[int]) -> np.ndarray:
-        """Stage B (r = 0) per-agent food in random mixed-genome groups of `num_alive`: shape (genomes, seeds)."""
+    def food(self, params, seeds: list[int]) -> np.ndarray:
+        """The food that each genome eats on each seed: shape (genomes, seeds)."""
+        return self._eval_clonal(self._food, params, seeds)
+
+    def _eval_mixed(self, fn_group, fn_solo, params, seeds: list[int]) -> np.ndarray:
         k = self._arena.num_alive
-        if k == 1 or self._food_group is None:
-            return self.food(params, seeds)
+        if k == 1 or fn_group is None:
+            return self._eval_clonal(fn_solo, params, seeds)
         g = rows(params)
         n_seeds = len(seeds)
         if g == 0 or n_seeds == 0:
@@ -311,7 +340,7 @@ class ArenaSearch:
             g_sel = jnp.asarray(grp_idx[pad])  # (batch, k)
             g_params = take(params, g_sel)
             keys = jax.vmap(jax.random.PRNGKey)(jnp.asarray(grp_seeds[pad] + SEED_OFFSET))
-            raw_out.append(np.asarray(jax.device_get(self._food_group(g_params, keys)))[: len(idx)])
+            raw_out.append(np.asarray(jax.device_get(fn_group(g_params, keys)))[: len(idx)])
         all_food = np.concatenate(raw_out, axis=0)  # (total, k)
         res = np.zeros((g, n_seeds), dtype=np.float64)
         for row_i in range(total):
@@ -319,6 +348,16 @@ class ArenaSearch:
             cnt = valid_counts[row_i]
             res[grp_idx[row_i, :cnt], s_i] = all_food[row_i, :cnt]
         return res
+
+    def food_mixed(self, params, seeds: list[int]) -> np.ndarray:
+        """Stage B (r = 0) per-agent food in random mixed-genome groups of `num_alive`: shape (genomes, seeds)."""
+        return self._eval_mixed(self._food_group, self._food, params, seeds)
+
+    def train_scores(self, params, seeds: list[int]) -> np.ndarray:
+        """Training fitness per genome/seed (food minus optional group survival-shortfall penalty)."""
+        if self.group_mode == "mixed":
+            return self._eval_mixed(self._train_food_group, self._train_food, params, seeds)
+        return self._eval_clonal(self._train_food, params, seeds)
 
     def step(
         self,
@@ -336,7 +375,7 @@ class ArenaSearch:
         n = rows(params)
         if not 0 < elites <= n:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
-        scores = self.food_mixed(params, seeds) if self.group_mode == "mixed" else self.food(params, seeds)
+        scores = self.train_scores(params, seeds)
         fitness = scores.mean(axis=1)
         rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
         order = _rank_population(rng_tie, fitness, elites)
@@ -370,13 +409,23 @@ class MultiArenaSearch:
         benchmarks: tuple[str, ...],
         steps: int = STEPS,
         batch: int = 2048,
+        *,
+        death_fitness_penalty: float = 0.0,
     ):
         if not benchmarks:
             raise ValueError("need at least one benchmark")
         self.brain = brain
         self.benchmarks = tuple(benchmarks)
         self.searches = {
-            b: ArenaSearch(source_config, brain, steps=steps, batch=batch, benchmark=b) for b in benchmarks
+            b: ArenaSearch(
+                source_config,
+                brain,
+                steps=steps,
+                batch=batch,
+                benchmark=b,
+                death_fitness_penalty=death_fitness_penalty,
+            )
+            for b in benchmarks
         }
         self.spawned = {b: food_spawned(s._arena.config, steps) for b, s in self.searches.items()}
         first = self.searches[self.benchmarks[0]]
@@ -408,7 +457,7 @@ class MultiArenaSearch:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
         shares = []
         for b in self.benchmarks:
-            f = self.searches[b].food(params, seeds_by_bench[b]).mean(axis=1)
+            f = self.searches[b].train_scores(params, seeds_by_bench[b]).mean(axis=1)
             sp = self.spawned[b]
             shares.append(f / sp if sp > 0 else np.zeros_like(f))
         fitness = np.mean(shares, axis=0)

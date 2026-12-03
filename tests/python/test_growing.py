@@ -1631,3 +1631,186 @@ def test_evolved_plastic_retina(tmp_path) -> None:
     saved = snapshot.load_genomes(out / "genomes-best.npz")
     assert bool(saved["config"]["GROW_RETINA"]) is True
     assert saved["genome_params"]["params"]["growing"]["ret_w0"].shape == (2, 4)
+
+
+def test_observational_plastic_retina_imitation() -> None:
+    """GROW_RETINA + GROW_IMITATION: watching a neighbor eat shifts ret_w with zero self-bites; imitation_off blocks."""
+    import dataclasses
+
+    from world.structs import AgentObservation  # JaxLife
+
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.brains.growing import imitation_off
+
+    cfg = _cfg(
+        GROW_HIDDEN_MAX=4,
+        GROW_INIT_CONNS=6,
+        GROW_RETINA=True,
+        GROW_SOCIAL=True,
+        GROW_IMITATION=True,
+        GROW_VIEW_AGENTS=1,
+        GROW_CROP_VISION=True,
+        VISION_RANGE=2,
+        FOOD_CUES=True,
+        FOOD_CUE_RANDOM=False,
+    )
+    b = GrowingBrain(cfg)
+    obs0 = AgentObservation.dummy_obs(cfg)
+    c0 = b.initialize_carry(jax.random.PRNGKey(0), ())
+    g0 = b.init(jax.random.PRNGKey(1), c0, obs0)
+    assert "ret_soc_eat_w" in g0 and "ret_soc_de_w" in g0 and "ret_e_soc" in c0
+
+    # Place learner at (2*cell - 1, 1.5*cell) (cell 1,1, rem_x=cell-1) and neighbor at +2px in x -> cell (2,1), ox=+1.
+    # Learner's own center cell is EMPTY; neighbor's cell (c+0, c+1) holds food=32 with Type A cue (+1 -> eg=1.0).
+    cell = float(cfg["CELL_SIZE"])
+    side = 2 * cfg["TERRAIN_VIEW_RANGE"] + 1
+    r = cfg["TERRAIN_VIEW_RANGE"]
+    grid = jnp.zeros((side, 7, side), jnp.float32)
+    grid = grid.at[r, 0, r + 1].set(32.0).at[r, 3, r + 1].set(1.0)
+    self_v = obs0.self.at[0].set(jnp.log(50.0 + 1e-4)).at[2].set(2.0 * cell - 1.0).at[3].set(1.5 * cell)
+    nbr_t0 = obs0.agents.at[0, 0].set(jnp.log(50.0 + 1e-4)).at[0, 2].set(2.0).at[0, 3].set(0.0).at[0, 7].set(0.0)
+    nbr_t1 = nbr_t0.at[0, 0].set(jnp.log(82.0 + 1e-4)).at[0, 7].set(1.0)
+    obs_t0 = dataclasses.replace(obs0, grid=grid.reshape(-1), agents=nbr_t0, **{"self": self_v})
+    obs_t1 = dataclasses.replace(obs0, grid=grid.reshape(-1), agents=nbr_t1, **{"self": self_v})
+
+    g_test = {
+        **g0,
+        "ret_w0": jnp.zeros((4,), jnp.float32),
+        "ret_a": jnp.asarray(0.0, jnp.float32),
+        "ret_b": jnp.asarray(2.0, jnp.float32),
+        "ret_log_eta": jnp.asarray(jnp.log(2.0), jnp.float32),
+        "ret_logit_trace": jnp.asarray(-6.0, jnp.float32),
+        "ret_log_decay": jnp.asarray(-jnp.inf, jnp.float32),
+        "ret_soc_eat_w": jnp.asarray(1.5, jnp.float32),
+        "ret_soc_de_w": jnp.asarray(1.0, jnp.float32),
+    }
+    _, c1 = b.apply(g_test, c0, obs_t0)
+    _, c2 = b.apply(g_test, c1, obs_t1)
+    # Learner never ate (center cell empty), yet ret_w learned positive valence for food + cue=+1 from neighbor!
+    assert float(c2["ret_w"][0]) > 0.5 and float(c2["ret_w"][1]) > 0.5
+
+    # imitation_off blocks observational retinal shift completely (ret_w stays at ret_w0 == 0).
+    g_ioff = imitation_off(g_test)
+    _, ci1 = b.apply(g_ioff, c0, obs_t0)
+    _, ci2 = b.apply(g_ioff, ci1, obs_t1)
+    np.testing.assert_allclose(np.asarray(ci2["ret_w"]), 0.0, atol=1e-6)
+
+    # 2-gen run_two_gen with GROW_RETINA returns learner_poison_t cleanly.
+    ar = Arena(cfg, ("growing",), steps=20, benchmark="culture-v1")
+    tpl = ar.template(jax.random.PRNGKey(0))
+    g_demo = ar.genome("forager", tpl)
+    g_learn = ar.genome("growing", {**tpl, "params": {**tpl["params"], "growing": g_test}})
+    res = ar.run_two_gen([(g_demo, g_learn)], [0, 1], demo_steps=10, learn_steps=15, solo_orphan=False, batch=2)
+    assert res.learner_poison_t.shape == (2, 15)
+
+
+def test_death_penalty_negative_response_and_fitness(tmp_path) -> None:
+    """DEATH_PENALTY hits survivors' energy and M(t) on peer death; fast/slow parity holds; ES penalizes deaths."""
+    from evolutionary_neural_networks import snapshot
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.es.__main__ import main as es_main
+    from evolutionary_neural_networks.es.search import ArenaSearch
+
+    cfg0 = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6, DEATH_PENALTY=0.0)
+    cfgp = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6, DEATH_PENALTY=10.0)
+    ar0 = Arena(cfg0, ("growing",), steps=10, benchmark="coop-v1", num_alive=2)
+    arp = Arena(cfgp, ("growing",), steps=10, benchmark="coop-v1", num_alive=2)
+    arp_s = Arena(cfgp, ("growing",), steps=10, benchmark="coop-v1", num_alive=2)
+    arp_s._step_fast = None
+    arp_s._run_grp = jax.jit(jax.vmap(arp_s._run_group))
+
+    tpl = arp.template(jax.random.PRNGKey(0))
+    # Give the brain active positive eligibility trace so a negative M(t) shock measurably lowers weights.
+    gp = tpl["params"]["growing"]
+    gp = {
+        **gp,
+        "abcde": jnp.zeros_like(gp["abcde"]).at[3, :].set(1.0),  # D_i = +1 -> positive eligibility on active edges
+        "log_eta": jnp.asarray(jnp.log(0.5), jnp.float32),
+        "log_decay": jnp.asarray(-jnp.inf, jnp.float32),
+        "log_noise": jnp.asarray(-jnp.inf, jnp.float32),
+        "oja": jnp.zeros_like(gp["oja"]),
+    }
+    g = arp.genome("growing", {**tpl, "params": {**tpl["params"], "growing": gp}})
+    grp_g = jax.tree.map(lambda x: jnp.stack([x, x]), g)
+
+    # Step 1: both alive (slot 0 near death at 0.05 energy, slot 1 healthy at 30.0); slot 0 dies on step 1!
+    ws0 = ar0.world.initialize(jax.random.PRNGKey(7))
+    n = ws0.agent_states.alive.shape[0]
+    alive = jnp.arange(n) < 2
+    init_e = jnp.zeros((n,), jnp.float32).at[0].set(0.05).at[1].set(30.0)
+    ws_base = ws0.replace(agent_states=ws0.agent_states.replace(alive=alive, energy=init_e, genome_params=None))
+
+    ws_no1, _ = ar0._step_fast(ws_base, grp_g)
+    ws_dp1, _ = arp._step_fast(ws_base, grp_g)
+    assert bool(ws_dp1.agent_states.alive[0]) is False and bool(ws_dp1.agent_states.alive[1]) is True
+    # Survivor (slot 1) immediately lost DEATH_PENALTY (10.0) energy compared to DEATH_PENALTY=0.
+    e_diff = float(ws_no1.agent_states.energy[1] - ws_dp1.agent_states.energy[1])
+    np.testing.assert_allclose(e_diff, 10.0, atol=1e-4)
+
+    # Step 2: survivor's GrowingBrain gets negative M(t) from the unexpected 10-energy drop, lowering active weights!
+    ws_no2, _ = ar0._step_fast(ws_no1, grp_g)
+    ws_dp2, _ = arp._step_fast(ws_dp1, grp_g)
+    w_no = np.asarray(ws_no2.agent_states.hidden_state_params["growing"]["w"][1])
+    w_dp = np.asarray(ws_dp2.agent_states.hidden_state_params["growing"]["w"][1])
+    assert float(w_dp.sum()) < float(w_no.sum()) - 0.5
+
+    # Fast-vs-slow Arena parity with DEATH_PENALTY=10.0 over 200 steps (agents starve so deaths occur).
+    arp200_f = Arena(cfgp, ("growing",), steps=150, benchmark="coop-v1", num_alive=2)
+    arp200_s = Arena(cfgp, ("growing",), steps=150, benchmark="coop-v1", num_alive=2)
+    arp200_s._step_fast = None
+    arp200_s._run_grp = jax.jit(jax.vmap(arp200_s._run_group))
+    g_still = arp200_f.genome("still", tpl)
+    rf = arp200_f.run_group([[g_still, g_still]], [0, 1], batch=2)
+    rs = arp200_s.run_group([[g_still, g_still]], [0, 1], batch=2)
+    np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(rf.steps_alive, rs.steps_alive, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(rf.final_energy, rs.final_energy, rtol=1e-4, atol=1e-4)
+
+    # ES ArenaSearch death_fitness_penalty reduces train_scores on early deaths while keeping food() pure.
+    srch = ArenaSearch(cfgp, "growing", steps=150, batch=4, benchmark="coop-v1", death_fitness_penalty=100.0)
+    pop = srch.fresh(jax.random.PRNGKey(3), 2)
+    raw_f = srch.food(pop, [0, 1])
+    trn_s = srch.train_scores(pop, [0, 1])
+    assert float(trn_s.mean()) < float(raw_f.mean()) - 10.0
+
+    # End-to-end ES CLI with --death-penalty and --death-fitness-penalty.
+    out = tmp_path / "es-death-pen"
+    rc = es_main(
+        [
+            "--brain",
+            "growing",
+            "--benchmark",
+            "coop-v1",
+            "--population",
+            "4",
+            "--elites",
+            "2",
+            "--seeds",
+            "1",
+            "--generations",
+            "2",
+            "--steps",
+            "20",
+            "--batch",
+            "4",
+            "--bench-every",
+            "2",
+            "--bench-seeds",
+            "2",
+            "--bench-top",
+            "2",
+            "--grow-hidden-max",
+            "4",
+            "--grow-init-conns",
+            "4",
+            "--death-penalty",
+            "10.0",
+            "--death-fitness-penalty",
+            "100.0",
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    saved = snapshot.load_genomes(out / "genomes-best.npz")
+    assert float(saved["config"]["DEATH_PENALTY"]) == 10.0
