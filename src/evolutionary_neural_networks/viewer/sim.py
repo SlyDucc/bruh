@@ -68,6 +68,8 @@ class Simulation:
         log_dir: str | pathlib.Path | None = None,
         initial_state=None,
         shares: dict[str, float] | None = None,
+        make_state=None,
+        pause_at: int | None = None,
     ):
         """Optional arguments:
 
@@ -75,6 +77,8 @@ class Simulation:
         log_dir: write config.json, metrics.jsonl (one row per tick), and saved snapshots there.
         initial_state: a world state to start from (from snapshot.load) instead of a new world.
         shares: the MixedBrain shares (None for a plain brain), stored in snapshots so --load can rebuild the world.
+        make_state: seed -> a world state, used in place of a new world at the start and on reset (an arena replay).
+        pause_at: pause when the world reaches this step (the end of an arena episode).
         """
         from world.world import World  # JaxLife (vendor/jaxlife/src), see scripts/link_jaxlife.sh
 
@@ -92,6 +96,8 @@ class Simulation:
         self._run_chunk = stepper.make_chunk(self._world, self.brain_types)
         self._snapshot = jax.jit(_extract)
         self._init = stepper.make_init(self._world)  # compiled, so a reset takes milliseconds
+        self._make_state = make_state
+        self._pause_at = pause_at
         self._compiled = False
 
         self._lock = threading.Lock()
@@ -258,7 +264,8 @@ class Simulation:
         means = {key: sums[key] / weights[key] if weights[key] else float("nan") for key in self._metric_keys}
         return world_state, means, done
 
-    def _publish(self, world_state, metrics: dict | None) -> None:
+    def _publish(self, world_state, metrics: dict | None, pause: bool = False) -> None:
+        """Makes world_state the shown state. pause: also pause, in the same step (the end of an episode)."""
         host = jax.device_get(self._snapshot(world_state))
         payload = encode.snapshot_payload(host)
         data = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
@@ -268,6 +275,8 @@ class Simulation:
             self._snapshot_json = data
             self._version += 1
             self._latest_state = world_state
+            if pause:
+                self._paused, self._pending_steps = True, 0
             epoch = self._epoch
             if row is not None:
                 self._history.append(row)
@@ -275,6 +284,8 @@ class Simulation:
             self._log({**row, "epoch": epoch})
 
     def _initial_state(self, seed: int):
+        if self._make_state is not None:
+            return self._make_state(seed)
         return self._init(jax.random.PRNGKey(seed))
 
     def _loop(self) -> None:
@@ -301,6 +312,9 @@ class Simulation:
                     gen = self._control_gen
                     if seed is None and self._paused:
                         self._pending_steps -= 1
+                    before = self._step
+                    if self._pause_at is not None and before < self._pause_at:
+                        n = min(n, self._pause_at - before)  # stop exactly at the end of the episode
                     self._status = "running" if self._compiled else "compiling"
 
                 if seed is not None:
@@ -315,7 +329,8 @@ class Simulation:
 
                 t0 = time.perf_counter()
                 world_state, metrics, done = self._run_tick(world_state, n, gen)
-                self._publish(world_state, metrics)
+                end = self._pause_at is not None and before < self._pause_at <= before + done
+                self._publish(world_state, metrics, pause=end)
                 dt = time.perf_counter() - t0
                 if self._compiled:
                     sps = done / max(dt, 1e-6)

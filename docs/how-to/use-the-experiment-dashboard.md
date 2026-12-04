@@ -78,6 +78,17 @@ The run page of an evolution search run shows these items:
 
 The dashboard only shows these runs. It cannot start, stop, or continue them. A run shows as running when an `evolutionary_neural_networks.es` process writes to its directory through `--out`.
 
+### Watch the agents of an evolution search run
+
+The search keeps genomes, not worlds. The **Arena** panel puts the genomes back in the arena of their benchmark, and shows one episode in the world viewer.
+
+1. Open an evolution search run.
+2. In **Arena**, choose a genome file. `genomes-best.npz` has the genomes of the best validation check. `genomes.npz` has the genomes of the last generation.
+3. Type a genome (`0` is the best) and a benchmark seed.
+4. Click **Watch arena**, then click **Resume** in the viewer.
+
+The arena holds copies of the genome, as in the search. If the search used `--group-mode mixed`, the arena holds the group of top genomes that the benchmark used for that seed. Seed `s` shows the same episode that the benchmark scores for seed `s`. The viewer stops at the end of the episode. To see a different episode, type a seed in the viewer and click **Reset**.
+
 ## See the world of a run
 
 The trainer saves the whole world at each snapshot: all agents, their genomes and state, the food, and the random state.

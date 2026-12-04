@@ -353,6 +353,31 @@ def test_world_viewer_process(project) -> None:
     assert not s["alive"] and s["snapshot"] is None
 
 
+def test_world_viewer_shows_an_arena_of_a_genome_file(project) -> None:
+    from evolutionary_neural_networks.dashboard.viewer_proc import ViewerProcess
+
+    fake = project / "fake-viewer"
+    fake.write_text(FAKE_VIEWER.replace('"--load"', '"--arena"').format(python=sys.executable))
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    d = _write_es_run(project, "es-a", 1, [{"generation": 0, "sec": 1.0}])
+    (d / "genomes-best.npz").write_bytes(b"x")
+    assert Runs(project / "runs", project).detail("es-a")["genome_files"] == ["runs/es-a/genomes-best.npz"]
+
+    viewer = ViewerProcess(project, project / "runs", _free_port(), python=str(fake))
+    for bad in ({"rank": -1}, {"rank": "1"}, {"seed": True}, {"seed": 1.5}):
+        with pytest.raises(ValueError):
+            viewer.start("runs/es-a/genomes-best.npz", **bad)
+    try:
+        viewer.start("runs/es-a/genomes-best.npz", rank=2, seed=7)
+        assert _wait(lambda: viewer.status()["ready"])
+        s = viewer.status()
+        assert s["snapshot"] == "runs/es-a/genomes-best.npz" and s["arena"] == {"rank": 2, "seed": 7}
+        assert "viewer for runs/es-a/genomes-best.npz" in viewer.log_tail()
+    finally:
+        viewer.stop()
+    assert "arena" not in viewer.status()
+
+
 def test_api_without_a_viewer(project) -> None:
     server = DashboardServer(("127.0.0.1", 0), project, Runs(project / "runs", project), Experiments(project / "e"))
     threading.Thread(target=server.serve_forever, daemon=True).start()

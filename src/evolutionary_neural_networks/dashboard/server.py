@@ -16,7 +16,8 @@
     POST /api/runs/<run>/resume             {"steps"}
     POST /api/runs/<run>/notes              {"notes"}
     GET  /api/viewer                        the world viewer: snapshot, port, alive, ready
-    POST /api/viewer/start                  {"snapshot"}: show this snapshot (stops the previous viewer)
+    POST /api/viewer/start                  {"snapshot", "rank"?, "seed"?}: show this snapshot, or the arena of
+                                            a genome file (.npz) (stops the previous viewer)
     POST /api/viewer/stop                   {}
 
 The dashboard starts processes and has no login, so it serves only a loopback address (use an SSH tunnel
@@ -191,7 +192,7 @@ class _Handler(BaseHTTPRequestHandler):
         if parts[:2] == ["api", "viewer"] and s.viewer is None:
             raise ValueError("this dashboard has no world viewer")
         if parts == ["api", "viewer", "start"]:
-            return s.viewer.start(body.get("snapshot"))
+            return s.viewer.start(body.get("snapshot"), body.get("rank"), body.get("seed"))
         if parts == ["api", "viewer", "stop"]:
             s.viewer.stop()
             return {"ok": True}

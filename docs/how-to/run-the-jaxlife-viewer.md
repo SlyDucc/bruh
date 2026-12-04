@@ -58,6 +58,9 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
 | `--reproduce-threshold`, `--reproduce-cost` | `96`, `48` | Food world: the energy an agent needs to have a child, and the energy that the parent pays. The cost must be more than the start energy of a child (32). |
 | `--log-dir`, `--no-log` | `runs/viewer-<time>` | Where to write metrics and snapshots, or no logs |
 | `--load` | none | Start from a saved snapshot |
+| `--arena` | none | Show one benchmark arena episode of the genomes in a genome file of an evolution search (`genomes.npz`). The viewer does not use the world options. It stops at the end of the episode. |
+| `--arena-rank`, `--arena-seed` | `0`, `0` | `--arena`: the genome to show (`0` is the best) and the benchmark seed of the episode. Seed `s` shows the same episode that the benchmark scores for seed `s`. |
+| `--arena-benchmark` | the benchmark of the file | `--arena`: the arena to show |
 
 ## Troubleshooting
 

@@ -92,3 +92,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 ## 2026-12-04
 
 - Added evolution search runs (`log.jsonl`) to the experiment dashboard, and a section about them to [How to use the experiment dashboard](how-to/use-the-experiment-dashboard.md).
+- Added the arena replay. It shows one benchmark episode of the genomes of an evolution search run. Use the viewer option `--arena` or the **Arena** panel of the dashboard.

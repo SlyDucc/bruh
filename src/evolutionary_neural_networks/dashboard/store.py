@@ -402,6 +402,9 @@ class Runs:
             "run": _read_json(d / "run.json", {}) or {},
             "config": _read_json(d / "config.json", {}) or {},
             "snapshots": [str(p.relative_to(self.project)) for p in self._snapshots(d)],
+            "genome_files": [
+                str((d / f).relative_to(self.project)) for f in ("genomes-best.npz", "genomes.npz") if (d / f).is_file()
+            ],
         }
 
     def metrics(self, name: str, since: float = -1) -> list[dict]:

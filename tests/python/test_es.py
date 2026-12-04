@@ -12,6 +12,7 @@ import pytest  # noqa: E402
 pytest.importorskip("world.world", reason="JaxLife is not importable; run scripts/link_jaxlife.sh")
 
 import json  # noqa: E402
+import time  # noqa: E402
 
 from evolutionary_neural_networks import snapshot  # noqa: E402
 from evolutionary_neural_networks.bench.arena import SEED_OFFSET  # noqa: E402
@@ -180,3 +181,61 @@ def test_cli_starts_from_a_genome_file(tmp_path, monkeypatch) -> None:
     assert es_main.resume_state(args_s1) == (2, train_seed_start(1))
     assert all(jax.tree.leaves(jax.tree.map(lambda a, b: np.allclose(a[:2], b), pop, src)))
     assert not all(jax.tree.leaves(jax.tree.map(lambda a, b: np.allclose(a[2:4], b), pop, src)))
+
+
+def test_arena_replay_shows_the_benchmark_episode(tmp_path, monkeypatch) -> None:
+    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.bench.replay import arena_replay
+    from evolutionary_neural_networks.es.search import run_only
+    from evolutionary_neural_networks.viewer.sim import Simulation
+
+    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    out = tmp_path / "es"
+    argv = ["--brain", "growing", "--benchmark", "pred-v1", "--population", "4", "--elites", "2", "--seeds", "1"]
+    argv += ["--generations", "1", "--steps", "6", "--batch", "4", "--bench-seeds", "1", "--bench-top", "2"]
+    assert es_main.main([*argv, "--out", str(out)]) == 0
+
+    replay = arena_replay(out / "genomes.npz", rank=1)
+    assert replay.benchmark == "pred-v1" and replay.steps == 6  # from the genome file and config.json
+    k = len(replay.ranks_of(3))
+    assert k > 1 and replay.ranks_of(3) == [1] * k  # clonal: copies of genome 1
+    # Mixed: the group that the search draws from its top genomes (--bench-top 2) for the seed.
+    mixed = arena_replay(out / "genomes.npz", group_mode="mixed")
+    perm = np.random.default_rng(3 + SEED_OFFSET).permutation(2)
+    assert mixed.ranks_of(3) == [int(perm[i % 2]) for i in range(k)]
+    with pytest.raises(ValueError, match="rank"):
+        arena_replay(out / "genomes.npz", rank=2)
+
+    # Stepping the replay world gives the food that the benchmark scores for the same seed.
+    def body(ws, _):
+        ws, m = replay.world.step(ws, None)
+        return ws, m["eat_gain"][:k]
+
+    ws0 = replay.make_state(3)
+    assert int(ws0.agent_states.alive.sum()) == k and int(ws0.bot_states.alive.sum()) > 0  # the predators
+    _, food = jax.lax.scan(body, ws0, None, replay.steps)
+    data = snapshot.load_genomes(out / "genomes.npz")
+    arena = Arena(data["config"], ("growing",), steps=6, benchmark="pred-v1")
+    run_only(arena.net, "growing")
+    expected = arena._run_group(replay.group_of(3), jax.random.PRNGKey(SEED_OFFSET + 3))[0]
+    np.testing.assert_allclose(np.asarray(food.sum(0)), np.asarray(expected), rtol=1e-5, atol=1e-4)
+
+    # The viewer simulation starts from the replay state and pauses at the end of the episode.
+    sim = Simulation(
+        {**replay.config, "INIT_RNG": 3},
+        steps_per_tick=4,
+        max_tps=0,
+        world=replay.world,
+        brain_types=replay.brain_types,
+        make_state=replay.make_state,
+        pause_at=replay.steps,
+    )
+    sim.start()
+    try:
+        deadline = time.time() + 120
+        while sim.status()["step"] < replay.steps and time.time() < deadline:
+            time.sleep(0.05)
+        status = sim.status()
+        assert status["step"] == replay.steps and status["paused"] and status["error"] is None
+    finally:
+        sim.stop(timeout=10)

@@ -345,6 +345,22 @@ async function openRun(name) {
 }
 
 // ---------- world viewer ----------
+// startBody(selected file) -> the /api/viewer/start request.
+function bindViewerButtons(d, startBody) {
+  $("#showWorld").onclick = async () => {
+    const snap = $("#snapSel").value;
+    if (!snap) return;
+    try {
+      $("#worldLine").textContent = "Starting the viewer…";
+      $("#worldFrame").hidden = true;
+      $("#worldFrame").dataset.key = "";
+      showViewer(await api("/api/viewer/start", startBody(snap)), d.name);
+    } catch (e) { toast(e.message, true); }
+  };
+  $("#stopWorld").onclick = async () => {
+    try { await api("/api/viewer/stop", {}); showViewer(await api("/api/viewer"), d.name); } catch (e) { toast(e.message, true); }
+  };
+}
 function snapLabel(path) {
   const m = /step0*(\d+)\.pkl$/.exec(path);
   return m ? `step ${fmtNum(+m[1])}` : path.split("/").pop();
@@ -366,13 +382,17 @@ function showViewer(v, runName) {
   const mine = !!v.snapshot && v.snapshot.startsWith(`runs/${runName}/`);
   $("#stopWorld").hidden = !v.alive;
   if (mine && v.ready) {
-    const key = `${v.port}|${v.snapshot}`;
+    const key = `${v.port}|${v.snapshot}|${v.arena?.rank}|${v.arena?.seed}`;
     if (frame.dataset.key !== key) { frame.src = `http://${location.hostname}:${v.port}/`; frame.dataset.key = key; }
     frame.hidden = false;
-    line.textContent = `Showing the world at ${snapLabel(v.snapshot)}. It starts paused at the saved state; press Resume in the viewer to play the run on from there.`;
+    line.textContent = v.arena
+      ? `Showing genome ${v.arena.rank} of ${snapLabel(v.snapshot)} in its benchmark arena, seed ${v.arena.seed}. It starts paused; press Resume in the viewer to play the episode. It pauses again at the end of the episode. To see another episode, type a seed in the viewer and press Reset.`
+      : `Showing the world at ${snapLabel(v.snapshot)}. It starts paused at the saved state; press Resume in the viewer to play the run on from there.`;
   } else if (mine && v.alive) {
     frame.hidden = true;
-    line.textContent = "Starting the viewer: loading JAX and the snapshot (a few seconds), then it compiles the world.";
+    line.textContent = v.arena
+      ? "Starting the viewer: loading JAX and the genomes, then it compiles the arena (up to a minute)."
+      : "Starting the viewer: loading JAX and the snapshot (a few seconds), then it compiles the world.";
   } else if (v.exit_code !== undefined && v.exit_code !== null) {
     frame.hidden = true;
     line.textContent = `The viewer stopped (exit code ${v.exit_code}). ${v.log ? "Its last output: " + v.log.split("\n").slice(-3).join(" | ") : ""}`;
@@ -381,7 +401,11 @@ function showViewer(v, runName) {
     line.textContent = `The viewer is showing ${v.snapshot}. Choose a step here and click Show world to switch to this run.`;
   } else {
     frame.hidden = true; frame.dataset.key = "";
-    if ($("#snapSel").options.length) line.textContent = "Choose a saved step and click Show world to see the agents and the food.";
+    if ($("#snapSel").options.length) {
+      line.textContent = state.view?.detail?.kind === "es"
+        ? "Choose a genome file, a genome (0 = best) and a benchmark seed, and click Watch arena to see the agents in an episode."
+        : "Choose a saved step and click Show world to see the agents and the food.";
+    }
   }
 }
 async function loadRun(first) {
@@ -454,19 +478,7 @@ function renderRunShell(d) {
       toast("Continuing from the newest snapshot"); refreshLists();
     } catch (e) { toast(e.message, true); }
   };
-  $("#showWorld").onclick = async () => {
-    const snap = $("#snapSel").value;
-    if (!snap) return;
-    try {
-      $("#worldLine").textContent = "Starting the viewer…";
-      $("#worldFrame").hidden = true;
-      $("#worldFrame").dataset.key = "";
-      showViewer(await api("/api/viewer/start", { snapshot: snap }), d.name);
-    } catch (e) { toast(e.message, true); }
-  };
-  $("#stopWorld").onclick = async () => {
-    try { await api("/api/viewer/stop", {}); showViewer(await api("/api/viewer"), d.name); } catch (e) { toast(e.message, true); }
-  };
+  bindViewerButtons(d, (snapshot) => ({ snapshot }));
   $("#editAs").onclick = () => {
     const launches = (state.view.detail?.run?.launches) || [];
     const options = structuredClone(launches.length ? launches[launches.length - 1].options : {});
@@ -534,6 +546,16 @@ function renderEsShell(d) {
       <div class="muted" id="runLine" style="margin-top:6px"></div>
       <div class="progress"><div id="runProg" style="width:0"></div></div>
     </div>
+    <div class="card" id="worldCard">
+      <div class="row"><h3 class="grow" style="margin:0">Arena</h3>
+        <select id="snapSel" title="Genome file: genomes-best.npz has the elites of the best validation check, genomes.npz the last ones"></select>
+        <label class="muted" for="arenaRank">genome</label><input id="arenaRank" type="number" min="0" value="0" style="width:70px" title="Rank in the file (0 = best)">
+        <label class="muted" for="arenaSeed">seed</label><input id="arenaSeed" type="number" min="0" value="0" style="width:90px" title="Benchmark seed of the episode">
+        <button class="primary" id="showWorld">Watch arena</button>
+        <button id="stopWorld" hidden>Stop viewer</button></div>
+      <div class="muted" id="worldLine" style="margin-top:6px"></div>
+      <iframe id="worldFrame" hidden title="Arena viewer"></iframe>
+    </div>
     <div class="charts">
       ${chartBox("Validation skill (top genomes)", "e-skill")}
       ${chartBox("Validation food eaten", "e-food")}
@@ -551,9 +573,17 @@ function renderEsShell(d) {
     catch (e) { toast(e.message, true); }
   };
   $("#notes").oninput = () => ($("#notesState").textContent = "not saved");
+  bindViewerButtons(d, (snapshot) => ({ snapshot, rank: Number($("#arenaRank").value), seed: Number($("#arenaSeed").value) }));
 }
 function updateEsRun(d, rows, bench, log) {
   state.view.detail = d;
+  const sel = $("#snapSel");
+  if (sel.dataset.list !== d.genome_files.join("|")) {
+    sel.dataset.list = d.genome_files.join("|");
+    sel.innerHTML = d.genome_files.map((f) => `<option value="${esc(f)}">${esc(f.split("/").pop())}</option>`).join("");
+    $("#showWorld").disabled = !d.genome_files.length;
+    if (!d.genome_files.length) $("#worldLine").textContent = "This run has no genome file yet. The search writes genomes.npz while it runs.";
+  }
   const badge = $("#runBadge");
   badge.textContent = d.status; badge.className = `badge ${d.status}`;
   const args = d.config.args || {};
