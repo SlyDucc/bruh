@@ -65,6 +65,19 @@ Click a run in the list. The run page shows these items:
 
 Write notes about the run in **Notes** and click **Save notes**. The notes go in `runs/<run>/run.json`.
 
+## Watch an evolution search run
+
+The run list also shows the runs of the evolution search (`evolutionary_neural_networks.es`). These runs have `log.jsonl` and `config.json` in their directory. The list shows `gen` and the generation, and the validation skill of the top genomes.
+
+The run page of an evolution search run shows these items:
+
+- The validation skill and food of the top genomes, at each `bench_every` generation.
+- The training fitness of each generation.
+- The number of connections and hidden neurons of the top genomes.
+- The search output (`es.log`), if the run has it, and the search options.
+
+The dashboard only shows these runs. It cannot start, stop, or continue them. A run shows as running when an `evolutionary_neural_networks.es` process writes to its directory through `--out`.
+
 ## See the world of a run
 
 The trainer saves the whole world at each snapshot: all agents, their genomes and state, the food, and the random state.

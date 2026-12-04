@@ -7,6 +7,9 @@ A run directory holds the trainer's files plus:
   code (when this dashboard saw the process end), and the notes.
 - train.log: the trainer's output.
 
+The dashboard also lists the runs of the evolution search (`evolutionary_neural_networks.es`): directories with
+log.jsonl (one row for each generation) and config.json. It only reads them; it cannot start or stop them.
+
 Runs are separate processes in their own session, so they keep running when the dashboard stops.
 """
 
@@ -162,6 +165,44 @@ def trainer_alive(pid, not_after: float | None) -> bool:
     return started is not None and started <= not_after + 1.0
 
 
+def is_es_run(d: pathlib.Path) -> bool:
+    """True if d holds an evolution search run (log.jsonl and config.json, no trainer metrics.jsonl)."""
+    return (d / "log.jsonl").exists() and (d / "config.json").exists() and not (d / "metrics.jsonl").exists()
+
+
+def es_live_outs() -> set[pathlib.Path]:
+    """The run directories (resolved) that a running evolution search writes to (Linux /proc)."""
+    out = set()
+    for proc in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            cmd = [a.decode(errors="replace") for a in (proc / "cmdline").read_bytes().split(b"\0")]
+            if "evolutionary_neural_networks.es" not in cmd:
+                continue
+            arg = next((cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "--out"), None)
+            arg = arg or next((a.removeprefix("--out=") for a in cmd if a.startswith("--out=")), None)
+            if arg:
+                out.add(((proc / "cwd").resolve() / arg).resolve())
+        except OSError:
+            continue
+    return out
+
+
+def _es_rows(d: pathlib.Path) -> list[dict]:
+    """The generation rows of an evolution search, in order, with "step" = generations done.
+
+    A continued search appends to log.jsonl; its "sec" restarts at 0, and the row of each launch gets "launch".
+    """
+    rows, sec, launch = [], None, 0
+    for r in _jsonl(d / "log.jsonl"):
+        if not isinstance(r.get("generation"), int):
+            continue
+        if sec is not None and r.get("sec", 0) < sec:
+            launch += 1
+        sec = r.get("sec", 0)
+        rows.append({**r, "step": r["generation"] + 1, "launch": launch})
+    return _rewind(rows)
+
+
 class _MetricsTail:
     """Reads a growing metrics.jsonl incrementally: all event rows and the newest data row."""
 
@@ -209,6 +250,7 @@ class Runs:
         self.python = python
         self._lock = threading.Lock()
         self._tails: dict[str, _MetricsTail] = {}
+        self._es_cache: dict[str, tuple[tuple, list[dict]]] = {}
 
     # ----- paths and status -----
 
@@ -253,8 +295,66 @@ class Runs:
         # interrupted crashed.
         return "stopped" if last.get("interrupted") else "failed"
 
-    def summary(self, name: str) -> dict:
+    def _es_rows(self, d: pathlib.Path) -> list[dict]:
+        """_es_rows(d), read again only when log.jsonl changes."""
+        try:
+            st = (d / "log.jsonl").stat()
+        except OSError:
+            return []
+        key = (st.st_mtime_ns, st.st_size)
+        with self._lock:
+            hit = self._es_cache.get(d.name)
+        if hit and hit[0] == key:
+            return hit[1]
+        rows = _es_rows(d)
+        with self._lock:
+            self._es_cache[d.name] = (key, rows)
+        return rows
+
+    def _es_summary(self, d: pathlib.Path, live: set[pathlib.Path] | None) -> dict:
+        run = _read_json(d / "run.json", {}) or {}
+        config = _read_json(d / "config.json", {}) or {}
+        args = config.get("args") or {}
+        rows = self._es_rows(d)
+        last = rows[-1] if rows else None
+        # The newest launch ran generations first .. first + args["generations"] - 1.
+        first = next((r["generation"] for r in rows if last and r["launch"] == last["launch"]), 0)
+        end = first + args["generations"] if isinstance(args.get("generations"), int) else None
+        step = last["step"] if last else 0
+        live = es_live_outs() if live is None else live
+        if d.resolve() in live:
+            status = "running"
+        elif end is not None and step >= end:
+            status = "finished"
+        else:
+            status = "stopped"
+        scored = next((r for r in reversed(rows) if "skill_top" in r), None)
+        try:
+            mtime = (d / "log.jsonl").stat().st_mtime
+        except OSError:
+            mtime = None
+        return {
+            "name": d.name,
+            "kind": "es",
+            "experiment": args.get("benchmark"),
+            "status": status,
+            "step": step,
+            "end": end,
+            "time": mtime,
+            "created": (d / "config.json").stat().st_mtime,
+            "brain_types": [args["brain"]] if args.get("brain") else [],
+            "bench": None,
+            "skill": scored.get("skill_top") if scored else None,
+            "notes": run.get("notes", ""),
+            "launches": 0,
+            "from_dashboard": False,
+        }
+
+    def summary(self, name: str, live: set[pathlib.Path] | None = None) -> dict:
+        """The run's state; `live` is es_live_outs(), when the caller has it."""
         d = self._dir(name)
+        if is_es_run(d):
+            return self._es_summary(d, live)
         run = _read_json(d / "run.json", {}) or {}
         tail = self._tail(d)
         events, last = tail.events, tail.last()
@@ -274,16 +374,20 @@ class Runs:
             "notes": run.get("notes", ""),
             "launches": len(run.get("launches") or []),
             "from_dashboard": bool(run),
+            "kind": "train",
         }
 
     def list(self) -> list[dict]:
         if not self.root.is_dir():
             return []
         out = []
+        live = es_live_outs()
         for d in self.root.iterdir():
-            if d.is_dir() and NAME.match(d.name) and ((d / "metrics.jsonl").exists() or (d / "run.json").exists()):
+            if not (d.is_dir() and NAME.match(d.name)):
+                continue
+            if (d / "metrics.jsonl").exists() or (d / "run.json").exists() or is_es_run(d):
                 try:
-                    out.append(self.summary(d.name))
+                    out.append(self.summary(d.name, live))
                 except (KeyError, OSError):
                     continue
         return sorted(out, key=lambda r: r["created"] or 0, reverse=True)
@@ -301,15 +405,22 @@ class Runs:
         }
 
     def metrics(self, name: str, since: float = -1) -> list[dict]:
+        d = self._dir(name)
+        if is_es_run(d):
+            return [r for r in self._es_rows(d) if r["step"] > since]
         rows = _rewind([r for r in _jsonl(self._dir(name) / "metrics.jsonl") if "event" not in r and "step" in r])
         return [r for r in rows if r["step"] > since]
 
     def bench(self, name: str) -> list[dict]:
+        d = self._dir(name)
+        if is_es_run(d):
+            return [r for r in self._es_rows(d) if "skill_top" in r]  # the validation scores every bench_every
         return _rewind([r for r in _jsonl(self._dir(name) / "bench.jsonl") if "step" in r])
 
     def log(self, name: str, lines: int = 200) -> str:
+        d = self._dir(name)
         try:
-            with open(self._dir(name) / "train.log", "rb") as f:
+            with open(d / ("es.log" if is_es_run(d) else "train.log"), "rb") as f:
                 size = f.seek(0, os.SEEK_END)
                 f.seek(max(0, size - 64 * 1024))
                 text = f.read().decode(errors="replace")
@@ -379,6 +490,8 @@ class Runs:
     def resume(self, name: str, steps: int) -> None:
         """Continues a run that is not running from its newest snapshot, in the same directory."""
         d = self._dir(name)
+        if is_es_run(d):
+            raise ValueError("the dashboard cannot continue an evolution search run")
         if not isinstance(steps, int) or isinstance(steps, bool) or steps < 1:
             raise ValueError("steps must be a whole number of at least 1")
         events = self._tail(d).events
@@ -399,6 +512,8 @@ class Runs:
     def stop(self, name: str) -> None:
         """Asks the run to stop (SIGTERM): the trainer saves a snapshot of its last step and exits."""
         d = self._dir(name)
+        if is_es_run(d):
+            raise ValueError("the dashboard cannot stop an evolution search run")
         run = _read_json(d / "run.json", {}) or {}
         pid = self._live_pid(run, self._tail(d).events)
         if pid is None:

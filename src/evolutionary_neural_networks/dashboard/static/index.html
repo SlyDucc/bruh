@@ -200,12 +200,13 @@ function renderSidebar() {
       <div class="sub">${esc(e.description || "")}</div></div></div>`).join("") || `<div class="item sub muted">None yet</div>`;
   $("#runList").innerHTML = state.runs.map((r) => {
     const skill = r.bench ? r.brain_types.map((t) => r.bench[`skill_${t}`] !== undefined && r.bench[`skill_${t}`] !== null ? `${t} ${(+r.bench[`skill_${t}`]).toFixed(3)}` : "").filter(Boolean).join(", ") : "";
-    const prog = r.end ? `${fmtNum(r.step)} / ${fmtNum(r.end)}` : fmtNum(r.step);
+    const prog = (r.kind === "es" ? "gen " : "") + (r.end ? `${fmtNum(r.step)} / ${fmtNum(r.end)}` : fmtNum(r.step));
+    const shown = r.kind === "es" ? (r.skill === null || r.skill === undefined ? "" : `${r.brain_types.join(", ")} ${(+r.skill).toFixed(3)}`) : skill;
     return `<div class="item ${v.kind === "run" && v.name === r.name ? "sel" : ""}" data-run="${esc(r.name)}">
       <input type="checkbox" data-cmp="${esc(r.name)}" ${state.compare.has(r.name) ? "checked" : ""} title="Compare" style="margin-top:4px">
       <span class="dot ${esc(r.status)}" title="${esc(r.status)}"></span>
       <div class="main"><div class="title">${esc(r.name)}</div>
-      <div class="sub">${esc(r.status)} · ${prog}${skill ? ` · skill ${esc(skill)}` : ""}</div></div></div>`;
+      <div class="sub">${esc(r.status)} · ${prog}${shown ? ` · skill ${esc(shown)}` : ""}</div></div></div>`;
   }).join("") || `<div class="item sub muted">No runs yet</div>`;
 }
 document.addEventListener("click", (ev) => {
@@ -402,6 +403,10 @@ async function loadRunOnce(v, first) {
   ]);
   if (state.view !== v) return;
   if (rows.length) { v.rows.push(...rows); v.lastStep = rows[rows.length - 1].step; }
+  if (d.kind === "es") {
+    if (first) renderEsShell(d);
+    return updateEsRun(d, v.rows, bench, log.log);
+  }
   if (first) renderRunShell(d);
   updateRun(d, v.rows, bench, log.log);
 }
@@ -519,14 +524,90 @@ function updateRun(d, rows, bench, log) {
   </div>`;
 }
 
+// ---------- evolution search run view ----------
+// A run of evolutionary_neural_networks.es: one log.jsonl row for each generation, with validation scores
+// (skill_*, food_*) every bench_every generations. The dashboard only shows these runs.
+function renderEsShell(d) {
+  $("#main").innerHTML = `
+    <div class="card">
+      <div class="row"><h3 class="grow" style="margin:0">${esc(d.name)} <span class="badge" id="runBadge"></span></h3></div>
+      <div class="muted" id="runLine" style="margin-top:6px"></div>
+      <div class="progress"><div id="runProg" style="width:0"></div></div>
+    </div>
+    <div class="charts">
+      ${chartBox("Validation skill (top genomes)", "e-skill")}
+      ${chartBox("Validation food eaten", "e-food")}
+      ${chartBox("Training fitness", "e-fit")}
+      ${chartBox("Network size (top genomes)", "e-size")}
+    </div>
+    <div class="card" style="margin-top:14px"><h3>Notes</h3>
+      <textarea id="notes" rows="3" placeholder="What you saw, what to try next"></textarea>
+      <div class="row" style="margin-top:6px"><button id="saveNotes">Save notes</button><span class="muted" id="notesState"></span></div></div>
+    <div class="card"><h3>Search output (es.log)</h3><pre id="log"></pre></div>
+    <div class="card"><h3>Details</h3><div id="details"></div></div>`;
+  $("#notes").value = d.notes || "";
+  $("#saveNotes").onclick = async () => {
+    try { await api(`/api/runs/${encodeURIComponent(d.name)}/notes`, { notes: $("#notes").value }); $("#notesState").textContent = "saved"; }
+    catch (e) { toast(e.message, true); }
+  };
+  $("#notes").oninput = () => ($("#notesState").textContent = "not saved");
+}
+function updateEsRun(d, rows, bench, log) {
+  state.view.detail = d;
+  const badge = $("#runBadge");
+  badge.textContent = d.status; badge.className = `badge ${d.status}`;
+  const args = d.config.args || {};
+  let line = `generation ${fmtNum(d.step)}${d.end ? ` of ${fmtNum(d.end)}` : ""}`;
+  const last = rows[rows.length - 1];
+  if (d.status === "running" && rows.length > 1) {
+    const a = rows[Math.max(0, rows.length - 6)];
+    if (last.launch === a.launch && last.sec > a.sec) {
+      const spg = (last.sec - a.sec) / (last.step - a.step);
+      line += ` · ${fmtNum(spg, 1)} s/generation`;
+      if (d.end) line += ` · about ${fmtNum(((d.end - d.step) * spg) / 60, 1)} min left`;
+    }
+  }
+  if (d.time) line += ` · updated ${ago(d.time)}`;
+  if (args.benchmark) line += ` · benchmark ${esc(args.benchmark)}`;
+  line += " · evolution search (read only)";
+  $("#runLine").innerHTML = line;
+  $("#runProg").style.width = d.end ? `${Math.min(100, (100 * d.step) / d.end)}%` : "0";
+
+  const pick = (src, keys) => keys.filter((k) => src.some((r) => r[k] !== undefined && r[k] !== null))
+    .map((k, i) => ({ name: k, color: seriesColor(i), points: src.filter((r) => r[k] !== undefined).map((r) => [r.step, r[k]]) }));
+  drawChart("e-skill", pick(bench, ["skill_top", "skill_best", "skill_rank0", "bench_skill_top", "skill_top_learning_off"]), { yMin: 0 });
+  drawChart("e-food", pick(bench, ["food_top", "food_best", "food_rank0", "val_forager", "bench_food_top"]), { yMin: 0 });
+  drawChart("e-fit", pick(rows, ["fitness_max", "fitness_elites", "fitness_mean"]));
+  drawChart("e-size", pick(bench, ["conns_top_mean", "hidden_top_mean"]), { yMin: 0 });
+  const pre = $("#log");
+  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+  pre.textContent = log || "(this run has no es.log)";
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+
+  const set = Object.entries(args).filter(([k, v]) => v !== null && v !== false && k !== "out");
+  const src = d.config.source || {};
+  $("#details").innerHTML = `<div class="kv">
+    <div>Directory</div><div><code>runs/${esc(d.name)}</code></div>
+    <div>Start</div><div>${esc(Object.entries(src).map(([k, v]) => `${k} ${v}`).join(", ") || "–")}</div>
+    ${set.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</div>`).join("")}
+  </div>`;
+}
+
 // ---------- compare ----------
 async function openCompare(names) {
   stopPolling();
   state.view = { kind: "compare" };
   renderSidebar();
+  const kinds = new Set(names.map((n) => state.runs.find((r) => r.name === n)?.kind || "train"));
+  const note = kinds.has("es") && kinds.has("train")
+    ? "Trainer runs are by world step; evolution search runs are by generation, with the top genomes' validation skill and food."
+    : kinds.has("es") ? "Validation skill and food of the top genomes, by generation. Runs on different benchmarks are not comparable."
+    : "food-v1 skill and food of each brain type, by world step. Every run is scored on the same benchmark seeds.";
   $("#main").innerHTML = `<div class="card"><h3>Comparing ${names.length} run${names.length > 1 ? "s" : ""}</h3>
-    <div class="muted">food-v1 skill and food of each brain type, by world step. Every run is scored on the same benchmark seeds.</div></div>
-    <div class="charts">${chartBox("food-v1 skill", "cmp-skill")}${chartBox("food-v1 food eaten", "cmp-food")}${chartBox("Agents (all types)", "cmp-count")}${chartBox("Food per agent per step", "cmp-fpa")}</div>`;
+    <div class="muted">${note}</div></div>
+    <div class="charts">${chartBox(kinds.has("es") ? "Skill" : "food-v1 skill", "cmp-skill")}${chartBox(kinds.has("es") ? "Food eaten" : "food-v1 food eaten", "cmp-food")}${
+      kinds.has("train") ? chartBox("Agents (all types)", "cmp-count") + chartBox("Food per agent per step", "cmp-fpa") : ""}${
+      kinds.has("es") ? chartBox("Best training fitness", "cmp-fit") : ""}</div>`;
   const draw = async () => {
     const data = await Promise.all(names.map(async (n) => {
       const enc = encodeURIComponent(n);
@@ -534,9 +615,16 @@ async function openCompare(names) {
       return { n, d, bench, rows };
     }));
     if (state.view?.kind !== "compare") return;
-    const sk = [], fd = [], ct = [], fpa = [];
+    const sk = [], fd = [], ct = [], fpa = [], fit = [];
     let i = 0;
     for (const { n, d, bench, rows } of data) {
+      if (d.kind === "es") {
+        const color = seriesColor(i++);
+        sk.push({ name: n, color, points: bench.map((r) => [r.step, r.skill_top ?? null]) });
+        fd.push({ name: n, color, points: bench.map((r) => [r.step, r.food_top ?? null]) });
+        fit.push({ name: n, color, points: rows.map((r) => [r.step, r.fitness_max ?? null]) });
+        continue;
+      }
       for (const t of d.brain_types) {
         const color = seriesColor(i++), label = d.brain_types.length > 1 ? `${n} · ${t}` : n;
         sk.push({ name: label, color, points: bench.map((r) => [r.step, r[`skill_${t}`] ?? null]) });
@@ -550,6 +638,7 @@ async function openCompare(names) {
     drawChart("cmp-food", fd, { yMin: 0 });
     drawChart("cmp-count", ct, { yMin: 0 });
     drawChart("cmp-fpa", fpa, { yMin: 0 });
+    drawChart("cmp-fit", fit);
   };
   try { await draw(); } catch (e) { toast(e.message, true); }
   state.timer = setInterval(() => draw().catch(() => {}), 10000);

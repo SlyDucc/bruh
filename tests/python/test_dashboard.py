@@ -244,6 +244,62 @@ def test_continued_runs_rewind_rows(project) -> None:
     assert [r["step"] for r in runs.metrics("r", since=20)] == [30, 40]
 
 
+def _write_es_run(project, name, generations, rows):
+    d = project / "runs" / name
+    d.mkdir(parents=True)
+    args = {"brain": "growing", "benchmark": "scout-pred-v1", "generations": generations, "out": str(d)}
+    (d / "config.json").write_text(json.dumps({"args": args, "source": {"fresh": "growing"}, "config": {}}))
+    (d / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return d
+
+
+def test_evolution_search_runs(project) -> None:
+    import subprocess
+
+    runs = Runs(project / "runs", project)
+    gen = [{"generation": g, "fitness_max": float(g), "sec": 5.0 * (g + 1)} for g in range(3)]
+    gen[2] |= {"skill_top": 0.5, "food_top": 10.0}
+    # Continued for 2 more generations: "sec" starts again.
+    more = [{"generation": 3, "fitness_max": 3.0, "sec": 4.0}, {"generation": 4, "fitness_max": 4.0, "sec": 8.0}]
+    _write_es_run(project, "es-done", 2, gen + more)
+    _write_es_run(project, "es-cut", 10, gen)
+    _write_run(project, "trainer", [{"event": "start", "step": 0, "end": 10}, {"step": 10}])
+
+    by_name = {r["name"]: r for r in runs.list()}
+    assert by_name["trainer"]["kind"] == "train"
+    done, cut = by_name["es-done"], by_name["es-cut"]
+    assert (done["kind"], done["status"], done["step"], done["end"]) == ("es", "finished", 5, 5)
+    assert (cut["status"], cut["step"], cut["end"], cut["skill"]) == ("stopped", 3, 10, 0.5)
+    assert done["brain_types"] == ["growing"] and done["experiment"] == "scout-pred-v1"
+    assert [r["step"] for r in runs.metrics("es-done")] == [1, 2, 3, 4, 5]
+    assert [r["step"] for r in runs.metrics("es-done", since=3)] == [4, 5]
+    assert runs.bench("es-cut") == [{**gen[2], "step": 3, "launch": 0}]
+    (project / "runs" / "es-cut" / "es.log").write_text("gen 3\n")
+    assert runs.log("es-cut") == "gen 3"
+    with pytest.raises(ValueError, match="evolution search"):
+        runs.stop("es-cut")
+    with pytest.raises(ValueError, match="evolution search"):
+        runs.resume("es-cut", 10)
+
+    # A running search is found through the --out of a process whose command line names the module.
+    cmd = [
+        sys.executable,
+        "-c",
+        "import time; time.sleep(30)",
+        "evolutionary_neural_networks.es",
+        "--out",
+        "runs/es-cut",
+    ]
+    proc = subprocess.Popen(cmd, cwd=project)
+    try:
+        assert _wait(lambda: runs.summary("es-cut")["status"] == "running")
+        assert runs.summary("es-done")["status"] == "finished"
+    finally:
+        proc.kill()
+        proc.wait()
+    assert runs.summary("es-cut")["status"] == "stopped"
+
+
 def test_dashboard_refuses_other_addresses(project) -> None:
     with pytest.raises(ValueError, match="localhost"):
         DashboardServer(("0.0.0.0", 0), project, Runs(project / "runs", project), Experiments(project / "e"))
