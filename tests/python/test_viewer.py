@@ -51,6 +51,7 @@ def test_snapshot_payload_keeps_alive_agents_and_is_strict_json() -> None:
     assert payload["agents"]["x"] == [1.0, 3.0]
     assert payload["agents"]["energy"] == [10.0, 0.0]  # NaN becomes 0
     assert payload["agents"]["type"] == [0, 1]
+    assert payload["agents"]["slot"] == [0, 2]
     json.dumps(payload, allow_nan=False)
 
 

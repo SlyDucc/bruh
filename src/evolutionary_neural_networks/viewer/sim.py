@@ -175,6 +175,10 @@ class Simulation:
             "metrics": list(self._metric_keys),
             "max_steps_per_tick": MAX_STEPS_PER_TICK,
             "brain_types": list(self.brain_types),
+            # The agent in slot 0 is a scout when a rule gives it wider vision or the private cue.
+            "scout": bool(int(c.get("SCOUT_VISION_RANGE", 0)) > 0 or c.get("ASYM_CUE_POLARITY")),
+            "scout_vision": int(c.get("SCOUT_VISION_RANGE", 0)),  # radius in cells, 0 = the normal vision
+            "vision": int(c.get("VISION_RANGE", 0)),  # radius in cells of the other agents, 0 = not limited
         }
 
     def status(self) -> dict:

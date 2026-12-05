@@ -8,12 +8,12 @@
   :root {
     --bg: #f5f5f2; --panel: #ffffff; --text: #1d1f21; --muted: #6b6f73; --border: #dcdcd6;
     --accent: #2f6fdf; --line: #2f6fdf; --line2: #c2571a; --bar-pos: #2f9e5a; --bar-neg: #c94040;
-    --select: #1d1f21; --bot: #8a8f96;
+    --select: #1d1f21; --bot: #8a8f96; --scout: #008fb3;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #15171a; --panel: #1e2125; --text: #e6e6e3; --muted: #9aa0a6; --border: #30343a;
       --accent: #6ea2ff; --line: #6ea2ff; --line2: #f08a4b; --bar-pos: #4cc27a; --bar-neg: #ef6a6a;
-      --select: #ffffff; --bot: #b5bac1; }
+      --select: #ffffff; --bot: #b5bac1; --scout: #3fdcff; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -224,6 +224,19 @@ function draw() {
     ctx.fillStyle = `hsl(${typeHue(ag.type ? ag.type[i] : 0, e)}, 95%, ${40 + 30 * e}%)`;
     ctx.beginPath(); ctx.arc((ag.x[i] - v.x0) * k, (ag.y[i] - v.y0) * k, ar, 0, 2 * Math.PI); ctx.fill();
   }
+  const s = scoutIndex();
+  if (s >= 0 && inView(ag.x[s], ag.y[s], info.cell_size * 10)) {
+    const x = (ag.x[s] - v.x0) * k, y = (ag.y[s] - v.y0) * k;
+    ctx.strokeStyle = css("--scout"); ctx.lineWidth = 3 * dpr;
+    ctx.beginPath(); ctx.arc(x, y, ar + 3 * dpr, 0, 2 * Math.PI); ctx.stroke();
+    if (info.scout_vision > 0) {  // the cells that the scout sees
+      const c = info.cell_size, r = info.scout_vision;
+      const gx = (Math.floor(ag.x[s] / c) - r) * c, gy = (Math.floor(ag.y[s] / c) - r) * c;
+      ctx.globalAlpha = 0.9; ctx.lineWidth = 1.5 * dpr; ctx.setLineDash([4 * dpr, 4 * dpr]);
+      ctx.strokeRect((gx - v.x0) * k, (gy - v.y0) * k, (2 * r + 1) * c * k, (2 * r + 1) * c * k);
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+  }
   if (selected && selected.index >= 0) {
     ctx.strokeStyle = css("--select"); ctx.lineWidth = 2 * dpr;
     ctx.beginPath();
@@ -232,6 +245,14 @@ function draw() {
     ctx.stroke();
   }
 }
+
+// The index of the living scout (the agent in slot 0) in snap.agents, or -1.
+function scoutIndex() {
+  if (!info.scout || !snap.agents.slot) return -1;
+  return snap.agents.slot.indexOf(0);
+}
+
+function visionText(r) { return r > 0 ? `${2 * r + 1} × ${2 * r + 1} cells` : "not limited"; }
 
 // JaxLife re-sorts agents by energy every step, so an index is not an identity. A surviving agent's
 // age goes up by exactly 1 per step, so follow the agent with the expected age that is nearest to the
@@ -280,6 +301,9 @@ function renderAgent() {
   el.className = "";
   el.innerHTML = `<div class="stats">
       <span>Brain</span><b>${typeSwatch(ag.type[i])} ${info.brain_types[ag.type[i]] || ag.type[i]}</b>
+      ${info.scout ? `<span>Role</span><b>${i === scoutIndex()
+        ? `<span style="color:var(--scout)">◯</span> scout (sees ${visionText(info.scout_vision || info.vision)})`
+        : `peer (sees ${visionText(info.vision)})`}</b>` : ""}
       <span>Energy</span><b>${fmt(ag.energy[i])}</b>
       <span>Age</span><b>${fmt(ag.age[i], 0)}</b>
       <span>Position</span><b>${fmt(ag.x[i], 0)}, ${fmt(ag.y[i], 0)}</b>
@@ -367,6 +391,8 @@ function renderWorld() {
     <span>Agents alive</span><b>${snap.agents.x.length} / ${info.num_agents}</b>
     ${info.brain_types.map((name, t) =>
       `<span>${typeSwatch(t)} ${name}</span><b>${snap.agents.type.filter((x) => x === t).length}</b>`).join("")}
+    ${info.scout ? `<span><span style="color:var(--scout)">◯</span> Scout</span>
+      <b>${scoutIndex() >= 0 ? "alive" : "dead"}</b>` : ""}
     <span>Bots</span><b>${snap.bots.x.length}</b>
     <span>Mean energy</span><b>${fmt(last.mean_energy)}</b>
     <span>Mean age</span><b>${fmt(last.average_age, 0)}</b>

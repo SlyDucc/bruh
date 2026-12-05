@@ -391,6 +391,10 @@ BENCHMARKS["scout-pred-v1"] = {
 }
 BENCHMARKS["scout-pred-v1-ctrl"] = {**BENCHMARKS["scout-pred-v1"], "ARENA_NUM_ALIVE": 1}
 
+# `scout-pred-v2`: scout-pred-v1 with 1 predator instead of 3, so one threat at a time is worth reporting.
+BENCHMARKS["scout-pred-v2"] = {**BENCHMARKS["scout-pred-v1"], "PREDATORS": 1, "NUM_BOTS": 1}
+BENCHMARKS["scout-pred-v2-ctrl"] = {**BENCHMARKS["scout-pred-v2"], "ARENA_NUM_ALIVE": 1}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds

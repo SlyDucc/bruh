@@ -93,3 +93,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 - Added evolution search runs (`log.jsonl`) to the experiment dashboard, and a section about them to [How to use the experiment dashboard](how-to/use-the-experiment-dashboard.md).
 - Added the arena replay. It shows one benchmark episode of the genomes of an evolution search run. Use the viewer option `--arena` or the **Arena** panel of the dashboard.
+- Added the `scout-pred-v2` benchmark (`1` predator) and the death measurements to ADR `0005`. The viewer now shows the scout. Updated [How to use the experiment dashboard](how-to/use-the-experiment-dashboard.md).

@@ -89,6 +89,8 @@ The search keeps genomes, not worlds. The **Arena** panel puts the genomes back 
 
 The arena holds copies of the genome, as in the search. If the search used `--group-mode mixed`, the arena holds the group of top genomes that the benchmark used for that seed. Seed `s` shows the same episode that the benchmark scores for seed `s`. The viewer stops at the end of the episode. To see a different episode, type a seed in the viewer and click **Reset**.
 
+In the scout arenas (`scout-pred-v1`, `scout-pred-v2`, and `signal-cue-v1`), the agent in slot `0` is the scout. The viewer shows the scout with a cyan ring. A dashed square shows the cells that the scout sees. Click an agent to see its role.
+
 ## See the world of a run
 
 The trainer saves the whole world at each snapshot: all agents, their genomes and state, the food, and the random state.

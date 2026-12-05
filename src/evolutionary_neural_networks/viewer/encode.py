@@ -63,6 +63,7 @@ def snapshot_payload(host: dict) -> dict:
             "age": _round(host["age"][alive], 0),
             "action": _round(host["last_action"][alive]),
             "type": np.asarray(host["brain_type"])[alive].astype(int).tolist(),
+            "slot": np.flatnonzero(alive).tolist(),  # the index in the world state (slot 0 is the scout)
         },
         "bots": {
             "x": _round(host["bot_x"][bot_alive]),
