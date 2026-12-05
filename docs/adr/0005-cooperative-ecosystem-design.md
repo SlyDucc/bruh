@@ -274,6 +274,11 @@ First 800-generation baseline and 2,000-generation follow-up on `signal-cue-v1`,
 - **`scout-pred-v2` (1 predator):** `scout-pred-v1` with `PREDATORS = 1` and `NUM_BOTS = 1`. The other rules do not change. Deaths measured in 8 arena replays of `es-grow-scout-pred1-s0` (`genomes-best.npz`, genome `0`, seeds `0` to `7`, `4` agents for each seed):
   - On `scout-pred-v1`, `29` of `32` agents died. `13` deaths were within `2` cells of a predator. The other `16` agents starved. Agents moved almost all the time: move costs (`4,507` energy) were almost equal to life and age costs (`4,843` energy).
   - On `scout-pred-v2` with the same genomes, `13` of `32` agents died. Only `2` deaths were within `2` cells of the predator. Most of the deaths were starvation, not predation.
+- **`scout-pred-v2` runs (2026-12-05):** 6 runs tested broad architecture changes and more inputs, with no hand-wired pathways. See [the `scout-pred-v2` report](../reports/2026-12-05-scout-pred-v2-experiments.md).
+  - No run evolved referential signaling. The largest receiver drop with shuffled messages was `+10.0` food.
+  - `scout-pred-v2-wide` (`3` view agents, `4` message channels) gave a call-presence effect only: `msg_zero` cut receiver food by `30.4`, and `msg_shuffled` did not.
+  - `64` hidden neurons with `64` starting connections, or `4` phasic hormones, reached the base score (`718.9` at `1,000` generations) in `600` generations (`725.7` and `720.3`).
+  - `4` of `5` group genomes ate less in the group than alone (base `718.9` against `829.7`), so the arena rewards spreading out more than listening.
 
 ### Specialized unseen mid-life reversal drop-in test (`experiments/test_plasticity_dropin.py`)
 

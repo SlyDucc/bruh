@@ -94,3 +94,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added evolution search runs (`log.jsonl`) to the experiment dashboard, and a section about them to [How to use the experiment dashboard](how-to/use-the-experiment-dashboard.md).
 - Added the arena replay. It shows one benchmark episode of the genomes of an evolution search run. Use the viewer option `--arena` or the **Arena** panel of the dashboard.
 - Added the `scout-pred-v2` benchmark (`1` predator) and the death measurements to ADR `0005`. The viewer now shows the scout. Updated [How to use the experiment dashboard](how-to/use-the-experiment-dashboard.md).
+
+## 2026-12-05
+
+- Added the `scout-pred-v2-wide` benchmark (`3` view agents, `4` message channels). Recorded 6 `scout-pred-v2` runs in [the `scout-pred-v2` report](reports/2026-12-05-scout-pred-v2-experiments.md) and ADR `0005`. More inputs, more starting structure, and hormones made the search faster, but no run evolved referential signaling.
