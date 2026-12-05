@@ -395,6 +395,11 @@ BENCHMARKS["scout-pred-v1-ctrl"] = {**BENCHMARKS["scout-pred-v1"], "ARENA_NUM_AL
 BENCHMARKS["scout-pred-v2"] = {**BENCHMARKS["scout-pred-v1"], "PREDATORS": 1, "NUM_BOTS": 1}
 BENCHMARKS["scout-pred-v2-ctrl"] = {**BENCHMARKS["scout-pred-v2"], "ARENA_NUM_ALIVE": 1}
 
+# `scout-pred-v2-wide`: scout-pred-v2 with more social inputs, not new wiring. Each agent reads all 3 groupmates
+# (GROW_VIEW_AGENTS 3) and 4 message channels (GROW_MSG_CHANNELS 4) instead of 2 and 2.
+BENCHMARKS["scout-pred-v2-wide"] = {**BENCHMARKS["scout-pred-v2"], "GROW_VIEW_AGENTS": 3, "GROW_MSG_CHANNELS": 4}
+BENCHMARKS["scout-pred-v2-wide-ctrl"] = {**BENCHMARKS["scout-pred-v2-wide"], "ARENA_NUM_ALIVE": 1}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
