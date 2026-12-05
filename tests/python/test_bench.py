@@ -220,6 +220,17 @@ def test_bench_save_genomes_needs_snapshot() -> None:
     assert main(["--save-genomes", "3"]) == 2
 
 
+def test_recruit_benchmarks() -> None:
+    """recruit-v1 has 1 patch, near-blind peers, a scout, and hearing across the map; the variants change 1 key."""
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS
+
+    b = BENCHMARKS["recruit-v1"]
+    assert b["FOOD_PATCHES"] == 1 and b["VISION_RANGE"] == 1 and b["SCOUT_VISION_RANGE"] == 4
+    assert b["HEAR_RANGE"] > b["MAP_SIZE"] / 2 * 2**0.5 and b.get("PREDATORS", 0) == 0
+    assert BENCHMARKS["recruit-v1-near"] == {**b, "HEAR_RANGE": 10.0}
+    assert BENCHMARKS["recruit-v1-ctrl"] == {**b, "ARENA_NUM_ALIVE": 1}
+
+
 def test_cue_rand_benchmarks_and_forager_adapts() -> None:
     """cue-rand-v1/64 use random colours with mild poison and no mid-life swap; forager beats greedy from obs alone."""
     from evolutionary_neural_networks.bench.arena import BENCHMARKS, Arena, food_spawned

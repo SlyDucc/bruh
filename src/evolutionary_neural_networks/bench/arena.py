@@ -400,6 +400,43 @@ BENCHMARKS["scout-pred-v2-ctrl"] = {**BENCHMARKS["scout-pred-v2"], "ARENA_NUM_AL
 BENCHMARKS["scout-pred-v2-wide"] = {**BENCHMARKS["scout-pred-v2"], "GROW_VIEW_AGENTS": 3, "GROW_MSG_CHANNELS": 4}
 BENCHMARKS["scout-pred-v2-wide-ctrl"] = {**BENCHMARKS["scout-pred-v2-wide"], "ARENA_NUM_ALIVE": 1}
 
+# Recruitment arena (`recruit-v1`): a call is worth more than in scout-pred-v2, with no change to the brains.
+# - All food is in 1 rich patch that jumps every 100 steps on average (4 items per step, cells hold up to 128).
+#   The patch makes more food than 4 agents can eat, so groupmates do not compete for it.
+# - Peers see 1 cell around them (3 x 3) and the scout in slot 0 sees 4 (9 x 9), so the scout finds the patch first.
+# - HEAR_RANGE 32 is longer than the largest wrapped distance on the 32-cell map (about 22.6 cells), so every
+#   groupmate hears every call, fainter with distance. A call is the only information that reaches a far peer.
+# - No predators. DEATH_PENALTY 8 makes a peer that starves cost the whole group.
+# `recruit-v1-near` keeps the 10-cell hearing of the scout arenas, and `recruit-v1-ctrl` is the solo scout.
+BENCHMARKS["recruit-v1"] = {
+    "MAP_SIZE": 32,
+    "FOOD_INITIAL_CELLS": 32,
+    "FOOD_SPAWN_PER_STEP": 4,
+    "FOOD_AMOUNT": 32.0,
+    "FOOD_MAX_PER_CELL": 128.0,
+    "FOOD_DECAY": 0.025,
+    "FOOD_PATCHES": 1,
+    "FOOD_PATCH_RADIUS": 1.5,
+    "FOOD_PATCH_MOVE_EVERY": 100.0,
+    "FOOD_PATCH_MIN_DISTANCE": 0.0,
+    "WATER_BODIES": 0,
+    "START_NEAR_FOOD": 0,
+    "FOOD_CUES": False,
+    "MOTOR_FLIP": False,
+    "GROW_SOCIAL": True,
+    "GROW_VIEW_AGENTS": 2,
+    "GROW_MSG_CHANNELS": 2,
+    "VISION_RANGE": 1,
+    "SCOUT_VISION_RANGE": 4,
+    "GROW_CROP_VISION": False,
+    "HEAR_RANGE": 32.0,
+    "MESSAGE_COST": 0.02,
+    "DEATH_PENALTY": 8.0,
+    "ARENA_NUM_ALIVE": 4,
+}
+BENCHMARKS["recruit-v1-near"] = {**BENCHMARKS["recruit-v1"], "HEAR_RANGE": 10.0}
+BENCHMARKS["recruit-v1-ctrl"] = {**BENCHMARKS["recruit-v1"], "ARENA_NUM_ALIVE": 1}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
