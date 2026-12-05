@@ -2202,3 +2202,108 @@ def test_information_asymmetry_scout_and_signal_cue(tmp_path) -> None:
     assert float(saved["config"]["SPAWN_MAX_SEP"]) == 7.0
     assert saved["genome_params"]["params"]["growing"]["ret_msg_w"].shape == (2, 2, 4)
     assert saved["genome_params"]["params"]["growing"]["ret_scent_w"].shape == (2, 4)
+
+
+def _level_cfg(**overrides):
+    return _cfg(GROW_SYNAPSE_LEVELS=15, GROW_LIFETIME_RIGL=False, GROW_HIDDEN_MAX=6, GROW_INIT_CONNS=12, **overrides)
+
+
+def _level_steps(brain, genome, key, n: int, cfg):
+    """Runs `n` brain steps on varied dummy observations (energy changes so M(t) is not zero)."""
+    from world.structs import AgentObservation  # JaxLife
+
+    obs0 = AgentObservation.dummy_obs(cfg)
+    c = brain.initialize_carry(key, (64,))
+    out = []
+    for t in range(n):
+        e = 32.0 + 10.0 * np.sin(t)
+        s = obs0.self.at[0].set(jnp.log(e + 1e-4)).at[1].set(jnp.log(1.0 + t + 1e-4))
+        _, c = brain.apply(genome, c, AgentObservation(**{**obs0.__dict__, "self": s}))
+        out.append(c)
+    return out
+
+
+def test_hash_uniform_and_stochastic_round_are_unbiased() -> None:
+    """Hash numbers are uniform in [0, 1), repeat for the same seed, and stochastic rounding keeps the mean."""
+    from evolutionary_neural_networks.brains.growing import hash_uniform, stochastic_round
+
+    bits = jax.random.bits(jax.random.PRNGKey(3), (2,), jnp.uint32)
+    idx = jnp.arange(200_000, dtype=jnp.uint32)
+    u = np.asarray(hash_uniform(bits, idx, 1))
+    assert u.min() >= 0.0 and u.max() < 1.0 and abs(u.mean() - 0.5) < 0.005
+    np.testing.assert_array_equal(u, np.asarray(hash_uniform(bits, idx, 1)))
+    assert not np.array_equal(u, np.asarray(hash_uniform(bits, idx, 2)))
+    for x in (0.3, -1.7, 2.0):
+        r = np.asarray(stochastic_round(jnp.full(idx.shape, x), jnp.asarray(u)))
+        assert set(np.unique(r)) <= {np.floor(x), np.floor(x) + 1.0}
+        assert abs(r.mean() - x) < 0.01
+
+
+def test_level_brain_keeps_whole_bounded_levels_and_repeats_for_a_seed() -> None:
+    """Level brains carry int8 levels in [-K, K] on active connections only, and the same seed gives the same run."""
+    from evolutionary_neural_networks.brains.growing import synapse_count
+
+    cfg = _level_cfg()
+    brain = GrowingBrain(cfg)
+    c0 = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    assert "level" in c0 and "w" not in c0 and c0["level"].dtype == jnp.int8
+    g = brain.init(jax.random.PRNGKey(1), c0, None)
+    g = {**g, "log_eta": jnp.asarray(jnp.log(2.0), jnp.float32), "w0": g["w0"] * 20.0}
+    run1 = _level_steps(brain, g, jax.random.PRNGKey(5), 12, cfg)
+    run2 = _level_steps(brain, g, jax.random.PRNGKey(5), 12, cfg)
+    lv = np.asarray(run1[-1]["level"]).astype(int)
+    assert np.abs(lv).max() <= 15
+    assert np.all(lv[np.asarray(g["conn_mask"]) < 0.5] == 0)
+    for a, b in zip(run1, run2, strict=True):
+        np.testing.assert_array_equal(np.asarray(a["level"]), np.asarray(b["level"]))
+    changed = any(not np.array_equal(np.asarray(run1[0]["level"]), np.asarray(c["level"])) for c in run1[1:])
+    assert changed  # a strong learning rate moves some levels
+    assert float(synapse_count(run1[-1])) == float(np.abs(lv).sum())
+
+
+def test_level_brain_learning_off_freezes_levels_at_the_genome_start() -> None:
+    """With learning off, the levels stay at the starting levels that `w0` and the unit give."""
+    cfg = _level_cfg()
+    brain = GrowingBrain(cfg)
+    c0 = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    g = learning_off(brain.init(jax.random.PRNGKey(1), c0, None))
+    start = np.asarray(brain.genome_levels(g, jnp.asarray(g["conn_mask"])))
+    for c in _level_steps(brain, g, jax.random.PRNGKey(2), 6, cfg):
+        np.testing.assert_array_equal(np.asarray(c["level"]).astype(float), start)
+
+
+def test_level_brain_needs_lifetime_rigl_off() -> None:
+    with pytest.raises(ValueError, match="GROW_SYNAPSE_LEVELS"):
+        GrowingBrain(_cfg(GROW_SYNAPSE_LEVELS=15))
+
+
+def test_level_genomes_mutate_and_cross_over() -> None:
+    """`log_unit` mutates with the other genes and crosses over with its neuron."""
+    from evolutionary_neural_networks.brains.growing import crossover_growing
+
+    cfg = _level_cfg()
+    brain = GrowingBrain(cfg)
+    c0 = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    g1 = brain.init(jax.random.PRNGKey(1), c0, None)
+    g2 = brain.init(jax.random.PRNGKey(2), c0, None)
+    kid = mutate_growing(jax.random.PRNGKey(3), g1, 0.05, n_out=brain.n_out)
+    assert kid["log_unit"].shape == (brain.m,) and not np.allclose(kid["log_unit"], g1["log_unit"])
+    child = crossover_growing(jax.random.PRNGKey(4), g1, g1 | {"log_unit": g2["log_unit"] + 1.0}, n_out=brain.n_out)
+    assert child["log_unit"].shape == (brain.m,)
+
+
+def test_level_units_are_capped_and_new_neurons_get_a_fresh_unit() -> None:
+    """K units never exceed W_MAX, and a split neuron starts from UNIT_START, not its slot's drifted unit."""
+    from evolutionary_neural_networks.brains.growing import UNIT_START, W_MAX
+
+    cfg = _level_cfg()
+    brain = GrowingBrain(cfg)
+    c0 = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    g = brain.init(jax.random.PRNGKey(1), c0, None)
+    big = {**g, "log_unit": jnp.full_like(g["log_unit"], 5.0)}
+    assert float(brain._unit(big).max()) * brain.levels <= W_MAX + 1e-5
+    drifted = {**g, "log_unit": jnp.full_like(g["log_unit"], -6.0)}
+    kid = mutate_growing(jax.random.PRNGKey(7), drifted, 0.0, p_add_conn=0.0, p_del_conn=0.0, p_add_neuron=1.0,
+                         p_del_neuron=0.0, n_out=brain.n_out)  # fmt: skip
+    new_h = np.flatnonzero(np.asarray(kid["node_mask"][: brain.h_max]) > 0.5)
+    assert new_h.size == 1 and float(kid["log_unit"][new_h[0]]) == pytest.approx(np.log(UNIT_START))

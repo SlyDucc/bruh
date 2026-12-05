@@ -156,6 +156,7 @@ FOOD_DEFAULTS = {
     "GROW_HORMONES_PHASIC": False,  # True with GROW_HORMONES > 0: expose phasic surprise (release - tonic) receptors
     "GROW_STDP": False,  # True: add evolved local differential Hebbian / STDP term F_i * (post_t - post_{t-1}) * pre_j
     "GROW_LIFETIME_RIGL": True,  # False: no synapse sprouting or pruning during life (about 2x faster arena steps)
+    "GROW_SYNAPSE_LEVELS": 0,  # K > 0: weights are whole levels in [-K, K] times a per-neuron unit, changed at random
     "GROW_RETINA": False,  # True: 4-weight translation-invariant plastic retinal filter across all grid cells
     "GROW_PREDICTIVE": False,  # True: local predictive coding (P, Q loop alignment, homeostasis; ADR 0004)
     # ADR 0005 step 1: neighbour + message I/O and sensory ranges (all off by default so older runs stay identical).

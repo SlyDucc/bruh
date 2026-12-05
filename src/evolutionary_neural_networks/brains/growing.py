@@ -165,6 +165,46 @@ def lifetime_rigl_enabled(config: dict) -> bool:
     return bool(config.get("GROW_LIFETIME_RIGL", True))
 
 
+def synapse_levels(config: dict) -> int:
+    """K > 0: each connection is a whole level in [-K, K] times its target neuron's unit; 0: float weights."""
+    return int(config.get("GROW_SYNAPSE_LEVELS", 0))
+
+
+UNIT_START = 0.25  # the unit size of each neuron in fresh level genomes (level 1 = weight 0.25)
+
+
+def _fmix32(h: jnp.ndarray) -> jnp.ndarray:
+    """MurmurHash3's 32-bit finalizer: a fast, well-mixed integer hash."""
+    h = h ^ (h >> 16)
+    h = h * jnp.uint32(0x85EBCA6B)
+    h = h ^ (h >> 13)
+    h = h * jnp.uint32(0xC2B2AE35)
+    return h ^ (h >> 16)
+
+
+def hash_uniform(bits: jnp.ndarray, index: jnp.ndarray, salt: int) -> jnp.ndarray:
+    """Uniform [0, 1) numbers from 2 seeded words `bits` and integer `index` (same inputs give the same numbers).
+
+    The number depends only on the seed words, the salt, and the index, so the dense matrix and a synapse list that
+    hash the same `dst * n_nodes + src` index draw the same numbers.
+    """
+    h = index.astype(jnp.uint32) * jnp.uint32(0x9E3779B1) + bits[0] + jnp.uint32(salt) * jnp.uint32(0x632BE5AB)
+    h = _fmix32(_fmix32(h) ^ bits[1])
+    return (h >> 8).astype(jnp.float32) * jnp.float32(1.0 / (1 << 24))
+
+
+def stochastic_round(x: jnp.ndarray, u: jnp.ndarray) -> jnp.ndarray:
+    """floor(x + u) for uniform u: rounds to a neighbouring whole number with mean exactly x."""
+    return jnp.floor(x + u)
+
+
+def synapse_count(carry: dict) -> jnp.ndarray:
+    """Synapses for the size cost: the sum of |level| for level brains, else the number of active connections."""
+    if "level" in carry:
+        return jnp.abs(carry["level"].astype(jnp.float32)).sum()
+    return carry["conn_mask"].sum()
+
+
 RETINA_CHANNELS = 4  # per-cell translation-invariant sensory channels: [food, food*cue, food*(2*cue^2-1), water]
 
 
@@ -434,6 +474,10 @@ def _add_neuron(rng, params: dict, p_add: float, n_out: int = len(OUTPUT_LOGITS)
             out[hk] = jnp.where(do_it, out[hk].at[:, h_new].set(0.0), out[hk])
     if "stdp_f" in out:
         out["stdp_f"] = jnp.where(do_it, out["stdp_f"].at[h_new].set(0.0), out["stdp_f"])
+    if "log_unit" in out:
+        # A free slot's unit drifts under mutation while unused; a new neuron starts from the fresh unit.
+        fresh = out["log_unit"].at[h_new].set(jnp.log(UNIT_START))
+        out["log_unit"] = jnp.where(do_it, fresh, out["log_unit"])
     return out
 
 
@@ -567,7 +611,7 @@ def crossover_growing(
         v1, v2 = p1_clean[k], p2_clean[k]
         if k in ("conn_mask", "w0"):
             child[k] = jnp.where(take_edge, v2, v1)
-        elif k in ("node_mask", "retain", "oja", "stdp_f"):
+        elif k in ("node_mask", "retain", "oja", "stdp_f", "log_unit"):
             child[k] = jnp.where(take_m, v2, v1)
         elif k == "abcde" or k in _HORMONE_NODE_KEYS:
             child[k] = jnp.where(take_m[None, :], v2, v1)
@@ -603,6 +647,7 @@ class GrowingBrain:
         self.hormones_phasic = hormones_phasic_enabled(config)
         self.stdp = stdp_enabled(config)
         self.lifetime_rigl = lifetime_rigl_enabled(config)
+        self.levels = synapse_levels(config)
         self.retina = retina_enabled(config)
         self.predictive = predictive_enabled(config)
         self.vision_range = int(config.get("VISION_RANGE", 0))
@@ -645,12 +690,15 @@ class GrowingBrain:
             raise ValueError(f"GROW_INIT_CONNS must be at least 1, not {self.init_conns}")
         if self.cost_synapse < 0 or self.cost_neuron < 0 or self.cost_hormone < 0:
             raise ValueError("GROW_COST_SYNAPSE, GROW_COST_NEURON, and GROW_COST_HORMONE must be 0 or more")
+        if not 0 <= self.levels <= 127:
+            raise ValueError(f"GROW_SYNAPSE_LEVELS must be from 0 to 127, not {self.levels}")
+        if self.levels and (self.lifetime_rigl or self.predictive):
+            raise ValueError("GROW_SYNAPSE_LEVELS needs GROW_LIFETIME_RIGL False and GROW_PREDICTIVE False")
 
     def initialize_carry(self, rng, input_shape):
         """A newborn's state: zero weights, traces, growth scores, prune ages, node states, and cost tracker."""
         m, n_nodes = self.m, self.n_nodes
         carry = {
-            "w": jnp.zeros((m, n_nodes), jnp.float32),
             "e": jnp.zeros((m, n_nodes), jnp.float32),
             "conn_mask": jnp.zeros((m, n_nodes), jnp.bool_),
             "node_mask": jnp.zeros((m,), jnp.bool_),
@@ -661,6 +709,10 @@ class GrowingBrain:
             "started": jnp.zeros((), jnp.bool_),
             "rng": rng,
         }
+        if self.levels:
+            carry["level"] = jnp.zeros((m, n_nodes), jnp.int8)
+        else:
+            carry["w"] = jnp.zeros((m, n_nodes), jnp.float32)
         if self.lifetime_rigl:
             carry["grow_score"] = jnp.zeros((m, n_nodes), jnp.float32)
             carry["prune_age"] = jnp.zeros((m, n_nodes), jnp.int16)
@@ -717,6 +769,9 @@ class GrowingBrain:
             "log_prune_thresh": jnp.asarray(jnp.log(0.02), jnp.float32),
             "log_prune_steps": jnp.asarray(jnp.log(40.0), jnp.float32),
         }
+        if self.levels:
+            # Unit size of each target neuron: weight = level * unit. `w0` stays the float starting value.
+            params["log_unit"] = jnp.full((self.m,), jnp.log(UNIT_START), jnp.float32)
         if self.n_hormones > 0:
             kh = self.n_hormones
             # Unlabeled slow hormone channels (ADR 0006): zero-init glands/receptors keep step-0 behavior clean.
@@ -864,10 +919,25 @@ class GrowingBrain:
             parts.append(obs.self[-2:])
         return parts[0] if len(parts) == 1 else jnp.concatenate(parts)
 
-    def _size_cost(self, conn_mask: jnp.ndarray, node_mask: jnp.ndarray, genome: dict | None = None) -> jnp.ndarray:
+    def _unit(self, genome: dict) -> jnp.ndarray:
+        """The unit size `(m,)` of each target neuron for level brains, capped so K units are at most `W_MAX`."""
+        return jnp.clip(jnp.exp(genome["log_unit"]), 1e-3, W_MAX / self.levels)
+
+    def genome_levels(self, genome: dict, conn_mask: jnp.ndarray) -> jnp.ndarray:
+        """Starting levels from `w0`: an active connection is at least level 1 in the sign of its weight."""
+        mag = jnp.clip(jnp.round(jnp.abs(genome["w0"]) / self._unit(genome)[:, None]), 1.0, float(self.levels))
+        return jnp.sign(genome["w0"]) * mag * conn_mask
+
+    def _size_cost(
+        self,
+        conn_mask: jnp.ndarray,
+        node_mask: jnp.ndarray,
+        genome: dict | None = None,
+        synapses: jnp.ndarray | None = None,
+    ) -> jnp.ndarray:
         if self.cost_synapse == 0.0 and self.cost_neuron == 0.0 and self.cost_hormone == 0.0:
             return jnp.asarray(0.0, jnp.float32)
-        conns = conn_mask.sum()
+        conns = conn_mask.sum() if synapses is None else synapses
         hidden = node_mask[: self.h_max].sum()
         cost = self.cost_synapse * conns + self.cost_neuron * hidden
         if self.cost_hormone > 0.0 and self.n_hormones > 0 and genome is not None:
@@ -909,7 +979,15 @@ class GrowingBrain:
             jnp.where(started, jnp.asarray(carry["conn_mask"], jnp.bool_), genome["conn_mask"] > 0.5) & valid_b
         )
         conn_mask = conn_mask_b.astype(jnp.float32)
-        w_prev = jnp.where(started, carry["w"], jnp.clip(genome["w0"], -W_MAX, W_MAX)) * conn_mask
+        if self.levels:
+            unit_col = self._unit(genome)[:, None]
+            lvl_prev = (
+                jnp.where(started, carry["level"].astype(jnp.float32), self.genome_levels(genome, conn_mask))
+                * conn_mask
+            )
+            w_prev = lvl_prev * unit_col
+        else:
+            w_prev = jnp.where(started, carry["w"], jnp.clip(genome["w0"], -W_MAX, W_MAX)) * conn_mask
         e_prev = carry["e"] * conn_mask
 
         # Stage 3 (Hebbian RigL): inactive valid synapses track causal running mean of pre_{t-1} * post_{t-1} * M(t).
@@ -963,10 +1041,22 @@ class GrowingBrain:
             e_prev = jnp.where(sprout, 0.0, e_prev)
             grow_score = jnp.where(sprout, 0.0, grow_score)
 
-        w = jnp.clip((1.0 - decay) * w_prev + eta_eff * m_col * e_prev, -W_MAX, W_MAX) * conn_mask
+        if self.levels:
+            # Level brains: the same decay + Hebbian change, in units, rounded at random to whole levels (mean
+            # exactly the float change). Seeded hash numbers keep runs reproducible.
+            rng, k_n, k_jump = jax.random.split(carry["rng"], 3)
+            jump_bits = jax.random.bits(k_jump, (2,), jnp.uint32)
+            slot_idx = jnp.arange(self.m * self.n_nodes, dtype=jnp.uint32).reshape(self.m, self.n_nodes)
+            dlvl = (eta_eff * m_col * e_prev - decay * w_prev) / unit_col
+            lvl = stochastic_round(dlvl, hash_uniform(jump_bits, slot_idx, 1))
+            lvl = jnp.clip(lvl_prev + lvl, -float(self.levels), float(self.levels)) * conn_mask
+            w = lvl * unit_col
+        else:
+            w = jnp.clip((1.0 - decay) * w_prev + eta_eff * m_col * e_prev, -W_MAX, W_MAX) * conn_mask
 
         # 3. Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort).
-        rng, k_n = jax.random.split(carry["rng"])
+        if not self.levels:
+            rng, k_n = jax.random.split(carry["rng"])
         if self.retina:
             # Update the 4 shared retinal weights from M(t) and the previous center-cell trace before viewing obs(t).
             ret_w_prev = jnp.where(started, carry["ret_w"], jnp.clip(genome["ret_w0"], -W_MAX, W_MAX))
@@ -1063,7 +1153,13 @@ class GrowingBrain:
 
         # 4. Oja shrinkage on active connections (same form as hebbian.py; off when eta == 0).
         oja_f = jnp.maximum(genome["oja"], 0.0)
-        w = w * jnp.clip(1.0 - eta_eff * oja_f * state**2, 0.0, 1.0)[:, None] * conn_mask
+        if self.levels:
+            shrink = jnp.clip(eta_eff * oja_f * state**2, 0.0, 1.0)[:, None]
+            lvl = lvl + stochastic_round(-lvl * shrink, hash_uniform(jump_bits, slot_idx, 2))
+            lvl = jnp.clip(lvl, -float(self.levels), float(self.levels)) * conn_mask
+            w = lvl * unit_col
+        else:
+            w = w * jnp.clip(1.0 - eta_eff * oja_f * state**2, 0.0, 1.0)[:, None] * conn_mask
         if self.predictive:
             # ADR 0004 step 6 (Wang et al., 2026): slow homeostatic scaling on hidden weights toward target_act.
             pc_h_act = jnp.where(
@@ -1118,7 +1214,7 @@ class GrowingBrain:
             float(self.config["LIFE_COST"])
             + age / float(self.config["AGE_COST"])
             + float(self.config["MOVE_COST"]) * move_mult * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
-            + self._size_cost(conn_mask, node_mask, genome)
+            + self._size_cost(conn_mask, node_mask, genome, jnp.abs(lvl).sum() if self.levels else None)
         )
         if self.social:
             msg_mult = grid_view[r, 4, r]
@@ -1130,7 +1226,6 @@ class GrowingBrain:
             step_cost = step_cost + self.carry_move_cost * has_item * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
 
         new_carry = {
-            "w": w,
             "e": e,
             "conn_mask": conn_mask_b,
             "node_mask": node_mask_b,
@@ -1141,6 +1236,10 @@ class GrowingBrain:
             "started": jnp.asarray(True, jnp.bool_),
             "rng": rng,
         }
+        if self.levels:
+            new_carry["level"] = lvl.astype(jnp.int8)
+        else:
+            new_carry["w"] = w
         if self.lifetime_rigl:
             new_carry["grow_score"] = grow_score
             new_carry["prune_age"] = prune_age

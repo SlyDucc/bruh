@@ -92,6 +92,13 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="growing brain: no synapse sprouting or pruning during life (wiring fixed at birth, about 2x faster)",
     )
     p.add_argument(
+        "--grow-synapse-levels",
+        type=int,
+        default=None,
+        help="growing brain: K > 0 makes each weight a whole level in [-K, K] times a per-neuron unit (needs "
+        "--grow-no-lifetime-rigl)",
+    )
+    p.add_argument(
         "--grow-retina",
         action="store_true",
         default=False,
@@ -347,6 +354,7 @@ def main(argv=None) -> int:
         "GROW_HORMONES_PHASIC": True if args.grow_hormones_phasic else None,
         "GROW_STDP": True if args.grow_stdp else None,
         "GROW_LIFETIME_RIGL": False if args.grow_no_lifetime_rigl else None,
+        "GROW_SYNAPSE_LEVELS": args.grow_synapse_levels,
         "GROW_RETINA": True if args.grow_retina else None,
         "GROW_PREDICTIVE": True if args.grow_predictive else None,
         "DEATH_PENALTY": args.death_penalty,

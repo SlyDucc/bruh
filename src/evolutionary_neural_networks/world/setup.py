@@ -507,7 +507,7 @@ def sensory_range_rules(agent, config: dict) -> None:
 
 def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
     """Wraps agent.act so living `growing` agents pay energy per active synapse, hidden neuron, and hormone weight."""
-    from evolutionary_neural_networks.brains.growing import growing_n_outputs, hormone_weight_count
+    from evolutionary_neural_networks.brains.growing import growing_n_outputs, hormone_weight_count, synapse_count
 
     cost_syn = float(config.get("GROW_COST_SYNAPSE", 0.0))
     cost_neu = float(config.get("GROW_COST_NEURON", 0.0))
@@ -525,7 +525,7 @@ def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
         is_growing = (own_state.genome_params["type"] == growing_type_idx) & own_state.alive
         c = hidden["growing"]
         h_max = c["node_mask"].shape[0] - n_out
-        raw_cost = cost_syn * c["conn_mask"].sum() + cost_neu * c["node_mask"][:h_max].sum()
+        raw_cost = cost_syn * synapse_count(c) + cost_neu * c["node_mask"][:h_max].sum()
         if cost_hrm > 0.0 and n_hrm > 0:
             raw_cost = raw_cost + cost_hrm * hormone_weight_count(
                 own_state.genome_params["params"]["growing"], c["node_mask"]
@@ -739,7 +739,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
     """
     from world.structs import Action  # JaxLife
 
-    from evolutionary_neural_networks.brains.growing import growing_n_outputs, hormone_weight_count
+    from evolutionary_neural_networks.brains.growing import growing_n_outputs, hormone_weight_count, synapse_count
 
     k = int(config["ACT_SLOTS"])
     cell = float(config["CELL_SIZE"])
@@ -864,7 +864,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             is_grow = (genome["type"] == growing_type_idx) & alive
             c = hidden_new["growing"]
             h_max = c["node_mask"].shape[0] - grow_n_out
-            raw_sc = cost_syn * c["conn_mask"].sum() + cost_neu * c["node_mask"][:h_max].sum()
+            raw_sc = cost_syn * synapse_count(c) + cost_neu * c["node_mask"][:h_max].sum()
             if cost_hrm > 0.0 and n_hrm > 0:
                 raw_sc = raw_sc + cost_hrm * hormone_weight_count(genome["params"]["growing"], c["node_mask"])
             size_cost = jnp.where(is_grow, raw_sc, 0.0)
