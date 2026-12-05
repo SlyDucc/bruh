@@ -86,6 +86,12 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="growing brain: add evolved local differential Hebbian / STDP (post_t - post_{t-1}) * pre_j trace term",
     )
     p.add_argument(
+        "--grow-no-lifetime-rigl",
+        action="store_true",
+        default=False,
+        help="growing brain: no synapse sprouting or pruning during life (wiring fixed at birth, about 2x faster)",
+    )
+    p.add_argument(
         "--grow-retina",
         action="store_true",
         default=False,
@@ -340,6 +346,7 @@ def main(argv=None) -> int:
         "GROW_HORMONES": args.grow_hormones,
         "GROW_HORMONES_PHASIC": True if args.grow_hormones_phasic else None,
         "GROW_STDP": True if args.grow_stdp else None,
+        "GROW_LIFETIME_RIGL": False if args.grow_no_lifetime_rigl else None,
         "GROW_RETINA": True if args.grow_retina else None,
         "GROW_PREDICTIVE": True if args.grow_predictive else None,
         "DEATH_PENALTY": args.death_penalty,

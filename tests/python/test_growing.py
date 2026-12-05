@@ -283,6 +283,24 @@ def test_stage3_rigl_growth_trigger_and_zero_initial_weight() -> None:
     assert float(ch2["conn_mask"][brain.h_max, brain.n_in - 1]) == 0.0
 
 
+def test_lifetime_rigl_off_drops_growth_state_and_keeps_wiring() -> None:
+    """GROW_LIFETIME_RIGL False has no grow_score / prune_age carry and never sprouts, even with a low theta_grow."""
+    from world.structs import AgentObservation  # JaxLife
+
+    cfg = _cfg(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=1, GROW_LIFETIME_RIGL=False)
+    brain = GrowingBrain(cfg)
+    obs0 = AgentObservation.dummy_obs(cfg)
+    c = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    assert "grow_score" not in c and "prune_age" not in c
+    g = brain.init(jax.random.PRNGKey(1), c, obs0)
+    g = {**g, "log_theta_grow": jnp.asarray(-10.0, jnp.float32), "log_prune_thresh": jnp.asarray(10.0, jnp.float32)}
+    for e in (32.0, 50.0, 10.0, 60.0):
+        s = obs0.self.at[0].set(jnp.log(e + 1e-4)).at[1].set(jnp.log(1.0 + 1e-4))
+        _, c = brain.apply(g, c, AgentObservation(**{**obs0.__dict__, "self": s}))
+        assert "grow_score" not in c
+    np.testing.assert_array_equal(np.asarray(c["conn_mask"], bool), np.asarray(g["conn_mask"] > 0.5))
+
+
 def test_stage3_pruning_deactivates_weak_synapse_and_respects_learning_off() -> None:
     """An active synapse with |w| < prune_thresh for prune_steps turns off; learning_off keeps it active."""
     from world.structs import AgentObservation  # JaxLife

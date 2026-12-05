@@ -160,6 +160,11 @@ def stdp_enabled(config: dict) -> bool:
     return bool(config.get("GROW_STDP", False))
 
 
+def lifetime_rigl_enabled(config: dict) -> bool:
+    """Whether synapses can sprout and prune during life (Stage 3). False drops `grow_score` and `prune_age`."""
+    return bool(config.get("GROW_LIFETIME_RIGL", True))
+
+
 RETINA_CHANNELS = 4  # per-cell translation-invariant sensory channels: [food, food*cue, food*(2*cue^2-1), water]
 
 
@@ -597,6 +602,7 @@ class GrowingBrain:
         self.n_hormones = growing_n_hormones(config)
         self.hormones_phasic = hormones_phasic_enabled(config)
         self.stdp = stdp_enabled(config)
+        self.lifetime_rigl = lifetime_rigl_enabled(config)
         self.retina = retina_enabled(config)
         self.predictive = predictive_enabled(config)
         self.vision_range = int(config.get("VISION_RANGE", 0))
@@ -648,8 +654,6 @@ class GrowingBrain:
             "e": jnp.zeros((m, n_nodes), jnp.float32),
             "conn_mask": jnp.zeros((m, n_nodes), jnp.bool_),
             "node_mask": jnp.zeros((m,), jnp.bool_),
-            "grow_score": jnp.zeros((m, n_nodes), jnp.float32),
-            "prune_age": jnp.zeros((m, n_nodes), jnp.int16),
             "state": jnp.zeros((m,), jnp.float32),
             "last_pre": jnp.zeros((n_nodes,), jnp.float32),
             "last_energy": jnp.zeros((), jnp.float32),
@@ -657,6 +661,9 @@ class GrowingBrain:
             "started": jnp.zeros((), jnp.bool_),
             "rng": rng,
         }
+        if self.lifetime_rigl:
+            carry["grow_score"] = jnp.zeros((m, n_nodes), jnp.float32)
+            carry["prune_age"] = jnp.zeros((m, n_nodes), jnp.int16)
         if self.n_hormones > 0:
             carry["hormones"] = jnp.zeros((self.n_hormones,), jnp.float32)
         if self.retina:
@@ -945,15 +952,16 @@ class GrowingBrain:
             h_bias = 0.0
             m_col = m
 
-        inactive_b = valid_b & (~conn_mask_b)
-        hebb_corr = carry["state"][:, None] * carry["last_pre"][None, :] * m_col
-        grow_score = jnp.where(inactive_b, grow_decay * carry["grow_score"] + (1.0 - grow_decay) * hebb_corr, 0.0)
-        sprout = inactive_b & (jnp.abs(grow_score) > theta_grow) & (eta_eff > 0.0) & started
-        conn_mask_b = conn_mask_b | sprout
-        conn_mask = conn_mask_b.astype(jnp.float32)
-        w_prev = jnp.where(sprout, 0.0, w_prev)
-        e_prev = jnp.where(sprout, 0.0, e_prev)
-        grow_score = jnp.where(sprout, 0.0, grow_score)
+        if self.lifetime_rigl:
+            inactive_b = valid_b & (~conn_mask_b)
+            hebb_corr = carry["state"][:, None] * carry["last_pre"][None, :] * m_col
+            grow_score = jnp.where(inactive_b, grow_decay * carry["grow_score"] + (1.0 - grow_decay) * hebb_corr, 0.0)
+            sprout = inactive_b & (jnp.abs(grow_score) > theta_grow) & (eta_eff > 0.0) & started
+            conn_mask_b = conn_mask_b | sprout
+            conn_mask = conn_mask_b.astype(jnp.float32)
+            w_prev = jnp.where(sprout, 0.0, w_prev)
+            e_prev = jnp.where(sprout, 0.0, e_prev)
+            grow_score = jnp.where(sprout, 0.0, grow_score)
 
         w = jnp.clip((1.0 - decay) * w_prev + eta_eff * m_col * e_prev, -W_MAX, W_MAX) * conn_mask
 
@@ -1083,16 +1091,17 @@ class GrowingBrain:
         e = (trace * e_prev + elig) * conn_mask
 
         # 6. Stage 3 pruning: deactivate active synapses whose |w| stays under prune_thresh for prune_steps.
-        is_weak = conn_mask_b & (jnp.abs(w) < prune_thresh) & (~sprout)
-        prune_age_prev = jnp.asarray(carry["prune_age"], jnp.int16)
-        prune_age = jnp.where(is_weak, jnp.minimum(prune_age_prev + jnp.int16(1), jnp.int16(32000)), jnp.int16(0))
-        do_prune = conn_mask_b & (prune_age.astype(jnp.float32) >= prune_steps) & (eta_eff > 0.0) & started
-        conn_mask_b = conn_mask_b & (~do_prune)
-        conn_mask = conn_mask_b.astype(jnp.float32)
-        w = w * conn_mask
-        e = e * conn_mask
-        prune_age = jnp.where(conn_mask_b, prune_age, jnp.int16(0))
-        grow_score = jnp.where(do_prune, 0.0, grow_score)
+        if self.lifetime_rigl:
+            is_weak = conn_mask_b & (jnp.abs(w) < prune_thresh) & (~sprout)
+            prune_age_prev = jnp.asarray(carry["prune_age"], jnp.int16)
+            prune_age = jnp.where(is_weak, jnp.minimum(prune_age_prev + jnp.int16(1), jnp.int16(32000)), jnp.int16(0))
+            do_prune = conn_mask_b & (prune_age.astype(jnp.float32) >= prune_steps) & (eta_eff > 0.0) & started
+            conn_mask_b = conn_mask_b & (~do_prune)
+            conn_mask = conn_mask_b.astype(jnp.float32)
+            w = w * conn_mask
+            e = e * conn_mask
+            prune_age = jnp.where(conn_mask_b, prune_age, jnp.int16(0))
+            grow_score = jnp.where(do_prune, 0.0, grow_score)
 
         # 7. Compute exact expected non-eating cost of this step for the next step's gene-free M(t).
         r = self.config["TERRAIN_VIEW_RANGE"]
@@ -1125,8 +1134,6 @@ class GrowingBrain:
             "e": e,
             "conn_mask": conn_mask_b,
             "node_mask": node_mask_b,
-            "grow_score": grow_score,
-            "prune_age": prune_age,
             "state": state,
             "last_pre": pre,
             "last_energy": energy,
@@ -1134,6 +1141,9 @@ class GrowingBrain:
             "started": jnp.asarray(True, jnp.bool_),
             "rng": rng,
         }
+        if self.lifetime_rigl:
+            new_carry["grow_score"] = grow_score
+            new_carry["prune_age"] = prune_age
         if hormones is not None:
             new_carry["hormones"] = hormones
         if self.retina:
