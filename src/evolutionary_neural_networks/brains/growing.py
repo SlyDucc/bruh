@@ -175,6 +175,12 @@ def synapse_slots(config: dict) -> int:
     return int(config.get("GROW_SYNAPSE_SLOTS", 0))
 
 
+def grow_candidates(config: dict) -> int:
+    """The number of candidate connections a list brain with lifetime growth scores at a time."""
+    return int(config.get("GROW_CANDIDATES", 32))
+
+
+GROW_SAMPLE_FLOOR = 0.05  # added to |activity| when drawing candidates, so quiet nodes can still be picked
 UNIT_START = 0.25  # the unit size of each neuron in fresh level genomes (level 1 = weight 0.25)
 
 
@@ -656,6 +662,9 @@ class GrowingBrain:
         self.lifetime_rigl = lifetime_rigl_enabled(config)
         self.levels = synapse_levels(config)
         self.slots = synapse_slots(config)
+        self.candidates = grow_candidates(config)
+        self.list_rigl = bool(self.slots) and self.lifetime_rigl
+        self.dense_rigl = self.lifetime_rigl and not self.slots
         self.retina = retina_enabled(config)
         self.predictive = predictive_enabled(config)
         self.vision_range = int(config.get("VISION_RANGE", 0))
@@ -700,10 +709,15 @@ class GrowingBrain:
             raise ValueError("GROW_COST_SYNAPSE, GROW_COST_NEURON, and GROW_COST_HORMONE must be 0 or more")
         if not 0 <= self.levels <= 127:
             raise ValueError(f"GROW_SYNAPSE_LEVELS must be from 0 to 127, not {self.levels}")
-        if self.levels and (self.lifetime_rigl or self.predictive):
-            raise ValueError("GROW_SYNAPSE_LEVELS needs GROW_LIFETIME_RIGL False and GROW_PREDICTIVE False")
+        if self.levels and (self.dense_rigl or self.predictive):
+            raise ValueError(
+                "GROW_SYNAPSE_LEVELS needs GROW_PREDICTIVE False, and GROW_LIFETIME_RIGL False unless "
+                "GROW_SYNAPSE_SLOTS > 0"
+            )
         if self.slots < 0 or (self.slots and not self.levels):
             raise ValueError(f"GROW_SYNAPSE_SLOTS must be 0, or more than 0 with GROW_SYNAPSE_LEVELS, not {self.slots}")
+        if self.list_rigl and self.candidates < 1:
+            raise ValueError(f"GROW_CANDIDATES must be at least 1, not {self.candidates}")
 
     def initialize_carry(self, rng, input_shape):
         """A newborn's state: zero weights, traces, growth scores, prune ages, node states, and cost tracker."""
@@ -721,6 +735,17 @@ class GrowingBrain:
             # Synapse list brains: one level and one trace for each list entry (the wiring comes from the genome).
             carry["syn_level"] = jnp.zeros((self.slots,), jnp.int8)
             carry["syn_e"] = jnp.zeros((self.slots,), jnp.float32)
+            if self.list_rigl:
+                # Lifetime growth: the wiring changes during life, so it lives here, with prune ages and the
+                # candidate pool (source, target, running Hebbian score) that new synapses come from.
+                carry["syn_src"] = jnp.zeros((self.slots,), jnp.int32)
+                carry["syn_dst"] = jnp.zeros((self.slots,), jnp.int32)
+                carry["syn_on"] = jnp.zeros((self.slots,), jnp.bool_)
+                carry["syn_age"] = jnp.zeros((self.slots,), jnp.int16)
+                carry["cand_src"] = jnp.zeros((self.candidates,), jnp.int32)
+                carry["cand_dst"] = jnp.zeros((self.candidates,), jnp.int32)
+                carry["cand_score"] = jnp.zeros((self.candidates,), jnp.float32)
+                carry["grow_step"] = jnp.zeros((), jnp.int32)
         else:
             carry["e"] = jnp.zeros((m, n_nodes), jnp.float32)
             carry["conn_mask"] = jnp.zeros((m, n_nodes), jnp.bool_)
@@ -728,7 +753,7 @@ class GrowingBrain:
             carry["level"] = jnp.zeros((m, n_nodes), jnp.int8)
         elif not self.levels:
             carry["w"] = jnp.zeros((m, n_nodes), jnp.float32)
-        if self.lifetime_rigl:
+        if self.dense_rigl:
             carry["grow_score"] = jnp.zeros((m, n_nodes), jnp.float32)
             carry["prune_age"] = jnp.zeros((m, n_nodes), jnp.int16)
         if self.n_hormones > 0:
@@ -967,6 +992,48 @@ class GrowingBrain:
             return genome
         return {**genome, "syn": self.synapse_list(genome)}
 
+    def _list_grow(self, carry, started, node_mask_b, src, dst, on_b, m_node, theta_grow, grow_decay, eta_eff, bits):
+        """Lifetime growth for list brains, the same rule as the full matrix on a pool of candidate connections.
+
+        Each candidate keeps the running mean of post * pre * M(t). One over `theta_grow` takes a free list entry
+        (in candidate order while entries last). Taken, unusable, and stale candidates (one each step, in turn,
+        unless half-way to the threshold) are replaced by pairs drawn by the activity of the source and target.
+        """
+        n_nodes, c = self.n_nodes, self.candidates
+        src_ok = jnp.concatenate([jnp.ones((self.n_in,), jnp.bool_), node_mask_b])
+        c_src, c_dst = carry["cand_src"], carry["cand_dst"]
+        c_idx = c_dst * n_nodes + c_src
+        taken = jnp.any((c_idx[:, None] == (dst * n_nodes + src)[None, :]) & on_b[None, :], axis=1)
+        earlier = jnp.arange(c)[None, :] < jnp.arange(c)[:, None]
+        dup = jnp.any((c_idx[:, None] == c_idx[None, :]) & earlier, axis=1)
+        valid = node_mask_b[c_dst] & src_ok[c_src] & ~taken & ~dup & started
+        corr = carry["state"][c_dst] * carry["last_pre"][c_src] * m_node[c_dst]
+        score = jnp.where(valid, grow_decay * carry["cand_score"] + (1.0 - grow_decay) * corr, 0.0)
+        want = valid & (jnp.abs(score) > theta_grow) & (eta_eff > 0.0)
+        free = ~on_b
+        want_rank = jnp.cumsum(want) - 1
+        grant = want & (want_rank < free.sum())
+        hit = free[:, None] & grant[None, :] & ((jnp.cumsum(free) - 1)[:, None] == want_rank[None, :])
+        sprout = hit.any(axis=1)
+        src = jnp.where(sprout, jnp.sum(jnp.where(hit, c_src[None, :], 0), axis=1), src)
+        dst = jnp.where(sprout, jnp.sum(jnp.where(hit, c_dst[None, :], 0), axis=1), dst)
+
+        turn = (jnp.arange(c) == carry["grow_step"] % c) & (jnp.abs(score) <= 0.5 * theta_grow)
+        replace = grant | ~valid | turn
+        k = jnp.arange(c, dtype=jnp.uint32)
+
+        def draw(p, u):
+            cum = jnp.cumsum(p)
+            # Count of running totals at or under the draw: a plain compare, much faster than a binary search here.
+            return jnp.minimum((cum[None, :] <= (u * cum[-1])[:, None]).sum(axis=1), p.shape[0] - 1).astype(jnp.int32)
+
+        p_src = (jnp.abs(carry["last_pre"]) + GROW_SAMPLE_FLOOR) * src_ok
+        p_dst = (jnp.abs(carry["state"]) + GROW_SAMPLE_FLOOR) * node_mask_b
+        c_src = jnp.where(replace, draw(p_src, hash_uniform(bits, k, 3)), c_src)
+        c_dst = jnp.where(replace, draw(p_dst, hash_uniform(bits, k, 4)), c_dst)
+        score = jnp.where(replace, 0.0, score)
+        return src, dst, on_b | sprout, sprout, c_src, c_dst, score
+
     def _size_cost(
         self,
         conn_mask: jnp.ndarray | None,
@@ -1016,9 +1083,15 @@ class GrowingBrain:
             # Synapse list brains: the wiring is fixed for life, so it comes from the genome (built once by
             # `prepare`, or here at each step if the genome has no list).
             syn = genome["syn"] if "syn" in genome else self.synapse_list(genome)
-            src, dst = syn["src"], syn["dst"]
-            on_f = syn["on"].astype(jnp.float32)
-            unit_s = self._unit(genome)[dst]
+            src, dst, on_b = syn["src"], syn["dst"], syn["on"]
+            if self.list_rigl:
+                # With lifetime growth the wiring changes, so after birth it comes from the carry.
+                src = jnp.where(started, carry["syn_src"], src)
+                dst = jnp.where(started, carry["syn_dst"], dst)
+                on_b = jnp.where(started, carry["syn_on"], on_b)
+            on_f = on_b.astype(jnp.float32)
+            unit_all = self._unit(genome)
+            unit_s = unit_all[dst]
             lvl_prev = jnp.where(started, carry["syn_level"], syn["level0"]).astype(jnp.float32) * on_f
             w_prev = lvl_prev * unit_s
             e_prev = carry["syn_e"] * on_f
@@ -1081,7 +1154,7 @@ class GrowingBrain:
             h_bias = 0.0
             m_col = m
 
-        if self.lifetime_rigl:
+        if self.dense_rigl:
             inactive_b = valid_b & (~conn_mask_b)
             hebb_corr = carry["state"][:, None] * carry["last_pre"][None, :] * m_col
             grow_score = jnp.where(inactive_b, grow_decay * carry["grow_score"] + (1.0 - grow_decay) * hebb_corr, 0.0)
@@ -1098,9 +1171,20 @@ class GrowingBrain:
             rng, k_n, k_jump = jax.random.split(carry["rng"], 3)
             jump_bits = jax.random.bits(k_jump, (2,), jnp.uint32)
             if self.slots:
+                m_node = m_col[:, 0] if hormones is not None else jnp.full((self.m,), m_col)
+                if self.list_rigl:
+                    src, dst, on_b, sprout, cand_src, cand_dst, cand_score = self._list_grow(
+                        carry, started, node_mask_b, src, dst, on_b, m_node, theta_grow, grow_decay, eta_eff, jump_bits
+                    )
+                    # New synapses start at level 0 with no trace, like sprouts in the full matrix.
+                    on_f = on_b.astype(jnp.float32)
+                    unit_s = unit_all[dst]
+                    lvl_prev = jnp.where(sprout, 0.0, lvl_prev)
+                    e_prev = jnp.where(sprout, 0.0, e_prev)
+                    w_prev = lvl_prev * unit_s
                 # The same slot index as the full matrix, so both forms draw the same numbers.
                 slot_idx = (dst * self.n_nodes + src).astype(jnp.uint32)
-                m_syn = m_col[:, 0][dst] if hormones is not None else m_col
+                m_syn = m_node[dst]
                 dlvl = (eta_eff * m_syn * e_prev - decay * w_prev) / unit_s
                 lvl = stochastic_round(dlvl, hash_uniform(jump_bits, slot_idx, 1))
                 lvl = jnp.clip(lvl_prev + lvl, -float(self.levels), float(self.levels)) * on_f
@@ -1268,7 +1352,17 @@ class GrowingBrain:
             e = (trace * e_prev + elig) * conn_mask
 
         # 6. Stage 3 pruning: deactivate active synapses whose |w| stays under prune_thresh for prune_steps.
-        if self.lifetime_rigl:
+        if self.list_rigl:
+            is_weak = on_b & (jnp.abs(lvl * unit_s) < prune_thresh) & (~sprout)
+            age_prev = jnp.where(started, carry["syn_age"], jnp.int16(0))
+            syn_age = jnp.where(is_weak, jnp.minimum(age_prev + jnp.int16(1), jnp.int16(32000)), jnp.int16(0))
+            do_prune = on_b & (syn_age.astype(jnp.float32) >= prune_steps) & (eta_eff > 0.0) & started
+            on_b = on_b & (~do_prune)
+            on_f = on_b.astype(jnp.float32)
+            lvl = lvl * on_f
+            e = e * on_f
+            syn_age = jnp.where(on_b, syn_age, jnp.int16(0))
+        if self.dense_rigl:
             is_weak = conn_mask_b & (jnp.abs(w) < prune_thresh) & (~sprout)
             prune_age_prev = jnp.asarray(carry["prune_age"], jnp.int16)
             prune_age = jnp.where(is_weak, jnp.minimum(prune_age_prev + jnp.int16(1), jnp.int16(32000)), jnp.int16(0))
@@ -1318,6 +1412,19 @@ class GrowingBrain:
         if self.slots:
             new_carry["syn_level"] = lvl.astype(jnp.int8)
             new_carry["syn_e"] = e
+            if self.list_rigl:
+                new_carry.update(
+                    {
+                        "syn_src": src,
+                        "syn_dst": dst,
+                        "syn_on": on_b,
+                        "syn_age": syn_age,
+                        "cand_src": cand_src,
+                        "cand_dst": cand_dst,
+                        "cand_score": cand_score,
+                        "grow_step": carry["grow_step"] + 1,
+                    }
+                )
         else:
             new_carry["e"] = e
             new_carry["conn_mask"] = conn_mask_b
@@ -1325,7 +1432,7 @@ class GrowingBrain:
                 new_carry["level"] = lvl.astype(jnp.int8)
             else:
                 new_carry["w"] = w
-        if self.lifetime_rigl:
+        if self.dense_rigl:
             new_carry["grow_score"] = grow_score
             new_carry["prune_age"] = prune_age
         if hormones is not None:

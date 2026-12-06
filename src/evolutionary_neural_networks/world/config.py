@@ -157,6 +157,7 @@ FOOD_DEFAULTS = {
     "GROW_STDP": False,  # True: add evolved local differential Hebbian / STDP term F_i * (post_t - post_{t-1}) * pre_j
     "GROW_LIFETIME_RIGL": True,  # False: no synapse sprouting or pruning during life (about 2x faster arena steps)
     "GROW_SYNAPSE_LEVELS": 0,  # K > 0: weights are whole levels in [-K, K] times a per-neuron unit, changed at random
+    "GROW_CANDIDATES": 32,  # list brains with lifetime growth: candidate connections scored at a time
     "GROW_SYNAPSE_SLOTS": 0,  # S > 0 with levels: keep up to S synapses in a list, not the full matrix (faster)
     "GROW_RETINA": False,  # True: 4-weight translation-invariant plastic retinal filter across all grid cells
     "GROW_PREDICTIVE": False,  # True: local predictive coding (P, Q loop alignment, homeostasis; ADR 0004)

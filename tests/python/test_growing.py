@@ -2205,7 +2205,8 @@ def test_information_asymmetry_scout_and_signal_cue(tmp_path) -> None:
 
 
 def _level_cfg(**overrides):
-    return _cfg(GROW_SYNAPSE_LEVELS=15, GROW_LIFETIME_RIGL=False, GROW_HIDDEN_MAX=6, GROW_INIT_CONNS=12, **overrides)
+    base = {"GROW_SYNAPSE_LEVELS": 15, "GROW_LIFETIME_RIGL": False, "GROW_HIDDEN_MAX": 6, "GROW_INIT_CONNS": 12}
+    return _cfg(**{**base, **overrides})
 
 
 def _level_steps(brain, genome, key, n: int, cfg):
@@ -2370,3 +2371,62 @@ def test_synapse_list_keeps_the_first_slots_in_slot_order() -> None:
 def test_synapse_slots_need_levels() -> None:
     with pytest.raises(ValueError, match="GROW_SYNAPSE_SLOTS"):
         GrowingBrain(_cfg(GROW_LIFETIME_RIGL=False, GROW_SYNAPSE_SLOTS=64))
+
+
+def _rigl_list(slots=64, **genes):
+    """A list brain with lifetime growth, and a grown genome with the given growth and pruning genes (logs)."""
+    brain = GrowingBrain(_level_cfg(GROW_SYNAPSE_SLOTS=slots, GROW_LIFETIME_RIGL=True))
+    g = _grown_level_genome(GrowingBrain(_level_cfg()))
+    return brain, {**g, **{k: jnp.asarray(v, jnp.float32) for k, v in genes.items()}}
+
+
+def _active_pairs(brain, c):
+    on = np.asarray(c["syn_on"])
+    return np.asarray(c["syn_dst"])[on] * brain.n_nodes + np.asarray(c["syn_src"])[on]
+
+
+def test_list_growth_off_by_genes_matches_the_fixed_wiring_list_brain() -> None:
+    """With growth and pruning switched off by their genes, lifetime growth changes nothing."""
+    brain, g = _rigl_list(log_theta_grow=50.0, log_prune_thresh=-50.0)
+    fixed = GrowingBrain(_level_cfg(GROW_SYNAPSE_SLOTS=64))
+    run_r = _level_steps(brain, g, jax.random.PRNGKey(5), 15, brain.config)
+    run_f = _level_steps(fixed, fixed.prepare(g), jax.random.PRNGKey(5), 15, fixed.config)
+    syn = fixed.synapse_list(g)
+    for cr, cf in zip(run_r, run_f, strict=True):
+        np.testing.assert_array_equal(np.asarray(cr["syn_level"]), np.asarray(cf["syn_level"]))
+        np.testing.assert_array_equal(np.asarray(cr["syn_on"]), np.asarray(syn["on"]))
+        np.testing.assert_array_equal(np.asarray(cr["state"]), np.asarray(cf["state"]))
+
+
+def test_list_growth_adds_valid_new_synapses_up_to_the_slots_and_repeats_for_a_seed() -> None:
+    """A low threshold grows synapses between active nodes, never twice, never past S, the same for a seed."""
+    brain, g = _rigl_list(slots=48, log_theta_grow=-12.0, log_prune_thresh=-50.0)
+    start = int(np.asarray(brain.synapse_list(g)["on"]).sum())
+    run1 = _level_steps(brain, g, jax.random.PRNGKey(5), 40, brain.config)
+    run2 = _level_steps(brain, g, jax.random.PRNGKey(5), 40, brain.config)
+    node = np.asarray(g["node_mask"]) > 0.5
+    node[brain.h_max :] = True
+    src_ok = np.concatenate([np.ones(brain.n_in, bool), node])
+    counts = []
+    for c in run1:
+        pairs = _active_pairs(brain, c)
+        assert len(np.unique(pairs)) == len(pairs) <= 48
+        assert node[pairs // brain.n_nodes].all() and src_ok[pairs % brain.n_nodes].all()
+        assert np.all(np.asarray(c["syn_level"])[~np.asarray(c["syn_on"])] == 0)
+        counts.append(len(pairs))
+    assert counts[-1] == 48 > start  # grows until the list is full
+    for a, b in zip(run1, run2, strict=True):
+        np.testing.assert_array_equal(_active_pairs(brain, a), _active_pairs(brain, b))
+        np.testing.assert_array_equal(np.asarray(a["syn_level"]), np.asarray(b["syn_level"]))
+
+
+def test_list_pruning_removes_weak_synapses_and_frees_their_entries() -> None:
+    """A high prune threshold with 1 prune step removes every synapse, and the size cost falls to 0."""
+    from evolutionary_neural_networks.brains.growing import synapse_count
+
+    brain, g = _rigl_list(log_theta_grow=50.0, log_prune_thresh=5.0, log_prune_steps=0.0)
+    run = _level_steps(brain, g, jax.random.PRNGKey(5), 4, brain.config)
+    start = np.asarray(brain.synapse_list(g)["on"])
+    np.testing.assert_array_equal(np.asarray(run[0]["syn_on"]), start)  # nothing is pruned at birth
+    assert start.sum() > 12 and not np.asarray(run[1]["syn_on"]).any()
+    assert float(synapse_count(run[-1])) == 0.0
