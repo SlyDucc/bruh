@@ -585,6 +585,14 @@ class Arena:
         merged = {**template["params"], **(params or {})}
         return {"type": jnp.int32(self.names.index(brain)), "params": merged}
 
+    def _prepare(self, genome: dict) -> dict:
+        """The run form of one genome: each brain with a `prepare` step builds it once, before the steps."""
+        params = dict(genome["params"])
+        for name, brain in self.net.brains.items():
+            if name in params and hasattr(brain, "prepare"):
+                params[name] = brain.prepare(params[name])
+        return {**genome, "params": params}
+
     def _run_one(self, genome, key):
         ws = self.world.initialize(key)
         a = ws.agent_states
@@ -593,7 +601,7 @@ class Arena:
         use_fast = self._step_fast is not None and bool(self.config.get("NO_BIRTHS", False))
         if use_fast:
             k = self.num_alive
-            active_genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (k, *jnp.shape(x))), genome)
+            active_genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (k, *jnp.shape(x))), self._prepare(genome))
             a = a.replace(alive=alive, energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0), genome_params=None)
             ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
 
@@ -646,6 +654,7 @@ class Arena:
         no_births = bool(self.config.get("NO_BIRTHS", False))
         if self._step_fast is not None and no_births:
             # Fast path: keep read-only group_genomes out of the scan carry and skip full-world diffs.
+            group_genomes = jax.vmap(self._prepare)(group_genomes)
             a = a.replace(alive=alive, energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0), genome_params=None)
             ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
 
@@ -731,6 +740,7 @@ class Arena:
         init_e = float(self.config["INITIAL_ENERGY"])
 
         def _one_two_gen(pair_genomes, key):
+            pair_genomes = jax.vmap(self._prepare)(pair_genomes)
             k_init, k_born = jax.random.split(key)
             ws = self.world.initialize(k_init)
             a = ws.agent_states

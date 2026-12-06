@@ -99,6 +99,13 @@ def parse_args(argv=None) -> argparse.Namespace:
         "--grow-no-lifetime-rigl)",
     )
     p.add_argument(
+        "--grow-synapse-slots",
+        type=int,
+        default=None,
+        help="growing brain: S > 0 keeps up to S synapses in a list instead of the full matrix (needs "
+        "--grow-synapse-levels)",
+    )
+    p.add_argument(
         "--grow-retina",
         action="store_true",
         default=False,
@@ -355,6 +362,7 @@ def main(argv=None) -> int:
         "GROW_STDP": True if args.grow_stdp else None,
         "GROW_LIFETIME_RIGL": False if args.grow_no_lifetime_rigl else None,
         "GROW_SYNAPSE_LEVELS": args.grow_synapse_levels,
+        "GROW_SYNAPSE_SLOTS": args.grow_synapse_slots,
         "GROW_RETINA": True if args.grow_retina else None,
         "GROW_PREDICTIVE": True if args.grow_predictive else None,
         "DEATH_PENALTY": args.death_penalty,

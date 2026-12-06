@@ -2307,3 +2307,66 @@ def test_level_units_are_capped_and_new_neurons_get_a_fresh_unit() -> None:
                          p_del_neuron=0.0, n_out=brain.n_out)  # fmt: skip
     new_h = np.flatnonzero(np.asarray(kid["node_mask"][: brain.h_max]) > 0.5)
     assert new_h.size == 1 and float(kid["log_unit"][new_h[0]]) == pytest.approx(np.log(UNIT_START))
+
+
+def _grown_level_genome(brain, seeds=range(10, 16)):
+    """A level genome with hidden neurons and recurrent connections, so the list covers every kind of edge."""
+    g = brain.init(jax.random.PRNGKey(1), brain.initialize_carry(jax.random.PRNGKey(0), (64,)), None)
+    for s in seeds:
+        g = mutate_growing(jax.random.PRNGKey(s), g, 0.05, p_add_conn=0.6, p_del_conn=0.0, p_add_neuron=0.8,
+                           p_del_neuron=0.0, n_out=brain.n_out)  # fmt: skip
+    return {**g, "log_eta": jnp.asarray(jnp.log(2.0), jnp.float32), "w0": g["w0"] * 20.0}
+
+
+def _list_to_dense(brain, syn, level):
+    dense = np.zeros((brain.m, brain.n_nodes), np.int32)
+    on = np.asarray(syn["on"])
+    dense[np.asarray(syn["dst"])[on], np.asarray(syn["src"])[on]] = np.asarray(level).astype(np.int32)[on]
+    return dense
+
+
+@pytest.mark.parametrize("extra", [{}, {"GROW_HORMONES": 2, "GROW_STDP": True}])
+@pytest.mark.parametrize("prepared", [True, False])
+def test_synapse_list_brain_matches_the_full_matrix_level_brain(extra, prepared) -> None:
+    """The list brain draws the same seeded numbers as the full matrix, so its levels and states match step by step."""
+    from evolutionary_neural_networks.brains.growing import synapse_count
+
+    cfg_d, cfg_l = _level_cfg(**extra), _level_cfg(GROW_SYNAPSE_SLOTS=64, **extra)
+    dense, lst = GrowingBrain(cfg_d), GrowingBrain(cfg_l)
+    g = _grown_level_genome(dense)
+    if extra:
+        # Zero-init hormone and STDP genes would do nothing, so give them small random values.
+        keys = [k for k in g if k.startswith("hormone_") or k == "stdp_f"]
+        g = {**g, **{k: g[k] + 0.3 * jax.random.normal(jax.random.PRNGKey(i), g[k].shape) for i, k in enumerate(keys)}}
+    syn = lst.synapse_list(g)
+    assert 12 < int(syn["on"].sum()) < 64 and int((np.asarray(g["node_mask"][: dense.h_max]) > 0.5).sum()) >= 2
+    gl = lst.prepare(g) if prepared else g
+    c0_l = lst.initialize_carry(jax.random.PRNGKey(5), (64,))
+    assert set(c0_l) >= {"syn_level", "syn_e"} and not {"level", "e", "conn_mask"} & set(c0_l)
+    run_d = _level_steps(dense, g, jax.random.PRNGKey(5), 15, cfg_d)
+    run_l = _level_steps(lst, gl, jax.random.PRNGKey(5), 15, cfg_l)
+    for cd, cl in zip(run_d, run_l, strict=True):
+        np.testing.assert_array_equal(_list_to_dense(lst, syn, cl["syn_level"]), np.asarray(cd["level"]))
+        np.testing.assert_allclose(np.asarray(cl["state"]), np.asarray(cd["state"]), atol=1e-5)
+        assert float(synapse_count(cl)) == float(synapse_count(cd))
+    assert not np.array_equal(np.asarray(run_d[0]["level"]), np.asarray(run_d[-1]["level"]))
+
+
+def test_synapse_list_keeps_the_first_slots_in_slot_order() -> None:
+    """A genome with more connections than slots keeps the first ones by `dst * n_nodes + src`."""
+    brain = GrowingBrain(_level_cfg(GROW_SYNAPSE_SLOTS=5))
+    g = brain.init(jax.random.PRNGKey(1), brain.initialize_carry(jax.random.PRNGKey(0), (64,)), None)
+    syn = brain.synapse_list(g)
+    flat = np.flatnonzero(np.asarray(g["conn_mask"]).reshape(-1) > 0.5)[:5]
+    assert np.asarray(syn["on"]).all()
+    np.testing.assert_array_equal(np.asarray(syn["dst"]) * brain.n_nodes + np.asarray(syn["src"]), flat)
+    np.testing.assert_array_equal(
+        np.asarray(syn["level0"]), np.asarray(brain.genome_levels(g, g["conn_mask"])).reshape(-1)[flat]
+    )
+    roomy = GrowingBrain(_level_cfg(GROW_SYNAPSE_SLOTS=20)).synapse_list(g)
+    assert int(np.asarray(roomy["on"]).sum()) == 12 and not np.asarray(roomy["level0"])[12:].any()
+
+
+def test_synapse_slots_need_levels() -> None:
+    with pytest.raises(ValueError, match="GROW_SYNAPSE_SLOTS"):
+        GrowingBrain(_cfg(GROW_LIFETIME_RIGL=False, GROW_SYNAPSE_SLOTS=64))
