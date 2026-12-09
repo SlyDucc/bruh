@@ -1,0 +1,167 @@
+<!doctype html>
+<!-- Dev harness for world-editor slice 2: fake replay host + stubbed branch API (no server
+     runs, no JAX). Serve the web/ folder statically and open this file. ?apply=1 also
+     runs the apply flow after the scripted edits queue. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor slice-2 harness</title>
+<script>
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme") === "dark") document.documentElement.dataset.theme = "dark";
+  if (q.get("theme") === "light") document.documentElement.dataset.theme = "light";
+</script>
+<link rel="stylesheet" href="../../css/tokens.css">
+<link rel="stylesheet" href="../../css/dashboard.css">
+</head>
+<body>
+<main style="max-width:1100px;margin:16px auto;padding:0 12px">
+  <h3>Arena replay (slice-2 harness)</h3>
+  <div id="host"></div>
+  <div id="compare"></div>
+  <pre id="log"></pre>
+  <pre id="calls"></pre>
+  <div id="toast" class="toast"></div>
+</main>
+<script type="module">
+import { createSlice2Tools } from "./tools2.js";
+import { openBranchCompare } from "../compare-branch.js";
+
+const log = (m) => { document.getElementById("log").textContent += m + "\n"; };
+window.addEventListener("error", (e) => log("ERROR " + e.message));
+
+function fakeReplay() {
+  const steps = 20, agents = 4, W = 32, H = 32;
+  const positions = [], alive = [], energy = [], foodEaten = [], predators = [];
+  const food = [];
+  for (let t = 0; t < steps; t++) {
+    positions.push([[4 + t * 0.4, 6], [20, 8 + t * 0.3], [10, 22], [26, 26]]);
+    alive.push([true, true, t < 15, true]);
+    energy.push([40, 35, 30, 25]);
+    foodEaten.push([t * 2, t, t < 15 ? t : 15, 0]);
+    predators.push([[24, 4 + t * 0.2]]);
+    const row = new Array(W * H).fill(0);
+    row[3 * H + 3] = 30; row[4 * H + 3] = 15; row[15 * H + 15] = 40;
+    food.push(row);
+  }
+  return {
+    steps, agents, mapW: W, mapH: H, scout: 0,
+    meta: {
+      seed: 7,
+      flags: { FOOD_CUES: true, FOOD_PATCHES: 2, PREDATORS: true },
+      rules: { FOOD_CUE_POLARITY: 1, FOOD_SPAWN_PER_STEP: 0.05, HEAR_RANGE: 4, MESSAGE_COST: 0.1 },
+      patch_centers: [[8, 8], [22, 18]],
+      modified_rules: false,
+    },
+    arrays: { positions, alive, energy, foodEaten, predators, food },
+  };
+}
+
+const canvas = document.createElement("canvas");
+canvas.id = "replayMap";
+canvas.width = 640;
+canvas.height = 640;
+document.getElementById("host").appendChild(canvas);
+const replay = fakeReplay();
+let step = 7;
+{ // stand-in map frame at the current step
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#f4f4f4"; ctx.fillRect(0, 0, 640, 640);
+  ctx.fillStyle = "#2456c8";
+  for (const [x, y] of [[3, 3], [4, 3], [15, 15], [28, 5]]) ctx.fillRect(x * 20, y * 20, 20, 20);
+  const cols = ["#2456c8", "#c25e12", "#1e8e4f", "#8e5bd8"];
+  replay.arrays.positions[step].forEach((p, a) => {
+    ctx.fillStyle = cols[a];
+    ctx.beginPath(); ctx.arc(p[0] * 20, p[1] * 20, 7, 0, 2 * Math.PI); ctx.fill();
+  });
+  ctx.fillStyle = "#c92a2a";
+  ctx.beginPath();
+  ctx.moveTo(24 * 20, 3 * 20); ctx.lineTo(25 * 20, 5 * 20); ctx.lineTo(23 * 20, 5 * 20); ctx.closePath(); ctx.fill();
+}
+
+const calls = [];
+const stubApi = async (path, body) => {
+  calls.push({ path, body: body || null });
+  document.getElementById("calls").textContent = JSON.stringify(calls, null, 1);
+  if (path.includes("/control")) {
+    return { id: "b7-s7-applied", state: {
+      id: "b7-s7-applied", parent: "fake-r0-s7.npz", start_step: 7, seed: 7, edits: [], modified_rules: true,
+    } };
+  }
+  if (path.endsWith("/branch")) return { id: "b7-s7-first" };
+  if (path.endsWith("/branches")) return { id: "arena-s7-empty" };
+  if (path.endsWith("/maps")) return { name: (body && body.name) || "my-map" };
+  return { meta: {}, arrays: {} };
+};
+
+const branchRecord = { id: "b7-s7-applied", modified_rules: true, edits: [{ kind: "water", step: 7 }] };
+const tools = createSlice2Tools({
+  canvas,
+  container: null,
+  getReplay: () => replay,
+  getStep: () => step,
+  pause: () => { log("pause called"); },
+  runName: "fake-run",
+  replayName: () => "fake-r0-s7.npz",
+  getSeed: () => 7,
+  getBranchId: () => "",
+  getBranchRecord: () => branchRecord,
+  getSavedMaps: () => ["starter-meadow"],
+  api: stubApi,
+  onBranchCreated: (r) => log("branch created " + JSON.stringify(r)),
+  onMapSaved: (r) => log("map saved " + JSON.stringify(r)),
+});
+window.__tools2 = tools;
+
+const branchPayload = fakeReplay();
+branchPayload.arrays.foodEaten = branchPayload.arrays.foodEaten.map((row) => row.map((v) => v * 2));
+branchPayload.meta = { ...branchPayload.meta, modified_rules: true };
+openBranchCompare(document.getElementById("compare"), {
+  parent: replay, branch: branchPayload, branchRecord,
+  loadParent: () => log("load parent in replay view"),
+  loadBranch: () => log("load branch in replay view"),
+});
+
+function pointer(type, cellX, cellY) {
+  const ov = document.querySelector(".editor2-preview");
+  const rect = ov.getBoundingClientRect();
+  const clientX = rect.left + ((cellX + 0.5) / replay.mapW) * rect.width;
+  const clientY = rect.top + ((cellY + 0.5) / replay.mapH) * rect.height;
+  const opts = { clientX, clientY, button: 0, bubbles: true, pointerId: 1 };
+  ov.dispatchEvent(new PointerEvent(type, { ...opts, buttons: type === "pointerup" ? 0 : 1 }));
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  await wait(200);
+  tools.setTool("water");
+  pointer("pointerdown", 12, 12);
+  pointer("pointermove", 13, 12);
+  pointer("pointerup", 13, 12);
+  tools.setTool("poison");
+  pointer("pointerdown", 18, 10);
+  pointer("pointerup", 18, 10);
+  tools.setTool("patch");
+  pointer("pointerdown", 9, 9);
+  pointer("pointerup", 9, 9);
+  tools.setTool("predator");
+  pointer("pointerdown", 24, 5);
+  pointer("pointerup", 24, 5);
+  const hear = document.querySelector("[data-rule-key='HEAR_RANGE']");
+  if (hear) hear.value = "6";
+  const queueRulesBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Queue rules edit");
+  if (queueRulesBtn) queueRulesBtn.click();
+  log("tool=" + tools.getTool());
+  log("queue=" + JSON.stringify(tools.getEdits()));
+  if (new URLSearchParams(location.search).get("apply") === "1") {
+    await tools.applyEdits();
+    await tools.startNewArena();
+    log("applied queue=" + JSON.stringify(tools.getEdits()));
+    log("calls=" + JSON.stringify(calls));
+  }
+  window.__ready = true;
+})();
+</script>
+</body>
+</html>
