@@ -1,7 +1,7 @@
-"""The trainer's command-line options as a form schema, and form values back to a command line.
+"""A program's command-line options as a form schema, and form values back to a command line.
 
-The schema comes from the trainer's own argparse parser, so a new trainer option shows up in the
-dashboard without a change here. Nothing here imports JAX.
+The schema comes from the program's own argparse parser, so a new option shows up in the dashboard without
+a change here. `TRAIN` is the trainer's; another program gets its own OptionSchema. Nothing here imports JAX.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import math
 import pathlib
+from collections.abc import Callable
 
 # Options the dashboard sets itself, or that make no sense in a form.
 HIDDEN = {"help", "log_dir"}
@@ -26,42 +27,18 @@ MEM_FRACTION = {
 TYPES = {int: "int", float: "float", str: "str"}
 
 
-def _parser() -> argparse.ArgumentParser:
+def _train_parser() -> argparse.ArgumentParser:
     from evolutionary_neural_networks.train.__main__ import build_parser
 
     return build_parser()
 
 
-def _group(key: str) -> str:
+def _train_group(key: str, run_keys: tuple[str, ...]) -> str:
     if key.startswith("bench_"):
         return "Benchmark"
-    if key in RUN_KEYS:
+    if key in run_keys:
         return "Run"
     return "World"
-
-
-def schema() -> list[dict]:
-    """One entry per form field: key, flag, type (int, float, str, bool), default, help, choices, group."""
-    fields = []
-    for action in _parser()._actions:
-        if action.dest in HIDDEN or not action.option_strings:
-            continue
-        if isinstance(action, argparse._StoreTrueAction):
-            kind = "bool"
-        else:
-            kind = TYPES.get(action.type, "str")
-        fields.append(
-            {
-                "key": action.dest,
-                "flag": action.option_strings[-1],
-                "type": kind,
-                "default": action.default,
-                "help": action.help or "",
-                "choices": list(action.choices) if action.choices else None,
-                "group": _group(action.dest),
-            }
-        )
-    return fields + [MEM_FRACTION]
 
 
 def _coerce(field: dict, value):
@@ -90,40 +67,88 @@ def _coerce(field: dict, value):
     return value
 
 
-def clean(options: dict, project: pathlib.Path) -> dict:
-    """Checked and typed option values (unknown keys and empty values are errors or dropped)."""
-    fields = {f["key"]: f for f in schema()}
-    unknown = set(options) - set(fields)
-    if unknown:
-        raise ValueError(f"unknown options: {sorted(unknown)}")
-    out = {}
-    for key, value in options.items():
-        value = _coerce(fields[key], value)
-        if value is not None:
-            out[key] = value
-    if "mem_fraction" in out and not 0.05 <= out["mem_fraction"] <= 0.95:
-        raise ValueError("mem_fraction must be from 0.05 to 0.95")
-    for key in ("steps", "chunk", "snapshot_every"):
-        if key in out and out[key] < 1:
-            raise ValueError(f"{key} must be at least 1")
-    if "load" in out:
-        path = (project / out["load"]).resolve()
-        if not path.is_relative_to(project.resolve()) or not path.is_file():
-            raise ValueError(f"load: no snapshot file {out['load']!r} in the project")
-    return out
+class OptionSchema:
+    """The form fields of one program: from its parser, minus `hidden` keys, plus the non-flag `extras` fields.
+
+    group_fn(key, run_keys) names the form group of an option.
+    """
+
+    def __init__(
+        self,
+        build_parser: Callable[[], argparse.ArgumentParser],
+        hidden: set[str],
+        run_keys: tuple[str, ...],
+        group_fn: Callable[[str, tuple[str, ...]], str],
+        extras: list[dict],
+    ):
+        self.build_parser = build_parser
+        self.hidden = hidden
+        self.run_keys = run_keys
+        self.group_fn = group_fn
+        self.extras = extras
+
+    def schema(self) -> list[dict]:
+        """One entry per form field: key, flag, type (int, float, str, bool), default, help, choices, group."""
+        fields = []
+        for action in self.build_parser()._actions:
+            if action.dest in self.hidden or not action.option_strings:
+                continue
+            if isinstance(action, argparse._StoreTrueAction):
+                kind = "bool"
+            else:
+                kind = TYPES.get(action.type, "str")
+            fields.append(
+                {
+                    "key": action.dest,
+                    "flag": action.option_strings[-1],
+                    "type": kind,
+                    "default": action.default,
+                    "help": action.help or "",
+                    "choices": list(action.choices) if action.choices else None,
+                    "group": self.group_fn(action.dest, self.run_keys),
+                }
+            )
+        return fields + self.extras
+
+    def clean(self, options: dict, project: pathlib.Path) -> dict:
+        """Checked and typed option values (unknown keys and empty values are errors or dropped)."""
+        fields = {f["key"]: f for f in self.schema()}
+        unknown = set(options) - set(fields)
+        if unknown:
+            raise ValueError(f"unknown options: {sorted(unknown)}")
+        out = {}
+        for key, value in options.items():
+            value = _coerce(fields[key], value)
+            if value is not None:
+                out[key] = value
+        if "mem_fraction" in out and not 0.05 <= out["mem_fraction"] <= 0.95:
+            raise ValueError("mem_fraction must be from 0.05 to 0.95")
+        for key in ("steps", "chunk", "snapshot_every"):
+            if key in out and out[key] < 1:
+                raise ValueError(f"{key} must be at least 1")
+        if "load" in out:
+            path = (project / out["load"]).resolve()
+            if not path.is_relative_to(project.resolve()) or not path.is_file():
+                raise ValueError(f"load: no snapshot file {out['load']!r} in the project")
+        return out
+
+    def to_argv(self, options: dict) -> list[str]:
+        """Trainer flags for cleaned options (mem_fraction is not a flag)."""
+        fields = {f["key"]: f for f in self.schema()}
+        argv = []
+        for key, value in options.items():
+            field = fields[key]
+            if field["flag"] is None:
+                continue
+            if field["type"] == "bool":
+                if value:
+                    argv.append(field["flag"])
+            else:
+                argv += [field["flag"], str(value)]
+        return argv
 
 
-def to_argv(options: dict) -> list[str]:
-    """Trainer flags for cleaned options (mem_fraction is not a flag)."""
-    fields = {f["key"]: f for f in schema()}
-    argv = []
-    for key, value in options.items():
-        field = fields[key]
-        if field["flag"] is None:
-            continue
-        if field["type"] == "bool":
-            if value:
-                argv.append(field["flag"])
-        else:
-            argv += [field["flag"], str(value)]
-    return argv
+TRAIN = OptionSchema(_train_parser, HIDDEN, RUN_KEYS, _train_group, [MEM_FRACTION])
+schema = TRAIN.schema
+clean = TRAIN.clean
+to_argv = TRAIN.to_argv

@@ -102,3 +102,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 ## 2026-12-08
 
 - Wrote the [architecture overview](explanation/architecture-overview.md): the main parts, the growing brain and its optional modules, the other brains, and the two evolution modes.
+- Added ADR `0007`: the experiment dashboard is now small modules around a registry of run kinds, a route table, and native ES modules on the page.

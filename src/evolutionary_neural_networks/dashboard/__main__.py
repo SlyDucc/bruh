@@ -12,8 +12,9 @@ import argparse
 import pathlib
 import sys
 
+from evolutionary_neural_networks.dashboard.experiments import Experiments
+from evolutionary_neural_networks.dashboard.runs import Runs
 from evolutionary_neural_networks.dashboard.server import DashboardServer
-from evolutionary_neural_networks.dashboard.store import Experiments, Runs
 from evolutionary_neural_networks.dashboard.viewer_proc import ViewerProcess
 
 

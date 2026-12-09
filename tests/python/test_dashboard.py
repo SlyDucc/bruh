@@ -17,8 +17,10 @@ import urllib.request
 import pytest
 
 from evolutionary_neural_networks.dashboard import options as opts
+from evolutionary_neural_networks.dashboard import server as server_module
+from evolutionary_neural_networks.dashboard.experiments import Experiments
+from evolutionary_neural_networks.dashboard.runs import Runs
 from evolutionary_neural_networks.dashboard.server import DashboardServer
-from evolutionary_neural_networks.dashboard.store import Experiments, Runs
 
 FAKE_TRAINER = """#!{python}
 import json, os, pathlib, signal, sys, time
@@ -223,7 +225,7 @@ def test_status_from_rows_exit_codes_and_processes(project) -> None:
 
 
 def test_trainer_alive_rejects_reused_pids(project) -> None:
-    from evolutionary_neural_networks.dashboard.store import trainer_alive
+    from evolutionary_neural_networks.dashboard.kinds.train import trainer_alive
 
     runs = Runs(project / "runs", project, python=str(project / "fake-python"))
     name = runs.start("x", {"steps": 100})
@@ -385,6 +387,46 @@ def test_api_without_a_viewer(project) -> None:
     try:
         assert _request(port, "/api/viewer") == (200, None)
         assert _request(port, "/api/viewer/start", {"snapshot": "runs/x.pkl"})[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _get_raw(port, path):
+    """GET without letting the client tidy the path: (status, content type, body)."""
+    import http.client
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}"})
+        r = conn.getresponse()
+        return r.status, r.getheader("Content-Type"), r.read()
+    finally:
+        conn.close()
+
+
+def test_static_files_are_served_from_the_static_dir_only(project, tmp_path, monkeypatch) -> None:
+    static = tmp_path / "static"
+    (static / "js" / "kinds").mkdir(parents=True)
+    (static / "css").mkdir()
+    (static / "index.html").write_text("<title>t</title>")
+    (static / "css" / "a.css").write_text("body {}")
+    (static / "js" / "kinds" / "train.js").write_text("export const x = 1;")
+    (static / "notes.txt").write_text("secret")
+    monkeypatch.setattr(server_module, "STATIC_DIR", static)
+    server = DashboardServer(("127.0.0.1", 0), project, Runs(project / "runs", project), Experiments(project / "e"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        assert _get_raw(port, "/")[::2] == (200, b"<title>t</title>")
+        assert _get_raw(port, "/index.html")[0] == 200
+        assert _get_raw(port, "/css/a.css")[:2] == (200, "text/css; charset=utf-8")
+        status, content_type, body = _get_raw(port, "/js/kinds/train.js")
+        assert (status, content_type, body) == (200, "text/javascript; charset=utf-8", b"export const x = 1;")
+        for bad in ("/notes.txt", "/js", "/js/nope.js", "/../server.py", "/%2e%2e/server.py", "/js/../../server.py"):
+            assert _get_raw(port, bad)[0] == 404, bad
+        assert _get_raw(port, "/api/nope")[0] == 404
+        assert _request(port, "/css/a.css", host="evil.example")[0] == 403
     finally:
         server.shutdown()
         server.server_close()

@@ -1,0 +1,183 @@
+"""The dashboard's HTTP API as a route table. Handlers are small functions (server, params, query, body) -> JSON.
+
+    GET  /                                  the page (and the other files in static/; see server.py)
+    GET  /api/options                       the trainer's options as form fields
+    GET  /api/experiments                   saved experiments
+    POST /api/experiments/save              {"name", "description", "options", "old_name"?}
+    POST /api/experiments/delete            {"name"}
+    GET  /api/runs                          run summaries, newest first
+    GET  /api/gpu                           GPU memory and load (nvidia-smi), or null
+    GET  /api/runs/<run>                    run details (launches, config, snapshots)
+    GET  /api/runs/<run>/metrics?since=S    metrics rows with step > S
+    GET  /api/runs/<run>/bench              food-v1 rows (the learning curve)
+    GET  /api/runs/<run>/log?lines=N        the end of train.log
+    POST /api/runs/start                    {"experiment"?, "options", "name"?}
+    POST /api/runs/<run>/stop               {}
+    POST /api/runs/<run>/resume             {"steps"}
+    POST /api/runs/<run>/notes              {"notes"}
+    GET  /api/viewer                        the world viewer: snapshot, port, alive, ready
+    POST /api/viewer/start                  {"snapshot", "rank"?, "seed"?}: show this snapshot, or the arena of
+                                            a genome file (.npz) (stops the previous viewer)
+    POST /api/viewer/stop                   {}
+
+A pattern segment {name} matches any one path segment (given to the handler in `params`); a last segment * matches
+the rest. A handler raises KeyError (404), ValueError (400) or OSError (500); the server maps them.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable
+
+from evolutionary_neural_networks.dashboard import options as opts
+from evolutionary_neural_networks.dashboard.gpu import gpu_status
+
+
+@dataclasses.dataclass(frozen=True)
+class Route:
+    method: str
+    pattern: str
+    handler: Callable  # (server, params: dict, query: dict, body: dict | None) -> JSON-able
+
+    def match(self, method: str, parts: list[str]) -> dict | None:
+        """The path parameters if this route handles the request, else None."""
+        if method != self.method:
+            return None
+        pattern = [p for p in self.pattern.split("/") if p]
+        rest = bool(pattern) and pattern[-1] == "*"
+        if rest:
+            pattern.pop()
+        if len(parts) < len(pattern) or (len(parts) > len(pattern) and not rest):
+            return None
+        params = {}
+        for want, got in zip(pattern, parts, strict=False):
+            if want.startswith("{") and want.endswith("}"):
+                params[want[1:-1]] = got
+            elif want != got:
+                return None
+        return params
+
+
+# ----- GET -----
+
+
+def _options(server, params, query, body):
+    return opts.schema()
+
+
+def _experiments(server, params, query, body):
+    return server.experiments.list()
+
+
+def _runs(server, params, query, body):
+    return server.runs.list()
+
+
+def _gpu(server, params, query, body):
+    return gpu_status()
+
+
+def _viewer(server, params, query, body):
+    return server.viewer.status() if server.viewer else None
+
+
+def _run_detail(server, params, query, body):
+    return server.runs.detail(params["run"])
+
+
+def _run_metrics(server, params, query, body):
+    return server.runs.metrics(params["run"], float(query.get("since", ["-1"])[0]))
+
+
+def _run_bench(server, params, query, body):
+    return server.runs.bench(params["run"])
+
+
+def _run_log(server, params, query, body):
+    lines = max(1, min(2000, int(query.get("lines", ["200"])[0])))
+    return {"log": server.runs.log(params["run"], lines)}
+
+
+# ----- POST -----
+
+
+def _experiment_save(server, params, query, body):
+    return server.experiments.save(
+        body.get("name"), body.get("description", ""), body.get("options", {}), server.project, body.get("old_name")
+    )
+
+
+def _experiment_delete(server, params, query, body):
+    server.experiments.delete(body.get("name"))
+    return {"ok": True}
+
+
+def _need_viewer(server) -> None:
+    if server.viewer is None:
+        raise ValueError("this dashboard has no world viewer")
+
+
+def _viewer_start(server, params, query, body):
+    _need_viewer(server)
+    return server.viewer.start(body.get("snapshot"), body.get("rank"), body.get("seed"))
+
+
+def _viewer_stop(server, params, query, body):
+    _need_viewer(server)
+    server.viewer.stop()
+    return {"ok": True}
+
+
+def _viewer_other(server, params, query, body):
+    _need_viewer(server)
+    raise KeyError("api/viewer")
+
+
+def _run_start(server, params, query, body):
+    return {"run": server.runs.start(body.get("experiment"), body.get("options", {}), body.get("name"))}
+
+
+def _run_stop(server, params, query, body):
+    server.runs.stop(params["run"])
+    return {"ok": True}
+
+
+def _run_resume(server, params, query, body):
+    server.runs.resume(params["run"], body.get("steps"))
+    return {"ok": True}
+
+
+def _run_notes(server, params, query, body):
+    server.runs.set_notes(params["run"], body.get("notes", ""))
+    return {"ok": True}
+
+
+ROUTES = (
+    Route("GET", "/api/options", _options),
+    Route("GET", "/api/experiments", _experiments),
+    Route("GET", "/api/runs", _runs),
+    Route("GET", "/api/gpu", _gpu),
+    Route("GET", "/api/viewer", _viewer),
+    Route("GET", "/api/runs/{run}", _run_detail),
+    Route("GET", "/api/runs/{run}/metrics", _run_metrics),
+    Route("GET", "/api/runs/{run}/bench", _run_bench),
+    Route("GET", "/api/runs/{run}/log", _run_log),
+    Route("POST", "/api/experiments/save", _experiment_save),
+    Route("POST", "/api/experiments/delete", _experiment_delete),
+    Route("POST", "/api/viewer/start", _viewer_start),
+    Route("POST", "/api/viewer/stop", _viewer_stop),
+    Route("POST", "/api/viewer/*", _viewer_other),
+    Route("POST", "/api/runs/start", _run_start),
+    Route("POST", "/api/runs/{run}/stop", _run_stop),
+    Route("POST", "/api/runs/{run}/resume", _run_resume),
+    Route("POST", "/api/runs/{run}/notes", _run_notes),
+)
+
+
+def match(method: str, parts: list[str]) -> tuple[Callable, dict] | None:
+    """The handler and path parameters for a request, or None."""
+    for route in ROUTES:
+        params = route.match(method, parts)
+        if params is not None:
+            return route.handler, params
+    return None
