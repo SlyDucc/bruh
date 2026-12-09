@@ -23,3 +23,4 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 | `0005` | Biologically grounded cooperative ecosystem | Draft | [Biologically grounded cooperative ecosystem](0005-cooperative-ecosystem-design.md) |
 | `0006` | Evolved unlabeled artificial hormones | Draft | [Evolved unlabeled artificial hormones](0006-evolved-artificial-hormones.md) |
 | `0007` | Dashboard module architecture | Accepted | [Dashboard module architecture](0007-dashboard-module-architecture.md) |
+| `0008` | Dashboard visual design, run visualization, and manual interaction | Proposed | [Dashboard visual design, run visualization, and manual interaction](0008-dashboard-visual-design-and-interaction.md) |

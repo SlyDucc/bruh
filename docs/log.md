@@ -107,3 +107,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 ## 2026-12-09
 
 - Added [How to run on a vast.ai box](how-to/run-on-vast-ai.md), with `scripts/pack_remote.sh`, `scripts/setup_remote.sh`, and the pinned `requirements-gpu.txt`.
+- Added proposed ADR `0008`: a new visual design for the dashboard, run summary tiles, SVG charts with hover, an arena replay view with messages and brain activity, and manual run and arena controls.
