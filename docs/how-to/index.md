@@ -13,3 +13,4 @@ Use these guides when you know your goal and need the shortest correct path.
 | Measure agent performance | Read run metrics, save a population, and run the food-v1 benchmark | [How to measure agent performance](measure-agent-performance.md) |
 | Run an evolution | Run evolution without the viewer, read the learning curve, and continue a run | [How to run an evolution](run-an-evolution.md) |
 | Use the experiment dashboard | Edit experiments, start and stop runs, and compare learning curves in a browser | [How to use the experiment dashboard](use-the-experiment-dashboard.md) |
+| Run on a vast.ai box | Pack the code, set it up on a rented GPU, and copy the results back | [How to run on a vast.ai box](run-on-vast-ai.md) |

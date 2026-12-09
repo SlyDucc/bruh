@@ -103,3 +103,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 - Wrote the [architecture overview](explanation/architecture-overview.md): the main parts, the growing brain and its optional modules, the other brains, and the two evolution modes.
 - Added ADR `0007`: the experiment dashboard is now small modules around a registry of run kinds, a route table, and native ES modules on the page.
+
+## 2026-12-09
+
+- Added [How to run on a vast.ai box](how-to/run-on-vast-ai.md), with `scripts/pack_remote.sh`, `scripts/setup_remote.sh`, and the pinned `requirements-gpu.txt`.

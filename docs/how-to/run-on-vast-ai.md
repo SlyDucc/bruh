@@ -1,0 +1,78 @@
+---
+type: How-To
+title: "How to run on a vast.ai box"
+description: "Shows how to pack the code, set it up on a rented vast.ai GPU, run an evolution there, and copy the results back."
+status: active
+tags:
+  - training
+  - remote
+  - gpu
+generated:
+  by: human+agent
+  at: "2026-12-09T00:00:00Z"
+stale_after: "2027-06-09"
+---
+
+# How to run on a vast.ai box
+
+Use this guide to run a long evolution on a rented GPU.
+The pack script puts the committed code in one file. The box does not need access to the private GitHub repository.
+
+## Prerequisites
+
+- A vast.ai account with credit, and your public SSH key in the account settings.
+- Commit the changes that you want to run. The pack script packs only `HEAD`.
+
+## Steps
+
+1. Pack the code. To continue a run on the box, add its run folder:
+
+   ```bash
+   scripts/pack_remote.sh runs/es-grow-recruit-v1-dense-s0
+   ```
+
+2. On vast.ai, rent a box with an image that has CUDA 12, for example the PyTorch or CUDA template.
+   Choose 40 GB of disk or more.
+3. Copy the SSH port and address from the **Instances** page.
+4. Copy the file to the box. Use your port, address, and commit:
+
+   ```bash
+   scp -P <port> dist/enn-<commit>.tar.gz root@<address>:~
+   ```
+
+5. Log in, unpack the file, and run the setup script:
+
+   ```bash
+   ssh -p <port> root@<address>
+   tar xzf enn-<commit>.tar.gz && cd enn
+   scripts/setup_remote.sh
+   ```
+
+6. Make sure that the last line of the setup shows a `CudaDevice`, not only a `CpuDevice`.
+7. Start the run in `tmux`, so that it continues when the SSH connection stops:
+
+   ```bash
+   tmux new -s run
+   .venv/bin/python -m evolutionary_neural_networks.es --brain growing --benchmark recruit-v1 --out runs/<name>
+   ```
+
+   To leave the run, push Ctrl+B, then D. To go back to it, run `tmux attach -t run`.
+8. Copy the results to your computer:
+
+   ```bash
+   rsync -avz -e "ssh -p <port>" root@<address>:~/enn/runs/<name> runs/
+   ```
+
+9. Destroy the box on the vast.ai **Instances** page. A stopped box continues to cost money for its disk.
+
+To see the experiment dashboard of the box in your browser, forward its port, then open http://localhost:8090:
+
+```bash
+ssh -p <port> -L 8090:localhost:8090 root@<address>
+```
+
+## Troubleshooting
+
+- **The setup shows only `CpuDevice`:** the NVIDIA driver of the box is too old for CUDA 12. Rent a box with a newer driver.
+- **The setup cannot clone JaxLife:** the box has no internet access to `github.com`. Rent a different box.
+- **The pack script shows a warning about uncommitted changes:** commit the changes and pack again.

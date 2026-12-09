@@ -1,0 +1,9 @@
+# Pinned GPU dependencies for a remote box (scripts/setup_remote.sh). The versions match the local working venv.
+jax[cuda12]==0.12.1
+flax==0.12.12
+numpy==2.5.5
+optax==0.2.9
+wandb==0.31.2
+mediapy==1.2.7
+tqdm==4.70.1
+pygame==2.6.1
