@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from evolutionary_neural_networks.dashboard import routes
 from evolutionary_neural_networks.dashboard.experiments import Experiments
+from evolutionary_neural_networks.dashboard.replays import RawBody
 from evolutionary_neural_networks.dashboard.runs import Runs
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parents[1] / "web"  # the one frontend folder (ADR 0009)
@@ -35,7 +36,13 @@ class DashboardServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, address: tuple[str, int], project: pathlib.Path, runs: Runs, experiments: Experiments, viewer=None
+        self,
+        address: tuple[str, int],
+        project: pathlib.Path,
+        runs: Runs,
+        experiments: Experiments,
+        viewer=None,
+        replays=None,
     ):
         if address[0] not in LOOPBACK:
             raise ValueError("the dashboard starts processes and has no login, so it serves only localhost")
@@ -44,6 +51,7 @@ class DashboardServer(ThreadingHTTPServer):
         self.runs = runs
         self.experiments = experiments
         self.viewer = viewer  # ViewerProcess, or None (no world view)
+        self.replays = replays  # ReplayJobs, or None (routes.py makes one on first use)
         port = self.server_address[1]
         self.allowed_hosts = {f"{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]")}
 
@@ -54,10 +62,14 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):  # noqa: A002 - signature from BaseHTTPRequestHandler
         pass
 
-    def _send(self, status: int, body: bytes = b"", content_type: str = "application/json") -> None:
+    def _send(
+        self, status: int, body: bytes = b"", content_type: str = "application/json", filename: str | None = None
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         if body:
@@ -105,7 +117,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "not found")
             return
         handler, params = found
-        self._json(handler(self.server, params, query, body))
+        result = handler(self.server, params, query, body)
+        if isinstance(result, RawBody):
+            self._send(HTTPStatus.OK, result.body, result.content_type, filename=result.filename)
+        elif isinstance(result, tuple):  # (status, JSON object), for a job that starts with 202
+            self._json(result[1], result[0])
+        else:
+            self._json(result)
 
     def _guarded(self, method: str, body: dict | None) -> None:
         try:

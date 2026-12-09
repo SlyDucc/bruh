@@ -1,0 +1,221 @@
+"""Replay recording (bench/replay.record_episode) and the dashboard replay routes (ADR 0008 section 5).
+
+The recorded episode must be the benchmark episode: its food total for the same genome and seed matches
+Arena scoring. Recording tests run on CPU with tiny maps.
+"""
+
+import json
+import os
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+os.environ.setdefault("JAX_PLATFORMS", "cpu")
+os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.3")
+
+import jax  # noqa: E402
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+pytest.importorskip("world.world", reason="JaxLife is not importable; run scripts/link_jaxlife.sh")
+
+from evolutionary_neural_networks import snapshot  # noqa: E402
+from evolutionary_neural_networks.bench.arena import Arena  # noqa: E402
+from evolutionary_neural_networks.bench.replay import record_episode  # noqa: E402
+from evolutionary_neural_networks.world.config import food_world_config  # noqa: E402
+
+
+def _config():
+    return food_world_config(num_agents=16, map_size=16)
+
+
+def _genome_file(tmp_path, brain, benchmark="food-v1", copies=3, run="es-run"):
+    """A genome file in tmp_path/<run>/genomes.npz whose rows are copies of one template genome."""
+    import jax.numpy as jnp
+
+    d = tmp_path / run
+    d.mkdir(parents=True, exist_ok=True)
+    arena = Arena(_config(), (brain,), steps=10, benchmark=benchmark)
+    template = arena.template(jax.random.PRNGKey(0))
+    params = template["params"][brain]
+    stacked = jax.tree.map(lambda x: jnp.stack([x] * copies), params)
+    rows = {"params": {brain: stacked}, "type": np.zeros(copies, np.int32)}
+    agents = [{"slot": i, "type": brain, "food": 0.0} for i in range(copies)]
+    path = snapshot.save_genomes(d / "genomes.npz", _config(), [brain], rows, agents, meta={"benchmark": benchmark})
+    return path, template, params
+
+
+def test_recorded_episode_matches_the_bench_score(tmp_path) -> None:
+    """The LSTM template genome eats on seed 1; the recording's food total is the benchmark food."""
+    path, template, params = _genome_file(tmp_path, "lstm")
+    rec = record_episode(path, rank=0, seed=1, steps=150)
+    assert rec.path == path.parent / "replays" / "genomes-r0-s1.npz" and rec.path.is_file()
+
+    arena = Arena(_config(), ("lstm",), steps=150, benchmark="food-v1")
+    res = arena.run([arena.genome("lstm", template, {"lstm": params})], seeds=[1], batch=1)
+    assert res.food[0] > 0  # the comparison below is not both-zero
+    np.testing.assert_allclose(rec.food_per_agent[0], res.food[0], rtol=1e-5)
+
+    z = np.load(rec.path)
+    assert z["positions"].shape == (150, 1, 2) and z["energy"].shape == (150, 1)
+    assert z["alive"].shape == (150, 1) and z["last_action"].shape == (150, 1, 11)
+    assert z["sent_msgs"].shape == (150, 1, 16) and z["heard_msgs"].shape == (150, 1, 16)
+    assert z["food_per_cell"].shape == (
+        150,
+        1024,
+    )  # the 32x32 arena map and z["predator_positions"].shape == (150, 0, 2)
+    assert z["brain_activity"].shape == (150, 1, rec.info["activity_width"])
+    np.testing.assert_allclose(z["food_eaten"].sum(), res.food[0], rtol=1e-5)
+    np.testing.assert_allclose(z["energy"][-1, 0], res.final_energy[0], rtol=1e-5)
+    assert int(z["alive"].sum()) == int(res.steps_alive[0])
+    info = json.loads(str(z["info"]))
+    assert info["benchmark"] == "food-v1" and info["seed"] == 1 and info["map"] == [32, 32]
+
+
+def test_predator_replay_matches_the_group_score(tmp_path) -> None:
+    """A clonal predator episode (4 agents, 3 predators) scores per agent like Arena.run_group."""
+    path, template, params = _genome_file(tmp_path, "growing", benchmark="pred-v1", copies=2)
+    rec = record_episode(path, rank=1, seed=3, steps=10)
+    assert rec.agents == 4 and rec.path.name == "genomes-r1-s3.npz"
+
+    arena = Arena(_config(), ("growing",), steps=10, benchmark="pred-v1")
+    genome = arena.genome("growing", template, {"growing": params})
+    expected = arena.run_group([[genome] * 4], seeds=[3], batch=1).food[0]
+    np.testing.assert_allclose(rec.food_per_agent, expected, rtol=1e-4, atol=1e-4)
+
+    z = np.load(rec.path)
+    assert z["predator_positions"].shape == (10, 3, 2)
+    assert z["positions"].shape == (10, 4, 2) and z["alive"].shape == (10, 4)
+    assert z["brain_activity"].shape[0] == 10 and z["brain_activity"].shape[2] > 0
+
+
+def test_activity_selected_only_flag(tmp_path) -> None:
+    """activity="selected" stores activity for the first slot with the requested rank only."""
+    path, _, _ = _genome_file(tmp_path, "lstm")
+    rec = record_episode(path, rank=2, seed=0, steps=5, activity="selected")
+    assert rec.activity_selected_only is True and rec.info["activity_agents"] == [0]
+    z = np.load(rec.path)
+    assert z["brain_activity"].shape == (5, 1, rec.info["activity_width"])
+    with pytest.raises(ValueError, match="activity"):
+        record_episode(path, rank=0, seed=0, steps=5, activity="everything")
+    with pytest.raises(ValueError, match="seed"):
+        record_episode(path, rank=0, seed=-1, steps=5)
+
+
+def test_gpu_free_memory_check() -> None:
+    from evolutionary_neural_networks.dashboard.replays import check_gpu_free
+
+    assert check_gpu_free(None) is None  # no GPU: the child runs on CPU
+    ok = {"name": "x", "memory_used_mb": 100, "memory_total_mb": 12_000, "utilization": 0}
+    assert check_gpu_free(ok) is ok
+    busy = {"name": "x", "memory_used_mb": 11_500, "memory_total_mb": 12_000, "utilization": 90}
+    with pytest.raises(ValueError, match="free GPU memory"):
+        check_gpu_free(busy)
+
+
+def _wait(cond, timeout=120.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_replay_jobs_one_at_a_time_and_http_routes(tmp_path) -> None:
+    import stat
+
+    from evolutionary_neural_networks.dashboard.experiments import Experiments
+    from evolutionary_neural_networks.dashboard.replays import ReplayJobs
+    from evolutionary_neural_networks.dashboard.runs import Runs
+    from evolutionary_neural_networks.dashboard.server import DashboardServer
+
+    (tmp_path / "pyproject.toml").write_text("")
+    (tmp_path / "runs").mkdir()
+    genome_path, _, _ = _genome_file(tmp_path, "lstm", run="es1")
+    # Move the genome file under the fake project runs/ (the helper made it in tmp_path/es1).
+    import shutil
+
+    (tmp_path / "runs" / "es1").mkdir(parents=True)
+    shutil.copy(genome_path, tmp_path / "runs" / "es1" / "genomes.npz")
+    (tmp_path / "runs" / "es1" / "config.json").write_text(json.dumps({"args": {"benchmark": "food-v1"}}))
+    (tmp_path / "runs" / "es1" / "log.jsonl").write_text('{"generation": 0, "sec": 1.0}\n')
+
+    slow = tmp_path / "slow-python"
+    slow.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n")
+    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
+    busy_jobs = ReplayJobs(tmp_path, tmp_path / "runs", python=str(slow), gpu_check=lambda: None)
+    job = busy_jobs.start("es1", "genomes.npz", rank=0, seed=0)
+    try:
+        with pytest.raises(ValueError, match="already"):
+            busy_jobs.start("es1", "genomes.npz", rank=0, seed=1)
+        with pytest.raises(ValueError, match="genome file"):
+            busy_jobs.start("es1", "nope.npz", rank=0, seed=0)
+        with pytest.raises(KeyError):
+            busy_jobs.start("no-run", "genomes.npz", rank=0, seed=0)
+    finally:
+        os.kill(job["pid"], 9)
+
+    jobs = ReplayJobs(tmp_path, tmp_path / "runs", gpu_check=lambda: None)
+    with pytest.raises(ValueError, match="rank"):
+        jobs.start("es1", "genomes.npz", rank=True, seed=0)
+
+    runs = Runs(tmp_path / "runs", tmp_path)
+    server = DashboardServer(("127.0.0.1", 0), tmp_path, runs, Experiments(tmp_path / "experiments"), replays=jobs)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    def request(path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data)
+        if body is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    try:
+        status, body = request("/api/runs/es1/replays", {"genome": "genomes.npz", "rank": 0, "seed": 1, "steps": 5})
+        assert status == 202, body
+        started = json.loads(body)
+        assert started["id"] and started["name"] == "genomes-r0-s1.npz" and started["status"] in ("queued", "running")
+        assert _wait(lambda: jobs.list("es1")["jobs"][-1]["status"] == "done"), jobs.list("es1")
+
+        listing = json.loads(request("/api/runs/es1/replays")[1])
+        assert [f["name"] for f in listing["files"]] == ["genomes-r0-s1.npz"]
+        assert listing["jobs"][-1]["status"] == "done"
+
+        status, body = request("/api/runs/es1/replays/genomes-r0-s1.npz")
+        assert status == 200 and body[:2] == b"PK"  # the .npz zip bytes
+        with np.load(tmp_path / "runs" / "es1" / "replays" / "genomes-r0-s1.npz") as z:
+            assert z["positions"].shape == (5, 1, 2)
+
+        status, body = request("/api/runs/es1/replays/genomes-r0-s1.npz/data")
+        assert status == 200
+        payload = json.loads(body)
+        assert payload["meta"] == {"steps": 5, "agents": 1, "map": [32, 32], "channels": 16}
+        arrays = payload["arrays"]
+        assert set(arrays) == {
+            "positions",
+            "energy",
+            "alive",
+            "actions",
+            "sent",
+            "heard",
+            "food",
+            "predators",
+            "activity",
+        }
+        assert len(arrays["positions"]) == 5 and len(arrays["positions"][0][0]) == 2
+        assert len(arrays["food"]) == 5 and len(arrays["food"][0]) == 1024
+        assert arrays["alive"][0] == [True]
+        assert arrays["positions"][0][0] == [round(v, 4) for v in arrays["positions"][0][0]]
+        assert request("/api/runs/es1/replays/nope.npz")[0] == 404
+        assert request("/api/runs/es1/replays", {"genome": "nope.npz"})[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()
