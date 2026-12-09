@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { state, stopPolling } from "./state.js";
 import { go } from "./router.js";
 import { renderSidebar, refreshLists } from "./sidebar.js";
+import { groupedBenchmarkOptions } from "./replay/editor/benchmark.js";
 
 // Groups show in this order first; any other group in the schema follows in the order it appears.
 const GROUP_ORDER = ["Run", "Search", "World", "Benchmark", "Growth"];
@@ -96,7 +97,12 @@ export function fieldInput(f, value, disabled = false) {
   const dis = disabled ? " disabled" : "";
   if (f.type === "bool") return `<input type="checkbox" id="${id}"${value ? " checked" : ""}${dis}>`;
   if (f.choices) {
-    return `<select id="${id}"${dis}><option value="">default (${esc(f.default)})</option>${f.choices.map((c) => `<option ${String(c) === String(shown) ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
+    // The benchmark field (the evolution search form's benchmark select) groups map:* choices
+    // under a "Map benchmarks" optgroup; every other choice field stays a flat option list.
+    const options = f.key === "benchmark"
+      ? groupedBenchmarkOptions(f.choices, shown)
+      : f.choices.map((c) => `<option ${String(c) === String(shown) ? "selected" : ""}>${esc(c)}</option>`).join("");
+    return `<select id="${id}"><option value="">default (${esc(f.default)})</option>${options}</select>`;
   }
   const type = f.type === "int" || f.type === "float" ? "number" : "text";
   const step = f.type === "float" ? "any" : "1";

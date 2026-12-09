@@ -8,6 +8,7 @@ import { bindViewerButtons } from "../viewer.js";
 import { notesCard, bindNotes } from "../notes.js";
 import { mountTiles } from "../tiles.js";
 import { replaySection, bindReplay, syncReplayGenomes } from "../replay/replay.js";
+import { mapHashOf } from "../replay/editor/benchmark.js";
 
 export const viewerHint = "Choose a genome file, a genome (0 = best) and a benchmark seed, and click Watch arena to see the agents in an episode.";
 export const compareNote = "Validation skill and food of the top genomes, by generation. Runs on different benchmarks are not comparable.";
@@ -157,7 +158,9 @@ export function update(d, rows, bench, log) {
   }
   if (d.time) line += ` · updated ${ago(d.time)}`;
   if (args.benchmark) line += ` · benchmark ${esc(args.benchmark)}`;
-  line += " · evolution search";
+  const mapHash = mapHashOf(d);
+  if (mapHash) line += ` · map hash ${esc(mapHash.slice(0, 12))}`;
+  line += " · evolution search (read only)";
   $("#runLine").innerHTML = line;
   $("#runProg").style.width = d.end ? `${Math.min(100, (100 * d.step) / d.end)}%` : "0";
 
@@ -214,6 +217,7 @@ export function update(d, rows, bench, log) {
   const src = d.config.source || {};
   $("#details").innerHTML = `<div class="kv">
     <div>Directory</div><div><code>runs/${esc(d.name)}</code></div>
+    ${mapHash ? `<div>Map hash</div><div><code>${esc(mapHash)}</code></div>` : ""}
     <div>Start</div><div>${esc(Object.entries(src).map(([k, v]) => `${k} ${v}`).join(", ") || "–")}</div>
     ${set.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</div>`).join("")}
   </div>`;

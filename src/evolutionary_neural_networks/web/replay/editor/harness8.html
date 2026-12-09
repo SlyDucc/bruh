@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Save as benchmark — step 8 harness</title>
+<script>
+  try {
+    var t = localStorage.getItem("enn-dashboard-theme");
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  } catch (e) { /* no saved theme: the system setting applies */ }
+</script>
+<link rel="stylesheet" href="../../css/tokens.css">
+<link rel="stylesheet" href="../../css/dashboard.css">
+</head>
+<body>
+<header>
+  <h1>Save as benchmark (harness)</h1>
+  <span class="gpu">step 8 frontend preview</span>
+  <button id="themeToggle" type="button" aria-pressed="false"
+    title="Theme follows your system setting">Dark mode</button>
+</header>
+<main>
+  <div class="card">
+    <h3>World editor — save as benchmark</h3>
+    <div id="benchPanel"></div>
+  </div>
+  <div class="card">
+    <h3>Evolution search form — benchmark field</h3>
+    <div class="fields">
+      <div class="field">
+        <label for="esBenchmark">benchmark</label>
+        <select id="esBenchmark"></select>
+      </div>
+    </div>
+    <p class="muted">Map benchmarks sit in their own group. The run view shows the short map hash
+      next to the benchmark name.</p>
+  </div>
+</main>
+<script type="module">
+import { groupedBenchmarkOptions, mountSaveAsBenchmark } from "./benchmark.js";
+import { initThemeToggle } from "../../theme.js";
+initThemeToggle();
+const BENCHMARKS = ["food-v1", "recruit-v1", "patch-v2", "map:hills-v1", "map:hills-v2", "map:river-v1"];
+const stubApi = async (path, body) => {
+  document.title = `${path} ${JSON.stringify(body)}`;
+  return { benchmark: "map:hills-v3", committed: false };
+};
+const panel = mountSaveAsBenchmark(document.getElementById("benchPanel"), {
+  benchmarks: BENCHMARKS,
+  name: "hills",
+  base: "food-v1",
+  rules: { FOOD_DECAY: 0.01 },
+  sourceMap: { run: "demo-run", map: "hills" },
+  apiFn: stubApi,
+});
+const select = document.getElementById("esBenchmark");
+select.innerHTML =
+  `<option value="">default (food-v1)</option>` + groupedBenchmarkOptions(BENCHMARKS, "map:hills-v2");
+await panel.saveButton.onclick();
+</script>
+</body>
+</html>
