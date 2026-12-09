@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from evolutionary_neural_networks.dashboard import routes
 from evolutionary_neural_networks.dashboard.experiments import Experiments
-from evolutionary_neural_networks.dashboard.replays import RawBody
+from evolutionary_neural_networks.dashboard.replays import RawBody, ReplayJobs, Replays
 from evolutionary_neural_networks.dashboard.runs import Runs
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parents[1] / "web"  # the one frontend folder (ADR 0009)
@@ -51,7 +51,20 @@ class DashboardServer(ThreadingHTTPServer):
         self.runs = runs
         self.experiments = experiments
         self.viewer = viewer  # ViewerProcess, or None (no world view)
-        self.replays = replays  # ReplayJobs, or None (routes.py makes one on first use)
+        # replays= may carry either manager: ReplayJobs (section 5 recording) or Replays (section 6 branches).
+        # Keep both attributes so both route sets work whichever one the caller passed.
+        if isinstance(replays, ReplayJobs):
+            self.replay_jobs = replays
+            self.replays = Replays(runs.root, project)
+        elif isinstance(replays, Replays):
+            self.replays = replays
+            self.replay_jobs = ReplayJobs(project, runs.root)
+        elif replays is not None:  # a duck-typed stand-in: serve both route sets from it
+            self.replay_jobs = replays
+            self.replays = replays
+        else:
+            self.replay_jobs = ReplayJobs(project, runs.root)
+            self.replays = Replays(runs.root, project)
         port = self.server_address[1]
         self.allowed_hosts = {f"{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]")}
 

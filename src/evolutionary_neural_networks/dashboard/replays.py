@@ -11,8 +11,10 @@ a small standard-library reader for the recorded arrays, so the JSON data route 
 
 from __future__ import annotations
 
+import argparse
 import ast
 import dataclasses
+import hashlib
 import json
 import os
 import pathlib
@@ -26,7 +28,8 @@ import zipfile
 import zlib
 from array import array
 
-from evolutionary_neural_networks.dashboard.files import check_name
+from evolutionary_neural_networks.bench.edits import validate_edit
+from evolutionary_neural_networks.dashboard.files import NAME, check_name, read_json, write_json
 from evolutionary_neural_networks.dashboard.gpu import gpu_status
 
 MEM_FRACTION = "0.3"
@@ -412,3 +415,272 @@ class ReplayJobs:
             },
             "arrays": out_arrays,
         }
+
+
+ACTIONS = ("pause", "step", "play", "apply_edits")  # step 6 branch controls
+
+
+def _npy_meta(z: zipfile.ZipFile) -> dict:
+    """The JSON meta string saved by bench.replay.save_replay, read from the .npz zip without numpy."""
+    raw = z.read("meta.npy")
+    if raw[:6] != b"\x93NUMPY":
+        raise ValueError("not an .npz recording")
+    if raw[6] == 1:  # npy v1: 2-byte header length at offset 8; v2/v3: 4-byte length at offset 8
+        hlen, hstart = int.from_bytes(raw[8:10], "little"), 10
+    else:
+        hlen, hstart = int.from_bytes(raw[8:12], "little"), 12
+    header = ast.literal_eval(raw[hstart : hstart + hlen].decode("latin1").strip())
+    descr = str(header["descr"])
+    if not descr.startswith("<U"):
+        raise ValueError("recording meta is not a JSON string array")
+    count = int(descr[2:])
+    text = raw[hstart + hlen :][: count * 4].decode("utf-32-le").rstrip("\x00")
+    return json.loads(text)
+
+
+def _record_meta(path: pathlib.Path) -> dict:
+    """A parent recording's meta: a sidecar ``<name>.json`` when present, else the meta inside the .npz."""
+    sidecar = path.with_suffix(".json")
+    if sidecar.is_file():
+        data = read_json(sidecar, None)
+        if isinstance(data, dict) and isinstance(data.get("meta"), dict):
+            return data["meta"]
+        if isinstance(data, dict):
+            return data
+    with zipfile.ZipFile(path) as z:
+        return _npy_meta(z)
+
+
+def _shapes(arrays: dict) -> dict:
+    return {k: [int(s) for s in getattr(v, "shape", [])] for k, v in arrays.items()}
+
+
+class Replays:
+    """Branch creation and state for one runs root. `run_branch_fn(meta, edits, start, seed, config)`, when
+    given, replaces the child process (tests); it returns a recording dict {"meta", "arrays"}."""
+
+    def __init__(self, root: pathlib.Path, project: pathlib.Path, python: str = sys.executable, run_branch_fn=None):
+        self.root = pathlib.Path(root)
+        self.project = pathlib.Path(project)
+        self.python = python
+        self.run_branch_fn = run_branch_fn
+
+    def _run_dir(self, run: str) -> pathlib.Path:
+        path = self.root / check_name(run)
+        if not path.is_dir():
+            raise KeyError(run)
+        return path
+
+    def _branches(self, run_dir: pathlib.Path) -> pathlib.Path:
+        return run_dir / "replays" / "branches"
+
+    def _record_path(self, run_dir: pathlib.Path, name: str) -> pathlib.Path:
+        if not NAME.match(name or "") or not name.endswith(".npz"):
+            raise ValueError(f"replay name must be a plain .npz file name, not {name!r}")
+        path = run_dir / "replays" / name
+        if not path.is_file():
+            raise KeyError(name)
+        return path
+
+    def _check_gpu(self) -> None:
+        status = gpu_status()
+        if status is not None and status["memory_total_mb"] - status["memory_used_mb"] < MIN_FREE_MB:
+            raise ValueError("the GPU has less than 1024 MB free (a training run is using it); stop it or wait")
+
+    @staticmethod
+    def _clean_edits(edits, default_step: int) -> list[dict]:
+        if edits is None:
+            return []
+        if not isinstance(edits, list):
+            raise ValueError("edits must be a list")
+        out = []
+        for e in edits:
+            e = validate_edit(e)
+            out.append({**e, "step": int(e.get("step", default_step))})
+        out.sort(key=lambda e: e["step"])
+        return out
+
+    @staticmethod
+    def branch_id(parent: str, start_step: int, seed: int, edits: list[dict], config: dict | None) -> str:
+        digest = hashlib.sha256(
+            json.dumps(
+                {"parent": parent, "start": start_step, "seed": seed, "edits": edits, "config": config or {}},
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()[:10]
+        return f"b{start_step}-s{seed}-{digest}"
+
+    def _store(self, run_dir: pathlib.Path, record: dict, arrays: dict | None) -> None:
+        folder = self._branches(run_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        write_json(folder / f"{record['id']}.json", record)
+        if arrays:
+            try:
+                import numpy as np
+            except ImportError:
+                return
+            path = folder / f"{record['id']}.npz"
+            tmp = path.with_name(path.name + ".tmp")
+            with open(tmp, "wb") as f:
+                np.savez(f, meta=np.array(json.dumps(record["meta"])), **arrays)
+            tmp.replace(path)
+
+    def _read_record(self, run_dir: pathlib.Path, branch_id: str) -> dict:
+        if not NAME.match(branch_id or ""):
+            raise ValueError(f"bad branch id {branch_id!r}")
+        record = read_json(self._branches(run_dir) / f"{branch_id}.json", None)
+        if not isinstance(record, dict):
+            raise KeyError(branch_id)
+        return record
+
+    def create_branch(self, run: str, name: str, start_step, seed, edits=None, branch_config=None) -> str:
+        """Runs the branch to the end (synchronously, in a child process) and returns its id."""
+        run_dir = self._run_dir(run)
+        record_path = self._record_path(run_dir, name)
+        try:
+            start_step, seed = int(start_step), int(seed)
+        except (TypeError, ValueError):
+            raise ValueError("step and seed must be integers") from None
+        meta = _record_meta(record_path)
+        steps = int(meta.get("steps", 0))
+        if not 0 <= start_step <= steps:
+            raise ValueError(f"step must be from 0 to {steps} (the parent episode length), not {start_step}")
+        edits = self._clean_edits(edits, start_step)
+        for e in edits:
+            if e["step"] < start_step or e["step"] > steps:
+                raise ValueError(f"edit at step {e['step']} is outside the branch (start {start_step}, end {steps})")
+        if branch_config is not None and not isinstance(branch_config, dict):
+            raise ValueError("branch_config must be an object")
+        branch_id = self.branch_id(name, start_step, seed, edits, branch_config)
+        record = {
+            "id": branch_id,
+            "parent": name,
+            "start_step": start_step,
+            "seed": seed,
+            "edits": edits,
+            "branch_config": branch_config or {},
+            "meta": meta,
+            "arrays": {},
+        }
+        if self.run_branch_fn is not None:
+            recording = self.run_branch_fn(meta, edits, start_step, seed, branch_config or {})
+            record["meta"] = recording["meta"]
+            record["arrays"] = _shapes(recording["arrays"])
+            self._store(run_dir, record, recording["arrays"])
+            return branch_id
+        self._check_gpu()
+        genome = meta.get("genome_file") or (
+            "genomes-best.npz" if (run_dir / "genomes-best.npz").is_file() else "genomes.npz"
+        )
+        folder = self._branches(run_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        edits_path = folder / f"{branch_id}.edits.json"
+        write_json(edits_path, {"edits": edits, "branch_config": branch_config or {}, "parent_meta": meta})
+        env = {**os.environ, "PYTHONPATH": str(self.project / "src"), "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.3"}
+        cmd = [
+            self.python,
+            "-m",
+            "evolutionary_neural_networks.dashboard.replays",
+            "run-branch",
+            "--genome",
+            str(run_dir / genome),
+            "--record",
+            str(record_path),
+            "--out",
+            str(folder / branch_id),
+            "--start-step",
+            str(start_step),
+            "--seed",
+            str(seed),
+            "--edits",
+            str(edits_path),
+        ]
+        done = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=self.project)
+        edits_path.unlink(missing_ok=True)
+        if done.returncode != 0:
+            raise ValueError(f"branch job failed: {(done.stderr or done.stdout).strip()[-500:]}")
+        stored = read_json(folder / f"{branch_id}.json", None)
+        if not isinstance(stored, dict):
+            raise ValueError("branch job wrote no branch record")
+        return branch_id
+
+    def state(self, run: str, branch_id: str) -> dict:
+        record = self._read_record(self._run_dir(run), branch_id)
+        return {
+            "id": record["id"],
+            "meta": record.get("meta", {}),
+            "arrays": record.get("arrays", {}),
+            "edits": record.get("edits", []),
+            "parent": record.get("parent"),
+            "start_step": record.get("start_step"),
+            "seed": record.get("seed"),
+        }
+
+    def control(self, run: str, branch_id: str, action: str, edits=None) -> dict:
+        """pause/step/play report the stored (complete) branch; apply_edits re-runs it with more edits."""
+        if action not in ACTIONS:
+            raise ValueError(f"action must be one of {ACTIONS}, not {action!r}")
+        record = self._read_record(self._run_dir(run), branch_id)
+        if action != "apply_edits":
+            return {"ok": True, "action": action, "state": self.state(run, branch_id)}
+        combined = self._clean_edits(list(record.get("edits", [])) + list(edits or []), record["start_step"])
+        new_id = self.create_branch(
+            run, record["parent"], record["start_step"], record["seed"], combined, record.get("branch_config") or {}
+        )
+        return {"ok": True, "action": action, "id": new_id, "state": self.state(run, new_id)}
+
+
+def _child_main(argv) -> int:
+    """The branch job (child process; the only place JAX is imported): rebuild the parent arena, run, store."""
+    from evolutionary_neural_networks.bench.replay import arena_replay, load_replay, run_branch, save_replay
+
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("run-branch")
+    p.add_argument("--genome", required=True)
+    p.add_argument("--record", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--start-step", type=int, required=True)
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--edits", required=True)
+    args = p.parse_args(argv)
+    spec = read_json(pathlib.Path(args.edits), {})
+    recording = load_replay(args.record)
+    meta = recording["meta"]
+    replay = arena_replay(
+        args.genome,
+        rank=int(meta.get("rank", 0)),
+        benchmark=meta.get("benchmark"),
+        steps=int(meta.get("steps", 0)) or None,
+        group_mode=meta.get("group_mode"),
+    )
+    branch = run_branch(
+        replay,
+        args.start_step,
+        args.seed,
+        spec.get("edits", []),
+        parent_seed=int(meta["seed"]),
+        branch_config=spec.get("branch_config") or {},
+    )
+    out = pathlib.Path(args.out)
+    save_replay(out.with_suffix(".npz"), branch)
+    record = {
+        "id": out.name,
+        "parent": pathlib.Path(args.record).name,
+        "start_step": args.start_step,
+        "seed": args.seed,
+        "edits": branch["meta"]["edits"],
+        "branch_config": branch["meta"]["branch_config"],
+        "meta": branch["meta"],
+        "arrays": {k: [int(s) for s in v.shape] for k, v in branch["arrays"].items()},
+    }
+    write_json(out.with_suffix(".json"), record)
+    print(json.dumps({"id": out.name, "arrays": record["arrays"]}))
+    return 0
+
+
+def main(argv=None) -> int:
+    return _child_main(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
