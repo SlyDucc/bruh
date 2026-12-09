@@ -35,6 +35,10 @@ The user asked for a design that looks deliberate and not generic, and for this 
 
 ### 1. Design principles
 
+Visual quality is the first priority of this work. Each step must look clean and finished before the next step starts.
+Each pull request shows screenshots of each changed view: light mode, dark mode, and a narrow window (390 px).
+
+
 The dashboard is a laboratory instrument, not a marketing page.
 
 1. **The data is the loudest thing on the page.** Chrome (borders, panels, labels) stays quiet. Color is for data and for status only.
@@ -130,6 +134,19 @@ A new view replaces the live viewer for evolution search runs. The live viewer s
 
 Manual interaction has 2 levels: control of runs, and a world editor for arenas.
 
+#### Map benchmarks
+
+A saved map can become a benchmark. Evolution search runs and the compare view can then use it like the benchmarks in `bench/arena.py`.
+
+- **Contents:** a map benchmark has a base benchmark (for example `recruit-v1`), the start terrain, and a few rule changes. The start terrain has food, poison, water, and patch centers. All other rules come from the base benchmark.
+- **Each seed:** the arena starts from the saved terrain, not from random terrain. Agents and predators start at random land cells from the seed, as in the base benchmark. Food spawns, patch jumps, and other random events still come from the seed.
+- **Water:** a map with water turns on the water rules, with no random lakes.
+- **Files:** `src/evolutionary_neural_networks/bench/maps/<name>-v<N>.npz` and `<name>-v<N>.json`. Git tracks them, so a benchmark is part of the code. The JSON has the base benchmark, the rule changes, and a hash of the terrain.
+- **Name:** `map:<name>-v<N>`. `bench/maps.py` adds each map to `BENCHMARKS` when the module loads.
+- **Fixed:** the dashboard never changes a saved map benchmark. A change to a map makes version `N + 1`. A run stores the hash of its map, so each result points to one exact map.
+- **Dashboard:** "Save as benchmark" in the editor writes the 2 files. The page then shows "new benchmark, not committed" until the user commits the files. The benchmark list of the evolution search form shows map benchmarks in their own group.
+- **Tests:** the fast arena step must give the same result as `World.step` on each map benchmark, as for the other benchmarks.
+
 #### Run control
 
 - **Evolution search runs** get start, stop, and continue in the dashboard, as trainer runs have now. This needs a `start`, `resume`, and `stop` method in `kinds/es.py` and an option form from the `es` parser (`OptionSchema`).
@@ -170,7 +187,8 @@ Editor behavior:
 - **Keys:** 1 to 9 choose a tool. `[` and `]` change the brush size. Space plays or pauses. `Z` with Ctrl undoes.
 - **Preview:** the brush shows its cells before a click. Water and land show their final look before the branch runs.
 - **Edit list:** a panel lists each edit with its step. The user can delete an edit that is not yet applied.
-- **Save map:** the user can save the terrain at a step (food, water, patch centers) as a named map in `runs/<run>/maps/`. A new branch can start from it. A map is not a new benchmark. To make it one, a developer adds it to `bench/arena.py`.
+- **Save map:** the user can save the terrain at a step (food, poison, water, patch centers) as a named map. A new branch can start from it.
+- **Save as benchmark:** the user can make a saved map into a benchmark (section 6, map benchmarks).
 - **Compare:** the page shows the branch and its parent side by side, with food eaten and alive agents for both.
 
 Water rules:
@@ -201,6 +219,7 @@ The module split of [ADR 0007](0007-dashboard-module-architecture.md) stays. New
 | `static/js/replay/editor/` | The world editor: tools, brush preview, edit list, undo, and rules and ablation panels. |
 | `bench/replay.py` | Records the per-step arrays of an episode, and runs a branch from a step with a list of edits. |
 | `bench/edits.py` | Applies each kind of edit to a world state as a pure function, so each edit is easy to test. |
+| `bench/maps.py` | Loads, checks, and saves map benchmarks, and adds them to `BENCHMARKS`. |
 
 New routes:
 
@@ -214,6 +233,7 @@ New routes:
 | `POST /api/runs/{run}/branches/{id}/control` | Pauses, steps, or plays a branch, and applies a list of edits at the current step. |
 | `GET /api/runs/{run}/branches/{id}/state` | Sends the current state of a branch. |
 | `POST /api/runs/{run}/maps` | Saves the terrain at a step as a named map. |
+| `POST /api/maps/{name}/benchmark` | Makes a saved map into a map benchmark (the next free version). |
 
 Rules:
 
@@ -231,6 +251,7 @@ Rules:
 5. Replay recording and the replay view without branches (section 5).
 6. Branches from a replay with ablations, food, and agent edits (section 6, world editor).
 7. Water, patch, predator, and rules edits, branches from a new arena, and saved maps.
+8. Map benchmarks.
 
 Each step is a separate commit with tests. Each step can ship alone.
 
@@ -261,5 +282,4 @@ Each step is a separate commit with tests. Each step can ship alone.
 
 ## Open questions
 
-- Should a saved map become a benchmark from the dashboard? This ADR keeps that as a manual change in `bench/arena.py`, so benchmarks stay fixed.
 - Should the dashboard show runs from a remote box and local runs in 1 list?
