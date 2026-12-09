@@ -7,6 +7,7 @@ import { chartBox, setChartData, createChartLink } from "../charts.js";
 import { bindViewerButtons } from "../viewer.js";
 import { notesCard, bindNotes } from "../notes.js";
 import { mountTiles } from "../tiles.js";
+import { replaySection, bindReplay, syncReplayGenomes } from "../replay/replay.js";
 
 export const viewerHint = "Choose a genome file, a genome (0 = best) and a benchmark seed, and click Watch arena to see the agents in an episode.";
 export const compareNote = "Validation skill and food of the top genomes, by generation. Runs on different benchmarks are not comparable.";
@@ -106,6 +107,7 @@ export function renderShell(d) {
       <div class="muted" id="worldLine" style="margin-top:6px"></div>
       <iframe id="worldFrame" hidden title="Arena viewer"></iframe>
     </div>
+    ${replaySection()}
     <div class="charts">
       ${chartBox("Validation food eaten", "e-food")}
       ${chartBox("Training fitness", "e-fit")}
@@ -125,9 +127,11 @@ export function renderShell(d) {
   $("#esContinueBtn").onclick = async () => { try { await openEsContinueForm(current()); } catch (e) { toast(e.message, true); } };
   $("#esCloneBtn").onclick = async () => { try { await openEsCloneForm(current()); } catch (e) { toast(e.message, true); } };
   bindViewerButtons(d, (snapshot) => ({ snapshot, rank: Number($("#arenaRank").value), seed: Number($("#arenaSeed").value) }), viewerHint);
+  bindReplay(d);
 }
 export function update(d, rows, bench, log) {
   state.view.detail = d;
+  syncReplayGenomes(d);
   const sel = $("#snapSel");
   if (sel.dataset.list !== d.genome_files.join("|")) {
     sel.dataset.list = d.genome_files.join("|");
