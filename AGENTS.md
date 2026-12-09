@@ -7,7 +7,8 @@ Read `README.md` and `docs/adr/` for the design.
 
 | Path | Contents |
 | :--- | :--- |
-| `src/` | Project source code, one folder or package for each language |
+| `src/` | Project source code. Group code by use, next to the code that uses it (`docs/adr/0009-group-code-by-use.md`) |
+| `src/evolutionary_neural_networks/web/` | The one frontend folder: dashboard and viewer pages, CSS, and ES modules. No build step |
 | `tests/` | Tests, one folder for each language |
 | `scripts/` | Build, setup, and check scripts |
 | `experiments/` | One-off scripts, benchmarks, and results. Do not import from here. |

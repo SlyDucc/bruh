@@ -17,7 +17,7 @@ stale_after: "2027-06-09"
 
 - **Status:** Proposed
 - **Date:** 2026-12-09
-- **Changes:** Extends [ADR 0007](0007-dashboard-module-architecture.md). The module split stays.
+- **Changes:** Extends [ADR 0007](0007-dashboard-module-architecture.md). The module split stays. Page files are in `src/evolutionary_neural_networks/web/` ([ADR 0009](0009-group-code-by-use.md)).
 
 ## Context
 
@@ -25,7 +25,7 @@ The dashboard works, but it is hard to read, and it does not show the data that 
 
 - **Run view:** the important numbers are in 1 line of gray text. The 4 charts have no axis titles, no hover values, and no marks for the best generation or the reference scores (`random`, `forager`).
 - **Charts:** `charts.js` draws on a canvas. A reader cannot read a value at a generation, and the page has no table of the values.
-- **Arena viewer:** the viewer (`viewer/static/index.html`, 515 lines) runs a live world. It cannot go back in time. It does not show messages, hearing range, vision range, or the brain, so it cannot show signaling, the main open question of [ADR 0005](0005-cooperative-ecosystem-design.md).
+- **Arena viewer:** the viewer (`web/viewer.html`, 515 lines) runs a live world. It cannot go back in time. It does not show messages, hearing range, vision range, or the brain, so it cannot show signaling, the main open question of [ADR 0005](0005-cooperative-ecosystem-design.md).
 - **Run control:** the dashboard can start, stop, and continue trainer runs. It shows evolution search runs as "read only". Runs on a remote GPU box start from the command line.
 - **Look:** the page uses generic defaults: cards on all items, a blue tint on dark surfaces, and series colors that nobody checked for color blindness.
 
@@ -50,7 +50,7 @@ The dashboard is a laboratory instrument, not a marketing page.
 
 ### 2. Visual system
 
-All values are CSS custom properties in `static/css/tokens.css`. Other files use only the tokens.
+All values are CSS custom properties in `web/css/tokens.css`. Other files use only the tokens.
 
 - **Color:** use the reference palette of the `dataviz` skill (`references/palette.md`), light and dark. The tool checked that palette for color blindness and contrast on the surfaces `#ffffff` and `#191919`. The dashboard uses the same surfaces, so the checks stay valid.
   - Series: the 8 categorical slots, in their fixed order. A run keeps its slot while it is on the page. A 9th series goes into small charts or is not shown.
@@ -84,7 +84,7 @@ From top to bottom:
 
 ### 4. Charts
 
-Replace the canvas charts in `charts.js` with an SVG line chart module, `static/js/chart/`.
+Replace the canvas charts in `charts.js` with an SVG line chart module, `web/chart/`.
 
 - **Marks:** 2 px lines. Markers of 8 px only at validation checks. A 10% area wash between `fitness_mean` and `fitness_max`, to show the spread of the population.
 - **Axes:** solid 1 px grid lines. Axis titles with units, for example "generation" and "food eaten per agent life".
@@ -208,15 +208,15 @@ The module split of [ADR 0007](0007-dashboard-module-architecture.md) stays. New
 
 | Module | Job |
 | :--- | :--- |
-| `static/css/tokens.css` | All color, type, and space tokens, light and dark. |
-| `static/css/dashboard.css` | Layout and components. It uses only tokens. |
-| `static/js/chart/` | The SVG line chart: scales, axes, marks, crosshair, tooltip, zoom, legend, table view. No other module draws charts. |
-| `static/js/tiles.js` | Summary tiles from a list of tile definitions. Each run kind gives its own list. |
-| `static/js/replay/` | Replay loader, map renderer (canvas, because a map has many cells), timeline, raster, brain graph, and branch controls. |
-| `static/js/kinds/es.js` | Tiles, charts, and actions of evolution search runs. |
+| `web/css/tokens.css` | All color, type, and space tokens, light and dark. |
+| `web/css/dashboard.css` | Layout and components. It uses only tokens. |
+| `web/chart/` | The SVG line chart: scales, axes, marks, crosshair, tooltip, zoom, legend, table view. No other module draws charts. |
+| `web/tiles.js` | Summary tiles from a list of tile definitions. Each run kind gives its own list. |
+| `web/replay/` | Replay loader, map renderer (canvas, because a map has many cells), timeline, raster, brain graph, and branch controls. |
+| `web/kinds/es.js` | Tiles, charts, and actions of evolution search runs. |
 | `dashboard/kinds/es.py` | `start`, `resume`, and `stop` for evolution search runs, and replay jobs. |
 | `dashboard/replays.py` | Replay, branch, and map jobs: start, status, and files. One job at a time, because each job uses GPU memory. |
-| `static/js/replay/editor/` | The world editor: tools, brush preview, edit list, undo, and rules and ablation panels. |
+| `web/replay/editor/` | The world editor: tools, brush preview, edit list, undo, and rules and ablation panels. |
 | `bench/replay.py` | Records the per-step arrays of an episode, and runs a branch from a step with a list of edits. |
 | `bench/edits.py` | Applies each kind of edit to a world state as a pure function, so each edit is easy to test. |
 | `bench/maps.py` | Loads, checks, and saves map benchmarks, and adds them to `BENCHMARKS`. |

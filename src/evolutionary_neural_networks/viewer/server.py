@@ -1,7 +1,7 @@
 """HTTP server for the viewer: the page, JSON endpoints, and a control endpoint. Standard library only.
 
 Endpoints:
-    GET  /                      the page (static/index.html)
+    GET  /                      the page (web/viewer.html)
     GET  /api/info              fixed facts about the world (map size, layer and action names)
     GET  /api/status            simulation status (running, paused, step, speed, error)
     GET  /api/state?v=N         latest snapshot; 204 if the caller already has version N
@@ -17,7 +17,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-STATIC_DIR = pathlib.Path(__file__).parent / "static"
+STATIC_DIR = pathlib.Path(__file__).resolve().parents[1] / "web"  # the one frontend folder (ADR 0009)
 MAX_BODY = 4096
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
@@ -80,7 +80,7 @@ class _Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         sim = self.server.sim
         if url.path in ("/", "/index.html"):
-            self._send(HTTPStatus.OK, (STATIC_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
+            self._send(HTTPStatus.OK, (STATIC_DIR / "viewer.html").read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/info":
             self._send_json(sim.info())
         elif url.path == "/api/status":

@@ -6,7 +6,6 @@ snapshot, and stops cleanly on SIGTERM.
 
 import json
 import os
-import pathlib
 import stat
 import sys
 import threading
@@ -172,7 +171,7 @@ def test_http_api_and_guards(project) -> None:
 
 
 def test_page_is_served(project) -> None:
-    page = pathlib.Path(opts.__file__).parent / "static" / "index.html"
+    page = server_module.STATIC_DIR / "index.html"
     assert "<title>Experiment Dashboard</title>" in page.read_text()
 
 

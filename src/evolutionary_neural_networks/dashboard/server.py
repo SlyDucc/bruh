@@ -21,7 +21,7 @@ from evolutionary_neural_networks.dashboard import routes
 from evolutionary_neural_networks.dashboard.experiments import Experiments
 from evolutionary_neural_networks.dashboard.runs import Runs
 
-STATIC_DIR = pathlib.Path(__file__).parent / "static"
+STATIC_DIR = pathlib.Path(__file__).resolve().parents[1] / "web"  # the one frontend folder (ADR 0009)
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -81,7 +81,7 @@ class _Handler(BaseHTTPRequestHandler):
         return parts, parse_qs(url.query)
 
     def _static(self) -> None:
-        """Serves a file of static/ (only .html, .css and .js files inside it)."""
+        """Serves a file of web/ (only .html, .css and .js files inside it)."""
         path = unquote(urlparse(self.path).path)
         if path in ("/", "/index.html"):
             path = "/index.html"
