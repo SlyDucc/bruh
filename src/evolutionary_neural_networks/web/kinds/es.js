@@ -4,6 +4,7 @@ import { state } from "../state.js";
 import { chartBox, drawChart } from "../charts.js";
 import { bindViewerButtons } from "../viewer.js";
 import { notesCard, bindNotes } from "../notes.js";
+import { mountTiles } from "../tiles.js";
 
 export const viewerHint = "Choose a genome file, a genome (0 = best) and a benchmark seed, and click Watch arena to see the agents in an episode.";
 export const compareNote = "Validation skill and food of the top genomes, by generation. Runs on different benchmarks are not comparable.";
@@ -82,6 +83,7 @@ export function update(d, rows, bench, log) {
   $("#runLine").innerHTML = line;
   $("#runProg").style.width = d.end ? `${Math.min(100, (100 * d.step) / d.end)}%` : "0";
 
+  mountTiles($("#runTiles"), summaryTiles(d, rows, bench));
   const pick = (src, keys) => keys.filter((k) => src.some((r) => r[k] !== undefined && r[k] !== null))
     .map((k, i) => ({ name: k, color: seriesColor(i), points: src.filter((r) => r[k] !== undefined).map((r) => [r.step, r[k]]) }));
   drawChart("e-skill", pick(bench, ["skill_top", "skill_best", "skill_rank0", "bench_skill_top", "skill_top_learning_off"]), { yMin: 0 });
@@ -100,4 +102,135 @@ export function update(d, rows, bench, log) {
     <div>Start</div><div>${esc(Object.entries(src).map(([k, v]) => `${k} ${v}`).join(", ") || "–")}</div>
     ${set.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</div>`).join("")}
   </div>`;
+}
+
+// ----- Summary tiles (ADR 0008, section 3) -----
+// Each tile reads only the detail, generation rows, and bench rows this update already received.
+// Bench rows carry food_top, val_forager, and (growing brains) conns_top_mean and hidden_top_mean on
+// single-benchmark runs, or val_<benchmark>_food_top on mixed runs; a field no row carries leaves its
+// tile at the en dash. The random reference is never stored on a row, so it shows only when present.
+const tileFinite = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+function tilePick(row, keys) {
+  for (const k of keys) {
+    const v = row ? tileFinite(row[k]) : null;
+    if (v !== null) return v;
+  }
+  return null;
+}
+const tileSigned = (v) => `${v > 0 ? "+" : ""}${fmtNum(v, 1)}`;
+function tileDrop(row, foodKey, directKeys, ablatedKeys) {
+  const direct = tilePick(row, directKeys);
+  if (direct !== null) return direct;
+  const full = tilePick(row, [foodKey]);
+  const ablated = tilePick(row, ablatedKeys);
+  return full !== null && ablated !== null ? full - ablated : null;
+}
+function esFoodKey(list) {
+  if (list.some((r) => tileFinite(r.food_top) !== null)) return "food_top";
+  const dyn = new Set();
+  for (const r of list) for (const k of Object.keys(r)) {
+    if (/^val_.+_food_top$/.test(k) && tileFinite(r[k]) !== null) dyn.add(k);
+  }
+  return [...dyn].sort()[0] || null;
+}
+function esPace(d, rows) {
+  const last = rows[rows.length - 1];
+  if (!last || rows.length < 2) return "";
+  const a = rows[Math.max(0, rows.length - 6)];
+  if (a.launch !== last.launch || !(last.sec > a.sec) || !(last.step > a.step)) return "";
+  const spg = (last.sec - a.sec) / (last.step - a.step);
+  let s = `${fmtNum(spg, 1)} s/gen`;
+  if (d.status === "running" && d.end && d.end > d.step) s += ` · ${fmtNum(((d.end - d.step) * spg) / 60, 1)} min left`;
+  return s;
+}
+export function summaryTiles(d, rows, bench) {
+  const source = bench.length ? bench : rows;
+  const foodKey = esFoodKey(source);
+  const valRows = foodKey ? source.filter((r) => tileFinite(r[foodKey]) !== null) : [];
+  const benchName = foodKey && foodKey.startsWith("val_") ? foodKey.slice(4, -"_food_top".length) : null;
+  const refs = (row) => {
+    const out = [];
+    const rand = tilePick(row, ["food_random", "val_random", "random_food"]);
+    if (rand !== null) out.push(`random ${fmtNum(rand, 1)}`);
+    const forage = tilePick(row, ["food_forager", "val_forager", "bench_forager", "held_out_forager"]);
+    if (forage !== null) out.push(`forager ${fmtNum(forage, 1)}`);
+    return out;
+  };
+  let best = null;
+  for (const r of valRows) if (!best || r[foodKey] > best[foodKey]) best = r;
+  const lastVal = valRows[valRows.length - 1] || null;
+  const prevVal = valRows[valRows.length - 2] || null;
+  const step = tileFinite(d.step) ?? 0;
+  const bestParts = best ? [`gen ${fmtNum(best.step)}`, benchName, ...refs(best)].filter(Boolean) : [];
+  const lastParts = [];
+  if (lastVal) {
+    const change = prevVal ? `${tileSigned(lastVal[foodKey] - prevVal[foodKey])} food vs previous check` : null;
+    lastParts.push(change || `gen ${fmtNum(lastVal.step)}`);
+  }
+  const fitRows = rows.slice(-50);
+  const fitSpark = fitRows.map((r) => tileFinite(r.fitness_max));
+  const fitLast = fitRows.length ? tileFinite(fitRows[fitRows.length - 1].fitness_max) : null;
+  const sizeRows = source.filter((r) => tilePick(r, ["conns_top_mean", "hidden_top_mean"]) !== null);
+  const sizeLast = sizeRows[sizeRows.length - 1] || null;
+  const sizeFirst = sizeRows[0] || null;
+  const sizeValue = [];
+  let sizeContext = "no network size in bench rows";
+  if (sizeLast) {
+    const c = tilePick(sizeLast, ["conns_top_mean"]);
+    const h = tilePick(sizeLast, ["hidden_top_mean"]);
+    if (c !== null) sizeValue.push(`${fmtNum(c, 1)} synapses`);
+    if (h !== null) sizeValue.push(`${fmtNum(h, 1)} hidden`);
+    sizeContext = `top genomes at gen ${fmtNum(sizeLast.step)}`;
+    if (sizeRows.length > 1) {
+      const parts = [];
+      const c0 = tilePick(sizeFirst, ["conns_top_mean"]);
+      if (c0 !== null && c !== null) parts.push(`synapses ${tileSigned(c - c0)}`);
+      const h0 = tilePick(sizeFirst, ["hidden_top_mean"]);
+      if (h0 !== null && h !== null) parts.push(`hidden ${tileSigned(h - h0)}`);
+      if (parts.length) sizeContext = `${parts.join(" · ")} vs gen ${fmtNum(sizeFirst.step)}`;
+    }
+  }
+  let social = null;
+  for (let i = rows.length - 1; i >= 0 && !social; i--) {
+    const zero = tileDrop(
+      rows[i], foodKey, ["msg_zero_drop"], ["food_msg_zero", "msg_zero_food", "food_top_msg_zero"],
+    );
+    const shuffled = tileDrop(
+      rows[i], foodKey, ["msg_shuffled_drop"], ["food_msg_shuffled", "msg_shuffled_food", "food_top_msg_shuffled"],
+    );
+    if (zero !== null || shuffled !== null) social = { zero, shuffled };
+  }
+  const socialParts = [];
+  if (social) {
+    if (social.zero !== null) socialParts.push(`zero ${fmtNum(social.zero, 1)}`);
+    if (social.shuffled !== null) socialParts.push(`shuffled ${fmtNum(social.shuffled, 1)}`);
+  }
+  return [
+    {
+      label: "Generation",
+      value: d.end ? `${fmtNum(step)} / ${fmtNum(d.end)}` : fmtNum(step),
+      context: esPace(d, rows),
+      progress: d.end ? Math.min(1, step / d.end) : null,
+    },
+    {
+      label: "Best validation",
+      value: best ? `${fmtNum(best[foodKey], 1)} food` : "–",
+      context: best ? bestParts.join(" · ") : "no validation yet",
+    },
+    {
+      label: "Last validation",
+      value: lastVal ? `${fmtNum(lastVal[foodKey], 1)} food` : "–",
+      context: lastVal ? lastParts.join(" · ") : "no validation yet",
+    },
+    {
+      label: "Training fitness",
+      value: fitLast !== null ? fmtNum(fitLast, 1) : "–",
+      context: fitRows.length ? `last ${fitRows.length} generations` : "no generations yet",
+      spark: fitSpark.some((v) => v !== null) ? fitSpark : [],
+    },
+    { label: "Network", value: sizeValue.length ? sizeValue.join(" · ") : "–", context: sizeContext },
+    social
+      ? { label: "Social effect", value: `${socialParts.join(" · ")} food`, context: "food drop vs full validation" }
+      : { label: "Social effect", value: "no ablation yet", context: "needs an ablation run" },
+  ];
 }
