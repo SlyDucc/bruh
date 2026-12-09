@@ -1,7 +1,7 @@
 ---
 type: ADR
 title: "0008: dashboard visual design, run visualization, and manual interaction"
-description: "Specifies a new visual design, run summary tiles, interactive charts, an arena replay view, and manual run and arena controls for the experiment dashboard."
+description: "Specifies a new visual design, run summary tiles, interactive charts, an arena replay view, run controls, and a world editor for the experiment dashboard."
 status: proposed
 tags:
   - architecture
@@ -128,7 +128,7 @@ A new view replaces the live viewer for evolution search runs. The live viewer s
 
 ### 6. Manual interaction
 
-Manual interaction has 2 levels.
+Manual interaction has 2 levels: control of runs, and a world editor for arenas.
 
 #### Run control
 
@@ -137,14 +137,50 @@ Manual interaction has 2 levels.
 - **Clone as new experiment** fills the form from a run, with a new output name.
 - **Remote runs:** the dashboard can show runs from a remote box with an SSH tunnel, as now. A later change can add 1 or more remote run folders as sources. This ADR does not decide that.
 
-#### Arena interaction
+#### World editor
 
-These actions make a **branch** of a replay. A branch starts at the current step and runs live. The original replay does not change.
+The world editor changes an arena by hand: food, water, predators, agents, and world rules.
+Each change makes a **branch**. The original replay does not change.
 
-- **Ablations:** turn off at a step: received messages (zero), received messages (shuffle across agents), hormones, or plasticity. These use the same switches as `experiments/ablate_social.py`.
-- **World edits:** put food in a cell, delete food, move an agent, move the predator, or delete an agent.
-- **Compare:** the page shows the branch and the original side by side, with food eaten and alive agents for both.
-- **Reproducible:** each branch stores its parent replay, the step, the list of edits, and the seed. The server can run the same branch again and get the same result. Edits never use a random value without a seed.
+- **Where a branch starts:**
+  - at the current step of a replay, or
+  - at step 0 of a new arena: the benchmark config of the run, a seed, and an empty, random, or saved map.
+- **When the user edits:** at any step, while the user pauses the branch. The edits apply at that step. Then the branch runs live, and the user can pause and edit again.
+
+Tools, in a toolbar to the left of the map:
+
+| Tool | Action | Notes |
+| :--- | :--- | :--- |
+| Food brush | Add food to cells, with an amount for each cell | Brush size 1, 3, or 5 cells. No food on water. |
+| Poison brush | Add poison items | Only in arenas with `FOOD_CUES`. |
+| Eraser | Delete food and poison from cells | |
+| Water brush | Make cells water | Deletes the food on those cells. Does not put water under an agent. |
+| Land brush | Make water cells land again | |
+| Patch tool | Move a food patch center, or add or delete a center | Only in arenas with `FOOD_PATCHES`. |
+| Predator tool | Put, move, or delete a predator | Only in arenas with predators. |
+| Agent tool | Move or delete an agent, set its energy, or add an agent with a genome from the run | |
+| Rules panel | Change a rule from this step: cue polarity, food spawn rate, food decay, hearing range, message cost | Only the rules that the step function reads each step. |
+| Ablation panel | Turn off received messages (zero or shuffle), hormones, or plasticity | The same switches as `experiments/ablate_social.py`. |
+
+Editor behavior:
+
+- **Undo and redo** for edits that are not yet applied. After the branch runs, an edit is part of its history.
+- **Keys:** 1 to 9 choose a tool. `[` and `]` change the brush size. Space plays or pauses. `Z` with Ctrl undoes.
+- **Preview:** the brush shows its cells before a click. Water and land show their final look before the branch runs.
+- **Edit list:** a panel lists each edit with its step. The user can delete an edit that is not yet applied.
+- **Save map:** the user can save the terrain at a step (food, water, patch centers) as a named map in `runs/<run>/maps/`. A new branch can start from it. A map is not a new benchmark. To make it one, a developer adds it to `bench/arena.py`.
+- **Compare:** the page shows the branch and its parent side by side, with food eaten and alive agents for both.
+
+Water rules:
+
+- The step function stops agents from moving onto water, and keeps food off water, only when `WATER_BODIES > 0` (`world/setup.py`, `world/food.py`). In arenas without lakes, painted water would show but have no effect.
+- So a branch with painted water turns on the water rules for that branch, with the same `WATER_MOVE_COST`. The branch then is not the same arena as the benchmark. The page shows this with a "modified rules" label.
+
+Reproducible:
+
+- Each branch stores its parent (replay or map), the start step, the seed, and the list of edits, each with its step.
+- An edit never uses a random value. A brush stroke stores the cells it changed. An added agent stores its genome rank.
+- The server can run the same branch again and get the same result.
 
 ### 7. Architecture
 
@@ -159,8 +195,10 @@ The module split of [ADR 0007](0007-dashboard-module-architecture.md) stays. New
 | `static/js/replay/` | Replay loader, map renderer (canvas, because a map has many cells), timeline, raster, brain graph, and branch controls. |
 | `static/js/kinds/es.js` | Tiles, charts, and actions of evolution search runs. |
 | `dashboard/kinds/es.py` | `start`, `resume`, and `stop` for evolution search runs, and replay jobs. |
-| `dashboard/replays.py` | Replay and branch jobs: start, status, and files. One job at a time, because each job uses GPU memory. |
+| `dashboard/replays.py` | Replay, branch, and map jobs: start, status, and files. One job at a time, because each job uses GPU memory. |
+| `static/js/replay/editor/` | The world editor: tools, brush preview, edit list, undo, and rules and ablation panels. |
 | `bench/replay.py` | Records the per-step arrays of an episode, and runs a branch from a step with a list of edits. |
+| `bench/edits.py` | Applies each kind of edit to a world state as a pure function, so each edit is easy to test. |
 
 New routes:
 
@@ -169,7 +207,11 @@ New routes:
 | `POST /api/runs/{run}/replays` | Records a replay (genome file, rank, seed). |
 | `GET /api/runs/{run}/replays` | Lists replays and jobs. |
 | `GET /api/runs/{run}/replays/{name}` | Sends a replay file. |
-| `POST /api/runs/{run}/replays/{name}/branch` | Runs a branch (step, edits, seed). |
+| `POST /api/runs/{run}/replays/{name}/branch` | Starts a branch (step, seed) from a replay. |
+| `POST /api/runs/{run}/branches` | Starts a branch at step 0 from a seed and an empty, random, or saved map. |
+| `POST /api/runs/{run}/branches/{id}/control` | Pauses, steps, or plays a branch, and applies a list of edits at the current step. |
+| `GET /api/runs/{run}/branches/{id}/state` | Sends the current state of a branch. |
+| `POST /api/runs/{run}/maps` | Saves the terrain at a step as a named map. |
 
 Rules:
 
@@ -185,7 +227,8 @@ Rules:
 3. The SVG chart module and the new run charts (section 4). Then the compare view.
 4. Start, stop, and continue for evolution search runs (section 6, run control).
 5. Replay recording and the replay view without branches (section 5).
-6. Branches, ablations, and world edits (section 6, arena interaction).
+6. Branches from a replay with ablations, food, and agent edits (section 6, world editor).
+7. Water, patch, predator, and rules edits, branches from a new arena, and saved maps.
 
 Each step is a separate commit with tests. Each step can ship alone.
 
@@ -203,17 +246,19 @@ Each step is a separate commit with tests. Each step can ship alone.
 - A user can read the state of a run in a few seconds from the tiles.
 - Charts show exact values, references, and the best generation, in light and dark mode, with a table view.
 - The replay view shows messages, ranges, and brain activity, so a user can look for signaling in an episode.
-- Branches and ablations at a step let a user test a cause in a reproducible way. An example: "Does this agent turn when the call stops?"
+- The world editor and ablations let a user test a cause in a reproducible way. An example: "Does this agent turn when the call stops?"
 - Evolution search runs, including remote runs over a tunnel, start and continue from the dashboard.
 
 ### Negative and risks
 
 - This is a large change. Step 5 and step 6 need new JAX code in `bench/replay.py`, which must stay equal to the benchmark episode. Tests must compare a recorded replay with the benchmark score of the same seed.
 - Replays with brain activity for large brains (64 hidden neurons) can be large. If a file is more than 20 MB, store activity for the selected agent only.
+- Edits change the world state between 2 calls of the step function. They must keep the rules that the step function expects. Examples: no agent on water, no negative food, and no more than `FOOD_MAX_PER_CELL` food in a cell. `bench/edits.py` tests each edit for these.
 - A replay or branch job and a training run share the GPU. The memory check makes the risk smaller, but the risk stays.
 - The `dataviz` palette check needs Node.js, which is not installed on this computer now.
 
 ## Open questions
 
-- Does "manual interaction" also mean control of an agent by hand (keyboard moves an agent)? This ADR does not include it. It is possible as a world edit in a branch.
+- Does manual interaction also mean control of an agent by hand (keyboard moves an agent)? This ADR does not include it. It is possible later as a world editor tool.
+- Should a saved map become a benchmark from the dashboard? This ADR keeps that as a manual change in `bench/arena.py`, so benchmarks stay fixed.
 - Should the dashboard show runs from a remote box and local runs in 1 list?
