@@ -24,6 +24,7 @@
     POST /api/runs/<run>/maps                   {"name", "branch_id"?, "replay"?, "step"} -> {name, step, hash}
     POST /api/runs/<run>/branches/<id>/control  {"action", "edits"?}
     GET  /api/runs/<run>/branches/<id>/state    {meta, arrays (shapes), edits, parent, start_step, seed}
+    POST /api/maps/<name>/benchmark         {source_map?, terrain?, base, rules?}: writes bench/maps/<name>-v<N>
     GET  /api/viewer                        the world viewer: snapshot, port, alive, ready
     POST /api/viewer/start                  {"snapshot", "rank"?, "seed"?}: show this snapshot, or the arena of
                                             a genome file (.npz) (stops the previous viewer)
@@ -36,6 +37,8 @@ the rest. A handler raises KeyError (404), ValueError (400) or OSError (500); th
 from __future__ import annotations
 
 import dataclasses
+import pathlib
+import re
 import threading
 from collections.abc import Callable
 
@@ -302,6 +305,62 @@ def _branch_control(server, params, query, body):
 
 def _branch_state(server, params, query, body):
     return server.replays.state(params["run"], params["id"])
+def _segment(value, what: str) -> str:
+    """One path-safe segment (no separators or dot tricks) from a request body field."""
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value) or ".." in value:
+        raise ValueError(f"bad {what} {value!r}")
+    return value
+
+
+def _source_map_terrain(server, source, maps_dir=None):
+    """Terrain arrays named by a source_map: runs/<run>/maps/<map>.npz, a bench map, or '<run>/<map>'."""
+    import numpy as np
+
+    from evolutionary_neural_networks.bench import maps as map_module
+
+    if isinstance(source, str) and "/" not in source:
+        return map_module.load_map(source, maps_dir=maps_dir)[1]
+    if isinstance(source, str):
+        source = {"run": source.split("/", 1)[0], "map": source.split("/", 1)[1]}
+    if not isinstance(source, dict):
+        raise ValueError("source_map must name a saved map or carry a terrain")
+    run, map_name = source.get("run"), source.get("map") or source.get("name")
+    if run:
+        path = (
+            pathlib.Path(server.project) / "runs" / _segment(run, "run") / "maps" / f"{_segment(map_name, 'map')}.npz"
+        )
+        if not path.is_file():
+            raise KeyError(str(path))
+        with np.load(path) as data:
+            return {key: data[key] for key in data.files}
+    if map_name:
+        return map_module.load_map(map_name, maps_dir=maps_dir)[1]
+    raise ValueError("source_map must name a saved map or carry a terrain")
+
+
+def _map_benchmark(server, params, query, body):
+    """Makes a saved map into the next version of a map benchmark in bench/maps/ (ADR 0008, section 6).
+
+    Body: {source_map?, terrain?, base, rules?}. source_map names a runs-local saved map
+    ({"run", "map"}) or an existing bench map; terrain is an editor payload of food/poison/water/
+    patch_centers lists. Returns the new benchmark name; committed is always false, because the two new
+    files are written but not committed for the user."""
+    from evolutionary_neural_networks.bench import maps as map_module
+
+    body = body or {}
+    maps_dir = pathlib.Path(server.project) / "src" / "evolutionary_neural_networks" / "bench" / "maps"
+    terrain = body.get("terrain")
+    source = body.get("source_map")
+    if terrain is None and isinstance(source, dict) and isinstance(source.get("terrain"), dict):
+        terrain = source["terrain"]
+    if terrain is None and source is not None:
+        terrain = _source_map_terrain(server, source, maps_dir)
+    if terrain is None:
+        raise ValueError("send source_map (a saved map) or terrain (an editor payload)")
+    benchmark = map_module.save_benchmark(
+        params["name"], body.get("base"), body.get("rules") or {}, terrain, maps_dir=maps_dir
+    )
+    return {"benchmark": benchmark, "committed": False}
 
 
 ROUTES = (
@@ -332,6 +391,7 @@ ROUTES = (
     Route("POST", "/api/runs/{run}/maps", _map_save),
     Route("POST", "/api/runs/{run}/branches/{id}/control", _branch_control),
     Route("GET", "/api/runs/{run}/branches/{id}/state", _branch_state),
+    Route("POST", "/api/maps/{name}/benchmark", _map_benchmark),
 )
 
 

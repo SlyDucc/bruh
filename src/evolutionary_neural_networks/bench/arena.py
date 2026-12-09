@@ -538,6 +538,7 @@ class Arena:
         benchmark: str = BENCHMARK,
         *,
         num_alive: int | None = None,
+        maps_dir=None,
     ):
         self.benchmark = benchmark
         self.config = (
@@ -561,6 +562,24 @@ class Arena:
                 self.config["NUM_AGENTS"] = min_view + self.num_alive
         actions = food_world_actions(self.config, allow_reproduce=False)
         self.world = build_world(self.config, food=True, shares=dict.fromkeys(self.names, 1.0), allowed_actions=actions)
+        self._map_terrain = None
+        if benchmark.startswith("map:"):
+            # A map benchmark starts from its saved terrain (bench/maps.py): wrap initialize so the world the
+            # seed built (agents, predators, and the seed's other draws) keeps only its seed-given parts, its
+            # terrain is replaced by the saved one, and anything left on saved water moves to random land.
+            from evolutionary_neural_networks.bench.maps import apply_terrain, load_map, relocate_off_water
+
+            _, self._map_terrain = load_map(benchmark, maps_dir=maps_dir)
+            has_water = bool(np.any(self._map_terrain["water"]))
+            initialize = self.world.initialize
+
+            def initialize_from_map(rng, _initialize=initialize):
+                rng, rng_move = jax.random.split(rng)
+                ws = _initialize(rng)
+                ws = apply_terrain(ws, self._map_terrain, self.config)
+                return relocate_off_water(ws, rng_move, self.config) if has_water else ws
+
+            self.world.initialize = initialize_from_map
         self.net = self.world.agent.network
         can_fast = (
             bool(self.config.get("NO_BIRTHS", False))
@@ -807,3 +826,10 @@ class Arena:
             outs.append([np.asarray(r)[: len(part)] for r in res])
         cols = [np.concatenate([o[i] for o in outs], axis=0).astype(np.float64) for i in range(7)]
         return TwoGenArenaResult(*cols)
+
+
+# Map benchmarks (ADR 0008, section 6): every file in bench/maps/ joins BENCHMARKS as map:<name>-v<N> when
+# this module loads, with the base benchmark's config overlaid by the map's rule changes and terrain.
+from evolutionary_neural_networks.bench.maps import register_maps as _register_maps  # noqa: E402
+
+_register_maps(BENCHMARKS)
