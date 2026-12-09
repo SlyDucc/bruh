@@ -6,6 +6,7 @@ snapshot, and stops cleanly on SIGTERM.
 
 import json
 import os
+import re
 import stat
 import sys
 import threading
@@ -173,6 +174,62 @@ def test_http_api_and_guards(project) -> None:
 def test_page_is_served(project) -> None:
     page = server_module.STATIC_DIR / "index.html"
     assert "<title>Experiment Dashboard</title>" in page.read_text()
+
+
+def test_dashboard_visual_tokens(project) -> None:
+    static = server_module.STATIC_DIR
+    tokens = (static / "css" / "tokens.css").read_text()
+    dashboard = (static / "css" / "dashboard.css").read_text()
+    page = (static / "index.html").read_text()
+    # The two surfaces, the 8 series slots, and the 4 status colors exist in light and in both dark selectors.
+    assert tokens.count("--surface: #ffffff") == 1
+    assert tokens.count("--surface: #191919") == 2
+    for i in range(8):
+        assert tokens.count(f"--s{i}:") == 3, i
+    for name in ("good", "warning", "serious", "critical"):
+        assert tokens.count(f"--status-{name}:") == 3, name
+    for name in (
+        "--text-xs: 12px",
+        "--text-sm: 13px",
+        "--text-base: 15px",
+        "--text-lg: 20px",
+        "--text-xl: 32px",
+        "--weight-regular: 400",
+        "--weight-heading: 600",
+        "--space-1: 4px",
+        "--space-6: 32px",
+        "--radius-control: 6px",
+        "--radius-panel: 8px",
+    ):
+        assert name in tokens, name
+    assert "@media (prefers-color-scheme: dark)" in tokens
+    assert ':root:not([data-theme="light"])' in tokens
+    assert ':root[data-theme="dark"]' in tokens
+    # dashboard.css uses tokens only: no literal colors, no literal font sizes, no shadow decoration.
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", dashboard)
+    assert not re.search(r"font(?:-size)?:[^;]*\d+px", dashboard)
+    assert "box-shadow" not in dashboard
+    # The page loads tokens before the stylesheet, restores the saved theme before both, and has the toggle.
+    assert page.index("css/tokens.css") < page.index("css/dashboard.css")
+    assert page.index("localStorage.getItem") < page.index("css/tokens.css")
+    assert "enn-dashboard-theme" in page
+    assert 'id="themeToggle"' in page
+    # The series helper wraps at the 8 slots, and the toggle module persists under the same storage key.
+    assert "i % 8" in (static / "dom.js").read_text()
+    theme = (static / "theme.js").read_text()
+    assert "enn-dashboard-theme" in theme and "initThemeToggle" in theme
+    # The server serves the new stylesheet as CSS.
+    runs = Runs(project / "runs", project, python=str(project / "fake-python"))
+    server = DashboardServer(("127.0.0.1", 0), project, runs, Experiments(project / "experiments"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        status, content_type, body = _get_raw(port, "/css/tokens.css")
+        assert (status, content_type) == (200, "text/css; charset=utf-8")
+        assert b"--s7:" in body and b"--surface: #191919" in body
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_failed_rename_keeps_the_experiment_and_names_are_not_overwritten(project) -> None:
