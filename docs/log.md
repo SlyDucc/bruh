@@ -98,3 +98,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 ## 2026-12-05
 
 - Added the `scout-pred-v2-wide` benchmark (`3` view agents, `4` message channels). Recorded 6 `scout-pred-v2` runs in [the `scout-pred-v2` report](reports/2026-12-05-scout-pred-v2-experiments.md) and ADR `0005`. More inputs, more starting structure, and hormones made the search faster, but no run evolved referential signaling.
+
+## 2026-12-08
+
+- Wrote the [architecture overview](explanation/architecture-overview.md): the main parts, the growing brain and its optional modules, the other brains, and the two evolution modes.
