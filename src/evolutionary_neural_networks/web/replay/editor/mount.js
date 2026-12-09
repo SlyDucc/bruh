@@ -1,0 +1,68 @@
+// Wiring for the replay view (ADR 0008 section 6, slice 1): builds the editor host adapter
+// from the replay view's internals, so mounting the editor in bindReplay is one call:
+//
+//   import { mountReplayEditor } from "./editor/mount.js";
+//   // inside bindReplay(detail), where els/ctx/pause/play/applyReplay are in scope:
+//   const editor = mountReplayEditor({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData });
+//
+// ctx is the object bindReplay returns ({replay, step, playing, selected, name}); els holds
+// the replay section elements. Branch results load through the same candidates the editor
+// tries by default, then switch the view via applyReplay (the branch recording payload has
+// the same {meta, arrays} shape as a replay payload).
+import { api } from "../../api.js";
+import { createEditor } from "./editor.js";
+
+export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData }) {
+  const runName = (detail && detail.name) || "";
+  const encRun = encodeURIComponent(runName);
+  return {
+    canvas: els.map,
+    getReplay: () => ctx.replay,
+    getStep: () => ctx.step,
+    isPlaying: () => ctx.playing,
+    pause: () => pause(),
+    togglePlay: () => togglePlay(),
+    handlesKeys: true,
+    getSelected: () => ctx.selected,
+    setSelected: (a) => {
+      ctx.selected = a;
+      if (els.agentSel) els.agentSel.value = String(a);
+    },
+    runName,
+    replayName: () => ctx.name || "",
+    getSeed: () => {
+      const fromInput = els.seed ? Number(els.seed.value) : NaN;
+      if (Number.isInteger(fromInput) && fromInput >= 0) return fromInput;
+      const fromMeta = ctx.replay && ctx.replay.meta ? ctx.replay.meta.seed : undefined;
+      return Number.isInteger(fromMeta) ? fromMeta : 0;
+    },
+    getBranchId: () => (ctx.branchId || ""),
+    loadData,
+    loadBranchData: async (id) => {
+      const paths = [
+        `/api/runs/${encRun}/branches/${encodeURIComponent(id)}/data`,
+        `/api/runs/${encRun}/replays/${encodeURIComponent(id)}/data`,
+      ];
+      for (const p of paths) {
+        try {
+          const payload = await api(p);
+          if (payload && typeof payload === "object" && (payload.arrays || payload.data)) return payload;
+        } catch (_) { /* try the next candidate */ }
+      }
+      return null;
+    },
+    applyReplay: (payload, id) => {
+      ctx.branchId = id || "";
+      applyReplay(payload, id);
+    },
+    setStep,
+  };
+}
+
+export function mountReplayEditor(internals) {
+  return createEditor(hostFromReplay(internals));
+}
+
+// Integration note: when the replay view loads a plain (parent) replay through its own
+// applyReplay, clear ctx.branchId there so the editor branches from that replay again
+// instead of re-running the old branch. The editor apply flow sets it (see above).

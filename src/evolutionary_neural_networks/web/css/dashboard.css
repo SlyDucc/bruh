@@ -179,4 +179,37 @@ code {
 @media (max-width: 760px) {
   .replay-main { grid-template-columns: 1fr; }
   .replay-bar-row { grid-template-columns: 96px 1fr 48px; }
+/* World editor (ADR 0008 section 6): toolbar left of the replay map, preview overlay on the map. */
+.editor-mapwrap { display: flex; gap: var(--space-3); align-items: flex-start; }
+.editor { width: calc(var(--space-6) * 7); flex: none; display: flex; flex-direction: column; gap: var(--space-2); }
+.editor-tools { display: flex; flex-direction: column; gap: var(--space-1); }
+.editor-tool { text-align: left; font-size: var(--text-xs); }
+.editor-tool.sel { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.editor-panel { display: flex; flex-direction: column; gap: var(--space-2); }
+.editor-section {
+  border: 1px solid var(--line); border-radius: var(--radius-panel);
+  padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; gap: var(--space-2);
+}
+.editor-section .group-title { margin-top: 0; }
+.editor-section.editor-flash { border-color: var(--accent); }
+.editor-brush.sel { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.editor-num { width: calc(var(--space-6) * 2); }
+.editor-check { display: flex; gap: var(--space-2); align-items: center; }
+.editor-mapbox { position: relative; flex: 1; min-width: 0; }
+.editor-mapbox > canvas { display: block; width: 100%; height: auto; }
+.editor-preview { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.editor-branch-info, .editor-hint, .editor-status { font-size: var(--text-xs); }
+.editor-editlist {
+  margin: 0; padding-left: var(--space-4); display: flex; flex-direction: column; gap: var(--space-1);
+  font-size: var(--text-xs);
+}
+.editor-editrow { display: flex; gap: var(--space-2); align-items: flex-start; }
+.editor-edittext { flex: 1; }
+@media (max-width: 760px) {
+  .editor-mapwrap { flex-direction: column; }
+  .editor { width: 100%; }
+  .editor-tools { flex-direction: row; overflow-x: auto; }
+  .editor-tool { white-space: nowrap; flex: none; }
+  .editor-panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--space-6) * 7), 1fr)); }
+  .editor-mapbox { width: 100%; }
 }

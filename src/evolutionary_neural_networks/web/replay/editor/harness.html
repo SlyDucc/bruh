@@ -1,0 +1,126 @@
+<!doctype html>
+<!-- Dev harness for the world editor: fake replay host + stubbed branch API (no server runs, no JAX).
+     Open via a static server rooted at web/, e.g. ?apply=1 runs the apply flow after painting. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor harness</title>
+<script>
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme") === "dark") document.documentElement.dataset.theme = "dark";
+  if (q.get("theme") === "light") document.documentElement.dataset.theme = "light";
+</script>
+<link rel="stylesheet" href="../../css/tokens.css">
+<link rel="stylesheet" href="../../css/dashboard.css">
+</head>
+<body>
+<main style="max-width:900px;margin:16px auto;padding:0 12px">
+  <h3>Arena replay</h3>
+  <div id="host"></div>
+  <pre id="log"></pre>
+  <pre id="calls"></pre>
+  <div id="toast" class="toast"></div>
+</main>
+<script type="module">
+import { createEditor } from "./editor.js";
+
+const log = (m) => { document.getElementById("log").textContent += m + "\n"; };
+window.addEventListener("error", (e) => log("ERROR " + e.message));
+
+function fakeReplay() {
+  const steps = 20, agents = 4, W = 32, H = 32;
+  const positions = [], alive = [], energy = [];
+  for (let t = 0; t < steps; t++) {
+    positions.push([[4 + t * 0.4, 6], [20, 8 + t * 0.3], [10, 22], [26, 26]]);
+    alive.push([true, true, true, true]);
+    energy.push([40, 35, 30, 25]);
+  }
+  return { steps, agents, mapW: W, mapH: H, scout: 0, meta: { seed: 7 }, arrays: { positions, alive, energy } };
+}
+
+const canvas = document.createElement("canvas");
+canvas.id = "replayMap";
+canvas.width = 640;
+canvas.height = 640;
+document.getElementById("host").appendChild(canvas);
+const replay = fakeReplay();
+{ // draw a simple stand-in map frame
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#f4f4f4"; ctx.fillRect(0, 0, 640, 640);
+  ctx.fillStyle = "#2456c8";
+  for (const [x, y] of [[3,3],[4,3],[3,4],[15,15],[16,15],[15,16],[28,5]]) ctx.fillRect(x * 20, y * 20, 20, 20);
+  const cols = ["#2456c8", "#c25e12", "#1e8e4f", "#8e5bd8"];
+  replay.arrays.positions[7].forEach((p, a) => {
+    ctx.fillStyle = cols[a];
+    ctx.beginPath(); ctx.arc(p[0] * 20, p[1] * 20, 7, 0, 2 * Math.PI); ctx.fill();
+  });
+}
+
+const calls = [];
+const stubApi = async (path, body) => {
+  calls.push({ path, body: body || null });
+  document.getElementById("calls").textContent = JSON.stringify(calls, null, 1);
+  if (path.includes("/control")) {
+    const st = { id: "b7-s7-applied", parent: "fake-r0-s7.npz", start_step: 7, seed: 7, edits: [] };
+    return { id: st.id, state: st };
+  }
+  if (path.endsWith("/branch")) return { id: "b7-s7-first" };
+  if (path.endsWith("/state")) {
+    return { id: path.split("/")[4], parent: "fake-r0-s7.npz", start_step: 7, seed: 7, edits: [] };
+  }
+  return { meta: {}, arrays: {} };
+};
+
+let step = 7;
+const editor = createEditor({
+  canvas,
+  container: null,
+  getReplay: () => replay,
+  getStep: () => step,
+  isPlaying: () => false,
+  pause: () => { log("pause called"); },
+  runName: "fake-run",
+  replayName: () => "fake-r0-s7.npz",
+  getSeed: () => 7,
+  handlesKeys: false,
+  api: stubApi,
+  loadBranchData: async () => ({ meta: { steps: 20 }, arrays: {} }),
+  applyReplay: (payload, id) => log("applyReplay " + id),
+});
+window.__editor = editor;
+
+function pointer(type, cellX, cellY) {
+  const ov = document.querySelector(".editor-preview");
+  const rect = ov.getBoundingClientRect();
+  const clientX = rect.left + ((cellX + 0.5) / replay.mapW) * rect.width;
+  const clientY = rect.top + ((cellY + 0.5) / replay.mapH) * rect.height;
+  const init = { clientX, clientY, button: 0, bubbles: true, pointerId: 1 };
+  init.buttons = type === "pointerup" ? 0 : 1;
+  ov.dispatchEvent(new PointerEvent(type, init));
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  await wait(200);
+  editor.setTool("food");
+  pointer("pointerdown", 5, 5);
+  pointer("pointermove", 7, 6);
+  pointer("pointerup", 7, 6);
+  editor.setTool("erase");
+  pointer("pointerdown", 20, 20);
+  pointer("pointerup", 20, 20);
+  editor.setTool("agent_delete");
+  pointer("pointerdown", 6, 6); // near agent 0 at (6.8, 6) on step 7
+  const btn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Queue ablation edit");
+  if (btn) btn.click();
+  log("queue=" + JSON.stringify(editor.queue.toJSON()));
+  if (new URLSearchParams(location.search).get("apply") === "1") {
+    await editor.applyEdits();
+    log("after apply queue=" + JSON.stringify(editor.queue.toJSON()) + " branch=" + editor.getBranchId());
+  }
+  window.__ready = true;
+})();
+</script>
+</body>
+</html>
