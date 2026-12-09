@@ -111,3 +111,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added a world editor to ADR `0008`. It has brushes for food, poison, water, and land, and tools for patches, predators, and agents. It also has rule and ablation panels, saved maps, and reproducible branches.
 - Added map benchmarks to ADR `0008`: a saved map can become a fixed, versioned benchmark. Made visual quality the first priority, with screenshots in each pull request.
 - Added ADR `0009`: group code by use, not by language. Moved all frontend files to `src/evolutionary_neural_networks/web/`, next to the dashboard and viewer servers, and added them to the package data. Tests stay in `tests/`.
+- Added proposed ADR `0010`: 8 levels of arenas that need more and more communication, from `recruit-v1` to mixed groups. Each level must first pass a test with scripted reference policies (mute against oracle).

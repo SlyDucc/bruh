@@ -25,3 +25,4 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 | `0007` | Dashboard module architecture | Accepted | [Dashboard module architecture](0007-dashboard-module-architecture.md) |
 | `0008` | Dashboard visual design, run visualization, and manual interaction | Proposed | [Dashboard visual design, run visualization, and manual interaction](0008-dashboard-visual-design-and-interaction.md) |
 | `0009` | Group code by use, and one frontend folder | Accepted | [Group code by use, and one frontend folder](0009-group-code-by-use.md) |
+| `0010` | A curriculum of arenas that need more and more communication | Proposed | [A curriculum of arenas that need more and more communication](0010-communication-curriculum.md) |
