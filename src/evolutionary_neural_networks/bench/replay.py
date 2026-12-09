@@ -151,6 +151,663 @@ def arena_replay(
     )
 
 
+# ----- recording and branches (ADR 0008 sections 5-6, slice 1) -----
+#
+# A *recording* is {"meta": JSON-able dict, "arrays": {key: np.ndarray}}. State arrays have one row per
+# step, row t = the world state at step t after any edits at t and before the step to t+1, so a recording
+# of `steps` steps has steps+1 rows. `eat_gain` has one row per transition (row t is the step from t to
+# t+1). A branch re-runs the parent episode from step 0 with the parent seed to the branch start (the
+# prefix is therefore the parent recording, bit for bit), re-keys the world RNG with the branch seed,
+# applies ablation switches and edits, and then steps to the end. The same (parent, start, seed, edits)
+# always gives the same arrays: world.step is seeded by the state RNG and edits never draw randomness.
+
+STATE_KEYS = ("pos_x", "pos_y", "energy", "alive", "age", "self_message", "other_message", "last_action", "food")
+ARRAY_KEYS = STATE_KEYS + ("eat_gain", "bot_pos_x", "bot_pos_y")
+_CONFIG_KEYS = (
+    "MAP_SIZE",
+    "CELL_SIZE",
+    "FOOD_MAX_PER_CELL",
+    "FOOD_AMOUNT",
+    "WATER_BODIES",
+    "INITIAL_ENERGY",
+    "MESSAGE_SIZE",
+)
+
+
+def _jsonable(value):
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, np.bool_):
+        return bool(value)
+    return value
+
+
+def _row(ws, messages: str = "off") -> dict:
+    """One recorded step: the per-agent arrays of `ws` as numpy (heard messages follow the ablation mode)."""
+    a = ws.agent_states
+    heard = np.asarray(a.other_message)
+    if messages == "zero":
+        heard = np.zeros_like(heard)
+    elif messages == "shuffle":
+        heard = np.roll(heard, 1, axis=0) if heard.shape[0] > 1 else heard
+    bots = ws.bot_states
+    return {
+        "pos_x": np.asarray(a.pos_x, np.float32),
+        "pos_y": np.asarray(a.pos_y, np.float32),
+        "energy": np.asarray(a.energy, np.float32),
+        "alive": np.asarray(a.alive, np.float32),
+        "age": np.asarray(a.age, np.float32),
+        "self_message": np.asarray(a.self_message, np.float32),
+        "other_message": heard.astype(np.float32),
+        "last_action": np.asarray(a.last_action, np.float32),
+        "food": np.asarray(ws.terrain.energy_amt, np.float32),
+        "bot_pos_x": np.asarray(bots.pos_x, np.float32) if bots.pos_x.shape else np.zeros(0, np.float32),
+        "bot_pos_y": np.asarray(bots.pos_y, np.float32) if bots.pos_y.shape else np.zeros(0, np.float32),
+    }
+
+
+def _stack(rows: list[dict]) -> dict:
+    return {k: np.stack([r[k] for r in rows]) if rows else np.zeros((0,)) for k in rows[0]}
+
+
+def _meta_of(replay: ArenaReplay, seed: int, steps: int) -> dict:
+    return _jsonable(
+        {
+            "benchmark": replay.benchmark,
+            "rank": int(getattr(replay, "rank", 0) or 0),
+            "steps": int(steps),
+            "seed": int(seed),
+            "group_mode": replay.group_mode,
+            "brain_types": list(replay.brain_types),
+            "ranks": [int(r) for r in replay.ranks_of(seed)],
+            "config": {k: replay.config[k] for k in _CONFIG_KEYS if k in replay.config},
+        }
+    )
+
+
+def record_replay(replay: ArenaReplay, seed: int, steps: int | None = None) -> dict:
+    """Records one full episode of `replay` at `seed` (the episode the benchmark scores for that seed).
+
+    Steps the world with ``world.step`` from ``replay.make_state(seed)``, as the viewer does; the summed
+    ``eat_gain`` is the food the benchmark scores for the seed (see tests/python/test_es.py).
+    """
+    steps = int(replay.steps if steps is None else steps)
+    if steps < 0:
+        raise ValueError(f"steps must be 0 or more, not {steps}")
+    ws = replay.make_state(int(seed))
+    rows, eats = [], []
+    for _ in range(steps):
+        rows.append(_row(ws))
+        ws, metrics = replay.world.step(ws, None)
+        eats.append(np.asarray(metrics["eat_gain"], np.float32))
+    rows.append(_row(ws))
+    arrays = _stack(rows)
+    arrays["eat_gain"] = np.stack(eats) if eats else np.zeros((0, rows[0]["alive"].shape[0]), np.float32)
+    return {"meta": _meta_of(replay, int(seed), steps), "arrays": arrays}
+
+
+def save_replay(path, recording: dict) -> pathlib.Path:
+    """Writes a recording (meta as one JSON string plus the arrays) to an .npz file, like save_genomes."""
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        np.savez(f, meta=np.array(json.dumps(recording["meta"])), **recording["arrays"])
+    tmp.replace(path)
+    return path
+
+
+def load_replay(path) -> dict:
+    """Reads a recording written by save_replay: {"meta", "arrays"}."""
+    with np.load(pathlib.Path(path), allow_pickle=False) as z:
+        meta = json.loads(str(z["meta"]))
+        arrays = {k: z[k] for k in z.files if k != "meta"}
+    return {"meta": meta, "arrays": arrays}
+
+
+def _ablate_genome_tree(params, brain_types: tuple[str, ...], *, hormones_off: bool, plasticity_off: bool):
+    """The batched genome_params tree with growing hormones / plasticity switched off (no-op for other brains)."""
+    if "growing" not in brain_types or not isinstance(params, dict) or "params" not in params:
+        return params
+    from evolutionary_neural_networks.brains import growing
+
+    sub = params["params"].get("growing")
+    if sub is None:
+        return params
+    if hormones_off:
+        sub = growing.hormones_off(sub)
+    if plasticity_off:
+        sub = growing.learning_off(sub)
+    return {**params, "params": {**params["params"], "growing": sub}}
+
+
+def _wrap_messages(world, config: dict, brain_types: tuple[str, ...], mode: str):
+    """Wraps collect_obs so received messages are zeroed or shuffled (as experiments/ablate_social.py does).
+
+    Returns a restore function. "shuffle" permutes the received other-messages across agents by a cyclic
+    shift derived deterministically from the world RNG re-keyed with the step (``fold_in(rng, t)``), so the
+    same (seed, step) always gives the same permutation and the multiset of messages is preserved; the
+    neighbours' sent-message segment in ``obs.agents`` is rolled by the same shift. ``AgentState.to_obs``
+    lays out ``obs.self`` as [log energy, log age, pos, last_action, id, self_message, other_message], so
+    the received segment starts at ``other_off``; in ``obs.agents`` rows each visible agent's sent
+    (self_message) segment starts at ``self_off``.
+    """
+    if mode in ("off", None):
+        return lambda: None
+    if "growing" in brain_types and config.get("GROW_SOCIAL"):
+        from evolutionary_neural_networks.brains.growing import growing_msg_channels
+
+        channels = growing_msg_channels(config)
+    else:
+        channels = int(config["MESSAGE_SIZE"])
+    self_off = 4 + int(config["ACTION_REP_SIZE"]) + int(config["ID_SIZE"])
+    other_off = self_off + int(config["MESSAGE_SIZE"])
+    orig = world.agent.collect_obs
+
+    def wrapped(own_state, own_idx, world_state):
+        obs, infos = orig(own_state, own_idx, world_state)
+        if mode == "zero":
+            self_obs = obs.self.at[other_off : other_off + channels].set(0.0)
+            agents = obs.agents.at[:, self_off:other_off].set(0.0)
+            seen = (jnp.exp(agents[:, 0]) - 1e-4) > 1e-3
+            agents = agents.at[:, 2].set(jnp.where(seen, agents[:, 2], 0.0))
+            agents = agents.at[:, 3].set(jnp.where(seen, agents[:, 3], 0.0))
+        else:  # shuffle: permute the received messages across agents, deterministically per seed/step
+            received = getattr(getattr(world_state, "agent_states", None), "other_message", None)
+            rng = getattr(world_state, "rng", None)
+            if rng is None:
+                rng = jax.random.PRNGKey(0)
+            key = jax.random.fold_in(rng, getattr(world_state, "t", 0))
+            if received is not None and received.shape[0] > 1:
+                shift = 1 + jax.random.randint(key, (), 0, int(received.shape[0]) - 1)
+                shuffled = jnp.roll(received, shift, axis=0)[own_idx, :channels]
+                self_obs = obs.self.at[other_off : other_off + channels].set(shuffled)
+            elif channels > 1:
+                shift = 1 + jax.random.randint(key, (), 0, channels - 1)
+                seg = jnp.roll(obs.self[other_off : other_off + channels], shift)
+                self_obs = obs.self.at[other_off : other_off + channels].set(seg)
+            else:
+                shift = 1
+                self_obs = obs.self
+            if obs.agents.shape[0] > 1:
+                rolled = jnp.roll(obs.agents[:, self_off:other_off], shift, axis=0)
+                agents = obs.agents.at[:, self_off:other_off].set(rolled)
+            else:
+                agents = obs.agents
+        return dataclasses.replace(obs, **{"self": self_obs, "agents": agents}), infos
+
+    world.agent.collect_obs = wrapped
+
+    def restore() -> None:
+        world.agent.collect_obs = orig
+
+    return restore
+
+
+def _parent_and_seed(source, replay, parent_seed):
+    """(ArenaReplay, parent seed, steps, meta) for run_branch; arrays alone cannot rebuild a world state."""
+    meta = source.get("meta") if isinstance(source, dict) else None
+    if isinstance(source, ArenaReplay):
+        if parent_seed is None:
+            raise ValueError("run_branch from an ArenaReplay needs parent_seed= (the seed the parent episode ran at)")
+        return source, int(parent_seed), int(source.steps), _meta_of(source, int(parent_seed), int(source.steps))
+    if replay is not None:
+        seed = parent_seed if parent_seed is not None else (meta or {}).get("seed")
+        if seed is None:
+            raise ValueError("run_branch needs the parent seed (parent_seed= or the recording meta 'seed')")
+        steps = int((meta or {}).get("steps", replay.steps))
+        return replay, int(seed), steps, _meta_of(replay, int(seed), steps)
+    raise ValueError(
+        "a recording (arrays/.npz) cannot rebuild the world state a branch steps from; "
+        "pass the ArenaReplay as replay= (the dashboard child process rebuilds it from the genome file)"
+    )
+
+
+def _branch_switches(branch_config) -> dict:
+    switches = {"messages": "off", "hormones_off": False, "plasticity_off": False}
+    for k in switches:
+        if branch_config and k in branch_config:
+            switches[k] = branch_config[k]
+    if switches["messages"] not in ("off", "zero", "shuffle"):
+        raise ValueError(f"messages must be 'off', 'zero' or 'shuffle', not {switches['messages']!r}")
+    for k in ("hormones_off", "plasticity_off"):
+        switches[k] = bool(switches[k])
+    return switches
+
+
+def _clean_edits(edits, config, start_step: int, steps: int) -> list[dict]:
+    """Validated edits with a step each, sorted by step (stable within one step)."""
+    from evolutionary_neural_networks.bench.edits import validate_edit
+
+    clean = []
+    for e in edits or ():
+        e = validate_edit(e, config)
+        step = int(e.get("step", start_step))
+        if step < start_step:
+            raise ValueError(f"edit at step {step} is before the branch start {start_step}")
+        if step > steps:
+            raise ValueError(f"edit at step {step} is after the episode end {steps}")
+        clean.append({**e, "step": step})
+    clean.sort(key=lambda e: e["step"])
+    return clean
+
+
+def _food_map(world):
+    """The RandomFood map object of a JaxLife world (``world.terrain.terrain``), or None."""
+    return getattr(getattr(world, "terrain", None), "terrain", None)
+
+
+def _active_patch_count(bits, config_k: int) -> int:
+    """Active patch centers: ``bits[1, 1]`` is 0 = config count, -1 = none, > 0 = that many."""
+    stored = float(bits[1, 1])
+    return int(config_k) if stored == 0.0 else max(0, int(stored)) if stored > 0 else 0
+
+
+def _sync_patch_count(arena_replay: ArenaReplay, ws) -> None:
+    """Points the food map at the patch count the state carries (patch_add/patch_delete edits)."""
+    fmap = _food_map(arena_replay.world)
+    if fmap is None or not hasattr(fmap, "patches"):
+        return
+    fmap.patches = _active_patch_count(ws.base_terrain.bits, int(arena_replay.config.get("FOOD_PATCHES", 0) or 0))
+
+
+def terrain_of_state(ws, config: dict | None = None) -> dict:
+    """The saveable terrain of a world state: food, poison cue gains, water cells, patch centers."""
+    from evolutionary_neural_networks.world.config import WATER_MOVE_COST
+
+    k = int((config or {}).get("FOOD_PATCHES", 0) or 0)
+    bits = ws.base_terrain.bits
+    centers = [[int(bits[0, 2 * i]), int(bits[0, 2 * i + 1])] for i in range(_active_patch_count(bits, k))]
+    return {
+        "food": np.asarray(ws.terrain.energy_amt, np.float32),
+        "poison": np.asarray(ws.terrain.energy_gain, np.float32),
+        "water": np.asarray(ws.terrain.move_cost >= WATER_MOVE_COST),
+        "patch_centers": centers,
+    }
+
+
+def apply_terrain(ws, terrain: dict, config: dict):
+    """A world state with its terrain replaced by a saved map's (food, poison, water, patch centers).
+
+    Food on water is dropped and food is clamped to ``FOOD_MAX_PER_CELL``; land costs 1 (the food
+    worlds' land cost). ``patch_centers`` may be omitted to keep the state's own centers.
+    """
+    from evolutionary_neural_networks.world.config import WATER_MOVE_COST
+
+    size = int(config["MAP_SIZE"])
+    max_per_cell = float(config.get("FOOD_MAX_PER_CELL", 64.0))
+
+    def cells_of(key):
+        arr = np.asarray(terrain[key])
+        if arr.shape != (size, size):
+            raise ValueError(f"saved map '{key}' must be {size} x {size}, not {arr.shape}")
+        return arr
+
+    water = jnp.asarray(cells_of("water").astype(bool))
+    energy = jnp.where(water, 0.0, jnp.clip(jnp.asarray(cells_of("food"), np.float32), 0.0, max_per_cell))
+    gain = jnp.where(water, 0.0, jnp.asarray(cells_of("poison"), np.float32))
+    move = jnp.where(water, WATER_MOVE_COST, 1.0)
+    out = ws.replace(terrain=ws.terrain.replace(energy_amt=energy, energy_gain=gain, move_cost=move))
+    centers = terrain.get("patch_centers")
+    if centers is not None:
+        centers = [[int(x), int(y)] for x, y in centers]
+        if len(centers) > size // 2:
+            raise ValueError(f"saved map has {len(centers)} patch centers; at most {size // 2} fit on a {size} map")
+        for x, y in centers:
+            if not (0 <= x < size and 0 <= y < size):
+                raise ValueError(f"patch center [{x}, {y}] is outside the {size} x {size} map")
+        bits = out.base_terrain.bits
+        for i, (x, y) in enumerate(centers):
+            bits = bits.at[0, 2 * i].set(float(x)).at[0, 2 * i + 1].set(float(y))
+        bits = bits.at[1, 0].set(1.0).at[1, 1].set(float(len(centers)) if centers else -1.0)
+        out = out.replace(base_terrain=out.base_terrain.replace(bits=bits))
+    return out
+
+
+def _run_episode(
+    arena_replay: ArenaReplay,
+    ws,
+    steps: int,
+    clean: list[dict],
+    *,
+    start_step: int,
+    parent_seed: int,
+    seed: int,
+    rekey: bool,
+    branch_config,
+    base_meta: dict,
+    stop_at: int | None = None,
+):
+    """Runs an episode from `ws`, applying edits; returns (recording, final state).
+
+    The recording has steps+1 rows (fewer when `stop_at` stops the run at that step, whose state is the
+    final one). Slice-2 behaviour on top of slice 1: `rules` edits set the per-step values the step
+    function reads (food spawn rate and decay on the food map, message cost in the shared config dict,
+    cue polarity through ``bench.edits``); a state that gains water cells turns on the water rules for
+    this run only; patch add/delete edits re-point the food map at the state's patch count. Every
+    mutation of the shared world/config/map objects is restored before returning, so the ArenaReplay
+    is unchanged by a branch.
+    """
+    from evolutionary_neural_networks.bench.edits import apply_edit
+    from evolutionary_neural_networks.world.config import WATER_MOVE_COST
+    from evolutionary_neural_networks.world.setup import water_blocks_movement
+
+    config = arena_replay.config
+    world = arena_replay.world
+    fmap = _food_map(world)
+    switches = _branch_switches(branch_config)
+    by_step: dict[int, list[dict]] = {}
+    for e in clean:
+        by_step.setdefault(e["step"], []).append(e)
+    group = arena_replay.group_of(parent_seed)
+    ranks = arena_replay.ranks_of(parent_seed)
+
+    def with_genome(edit: dict) -> dict:
+        if edit["kind"] != "agent_add":
+            return edit
+        rank = int(edit["rank"])
+        if rank not in ranks:
+            raise ValueError(
+                f"agent_add rank {rank} is not in the parent group {ranks} for seed {parent_seed} "
+                "(only clonal/mixed parent groups are supported in slice 1)"
+            )
+        genome = jax.tree.map(lambda x: x[ranks.index(rank)], group)
+        if switches["hormones_off"] or switches["plasticity_off"]:
+            ablated = _ablate_genome_tree(
+                genome,
+                arena_replay.brain_types,
+                hormones_off=switches["hormones_off"],
+                plasticity_off=switches["plasticity_off"],
+            )
+            genome = {**genome, "params": ablated["params"]}
+        out = dict(edit)
+        out["genome"] = genome
+        return out
+
+    missing = object()
+    config_dicts = [config]
+    for extra in (getattr(world, "config", None), getattr(getattr(world, "agent", None), "config", None)):
+        if isinstance(extra, dict) and all(extra is not d for d in config_dicts):
+            config_dicts.append(extra)
+    config_keys = ("MESSAGE_COST", "WATER_BODIES", "FOOD_SPAWN_PER_STEP", "FOOD_DECAY")
+    saved_config = [{k: d.get(k, missing) for k in config_keys} for d in config_dicts]
+    saved_map_config = (
+        {k: fmap.config.get(k, missing) for k in ("FOOD_SPAWN_PER_STEP", "FOOD_DECAY")}
+        if fmap is not None and hasattr(fmap, "config")
+        else {}
+    )
+    saved_map = {a: getattr(fmap, a) for a in ("decay", "lakes", "patches") if fmap is not None and hasattr(fmap, a)}
+    saved_act = world.agent.act
+    orig_water_bodies = int(config.get("WATER_BODIES", 0) or 0)
+    water_active = orig_water_bodies > 0 or bool(saved_map.get("lakes"))
+    modified = {"rules": False, "changes": {}}
+
+    def set_config(key, value) -> None:
+        for d in config_dicts:
+            d[key] = value
+
+    def apply_rules(state, edit: dict):
+        for key, value in edit["changes"].items():
+            if key == "cue_polarity":
+                state = apply_edit(state, {"kind": "rules", "changes": {"cue_polarity": value}}, config)
+            elif key == "food_spawn_rate":
+                if fmap is None or not hasattr(fmap, "config"):
+                    raise ValueError("food_spawn_rate needs a RandomFood map (this world has none)")
+                fmap.config["FOOD_SPAWN_PER_STEP"] = int(value)
+                set_config("FOOD_SPAWN_PER_STEP", int(value))
+            elif key == "food_decay":
+                if fmap is None or not hasattr(fmap, "decay"):
+                    raise ValueError("food_decay needs a RandomFood map (this world has none)")
+                fmap.decay = float(value)
+                if hasattr(fmap, "config"):
+                    fmap.config["FOOD_DECAY"] = float(value)
+                set_config("FOOD_DECAY", float(value))
+            elif key == "message_cost":
+                set_config("MESSAGE_COST", float(value))
+            modified["changes"][key] = value
+        modified["rules"] = True
+        return state
+
+    def ensure_water(state) -> None:
+        nonlocal water_active
+        if water_active or not bool(jnp.any(state.terrain.move_cost >= WATER_MOVE_COST)):
+            return
+        if fmap is not None and hasattr(fmap, "lakes"):
+            fmap.lakes = max(1, int(fmap.lakes or 0))
+        set_config("WATER_BODIES", max(1, orig_water_bodies))
+        water_blocks_movement(world.agent, config)
+        water_active = True
+        modified["rules"] = True
+        modified["changes"]["water_bodies"] = int(config.get("WATER_BODIES", 1))
+
+    rows, eats = [], []
+
+    # The messages wrap is installed at start_step (like the hormones/plasticity ablation below), so the
+    # prefix before start_step steps exactly as the parent episode did; installing it here, before the
+    # loop, would leak the ablation into the prefix.
+    def restore():
+        return None
+
+    try:
+        for t in range(steps + 1):
+            if t == start_step:
+                restore = _wrap_messages(world, config, arena_replay.brain_types, switches["messages"])
+                if rekey:
+                    ws = ws.replace(rng=jax.random.PRNGKey(seed))
+                if switches["hormones_off"] or switches["plasticity_off"]:
+                    a = ws.agent_states
+                    ws = ws.replace(
+                        agent_states=a.replace(
+                            genome_params=_ablate_genome_tree(
+                                a.genome_params,
+                                arena_replay.brain_types,
+                                hormones_off=switches["hormones_off"],
+                                plasticity_off=switches["plasticity_off"],
+                            )
+                        )
+                    )
+            for edit in by_step.get(t, ()):
+                if edit["kind"] == "ablation":
+                    new_mode = edit.get("messages")
+                    if new_mode is not None and new_mode != switches["messages"]:
+                        restore()
+                        switches["messages"] = new_mode
+                        restore = _wrap_messages(world, config, arena_replay.brain_types, new_mode)
+                    if edit.get("hormones") or edit.get("plasticity"):
+                        switches["hormones_off"] = switches["hormones_off"] or bool(edit.get("hormones"))
+                        switches["plasticity_off"] = switches["plasticity_off"] or bool(edit.get("plasticity"))
+                        a = ws.agent_states
+                        ws = ws.replace(
+                            agent_states=a.replace(
+                                genome_params=_ablate_genome_tree(
+                                    a.genome_params,
+                                    arena_replay.brain_types,
+                                    hormones_off=bool(edit.get("hormones")),
+                                    plasticity_off=bool(edit.get("plasticity")),
+                                )
+                            )
+                        )
+                    continue
+                if edit["kind"] == "rules":
+                    ws = apply_rules(ws, edit)
+                    continue
+                ws = apply_edit(ws, with_genome(edit), config)
+            rows.append(_row(ws, switches["messages"] if t >= start_step else "off"))
+            if stop_at is not None and t == stop_at:
+                break
+            if t < steps:
+                _sync_patch_count(arena_replay, ws)
+                ensure_water(ws)
+                ws, metrics = world.step(ws, None)
+                eats.append(np.asarray(metrics["eat_gain"], np.float32))
+    finally:
+        restore()
+        world.agent.act = saved_act
+        for d, saved in zip(config_dicts, saved_config, strict=True):
+            for k, v in saved.items():
+                if v is missing:
+                    d.pop(k, None)
+                else:
+                    d[k] = v
+        if fmap is not None and hasattr(fmap, "config"):
+            for k, v in saved_map_config.items():
+                if v is missing:
+                    fmap.config.pop(k, None)
+                else:
+                    fmap.config[k] = v
+        for attr, v in saved_map.items():
+            setattr(fmap, attr, v)
+    arrays = _stack(rows)
+    arrays["eat_gain"] = np.stack(eats) if eats else np.zeros((0, rows[0]["alive"].shape[0]), np.float32)
+    meta = {
+        **base_meta,
+        "parent_seed": int(parent_seed),
+        "start_step": start_step,
+        "seed": int(seed),
+        "branch_seed": int(seed),
+        "edits": clean,
+        "branch_config": dict(switches),
+        "modified_rules": bool(modified["rules"]),
+        "rules": modified["changes"],
+    }
+    return {"meta": meta, "arrays": arrays}, ws
+
+
+def run_branch(
+    source, start_step: int, seed: int, edits=(), *, parent_seed=None, replay=None, branch_config=None
+) -> dict:
+    """Runs a branch of a recorded episode: same recording shape as record_replay, with edits.
+
+    `source` is an ArenaReplay, or a recording dict / .npz path together with `replay=` (the ArenaReplay
+    of the parent episode) and its seed in the recording meta. The prefix before `start_step` is the parent
+    episode (re-run from `parent_seed`); at `start_step` the world RNG is re-keyed with `seed`, the branch
+    config and ablation switches take effect, and the edits at each step apply before that step is recorded
+    and stepped. Edits before `start_step` are an error. `branch_config` may set ``messages``
+    ("off"/"zero"/"shuffle"), ``hormones_off`` and ``plasticity_off`` (bools); ablation edits update the
+    same switches at their step. An agent_add rank must be in the parent group for the parent seed.
+    Slice-2 edits (poison, water, land, patches, predators, rules) apply through ``bench.edits``; a
+    branch that paints water or changes a rule records ``modified_rules`` true in its meta.
+    """
+    arena_replay, parent_seed, steps, base_meta = _parent_and_seed(source, replay, parent_seed)
+    start_step = int(start_step)
+    if not 0 <= start_step <= steps:
+        raise ValueError(f"start_step must be from 0 to {steps}, not {start_step}")
+    seed = int(seed)
+    clean = _clean_edits(edits, arena_replay.config, start_step, steps)
+    ws = arena_replay.make_state(parent_seed)
+    recording, _ = _run_episode(
+        arena_replay,
+        ws,
+        steps,
+        clean,
+        start_step=start_step,
+        parent_seed=parent_seed,
+        seed=seed,
+        rekey=True,
+        branch_config=branch_config,
+        base_meta=base_meta,
+    )
+    return recording
+
+
+def run_branch0(
+    replay: ArenaReplay, seed: int, edits=(), *, terrain=None, steps=None, map_label=None, branch_config=None
+) -> dict:
+    """Runs a branch at step 0 of a new arena: the replay's benchmark config and group at `seed`.
+
+    Unlike ``run_branch`` the world RNG is *not* re-keyed: `seed` is the episode seed, so with no edits
+    and no `terrain` the recording is the benchmark episode for that seed (the same arrays as
+    ``record_replay``). `terrain` (a saved map: food, poison, water, patch centers; see
+    ``terrain_of_state``) replaces the initial terrain; ``map_label`` (the map name, or "empty"/"random")
+    is recorded in the meta. Edits apply from step 0. A terrain with water cells turns on the water
+    rules for this branch (``modified_rules`` in the meta), as a painted-water edit does.
+    """
+    if not isinstance(replay, ArenaReplay):
+        raise ValueError("run_branch0 needs an ArenaReplay (see arena_replay)")
+    seed = int(seed)
+    steps = int(replay.steps if steps is None else steps)
+    if steps < 0:
+        raise ValueError(f"steps must be 0 or more, not {steps}")
+    clean = _clean_edits(edits, replay.config, 0, steps)
+    ws = replay.make_state(seed)
+    if terrain is not None:
+        ws = apply_terrain(ws, terrain, replay.config)
+    recording, _ = _run_episode(
+        replay,
+        ws,
+        steps,
+        clean,
+        start_step=0,
+        parent_seed=seed,
+        seed=seed,
+        rekey=False,
+        branch_config=branch_config,
+        base_meta=_meta_of(replay, seed, steps),
+    )
+    recording["meta"]["origin"] = "step0"
+    recording["meta"]["map"] = map_label
+    return recording
+
+
+def branch_state_at(
+    replay: ArenaReplay, parent_seed: int, start_step: int, seed: int, edits=(), step: int = 0, *, branch_config=None
+):
+    """The world state of a replay branch at `step` (after that step's edits, before the next step)."""
+    steps = int(replay.steps)
+    start_step, step = int(start_step), int(step)
+    if not 0 <= start_step <= steps:
+        raise ValueError(f"start_step must be from 0 to {steps}, not {start_step}")
+    if not start_step <= step <= steps:
+        raise ValueError(f"step must be from {start_step} to {steps}, not {step}")
+    clean = _clean_edits(edits, replay.config, start_step, steps)
+    _, final = _run_episode(
+        replay,
+        replay.make_state(int(parent_seed)),
+        steps,
+        clean,
+        start_step=start_step,
+        parent_seed=int(parent_seed),
+        seed=int(seed),
+        rekey=True,
+        branch_config=branch_config,
+        base_meta=_meta_of(replay, int(parent_seed), steps),
+        stop_at=step,
+    )
+    return final
+
+
+def branch0_state_at(replay: ArenaReplay, seed: int, edits=(), step: int = 0, *, terrain=None, branch_config=None):
+    """The world state of a step-0 branch at `step` (after that step's edits, before the next step)."""
+    steps = int(replay.steps)
+    step = int(step)
+    if not 0 <= step <= steps:
+        raise ValueError(f"step must be from 0 to {steps}, not {step}")
+    clean = _clean_edits(edits, replay.config, 0, steps)
+    ws = replay.make_state(int(seed))
+    if terrain is not None:
+        ws = apply_terrain(ws, terrain, replay.config)
+    _, final = _run_episode(
+        replay,
+        ws,
+        steps,
+        clean,
+        start_step=0,
+        parent_seed=int(seed),
+        seed=int(seed),
+        rekey=False,
+        branch_config=branch_config,
+        base_meta=_meta_of(replay, int(seed), steps),
+        stop_at=step,
+    )
+    return final
+
+
 # ----- Recording one episode to an .npz file (ADR 0008 section 5) -----
 
 ACTIVITY_LIMIT_BYTES = 20 * 1024 * 1024  # above this, store brain activity for the selected agent only
@@ -515,333 +1172,6 @@ _CONFIG_KEYS = (
     "INITIAL_ENERGY",
     "MESSAGE_SIZE",
 )
-
-
-def _jsonable(value):
-    if isinstance(value, dict):
-        return {str(k): _jsonable(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
-    if isinstance(value, np.integer):
-        return int(value)
-    if isinstance(value, np.floating):
-        return float(value)
-    if isinstance(value, np.bool_):
-        return bool(value)
-    return value
-
-
-def _row(ws, messages: str = "off") -> dict:
-    """One recorded step: the per-agent arrays of `ws` as numpy (heard messages follow the ablation mode)."""
-    a = ws.agent_states
-    heard = np.asarray(a.other_message)
-    if messages == "zero":
-        heard = np.zeros_like(heard)
-    elif messages == "shuffle":
-        heard = np.roll(heard, 1, axis=0) if heard.shape[0] > 1 else heard
-    bots = ws.bot_states
-    return {
-        "pos_x": np.asarray(a.pos_x, np.float32),
-        "pos_y": np.asarray(a.pos_y, np.float32),
-        "energy": np.asarray(a.energy, np.float32),
-        "alive": np.asarray(a.alive, np.float32),
-        "age": np.asarray(a.age, np.float32),
-        "self_message": np.asarray(a.self_message, np.float32),
-        "other_message": heard.astype(np.float32),
-        "last_action": np.asarray(a.last_action, np.float32),
-        "food": np.asarray(ws.terrain.energy_amt, np.float32),
-        "bot_pos_x": np.asarray(bots.pos_x, np.float32) if bots.pos_x.shape else np.zeros(0, np.float32),
-        "bot_pos_y": np.asarray(bots.pos_y, np.float32) if bots.pos_y.shape else np.zeros(0, np.float32),
-    }
-
-
-def _stack(rows: list[dict]) -> dict:
-    return {k: np.stack([r[k] for r in rows]) if rows else np.zeros((0,)) for k in rows[0]}
-
-
-def _meta_of(replay: ArenaReplay, seed: int, steps: int) -> dict:
-    return _jsonable(
-        {
-            "benchmark": replay.benchmark,
-            "rank": int(getattr(replay, "rank", 0) or 0),
-            "steps": int(steps),
-            "seed": int(seed),
-            "group_mode": replay.group_mode,
-            "brain_types": list(replay.brain_types),
-            "ranks": [int(r) for r in replay.ranks_of(seed)],
-            "config": {k: replay.config[k] for k in _CONFIG_KEYS if k in replay.config},
-        }
-    )
-
-
-def record_replay(replay: ArenaReplay, seed: int, steps: int | None = None) -> dict:
-    """Records one full episode of `replay` at `seed` (the episode the benchmark scores for that seed).
-
-    Steps the world with ``world.step`` from ``replay.make_state(seed)``, as the viewer does; the summed
-    ``eat_gain`` is the food the benchmark scores for the seed (see tests/python/test_es.py).
-    """
-    steps = int(replay.steps if steps is None else steps)
-    if steps < 0:
-        raise ValueError(f"steps must be 0 or more, not {steps}")
-    ws = replay.make_state(int(seed))
-    rows, eats = [], []
-    for _ in range(steps):
-        rows.append(_row(ws))
-        ws, metrics = replay.world.step(ws, None)
-        eats.append(np.asarray(metrics["eat_gain"], np.float32))
-    rows.append(_row(ws))
-    arrays = _stack(rows)
-    arrays["eat_gain"] = np.stack(eats) if eats else np.zeros((0, rows[0]["alive"].shape[0]), np.float32)
-    return {"meta": _meta_of(replay, int(seed), steps), "arrays": arrays}
-
-
-def save_replay(path, recording: dict) -> pathlib.Path:
-    """Writes a recording (meta as one JSON string plus the arrays) to an .npz file, like save_genomes."""
-    path = pathlib.Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as f:
-        np.savez(f, meta=np.array(json.dumps(recording["meta"])), **recording["arrays"])
-    tmp.replace(path)
-    return path
-
-
-def load_replay(path) -> dict:
-    """Reads a recording written by save_replay: {"meta", "arrays"}."""
-    with np.load(pathlib.Path(path), allow_pickle=False) as z:
-        meta = json.loads(str(z["meta"]))
-        arrays = {k: z[k] for k in z.files if k != "meta"}
-    return {"meta": meta, "arrays": arrays}
-
-
-def _ablate_genome_tree(params, brain_types: tuple[str, ...], *, hormones_off: bool, plasticity_off: bool):
-    """The batched genome_params tree with growing hormones / plasticity switched off (no-op for other brains)."""
-    if "growing" not in brain_types or not isinstance(params, dict) or "params" not in params:
-        return params
-    from evolutionary_neural_networks.brains import growing
-
-    sub = params["params"].get("growing")
-    if sub is None:
-        return params
-    if hormones_off:
-        sub = growing.hormones_off(sub)
-    if plasticity_off:
-        sub = growing.learning_off(sub)
-    return {**params, "params": {**params["params"], "growing": sub}}
-
-
-def _wrap_messages(world, config: dict, brain_types: tuple[str, ...], mode: str):
-    """Wraps collect_obs so received messages are zeroed or shuffled (as experiments/ablate_social.py does).
-
-    Returns a restore function. "shuffle" permutes the received other-messages across agents by a cyclic
-    shift derived deterministically from the world RNG re-keyed with the step (``fold_in(rng, t)``), so the
-    same (seed, step) always gives the same permutation and the multiset of messages is preserved; the
-    neighbours' sent-message segment in ``obs.agents`` is rolled by the same shift. ``AgentState.to_obs``
-    lays out ``obs.self`` as [log energy, log age, pos, last_action, id, self_message, other_message], so
-    the received segment starts at ``other_off``; in ``obs.agents`` rows each visible agent's sent
-    (self_message) segment starts at ``self_off``.
-    """
-    if mode in ("off", None):
-        return lambda: None
-    if "growing" in brain_types and config.get("GROW_SOCIAL"):
-        from evolutionary_neural_networks.brains.growing import growing_msg_channels
-
-        channels = growing_msg_channels(config)
-    else:
-        channels = int(config["MESSAGE_SIZE"])
-    self_off = 4 + int(config["ACTION_REP_SIZE"]) + int(config["ID_SIZE"])
-    other_off = self_off + int(config["MESSAGE_SIZE"])
-    orig = world.agent.collect_obs
-
-    def wrapped(own_state, own_idx, world_state):
-        obs, infos = orig(own_state, own_idx, world_state)
-        if mode == "zero":
-            self_obs = obs.self.at[other_off : other_off + channels].set(0.0)
-            agents = obs.agents.at[:, self_off:other_off].set(0.0)
-            seen = (jnp.exp(agents[:, 0]) - 1e-4) > 1e-3
-            agents = agents.at[:, 2].set(jnp.where(seen, agents[:, 2], 0.0))
-            agents = agents.at[:, 3].set(jnp.where(seen, agents[:, 3], 0.0))
-        else:  # shuffle: permute the received messages across agents, deterministically per seed/step
-            received = getattr(getattr(world_state, "agent_states", None), "other_message", None)
-            rng = getattr(world_state, "rng", None)
-            if rng is None:
-                rng = jax.random.PRNGKey(0)
-            key = jax.random.fold_in(rng, getattr(world_state, "t", 0))
-            if received is not None and received.shape[0] > 1:
-                shift = 1 + jax.random.randint(key, (), 0, int(received.shape[0]) - 1)
-                shuffled = jnp.roll(received, shift, axis=0)[own_idx, :channels]
-                self_obs = obs.self.at[other_off : other_off + channels].set(shuffled)
-            elif channels > 1:
-                shift = 1 + jax.random.randint(key, (), 0, channels - 1)
-                seg = jnp.roll(obs.self[other_off : other_off + channels], shift)
-                self_obs = obs.self.at[other_off : other_off + channels].set(seg)
-            else:
-                shift = 1
-                self_obs = obs.self
-            if obs.agents.shape[0] > 1:
-                rolled = jnp.roll(obs.agents[:, self_off:other_off], shift, axis=0)
-                agents = obs.agents.at[:, self_off:other_off].set(rolled)
-            else:
-                agents = obs.agents
-        return dataclasses.replace(obs, **{"self": self_obs, "agents": agents}), infos
-
-    world.agent.collect_obs = wrapped
-
-    def restore() -> None:
-        world.agent.collect_obs = orig
-
-    return restore
-
-
-def _parent_and_seed(source, replay, parent_seed):
-    """(ArenaReplay, parent seed, steps, meta) for run_branch; arrays alone cannot rebuild a world state."""
-    meta = source.get("meta") if isinstance(source, dict) else None
-    if isinstance(source, ArenaReplay):
-        if parent_seed is None:
-            raise ValueError("run_branch from an ArenaReplay needs parent_seed= (the seed the parent episode ran at)")
-        return source, int(parent_seed), int(source.steps), _meta_of(source, int(parent_seed), int(source.steps))
-    if replay is not None:
-        seed = parent_seed if parent_seed is not None else (meta or {}).get("seed")
-        if seed is None:
-            raise ValueError("run_branch needs the parent seed (parent_seed= or the recording meta 'seed')")
-        steps = int((meta or {}).get("steps", replay.steps))
-        return replay, int(seed), steps, _meta_of(replay, int(seed), steps)
-    raise ValueError(
-        "a recording (arrays/.npz) cannot rebuild the world state a branch steps from; "
-        "pass the ArenaReplay as replay= (the dashboard child process rebuilds it from the genome file)"
-    )
-
-
-def run_branch(
-    source, start_step: int, seed: int, edits=(), *, parent_seed=None, replay=None, branch_config=None
-) -> dict:
-    """Runs a branch of a recorded episode: same recording shape as record_replay, with edits.
-
-    `source` is an ArenaReplay, or a recording dict / .npz path together with `replay=` (the ArenaReplay
-    of the parent episode) and its seed in the recording meta. The prefix before `start_step` is the parent
-    episode (re-run from `parent_seed`); at `start_step` the world RNG is re-keyed with `seed`, the branch
-    config and ablation switches take effect, and the edits at each step apply before that step is recorded
-    and stepped. Edits before `start_step` are an error. `branch_config` may set ``messages``
-    ("off"/"zero"/"shuffle"), ``hormones_off`` and ``plasticity_off`` (bools); ablation edits update the
-    same switches at their step. An agent_add rank must be in the parent group for the parent seed.
-    """
-    from evolutionary_neural_networks.bench.edits import apply_edit, validate_edit
-
-    arena_replay, parent_seed, steps, base_meta = _parent_and_seed(source, replay, parent_seed)
-    start_step = int(start_step)
-    if not 0 <= start_step <= steps:
-        raise ValueError(f"start_step must be from 0 to {steps}, not {start_step}")
-    seed = int(seed)
-    config = arena_replay.config
-    clean = []
-    for e in edits or ():
-        e = validate_edit(e, config)
-        step = int(e.get("step", start_step))
-        if step < start_step:
-            raise ValueError(f"edit at step {step} is before the branch start {start_step}")
-        if step > steps:
-            raise ValueError(f"edit at step {step} is after the episode end {steps}")
-        clean.append({**e, "step": step})
-    clean.sort(key=lambda e: e["step"])  # stable: edits at one step apply in the given order
-
-    switches = {"messages": "off", "hormones_off": False, "plasticity_off": False}
-    for k in switches:
-        if branch_config and k in branch_config:
-            switches[k] = branch_config[k]
-    if switches["messages"] not in ("off", "zero", "shuffle"):
-        raise ValueError(f"messages must be 'off', 'zero' or 'shuffle', not {switches['messages']!r}")
-    for k in ("hormones_off", "plasticity_off"):
-        switches[k] = bool(switches[k])
-
-    by_step: dict[int, list[dict]] = {}
-    for e in clean:
-        by_step.setdefault(e["step"], []).append(e)
-    group = arena_replay.group_of(parent_seed)
-    ranks = arena_replay.ranks_of(parent_seed)
-
-    def with_genome(edit: dict) -> dict:
-        if edit["kind"] != "agent_add":
-            return edit
-        rank = int(edit["rank"])
-        if rank not in ranks:
-            raise ValueError(
-                f"agent_add rank {rank} is not in the parent group {ranks} for seed {parent_seed} "
-                "(only clonal/mixed parent groups are supported in slice 1)"
-            )
-        genome = jax.tree.map(lambda x: x[ranks.index(rank)], group)
-        if switches["hormones_off"] or switches["plasticity_off"]:
-            ablated = _ablate_genome_tree(
-                genome,
-                arena_replay.brain_types,
-                hormones_off=switches["hormones_off"],
-                plasticity_off=switches["plasticity_off"],
-            )
-            genome = {**genome, "params": ablated["params"]}
-        out = dict(edit)
-        out["genome"] = genome
-        return out
-
-    ws = arena_replay.make_state(parent_seed)
-    rows, eats = [], []
-
-    # The messages wrap is installed at start_step (like the hormones/plasticity ablation below), so the
-    # prefix before start_step steps exactly as the parent episode did; installing it here, before the
-    # loop, would leak the ablation into the prefix.
-    def restore():
-        return None
-
-    try:
-        for t in range(steps + 1):
-            if t == start_step:
-                restore = _wrap_messages(arena_replay.world, config, arena_replay.brain_types, switches["messages"])
-                ws = ws.replace(rng=jax.random.PRNGKey(seed))
-                if switches["hormones_off"] or switches["plasticity_off"]:
-                    a = ws.agent_states
-                    ws = ws.replace(
-                        agent_states=a.replace(
-                            genome_params=_ablate_genome_tree(
-                                a.genome_params,
-                                arena_replay.brain_types,
-                                hormones_off=switches["hormones_off"],
-                                plasticity_off=switches["plasticity_off"],
-                            )
-                        )
-                    )
-            for edit in by_step.get(t, ()):
-                if edit["kind"] == "ablation":
-                    new_mode = edit.get("messages")
-                    if new_mode is not None and new_mode != switches["messages"]:
-                        restore()
-                        switches["messages"] = new_mode
-                        restore = _wrap_messages(arena_replay.world, config, arena_replay.brain_types, new_mode)
-                    if edit.get("hormones") or edit.get("plasticity"):
-                        switches["hormones_off"] = switches["hormones_off"] or bool(edit.get("hormones"))
-                        switches["plasticity_off"] = switches["plasticity_off"] or bool(edit.get("plasticity"))
-                        a = ws.agent_states
-                        ws = ws.replace(
-                            agent_states=a.replace(
-                                genome_params=_ablate_genome_tree(
-                                    a.genome_params,
-                                    arena_replay.brain_types,
-                                    hormones_off=bool(edit.get("hormones")),
-                                    plasticity_off=bool(edit.get("plasticity")),
-                                )
-                            )
-                        )
-                    continue
-                ws = apply_edit(ws, with_genome(edit), config)
-            rows.append(_row(ws, switches["messages"] if t >= start_step else "off"))
-            if t < steps:
-                ws, metrics = arena_replay.world.step(ws, None)
-                eats.append(np.asarray(metrics["eat_gain"], np.float32))
-    finally:
-        restore()
-    arrays = _stack(rows)
-    arrays["eat_gain"] = np.stack(eats) if eats else np.zeros((0, rows[0]["alive"].shape[0]), np.float32)
-    meta = {**base_meta, "parent_seed": int(parent_seed), "start_step": start_step, "seed": seed, "branch_seed": seed}
-    meta["edits"] = clean
-    meta["branch_config"] = {k: switches[k] for k in switches}
-    return {"meta": meta, "arrays": arrays}
 
 
 if __name__ == "__main__":
