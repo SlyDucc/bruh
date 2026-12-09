@@ -128,3 +128,12 @@ code {
   header .gpu { display: none; }
   #themeToggle { margin-left: auto; }
 }
+.tiles {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-4); margin-bottom: var(--space-4);
+}
+.tile { min-width: 0; }
+.tile-label { color: var(--muted); font-size: var(--text-xs); }
+.tile-value { font-size: var(--text-lg); font-weight: var(--weight-heading); line-height: var(--leading); }
+.tile-context { color: var(--muted); font-size: var(--text-sm); margin-top: var(--space-1); }
+.tile-spark { display: block; width: 100%; height: var(--space-6); margin-top: var(--space-1); }
