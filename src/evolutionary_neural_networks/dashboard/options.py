@@ -1,7 +1,8 @@
 """A program's command-line options as a form schema, and form values back to a command line.
 
 The schema comes from the program's own argparse parser, so a new option shows up in the dashboard without
-a change here. `TRAIN` is the trainer's; another program gets its own OptionSchema. Nothing here imports JAX.
+a change here. `TRAIN` is the trainer's and `ES` is the evolution search's; each program gets its own
+OptionSchema, and `schemas()` serves both as {"train": [...], "es": [...]}. Nothing here imports JAX.
 """
 
 from __future__ import annotations
@@ -9,6 +10,8 @@ from __future__ import annotations
 import argparse
 import math
 import pathlib
+import threading
+import types
 from collections.abc import Callable
 
 # Options the dashboard sets itself, or that make no sense in a form.
@@ -123,13 +126,29 @@ class OptionSchema:
                 out[key] = value
         if "mem_fraction" in out and not 0.05 <= out["mem_fraction"] <= 0.95:
             raise ValueError("mem_fraction must be from 0.05 to 0.95")
-        for key in ("steps", "chunk", "snapshot_every"):
+        for key in (
+            "steps",
+            "chunk",
+            "snapshot_every",
+            "generations",
+            "population",
+            "elites",
+            "seeds",
+            "bench_every",
+            "bench_top",
+            "batch",
+        ):
             if key in out and out[key] < 1:
                 raise ValueError(f"{key} must be at least 1")
         if "load" in out:
             path = (project / out["load"]).resolve()
             if not path.is_relative_to(project.resolve()) or not path.is_file():
                 raise ValueError(f"load: no snapshot file {out['load']!r} in the project")
+        for key in ("genomes", "snapshot"):
+            if key in out:
+                path = (project / out[key]).resolve()
+                if not path.is_relative_to(project.resolve()) or not path.is_file():
+                    raise ValueError(f"{key}: no file {out[key]!r} in the project")
         return out
 
     def to_argv(self, options: dict) -> list[str]:
@@ -152,3 +171,57 @@ TRAIN = OptionSchema(_train_parser, HIDDEN, RUN_KEYS, _train_group, [MEM_FRACTIO
 schema = TRAIN.schema
 clean = TRAIN.clean
 to_argv = TRAIN.to_argv
+
+# ----- the evolution search -----
+ES_RUN_KEYS = ("generations", "population", "elites", "seeds", "steps", "batch", "seed")
+ES_HIDDEN = {"help", "out"}  # the dashboard sets --out itself
+_es_lock = threading.Lock()
+_es_captured: list[argparse.ArgumentParser] = []
+
+
+class _CapturedParser(argparse.ArgumentParser):
+    """An ArgumentParser that records itself, so the search parser can be captured below."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _es_captured.append(self)
+
+
+def _es_parser() -> argparse.ArgumentParser:
+    """The search's parser. Its module has parse_args but no build_parser (unlike the trainer), so call
+    parse_args([]) with a stand-in argparse module and keep the parser it builds. Nothing runs the search."""
+    from evolutionary_neural_networks.es import __main__ as es_main
+
+    fake = types.SimpleNamespace(
+        ArgumentParser=_CapturedParser, RawDescriptionHelpFormatter=argparse.RawDescriptionHelpFormatter
+    )
+    with _es_lock:
+        _es_captured.clear()
+        real = es_main.argparse
+        es_main.argparse = fake
+        try:
+            es_main.parse_args([])
+        finally:
+            es_main.argparse = real
+        return _es_captured[0]
+
+
+def _es_group(key: str, run_keys: tuple[str, ...]) -> str:
+    if key.startswith("bench_"):
+        return "Benchmark"
+    if key in run_keys:
+        return "Run"
+    return "World"
+
+
+ES = OptionSchema(_es_parser, ES_HIDDEN, ES_RUN_KEYS, _es_group, [MEM_FRACTION])
+
+
+def es_schema() -> list[dict]:
+    """The evolution search's form fields (see OptionSchema.schema)."""
+    return ES.schema()
+
+
+def schemas() -> dict:
+    """Both programs' form fields: {"train": [...], "es": [...]} (each entry shaped as in OptionSchema.schema)."""
+    return {"train": TRAIN.schema(), "es": ES.schema()}
