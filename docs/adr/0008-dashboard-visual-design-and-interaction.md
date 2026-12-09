@@ -162,6 +162,8 @@ Tools, in a toolbar to the left of the map:
 | Rules panel | Change a rule from this step: cue polarity, food spawn rate, food decay, hearing range, message cost | Only the rules that the step function reads each step. |
 | Ablation panel | Turn off received messages (zero or shuffle), hormones, or plasticity | The same switches as `experiments/ablate_social.py`. |
 
+The editor has no tool to control an agent by hand. The brains of the run always choose the actions of the agents.
+
 Editor behavior:
 
 - **Undo and redo** for edits that are not yet applied. After the branch runs, an edit is part of its history.
@@ -259,6 +261,5 @@ Each step is a separate commit with tests. Each step can ship alone.
 
 ## Open questions
 
-- Does manual interaction also mean control of an agent by hand (keyboard moves an agent)? This ADR does not include it. It is possible later as a world editor tool.
 - Should a saved map become a benchmark from the dashboard? This ADR keeps that as a manual change in `bench/arena.py`, so benchmarks stay fixed.
 - Should the dashboard show runs from a remote box and local runs in 1 list?
