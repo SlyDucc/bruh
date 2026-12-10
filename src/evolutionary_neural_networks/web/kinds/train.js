@@ -3,7 +3,7 @@ import { $, esc, fmtNum, ago, seriesColor, toast } from "../dom.js";
 import { api } from "../api.js";
 import { state } from "../state.js";
 import { go } from "../router.js";
-import { chartBox, drawChart } from "../charts.js";
+import { chartBox, setChartData, createChartLink } from "../charts.js";
 import { bindViewerButtons, refreshSnapshots } from "../viewer.js";
 import { notesCard, bindNotes } from "../notes.js";
 import { mountTiles } from "../tiles.js";
@@ -21,6 +21,8 @@ const METRIC_CHARTS = [
   ["Births per step", "births"],
   ["Deaths per step", "deaths"],
 ];
+let chartLink = createChartLink();
+
 export function sidebarProgress(r) {
   return r.end ? `${fmtNum(r.step)} / ${fmtNum(r.end)}` : fmtNum(r.step);
 }
@@ -29,10 +31,14 @@ export function sidebarScore(r) {
 }
 export function compareSeries(n, d, bench, rows, acc, i) {
   const first = i;
+  const foragerHit = [...(bench || [])].reverse().find((r) => Number.isFinite(r.food_forager));
+  const forager = foragerHit ? foragerHit.food_forager : null;
   for (const t of d.brain_types) {
     const color = seriesColor(i++), label = d.brain_types.length > 1 ? `${n} · ${t}` : n;
     acc["cmp-skill"].push({ name: label, color, points: bench.map((r) => [r.step, r[`skill_${t}`] ?? null]) });
-    acc["cmp-food"].push({ name: label, color, points: bench.map((r) => [r.step, r[`food_${t}`] ?? null]) });
+    // `forager` marks the food series for the compare view's relative-to-forager y mode.
+    acc["cmp-food"].push({ name: label, color,
+      points: bench.map((r) => [r.step, r[`food_${t}`] ?? null]), ...(forager ? { forager } : {}) });
   }
   const color = seriesColor(first);
   acc["cmp-count"].push({ name: n, color, points: rows.map((r) => [r.step, r.num_agents]) });
@@ -40,6 +46,7 @@ export function compareSeries(n, d, bench, rows, acc, i) {
   return i;
 }
 export function renderShell(d) {
+  chartLink = createChartLink();
   $("#main").innerHTML = `
     <div class="card">
       <div class="row"><h3 class="grow" style="margin:0">${esc(d.name)} <span class="badge" id="runBadge"></span></h3>
@@ -114,10 +121,17 @@ export function update(d, rows, bench, log) {
   const groups = bench.length ? Object.keys(bench[bench.length - 1]).filter((k) => k.startsWith("skill_")).map((k) => k.slice(6)) : [];
   const ordered = [...types.filter((t) => groups.includes(t)), ...groups.filter((g) => !types.includes(g))];
   const colorOf = (n) => seriesColor([...types, "random", "still", "greedy", "forager"].indexOf(n));
-  drawChart("c-skill", ordered.filter((g) => !["random", "still", "greedy", "forager"].includes(g)).map((g) => ({ name: g, color: colorOf(g), points: bench.map((r) => [r.step, r[`skill_${g}`]]) })), { yMin: 0 });
-  drawChart("c-food", ordered.map((g) => ({ name: g, color: colorOf(g), points: bench.map((r) => [r.step, r[`food_${g}`]]) })), { yMin: 0 });
-  METRIC_CHARTS.forEach(([, key], i) => {
-    drawChart(`c-m${i}`, types.map((t) => ({ name: t, color: colorOf(t), points: rows.map((r) => [r.step, r[`${key}_${t}`]]) })), { yMin: key === "energy" || key === "age" ? null : 0 });
+  const xOpts = { link: chartLink, xLabel: "world step" };
+  const trainPts = (src, key) => src.filter((r) => Number.isFinite(r[key])).map((r) => [r.step, r[key]]);
+  const skillGroups = ordered.filter((g) => !["random", "still", "greedy", "forager"].includes(g));
+  setChartData("c-skill", { series: skillGroups.map((g) => ({ name: g, color: colorOf(g),
+    points: trainPts(bench, `skill_${g}`) })) }, { ...xOpts, yLabel: "skill", yMin: 0 });
+  setChartData("c-food", { series: ordered.map((g) => ({ name: g, color: colorOf(g),
+    points: trainPts(bench, `food_${g}`) })) }, { ...xOpts, yLabel: "food eaten", yMin: 0 });
+  METRIC_CHARTS.forEach(([title, key], i) => {
+    setChartData(`c-m${i}`, { series: types.map((t) => ({ name: t, color: colorOf(t),
+      points: trainPts(rows, `${key}_${t}`) })) },
+      { ...xOpts, yLabel: title.toLowerCase(), yMin: key === "energy" || key === "age" ? null : 0 });
   });
   const pre = $("#log");
   const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;

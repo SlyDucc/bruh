@@ -1,15 +1,28 @@
-// The compare view: one set of charts for the checked runs, with series supplied by each run's kind.
+// The compare view: one set of SVG charts for the checked runs, with series supplied by each
+// run's kind. Each run keeps its colour slot. The y-mode toggle switches between raw values
+// and values relative to forager (forager = 1.0): a food series that carries its run's forager
+// value is divided by it; a series without a forager reference stays unchanged.
 import { $, toast } from "./dom.js";
 import { api } from "./api.js";
 import { state, stopPolling } from "./state.js";
 import { renderSidebar } from "./sidebar.js";
-import { chartBox, drawChart } from "./charts.js";
+import { chartBox, setChartData, destroyCharts, createChartLink } from "./charts.js";
 import { KINDS, kindOf } from "./kinds/index.js";
 
-const MIXED_NOTE = "Trainer runs are by world step; evolution search runs are by generation, with the top genomes' validation skill and food.";
+const MIXED_NOTE = "Trainer runs are by world step; evolution search runs are by generation, "
+  + "with the top genomes' validation skill and food.";
+
+function scaled(series, mode) {
+  if (mode !== "relative") return series;
+  return series.map((s) => (s.forager && Number.isFinite(s.forager) && s.forager !== 0
+    ? { ...s, points: (s.points || []).map(([x, y]) =>
+        [x, y === null || y === undefined || !Number.isFinite(y) ? y : y / s.forager]) }
+    : s));
+}
 
 export async function openCompare(names) {
   stopPolling();
+  destroyCharts();
   state.view = { kind: "compare" };
   renderSidebar();
   const present = new Set(names.map((n) => kindOf(state.runs.find((r) => r.name === n)?.kind)));
@@ -17,25 +30,45 @@ export async function openCompare(names) {
   const note = kinds.length > 1 ? MIXED_NOTE : kinds[0].compareNote;
   const [skillTitle, foodTitle] = kinds[kinds.length - 1].compareTitles;
   const extra = kinds.flatMap((k) => k.compareCharts);
+  const xLabel = kinds.length === 1 && kinds[0] === KINDS.train ? "world step" : "generation";
+  const link = createChartLink();
+  let mode = "raw";
+  let lastData = null;
   $("#main").innerHTML = `<div class="card"><h3>Comparing ${names.length} run${names.length > 1 ? "s" : ""}</h3>
-    <div class="muted">${note}</div></div>
+    <div class="muted">${note}</div>
+    <div class="row" style="margin-top:8px"><label class="muted" for="cmpYMode">Y axis</label>
+    <select id="cmpYMode" title="Raw values, or values relative to forager (forager = 1.0)">
+    <option value="raw">raw</option><option value="relative">relative to forager</option></select></div></div>
     <div class="charts">${chartBox(skillTitle, "cmp-skill")}${chartBox(foodTitle, "cmp-food")}${
       extra.map(([title, id]) => chartBox(title, id)).join("")}</div>`;
-  const draw = async () => {
-    const data = await Promise.all(names.map(async (n) => {
-      const enc = encodeURIComponent(n);
-      const [d, bench, rows] = await Promise.all([api(`/api/runs/${enc}`), api(`/api/runs/${enc}/bench`), api(`/api/runs/${enc}/metrics`)]);
-      return { n, d, bench, rows };
-    }));
-    if (state.view?.kind !== "compare") return;
-    const charts = [["", "cmp-skill", { yMin: 0 }], ["", "cmp-food", { yMin: 0 }], ...extra];
-    // Every kind's charts get a list: a run's kind can change after the view opened (its canvas is then missing).
+  const render = (data) => {
+    if (!data || state.view?.kind !== "compare") return;
+    const foodLabel = mode === "relative" ? "food (relative to forager)" : "food eaten";
+    const charts = [["cmp-skill", { yMin: 0, yLabel: "skill" }],
+      ["cmp-food", { yMin: 0, yLabel: foodLabel }], ...extra.map(([, id]) => [id, {}])];
+    // Every kind's charts get a list: a run's kind can change after the view opened (its host is then missing).
     const all = [...charts, ...Object.values(KINDS).flatMap((k) => k.compareCharts)];
     const acc = Object.fromEntries(all.map(([, id]) => [id, []]));
     let i = 0;
     for (const { n, d, bench, rows } of data) i = kindOf(d.kind).compareSeries(n, d, bench, rows, acc, i);
-    for (const [, id, opts] of charts) drawChart(id, acc[id], opts);
+    for (const [id, o] of charts) {
+      const opts = id === "cmp-skill" || id === "cmp-food" ? o : {};
+      // Relative mode scales the food chart only; skill and the extra charts stay raw.
+      const series = id === "cmp-food" ? scaled(acc[id] || [], mode) : acc[id] || [];
+      setChartData(id, { series }, { link, xLabel, ...opts });
+    }
   };
+  const draw = async () => {
+    const data = await Promise.all(names.map(async (n) => {
+      const enc = encodeURIComponent(n);
+      const [d, bench, rows] = await Promise.all([api(`/api/runs/${enc}`),
+        api(`/api/runs/${enc}/bench`), api(`/api/runs/${enc}/metrics`)]);
+      return { n, d, bench, rows };
+    }));
+    lastData = data;
+    render(data);
+  };
+  $("#cmpYMode")?.addEventListener("change", (ev) => { mode = ev.target.value; render(lastData); });
   try { await draw(); } catch (e) { toast(e.message, true); }
   state.timer = setInterval(() => draw().catch(() => {}), 10000);
 }
