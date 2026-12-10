@@ -151,8 +151,10 @@ def test_http_api_and_guards(project) -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     try:
-        status, fields = _request(port, "/api/options")
-        assert status == 200 and any(f["key"] == "steps" for f in fields)
+        status, payload = _request(port, "/api/options")
+        assert status == 200 and set(payload) == {"train", "es"}
+        assert any(f["key"] == "steps" for f in payload["train"])
+        assert any(f["key"] == "generations" for f in payload["es"])
         assert _request(port, "/api/runs", host="evil.example")[0] == 403
         assert _request(port, "/api/experiments/save", b"name=x", content_type="text/plain")[0] == 415
         exp = {"name": "e1", "description": "d", "options": {"steps": 1}}
@@ -163,6 +165,13 @@ def test_http_api_and_guards(project) -> None:
         status, out = _request(port, "/api/runs/start", {"experiment": "e1", "options": {"steps": 1}})
         assert status == 200
         assert _wait(lambda: _request(port, f"/api/runs/{out['run']}")[1]["status"] == "finished")
+        # An explicit kind="train" start (and no kind, above) still launches the trainer.
+        status, out = _request(
+            port, "/api/runs/start", {"experiment": "e1", "name": "e1-train", "kind": "train", "options": {"steps": 1}}
+        )
+        assert status == 200
+        assert _wait(lambda: _request(port, f"/api/runs/{out['run']}")[1].get("status") == "finished")
+        assert _request(port, f"/api/runs/{out['run']}")[1]["kind"] == "train"
         assert _request(port, f"/api/runs/{out['run']}/bench")[1][0]["skill_lstm"] == 0.1
         assert _request(port, "/api/runs/..%2Fetc")[0] in (400, 404)
         assert _request(port, "/api/runs/nope/stop", {})[0] == 404
@@ -592,6 +601,263 @@ def test_static_files_are_served_from_the_static_dir_only(project, tmp_path, mon
             assert _get_raw(port, bad)[0] == 404, bad
         assert _get_raw(port, "/api/nope")[0] == 404
         assert _request(port, "/css/a.css", host="evil.example")[0] == 403
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+FAKE_ES = """#!__PYTHON__
+import json, os, pathlib, signal, sys, time
+args = sys.argv[3:]  # after "-m evolutionary_neural_networks.es"
+BOOL = {
+    "--grow-crop-vision", "--grow-hormones-phasic", "--grow-stdp", "--grow-no-lifetime-rigl",
+    "--grow-retina", "--grow-predictive", "--allow-carry", "--asym-cue-polarity",
+}
+opt = {}
+i = 0
+while i < len(args):
+    a = args[i]
+    if a in BOOL:
+        opt[a] = True
+        i += 1
+    elif a.startswith("--out="):
+        opt["--out"] = a.split("=", 1)[1]
+        i += 1
+    else:
+        opt[a] = args[i + 1]
+        i += 2
+d = pathlib.Path(opt["--out"])
+d.mkdir(parents=True, exist_ok=True)
+print("args", args, "mem", os.environ.get("XLA_PYTHON_CLIENT_MEM_FRACTION"), flush=True)
+def num(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        pass
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return v
+cfg_args = {k.lstrip("-").replace("-", "_"): (v if isinstance(v, bool) else num(v)) for k, v in opt.items()}
+(d / "config.json").write_text(json.dumps({"args": cfg_args, "source": {}, "config": {}}))
+def genome_gen():
+    try:
+        return int(json.loads(pathlib.Path(opt["--genomes"]).read_text())["generation"])
+    except Exception:
+        return -1
+start = genome_gen() + 1 if "--genomes" in opt else 0
+gens = int(opt.get("--generations", "2"))
+last = start - 1
+def save_genomes():
+    body = json.dumps({"generation": last})
+    (d / "genomes.npz").write_text(body)
+    (d / "genomes-best.npz").write_text(body)
+def stop(*_):
+    save_genomes()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+count = gens if "--genomes" in opt else min(gens, 2)
+log = open(d / "log.jsonl", "a", buffering=1)
+for g in range(start, start + count):
+    last = g
+    row = {
+        "generation": g, "fitness_max": float(g), "fitness_mean": float(g) / 2,
+        "sec": float(g - start + 1), "skill_top": 0.1 * g,
+    }
+    log.write(json.dumps(row) + "\\n")
+    log.flush()
+save_genomes()
+if "--genomes" in opt:
+    sys.exit(0)
+time.sleep(60)
+"""
+
+
+def _fake_es(project):
+    fake = project / "fake-es"
+    fake.write_text(FAKE_ES.replace("__PYTHON__", sys.executable))
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    return fake
+
+
+def test_es_schema_and_clean(project) -> None:
+    both = opts.schemas()
+    assert set(both) == {"train", "es"}
+    assert both["train"] == opts.schema()
+    fields = {f["key"]: f for f in both["es"]}
+    assert fields["generations"] == {
+        "key": "generations",
+        "flag": "--generations",
+        "type": "int",
+        "default": 200,
+        "help": "",
+        "choices": None,
+        "group": "Run",
+    }
+    assert fields["brain"]["group"] == "World" and fields["bench_every"]["group"] == "Benchmark"
+    assert fields["group_mode"]["choices"] == ["clonal", "mixed"]
+    assert fields["mem_fraction"]["flag"] is None and fields["mem_fraction"]["group"] == "Run"
+    assert "out" not in fields and "help" not in fields and "genomes" in fields
+    clean = opts.ES.clean(
+        {"generations": "3", "population": 4, "elites": 2, "grow_crop_vision": True, "mem_fraction": 0.2}, project
+    )
+    assert clean == {"generations": 3, "population": 4, "elites": 2, "grow_crop_vision": True, "mem_fraction": 0.2}
+    assert opts.ES.to_argv(clean) == ["--generations", "3", "--population", "4", "--elites", "2", "--grow-crop-vision"]
+    for bad in (
+        {"nope": 1},
+        {"generations": 0},
+        {"elites": 0},
+        {"group_mode": "solo"},
+        {"genomes": "runs/nope.npz"},
+        {"benchmark": "recruit-1"},
+    ):
+        with pytest.raises(ValueError):
+            opts.ES.clean(bad, project)
+
+
+def test_es_benchmark_choices(project, tmp_path) -> None:
+    fields = {f["key"]: f for f in opts.schemas()["es"]}
+    # food-v1 is a key of the BENCHMARKS dict in bench/arena.py; scout-pred-v1 joins it by a later assignment.
+    assert "food-v1" in fields["benchmark"]["choices"]
+    assert "scout-pred-v1" in fields["benchmark"]["choices"]
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    (maps / "x-v1.json").write_text("{}")
+    assert "map:x-v1" in opts.bench_choices(maps)
+    assert "map:x-v1" in opts.bench_choices(str(maps))
+    # Clean accepts an arena benchmark and a map choice, and rejects an unknown benchmark.
+    assert opts.ES.clean({"benchmark": "food-v1"}, project) == {"benchmark": "food-v1"}
+    assert opts.ES.clean({"benchmark": "map:x-v1"}, project) == {"benchmark": "map:x-v1"}
+    with pytest.raises(ValueError, match="benchmark"):
+        opts.ES.clean({"benchmark": "recruit-1"}, project)
+
+
+def test_es_start_stop_resume(project) -> None:
+    runs = Runs(project / "runs", project, python=str(_fake_es(project)))
+    name = runs.start(
+        "food-v1",
+        {
+            "generations": 10,
+            "population": 4,
+            "elites": 2,
+            "bench_top": 2,
+            "brain": "growing",
+            "benchmark": "food-v1",
+            "mem_fraction": 0.25,
+        },
+        kind="es",
+    )
+    assert _wait(lambda: runs.summary(name)["step"] == 2)
+    s = runs.summary(name)
+    assert (s["kind"], s["status"], s["step"], s["end"], s["launches"], s["from_dashboard"]) == (
+        "es",
+        "running",
+        2,
+        10,
+        1,
+        True,
+    )
+    assert s["brain_types"] == ["growing"] and s["experiment"] == "food-v1"
+    assert "mem 0.25" in runs.log(name) and "--brain" in runs.log(name) and "--out" in runs.log(name)
+    assert [r["step"] for r in runs.metrics(name)] == [1, 2]
+
+    with pytest.raises(ValueError, match="still running"):
+        runs.resume(name, 5)
+    runs.stop(name)
+    assert _wait(lambda: runs.summary(name)["status"] == "stopped")
+    assert _wait(lambda: runs.detail(name)["run"]["exit_code"] == 0)
+    with pytest.raises(ValueError, match="not running"):
+        runs.stop(name)
+
+    # Only generations may change on continue: submitted population/brain are ignored, the rest is config.json's.
+    kind = next(k for k in runs._kinds if k.name == "es")
+    kind.resume(project / "runs" / name, {"options": {"generations": 2, "population": 999, "brain": "hebbian"}})
+    assert _wait(lambda: runs.summary(name)["status"] == "finished")
+    d = runs.detail(name)
+    assert len(d["run"]["launches"]) == 2
+    resumed = d["run"]["launches"][1]
+    assert resumed["from_generation"] == 2
+    assert resumed["options"] == {
+        "benchmark": "food-v1",
+        "brain": "growing",
+        "population": 4,
+        "elites": 2,
+        "bench_top": 2,
+        "generations": 2,
+        "genomes": f"runs/{name}/genomes.npz",
+        "mem_fraction": 0.25,
+    }
+    assert runs.summary(name)["step"] == 4 and runs.summary(name)["end"] == 4
+    assert [r["generation"] for r in runs.metrics(name)] == [0, 1, 2, 3]
+
+    # The trainer payload ({"steps": n} through Runs.resume) also continues a search, by that many generations.
+    runs.resume(name, 1)
+    assert _wait(lambda: runs.summary(name)["step"] == 5)
+    assert runs.detail(name)["run"]["launches"][2]["options"]["generations"] == 1
+    assert runs.detail(name)["run"]["launches"][2]["from_generation"] == 4
+    for bad in (0, True, "x"):
+        with pytest.raises(ValueError, match="generations"):
+            runs.resume(name, bad)
+
+
+def test_es_start_rejects_bad_options(project) -> None:
+    runs = Runs(project / "runs", project, python=str(_fake_es(project)))
+    for bad in (
+        {"generations": 0},
+        {"nope": 1},
+        {"population": 2, "elites": 5, "generations": 1},
+        {"population": 4, "elites": 2, "bench_top": 9, "generations": 1},
+        {"bench_seeds": 0, "generations": 1},
+        {"genomes": "runs/nope.npz", "generations": 1},
+        {"genomes": "pyproject.toml", "snapshot": "pyproject.toml", "generations": 1},
+    ):
+        with pytest.raises(ValueError):
+            runs.start("x", bad, kind="es")
+    assert runs.list() == []
+
+
+def test_es_http_stop_and_resume(project) -> None:
+    runs = Runs(project / "runs", project, python=str(_fake_es(project)))
+    name = runs.start("x", {"generations": 10, "population": 4, "elites": 2, "bench_top": 1}, kind="es")
+    assert _wait(lambda: runs.summary(name)["step"] == 2)
+    server = DashboardServer(("127.0.0.1", 0), project, runs, Experiments(project / "experiments"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        status, payload = _request(port, "/api/options")
+        assert status == 200 and set(payload) == {"train", "es"}
+        assert any(f["key"] == "steps" for f in payload["train"])  # the trainer fields, via the train entry
+        assert _request(port, f"/api/runs/{name}/resume", {"steps": 1})[0] == 400
+        assert _request(port, f"/api/runs/{name}/resume", {"generations": 1, "options": {"generations": 1}})[0] == 400
+        assert _request(port, f"/api/runs/{name}/stop", {})[0] == 200
+        assert _wait(lambda: _request(port, f"/api/runs/{name}")[1]["status"] == "stopped")
+        # The exact frontend Continue body: {generations, options: {generations}}.
+        assert _request(port, f"/api/runs/{name}/resume", {"generations": 1, "options": {"generations": 1}})[0] == 200
+        assert _wait(lambda: _request(port, f"/api/runs/{name}")[1]["status"] == "finished")
+        # The legacy {steps} body still works.
+        assert _request(port, f"/api/runs/{name}/resume", {"steps": 1})[0] == 200
+        assert _wait(lambda: _request(port, f"/api/runs/{name}")[1].get("step") == 4)
+        assert _request(port, f"/api/runs/{name}/resume", {"steps": 0})[0] == 400
+        assert _request(port, f"/api/runs/{name}/resume", {"generations": 0, "options": {"generations": 0}})[0] == 400
+        # POST /api/runs/start honors kind="es" (the frontend sends experiment/name/kind/options).
+        status, out = _request(
+            port,
+            "/api/runs/start",
+            {
+                "experiment": "http-es",
+                "name": "http-es",
+                "kind": "es",
+                "options": {"generations": 10, "population": 4, "elites": 2, "bench_top": 1},
+            },
+        )
+        assert status == 200
+        es_name = out["run"]
+        assert _wait(lambda: _request(port, f"/api/runs/{es_name}")[1].get("step") == 2)
+        detail = _request(port, f"/api/runs/{es_name}")[1]
+        assert detail["kind"] == "es" and detail["status"] == "running"
+        assert _request(port, f"/api/runs/{es_name}/stop", {})[0] == 200
+        assert _wait(lambda: _request(port, f"/api/runs/{es_name}")[1].get("status") == "stopped")
+        assert _request(port, "/api/runs/start", {"kind": "bogus", "options": {}})[0] == 400
     finally:
         server.shutdown()
         server.server_close()

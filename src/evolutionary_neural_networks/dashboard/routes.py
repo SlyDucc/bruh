@@ -1,7 +1,7 @@
 """The dashboard's HTTP API as a route table. Handlers are small functions (server, params, query, body) -> JSON.
 
     GET  /                                  the page (and the other files in static/; see server.py)
-    GET  /api/options                       the trainer's options as form fields
+    GET  /api/options                       both kinds' options as form fields: {"train": [...], "es": [...]}
     GET  /api/experiments                   saved experiments
     POST /api/experiments/save              {"name", "description", "options", "old_name"?}
     POST /api/experiments/delete            {"name"}
@@ -11,9 +11,9 @@
     GET  /api/runs/<run>/metrics?since=S    metrics rows with step > S
     GET  /api/runs/<run>/bench              food-v1 rows (the learning curve)
     GET  /api/runs/<run>/log?lines=N        the end of train.log
-    POST /api/runs/start                    {"experiment"?, "options", "name"?}
+    POST /api/runs/start                    {"experiment"?, "options", "name"?, "kind"?}  (kind defaults to "train")
     POST /api/runs/<run>/stop               {}
-    POST /api/runs/<run>/resume             {"steps"}
+    POST /api/runs/<run>/resume             {"steps"} or {"generations", "options": {"generations"}}
     POST /api/runs/<run>/notes              {"notes"}
     GET  /api/viewer                        the world viewer: snapshot, port, alive, ready
     POST /api/viewer/start                  {"snapshot", "rank"?, "seed"?}: show this snapshot, or the arena of
@@ -62,7 +62,7 @@ class Route:
 
 
 def _options(server, params, query, body):
-    return opts.schema()
+    return opts.schemas()
 
 
 def _experiments(server, params, query, body):
@@ -134,7 +134,8 @@ def _viewer_other(server, params, query, body):
 
 
 def _run_start(server, params, query, body):
-    return {"run": server.runs.start(body.get("experiment"), body.get("options", {}), body.get("name"))}
+    kind = body.get("kind") or "train"
+    return {"run": server.runs.start(body.get("experiment"), body.get("options", {}), body.get("name"), kind=kind)}
 
 
 def _run_stop(server, params, query, body):
@@ -143,7 +144,15 @@ def _run_stop(server, params, query, body):
 
 
 def _run_resume(server, params, query, body):
-    server.runs.resume(params["run"], body.get("steps"))
+    nested = body.get("options") if isinstance(body.get("options"), dict) else {}
+    steps = body.get("steps")
+    if steps is None:
+        steps = body.get("generations")
+    if steps is None:
+        steps = nested.get("generations")
+    if steps is None:
+        steps = nested.get("steps")
+    server.runs.resume(params["run"], steps)
     return {"ok": True}
 
 
