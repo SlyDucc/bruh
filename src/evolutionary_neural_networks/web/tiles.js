@@ -77,7 +77,9 @@ export function mountTiles(el, tiles) {
     label.textContent = String(t.label ?? "");
     const value = document.createElement("div");
     const valueText = String(t.value ?? "");
-    value.className = t.empty || valueText === "–" ? "tile-value empty" : "tile-value";
+    // Long values (e.g. the two social-effect drops) wrap instead of truncating; short values stay one-line.
+    const longClass = valueText.length > 18 ? " tile-long" : "";
+    value.className = (t.empty || valueText === "–" ? "tile-value empty" : "tile-value") + longClass;
     value.textContent = valueText;
     if (t.unit) {
       value.appendChild(document.createTextNode(" "));
