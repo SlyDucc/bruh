@@ -26,6 +26,21 @@ stale_after: "2027-06-09"
 - Peers ate `119.6` with live messages, `93.1` with zeroed messages, and `88.3` with shuffled messages.
 - `I(msg; food_dir)` was `0.162` bits, against `0.0004` bits for the shuffled baseline.
 
+The result did not repeat (top 8 genomes, 32 held-out seeds):
+
+| Run | Group food | Peer food | Peer drop, zeroed | Peer drop, shuffled | `I(msg; food_dir)` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `recruit-v1`, seed 0 | 769 | 119.6 | 26.5 | 31.4 | 0.16 bits |
+| `recruit-v1`, seed 1 | 379 | 9.1 | 1.5 | 2.8 | 0.22 bits |
+| `recruit-v1-near`, seed 0 | 510 | 1.2 | −24.1 | −4.5 | 0.49 bits |
+| `recruit-v1-ctrl`, 1 agent | 755 | none | none | none | none |
+
+- In seed 1 and in `recruit-v1-near`, the scout eats almost all the food, and the peers starve.
+- The messages carry food information in all 3 runs, but only seed 0 evolved receivers that use it. In `recruit-v1-near`, the peers eat more food when the messages are at 0.
+- 1 agent alone gets about the same food as the best group of 4.
+
+Thus `recruit-v1` does not reward communication enough. The reference test in this ADR must come before more runs.
+
 In `recruit-v1`, a receiver also senses the direction of each active call (`HEAR_RANGE` in `world/setup.py`).
 So a call can mean only "food is here, now". The position of the caller gives the direction, and the message gives the time.
 This is about 1 bit of content.
