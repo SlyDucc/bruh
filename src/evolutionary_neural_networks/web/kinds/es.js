@@ -1,5 +1,5 @@
 // The evolution search run kind: one row per generation, validation scores, and the arena viewer.
-import { $, esc, fmtNum, ago, seriesColor, toast } from "../dom.js";
+import { $, esc, fmtNum, ago, seriesColor, toast, cssVar } from "../dom.js";
 import { api } from "../api.js";
 import { state } from "../state.js";
 import { openEsStartForm, openEsCloneForm, openEsContinueForm } from "../editor.js";
@@ -22,19 +22,32 @@ let chartLink = createChartLink();
 
 // GROW_SOCIAL tri-state from the run detail: true/false when the config carries the flag
 // (d.config.config.GROW_SOCIAL or d.config.args.grow_social, at any depth), else undefined.
+function coerceFlag(v) {
+  if (typeof v === "boolean") return v;
+  if (typeof v === "number") return v !== 0;
+  if (typeof v === "string") {
+    const s = v.trim().toLowerCase();
+    if (["true", "1", "yes", "on"].includes(s)) return true;
+    if (["false", "0", "no", "off", ""].includes(s)) return false;
+  }
+  return undefined;
+}
 export function growSocialFlag(d) {
   // config.json holds {args, source, config}; config.config is the merged
   // benchmark-plus-overrides world config, so its GROW_SOCIAL wins.
   const direct = [d?.config?.config?.GROW_SOCIAL, d?.config?.GROW_SOCIAL,
     d?.config?.args?.grow_social, d?.config?.args?.GROW_SOCIAL];
   const hit = direct.find((v) => v !== undefined && v !== null);
-  if (typeof hit === "boolean") return hit;
-  if (typeof hit === "number") return hit !== 0;
+  const coerced = coerceFlag(hit);
+  if (coerced !== undefined) return coerced;
   let found;
   const walk = (v, depth) => {
     if (found !== undefined || depth > 6 || !v || typeof v !== "object") return;
     for (const [k, val] of Object.entries(v)) {
-      if (k.toLowerCase().replace(/-/g, "_") === "grow_social") { found = Boolean(val); return; }
+      if (k.toLowerCase().replace(/-/g, "_") === "grow_social") {
+        found = coerceFlag(val) ?? Boolean(val);
+        return;
+      }
       walk(val, depth + 1);
       if (found !== undefined) return;
     }
@@ -50,6 +63,11 @@ export function mapUncommittedWarning(d) {
   const bench = String(d.config?.args?.benchmark || "").split(",").map((b) => b.trim())
     .find((b) => b.startsWith("map:"));
   return bench ? uncommittedWarningText(bench) : "";
+}
+function finiteOrNull(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
 }
 const pts = (rows, key) => (rows || []).filter((r) => Number.isFinite(r[key])).map((r) => [r.step, r[key]]);
 const pickKey = (rows, keys) => keys.find((k) => (rows || []).some((r) => Number.isFinite(r[k])));
@@ -90,11 +108,12 @@ const humanize = (k) => {
 };
 export function compareSeries(n, d, bench, rows, acc, i) {
   const color = seriesColor(i++);
-  acc["cmp-skill"].push({ name: n, color, points: bench.map((r) => [r.step, r.skill_top ?? null]) });
+  acc["cmp-skill"].push({ name: n, color, markers: true,
+    points: bench.map((r) => [r.step, r.skill_top ?? null]) });
   const forager = lastFinite(bench, FORAGER_KEYS);
   // `forager` marks the food series for the compare view's relative-to-forager y mode.
-  acc["cmp-food"].push({ name: n, color, points: bench.map((r) => [r.step, r.food_top ?? null]),
-    ...(forager ? { forager } : {}) });
+  acc["cmp-food"].push({ name: n, color, markers: true,
+    points: bench.map((r) => [r.step, r.food_top ?? null]), ...(forager ? { forager } : {}) });
   acc["cmp-fit"].push({ name: n, color, points: rows.map((r) => [r.step, r.fitness_max ?? null]) });
   return i;
 }
@@ -186,7 +205,7 @@ export function update(d, rows, bench, log) {
   const xOpts = { link: chartLink, xLabel: "generation" };
   const foodTop = oneSeries(bench, "top", ["food_top", "bench_food_top"], seriesColor(0));
   const foodBest = oneSeries(bench, "best", ["food_best", "bench_food_best"], seriesColor(1));
-  const randomVal = lastFinite(bench, RANDOM_KEYS);
+  const randomVal = lastFinite(bench, RANDOM_KEYS) ?? finiteOrNull(d?.random_food);
   const foragerVal = lastFinite(bench, FORAGER_KEYS);
   const refLines = [
     ...(randomVal !== null ? [{ value: randomVal, label: `random ${+randomVal.toPrecision(3)}` }] : []),
@@ -199,7 +218,8 @@ export function update(d, rows, bench, log) {
     verticalLines: bestGen ? [{ x: bestGen.x, label: `best gen ${bestGen.x}` }] : [],
   }, { ...xOpts, yLabel: "food eaten", yMin: 0 });
   const fitMax = oneSeries(rows, "max", ["fitness_max"], seriesColor(0), { markers: false });
-  const fitElites = oneSeries(rows, "elites", ["fitness_elites"], seriesColor(1), { markers: false });
+  const fitElites = oneSeries(rows, "elites", ["fitness_elites"], cssVar("--muted") || seriesColor(1),
+    { markers: false, width: 1 });
   const fitBand = bandAligned(rows, pickKey(rows, ["fitness_mean"]), pickKey(rows, ["fitness_max"]));
   if (fitMax && fitBand) fitMax.band = fitBand;
   setChartData("e-fit", { series: [fitMax, fitElites].filter(Boolean) }, { ...xOpts, yLabel: "fitness" });
@@ -218,13 +238,41 @@ export function update(d, rows, bench, log) {
   const sigHost = $("#e-sig");
   if (sigHost?.parentElement) sigHost.parentElement.hidden = !showSig;
   if (showSig) {
+    // The ablation report (detail.ablation, from ablate-social.json) feeds the chart when
+    // present: one msg_std point and one point per drop, at the best generation.
+    const abl = d?.ablation && typeof d.ablation === "object" ? d.ablation : null;
+    const ablNum = (keys) => {
+      if (!abl) return null;
+      for (const k of keys) {
+        const n = finiteOrNull(abl[k]);
+        if (n !== null) return n;
+      }
+      return null;
+    };
+    const ablGen = ablNum(["coop_best_gen", "best_gen", "generation", "gen"]) ?? bestGen?.x ?? null;
+    const ablSeries = [];
+    if (abl && ablGen !== null) {
+      const msgStd = ablNum(MSG_STD_KEYS);
+      if (msgStd !== null) {
+        ablSeries.push({ name: "msg_std", color: seriesColor(0), markers: true,
+          points: [[ablGen, msgStd]] });
+      }
+      ABLATION_KEYS.forEach(([k, label], i) => {
+        const drop = ablNum([k]);
+        if (drop !== null) {
+          ablSeries.push({ name: label, color: seriesColor(1 + i), markers: true,
+            points: [[ablGen, drop]] });
+        }
+      });
+    }
     setChartData("e-sig", {
-      series: [
+      series: ablSeries.length ? ablSeries : [
         oneSeries(srcForSig, "msg_std", MSG_STD_KEYS, seriesColor(0)),
         oneSeries(srcForSig, "social-input synapses", SOCIAL_CONN_KEYS, seriesColor(1)),
         ...ABLATION_KEYS.map(([k, label], i) => oneSeries(srcForSig, label, [k], seriesColor(2 + i))).filter(Boolean),
       ].filter(Boolean),
-    }, { ...xOpts, yLabel: "signaling (bench rows)" });
+    }, { ...xOpts, yLabel: "signaling (bench rows)",
+      emptyText: "No signaling data. Run experiments/ablate_social.py to add it." });
   }
   const pre = $("#log");
   const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;

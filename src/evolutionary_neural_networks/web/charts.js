@@ -125,7 +125,8 @@ export function setChartData(id, data, opts = {}) {
   // Titles and limits are creation-time options too (the compare food chart
   // changes its y title with the raw/relative toggle), so they join the sig.
   const sig = JSON.stringify({ refLines, markers, xTitle, yTitle,
-    yMin: opts.yMin ?? null, yMax: opts.yMax ?? null, height: opts.height ?? null });
+    yMin: opts.yMin ?? null, yMax: opts.yMax ?? null, height: opts.height ?? null,
+    emptyText: opts.emptyText ?? null });
   let rec = registry.get(id);
   if (!rec || rec.host !== host || rec.sig !== sig || rec.link !== link) {
     const prevRange = rec?.chart?.getRange?.() || null;
@@ -144,6 +145,7 @@ export function setChartData(id, data, opts = {}) {
         yMin: opts.yMin,
         yMax: opts.yMax,
         height: opts.height,
+        emptyText: opts.emptyText,
       }),
     };
     registry.set(id, rec);
