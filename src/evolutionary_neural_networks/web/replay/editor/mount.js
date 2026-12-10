@@ -91,8 +91,15 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
   };
 }
 
+// One editor per replay card: the host element (or the map canvas when the card has
+// no editor host) is registered while its editor lives, so a second mount attempt
+// returns the existing editor instead of stacking a duplicate rail, queue, and tools.
+const mountedEditors = new WeakMap();
+
 export function mountReplayEditor(internals) {
   const { els, ctx } = internals;
+  const guardEl = (els && els.editorHost) || (els && els.map) || null;
+  if (guardEl && mountedEditors.has(guardEl)) return mountedEditors.get(guardEl);
   const host = hostFromReplay(internals);
   const editor = createEditor(host);
   // Terrain tools share the map canvas and the host element: grouped under the
@@ -124,7 +131,15 @@ export function mountReplayEditor(internals) {
   editor.destroy = () => {
     slice2.destroy();
     destroyEditor();
+    if (guardEl) {
+      mountedEditors.delete(guardEl);
+      if (guardEl.dataset) delete guardEl.dataset.mountedEditor;
+    }
   };
+  if (guardEl) {
+    mountedEditors.set(guardEl, editor);
+    if (guardEl.dataset) guardEl.dataset.mountedEditor = "1";
+  }
   void ctx;
   return editor;
 }

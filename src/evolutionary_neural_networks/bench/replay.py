@@ -223,6 +223,9 @@ _CONFIG_KEYS = (
     "WATER_BODIES",
     "INITIAL_ENERGY",
     "MESSAGE_SIZE",
+    "FOOD_SPAWN_PER_STEP",
+    "FOOD_DECAY",
+    "MESSAGE_COST",
 )
 
 
@@ -763,7 +766,10 @@ def _run_episode(
         "edits": clean,
         "branch_config": dict(switches),
         "modified_rules": bool(modified["rules"]),
-        "rules": modified["changes"],
+        # Current rule values: the parent arena values with this branch's changes on top
+        # (the changes themselves stay in edits). A branch that changed no rule keeps the
+        # parent values, so the editor panel can show them.
+        "rules": {**(base_meta.get("rules") or {}), **modified["changes"]},
     }
     return {"meta": meta, "arrays": arrays}, ws
 
@@ -1266,6 +1272,9 @@ def record_episode(
         "brain_graph": brain_graph,
         "flags": _arena_flags(config),
         "rules": _arena_rules(config, float(sample.base_terrain.bits[2, 0])),
+        "config": _jsonable(
+            {k: config[k] for k in ("FOOD_SPAWN_PER_STEP", "FOOD_DECAY", "MESSAGE_COST") if k in config}
+        ),
         "patch_centers": _patch_centers_of(sample, config),
         "node_activity": node_ok,
         "node_count": int(host["node_activity"].shape[-1]) if node_ok else None,
@@ -1364,6 +1373,9 @@ _CONFIG_KEYS = (
     "WATER_BODIES",
     "INITIAL_ENERGY",
     "MESSAGE_SIZE",
+    "FOOD_SPAWN_PER_STEP",
+    "FOOD_DECAY",
+    "MESSAGE_COST",
 )
 
 

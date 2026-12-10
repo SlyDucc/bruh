@@ -80,6 +80,7 @@ textarea { width: 100%; resize: vertical; }
   display: inline-block; font-size: var(--text-xs); padding: 0 var(--space-2);
   border-radius: var(--radius-panel); border: 1px solid currentColor;
 }
+.badge[hidden] { display: none; }
 .badge.running { color: var(--status-good); }
 .badge.finished { color: var(--muted); }
 .badge.stopped { color: var(--status-warning); }

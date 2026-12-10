@@ -376,7 +376,9 @@ export function createSlice2Tools(host) {
     }
     // Modified-rules label from the branch record when the host provides one.
     const record = host.getBranchRecord ? host.getBranchRecord() : null;
-    const modified = isModifiedRules(record) || isModifiedRules(r);
+    const queuedRules = queue.edits.some((e) => e && (e.kind === "water"
+      || (e.kind === "rules" && e.changes && Object.keys(e.changes).length > 0)));
+    const modified = queuedRules || isModifiedRules(record) || isModifiedRules(r);
     modifiedLabel.hidden = !modified;
     modifiedLabel.textContent = modifiedRulesLabel(modified ? { modified_rules: true } : null);
   }
@@ -386,7 +388,7 @@ export function createSlice2Tools(host) {
     const r = replay();
     const keys = ruleKeys(r);
     if (!keys.length) {
-      rulesBody.appendChild(el("div", "muted", "No editable rules in this arena (meta.rules is empty)."));
+      rulesBody.appendChild(el("div", "muted", "No editable rules in this arena."));
       queueRulesBtn.disabled = true;
       return;
     }
