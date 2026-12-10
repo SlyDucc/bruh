@@ -220,6 +220,7 @@ export function bindReplay(detail) {
     brain: q("#replayBrain"),
     brainNote: q("#replayBrainNote"),
     editorHost: q("#replayEditorHost"),
+    mapContainer: q(".replay-mapcol"),
     branch: q("#replayBranch"),
     branchName: q("#replayBranchName"),
     modifiedRules: q("#replayModifiedRules"),
