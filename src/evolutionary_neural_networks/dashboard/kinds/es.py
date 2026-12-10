@@ -193,9 +193,6 @@ class EsKind(RunKind):
             self._random_cache[d.name] = (key, value)
         return value
 
-    def detail(self, d: pathlib.Path) -> dict:
-        return {"ablation": _ablation(d), "random_food": self._random_food(d)}
-
     def summary(self, d: pathlib.Path, list_ctx: set[pathlib.Path] | None) -> dict:
         run = read_json(d / "run.json", {}) or {}
         config = read_json(d / "config.json", {}) or {}
@@ -254,7 +251,7 @@ class EsKind(RunKind):
         """
         config = read_json(d / "config.json", {}) or {}
         args = config.get("args") or {}
-        out: dict = {}
+        out: dict = {"ablation": _ablation(d), "random_food": self._random_food(d)}
         terrain_hash = _config_map_hash(config)
         if terrain_hash:
             out["map_hash"] = terrain_hash

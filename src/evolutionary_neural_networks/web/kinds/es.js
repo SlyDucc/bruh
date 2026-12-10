@@ -187,7 +187,7 @@ export function update(d, rows, bench, log) {
   if (d.time) lineParts.push(`updated ${ago(d.time)}`);
   if (args.benchmark) lineParts.push(`benchmark ${args.benchmark}`);
   const mapHash = mapHashOf(d);
-  if (mapHash) lineParts.push(`map hash ${mapHash.slice(0, 12)}`);
+  if (mapHash) lineParts.push(`map hash ${esc(mapHash.slice(0, 12))}`);
   lineParts.push("evolution search (read only)");
   const runLine = $("#runLine");
   runLine.textContent = lineParts.join(" · ");
