@@ -23,6 +23,7 @@ VAL_SEED_START = 100_000  # progress scores during a search; held-out benchmark 
 TRAIN_SEED_START = 1_000_000  # arena keys are SEED_OFFSET + seed; disjoint from benchmark and validation seeds
 TRAIN_SEED_STRIDE = 1_000_000  # disjoint training-seed block per --seed
 TRAIN_SEED_BLOCKS = 2_000  # fits inside signed int32 together with SEED_OFFSET
+RACE_KEEP = 64  # two-stage seed racing: genomes kept from stage 1 for re-scoring on stage-2 seeds
 
 
 def mutate(rng, params, std: float):
@@ -192,8 +193,11 @@ def rows(params) -> int:
 @dataclasses.dataclass
 class Generation:
     params: dict  # the new population, elites first, in fitness order
-    fitness: np.ndarray  # the fitness of the population that was scored, in its own order
+    fitness: np.ndarray  # final fitness in population order (stage-2 scores for raced genomes)
     order: np.ndarray  # the indexes of that population, best first
+    stage1_fitness: np.ndarray | None = None  # raced generations only: stage-1 mean fitness, population order
+    stage2_fitness: np.ndarray | None = None  # raced generations only: stage-2 mean fitness (NaN outside the kept set)
+    kept_indices: np.ndarray | None = None  # raced generations only: stage-1 survivors, in stage-1 rank order
 
 
 class ArenaSearch:
@@ -372,16 +376,47 @@ class ArenaSearch:
         reserve: int = 0,
         crossover_rate: float = 0.0,
         crossover_overlap: float = 0.3,
+        race_stage2_seeds: list[int] | None = None,
+        race_keep: int = RACE_KEEP,
     ) -> Generation:
-        """Scores the population on `seeds`, then makes the next one: the elites and their mutated children."""
+        """Scores the population on `seeds`, then makes the next one: the elites and their mutated children.
+
+        With `race_stage2_seeds`, `seeds` are the stage-1 seeds: the whole population is scored on them, the
+        top `race_kept_count(n, race_keep)` genomes are re-scored on the stage-2 seeds, and selection (elites
+        and their reserve) uses only the stage-2 scores of the kept genomes. Without it, the scoring,
+        ranking, and RNG use below are exactly the flat one-stage search.
+        """
         n = rows(params)
         if not 0 < elites <= n:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
-        scores = self.train_scores(params, seeds)
-        fitness = scores.mean(axis=1)
-        rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
-        order = _rank_population(rng_tie, fitness, elites)
-        order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
+        stage1_fitness = stage2_fitness = kept_indices = None
+        if race_stage2_seeds is None:
+            scores = self.train_scores(params, seeds)
+            fitness = scores.mean(axis=1)
+            rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+            order = _rank_population(rng_tie, fitness, elites)
+            order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
+        else:
+            if not seeds or not race_stage2_seeds:
+                raise ValueError("seed racing needs at least one stage-1 seed and one stage-2 seed")
+            kept_count = race_kept_count(n, race_keep)
+            if elites > kept_count:
+                raise ValueError(f"elites ({elites}) must not exceed the race-kept count ({kept_count})")
+            stage1_fitness = self.train_scores(params, seeds).mean(axis=1)
+            stage1_order = np.argsort(-stage1_fitness, kind="stable")
+            kept_indices = stage1_order[:kept_count]
+            kept_params = take(params, jnp.asarray(kept_indices))
+            kept_fitness = self.train_scores(kept_params, race_stage2_seeds).mean(axis=1)
+            rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+            kept_order = _rank_population(rng_tie, kept_fitness, elites)
+            kept_order = select_elites(
+                kept_order, kept_params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out
+            )
+            order = np.concatenate([kept_indices[kept_order], stage1_order[kept_count:]])
+            fitness = stage1_fitness.copy()
+            fitness[kept_indices] = kept_fitness
+            stage2_fitness = np.full(n, np.nan)
+            stage2_fitness[kept_indices] = kept_fitness
         best = take(params, jnp.asarray(order[:elites]))
         cross_fn = (
             crosser(self.brain, self._arena.config, overlap_min=crossover_overlap) if crossover_rate > 0 else None
@@ -398,7 +433,7 @@ class ArenaSearch:
             crossover_rate=crossover_rate,
         )
         new = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), best, kids)
-        return Generation(new, fitness, order)
+        return Generation(new, fitness, order, stage1_fitness, stage2_fitness, kept_indices)
 
 
 class MultiArenaSearch:
@@ -452,20 +487,56 @@ class MultiArenaSearch:
         reserve: int = 0,
         crossover_rate: float = 0.0,
         crossover_overlap: float = 0.3,
+        race_stage2_seeds_by_bench: dict[str, list[int]] | None = None,
+        race_keep: int = RACE_KEEP,
     ) -> Generation:
-        """Scores the population across all training benchmarks using mean food_share, then selects and mutates."""
+        """Scores the population across all training benchmarks using mean food_share, then selects and mutates.
+
+        With `race_stage2_seeds_by_bench`, `seeds_by_bench` are the stage-1 seeds per benchmark: the kept
+        genomes are re-scored per benchmark on the stage-2 seeds, and selection uses those stage-2 shares.
+        Without it, this is exactly the flat one-stage search.
+        """
         n = rows(params)
         if not 0 < elites <= n:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
-        shares = []
-        for b in self.benchmarks:
-            f = self.searches[b].train_scores(params, seeds_by_bench[b]).mean(axis=1)
-            sp = self.spawned[b]
-            shares.append(f / sp if sp > 0 else np.zeros_like(f))
-        fitness = np.mean(shares, axis=0)
-        rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
-        order = _rank_population(rng_tie, fitness, elites)
-        order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
+
+        def mean_share(scoring_params, seeds_map):
+            shares = []
+            for b in self.benchmarks:
+                f = self.searches[b].train_scores(scoring_params, seeds_map[b]).mean(axis=1)
+                sp = self.spawned[b]
+                shares.append(f / sp if sp > 0 else np.zeros_like(f))
+            return np.mean(shares, axis=0)
+
+        stage1_fitness = stage2_fitness = kept_indices = None
+        if race_stage2_seeds_by_bench is None:
+            fitness = mean_share(params, seeds_by_bench)
+            rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+            order = _rank_population(rng_tie, fitness, elites)
+            order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
+        else:
+            if not seeds_by_bench or any(not seeds_by_bench[b] for b in self.benchmarks):
+                raise ValueError("seed racing needs at least one stage-1 seed per benchmark")
+            if not race_stage2_seeds_by_bench or any(not race_stage2_seeds_by_bench[b] for b in self.benchmarks):
+                raise ValueError("seed racing needs at least one stage-2 seed per benchmark")
+            kept_count = race_kept_count(n, race_keep)
+            if elites > kept_count:
+                raise ValueError(f"elites ({elites}) must not exceed the race-kept count ({kept_count})")
+            stage1_fitness = mean_share(params, seeds_by_bench)
+            stage1_order = np.argsort(-stage1_fitness, kind="stable")
+            kept_indices = stage1_order[:kept_count]
+            kept_params = take(params, jnp.asarray(kept_indices))
+            kept_fitness = mean_share(kept_params, race_stage2_seeds_by_bench)
+            rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+            kept_order = _rank_population(rng_tie, kept_fitness, elites)
+            kept_order = select_elites(
+                kept_order, kept_params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out
+            )
+            order = np.concatenate([kept_indices[kept_order], stage1_order[kept_count:]])
+            fitness = stage1_fitness.copy()
+            fitness[kept_indices] = kept_fitness
+            stage2_fitness = np.full(n, np.nan)
+            stage2_fitness[kept_indices] = kept_fitness
         best = take(params, jnp.asarray(order[:elites]))
         first_cfg = self.searches[self.benchmarks[0]]._arena.config
         cross_fn = crosser(self.brain, first_cfg, overlap_min=crossover_overlap) if crossover_rate > 0 else None
@@ -481,7 +552,7 @@ class MultiArenaSearch:
             crossover_rate=crossover_rate,
         )
         new = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), best, kids)
-        return Generation(new, fitness, order)
+        return Generation(new, fitness, order, stage1_fitness, stage2_fitness, kept_indices)
 
 
 def train_seed_start(run_seed: int = 0) -> int:
@@ -492,3 +563,49 @@ def train_seed_start(run_seed: int = 0) -> int:
 def train_seeds(start: int, count: int) -> list[int]:
     """`count` consecutive training seeds starting at `start`."""
     return list(range(start, start + count))
+
+
+def parse_race_seeds(spec) -> tuple[int, int] | None:
+    """Parses a `--race-seeds` value such as `"4,16"` into stage seed counts; `None`, `""`, and `"off"` mean off.
+
+    Raises `ValueError` for anything else: seed racing is exactly two stages, each with at least one seed.
+    """
+    if spec is None:
+        return None
+    if isinstance(spec, (tuple, list)):
+        parts = list(spec)
+    else:
+        text = str(spec).strip().lower()
+        if text in ("", "off", "none"):
+            return None
+        parts = text.split(",")
+    if len(parts) != 2:
+        raise ValueError(f"--race-seeds needs two counts 'S1,S2' (for example '4,16') or 'off', not {spec!r}")
+    try:
+        counts = (int(str(parts[0]).strip()), int(str(parts[1]).strip()))
+    except ValueError:
+        raise ValueError(f"--race-seeds needs two integer counts 'S1,S2', not {spec!r}") from None
+    if min(counts) < 1:
+        raise ValueError(f"--race-seeds counts must each be at least 1, not {spec!r}")
+    return counts
+
+
+def race_kept_count(population: int, keep: int = RACE_KEEP) -> int:
+    """Genomes kept after stage 1: `keep` (64 by default), or the whole population when it is smaller."""
+    if population < 1:
+        raise ValueError(f"population must be at least 1, not {population}")
+    if keep < 1:
+        raise ValueError(f"race keep must be at least 1, not {keep}")
+    return min(keep, population)
+
+
+def race_seed_sets(start: int, race_seeds: tuple[int, int]) -> tuple[list[int], list[int], int]:
+    """`(stage1_seeds, stage2_seeds, next_start)` drawn consecutively from the training seed stream at `start`.
+
+    The two sets are disjoint, and their union is exactly the next `S1 + S2` training seeds, so a raced run
+    advances `next_train_seed` by `S1 + S2` per generation and never touches the held-out seeds `0..31`.
+    """
+    s1_count, s2_count = race_seeds
+    if min(s1_count, s2_count) < 1:
+        raise ValueError(f"race seed counts must each be at least 1, not {race_seeds!r}")
+    return train_seeds(start, s1_count), train_seeds(start + s1_count, s2_count), start + s1_count + s2_count

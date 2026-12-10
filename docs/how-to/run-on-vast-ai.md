@@ -71,6 +71,41 @@ To see the experiment dashboard of the box in your browser, forward its port, th
 ssh -p <port> -L 8090:localhost:8090 root@<address>
 ```
 
+## Run a batch with one command
+
+`scripts/vast_batch.sh` does all the steps for a batch of runs, and destroys the box at the end.
+
+1. Commit the code that you want to run.
+2. Write a batch file with one command for each line. Each command runs in `~/enn` on the box, at the same time as the other commands. Write the outputs under `runs/`:
+
+   ```text
+   .venv/bin/python -m evolutionary_neural_networks.es --benchmark patch-v3 --seed 0 --out runs/<name>-s0
+   .venv/bin/python -m evolutionary_neural_networks.es --benchmark patch-v3 --seed 1 --out runs/<name>-s1
+   ```
+
+3. Check the price and the budget without renting a box:
+
+   ```bash
+   scripts/vast_batch.sh <batch file> --max-hours 2 --dry-run
+   ```
+
+4. Run the batch:
+
+   ```bash
+   scripts/vast_batch.sh <batch file> --max-hours 2
+   ```
+
+The script does these steps:
+
+- It rents the cheapest verified RTX 5080 with a price of `--max-dph` or less (default `$0.25` for each hour, disk included).
+- It does not start if the spent money in the ledger, plus `--max-hours` at that price, is more than `--budget` (default `$5`).
+- It copies `runs/` back every 2 minutes, and stops the batch at `--max-hours`.
+- If a box reports an error or does not start in 8 minutes, it destroys that box and tries the next offer (up to 3).
+- It destroys the box when the batch ends, also after an error or Ctrl+C.
+- It adds the hours and the cost to the ledger (`--ledger`, default `.mailbox/BUDGET.md`).
+
+To add a file or a folder to the upload, for example a run folder to score, use `--with <path>` one or more times.
+
 ## Troubleshooting
 
 - **The setup shows only `CpuDevice`:** the NVIDIA driver of the box is too old for CUDA 12. Rent a box with a newer driver.
