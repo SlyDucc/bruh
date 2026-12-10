@@ -65,13 +65,15 @@ class Cells:
     sound: jax.Array
 
 
-def block_offset(phase: int) -> tuple[int, int, int]:
+def block_offset(phase: int | jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Return the `(ox, oy, oz)` block offset for a phase in 0..7.
 
     The low bit is the x offset, the next bit is the y offset, and
-    the high bit is the z offset. The phase is taken modulo 8.
+    the high bit is the z offset. The phase is taken modulo 8. The
+    phase may be a Python int or a traced int32 scalar, so the
+    result holds int32 scalars that `jnp.roll` accepts as shifts.
     """
-    masked = int(phase) % 8
+    masked = jnp.asarray(phase, jnp.int32) % 8
     return (masked & 1, (masked >> 1) & 1, (masked >> 2) & 1)
 
 
