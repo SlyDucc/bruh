@@ -218,7 +218,9 @@ The 32-seed test on the rented box (2026-12-10) gave this result:
 | `nut-v1` | 772.9 | 3,091 | 2.72 | 29 of 32 | 3,106 / 2,952 |
 | `nut-v1-ctrl` | 1,049.8 | 1,050 | 0.00 | 0 of 32 | none |
 
-The v1 arenas fail the gate. A kill gives only 1.33 times (hunt) and 1.05 times (nut) the group food. A solo agent eats more than each agent of a group. The map food is too plentiful, so a carcass is a small part of the food. Evolution does not run on v1.
+The v1 arenas fail the gate. A kill gives only 1.33 times (hunt) and 1.05 times (nut) the group food. A solo agent eats more than each agent of a group.
+
+The map food is too plentiful, so a carcass is a small part of the food. Evolution does not run on v1.
 
 ##### `nut-v2` and `hunt-v2`: less map food, larger carcass
 
