@@ -395,6 +395,78 @@ def test_evolution_search_runs(project) -> None:
     assert runs.summary("es-cut")["status"] == "stopped"
 
 
+def test_es_detail_ablation_and_random_food(project) -> None:
+    runs = Runs(project / "runs", project)
+    d = _write_es_run(project, "es-abl", 2, [{"generation": 0, "fitness_max": 1.0, "sec": 1.0}])
+    detail = runs.detail("es-abl")
+    assert detail["ablation"] is None and detail["random_food"] is None
+
+    (d / "ablate-social.json").write_text(
+        json.dumps({"msg_zero_drop": 17.0, "msg_shuffled_drop": 10.4, "coop_best_gen": 500, "seeds": 32, "extra": 1})
+    )
+    (d / "es.log").write_text("recruit-v1 val random 50.0, forager 441.3\ngen 1 val random 42.5, forager 10.0\n")
+    detail = runs.detail("es-abl")
+    assert detail["ablation"] == {"msg_zero_drop": 17.0, "msg_shuffled_drop": 10.4, "coop_best_gen": 500, "seeds": 32}
+    assert detail["random_food"] == 42.5  # the last occurrence in es.log
+
+    (d / "ablate-social.json").write_text(json.dumps({"msg_zero_drop": 1.0, "n": 8}))
+    assert runs.detail("es-abl")["ablation"]["seeds"] == 8
+    (d / "ablate-social.json").write_text("{not json")
+    assert runs.detail("es-abl")["ablation"] is None
+
+    # Sibling log: runs/<name>.es.log beside the run folder, not only inside it.
+    sib = _write_es_run(project, "es-sib", 2, [{"generation": 0, "fitness_max": 1.0, "sec": 1.0}])
+    assert runs.detail("es-sib")["random_food"] is None
+    (project / "runs" / "es-sib.es.log").write_text("gen 1 val random 50.0, forager 441.3\n")
+    assert runs.detail("es-sib")["random_food"] == 50.0
+    assert "val random 50.0" in runs.log("es-sib")
+    # Inside wins when both files carry a val random line.
+    (sib / "es.log").write_text("gen 1 val random 11.5\n")
+    assert runs.detail("es-sib")["random_food"] == 11.5
+
+
+def test_summary_tiles_review_fixes(project) -> None:
+    # The JavaScript has no test runner here, so pin the review fixes as text checks on the sources.
+    static = server_module.STATIC_DIR
+    es = (static / "kinds" / "es.js").read_text()
+    train = (static / "kinds" / "train.js").read_text()
+    tiles = (static / "tiles.js").read_text()
+    css = (static / "css" / "dashboard.css").read_text()
+    # 1: the ablation reaches the ES social tile; an absent one is a quiet dash, never a claim.
+    assert "d.ablation" in es and "ablation not loaded" in es and "ablation of gen" in es
+    assert "no ablation yet" not in es and "no ablation yet" not in train
+    # 2: trainer tiles apply to trainers, and no raw field names reach tile text.
+    for label in ('"Agents alive"', '"Food per agent"', '"Speed"'):
+        assert label in train, label
+    assert (
+        'label: "Training fitness"' not in train
+        and 'label: "Network"' not in train
+        and 'label: "Social effect"' not in train
+    )
+    assert "fitness_max" not in train
+    assert "no network size in bench rows" not in es + train
+    assert "no fitness_max in metric rows" not in train
+    # 3: value/unit split, no wrapping values, compact step counts.
+    assert "tile-unit" in tiles and ".tile-unit" in css
+    assert "white-space: nowrap" in css and "text-overflow: ellipsis" in css
+    # Long values (the social-effect drops) wrap in full instead of truncating at desktop width.
+    assert "tile-long" in tiles and "valueText.length > 18" in tiles
+    assert ".tile-value.tile-long" in css and "white-space: normal" in css and "text-overflow: clip" in css
+    assert "fmtCompact" in es and "fmtCompact" in train and '"synapses"' in es
+    # 4: the tile row aligns with the cards around it.
+    assert "padding: 0 var(--space-4)" in css
+    # 5: progress lives only in the tiles.
+    assert "runProg" not in es and "runProg" not in train
+    assert "generation ${fmtNum(d.step)}" not in es and "step ${fmtNum(d.step)}" not in train
+    # 6: the random reference comes from the server detail, not a bench import in the server.
+    assert "d.random_food" in es
+    # 7: muted empty values, no injected fallback CSS, signed minus, 1.5px sparkline with a last-point dot.
+    assert "\u2212" in es and "fmtSigned" in es and "fmtSigned" in train
+    assert "tile-value empty" in tiles and ".tile-value.empty" in css
+    assert "FALLBACK_CSS" not in tiles and "ensureTileStyle" not in tiles
+    assert "lineWidth = 1.5" in tiles and ".arc(" in tiles
+
+
 def test_dashboard_refuses_other_addresses(project) -> None:
     with pytest.raises(ValueError, match="localhost"):
         DashboardServer(("0.0.0.0", 0), project, Runs(project / "runs", project), Experiments(project / "e"))
