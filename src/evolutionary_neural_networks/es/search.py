@@ -124,6 +124,62 @@ def _rank_population(rng_tie, fitness: np.ndarray, elites: int) -> np.ndarray:
     return np.lexsort((rand_tie, prior_rank, is_non_elite, -fitness))
 
 
+def _lexicase_filter(scores: np.ndarray, case_order) -> tuple[np.ndarray, int]:
+    """Survivor candidate indexes after epsilon filtering over `case_order` cases, in that order.
+
+    Per case, the epsilon is the median absolute deviation of the case scores over the current candidates
+    (La Cava and others, 2016), and candidates scoring below `best - epsilon` on that case are dropped.
+    Returns the survivors and how many cases were consumed before one candidate remained (or cases ran out).
+    """
+    cand = np.arange(scores.shape[0])
+    used = 0
+    for case in case_order:
+        if len(cand) <= 1:
+            break
+        vals = scores[cand, int(case)]
+        epsilon = float(np.median(np.abs(vals - np.median(vals))))
+        cand = cand[vals >= vals.max() - epsilon]
+        used += 1
+    return cand, used
+
+
+def _lexicase_pick(scores, rng) -> tuple[int, int]:
+    """One epsilon-lexicase pick over a `(candidates, cases)` score matrix (higher is better).
+
+    Cases are tried in a seeded random order; filtering follows `_lexicase_filter`. If several candidates
+    survive all cases, the winner is a seeded uniform choice among them. All randomness comes from `rng`.
+    Returns the winning candidate index and the number of cases used.
+    """
+    scores = np.asarray(scores, dtype=np.float64)
+    if scores.ndim != 2 or scores.shape[0] < 1 or scores.shape[1] < 1:
+        raise ValueError(f"lexicase needs a (candidates, cases) matrix with both at least 1, not {scores.shape}")
+    rng_order, rng_tie = jax.random.split(rng)
+    case_order = np.asarray(jax.random.permutation(rng_order, scores.shape[1]))
+    cand, used = _lexicase_filter(scores, case_order)
+    if len(cand) == 1:
+        return int(cand[0]), used
+    return int(np.asarray(jax.random.choice(rng_tie, jnp.asarray(cand)))), used
+
+
+def _lexicase_pool(rng, cases: np.ndarray, picks: int) -> tuple[list[int], np.ndarray, int]:
+    """Runs `picks` independent lexicase picks with replacement over the case matrix `cases`.
+
+    Winners may repeat across picks (as parent sampling does); the pool is the distinct winners in first-pick
+    order. Returns the pool, the cases used per pick, and the distinct-parent count (the pool size).
+    """
+    pool: list[int] = []
+    seen: set[int] = set()
+    used: list[int] = []
+    for _ in range(picks):
+        rng, rng_pick = jax.random.split(rng)
+        winner, n_used = _lexicase_pick(cases, rng_pick)
+        used.append(n_used)
+        if winner not in seen:
+            seen.add(winner)
+            pool.append(winner)
+    return pool, np.asarray(used, dtype=np.int64), len(pool)
+
+
 def select_elites(
     order: np.ndarray, params, elites: int, reserve: int = 0, brain: str = "", n_out: int = 4
 ) -> np.ndarray:
@@ -198,6 +254,10 @@ class Generation:
     stage1_fitness: np.ndarray | None = None  # raced generations only: stage-1 mean fitness, population order
     stage2_fitness: np.ndarray | None = None  # raced generations only: stage-2 mean fitness (NaN outside the kept set)
     kept_indices: np.ndarray | None = None  # raced generations only: stage-1 survivors, in stage-1 rank order
+    lexicase_cases_used: np.ndarray | None = None  # lexicase only: cases consumed per pick, in pick order
+    lexicase_distinct_parents: int | None = (
+        None  # lexicase only: distinct winners among the picks (the elite pool size)
+    )
 
 
 class ArenaSearch:
@@ -489,8 +549,17 @@ class MultiArenaSearch:
         crossover_overlap: float = 0.3,
         race_stage2_seeds_by_bench: dict[str, list[int]] | None = None,
         race_keep: int = RACE_KEEP,
+        selection: str = "mean_share",
     ) -> Generation:
-        """Scores the population across all training benchmarks using mean food_share, then selects and mutates.
+        """Scores the population across all training benchmarks, then selects and mutates.
+
+        The default `selection="mean_share"` ranks genomes by mean food_share across benchmarks. With
+        `selection="lexicase"`, the elite pool instead comes from `elites` independent epsilon-lexicase picks
+        with replacement over the per-(benchmark, seed) case shares (see `_lexicase_pick`): the pool is the
+        distinct winners in pick order, so its size (`lexicase_distinct_parents`) can be below `elites`, and
+        children fill the rest of the population. The size-bin `reserve` does not apply under lexicase (one
+        diversity mechanism at a time). Cases are the flat one-stage seeds, or the stage-2 seeds of the kept
+        genomes when racing; stage-1 keeping stays mean-share either way.
 
         With `race_stage2_seeds_by_bench`, `seeds_by_bench` are the stage-1 seeds per benchmark: the kept
         genomes are re-scored per benchmark on the stage-2 seeds, and selection uses those stage-2 shares.
@@ -499,6 +568,8 @@ class MultiArenaSearch:
         n = rows(params)
         if not 0 < elites <= n:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
+        if selection not in ("mean_share", "lexicase"):
+            raise ValueError(f"selection must be 'mean_share' or 'lexicase', not {selection!r}")
 
         def mean_share(scoring_params, seeds_map):
             shares = []
@@ -508,12 +579,39 @@ class MultiArenaSearch:
                 shares.append(f / sp if sp > 0 else np.zeros_like(f))
             return np.mean(shares, axis=0)
 
+        def case_shares(scoring_params, seeds_map):
+            blocks = []
+            for b in self.benchmarks:
+                f = self.searches[b].train_scores(scoring_params, seeds_map[b])
+                sp = self.spawned[b]
+                blocks.append(f / sp if sp > 0 else np.zeros_like(f))
+            widths = [block.shape[1] for block in blocks]
+            return np.hstack(blocks), widths
+
+        def bench_mean(cases: np.ndarray, widths: list[int]) -> np.ndarray:
+            parts, start = [], 0
+            for width in widths:
+                parts.append(cases[:, start : start + width].mean(axis=1))
+                start += width
+            return np.mean(parts, axis=0)
+
         stage1_fitness = stage2_fitness = kept_indices = None
+        lex_cases_used = lex_distinct = None
+        pool_size = elites
         if race_stage2_seeds_by_bench is None:
-            fitness = mean_share(params, seeds_by_bench)
-            rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
-            order = _rank_population(rng_tie, fitness, elites)
-            order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
+            if selection == "lexicase":
+                cases, widths = case_shares(params, seeds_by_bench)
+                fitness = bench_mean(cases, widths)
+                rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+                pool, lex_cases_used, lex_distinct = _lexicase_pool(rng_tie, cases, elites)
+                pool_size = len(pool)
+                rest = [int(i) for i in np.argsort(-fitness, kind="stable") if int(i) not in set(pool)]
+                order = np.asarray([*pool, *rest], dtype=np.int64)
+            else:
+                fitness = mean_share(params, seeds_by_bench)
+                rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+                order = _rank_population(rng_tie, fitness, elites)
+                order = select_elites(order, params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out)
         else:
             if not seeds_by_bench or any(not seeds_by_bench[b] for b in self.benchmarks):
                 raise ValueError("seed racing needs at least one stage-1 seed per benchmark")
@@ -526,33 +624,44 @@ class MultiArenaSearch:
             stage1_order = np.argsort(-stage1_fitness, kind="stable")
             kept_indices = stage1_order[:kept_count]
             kept_params = take(params, jnp.asarray(kept_indices))
-            kept_fitness = mean_share(kept_params, race_stage2_seeds_by_bench)
-            rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
-            kept_order = _rank_population(rng_tie, kept_fitness, elites)
-            kept_order = select_elites(
-                kept_order, kept_params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out
-            )
+            if selection == "lexicase":
+                cases, widths = case_shares(kept_params, race_stage2_seeds_by_bench)
+                kept_fitness = bench_mean(cases, widths)
+                rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+                pool, lex_cases_used, lex_distinct = _lexicase_pool(rng_tie, cases, elites)
+                pool_size = len(pool)
+                rest = [int(i) for i in np.argsort(-kept_fitness, kind="stable") if int(i) not in set(pool)]
+                kept_order = np.asarray([*pool, *rest], dtype=np.int64)
+            else:
+                kept_fitness = mean_share(kept_params, race_stage2_seeds_by_bench)
+                rng_tie, rng_pick, rng_mut = jax.random.split(rng, 3)
+                kept_order = _rank_population(rng_tie, kept_fitness, elites)
+                kept_order = select_elites(
+                    kept_order, kept_params, elites, reserve=reserve, brain=self.brain, n_out=self._n_out
+                )
             order = np.concatenate([kept_indices[kept_order], stage1_order[kept_count:]])
             fitness = stage1_fitness.copy()
             fitness[kept_indices] = kept_fitness
             stage2_fitness = np.full(n, np.nan)
             stage2_fitness[kept_indices] = kept_fitness
-        best = take(params, jnp.asarray(order[:elites]))
+        best = take(params, jnp.asarray(order[:pool_size]))
         first_cfg = self.searches[self.benchmarks[0]]._arena.config
         cross_fn = crosser(self.brain, first_cfg, overlap_min=crossover_overlap) if crossover_rate > 0 else None
         kids = _make_children(
             rng_pick,
             rng_mut,
             best,
-            elites,
-            n - elites,
+            pool_size,
+            n - pool_size,
             mut_std,
             self.mutate_fn,
             crossover_fn=cross_fn,
             crossover_rate=crossover_rate,
         )
         new = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), best, kids)
-        return Generation(new, fitness, order, stage1_fitness, stage2_fitness, kept_indices)
+        return Generation(
+            new, fitness, order, stage1_fitness, stage2_fitness, kept_indices, lex_cases_used, lex_distinct
+        )
 
 
 def train_seed_start(run_seed: int = 0) -> int:
