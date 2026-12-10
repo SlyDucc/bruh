@@ -228,3 +228,37 @@ def test_js_modules_parse_with_node() -> None:
             timeout=60,
         )
         assert proc.returncode == 0, f"{path}: {proc.stderr}"
+
+
+def test_single_combined_editor_one_rail_one_queue_one_apply() -> None:
+    """One editor in the replay card (PR7 round-3 blocker): mount.js builds a single
+    editor, the terrain tools join its rail/panel and shared queue, Apply is the
+    editor's one apply path, and replay.js mounts only from the Branch button (no
+    auto-mount on replay load, no second toggle target)."""
+    mount = _read(MOUNT)
+    tools = _read(TOOLS2)
+    editor = _read(WEB / "replay" / "editor" / "editor.js")
+    replay = _read(REPLAY)
+    # Single mount call sites.
+    assert mount.count("export function mountReplayEditor") == 1
+    assert mount.count("createEditor(") == 1
+    assert mount.count("createSlice2Tools(") == 1
+    assert replay.count("mountReplayEditor({") == 1
+    # The terrain tools join the one editor's rail and panel.
+    assert "combinedRail: editor.rail" in mount
+    assert "combinedPanel: editor.panel" in mount
+    assert "host.combinedRail" in tools
+    assert "host.combinedPanel" in tools
+    assert "rail: toolsEl" in editor
+    # One shared queue for every edit kind.
+    assert "host.sharedQueue = sharedQueue" in mount
+    assert "host.sharedQueue || new EditQueue()" in editor
+    assert "combined ? host.sharedQueue : new EditQueue2()" in tools
+    # One Apply: the slice-2 apply path delegates to the editor's.
+    assert "combinedApply: () => editor.applyEdits()" in mount
+    assert "host.combinedApply()" in tools
+    # No auto-mount in applyReplay and no stray second editor variable: the Branch
+    # button is the only mount/toggle site, so nothing can hide half the editor.
+    assert "if (!ctx.editor && els.editorHost" not in replay
+    assert "let editor = null" not in replay
+    assert "ctx.editor.element.hidden = !ctx.editor.element.hidden" in replay

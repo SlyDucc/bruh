@@ -255,7 +255,6 @@ export function bindReplay(detail) {
     parentName: "",
     editor: null,
   };
-  let editor = null;
   const view = state.view;
   const alive = () => document.contains(card) && (!view || view.name === runName);
 
@@ -550,17 +549,7 @@ export function bindReplay(detail) {
     if (els.compareBtn) {
       els.compareBtn.hidden = !(branchId && ctx.parentPayload);
     }
-    if (!ctx.editor && els.editorHost && els.map) {
-      ctx.editor = mountReplayEditor({
-        detail, ctx, els, pause, togglePlay, setStep,
-        applyReplay: (p, id) => applyReplay(p, id, id),
-        loadData,
-      });
-      if (els.main) els.main.classList.add("has-editor");
-      resize();
-    } else if (ctx.editor && ctx.editor.refresh) {
-      ctx.editor.refresh();
-    }
+    if (ctx.editor && ctx.editor.refresh) ctx.editor.refresh();
   }
 
   if (els.compareBtn) {
@@ -641,6 +630,7 @@ export function bindReplay(detail) {
         applyReplay: (p, id) => applyReplay(p, id, id),
         loadData,
       });
+      if (els.main) els.main.classList.add("has-editor");
     } else {
       ctx.editor.element.hidden = !ctx.editor.element.hidden;
     }

@@ -28,6 +28,12 @@
 //   api(path, body) optional fetch wrapper (default: ../../api.js)
 //   announce(msg, err) optional toast (default: dom.js toast)
 //
+// Combined mount (mount.js, the replay card): host.combinedRail/combinedPanel/sharedQueue
+// put this toolset's buttons and sections into the slice-1 editor's rail and panel, queue
+// its edits in the shared queue, and apply through the slice-1 editor's one Apply; its own
+// rail, list, and Undo/Redo/Apply row stay unmounted. Without them the toolset mounts its
+// own standalone editor (the harness page).
+//
 // Apply flow: with a branch id, POST .../branches/{id}/control {action: "apply_edits"};
 // otherwise POST .../replays/{name}/branch {step, seed, edits}. A successful apply
 // dispatches "enn:branch-ready" (detail {id, state}) on the canvas. All page text
@@ -125,7 +131,8 @@ export function createSlice2Tools(host) {
     if (host.announce) host.announce(msg, err);
     else defaultToast(msg, err);
   };
-  const queue = new EditQueue2();
+  const combined = Boolean(host.combinedRail && host.combinedPanel && host.sharedQueue);
+  const queue = combined ? host.sharedQueue : new EditQueue2();
   let tool = "water";
   let brushIndex = 0;
   let stroke = null;
@@ -153,15 +160,15 @@ export function createSlice2Tools(host) {
     btn.dataset.tool = def.id;
     btn.onclick = () => setTool(def.id);
     toolButtons.set(def.id, btn);
-    toolsEl.appendChild(btn);
+    (combined ? host.combinedRail : toolsEl).appendChild(btn);
   }
-  root.appendChild(toolsEl);
+  if (!combined) root.appendChild(toolsEl);
 
   const panel = el("div", "editor-panel editor2-panel");
   const section = (title) => {
     const box = el("div", "editor-section editor2-section");
     box.appendChild(el("div", "group-title", title));
-    panel.appendChild(box);
+    (combined ? host.combinedPanel : panel).appendChild(box);
     return box;
   };
 
@@ -286,7 +293,7 @@ export function createSlice2Tools(host) {
   };
   saveRow.append(doSaveBtn, cancelSaveBtn);
   dialog.append(nameRow, branchNote, saveRow);
-  root.appendChild(dialog);
+  (combined ? host.combinedPanel : root).appendChild(dialog);
   saveMapBtn.onclick = () => {
     const id = (host.getBranchId && host.getBranchId()) || "";
     branchNote.textContent = id
@@ -312,7 +319,7 @@ export function createSlice2Tools(host) {
   applyBtn.onclick = () => applyEdits().catch((e) => announce(e.message, true));
   const branchRow = el("div", "row editor2-actions");
   branchRow.append(undoBtn, redoBtn, applyBtn);
-  panel.insertBefore(branchRow, arenaSection);
+  if (!combined) panel.insertBefore(branchRow, arenaSection);
 
   const modifiedLabel = el("span", "badge badge-modified editor2-modified");
   modifiedLabel.hidden = true;
@@ -324,7 +331,8 @@ export function createSlice2Tools(host) {
   statusEl.setAttribute("role", "status");
   const listTitle = el("div", "group-title", "Queued edits");
   const editList = el("ol", "editor-editlist editor2-editlist");
-  root.append(panel, headRow, hint, statusEl, listTitle, editList);
+  if (combined) host.combinedPanel.appendChild(modifiedLabel);
+  else root.append(panel, headRow, hint, statusEl, listTitle, editList);
 
   const canvasParent = canvas.parentNode;
   const canvasNext = canvasParent ? canvas.nextSibling : null;
@@ -334,7 +342,9 @@ export function createSlice2Tools(host) {
   overlay.style.pointerEvents = "auto";
   overlay.style.cursor = "crosshair";
   let wrap = null;
-  if (host.container) {
+  if (combined) {
+    if (canvas.parentNode) canvas.parentNode.appendChild(overlay);
+  } else if (host.container) {
     host.container.appendChild(root);
     if (host.skipCanvasWrap && canvas.parentNode) {
       canvas.parentNode.appendChild(overlay);
@@ -351,10 +361,15 @@ export function createSlice2Tools(host) {
     box.appendChild(overlay);
   }
 
-  function setStatus(msg) { statusEl.textContent = msg; }
+  function setStatus(msg) {
+    if (combined && host.setCombinedStatus) host.setCombinedStatus(msg);
+    else statusEl.textContent = msg;
+  }
 
   function setHint(msg) {
-    hint.textContent = msg || (TOOL_DEFS.find((t) => t.id === tool) || {}).hint || "";
+    const text = msg || (TOOL_DEFS.find((t) => t.id === tool) || {}).hint || "";
+    if (combined && host.setCombinedHint) host.setCombinedHint(text);
+    else hint.textContent = text;
   }
 
   function refreshBrushButtons() {
@@ -527,9 +542,11 @@ export function createSlice2Tools(host) {
     applyBtn.textContent = applying ? "Applying..." : (queue.length ? `Apply edits (${queue.length})` : "Apply edits");
     const id = (host.getBranchId && host.getBranchId()) || "";
     branchInfo.textContent = id ? `Editing branch ${id}.` : "Edits will branch from the current replay when applied.";
+    if (host.onQueueChange) host.onQueueChange();
   }
 
   async function applyEdits() {
+    if (combined && host.combinedApply) return host.combinedApply();
     if (applying || !queue.length) return null;
     applying = true;
     refresh();
@@ -869,6 +886,10 @@ export function createSlice2Tools(host) {
       overlay.removeEventListener("pointermove", onPointerMove);
       overlay.removeEventListener("pointerup", onPointerUp);
       document.removeEventListener("keydown", onKey);
+      if (combined) {
+        overlay.remove();
+        return;
+      }
       // Restore the host canvas to its original parent: it was moved into `box`, so
       // removing the box alone would take the host map view with it.
       if (canvasParent) {
