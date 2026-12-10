@@ -37,15 +37,6 @@ function hasNestedArrays(arrays) {
 }
 
 // True when an arrays object holds nested data rows, not shape numbers ([steps, agents] lists).
-function hasNestedArrays(arrays) {
-  if (!arrays || typeof arrays !== "object") return false;
-  for (const key of ["positions", "energy", "alive", "food", "food_per_cell", "food_eaten"]) {
-    const v = arrays[key];
-    if (Array.isArray(v) && v.length && Array.isArray(v[0])) return true;
-  }
-  return false;
-}
-
 export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData }) {
   const runName = (detail && detail.name) || "";
   const encRun = encodeURIComponent(runName);
