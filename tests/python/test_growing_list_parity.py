@@ -28,7 +28,9 @@ from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS
 from evolutionary_neural_networks.world.config import food_world_config
 
 LEVELS = 15
-STEPS = 10
+# 5 steps: levels and retina move from step 1 and RigL growth fires at step 1 in every combo (probed),
+# so the parity checks stay non-vacuous at half the steps.
+STEPS = 5
 
 
 def _cfg(slots=0, rigl=False, **extra):
@@ -475,8 +477,8 @@ def test_list_level_arena_matches_dense_level_on_patch_v3() -> None:
     results = []
     for cfg in (_cfg(), _cfg(slots=256)):
         arena = Arena(
-            cfg, ("growing",), steps=30, benchmark="patch-v3"
-        )  # 30 steps: the hand-wired eater eats well within this
+            cfg, ("growing",), steps=12, benchmark="patch-v3"
+        )  # 12 steps: the hand-wired eater eats on both seeds within this (food 5.7 and 18.2, probed)
         genome = arena.genome("growing", arena.template(jax.random.PRNGKey(7)), {"growing": hand})
         results.append(arena.run([genome], seeds=[0, 1], batch=2))
     assert float(results[0].food.sum()) > 0.0 and float(results[1].food.sum()) > 0.0
