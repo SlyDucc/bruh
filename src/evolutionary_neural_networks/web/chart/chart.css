@@ -6,7 +6,7 @@
 }
 .enn-chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .enn-chart-toolbar {
-  display: flex; align-items: flex-start; gap: var(--space-3);
+  display: flex; align-items: center; gap: var(--space-3);
 }
 .enn-chart-legend {
   display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
@@ -26,7 +26,7 @@
 }
 .enn-chart-table-btn { flex: none; }
 .enn-chart-plot { position: relative; }
-.enn-chart-svg { display: block; max-width: 100%; touch-action: pan-y; cursor: crosshair; }
+.enn-chart-svg { display: block; width: 100%; height: auto; max-width: 100%; touch-action: pan-y; cursor: crosshair; }
 .enn-chart-svg[hidden] { display: none; }
 .enn-chart-tick { font-size: var(--text-xs); }
 .enn-chart-ref-label { font-size: var(--text-xs); }
@@ -60,4 +60,7 @@
   border-bottom: 1px solid var(--line);
 }
 .enn-chart-table th:first-child, .enn-chart-table td:first-child { text-align: left; }
-.enn-chart-table thead th { color: var(--muted); font-weight: var(--weight-heading); }
+.enn-chart-table thead th {
+  color: var(--muted); font-weight: var(--weight-heading);
+  position: sticky; top: 0; background: var(--surface); z-index: 1;
+}
