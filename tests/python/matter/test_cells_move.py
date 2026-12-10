@@ -19,11 +19,13 @@ import pytest
 from evolutionary_neural_networks.matter.cells import Cells, Config, block_offset, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.passes.move import move_pass
-from evolutionary_neural_networks.matter.step import run_ticks
+from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_VERTICAL = 0
 KEY_SIDEWAYS = 2
+KEY_SMOKE_SIDEWAYS = 2
+KEY_STEAM_SIDEWAYS = 3
 
 
 @pytest.fixture(scope="module")
@@ -118,7 +120,7 @@ def test_initial_cells_shell_shapes_and_dtypes(chem: Chemistry) -> None:
 
 
 def test_sand_falls_over_air(chem: Chemistry) -> None:
-    """Sand over air exchanges downward, and other fields stay in place."""
+    """Sand over air exchanges downward, and its temp moves with it."""
     cells = _cells_with(chem, 8, {(3, 3, 3): "sand"})
     temp = np.array(cells.temp)
     temp[3, 3, 3] = np.float32(99.0)
@@ -126,7 +128,10 @@ def test_sand_falls_over_air(chem: Chemistry) -> None:
     out = move_pass(cells, chem, jax.random.PRNGKey(KEY_VERTICAL), 0)
     assert out is not cells
     np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(3, 2, 3): "sand"}))
-    np.testing.assert_array_equal(np.array(out.temp), np.array(cells.temp))
+    expected_temp = np.array(cells.temp)
+    expected_temp[3, 3, 3] = np.array(cells.temp)[3, 2, 3]
+    expected_temp[3, 2, 3] = np.float32(99.0)
+    np.testing.assert_array_equal(np.array(out.temp), expected_temp)
 
 
 def test_water_falls_over_air(chem: Chemistry) -> None:
@@ -191,3 +196,109 @@ def test_determinism_and_shell_intact(chem: Chemistry) -> None:
     shell = _shell_mask(8)
     bedrock = _name_id(chem, "bedrock")
     assert np.all(np.array(first.material)[shell] == bedrock)
+
+
+def _cells_with_fields(
+    chem: Chemistry,
+    size: int,
+    placements: dict[tuple[int, int, int], str],
+    temps: dict[tuple[int, int, int], float] | None = None,
+    burns: dict[tuple[int, int, int], int] | None = None,
+) -> Cells:
+    """Return cells with named materials plus exact temp and burn placements."""
+    cells = _cells_with(chem, size, placements)
+    if temps:
+        temp = np.array(cells.temp)
+        for coord, value in temps.items():
+            temp[coord] = np.float32(value)
+        cells = cells.replace(temp=jnp.asarray(temp, dtype=jnp.bfloat16))
+    if burns:
+        burn = np.array(cells.burn)
+        for coord, value in burns.items():
+            burn[coord] = value
+        cells = cells.replace(burn=jnp.asarray(burn, dtype=jnp.uint8))
+    return cells
+
+
+def test_hot_water_falls_keeps_temp(chem: Chemistry) -> None:
+    """Hot water over air falls and keeps temp 90 at its new cell."""
+    cells = _cells_with_fields(chem, 8, {(3, 3, 3): "water"}, temps={(3, 3, 3): 90.0})
+    out = move_pass(cells, chem, jax.random.PRNGKey(KEY_VERTICAL), 0)
+    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(3, 2, 3): "water"}))
+    assert float(out.temp[3, 2, 3]) == 90.0
+    assert float(out.temp[3, 3, 3]) == float(cells.temp[3, 2, 3])
+
+
+def test_burning_cell_falls_keeps_burn(chem: Chemistry) -> None:
+    """A burning water cell that falls keeps burn 5 at its new cell."""
+    cells = _cells_with_fields(chem, 8, {(3, 3, 3): "water"}, burns={(3, 3, 3): 5})
+    out = move_pass(cells, chem, jax.random.PRNGKey(KEY_VERTICAL), 0)
+    assert int(out.burn[3, 2, 3]) == 5
+    assert int(out.burn[3, 3, 3]) == 0
+
+
+def test_steam_rises_under_air(chem: Chemistry) -> None:
+    """Steam under air rises into the air cell above it (density 0.6 vs 1.2)."""
+    _, out = _run_move(chem, 8, {(3, 2, 3): "steam"}, KEY_VERTICAL)
+    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(3, 3, 3): "steam"}))
+
+
+def test_smoke_rises_under_air(chem: Chemistry) -> None:
+    """Smoke under air rises into the air cell above it (density 1.0 vs 1.2)."""
+    _, out = _run_move(chem, 8, {(3, 2, 3): "smoke"}, KEY_VERTICAL)
+    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(3, 3, 3): "smoke"}))
+
+
+def test_hot_air_rises_over_cold_air(chem: Chemistry) -> None:
+    """Hot air under cold air swaps up: temp 200 ends above temp 0."""
+    cells = _cells_with_fields(chem, 8, {(3, 2, 3): "air", (3, 3, 3): "air"}, temps={(3, 2, 3): 200.0, (3, 3, 3): 0.0})
+    out = move_pass(cells, chem, jax.random.PRNGKey(KEY_VERTICAL), 0)
+    assert float(out.temp[3, 3, 3]) == 200.0
+    assert float(out.temp[3, 2, 3]) == 0.0
+
+
+def test_gas_sideways_spread_in_air(chem: Chemistry) -> None:
+    """Smoke and steam beside air exchange sideways with a probed key."""
+    _, out = _run_move(chem, 8, {(3, 3, 3): "smoke"}, KEY_SMOKE_SIDEWAYS)
+    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(2, 3, 3): "smoke"}))
+    _, out = _run_move(chem, 8, {(3, 3, 3): "steam"}, KEY_STEAM_SIDEWAYS)
+    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(2, 3, 3): "steam"}))
+
+
+def _random_field_cells(chem: Chemistry) -> Cells:
+    """Return the seeded random grid with random temp, charge, burn, and age."""
+    cells = _random_cells(chem)
+    rng = np.random.default_rng(11)
+    shape = (8, 8, 8)
+    return cells.replace(
+        temp=jnp.asarray(rng.integers(-50, 300, size=shape), dtype=jnp.bfloat16),
+        charge=jnp.asarray(rng.integers(-3, 4, size=shape), dtype=jnp.int8),
+        burn=jnp.asarray(rng.integers(0, 6, size=shape), dtype=jnp.uint8),
+        age=jnp.asarray(rng.integers(0, 10, size=shape), dtype=jnp.uint8),
+    )
+
+
+def test_temp_multiset_conserved_under_move(chem: Chemistry) -> None:
+    """One move pass keeps the sorted temp array exact on a random grid."""
+    cells = _random_field_cells(chem)
+    out = move_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    before = np.sort(np.array(cells.temp, dtype=np.float32).ravel())
+    after = np.sort(np.array(out.temp, dtype=np.float32).ravel())
+    np.testing.assert_array_equal(after, before)
+    for field in ("charge", "burn", "age"):
+        before_f = np.sort(np.array(getattr(cells, field)).ravel())
+        after_f = np.sort(np.array(getattr(out, field)).ravel())
+        np.testing.assert_array_equal(after_f, before_f)
+
+
+def test_jit_matches_eager(chem: Chemistry) -> None:
+    """Jit of run_tick and run_ticks matches the eager result bit for bit."""
+    cells = _random_field_cells(chem)
+    key = jax.random.PRNGKey(0)
+    eager_ticks = run_ticks(cells, chem, key, 0, 8)
+    jit_ticks = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8))(cells, key)
+    eager_one = run_tick(cells, chem, key, 3)
+    jit_one = jax.jit(lambda c, k: run_tick(c, chem, k, jnp.asarray(3, jnp.int32)))(cells, key)
+    for eager, jitted in ((eager_ticks, jit_ticks), (eager_one, jit_one)):
+        for field in ("material", "temp", "charge", "burn", "age"):
+            np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))

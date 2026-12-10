@@ -137,8 +137,10 @@ The materials and reactions must stay physically consistent, so that one lesson 
 A pass is a pure function with 1 signature:
 
 ```python
-Pass = Callable[[Cells, Chemistry, jax.Array], Cells]  # (cells, chemistry, key) -> cells
+Pass = Callable[[Cells, Chemistry, jax.Array, int], Cells]  # (cells, chemistry, key, phase) -> cells
 ```
+
+The phase is the one shared block phase for the tick (`tick % 8`). The step passes it as a traced int32 scalar, so no Python control flow depends on the tick and the step compiles under `jax.jit`.
 
 `matter/step.py` runs the passes in a fixed order from the config.
 A later ADR can replace a pass with a solver of higher fidelity. The pass interface, the agents, and the catalog format do not change for this.
