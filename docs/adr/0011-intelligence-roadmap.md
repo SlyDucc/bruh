@@ -121,6 +121,7 @@ Compute estimates use a vast.ai 5080 (`$0.25` per GPU hour) after Step 1 cuts ru
 
 - **Hypothesis:** `GROW_SYNAPSE_LEVELS = 15` and `GROW_SYNAPSE_SLOTS = 256..512` work with hormones, retina, and social I/O. Pairing them with 2-stage seed racing (`256` genomes on `4` seeds, top `64` on `16` seeds) cuts runtime `>= 2.5` times and lowers elite noise.
 - **Experiment:** Add parity tests for synapse-list brains with hormones, retina, and multi-agent arenas; add `--race-seeds 4,16` to `es/search.py`; run 2 seeds each on `patch-v3` and `nut-v1` (or `recruit-v1`).
+- **Implemented:** `--race-seeds S1,S2` is off by default. Stage 1 scores all genomes on `S1` new training seeds. Stage 2 scores the top `64` genomes again on `S2` new training seeds (or all genomes when the population is smaller). Selection and elites use only the stage-2 scores. Both stage seed sets come from the training seed stream. They are disjoint from each other and from held-out seeds `0..31`. Each raced generation logs `stage1_mean`, `stage1_max`, `stage2_mean`, `stage2_max`, `stage1_seeds`, `stage2_seeds`, and `race_kept` in `log.jsonl`.
 - **Control:** Same seeds with dense float `GrowingBrain` and flat 8-seed scoring.
 - **Pass rule:** Wall-clock speedup `>= 2.5` times, held-out food `>= 95%` of dense control on both seeds, and lower generation-to-generation elite turnover.
 - **GPU cost:** `2` to `3` GPU hours (`~$0.75`).
