@@ -59,7 +59,6 @@ export function renderShell(d) {
         <span id="resumeBox" class="row" hidden><input id="resumeSteps" type="number" min="1" value="100000" style="width:110px" title="More world steps"><button id="resumeBtn">Continue</button></span>
         <button class="danger" id="stopBtn" hidden>Stop</button></div>
       <div class="muted" id="runLine" style="margin-top:6px"></div>
-      <div class="progress"><div id="runProg" style="width:0"></div></div>
     </div>
     <div class="card" id="worldCard">
       <div class="row"><h3 class="grow" style="margin:0">World</h3>
@@ -104,22 +103,23 @@ export function update(d, rows, bench, log) {
   $("#stopBtn").hidden = d.status !== "running";
   $("#resumeBox").hidden = d.status === "running" || !d.snapshots.length || !d.from_dashboard;
   const last = rows[rows.length - 1];
-  let line = `step ${fmtNum(d.step)}${d.end ? ` of ${fmtNum(d.end)}` : ""}`;
-  if (rows.length > 1 && d.status === "running") {
+  const lineParts = [];
+  if (rows.length > 1 && d.status === "running" && last) {
     const a = rows[Math.max(0, rows.length - 6)], b = last;
     if (b.time && a.time && b.time > a.time) {
       const sps = (b.step - a.step) / (b.time - a.time);
-      line += ` · ${fmtNum(sps)} steps/s`;
-      if (d.end) line += ` · about ${fmtNum((d.end - d.step) / sps / 60, 1)} min left`;
+      lineParts.push(`${fmtNum(sps)} steps/s`);
+      if (d.end) lineParts.push(`about ${fmtNum((d.end - d.step) / sps / 60, 1)} min left`);
     }
   }
   if (!rows.length && d.status === "running") {
-    line = "starting: compiling the world and the food-v1 benchmark, which takes 1 to 3 minutes. The charts fill in after the first chunk of steps.";
+    lineParts.length = 0;
+    lineParts.push("starting: compiling the world and the food-v1 benchmark, which takes 1 to 3 minutes. "
+      + "The charts fill in after the first chunk of steps.");
   }
-  if (d.time) line += ` · updated ${ago(d.time)}`;
-  if (d.experiment) line += ` · experiment ${esc(d.experiment)}`;
-  $("#runLine").innerHTML = line;
-  $("#runProg").style.width = d.end ? `${Math.min(100, (100 * d.step) / d.end)}%` : "0";
+  if (d.time) lineParts.push(`updated ${ago(d.time)}`);
+  if (d.experiment) lineParts.push(`experiment ${d.experiment}`);
+  $("#runLine").textContent = lineParts.join(" · ");
 
   mountTiles($("#runTiles"), summaryTiles(d, rows, bench));
   const types = d.brain_types;
@@ -156,8 +156,8 @@ export function update(d, rows, bench, log) {
 
 // ----- Summary tiles (ADR 0008, section 3) -----
 // Each tile reads only the detail, metric rows, and bench rows this update already received. Trainer
-// bench rows carry food_<brain type> plus the random and forager references, but no network sizes and
-// no fitness_max, so those tiles stay at the en dash until a row carries the fields.
+// bench rows carry food_<brain type> plus the random and forager references; the metric rows carry the
+// agent count, the food per agent, and the step timing behind the Speed tile.
 const tileFinite = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 function tilePick(row, keys) {
   for (const k of keys) {
@@ -166,20 +166,37 @@ function tilePick(row, keys) {
   }
   return null;
 }
-const tileSigned = (v) => `${v > 0 ? "+" : ""}${fmtNum(v, 1)}`;
-function tileDrop(row, foodKey, directKeys, ablatedKeys) {
-  const direct = tilePick(row, directKeys);
-  if (direct !== null) return direct;
-  const full = tilePick(row, [foodKey]);
-  const ablated = tilePick(row, ablatedKeys);
-  return full !== null && ablated !== null ? full - ablated : null;
+const fmtSigned = (v) => {
+  const magnitude = Number(v).toLocaleString(undefined, {
+    minimumFractionDigits: 1, maximumFractionDigits: 1,
+  });
+  return `${v > 0 ? "+" : ""}${magnitude.replace("-", "−")}`;
+};
+const tileSigned = fmtSigned;
+const fmtCompact = (v) => {
+  const n = tileFinite(v);
+  if (n === null) return "–";
+  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (Math.abs(n) >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+  return fmtNum(n);
+};
+function tileLast(rows, keys) {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const v = tilePick(rows[i], keys);
+    if (v !== null) return { value: v, step: tileFinite(rows[i].step) };
+  }
+  return null;
+}
+function trainSpeed(rows) {
+  const last = rows[rows.length - 1];
+  if (!last || rows.length < 2) return null;
+  const a = rows[Math.max(0, rows.length - 6)];
+  if (!(last.time > a.time) || !(last.step > a.step)) return null;
+  return (last.step - a.step) / (last.time - a.time);
 }
 function trainPace(d, rows) {
-  const last = rows[rows.length - 1];
-  if (!last || rows.length < 2) return "";
-  const a = rows[Math.max(0, rows.length - 6)];
-  if (!(last.time > a.time) || !(last.step > a.step)) return "";
-  const sps = (last.step - a.step) / (last.time - a.time);
+  const sps = trainSpeed(rows);
+  if (sps === null) return "";
   let s = `${fmtNum(sps)} steps/s`;
   if (d.status === "running" && d.end && d.end > d.step) s += ` · ${fmtNum((d.end - d.step) / sps / 60, 1)} min left`;
   return s;
@@ -209,75 +226,53 @@ export function summaryTiles(d, rows, bench) {
     const change = prevVal ? `${tileSigned(lastVal[foodKey] - prevVal[foodKey])} food vs previous check` : null;
     lastParts.push(change || `step ${fmtNum(lastVal.step)}`);
   }
-  const fitRows = rows.slice(-50);
-  const fitSpark = fitRows.map((r) => tileFinite(r.fitness_max));
-  const fitLast = fitRows.length ? tileFinite(fitRows[fitRows.length - 1].fitness_max) : null;
-  const hasFit = fitSpark.some((v) => v !== null);
-  const sizeRows = bench.filter((r) => tilePick(r, ["conns_top_mean", "hidden_top_mean"]) !== null);
-  const sizeLast = sizeRows[sizeRows.length - 1] || null;
-  const sizeFirst = sizeRows[0] || null;
-  const sizeValue = [];
-  let sizeContext = "no network size in bench rows";
-  if (sizeLast) {
-    const c = tilePick(sizeLast, ["conns_top_mean"]);
-    const h = tilePick(sizeLast, ["hidden_top_mean"]);
-    if (c !== null) sizeValue.push(`${fmtNum(c, 1)} synapses`);
-    if (h !== null) sizeValue.push(`${fmtNum(h, 1)} hidden`);
-    sizeContext = `top genomes at step ${fmtNum(sizeLast.step)}`;
-    if (sizeRows.length > 1) {
-      const parts = [];
-      const c0 = tilePick(sizeFirst, ["conns_top_mean"]);
-      if (c0 !== null && c !== null) parts.push(`synapses ${tileSigned(c - c0)}`);
-      const h0 = tilePick(sizeFirst, ["hidden_top_mean"]);
-      if (h0 !== null && h !== null) parts.push(`hidden ${tileSigned(h - h0)}`);
-      if (parts.length) sizeContext = `${parts.join(" · ")} vs step ${fmtNum(sizeFirst.step)}`;
-    }
-  }
-  const socialSeq = [...bench.slice().reverse(), ...rows.slice().reverse()];
-  let social = null;
-  for (const row of socialSeq) {
-    const zero = tileDrop(
-      row, foodKey, ["msg_zero_drop"], ["food_msg_zero", "msg_zero_food", "food_top_msg_zero"],
-    );
-    const shuffled = tileDrop(
-      row, foodKey, ["msg_shuffled_drop"], ["food_msg_shuffled", "msg_shuffled_food", "food_top_msg_shuffled"],
-    );
-    if (zero !== null || shuffled !== null) {
-      social = { zero, shuffled };
-      break;
-    }
-  }
-  const socialParts = [];
-  if (social) {
-    if (social.zero !== null) socialParts.push(`zero ${fmtNum(social.zero, 1)}`);
-    if (social.shuffled !== null) socialParts.push(`shuffled ${fmtNum(social.shuffled, 1)}`);
-  }
+  const agents = tileLast(rows, ["num_agents", ...(primary ? [`count_${primary}`] : [])])
+    || tileLast(bench, ["num_agents"]);
+  const foodPerAgent = tileLast(rows, ["food_per_agent", ...(primary ? [`food_per_agent_${primary}`] : [])])
+    || tileLast(bench, ["food_per_agent"]);
+  const speed = trainSpeed(rows);
+  const speedContext = speed !== null && d.status === "running" && d.end && d.end > step
+    ? `about ${fmtNum((d.end - step) / speed / 60, 1)} min left` : "";
   return [
     {
       label: "Step",
-      value: d.end ? `${fmtNum(step)} / ${fmtNum(d.end)}` : fmtNum(step),
+      value: d.end ? `${fmtCompact(step)} / ${fmtCompact(d.end)}` : fmtCompact(step),
       context: trainPace(d, rows),
       progress: d.end ? Math.min(1, step / d.end) : null,
     },
     {
       label: "Best validation",
-      value: best ? `${fmtNum(best[foodKey], 1)} food` : "–",
+      value: best ? fmtNum(best[foodKey], 1) : "–",
+      unit: best ? "food" : undefined,
+      empty: !best,
       context: best ? bestParts.join(" · ") : "no validation yet",
     },
     {
       label: "Last validation",
-      value: lastVal ? `${fmtNum(lastVal[foodKey])} food` : "–",
+      value: lastVal ? fmtNum(lastVal[foodKey], 1) : "–",
+      unit: lastVal ? "food" : undefined,
+      empty: !lastVal,
       context: lastVal ? lastParts.join(" · ") : "no validation yet",
     },
     {
-      label: "Training fitness",
-      value: fitLast !== null ? fmtNum(fitLast, 1) : "–",
-      context: hasFit ? `last ${fitRows.length} metric rows` : "no fitness_max in metric rows",
-      spark: hasFit ? fitSpark : [],
+      label: "Agents alive",
+      value: agents ? fmtNum(agents.value, 1) : "–",
+      empty: !agents,
+      context: agents ? `at step ${fmtNum(agents.step)}` : "no agents recorded yet",
     },
-    { label: "Network", value: sizeValue.length ? sizeValue.join(" · ") : "–", context: sizeContext },
-    social
-      ? { label: "Social effect", value: `${socialParts.join(" · ")} food`, context: "food drop vs full validation" }
-      : { label: "Social effect", value: "no ablation yet", context: "needs an ablation run" },
+    {
+      label: "Food per agent",
+      value: foodPerAgent ? fmtNum(foodPerAgent.value, 3) : "–",
+      unit: foodPerAgent ? "per step" : undefined,
+      empty: !foodPerAgent,
+      context: foodPerAgent ? `at step ${fmtNum(foodPerAgent.step)}` : "no food recorded yet",
+    },
+    {
+      label: "Speed",
+      value: speed !== null ? fmtNum(speed) : "–",
+      unit: speed !== null ? "steps/s" : undefined,
+      empty: speed === null,
+      context: speed !== null ? speedContext : "no timing recorded yet",
+    },
   ];
 }
