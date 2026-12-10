@@ -1,5 +1,5 @@
 # Water, ice, steam, and oil. Densities are in kilograms per cubic meter.
-# Air has density 1 on this scale, so gases stay lighter than liquids.
+# Real gas densities: steam (0.6) and smoke (1.0) are under air (1.2), so they rise.
 
 [[material]]
 name = "water"
@@ -35,7 +35,7 @@ name = "steam"
 color = [220, 230, 240]
 tags = ["hot"]
 state = "gas"
-density = 1.0
+density = 0.6
 mass = 0.02
 start_temp = 100.0
 conductivity = 0.026
