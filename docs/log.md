@@ -113,3 +113,5 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added ADR `0009`: group code by use, not by language. Moved all frontend files to `src/evolutionary_neural_networks/web/`, next to the dashboard and viewer servers, and added them to the package data. Tests stay in `tests/`.
 - Added proposed ADR `0010`: 8 levels of arenas that need more and more communication, from `recruit-v1` to mixed groups. Each level must first pass a test with scripted reference policies (mute against oracle).
 - Added the `recruit-v1` replication runs to ADR `0010`. The message result of seed 0 did not repeat on seed 1 or on `recruit-v1-near`. 1 agent alone got about the same food as the best group.
+- Added proposed [ADR 0011](adr/0011-intelligence-roadmap.md): a five-axis intelligence profile, diagnosis of the five bottlenecks, an 8-step roadmap, and a 2-week plan. It refines the build order of ADR `0010`.
+- Accepted ADR `0011` (a roadmap to higher agent intelligence). It supersedes ADR `0010`. The communication levels of ADR `0010` stay as step 5 of ADR `0011`, in a new order.
