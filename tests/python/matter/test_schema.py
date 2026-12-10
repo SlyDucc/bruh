@@ -181,3 +181,29 @@ def test_spread_chance_monotonic_in_viscosity(tmp_path: Path) -> None:
     assert float(chem.spread_chance[1]) > float(chem.spread_chance[2]) > 0.0
     assert float(chem.spread_chance[1]) == pytest.approx(1.0 - math.exp(-1.0), abs=1e-5)
     assert float(chem.flammability[1]) == pytest.approx(1.0 - math.exp(-1.0), abs=1e-5)
+
+
+def test_transparency_range(tmp_path: Path) -> None:
+    """Transparency above 1 or below 0 fails, naming file, material, and field."""
+    compile_error(tmp_path, {"a.toml": air("transparency = 1.5\n")}, "a.toml", "air", "transparency")
+    compile_error(tmp_path, {"a.toml": air("transparency = -0.1\n")}, "a.toml", "air", "transparency")
+
+
+def test_heat_capacity_and_transparency_defaults(tmp_path: Path) -> None:
+    """Omitted heat fields default to 1000.0 and 0.0, and diffusivity is zero at zero heat capacity."""
+    zero_hc = material("zero", "conductivity = 1.0\nheat_capacity = 0.0\n")
+    good = material("good", "conductivity = 2.0\n")
+    catalog = write_catalog(tmp_path, {"a.toml": air() + good + zero_hc})
+    chem = compile_catalog(catalog)
+    assert float(chem.heat_capacity[0]) == 1000.0
+    assert float(chem.transparency[0]) == 0.0
+    assert float(chem.diffusivity[1]) == pytest.approx(2.0 / (1000.0 * 1000.0), rel=1e-5)
+    assert float(chem.diffusivity[2]) == 0.0
+
+
+def test_empty_tag_compiles_to_mask(tmp_path: Path) -> None:
+    """A material tagged empty sets its mask entry; untagged materials stay false."""
+    text = air('tags = ["empty"]\n') + material("rock")
+    chem = compile_catalog(write_catalog(tmp_path, {"a.toml": text}))
+    assert bool(chem.empty[0])
+    assert not bool(chem.empty[1])
