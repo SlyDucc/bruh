@@ -8,6 +8,8 @@ OptionSchema, and `schemas()` serves both as {"train": [...], "es": [...]}. Noth
 from __future__ import annotations
 
 import argparse
+import ast
+import functools
 import math
 import pathlib
 import threading
@@ -28,6 +30,60 @@ MEM_FRACTION = {
     "group": "Run",
 }
 TYPES = {int: "int", float: "float", str: "str"}
+
+
+def _is_bench_subscript(node, name=None) -> bool:
+    """True when `node` is a subscript of BENCHMARKS (with constant key `name`, when given)."""
+    if not (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "BENCHMARKS"):
+        return False
+    return name is None or (isinstance(node.slice, ast.Constant) and node.slice.value == name)
+
+
+@functools.cache
+def _arena_benchmark_keys(arena_py: str) -> tuple[str, ...]:
+    """The benchmark names arena.py puts in BENCHMARKS, read with ast so the server never imports it."""
+    try:
+        tree = ast.parse(pathlib.Path(arena_py).read_text())
+    except (OSError, SyntaxError):
+        return ()
+    keys = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "BENCHMARKS" and isinstance(node.value, ast.Dict):
+                    keys += [
+                        k.value for k in node.value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)
+                    ]
+                elif _is_bench_subscript(target) and isinstance(target.slice, ast.Constant):
+                    keys.append(target.slice.value)
+        elif isinstance(node, ast.For) and isinstance(node.target, ast.Tuple) and len(node.target.elts) == 2:
+            # The 64-cell variants: for small, big in (("food-v1", "food-64"), ...): BENCHMARKS[big] = ...
+            big = node.target.elts[1]
+            if isinstance(big, ast.Name) and any(
+                isinstance(stmt, ast.Assign) and any(_is_bench_subscript(t) for t in stmt.targets) for stmt in node.body
+            ):
+                if isinstance(node.iter, ast.Tuple):
+                    for pair in node.iter.elts:
+                        if (
+                            isinstance(pair, ast.Tuple)
+                            and len(pair.elts) == 2
+                            and isinstance(pair.elts[1], ast.Constant)
+                        ):
+                            keys.append(pair.elts[1].value)
+    return tuple(dict.fromkeys(keys))
+
+
+def bench_choices(maps_dir=None) -> list[str]:
+    """Every benchmark a form may offer: the arena benchmarks, plus `map:<stem>` for each bench/maps/*.json file.
+
+    The names come from parsing bench/arena.py, never importing it, so the server process stays free of JAX.
+    """
+    pkg = pathlib.Path(__file__).parent.parent
+    keys = list(_arena_benchmark_keys(str(pkg / "bench" / "arena.py")))
+    maps = pathlib.Path(maps_dir) if maps_dir is not None else pkg / "bench" / "maps"
+    if maps.is_dir():
+        keys += [f"map:{path.stem}" for path in sorted(maps.glob("*.json"))]
+    return sorted(keys)
 
 
 def _train_parser() -> argparse.ArgumentParser:
@@ -66,7 +122,11 @@ def _coerce(field: dict, value):
     except (TypeError, ValueError):
         raise ValueError(f"{field['key']} must be {'an' if kind == 'int' else 'a'} {kind}") from None
     if field["choices"] and value not in field["choices"]:
-        raise ValueError(f"{field['key']} must be one of {field['choices']}")
+        # A map benchmark names a bench/maps/<stem>.json file; the choices enumerate the files present now,
+        # but a map added after the server started still validates by its `map:` prefix (the search fails
+        # loudly if the file is truly missing).
+        if not (field["key"] == "benchmark" and isinstance(value, str) and value.startswith("map:") and len(value) > 4):
+            raise ValueError(f"{field['key']} must be one of {field['choices']}")
     return value
 
 
@@ -107,7 +167,10 @@ class OptionSchema:
                     "type": kind,
                     "default": action.default,
                     "help": action.help or "",
-                    "choices": list(action.choices) if action.choices else None,
+                    # The benchmark is the arena's choice, not free text (ast-parsed; see bench_choices).
+                    "choices": bench_choices()
+                    if action.dest == "benchmark"
+                    else (list(action.choices) if action.choices else None),
                     "group": self.group_fn(action.dest, self.run_keys),
                 }
             )
