@@ -282,17 +282,37 @@ def branch_server(tmp_path):
             "arrays": arrays,
         }
 
+    def fake_branch0(*, seed, map, benchmark, edits, branch_config, terrain):
+        return {
+            "meta": {
+                "steps": 4,
+                "seed": seed,
+                "benchmark": benchmark or "food-v1",
+                "origin": "step0",
+                "map": map,
+                "modified_rules": False,
+                "edits": edits,
+            },
+            "arrays": {"food": np.zeros((5, 32, 32), np.float32), "alive": np.ones((5, 2), np.float32)},
+        }
+
+    def fake_terrain(*, record, meta, step, run_dir):
+        food = np.zeros((32, 32), np.float32)
+        food[1, 1] = 7.0
+        water = np.zeros((32, 32), bool)
+        water[2, 2] = True
+        return {"food": food, "poison": np.zeros((32, 32), np.float32), "water": water, "patch_centers": [[4, 4]]}
+
     runs = Runs(tmp_path / "runs", tmp_path)
-    try:
-        server = DashboardServer(
-            ("127.0.0.1", 0),
-            tmp_path,
-            runs,
-            Experiments(tmp_path / "experiments"),
-            replays=Replays(tmp_path / "runs", tmp_path, run_branch_fn=fake),
-        )
-    except TypeError:
-        pytest.skip("the slice-1 dashboard wiring (routes/server) is not on this base branch")
+    server = DashboardServer(
+        ("127.0.0.1", 0),
+        tmp_path,
+        runs,
+        Experiments(tmp_path / "experiments"),
+        replays=Replays(
+            tmp_path / "runs", tmp_path, run_branch_fn=fake, run_branch0_fn=fake_branch0, save_terrain_fn=fake_terrain
+        ),
+    )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server.server_address[1], tmp_path / "runs" / "r1"
     server.shutdown()
@@ -329,6 +349,60 @@ def test_branch_endpoints(branch_server) -> None:
     assert _request(port, "/api/runs/ghost/replays/parent.npz/branch", {"step": 0, "seed": 1})[0] == 404
     assert _request(port, f"/api/runs/r1/branches/{out['id']}/control", {"action": "rewind"})[0] == 400
     assert _request(port, "/api/runs/r1/branches/b0-s0-absent/state")[0] == 404
+    # API-layer gating: the parent meta config (MAP_SIZE 32) rejects an out-of-map cell here,
+    # where validate_edit without a config would have let it through to the child.
+    assert (
+        _request(
+            port,
+            "/api/runs/r1/replays/parent.npz/branch",
+            {"step": 0, "seed": 1, "edits": [{"kind": "food", "step": 0, "cells": [[99, 0]], "amount": 1.0}]},
+        )[0]
+        == 400
+    )
+
+
+def test_branch0_and_map_endpoints(branch_server) -> None:
+    port, run_dir = branch_server
+    status, out = _request(port, "/api/runs/r1/branches", {"seed": 3, "map": "random"})
+    assert status == 200 and out["id"].startswith("b0-s3-"), out
+    status, state = _request(port, f"/api/runs/r1/branches/{out['id']}/state")
+    assert status == 200 and state["origin"] == "step0" and state["map"] == "random" and state["map_hash"] is None
+    # The web editor shape: {"seed", "map": {"kind": "empty"}}.
+    status, out_empty = _request(port, "/api/runs/r1/branches", {"seed": 4, "map": {"kind": "empty"}})
+    assert status == 200 and out_empty["id"].startswith("b0-s4-"), out_empty
+
+    status, saved = _request(port, "/api/runs/r1/maps", {"name": "savedhttp1", "branch_id": out["id"], "step": 1})
+    assert status == 200 and saved["name"] == "savedhttp1" and saved["step"] == 1 and saved["hash"], saved
+    assert (run_dir / "maps" / "savedhttp1.npz").is_file() and (run_dir / "maps" / "savedhttp1.json").is_file()
+    # Saved maps are immutable over HTTP too.
+    assert _request(port, "/api/runs/r1/maps", {"name": "savedhttp1", "branch_id": out["id"], "step": 1})[0] == 400
+
+    # A step-0 branch from the saved map records its hash.
+    status, out_saved = _request(
+        port, "/api/runs/r1/branches", {"seed": 5, "map": {"kind": "saved", "name": "savedhttp1"}}
+    )
+    assert status == 200 and out_saved["id"].startswith("b0-s5-"), out_saved
+    status, saved_state = _request(port, f"/api/runs/r1/branches/{out_saved['id']}/state")
+    assert status == 200 and saved_state["map"] == "savedhttp1" and saved_state["map_hash"] == saved["hash"]
+
+    # Bad bodies are 400 (and a ghost run is 404).
+    for path, body in (
+        ("/api/runs/r1/branches", {}),
+        ("/api/runs/r1/branches", {"seed": "x", "map": "random"}),
+        ("/api/runs/r1/branches", {"seed": 1, "map": 123}),
+        ("/api/runs/r1/branches", {"seed": 1, "map": {"kind": "saved"}}),
+        ("/api/runs/r1/branches", {"seed": 1, "map": {"kind": "nope"}}),
+        ("/api/runs/r1/branches", {"seed": 1, "edits": {"kind": "food"}}),
+        ("/api/runs/r1/branches", {"seed": 1, "edits": [{"kind": "nope"}]}),
+        ("/api/runs/r1/branches", {"seed": 1, "benchmark": 3}),
+        ("/api/runs/r1/maps", {}),
+        ("/api/runs/r1/maps", {"name": "x1"}),
+        ("/api/runs/r1/maps", {"name": "random", "branch_id": out["id"], "step": 0}),
+        ("/api/runs/r1/maps", {"name": "x2", "branch_id": out["id"], "step": 99}),
+    ):
+        assert _request(port, path, body)[0] == 400, (path, body)
+    assert _request(port, "/api/runs/ghost/branches", {"seed": 1, "map": "random"})[0] == 404
+    assert _request(port, "/api/runs/ghost/maps", {"name": "x3", "branch_id": out["id"], "step": 0})[0] == 404
 
 
 
@@ -1124,3 +1198,44 @@ def test_save_map_validation(branch0_env) -> None:
         replays.save_map("r1", "saved3", step=0)
     with pytest.raises(KeyError):
         replays.save_map("r1", "saved3", branch_id="b0-s0-absent", step=0)
+
+
+def test_save_map_is_immutable_including_partial_pairs(branch0_env) -> None:
+    replays, run_dir, _ = branch0_env
+    branch_id = replays.create_branch0("r1", 3, "random")
+    replays.save_map("r1", "once1", branch_id=branch_id, step=1)
+    with pytest.raises(ValueError, match="already exists"):
+        replays.save_map("r1", "once1", branch_id=branch_id, step=1)
+    # Either half of the .npz/.json pair on its own also refuses a save.
+    (run_dir / "maps" / "orphanjson.json").write_text("{}")
+    with pytest.raises(ValueError, match="already exists"):
+        replays.save_map("r1", "orphanjson", branch_id=branch_id, step=1)
+    (run_dir / "maps" / "orphannpz.npz").write_bytes(b"fake")
+    with pytest.raises(ValueError, match="already exists"):
+        replays.save_map("r1", "orphannpz", branch_id=branch_id, step=1)
+
+
+def test_branch0_saved_map_records_map_hash(branch0_env) -> None:
+    replays, run_dir, _ = branch0_env
+    sidecar = json.loads((run_dir / "maps" / "keep1.json").read_text())
+    branch_id = replays.create_branch0("r1", 5, "keep1")
+    record = json.loads((run_dir / "replays" / "branches" / f"{branch_id}.json").read_text())
+    assert record["map_hash"] == sidecar["hash"]
+    assert replays.state("r1", branch_id)["map_hash"] == sidecar["hash"]
+    for mode in ("empty", "random"):
+        other = replays.create_branch0("r1", 6, mode)
+        assert replays.state("r1", other)["map_hash"] is None
+
+
+def test_clean_edits_gating_uses_config_when_present() -> None:
+    from evolutionary_neural_networks.dashboard.replays import Replays
+
+    # MAP_SIZE from the parent meta config bounds cells at the API layer.
+    with pytest.raises(ValueError, match="outside"):
+        Replays._clean_edits([{"kind": "food", "cells": [[99, 0]], "amount": 1.0}], 0, {"MAP_SIZE": 32})
+    # A gating key present and falsy gates; absent keys defer to the child (no rejection here).
+    with pytest.raises(ValueError, match="FOOD_CUES"):
+        Replays._clean_edits([{"kind": "poison", "cells": [[0, 0]]}], 0, {"MAP_SIZE": 32, "FOOD_CUES": False})
+    assert Replays._clean_edits([{"kind": "poison", "cells": [[0, 0]]}], 0, {"MAP_SIZE": 32})[0]["kind"] == "poison"
+    # No config at all: structural validation only, as before.
+    assert Replays._clean_edits([{"kind": "food", "cells": [[99, 0]], "amount": 1.0}], 0)[0]["step"] == 0

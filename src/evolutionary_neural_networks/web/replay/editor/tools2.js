@@ -304,6 +304,8 @@ export function createSlice2Tools(host) {
   const editList = el("ol", "editor-editlist editor2-editlist");
   root.append(panel, modifiedLabel, branchInfo, hint, statusEl, listTitle, editList);
 
+  const canvasParent = canvas.parentNode;
+  const canvasNext = canvasParent ? canvas.nextSibling : null;
   const box = el("div", "editor-mapbox editor2-mapbox");
   const overlay = document.createElement("canvas");
   overlay.className = "editor-preview editor2-preview";
@@ -774,8 +776,18 @@ export function createSlice2Tools(host) {
       overlay.removeEventListener("pointermove", onPointerMove);
       overlay.removeEventListener("pointerup", onPointerUp);
       document.removeEventListener("keydown", onKey);
+      // Restore the host canvas to its original parent: it was moved into `box`, so
+      // removing the box alone would take the host map view with it.
+      if (canvasParent) {
+        if (canvasNext && canvasNext.parentNode === canvasParent) {
+          canvasParent.insertBefore(canvas, canvasNext);
+        } else {
+          canvasParent.appendChild(canvas);
+        }
+      }
       root.remove();
       box.remove();
+      if (wrap) wrap.remove();
     },
   };
 }

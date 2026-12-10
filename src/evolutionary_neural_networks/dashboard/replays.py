@@ -501,6 +501,36 @@ def _config_subset(config: dict) -> dict:
     return {k: config[k] for k in keys if k in (config or {})}
 
 
+def _meta_config(meta) -> dict | None:
+    """The world config dict stored in a parent/branch meta, when present (no JAX/numpy needed)."""
+    config = meta.get("config") if isinstance(meta, dict) else None
+    return config if isinstance(config, dict) and config else None
+
+
+def _edit_config(config: dict | None) -> dict | None:
+    """Config for validate_edit at the API layer, or None to leave gating to the child.
+
+    A stored meta config may be a subset (bench.replay saves only _CONFIG_KEYS, which lacks the
+    gating keys FOOD_CUES/FOOD_PATCHES/PREDATORS). Passing such a subset verbatim would make
+    validate_edit reject poison/patch/predator edits for a *missing* key, so a gating key that
+    is absent here stays permissive (the child enforces it with the full arena config) while a
+    key present with a falsy/0 value still gates at the API layer. MAP_SIZE, when present, is
+    enforced either way. With no config at all this returns None and the child enforces all.
+    """
+    if not isinstance(config, dict) or not config:
+        return None
+    effective = dict(config)
+    effective.setdefault("FOOD_CUES", True)
+    effective.setdefault("FOOD_PATCHES", 1)
+    effective.setdefault("PREDATORS", 1)
+    return effective
+
+
+def _saved_map_sidecar(run_dir: pathlib.Path, name: str) -> dict:
+    data = read_json(run_dir / "maps" / f"{name}.json", None)
+    return data if isinstance(data, dict) else {}
+
+
 def _terrain_arrays(terrain: dict) -> dict:
     """A saved map's arrays (food, poison, water, patch_centers), shape-checked, as numpy."""
     import numpy as np
@@ -597,14 +627,17 @@ class Replays:
             raise ValueError("the GPU has less than 1024 MB free (a training run is using it); stop it or wait")
 
     @staticmethod
-    def _clean_edits(edits, default_step: int) -> list[dict]:
+    def _clean_edits(edits, default_step: int, config: dict | None = None) -> list[dict]:
+        """Validates edits in the server process (no JAX). `config` is a parent-meta /
+        branch-record (or saved-map) config dict when available; see _edit_config."""
         if edits is None:
             return []
         if not isinstance(edits, list):
             raise ValueError("edits must be a list")
+        effective = _edit_config(config)
         out = []
         for e in edits:
-            e = validate_edit(e)
+            e = validate_edit(e, effective) if effective is not None else validate_edit(e)
             out.append({**e, "step": int(e.get("step", default_step))})
         out.sort(key=lambda e: e["step"])
         return out
@@ -683,7 +716,7 @@ class Replays:
         steps = int(meta.get("steps", 0))
         if not 0 <= start_step <= steps:
             raise ValueError(f"step must be from 0 to {steps} (the parent episode length), not {start_step}")
-        edits = self._clean_edits(edits, start_step)
+        edits = self._clean_edits(edits, start_step, _meta_config(meta))
         for e in edits:
             if e["step"] < start_step or e["step"] > steps:
                 raise ValueError(f"edit at step {e['step']} is outside the branch (start {start_step}, end {steps})")
@@ -788,10 +821,17 @@ class Replays:
         except (TypeError, ValueError):
             raise ValueError("seed must be an integer") from None
         map_path = None
+        map_hash = None
+        map_config = None
         if map not in ("empty", "random"):
             map_path = self._saved_map_path(run_dir, map)  # check_name + KeyError when unknown
+            sidecar = _saved_map_sidecar(run_dir, check_name(map))
+            map_hash = sidecar.get("hash") if isinstance(sidecar.get("hash"), str) else None
+            map_config = _meta_config(sidecar)
         benchmark = self._run_benchmark(run_dir, benchmark)
-        edits = self._clean_edits(edits, 0)
+        # Step-0 has no parent meta: gating config comes from the saved map sidecar when the
+        # branch starts from one, otherwise there is none and the child enforces it.
+        edits = self._clean_edits(edits, 0, map_config)
         if branch_config is not None and not isinstance(branch_config, dict):
             raise ValueError("branch_config must be an object")
         branch_id = self.branch_id(
@@ -802,6 +842,7 @@ class Replays:
             "parent": None,
             "origin": "step0",
             "map": map,
+            "map_hash": map_hash,
             "benchmark": benchmark,
             "start_step": 0,
             "seed": seed,
@@ -837,6 +878,7 @@ class Replays:
                 "branch_config": branch_config or {},
                 "benchmark": benchmark,
                 "map": map,
+                "map_hash": map_hash,
                 "map_file": str(map_path) if map_path is not None else None,
             },
         )
@@ -867,13 +909,22 @@ class Replays:
         """Saves the terrain of a branch (or replay) at `step` as ``runs/<run>/maps/<name>.npz/.json``.
 
         The terrain is rebuilt by running the branch to that step in a child process (the recording
-        does not store poison, water or patch centers). Saving over an existing name replaces it.
+        does not store poison, water or patch centers). Saved maps are immutable: an existing
+        ``<name>.npz`` or ``<name>.json`` (either half of the pair) refuses a second save.
         Names "empty" and "random" are reserved: they mean step-0 branch terrain modes.
         """
         run_dir = self._run_dir(run)
         check_name(name)
         if name in ("empty", "random"):
             raise ValueError(f"map name {name!r} is reserved for step-0 branch terrain modes")
+        existing = [
+            file_name for file_name in (f"{name}.npz", f"{name}.json") if (self._maps(run_dir) / file_name).exists()
+        ]
+        if existing:
+            raise ValueError(
+                f"map {name!r} already exists ({', '.join(existing)} in runs/{run}/maps); "
+                "saved maps are immutable, choose a different name"
+            )
         try:
             step = int(step)
         except (TypeError, ValueError):
@@ -958,6 +1009,7 @@ class Replays:
             "seed": record.get("seed"),
             "origin": record.get("origin"),
             "map": record.get("map"),
+            "map_hash": record.get("map_hash"),
             "benchmark": record.get("benchmark") or meta.get("benchmark"),
             "modified_rules": bool(record.get("modified_rules", meta.get("modified_rules", False))),
         }
@@ -976,7 +1028,10 @@ class Replays:
         record = self._read_record(run_dir, branch_id)
         if action == "apply_edits":
             cursor = self._cursor_of(record)
-            combined = self._clean_edits(list(record.get("edits", [])) + list(edits or []), record["start_step"])
+            record_meta = record.get("meta") if isinstance(record.get("meta"), dict) else {}
+            combined = self._clean_edits(
+                list(record.get("edits", [])) + list(edits or []), record["start_step"], _meta_config(record_meta)
+            )
             if record.get("origin") == "step0":
                 new_id = self.create_branch0(
                     run,
@@ -1052,11 +1107,17 @@ def _child_branch0(argv) -> int:
     )
     out = pathlib.Path(args.out)
     save_replay(out.with_suffix(".npz"), branch)
+    map_hash = spec.get("map_hash")
+    if map_hash is None and spec.get("map_file"):
+        sidecar = read_json(pathlib.Path(spec["map_file"]).with_suffix(".json"), None)
+        if isinstance(sidecar, dict) and isinstance(sidecar.get("hash"), str):
+            map_hash = sidecar["hash"]
     record = {
         "id": out.name,
         "parent": None,
         "origin": "step0",
         "map": mode,
+        "map_hash": map_hash,
         "benchmark": replay.benchmark,
         "start_step": 0,
         "seed": args.seed,

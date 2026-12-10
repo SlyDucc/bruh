@@ -20,6 +20,8 @@
     GET  /api/runs/<run>/replays/<name>     the replay .npz file
     GET  /api/runs/<run>/replays/<name>/data  the replay as JSON for the web view
     POST /api/runs/<run>/replays/<name>/branch  {"step", "seed", "edits"?} -> {"id"} (runs to the end)
+    POST /api/runs/<run>/branches               {"seed", "map", "benchmark"?, "edits"?, "branch_config"?} -> {"id"}
+    POST /api/runs/<run>/maps                   {"name", "branch_id"?, "replay"?, "step"} -> {name, step, hash}
     POST /api/runs/<run>/branches/<id>/control  {"action", "edits"?}
     GET  /api/runs/<run>/branches/<id>/state    {meta, arrays (shapes), edits, parent, start_step, seed}
     GET  /api/viewer                        the world viewer: snapshot, port, alive, ready
@@ -223,6 +225,7 @@ def _run_replay_data(server, params, query, body):
 
 
 def _branch_create(server, params, query, body):
+    body = body or {}
     return {
         "id": server.replays.create_branch(
             params["run"],
@@ -233,6 +236,64 @@ def _branch_create(server, params, query, body):
             body.get("branch_config"),
         )
     }
+
+
+def _step0_map_name(value):
+    """The step-0 `map` body value as a create_branch0 map name ("empty", "random", or a saved name)."""
+    if value is None:
+        return "random"
+    if isinstance(value, str):
+        if not value:
+            raise ValueError("map must not be empty")
+        return value
+    if isinstance(value, dict):  # the web editor shape: {"kind": "empty"|"random"|"saved", "name"?}
+        kind = value.get("kind")
+        if kind in ("empty", "random"):
+            return kind
+        if kind == "saved":
+            name = value.get("name")
+            if not isinstance(name, str) or not name:
+                raise ValueError("a saved map needs a name")
+            return name
+        raise ValueError("map kind must be 'empty', 'random', or 'saved'")
+    raise ValueError("map must be 'empty', 'random', a saved map name, or an object with a 'kind'")
+
+
+def _branch0_create(server, params, query, body):
+    body = body or {}
+    if not isinstance(body, dict):
+        raise ValueError("send a JSON object")
+    if body.get("seed") is None:
+        raise ValueError("seed is required")
+    benchmark = body.get("benchmark")
+    if benchmark is not None and not isinstance(benchmark, str):
+        raise ValueError("benchmark must be a string")
+    return {
+        "id": server.replays.create_branch0(
+            params["run"],
+            body.get("seed"),
+            _step0_map_name(body.get("map")),
+            benchmark,
+            body.get("edits"),
+            body.get("branch_config"),
+        )
+    }
+
+
+def _map_save(server, params, query, body):
+    body = body or {}
+    if not isinstance(body, dict):
+        raise ValueError("send a JSON object")
+    name = body.get("name")
+    if not isinstance(name, str) or not name:
+        raise ValueError("name is required")
+    branch_id = body.get("branch_id")
+    if branch_id is not None and not isinstance(branch_id, str):
+        raise ValueError("branch_id must be a string")
+    replay = body.get("replay")
+    if replay is not None and not isinstance(replay, str):
+        raise ValueError("replay must be a string")
+    return server.replays.save_map(params["run"], name, branch_id=branch_id, step=body.get("step", 0), replay=replay)
 
 
 def _branch_control(server, params, query, body):
@@ -267,6 +328,8 @@ ROUTES = (
     Route("GET", "/api/runs/{run}/replays/{name}/data", _run_replay_data),
     Route("POST", "/api/runs/{run}/replays", _run_replay_start),
     Route("POST", "/api/runs/{run}/replays/{name}/branch", _branch_create),
+    Route("POST", "/api/runs/{run}/branches", _branch0_create),
+    Route("POST", "/api/runs/{run}/maps", _map_save),
     Route("POST", "/api/runs/{run}/branches/{id}/control", _branch_control),
     Route("GET", "/api/runs/{run}/branches/{id}/state", _branch_state),
 )

@@ -110,6 +110,20 @@ def test_compare_stats_from_arrays() -> None:
     assert "your" not in src  # no stray placeholder text
 
 
+def test_tools2_destroy_restores_host_canvas() -> None:
+    src = _read(TOOLS2)
+    assert "canvasParent" in src and "canvasNext" in src
+    destroy = src.split("destroy() {", 1)[1]
+    assert "insertBefore(canvas" in destroy or "appendChild(canvas)" in destroy
+    assert "box.remove()" in destroy
+
+
+def test_compare_scout_ring_uses_payload_scout() -> None:
+    src = _read(COMPARE)
+    assert "payload.scout_sample ?? meta.scout_agent" in src
+    assert "a === 0" not in src
+
+
 def test_css_additions_use_tokens_only() -> None:
     css = _read(CSS)
     marker = "World-editor slice 2"

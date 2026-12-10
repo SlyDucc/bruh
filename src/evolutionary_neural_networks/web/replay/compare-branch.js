@@ -159,6 +159,11 @@ export function drawMiniMap(canvas, payload, t) {
   }
   const positions = rowsOf(arrays, ["positions", "position", "pos"]);
   const aliveRows = rowsOf(arrays, ["alive", "alive_flags", "is_alive"]);
+  // The scout ring follows the recording's scout, never agent 0 by default.
+  const scoutRaw = payload.scout_sample ?? meta.scout_agent ?? meta.scout ?? payload.scout ?? null;
+  const scout = scoutRaw && typeof scoutRaw === "object"
+    ? (scoutRaw.index ?? scoutRaw.agent ?? null)
+    : scoutRaw;
   const posRow = positions && positions[step];
   const aliveRow = aliveRows && aliveRows[step];
   if (posRow) {
@@ -168,7 +173,7 @@ export function drawMiniMap(canvas, payload, t) {
       ctx.beginPath();
       ctx.arc(num(p[0]) * kx, num(p[1]) * ky, Math.max(2, Math.min(kx, ky) * 0.4), 0, 2 * Math.PI);
       ctx.fill();
-      if (a === 0) {
+      if (scout !== null && scout !== undefined && a === Number(scout)) {
         ctx.strokeStyle = cssVar("--text");
         ctx.lineWidth = Math.max(1, kx / 14);
         ctx.beginPath();
