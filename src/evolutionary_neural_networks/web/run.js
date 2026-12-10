@@ -5,9 +5,11 @@ import { state, stopPolling } from "./state.js";
 import { renderSidebar } from "./sidebar.js";
 import { showViewer } from "./viewer.js";
 import { kindOf } from "./kinds/index.js";
+import { destroyCharts } from "./charts.js";
 
 export async function openRun(name) {
   stopPolling();
+  destroyCharts();
   state.view = { kind: "run", name, rows: [], lastStep: -1 };
   renderSidebar();
   $("#main").innerHTML = `<div class="empty">Loading ${esc(name)}…</div>`;
@@ -37,6 +39,15 @@ async function loadRunOnce(v, first) {
   if (state.view !== v) return;
   if (rows.length) { v.rows.push(...rows); v.lastStep = rows[rows.length - 1].step; }
   const kind = kindOf(d.kind);
-  if (first) kind.renderShell(d);
+  if (first) {
+    kind.renderShell(d);
+    // Summary tiles sit directly under the header card (ADR 0008, section 3); each kind mounts its tiles there.
+    const header = $("#main .card");
+    if (header && !$("#runTiles")) {
+      const tiles = document.createElement("div");
+      tiles.id = "runTiles";
+      header.after(tiles);
+    }
+  }
   return kind.update(d, v.rows, bench, log.log);
 }

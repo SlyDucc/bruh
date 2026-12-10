@@ -13,6 +13,7 @@ import pathlib
 import sys
 
 from evolutionary_neural_networks.dashboard.experiments import Experiments
+from evolutionary_neural_networks.dashboard.replays import ReplayJobs
 from evolutionary_neural_networks.dashboard.runs import Runs
 from evolutionary_neural_networks.dashboard.server import DashboardServer
 from evolutionary_neural_networks.dashboard.viewer_proc import ViewerProcess
@@ -34,7 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     experiments = Experiments(project / "experiments")
     try:
         viewer = ViewerProcess(project, project / "runs", args.viewer_port)
-        server = DashboardServer((args.host, args.port), project, runs, experiments, viewer)
+        server = DashboardServer(
+            (args.host, args.port), project, runs, experiments, viewer, replays=ReplayJobs(project, project / "runs")
+        )
     except ValueError as e:
         print(f"{e}. To use it from another computer, forward the port: ssh -L 8090:localhost:8090 <host>",
               file=sys.stderr)  # fmt: skip

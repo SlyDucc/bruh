@@ -100,6 +100,7 @@ The script does these steps:
 - It rents the cheapest verified RTX 5080 with a price of `--max-dph` or less (default `$0.25` for each hour, disk included).
 - It does not start if the spent money in the ledger, plus `--max-hours` at that price, is more than `--budget` (default `$5`).
 - It copies `runs/` back every 2 minutes, and stops the batch at `--max-hours`.
+- If a box reports an error or does not start in 8 minutes, it destroys that box and tries the next offer (up to 3).
 - It destroys the box when the batch ends, also after an error or Ctrl+C.
 - It adds the hours and the cost to the ledger (`--ledger`, default `.mailbox/BUDGET.md`).
 

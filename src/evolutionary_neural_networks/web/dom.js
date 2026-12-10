@@ -11,7 +11,7 @@ export function ago(t) {
   return new Date(t * 1000).toLocaleDateString();
 }
 export const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-export const seriesColor = (i) => cssVar(`--s${i % 7}`);
+export const seriesColor = (i) => cssVar(`--s${i % 8}`);
 export function toast(msg, err = false) {
   const t = $("#toast");
   t.textContent = msg; t.className = "toast show" + (err ? " err" : "");

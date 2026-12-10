@@ -41,6 +41,13 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--population", type=int, default=256, help="genomes in each generation")
     p.add_argument("--elites", type=int, default=32, help="best genomes kept unchanged as the parents")
     p.add_argument("--seeds", type=int, default=8, help="training seeds for each genome in each generation")
+    p.add_argument(
+        "--race-seeds",
+        default=None,
+        help="two-stage seed racing 'S1,S2' (for example '4,16'): score every genome on S1 seeds, "
+        "keep the top 64, then rescore them on S2 seeds and select elites from those scores; "
+        "default off (also 'off'); stage seeds come from the training seed stream",
+    )
     p.add_argument("--generations", type=int, default=200)
     p.add_argument("--mut-std", type=float, default=None, help="mutation size (default: the source MUTATION_STD)")
     p.add_argument("--steps", type=int, default=400, help="steps in each arena")
@@ -324,6 +331,13 @@ def _ref_food(arena, seeds: list[int], batch: int) -> dict[str, float]:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    from evolutionary_neural_networks.es.search import parse_race_seeds, race_kept_count
+
+    try:
+        race_seeds = parse_race_seeds(getattr(args, "race_seeds", None))
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
     if (
         not 0 < args.elites <= args.population
         or not 1 <= args.bench_top <= args.elites
@@ -332,6 +346,13 @@ def main(argv=None) -> int:
         print(
             "need 0 < --elites <= --population, 1 <= --bench-top <= --elites, "
             "and --seeds, --generations, --bench-every, --bench-seeds, --steps, --batch of at least 1",
+            file=sys.stderr,
+        )
+        return 2
+    if race_seeds is not None and args.elites > race_kept_count(args.population):
+        print(
+            f"need --elites <= {race_kept_count(args.population)} with --race-seeds "
+            "(elites are selected from the genomes kept after stage 1)",
             file=sys.stderr,
         )
         return 2
@@ -347,6 +368,7 @@ def main(argv=None) -> int:
         VAL_SEED_START,
         ArenaSearch,
         MultiArenaSearch,
+        race_seed_sets,
         take,
         train_seeds,
     )
@@ -550,9 +572,15 @@ def main(argv=None) -> int:
     refs_val = _ref_food(scorer.arena, val_seeds, scorer.batch)
     rand_val, greedy_val, forager_val = refs_val["random"], refs_val["greedy"], refs_val["forager"]
     cross_str = f", crossover {args.crossover_rate} (ov>={args.crossover_overlap})" if args.crossover_rate > 0 else ""
+    race_str = (
+        f", seed racing {race_seeds[0]} then {race_seeds[1]} seeds (top {race_kept_count(args.population)} kept)"
+        if race_seeds is not None
+        else ""
+    )
     print(
         f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
-        f"{args.seeds} seeds, mutation {args.mut_std}{cross_str}; {benchmarks[0]} (n={scorer.arena.num_alive}) "
+        f"{args.seeds} seeds, mutation {args.mut_std}{cross_str}{race_str}; "
+        f"{benchmarks[0]} (n={scorer.arena.num_alive}) "
         f"val random {rand_val:.1f}, forager {forager_val:.1f} ({100.0 * forager_val * group_mult / spawned:.1f}%)"
     )
 
@@ -568,8 +596,12 @@ def main(argv=None) -> int:
     with open(out / "log.jsonl", "a") as log:
         for gen in range(first, first + args.generations):
             rng, rng_gen = jax.random.split(rng)
-            seeds_gen = train_seeds(next_seed, args.seeds)
-            next_seed += args.seeds
+            stage2_seeds = None
+            if race_seeds is None:
+                seeds_gen = train_seeds(next_seed, args.seeds)
+                next_seed += args.seeds
+            else:
+                seeds_gen, stage2_seeds, next_seed = race_seed_sets(next_seed, race_seeds)
             g = search.step(
                 rng_gen,
                 pop,
@@ -579,10 +611,21 @@ def main(argv=None) -> int:
                 reserve=reserve,
                 crossover_rate=args.crossover_rate,
                 crossover_overlap=args.crossover_overlap,
+                race_stage2_seeds=stage2_seeds,
             )
             fit = g.fitness[g.order]
             row = {"generation": gen, "fitness_max": fit[0], "fitness_elites": fit[: args.elites].mean(),
                    "fitness_mean": fit.mean(), "sec": round(time.perf_counter() - t0, 1)}  # fmt: skip
+            if race_seeds is not None and g.stage1_fitness is not None and g.stage2_fitness is not None:
+                row.update(
+                    stage1_mean=float(np.mean(g.stage1_fitness)),
+                    stage1_max=float(np.max(g.stage1_fitness)),
+                    stage2_mean=float(np.nanmean(g.stage2_fitness)),
+                    stage2_max=float(np.nanmax(g.stage2_fitness)),
+                    stage1_seeds=race_seeds[0],
+                    stage2_seeds=race_seeds[1],
+                    race_kept=int(len(g.kept_indices)),
+                )
             last = gen == first + args.generations - 1
             if (gen + 1) % args.bench_every == 0 or last:
                 top = take(pop, g.order[: args.bench_top])
@@ -630,6 +673,9 @@ def main(argv=None) -> int:
                     "val_seeds": [SEED_OFFSET + s for s in val_seeds],
                     "val_references": refs_val,
                 }
+                if race_seeds is not None:
+                    meta["race_seeds"] = list(race_seeds)
+                    meta["race_kept"] = int(len(g.kept_indices)) if g.kept_indices is not None else None
                 off = (
                     f", off {row['food_top_learning_off']:.1f} ({100.0 * row['share_top_learning_off']:.1f}%)"
                     if "food_top_learning_off" in row
@@ -731,12 +777,18 @@ def _run_mixed(
 
     from evolutionary_neural_networks import snapshot
     from evolutionary_neural_networks.bench.arena import SEED_OFFSET
-    from evolutionary_neural_networks.es.search import take, train_seeds
+    from evolutionary_neural_networks.es.search import parse_race_seeds, race_kept_count, take, train_seeds
 
+    race_seeds = parse_race_seeds(getattr(args, "race_seeds", None))
     cross_str = f", crossover {args.crossover_rate} (ov>={args.crossover_overlap})" if args.crossover_rate > 0 else ""
+    race_str = (
+        f", seed racing {race_seeds[0]} then {race_seeds[1]} seeds (top {race_kept_count(args.population)} kept)"
+        if race_seeds is not None
+        else ""
+    )
     print(
         f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
-        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}{cross_str}"
+        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}{cross_str}{race_str}"
     )
     t0 = time.perf_counter()
     first, next_seed = resume_state(args)
@@ -752,11 +804,20 @@ def _run_mixed(
         for gen in range(first, first + args.generations):
             rng, rng_gen = jax.random.split(rng)
             # Distribute seeds across training benchmarks (at least 1 seed per benchmark per generation).
-            per_b = max(1, (args.seeds + k_b - 1) // k_b)
+            # With racing, the stage counts are distributed the same way, stage 1 for every benchmark first.
+            stage2_by_b = None
+            counts = race_seeds if race_seeds is not None else (args.seeds, 0)
             seeds_by_b = {}
             for b in benchmarks:
+                per_b = max(1, (counts[0] + k_b - 1) // k_b)
                 seeds_by_b[b] = train_seeds(next_seed, per_b)
                 next_seed += per_b
+            if race_seeds is not None:
+                stage2_by_b = {}
+                for b in benchmarks:
+                    per_b2 = max(1, (counts[1] + k_b - 1) // k_b)
+                    stage2_by_b[b] = train_seeds(next_seed, per_b2)
+                    next_seed += per_b2
             g = search.step(
                 rng_gen,
                 pop,
@@ -766,6 +827,7 @@ def _run_mixed(
                 reserve=reserve,
                 crossover_rate=args.crossover_rate,
                 crossover_overlap=args.crossover_overlap,
+                race_stage2_seeds_by_bench=stage2_by_b,
             )
             fit = g.fitness[g.order]
             row: dict = {
@@ -775,6 +837,16 @@ def _run_mixed(
                 "fitness_mean": float(fit.mean()),
                 "sec": round(time.perf_counter() - t0, 1),
             }
+            if race_seeds is not None and g.stage1_fitness is not None and g.stage2_fitness is not None:
+                row.update(
+                    stage1_mean=float(np.mean(g.stage1_fitness)),
+                    stage1_max=float(np.max(g.stage1_fitness)),
+                    stage2_mean=float(np.nanmean(g.stage2_fitness)),
+                    stage2_max=float(np.nanmax(g.stage2_fitness)),
+                    stage1_seeds=race_seeds[0],
+                    stage2_seeds=race_seeds[1],
+                    race_kept=int(len(g.kept_indices)),
+                )
             last = gen == first + args.generations - 1
             if (gen + 1) % args.bench_every == 0 or last:
                 top = take(pop, g.order[: args.bench_top])
@@ -811,6 +883,9 @@ def _run_mixed(
                     "benchmarks": list(benchmarks),
                     "val_seeds": [SEED_OFFSET + s for s in val_seeds],
                 }
+                if race_seeds is not None:
+                    meta["race_seeds"] = list(race_seeds)
+                    meta["race_kept"] = int(len(g.kept_indices)) if g.kept_indices is not None else None
                 off_s = f", off {100.0 * row['share_top_learning_off']:.2f}%" if off_shares else ""
                 print(
                     f"gen {gen + 1}: mean_share {100.0 * row['share_top']:.2f}%{off_s}{size_str} | "
