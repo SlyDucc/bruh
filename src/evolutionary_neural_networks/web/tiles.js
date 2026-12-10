@@ -123,13 +123,23 @@ export function mountTiles(el, tiles) {
       box.appendChild(canvas);
       sparklines.push([canvas, spark]);
     }
-    const context = document.createElement("div");
-    context.className = "tile-context";
-    context.textContent = String(t.context ?? "");
-    box.appendChild(context);
+    const contextText = String(t.context ?? "");
+    if (contextText) {
+      const context = document.createElement("div");
+      context.className = "tile-context";
+      context.textContent = contextText;
+      box.appendChild(context);
+    }
     wrap.appendChild(box);
   }
   el.appendChild(wrap);
-  // Draw after attaching, so each canvas has its laid-out size.
-  for (const [canvas, spark] of sparklines) drawSparkline(canvas, spark);
+  // Draw after attaching, so each canvas has its laid-out size. Redraw on window resize so
+  // sparklines do not stretch when the grid reflows; replace any listener from a prior mount.
+  const redraw = () => {
+    for (const [canvas, spark] of sparklines) drawSparkline(canvas, spark);
+  };
+  if (el._tileRedraw) window.removeEventListener("resize", el._tileRedraw);
+  el._tileRedraw = redraw;
+  window.addEventListener("resize", redraw);
+  redraw();
 }

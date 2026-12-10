@@ -129,7 +129,7 @@ code {
   #themeToggle { margin-left: auto; }
 }
 .tiles {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-6) * 5), 1fr));
   gap: var(--space-4); margin-bottom: var(--space-4);
 }
 .tile { min-width: 0; }
@@ -137,3 +137,5 @@ code {
 .tile-value { font-size: var(--text-lg); font-weight: var(--weight-heading); line-height: var(--leading); }
 .tile-context { color: var(--muted); font-size: var(--text-sm); margin-top: var(--space-1); }
 .tile-spark { display: block; width: 100%; height: var(--space-6); margin-top: var(--space-1); }
+.tile-progress { height: var(--space-1); background: var(--line); margin-top: var(--space-2); }
+.tile-progress > div { height: 100%; background: var(--accent); }
