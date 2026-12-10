@@ -15,11 +15,12 @@ export function renderSidebar() {
   $("#runList").innerHTML = state.runs.map((r) => {
     const kind = kindOf(r.kind);
     const shown = kind.sidebarScore(r);
-    return `<div class="item ${v.kind === "run" && v.name === r.name ? "sel" : ""}" data-run="${esc(r.name)}">
+    const brains = (r.brain_types || []).join(", ");
+    return `<div class="item ${v.kind === "run" && v.name === r.name ? "sel" : ""}" data-run="${esc(r.name)}"${brains ? ` title="${esc(brains)}"` : ""}>
       <input type="checkbox" data-cmp="${esc(r.name)}" ${state.compare.has(r.name) ? "checked" : ""} title="Compare" style="margin-top:4px">
       <span class="dot ${esc(r.status)}" title="${esc(r.status)}"></span>
-      <div class="main"><div class="title">${esc(r.name)}</div>
-      <div class="sub">${esc(r.status)} · ${kind.sidebarProgress(r)}${shown ? ` · skill ${esc(shown)}` : ""}</div></div></div>`;
+      <div class="main"><div class="title"><span class="run-name">${esc(r.name)}</span>${shown ? `<span class="item-score">${esc(shown)}</span>` : ""}</div>
+      <div class="sub">${esc(r.status)} · ${kind.sidebarProgress(r)}</div></div></div>`;
   }).join("") || `<div class="item sub muted">No runs yet</div>`;
 }
 document.addEventListener("click", (ev) => {
