@@ -1043,7 +1043,12 @@ class Replays:
                 )
             else:
                 new_id = self.create_branch(
-                    run, record["parent"], record["start_step"], record["seed"], combined, record.get("branch_config") or {}
+                    run,
+                    record["parent"],
+                    record["start_step"],
+                    record["seed"],
+                    combined,
+                    record.get("branch_config") or {},
                 )
             new_record = self._read_record(run_dir, new_id)
             new_record["cursor"] = min(cursor, self._branch_end(new_record))

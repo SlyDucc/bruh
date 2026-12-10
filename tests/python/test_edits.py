@@ -405,7 +405,6 @@ def test_branch0_and_map_endpoints(branch_server) -> None:
     assert _request(port, "/api/runs/ghost/maps", {"name": "x3", "branch_id": out["id"], "step": 0})[0] == 404
 
 
-
 def test_erase_honors_target_food_poison_both(world_and_state) -> None:
     _, ws = world_and_state
     ws = _with_food(ws, 1, 1, 20.0)
@@ -671,7 +670,6 @@ def test_branch_control_cursor_over_http(branch_server) -> None:
     status, out = _request(port, f"/api/runs/r1/branches/{out['id']}/control", {"action": "play"})
     assert status == 200 and out["state"]["cursor"] == 4
     assert _request(port, f"/api/runs/r1/branches/{bid}/control", {"action": "step", "n": -1})[0] == 400
-
 
 
 # ----- slice 2: poison, water, land, patches, predators, rules, step-0 branches, saved maps -----
