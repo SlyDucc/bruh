@@ -10,9 +10,11 @@ density = 1.0
 mass = 0.02
 start_temp = 800.0
 conductivity = 0.05
+heat_capacity = 1000.0
+transparency = 0.5
 burn_ticks = 20
 burn_into = "smoke"
-burn_heat = 10.0
+burn_heat = 400.0
 odor = 0.3
 damage = 5.0
 
@@ -25,6 +27,8 @@ density = 1.0
 mass = 0.02
 start_temp = 50.0
 conductivity = 0.026
+heat_capacity = 1000.0
+transparency = 0.3
 odor = 0.5
 toxicity = 0.1
 
@@ -37,3 +41,5 @@ density = 800.0
 mass = 12.5
 start_temp = 30.0
 conductivity = 0.5
+heat_capacity = 800.0
+transparency = 0.0

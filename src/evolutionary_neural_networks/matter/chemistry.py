@@ -16,6 +16,19 @@ mirrored slot with the products swapped. A one-way reaction fills
 only the listed `(a, b)` slot. Emit tables have shape `(N, E_MAX)`.
 An empty emit slot has product -1, chance 0, and need -1 (any).
 
+Thermal diffusivity in m^2/s is `conductivity / (density *
+heat_capacity)` for each material, and 0 when density or heat capacity
+is not positive. The heat pass multiplies diffusivity by
+`heat_speedup` and `tick_s / cell_size_m^2`, and clamps the per-tick
+share for stability. The default `heat_speedup` is 400000.0: water has
+diffusivity about 1.4e-7 m^2/s, so at tick_s 0.05 and cell 0.25 m the
+per-tick share is about 0.046, and heat moves visibly within about 20
+ticks. The `empty` mask is true for materials tagged `empty` in the
+catalog (air). The scalars `tick_s`, `cell_size_m`, `heat_speedup`,
+`geo_temp` (default 30.0), and `sky_temp` (default 20.0) hold the
+compile parameters as 0-d float32 arrays. `burn_heat` stays in degrees
+per second; the fire pass multiplies it by `tick_s`.
+
 Spread chance comes from viscosity with this formula: the spread rate
 per second is `SPREAD_RATE_REF / max(viscosity, 1e-6)`, capped at
 `SPREAD_RATE_MAX_PER_S`, and the chance is `rate_to_chance` of that
@@ -33,6 +46,7 @@ import jax.numpy as jnp
 
 from .schema import ANY, E_MAX, K_REACT, Catalog, CatalogError, parse_catalog_files, resolve_catalog_files
 
+DEFAULT_HEAT_SPEEDUP = 400000.0
 SPREAD_RATE_REF = 0.02
 SPREAD_RATE_MAX_PER_S = 20.0
 _VISCOSITY_EPS = 1e-6
@@ -72,7 +86,10 @@ class Chemistry:
     rate per second. Reaction fields are `prod_a`, `prod_b`, `chance`,
     `temp_lo`, `temp_hi`, `charged_req`, `burning_req`, and `one_way`.
     Requirement fields use -1 for any, 0 for must be false, and 1 for
-    must be true. Emit fields use the `emit_` prefix.
+    must be true. Emit fields use the `emit_` prefix. `diffusivity` is
+    in m^2/s. `empty` marks materials tagged `empty` in the catalog.
+    `burn_heat` is in degrees per second. The last five fields are 0-d
+    scalars with the compile parameters.
     """
 
     names: tuple[str, ...]
@@ -86,6 +103,9 @@ class Chemistry:
     break_into: jax.Array
     start_temp: jax.Array
     conductivity: jax.Array
+    heat_capacity: jax.Array
+    transparency: jax.Array
+    diffusivity: jax.Array
     temp_high: jax.Array
     high_into: jax.Array
     temp_low: jax.Array
@@ -103,6 +123,7 @@ class Chemistry:
     toxicity: jax.Array
     damage: jax.Array
     carryable: jax.Array
+    empty: jax.Array
     spread_chance: jax.Array
     prod_a: jax.Array
     prod_b: jax.Array
@@ -118,6 +139,11 @@ class Chemistry:
     emit_need: jax.Array
     emit_temp_lo: jax.Array
     emit_temp_hi: jax.Array
+    tick_s: jax.Array
+    cell_size_m: jax.Array
+    heat_speedup: jax.Array
+    geo_temp: jax.Array
+    sky_temp: jax.Array
 
 
 def load_catalog(dir_or_path: str | Path) -> Catalog:
@@ -125,13 +151,27 @@ def load_catalog(dir_or_path: str | Path) -> Catalog:
     return parse_catalog_files(resolve_catalog_files(dir_or_path))
 
 
-def compile_catalog(path: str | Path, cell_size_m: float = 0.25, tick_s: float = 0.05) -> Chemistry:
-    """Compile a catalog directory or file into a Chemistry object."""
+def compile_catalog(
+    path: str | Path,
+    cell_size_m: float = 0.25,
+    tick_s: float = 0.05,
+    heat_speedup: float = DEFAULT_HEAT_SPEEDUP,
+    geo_temp: float = 30.0,
+    sky_temp: float = 20.0,
+) -> Chemistry:
+    """Compile a catalog directory or file into a Chemistry object.
+
+    `heat_speedup` is a dimensionless game speed for heat diffusion.
+    `geo_temp` and `sky_temp` are geothermal and sky temperatures in
+    degrees Celsius for the heat pass boundary sources.
+    """
     if cell_size_m <= 0:
         raise ValueError(f"cell_size_m must be positive, got {cell_size_m}")
     if tick_s < 0:
         raise ValueError(f"tick_s must not be negative, got {tick_s}")
-    return _compile_catalog(load_catalog(path), tick_s)
+    if heat_speedup < 0:
+        raise ValueError(f"heat_speedup must not be negative, got {heat_speedup}")
+    return _compile_catalog(load_catalog(path), tick_s, cell_size_m, heat_speedup, geo_temp, sky_temp)
 
 
 def _req_code(value: bool | None) -> int:
@@ -218,7 +258,19 @@ def _fill_emits(catalog: Catalog, index: dict[str, int], tick_s: float) -> tuple
     )
 
 
-def _compile_catalog(catalog: Catalog, tick_s: float) -> Chemistry:
+def _diffusivity(material: Any) -> float:
+    if material.heat_capacity > 0.0 and material.density > 0.0:
+        return material.conductivity / (material.density * material.heat_capacity)
+    return 0.0
+
+
+def _scalar(value: float) -> jax.Array:
+    return jnp.asarray(float(value), dtype=jnp.float32)
+
+
+def _compile_catalog(
+    catalog: Catalog, tick_s: float, cell_size_m: float, heat_speedup: float, geo_temp: float, sky_temp: float
+) -> Chemistry:
     materials = catalog.materials
     index = {material.name: i for i, material in enumerate(materials)}
 
@@ -242,6 +294,9 @@ def _compile_catalog(catalog: Catalog, tick_s: float) -> Chemistry:
         break_into=jnp.asarray([into(m.break_into) for m in materials], dtype=jnp.int32),
         start_temp=floats(lambda m: m.start_temp),
         conductivity=floats(lambda m: m.conductivity),
+        heat_capacity=floats(lambda m: m.heat_capacity),
+        transparency=floats(lambda m: min(1.0, max(0.0, m.transparency))),
+        diffusivity=floats(_diffusivity),
         temp_high=floats(lambda m: _INF if m.temp_high is None else m.temp_high),
         high_into=jnp.asarray([into(m.high_into) for m in materials], dtype=jnp.int32),
         temp_low=floats(lambda m: -_INF if m.temp_low is None else m.temp_low),
@@ -259,6 +314,7 @@ def _compile_catalog(catalog: Catalog, tick_s: float) -> Chemistry:
         toxicity=floats(lambda m: m.toxicity),
         damage=floats(lambda m: m.damage),
         carryable=jnp.asarray([m.carryable for m in materials], dtype=jnp.bool_),
+        empty=jnp.asarray(["empty" in m.tags for m in materials], dtype=jnp.bool_),
         spread_chance=jnp.asarray([spread_chance(m.viscosity, tick_s) for m in materials], dtype=jnp.float32),
         prod_a=reactions[0],
         prod_b=reactions[1],
@@ -274,4 +330,9 @@ def _compile_catalog(catalog: Catalog, tick_s: float) -> Chemistry:
         emit_need=emits[3],
         emit_temp_lo=emits[4],
         emit_temp_hi=emits[5],
+        tick_s=_scalar(tick_s),
+        cell_size_m=_scalar(cell_size_m),
+        heat_speedup=_scalar(heat_speedup),
+        geo_temp=_scalar(geo_temp),
+        sky_temp=_scalar(sky_temp),
     )
