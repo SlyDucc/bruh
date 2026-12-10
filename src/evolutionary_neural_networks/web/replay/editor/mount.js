@@ -7,13 +7,14 @@
 //
 // ctx is the object bindReplay returns ({replay, step, playing, selected, name, branchId});
 // els holds the replay section elements (map, agentSel, seed, and editorHost when the
-// replay card provides one). The slice-1 editor mounts in els.editorHost (or wraps the
-// canvas when there is none), and the terrain tools (tools2.js) mount as a grouped
-// toolbar under the slice-1 rail in the same host, sharing the one map canvas: their
-// overlay sits in the slice-1 editor's map box (skipCanvasWrap) and picking a tool in
-// one editor parks the other in its pass-through tool (select / rules), so the two
-// overlays never fight over the pointer. The returned editor carries the terrain
-// tools as editor.slice2, and editor.destroy() tears both down.
+// replay card provides one). ONE editor mounts in els.editorHost (or wraps the canvas
+// when there is none): the terrain tools (tools2.js) join its rail and panel as the
+// slice-2 tool set of the same editor, queue their edits in the editor's one queue,
+// and apply through its one Apply. Their overlay sits in the editor's map box
+// (skipCanvasWrap) and picking a tool in one tool set parks the other in its
+// pass-through tool (select / rules), so the two overlays never fight over the
+// pointer. The returned editor carries the terrain tools as editor.slice2, and
+// editor.destroy() tears the whole editor down.
 //
 // Branch results load through the same candidates the editor tries by default, then
 // switch the view via applyReplay(payload, id, id) (the branch recording payload has
@@ -22,6 +23,7 @@
 // the editors branch from that replay again instead of re-running the old branch.
 import { api } from "../../api.js";
 import { createEditor } from "./editor.js";
+import { EditQueue } from "./edits.js";
 import { createSlice2Tools } from "./tools2.js";
 
 // True when an arrays object holds nested data rows, not shape numbers ([steps, agents] lists).
@@ -111,13 +113,38 @@ export function mountReplayEditor(internals) {
   const guardEl = (els && els.editorHost) || (els && els.map) || null;
   if (guardEl && mountedEditors.has(guardEl)) return mountedEditors.get(guardEl);
   const host = hostFromReplay(internals);
-  const editor = createEditor(host);
-  // Terrain tools share the map canvas and the host element: grouped under the
-  // slice-1 rail when the replay card provides editorHost, otherwise beside the
-  // editor root. skipCanvasWrap keeps their overlay inside the editor's map box.
-  const slice2 = createSlice2Tools({
+  // One editor, one queue: both tool sets queue into the same EditQueue and refresh
+  // each other's list/preview through onQueueChange (guarded against re-entry, since
+  // each refresh notifies the other side).
+  const sharedQueue = new EditQueue();
+  let editor = null;
+  let slice2 = null;
+  let syncingQueue = false;
+  const syncQueue = () => {
+    if (syncingQueue || !editor || !slice2) return;
+    syncingQueue = true;
+    try {
+      editor.refresh();
+      slice2.refresh();
+      slice2.drawPreview();
+    } finally {
+      syncingQueue = false;
+    }
+  };
+  host.sharedQueue = sharedQueue;
+  host.onQueueChange = syncQueue;
+  editor = createEditor(host);
+  // Terrain tools join the editor's rail and panel: skipCanvasWrap keeps their
+  // overlay inside the editor's map box, and combinedApply routes their Apply
+  // through the editor's one queue/apply path.
+  slice2 = createSlice2Tools({
     ...host,
     skipCanvasWrap: true,
+    combinedRail: editor.rail,
+    combinedPanel: editor.panel,
+    combinedApply: () => editor.applyEdits(),
+    setCombinedStatus: (msg) => editor.setStatus(msg),
+    setCombinedHint: (msg) => editor.setHintText(msg),
     onBranchCreated: async (result) => {
       if (!result || !result.id) return;
       const payload = await host.loadBranchData(result.id);
