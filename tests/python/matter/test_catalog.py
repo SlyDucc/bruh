@@ -21,6 +21,8 @@ EXPECTED_NAMES = (
     "soil",
     "clay",
     "mud",
+    "brick",
+    "glass",
     "seed",
     "water",
     "ice",
@@ -35,11 +37,11 @@ def idx(chem: object, name: str) -> int:
 
 
 def test_shipped_catalog_names_and_order() -> None:
-    """The shipped catalog has 15 materials in sorted-file order, air first."""
+    """The shipped catalog has 17 materials in sorted-file order, air first."""
     chem = compile_catalog(CATALOG_DIR)
     assert chem.names == EXPECTED_NAMES
     assert chem.names[0] == "air"
-    assert len(chem.names) == 15
+    assert len(chem.names) == 17
 
 
 def test_shipped_catalog_shapes_and_dtypes() -> None:
@@ -101,7 +103,7 @@ def test_shipped_catalog_reactions_and_sentinels() -> None:
     assert int(chem.prod_b[fire, oil, 0]) == ash
     assert int(chem.prod_a[ash, water, 0]) == mud
     assert int(chem.prod_b[ash, water, 0]) == water
-    assert int((chem.chance > 0).sum()) == 5
+    assert int((chem.chance > 0).sum()) == 7
     bedrock = idx(chem, "bedrock")
     assert int(chem.break_into[bedrock]) == -1
     assert math.isinf(float(chem.temp_high[bedrock]))
