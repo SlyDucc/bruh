@@ -305,6 +305,8 @@ def _branch_control(server, params, query, body):
 
 def _branch_state(server, params, query, body):
     return server.replays.state(params["run"], params["id"])
+
+
 def _segment(value, what: str) -> str:
     """One path-safe segment (no separators or dot tricks) from a request body field."""
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value) or ".." in value:
