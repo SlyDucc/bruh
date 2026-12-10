@@ -40,6 +40,7 @@ class ArenaReplay:
     group_of: Callable[[int], object]  # arena seed -> the genomes of the living agents, agent index first
     arena: object = None  # the Arena that built this replay (the benchmark scoring object)
     brain: str = ""  # the one brain type of the genomes in the file
+    rank: int = 0  # the genome rank in its file that this replay is built around
 
 
 def _search_args(path: pathlib.Path) -> dict:
@@ -146,6 +147,7 @@ def arena_replay(
         group_of=group_of,
         arena=arena,
         brain=brain,
+        rank=int(rank),
     )
 
 
@@ -561,6 +563,7 @@ def _meta_of(replay: ArenaReplay, seed: int, steps: int) -> dict:
     return _jsonable(
         {
             "benchmark": replay.benchmark,
+            "rank": int(getattr(replay, "rank", 0) or 0),
             "steps": int(steps),
             "seed": int(seed),
             "group_mode": replay.group_mode,
@@ -630,10 +633,15 @@ def _ablate_genome_tree(params, brain_types: tuple[str, ...], *, hormones_off: b
 def _wrap_messages(world, config: dict, brain_types: tuple[str, ...], mode: str):
     """Wraps collect_obs so received messages are zeroed or shuffled (as experiments/ablate_social.py does).
 
-    Returns a restore function. "shuffle" rotates the received other-messages by one neighbour slot: a
-    deterministic yoke (the ablation experiment yokes another seed; a branch has no second stream).
+    Returns a restore function. "shuffle" permutes the received other-messages across agents by a cyclic
+    shift derived deterministically from the world RNG re-keyed with the step (``fold_in(rng, t)``), so the
+    same (seed, step) always gives the same permutation and the multiset of messages is preserved; the
+    neighbours' sent-message segment in ``obs.agents`` is rolled by the same shift. ``AgentState.to_obs``
+    lays out ``obs.self`` as [log energy, log age, pos, last_action, id, self_message, other_message], so
+    the received segment starts at ``other_off``; in ``obs.agents`` rows each visible agent's sent
+    (self_message) segment starts at ``self_off``.
     """
-    if mode == "off":
+    if mode in ("off", None):
         return lambda: None
     if "growing" in brain_types and config.get("GROW_SOCIAL"):
         from evolutionary_neural_networks.brains.growing import growing_msg_channels
@@ -653,10 +661,28 @@ def _wrap_messages(world, config: dict, brain_types: tuple[str, ...], mode: str)
             seen = (jnp.exp(agents[:, 0]) - 1e-4) > 1e-3
             agents = agents.at[:, 2].set(jnp.where(seen, agents[:, 2], 0.0))
             agents = agents.at[:, 3].set(jnp.where(seen, agents[:, 3], 0.0))
-        else:  # shuffle
-            self_obs = obs.self.at[other_off : other_off + channels].set(obs.self[other_off : other_off + channels])
-            rolled = jnp.roll(obs.agents[:, self_off:other_off], 1, axis=0)
-            agents = obs.agents.at[:, self_off:other_off].set(rolled)
+        else:  # shuffle: permute the received messages across agents, deterministically per seed/step
+            received = getattr(getattr(world_state, "agent_states", None), "other_message", None)
+            rng = getattr(world_state, "rng", None)
+            if rng is None:
+                rng = jax.random.PRNGKey(0)
+            key = jax.random.fold_in(rng, getattr(world_state, "t", 0))
+            if received is not None and received.shape[0] > 1:
+                shift = 1 + jax.random.randint(key, (), 0, int(received.shape[0]) - 1)
+                shuffled = jnp.roll(received, shift, axis=0)[own_idx, :channels]
+                self_obs = obs.self.at[other_off : other_off + channels].set(shuffled)
+            elif channels > 1:
+                shift = 1 + jax.random.randint(key, (), 0, channels - 1)
+                seg = jnp.roll(obs.self[other_off : other_off + channels], shift)
+                self_obs = obs.self.at[other_off : other_off + channels].set(seg)
+            else:
+                shift = 1
+                self_obs = obs.self
+            if obs.agents.shape[0] > 1:
+                rolled = jnp.roll(obs.agents[:, self_off:other_off], shift, axis=0)
+                agents = obs.agents.at[:, self_off:other_off].set(rolled)
+            else:
+                agents = obs.agents
         return dataclasses.replace(obs, **{"self": self_obs, "agents": agents}), infos
 
     world.agent.collect_obs = wrapped
@@ -757,10 +783,17 @@ def run_branch(
 
     ws = arena_replay.make_state(parent_seed)
     rows, eats = [], []
-    restore = _wrap_messages(arena_replay.world, config, arena_replay.brain_types, switches["messages"])
+
+    # The messages wrap is installed at start_step (like the hormones/plasticity ablation below), so the
+    # prefix before start_step steps exactly as the parent episode did; installing it here, before the
+    # loop, would leak the ablation into the prefix.
+    def restore():
+        return None
+
     try:
         for t in range(steps + 1):
             if t == start_step:
+                restore = _wrap_messages(arena_replay.world, config, arena_replay.brain_types, switches["messages"])
                 ws = ws.replace(rng=jax.random.PRNGKey(seed))
                 if switches["hormones_off"] or switches["plasticity_off"]:
                     a = ws.agent_states

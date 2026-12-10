@@ -63,6 +63,12 @@ def _one_cell(edit: dict) -> tuple[int, int]:
     raise ValueError(f"{edit.get('kind')} edit needs 'cell' [x, y] (or 'x' and 'y')")
 
 
+def _number(value, name: str):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number, not {value!r}")
+    return value
+
+
 def _agent(edit: dict) -> int:
     agent = edit.get("agent")
     if not isinstance(agent, int) or isinstance(agent, bool) or agent < 0:
@@ -98,8 +104,12 @@ def validate_edit(edit, config: dict | None = None) -> dict:
         if "amounts" in edit:
             if not isinstance(edit["amounts"], (list, tuple)) or len(edit["amounts"]) != len(cells):
                 raise ValueError("'amounts' must have one amount per cell")
+            for amounts_item in edit["amounts"]:
+                _number(amounts_item, "amount")
         elif "amount" not in edit:
             raise ValueError("food edit needs 'amount' (or one 'amounts' entry per cell)")
+        else:
+            _number(edit["amount"], "amount")
     elif kind == "erase":
         _check_cells(_cells(edit), size)
         if edit.get("target", "both") not in ("food", "poison", "both"):
@@ -108,13 +118,17 @@ def validate_edit(edit, config: dict | None = None) -> dict:
         _agent(edit)
         if kind == "agent_move":
             _check_cells([_one_cell(edit)], size)
-        if kind == "agent_energy" and "energy" not in edit:
-            raise ValueError("agent_energy edit needs 'energy'")
+        if kind == "agent_energy":
+            if "energy" not in edit:
+                raise ValueError("agent_energy edit needs 'energy'")
+            _number(edit["energy"], "energy")
     elif kind == "agent_add":
         _check_cells([_one_cell(edit)], size)
         rank = edit.get("rank")
         if not isinstance(rank, int) or isinstance(rank, bool) or rank < 0:
             raise ValueError(f"agent_add edit needs a non-negative integer genome 'rank', not {rank!r}")
+        if "energy" in edit:
+            _number(edit["energy"], "energy")
     elif kind == "ablation":
         if edit.get("messages", "off") not in ("zero", "shuffle", "off"):
             raise ValueError(f"ablation messages must be 'zero', 'shuffle' or 'off', not {edit.get('messages')!r}")
@@ -168,10 +182,13 @@ def apply_edit(state, edit: dict, config: dict | None = None):
         return state.replace(terrain=terrain.replace(energy_amt=energy))
 
     if kind == "erase":
+        target = edit.get("target", "both")
         energy, gain = terrain.energy_amt, terrain.energy_gain
         for x, y in _cells(edit):
-            energy = energy.at[x, y].set(0.0)
-            gain = gain.at[x, y].set(0.0)
+            if target in ("food", "both"):
+                energy = energy.at[x, y].set(0.0)
+            if target in ("poison", "both"):
+                gain = gain.at[x, y].set(0.0)
         return state.replace(terrain=terrain.replace(energy_amt=energy, energy_gain=gain))
 
     n = int(agents.alive.shape[0])

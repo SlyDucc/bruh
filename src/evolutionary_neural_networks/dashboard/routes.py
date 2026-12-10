@@ -224,7 +224,7 @@ def _branch_create(server, params, query, body):
 
 
 def _branch_control(server, params, query, body):
-    return server.replays.control(params["run"], params["id"], body.get("action"), body.get("edits"))
+    return server.replays.control(params["run"], params["id"], body.get("action"), body.get("edits"), body.get("n"))
 
 
 def _branch_state(server, params, query, body):

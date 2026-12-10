@@ -7,6 +7,13 @@ and a job refuses to start when the GPU has too little free memory (a training r
 
 Replay files live in `runs/<run>/replays/<genome stem>-r<rank>-s<seed>.npz`. The `.npz` reader below is
 a small standard-library reader for the recorded arrays, so the JSON data route needs no JAX and no NumPy.
+
+Branches are reproducible recomputations: a branch record stores its parent, start step, seed, edits, and
+a ``cursor`` (the current step), and its arrays are the full recomputed episode from the parent seed.
+Control is deterministic and recompute-backed: ``pause`` leaves the cursor unchanged, ``step {n}`` moves it
+to ``min(end, cursor + n)``, ``play`` moves it to the end, and ``apply_edits`` appends edits and re-runs the
+branch from the parent through the existing runner, keeping ``cursor = min(cursor, end)``. Pause, step, and
+play only move the cursor over the already-computed arrays; they never re-run the world.
 """
 
 from __future__ import annotations
@@ -451,6 +458,23 @@ def _record_meta(path: pathlib.Path) -> dict:
         return _npy_meta(z)
 
 
+def _rank_from_name(name: str) -> int | None:
+    """The rank in a ``<stem>-r<rank>-s<seed>.npz`` replay file name, or None when it has none."""
+    m = re.search(r"-r(\d+)-s\d+", name or "")
+    return int(m.group(1)) if m else None
+
+
+def _resolve_rank(parent_meta=None, npz_meta=None, filename=None, spec_rank=None) -> int:
+    """The genome rank of a parent recording: parent_meta first, then the child spec, then the .npz meta,
+    then the ``-r<rank>-s<seed>`` file name; 0 when no source carries one."""
+    for source in (parent_meta, spec_rank, npz_meta):
+        value = source.get("rank") if isinstance(source, dict) else source
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return int(value)
+    from_name = _rank_from_name(pathlib.Path(filename).name if filename else "")
+    return from_name if from_name is not None else 0
+
+
 def _shapes(arrays: dict) -> dict:
     return {k: [int(s) for s in getattr(v, "shape", [])] for k, v in arrays.items()}
 
@@ -533,6 +557,30 @@ class Replays:
             raise KeyError(branch_id)
         return record
 
+    @staticmethod
+    def _branch_end(record: dict) -> int:
+        """The last step index of a branch record: its meta steps, else its food rows minus one."""
+        meta = record.get("meta") or {}
+        if isinstance(meta.get("steps"), int) and not isinstance(meta.get("steps"), bool):
+            return int(meta["steps"])
+        shapes = record.get("arrays") or {}
+        food = shapes.get("food") if isinstance(shapes, dict) else None
+        if isinstance(food, (list, tuple)) and food:
+            return max(0, int(food[0]) - 1)
+        return int(record.get("start_step") or 0)
+
+    @staticmethod
+    def _cursor_of(record: dict) -> int:
+        cursor = record.get("cursor", record.get("start_step", 0))
+        if not isinstance(cursor, int) or isinstance(cursor, bool):
+            cursor = record.get("start_step", 0)
+        return max(0, min(int(cursor), Replays._branch_end(record)))
+
+    def _save_record(self, run_dir: pathlib.Path, record: dict) -> None:
+        folder = self._branches(run_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        write_json(folder / f"{record['id']}.json", record)
+
     def create_branch(self, run: str, name: str, start_step, seed, edits=None, branch_config=None) -> str:
         """Runs the branch to the end (synchronously, in a child process) and returns its id."""
         run_dir = self._run_dir(run)
@@ -542,6 +590,11 @@ class Replays:
         except (TypeError, ValueError):
             raise ValueError("step and seed must be integers") from None
         meta = _record_meta(record_path)
+        resolved_rank = _resolve_rank(meta, None, name)
+        if isinstance(meta.get("rank"), int) and not isinstance(meta.get("rank"), bool):
+            pass
+        else:
+            meta = {**meta, "rank": resolved_rank}
         steps = int(meta.get("steps", 0))
         if not 0 <= start_step <= steps:
             raise ValueError(f"step must be from 0 to {steps} (the parent episode length), not {start_step}")
@@ -559,6 +612,7 @@ class Replays:
             "seed": seed,
             "edits": edits,
             "branch_config": branch_config or {},
+            "cursor": start_step,
             "meta": meta,
             "arrays": {},
         }
@@ -575,7 +629,10 @@ class Replays:
         folder = self._branches(run_dir)
         folder.mkdir(parents=True, exist_ok=True)
         edits_path = folder / f"{branch_id}.edits.json"
-        write_json(edits_path, {"edits": edits, "branch_config": branch_config or {}, "parent_meta": meta})
+        write_json(
+            edits_path,
+            {"edits": edits, "branch_config": branch_config or {}, "parent_meta": meta, "rank": resolved_rank},
+        )
         env = {**os.environ, "PYTHONPATH": str(self.project / "src"), "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.3"}
         cmd = [
             self.python,
@@ -608,6 +665,8 @@ class Replays:
         record = self._read_record(self._run_dir(run), branch_id)
         return {
             "id": record["id"],
+            "cursor": self._cursor_of(record),
+            "end": self._branch_end(record),
             "meta": record.get("meta", {}),
             "arrays": record.get("arrays", {}),
             "edits": record.get("edits", []),
@@ -616,18 +675,40 @@ class Replays:
             "seed": record.get("seed"),
         }
 
-    def control(self, run: str, branch_id: str, action: str, edits=None) -> dict:
-        """pause/step/play report the stored (complete) branch; apply_edits re-runs it with more edits."""
+    def control(self, run: str, branch_id: str, action: str, edits=None, n=None) -> dict:
+        """Deterministic recompute-backed control over the branch cursor.
+
+        The branch arrays are already fully computed, so ``pause`` (cursor unchanged), ``step {n}``
+        (``cursor = min(end, cursor + n)``, n defaults to 1), and ``play`` (``cursor = end``) only move
+        the cursor. ``apply_edits`` appends edits, recomputes the branch from the parent through the
+        existing runner (a new branch id), and keeps ``cursor = min(cursor, end)`` on the new record.
+        """
         if action not in ACTIONS:
             raise ValueError(f"action must be one of {ACTIONS}, not {action!r}")
-        record = self._read_record(self._run_dir(run), branch_id)
-        if action != "apply_edits":
-            return {"ok": True, "action": action, "state": self.state(run, branch_id)}
-        combined = self._clean_edits(list(record.get("edits", [])) + list(edits or []), record["start_step"])
-        new_id = self.create_branch(
-            run, record["parent"], record["start_step"], record["seed"], combined, record.get("branch_config") or {}
-        )
-        return {"ok": True, "action": action, "id": new_id, "state": self.state(run, new_id)}
+        run_dir = self._run_dir(run)
+        record = self._read_record(run_dir, branch_id)
+        if action == "apply_edits":
+            cursor = self._cursor_of(record)
+            combined = self._clean_edits(list(record.get("edits", [])) + list(edits or []), record["start_step"])
+            new_id = self.create_branch(
+                run, record["parent"], record["start_step"], record["seed"], combined, record.get("branch_config") or {}
+            )
+            new_record = self._read_record(run_dir, new_id)
+            new_record["cursor"] = min(cursor, self._branch_end(new_record))
+            self._save_record(run_dir, new_record)
+            return {"ok": True, "action": action, "id": new_id, "state": self.state(run, new_id)}
+        end = self._branch_end(record)
+        cursor = self._cursor_of(record)
+        if action == "step":
+            step_n = 1 if n is None else n
+            if not isinstance(step_n, int) or isinstance(step_n, bool) or step_n < 0:
+                raise ValueError(f"step count n must be a non-negative integer, not {n!r}")
+            cursor = min(end, cursor + step_n)
+        elif action == "play":
+            cursor = end
+        record["cursor"] = cursor
+        self._save_record(run_dir, record)
+        return {"ok": True, "action": action, "state": self.state(run, branch_id)}
 
 
 def _child_main(argv) -> int:
@@ -646,19 +727,21 @@ def _child_main(argv) -> int:
     spec = read_json(pathlib.Path(args.edits), {})
     recording = load_replay(args.record)
     meta = recording["meta"]
+    parent_meta = spec.get("parent_meta") if isinstance(spec, dict) else None
+    rank = _resolve_rank(parent_meta, meta, args.record, spec.get("rank") if isinstance(spec, dict) else None)
     replay = arena_replay(
         args.genome,
-        rank=int(meta.get("rank", 0)),
-        benchmark=meta.get("benchmark"),
-        steps=int(meta.get("steps", 0)) or None,
-        group_mode=meta.get("group_mode"),
+        rank=rank,
+        benchmark=meta.get("benchmark") or (parent_meta or {}).get("benchmark"),
+        steps=int(meta.get("steps", (parent_meta or {}).get("steps", 0))) or None,
+        group_mode=meta.get("group_mode") or (parent_meta or {}).get("group_mode"),
     )
     branch = run_branch(
         replay,
         args.start_step,
         args.seed,
         spec.get("edits", []),
-        parent_seed=int(meta["seed"]),
+        parent_seed=int(meta.get("seed", (parent_meta or {}).get("seed"))),
         branch_config=spec.get("branch_config") or {},
     )
     out = pathlib.Path(args.out)
@@ -670,6 +753,7 @@ def _child_main(argv) -> int:
         "seed": args.seed,
         "edits": branch["meta"]["edits"],
         "branch_config": branch["meta"]["branch_config"],
+        "cursor": args.start_step,
         "meta": branch["meta"],
         "arrays": {k: [int(s) for s in v.shape] for k, v in branch["arrays"].items()},
     }
