@@ -296,18 +296,22 @@ BENCHMARKS["pred-v2"] = {
 }
 BENCHMARKS["pred-v2-ctrl"] = {**BENCHMARKS["pred-v2"], "ARENA_NUM_ALIVE": 1}
 
-# Group-hunt arenas (ADR 0010). Bots never bite (`PRED_BEHAVIOR` "flee" or "static"), so agents risk only HIT_COST.
+# Group-hunt arenas (ADR 0011). Bots never bite (`PRED_BEHAVIOR` "flee" or "static"), and `HIT_AGENTS` False makes a
+# hit harmless to agents, so an agent pays only HIT_COST (1.5 energy a step at full hit; `HIT_MAX` 1.0 caps the hit).
 # Hit damage to a bot is `hit * HIT_STRENGTH * exp(-(d + 0.1) * HIT_DISTANCE_DECAY)` with `d` in world units
 # (pixels, 8 per cell; `agent_diffs` and `bot_diffs` are pixel norms) and `hit` 1.0 at full strength. For
 # HIT_STRENGTH 7 and decay 0.08, an agent on top of the bot (d = 0) deals 7 * exp(-0.008) = 6.94 per step, one cell
-# away (d = 8) 7 * exp(-0.648) = 3.66. Each step the bot loses the summed damage D, then regains PRED_REGEN
-# (up to its full health). So 1 agent deals at most 6.94 and 2 agents 13.89, and the bot dies in a step only when
-# D reaches its current health. The net loss per step is D - regen.
-# hunt-v1: regen 14 >= 13.89, so 1 or 2 agents never kill a prey. 3 agents deal 20.83 (net 6.83 per step), and
-# health 34 falls 34 -> 27.2 -> 20.3 -> 13.5 -> 6.7 -> dead at step 5. The carcass (256) is 85 per agent for 3.
+# away (d = 8) 7 * exp(-0.648) = 3.66. Each step has this order: the hits subtract the summed damage D, then the bot
+# dies if its health is 0, and only a living bot regains PRED_REGEN (up to its full health). So 1 agent deals at most
+# 6.94 and 2 agents 13.89, and the net loss per step is D - regen until the health is below D.
+# hunt-v1: regen 14 >= 13.89, so 1 or 2 agents never kill a prey. 3 agents deal 20.83. Health 34 -> 13.2 -> +14 =
+# 27.2 -> 6.3 -> +14 = 20.3 -> 0: the prey dies at step 3. The hits cost 3 * 3 * 1.5 = 13.5 energy for 256 food.
 # nut-v1: regen 7 >= 6.94, so 1 agent never cracks a nut. 2 agents deal 13.89 (net 6.89 per step), and health 100
-# falls by 6.89 a step, so the nut cracks at step 14. Two agents pay 2 * 14 * 1.5 = 42 energy of HIT_COST for 256.
-# Base food is scarce (1 item per step on the map, no patches), so the group food is the main income.
+# falls by 6.89 a step to 10.4 after 13 steps, so the nut cracks at step 14. The hits cost 2 * 14 * 1.5 = 42 energy
+# in all (21 for each agent) for 256 food.
+# Base food is the pred-v2 food (2 items per step, 2 patches), so the group food is a gain on top of it. The carcass
+# lands on a plus of 5 cells (64 in the middle, 48 on each side) and each cell is capped at FOOD_MAX_PER_CELL (128),
+# so the excess is lost where a cell already holds more than 64 (or 80 at a side).
 _GROUP_HUNT = {
     **BENCHMARKS["pred-v2"],
     "SPAWN_MIN_SEP": 1.0,  # the group starts together (cells), so it can find a bot together
@@ -316,6 +320,8 @@ _GROUP_HUNT = {
     "PRED_SIGHT_RANGE": 10.0,
     "PRED_CARCASS_FOOD": 256.0,
     "PRED_RESPAWN_STEPS": 100,
+    "HIT_AGENTS": False,  # a hit never hurts an agent: allies that hit one bot together must not hurt each other
+    "HIT_MAX": 1.0,  # no brain can hit harder than 1.0, so an LSTM cannot crack a nut alone with a big logit
 }
 BENCHMARKS["hunt-v1"] = {
     **_GROUP_HUNT,
@@ -519,6 +525,8 @@ def arena_config(source_config: dict, benchmark: str = BENCHMARK, *, num_alive: 
     config["FOOD_CUE_RANDOM"] = False
     config["START_NEAR_FOOD"] = 0
     config["PREDATORS"] = 0
+    config["HIT_AGENTS"] = True
+    config["HIT_MAX"] = 0.0
     config.update(bench_spec)
     config["ARENA_NUM_ALIVE"] = k_alive
     if int(config.get("PREDATORS", 0)) == 0:

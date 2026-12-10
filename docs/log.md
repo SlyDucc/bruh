@@ -118,5 +118,5 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 ## 2026-12-10
 
-- Recorded the build and the reference test of the arenas `nut-v1` and `hunt-v1` in ADR `0011` (step 6). The new config `PRED_BEHAVIOR` makes bots that flee or stay still.
+- Recorded the build and a 4-seed reference test of the arenas `nut-v1` and `hunt-v1` in ADR `0011` (step 6). The new config `PRED_BEHAVIOR` makes bots that flee or stay still, `HIT_AGENTS` makes hits harmless to agents, and `HIT_MAX` caps the hit.
 - Added a pull request section to `AGENTS.md`: every change to `main` goes through a pull request and a merge on GitHub.

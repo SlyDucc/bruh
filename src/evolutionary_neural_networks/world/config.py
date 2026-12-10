@@ -189,6 +189,8 @@ FOOD_DEFAULTS = {
     "PRED_REGEN": 1.0,  # passive stamina regen per step while active (so 1 prey struggles 1v1, 2+ prey win)
     "PRED_RESPAWN_STEPS": 120,  # steps a killed predator stays off-map before respawning
     "PRED_SPAWN_MIN_DIST": 8.0,  # minimum spawn distance in cells from living prey
+    "HIT_AGENTS": True,  # False: a hit never damages an agent (it still damages bots)
+    "HIT_MAX": 0.0,  # > 0: caps every brain's hit action at this value (0 = no cap, only hit >= 0 with bots)
     "PRED_BEHAVIOR": "hunt",  # "hunt": stalk and bite; "flee": prey that runs away, no bite; "static": tough food
     "PRED_CARCASS_FOOD": 0.0,  # physical food energy dropped on terrain when a predator dies (0 = off)
 }

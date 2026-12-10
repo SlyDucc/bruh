@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -11,7 +13,7 @@ from evolutionary_neural_networks.bench import arena as arena_module
 from evolutionary_neural_networks.bench.arena import BENCHMARKS, Arena, arena_config
 from evolutionary_neural_networks.brains import reference
 from evolutionary_neural_networks.world.config import food_world_config
-from evolutionary_neural_networks.world.setup import build_world
+from evolutionary_neural_networks.world.setup import _clamp_nonneg_hit, build_world
 
 HIT_AT_ZERO = 7.0 * np.exp(-0.1 * 0.08)  # HIT_STRENGTH * exp(-(d + 0.1) * HIT_DISTANCE_DECAY) at d = 0
 
@@ -27,12 +29,12 @@ def _group(arena: Arena):
     return jax.vmap(arena._prepare)(jax.tree.map(lambda x: jnp.broadcast_to(x, (k, *jnp.shape(x))), genome))
 
 
-def _start(arena: Arena, seed: int = 0):
-    """The arena's world with `num_alive` agents with plenty of energy, and the other bots far away."""
+def _start(arena: Arena, seed: int = 0, energy: float = 1000.0):
+    """The arena's world with `num_alive` agents with `energy` each, and the other bots far away."""
     ws = arena.world.initialize(jax.random.PRNGKey(seed))
     a = ws.agent_states
     alive = jnp.arange(a.alive.shape[0]) < arena.num_alive
-    a = a.replace(alive=alive, energy=jnp.where(alive, 1000.0, 0.0), genome_params=None)
+    a = a.replace(alive=alive, energy=jnp.where(alive, energy, 0.0), genome_params=None)
     far = 100.0 + 12.0 * jnp.arange(ws.bot_states.pos_x.shape[0])
     b = ws.bot_states.replace(pos_x=far, pos_y=far[::-1])
     return ws.replace(agent_states=a, bot_states=b, t=jnp.int32(ws.t))
@@ -135,15 +137,88 @@ def test_static_nut_stays_in_place_while_cracked(monkeypatch) -> None:
     assert kills == 0 and np.all(bx == x0) and np.all(by == y0)
 
 
-@pytest.mark.parametrize("benchmark", ["hunt-v1", "nut-v1"])
-def test_fast_step_matches_world_step(benchmark: str) -> None:
-    fast = _arena(benchmark, steps=40)
-    slow = _arena(benchmark, steps=40)
-    slow._step_fast = None
-    slow._run_grp = jax.jit(jax.vmap(slow._run_group))
-    genome = fast.genome("hunter", fast.template(jax.random.PRNGKey(0)))
-    rf = fast.run_group([[genome] * 4], [0, 1], batch=2)
-    rs = slow.run_group([[genome] * 4], [0, 1], batch=2)
-    np.testing.assert_allclose(rf.food, rs.food, rtol=1e-4, atol=1e-4)
-    np.testing.assert_array_equal(rf.steps_alive, rs.steps_alive)
+@pytest.mark.parametrize(("benchmark", "n", "steps"), [("nut-v1", 2, 20), ("hunt-v1", 3, 10)])
+def test_agents_survive_cracking_with_the_real_start_energy(benchmark: str, n: int, steps: int) -> None:
+    """The hunter's own ally rule (no patch): the hits kill the bot, and they never hurt the hitters."""
+    ar = _arena(benchmark, num_alive=n)
+    ws = _stack_on_bot0(_start(ar, energy=float(ar.config["INITIAL_ENERGY"])), [1.0 + i for i in range(n)])
+    ws, kills, _, _, gain = _rollout(ar, ws, steps)
+    assert kills == 1 and gain > 200.0
+    assert bool(ws.agent_states.alive[:n].all())
+    assert float(ws.agent_states.energy[:n].min()) > 0.0
+
+
+def test_hit_agents_flag_controls_damage_between_agents(monkeypatch) -> None:
+    ar = _arena("nut-v1", num_alive=2)
+    ws = _stack_on_bot0(_start(ar), [1.0, 2.0])
+    ws, _, _, _, _ = _rollout(ar, ws, 3)
+    assert float(ws.agent_states.energy[:2].min()) > 1000.0 - 3 * 3.0  # HIT_COST, life, and food only
+    monkeypatch.setitem(BENCHMARKS["nut-v1"], "HIT_AGENTS", True)
+    old = _arena("nut-v1", num_alive=2)
+    ws = _stack_on_bot0(_start(old), [1.0, 2.0])
+    ws, _, _, _, _ = _rollout(old, ws, 3)
+    assert float(ws.agent_states.energy[:2].max()) < 1000.0 - 3 * 6.0  # the allies hit each other
+
+
+def test_hit_is_capped_by_hit_max() -> None:
+    @dataclasses.dataclass
+    class Act:
+        hit: float
+
+        def replace(self, **kw):
+            return dataclasses.replace(self, **kw)
+
+    class Brain:
+        @staticmethod
+        def apply(genome, carry, obs):
+            return Act(hit=obs), carry
+
+    capped, uncapped = Brain(), Brain()
+    _clamp_nonneg_hit(capped, 1.0)
+    _clamp_nonneg_hit(uncapped)
+    assert [capped.apply(None, None, v)[0].hit for v in (5.0, 0.4, -2.0)] == [1.0, 0.4, 0.0]
+    assert [uncapped.apply(None, None, v)[0].hit for v in (5.0, 0.4, -2.0)] == [5.0, 0.4, 0.0]
+    for name in ("hunt-v1", "hunt-v1-ctrl", "nut-v1", "nut-v1-ctrl"):
+        assert BENCHMARKS[name]["HIT_MAX"] == 1.0 and BENCHMARKS[name]["HIT_AGENTS"] is False
+
+
+def test_flee_prey_under_an_agent_still_moves() -> None:
+    ar = _arena("hunt-v1", num_alive=1)
+    ws = _stack_on_bot0(_start(ar), [0.0])  # the agent sits exactly on the prey
+    after = ar.world.bot_update(ws, {})
+    moved = np.hypot(
+        float(after.bot_states.pos_x[0] - ws.bot_states.pos_x[0]),
+        float(after.bot_states.pos_y[0] - ws.bot_states.pos_y[0]),
+    )
+    assert moved == pytest.approx(float(ar.config["PRED_SPEED"]), abs=1e-3)
+
+
+@pytest.mark.parametrize(("benchmark", "n", "steps"), [("hunt-v1", 3, 8), ("nut-v1", 2, 24)])
+def test_fast_step_matches_world_step_through_a_kill(benchmark: str, n: int, steps: int) -> None:
+    """Hits, the kill, the carcass drop, and the respawn timer: the fast step and `World.step` give the same state."""
+    ar = _arena(benchmark, num_alive=n)
+    genome = ar.genome("hunter", ar.template(jax.random.PRNGKey(0)))
+    ws0 = _stack_on_bot0(_start(ar, energy=float(ar.config["INITIAL_ENERGY"])), [1.0 + i for i in range(n)])
+    slots = ws0.agent_states.alive.shape[0]
+    slow = ws0.replace(
+        agent_states=ws0.agent_states.replace(
+            genome_params=jax.tree.map(lambda x: jnp.broadcast_to(x, (slots, *jnp.shape(x))), genome)
+        )
+    )
+    fast, _, _, _, _ = _rollout(ar, ws0, steps)
+    killed = 0
+    for _ in range(steps):
+        slow, metrics = ar.world.step(slow, None)
+        killed += int(metrics["pred_kills"])
+    assert killed == 1
+    for name in ("energy", "pos_x", "pos_y", "memory"):
+        np.testing.assert_allclose(
+            np.asarray(getattr(fast.bot_states, name)), np.asarray(getattr(slow.bot_states, name)), atol=1e-3
+        )
+    np.testing.assert_allclose(
+        np.asarray(fast.terrain.energy_amt), np.asarray(slow.terrain.energy_amt), atol=1e-2, rtol=1e-4
+    )
+    np.testing.assert_allclose(
+        np.asarray(fast.agent_states.energy[:n]), np.asarray(slow.agent_states.energy[:n]), atol=1e-2, rtol=1e-4
+    )
     assert arena_module.REFERENCE_BRAINS == ("random", "still", "greedy", "forager")  # hunter stays out of ES logs

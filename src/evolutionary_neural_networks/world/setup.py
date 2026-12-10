@@ -577,15 +577,38 @@ def growing_mutation_rules(agent, config: dict) -> None:
     agent.mutate = mutate_with_growing
 
 
-def _clamp_nonneg_hit(brain):
-    """Wraps brain.apply so action.hit >= 0 (prevents JaxLife's signed hit from inverting HIT_COST)."""
+def _clamp_nonneg_hit(brain, hit_max: float = 0.0):
+    """Wraps brain.apply so action.hit >= 0 (prevents JaxLife's signed hit from inverting HIT_COST).
+
+    `hit_max > 0` also caps the hit at `hit_max`, so no brain can hit harder than the arena allows.
+    """
     orig_apply = brain.apply
 
     def apply_nonneg_hit(genome, carry, obs):
         action, new_carry = orig_apply(genome, carry, obs)
-        return action.replace(hit=jnp.maximum(action.hit, 0.0)), new_carry
+        hit = jnp.maximum(action.hit, 0.0)
+        if hit_max > 0.0:
+            hit = jnp.minimum(hit, hit_max)
+        return action.replace(hit=hit), new_carry
 
     brain.apply = apply_nonneg_hit
+
+
+def no_agent_hits_rules(agent, config: dict) -> None:
+    """With `HIT_AGENTS` False, a hit never hurts an agent (it still hurts bots), on the slow and the fast path.
+
+    JaxLife and the fast step both take the hit damage to an agent from `infos["agent_diffs"]`, so a huge
+    distance there makes `exp(-d * HIT_DISTANCE_DECAY)` zero. The observations are built before and do not change.
+    """
+    if bool(config.get("HIT_AGENTS", True)):
+        return
+    collect_orig = agent.collect_obs
+
+    def collect_without_agent_hits(own_state, own_idx, world_state):
+        obs, infos = collect_orig(own_state, own_idx, world_state)
+        return obs, {**infos, "agent_diffs": jnp.full_like(infos["agent_diffs"], 1e6)}
+
+    agent.collect_obs = collect_without_agent_hits
 
 
 def predator_bot_rules(world, config: dict) -> None:
@@ -703,8 +726,10 @@ def predator_bot_rules(world, config: dict) -> None:
 
         if behavior == "flee":
             fleeing = any_prey & (d_min <= sight_px)
-            vx = jnp.where(fleeing, -ux * speed, nhx * 0.5 * speed)
-            vy = jnp.where(fleeing, -uy * speed, nhy * 0.5 * speed)
+            # An agent exactly on the prey gives no direction (ux = uy = 0): run along the patrol heading then.
+            away = d_min > 1e-3
+            vx = jnp.where(fleeing, jnp.where(away, -ux, nhx) * speed, nhx * 0.5 * speed)
+            vy = jnp.where(fleeing, jnp.where(away, -uy, nhy) * speed, nhy * 0.5 * speed)
         elif behavior == "static":
             vx = jnp.zeros_like(nhx)
             vy = jnp.zeros_like(nhy)
@@ -1209,6 +1234,7 @@ def build_world(
             sensory_range_rules(world.agent, config)
         if has_predators:
             predator_bot_rules(world, config)
+        no_agent_hits_rules(world.agent, config)
         if float(config.get("MAX_ENERGY", 0.0)) > 0.0:
             max_energy_rules(world, config)
         if float(config.get("DEATH_PENALTY", 0.0)) > 0.0:
@@ -1219,7 +1245,7 @@ def build_world(
         brains = {name: factories[name](config) for name in shares}
         if has_predators:
             for b in brains.values():
-                _clamp_nonneg_hit(b)
+                _clamp_nonneg_hit(b, float(config.get("HIT_MAX", 0.0)))
         if allowed_actions is None and food:
             allowed_actions = food_world_actions(config, allow_reproduce=True)
         world.agent.network = MixedBrain(brains, shares, allowed_actions)

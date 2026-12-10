@@ -181,25 +181,33 @@ Compute estimates use a vast.ai 5080 (`$0.25` per GPU hour) after Step 1 cuts ru
 
 ##### Build and reference test of `nut-v1` and `hunt-v1`
 
-Both arenas use physical bots with a new config `PRED_BEHAVIOR` (default `hunt`, which keeps the old results). The bots never bite, so agents risk only `HIT_COST`. The fast arena step and `World.step` give the same results.
+Both arenas use physical bots with a new config `PRED_BEHAVIOR` (default `hunt`, which keeps the old results). The bots never bite.
+
+Two more flags are part of the arenas. `HIT_AGENTS` False (default True) makes a hit harmless to agents. `HIT_MAX` 1.0 (default off) caps the hit of every brain at 1.0. So an agent pays only `HIT_COST`, and no brain can crack a nut alone with a large hit.
+
+The fast arena step and `World.step` give the same results, also through a kill and the carcass drop.
 
 - **`nut-v1`** (`static`): a nut never moves. It has 12 copies, health 100, `PRED_REGEN` 7, and a carcass of 256 food. It comes back 100 steps later at a new place.
 - **`hunt-v1`** (`flee`): prey runs away at speed 1.0 (agents move at 2.0) when an agent is within 3 cells. It has 6 copies, health 34, `PRED_REGEN` 14, and a carcass of 256 food.
 - **Damage:** a hit deals `7 * exp(-(d + 0.1) * 0.08)`, with `d` in pixels (8 per cell). At `d` = 0 this is 6.94 for each agent.
-- **Why `nut-v1` needs 2:** 1 agent deals 6.94, less than the regeneration of 7. 2 agents deal 13.89 and win 6.89 for each step, so the nut cracks at step 14. The pair pays 42 energy of `HIT_COST` for 256 food.
-- **Why `hunt-v1` needs 3:** 2 agents deal 13.89, less than the regeneration of 14. 3 agents deal 20.83, so the health falls 34, 27.2, 20.3, 13.5, 6.7, and the prey dies at step 5.
-- **Map:** both use `VISION_RANGE` 4 and a start with the group together (`SPAWN_MIN_SEP` 1, `SPAWN_MAX_SEP` 3). Agents see a bot only up to 4 cells away, and the map food is 2 items for each step.
+- **Order in a step:** the hits subtract the damage, the bot dies if its health is 0, and only a living bot regains its regeneration.
+- **Why `nut-v1` needs 2:** 1 agent deals 6.94, less than the regeneration of 7. 2 agents deal 13.89 and win 6.89 for each step. The health is 10.4 after 13 steps, so the nut cracks at step 14. The hits cost 42 energy in all (21 for each agent) for 256 food.
+- **Why `hunt-v1` needs 3:** 2 agents deal 13.89, less than the regeneration of 14. 3 agents deal 20.83, so the health goes 34, 13.2, 27.2, 6.3, 20.3, and the prey dies at step 3. The hits cost 13.5 energy in all for 256 food.
+- **Map:** both use `VISION_RANGE` 4, a start with the group together (`SPAWN_MIN_SEP` 1, `SPAWN_MAX_SEP` 3), and the map food of `pred-v2` (2 items for each step and 2 patches). Agents see a bot only up to 4 cells away.
+- **Carcass:** it lands on 5 cells (64 in the middle, 48 on each side). Each cell holds at most `FOOD_MAX_PER_CELL` (128), so the excess food is lost.
 
-The scripted `hunter` is the forager that also walks to the nearest bot. It hits from 1.5 cells when another agent is in view. It is not in `REFERENCE_BRAINS`, so the logs of the evolution search stay the same. `experiments/hunt_reference.py` ran it on 32 seeds of 400 steps:
+The scripted `hunter` is the forager that also walks to the nearest bot. It hits from 1.5 cells when another agent is in view. It is not in `REFERENCE_BRAINS`, so the logs of the evolution search stay the same. A first test with hits that hurt allies killed the hunters before any kill, so `HIT_AGENTS` False is part of the arena.
+
+`experiments/hunt_reference.py` ran on only 4 seeds of 400 steps, as a quick check on the local GPU. The full test on 32 seeds runs on the rented box.
 
 | Arena | Food for each agent | Food for the group | Kills in an episode | Episodes with a kill | Group food with a kill | Group food without |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `hunt-v1` | 582.8 | 2,331 | 0.41 | 12 of 32 | 3,177 | 1,824 |
-| `hunt-v1-ctrl` | 1,038 | 1,038 | 0.00 | 0 of 32 | none | 1,038 |
-| `nut-v1` | 596.7 | 2,387 | 0.94 | 20 of 32 | 2,825 | 1,657 |
-| `nut-v1-ctrl` | 1,050 | 1,050 | 0.00 | 0 of 32 | none | 1,050 |
+| `hunt-v1` | 713.3 | 2,853 | 1.00 | 2 of 4 | 3,703 | 2,004 |
+| `hunt-v1-ctrl` | 892.7 | 893 | 0.00 | 0 of 4 | none | 893 |
+| `nut-v1` | 812.7 | 3,251 | 1.25 | 2 of 4 | 2,583 | 3,919 |
+| `nut-v1-ctrl` | 1,490 | 1,490 | 0.00 | 0 of 4 | none | 1,490 |
 
-The solo control never kills. A group that kills eats about 1.7 times as much as a group that does not. Each agent of a group eats less than a solo agent, because 4 agents share the same map food. So the world rewards the group, but only when the group kills.
+The solo control never kills. Groups kill in 2 of 4 episodes in both arenas. With 4 seeds the food split between episodes with and without a kill is noisy: for `nut-v1` the 2 episodes without a kill had more food. The 32-seed run must decide if kills pay. Each agent of a group eats less than a solo agent on `nut-v1-ctrl` because 4 agents share the same map food.
 
 `pred-v2` (ADR 0005) did not evolve group hunting: it got 0.0 kills, because of the Stag Hunt valley. An agent that hits alone pays `HIT_COST` and gets nothing, so evolution never reaches the group that kills. The planned help is to start from the genomes of the level before, and audible hits (help #1 in ADR 0010).
 
