@@ -27,3 +27,4 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 | `0009` | Group code by use, and one frontend folder | Accepted | [Group code by use, and one frontend folder](0009-group-code-by-use.md) |
 | `0010` | A curriculum of arenas that need more and more communication | Superseded by `0011` | [A curriculum of arenas that need more and more communication](0010-communication-curriculum.md) |
 | `0011` | A roadmap to higher agent intelligence | Accepted | [A roadmap to higher agent intelligence](0011-intelligence-roadmap.md) |
+| `0012` | A material world with physics and chemistry | Accepted | [A material world with physics and chemistry](0012-material-world.md) |
