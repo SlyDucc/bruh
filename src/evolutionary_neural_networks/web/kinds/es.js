@@ -160,7 +160,7 @@ export function update(d, rows, bench, log) {
   $("#esStopBtn").hidden = d.status !== "running";
   $("#esContinueBtn").hidden = d.status === "running" || !(d.config && d.config.args);
   const args = d.config.args || {};
-  const lineParts = [`generation ${fmtNum(d.step)}${d.end ? ` of ${fmtNum(d.end)}` : ""}`];
+  const lineParts = [];
   const last = rows[rows.length - 1];
   if (d.status === "running" && rows.length > 1 && last) {
     const a = rows[Math.max(0, rows.length - 6)];
@@ -174,7 +174,6 @@ export function update(d, rows, bench, log) {
   if (args.benchmark) lineParts.push(`benchmark ${args.benchmark}`);
   lineParts.push("evolution search");
   $("#runLine").textContent = lineParts.join(" · ");
-  $("#runProg").style.width = d.end ? `${Math.min(100, (100 * d.step) / d.end)}%` : "0";
 
   mountTiles($("#runTiles"), summaryTiles(d, rows, bench));
   const xOpts = { link: chartLink, xLabel: "generation" };
