@@ -123,7 +123,9 @@ export function openEditor(exp, originalName, formOpts = {}) {
   stopPolling();
   state.view = { kind: "exp", name: originalName };
   renderSidebar();
-  const groups = [...new Set([...GROUP_ORDER, ...schema.map((f) => f.group)])];
+  // Only groups that have fields in this schema get a heading (no empty Search/Growth in the trainer form).
+  const groups = [...new Set([...GROUP_ORDER, ...schema.map((f) => f.group)])]
+    .filter((g) => schema.some((f) => f.group === g));
   $("#main").innerHTML = `
     <div class="card">
       <div class="row"><h3 class="grow" style="margin:0">${esc(title)}</h3>

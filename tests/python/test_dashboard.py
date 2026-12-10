@@ -151,8 +151,10 @@ def test_http_api_and_guards(project) -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     try:
-        status, fields = _request(port, "/api/options")
-        assert status == 200 and any(f["key"] == "steps" for f in fields)
+        status, payload = _request(port, "/api/options")
+        assert status == 200 and set(payload) == {"train", "es"}
+        assert any(f["key"] == "steps" for f in payload["train"])
+        assert any(f["key"] == "generations" for f in payload["es"])
         assert _request(port, "/api/runs", host="evil.example")[0] == 403
         assert _request(port, "/api/experiments/save", b"name=x", content_type="text/plain")[0] == 415
         exp = {"name": "e1", "description": "d", "options": {"steps": 1}}
@@ -163,6 +165,13 @@ def test_http_api_and_guards(project) -> None:
         status, out = _request(port, "/api/runs/start", {"experiment": "e1", "options": {"steps": 1}})
         assert status == 200
         assert _wait(lambda: _request(port, f"/api/runs/{out['run']}")[1]["status"] == "finished")
+        # An explicit kind="train" start (and no kind, above) still launches the trainer.
+        status, out = _request(
+            port, "/api/runs/start", {"experiment": "e1", "name": "e1-train", "kind": "train", "options": {"steps": 1}}
+        )
+        assert status == 200
+        assert _wait(lambda: _request(port, f"/api/runs/{out['run']}")[1].get("status") == "finished")
+        assert _request(port, f"/api/runs/{out['run']}")[1]["kind"] == "train"
         assert _request(port, f"/api/runs/{out['run']}/bench")[1][0]["skill_lstm"] == 0.1
         assert _request(port, "/api/runs/..%2Fetc")[0] in (400, 404)
         assert _request(port, "/api/runs/nope/stop", {})[0] == 404
@@ -682,14 +691,40 @@ def test_es_http_stop_and_resume(project) -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     try:
-        status, fields = _request(port, "/api/options")
-        assert status == 200 and any(f["key"] == "steps" for f in fields)  # the trainer schema, unchanged
+        status, payload = _request(port, "/api/options")
+        assert status == 200 and set(payload) == {"train", "es"}
+        assert any(f["key"] == "steps" for f in payload["train"])  # the trainer fields, via the train entry
         assert _request(port, f"/api/runs/{name}/resume", {"steps": 1})[0] == 400
+        assert _request(port, f"/api/runs/{name}/resume", {"generations": 1, "options": {"generations": 1}})[0] == 400
         assert _request(port, f"/api/runs/{name}/stop", {})[0] == 200
         assert _wait(lambda: _request(port, f"/api/runs/{name}")[1]["status"] == "stopped")
-        assert _request(port, f"/api/runs/{name}/resume", {"steps": 1})[0] == 200
+        # The exact frontend Continue body: {generations, options: {generations}}.
+        assert _request(port, f"/api/runs/{name}/resume", {"generations": 1, "options": {"generations": 1}})[0] == 200
         assert _wait(lambda: _request(port, f"/api/runs/{name}")[1]["status"] == "finished")
+        # The legacy {steps} body still works.
+        assert _request(port, f"/api/runs/{name}/resume", {"steps": 1})[0] == 200
+        assert _wait(lambda: _request(port, f"/api/runs/{name}")[1].get("step") == 4)
         assert _request(port, f"/api/runs/{name}/resume", {"steps": 0})[0] == 400
+        assert _request(port, f"/api/runs/{name}/resume", {"generations": 0, "options": {"generations": 0}})[0] == 400
+        # POST /api/runs/start honors kind="es" (the frontend sends experiment/name/kind/options).
+        status, out = _request(
+            port,
+            "/api/runs/start",
+            {
+                "experiment": "http-es",
+                "name": "http-es",
+                "kind": "es",
+                "options": {"generations": 10, "population": 4, "elites": 2, "bench_top": 1},
+            },
+        )
+        assert status == 200
+        es_name = out["run"]
+        assert _wait(lambda: _request(port, f"/api/runs/{es_name}")[1].get("step") == 2)
+        detail = _request(port, f"/api/runs/{es_name}")[1]
+        assert detail["kind"] == "es" and detail["status"] == "running"
+        assert _request(port, f"/api/runs/{es_name}/stop", {})[0] == 200
+        assert _wait(lambda: _request(port, f"/api/runs/{es_name}")[1].get("status") == "stopped")
+        assert _request(port, "/api/runs/start", {"kind": "bogus", "options": {}})[0] == 400
     finally:
         server.shutdown()
         server.server_close()
