@@ -105,7 +105,7 @@ export function fieldInput(f, value, disabled = false) {
     const options = f.key === "benchmark"
       ? groupedBenchmarkOptions(f.choices, shown)
       : f.choices.map((c) => `<option ${String(c) === String(prefilled) ? "selected" : ""}>${esc(c)}</option>`).join("");
-    return `<select id="${id}"><option value="">default (${esc(f.default)})</option>${options}</select>`;
+    return `<select id="${id}"${dis}><option value="">default (${esc(f.default)})</option>${options}</select>`;
   }
   const type = f.type === "int" || f.type === "float" ? "number" : "text";
   const step = f.type === "float" ? "any" : "1";

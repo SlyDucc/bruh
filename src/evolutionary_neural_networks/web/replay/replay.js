@@ -26,9 +26,9 @@ export function replaySection() {
       <label class="muted" for="replayGenome">Genome file</label>
       <select id="replayGenome" title="Genome file of this run"></select>
       <label class="muted" for="replayRank">rank</label>
-      <input id="replayRank" type="number" min="0" value="0" style="width:70px" title="Rank in the file (0 = best)">
+      <input id="replayRank" type="number" min="0" value="0" title="Rank in the file (0 = best)">
       <label class="muted" for="replaySeed">seed</label>
-      <input id="replaySeed" type="number" min="0" value="0" style="width:90px" title="Benchmark seed of the episode">
+      <input id="replaySeed" type="number" min="0" value="0" title="Benchmark seed of the episode">
       <button class="primary" id="replayRecord">Record replay</button>
       <span class="muted" id="replayJobState"></span>
     </div>
@@ -209,6 +209,8 @@ export function bindReplay(detail) {
     headNote: q("#replayHeadNote"),
     body: q("#replayBody"),
     map: q("#replayMap"),
+    branch: q("#replayBranch"),
+    mapContainer: q(".replay-mapcol"),
     play: q("#replayPlay"),
     speed: q("#replaySpeed"),
     scrub: q("#replayScrub"),
@@ -253,6 +255,7 @@ export function bindReplay(detail) {
     parentName: "",
     editor: null,
   };
+  let editor = null;
   const view = state.view;
   const alive = () => document.contains(card) && (!view || view.name === runName);
 
