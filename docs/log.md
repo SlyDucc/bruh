@@ -115,3 +115,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added the `recruit-v1` replication runs to ADR `0010`. The message result of seed 0 did not repeat on seed 1 or on `recruit-v1-near`. 1 agent alone got about the same food as the best group.
 - Added proposed [ADR 0011](adr/0011-intelligence-roadmap.md): a five-axis intelligence profile, diagnosis of the five bottlenecks, an 8-step roadmap, and a 2-week plan. It refines the build order of ADR `0010`.
 - Accepted ADR `0011` (a roadmap to higher agent intelligence). It supersedes ADR `0010`. The communication levels of ADR `0010` stay as step 5 of ADR `0011`, in a new order.
+
+## 2026-12-10
+
+- Added papers on selection, emergent communication, and memory within a life to the [paper list](reference/hebbian-global-signaling-papers.md). Each row gives the strength of the evidence and its limits for this project.
