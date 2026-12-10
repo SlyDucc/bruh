@@ -296,6 +296,49 @@ BENCHMARKS["pred-v2"] = {
 }
 BENCHMARKS["pred-v2-ctrl"] = {**BENCHMARKS["pred-v2"], "ARENA_NUM_ALIVE": 1}
 
+# Group-hunt arenas (ADR 0010). Bots never bite (`PRED_BEHAVIOR` "flee" or "static"), so agents risk only HIT_COST.
+# Hit damage to a bot is `hit * HIT_STRENGTH * exp(-(d + 0.1) * HIT_DISTANCE_DECAY)` with `d` in world units
+# (pixels, 8 per cell; `agent_diffs` and `bot_diffs` are pixel norms) and `hit` 1.0 at full strength. For
+# HIT_STRENGTH 7 and decay 0.08, an agent on top of the bot (d = 0) deals 7 * exp(-0.008) = 6.94 per step, one cell
+# away (d = 8) 7 * exp(-0.648) = 3.66. Each step the bot loses the summed damage D, then regains PRED_REGEN
+# (up to its full health). So 1 agent deals at most 6.94 and 2 agents 13.89, and the bot dies in a step only when
+# D reaches its current health. The net loss per step is D - regen.
+# hunt-v1: regen 14 >= 13.89, so 1 or 2 agents never kill a prey. 3 agents deal 20.83 (net 6.83 per step), and
+# health 34 falls 34 -> 27.2 -> 20.3 -> 13.5 -> 6.7 -> dead at step 5. The carcass (256) is 85 per agent for 3.
+# nut-v1: regen 7 >= 6.94, so 1 agent never cracks a nut. 2 agents deal 13.89 (net 6.89 per step), and health 100
+# falls by 6.89 a step, so the nut cracks at step 14. Two agents pay 2 * 14 * 1.5 = 42 energy of HIT_COST for 256.
+# Base food is scarce (1 item per step on the map, no patches), so the group food is the main income.
+_GROUP_HUNT = {
+    **BENCHMARKS["pred-v2"],
+    "SPAWN_MIN_SEP": 1.0,  # the group starts together (cells), so it can find a bot together
+    "SPAWN_MAX_SEP": 3.0,
+    "VISION_RANGE": 4,  # bots show only inside this radius, so a wider view helps agents find them
+    "PRED_SIGHT_RANGE": 10.0,
+    "PRED_CARCASS_FOOD": 256.0,
+    "PRED_RESPAWN_STEPS": 100,
+}
+BENCHMARKS["hunt-v1"] = {
+    **_GROUP_HUNT,
+    "PRED_BEHAVIOR": "flee",
+    "PRED_SIGHT_RANGE": 3.0,  # prey notices agents inside 24 px, less than the 36 px at which agents see it
+    "PREDATORS": 6,
+    "NUM_BOTS": 6,
+    "PRED_SPEED": 1.0,
+    "PRED_INITIAL_ENERGY": 34.0,
+    "PRED_REGEN": 14.0,
+}
+BENCHMARKS["hunt-v1-ctrl"] = {**BENCHMARKS["hunt-v1"], "ARENA_NUM_ALIVE": 1}
+BENCHMARKS["nut-v1"] = {
+    **_GROUP_HUNT,
+    "PRED_BEHAVIOR": "static",
+    "PREDATORS": 12,
+    "NUM_BOTS": 12,
+    "PRED_SPEED": 0.0,
+    "PRED_INITIAL_ENERGY": 100.0,
+    "PRED_REGEN": 7.0,
+}
+BENCHMARKS["nut-v1-ctrl"] = {**BENCHMARKS["nut-v1"], "ARENA_NUM_ALIVE": 1}
+
 # ADR 0005 Step 5: 2-generation cultural transmission arena (`culture-v1`) and solo orphan control (`culture-v1-ctrl`).
 # Two fixed-cue colours (+1 / -1) have random polarity per episode so newborns cannot know the edible colour innately.
 # GROW_IMITATION wires visible neighbour actions (x_move, y_move, eat) and an evolved imitation term in M(t).
@@ -551,7 +594,7 @@ class Arena:
         # Compact dead agent padding slots only when every brain ignores extra obs.agents slots
         # (LSTM and MLP flatten obs.agents into their input layer, so their weights depend on AGENT_NUM_VIEW_AGENTS).
         # Keep at least num_alive - 1 view slots so broadcasts/hits still reach every living neighbour identically.
-        if set(self.names) <= {"growing", "hebbian", "greedy", "forager", "still", "random"}:
+        if set(self.names) <= {"growing", "hebbian", "greedy", "forager", "hunter", "still", "random"}:
             min_view = max(
                 int(self.config.get("GROW_VIEW_AGENTS", 2)) if self.config.get("GROW_SOCIAL") else 1,
                 self.num_alive - 1,

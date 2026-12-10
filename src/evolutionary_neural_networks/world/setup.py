@@ -15,7 +15,13 @@ def brain_factories() -> dict:
     from evolutionary_neural_networks.brains.growing import GrowingBrain
     from evolutionary_neural_networks.brains.hebbian import HebbianBrain
     from evolutionary_neural_networks.brains.mlp import MLPBrain
-    from evolutionary_neural_networks.brains.reference import ForagerBrain, GreedyBrain, RandomBrain, StillBrain
+    from evolutionary_neural_networks.brains.reference import (
+        ForagerBrain,
+        GreedyBrain,
+        HunterBrain,
+        RandomBrain,
+        StillBrain,
+    )
 
     return {
         "lstm": LSTMBrain,
@@ -26,6 +32,7 @@ def brain_factories() -> dict:
         "still": StillBrain,
         "greedy": GreedyBrain,
         "forager": ForagerBrain,
+        "hunter": HunterBrain,
     }
 
 
@@ -588,7 +595,15 @@ def predator_bot_rules(world, config: dict) -> None:
     `PRED_ATTACK_RANGE`. Prey damage predators physically via JaxLife's existing `action.hit` (`HIT_STRENGTH`,
     `HIT_DISTANCE_DECAY`). A predator retreats away from prey only when accumulated hit damage drops its health under
     `PRED_RETREAT_ENERGY`, and dies (respawning after `PRED_RESPAWN_STEPS`) when health hits 0.
+
+    `PRED_BEHAVIOR` picks how a bot acts: "hunt" (the default, described above), "flee" (prey: runs from the nearest
+    living agent within `PRED_SIGHT_RANGE`, wanders otherwise, never bites), or "static" (tough food: never moves and
+    never bites; agents crack it with `hit`, and `PRED_REGEN` closes it again). Health, death, carcass food, and
+    respawn work the same in every mode. No mode adds a random draw, so the draws stay the same as in "hunt".
     """
+    behavior = str(config.get("PRED_BEHAVIOR", "hunt"))
+    if behavior not in ("hunt", "flee", "static"):
+        raise ValueError(f"unknown PRED_BEHAVIOR {behavior!r}; known: 'hunt', 'flee', 'static'")
     n_pred = int(config.get("PREDATORS", 0))
     if n_pred <= 0:
         return
@@ -686,8 +701,16 @@ def predator_bot_rules(world, config: dict) -> None:
         h_norm = jnp.maximum(jnp.hypot(nhx, nhy), 1e-5)
         nhx, nhy = nhx / h_norm, nhy / h_norm
 
-        vx = jnp.where(retreating, -ux * speed, jnp.where(chasing, ux * speed, nhx * 0.5 * speed))
-        vy = jnp.where(retreating, -uy * speed, jnp.where(chasing, uy * speed, nhy * 0.5 * speed))
+        if behavior == "flee":
+            fleeing = any_prey & (d_min <= sight_px)
+            vx = jnp.where(fleeing, -ux * speed, nhx * 0.5 * speed)
+            vy = jnp.where(fleeing, -uy * speed, nhy * 0.5 * speed)
+        elif behavior == "static":
+            vx = jnp.zeros_like(nhx)
+            vy = jnp.zeros_like(nhy)
+        else:
+            vx = jnp.where(retreating, -ux * speed, jnp.where(chasing, ux * speed, nhx * 0.5 * speed))
+            vy = jnp.where(retreating, -uy * speed, jnp.where(chasing, uy * speed, nhy * 0.5 * speed))
         next_x = (b.pos_x + jnp.where(active_now, vx, 0.0)) % world_size
         next_y = (b.pos_y + jnp.where(active_now, vy, 0.0)) % world_size
 
@@ -703,7 +726,7 @@ def predator_bot_rules(world, config: dict) -> None:
         bots_new = b.replace(alive=active_now | respawn_now, energy=energy, pos_x=pos_x, pos_y=pos_y, memory=mem)
 
         # Apply physical bite damage from active, non-retreating predators within attack range.
-        bites = active_now & chasing & (d_min <= attack_px)
+        bites = active_now & chasing & (d_min <= attack_px) & (behavior == "hunt")
         dmg_per_agent = jnp.zeros_like(a.energy).at[j_min].add(jnp.where(bites, damage, 0.0))
         a_energy = jnp.maximum(a.energy - dmg_per_agent, 0.0)
         a_alive = a.alive & (a_energy > 0.0)
