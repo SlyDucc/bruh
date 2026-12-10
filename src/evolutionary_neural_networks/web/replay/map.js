@@ -17,6 +17,9 @@ export function rgba(cssColor, alpha) {
 }
 
 // Loudness of one agent's sent vector at a step: the largest channel magnitude.
+// Heard-lines below this strength are noise, not calls.
+export const HEARD_LINE_MIN_STRENGTH = 0.1;
+
 export function loudness(vec) {
   if (!vec) return 0;
   let m = 0;
@@ -63,13 +66,15 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
 
   const scale = foodScale(replay, step);
   if (scale) {
-    const accent = cssVar("--accent");
+    // Sequential neutral-to-green ramp (--food-1..5), bucketed by value against the episode max.
+    const ramp = [1, 2, 3, 4, 5].map((i) => cssVar(`--food-${i}`));
     const { row, max } = scale;
     for (let x = 0; x < mapW; x++) {
       for (let y = 0; y < mapH; y++) {
         const v = row[x * mapH + y] || 0;
         if (v <= 0) continue;
-        ctx.fillStyle = rgba(accent, 0.08 + 0.92 * Math.min(1, v / max));
+        const bucket = Math.max(1, Math.min(5, Math.ceil((5 * v) / max)));
+        ctx.fillStyle = ramp[bucket - 1];
         ctx.fillRect(X(x), Y(y), kx + 0.5, ky + 0.5);
       }
     }
@@ -120,15 +125,24 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
       ctx.setLineDash([]);
     }
     if (replay.hearRange) {
-      ctx.strokeStyle = cssVar("--muted");
+      // Hearing circle, clipped to the map rectangle and dashed so it reads as a range, not terrain.
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.clip();
+      ctx.strokeStyle = cssVar("--line-strong");
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.setLineDash([4 * dpr, 3 * dpr]);
       ctx.beginPath();
       ctx.arc(X(selP[0]), Y(selP[1]), replay.hearRange * cell, 0, 2 * Math.PI);
       ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
     }
   }
 
-  // Calls at this step: rings expand with the step-local progress; lines go to hearers.
-  const frac = Math.max(0, Math.min(1, stepFloat - step));
+  // Calls at this step: a ring at the hearing range, opacity by loudness; lines go to hearers.
+  void stepFloat;
   const sent = replay.arrays.sent;
   const heard = replay.arrays.heard;
   for (let a = 0; a < replay.agents; a++) {
@@ -136,11 +150,12 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
     const loud = sent ? loudness(sent[step] && sent[step][a]) : 0;
     if (loud <= 0) continue;
     const hearR = replay.hearRange || Math.max(mapW, mapH) / 2;
-    const alpha = 0.15 + 0.65 * Math.min(1, loud);
+    // Ring opacity is proportional to how loud the call is; its radius is the hearing range.
+    const alpha = Math.max(0, Math.min(1, loud));
     ctx.strokeStyle = rgba(seriesColor(a), alpha);
     ctx.lineWidth = Math.max(1.5, dpr * 1.5);
     ctx.beginPath();
-    ctx.arc(X(pos[a][0]), Y(pos[a][1]), Math.max(1, frac) * hearR * cell, 0, 2 * Math.PI);
+    ctx.arc(X(pos[a][0]), Y(pos[a][1]), hearR * cell, 0, 2 * Math.PI);
     ctx.stroke();
     for (let b = 0; b < replay.agents; b++) {
       if (b === a || !pos[b] || !isAlive(b)) continue;
@@ -151,7 +166,7 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
       let strength = hv;
       if (!heard && replay.hearRange) strength = dist >= replay.hearRange ? 0 : (1 - dist / replay.hearRange) * loud;
       if (!heard && !replay.hearRange) strength = 0;
-      if (strength <= 0) continue;
+      if (strength < HEARD_LINE_MIN_STRENGTH) continue;
       ctx.strokeStyle = rgba(seriesColor(a), 0.2 + 0.6 * Math.min(1, strength));
       ctx.lineWidth = Math.max(1, dpr);
       ctx.beginPath();

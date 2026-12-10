@@ -243,6 +243,22 @@ class ReplayJobs:
         if activity is not None and activity not in ("auto", "all", "selected"):
             raise ValueError("activity must be auto, all, or selected")
         name = self.replay_name(genome_path, rank, seed)
+        # The run's own config.json args travel with the job: recording must rebuild the arena the search
+        # scored in (its benchmark, group mode, steps, and growing settings), not the genome file's meta
+        # defaults. Explicit caller choices above still win over the run args.
+        run_args: dict = {}
+        try:
+            cfg = json.loads((run_dir / "config.json").read_text())
+            if isinstance(cfg, dict) and isinstance(cfg.get("args"), dict):
+                run_args = cfg["args"]
+        except (OSError, ValueError):
+            run_args = {}
+        if benchmark is None and isinstance(run_args.get("benchmark"), str) and run_args["benchmark"]:
+            benchmark = run_args["benchmark"].split(",")[0].strip()
+        if group_mode is None and isinstance(run_args.get("group_mode"), str) and run_args["group_mode"]:
+            group_mode = run_args["group_mode"]
+        if steps is None and isinstance(run_args.get("steps"), int) and not isinstance(run_args.get("steps"), bool):
+            steps = run_args["steps"]
         self._gpu_check()
         with self._lock:
             active = next((j for j in self._jobs.values() if j["status"] in ("queued", "running")), None)
@@ -356,7 +372,7 @@ class ReplayJobs:
         file and not huge (over MAX_DATA_ELEMENTS numbers); it is node-aligned [step][agent][node] when
         the file has `node_activity` (with `meta.brain`), else the flattened [step][stored agent][leaf].
         `activity_included` in meta is False when activity was omitted. A truncated or corrupt file
-        raises ValueError. `food_eaten` is [step][agent] when present in the file.
+        raises ValueError. `food_eaten` is [step][agent] when present in the file, and `age` likewise.
         """
         path = self.file_path(run, name)
         if path.stat().st_size > 512 * 1024 * 1024:
@@ -405,6 +421,8 @@ class ReplayJobs:
             raise ValueError(f"replay file {name} is missing an array") from e
         if "food_eaten" in arrays:
             out_arrays["food_eaten"] = nested("food_eaten")
+        if "age" in arrays:
+            out_arrays["age"] = nested("age")
         act_key = (
             "node_activity" if "node_activity" in arrays else "brain_activity" if "brain_activity" in arrays else None
         )
