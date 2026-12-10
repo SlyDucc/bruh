@@ -90,7 +90,7 @@ textarea { width: 100%; resize: vertical; }
 .progress > div { height: 100%; background: var(--muted); }
 .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: var(--space-4); }
 .chart {
-  background: var(--surface); padding: var(--space-3);
+  background: var(--surface); padding: var(--space-3); min-width: 0;
 }
 .chart h4 { margin: 0 0 var(--space-1); font-size: var(--text-sm); font-weight: var(--weight-heading); }
 .legend {

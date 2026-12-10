@@ -45,17 +45,29 @@ export async function openCompare(names) {
     if (!data || state.view?.kind !== "compare") return;
     const foodLabel = mode === "relative" ? "food (relative to forager)" : "food eaten";
     const charts = [["cmp-skill", { yMin: 0, yLabel: "skill" }],
-      ["cmp-food", { yMin: 0, yLabel: foodLabel }], ...extra.map(([, id]) => [id, {}])];
+      ["cmp-food", { yMin: 0, yLabel: foodLabel }], ...extra.map(([, id, o]) => [id, o || {}])];
     // Every kind's charts get a list: a run's kind can change after the view opened (its host is then missing).
-    const all = [...charts, ...Object.values(KINDS).flatMap((k) => k.compareCharts)];
-    const acc = Object.fromEntries(all.map(([, id]) => [id, []]));
+    // charts entries are [id, opts] and compareCharts entries are [title, id], so each shape
+    // is destructured on its own; destructuring the mixed list as [, id] took opts as the key.
+    const ids = [...charts.map(([id]) => id),
+      ...Object.values(KINDS).flatMap((k) => k.compareCharts.map(([, id]) => id))];
+    const acc = Object.fromEntries(ids.map((id) => [id, []]));
+    acc.__refs = {};
     let i = 0;
     for (const { n, d, bench, rows } of data) i = kindOf(d.kind).compareSeries(n, d, bench, rows, acc, i);
     for (const [id, o] of charts) {
-      const opts = id === "cmp-skill" || id === "cmp-food" ? o : {};
+      const opts = o;
       // Relative mode scales the food chart only; skill and the extra charts stay raw.
       const series = id === "cmp-food" ? scaled(acc[id] || [], mode) : acc[id] || [];
-      setChartData(id, { series }, { link, xLabel, ...opts });
+      const seen = new Set();
+      const refLines = (acc.__refs?.[id] || []).filter((r) => {
+        const key = `${r.label}|${r.value}|${r.forager ?? ""}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }).map((r) => (mode === "relative" && id === "cmp-food" && r.forager
+        ? { value: r.value / r.forager, label: r.label } : { value: r.value, label: r.label }));
+      setChartData(id, { series, refLines }, { link, xLabel, ...opts });
     }
   };
   const draw = async () => {

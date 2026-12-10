@@ -8,7 +8,7 @@
 //     band: { name, color },                        // optional band color override (see below)
 //     markers: [x, ...],                            // x positions that get an 8 px marker
 //     link: sharedObject,                           // optional; charts sharing it sync range (and hover)
-//     yMin, yMax, height                            // optional extras, not part of the core contract
+//     yMin, yMax, height, emptyText                 // optional extras, not part of the core contract
 //   }
 //   series = [{ name, color, points: [[x, y], ...], bandPoints?: [[x, lo, hi], ...] }]
 //     color is a CSS hex value from seriesColor() in ../dom.js.
@@ -30,15 +30,43 @@ const linkPeers = new WeakMap(); // link object -> Set of chart records
 function isFiniteNum(v) {
   return typeof v === "number" && Number.isFinite(v);
 }
+function normZero(v) {
+  return Object.is(v, -0) ? 0 : v;
+}
 function fmtVal(v) {
   if (!isFiniteNum(v)) return "–";
-  if (Number.isInteger(v)) return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
-  return Number(v.toPrecision(3)).toLocaleString(undefined, { maximumFractionDigits: 3 });
+  const val = normZero(v);
+  if (Number.isInteger(val)) return val.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  return normZero(Number(val.toPrecision(3))).toLocaleString(undefined, { maximumFractionDigits: 3 });
 }
 function fmtTick(v, step) {
   if (!isFiniteNum(v)) return "";
+  const val = normZero(v);
+  const abs = Math.abs(val);
+  if (abs >= 1e6) {
+    const q = normZero(Number((val / 1e6).toPrecision(3)));
+    return `${q.toLocaleString(undefined, { maximumFractionDigits: 3 })}M`;
+  }
+  if (abs >= 1e3) {
+    const q = normZero(Number((val / 1e3).toPrecision(3)));
+    return `${q.toLocaleString(undefined, { maximumFractionDigits: 3 })}k`;
+  }
   const decimals = step > 0 ? Math.min(6, Math.max(0, -Math.floor(Math.log10(step)))) : 0;
-  return v.toLocaleString(undefined, { maximumFractionDigits: decimals });
+  return normZero(Number(val.toFixed(decimals))).toLocaleString(undefined, { maximumFractionDigits: decimals });
+}
+function niceCeil(v) {
+  // Next 1/2/5 x 10^n candidate strictly above v, leaving headroom above the top line.
+  if (!isFiniteNum(v) || v <= 0) return v;
+  const mag = 10 ** Math.floor(Math.log10(v));
+  for (const c of [1, 2, 5, 10]) if (c * mag > v * (1 + 1e-9)) return c * mag;
+  return 10 * mag;
+}
+function niceFloor(v) {
+  if (!isFiniteNum(v) || v === 0) return v;
+  if (v < 0) return -niceCeil(-v);
+  const mag = 10 ** Math.floor(Math.log10(v));
+  for (const c of [5, 2, 1]) if (c * mag < v * (1 - 1e-9)) return c * mag;
+  return (5 * mag) / 10;
 }
 function niceTicks(lo, hi, count) {
   if (!(hi > lo)) return { ticks: [lo], step: 1 };
@@ -97,11 +125,17 @@ function normalizeBandPoints(s) {
   }
   return [];
 }
+function seriesWidth(s) {
+  const raw = s?.width ?? s?.strokeWidth;
+  const n = Number(raw);
+  return raw !== undefined && raw !== null && raw !== "" && Number.isFinite(n) ? n : undefined;
+}
 function normalizeSeries(series) {
   if (!Array.isArray(series)) return [];
   return series.map((s, i) => ({
     name: String(s?.name ?? ""),
     color: typeof s?.color === "string" && s.color ? s.color : seriesColor(i),
+    width: seriesWidth(s ?? {}),
     points: (Array.isArray(s?.points) ? s.points : [])
       .map((p) => [Number(p?.[0]), p?.[1] === null || p?.[1] === undefined ? null : Number(p[1])])
       .filter((p) => Number.isFinite(p[0])),
@@ -134,6 +168,7 @@ export function createChart(host, opts = {}) {
     hiddenNames: new Set(),
     range: normalizeRange(link?.range),
     snapX: null,
+    hoverFromLink: false,
     tableMode: false,
     scale: null, // { X, Y, x0, x1, y0, y1, L, R, T, B, w, h, plotW, plotH }
     drag: null, // { startClientX, startX, curX } in data coords for start/cur
@@ -214,9 +249,34 @@ export function createChart(host, opts = {}) {
     if (link && !rangesEqual(state.range, normalizeRange(link.range))) {
       state.range = normalizeRange(link.range);
     }
-    const w = Math.max(280, Math.round(root.clientWidth || host.clientWidth || 640));
+    const w = Math.max(280, Math.round(host.clientWidth || root.clientWidth || 640));
+    const L = 58, R = 14, T = 18, B = xTitle ? 46 : 32;
+    const hasPoints = visibleSeries().some((s) => s.points.some((p) => isFiniteNum(p[1]))
+      || s.bandPoints.length);
+    if (!hasPoints) {
+      // Empty chart: no axes or grid, one muted line in a 120 px plot area.
+      const h = T + B + 120;
+      const plotW = w - L - R, plotH = 120;
+      const X = (x) => L + x * plotW;
+      const Y = (y) => T + (1 - y) * plotH;
+      state.scale = { X, Y, x0: 0, x1: 1, y0: 0, y1: 1, L, R, T, B, w, h, plotW, plotH };
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.removeAttribute("width");
+      svg.removeAttribute("height");
+      svg.hidden = state.tableMode;
+      tooltip.hidden = true;
+      svg.replaceChildren();
+      if (!state.tableMode) {
+        const mutedCol = cssVar("--muted") || "currentColor";
+        svg.appendChild(svgEl("text", {
+          x: L + 8, y: T + 20, class: "enn-chart-tick", fill: mutedCol,
+        }, opts.emptyText ?? "no data yet"));
+      }
+      renderLegend();
+      if (state.tableMode) renderTable();
+      return;
+    }
     const h = Math.max(160, Math.round(Number(opts.height) || 240));
-    const L = 58, R = 14, T = 10, B = xTitle ? 46 : 32;
     const plotW = w - L - R, plotH = h - T - B;
     const { x0, x1 } = effectiveDomain();
     let y0 = opts.yMin !== null && opts.yMin !== undefined ? Number(opts.yMin) : Infinity;
@@ -228,17 +288,27 @@ export function createChart(host, opts = {}) {
       for (const [x, y] of s.points) consider(x, y);
       for (const [x, lo, hi] of s.bandPoints) { consider(x, lo); consider(x, hi); }
     }
+    // Horizontal reference lines join the domain, so one above the data still draws.
+    for (const ref of refLines) {
+      if (ref?.orientation === "vertical" || ref?.axis === "x") continue;
+      const value = Number(ref?.value);
+      if (Number.isFinite(value)) consider(x0, value);
+    }
     if (!Number.isFinite(y0)) { y0 = 0; y1 = 1; }
     if (y1 === y0) { const pad = Math.abs(y1) * 0.1 || 1; y1 += pad; y0 -= pad; }
-    const yPad = (y1 - y0) * 0.06;
-    if (opts.yMax === undefined) y1 += yPad;
-    if (opts.yMin === undefined) y0 -= yPad;
+    // Extend unfixed ends to the next nice tick (1/2/5 x 10^n).
+    const yMinFixed = opts.yMin !== null && opts.yMin !== undefined && Number.isFinite(Number(opts.yMin));
+    const yMaxFixed = opts.yMax !== null && opts.yMax !== undefined && Number.isFinite(Number(opts.yMax));
+    if (!yMaxFixed) y1 = niceCeil(y1);
+    if (!yMinFixed) y0 = niceFloor(y0);
+    if (!(y1 > y0)) y1 = y0 + (Math.abs(y0) * 0.1 || 1);
     const X = (x) => L + ((x - x0) / (x1 - x0)) * plotW;
     const Y = (y) => T + (1 - (y - y0) / (y1 - y0)) * plotH;
     state.scale = { X, Y, x0, x1, y0, y1, L, R, T, B, w, h, plotW, plotH };
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-    svg.setAttribute("width", String(w));
-    svg.setAttribute("height", String(h));
+    svg.removeAttribute("width");
+    svg.removeAttribute("height");
+    svg.hidden = state.tableMode;
     svg.replaceChildren();
 
     const lineCol = cssVar("--line") || "currentColor";
@@ -259,25 +329,22 @@ export function createChart(host, opts = {}) {
         x: L - 6, y: y + 3, "text-anchor": "end", class: "enn-chart-tick", fill: mutedCol,
       }, fmtTick(v, yTicks.step)));
     }
-    for (const v of xTicks.ticks) {
+    xTicks.ticks.forEach((v, i) => {
       const x = X(v);
       svg.appendChild(svgEl("line", {
         x1: x, x2: x, y1: T, y2: T + plotH, class: "enn-chart-grid", stroke: lineCol, "stroke-width": 1,
       }));
       svg.appendChild(svgEl("text", {
-        x, y: T + plotH + 15, "text-anchor": "middle", class: "enn-chart-tick",
-        fill: mutedCol,
+        x, y: T + plotH + 15,
+        "text-anchor": i === xTicks.ticks.length - 1 ? "end" : "middle",
+        class: "enn-chart-tick", fill: mutedCol,
       }, fmtTick(v, xTicks.step)));
-    }
+    });
     // Axis baselines.
     svg.appendChild(svgEl("line", {
       x1: L, x2: L + plotW, y1: T + plotH, y2: T + plotH, stroke: strongCol, "stroke-width": 1,
     }));
     svg.appendChild(svgEl("line", { x1: L, x2: L, y1: T, y2: T + plotH, stroke: strongCol, "stroke-width": 1 }));
-
-    if (!state.series.length || !visibleSeries().some((s) => s.points.some((p) => isFiniteNum(p[1])))) {
-      svg.appendChild(svgEl("text", { x: L + 8, y: T + 16, class: "enn-chart-tick", fill: mutedCol }, "no data yet"));
-    }
 
     // Bands first so lines draw on top.
     for (const s of visibleSeries()) {
@@ -291,17 +358,20 @@ export function createChart(host, opts = {}) {
         "fill-opacity": BAND_OPACITY, stroke: "none",
       }));
     }
-    // Series lines: 2 px, broken at non-finite values.
-    for (const s of visibleSeries()) {
-      let d = "", pen = false;
+    // Series lines in reverse legend order (first legend entry ends on top), broken at
+    // non-finite values. A series with over 150 points in view thins to 1.25 px.
+    for (const s of [...visibleSeries()].reverse()) {
+      let d = "", pen = false, inView = 0;
       for (const [x, y] of s.points) {
         if (!isFiniteNum(y) || x < x0 || x > x1) { pen = false; continue; }
+        inView++;
         d += `${pen ? "L" : "M"}${X(x).toFixed(1)},${Y(y).toFixed(1)}`;
         pen = true;
       }
       if (d) {
+        const strokeWidth = isFiniteNum(s.width) ? s.width : (inView > 150 ? 1.25 : 2);
         svg.appendChild(svgEl("path", {
-          d, class: "enn-chart-line", fill: "none", stroke: s.color, "stroke-width": 2,
+          d, class: "enn-chart-line", fill: "none", stroke: s.color, "stroke-width": strokeWidth,
           "stroke-linejoin": "round", "stroke-linecap": "round",
         }));
       }
@@ -331,17 +401,18 @@ export function createChart(host, opts = {}) {
           x1: x, x2: x, y1: T, y2: T + plotH, class: "enn-chart-ref", stroke: strongCol,
           "stroke-width": 1, "stroke-dasharray": "3 3",
         }));
-        svg.appendChild(svgEl("text", { x: x + 4, y: T + 10, class: "enn-chart-ref-label", fill: mutedCol }, label));
+        svg.appendChild(svgEl("text", { x: x + 4, y: T - 4, class: "enn-chart-ref-label", fill: mutedCol }, label));
       } else {
-        if (value < y0 || value > y1) continue;
-        const y = Y(value);
+        // Never skipped: an out-of-domain reference sits on the nearest plot edge,
+        // with its label clamped inside the plot.
+        const y = Math.max(T, Math.min(T + plotH, Y(value)));
         svg.appendChild(svgEl("line", {
           x1: L, x2: L + plotW, y1: y, y2: y, class: "enn-chart-ref", stroke: strongCol,
           "stroke-width": 1, "stroke-dasharray": "3 3",
         }));
         svg.appendChild(svgEl("text", {
-          x: L + plotW - 4, y: y - 4, "text-anchor": "end",
-          class: "enn-chart-ref-label", fill: mutedCol,
+          x: L + plotW - 4, y: Math.max(T + 10, Math.min(T + plotH - 2, y - 4)),
+          "text-anchor": "end", class: "enn-chart-ref-label", fill: mutedCol,
         }, label));
       }
     }
@@ -385,6 +456,19 @@ export function createChart(host, opts = {}) {
     });
     svg.appendChild(rect);
   }
+  function rowWithinHalfStep(x) {
+    const xs = allX();
+    if (!xs.length || !Number.isFinite(x)) return false;
+    if (xs.length === 1) return x === xs[0];
+    const diffs = [];
+    for (let i = 1; i < xs.length; i++) if (xs[i] > xs[i - 1]) diffs.push(xs[i] - xs[i - 1]);
+    if (!diffs.length) return false;
+    diffs.sort((a, b) => a - b);
+    const step = diffs[Math.floor(diffs.length / 2)];
+    let best = Infinity;
+    for (const v of xs) best = Math.min(best, Math.abs(v - x));
+    return best <= step / 2 + 1e-9;
+  }
   function updateCrosshair() {
     const g = svg.querySelector(".enn-chart-crosshair");
     if (!g) return;
@@ -396,6 +480,20 @@ export function createChart(host, opts = {}) {
     }
     const x = state.snapX;
     if (x < sc.x0 || x > sc.x1) { g.hidden = true; tooltip.hidden = true; return; }
+    if (state.hoverFromLink) {
+      // Linked charts draw only the crosshair line: no tooltip, no snap markers.
+      // Suppress it when this chart has no row within half a step of the hover x.
+      if (!rowWithinHalfStep(x)) { g.hidden = true; tooltip.hidden = true; return; }
+      g.replaceChildren();
+      const px = sc.X(x);
+      g.appendChild(svgEl("line", {
+        x1: px, x2: px, y1: sc.T, y2: sc.T + sc.plotH, class: "enn-chart-cross-line",
+        stroke: cssVar("--line-strong") || "currentColor", "stroke-width": 1, "stroke-dasharray": "3 3",
+      }));
+      g.hidden = false;
+      tooltip.hidden = true;
+      return;
+    }
     g.replaceChildren();
     const px = sc.X(x);
     g.appendChild(svgEl("line", {
@@ -440,8 +538,10 @@ export function createChart(host, opts = {}) {
     tooltip.style.top = `${sc.T + 4}px`;
   }
   function setSnap(x, broadcast = true) {
+    const wasLinked = state.hoverFromLink;
+    state.hoverFromLink = false;
     const snapped = x === null ? null : nearestSnap(x);
-    if (snapped === state.snapX) { updateCrosshair(); return; }
+    if (snapped === state.snapX && !wasLinked) { updateCrosshair(); return; }
     state.snapX = snapped;
     updateCrosshair();
     if (broadcast && link && linkPeers.has(link)) {
@@ -457,14 +557,16 @@ export function createChart(host, opts = {}) {
       btn.type = "button";
       btn.setAttribute("aria-pressed", String(!hiddenS));
       const key = el("span", "enn-chart-legend-key");
-      key.style.borderTopColor = s.color;
-      key.style.background = s.color;
+      if (!hiddenS) {
+        key.style.borderTopColor = s.color;
+        key.style.background = s.color;
+      }
       const label = el("span", "enn-chart-legend-label", s.name);
       btn.append(key, label);
       btn.addEventListener("click", () => {
         if (state.hiddenNames.has(s.name)) state.hiddenNames.delete(s.name);
         else state.hiddenNames.add(s.name);
-        if (state.snapX !== null) state.snapX = nearestSnap(state.snapX);
+        if (state.snapX !== null && !state.hoverFromLink) state.snapX = nearestSnap(state.snapX);
         render();
       }, { signal });
       legend.appendChild(btn);
@@ -505,15 +607,19 @@ export function createChart(host, opts = {}) {
     tableBtn.setAttribute("aria-pressed", String(on));
     tableWrap.hidden = !on;
     svg.hidden = on;
-    if (on) renderTable();
-    else updateCrosshair();
+    if (on) {
+      tooltip.hidden = true;
+      const g = svg.querySelector(".enn-chart-crosshair");
+      if (g) g.hidden = true;
+      renderTable();
+    } else updateCrosshair();
   }
   tableBtn.addEventListener("click", () => setTableMode(!state.tableMode), { signal });
 
   function applyRange(rng, broadcast = true) {
     state.range = normalizeRange(rng);
     if (link) link.range = state.range ? { ...state.range } : null;
-    if (state.snapX !== null && state.range) {
+    if (state.snapX !== null && state.range && !state.hoverFromLink) {
       const snapped = nearestSnap(state.snapX);
       state.snapX = snapped;
     }
@@ -527,7 +633,8 @@ export function createChart(host, opts = {}) {
   const record = {
     applyRange: (rng) => applyRange(rng, false),
     setHover: (x) => {
-      state.snapX = x === null ? null : nearestSnap(x);
+      state.hoverFromLink = x !== null;
+      state.snapX = x === null ? null : x;
       updateCrosshair();
     },
   };
@@ -580,6 +687,12 @@ export function createChart(host, opts = {}) {
       if (xs.length) setSnap(xs[Math.floor(xs.length / 2)]);
     } else updateCrosshair();
   }, { signal });
+  const clearHoverOnLeave = (ev) => {
+    if (ev.relatedTarget && root.contains(ev.relatedTarget)) return;
+    if (state.snapX !== null) setSnap(null);
+  };
+  root.addEventListener("blur", clearHoverOnLeave, { signal });
+  root.addEventListener("focusout", clearHoverOnLeave, { signal });
   root.addEventListener("keydown", (ev) => {
     const xs = allX();
     if (!xs.length) return;
@@ -600,7 +713,7 @@ export function createChart(host, opts = {}) {
   let resizeObs = null;
   if (typeof ResizeObserver !== "undefined") {
     resizeObs = new ResizeObserver(() => render());
-    resizeObs.observe(root);
+    resizeObs.observe(host);
   }
   const onWindowResize = () => render();
   window.addEventListener("resize", onWindowResize, { signal });
@@ -620,7 +733,7 @@ export function createChart(host, opts = {}) {
       state.series = normalizeSeries(series);
       const names = new Set(state.series.map((s) => s.name));
       for (const n of [...state.hiddenNames]) if (!names.has(n)) state.hiddenNames.delete(n);
-      if (state.snapX !== null) state.snapX = nearestSnap(state.snapX);
+      if (state.snapX !== null && !state.hoverFromLink) state.snapX = nearestSnap(state.snapX);
       render();
     },
     setRange(rng) {
@@ -628,7 +741,8 @@ export function createChart(host, opts = {}) {
       applyRange(rng);
     },
     getRange() {
-      const rng = state.range ?? normalizeRange(link?.range);
+      // A linked chart follows link.range exactly, so an external reset to null reads back at once.
+      const rng = link ? normalizeRange(link.range) : state.range;
       return rng ? { ...rng } : null;
     },
     destroy() {
