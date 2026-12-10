@@ -10,12 +10,13 @@ material by name. No other material is named.
 
 One tick runs in a fixed order. First, cells burning at the start
 of the tick heat their 6 neighbors. A neighbor gains
-`burn_heat` times `HEAT_PER_TICK` degrees for each burning
-neighbor. The shipped catalog stores `burn_heat` in degrees per
-tick. Fire stores 10 and oil stores 2, so the scale is 1.0 and one
-burning fire cell adds 10 degrees to a neighbor in one tick. A
-burning cell does not heat itself by its own heat. Zero padding
-means a cell at the border has no neighbor outside the grid.
+`burn_heat[src_mat] * tick_s` degrees for each burning neighbor.
+`burn_heat` is in degrees per second and `tick_s` is in seconds,
+so the product is degrees per tick. Fire stores 400 degrees per
+second, so at the default tick_s of 0.05 one burning fire cell
+adds 20 degrees to a neighbor in one tick. A burning cell does
+not heat itself by its own heat. Zero padding means a cell at the
+border has no neighbor outside the grid.
 
 Second, a cell that is not burning, has `burn_ticks` above zero,
 touches a burning neighbor, and draws below its `flammability`
@@ -38,8 +39,6 @@ import jax.numpy as jnp
 
 from ..cells import Cells
 from ..chemistry import Chemistry
-
-HEAT_PER_TICK = 1.0
 
 # Shifted slices for the 6 neighbors of a `[x, y, z]` grid in a
 # zero-padded array. A padded cell outside the grid reads as no
@@ -68,7 +67,7 @@ def fire_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     del phase
     material = cells.material
     burning_start = cells.burn > 0
-    heat_out = jnp.where(burning_start, chem.burn_heat[material].astype(jnp.float32) * HEAT_PER_TICK, 0.0)
+    heat_out = jnp.where(burning_start, chem.burn_heat[material].astype(jnp.float32) * chem.tick_s, 0.0)
     heated_temp = cells.temp.astype(jnp.float32) + _neighbor_sum(heat_out)
 
     burning_neighbor = _neighbor_sum(burning_start.astype(jnp.float32)) > 0

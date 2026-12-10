@@ -2,13 +2,17 @@
 
 Grids are 6x6x6. Placements sit in the interior, so no case touches
 the shell except the boundary row cases. The exact diffusion case
-fills the grid with bedrock, whose catalog conductivity is 1.0, and
-recomputes the result with the same formula constants from the heat
-module. The insulated case uses a probe chemistry with every
-conductivity set to zero, because the shipped catalog has no zero
-conductivity material. The oil ignition key was picked by an
-offline probe: seed 83 draws below the oil flammability chance at
-the oil cell, and seed 0 draws above it.
+fills the grid with bedrock and recomputes the result from the
+`diffusivity` array and the scalar compile parameters of the
+chemistry. The insulated case uses a probe chemistry with every
+diffusivity set to zero, because the shipped catalog has no zero
+diffusivity material. The clamp case fills the grid with air,
+whose raw pair share is above the 1/6 cap. The halving case runs
+the same water grid for 20 ticks at tick_s 0.05 and for 40 ticks
+at tick_s 0.025 and compares the final temperatures. The oil
+ignition key was picked by an offline probe: seed 83 draws below
+the oil flammability chance at the oil cell, and seed 0 draws
+above it.
 """
 
 from pathlib import Path
@@ -20,8 +24,8 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.fire import HEAT_PER_TICK, fire_pass
-from evolutionary_neural_networks.matter.passes.heat import DIFFUSION_RATE, GEO_TEMP, SKY_TEMP, heat_pass
+from evolutionary_neural_networks.matter.passes.fire import fire_pass
+from evolutionary_neural_networks.matter.passes.heat import heat_pass
 from evolutionary_neural_networks.matter.step import run_tick
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -74,11 +78,12 @@ def _cells(
 
 
 def _expected_diffusion(cells: Cells, chem: Chemistry) -> np.ndarray:
-    """Recompute the heat formula with module constants and return float temperatures."""
+    """Recompute the heat formula from the chemistry arrays and return float temperatures."""
     temp = cells.temp.astype(jnp.float32)
-    conductivity = chem.conductivity[cells.material].astype(jnp.float32)
+    diffusivity = chem.diffusivity[cells.material].astype(jnp.float32)
+    factor = chem.heat_speedup * chem.tick_s / (chem.cell_size_m**2)
     padded_temp = jnp.pad(temp, 1, mode="edge")
-    padded_conductivity = jnp.pad(conductivity, 1, mode="edge")
+    padded_diffusivity = jnp.pad(diffusivity, 1, mode="edge")
     slices = (
         (slice(2, None), slice(1, -1), slice(1, -1)),
         (slice(None, -2), slice(1, -1), slice(1, -1)),
@@ -89,11 +94,11 @@ def _expected_diffusion(cells: Cells, chem: Chemistry) -> np.ndarray:
     )
     delta = jnp.zeros_like(temp)
     for neighbor in slices:
-        weight = jnp.clip(0.5 * (conductivity + padded_conductivity[neighbor]), 0.0, 1.0)
-        delta = delta + DIFFUSION_RATE * weight * (padded_temp[neighbor] - temp)
+        share = jnp.clip(0.5 * (diffusivity + padded_diffusivity[neighbor]) * factor, 0.0, 1.0 / 6.0)
+        delta = delta + share * (padded_temp[neighbor] - temp)
     new_temp = temp + delta
-    new_temp = new_temp.at[:, 0, :].set(GEO_TEMP)
-    new_temp = new_temp.at[:, -1, :].set(SKY_TEMP)
+    new_temp = new_temp.at[:, 0, :].set(chem.geo_temp)
+    new_temp = new_temp.at[:, -1, :].set(chem.sky_temp)
     return np.array(new_temp.astype(jnp.bfloat16), dtype=np.float32)
 
 
@@ -112,9 +117,9 @@ def test_diffusion_exact_on_bedrock_grid(chem: Chemistry) -> None:
     assert result[2, 3, 3] > 20.0
 
 
-def test_zero_conductivity_keeps_interior_temperatures(chem: Chemistry) -> None:
-    """With every conductivity at zero, interior temperatures do not move."""
-    probe = chem.replace(conductivity=jnp.zeros_like(chem.conductivity))
+def test_zero_diffusivity_keeps_interior_temperatures(chem: Chemistry) -> None:
+    """With every diffusivity at zero, interior temperatures do not move."""
+    probe = chem.replace(diffusivity=jnp.zeros_like(chem.diffusivity))
     cells = _cells(chem, temps={(3, 3, 3): 100.0}, fill="bedrock")
     out = heat_pass(cells, probe, jax.random.PRNGKey(0), 0)
     before = np.array(cells.temp, dtype=np.float32)
@@ -131,6 +136,7 @@ def test_phase_changes_at_thresholds(chem: Chemistry) -> None:
         temps={ice: 10.0, water: 150.0, steam: 0.0, rock: 500.0},
         burns={ice: 5},
         ages={ice: 7},
+        fill="water",
     )
     out = heat_pass(cells, chem, jax.random.PRNGKey(0), 0)
     material = np.array(out.material)
@@ -145,13 +151,13 @@ def test_phase_changes_at_thresholds(chem: Chemistry) -> None:
 def test_phase_thresholds_are_strict(chem: Chemistry) -> None:
     """Cells exactly at a threshold stay, and cells just past it flip.
 
-    Zero conductivity holds interior temperatures exact, so each
+    Zero diffusivity holds interior temperatures exact, so each
     cell keeps the temperature set here. Ice at exactly its
     `temp_high` (0 degrees) stays ice, and ice just above melts.
     Water at exactly its `temp_low` (0 degrees) stays water, and
     water just below freezes.
     """
-    probe = chem.replace(conductivity=jnp.zeros_like(chem.conductivity))
+    probe = chem.replace(diffusivity=jnp.zeros_like(chem.diffusivity))
     ice_at, ice_above = (1, 2, 2), (2, 2, 2)
     water_at, water_below = (3, 2, 2), (4, 2, 2)
     cells = _cells(
@@ -172,8 +178,40 @@ def test_boundary_rows_hold_geo_and_sky_temperatures(chem: Chemistry) -> None:
     cells = _cells(chem)
     out = heat_pass(cells, chem, jax.random.PRNGKey(0), 0)
     temp = np.array(out.temp, dtype=np.float32)
-    assert np.all(temp[:, 0, :] == np.float32(GEO_TEMP))
-    assert np.all(temp[:, -1, :] == np.float32(SKY_TEMP))
+    assert np.all(temp[:, 0, :] == np.float32(float(chem.geo_temp)))
+    assert np.all(temp[:, -1, :] == np.float32(float(chem.sky_temp)))
+
+
+def test_custom_geo_temp_sets_bottom_row() -> None:
+    """A chemistry compiled with geo_temp 99 puts the bottom row at 99 degrees."""
+    probe = compile_catalog(CATALOG_DIR, geo_temp=99.0)
+    cells = _cells(probe)
+    out = heat_pass(cells, probe, jax.random.PRNGKey(0), 0)
+    temp = np.array(out.temp, dtype=np.float32)
+    assert np.all(temp[:, 0, :] == np.float32(99.0))
+    assert np.all(temp[:, -1, :] == np.float32(float(probe.sky_temp)))
+
+
+def test_air_pair_share_is_clamped_to_one_sixth(chem: Chemistry) -> None:
+    """Air diffuses at the clamped 1/6 share, not at its large raw share.
+
+    The raw air pair share from the chemistry scalars is about 6.9,
+    which is above the cap. With the cap, a hot air cell next to
+    20 degree cells gains exactly 1/6 of the 80 degree gap per tick,
+    and the hot cell equilibrates in one tick.
+    """
+    air_diffusivity = float(chem.diffusivity[_id(chem, "air")])
+    raw_share = (
+        air_diffusivity * float(chem.heat_speedup) * float(chem.tick_s) / float(chem.cell_size_m) ** 2
+    )
+    assert raw_share > 1.0 / 6.0
+    hot = (3, 3, 3)
+    cells = _cells(chem, temps={hot: 100.0}, fill="air")
+    out = heat_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    result = np.array(out.temp, dtype=np.float32)
+    expected_neighbor = np.array(jnp.asarray(20.0 + 80.0 / 6.0, dtype=jnp.bfloat16), dtype=np.float32)
+    assert result[2, 3, 3] == expected_neighbor
+    assert result[hot] == np.float32(20.0)
 
 
 def test_fire_burns_down_to_burn_into(chem: Chemistry) -> None:
@@ -196,7 +234,7 @@ def test_fire_heats_neighbor_by_exact_amount(chem: Chemistry) -> None:
     cells = _cells(chem, placements={fire: "fire", rock: "rock"}, temps={fire: 100.0, rock: 20.0}, burns={fire: 20})
     out = fire_pass(cells, chem, jax.random.PRNGKey(0), 0)
     temp = np.array(out.temp, dtype=np.float32)
-    gain = np.float32(float(chem.burn_heat[_id(chem, "fire")]) * HEAT_PER_TICK)
+    gain = np.float32(float(chem.burn_heat[_id(chem, "fire")]) * float(chem.tick_s))
     assert temp[rock] == np.float32(20.0) + gain
     assert temp[fire] == np.float32(100.0)
     assert np.array(out.material)[rock] == _id(chem, "rock")
@@ -211,7 +249,8 @@ def test_oil_ignites_with_probed_key_and_keeps_full_burn(chem: Chemistry) -> Non
     assert np.array(out.material)[oil] == _id(chem, "oil")
     assert int(out.burn[oil]) == int(chem.burn_ticks[_id(chem, "oil")])
     assert int(out.burn[fire]) == 4
-    assert np.array(out.temp, dtype=np.float32)[oil] == np.float32(30.0)
+    expected_oil = np.float32(20.0) + np.float32(float(chem.burn_heat[_id(chem, "fire")]) * float(chem.tick_s))
+    assert np.array(out.temp, dtype=np.float32)[oil] == expected_oil
 
 
 def test_oil_stays_unlit_with_blocking_key(chem: Chemistry) -> None:
@@ -254,3 +293,28 @@ def test_run_tick_with_heat_and_fire_passes(chem: Chemistry) -> None:
     assert int(out.burn[fire]) == 19
     assert out.material.shape == cells.material.shape
     assert out.temp.dtype == jnp.bfloat16
+
+def test_heat_agrees_when_tick_is_halved() -> None:
+    """Twenty ticks at tick_s 0.05 and forty at tick_s 0.025 end at close temperatures.
+
+    Both runs cover the same simulated time. The explicit step
+    halves its share per tick when tick_s halves, so the coarse
+    and fine runs agree to within 1.5 degrees at the hot cell and
+    at a neighbor. The probe for this case agreed exactly after
+    the bfloat16 rounding.
+    """
+    center = (3, 3, 3)
+
+    def run(tick_s: float, ticks: int) -> np.ndarray:
+        probe = compile_catalog(CATALOG_DIR, tick_s=tick_s)
+        cells = _cells(probe, temps={center: 100.0}, fill="water")
+        for _ in range(ticks):
+            cells = heat_pass(cells, probe, jax.random.PRNGKey(0), 0)
+        return np.array(cells.temp, dtype=np.float32)
+
+    coarse = run(0.05, 20)
+    fine = run(0.025, 40)
+    assert coarse[center] < 100.0
+    assert coarse[2, 3, 3] > 20.0
+    assert abs(float(coarse[center]) - float(fine[center])) <= 1.5
+    assert abs(float(coarse[2, 3, 3]) - float(fine[2, 3, 3])) <= 1.5

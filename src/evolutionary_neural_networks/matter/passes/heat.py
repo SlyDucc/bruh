@@ -2,27 +2,39 @@
 
 This module is layer 3. It imports layers 1 and 2 only, and never
 another pass. It never names a material. Every rule reads only the
-`conductivity`, `temp_high`, `high_into`, `temp_low`, and `low_into`
-arrays of the chemistry.
+`diffusivity`, `temp_high`, `high_into`, `temp_low`, and `low_into`
+arrays of the chemistry, plus the `tick_s`, `cell_size_m`,
+`heat_speedup`, `geo_temp`, and `sky_temp` scalars.
 
 Diffusion is explicit and static. Work happens in float32 from the
 bfloat16 temperature field. Each cell takes a share of the
 temperature gap to each of its 6 neighbors. The share for one
-neighbor is `DIFFUSION_RATE` times a weight. The weight is half the
-sum of the two conductivities, clamped to [0, 1]. The rate is 0.15,
-so the total share over 6 neighbors is at most 6 * 0.15 * 1 = 0.9,
-which is below 1 and keeps the explicit step stable. Neighbors come
-from shifted slices of edge-padded arrays. Edge padding copies the
-cell value at the border, so the temperature gap to a padded
-neighbor is zero and no heat crosses the side faces.
+neighbor is the pair coefficient
 
-After diffusion, the bottom row `y = 0` is set to `GEO_TEMP` and the
-top row `y = Y - 1` is set to `SKY_TEMP`. The bottom row is the
-geothermal source. The top row is the sky. Interior cells next to
-these rows diffuse from them on the next tick. The side faces keep
-the no-flux rule from edge padding. These boundary temperatures are
-pass parameters, not material properties, so this pass names no
-material for them.
+`clamp(0.5 * (diffusivity_i + diffusivity_j) * heat_speedup *
+tick_s / cell_size_m^2, 0, 1/6)`.
+
+`diffusivity` is in m^2/s, `tick_s` is in seconds, and
+`cell_size_m` is in meters, so the product before the clamp is
+dimensionless. The `heat_speedup` scalar is a dimensionless game
+speed (default 400000). Water has diffusivity about 1.4e-7 m^2/s,
+so at tick_s 0.05 and cell size 0.25 m the share is about 0.046.
+The clamp caps each pair share at 1/6, so the total share over
+6 neighbors stays below 1 and the explicit step stays stable
+even for materials with a large diffusivity, such as air.
+Neighbors come from shifted slices of edge-padded arrays. Edge
+padding copies the cell value at the border, so the temperature
+gap to a padded neighbor is zero and no heat crosses the side
+faces.
+
+After diffusion, the bottom row `y = 0` is set to `geo_temp` and
+the top row `y = Y - 1` is set to `sky_temp`. The bottom row is
+the geothermal source (default 30 degrees). The top row is the
+sky (default 20 degrees). Interior cells next to these rows
+diffuse from them on the next tick. The side faces keep the
+no-flux rule from edge padding. These boundary temperatures are
+compile parameters, not material properties, so this pass names
+no material for them.
 
 Phase changes read the temperature after diffusion and after the
 boundary rows are set. The thresholds are strict. A cell above
@@ -40,13 +52,9 @@ import jax.numpy as jnp
 from ..cells import Cells
 from ..chemistry import Chemistry
 
-DIFFUSION_RATE = 0.15
-GEO_TEMP = 1200.0
-SKY_TEMP = 20.0
-
 # Shifted slice pairs for the 6 neighbors of a `[x, y, z]` grid in an
 # edge-padded array. Each pair reads the same neighbor cell from the
-# padded temperature array and from the padded conductivity array.
+# padded temperature array and from the padded diffusivity array.
 _NEIGHBOR_SLICES = (
     (slice(2, None), slice(1, -1), slice(1, -1)),
     (slice(None, -2), slice(1, -1), slice(1, -1)),
@@ -55,6 +63,10 @@ _NEIGHBOR_SLICES = (
     (slice(1, -1), slice(1, -1), slice(2, None)),
     (slice(1, -1), slice(1, -1), slice(None, -2)),
 )
+
+# Per-pair stability cap. Six neighbors at the cap give a total
+# share of 1, so no cell gives away more heat than it holds.
+_MAX_PAIR_SHARE = 1.0 / 6.0
 
 
 def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
@@ -67,18 +79,21 @@ def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     """
     del key, phase
     temp = cells.temp.astype(jnp.float32)
-    conductivity = chem.conductivity[cells.material].astype(jnp.float32)
+    diffusivity = chem.diffusivity[cells.material].astype(jnp.float32)
+    # Dimensionless factor from the compile scalars. The scalars stay
+    # as arrays here, so the pass also works under `jax.jit`.
+    factor = chem.heat_speedup * chem.tick_s / (chem.cell_size_m**2)
     padded_temp = jnp.pad(temp, 1, mode="edge")
-    padded_conductivity = jnp.pad(conductivity, 1, mode="edge")
+    padded_diffusivity = jnp.pad(diffusivity, 1, mode="edge")
     delta = jnp.zeros_like(temp)
     for neighbor in _NEIGHBOR_SLICES:
         neighbor_temp = padded_temp[neighbor]
-        neighbor_conductivity = padded_conductivity[neighbor]
-        weight = jnp.clip(0.5 * (conductivity + neighbor_conductivity), 0.0, 1.0)
-        delta = delta + DIFFUSION_RATE * weight * (neighbor_temp - temp)
+        neighbor_diffusivity = padded_diffusivity[neighbor]
+        share = jnp.clip(0.5 * (diffusivity + neighbor_diffusivity) * factor, 0.0, _MAX_PAIR_SHARE)
+        delta = delta + share * (neighbor_temp - temp)
     new_temp = temp + delta
-    new_temp = new_temp.at[:, 0, :].set(GEO_TEMP)
-    new_temp = new_temp.at[:, -1, :].set(SKY_TEMP)
+    new_temp = new_temp.at[:, 0, :].set(chem.geo_temp)
+    new_temp = new_temp.at[:, -1, :].set(chem.sky_temp)
 
     material = cells.material
     do_high = (new_temp > chem.temp_high[material]) & (chem.high_into[material] >= 0)
