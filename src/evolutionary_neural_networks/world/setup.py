@@ -396,6 +396,8 @@ def sensory_range_rules(agent, config: dict) -> None:
       `GROW_SOCIAL`, `VISION_RANGE > 0`, `SCOUT_VISION_RANGE > 0`, `ASYM_CUE_POLARITY`, or `HEAR_RANGE > 0` is active.
     - `HEAR_RANGE` (H > 0): attenuates neighbour broadcast `self_message` and `message_other` delivery linearly
       to 0 at `H * CELL_SIZE`, and lets an agent detect the direction of an active call beyond `VISION_RANGE`.
+    - `MUTE_MESSAGES`: every received message reads 0 (neighbour `self_message`, the neighbour-row and own-row
+      `other_message` copies, bot program columns, and the `message_other` act/delivery diff). shapes unchanged.
     """
     import dataclasses
 
@@ -492,6 +494,10 @@ def sensory_range_rules(agent, config: dict) -> None:
             bots = bots.at[:, 0].set(jnp.where(b_seen, bots_raw[:, 0], jnp.log(1e-4)))
             bots = bots.at[:, 1].set(jnp.where(b_seen, b_dx[b_idxs], 0.0))
             bots = bots.at[:, 2].set(jnp.where(b_seen, b_dy[b_idxs], 0.0))
+            if mute:
+                # Bot columns 3+ (memory, then program) leak agent messages: JaxLife act writes message_other
+                # into the nearest bot's program. Zero them under MUTE (mail 075).
+                bots = bots.at[:, 3:].set(0.0)
             # Keep infos synced so agent.act's hit targets the nearest active predator (0 damage to dead bots).
             eff_diffs = jnp.where(
                 b_active[:, None],
@@ -499,6 +505,8 @@ def sensory_range_rules(agent, config: dict) -> None:
                 jnp.full((n_bots, 2), 1e4, jnp.float32),
             )
             infos = {**infos, "bot_idxs": b_idxs, "bot_diffs": eff_diffs}
+        if mute and bots.shape[0] > 0 and bots.ndim == 2:
+            bots = bots.at[:, 3:].set(0.0)
         self_obs = obs.self
         if mute:
             # The own-observation copy of received messages is the other delivery path; zero it as well.
@@ -524,18 +532,24 @@ def sensory_range_rules(agent, config: dict) -> None:
                 atten = jnp.zeros_like(atten)
             a = diff.agent_states
             a = a.replace(other_message=a.other_message * atten[:, None])
-            return diff.replace(agent_states=a), hidden, reproduce, action, energy_cost, eat_gain
+            diff = diff.replace(agent_states=a)
+            if mute:
+                # No message_other writes into bot programs either (mail 075 bot-program leak).
+                diff = diff.replace(bot_states=diff.bot_states.replace(program=jnp.zeros_like(diff.bot_states.program)))
+            return diff, hidden, reproduce, action, energy_cost, eat_gain
 
         agent.act = act_with_hear_range
 
 
 def audible_rules(agent, config: dict) -> None:
-    """Wraps agent.act for AUDIBLE_ACTIONS worlds: eating puts a fixed pulse on message channel 0.
+    """Wraps agent.act for AUDIBLE_ACTIONS worlds: eating adds a fixed pulse on message channel 0 (mails 075/078).
 
-    The pulse is a world rule, not a brain output. After the step, the eater's `self_message[0]` is the
-    configured pulse value if it ate real food this step, and 0 otherwise, so neighbours hear the eater
-    for exactly the eating steps through the normal message observation. The fast arena step applies the
-    same rule (`fast_food_arena_step`); a test holds the two paths equal.
+    Additive semantics: the pulse is added to the brain's own channel-0 delta (`delta += pulse` before the
+    world's tanh), never overwriting it, so a brain keeps channel 0 for signalling and an eating brain makes
+    the sound stronger (ADR 0011). The world applies tanh to messages after the step, which clips the channel
+    to (-1, 1); the fast arena step applies the same addition before its tanh (`fast_food_arena_step`).
+    The pulse is a world rule and charges no `MESSAGE_COST`; only the agent's own `action.message_other`
+    pays that cost, in JaxLife's act cost and in the fast step alike.
     `eat_gain` here is after the cue-poison rule, so a poison bite (no real gain) makes no pulse.
     """
     pulse = float(config.get("AUDIBLE_PULSE", 1.0))
@@ -543,10 +557,10 @@ def audible_rules(agent, config: dict) -> None:
 
     def act_audible(own_state, own_idx, world_state):
         diff, hidden, reproduce, action, energy_cost, eat_gain = act(own_state, own_idx, world_state)
-        target = jnp.where(own_state.alive & (eat_gain > 1e-6), pulse, 0.0)
-        # The diff holds deltas, and the world adds them to the old message. Set the delta for channel 0 on target.
+        add = jnp.where(own_state.alive & (eat_gain > 1e-6), pulse, 0.0)
+        # The diff holds deltas and the world adds them to the old message: add the pulse to the brain delta.
         a = diff.agent_states
-        a = a.replace(self_message=a.self_message.at[own_idx, 0].set(target - own_state.self_message[0]))
+        a = a.replace(self_message=a.self_message.at[own_idx, 0].add(add))
         return diff.replace(agent_states=a), hidden, reproduce, action, energy_cost, eat_gain
 
     agent.act = act_audible
@@ -989,6 +1003,12 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
                 raw_om = jnp.zeros_like(raw_om)
             other_msg_delta = jnp.where(alive, raw_om, 0.0)
             self_msg_delta = jnp.where(alive, action.self_message, 0.0)
+            if audible_actions:
+                # Additive pulse (mails 075/078): added to the brain delta before the step tanh below, so the
+                # brain's own channel-0 message survives eating. No MESSAGE_COST: the cost term above charges
+                # only action.message_other.
+                pulse_add = jnp.where(alive & (real_eat > 1e-6), audible_pulse, 0.0)
+                self_msg_delta = self_msg_delta.at[0].add(pulse_add)
         else:
             other_msg_delta = None
             self_msg_delta = None
@@ -1028,7 +1048,6 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             new_slot,
             carry_t_de,
             carry_t_dcue,
-            jnp.where(alive & (real_eat > 1e-6), audible_pulse, 0.0) if audible_actions else None,
         )
 
     def step_fast(ws, active_genomes):
@@ -1055,7 +1074,6 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             new_slot_k,
             carry_t_de_k,
             carry_t_dcue_k,
-            pulse_k,
         ) = jax.vmap(one_agent, in_axes=(0, 0, 0, None))(states_k, active_genomes, idxs_k, ws)
 
         # Scatter only the k scalar food bites (and optional carry pickup/drop) onto terrain.
@@ -1090,10 +1108,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
         else:
             self_msg = a.self_message
             other_msg = a.other_message
-        if audible_actions:
-            # Same rule as `audible_rules` on the slow path: the diff lands channel 0 on the pulse, then the
-            # world applies tanh to messages, so here the post-tanh value is tanh(pulse) (0 when not eating).
-            self_msg = self_msg.at[:k, 0].set(jnp.tanh(pulse_k))
+        # (The audible pulse is already folded into sm_delta_k above, before this tanh; see one_agent.)
         a_new = a.replace(
             alive=alive,
             energy=energy,

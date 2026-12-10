@@ -377,6 +377,13 @@ class OracleBrain(HunterBrain):
     observation, so evolved brains in the same world cannot see them. A caller that steps the world itself
     (as `experiments/oracle_gate.py` does) sets them from the world state before each step; unset facts are
     a no-op and the policy degrades to `HunterBrain`. Positions are `[x, y]` in world units.
+
+    Facts are per agent: `privileged_patch` and `privileged_bot` may be one `[x, y]` point or an `(K, 2)`
+    array of candidates, and the brain heads for the candidate nearest its own position. The optional
+    `privileged_knowers` `(N, 2)` positions with `privileged_knower_mask` `(N,)` gate a fact to receivers
+    inside `HEAR_RANGE` of a knower (the causal oracle arm, mail 078); with no knowers set every agent is
+    eligible (the god arm, fact from step 0, an upper bound no message can beat). `privileged_bot_mask`
+    marks which bot candidates are live.
     """
 
     def __init__(self, config: dict):
@@ -385,6 +392,48 @@ class OracleBrain(HunterBrain):
         self.privileged_target = None
         self.privileged_bot = None
         self.privileged_polarity = None
+        self.privileged_knowers = None
+        self.privileged_knower_mask = None
+        self.privileged_bot_mask = None
+
+    def clear_privileged(self) -> None:
+        self.privileged_patch = None
+        self.privileged_target = None
+        self.privileged_bot = None
+        self.privileged_polarity = None
+        self.privileged_knowers = None
+        self.privileged_knower_mask = None
+        self.privileged_bot_mask = None
+
+    def _near_knower(self, px, py):
+        """True when this agent may use the fact: no knower gate set, or a masked knower is in hear range."""
+        if self.privileged_knowers is None:
+            return jnp.asarray(True)
+        knowers = jnp.atleast_2d(jnp.asarray(self.privileged_knowers, jnp.float32))
+        cell = float(self.config["CELL_SIZE"])
+        world_size = float(self.config["MAP_SIZE"]) * cell
+        half = 0.5 * world_size
+        hear_cfg = float(self.config.get("HEAR_RANGE", 0.0))
+        hear = hear_cfg * cell if hear_cfg > 0 else jnp.inf
+        dx = (knowers[:, 0] - px + half) % world_size - half
+        dy = (knowers[:, 1] - py + half) % world_size - half
+        near = jnp.hypot(dx, dy) <= hear
+        if self.privileged_knower_mask is None:
+            return jnp.any(near)
+        return jnp.any(near & jnp.asarray(self.privileged_knower_mask, bool))
+
+    def _nearest(self, candidates, px, py, mask=None):
+        """The candidate nearest (toroidally) to (px, py). `candidates` is (K, 2)."""
+        cand = jnp.asarray(candidates, jnp.float32)
+        cell = float(self.config["CELL_SIZE"])
+        world_size = float(self.config["MAP_SIZE"]) * cell
+        half = 0.5 * world_size
+        dx = (cand[:, 0] - px + half) % world_size - half
+        dy = (cand[:, 1] - py + half) % world_size - half
+        dist2 = dx * dx + dy * dy
+        if mask is not None:
+            dist2 = jnp.where(jnp.asarray(mask, bool), dist2, jnp.inf)
+        return cand[jnp.argmin(dist2)]
 
     def _move_toward(self, action, target_xy, px, py):
         cell = float(self.config["CELL_SIZE"])
@@ -395,9 +444,15 @@ class OracleBrain(HunterBrain):
         return action.replace(x_move=jnp.clip(dx / 2.0, -1.0, 1.0), y_move=jnp.clip(dy / 2.0, -1.0, 1.0))
 
     def apply(self, params, carry, obs):
+        px, py = obs.self[2], obs.self[3]
+        eligible = self._near_knower(px, py)
+        # Polarity (taste-v1, mail 075): run the forager with the true cue guess for eligible agents, so at
+        # polarity -1 it targets Type B cells instead of parking on poison with the inherited +1 guess.
+        if self.privileged_polarity is not None and self.config.get("FOOD_CUES") and isinstance(carry, dict):
+            pol = jnp.asarray(self.privileged_polarity, jnp.float32)
+            carry = {**carry, "cue": jnp.where(eligible, pol, carry.get("cue", jnp.asarray(1.0, jnp.float32)))}
         action, new_carry = super().apply(params, carry, obs)
         r, cell = self.config["TERRAIN_VIEW_RANGE"], self.config["CELL_SIZE"]
-        px, py = obs.self[2], obs.self[3]
         food = food_grid(obs, self.config)
         # Episode polarity (taste-v1): eat only the good cue, and walk to visible good food.
         if self.privileged_polarity is not None and self.config.get("FOOD_CUES"):
@@ -408,23 +463,24 @@ class OracleBrain(HunterBrain):
             dy_g, dx_g = jnp.meshgrid(offsets, offsets, indexing="ij")
             score = jnp.where(good, food / (1.0 + 0.8 * jnp.hypot(dx_g, dy_g)), -1.0)
             best = jnp.argmax(score)
-            has_good = score.reshape(-1)[best] > 0
+            has_good = (score.reshape(-1)[best] > 0) & eligible
             tx, ty = dx_g.reshape(-1)[best], dy_g.reshape(-1)[best]
             target_x = (jnp.floor(px / cell) + tx + 0.5) * cell
             target_y = (jnp.floor(py / cell) + ty + 0.5) * cell
-            chase = action.replace(
-                x_move=jnp.where(has_good, jnp.clip((target_x - px) / 2.0, -1.0, 1.0), action.x_move),
-                y_move=jnp.where(has_good, jnp.clip((target_y - py) / 2.0, -1.0, 1.0), action.y_move),
-            )
-            eat = jnp.where(
+            chase_x = jnp.where(has_good, jnp.clip((target_x - px) / 2.0, -1.0, 1.0), action.x_move)
+            chase_y = jnp.where(has_good, jnp.clip((target_y - py) / 2.0, -1.0, 1.0), action.y_move)
+            eat_oracle = jnp.where(
                 cgrid[r, r] * pol > 0.0, 1.0, jnp.where(cgrid[r, r] * pol < 0.0, 0.0, action.eat.astype(jnp.float32))
             )
-            action = chase.replace(eat=eat)
+            eat = jnp.where(eligible, eat_oracle, action.eat.astype(jnp.float32))
+            action = action.replace(x_move=chase_x, y_move=chase_y, eat=eat)
         # Patch position (recruit-v1) or a known target sector (memory-v1): head there when nothing is in view.
-        target = self.privileged_patch if self.privileged_patch is not None else self.privileged_target
-        if target is not None:
+        raw_target = self.privileged_patch if self.privileged_patch is not None else self.privileged_target
+        if raw_target is not None:
+            cand = jnp.asarray(raw_target, jnp.float32)
+            target = self._nearest(cand, px, py) if cand.ndim == 2 else cand
             moved = self._move_toward(action, target, px, py)
-            go = jnp.max(food) <= 0.5
+            go = (jnp.max(food) <= 0.5) & eligible
             action = action.replace(
                 x_move=jnp.where(go, moved.x_move, action.x_move),
                 y_move=jnp.where(go, moved.y_move, action.y_move),
@@ -433,5 +489,14 @@ class OracleBrain(HunterBrain):
         if self.privileged_bot is not None and int(self.config.get("PREDATORS", 0)) > 0 and obs.bots.shape[0] > 0:
             b0 = obs.bots[0]
             bot_seen = jnp.maximum(jnp.exp(b0[0]) - 1e-4, 0.0) > 1e-3
-            action = jnp.where(bot_seen, action, self._move_toward(action, self.privileged_bot, px, py))
+            cand = jnp.asarray(self.privileged_bot, jnp.float32)
+            target = self._nearest(cand, px, py, self.privileged_bot_mask) if cand.ndim == 2 else cand
+            moved = self._move_toward(action, target, px, py)
+            go = (~bot_seen) & eligible
+            if self.privileged_bot_mask is not None:
+                go = go & jnp.any(jnp.asarray(self.privileged_bot_mask, bool))
+            action = action.replace(
+                x_move=jnp.where(go, moved.x_move, action.x_move),
+                y_move=jnp.where(go, moved.y_move, action.y_move),
+            )
         return action, new_carry

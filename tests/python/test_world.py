@@ -755,9 +755,154 @@ def test_audible_actions_pulse_fast_slow_equal() -> None:
     np.testing.assert_allclose(
         np.asarray(slow_on.agent_states.energy), np.asarray(fast_on.agent_states.energy), rtol=1e-5
     )
-    assert float(np.asarray(slow_on.agent_states.self_message)[0, 0]) == pytest.approx(float(np.tanh(1.0)))
+    # Additive pulse (mails 075/078): each eating step adds 1.0 to the channel-0 delta before tanh.
+    expected = float(np.tanh(1.0 + float(np.tanh(1.0))))
+    assert float(np.asarray(slow_on.agent_states.self_message)[0, 0]) == pytest.approx(expected)
     slow_off, fast_off = run(False)
     assert np.all(np.asarray(slow_off.agent_states.self_message) == 0)
     np.testing.assert_allclose(
         np.asarray(slow_off.agent_states.energy), np.asarray(fast_off.agent_states.energy), rtol=1e-5
     )
+
+
+def test_audible_pulse_is_additive_free_and_poison_makes_none() -> None:
+    """Mails 075/078: pulse adds to the brain channel-0 delta, charges no MESSAGE_COST; poison makes none."""
+    from types import SimpleNamespace
+
+    import jax.numpy as jnp
+
+    from evolutionary_neural_networks.world.setup import audible_rules
+
+    def wrapped_act(brain_ch0: float, eat_gain: float, alive: bool = True):
+        agent = SimpleNamespace()
+
+        def act(own_state, own_idx, world_state):
+            diff_agents = SimpleNamespace(self_message=jnp.zeros((2, 16), jnp.float32).at[1, 0].set(brain_ch0))
+            diff = SimpleNamespace(agent_states=diff_agents)
+            return diff, {}, 0.0, None, 0.3, jnp.asarray(eat_gain, jnp.float32)
+
+        agent.act = act
+        audible_rules(agent, {"AUDIBLE_ACTIONS": True, "AUDIBLE_PULSE": 1.0})
+        own = SimpleNamespace(alive=alive, self_message=jnp.zeros((16,), jnp.float32).at[0].set(0.1))
+        diff, _, _, _, energy_cost, _ = agent.act(own, 1, None)
+        return float(diff.agent_states.self_message[1, 0]), float(energy_cost)
+
+    delta, cost = wrapped_act(0.5, eat_gain=2.0)
+    assert delta == pytest.approx(1.5)  # brain 0.5 survives, pulse 1.0 added on top
+    assert cost == pytest.approx(0.3)  # pulse alone charges no MESSAGE_COST (only message_other pays)
+    delta_poison, _ = wrapped_act(0.5, eat_gain=0.0)  # poison bite: real eat_gain 0 after the cue rule
+    assert delta_poison == pytest.approx(0.5)
+    delta_dead, _ = wrapped_act(0.5, eat_gain=2.0, alive=False)
+    assert delta_dead == pytest.approx(0.5)
+
+
+def test_mute_with_audible_on_still_delivers_zero_received() -> None:
+    """Mail 078: with MUTE_MESSAGES and AUDIBLE_ACTIONS both on, received messages still read 0."""
+    from evolutionary_neural_networks.brains.actions import food_world_actions
+    from evolutionary_neural_networks.world.setup import build_world
+
+    config = _social_config(MUTE_MESSAGES=True, AUDIBLE_ACTIONS=True)
+    world = build_world(
+        config,
+        food=True,
+        shares={"forager": 1.0},
+        allowed_actions=food_world_actions(config, allow_reproduce=False),
+    )
+    ws = world.initialize(jax.random.PRNGKey(0))
+    a = ws.agent_states
+    alive = jnp.arange(16) < 2
+    px = a.pos_x.at[0].set(4.5 * 8).at[1].set(12.5 * 8)
+    py = a.pos_y.at[0].set(4.5 * 8).at[1].set(12.5 * 8)
+    a = a.replace(alive=alive, pos_x=px, pos_y=py, self_message=a.self_message.at[0, 0].set(0.9))
+    ws = ws.replace(agent_states=a)
+    obs, _ = world.agent.collect_obs(jax.tree.map(lambda x: x[1], a), 1, ws)
+    self_off = 4 + 11 + 8
+    other_off = self_off + 16
+    agents = np.asarray(obs.agents)
+    assert np.all(agents[:, self_off:other_off] == 0)
+    assert np.all(agents[:, other_off:] == 0)
+    assert np.all(np.asarray(obs.self)[other_off:] == 0)
+
+
+def test_mute_zeroes_bot_program_columns() -> None:
+    """Mail 075: under MUTE the bot program columns (3+) read 0; without mute they pass through."""
+
+    from evolutionary_neural_networks.brains.actions import food_world_actions
+    from evolutionary_neural_networks.world.setup import build_world
+
+    def probe(mute: bool):
+        config = _social_config(
+            MUTE_MESSAGES=mute, PREDATORS=1, NUM_BOTS=1, BOT_STEP_RATIO=1, AGENT_NUM_VIEW_BOTS=1, PRED_BEHAVIOR="static"
+        )
+        world = build_world(
+            config,
+            food=True,
+            shares={"forager": 1.0},
+            allowed_actions=food_world_actions(config, allow_reproduce=False),
+        )
+        ws = world.initialize(jax.random.PRNGKey(0))
+        a = ws.agent_states
+        alive = jnp.arange(16) < 2
+        px = a.pos_x.at[0].set(4.5 * 8)
+        py = a.pos_y.at[0].set(4.5 * 8)
+        a = a.replace(alive=alive, pos_x=px, pos_y=py)
+        bots = ws.bot_states.replace(
+            pos_x=ws.bot_states.pos_x.at[0].set(4.5 * 8),
+            pos_y=ws.bot_states.pos_y.at[0].set(4.5 * 8),
+            energy=ws.bot_states.energy.at[0].set(24.0),
+            program=jnp.full_like(ws.bot_states.program, 0.7),
+            memory=jnp.full_like(ws.bot_states.memory, 0.3),
+        )
+        ws = ws.replace(agent_states=a, bot_states=bots)
+        obs, _ = world.agent.collect_obs(jax.tree.map(lambda x: x[0], a), 0, ws)
+        return np.asarray(obs.bots)
+
+    muted = probe(True)
+    assert muted.shape[0] > 0 and np.all(muted[:, 3:] == 0)
+    live = probe(False)
+    assert np.abs(live[:, 3:]).max() > 0  # control: program/memory columns visible without mute
+
+
+def test_audible_pulse_on_food_not_poison_integration() -> None:
+    """One slow step: eating good food pulses channel 0; a poison bite (lethal taste world) does not."""
+    from evolutionary_neural_networks.brains.actions import food_world_actions
+    from evolutionary_neural_networks.world.setup import build_world
+
+    def run(polarity: float, gain: float) -> float:
+        config = _social_config(AUDIBLE_ACTIONS=True, FOOD_CUES=True, FOOD_CUE_RANDOM=False, FOOD_POISON_RATIO=2.0)
+        world = build_world(
+            config,
+            food=True,
+            shares={"forager": 1.0},
+            allowed_actions=food_world_actions(config, allow_reproduce=False),
+        )
+        carry = world.agent.network.initialize_carry(jax.random.PRNGKey(0), (config["HSIZE"],))
+        tmpl = world.agent.network.init(jax.random.PRNGKey(0), carry, _dummy_obs(world, config))
+        genome = {"type": jnp.int32(0), "params": tmpl["params"]}
+        ws = world.initialize(jax.random.PRNGKey(0))
+        a = ws.agent_states
+        alive = jnp.arange(16) < 2
+        a = a.replace(
+            alive=alive,
+            pos_x=a.pos_x.at[0].set(4.5 * 8),
+            pos_y=a.pos_y.at[0].set(4.5 * 8),
+            energy=jnp.where(alive, 64.0, 0.0),
+        )
+        terrain = ws.terrain.replace(
+            energy_amt=jnp.zeros_like(ws.terrain.energy_amt).at[4, 4].set(32.0),
+            energy_gain=jnp.zeros_like(ws.terrain.energy_gain).at[4, 4].set(gain),
+        )
+        base = ws.base_terrain.replace(bits=ws.base_terrain.bits.at[2, 0].set(polarity))
+        gp = jax.tree.map(lambda x: jnp.broadcast_to(x, (16, *jnp.shape(x))), genome)
+        ws = ws.replace(agent_states=a.replace(genome_params=gp), terrain=terrain, base_terrain=base, t=jnp.int32(ws.t))
+        ws2, _ = world.step(ws, None)
+        return float(np.asarray(ws2.agent_states.self_message)[0, 0])
+
+    assert run(polarity=1.0, gain=1.0) == pytest.approx(float(np.tanh(1.0)))  # Type A good: eats, pulses
+    assert run(polarity=-1.0, gain=1.0) == pytest.approx(0.0)  # Type A poison: bite makes no pulse
+
+
+def _dummy_obs(world, config):
+    from world.structs import AgentObservation  # JaxLife
+
+    return AgentObservation.dummy_obs(config)

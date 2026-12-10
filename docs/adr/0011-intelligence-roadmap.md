@@ -171,7 +171,7 @@ Compute estimates use a vast.ai 5080 (`$0.25` per GPU hour) after Step 1 cuts ru
 - **Hypothesis:** Fast list brains, behavioral archives, working memory, and shared social encoders clear the sender-receiver valley. Paired with ADR 0010's oracle gate and audible actions (help #1 in ADR 0010), displaced signaling evolves reliably.
 - **Experiment:** Reorder ADR 0010 by payoff-to-compute ratio:
   1. Run `forager-oracle` against `forager-mute` and build `MUTE_MESSAGES` first (already in Week 1).
-  2. Run `nut-v1` -> `hunt-v1` (from `arena/hunt-and-nut`) and **`taste-v1`** (ADR 0010 Level 5, moved ahead of Levels 2 and 3). `taste-v1` is config-only, uses 2 agents with lethal poison (`FOOD_POISON_RATIO = 2.0`), pairs with the plastic retina, and starts with audible eating.
+  2. Run `nut-v1` -> `hunt-v1` (from `arena/hunt-and-nut`) and **`taste-v1`** (ADR 0010 Level 5, moved ahead of Levels 2 and 3). `taste-v1` is config-only, uses 2 agents with lethal poison (`FOOD_POISON_RATIO = 2.0`), pairs with the plastic retina, and each run sets audible eating explicitly (off unless `AUDIBLE_ACTIONS` is on).
   3. Run **`lookout-v1`** (Level 3, only after `memory-v1` passes) and **`vocab-v1`** (Level 4).
   4. Run **`where-what-v1`** (Level 7, with held-out `(where, what)` composition pairs) and **mixed groups** (Level 8).
   5. Demote **`relay-v1`** (Level 2) until after `lookout-v1`, or shrink it to `6` agents on `48` by `48`. Eight agents on `64` by `64` triple GPU cost, and chained relaying is harder than 1-hop displaced calls.
@@ -263,7 +263,7 @@ Every code change goes on its own branch and pull request, leaving `arena/hunt-a
 | Days 5–7 | `es/lexicase-qd` | Add epsilon-lexicase to `MultiArenaSearch`, behavioral archive reserve to `select_elites`, and per-genome `log_mut_std`. Run fresh `revmix` (2 seeds) and `pred-v2` (2 seeds) against controls. | `8.0` h | Fresh `revmix` solves both reversals without staging; `pred-v2` breaks `0.0` kills or gains `>= 15%`. |
 | Days 8–9 | `bench/intelligence-profile` | Add `memory-v1`, `cache-v1`, and `experiments/eval_intelligence_profile.py` (6-arena held-out battery + knockouts). Run oracle gates and 2-seed baselines. | `4.0` h | Oracle beats `ForagerBrain` `>= 1.8` times; baseline profile table recorded. |
 | Days 10–12 | `brain/timescales-td-ticks` | Add per-neuron plasticity rates, `GROW_TD_VALUE` (`td_off`), and `GROW_SUBSTEPS = 2` (all off by default). Run 2-seed ablations on `memory-v1`, `cache-v1`, and `revmix`. | `9.5` h | `>= 25%` gain over baseline on `memory-v1` and `cache-v1`; `>= 20%` knockout drop. |
-| Days 13–14 | `exp/taste-and-nut` | Run `taste-v1` (lethal poison, plastic retina, audible eating; 2 seeds + `-ctrl` + `-mute`) and `nut-v1` (2 seeds + controls) on the upgraded engine. Score all runs on `eval_intelligence_profile.py`. | `5.0` h | First repeatable displaced-signal check (`> 15%` `msg_shuffled` drop on 2 seeds) and Week-2 go/no-go review. |
+| Days 13–14 | `exp/taste-and-nut` | Run `taste-v1` (lethal poison, plastic retina, audible eating set per run; 2 seeds + `-ctrl` + `-mute`) and `nut-v1` (2 seeds + controls) on the upgraded engine. Score all runs on `eval_intelligence_profile.py`. | `5.0` h | First repeatable displaced-signal check (`> 15%` `msg_shuffled` drop on 2 seeds) and Week-2 go/no-go review. |
 
 **Week-2 go/no-go rule:** Move to `lookout-v1` only if `memory-v1` passes.
 If `taste-v1` passes and `memory-v1` passes, start Step 5 (3-channel retina and shared per-neighbour encoder) and `lookout-v1` in Week 3.
@@ -271,15 +271,31 @@ If `memory-v1` or `cache-v1` stalls, diagnose with trace audits before adding ha
 
 ## G1 gate, as built
 
-The gate flags default to off. `MUTE_MESSAGES` zeroes received messages in the observation. It zeroes the caller message before the detection test. A muted caller outside vision gives no position. `AUDIBLE_ACTIONS` sets message channel 0 to a fixed pulse while an agent eats. The slow step and the fast step apply the same rule.
+The gate flags default to off. `MUTE_MESSAGES` zeroes received messages in the observation. It zeroes the caller message before the detection test. A muted caller outside vision gives no position. Under `MUTE_MESSAGES` the bot program columns also read zero. The slow predator path writes no `message_other` into a bot program.
 
-A test holds the two steps equal with each flag on and off.
+Each run sets `AUDIBLE_ACTIONS` explicitly. It adds a fixed pulse to message channel 0 while an agent eats. The pulse adds to the brain's own channel-0 delta before the world applies `tanh`. It never overwrites the brain message, and the world `tanh` clips the channel to the (-1, 1) bounds. A brain keeps channel 0 for signalling and an eating brain makes the sound stronger.
+
+The pulse charges no `MESSAGE_COST`. Only the agent's own `message_other` pays that cost.
+
+A poison bite makes no pulse, because the gain after the cue rule is zero. The slow step and the fast step apply the same rule.
+
+A test holds the two steps equal with each flag on and off. The parity test uses a messaging brain, not the forager.
 
 The `taste-v1` arena has 2 agents and lethal poison at ratio 2.0. Each agent tastes a cell to learn the safe colour. No agent receives the polarity in its observation. The solo control is `taste-v1-ctrl`.
 
-The `oracle` reference policy holds private facts on the policy object only. The gate caller sets the patch position, the cue polarity, or the nearest prey before each step. Evolved brains never receive these facts. The `cache` policy picks up food in plenty and eats carried food in famine. The gate script `experiments/oracle_gate.py` accepts any benchmark name.
+The `oracle` reference policy holds private facts on the policy object only. The gate sets facts from the world state inside the jitted step. It clears the facts after each step. Evolved brains never receive these facts. Facts are per agent. The brain heads for its own nearest patch or prey.
 
-It prints food and kills for the oracle, mute, and reactive arms. For `nut-*` and `hunt-*` it prints a coordinated group, an uncoordinated group, and a solo agent.
+It never uses a target picked for agent 0.
+
+At taste polarity -1 the oracle runs its forager core with the true cue guess. It walks to the good cue instead of parking on poison. The `cache` policy picks up food in plenty and eats carried food in famine. The gate script `experiments/oracle_gate.py` accepts any benchmark name. `--seeds N` is a count, as in `experiments/hunt_reference.py`. `--seed-list` takes explicit seeds.
+
+It prints food and kills for two oracle arms, the mute arm, and the reactive arm. The god arm knows its fact from step 0. That fact beats any message, so the god arm never gates the verdict. `--oracle-delay` holds back even the god fact for some steps. The causal arm unlocks a fact only after a living agent could learn it. Receivers must sit inside `HEAR_RANGE` of such an agent.
+
+Taste polarity unlocks after a living agent takes its first bite, food or poison. A recruit patch unlocks after a living agent sees the patch. A patch jump resets the unlock. Memory, cache, and prey facts keep causal equal to god.
+
+The causal arm gates the verdict. Communication arenas need 1.5 times mute. Cognitive arenas need 1.8 times reactive.
+
+For `nut-*` and `hunt-*` it prints a coordinated oracle group, an uncoordinated forager group that never hunts, and a solo hunter. The scout slot in a recruit arena uses its wider vision for the patch unlock.
 
 ## Alternatives considered
 

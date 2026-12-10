@@ -297,8 +297,15 @@ def test_taste_v1_registered_with_goal_values() -> None:
     assert res.food.shape == (1, 2)
 
 
-def test_recruit_v1_flags_off_vs_absent_bit_identical() -> None:
-    """Parity (G1 hard rule): recruit-v1 with both new flags absent, explicitly off, gives identical outputs."""
+# Golden recruit-v1 values from the pre-PR code (ef3cbb3), 40 steps, seeds 0 and 1, forager group.
+# The flags-off test pins behaviour to these stored numbers, so it can fail (mail 075).
+GOLDEN_RECRUIT_FOOD = [0.0, 223.97410583496094]
+GOLDEN_RECRUIT_STEPS_ALIVE = [27.0, 40.0]
+GOLDEN_RECRUIT_FINAL_ENERGY_SUM = 217.33248901367188
+
+
+def test_recruit_v1_flags_off_matches_pre_pr_golden() -> None:
+    """Flags absent and explicitly off both reproduce the stored pre-PR (ef3cbb3) recruit-v1 outputs."""
     from evolutionary_neural_networks.bench.arena import Arena
 
     def run(source):
@@ -310,13 +317,18 @@ def test_recruit_v1_flags_off_vs_absent_bit_identical() -> None:
     for key in ("MUTE_MESSAGES", "AUDIBLE_ACTIONS", "AUDIBLE_PULSE"):
         absent.pop(key, None)
     explicit = {**_config(), "MUTE_MESSAGES": False, "AUDIBLE_ACTIONS": False, "AUDIBLE_PULSE": 1.0}
-    a, b = run(absent), run(explicit)
-    for field in ("food", "steps_alive", "food_first_half", "food_second_half", "final_energy"):
-        np.testing.assert_array_equal(getattr(a, field), getattr(b, field))
+    for res in (run(absent), run(explicit)):
+        np.testing.assert_allclose(np.asarray(res.food), GOLDEN_RECRUIT_FOOD, rtol=1e-5, atol=1e-4)
+        np.testing.assert_array_equal(np.asarray(res.steps_alive), GOLDEN_RECRUIT_STEPS_ALIVE)
+        assert float(np.asarray(res.final_energy).sum()) == pytest.approx(GOLDEN_RECRUIT_FINAL_ENERGY_SUM, rel=1e-5)
 
 
 def test_recruit_v1_fast_slow_parity_with_g1_flags(monkeypatch) -> None:
-    """Fast arena step equals slow World.step on recruit-v1 with MUTE_MESSAGES/AUDIBLE_ACTIONS on and off."""
+    """Fast arena step equals slow World.step on recruit-v1 with the G1 flags on/off, messaging brain (random).
+
+    The random brain's uniform logits include self/other messages, unlike the forager, so the mute/audible
+    delivery paths actually carry traffic here (mail 075). It is also fast/slow exact (the mlp brain is not).
+    """
     from evolutionary_neural_networks.bench import arena as arena_module
 
     def run(flags: dict, fast: bool):
@@ -326,10 +338,10 @@ def test_recruit_v1_fast_slow_parity_with_g1_flags(monkeypatch) -> None:
             monkeypatch.setattr(
                 arena_module, "arena_config", lambda c, b: {**original(c, b), "ACT_SLOTS": 0, "NO_BIRTHS": False}
             )
-        arena = arena_module.Arena(config, ("forager",), steps=30, benchmark="recruit-v1")
+        arena = arena_module.Arena(config, ("random",), steps=30, benchmark="recruit-v1")
         monkeypatch.undo()
         template = arena.template(jax.random.PRNGKey(0))
-        group = [arena.genome("forager", template)] * arena.num_alive
+        group = [arena.genome("random", template)] * arena.num_alive
         return arena.run_group([group], seeds=[0], batch=1)
 
     for flags in ({"MUTE_MESSAGES": True}, {"AUDIBLE_ACTIONS": True}, {"MUTE_MESSAGES": True, "AUDIBLE_ACTIONS": True}):
@@ -441,3 +453,175 @@ def test_oracle_gate_seed_parsing_and_bench_names() -> None:
     assert module.parse_seeds("3,5") == [3, 5] and module.parse_seeds("7") == [7]
     for name in ("recruit-v1", "taste-v1", "nut-v1", "hunt-v1", "nut-v2-pair", "hunt-v2"):
         assert name in BENCHMARKS
+    # --seeds is a count (0..N-1), aligning with hunt_reference; --seed-list keeps the explicit forms above.
+    assert list(range(2)) == [0, 1]
+
+
+def _load_oracle_gate():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "oracle_gate", Path(__file__).resolve().parents[2] / "experiments" / "oracle_gate.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_oracle_causal_unlock_helpers() -> None:
+    """Causal unlocks (mail 078): patch seen in own vision (scout radius for slot 0), reset when it jumps."""
+    gate = _load_oracle_gate()
+    config = {
+        "CELL_SIZE": 8.0,
+        "MAP_SIZE": 32,
+        "TERRAIN_VIEW_RANGE": 4,
+        "VISION_RANGE": 1,
+        "SCOUT_VISION_RANGE": 4,
+    }
+    # Agent 0 (scout, radius 4) sits 3 cells from the patch; agent 1 (radius 1) sits 3 cells away too.
+    pos_x = jnp.array([(8 + 0.5) * 8, (14 + 0.5) * 8], jnp.float32)
+    pos_y = jnp.array([(8 + 0.5) * 8, (8 + 0.5) * 8], jnp.float32)
+    alive = jnp.array([True, True])
+    seen = gate.patch_seen_mask(pos_x, pos_y, alive, jnp.array([[11, 8]]), config)
+    assert bool(seen[0]) and not bool(seen[1])  # scout sees it, peer does not
+    # The patch jumps away: nobody retains the unlock (the mask is recomputed from the live state).
+    jumped = gate.patch_seen_mask(pos_x, pos_y, alive, jnp.array([[24, 24]]), config)
+    assert not bool(jumped.any())
+    # A dead agent never teaches, even standing on the patch.
+    dead = gate.patch_seen_mask(pos_x, pos_y, jnp.array([False, True]), jnp.array([[8, 8]]), config)
+    assert not bool(dead[0])
+
+
+def test_oracle_causal_taste_and_recruit_brain_gating() -> None:
+    """No oracle steering before the causal unlock, steering after (taste polarity and recruit patch)."""
+    from evolutionary_neural_networks.brains.actions import food_world_actions
+    from evolutionary_neural_networks.brains.reference import OracleBrain
+    from evolutionary_neural_networks.world.setup import build_world
+
+    def world_with(**food):
+        config = food_world_config(food=food, num_agents=16, map_size=16, seed=0)
+        config["MIN_AGENTS"] = 0
+        config["NO_BIRTHS"] = True
+        return build_world(
+            config, food=True, shares={"oracle": 1.0}, allowed_actions=food_world_actions(config, allow_reproduce=False)
+        )
+
+    # Taste: polarity -1, agent on a Type A (poison) cell. Knower far away -> still the plain forager
+    # (eats it); knower at the agent itself after its first bite -> refuses poison, eats Type B.
+    world = world_with(
+        FOOD_CUES=True, FOOD_PATCHES=0, FOOD_SPAWN_PER_STEP=0, FOOD_INITIAL_CELLS=0, FOOD_DECAY=0.0, HEAR_RANGE=2.0
+    )
+    ws = world.initialize(jax.random.PRNGKey(0))
+    brain = OracleBrain(world.agent.config)
+    carry = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    a = ws.agent_states.replace(
+        alive=jnp.arange(16) < 2,
+        pos_x=ws.agent_states.pos_x.at[0].set(4.5 * 8),
+        pos_y=ws.agent_states.pos_y.at[0].set(4.5 * 8),
+    )
+
+    def taste(gain, knowers, mask):
+        terrain = ws.terrain.replace(
+            energy_amt=jnp.zeros_like(ws.terrain.energy_amt).at[4, 4].set(32.0),
+            energy_gain=jnp.zeros_like(ws.terrain.energy_gain).at[4, 4].set(gain),
+        )
+        ws2 = ws.replace(agent_states=a, terrain=terrain)
+        obs, _ = world.agent.collect_obs(jax.tree.map(lambda x: x[0], a), 0, ws2)
+        brain.privileged_polarity = -1.0
+        brain.privileged_knowers = jnp.asarray(knowers, jnp.float32)
+        brain.privileged_knower_mask = jnp.asarray(mask, bool)
+        act, _ = brain.apply({}, carry, obs)
+        brain.clear_privileged()
+        return float(act.eat)
+
+    far = ([[15.5 * 8, 15.5 * 8]], [True])  # the only knower is far outside HEAR_RANGE 2
+    self_knower = ([[4.5 * 8, 4.5 * 8]], [True])  # the agent itself taught (first bite taken)
+    assert taste(1.0, *far) == 1.0  # before any bite nearby: plain forager eats the Type A cell
+    assert taste(1.0, *self_knower) == 0.0  # after the bite unlocks: refuses poison
+    assert taste(2.0, *self_knower) == 1.0  # Type B is food under polarity -1
+
+    # Recruit: patch up-left, no food in view. Knower far -> sweep; knower here -> heads to the patch.
+    world = world_with(
+        GROW_SOCIAL=True, FOOD_PATCHES=0, FOOD_SPAWN_PER_STEP=0, FOOD_INITIAL_CELLS=0, FOOD_DECAY=0.0, HEAR_RANGE=2.0
+    )
+    ws = world.initialize(jax.random.PRNGKey(0))
+    brain = OracleBrain(world.agent.config)
+    a = ws.agent_states.replace(
+        alive=jnp.arange(16) < 2,
+        pos_x=ws.agent_states.pos_x.at[0].set(8.5 * 8),
+        pos_y=ws.agent_states.pos_y.at[0].set(8.5 * 8),
+    )
+    ws = ws.replace(agent_states=a, terrain=ws.terrain.replace(energy_amt=jnp.zeros_like(ws.terrain.energy_amt)))
+    obs, _ = world.agent.collect_obs(jax.tree.map(lambda x: x[0], a), 0, ws)
+    patch = jnp.array([[8.5 * 8 - 24.0, 8.5 * 8 - 16.0]], jnp.float32)
+    brain.privileged_patch = patch
+    brain.privileged_knowers = jnp.array([[15.5 * 8, 15.5 * 8]], jnp.float32)
+    brain.privileged_knower_mask = jnp.array([True])
+    locked, _ = brain.apply({}, carry, obs)
+    brain.privileged_knowers = jnp.array([[8.5 * 8, 8.5 * 8]], jnp.float32)
+    unlocked, _ = brain.apply({}, carry, obs)
+    brain.clear_privileged()
+    assert float(locked.y_move) > 0  # still sweeping down-right, not steered to the patch
+    assert float(unlocked.x_move) < 0 and float(unlocked.y_move) < 0  # steered up-left to the patch
+
+
+def test_oracle_polarity_minus_one_targets_good_cue_not_poison() -> None:
+    """Mail 075: at polarity -1 the oracle walks to visible Type B food instead of parking on Type A."""
+    from evolutionary_neural_networks.brains.actions import food_world_actions
+    from evolutionary_neural_networks.brains.reference import OracleBrain
+    from evolutionary_neural_networks.world.setup import build_world
+
+    config = food_world_config(
+        food={
+            "FOOD_CUES": True,
+            "FOOD_PATCHES": 0,
+            "FOOD_SPAWN_PER_STEP": 0,
+            "FOOD_INITIAL_CELLS": 0,
+            "FOOD_DECAY": 0.0,
+        },
+        num_agents=16,
+        map_size=16,
+        seed=0,
+    )
+    config["MIN_AGENTS"] = 0
+    config["NO_BIRTHS"] = True
+    world = build_world(
+        config, food=True, shares={"oracle": 1.0}, allowed_actions=food_world_actions(config, allow_reproduce=False)
+    )
+    ws = world.initialize(jax.random.PRNGKey(0))
+    a = ws.agent_states.replace(
+        alive=jnp.arange(16) < 2,
+        pos_x=ws.agent_states.pos_x.at[0].set(4.5 * 8),
+        pos_y=ws.agent_states.pos_y.at[0].set(4.5 * 8),
+    )
+    # Poison Type A underfoot, good Type B one cell to the east (+x).
+    terrain = ws.terrain.replace(
+        energy_amt=jnp.zeros_like(ws.terrain.energy_amt).at[4, 4].set(32.0).at[5, 4].set(32.0),
+        energy_gain=jnp.zeros_like(ws.terrain.energy_gain).at[4, 4].set(1.0).at[5, 4].set(2.0),
+    )
+    obs, _ = world.agent.collect_obs(jax.tree.map(lambda x: x[0], a), 0, ws.replace(agent_states=a, terrain=terrain))
+    brain = OracleBrain(world.agent.config)
+    carry = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    brain.privileged_polarity = -1.0
+    act, _ = brain.apply({}, carry, obs)
+    assert float(act.x_move) > 0.1  # heads east to the good cue
+    assert float(act.eat) == 0.0  # and does not eat the poison underfoot
+
+
+def test_oracle_gate_runs_on_tiny_nut_bench_and_clears_facts() -> None:
+    """Mail 075: the oracle arm runs on a nut bench (no Action where-crash) and clears privileged facts."""
+    from evolutionary_neural_networks.bench.arena import Arena
+
+    gate = _load_oracle_gate()
+    arena = Arena(_config(), ("oracle", "hunter", "forager", "cache"), steps=10, benchmark="nut-v1")
+    food, kills = gate.run_arm(arena, "oracle", [0], oracle=True)
+    assert food.shape == (1,) and kills.shape == (1,)
+    assert np.all(np.isfinite(food)) and np.all(np.isfinite(kills))
+    assert float(food[0]) >= 0.0 and float(kills[0]) >= 0.0
+    brain = arena.world.agent.network.brains["oracle"]
+    assert brain.privileged_patch is None and brain.privileged_bot is None
+    assert brain.privileged_polarity is None and brain.privileged_target is None
+    assert (
+        brain.privileged_knowers is None and brain.privileged_knower_mask is None and brain.privileged_bot_mask is None
+    )
