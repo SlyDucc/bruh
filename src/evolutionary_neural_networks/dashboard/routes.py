@@ -174,12 +174,24 @@ _REPLAYS_LOCK = threading.Lock()
 
 
 def _replays(server) -> ReplayJobs:
-    """The run's replay job manager, made on first use (the dashboard __main__ passes one in)."""
-    if getattr(server, "replays", None) is None:
+    """The run's replay job manager, made on first use (the dashboard __main__ passes one in).
+
+    server.py keeps ReplayJobs on replay_jobs and the branch manager on replays; a bare
+    namespace (tests) may have neither, so creation is lazy and thread-safe.
+    """
+    jobs = getattr(server, "replay_jobs", None)
+    if jobs is None and isinstance(getattr(server, "replays", None), ReplayJobs):
+        jobs = server.replays
+        server.replay_jobs = jobs
+    if jobs is None:
         with _REPLAYS_LOCK:
-            if getattr(server, "replays", None) is None:
-                server.replays = ReplayJobs(server.project, server.runs.root)
-    return server.replays
+            jobs = getattr(server, "replay_jobs", None)
+            if jobs is None:
+                jobs = ReplayJobs(server.project, server.runs.root)
+                server.replay_jobs = jobs
+                if getattr(server, "replays", None) is None:
+                    server.replays = jobs
+    return jobs
 
 
 def _run_replays(server, params, query, body):
