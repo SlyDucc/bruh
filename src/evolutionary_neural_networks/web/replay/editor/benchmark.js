@@ -155,6 +155,25 @@ export function benchmarksFromPageData() {
   return [];
 }
 
+// The run's own benchmark name from a run detail, or "" when unknown. The canonical spelling is
+// detail.config.args.benchmark (the one the ES run view reads); a comma list yields its first
+// entry, and a bare string argument is taken as the name itself.
+export function runBenchmarkOf(detail) {
+  if (typeof detail === "string") return detail.split(",")[0].trim();
+  const candidates = [
+    detail?.config?.args?.benchmark,
+    detail?.config?.benchmark,
+    detail?.benchmark,
+    detail?.args?.benchmark,
+    detail?.meta?.benchmark,
+  ];
+  for (const value of candidates) {
+    if (Array.isArray(value) && value.length) return runBenchmarkOf(String(value[0]));
+    if (typeof value === "string" && value.trim()) return value.split(",")[0].trim();
+  }
+  return "";
+}
+
 // The map terrain hash a run detail provides, under any of the spellings the backend may use.
 // Returns "" when the run is not on a map benchmark (or carries no hash).
 export function mapHashOf(detail) {
@@ -195,6 +214,26 @@ function el(tag, className, text) {
 // after a save with committed === false a warning line under the button names the bench/maps files
 // to git add, with the paths as code elements.
 export function mountSaveAsBenchmark(container, opts = {}) {
+  // Idempotent mount: a review build mounted the editor (and this panel) twice. When the
+  // container already holds a panel, hand back its elements instead of adding a second one.
+  const existingPanel = container.querySelector?.(".benchmark-panel");
+  if (existingPanel) {
+    const existingWarning = existingPanel.querySelector(".benchmark-uncommitted");
+    return {
+      panel: existingPanel,
+      nameInput: existingPanel.querySelector("input"),
+      baseSelect: existingPanel.querySelector("select"),
+      rulesText: existingPanel.querySelector(".benchmark-rules-table"),
+      rulesBox: existingPanel.querySelector(".benchmark-rules-table"),
+      refreshRules: () => {},
+      badge: existingPanel.querySelector(".benchmark-saved"),
+      warning: existingWarning,
+      uncommitted: existingWarning,
+      error: existingPanel.querySelector(".benchmark-error"),
+      saveButton: existingPanel.querySelector("button"),
+      setBenchmarks: () => {},
+    };
+  }
   const prefix = opts.idPrefix || "mapBench";
   const rulesNow = () => (typeof opts.rules === "function" ? opts.rules() : opts.rules);
   const baseRulesNow = () =>
@@ -208,9 +247,15 @@ export function mountSaveAsBenchmark(container, opts = {}) {
 
   const baseSelect = document.createElement("select");
   baseSelect.id = `${prefix}-base`;
+  // Base preselect (blocker: a recruit-v1 run showed coop-v1, the first choice): default to the
+  // run's own benchmark, from an explicit base/runBenchmark opt, else the run detail passed in
+  // opts.detail, else the page detail. The first choice is the fallback only when the run
+  // benchmark is unknown or not a plain benchmark (a map:* name cannot be a base).
+  const defaultBase = runBenchmarkOf(opts.base || opts.runBenchmark || opts.detail || state?.view?.detail);
   const setBenchmarks = (list) => {
     const names = plainBenchmarks(list ?? opts.benchmarks ?? benchmarksFromPageData());
-    const wanted = opts.base || baseSelect.value;
+    const current = baseSelect.value;
+    const wanted = current && names.includes(current) ? current : defaultBase;
     baseSelect.replaceChildren();
     for (const name of names) {
       const option = document.createElement("option");
@@ -219,6 +264,8 @@ export function mountSaveAsBenchmark(container, opts = {}) {
       baseSelect.append(option);
     }
     if (wanted && names.includes(String(wanted))) baseSelect.value = String(wanted);
+    else if (names.length) baseSelect.value = names[0];
+    updateSaveEnabled();
   };
 
   const rulesBox = el("div", "kv benchmark-rules-table");
@@ -248,12 +295,30 @@ export function mountSaveAsBenchmark(container, opts = {}) {
     warning.append(el("code", "", paths.npz), document.createTextNode(" "), el("code", "", paths.json));
     warning.hidden = false;
   };
-  const error = el("p", "muted");
+  const error = el("p", "muted benchmark-error");
   error.id = `${prefix}-error`;
   error.hidden = true;
 
   const saveButton = el("button", "primary", "Save as benchmark");
   saveButton.type = "button";
+  // Save gating (blocker: Save was enabled before anything was set; "hills" is only a placeholder).
+  // Enabled only when the name is non-empty, a base is selected, and any configured terrain source
+  // resolves to a value. Terrain source follows the existing panel logic in benchmarkRequest: the
+  // request sends source_map and terrain only when set, and the backend accepts either one, so a
+  // configured source (a value or a function, like opts.rules) must resolve; with no source opt
+  // configured, name and base alone gate the button.
+  const resolveSourceOpt = (value) => (typeof value === "function" ? value() : value);
+  const hasTerrainSource = () => {
+    const sourceMap = resolveSourceOpt(opts.sourceMap);
+    const terrain = resolveSourceOpt(opts.terrain);
+    if (sourceMap === undefined && terrain === undefined) return true;
+    const present = (v) => v !== undefined && v !== null && v !== "";
+    return present(sourceMap) || present(terrain);
+  };
+  const updateSaveEnabled = () => {
+    const valid = nameInput.value.trim() !== "" && baseSelect.value !== "" && hasTerrainSource();
+    saveButton.disabled = !valid;
+  };
   saveButton.onclick = async () => {
     badge.hidden = true;
     warning.hidden = true;
@@ -266,8 +331,8 @@ export function mountSaveAsBenchmark(container, opts = {}) {
       const result = await saveAsBenchmark(nameInput.value, {
         base: baseSelect.value,
         rules: rulesNow(),
-        sourceMap: opts.sourceMap,
-        terrain: opts.terrain,
+        sourceMap: resolveSourceOpt(opts.sourceMap),
+        terrain: resolveSourceOpt(opts.terrain),
       }, apiFn);
       if (result && result.committed === false && result.benchmark) {
         showUncommitted(String(result.benchmark));
@@ -280,7 +345,7 @@ export function mountSaveAsBenchmark(container, opts = {}) {
       error.textContent = e.message;
       error.hidden = false;
     } finally {
-      saveButton.disabled = false;
+      updateSaveEnabled();
     }
   };
 
@@ -304,9 +369,15 @@ export function mountSaveAsBenchmark(container, opts = {}) {
   row.append(saveButton);
   panel.append(el("div", "group-title", "Save as benchmark"), fields, rulesField, row, badge, warning, error);
   container.append(panel);
-  baseSelect.onchange = () => refreshRules();
+  nameInput.addEventListener("input", updateSaveEnabled);
+  baseSelect.addEventListener("input", updateSaveEnabled);
+  baseSelect.addEventListener("change", () => {
+    refreshRules();
+    updateSaveEnabled();
+  });
   setBenchmarks(opts.benchmarks);
   refreshRules();
+  updateSaveEnabled();
   return {
     panel, nameInput, baseSelect, rulesText: rulesBox, rulesBox, refreshRules,
     badge, warning, uncommitted: warning, error, saveButton, setBenchmarks,

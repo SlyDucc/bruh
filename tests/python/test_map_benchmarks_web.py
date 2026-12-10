@@ -119,7 +119,7 @@ def test_editor_mount_mounts_save_as_benchmark() -> None:
     # Finding 2: the product editor mount (mount.js) mounts the panel into the editor panel area,
     # with benchmarks from the schema in page state or the caller's passthrough options.
     mount = _read("replay/editor/mount.js")
-    assert 'import { benchmarksFromPageData, mountSaveAsBenchmark } from "./benchmark.js";' in mount
+    assert 'import { benchmarksFromPageData, mountSaveAsBenchmark, runBenchmarkOf } from "./benchmark.js";' in mount
     assert "mountSaveAsBenchmark(container, {" in mount
     assert 'querySelector?.(".editor-panel")' in mount
     assert "benchmarksFromPageData()" in mount
@@ -149,6 +149,48 @@ def test_panel_css_fits_narrow_width() -> None:
     css = _read("css/dashboard.css")
     assert ".benchmark-panel { min-width: 0; }" in css
     assert ".benchmark-panel input, .benchmark-panel select { width: 100%; min-width: 0; }" in css
+
+
+def test_save_as_benchmark_preselects_run_benchmark() -> None:
+    # Blocker 1 (re-review at 6fa691f): on a recruit-v1 run the Base select showed coop-v1, the first
+    # choice. The panel now defaults to the run's own benchmark (detail.config.args.benchmark, passed
+    # in from the editor mount) and falls back to the first choice only when that is unknown.
+    panel = _read("replay/editor/benchmark.js")
+    assert "export function runBenchmarkOf" in panel
+    assert "detail?.config?.args?.benchmark" in panel
+    assert "const defaultBase = runBenchmarkOf(opts.base || opts.runBenchmark || opts.detail" in panel
+    assert "else if (names.length) baseSelect.value = names[0];" in panel
+    mount = _read("replay/editor/mount.js")
+    assert "runBenchmarkOf(internals.detail)" in mount
+    assert "runBenchmark: benchOpts.runBenchmark ?? runBenchmark," in mount
+    assert "detail: benchOpts.detail ?? internals.detail," in mount
+    assert "base: benchOpts.base ?? internals.benchmarkBase ?? (runBenchmark || undefined)," in mount
+
+
+def test_save_as_benchmark_save_disabled_until_valid() -> None:
+    # Blocker 2: Save was enabled before anything was set ("hills" is only a placeholder). It stays
+    # disabled until the name is non-empty, a base is selected, and any configured terrain source
+    # resolves (the existing benchmarkRequest logic sends source_map/terrain only when set).
+    panel = _read("replay/editor/benchmark.js")
+    assert 'nameInput.value.trim() !== ""' in panel
+    assert 'baseSelect.value !== ""' in panel
+    assert "hasTerrainSource()" in panel
+    assert "saveButton.disabled = !valid" in panel
+    assert "saveButton.disabled = false" not in panel
+    assert 'nameInput.addEventListener("input", updateSaveEnabled)' in panel
+    assert 'baseSelect.addEventListener("change"' in panel
+    assert "updateSaveEnabled();" in panel
+
+
+def test_save_as_benchmark_panel_mount_is_idempotent() -> None:
+    # Blocker 3 (inherits the PR7 double editor): the 390 px re-review shot shows the whole panel
+    # twice. Both mount layers skip when a panel is already present in the host or container.
+    panel = _read("replay/editor/benchmark.js")
+    assert 'container.querySelector?.(".benchmark-panel")' in panel
+    assert "existingPanel" in panel
+    mount = _read("replay/editor/mount.js")
+    assert 'sharedHost.querySelector(".benchmark-panel")' in mount
+    assert "const sharedHost = els.editorHost || panelHost;" in mount
 
 
 def _git(project: pathlib.Path, *args: str) -> None:

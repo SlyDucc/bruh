@@ -22,7 +22,7 @@
 import { api } from "../../api.js";
 import { createEditor } from "./editor.js";
 import { createSlice2Tools } from "./tools2.js";
-import { benchmarksFromPageData, mountSaveAsBenchmark } from "./benchmark.js";
+import { benchmarksFromPageData, mountSaveAsBenchmark, runBenchmarkOf } from "./benchmark.js";
 
 // True when an arrays object holds nested data rows, not shape numbers ([steps, agents] lists).
 function hasNestedArrays(arrays) {
@@ -132,8 +132,14 @@ export function mountReplayEditor(internals) {
   const benchOpts = internals.benchmarkOptions || internals.saveAsBenchmark || {};
   const fromSchema = benchmarksFromPageData();
   const benchmarks = fromSchema.length ? fromSchema : (benchOpts.benchmarks ?? internals.benchmarks);
+  // Base preselect: the run's own benchmark (detail.config.args.benchmark), so a recruit-v1 run
+  // does not default to the first choice (coop-v1). The replay meta is the fallback spelling.
+  const runBenchmark = runBenchmarkOf(internals.detail) || runBenchmarkOf(ctx?.replay?.meta);
   const panelHost = editor.element?.querySelector?.(".editor-panel") || editor.element;
-  if (panelHost) {
+  // Idempotent panel mount (inherits the PR7 double-editor blocker): when the shared editor host
+  // already holds a benchmark panel, skip instead of mounting a second Save as benchmark form.
+  const sharedHost = els.editorHost || panelHost;
+  if (panelHost && sharedHost && !sharedHost.querySelector(".benchmark-panel")) {
     const container = document.createElement("div");
     container.className = "benchmark-panel-host";
     panelHost.append(container);
@@ -145,7 +151,9 @@ export function mountReplayEditor(internals) {
       rules: benchOpts.rules ?? internals.rules,
       baseRules: benchOpts.baseRules ?? internals.baseRules,
       name: benchOpts.name ?? internals.benchmarkName,
-      base: benchOpts.base ?? internals.benchmarkBase,
+      base: benchOpts.base ?? internals.benchmarkBase ?? (runBenchmark || undefined),
+      runBenchmark: benchOpts.runBenchmark ?? runBenchmark,
+      detail: benchOpts.detail ?? internals.detail,
       onSaved: benchOpts.onSaved ?? internals.onBenchmarkSaved,
     });
   }  return editor;
