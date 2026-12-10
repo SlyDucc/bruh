@@ -2,11 +2,13 @@
 # Run a batch of commands on the cheapest rented RTX 5080 on vast.ai, then destroy the box.
 #
 # Usage: scripts/vast_batch.sh BATCH_FILE [--max-dph 0.25] [--max-hours 2] [--budget 5] [--disk 25]
-#                              [--ledger .mailbox/BUDGET.md] [--dry-run]
+#                              [--ledger .mailbox/BUDGET.md] [--with PATH]... [--dry-run]
 #
 # BATCH_FILE: one shell command per line (blank lines and lines starting with # are skipped). Each command runs
 # in ~/enn on the box, in its own tmux session, at the same time as the others. Each gets
 # XLA_PYTHON_CLIENT_MEM_FRACTION = 0.9 / (number of commands). Write outputs under runs/.
+#
+# --with PATH adds a file or folder (for example a run folder to score, or an untracked script) to the upload.
 #
 # Cost guards:
 # - Picks the cheapest verified 5080 with reliability >= 0.97 and price <= --max-dph ($/h, all costs included).
@@ -21,6 +23,7 @@ cd "$root"
 batch="${1:?usage: scripts/vast_batch.sh BATCH_FILE [options]}"
 shift
 max_dph=0.25 max_hours=2 budget=5 disk=25 ledger=".mailbox/BUDGET.md" dry_run=0 poll=120
+extra=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --max-dph) max_dph="$2"; shift 2 ;;
@@ -28,6 +31,7 @@ while [[ $# -gt 0 ]]; do
         --budget) budget="$2"; shift 2 ;;
         --disk) disk="$2"; shift 2 ;;
         --ledger) ledger="$2"; shift 2 ;;
+        --with) extra+=("$2"); shift 2 ;;
         --dry-run) dry_run=1; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -71,9 +75,10 @@ if python3 -c "import sys; sys.exit(0 if $worst <= $budget else 1)"; then :; els
     exit 3
 fi
 for c in "${cmds[@]}"; do echo "  run: $c"; done
+for x in "${extra[@]}"; do [[ -e "$x" ]] || { echo "missing --with path: $x" >&2; exit 2; }; echo "  with: $x"; done
 [[ $dry_run -eq 1 ]] && { echo "dry run: nothing rented"; exit 0; }
 
-tarball=$(scripts/pack_remote.sh | sed -n 's/^wrote \(\S*\) .*/\1/p')
+tarball=$(scripts/pack_remote.sh "${extra[@]}" | sed -n 's/^wrote \(\S*\) .*/\1/p')
 [[ -f "$tarball" ]] || { echo "packing failed" >&2; exit 1; }
 
 instance=""
