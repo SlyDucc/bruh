@@ -27,6 +27,12 @@ Read `README.md` and `docs/adr/` for the design.
 - 120-column limit in all languages (`docs/adr/0002-source-layout-and-code-style.md`).
 - Match the surrounding code. Keep changes small and focused.
 
+## Pull requests
+
+- Every change to `main`, code or documentation, goes through a pull request on GitHub and a merge on GitHub.
+- Make the change on a branch, push the branch, and open a pull request with `gh pr create`.
+- Do not push to `main` and do not commit on `main`.
+
 ## Language sections
 
 Each language keeps its tooling in its own section. Delete a section when you delete the language.
