@@ -250,6 +250,52 @@ def test_replay_data_meta_editor_fields(tmp_path) -> None:
     assert rec.info["flags"]["FOOD_CUES"] is False and rec.info["patch_centers"] == []
 
 
+def test_replay_data_rules_from_recorded_config_recruit_style(tmp_path) -> None:
+    """A recruit-v1-style recording whose info carries the recorded arena config (but no
+    ready-made rules) serves those per-step rule values in /data meta.rules: recruit-v1
+    spawns 4 per step with 0.025 decay and a 0.02 message cost. hear_range is captured when
+    the world is built (bench.edits rejects it), so it must not appear as an editable rule.
+    """
+    from evolutionary_neural_networks.bench.replay import _arena_rules
+    from evolutionary_neural_networks.dashboard.replays import ReplayJobs
+
+    recruit_config = {
+        "FOOD_SPAWN_PER_STEP": 4,
+        "FOOD_DECAY": 0.025,
+        "MESSAGE_COST": 0.02,
+        "HEAR_RANGE": 32.0,
+    }
+    assert _arena_rules(recruit_config) == {
+        "food_spawn_rate": 4,
+        "food_decay": 0.025,
+        "message_cost": 0.02,
+    }
+    run_dir = tmp_path / "es-recruit-style" / "replays"
+    run_dir.mkdir(parents=True)
+    info = {
+        "steps": 2,
+        "agents": 1,
+        "map": [32, 32],
+        "hear_range": 32.0,
+        "config": recruit_config,
+    }
+    arrays = {
+        "positions": np.zeros((2, 1, 2), np.float32),
+        "energy": np.ones((2, 1), np.float32),
+        "alive": np.ones((2, 1), bool),
+        "last_action": np.zeros((2, 1, 11), np.float32),
+        "sent_msgs": np.zeros((2, 1, 2), np.float32),
+        "heard_msgs": np.zeros((2, 1, 2), np.float32),
+        "food_per_cell": np.zeros((2, 1024), np.float32),
+        "predator_positions": np.zeros((2, 0, 2), np.float32),
+        "info": np.array(json.dumps(info)),
+    }
+    np.savez(run_dir / "genomes-r0-s0.npz", **arrays)
+    meta = ReplayJobs(tmp_path, tmp_path, gpu_check=lambda: None).data("es-recruit-style", "genomes-r0-s0.npz")["meta"]
+    assert meta["rules"] == {"food_spawn_rate": 4, "food_decay": 0.025, "message_cost": 0.02}
+    assert "hear_range" not in meta["rules"]
+
+
 def test_replay_data_truncated_file_raises_value_error(tmp_path) -> None:
     """A truncated array inside a valid zip is a ValueError (400), not StopIteration/RuntimeError."""
     import zipfile

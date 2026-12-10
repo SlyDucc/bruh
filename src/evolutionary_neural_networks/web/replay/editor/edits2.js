@@ -178,10 +178,13 @@ export function predatorPositions(replay, step = 0) {
   return rows[step].filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [p[0], p[1]]);
 }
 
-// The rule keys the panel may show: exactly the keys present in meta.rules, in order.
+// The rule keys the panel may show: the keys present in meta.rules that the branch
+// runner accepts per step (RULE_KEYS), in order. Other recorded keys are not editable.
 export function ruleKeys(replay) {
   const rules = metaOf(replay).rules;
-  return rules && typeof rules === "object" ? Object.keys(rules) : [];
+  return rules && typeof rules === "object"
+    ? Object.keys(rules).filter((k) => RULE_KEYS.includes(k))
+    : [];
 }
 
 export function currentRules(replay) {
@@ -189,14 +192,20 @@ export function currentRules(replay) {
   return rules && typeof rules === "object" ? rules : {};
 }
 
-// True when a branch record (or replay meta) says this branch runs modified rules.
+// True when applied edits change a rule or add water. An edits list is the evidence:
+// a rules edit counts only with non-empty changes, so a branch that changed no rule
+// never shows the label. Records without an edits list fall back to modified_rules.
 export function isModifiedRules(record) {
   if (!record || typeof record !== "object") return false;
-  if (record.modified_rules === true) return true;
   const meta = record.meta && typeof record.meta === "object" ? record.meta : null;
-  if (meta && meta.modified_rules === true) return true;
-  return Array.isArray(record.edits)
-    && record.edits.some((e) => e && (e.kind === "rules" || e.kind === "water"));
+  const edits = Array.isArray(record.edits) ? record.edits
+    : (meta && Array.isArray(meta.edits) ? meta.edits : null);
+  if (edits) {
+    return edits.some((e) => e && (e.kind === "water"
+      || (e.kind === "rules" && e.changes && Object.keys(e.changes).length > 0)));
+  }
+  if (record.modified_rules === true) return true;
+  return Boolean(meta && meta.modified_rules === true);
 }
 
 export function modifiedRulesLabel(record) {

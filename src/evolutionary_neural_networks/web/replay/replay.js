@@ -253,7 +253,6 @@ export function bindReplay(detail) {
     parentName: "",
     editor: null,
   };
-  let editor = null;
   const view = state.view;
   const alive = () => document.contains(card) && (!view || view.name === runName);
 
@@ -453,7 +452,7 @@ export function bindReplay(detail) {
         const payload = await api(`/api/runs/${encRun}/replays/${encodeURIComponent(cand)}/data`);
         if (!alive()) return;
         ctx.branchId = "";
-        if (editor) editor.setBranch("", null);
+        if (ctx.editor) ctx.editor.setBranch("", null);
         applyReplay(payload, clean);
         return;
       } catch (e) {
@@ -542,7 +541,7 @@ export function bindReplay(detail) {
     const modified = isModifiedRules({
       modified_rules: replay.meta.modified_rules,
       meta: replay.meta,
-      edits: replay.meta.edits,
+      edits: (payload && payload.edits) || replay.meta.edits,
     });
     if (els.modifiedRules) els.modifiedRules.hidden = !modified;
     if (els.compareBtn) {
@@ -633,12 +632,16 @@ export function bindReplay(detail) {
   els.branch.onclick = () => {
     if (!ctx.replay) return;
     pause();
-    if (!editor) {
-      editor = mountReplayEditor({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData });
+    if (!ctx.editor) {
+      ctx.editor = mountReplayEditor({
+        detail, ctx, els, pause, togglePlay, setStep,
+        applyReplay: (p, id) => applyReplay(p, id, id),
+        loadData,
+      });
     } else {
-      editor.element.hidden = !editor.element.hidden;
+      ctx.editor.element.hidden = !ctx.editor.element.hidden;
     }
-    els.branch.setAttribute("aria-expanded", String(!editor.element.hidden));
+    els.branch.setAttribute("aria-expanded", String(!ctx.editor.element.hidden));
     resize();
   };
   els.scrub.addEventListener("input", () => {

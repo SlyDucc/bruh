@@ -1039,6 +1039,19 @@ def test_rules_branch_applies_per_step_values_and_restores(greedy_replay) -> Non
         run_branch0(replay, 3, [{"kind": "predator_move", "step": 0, "predator": 0, "cell": [0, 0]}])
 
 
+def test_branch_meta_rules_carry_current_values_without_rule_changes(greedy_replay) -> None:
+    """A branch meta's rules are the current per-step values, not only its own changes:
+    with no rules edit they are the parent arena values (so the editor panel lists them)."""
+    _, replay = greedy_replay
+    from evolutionary_neural_networks.bench.replay import run_branch0
+
+    branch = run_branch0(replay, 3)
+    assert branch["meta"]["modified_rules"] is False
+    assert branch["meta"]["rules"]["message_cost"] == float(replay.config["MESSAGE_COST"])
+    assert branch["meta"]["rules"]["food_spawn_rate"] == int(replay.config["FOOD_SPAWN_PER_STEP"])
+    assert branch["meta"]["rules"]["food_decay"] == float(replay.config["FOOD_DECAY"])
+
+
 def test_patch_branch_add_and_delete_track_centers(patch_replay) -> None:
     from evolutionary_neural_networks.bench.replay import branch0_state_at, terrain_of_state
 

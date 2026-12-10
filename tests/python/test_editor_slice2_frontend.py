@@ -193,6 +193,31 @@ def test_rules_panel_human_labels_and_current_values() -> None:
     assert "edit.changes" in tools
 
 
+def test_editor_mounts_exactly_once_per_replay_card() -> None:
+    """One editor per replay card (PR7 re-review): mount.js registers the host and returns
+    the existing editor on a second mount, and replay.js keeps a single editor source."""
+    mount = _read(MOUNT)
+    assert "mountedEditors.has(guardEl)" in mount
+    assert 'guardEl.dataset.mountedEditor = "1"' in mount
+    assert "mountedEditors.delete(guardEl)" in mount  # destroy releases the host
+    replay = _read(REPLAY)
+    assert "let editor = null" not in replay
+    assert "if (!ctx.editor)" in replay
+    assert "ctx.editor = mountReplayEditor" in replay
+
+
+def test_modified_rules_badge_hidden_and_evidence_based() -> None:
+    """The badge obeys hidden (.badge display must not override it), and the label needs
+    evidence: a queued or applied rules edit with non-empty changes, or a water edit."""
+    assert ".badge[hidden] { display: none; }" in _read(CSS)
+    edits = _read(EDITS2)
+    assert "Object.keys(e.changes).length > 0" in edits
+    tools = _read(TOOLS2)
+    assert "queuedRules" in tools
+    assert "meta.rules is empty" not in tools
+    assert "No editable rules in this arena." in tools
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_js_modules_parse_with_node() -> None:
     for path in (EDITS2, TOOLS2, COMPARE, MOUNT, REPLAY, MAP):

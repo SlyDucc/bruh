@@ -452,6 +452,18 @@ class ReplayJobs:
             and isinstance(v, (int, float))
             and not isinstance(v, bool)
         }
+        # Recordings made before info carried rules still record the arena config: derive
+        # the current per-step values from it (bench.edits RULE_CHANGE_KEYS only; hear_range
+        # is captured when the world is built, so it is never an editable rule).
+        raw_config = info.get("config") if isinstance(info.get("config"), dict) else {}
+        for config_key, rule_key in (
+            ("FOOD_SPAWN_PER_STEP", "food_spawn_rate"),
+            ("FOOD_DECAY", "food_decay"),
+            ("MESSAGE_COST", "message_cost"),
+        ):
+            value = raw_config.get(config_key)
+            if rule_key not in rules and isinstance(value, (int, float)) and not isinstance(value, bool):
+                rules[rule_key] = int(value) if rule_key == "food_spawn_rate" else float(value)
         raw_centers = info.get("patch_centers") if isinstance(info.get("patch_centers"), list) else []
         patch_centers = [
             [int(c[0]), int(c[1])]
