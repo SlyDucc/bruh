@@ -231,3 +231,17 @@ def test_hit_agents_off_rejects_configs_it_cannot_honor(bad) -> None:
     config = {"HIT_AGENTS": False, "HIT_DISTANCE_DECAY": 0.08, "PUSH_SPEED": 0.0, **bad}
     with pytest.raises(ValueError):
         no_agent_hits_rules(object(), config)
+
+
+def test_v2_arenas_are_scarce_and_keep_the_group_rule() -> None:
+    import math
+
+    one_hit = 7.0 * math.exp(-0.1 * 0.08)  # an agent on top of the bot at full hit
+    for name in ("hunt-v2", "nut-v2", "nut-v2-pair"):
+        b = BENCHMARKS[name]
+        assert b["FOOD_SPAWN_PER_STEP"] == 1 and b["FOOD_PATCHES"] == 0
+        assert 0.25 * b["PRED_CARCASS_FOOD"] <= b["FOOD_MAX_PER_CELL"]  # the carcass middle cell is never clipped
+        assert b["HIT_AGENTS"] is False and b["HIT_MAX"] == 1.0
+    assert BENCHMARKS["nut-v2"]["PRED_REGEN"] >= one_hit  # 1 agent never cracks a nut
+    assert BENCHMARKS["hunt-v2"]["PRED_REGEN"] >= 2 * one_hit  # 1 or 2 agents never kill a prey
+    assert BENCHMARKS["nut-v2-pair"]["ARENA_NUM_ALIVE"] == 2 and BENCHMARKS["nut-v2-ctrl"]["ARENA_NUM_ALIVE"] == 1
