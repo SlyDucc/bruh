@@ -50,7 +50,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     p.add_argument("--generations", type=int, default=200)
     p.add_argument("--mut-std", type=float, default=None, help="mutation size (default: the source MUTATION_STD)")
-    p.add_argument("--steps", type=int, default=400, help="steps in each arena")
+    p.add_argument(
+        "--steps",
+        type=int,
+        default=None,
+        help="steps in each arena (default: the first benchmark ARENA_STEPS, else 400)",
+    )
     p.add_argument("--batch", type=int, default=2048, help="arenas run in parallel")
     p.add_argument("--bench-every", type=int, default=10, help="score the best genomes on validation seeds this often")
     p.add_argument("--bench-seeds", type=int, default=32, help="validation seeds and final benchmark seeds")
@@ -331,7 +336,12 @@ def _ref_food(arena, seeds: list[int], batch: int) -> dict[str, float]:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS, STEPS
     from evolutionary_neural_networks.es.search import parse_race_seeds, race_kept_count
+
+    if args.steps is None:  # sentinel: the first benchmark carries its own episode length when it sets ARENA_STEPS
+        _first = next((b.strip() for b in args.benchmark.split(",") if b.strip()), "food-v1")
+        args.steps = int(BENCHMARKS.get(_first, {}).get("ARENA_STEPS", STEPS))
 
     try:
         race_seeds = parse_race_seeds(getattr(args, "race_seeds", None))

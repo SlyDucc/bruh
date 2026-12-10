@@ -32,7 +32,9 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="arena: food-v1, patch-v1/v2, water-v1/v2, cue-v1 (food/poison reversal), or flip-v1 (motor axis flip)",
     )
     p.add_argument("--seeds", type=int, default=32, help="number of benchmark seeds")
-    p.add_argument("--steps", type=int, default=400, help="steps per arena")
+    p.add_argument(
+        "--steps", type=int, default=None, help="steps per arena (default: the benchmark ARENA_STEPS, else 400)"
+    )
     p.add_argument("--agents-per-type", type=int, default=16, help="agents tested for each brain type")
     p.add_argument("--batch", type=int, default=64, help="arenas run in parallel")
     p.add_argument("--out", default=None, help="results path (default: runs/bench-<time>/results.json)")
@@ -54,11 +56,13 @@ def main(argv=None) -> int:
         return 2
     import jax
 
-    from evolutionary_neural_networks.bench.arena import BENCHMARKS, arena_config
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS, STEPS, arena_config
 
     if args.benchmark not in BENCHMARKS:
         print(f"unknown benchmark {args.benchmark!r}; known: {sorted(BENCHMARKS)}", file=sys.stderr)
         return 2
+    if args.steps is None:  # sentinel: the benchmark carries its own episode length when it sets ARENA_STEPS
+        args.steps = int(BENCHMARKS[args.benchmark].get("ARENA_STEPS", STEPS))
     from evolutionary_neural_networks.bench.score import Scorer, format_table
 
     ws = None

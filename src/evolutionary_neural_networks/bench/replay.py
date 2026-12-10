@@ -24,7 +24,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks import snapshot
-from evolutionary_neural_networks.bench.arena import SEED_OFFSET, STEPS, Arena
+from evolutionary_neural_networks.bench.arena import BENCHMARKS, SEED_OFFSET, STEPS, Arena
 
 
 @dataclasses.dataclass
@@ -127,7 +127,7 @@ def arena_replay(
     # genome file's meta. (Meta alone can name a solo control arena of the run, or be absent.)
     benchmark = benchmark or args.get("benchmark") or data["meta"].get("benchmark") or "food-v1"
     benchmark = benchmark.split(",")[0].strip()  # a search on several benchmarks: show the first
-    steps = int(steps or args.get("steps") or STEPS)
+    steps = int(steps or args.get("steps") or BENCHMARKS.get(benchmark, {}).get("ARENA_STEPS") or STEPS)
     group_mode = group_mode or args.get("group_mode") or "clonal"
     if group_mode not in ("clonal", "mixed"):
         raise ValueError(f"group_mode must be 'clonal' or 'mixed', not {group_mode!r}")

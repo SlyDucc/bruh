@@ -512,6 +512,20 @@ BENCHMARKS["recruit-v1-ctrl"] = {**BENCHMARKS["recruit-v1"], "ARENA_NUM_ALIVE": 
 # spawns, so the delay is silent: no food, cue, or poison residual anywhere from step 10 to step 39.
 BENCHMARKS["memory-v1"] = {
     "MAP_SIZE": 32,
+    # 079-1: travel to the sector costs about 36 to 42 energy, so the old inherited INITIAL_ENERGY 32 starved
+    # even the oracle. 96 energy reaches the patch; AGE_COST 1e9 removes the growing age bill. Reproduction
+    # is impossible here: REPRODUCE_COST 128 clears reproduction_rules (it must exceed the child start 96),
+    # and the 1e9 threshold is above any energy this arena can give.
+    "INITIAL_ENERGY": 96.0,
+    "AGE_COST": 1e9,
+    "REPRODUCE_COST": 128.0,
+    "REPRODUCE_THRESHOLD": 1e9,
+    # Source-world keys that must stay off in this solo arena (set explicitly, not inherited).
+    "ALLOW_CARRY": False,
+    "SEASONS": False,
+    "MAX_ENERGY": 0.0,
+    "DEATH_PENALTY": 0.0,
+    "GROW_SOCIAL": False,
     "FOOD_INITIAL_CELLS": 0,
     "FOOD_SPAWN_PER_STEP": 0,
     "FOOD_AMOUNT": 32.0,
@@ -536,8 +550,12 @@ BENCHMARKS["memory-v1"] = {
 
 # G4 Axis 3 delayed investment (`cache-v1`): 800 steps of alternating seasons (SEASONS, 100 steps each).
 # Plenty spawns normally; famine spawns nothing and terrain food decays 5% a step, while carried food does
-# not decay. ALLOW_CARRY holds up to 56 energy (the middle of the 48 to 64 range in the G4 goal), and
-# MAX_ENERGY 104 caps the stomach. Food conservation counters are on for the mass balance test.
+# not decay. Caching is required (082): a motionless agent burns famine_steps * LIFE_COST = 100 * 0.65 = 65
+# energy per famine, which is > MAX_ENERGY 56 (standing still with a full stomach starves) but
+# < MAX_ENERGY + CARRY_CAPACITY = 56 + 64 = 120 (a full stomach plus a full carry survives with margin).
+# AGE_COST 1e9 removes the growing age bill that killed every policy before step 500 (079-2).
+# REPRODUCE_THRESHOLD 56 equals MAX_ENERGY so reproduction_rules accepts the capped stomach.
+# Food conservation counters are on for the mass balance test.
 BENCHMARKS["cache-v1"] = {
     "MAP_SIZE": 32,
     "FOOD_INITIAL_CELLS": 64,
@@ -555,9 +573,13 @@ BENCHMARKS["cache-v1"] = {
     "SEASON_FAMINE_DECAY": 0.05,
     "FOOD_CONSERVATION_COUNTERS": True,
     "ALLOW_CARRY": True,
-    "CARRY_CAPACITY": 56.0,
+    "CARRY_CAPACITY": 64.0,
     "CARRY_MOVE_COST": 0.1,
-    "MAX_ENERGY": 104.0,
+    "MAX_ENERGY": 56.0,
+    "AGE_COST": 1e9,
+    "LIFE_COST": 0.65,
+    "REPRODUCE_THRESHOLD": 56.0,
+    "REPRODUCE_COST": 48.0,
     "ARENA_STEPS": 800,
 }
 
@@ -576,6 +598,16 @@ def food_spawned(config: dict, steps: int) -> float:
     With FOOD_CUES, half of the spawned items are poison and excluded from the edible food budget.
     Agent-independent and reference-independent, so `food_share = food / food_spawned` stays in [0, 1].
     """
+    if config.get("MEMORY_CUE"):
+        # Edible food only: the 5-cell landmark patch of Type A cue food plus the 3x3 target block.
+        # The opposite distractor landmark is poison (40 energy with the defaults) and is excluded,
+        # so the default denominator is 5 * 8 + 9 * 64 = 616, not 656.
+        plus_cells, block_cells = 5, 9
+        landmark = plus_cells * float(config.get("MEMORY_CUE_AMOUNT", 8.0))
+        target = block_cells * min(
+            float(config.get("MEMORY_TARGET_AMOUNT", 64.0)), float(config.get("FOOD_MAX_PER_CELL", 128.0))
+        )
+        return landmark + target
     items = float(config["FOOD_INITIAL_CELLS"]) + float(steps) * float(config["FOOD_SPAWN_PER_STEP"])
     edible = 0.5 * items if config.get("FOOD_CUES") else items
     return edible * float(config["FOOD_AMOUNT"])

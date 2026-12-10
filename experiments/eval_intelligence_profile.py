@@ -3,7 +3,8 @@
 Battery (held-out seeds 0..31 by default): water-64-v2, cue-rand-64, reversal-cue-v1, reversal-flip-v1,
 memory-v1, cache-v1. For the top genomes of a checkpoint file it reports the median normalized food share per
 arena (median over genomes x seeds, never mean-only) and causal knockout arms: learning_off, freeze_at_shift,
-state_reset (brain state and hormones zeroed at step 20), retina_off, hormones_off, td_off, and msg_shuffled
+state_reset (growing state, last_pre, and hormones zeroed at step 20), retina_off,
+hormones_off, td_off, and msg_shuffled
 (messages permuted among agents each step with a seeded rng). Knockouts a brain does not have are reported as
 unsupported, never faked; td_off is unsupported on every current brain because no TD value module exists yet
 (G5 builds GROW_TD_VALUE later). Trace-audit stats per arm aggregate pickups (energy picked up into carry
@@ -61,14 +62,9 @@ def check_battery(names) -> None:
 def profile_denominator(config: dict, steps: int) -> float:
     """Food budget a perfect agent could eat, for the normalized share of one arena at `steps` steps."""
     if config.get("MEMORY_CUE"):
-        cue_total = (
-            PLUS_CELLS * float(config.get("MEMORY_CUE_AMOUNT", 8.0)) if config.get("MEMORY_DISTRACTOR_POISON") else 0.0
-        )
-        cue_total += PLUS_CELLS * float(config.get("MEMORY_CUE_AMOUNT", 8.0))
-        target = BLOCK_CELLS * min(
-            float(config.get("MEMORY_TARGET_AMOUNT", 64.0)), float(config.get("FOOD_MAX_PER_CELL", 128.0))
-        )
-        return cue_total + target
+        # food_spawned counts edible food only: landmark (5 * 8) + target (9 * 64) = 616 by default.
+        # The poison distractor landmark (40) is excluded.
+        return food_spawned(config, steps)
     if config.get("SEASONS"):
         length = int(config.get("SEASON_LENGTH", 100))
         plenty_steps = sum(1 for t in range(steps) if (t // length) % 2 == 0)
@@ -151,9 +147,17 @@ def run_arm(
         def body(carry, step_i):
             ws, rng_msg = carry
             if state_reset and ws.agent_states.hidden_state_params is not None:
+                # 079-3: zero only the growing activity (state, last_pre) and hormones, never the whole
+                # brain (started, masks, weights, wiring, and rng stay, so this is not a rebirth).
                 hit = step_i == STATE_RESET_STEP
-                hidden = jax.tree.map(lambda h: jnp.where(hit, zero_hidden(h), h), ws.agent_states.hidden_state_params)
-                ws = ws.replace(agent_states=ws.agent_states.replace(hidden_state_params=hidden))
+                hidden = ws.agent_states.hidden_state_params
+                if isinstance(hidden, dict) and "growing" in hidden:
+                    grow = dict(hidden["growing"])
+                    for key in ("state", "last_pre", "hormones"):
+                        if key in grow:
+                            grow[key] = jnp.where(hit, zero_hidden(grow[key]), grow[key])
+                    hidden = {**hidden, "growing": grow}
+                    ws = ws.replace(agent_states=ws.agent_states.replace(hidden_state_params=hidden))
             if msg_shuffled and k > 1:
                 rng_msg, rng_perm = jax.random.split(rng_msg)
                 perm = jnp.argsort(jax.random.uniform(rng_perm, (k,)))
@@ -180,11 +184,14 @@ def run_arm(
                 gx = (s0.pos_x // cell).astype(jnp.int32) % size
                 gy = (s0.pos_y // cell).astype(jnp.int32) % size
                 raw = jnp.where(s0.alive, eat_rate * ws.terrain.energy_amt[gx, gy] * act.eat, 0.0)
+                # Arena-relative bite gate (5% of one full food item bite), not a fixed energy threshold:
+                # cue-rand-64 cells hold far less per cell than food-v1 cells.
+                bite_gate = 0.05 * eat_rate * float(arena.config.get("FOOD_AMOUNT", 32.0))
                 eg = ws.terrain.energy_gain[gx, gy]
                 cc = jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
                 is_p = (cc * ws.base_terrain.bits[2, 0]) < 0.0
-                edible = jnp.where((~is_p) & (raw > 0.5), raw, 0.0)
-                poison = jnp.where(is_p & (raw > 0.5), raw, 0.0)
+                edible = jnp.where((~is_p) & (raw > bite_gate), raw, 0.0)
+                poison = jnp.where(is_p & (raw > bite_gate), raw, 0.0)
             else:
                 edible = jnp.asarray(0.0, jnp.float32)
                 poison = jnp.asarray(0.0, jnp.float32)
@@ -232,7 +239,7 @@ def build_genomes(arena: Arena, brain: str, params_batch, rows: list[int]) -> li
     out = []
     for r in rows:
         row = jax.tree.map(lambda x, r=r: x[r], params_batch)
-        out.append(arena.genome(brain, tpl, {brain: row}))
+        out.append(arena._prepare(arena.genome(brain, tpl, {brain: row})))
     return out
 
 
@@ -325,8 +332,24 @@ def score_checkpoint(path: str, args) -> dict:
                 entry["mean_active_connections"] = float(np.mean(np.asarray(conns)))
             except Exception:  # noqa: BLE001 - audit extra only
                 pass
+        has_shift = (
+            float(arena.config.get("FOOD_CUE_FLIP_EVERY", 0.0)) > 0.0
+            or float(arena.config.get("MOTOR_FLIP_EVERY", 0.0)) > 0.0
+        )
         for ko in requested:
-            if ko == "freeze_at_shift":
+            if ko == "freeze_at_shift" and not has_shift:
+                entry["arms"][ko] = {
+                    "status": "unsupported",
+                    "reason": "unsupported: arena has no mid-episode shift to freeze at",
+                }
+            elif ko == "state_reset" and brain != "growing":
+                entry["arms"][ko] = {
+                    "status": "unsupported",
+                    "reason": f"unsupported: state_reset only applies to growing activity, not {brain}",
+                }
+            elif ko == "msg_shuffled" and arena.num_alive == 1:
+                entry["arms"][ko] = {"status": "unsupported", "reason": "unsupported: solo arena"}
+            elif ko == "freeze_at_shift":
                 fn = knockout_transform(brain, "learning_off")
                 if fn is None:
                     entry["arms"][ko] = {"status": "unsupported", "reason": knockout_reason(brain, "learning_off")}

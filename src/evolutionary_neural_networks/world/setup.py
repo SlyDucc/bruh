@@ -430,9 +430,13 @@ def memory_cue_rules(world, config: dict) -> None:
         # Wrapped start-to-sector offset in cells, then the landmark 2 cells along that direction.
         ox = ((tx - sx + half_c) % size) - half_c
         oy = ((ty - sy + half_c) % size) - half_c
-        norm = jnp.maximum(jnp.hypot(ox.astype(jnp.float32), oy.astype(jnp.float32)), 1e-5)
-        lx_off = jnp.clip(jnp.round(ox.astype(jnp.float32) / norm * 2.0), -2, 2).astype(jnp.int32)
-        ly_off = jnp.clip(jnp.round(oy.astype(jnp.float32) / norm * 2.0), -2, 2).astype(jnp.int32)
+        # Even octant bins: the sector index picks one of the 8 compass directions, and the landmark sits
+        # 2 cells along it. (Rounding 2 * cos / 2 * sin per axis gave uneven bins, e.g. (2, 2) diagonals.)
+        angle = jnp.arctan2(oy.astype(jnp.float32), ox.astype(jnp.float32))
+        sector = jnp.floor((angle + jnp.pi / 8.0) / (jnp.pi / 4.0)).astype(jnp.int32) % 8
+        oct_x = jnp.array([1, 1, 0, -1, -1, -1, 0, 1], jnp.int32)[sector]
+        oct_y = jnp.array([0, 1, 1, 1, 0, -1, -1, -1], jnp.int32)[sector]
+        lx_off, ly_off = 2 * oct_x, 2 * oct_y
         land_x, land_y = (sx + lx_off) % size, (sy + ly_off) % size
         dist_x, dist_y = (sx - lx_off) % size, (sy - ly_off) % size
         land_mask = plus_mask(land_x, land_y)
