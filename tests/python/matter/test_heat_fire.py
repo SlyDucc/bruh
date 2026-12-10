@@ -142,6 +142,31 @@ def test_phase_changes_at_thresholds(chem: Chemistry) -> None:
     assert int(out.age[ice]) == 0
 
 
+def test_phase_thresholds_are_strict(chem: Chemistry) -> None:
+    """Cells exactly at a threshold stay, and cells just past it flip.
+
+    Zero conductivity holds interior temperatures exact, so each
+    cell keeps the temperature set here. Ice at exactly its
+    `temp_high` (0 degrees) stays ice, and ice just above melts.
+    Water at exactly its `temp_low` (0 degrees) stays water, and
+    water just below freezes.
+    """
+    probe = chem.replace(conductivity=jnp.zeros_like(chem.conductivity))
+    ice_at, ice_above = (1, 2, 2), (2, 2, 2)
+    water_at, water_below = (3, 2, 2), (4, 2, 2)
+    cells = _cells(
+        chem,
+        placements={ice_at: "ice", ice_above: "ice", water_at: "water", water_below: "water"},
+        temps={ice_at: 0.0, ice_above: 0.5, water_at: 0.0, water_below: -0.5},
+    )
+    out = heat_pass(cells, probe, jax.random.PRNGKey(0), 0)
+    material = np.array(out.material)
+    assert material[ice_at] == _id(chem, "ice")
+    assert material[ice_above] == _id(chem, "water")
+    assert material[water_at] == _id(chem, "water")
+    assert material[water_below] == _id(chem, "ice")
+
+
 def test_boundary_rows_hold_geo_and_sky_temperatures(chem: Chemistry) -> None:
     """The bottom row sits at the geothermal temperature and the top row at the sky temperature."""
     cells = _cells(chem)

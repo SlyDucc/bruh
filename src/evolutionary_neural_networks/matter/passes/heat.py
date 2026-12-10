@@ -25,12 +25,13 @@ pass parameters, not material properties, so this pass names no
 material for them.
 
 Phase changes read the temperature after diffusion and after the
-boundary rows are set. A cell at or above `temp_high` with a
-`high_into` product becomes that product. The high check runs
-first. A cell not changed by the high check that is at or below
-`temp_low` with a `low_into` product becomes that product. A changed
-cell resets `burn` and `age` to zero. The new temperature is stored
-as bfloat16.
+boundary rows are set. The thresholds are strict. A cell above
+`temp_high` with a `high_into` product becomes that product. The
+high check runs first. A cell not changed by the high check that is
+below `temp_low` with a `low_into` product becomes that product. A
+cell exactly at a threshold does not change, so ice and water at
+0 degrees stay as they are. A changed cell resets `burn` and `age`
+to zero. The new temperature is stored as bfloat16.
 """
 
 import jax
@@ -80,8 +81,8 @@ def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     new_temp = new_temp.at[:, -1, :].set(SKY_TEMP)
 
     material = cells.material
-    do_high = (new_temp >= chem.temp_high[material]) & (chem.high_into[material] >= 0)
-    do_low = ~do_high & (new_temp <= chem.temp_low[material]) & (chem.low_into[material] >= 0)
+    do_high = (new_temp > chem.temp_high[material]) & (chem.high_into[material] >= 0)
+    do_low = ~do_high & (new_temp < chem.temp_low[material]) & (chem.low_into[material] >= 0)
     changed = do_high | do_low
     new_material = jnp.where(do_high, chem.high_into[material], jnp.where(do_low, chem.low_into[material], material))
     return cells.replace(
