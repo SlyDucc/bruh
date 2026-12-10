@@ -692,9 +692,33 @@ def test_es_schema_and_clean(project) -> None:
     )
     assert clean == {"generations": 3, "population": 4, "elites": 2, "grow_crop_vision": True, "mem_fraction": 0.2}
     assert opts.ES.to_argv(clean) == ["--generations", "3", "--population", "4", "--elites", "2", "--grow-crop-vision"]
-    for bad in ({"nope": 1}, {"generations": 0}, {"elites": 0}, {"group_mode": "solo"}, {"genomes": "runs/nope.npz"}):
+    for bad in (
+        {"nope": 1},
+        {"generations": 0},
+        {"elites": 0},
+        {"group_mode": "solo"},
+        {"genomes": "runs/nope.npz"},
+        {"benchmark": "recruit-1"},
+    ):
         with pytest.raises(ValueError):
             opts.ES.clean(bad, project)
+
+
+def test_es_benchmark_choices(project, tmp_path) -> None:
+    fields = {f["key"]: f for f in opts.schemas()["es"]}
+    # food-v1 is a key of the BENCHMARKS dict in bench/arena.py; scout-pred-v1 joins it by a later assignment.
+    assert "food-v1" in fields["benchmark"]["choices"]
+    assert "scout-pred-v1" in fields["benchmark"]["choices"]
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    (maps / "x-v1.json").write_text("{}")
+    assert "map:x-v1" in opts.bench_choices(maps)
+    assert "map:x-v1" in opts.bench_choices(str(maps))
+    # Clean accepts an arena benchmark and a map choice, and rejects an unknown benchmark.
+    assert opts.ES.clean({"benchmark": "food-v1"}, project) == {"benchmark": "food-v1"}
+    assert opts.ES.clean({"benchmark": "map:x-v1"}, project) == {"benchmark": "map:x-v1"}
+    with pytest.raises(ValueError, match="benchmark"):
+        opts.ES.clean({"benchmark": "recruit-1"}, project)
 
 
 def test_es_start_stop_resume(project) -> None:

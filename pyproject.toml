@@ -15,7 +15,7 @@ dev = ["pytest", "ruff"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"evolutionary_neural_networks" = ["web/*.html", "web/*.js", "web/kinds/*.js", "web/css/*.css", "web/chart/*.js", "web/chart/*.css", "web/replay/*.js", "web/replay/editor/*.js"]
+"evolutionary_neural_networks" = ["web/*.html", "web/*.js", "web/kinds/*.js", "web/css/*.css", "web/chart/*.js", "web/chart/*.css", "web/replay/*.js", "web/replay/editor/*.js", "bench/maps/*.json", "bench/maps/*.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]
