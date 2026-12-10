@@ -238,12 +238,20 @@ code {
   .replay-controls input { flex: 1 1 6rem; min-width: 0; }
   .replay-controls select { flex: 1 1 6rem; min-width: 0; }
   .replay-map, .replay-raster { width: 100%; max-width: 100%; }
-/* World editor (ADR 0008 section 6): toolbar left of the replay map, preview overlay on the map. */
+}
+/* World editor (ADR 0008 section 6): a vertical tool rail and the active tool panel left of the replay map,
+   with the queued-edit list and branch controls under them, and a dashed preview overlay on the map. */
 .editor-mapwrap { display: flex; gap: var(--space-3); align-items: flex-start; }
 .editor { width: calc(var(--space-6) * 7); flex: none; display: flex; flex-direction: column; gap: var(--space-2); }
-.editor-tools { display: flex; flex-direction: column; gap: var(--space-2); }
-.editor-tool { text-align: left; font-size: var(--text-xs); }
-.editor-tool.sel { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.editor[hidden], .editor [hidden] { display: none; }
+.editor-tools { display: flex; flex-direction: column; gap: var(--space-1); }
+.editor-tool {
+  text-align: left; font-size: var(--text-xs); display: flex; align-items: center; gap: var(--space-2);
+  min-height: calc(var(--space-6) + var(--space-2)); border-left: 2px solid transparent; padding-left: var(--space-2);
+}
+.editor-tool.sel, .editor-tool[aria-pressed="true"] {
+  background: var(--surface-subtle); border-left: 2px solid var(--text); color: var(--text);
+}
 .editor-panel { display: flex; flex-direction: column; gap: var(--space-2); }
 .editor-section {
   border: 1px solid var(--line); border-radius: var(--radius-panel);
@@ -254,6 +262,8 @@ code {
 .editor-brush.sel { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .editor-num { width: calc(var(--space-6) * 2); }
 .editor-check { display: flex; gap: var(--space-2); align-items: center; }
+.editor-compare { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.editor-compare-col .group-title { margin-top: 0; }
 .editor-mapbox { position: relative; flex: 1; min-width: 0; }
 .editor-mapbox > canvas { display: block; width: 100%; height: auto; }
 .editor-preview { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -262,14 +272,14 @@ code {
   margin: 0; padding-left: var(--space-4); display: flex; flex-direction: column; gap: var(--space-1);
   font-size: var(--text-xs);
 }
-.editor-editrow { display: flex; gap: var(--space-2); align-items: flex-start; }
-.editor-edittext { flex: 1; }
+.editor-editrow { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); align-items: flex-start; }
+.editor-editrow button { justify-self: end; }
+.editor-edittext { min-width: 0; }
 @media (max-width: 760px) {
   .editor-mapwrap { flex-direction: column; }
   .editor { width: 100%; }
   .editor-tools { flex-direction: row; overflow-x: auto; }
   .editor-tool { white-space: nowrap; flex: none; }
-  .editor-panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--space-6) * 7), 1fr)); }
   .editor-mapbox { width: 100%; }
 /* World-editor slice 2 (ADR 0008 section 6, step 7) and branch compare. Tokens only. */
 .editor2 { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }

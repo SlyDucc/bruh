@@ -24,10 +24,22 @@ import { api } from "../../api.js";
 import { createEditor } from "./editor.js";
 import { createSlice2Tools } from "./tools2.js";
 
+// True when an arrays object holds nested data rows, not shape numbers ([steps, agents] lists).
+function hasNestedArrays(arrays) {
+  if (!arrays || typeof arrays !== "object") return false;
+  for (const key of ["positions", "energy", "alive", "food", "food_per_cell", "food_eaten"]) {
+    const v = arrays[key];
+    if (Array.isArray(v) && v.length && Array.isArray(v[0])) return true;
+  }
+  return false;
+}
+
 export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData }) {
   const runName = (detail && detail.name) || "";
   const encRun = encodeURIComponent(runName);
   return {
+    // No container: the editor wraps the replay map canvas where it sits in els.mapContainer.
+    container: null,
     canvas: els.map,
     container: els.editorHost || undefined,
     getReplay: () => ctx.replay,
@@ -53,7 +65,12 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
     getBranchRecord: () => ctx.branchRecord || null,
     getSavedMaps: () => ctx.savedMaps || [],
     loadData,
-    loadBranchData: async (id) => {
+    loadBranchData: async (id, state) => {
+      if (state && hasNestedArrays(state.arrays || state.data)) return state;
+      try {
+        const branchState = await api(`/api/runs/${encRun}/branches/${encodeURIComponent(id)}/state`);
+        if (branchState && hasNestedArrays(branchState.arrays || branchState.data)) return branchState;
+      } catch (_) { /* fall through to the data endpoints */ }
       const paths = [
         `/api/runs/${encRun}/branches/${encodeURIComponent(id)}/data`,
         `/api/runs/${encRun}/replays/${encodeURIComponent(id)}/data`,
@@ -61,7 +78,7 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
       for (const pth of paths) {
         try {
           const payload = await api(pth);
-          if (payload && typeof payload === "object" && (payload.arrays || payload.data)) return payload;
+          if (payload && typeof payload === "object" && hasNestedArrays(payload.arrays || payload.data)) return payload;
         } catch (_) { /* try the next candidate */ }
       }
       return null;
