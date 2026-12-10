@@ -1,9 +1,13 @@
-"""Arena replay jobs (ADR 0008 section 5): one recording at a time, in a child process.
+"""Replay branches for the dashboard (ADR 0008 sections 6-7, slices 1-2): no JAX in the server process.
 
-The dashboard server stays on the standard library and never imports JAX. A replay job runs
-`python -m evolutionary_neural_networks.bench.replay` (which imports JAX) as a child process with
-`XLA_PYTHON_CLIENT_MEM_FRACTION=0.3`. Only one job runs at a time, because each job uses GPU memory,
-and a job refuses to start when the GPU has too little free memory (a training run may be using it).
+    POST /api/runs/<run>/replays/<name>/branch   {step, seed, edits?} -> {id}
+    POST /api/runs/<run>/branches/<id>/control  {action: pause|step|play|apply_edits, edits?}
+    GET  /api/runs/<run>/branches/<id>/state    {meta, arrays, edits, parent, start_step, seed}
+    POST /api/runs/<run>/branches               {seed, map, benchmark?, edits?, branch_config?} -> {id}
+        a branch at step 0: `map` is "empty", "random", or a saved map name (see save_map)
+    POST /api/runs/<run>/maps                   {name, branch_id?, replay?, step} -> {name, step, hash}
+        saves the terrain (food, poison, water, patch centers) at a step of a branch (or replay) to
+        ``runs/<run>/maps/<name>.npz`` + ``<name>.json``; step 8 promotes saved maps to bench/maps
 
 Replay files live in `runs/<run>/replays/<genome stem>-r<rank>-s<seed>.npz`. The `.npz` reader below is
 a small standard-library reader for the recorded arrays, so the JSON data route needs no JAX and no NumPy.
@@ -14,6 +18,19 @@ Control is deterministic and recompute-backed: ``pause`` leaves the cursor uncha
 to ``min(end, cursor + n)``, ``play`` moves it to the end, and ``apply_edits`` appends edits and re-runs the
 branch from the parent through the existing runner, keeping ``cursor = min(cursor, end)``. Pause, step, and
 play only move the cursor over the already-computed arrays; they never re-run the world.
+The branch state keeps the slice-1 shape for slice-2 branches too, plus ``origin`` ("step0"),
+``map``, ``benchmark`` and ``modified_rules`` keys. The routes that expose these methods live in
+``dashboard/routes.py``; this module owns the run/branch/map logic and the child-process entry points.
+
+Slice-1 limitation, by design: a branch runs to the end of the episode *synchronously* when it is created
+(in a child process, so the server never imports JAX), and pause/step/play then just report the stored
+result; ``apply_edits`` re-runs a branch from the same parent and start step with the combined edit list.
+A branch record (parent recording, start step, seed, edits, meta) is stored as JSON beside its arrays at
+``runs/<run>/replays/branches/<id>.json`` / ``<id>.npz``, so the branch is reproducible from the record.
+``arrays`` in a state response is the per-key shape map (the arrays themselves stay in the .npz file).
+
+This module is also the child-process entry point (``python -m ...dashboard.replays run-branch ...``);
+only that entry point imports JAX, lazily, inside ``main``.
 """
 
 from __future__ import annotations
@@ -39,9 +56,12 @@ from evolutionary_neural_networks.bench.edits import validate_edit
 from evolutionary_neural_networks.dashboard.files import NAME, check_name, read_json, write_json
 from evolutionary_neural_networks.dashboard.gpu import gpu_status
 
+ACTIONS = ("pause", "step", "play", "apply_edits")
+MIN_FREE_MB = 1024  # refuse a branch job when a training run leaves the GPU nearly full (ADR 0008 section 7)
+
+
 MEM_FRACTION = "0.3"
 MIN_FREE_FRACTION = 0.30  # the child's XLA share of the whole GPU; refuse when free memory is below it
-MIN_FREE_MB = 1024
 MAX_SEED = 2**31 - 1
 MAX_DATA_ELEMENTS = 2_000_000  # the /data route omits brain activity above this many numbers
 REPLAY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.npz$")
@@ -418,6 +438,38 @@ class ReplayJobs:
             v = info.get(key)
             return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
+        raw_flags = info.get("flags") if isinstance(info.get("flags"), dict) else {}
+        flags = {
+            "FOOD_CUES": bool(raw_flags.get("FOOD_CUES", False)),
+            "FOOD_PATCHES": bool(raw_flags.get("FOOD_PATCHES", False)),
+            "PREDATORS": bool(raw_flags.get("PREDATORS", False)),
+        }
+        raw_rules = info.get("rules") if isinstance(info.get("rules"), dict) else {}
+        rules = {
+            k: v
+            for k, v in raw_rules.items()
+            if k in ("cue_polarity", "food_spawn_rate", "food_decay", "message_cost")
+            and isinstance(v, (int, float))
+            and not isinstance(v, bool)
+        }
+        # Recordings made before info carried rules still record the arena config: derive
+        # the current per-step values from it (bench.edits RULE_CHANGE_KEYS only; hear_range
+        # is captured when the world is built, so it is never an editable rule).
+        raw_config = info.get("config") if isinstance(info.get("config"), dict) else {}
+        for config_key, rule_key in (
+            ("FOOD_SPAWN_PER_STEP", "food_spawn_rate"),
+            ("FOOD_DECAY", "food_decay"),
+            ("MESSAGE_COST", "message_cost"),
+        ):
+            value = raw_config.get(config_key)
+            if rule_key not in rules and isinstance(value, (int, float)) and not isinstance(value, bool):
+                rules[rule_key] = int(value) if rule_key == "food_spawn_rate" else float(value)
+        raw_centers = info.get("patch_centers") if isinstance(info.get("patch_centers"), list) else []
+        patch_centers = [
+            [int(c[0]), int(c[1])]
+            for c in raw_centers
+            if isinstance(c, (list, tuple)) and len(c) >= 2 and all(isinstance(v, (int, float)) for v in c[:2])
+        ]
         raw_agents = info.get("activity_agents")
         activity_agents = [int(a) for a in raw_agents] if isinstance(raw_agents, list) else []
         brain = info.get("brain_graph")
@@ -436,13 +488,13 @@ class ReplayJobs:
                 "selected_agent": opt_int("selected_agent") or 0,
                 "activity_agents": activity_agents,
                 "activity_included": activity_included,
+                "flags": flags,
+                "rules": rules,
+                "patch_centers": patch_centers,
                 "brain": brain,
             },
             "arrays": out_arrays,
         }
-
-
-ACTIONS = ("pause", "step", "play", "apply_edits")  # step 6 branch controls
 
 
 def _npy_meta(z: zipfile.ZipFile) -> dict:
@@ -497,15 +549,113 @@ def _shapes(arrays: dict) -> dict:
     return {k: [int(s) for s in getattr(v, "shape", [])] for k, v in arrays.items()}
 
 
+def _config_subset(config: dict) -> dict:
+    keys = ("MAP_SIZE", "CELL_SIZE", "FOOD_MAX_PER_CELL", "FOOD_AMOUNT", "WATER_BODIES")
+    return {k: config[k] for k in keys if k in (config or {})}
+
+
+def _meta_config(meta) -> dict | None:
+    """The world config dict stored in a parent/branch meta, when present (no JAX/numpy needed)."""
+    config = meta.get("config") if isinstance(meta, dict) else None
+    return config if isinstance(config, dict) and config else None
+
+
+def _edit_config(config: dict | None) -> dict | None:
+    """Config for validate_edit at the API layer, or None to leave gating to the child.
+
+    A stored meta config may be a subset (bench.replay saves only _CONFIG_KEYS, which lacks the
+    gating keys FOOD_CUES/FOOD_PATCHES/PREDATORS). Passing such a subset verbatim would make
+    validate_edit reject poison/patch/predator edits for a *missing* key, so a gating key that
+    is absent here stays permissive (the child enforces it with the full arena config) while a
+    key present with a falsy/0 value still gates at the API layer. MAP_SIZE, when present, is
+    enforced either way. With no config at all this returns None and the child enforces all.
+    """
+    if not isinstance(config, dict) or not config:
+        return None
+    effective = dict(config)
+    effective.setdefault("FOOD_CUES", True)
+    effective.setdefault("FOOD_PATCHES", 1)
+    effective.setdefault("PREDATORS", 1)
+    return effective
+
+
+def _saved_map_sidecar(run_dir: pathlib.Path, name: str) -> dict:
+    data = read_json(run_dir / "maps" / f"{name}.json", None)
+    return data if isinstance(data, dict) else {}
+
+
+def _terrain_arrays(terrain: dict) -> dict:
+    """A saved map's arrays (food, poison, water, patch_centers), shape-checked, as numpy."""
+    import numpy as np
+
+    try:
+        food = np.asarray(terrain["food"], np.float32)
+        poison = np.asarray(terrain["poison"], np.float32)
+        water = np.asarray(terrain["water"]).astype(bool)
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f"a saved map needs food, poison and water arrays: {e}") from e
+    if poison.shape != food.shape or water.shape != food.shape or food.ndim != 2:
+        raise ValueError(
+            f"saved map food/poison/water must be equal 2-D shapes, not {food.shape}, {poison.shape}, {water.shape}"
+        )
+    centers = np.asarray(terrain.get("patch_centers") or [], np.int64).reshape(-1, 2)
+    return {"food": food, "poison": poison, "water": water, "patch_centers": centers}
+
+
+def _load_map_terrain(path: pathlib.Path) -> dict:
+    """A saved map file (``runs/<run>/maps/<name>.npz``) as a terrain dict for bench.replay."""
+    import numpy as np
+
+    with np.load(path, allow_pickle=False) as z:
+        return {
+            "food": np.array(z["food"]),
+            "poison": np.array(z["poison"]),
+            "water": np.array(z["water"]),
+            "patch_centers": np.array(z["patch_centers"]).tolist() if "patch_centers" in z.files else [],
+        }
+
+
+def _write_map(out: pathlib.Path, terrain: dict, meta: dict) -> str:
+    """Writes ``<out>.npz`` (terrain arrays) and ``<out>.json`` (meta plus a terrain hash); returns the hash."""
+    import numpy as np
+
+    arrays = _terrain_arrays(terrain)
+    digest = hashlib.sha256()
+    for k in sorted(arrays):
+        digest.update(k.encode())
+        digest.update(np.ascontiguousarray(arrays[k]).tobytes())
+    out.parent.mkdir(parents=True, exist_ok=True)
+    npz_path = out.with_suffix(".npz")
+    tmp = npz_path.with_name(npz_path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        np.savez(f, **arrays)
+    tmp.replace(npz_path)
+    write_json(out.with_suffix(".json"), {**meta, "hash": digest.hexdigest()})
+    return digest.hexdigest()
+
+
 class Replays:
     """Branch creation and state for one runs root. `run_branch_fn(meta, edits, start, seed, config)`, when
-    given, replaces the child process (tests); it returns a recording dict {"meta", "arrays"}."""
+    given, replaces the child process (tests); it returns a recording dict {"meta", "arrays"}.
+    `run_branch0_fn(seed=, map=, benchmark=, edits=, branch_config=, terrain=)` and
+    `save_terrain_fn(record=, meta=, step=, run_dir=)` do the same for step-0 branches and saved maps
+    (`terrain` is the saved map's terrain dict when `map` names one, else None)."""
 
-    def __init__(self, root: pathlib.Path, project: pathlib.Path, python: str = sys.executable, run_branch_fn=None):
+    def __init__(
+        self,
+        root: pathlib.Path,
+        project: pathlib.Path,
+        python: str = sys.executable,
+        run_branch_fn=None,
+        run_branch0_fn=None,
+        save_terrain_fn=None,
+    ):
         self.root = pathlib.Path(root)
         self.project = pathlib.Path(project)
         self.python = python
         self.run_branch_fn = run_branch_fn
+        self.run_branch0_fn = run_branch0_fn
+        self.save_terrain_fn = save_terrain_fn
 
     def _run_dir(self, run: str) -> pathlib.Path:
         path = self.root / check_name(run)
@@ -530,14 +680,17 @@ class Replays:
             raise ValueError("the GPU has less than 1024 MB free (a training run is using it); stop it or wait")
 
     @staticmethod
-    def _clean_edits(edits, default_step: int) -> list[dict]:
+    def _clean_edits(edits, default_step: int, config: dict | None = None) -> list[dict]:
+        """Validates edits in the server process (no JAX). `config` is a parent-meta /
+        branch-record (or saved-map) config dict when available; see _edit_config."""
         if edits is None:
             return []
         if not isinstance(edits, list):
             raise ValueError("edits must be a list")
+        effective = _edit_config(config)
         out = []
         for e in edits:
-            e = validate_edit(e)
+            e = validate_edit(e, effective) if effective is not None else validate_edit(e)
             out.append({**e, "step": int(e.get("step", default_step))})
         out.sort(key=lambda e: e["step"])
         return out
@@ -616,7 +769,7 @@ class Replays:
         steps = int(meta.get("steps", 0))
         if not 0 <= start_step <= steps:
             raise ValueError(f"step must be from 0 to {steps} (the parent episode length), not {start_step}")
-        edits = self._clean_edits(edits, start_step)
+        edits = self._clean_edits(edits, start_step, _meta_config(meta))
         for e in edits:
             if e["step"] < start_step or e["step"] > steps:
                 raise ValueError(f"edit at step {e['step']} is outside the branch (start {start_step}, end {steps})")
@@ -679,18 +832,239 @@ class Replays:
             raise ValueError("branch job wrote no branch record")
         return branch_id
 
+    def _maps(self, run_dir: pathlib.Path) -> pathlib.Path:
+        return run_dir / "maps"
+
+    def _genome_file(self, run_dir: pathlib.Path) -> pathlib.Path:
+        return run_dir / ("genomes-best.npz" if (run_dir / "genomes-best.npz").is_file() else "genomes.npz")
+
+    @staticmethod
+    def _run_benchmark(run_dir: pathlib.Path, benchmark) -> str | None:
+        """The benchmark of a step-0 branch: the request's, else the run's config.json, else the genome's."""
+        if benchmark:
+            return str(benchmark).split(",")[0].strip()
+        data = read_json(run_dir / "config.json", None)
+        args = data.get("args") if isinstance(data, dict) else None
+        bench = args.get("benchmark") if isinstance(args, dict) else None
+        return str(bench).split(",")[0].strip() if bench else None
+
+    def _saved_map_path(self, run_dir: pathlib.Path, name: str) -> pathlib.Path:
+        path = self._maps(run_dir) / f"{check_name(name)}.npz"
+        if not path.is_file():
+            raise KeyError(name)
+        return path
+
+    def _child_env(self) -> dict:
+        return {**os.environ, "PYTHONPATH": str(self.project / "src"), "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.3"}
+
+    def create_branch0(
+        self, run: str, seed, map: str = "random", benchmark=None, edits=None, branch_config=None
+    ) -> str:
+        """Runs a step-0 branch to the end (synchronously, in a child process) and returns its id.
+
+        `map` is "empty" (no food, poison or water; the seed's own patch centers), "random" (the
+        benchmark's fresh terrain for the seed), or the name of a map saved under ``runs/<run>/maps``.
+        The benchmark comes from `benchmark`, else the run's config.json, else the genome file. The
+        genomes are rank 0's group, as the viewer uses. With no edits and map "random" the branch is
+        the benchmark episode for `seed`.
+        """
+        run_dir = self._run_dir(run)
+        try:
+            seed = int(seed)
+        except (TypeError, ValueError):
+            raise ValueError("seed must be an integer") from None
+        map_path = None
+        map_hash = None
+        map_config = None
+        if map not in ("empty", "random"):
+            map_path = self._saved_map_path(run_dir, map)  # check_name + KeyError when unknown
+            sidecar = _saved_map_sidecar(run_dir, check_name(map))
+            map_hash = sidecar.get("hash") if isinstance(sidecar.get("hash"), str) else None
+            map_config = _meta_config(sidecar)
+        benchmark = self._run_benchmark(run_dir, benchmark)
+        # Step-0 has no parent meta: gating config comes from the saved map sidecar when the
+        # branch starts from one, otherwise there is none and the child enforces it.
+        edits = self._clean_edits(edits, 0, map_config)
+        if branch_config is not None and not isinstance(branch_config, dict):
+            raise ValueError("branch_config must be an object")
+        branch_id = self.branch_id(
+            f"step0:{map}", 0, seed, edits, {"benchmark": benchmark, "map": map, "branch_config": branch_config or {}}
+        )
+        record = {
+            "id": branch_id,
+            "parent": None,
+            "origin": "step0",
+            "map": map,
+            "map_hash": map_hash,
+            "benchmark": benchmark,
+            "start_step": 0,
+            "seed": seed,
+            "edits": edits,
+            "branch_config": branch_config or {},
+            "meta": {},
+            "arrays": {},
+            "modified_rules": False,
+        }
+        if self.run_branch0_fn is not None:
+            terrain = _load_map_terrain(map_path) if map_path is not None else None
+            recording = self.run_branch0_fn(
+                seed=seed,
+                map=map,
+                benchmark=benchmark,
+                edits=edits,
+                branch_config=branch_config or {},
+                terrain=terrain,
+            )
+            record["meta"] = recording["meta"]
+            record["arrays"] = _shapes(recording["arrays"])
+            record["modified_rules"] = bool(recording["meta"].get("modified_rules", False))
+            self._store(run_dir, record, recording["arrays"])
+            return branch_id
+        self._check_gpu()
+        folder = self._branches(run_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        edits_path = folder / f"{branch_id}.edits.json"
+        write_json(
+            edits_path,
+            {
+                "edits": edits,
+                "branch_config": branch_config or {},
+                "benchmark": benchmark,
+                "map": map,
+                "map_hash": map_hash,
+                "map_file": str(map_path) if map_path is not None else None,
+            },
+        )
+        cmd = [
+            self.python,
+            "-m",
+            "evolutionary_neural_networks.dashboard.replays",
+            "run-branch0",
+            "--genome",
+            str(self._genome_file(run_dir)),
+            "--out",
+            str(folder / branch_id),
+            "--seed",
+            str(seed),
+            "--edits",
+            str(edits_path),
+        ]
+        done = subprocess.run(cmd, capture_output=True, text=True, env=self._child_env(), cwd=self.project)
+        edits_path.unlink(missing_ok=True)
+        if done.returncode != 0:
+            raise ValueError(f"branch job failed: {(done.stderr or done.stdout).strip()[-500:]}")
+        stored = read_json(folder / f"{branch_id}.json", None)
+        if not isinstance(stored, dict):
+            raise ValueError("branch job wrote no branch record")
+        return branch_id
+
+    def save_map(self, run: str, name: str, branch_id=None, step=0, replay=None) -> dict:
+        """Saves the terrain of a branch (or replay) at `step` as ``runs/<run>/maps/<name>.npz/.json``.
+
+        The terrain is rebuilt by running the branch to that step in a child process (the recording
+        does not store poison, water or patch centers). Saved maps are immutable: an existing
+        ``<name>.npz`` or ``<name>.json`` (either half of the pair) refuses a second save.
+        Names "empty" and "random" are reserved: they mean step-0 branch terrain modes.
+        """
+        run_dir = self._run_dir(run)
+        check_name(name)
+        if name in ("empty", "random"):
+            raise ValueError(f"map name {name!r} is reserved for step-0 branch terrain modes")
+        existing = [
+            file_name for file_name in (f"{name}.npz", f"{name}.json") if (self._maps(run_dir) / file_name).exists()
+        ]
+        if existing:
+            raise ValueError(
+                f"map {name!r} already exists ({', '.join(existing)} in runs/{run}/maps); "
+                "saved maps are immutable, choose a different name"
+            )
+        try:
+            step = int(step)
+        except (TypeError, ValueError):
+            raise ValueError("step must be an integer") from None
+        if step < 0:
+            raise ValueError(f"step must be 0 or more, not {step}")
+        record = None
+        source_branch = source_replay = None
+        if branch_id is not None:
+            record = self._read_record(run_dir, branch_id)
+            meta = record.get("meta", {}) if isinstance(record.get("meta"), dict) else {}
+            source_branch = branch_id
+        elif replay is not None:
+            meta = _record_meta(self._record_path(run_dir, replay))
+            source_replay = replay
+        else:
+            raise ValueError("save_map needs a branch_id (or a replay name) to take the terrain from")
+        steps = int(meta.get("steps", 0))
+        if step > steps:
+            raise ValueError(f"step must be from 0 to {steps} (the episode length), not {step}")
+        if self.save_terrain_fn is not None:
+            terrain = self.save_terrain_fn(record=record, meta=meta, step=step, run_dir=run_dir)
+            digest = _write_map(
+                self._maps(run_dir) / name,
+                terrain,
+                {
+                    "name": name,
+                    "step": step,
+                    "branch_id": source_branch,
+                    "replay": source_replay,
+                    "benchmark": meta.get("benchmark"),
+                    "config": _config_subset(meta.get("config", {}) if isinstance(meta.get("config"), dict) else {}),
+                },
+            )
+            return {"name": name, "step": step, "branch_id": source_branch, "replay": source_replay, "hash": digest}
+        self._check_gpu()
+        out = self._maps(run_dir) / name
+        cmd = [
+            self.python,
+            "-m",
+            "evolutionary_neural_networks.dashboard.replays",
+            "terrain-at",
+            "--genome",
+            str(self._genome_file(run_dir)),
+            "--out",
+            str(out),
+            "--step",
+            str(step),
+        ]
+        if record is not None:
+            cmd += ["--branch-record", str(self._branches(run_dir) / f"{branch_id}.json")]
+            if record.get("origin") == "step0" and record.get("map") not in (None, "empty", "random"):
+                cmd += ["--map-file", str(self._saved_map_path(run_dir, record["map"]))]
+        else:
+            cmd += ["--record", str(self._record_path(run_dir, replay))]
+        done = subprocess.run(cmd, capture_output=True, text=True, env=self._child_env(), cwd=self.project)
+        if done.returncode != 0:
+            raise ValueError(f"terrain job failed: {(done.stderr or done.stdout).strip()[-500:]}")
+        sidecar = read_json(out.with_suffix(".json"), None)
+        if not isinstance(sidecar, dict):
+            raise ValueError("terrain job wrote no map")
+        return {
+            "name": name,
+            "step": step,
+            "branch_id": source_branch,
+            "replay": source_replay,
+            "hash": sidecar.get("hash"),
+        }
+
     def state(self, run: str, branch_id: str) -> dict:
         record = self._read_record(self._run_dir(run), branch_id)
+        meta = record.get("meta", {}) if isinstance(record.get("meta"), dict) else {}
         return {
             "id": record["id"],
             "cursor": self._cursor_of(record),
             "end": self._branch_end(record),
-            "meta": record.get("meta", {}),
+            "meta": meta,
             "arrays": record.get("arrays", {}),
             "edits": record.get("edits", []),
             "parent": record.get("parent"),
             "start_step": record.get("start_step"),
             "seed": record.get("seed"),
+            "origin": record.get("origin"),
+            "map": record.get("map"),
+            "map_hash": record.get("map_hash"),
+            "benchmark": record.get("benchmark") or meta.get("benchmark"),
+            "modified_rules": bool(record.get("modified_rules", meta.get("modified_rules", False))),
         }
 
     def control(self, run: str, branch_id: str, action: str, edits=None, n=None) -> dict:
@@ -707,10 +1081,28 @@ class Replays:
         record = self._read_record(run_dir, branch_id)
         if action == "apply_edits":
             cursor = self._cursor_of(record)
-            combined = self._clean_edits(list(record.get("edits", [])) + list(edits or []), record["start_step"])
-            new_id = self.create_branch(
-                run, record["parent"], record["start_step"], record["seed"], combined, record.get("branch_config") or {}
+            record_meta = record.get("meta") if isinstance(record.get("meta"), dict) else {}
+            combined = self._clean_edits(
+                list(record.get("edits", [])) + list(edits or []), record["start_step"], _meta_config(record_meta)
             )
+            if record.get("origin") == "step0":
+                new_id = self.create_branch0(
+                    run,
+                    record["seed"],
+                    record.get("map") or "random",
+                    record.get("benchmark"),
+                    combined,
+                    record.get("branch_config") or {},
+                )
+            else:
+                new_id = self.create_branch(
+                    run,
+                    record["parent"],
+                    record["start_step"],
+                    record["seed"],
+                    combined,
+                    record.get("branch_config") or {},
+                )
             new_record = self._read_record(run_dir, new_id)
             new_record["cursor"] = min(cursor, self._branch_end(new_record))
             self._save_record(run_dir, new_record)
@@ -729,8 +1121,167 @@ class Replays:
         return {"ok": True, "action": action, "state": self.state(run, branch_id)}
 
 
+def _empty_terrain(replay, seed: int) -> dict:
+    """Step-0 "empty" terrain: the seed's own patch centers, but no food, poison or water."""
+    import numpy as np
+
+    from evolutionary_neural_networks.bench.replay import terrain_of_state
+
+    fresh = terrain_of_state(replay.make_state(int(seed)), replay.config)
+    return {
+        "food": np.zeros_like(fresh["food"]),
+        "poison": np.zeros_like(fresh["poison"]),
+        "water": np.zeros_like(fresh["water"]),
+        "patch_centers": fresh["patch_centers"],
+    }
+
+
+def _child_branch0(argv) -> int:
+    """The step-0 branch job: build the run's arena (rank 0), apply the map terrain, run, store."""
+    from evolutionary_neural_networks.bench.replay import arena_replay, run_branch0, save_replay
+
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("run-branch0")
+    p.add_argument("--genome", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--edits", required=True)
+    args = p.parse_args(argv)
+    spec = read_json(pathlib.Path(args.edits), {})
+    replay = arena_replay(args.genome, benchmark=spec.get("benchmark"))
+    mode = spec.get("map") or "random"
+    terrain = None
+    if mode == "empty":
+        terrain = _empty_terrain(replay, args.seed)
+    elif spec.get("map_file"):
+        terrain = _load_map_terrain(pathlib.Path(spec["map_file"]))
+    branch = run_branch0(
+        replay,
+        args.seed,
+        spec.get("edits", []),
+        terrain=terrain,
+        map_label=mode,
+        branch_config=spec.get("branch_config") or {},
+    )
+    out = pathlib.Path(args.out)
+    save_replay(out.with_suffix(".npz"), branch)
+    map_hash = spec.get("map_hash")
+    if map_hash is None and spec.get("map_file"):
+        sidecar = read_json(pathlib.Path(spec["map_file"]).with_suffix(".json"), None)
+        if isinstance(sidecar, dict) and isinstance(sidecar.get("hash"), str):
+            map_hash = sidecar["hash"]
+    record = {
+        "id": out.name,
+        "parent": None,
+        "origin": "step0",
+        "map": mode,
+        "map_hash": map_hash,
+        "benchmark": replay.benchmark,
+        "start_step": 0,
+        "seed": args.seed,
+        "edits": branch["meta"]["edits"],
+        "branch_config": branch["meta"]["branch_config"],
+        "meta": branch["meta"],
+        "arrays": {k: [int(s) for s in v.shape] for k, v in branch["arrays"].items()},
+        "modified_rules": bool(branch["meta"].get("modified_rules", False)),
+    }
+    write_json(out.with_suffix(".json"), record)
+    print(json.dumps({"id": out.name, "arrays": record["arrays"]}))
+    return 0
+
+
+def _child_terrain(argv) -> int:
+    """The save-map job: re-run a branch (or replay) to a step and write its terrain as a saved map."""
+    from evolutionary_neural_networks.bench.replay import (
+        arena_replay,
+        branch0_state_at,
+        branch_state_at,
+        load_replay,
+        terrain_of_state,
+    )
+
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("terrain-at")
+    p.add_argument("--genome", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--step", type=int, required=True)
+    p.add_argument("--branch-record")
+    p.add_argument("--record")
+    p.add_argument("--map-file")
+    args = p.parse_args(argv)
+    source_branch = source_replay = None
+    if args.branch_record:
+        record = read_json(pathlib.Path(args.branch_record), {})
+        meta = record.get("meta", {})
+        ranks = meta.get("ranks") or []
+        replay = arena_replay(
+            args.genome,
+            rank=int(ranks[0]) if ranks else 0,
+            benchmark=record.get("benchmark") or meta.get("benchmark"),
+            steps=int(meta.get("steps", 0)) or None,
+            group_mode=meta.get("group_mode"),
+        )
+        source_branch = record.get("id")
+        source_replay = record.get("parent")
+        if record.get("origin") == "step0":
+            terrain = None
+            if args.map_file:
+                terrain = _load_map_terrain(pathlib.Path(args.map_file))
+            elif record.get("map") == "empty":
+                terrain = _empty_terrain(replay, int(record["seed"]))
+            ws = branch0_state_at(
+                replay,
+                int(record["seed"]),
+                record.get("edits", []),
+                args.step,
+                terrain=terrain,
+                branch_config=record.get("branch_config") or {},
+            )
+        else:
+            ws = branch_state_at(
+                replay,
+                int(meta["parent_seed"]),
+                int(record["start_step"]),
+                int(record["seed"]),
+                record.get("edits", []),
+                args.step,
+                branch_config=record.get("branch_config") or {},
+            )
+    else:
+        meta = load_replay(args.record)["meta"]
+        replay = arena_replay(
+            args.genome,
+            rank=int(meta.get("rank", 0)),
+            benchmark=meta.get("benchmark"),
+            steps=int(meta.get("steps", 0)) or None,
+            group_mode=meta.get("group_mode"),
+        )
+        source_replay = pathlib.Path(args.record).name
+        ws = branch0_state_at(replay, int(meta["seed"]), [], args.step)
+    out = pathlib.Path(args.out)
+    digest = _write_map(
+        out,
+        terrain_of_state(ws, replay.config),
+        {
+            "name": out.name,
+            "step": args.step,
+            "branch_id": source_branch,
+            "replay": source_replay,
+            "benchmark": replay.benchmark,
+            "config": _config_subset(replay.config),
+        },
+    )
+    print(json.dumps({"name": out.name, "hash": digest}))
+    return 0
+
+
 def _child_main(argv) -> int:
     """The branch job (child process; the only place JAX is imported): rebuild the parent arena, run, store."""
+    argv = list(argv or [])
+    if argv[:1] == ["run-branch0"]:
+        return _child_branch0(argv)
+    if argv[:1] == ["terrain-at"]:
+        return _child_terrain(argv)
     from evolutionary_neural_networks.bench.replay import arena_replay, load_replay, run_branch, save_replay
 
     p = argparse.ArgumentParser(description=__doc__)

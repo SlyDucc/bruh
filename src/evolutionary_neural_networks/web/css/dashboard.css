@@ -80,6 +80,7 @@ textarea { width: 100%; resize: vertical; }
   display: inline-block; font-size: var(--text-xs); padding: 0 var(--space-2);
   border-radius: var(--radius-panel); border: 1px solid currentColor;
 }
+.badge[hidden] { display: none; }
 .badge.running { color: var(--status-good); }
 .badge.finished { color: var(--muted); }
 .badge.stopped { color: var(--status-warning); }
@@ -163,6 +164,11 @@ code {
 .replay-list-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) 0; }
 .replay-list-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .replay-main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-4); margin-top: var(--space-3); }
+.replay-main.has-editor { grid-template-columns: calc(var(--space-6) * 7) minmax(0, 1fr) 340px; }
+.replay-editor-host { min-width: 0; }
+.replay-branch-head { margin-top: var(--space-3); }
+.replay-branch-name { font-weight: var(--weight-heading); }
+.badge-modified { color: var(--status-warning); border-color: var(--status-warning); }
 .replay-mapcol { min-width: 0; }
 .replay-map {
   width: 100%; display: block; border: 1px solid var(--line); border-radius: var(--radius-panel);
@@ -175,6 +181,14 @@ code {
 .food-legend i:nth-child(4) { background: var(--food-3); }
 .food-legend i:nth-child(5) { background: var(--food-4); }
 .food-legend i:nth-child(6) { background: var(--food-5); }
+.terrain-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); font-size: var(--text-xs); color: var(--muted); margin-top: var(--space-1); }
+.terrain-legend-item { display: inline-flex; align-items: center; gap: var(--space-1); }
+.terrain-legend-item i { display: inline-block; width: var(--space-4); height: var(--space-3); text-align: center; line-height: var(--space-3); font-style: normal; }
+.legend-water { background: repeating-linear-gradient(45deg, var(--terrain-water) 0 2px, var(--surface-subtle) 2px 5px); border: 1px solid var(--line); }
+.legend-poison { color: var(--status-critical); border: 1px solid var(--line); }
+.legend-patch { border: 1.5px solid var(--text); border-radius: 50%; background: transparent; width: var(--space-3); height: var(--space-3); }
+.legend-predator { color: var(--text); }
+.legend-agent { background: var(--accent); border-radius: 50%; width: var(--space-2); height: var(--space-2); }
 .replay-timeline { margin-top: var(--space-2); }
 .replay-marks { position: relative; height: var(--space-2); margin-top: var(--space-1); }
 .replay-mark { position: absolute; top: 0; width: 1px; height: var(--space-2); background: var(--text); }
@@ -221,7 +235,7 @@ code {
 .replay-brain-svg { width: 100%; height: auto; display: block; }
 .replay-brain-label { fill: var(--muted); font-size: var(--text-xs); }
 @media (max-width: 760px) {
-  .replay-main { grid-template-columns: 1fr; }
+  .replay-main, .replay-main.has-editor { grid-template-columns: 1fr; }
   .replay-bar-row { grid-template-columns: 96px 1fr 48px; }
   .replay-controls { flex-wrap: wrap; }
   .replay-controls input { flex: 1 1 6rem; min-width: 0; }
@@ -270,5 +284,53 @@ code {
   .editor-tools { flex-direction: row; overflow-x: auto; }
   .editor-tool { white-space: nowrap; flex: none; }
   .editor-mapbox { width: 100%; }
+/* World-editor slice 2 (ADR 0008 section 6, step 7) and branch compare. Tokens only. */
+.editor2 { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.editor2-mapwrap { display: flex; gap: var(--space-4); align-items: flex-start; flex-wrap: wrap; }
+.editor2-mapbox { position: relative; flex: 1 1 var(--space-6); min-width: 0; max-width: 100%; }
+.editor2-mapbox canvas { display: block; max-width: 100%; height: auto; }
+.editor2-preview { position: absolute; inset: 0; pointer-events: auto; }
+.editor2-tools { display: flex; flex-direction: column; gap: var(--space-2); }
+.editor2-tool[hidden] { display: none; }
+.editor2-tool.sel {
+  background: var(--hover); border-color: var(--accent); color: var(--accent); font-weight: var(--weight-heading);
+}
+.editor2-panel { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+.editor2-section[hidden] { display: none; }
+.editor2-section.editor-flash { outline: 1px solid var(--accent); }
+.editor2-num { width: var(--space-6); font-size: var(--text-sm); }
+.editor2-select { font-size: var(--text-sm); max-width: 100%; }
+.editor2-rules { display: flex; flex-direction: column; gap: var(--space-1); }
+.editor2-rule-key { font-size: var(--text-xs); }
+.editor2-rule-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
+.editor2-rule-current { font-size: var(--text-xs); }
+.editor2-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.editor2-modified { color: var(--status-warning); border-color: var(--status-warning); font-size: var(--text-xs); }
+.editor2-dialog {
+  background: var(--surface); color: var(--text); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-panel); padding: var(--space-4); font-size: var(--text-sm);
+}
+.editor2-dialog::backdrop { background: var(--surface-subtle); }
+.editor2-editlist { margin: 0; padding-left: var(--space-5); font-size: var(--text-sm); display: flex; flex-direction: column; gap: var(--space-1); }
+.editor2-editrow { display: flex; gap: var(--space-2); align-items: baseline; }
+.editor2-status { font-size: var(--text-sm); min-height: var(--space-5); }
+.branch-compare-table { border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.branch-compare-table th, .branch-compare-table td {
+  border-bottom: 1px solid var(--line); padding: var(--space-1) var(--space-3); text-align: left;
+}
+.branch-compare-label { color: var(--muted); font-weight: var(--weight-regular); }
+.branch-compare-canvases { display: flex; gap: var(--space-4); flex-wrap: wrap; margin-top: var(--space-3); }
+.branch-compare-box { margin: 0; }
+.branch-compare-box figcaption { font-size: var(--text-xs); margin-bottom: var(--space-1); }
+.branch-compare-canvas {
+  display: block; width: 100%; max-width: 256px; height: auto; border: 1px solid var(--line);
+  border-radius: var(--radius-panel); background: var(--surface-subtle);
+}
+.branch-compare-note { font-size: var(--text-xs); margin-top: var(--space-2); }
+.badge-modified { color: var(--status-warning); }
+@media (max-width: 760px) {
+  .editor2-mapwrap { flex-direction: column; }
+  .editor2-tools { flex-direction: row; flex-wrap: wrap; }
+  .branch-compare-canvases { flex-direction: column; }
 }
 .replay-controls input, .replay-controls select { min-width: 0; }

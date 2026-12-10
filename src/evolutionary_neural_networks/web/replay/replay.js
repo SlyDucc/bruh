@@ -9,6 +9,8 @@ import { drawMap, sizeCanvas, loudness } from "./map.js";
 import { drawRaster, sizeRaster, rasterSource } from "./raster.js";
 import { drawBrain, drawAgentPanel } from "./panels.js";
 import { mountReplayEditor } from "./editor/mount.js";
+import { openBranchCompare } from "./compare-branch.js";
+import { isModifiedRules } from "./editor/edits2.js";
 
 const SPEEDS = [2, 8, 20, 60];
 const RUNNING = new Set(["running", "queued", "pending", "recording", "started", "in_progress", "in progress"]);
@@ -33,11 +35,24 @@ export function replaySection() {
     <div id="replayList" class="replay-list"></div>
     <div id="replayStatus" class="muted">No replay loaded. Record one, or load one from the list.</div>
     <div id="replayBody" hidden>
+      <div class="row replay-branch-head">
+        <span id="replayBranchName" class="replay-branch-name"></span>
+        <span id="replayModifiedRules" class="badge badge-modified" hidden>Modified rules</span>
+        <button id="replayCompare" type="button" hidden>Compare with parent</button>
+      </div>
       <div class="replay-main">
+        <div id="replayEditorHost" class="replay-editor-host"></div>
         <div class="replay-mapcol">
           <canvas id="replayMap" class="replay-map" title="Click an agent to select it"></canvas>
           <div class="food-legend" aria-hidden="true"><span>food</span>
             <i></i><i></i><i></i><i></i><i></i><span>more</span></div>
+          <div class="terrain-legend" aria-label="Map legend">
+            <span class="terrain-legend-item"><i class="legend-water"></i>water</span>
+            <span class="terrain-legend-item"><i class="legend-poison">✕</i>poison</span>
+            <span class="terrain-legend-item"><i class="legend-patch"></i>food patch</span>
+            <span class="terrain-legend-item"><i class="legend-predator">△</i>predator</span>
+            <span class="terrain-legend-item"><i class="legend-agent"></i>agent</span>
+          </div>
           <div class="replay-timeline row">
             <button id="replayPlay" type="button">Play</button>
             <label class="muted" for="replaySpeed">speed</label>
@@ -77,6 +92,7 @@ export function replaySection() {
           <div id="replayBrainNote" class="muted"></div>
         </div>
       </div>
+      <div id="replayCompareHost"></div>
     </div>
   </details>`;
 }
@@ -210,6 +226,14 @@ export function bindReplay(detail) {
     heard: q("#replayHeard"),
     brain: q("#replayBrain"),
     brainNote: q("#replayBrainNote"),
+    editorHost: q("#replayEditorHost"),
+    mapContainer: q(".replay-mapcol"),
+    branch: q("#replayBranch"),
+    branchName: q("#replayBranchName"),
+    modifiedRules: q("#replayModifiedRules"),
+    compareBtn: q("#replayCompare"),
+    compareHost: q("#replayCompareHost"),
+    main: q(".replay-main"),
   };
   const ctx = {
     replay: null,
@@ -226,8 +250,11 @@ export function bindReplay(detail) {
     resizeTimer: 0,
     name: "",
     branchId: "",
+    branchRecord: null,
+    parentPayload: null,
+    parentName: "",
+    editor: null,
   };
-  let editor = null;
   const view = state.view;
   const alive = () => document.contains(card) && (!view || view.name === runName);
 
@@ -427,7 +454,7 @@ export function bindReplay(detail) {
         const payload = await api(`/api/runs/${encRun}/replays/${encodeURIComponent(cand)}/data`);
         if (!alive()) return;
         ctx.branchId = "";
-        if (editor) editor.setBranch("", null);
+        if (ctx.editor) ctx.editor.setBranch("", null);
         applyReplay(payload, clean);
         return;
       } catch (e) {
@@ -437,8 +464,22 @@ export function bindReplay(detail) {
     throw lastErr || new Error("could not load the replay");
   }
 
-  function applyReplay(payload, name) {
+  function applyReplay(payload, name, branchId) {
     const replay = normalizeReplay(payload);
+    if (branchId) {
+      if (ctx.replay && payload !== ctx.replayPayload) {
+        ctx.parentPayload = ctx.replayPayload || null;
+        ctx.parentName = ctx.name || "";
+      }
+      ctx.branchId = branchId;
+      ctx.branchRecord = (payload && payload.meta) || null;
+    } else {
+      ctx.branchId = "";
+      ctx.branchRecord = null;
+      ctx.parentPayload = null;
+      ctx.parentName = "";
+    }
+    ctx.replayPayload = payload;
     ctx.replay = replay;
     // Reset the step before pause() can draw: a stale step from the previous
     // (possibly longer) replay would index outside this replay's arrays.
@@ -496,6 +537,32 @@ export function bindReplay(detail) {
     els.headNote.textContent = "";
     resize();
     renderListRefresh();
+    if (els.branchName) {
+      els.branchName.textContent = branchId ? `Branch ${branchId}` : "";
+    }
+    const modified = isModifiedRules({
+      modified_rules: replay.meta.modified_rules,
+      meta: replay.meta,
+      edits: (payload && payload.edits) || replay.meta.edits,
+    });
+    if (els.modifiedRules) els.modifiedRules.hidden = !modified;
+    if (els.compareBtn) {
+      els.compareBtn.hidden = !(branchId && ctx.parentPayload);
+    }
+    if (ctx.editor && ctx.editor.refresh) ctx.editor.refresh();
+  }
+
+  if (els.compareBtn) {
+    els.compareBtn.onclick = () => {
+      if (!ctx.branchId || !ctx.parentPayload) return;
+      openBranchCompare(els.compareHost, {
+        parent: ctx.parentPayload,
+        branch: ctx.replayPayload,
+        branchRecord: ctx.branchRecord,
+        loadParent: () => applyReplay(ctx.parentPayload, ctx.parentName),
+        loadBranch: () => applyReplay(ctx.replayPayload, ctx.branchId, ctx.branchId),
+      });
+    };
   }
 
   function renderListRefresh() {
@@ -557,12 +624,17 @@ export function bindReplay(detail) {
   els.branch.onclick = () => {
     if (!ctx.replay) return;
     pause();
-    if (!editor) {
-      editor = mountReplayEditor({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData });
+    if (!ctx.editor) {
+      ctx.editor = mountReplayEditor({
+        detail, ctx, els, pause, togglePlay, setStep,
+        applyReplay: (p, id) => applyReplay(p, id, id),
+        loadData,
+      });
+      if (els.main) els.main.classList.add("has-editor");
     } else {
-      editor.element.hidden = !editor.element.hidden;
+      ctx.editor.element.hidden = !ctx.editor.element.hidden;
     }
-    els.branch.setAttribute("aria-expanded", String(!editor.element.hidden));
+    els.branch.setAttribute("aria-expanded", String(!ctx.editor.element.hidden));
     resize();
   };
   els.scrub.addEventListener("input", () => {

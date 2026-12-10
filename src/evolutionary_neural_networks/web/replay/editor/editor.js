@@ -20,6 +20,10 @@
 //   getSeed()       default branch seed (optional)
 //   getBranchId()   current branch id when the view already shows a branch (optional)
 //   handlesKeys     true when the host already handles Space and arrow keys
+//   sharedQueue     optional EditQueue shared with other tools mounted in the same editor
+//                   (mount.js passes one queue for slice-1 and terrain edits alike)
+//   onQueueChange() optional: called at the end of refresh() so a co-mounted toolset can
+//                   redraw its preview and list from the shared queue
 //   loadBranchData(id, state)  optional: fetch a branch recording payload {meta, arrays}
 //   applyReplay(payload, id)   optional: switch the host view to that recording
 //   api(path, body) optional fetch wrapper (default: ../../api.js)
@@ -31,9 +35,10 @@
 import { api as defaultApi } from "../../api.js";
 import { cssVar, toast as defaultToast } from "../../dom.js";
 import {
-  BRUSH_SIZES, EditQueue, ablationEdit, agentAddEdit, agentDeleteEdit, agentEnergyEdit,
+  BRUSH_SIZES, EDIT_KINDS, EditQueue, ablationEdit, agentAddEdit, agentDeleteEdit, agentEnergyEdit,
   agentMoveEdit, brushCells, describeEdit, eraseEdit, foodEdit, validateEdit,
 } from "./edits.js";
+import { describeEdit2 } from "./edits2.js";
 
 const TOOLS = [
   { id: "select", label: "Select", short: "Select", hint: "Click an agent to select it. No edit is queued." },
@@ -90,7 +95,7 @@ export function createEditor(host) {
     if (host.announce) host.announce(msg, err);
     else defaultToast(msg, err);
   };
-  const queue = new EditQueue();
+  const queue = host.sharedQueue || new EditQueue();
   let tool = "select";
   let brushIndex = 0;
   let pendingAgent = null;
@@ -374,7 +379,8 @@ export function createEditor(host) {
     editList.replaceChildren();
     queue.edits.forEach((edit, i) => {
       const row = el("li", "editor-editrow");
-      row.appendChild(el("span", "editor-edittext", describeEdit(edit)));
+      const describe = EDIT_KINDS.includes(edit.kind) ? describeEdit : describeEdit2;
+      row.appendChild(el("span", "editor-edittext", describe(edit)));
       const del = el("button", "small danger", "Delete");
       del.type = "button";
       del.title = "Delete this unapplied edit";
@@ -398,6 +404,7 @@ export function createEditor(host) {
     if (!currentBranchId) branchInfo.textContent = host.replayName && host.replayName()
       ? "Edits will branch from the current replay when applied."
       : "Load a replay to branch from it.";
+    if (host.onQueueChange) host.onQueueChange();
   }
 
   function showBranch(state) {
@@ -855,6 +862,10 @@ export function createEditor(host) {
 
   return {
     element: root,
+    rail: toolsEl,
+    panel,
+    setStatus,
+    setHintText: (msg) => { hint.textContent = msg || ""; },
     setTool,
     getTool: () => tool,
     queue,

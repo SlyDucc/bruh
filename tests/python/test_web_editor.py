@@ -19,12 +19,14 @@ def test_editor_modules_exist() -> None:
     edits = (EDITOR / "edits.js").read_text()
     for kind in KINDS:
         assert f'"{kind}"' in edits, kind
-    # If bench/edits.py is present (backend slice merged), the frontend kinds must match it exactly.
+    # If bench/edits.py is present (backend slice merged), every slice-1 frontend kind must be a
+    # backend kind. Step 7 extends the backend with more kinds (poison, water, patch, predator, rules),
+    # whose frontend lives in edits2.js, so equality no longer holds; the slice-1 kinds must still match.
     backend = server_module.STATIC_DIR.parents[0] / "bench" / "edits.py"
     if backend.is_file():
         from evolutionary_neural_networks.bench.edits import KINDS as BACKEND_KINDS
 
-        assert BACKEND_KINDS == KINDS
+        assert KINDS <= BACKEND_KINDS
 
 
 def test_editor_uses_branch_routes_and_text_content() -> None:
