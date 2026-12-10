@@ -9,7 +9,7 @@
 //   weights_by_agent: [[[w]]] indexed by agent, when the brain differs per agent
 // Node and synapse endpoints may be ids, global indexes, or {group, index} pairs.
 // Activity comes from arrays.brain_activity[step][agent], aligned to nodes in column order.
-import { cssVar } from "../dom.js";
+import { cssVar, seriesColor } from "../dom.js";
 import { activityForAgent } from "./normalize.js";
 import { rgba } from "./map.js";
 
@@ -35,7 +35,9 @@ function countNodes(spec, key, fallbackLabel) {
       label: nodeLabel(n, i),
       id: isObj(n) && n.id !== undefined ? n.id : null,
       active: !(isObj(n) && n.active === false),
-      group: isObj(n) && typeof (n.group || n.subgroup) === "string" ? n.group || n.subgroup : "",
+      group: isObj(n) && typeof n.group === "string" ? n.group : "",
+      section: isObj(n) && typeof (n.subgroup || n.section) === "string" ? n.subgroup || n.section
+        : isObj(n) && typeof n.group === "string" ? n.group : "",
     }));
   }
   let count = 0;
@@ -189,32 +191,18 @@ export function drawBrain(container, note, replay, agent, step) {
   let edges = synapsesFrom(replay.brain, agent, allNodes, columns);
   edges = edges.filter((e) => (e.listed ? e.w !== 0 : true));
   edges = edges.filter((e) => allNodes[e.from].active && allNodes[e.to].active);
-  const shownCols = columns
-    .map((col) => ({ ...col, nodes: allNodes.filter((n) => n.col === col.key && n.active) }))
-    .filter((col) => col.nodes.length);
-  if (!shownCols.length) {
-    note.textContent = "no brain data in replay";
-    return;
-  }
-  const alive = new Set(shownCols.flatMap((c) => c.nodes.map((n) => n.global)));
-  edges = edges.filter((e) => alive.has(e.from) && alive.has(e.to));
-  let truncated = 0;
-  if (edges.length > MAX_EDGES) {
-    edges = [...edges].sort((a, b) => Math.abs(b.w) - Math.abs(a.w)).slice(0, MAX_EDGES);
-    truncated = synapsesFrom(replay.brain, agent, allNodes, columns).length - MAX_EDGES;
-  }
-  edges.sort((a, b) => Math.abs(a.w) - Math.abs(b.w));
 
   const activity = activityForAgent(replay, step, agent);
   let actMax = 0;
   if (activity) for (const v of activity) actMax = Math.max(actMax, Math.abs(Number(v) || 0));
   const totalNodes = allNodes.length;
+  const graphActive = new Set(allNodes.filter((n) => n.active).map((n) => n.global));
   const actFor = (n) => {
     if (!activity) return null;
     if (activity.length === totalNodes) return Number(activity[n.global]) || 0;
-    if (activity.length === alive.size) {
+    if (activity.length === graphActive.size) {
       let i = 0;
-      for (const g of [...alive].sort((a, b) => a - b)) {
+      for (const g of [...graphActive].sort((a, b) => a - b)) {
         if (g === n.global) return Number(activity[i]) || 0;
         i++;
       }
@@ -222,15 +210,77 @@ export function drawBrain(container, note, replay, agent, step) {
     return null;
   };
 
-  const maxCol = Math.max(...shownCols.map((c) => c.nodes.length), 1);
+  // Show only nodes that touch an active synapse, or are active this step. The rest of each
+  // input/output section collapses into one idle row.
+  const touching = new Set();
+  for (const e of edges) {
+    touching.add(e.from);
+    touching.add(e.to);
+  }
+  const isShown = (n) => {
+    if (!n.active) return false;
+    if (touching.has(n.global)) return true;
+    const a = actFor(n);
+    return a !== null && a !== 0;
+  };
+  const shownSet = new Set(allNodes.filter(isShown).map((n) => n.global));
+  edges = edges.filter((e) => shownSet.has(e.from) && shownSet.has(e.to));
+  let truncated = 0;
+  if (edges.length > MAX_EDGES) {
+    edges = [...edges].sort((a, b) => Math.abs(b.w) - Math.abs(a.w)).slice(0, MAX_EDGES);
+    truncated = touching.size;
+  }
+  edges.sort((a, b) => Math.abs(a.w) - Math.abs(b.w));
+
+  const sectionOf = (n, col) => n.section || col.label || col.key;
+  const idleNoun = { input: "idle inputs", output: "idle outputs", hidden: "idle hidden" };
+  const shownCols = [];
+  for (const col of columns) {
+    const colNodes = allNodes.filter((n) => n.col === col.key && n.active);
+    if (!colNodes.length) continue;
+    const sections = [];
+    const bySection = new Map();
+    for (const n of colNodes) {
+      const sec = sectionOf(n, col);
+      if (!bySection.has(sec)) {
+        bySection.set(sec, []);
+        sections.push(sec);
+      }
+      bySection.get(sec).push(n);
+    }
+    const items = [];
+    let idleTotal = 0;
+    for (const sec of sections) {
+      const nodes = bySection.get(sec);
+      const shown = nodes.filter((n) => shownSet.has(n.global));
+      const idle = nodes.length - shown.length;
+      idleTotal += idle;
+      const header = sections.length > 1 || sec !== (col.label || col.key)
+        ? sec
+        : (col.label || col.key);
+      items.push({ kind: "header", text: String(header) });
+      for (const n of shown) items.push({ kind: "node", node: n, section: sec });
+      if (idle > 0) {
+        items.push({ kind: "idle", text: `+${idle} ${idleNoun[col.key] || "idle nodes"}`, section: sec });
+      }
+    }
+    if (items.some((it) => it.kind === "node")) shownCols.push({ ...col, items, idleTotal });
+  }
+  if (!shownCols.length) {
+    note.textContent = "no brain data in replay";
+    return;
+  }
+
+  // Fixed-height layout (about 480 px): rows shrink so every column fits the same height.
+  const HEIGHT = 480;
+  const top = 30;
   const colW = 150;
-  const rowGap = 26;
-  const nodeR = 9;
-  const top = 34;
   const width = Math.max(300, shownCols.length * colW);
-  const height = top + maxCol * rowGap + 6;
+  const maxItems = Math.max(...shownCols.map((c) => c.items.length), 1);
+  const rowH = Math.min(26, (HEIGHT - top - 8) / maxItems);
+  const nodeR = Math.max(1.2, Math.min(9, rowH * 0.38));
   const svg = document.createElementNS(SVGNS, "svg");
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("viewBox", `0 0 ${width} ${HEIGHT}`);
   svg.setAttribute("class", "replay-brain-svg");
   svg.setAttribute("role", "img");
   const title = document.createElementNS(SVGNS, "title");
@@ -239,15 +289,27 @@ export function drawBrain(container, note, replay, agent, step) {
 
   const posOf = new Map();
   shownCols.forEach((col, ci) => {
+    const x = ci * colW + colW / 2;
     const label = document.createElementNS(SVGNS, "text");
-    label.setAttribute("x", ci * colW + colW / 2);
+    label.setAttribute("x", x);
     label.setAttribute("y", 16);
     label.setAttribute("text-anchor", "middle");
     label.setAttribute("class", "replay-brain-label");
     label.textContent = col.label;
     svg.appendChild(label);
-    col.nodes.forEach((n, ri) => {
-      posOf.set(n.global, { x: ci * colW + colW / 2, y: top + ri * rowGap + nodeR });
+    col.items.forEach((it, idx) => {
+      const y = top + idx * rowH + rowH / 2;
+      if (it.kind === "node") {
+        posOf.set(it.node.global, { x, y, col, section: it.section });
+      } else {
+        const t = document.createElementNS(SVGNS, "text");
+        t.setAttribute("x", x);
+        t.setAttribute("y", y + rowH * 0.3);
+        t.setAttribute("text-anchor", "middle");
+        t.setAttribute("class", it.kind === "header" ? "replay-brain-section" : "replay-brain-idle");
+        t.textContent = it.text;
+        svg.appendChild(t);
+      }
     });
   });
 
@@ -274,7 +336,9 @@ export function drawBrain(container, note, replay, agent, step) {
   }
 
   for (const col of shownCols) {
-    for (const n of col.nodes) {
+    for (const it of col.items) {
+      if (it.kind !== "node") continue;
+      const n = it.node;
       const p = posOf.get(n.global);
       const c = document.createElementNS(SVGNS, "circle");
       c.setAttribute("cx", p.x);
@@ -288,16 +352,22 @@ export function drawBrain(container, note, replay, agent, step) {
       }
       c.setAttribute("stroke", lineColor);
       const t = document.createElementNS(SVGNS, "title");
-      t.textContent = a === null ? `${n.label} (${col.label})` : `${n.label} (${col.label}): ${a.toFixed(3)}`;
+      const who = `${n.label} (${it.section}, ${col.label})`;
+      t.textContent = a === null ? who : `${who}: ${a.toFixed(3)}`;
       c.appendChild(t);
       svg.appendChild(c);
     }
   }
   container.appendChild(svg);
-  const parts = [`${alive.size} active nodes`, `${edges.length + truncated} active synapses`];
-  if (truncated > 0) parts.push(`showing the ${MAX_EDGES} strongest`);
+  const idleTotal = shownCols.reduce((s, c) => s + c.idleTotal, 0);
+  const parts = [`${shownSet.size} shown nodes`, `${edges.length} active synapses`];
+  if (idleTotal > 0) parts.push(`${idleTotal} idle nodes collapsed`);
+  if (truncated > 0) parts.push(`showing the ${MAX_EDGES} strongest synapses`);
   if (!activity) parts.push("no activity for this agent at this step");
-  else if (actFor(shownCols[0].nodes[0]) === null) parts.push("activity does not line up with the brain nodes");
+  else {
+    const firstNode = shownCols[0].items.find((it) => it.kind === "node");
+    if (firstNode && actFor(firstNode.node) === null) parts.push("activity does not line up with the brain nodes");
+  }
   note.textContent = parts.join(" · ");
 }
 
@@ -314,6 +384,11 @@ function barRow(label, value, signed, ink) {
   name.textContent = label;
   const track = document.createElement("div");
   track.className = "replay-bar";
+  if (signed) {
+    const tick = document.createElement("i");
+    tick.className = "replay-bar-center";
+    track.appendChild(tick);
+  }
   const fill = document.createElement("i");
   fill.style.background = ink;
   if (signed) {
@@ -333,21 +408,40 @@ function barRow(label, value, signed, ink) {
   return row;
 }
 
-function energyFull(replay) {
-  if (replay.initialEnergy) return replay.initialEnergy * 2;
-  if (!replay._energyMax) {
-    let m = 0;
-    if (replay.arrays.energy) for (const row of replay.arrays.energy) for (const v of row) m = Math.max(m, v);
-    replay._energyMax = m || 1;
-  }
-  return replay._energyMax;
+function stateRow(label, value) {
+  const row = document.createElement("div");
+  row.className = "replay-state-row";
+  const name = document.createElement("span");
+  name.className = "replay-state-name";
+  name.textContent = label;
+  const val = document.createElement("span");
+  val.textContent = fmt(value, 3);
+  row.append(name, val);
+  return row;
+}
+
+function subHead(text) {
+  const d = document.createElement("div");
+  d.className = "replay-panel-sub";
+  d.textContent = text;
+  return d;
 }
 
 // els: {title, stats, actions, sent, heard} containers, all filled through textContent.
 export function drawAgentPanel(els, replay, agent, step) {
-  const posColor = cssVar("--status-good");
-  const negColor = cssVar("--status-critical");
+  const ink = seriesColor(agent);
   els.title.textContent = `Agent ${agent}${agent === replay.scout ? " (scout)" : ""}`;
+  const aliveRow = replay.arrays.alive?.[step]?.[agent];
+  const dead = aliveRow === false;
+  let deadSince = null;
+  if (dead) {
+    for (let t = 0; t < (replay.arrays.alive?.length || 0); t++) {
+      if (replay.arrays.alive[t][agent] === false) {
+        deadSince = t;
+        break;
+      }
+    }
+  }
   els.stats.replaceChildren();
   const stats = [
     ["Energy", fmt(replay.arrays.energy?.[step]?.[agent])],
@@ -359,7 +453,7 @@ export function drawAgentPanel(els, replay, agent, step) {
     ["Position", replay.arrays.positions?.[step]?.[agent]
       ? `${fmt(replay.arrays.positions[step][agent][0], 1)}, ${fmt(replay.arrays.positions[step][agent][1], 1)}`
       : "–"],
-    ["State", replay.arrays.alive?.[step]?.[agent] === false ? "dead" : "alive"],
+    ["State", dead ? `dead since step ${deadSince ?? step}` : "alive"],
   ];
   for (const [k, v] of stats) {
     const dt = document.createElement("div");
@@ -367,6 +461,10 @@ export function drawAgentPanel(els, replay, agent, step) {
     const dd = document.createElement("div");
     dd.textContent = v;
     els.stats.append(dt, dd);
+  }
+
+  for (const el of [els.actions, els.sent, els.heard]) {
+    el.classList.toggle("replay-dead", dead);
   }
 
   els.actions.replaceChildren();
@@ -378,18 +476,23 @@ export function drawAgentPanel(els, replay, agent, step) {
     p.textContent = "no action recorded";
     els.actions.appendChild(p);
   } else {
-    const energy = replay.arrays.energy?.[step]?.[agent] ?? 0;
-    els.actions.appendChild(barRow(
-      "energy", Math.min(1, (Number(energy) || 0) / energyFull(replay)), false, posColor));
-    els.actions.lastChild.querySelector(".replay-bar-value").textContent = fmt(energy);
+    els.actions.appendChild(subHead("Actions"));
     act.forEach((v, i) => {
-      const signed = !(i >= 7);
-      els.actions.appendChild(barRow(
-        names[i] || `action ${i}`, v, signed, signed && Number(v) < 0 ? negColor : posColor));
+      const name = names[i] || `action ${i}`;
+      if (name === "energy" || name.startsWith("terrain_")) return;
+      const signed = /move|message/.test(name) || Number(v) < 0;
+      els.actions.appendChild(barRow(name, v, signed, ink));
+    });
+    els.actions.appendChild(subHead("State"));
+    const energy = replay.arrays.energy?.[step]?.[agent] ?? 0;
+    els.actions.appendChild(stateRow("energy", energy));
+    act.forEach((v, i) => {
+      const name = names[i] || `action ${i}`;
+      if (name.startsWith("terrain_")) els.actions.appendChild(stateRow(name, v));
     });
   }
 
-  const msgList = (el, data, emptyText) => {
+  const msgStrip = (el, data, emptyText) => {
     el.replaceChildren();
     const vec = data && data[step] ? data[step][agent] : null;
     if (!vec || !vec.length) {
@@ -399,17 +502,20 @@ export function drawAgentPanel(els, replay, agent, step) {
       el.appendChild(p);
       return;
     }
-    vec.forEach((v, c) => {
-      const row = document.createElement("div");
-      row.className = "replay-msg-row";
-      const name = document.createElement("span");
-      name.textContent = `channel ${c}`;
-      const val = document.createElement("span");
-      val.textContent = fmt(v, 3);
-      row.append(name, val);
-      el.appendChild(row);
+    const strip = document.createElement("div");
+    strip.className = "replay-msg-strip";
+    const posColor = cssVar("--s0");
+    const negColor = cssVar("--s4");
+    vec.forEach((vRaw, c) => {
+      const v = Number(vRaw) || 0;
+      const cellEl = document.createElement("span");
+      cellEl.className = "replay-msg-cell";
+      cellEl.title = `channel ${c}: ${fmt(v, 3)}`;
+      if (v !== 0) cellEl.style.background = rgba(v > 0 ? posColor : negColor, Math.min(1, Math.abs(v)));
+      strip.appendChild(cellEl);
     });
+    el.appendChild(strip);
   };
-  msgList(els.sent, replay.arrays.sent, "no sent messages recorded");
-  msgList(els.heard, replay.arrays.heard, "no heard messages recorded");
+  msgStrip(els.sent, replay.arrays.sent, "no sent messages recorded");
+  msgStrip(els.heard, replay.arrays.heard, "no heard messages recorded");
 }

@@ -59,7 +59,7 @@ def test_recorded_episode_matches_the_bench_score(tmp_path) -> None:
     np.testing.assert_allclose(rec.food_per_agent[0], res.food[0], rtol=1e-5)
 
     z = np.load(rec.path)
-    assert z["positions"].shape == (150, 1, 2) and z["energy"].shape == (150, 1)
+    assert z["positions"].shape == (150, 1, 2) and z["energy"].shape == (150, 1) and z["age"].shape == (150, 1)
     assert z["alive"].shape == (150, 1) and z["last_action"].shape == (150, 1, 11)
     assert z["sent_msgs"].shape == (150, 1, 16) and z["heard_msgs"].shape == (150, 1, 16)
     assert z["food_per_cell"].shape == (
@@ -72,6 +72,49 @@ def test_recorded_episode_matches_the_bench_score(tmp_path) -> None:
     assert int(z["alive"].sum()) == int(res.steps_alive[0])
     info = json.loads(str(z["info"]))
     assert info["benchmark"] == "food-v1" and info["seed"] == 1 and info["map"] == [32, 32]
+
+
+def test_recording_matches_run_config_benchmark_score(tmp_path) -> None:
+    """Recording uses the run's config.json args (benchmark recruit-v1), not the genome file's meta
+    benchmark (recruit-v1-ctrl, a solo arena): the recorded clonal 4-agent food equals Arena exactly."""
+    import jax.numpy as jnp
+
+    from evolutionary_neural_networks.dashboard.replays import ReplayJobs
+
+    path, template, params = _genome_file(tmp_path, "growing", benchmark="recruit-v1", copies=2, run="es-recruit")
+    # Rewrite the genome file with a misleading meta benchmark; shapes are the recruit-v1 shapes.
+    stacked = jax.tree.map(lambda x: jnp.stack([x] * 2), params)
+    rows = {"params": {"growing": stacked}, "type": np.zeros(2, np.int32)}
+    agents = [{"slot": i, "type": "growing", "food": 0.0} for i in range(2)]
+    snapshot.save_genomes(path, _config(), ["growing"], rows, agents, meta={"benchmark": "recruit-v1-ctrl"})
+    (path.parent / "config.json").write_text(
+        json.dumps(
+            {
+                "args": {
+                    "benchmark": "recruit-v1",
+                    "group_mode": "clonal",
+                    "steps": 150,
+                    "brain": "growing",
+                    "grow_hidden_max": 64,
+                }
+            }
+        )
+    )
+
+    arena = Arena(_config(), ("growing",), steps=150, benchmark="recruit-v1")
+    genome = arena.genome("growing", template, {"growing": params})
+    expected = arena.run_group([[genome] * arena.num_alive], seeds=[5], batch=1).food[0]
+    assert expected.sum() > 0  # seed 5 eats in recruit-v1; the comparison is not both-zero
+
+    rec = record_episode(path, rank=0, seed=5)
+    assert rec.agents == 4 and rec.info["benchmark"] == "recruit-v1"
+    np.testing.assert_allclose(rec.food_per_agent, expected, rtol=1e-5, atol=1e-4)
+
+    z = np.load(rec.path)
+    assert z["age"].shape == (150, 4)
+    payload = ReplayJobs(tmp_path, tmp_path, gpu_check=lambda: None).data("es-recruit", rec.path.name)
+    assert np.array(payload["arrays"]["age"]).shape == (150, 4)
+    np.testing.assert_allclose(np.array(payload["arrays"]["age"]), z["age"], rtol=1e-5)
 
 
 def test_predator_replay_matches_the_group_score(tmp_path) -> None:
@@ -121,6 +164,8 @@ def test_growing_replay_data_contract(tmp_path) -> None:
     assert meta["brain"] is not None
     assert len(meta["brain"]["nodes"]) == len(arrays["activity"][-1][0])
     assert {n["group"] for n in meta["brain"]["nodes"]} == {"input", "hidden", "output"}
+    assert {n["subgroup"] for n in meta["brain"]["nodes"] if n["group"] == "input"} >= {"vision", "energy"}
+    assert all(n.get("label") for n in meta["brain"]["nodes"])
     node_ids = {n["id"] for n in meta["brain"]["nodes"]}
     assert meta["brain"]["synapses"]
     assert all(s["from"] in node_ids and s["to"] in node_ids for s in meta["brain"]["synapses"])
@@ -160,6 +205,36 @@ def test_replay_data_truncated_file_raises_value_error(tmp_path) -> None:
     jobs = ReplayJobs(tmp_path, tmp_path, gpu_check=lambda: None)
     with pytest.raises(ValueError, match="truncated"):
         jobs.data("es-trunc", dst.name)
+
+
+def test_replay_job_passes_run_config_args(tmp_path, monkeypatch) -> None:
+    """ReplayJobs.start passes the run config.json benchmark/group_mode/steps to the recorder child."""
+    from evolutionary_neural_networks.dashboard import replays as replay_jobs
+
+    run_dir = tmp_path / "es-run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "genomes.npz").write_bytes(b"x")
+    (run_dir / "config.json").write_text(
+        json.dumps({"args": {"benchmark": "recruit-v1,food-v1", "group_mode": "mixed", "steps": 222}})
+    )
+    seen = {}
+
+    class FakeProc:
+        pid = 4242
+
+        def __init__(self, argv, **kwargs):
+            seen["argv"] = argv
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(replay_jobs.subprocess, "Popen", FakeProc)
+    jobs = replay_jobs.ReplayJobs(tmp_path, tmp_path, gpu_check=lambda: None)
+    jobs.start("es-run", "genomes.npz", rank=0, seed=0)
+    argv = seen["argv"]
+    assert argv[argv.index("--benchmark") + 1] == "recruit-v1"
+    assert argv[argv.index("--group-mode") + 1] == "mixed"
+    assert argv[argv.index("--steps") + 1] == "222"
 
 
 def test_replay_jobs_lazy_creation_is_thread_safe(tmp_path) -> None:
@@ -300,6 +375,7 @@ def test_replay_jobs_one_at_a_time_and_http_routes(tmp_path) -> None:
             "predators",
             "activity",
             "food_eaten",
+            "age",
         }
         assert len(arrays["positions"]) == 5 and len(arrays["positions"][0][0]) == 2
         assert len(arrays["food"]) == 5 and len(arrays["food"][0]) == 1024

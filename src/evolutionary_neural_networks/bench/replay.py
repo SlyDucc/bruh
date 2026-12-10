@@ -43,14 +43,62 @@ class ArenaReplay:
     rank: int = 0  # the genome rank in its file that this replay is built around
 
 
-def _search_args(path: pathlib.Path) -> dict:
-    """The options of the search that wrote the genome file (its config.json), or {}."""
+def _search_args(path: pathlib.Path, config_path=None) -> dict:
+    """The options of the search that wrote the genome file (its config.json), or {}.
+
+    `config_path` names the run config file explicitly (the dashboard passes the run's config.json);
+    otherwise the config.json beside the genome file is used. A config file may hold the search args
+    under "args" (as `es` writes it) or be the args dict itself.
+    """
+    source = pathlib.Path(config_path) if config_path is not None else path.parent / "config.json"
     try:
-        data = json.loads((path.parent / "config.json").read_text())
+        data = json.loads(source.read_text())
     except (OSError, ValueError):
         return {}
-    args = data.get("args") if isinstance(data, dict) else None
-    return args if isinstance(args, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    args = data.get("args")
+    return args if isinstance(args, dict) else data
+
+
+def _run_overrides(args: dict) -> dict:
+    """World-config overrides the search applied from its args, as in `es.__main__` (grow_overrides).
+
+    Only arguments that were given (not None) override, and boolean flags only when set, exactly as the
+    search builds the config it scores in. The run's config.json args are authoritative for a recording:
+    the genome file's saved config can predate them.
+    """
+    overrides = {
+        "GROW_HIDDEN_MAX": args.get("grow_hidden_max"),
+        "GROW_INIT_CONNS": args.get("grow_init_conns"),
+        "GROW_COST_SYNAPSE": args.get("grow_cost_synapse"),
+        "GROW_COST_NEURON": args.get("grow_cost_neuron"),
+        "GROW_COST_HORMONE": args.get("grow_cost_hormone"),
+        "GROW_MUT_ADD_CONN": args.get("mut_add_conn"),
+        "GROW_MUT_DEL_CONN": args.get("mut_del_conn"),
+        "GROW_MUT_ADD_NEURON": args.get("mut_add_neuron"),
+        "GROW_MUT_DEL_NEURON": args.get("mut_del_neuron"),
+        "GROW_CROP_VISION": True if args.get("grow_crop_vision") else None,
+        "GROW_HORMONES": args.get("grow_hormones"),
+        "GROW_HORMONES_PHASIC": True if args.get("grow_hormones_phasic") else None,
+        "GROW_STDP": True if args.get("grow_stdp") else None,
+        "GROW_LIFETIME_RIGL": False if args.get("grow_no_lifetime_rigl") else None,
+        "GROW_SYNAPSE_LEVELS": args.get("grow_synapse_levels"),
+        "GROW_SYNAPSE_SLOTS": args.get("grow_synapse_slots"),
+        "GROW_CANDIDATES": args.get("grow_candidates"),
+        "GROW_RETINA": True if args.get("grow_retina") else None,
+        "GROW_PREDICTIVE": True if args.get("grow_predictive") else None,
+        "DEATH_PENALTY": args.get("death_penalty"),
+        "MAX_ENERGY": args.get("max_energy"),
+        "ALLOW_CARRY": True if args.get("allow_carry") else None,
+        "CARRY_CAPACITY": args.get("carry_capacity"),
+        "CARRY_MOVE_COST": args.get("carry_move_cost"),
+        "REPRODUCE_THRESHOLD": args.get("reproduce_threshold"),
+        "REPRODUCE_COST": args.get("reproduce_cost"),
+        "SCOUT_VISION_RANGE": args.get("scout_vision_range"),
+        "ASYM_CUE_POLARITY": True if args.get("asym_cue_polarity") else None,
+    }
+    return {k: v for k, v in overrides.items() if v is not None}
 
 
 def arena_replay(
@@ -59,6 +107,7 @@ def arena_replay(
     benchmark: str | None = None,
     steps: int | None = None,
     group_mode: str | None = None,
+    config_path=None,
 ) -> ArenaReplay:
     """Builds the arena for the genomes in `path` (a file from save_genomes). Raises ValueError for bad options.
 
@@ -70,11 +119,13 @@ def arena_replay(
 
     path = pathlib.Path(path)
     data = snapshot.load_genomes(path)
-    args = _search_args(path)
+    args = _search_args(path, config_path)
     if len(data["brain_types"]) != 1:
         raise ValueError(f"expected genomes of one brain type, not {data['brain_types']}")
     brain = data["brain_types"][0]
-    benchmark = benchmark or data["meta"].get("benchmark") or args.get("benchmark") or "food-v1"
+    # The run's config.json args are authoritative: an explicit choice wins, then the run args, then the
+    # genome file's meta. (Meta alone can name a solo control arena of the run, or be absent.)
+    benchmark = benchmark or args.get("benchmark") or data["meta"].get("benchmark") or "food-v1"
     benchmark = benchmark.split(",")[0].strip()  # a search on several benchmarks: show the first
     steps = int(steps or args.get("steps") or STEPS)
     group_mode = group_mode or args.get("group_mode") or "clonal"
@@ -90,8 +141,9 @@ def arena_replay(
     if not isinstance(rank, int) or isinstance(rank, bool) or not 0 <= rank < count:
         raise ValueError(f"rank must be from 0 to {count - 1}")
 
+    source_config = {**data["config"], **_run_overrides(args)}
     try:
-        arena = Arena(data["config"], (brain,), steps=steps, benchmark=benchmark)
+        arena = Arena(source_config, (brain,), steps=steps, benchmark=benchmark)
     except KeyError as e:
         raise ValueError(f"unknown benchmark {benchmark!r}") from e
     run_only(arena.net, brain)  # as in the search: every living agent has this type
@@ -921,6 +973,82 @@ def _node_activity(hidden_brain, k: int, n_in: int):
     return jnp.concatenate([last_pre[:, :n_in], state], axis=-1).astype(jnp.float32)
 
 
+def _input_sections(replay, n_in: int) -> tuple[list[str], list[str]]:
+    """(subgroup, label) per growing-brain input, in `GrowingBrain.inputs` order.
+
+    The segments are vision, energy (energy and bias), social in (heard messages and neighbour
+    features), an optional predator segment, and memory (carry slot and asymmetry cues).
+    """
+    from evolutionary_neural_networks.brains.growing import (
+        carry_enabled,
+        crop_vision_enabled,
+        growing_msg_channels,
+        growing_view_agents,
+        imitation_enabled,
+        predators_enabled,
+        social_enabled,
+    )
+
+    config = replay.config
+    if crop_vision_enabled(config):
+        vision = (2 * int(config["VISION_RANGE"]) + 1) ** 2
+    else:
+        side = 2 * int(config["TERRAIN_VIEW_RANGE"]) + 1
+        vision = side * side
+    segments: list[tuple[int, str, str]] = [(vision, "vision", "vision"), (2, "energy", "energy")]
+    if social_enabled(config):
+        c = growing_msg_channels(config)
+        per_nbr = 4 + c + (3 if imitation_enabled(config) else 0) + (1 if carry_enabled(config) else 0)
+        social = c + growing_view_agents(config) * per_nbr
+        segments.append((social, "social in", "social"))
+    if predators_enabled(config):
+        segments.append((4, "predator", "predator"))
+    memory = (3 if carry_enabled(config) else 0) + (2 if config.get("ASYM_CUE_POLARITY") else 0)
+    if memory:
+        segments.append((memory, "memory", "memory"))
+    subgroups: list[str] = []
+    labels: list[str] = []
+    for size, subgroup, prefix in segments:
+        for i in range(size):
+            subgroups.append(subgroup)
+            labels.append(f"{prefix} {i}")
+    if len(labels) > vision + 1:
+        labels[vision] = "energy"
+        labels[vision + 1] = "bias"
+    if len(subgroups) < n_in:  # an unmodelled tail: keep one label per input
+        subgroups += ["input"] * (n_in - len(subgroups))
+        labels += [f"input {i}" for i in range(len(labels), n_in)]
+    return subgroups[:n_in], labels[:n_in]
+
+
+def _output_sections(replay, n_out: int) -> tuple[list[str], list[str]]:
+    """(subgroup, label) per growing-brain output, in `growing_output_logits` order."""
+    from evolutionary_neural_networks.brains.growing import (
+        carry_enabled,
+        growing_msg_channels,
+        predators_enabled,
+        social_enabled,
+    )
+
+    config = replay.config
+    sections: list[tuple[str, str]] = [("moves", "x_move"), ("moves", "y_move"), ("eat", "eat"), ("other", "reproduce")]
+    if social_enabled(config):
+        c = growing_msg_channels(config)
+        sections.append(("messages", "message_other"))
+        sections += [("messages", f"self_message {i}") for i in range(c)]
+        sections += [("messages", f"other_message {i}") for i in range(c)]
+    if predators_enabled(config):
+        sections.append(("other", "hit"))
+    if carry_enabled(config):
+        sections.append(("other", "carry"))
+    subgroups = [s for s, _ in sections]
+    labels = [label for _, label in sections]
+    while len(subgroups) < n_out:
+        subgroups.append("other")
+        labels.append(f"output {len(labels)}")
+    return subgroups[:n_out], labels[:n_out]
+
+
 def _brain_graph(replay, seed: int, selected: int) -> dict | None:
     """The selected agent's genome as {nodes, synapses} for the web brain panel, or None.
 
@@ -937,9 +1065,25 @@ def _brain_graph(replay, seed: int, selected: int) -> dict | None:
     host = jax.tree.map(np.asarray, jax.device_get(params))
     node_mask = np.asarray(host["node_mask"]) > 0.5
     node_mask[h_max:] = True
-    nodes = [{"id": i, "group": "input", "active": True} for i in range(n_in)]
-    nodes += [{"id": n_in + j, "group": "hidden", "active": bool(node_mask[j])} for j in range(h_max)]
-    nodes += [{"id": n_in + h_max + j, "group": "output", "active": True} for j in range(n_out)]
+    in_sub, in_label = _input_sections(replay, n_in)
+    out_sub, out_label = _output_sections(replay, n_out)
+    nodes = [
+        {"id": i, "group": "input", "subgroup": in_sub[i], "label": in_label[i], "active": True} for i in range(n_in)
+    ]
+    nodes += [
+        {"id": n_in + j, "group": "hidden", "subgroup": "hidden", "label": f"hidden {j}", "active": bool(node_mask[j])}
+        for j in range(h_max)
+    ]
+    nodes += [
+        {
+            "id": n_in + h_max + j,
+            "group": "output",
+            "subgroup": out_sub[j],
+            "label": out_label[j],
+            "active": True,
+        }
+        for j in range(n_out)
+    ]
     synapses = []
     if brain_obj is not None and getattr(brain_obj, "slots", 0):
         syn = params["syn"] if "syn" in params else brain_obj.synapse_list(params)
@@ -979,15 +1123,18 @@ def record_episode(
     group_mode: str | None = None,
     activity: str = "auto",
     selected_agent: int | None = None,
+    config_path=None,
 ) -> EpisodeRecord:
     """Records one full benchmark episode of `genome_file` at `rank` on benchmark `seed` to an .npz file.
 
-    The bench config (source world config, benchmark, steps, and group mode) comes from the genome file and
-    the search's config.json, as in `arena_replay`. The default output is
+    The bench config (source world config with the run's growing overrides, benchmark, steps, and group
+    mode) comes from the run's config.json args (authoritative, `config_path` or beside the genome file)
+    and then the genome file, as in `arena_replay`. The default output is
     `<genome file dir>/replays/<file stem>-r<rank>-s<seed>.npz`.
 
     One row per step (the state after that step), in slot order for the living agents: `positions` in cell
-    units ([x, y], so 0 to the map size), `energy`, `alive`, `last_action`, `sent_msgs` (the agent's own
+    units ([x, y], so 0 to the map size), `energy`, `age` (the world age of each agent), `alive`,
+    `last_action`, `sent_msgs` (the agent's own
     message state), `heard_msgs` (the messages it received), `food_per_cell` (terrain energy_amount flattened
     in [x][y] order), `predator_positions` in cell units, `brain_activity` (the flattened carry of the
     episode's brain, PRNG leaves excluded), `food_eaten` and, for a growing brain, `node_activity`
@@ -1012,7 +1159,9 @@ def record_episode(
     if not genome_path.is_file():
         raise ValueError(f"no genome file {genome_path}")
 
-    replay = arena_replay(genome_path, rank=rank, benchmark=benchmark, steps=steps, group_mode=group_mode)
+    replay = arena_replay(
+        genome_path, rank=rank, benchmark=benchmark, steps=steps, group_mode=group_mode, config_path=config_path
+    )
     arena = replay.arena
     world = replay.world
     config = replay.config
@@ -1041,6 +1190,7 @@ def record_episode(
         out = {
             "positions": jnp.stack([s.pos_x[:k], s.pos_y[:k]], axis=-1) / cell,
             "energy": s.energy[:k],
+            "age": s.age[:k].astype(jnp.float32),
             "alive": s.alive[:k],
             "last_action": s.last_action[:k].astype(jnp.float32),
             "sent_msgs": s.self_message[:k].astype(jnp.float32),
@@ -1128,6 +1278,7 @@ def record_episode(
     arrays = {
         "positions": host["positions"].astype(np.float32),
         "energy": host["energy"].astype(np.float32),
+        "age": host["age"].astype(np.float32),
         "alive": host["alive"].astype(bool),
         "last_action": host["last_action"].astype(np.float32),
         "sent_msgs": host["sent_msgs"].astype(np.float32),
@@ -1159,6 +1310,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", default=None, help="output .npz path (default: <genome dir>/replays/...)")
     p.add_argument("--benchmark", default=None)
+    p.add_argument("--config", default=None, help="run config.json (default: config.json beside the genome)")
     p.add_argument("--steps", type=int, default=None)
     p.add_argument("--group-mode", default=None)
     p.add_argument("--activity", default="auto", choices=ACTIVITY_MODES)
@@ -1173,6 +1325,7 @@ def main(argv: list[str] | None = None) -> int:
             steps=args.steps,
             group_mode=args.group_mode,
             activity=args.activity,
+            config_path=args.config,
         )
     except (ValueError, OSError) as e:
         print(e, file=sys.stderr)
