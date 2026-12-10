@@ -24,9 +24,9 @@ export function replaySection() {
       <label class="muted" for="replayGenome">Genome file</label>
       <select id="replayGenome" title="Genome file of this run"></select>
       <label class="muted" for="replayRank">rank</label>
-      <input id="replayRank" type="number" min="0" value="0" style="width:70px" title="Rank in the file (0 = best)">
+      <input id="replayRank" type="number" min="0" value="0" title="Rank in the file (0 = best)">
       <label class="muted" for="replaySeed">seed</label>
-      <input id="replaySeed" type="number" min="0" value="0" style="width:90px" title="Benchmark seed of the episode">
+      <input id="replaySeed" type="number" min="0" value="0" title="Benchmark seed of the episode">
       <button class="primary" id="replayRecord">Record replay</button>
       <span class="muted" id="replayJobState"></span>
     </div>
@@ -50,6 +50,11 @@ export function replaySection() {
               title="Open the world editor over this map to branch from the current step">Branch from step 0</button>
           </div>
           <div id="replayMarks" class="replay-marks" aria-hidden="true"></div>
+          <div class="replay-marks-legend muted" aria-hidden="true">
+            <span><i class="replay-mark-legend-death"></i>death</span>
+            <span><i class="replay-mark-legend-eat"></i>eat</span>
+            <span><i></i>call</span>
+          </div>
           <div class="muted replay-hint">Space plays or pauses · left and right arrows step by 1 ·
             shift with arrows steps by 10 · click an agent on the map to select it</div>
           <canvas id="replayRaster" class="replay-raster"
@@ -323,17 +328,21 @@ export function bindReplay(detail) {
       const name = document.createElement("span");
       name.className = "replay-list-name";
       name.textContent = e.name;
-      const badge = document.createElement("span");
-      badge.className = "badge";
-      badge.textContent = e.status || "ready";
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = ctx.name === e.name ? "Loaded" : "Load";
-      btn.disabled = ctx.name === e.name;
+      btn.textContent = "Load";
+      if (ctx.name === e.name) btn.hidden = true;
       btn.onclick = () => loadData(e.name).catch((err) => {
         els.status.textContent = err.message;
       });
-      row.append(name, badge, btn);
+      if (e.status) {
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = e.status;
+        row.append(name, badge, btn);
+      } else {
+        row.append(name, btn);
+      }
       els.list.appendChild(row);
     }
     return runningJobs.length > 0 || parsed.replays.some((e) => RUNNING.has(e.status.toLowerCase()));
@@ -478,7 +487,7 @@ export function bindReplay(detail) {
       `${fmtNum(replay.mapW)}×${fmtNum(replay.mapH)} map`,
     ].filter(Boolean);
     els.status.textContent = metaBits.join(" · ");
-    els.headNote.textContent = name;
+    els.headNote.textContent = "";
     resize();
     renderListRefresh();
   }
@@ -489,8 +498,9 @@ export function bindReplay(detail) {
       const btn = row.querySelector("button");
       if (nameEl && btn) {
         const loaded = nameEl.textContent === ctx.name;
-        btn.disabled = loaded;
-        btn.textContent = loaded ? "Loaded" : "Load";
+        btn.hidden = loaded;
+        btn.disabled = false;
+        btn.textContent = "Load";
       }
     }
   }
