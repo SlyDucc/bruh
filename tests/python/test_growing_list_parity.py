@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 from world.structs import AgentObservation  # JaxLife
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, mutate_growing
+from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.hebbian import n_inputs
 from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS
 from evolutionary_neural_networks.world.config import food_world_config
@@ -45,28 +45,124 @@ def _cfg(slots=0, rigl=False, **extra):
 
 
 def _grown(brain):
-    """One genome with hidden neurons and recurrent edges, at a learning rate that moves levels."""
-    g = brain.init(jax.random.PRNGKey(1), brain.initialize_carry(jax.random.PRNGKey(0), (64,)), None)
-    for s in range(10, 16):
-        g = mutate_growing(
-            jax.random.PRNGKey(s),
-            g,
-            0.05,
-            p_add_conn=0.6,
-            p_del_conn=0.0,
-            p_add_neuron=0.8,
-            p_del_neuron=0.0,
-            n_out=brain.n_out,  # fmt: skip
+    """One genome with hidden neurons and recurrent edges, at a learning rate that moves levels.
+
+    Built directly with a seeded NumPy generator instead of `brain.init` plus six eager
+    `mutate_growing` rounds (about 11 s per call in the old form, and `init` alone costs seconds
+    the first time each shape is seen). The mutated genomes had all hidden neurons active and about
+    20 connections, with `w0` zero outside `conn_mask` (the convention `mutate_growing` enforces);
+    this keeps those sizes and the `w0 * 20` scale. The other parameters mirror `brain.init`
+    (same keys, shapes, and dtypes for the flags in this file) so `apply` sees the usual genome.
+    """
+    rng = np.random.default_rng(20261210)
+    m, n_nodes, n_in, h_max, n_out = brain.m, brain.n_nodes, brain.n_in, brain.h_max, brain.n_out
+    node_mask = np.zeros((m,), np.float32)
+    node_mask[h_max:] = 1.0
+    node_mask[:h_max] = 1.0  # every hidden slot active, as the six mutation rounds left it
+    conn_mask = np.zeros((m, n_nodes), np.float32)
+    if h_max > 0:
+        for h in range(h_max):  # one input edge per hidden neuron
+            conn_mask[h, int(rng.integers(n_in))] = 1.0
+        if h_max > 1:  # a recurrent ring through the hidden neurons
+            for h in range(h_max):
+                conn_mask[h, n_in + (h + 1) % h_max] = 1.0
+        for o in range(n_out):  # one hidden edge per output
+            conn_mask[h_max + o, n_in + int(rng.integers(h_max))] = 1.0
+    while conn_mask.sum() < 22:  # top up with input -> output edges to the mutated size (~20)
+        conn_mask[h_max + int(rng.integers(n_out)), int(rng.integers(n_in))] = 1.0
+    w0 = (0.1 * rng.standard_normal((m, n_nodes)) * conn_mask).astype(np.float32)
+    retain = np.zeros((m,), np.float32)
+    if h_max > 0:
+        retain[:h_max] = rng.uniform(0.0, 0.9, (h_max,)).astype(np.float32)
+
+    def arr(x):
+        return jnp.asarray(np.asarray(x, np.float32))
+
+    g = {
+        "w0": arr(w0),
+        "conn_mask": arr(conn_mask),
+        "node_mask": arr(node_mask),
+        "abcde": arr(0.3 * rng.standard_normal((5, m))),
+        "log_eta": arr(np.log(0.1)),
+        "logit_trace": arr(2.0),
+        "log_decay": arr(np.log(1e-3)),
+        "log_noise": arr(np.log(0.2)),
+        "oja": arr(np.full((m,), 0.1)),
+        "retain": arr(retain),
+        "log_theta_grow": arr(np.log(0.25)),
+        "logit_grow_decay": arr(2.0),
+        "log_prune_thresh": arr(np.log(0.02)),
+        "log_prune_steps": arr(np.log(40.0)),
+    }
+    if brain.levels:
+        g["log_unit"] = arr(np.full((m,), np.log(0.25)))
+    if brain.n_hormones > 0:
+        kh = brain.n_hormones
+        g.update(
+            {
+                "hormone_logit_decay": arr(np.linspace(0.5, 3.5, kh)),
+                "hormone_emit": arr(np.zeros((kh, m))),
+                "hormone_m_emit": arr(np.zeros((kh,))),
+                "hormone_rec_gain": arr(np.zeros((kh, m))),
+                "hormone_rec_bias": arr(np.zeros((kh, m))),
+                "hormone_rec_plast": arr(np.zeros((kh, m))),
+                "hormone_rec_eta": arr(np.zeros((kh,))),
+                "hormone_rec_noise": arr(np.zeros((kh,))),
+            }
+        )
+        if brain.hormones_phasic:
+            g["hormone_rec_phasic_plast"] = arr(np.zeros((kh, m)))
+            g["hormone_rec_phasic_bias"] = arr(np.zeros((kh, m)))
+    if brain.stdp:
+        g["stdp_f"] = arr(np.zeros((m,)))
+    if brain.retina:
+        g.update(
+            {
+                "ret_w0": arr(0.3 * rng.standard_normal(4)),
+                "ret_a": arr(0.3 * rng.standard_normal()),
+                "ret_b": arr(0.3 * rng.standard_normal()),
+                "ret_log_eta": arr(np.log(0.2)),
+                "ret_logit_trace": arr(-2.0),
+                "ret_log_decay": arr(np.log(0.005)),
+            }
+        )
+        if brain.social:
+            g["ret_msg_w"] = arr(np.zeros((brain.msg_channels, 4)))
+        if brain.asym_cue:
+            g["ret_scent_w"] = arr(np.zeros((4,)))
+    if brain.imitation:
+        g["imitation_w"] = arr(0.0)
+        g["social_eat_w"] = arr(0.0)
+        if brain.retina:
+            g["ret_soc_eat_w"] = arr(0.0)
+            g["ret_soc_de_w"] = arr(0.0)
+    if brain.predictive:
+        g.update(
+            {
+                "pc_log_eta_p": arr(np.log(0.02)),
+                "pc_log_eta_f": arr(np.log(0.02)),
+                "pc_log_eta_q": arr(np.log(0.02)),
+                "pc_log_decay": arr(np.log(0.01)),
+                "pc_log_homeo": arr(np.log(0.005)),
+                "pc_logit_target": arr(-1.1),
+            }
         )
     return {**g, "log_eta": jnp.asarray(jnp.log(2.0), jnp.float32), "w0": g["w0"] * 20.0}
 
 
 def _dirty(g):
-    """Seeded non-zero values for the zero-init hormone, STDP, retina-social, and imitation genes."""
+    """Seeded non-zero values for the zero-init hormone, STDP, retina-social, and imitation genes.
+
+    Drawn with NumPy (seed 100 + index per key) instead of eager `jax.random.normal`, whose
+    per-shape dispatch cost seconds across the flag combos; the values stay seeded and non-zero.
+    """
     keys = [k for k in g if k.startswith("hormone_") or k in ("stdp_f", "ret_msg_w", "imitation_w", "social_eat_w")]
     out = {
         **g,
-        **{k: g[k] + 0.3 * jax.random.normal(jax.random.PRNGKey(100 + i), g[k].shape) for i, k in enumerate(keys)},
+        **{
+            k: g[k] + jnp.asarray((0.3 * np.random.default_rng(100 + i).standard_normal(g[k].shape)).astype(np.float32))
+            for i, k in enumerate(keys)
+        },
     }
     for k in ("ret_soc_eat_w", "ret_soc_de_w"):
         if k in out:
@@ -378,7 +474,9 @@ def test_list_level_arena_matches_dense_level_on_patch_v3() -> None:
     hand = _hand_wired_eater(GrowingBrain(_cfg()))
     results = []
     for cfg in (_cfg(), _cfg(slots=256)):
-        arena = Arena(cfg, ("growing",), steps=60, benchmark="patch-v3")
+        arena = Arena(
+            cfg, ("growing",), steps=30, benchmark="patch-v3"
+        )  # 30 steps: the hand-wired eater eats well within this
         genome = arena.genome("growing", arena.template(jax.random.PRNGKey(7)), {"growing": hand})
         results.append(arena.run([genome], seeds=[0, 1], batch=2))
     assert float(results[0].food.sum()) > 0.0 and float(results[1].food.sum()) > 0.0
