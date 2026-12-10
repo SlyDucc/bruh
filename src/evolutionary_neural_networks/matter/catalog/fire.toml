@@ -1,4 +1,5 @@
-# Fire, smoke, and ash.
+# Fire, smoke, and ash. Fire and smoke sit at density 1.0, under air (1.2), so both rise.
+# Hot smoke is near-neutral in real air; 1.0 keeps it just buoyant.
 
 [[material]]
 name = "fire"

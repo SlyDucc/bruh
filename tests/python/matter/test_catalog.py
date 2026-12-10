@@ -72,7 +72,13 @@ def test_shipped_catalog_states_and_densities() -> None:
     assert float(chem.density[idx(chem, "water")]) > float(chem.density[idx(chem, "oil")])
     assert float(chem.density[idx(chem, "oil")]) > float(chem.density[idx(chem, "steam")])
     assert float(chem.density[idx(chem, "bedrock")]) == 5000.0
-    assert float(chem.density[idx(chem, "steam")]) == float(chem.density[idx(chem, "air")])
+    gas_d = {n: float(chem.density[idx(chem, n)]) for n in ("steam", "smoke", "fire", "air")}
+    assert gas_d["steam"] == pytest.approx(0.6) and gas_d["smoke"] == pytest.approx(1.0)
+    assert gas_d["air"] == pytest.approx(1.2)
+    assert gas_d["steam"] < gas_d["smoke"] < gas_d["air"] < float(chem.density[idx(chem, "oil")])
+    assert gas_d["fire"] < gas_d["air"]
+    liquid_d = [float(chem.density[idx(chem, n)]) for n in ("water", "oil", "mud")]
+    assert max(gas_d.values()) < min(liquid_d)
 
 
 def test_shipped_catalog_phase_and_fire_fields() -> None:
