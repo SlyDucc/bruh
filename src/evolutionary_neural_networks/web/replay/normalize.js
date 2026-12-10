@@ -2,7 +2,7 @@
 // replay view draws. The backend contract (ADR 0008 section 5) is:
 //
 //   GET /api/runs/{run}/replays/{name}/data -> {meta, arrays}
-//   meta:   steps, agents, map [w, h] (or map_size), channels, scout,
+//   meta:   steps, agents, map [w, h] (or map_size), channels, scout_agent (or scout),
 //           VISION_RANGE / vision_range, SCOUT_VISION_RANGE, HEAR_RANGE / hear_range,
 //           cell_size, selected_agent, activity_agents, brain (optional, see brain.js)
 //   arrays (one row per step, agent slot order):
@@ -29,7 +29,7 @@ const ALIASES = {
   heard: ["heard_msgs", "heard_messages", "heard", "other_message", "other_messages", "received_msgs"],
   food: ["food_per_cell", "food_grid", "terrain_food", "food"],
   predators: ["predator_positions", "predator_pos", "predators", "bot_positions", "bots"],
-  foodEaten: ["food_eaten", "food_per_agent", "food_gained", "eat", "eats"],
+  foodEaten: ["food_eaten", "foodEaten", "food_per_agent", "food_gained", "eat", "eats"],
   activity: ["brain_activity", "activity", "brain_activities", "activities"],
 };
 
@@ -280,10 +280,24 @@ export function normalizeReplay(payload) {
   const activityAgents = pickMeta(meta, ["activity_agents", "activityAgents"]);
   const selRaw = pickMeta(meta, ["selected_agent", "selectedAgent"]);
 
-  const scoutRaw = pickMeta(meta, ["scout", "scout_index", "scout_agent", "scoutIndex"]);
-  let scout = 0;
-  if (typeof scoutRaw === "number" && Number.isFinite(scoutRaw)) scout = Math.floor(scoutRaw);
-  else if (scoutRaw && typeof scoutRaw === "object") scout = Math.floor(num(scoutRaw.index ?? scoutRaw.agent, 0));
+  // The scout index comes only from the payload metadata (scout_agent, else scout);
+  // absent or out of range means no scout, so consumers draw no ring and no "(scout)".
+  const scoutRaw = pickMeta(meta, ["scout_agent", "scout", "scout_index", "scoutIndex"]);
+  let scout = null;
+  if (isNum(scoutRaw)) scout = Math.floor(scoutRaw);
+  else if (scoutRaw && typeof scoutRaw === "object") {
+    const idx = scoutRaw.index ?? scoutRaw.agent;
+    if (isNum(idx)) scout = Math.floor(idx);
+  }
+  if (scout !== null && (scout < 0 || scout >= agents)) scout = null;
+
+  const activityAgentsList = Array.isArray(activityAgents)
+    ? activityAgents.map((v) => Math.floor(num(v))).filter((v) => v >= 0 && v < agents)
+    : null;
+  let selectedAgent = 0;
+  if (isNum(selRaw)) selectedAgent = Math.min(Math.floor(selRaw), Math.max(0, agents - 1));
+  else if (activityAgentsList && activityAgentsList.length === 1) selectedAgent = activityAgentsList[0];
+  selectedAgent = Math.max(0, selectedAgent);
 
   const hearRangeRaw = pickMeta(meta, ["HEAR_RANGE", "hear_range", "hearing_range"]);
   const visionRaw = pickMeta(meta, ["VISION_RANGE", "vision_range", "vision"]);
@@ -306,8 +320,8 @@ export function normalizeReplay(payload) {
     visionRange: isNum(visionRaw) && visionRaw > 0 ? visionRaw : null,
     scoutVisionRange: isNum(scoutVisionRaw) && scoutVisionRaw > 0 ? scoutVisionRaw : null,
     cellSize: cellSize || 1,
-    selectedAgent: Math.min(Math.max(0, Math.floor(num(selRaw, 0))), Math.max(0, agents - 1)),
-    activityAgents: Array.isArray(activityAgents) ? activityAgents.map((v) => Math.floor(num(v))) : null,
+    selectedAgent,
+    activityAgents: activityAgentsList,
     brain: meta.brain && typeof meta.brain === "object" ? meta.brain : null,
     actionNames: Array.isArray(meta.action_names) && meta.action_names.length
       ? meta.action_names.map(String)

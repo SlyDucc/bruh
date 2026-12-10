@@ -11,6 +11,8 @@ import { drawBrain, drawAgentPanel } from "./panels.js";
 
 const SPEEDS = [2, 8, 20, 60];
 const RUNNING = new Set(["running", "queued", "pending", "recording", "started", "in_progress", "in progress"]);
+const DONE = new Set(["done", "finished", "succeeded", "success", "complete", "completed"]);
+const FAILED = new Set(["failed", "error", "cancelled", "canceled"]);
 
 export function replaySection() {
   return `
@@ -208,6 +210,7 @@ export function bindReplay(detail) {
     lastTs: 0,
     selected: 0,
     wantName: "",
+    pendingName: "",
     known: new Set(),
     pollTimer: 0,
     resizeTimer: 0,
@@ -219,6 +222,9 @@ export function bindReplay(detail) {
   function drawAll() {
     if (!ctx.replay) return;
     const replay = ctx.replay;
+    const maxStep = Math.max(0, replay.steps - 1);
+    if (ctx.step > maxStep) ctx.step = maxStep;
+    if (ctx.step < 0) ctx.step = 0;
     const stepFloat = ctx.playing ? ctx.stepFloat : ctx.step + 1;
     drawMap(els.map, replay, ctx.step, Math.min(stepFloat, ctx.step + 1), ctx.selected);
     drawRaster(els.raster, replay, ctx.step);
@@ -338,13 +344,38 @@ export function bindReplay(detail) {
     const wasKnown = new Set(ctx.known);
     for (const e of parsed.replays) ctx.known.add(e.name);
     const busy = renderList(parsed);
+    // Re-record race: while a recording for pendingName runs, a file with that name on
+    // disk is still the old recording, so never auto-load it; load once its job finishes.
+    if (!ctx.pendingName && ctx.wantName
+      && parsed.jobs.some((j) => entryName(j).split("/").pop() === ctx.wantName
+        && RUNNING.has(entryStatus(j).toLowerCase()))) {
+      ctx.pendingName = ctx.wantName;
+    }
     let toLoad = "";
-    if (ctx.wantName) {
+    let pendingBusy = false;
+    if (ctx.pendingName) {
+      const job = [...parsed.jobs].reverse()
+        .find((j) => entryName(j).split("/").pop() === ctx.pendingName);
+      const st = job ? entryStatus(job).toLowerCase() : "";
+      if (!job || RUNNING.has(st)) {
+        pendingBusy = true;
+      } else if (DONE.has(st)) {
+        toLoad = ctx.pendingName;
+        ctx.pendingName = "";
+      } else if (FAILED.has(st)) {
+        ctx.pendingName = "";
+        ctx.wantName = "";
+        ctx.justRecorded = false;
+      } else {
+        pendingBusy = true;
+      }
+    }
+    if (!toLoad && !pendingBusy && ctx.wantName) {
       const hit = parsed.replays.find((e) => e.name === ctx.wantName
         && !RUNNING.has(e.status.toLowerCase()));
       if (hit) toLoad = hit.name;
     }
-    if (!toLoad) {
+    if (!toLoad && !pendingBusy) {
       const fresh = parsed.replays.find((e) => !wasKnown.has(e.name)
         && !RUNNING.has(e.status.toLowerCase())
         && (ctx.wantName || ctx.justRecorded));
@@ -357,7 +388,7 @@ export function bindReplay(detail) {
         els.status.textContent = err.message;
       });
     }
-    return busy;
+    return busy || pendingBusy;
   }
 
   function schedulePoll() {
@@ -390,6 +421,10 @@ export function bindReplay(detail) {
   function applyReplay(payload, name) {
     const replay = normalizeReplay(payload);
     ctx.replay = replay;
+    // Reset the step before pause() can draw: a stale step from the previous
+    // (possibly longer) replay would index outside this replay's arrays.
+    ctx.step = 0;
+    ctx.stepFloat = 0;
     ctx.name = name;
     pause();
     ctx.selected = Math.min(replay.selectedAgent, Math.max(0, replay.agents - 1));
@@ -434,8 +469,6 @@ export function bindReplay(detail) {
     ].filter(Boolean);
     els.status.textContent = metaBits.join(" · ");
     els.headNote.textContent = name;
-    ctx.step = 0;
-    ctx.stepFloat = 0;
     resize();
     renderListRefresh();
   }
@@ -467,6 +500,7 @@ export function bindReplay(detail) {
     }
     els.record.disabled = true;
     ctx.wantName = expectedName(genome, rank, seed);
+    ctx.pendingName = ctx.wantName;
     ctx.justRecorded = true;
     els.jobState.textContent = "starting the recording…";
     try {
@@ -475,9 +509,11 @@ export function bindReplay(detail) {
       });
       const jobName = entryName(resp && resp.job) || entryName(resp);
       if (jobName) ctx.wantName = jobName.split("/").pop();
+      ctx.pendingName = ctx.wantName;
       els.jobState.textContent = "recording…";
       toast("Recording the replay; it appears in the list when done.");
     } catch (e) {
+      ctx.pendingName = "";
       ctx.justRecorded = false;
       els.jobState.textContent = "";
       els.status.textContent = `Could not start the recording (${e.message}).`;
@@ -545,6 +581,8 @@ export function bindReplay(detail) {
     const t = ev.target;
     const tag = t && t.tagName ? String(t.tagName).toLowerCase() : "";
     if (tag === "input" || tag === "select" || tag === "textarea" || (t && t.isContentEditable)) return;
+    // Space activates a focused button on keyup, so handling it here too would toggle twice.
+    if (tag === "button" || (t && typeof t.closest === "function" && t.closest("button"))) return;
     if (!ctx.replay) return;
     if (ev.code === "Space") {
       ev.preventDefault();
