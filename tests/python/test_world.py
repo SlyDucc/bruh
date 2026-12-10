@@ -653,3 +653,111 @@ def test_food_cue_random_colours_vary_and_poison_matches_rule() -> None:
     occ = eg_nxt > 0.0
     assert occ.any()
     assert np.all(np.isclose(eg_nxt[occ], eg_a, atol=1e-4) | np.isclose(eg_nxt[occ], eg_b, atol=1e-4))
+
+
+def _social_config(**food):
+    settings = {
+        "GROW_SOCIAL": True,
+        "VISION_RANGE": 2,
+        "HEAR_RANGE": 12.0,
+        "FOOD_PATCHES": 0,
+        "FOOD_SPAWN_PER_STEP": 0,
+        "FOOD_INITIAL_CELLS": 0,
+        "FOOD_DECAY": 0.0,
+    }
+    settings.update(food)
+    config = food_world_config(food=settings, num_agents=16, map_size=16, seed=0)
+    config["MIN_AGENTS"] = 0
+    config["NO_BIRTHS"] = True
+    config["ACT_SLOTS"] = 2
+    return config
+
+
+def test_mute_messages_does_not_leak_caller_position() -> None:
+    """Mail 053: with MUTE_MESSAGES, a caller outside vision is not detectable and delivers 0 received messages."""
+    from evolutionary_neural_networks.brains.actions import food_world_actions
+    from evolutionary_neural_networks.world.setup import build_world
+
+    def probe(mute: bool):
+        config = _social_config(MUTE_MESSAGES=mute)
+        world = build_world(
+            config,
+            food=True,
+            shares={"forager": 1.0},
+            allowed_actions=food_world_actions(config, allow_reproduce=False),
+        )
+        ws = world.initialize(jax.random.PRNGKey(0))
+        a = ws.agent_states
+        alive = jnp.arange(16) < 2
+        px = a.pos_x.at[0].set(4.5 * 8).at[1].set(12.5 * 8)
+        py = a.pos_y.at[0].set(4.5 * 8).at[1].set(12.5 * 8)
+        a = a.replace(alive=alive, pos_x=px, pos_y=py, self_message=a.self_message.at[0, 0].set(0.9))
+        ws = ws.replace(agent_states=a)
+        own = jax.tree.map(lambda x: x[1], a)
+        obs, _ = world.agent.collect_obs(own, 1, ws)
+        return obs, config
+
+    self_off = 4 + 11 + 8  # last_action (11) + id (8) after log-energy, log-age, x, y
+    other_off = self_off + 16
+    obs, config = probe(True)
+    agents = np.asarray(obs.agents)
+    assert np.all(agents[:, 2] == 0) and np.all(agents[:, 3] == 0)  # caller (8 cells away) not detectable
+    assert np.all(agents[:, self_off:other_off] == 0)  # no received self-messages
+    assert np.all(agents[:, other_off:] == 0)
+    assert np.all(np.asarray(obs.self)[other_off:] == 0)
+    assert obs.agents.shape == (config["AGENT_NUM_VIEW_AGENTS"], other_off + 16)  # input shapes unchanged
+    # Control: without mute the same caller is audible beyond vision and its offset and message are delivered.
+    obs_live, _ = probe(False)
+    live = np.asarray(obs_live.agents)
+    assert np.any(live[:, 2] != 0) or np.any(live[:, 3] != 0)
+    assert np.abs(live[:, self_off:other_off]).max() > 0
+
+
+def test_audible_actions_pulse_fast_slow_equal() -> None:
+    """Eating emits the channel-0 pulse identically on the slow World.step and the fast arena step, on and off."""
+    from world.structs import AgentObservation  # JaxLife
+
+    from evolutionary_neural_networks.brains.actions import food_world_actions
+    from evolutionary_neural_networks.world.setup import build_world, fast_food_arena_step
+
+    def run(audible: bool):
+        config = _social_config(AUDIBLE_ACTIONS=audible)
+        world = build_world(
+            config,
+            food=True,
+            shares={"forager": 1.0},
+            allowed_actions=food_world_actions(config, allow_reproduce=False),
+        )
+        carry = world.agent.network.initialize_carry(jax.random.PRNGKey(0), (config["HSIZE"],))
+        tmpl = world.agent.network.init(jax.random.PRNGKey(0), carry, AgentObservation.dummy_obs(config))
+        genome = {"type": jnp.int32(0), "params": tmpl["params"]}
+        ws0 = world.initialize(jax.random.PRNGKey(0))
+        a = ws0.agent_states
+        alive = jnp.arange(16) < 2
+        px = a.pos_x.at[0].set(4.5 * 8).at[1].set(5.5 * 8)
+        py = a.pos_y.at[0].set(4.5 * 8).at[1].set(4.5 * 8)
+        a = a.replace(alive=alive, pos_x=px, pos_y=py, energy=jnp.where(alive, 32.0, 0.0))
+        terrain = ws0.terrain.replace(energy_amt=ws0.terrain.energy_amt.at[4, 4].set(32.0))
+        gp = jax.tree.map(lambda x: jnp.broadcast_to(x, (16, *jnp.shape(x))), genome)
+        ws_slow = ws0.replace(agent_states=a.replace(genome_params=gp), terrain=terrain, t=jnp.int32(ws0.t))
+        ws_fast = ws0.replace(agent_states=a.replace(genome_params=None), terrain=terrain, t=jnp.int32(ws0.t))
+        active = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, *jnp.shape(x))), genome)
+        step_fast = jax.jit(fast_food_arena_step(world, config, None))
+        for _ in range(2):
+            ws_slow, _ = world.step(ws_slow, None)
+            ws_fast, _ = step_fast(ws_fast, active)
+        return ws_slow, ws_fast
+
+    slow_on, fast_on = run(True)
+    np.testing.assert_allclose(
+        np.asarray(slow_on.agent_states.self_message), np.asarray(fast_on.agent_states.self_message), rtol=1e-5
+    )
+    np.testing.assert_allclose(
+        np.asarray(slow_on.agent_states.energy), np.asarray(fast_on.agent_states.energy), rtol=1e-5
+    )
+    assert float(np.asarray(slow_on.agent_states.self_message)[0, 0]) == pytest.approx(float(np.tanh(1.0)))
+    slow_off, fast_off = run(False)
+    assert np.all(np.asarray(slow_off.agent_states.self_message) == 0)
+    np.testing.assert_allclose(
+        np.asarray(slow_off.agent_states.energy), np.asarray(fast_off.agent_states.energy), rtol=1e-5
+    )

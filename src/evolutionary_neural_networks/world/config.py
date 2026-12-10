@@ -193,6 +193,10 @@ FOOD_DEFAULTS = {
     "HIT_MAX": 0.0,  # > 0: caps every brain's hit action at this value (0 = no cap, only hit >= 0 with bots)
     "PRED_BEHAVIOR": "hunt",  # "hunt": stalk and bite; "flee": prey that runs away, no bite; "static": tough food
     "PRED_CARCASS_FOOD": 0.0,  # physical food energy dropped on terrain when a predator dies (0 = off)
+    # Oracle-vs-mute gate (G1, ADR 0011). Off by default for the same reason as the other switches here.
+    "MUTE_MESSAGES": False,  # True: every received message reads 0 in the observation (world/setup.py)
+    "AUDIBLE_ACTIONS": False,  # True: eating puts a deterministic pulse on message channel 0 (world/setup.py)
+    "AUDIBLE_PULSE": 1.0,  # message channel 0 value while an agent eats, when AUDIBLE_ACTIONS is on
 }
 
 # A water cell has this terrain move_cost (land has 1), so every brain sees water in the move-cost field of its view.

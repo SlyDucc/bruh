@@ -16,9 +16,11 @@ def brain_factories() -> dict:
     from evolutionary_neural_networks.brains.hebbian import HebbianBrain
     from evolutionary_neural_networks.brains.mlp import MLPBrain
     from evolutionary_neural_networks.brains.reference import (
+        CacheBrain,
         ForagerBrain,
         GreedyBrain,
         HunterBrain,
+        OracleBrain,
         RandomBrain,
         StillBrain,
     )
@@ -33,6 +35,8 @@ def brain_factories() -> dict:
         "greedy": GreedyBrain,
         "forager": ForagerBrain,
         "hunter": HunterBrain,
+        "oracle": OracleBrain,
+        "cache": CacheBrain,
     }
 
 
@@ -402,6 +406,9 @@ def sensory_range_rules(agent, config: dict) -> None:
     r_scout = int(config.get("SCOUT_VISION_RANGE", 0))
     r_hear = float(config.get("HEAR_RANGE", 0.0))
     asym_cue = bool(config.get("ASYM_CUE_POLARITY", False))
+    # G1 mute control: received messages read 0. Zeroed before `has_msg`/`detectable` are computed below,
+    # so a muted caller outside vision leaks no position (mail 053).
+    mute = bool(config.get("MUTE_MESSAGES", False))
     if r_vis < 0 or r_vis > r_max:
         raise ValueError(f"VISION_RANGE must be from 0 to TERRAIN_VIEW_RANGE ({r_max}), not {r_vis}")
     if r_scout < 0 or r_scout > r_max:
@@ -456,6 +463,8 @@ def sensory_range_rules(agent, config: dict) -> None:
         else:
             atten = audible.astype(jnp.float32)
         nbr_self_msg = obs.agents[:, self_msg_off:other_msg_off] * atten[:, None]
+        if mute:
+            nbr_self_msg = jnp.zeros_like(nbr_self_msg)
         has_msg = jnp.max(jnp.abs(nbr_self_msg), axis=-1) > 1e-3
         detectable = seen | (audible & has_msg)
         agents = jnp.where(seen[:, None], obs.agents, 0.0)
@@ -463,6 +472,9 @@ def sensory_range_rules(agent, config: dict) -> None:
         agents = agents.at[:, 2].set(jnp.where(detectable, raw_dx, 0.0))
         agents = agents.at[:, 3].set(jnp.where(detectable, raw_dy, 0.0))
         agents = agents.at[:, self_msg_off:other_msg_off].set(nbr_self_msg)
+        if mute:
+            # A neighbour row also carries what that neighbour received; that is a received message too.
+            agents = agents.at[:, other_msg_off : other_msg_off + int(config["MESSAGE_SIZE"])].set(0.0)
         bots = obs.bots
         if n_bots > 0 and n_view_bots > 0:
             from world.structs import BotState  # JaxLife
@@ -488,6 +500,9 @@ def sensory_range_rules(agent, config: dict) -> None:
             )
             infos = {**infos, "bot_idxs": b_idxs, "bot_diffs": eff_diffs}
         self_obs = obs.self
+        if mute:
+            # The own-observation copy of received messages is the other delivery path; zero it as well.
+            self_obs = self_obs.at[other_msg_off:].set(0.0)
         if asym_cue:
             pol = world_state.base_terrain.bits[2, 0]
             self_obs = self_obs.at[-2].set(jnp.where(is_scout, pol, 0.0)).at[-1].set(jnp.where(is_scout, 1.0, 0.0))
@@ -495,7 +510,7 @@ def sensory_range_rules(agent, config: dict) -> None:
 
     agent.collect_obs = collect_with_ranges
 
-    if r_hear > 0.0:
+    if r_hear > 0.0 or mute:
         act = agent.act
 
         def act_with_hear_range(own_state, own_idx, world_state):
@@ -505,11 +520,36 @@ def sensory_range_rules(agent, config: dict) -> None:
             all_dist = jnp.hypot(all_dx, all_dy)
             in_hear = world_state.agent_states.alive & (all_dist <= hear_px)
             atten = jnp.where(in_hear, jnp.clip(1.0 - all_dist / hear_px, 0.0, 1.0), 0.0)
+            if mute:
+                atten = jnp.zeros_like(atten)
             a = diff.agent_states
             a = a.replace(other_message=a.other_message * atten[:, None])
             return diff.replace(agent_states=a), hidden, reproduce, action, energy_cost, eat_gain
 
         agent.act = act_with_hear_range
+
+
+def audible_rules(agent, config: dict) -> None:
+    """Wraps agent.act for AUDIBLE_ACTIONS worlds: eating puts a fixed pulse on message channel 0.
+
+    The pulse is a world rule, not a brain output. After the step, the eater's `self_message[0]` is the
+    configured pulse value if it ate real food this step, and 0 otherwise, so neighbours hear the eater
+    for exactly the eating steps through the normal message observation. The fast arena step applies the
+    same rule (`fast_food_arena_step`); a test holds the two paths equal.
+    `eat_gain` here is after the cue-poison rule, so a poison bite (no real gain) makes no pulse.
+    """
+    pulse = float(config.get("AUDIBLE_PULSE", 1.0))
+    act = agent.act
+
+    def act_audible(own_state, own_idx, world_state):
+        diff, hidden, reproduce, action, energy_cost, eat_gain = act(own_state, own_idx, world_state)
+        target = jnp.where(own_state.alive & (eat_gain > 1e-6), pulse, 0.0)
+        # The diff holds deltas, and the world adds them to the old message. Set the delta for channel 0 on target.
+        a = diff.agent_states
+        a = a.replace(self_message=a.self_message.at[own_idx, 0].set(target - own_state.self_message[0]))
+        return diff.replace(agent_states=a), hidden, reproduce, action, energy_cost, eat_gain
+
+    agent.act = act_audible
 
 
 def growing_size_cost_rules(agent, config: dict, growing_type_idx: int) -> None:
@@ -815,6 +855,9 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
     has_flip = bool(config.get("MOTOR_FLIP", False))
     has_water = int(config.get("WATER_BODIES", 0)) > 0
     has_social = bool(config.get("GROW_SOCIAL", False))
+    mute_messages = bool(config.get("MUTE_MESSAGES", False))
+    audible_actions = bool(config.get("AUDIBLE_ACTIONS", False))
+    audible_pulse = float(config.get("AUDIBLE_PULSE", 1.0))
     r_hear = float(config.get("HEAR_RANGE", 0.0))
     hear_px = r_hear * cell if r_hear > 0.0 else jnp.inf
     cost_syn = float(config.get("GROW_COST_SYNAPSE", 0.0))
@@ -942,6 +985,8 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
                 in_h = ws.agent_states.alive[a_idxs] & (adist <= hear_px)
                 atten = jnp.where(in_h, jnp.clip(1.0 - adist / hear_px, 0.0, 1.0), 0.0)
                 raw_om = raw_om * atten[:, None]
+            if mute_messages:
+                raw_om = jnp.zeros_like(raw_om)
             other_msg_delta = jnp.where(alive, raw_om, 0.0)
             self_msg_delta = jnp.where(alive, action.self_message, 0.0)
         else:
@@ -983,6 +1028,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             new_slot,
             carry_t_de,
             carry_t_dcue,
+            jnp.where(alive & (real_eat > 1e-6), audible_pulse, 0.0) if audible_actions else None,
         )
 
     def step_fast(ws, active_genomes):
@@ -1009,6 +1055,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             new_slot_k,
             carry_t_de_k,
             carry_t_dcue_k,
+            pulse_k,
         ) = jax.vmap(one_agent, in_axes=(0, 0, 0, None))(states_k, active_genomes, idxs_k, ws)
 
         # Scatter only the k scalar food bites (and optional carry pickup/drop) onto terrain.
@@ -1038,9 +1085,15 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             other_msg = jnp.tanh(
                 a.other_message.at[a_idxs_k.reshape(-1)].add(om_delta_k.reshape(-1, a.other_message.shape[-1]))
             )
+            if mute_messages:
+                other_msg = jnp.zeros_like(other_msg)
         else:
             self_msg = a.self_message
             other_msg = a.other_message
+        if audible_actions:
+            # Same rule as `audible_rules` on the slow path: the diff lands channel 0 on the pulse, then the
+            # world applies tanh to messages, so here the post-tanh value is tanh(pulse) (0 when not eating).
+            self_msg = self_msg.at[:k, 0].set(jnp.tanh(pulse_k))
         a_new = a.replace(
             alive=alive,
             energy=energy,
@@ -1233,9 +1286,12 @@ def build_world(
             or int(config.get("SCOUT_VISION_RANGE", 0)) > 0
             or bool(config.get("ASYM_CUE_POLARITY", False))
             or float(config.get("HEAR_RANGE", 0.0)) > 0.0
+            or bool(config.get("MUTE_MESSAGES", False))
             or has_predators
         ):
             sensory_range_rules(world.agent, config)
+        if bool(config.get("AUDIBLE_ACTIONS", False)):
+            audible_rules(world.agent, config)
         if has_predators:
             predator_bot_rules(world, config)
         no_agent_hits_rules(world.agent, config)

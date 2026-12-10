@@ -273,3 +273,171 @@ def test_winnable_patch_and_water_v3_arenas() -> None:
         _, forager_alive = res.steps_alive.reshape(2, 4)
         assert np.all(still_f == 0.0)
         assert np.all(forager_f > 0.0) and np.all(forager_alive > 100)
+
+
+def test_taste_v1_registered_with_goal_values() -> None:
+    """taste-v1 (G1): lethal fixed-cue arena for 2 agents, reached through arena_config with the goal values."""
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS, Arena, arena_config
+
+    spec = BENCHMARKS["taste-v1"]
+    assert spec["ARENA_NUM_ALIVE"] == 2
+    assert spec["FOOD_CUES"] is True and spec["FOOD_CUE_RANDOM"] is False
+    assert spec["FOOD_POISON_RATIO"] == 2.0
+    assert spec["SPAWN_MIN_SEP"] == 4.0 and spec["SPAWN_MAX_SEP"] == 7.0
+    assert spec["DEATH_PENALTY"] == 8.0
+    assert spec["GROW_SOCIAL"] is True and spec["VISION_RANGE"] == 2 and spec["HEAR_RANGE"] == 12.0
+    assert "ASYM_CUE_POLARITY" not in spec  # nobody is told the polarity in the observation
+    config = arena_config(_config(), "taste-v1")
+    assert {k: config[k] for k in spec} == spec
+    assert config["MUTE_MESSAGES"] is False and config["AUDIBLE_ACTIONS"] is False  # G1 flags default off
+    arena = Arena(_config(), ("forager",), steps=30, benchmark="taste-v1")
+    template = arena.template(jax.random.PRNGKey(0))
+    group = [arena.genome("forager", template)] * 2
+    res = arena.run_group([group], seeds=[0], batch=2)
+    assert res.food.shape == (1, 2)
+
+
+def test_recruit_v1_flags_off_vs_absent_bit_identical() -> None:
+    """Parity (G1 hard rule): recruit-v1 with both new flags absent, explicitly off, gives identical outputs."""
+    from evolutionary_neural_networks.bench.arena import Arena
+
+    def run(source):
+        arena = Arena(source, ("forager",), steps=40, benchmark="recruit-v1")
+        template = arena.template(jax.random.PRNGKey(0))
+        return arena.run([arena.genome("forager", template)], seeds=[0, 1], batch=2)
+
+    absent = _config()
+    for key in ("MUTE_MESSAGES", "AUDIBLE_ACTIONS", "AUDIBLE_PULSE"):
+        absent.pop(key, None)
+    explicit = {**_config(), "MUTE_MESSAGES": False, "AUDIBLE_ACTIONS": False, "AUDIBLE_PULSE": 1.0}
+    a, b = run(absent), run(explicit)
+    for field in ("food", "steps_alive", "food_first_half", "food_second_half", "final_energy"):
+        np.testing.assert_array_equal(getattr(a, field), getattr(b, field))
+
+
+def test_recruit_v1_fast_slow_parity_with_g1_flags(monkeypatch) -> None:
+    """Fast arena step equals slow World.step on recruit-v1 with MUTE_MESSAGES/AUDIBLE_ACTIONS on and off."""
+    from evolutionary_neural_networks.bench import arena as arena_module
+
+    def run(flags: dict, fast: bool):
+        config = {**food_world_config(num_agents=16, map_size=16), **flags}
+        if not fast:
+            original = arena_module.arena_config
+            monkeypatch.setattr(
+                arena_module, "arena_config", lambda c, b: {**original(c, b), "ACT_SLOTS": 0, "NO_BIRTHS": False}
+            )
+        arena = arena_module.Arena(config, ("forager",), steps=30, benchmark="recruit-v1")
+        monkeypatch.undo()
+        template = arena.template(jax.random.PRNGKey(0))
+        group = [arena.genome("forager", template)] * arena.num_alive
+        return arena.run_group([group], seeds=[0], batch=1)
+
+    for flags in ({"MUTE_MESSAGES": True}, {"AUDIBLE_ACTIONS": True}, {"MUTE_MESSAGES": True, "AUDIBLE_ACTIONS": True}):
+        fast, slow = run(flags, True), run(flags, False)
+        np.testing.assert_allclose(fast.food, slow.food, rtol=1e-5, atol=1e-4)
+        np.testing.assert_allclose(fast.final_energy, slow.final_energy, rtol=1e-5, atol=1e-4)
+
+
+def test_oracle_and_cache_policy_probes() -> None:
+    """Oracle facts stay inside the policy: patch target steers it, polarity gates eating, cache stores/spends."""
+    from evolutionary_neural_networks.brains.actions import food_world_actions
+    from evolutionary_neural_networks.brains.reference import CacheBrain, OracleBrain
+    from evolutionary_neural_networks.world.setup import build_world
+
+    def world_with(shares, **food):
+        config = food_world_config(food=food or None, num_agents=16, map_size=16, seed=0)
+        config["MIN_AGENTS"] = 0
+        config["NO_BIRTHS"] = True
+        world = build_world(
+            config, food=True, shares=shares, allowed_actions=food_world_actions(config, allow_reproduce=False)
+        )
+        return config, world
+
+    # Patch probe: no food anywhere, oracle informed of a patch up-left steers up-left; uninformed sweeps.
+    config, world = world_with(
+        {"oracle": 1.0}, GROW_SOCIAL=True, FOOD_PATCHES=0, FOOD_SPAWN_PER_STEP=0, FOOD_INITIAL_CELLS=0, FOOD_DECAY=0.0
+    )
+    ws = world.initialize(jax.random.PRNGKey(0))
+    a = ws.agent_states.replace(
+        alive=jnp.arange(16) < 2,
+        pos_x=ws.agent_states.pos_x.at[0].set(8.5 * 8),
+        pos_y=ws.agent_states.pos_y.at[0].set(8.5 * 8),
+    )
+    ws = ws.replace(agent_states=a, terrain=ws.terrain.replace(energy_amt=jnp.zeros_like(ws.terrain.energy_amt)))
+    own = jax.tree.map(lambda x: x[0], a)
+    obs, _ = world.agent.collect_obs(own, 0, ws)
+    brain = OracleBrain(world.agent.config)
+    carry = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    brain.privileged_patch = jnp.array([8.5 * 8 - 24.0, 8.5 * 8 - 16.0], jnp.float32)
+    informed, _ = brain.apply({}, carry, obs)
+    brain.privileged_patch = None
+    plain, _ = brain.apply({}, carry, obs)
+    assert float(informed.x_move) < 0 and float(informed.y_move) < 0
+    assert float(plain.y_move) > 0  # the uninformed sweep heads down-right instead
+
+    # Polarity probe: with polarity -1 (Type B good), the oracle eats Type B and refuses Type A on its cell.
+    config, world = world_with(
+        {"oracle": 1.0}, FOOD_CUES=True, FOOD_PATCHES=0, FOOD_SPAWN_PER_STEP=0, FOOD_INITIAL_CELLS=0, FOOD_DECAY=0.0
+    )
+    ws = world.initialize(jax.random.PRNGKey(0))
+    a = ws.agent_states.replace(
+        alive=jnp.arange(16) < 2,
+        pos_x=ws.agent_states.pos_x.at[0].set(4.5 * 8),
+        pos_y=ws.agent_states.pos_y.at[0].set(4.5 * 8),
+    )
+
+    brain = OracleBrain(world.agent.config)  # fresh policy for the cue world config
+
+    def taste(gain: float):
+        terrain = ws.terrain.replace(
+            energy_amt=jnp.zeros_like(ws.terrain.energy_amt).at[4, 4].set(32.0),
+            energy_gain=jnp.zeros_like(ws.terrain.energy_gain).at[4, 4].set(gain),
+        )
+        ws2 = ws.replace(agent_states=a, terrain=terrain)
+        obs2, _ = world.agent.collect_obs(jax.tree.map(lambda x: x[0], a), 0, ws2)
+        brain.privileged_polarity = -1.0
+        act, _ = brain.apply({}, carry, obs2)
+        return float(act.eat)
+
+    assert taste(2.0) == 1.0  # Type B is food under polarity -1
+    assert taste(1.0) == 0.0  # Type A is poison under polarity -1
+
+    # Cache probe: empty-handed on food picks up; carrying with no food in view drops.
+    config, world = world_with(
+        {"cache": 1.0}, ALLOW_CARRY=True, FOOD_PATCHES=0, FOOD_SPAWN_PER_STEP=0, FOOD_INITIAL_CELLS=0, FOOD_DECAY=0.0
+    )
+    ws = world.initialize(jax.random.PRNGKey(0))
+    a = ws.agent_states.replace(
+        alive=jnp.arange(16) < 2,
+        pos_x=ws.agent_states.pos_x.at[0].set(4.5 * 8),
+        pos_y=ws.agent_states.pos_y.at[0].set(4.5 * 8),
+    )
+    ws = ws.replace(agent_states=a, terrain=ws.terrain.replace(energy_amt=ws.terrain.energy_amt.at[4, 4].set(32.0)))
+    cache = CacheBrain(world.agent.config)
+    carry = cache.initialize_carry(jax.random.PRNGKey(0), (64,))
+    obs, _ = world.agent.collect_obs(jax.tree.map(lambda x: x[0], a), 0, ws)
+    act, _ = cache.apply({}, carry, obs)
+    assert float(act.push) > 0.3 and float(act.eat) == 0.0
+    a2 = a.replace(id=a.id.at[0, -3].set(1.0).at[0, -2].set(10.0))
+    ws2 = ws.replace(agent_states=a2, terrain=ws.terrain.replace(energy_amt=jnp.zeros_like(ws.terrain.energy_amt)))
+    obs2, _ = world.agent.collect_obs(jax.tree.map(lambda x: x[0], a2), 0, ws2)
+    act2, _ = cache.apply({}, carry, obs2)
+    assert float(act2.push) < -0.3
+
+
+def test_oracle_gate_seed_parsing_and_bench_names() -> None:
+    """The gate script imports, parses seed ranges, and accepts nut/hunt bench names already on main."""
+    import importlib.util
+    from pathlib import Path
+
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS
+
+    spec = importlib.util.spec_from_file_location(
+        "oracle_gate", Path(__file__).resolve().parents[2] / "experiments" / "oracle_gate.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.parse_seeds("0..31") == list(range(32))
+    assert module.parse_seeds("3,5") == [3, 5] and module.parse_seeds("7") == [7]
+    for name in ("recruit-v1", "taste-v1", "nut-v1", "hunt-v1", "nut-v2-pair", "hunt-v2"):
+        assert name in BENCHMARKS

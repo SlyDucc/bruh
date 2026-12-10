@@ -268,6 +268,18 @@ Every code change goes on its own branch and pull request, leaving `arena/hunt-a
 If `taste-v1` passes and `memory-v1` passes, start Step 5 (3-channel retina and shared per-neighbour encoder) and `lookout-v1` in Week 3.
 If `memory-v1` or `cache-v1` stalls, diagnose with trace audits before adding harder communication levels.
 
+## G1 gate, as built
+
+The gate flags default to off. `MUTE_MESSAGES` zeroes received messages in the observation. It zeroes the caller message before the detection test. A muted caller outside vision gives no position. `AUDIBLE_ACTIONS` sets message channel 0 to a fixed pulse while an agent eats. The slow step and the fast step apply the same rule.
+
+A test holds the two steps equal with each flag on and off.
+
+The `taste-v1` arena has 2 agents and lethal poison at ratio 2.0. Each agent tastes a cell to learn the safe colour. No agent receives the polarity in its observation. The solo control is `taste-v1-ctrl`.
+
+The `oracle` reference policy holds private facts on the policy object only. The gate caller sets the patch position, the cue polarity, or the nearest prey before each step. Evolved brains never receive these facts. The `cache` policy picks up food in plenty and eats carried food in famine. The gate script `experiments/oracle_gate.py` accepts any benchmark name.
+
+It prints food and kills for the oracle, mute, and reactive arms. For `nut-*` and `hunt-*` it prints a coordinated group, an uncoordinated group, and a solo agent.
+
 ## Alternatives considered
 
 - **Run ADR 0010 Levels 1 to 8 linearly as the main roadmap:** Rejected as the primary order. Individual working memory, delayed credit assignment, and valley traversal come before Levels 3 to 7. Also, 8-agent `64` by `64` `relay-v1` costs more and is harder than `taste-v1`.

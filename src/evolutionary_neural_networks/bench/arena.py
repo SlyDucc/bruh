@@ -446,6 +446,40 @@ BENCHMARKS["signal-cue-v1"] = {
 }
 BENCHMARKS["signal-cue-v1-ctrl"] = {**BENCHMARKS["signal-cue-v1"], "ARENA_NUM_ALIVE": 1}
 
+# Taste arena (`taste-v1`, G1): 2 agents, lethal poison (ratio 2.0), fixed cue colours with random episode polarity.
+# One agent tastes a cell and can signal the safe colour to its partner, who spawns 4..7 cells away (outside
+# VISION_RANGE 2, inside HEAR_RANGE 12). DEATH_PENALTY 8 punishes a partner's poison death. Unlike `signal-cue-v1`,
+# no agent is told the polarity in its observation (`ASYM_CUE_POLARITY` stays off); the oracle gate compares a
+# polarity-informed oracle against muted reactive foragers. `taste-v1-ctrl` is the matched solo control.
+BENCHMARKS["taste-v1"] = {
+    "MAP_SIZE": 32,
+    "FOOD_INITIAL_CELLS": 128,
+    "FOOD_SPAWN_PER_STEP": 4,
+    "FOOD_AMOUNT": 32.0,
+    "FOOD_MAX_PER_CELL": 64.0,
+    "FOOD_DECAY": 0.005,
+    "FOOD_PATCHES": 0,
+    "WATER_BODIES": 0,
+    "START_NEAR_FOOD": 0,
+    "FOOD_CUES": True,
+    "FOOD_CUE_RANDOM": False,
+    "FOOD_CUE_FLIP_EVERY": 0.0,
+    "FOOD_POISON_RATIO": 2.0,
+    "MOTOR_FLIP": False,
+    "GROW_SOCIAL": True,
+    "GROW_VIEW_AGENTS": 1,
+    "GROW_MSG_CHANNELS": 2,
+    "VISION_RANGE": 2,
+    "GROW_CROP_VISION": True,
+    "HEAR_RANGE": 12.0,
+    "MESSAGE_COST": 0.02,
+    "SPAWN_MIN_SEP": 4.0,
+    "SPAWN_MAX_SEP": 7.0,
+    "DEATH_PENALTY": 8.0,
+    "ARENA_NUM_ALIVE": 2,
+}
+BENCHMARKS["taste-v1-ctrl"] = {**BENCHMARKS["taste-v1"], "ARENA_NUM_ALIVE": 1}
+
 # Information-asymmetry predator scout arena (`scout-pred-v1`):
 # Based on pred-v2 with near-blind peers (VISION_RANGE=1, 3x3) and one long-range scout in slot 0
 # (SCOUT_VISION_RANGE=4, full 9x9) plus HEAR_RANGE=10 and DEATH_PENALTY=8.

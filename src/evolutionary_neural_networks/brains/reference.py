@@ -3,7 +3,9 @@
 - random: uniform random action outputs (the floor).
 - still: all outputs zero, so it never moves or eats (shows the cost of living alone).
 - greedy: walks to the nearest food cell it can see and always eats (a practical ceiling).
-- forager and hunter: the stronger scripted references (the hunter chases and hits bots, for the hunt and nut arenas).
+- forager, hunter, cache, and oracle: the stronger scripted references. The hunter chases and hits bots (hunt/nut
+  arenas), the cache stores food in plenty and spends it in famine (cache-v1), and the oracle is a forager/hunter
+  that a caller may inform about one privileged fact per episode (the G1 oracle-vs-mute gate).
 
 They have the same interface as JaxLife's Flax brains (initialize_carry, init, apply), so MixedBrain can hold them.
 """
@@ -328,3 +330,108 @@ class HunterBrain(ForagerBrain):
         x_move = jnp.where(seen, jnp.clip(b_dx / 2.0, -1.0, 1.0), action.x_move)
         y_move = jnp.where(seen, jnp.clip(b_dy / 2.0, -1.0, 1.0), action.y_move)
         return action.replace(x_move=x_move, y_move=y_move, hit=hit), new_carry
+
+
+class CacheBrain(ForagerBrain):
+    """Scripted caching reference (G1/G4 `cache-v1`): pick up food in plenty, spend carried food in famine.
+
+    Uses only the normal observation and action interface, plus the carried amount in `obs.self` (the storage slot
+    in `id[-3:]` when `ALLOW_CARRY` is on):
+    - Plenty (food visible) and empty-handed on a food cell: pick up (`push`) instead of eating, until carrying.
+    - Carrying and no food visible (famine): drop the item (`push` down), then eat the dropped food on later steps.
+    - Otherwise it forages exactly like `ForagerBrain`.
+    The store/spend mode lives in the brain carry (`cache_mode`), never in the observation.
+    """
+
+    @staticmethod
+    def initialize_carry(rng, input_shape):
+        return {**ForagerBrain.initialize_carry(rng, input_shape), "cache_mode": jnp.asarray(0.0, jnp.float32)}
+
+    def apply(self, params, carry, obs):
+        action, new_carry = super().apply(params, carry, obs)
+        if not self.config.get("ALLOW_CARRY"):
+            return action, {**new_carry, "cache_mode": carry.get("cache_mode", jnp.asarray(0.0, jnp.float32))}
+        r = self.config["TERRAIN_VIEW_RANGE"]
+        food = food_grid(obs, self.config)
+        plenty = jnp.max(food) > 0.5
+        on_food = food[r, r] > 0.5
+        amt_idx = 4 + int(self.config["ACTION_REP_SIZE"]) + int(self.config["ID_SIZE"]) - 2
+        carried = obs.self[amt_idx] > 0.5
+        mode = carry.get("cache_mode", jnp.asarray(0.0, jnp.float32))
+        spending = (mode > 0.5) | (carried & (~plenty))
+        new_mode = jnp.where(spending & (~on_food) & (~carried), 0.0, jnp.where(spending, 1.0, mode))
+        pickup = (~carried) & (~spending) & plenty & on_food
+        drop = carried & spending
+        # `eat` is a gate (0 or 1) after `logits_to_actions`, so "do not eat" is 0.0 here, not -1.0.
+        eat_now = jnp.where(spending & on_food, 1.0, jnp.where(pickup | drop, 0.0, action.eat.astype(jnp.float32)))
+        push = jnp.where(pickup, 1.0, jnp.where(drop, -1.0, action.push))
+        new_carry = {**new_carry, "cache_mode": new_mode.astype(jnp.float32)}
+        return action.replace(push=push, eat=eat_now), new_carry
+
+
+class OracleBrain(HunterBrain):
+    """Privileged-information reference for the G1 gate: a forager/hunter a caller can inform about one fact.
+
+    The privileged facts live only on this policy object (`privileged_patch`, `privileged_polarity`,
+    `privileged_bot`, `privileged_target`, in world pixels for positions). They are never written into any
+    observation, so evolved brains in the same world cannot see them. A caller that steps the world itself
+    (as `experiments/oracle_gate.py` does) sets them from the world state before each step; unset facts are
+    a no-op and the policy degrades to `HunterBrain`. Positions are `[x, y]` in world units.
+    """
+
+    def __init__(self, config: dict):
+        super().__init__(config)
+        self.privileged_patch = None
+        self.privileged_target = None
+        self.privileged_bot = None
+        self.privileged_polarity = None
+
+    def _move_toward(self, action, target_xy, px, py):
+        cell = float(self.config["CELL_SIZE"])
+        world_size = float(self.config["MAP_SIZE"]) * cell
+        half = 0.5 * world_size
+        dx = (jnp.asarray(target_xy[0], jnp.float32) - px + half) % world_size - half
+        dy = (jnp.asarray(target_xy[1], jnp.float32) - py + half) % world_size - half
+        return action.replace(x_move=jnp.clip(dx / 2.0, -1.0, 1.0), y_move=jnp.clip(dy / 2.0, -1.0, 1.0))
+
+    def apply(self, params, carry, obs):
+        action, new_carry = super().apply(params, carry, obs)
+        r, cell = self.config["TERRAIN_VIEW_RANGE"], self.config["CELL_SIZE"]
+        px, py = obs.self[2], obs.self[3]
+        food = food_grid(obs, self.config)
+        # Episode polarity (taste-v1): eat only the good cue, and walk to visible good food.
+        if self.privileged_polarity is not None and self.config.get("FOOD_CUES"):
+            pol = jnp.asarray(self.privileged_polarity, jnp.float32)
+            cgrid = cue_grid(obs, self.config)
+            good = (cgrid * pol > 0.0) & (food > 0.5)
+            offsets = jnp.arange(-r, r + 1)
+            dy_g, dx_g = jnp.meshgrid(offsets, offsets, indexing="ij")
+            score = jnp.where(good, food / (1.0 + 0.8 * jnp.hypot(dx_g, dy_g)), -1.0)
+            best = jnp.argmax(score)
+            has_good = score.reshape(-1)[best] > 0
+            tx, ty = dx_g.reshape(-1)[best], dy_g.reshape(-1)[best]
+            target_x = (jnp.floor(px / cell) + tx + 0.5) * cell
+            target_y = (jnp.floor(py / cell) + ty + 0.5) * cell
+            chase = action.replace(
+                x_move=jnp.where(has_good, jnp.clip((target_x - px) / 2.0, -1.0, 1.0), action.x_move),
+                y_move=jnp.where(has_good, jnp.clip((target_y - py) / 2.0, -1.0, 1.0), action.y_move),
+            )
+            eat = jnp.where(
+                cgrid[r, r] * pol > 0.0, 1.0, jnp.where(cgrid[r, r] * pol < 0.0, 0.0, action.eat.astype(jnp.float32))
+            )
+            action = chase.replace(eat=eat)
+        # Patch position (recruit-v1) or a known target sector (memory-v1): head there when nothing is in view.
+        target = self.privileged_patch if self.privileged_patch is not None else self.privileged_target
+        if target is not None:
+            moved = self._move_toward(action, target, px, py)
+            go = jnp.max(food) <= 0.5
+            action = action.replace(
+                x_move=jnp.where(go, moved.x_move, action.x_move),
+                y_move=jnp.where(go, moved.y_move, action.y_move),
+            )
+        # Nearest prey position (hunt/nut): head there when no bot is in view.
+        if self.privileged_bot is not None and int(self.config.get("PREDATORS", 0)) > 0 and obs.bots.shape[0] > 0:
+            b0 = obs.bots[0]
+            bot_seen = jnp.maximum(jnp.exp(b0[0]) - 1e-4, 0.0) > 1e-3
+            action = jnp.where(bot_seen, action, self._move_toward(action, self.privileged_bot, px, py))
+        return action, new_carry
