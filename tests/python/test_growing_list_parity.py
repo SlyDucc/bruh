@@ -481,9 +481,16 @@ def test_list_level_arena_matches_dense_level_on_patch_v3() -> None:
 
     # View range 3 here, not the _cfg default 2: patch-v3 starts the agent within 1..3 cells of food
     # (START_NEAR_FOOD=3), so at range 2 seed 0 starts out of view and never eats (probed: food 0).
-    hand = _hand_wired_eater(GrowingBrain(_cfg(TERRAIN_VIEW_RANGE=3)))
+    # Hidden size 4 here, not 6: the hand-wired eater wires inputs straight to outputs, so food,
+    # steps alive, and final energy match at 4 (probed: food 5.73 and 18.16 on seeds 0 and 1 in both
+    # forms), and the dense world-step compile runs about 0.5 s faster. Arena asserts no last_cost,
+    # so the smaller hidden size only needs this equality, which the checks below enforce.
+    hand = _hand_wired_eater(GrowingBrain(_cfg(TERRAIN_VIEW_RANGE=3, GROW_HIDDEN_MAX=4)))
     results = []
-    for cfg in (_cfg(TERRAIN_VIEW_RANGE=3), _cfg(TERRAIN_VIEW_RANGE=3, slots=256)):
+    for cfg in (
+        _cfg(TERRAIN_VIEW_RANGE=3, GROW_HIDDEN_MAX=4),
+        _cfg(TERRAIN_VIEW_RANGE=3, GROW_HIDDEN_MAX=4, slots=256),
+    ):
         arena = Arena(
             cfg, ("growing",), steps=12, benchmark="patch-v3"
         )  # 12 steps: the hand-wired eater eats on both seeds within this (food 5.7 and 18.2, probed)
