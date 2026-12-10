@@ -5,12 +5,28 @@ config.json. The dashboard only reads them; it cannot start or stop them.
 from __future__ import annotations
 
 import pathlib
+import re
 
 from evolutionary_neural_networks.dashboard import procs
 from evolutionary_neural_networks.dashboard.files import jsonl, read_json, rewind
 from evolutionary_neural_networks.dashboard.kinds.base import RunKind
 
 MODULE = "evolutionary_neural_networks.es"
+
+_RANDOM_FOOD = re.compile(r"val random\s+(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)")
+
+
+def _ablation(d: pathlib.Path) -> dict | None:
+    """The social ablation of a run (ablate-social.json), or None when it is missing or unreadable."""
+    data = read_json(d / "ablate-social.json", None)
+    if not isinstance(data, dict):
+        return None
+    return {
+        "msg_zero_drop": data.get("msg_zero_drop"),
+        "msg_shuffled_drop": data.get("msg_shuffled_drop"),
+        "coop_best_gen": data.get("coop_best_gen"),
+        "seeds": data.get("seeds", data.get("n")),
+    }
 
 
 def is_es_run(d: pathlib.Path) -> bool:
@@ -47,6 +63,7 @@ class EsKind(RunKind):
     def __init__(self, ctx):
         super().__init__(ctx)
         self._cache: dict[str, tuple[tuple, list[dict]]] = {}
+        self._random_cache: dict[str, tuple[tuple, float | None]] = {}
 
     def detect(self, d: pathlib.Path) -> bool:
         return is_es_run(d)
@@ -69,6 +86,33 @@ class EsKind(RunKind):
         with self.ctx.lock:
             self._cache[d.name] = (key, rows)
         return rows
+
+    def _random_food(self, d: pathlib.Path) -> float | None:
+        """The random baseline food of the run's benchmark, from the last "val random <num>" in es.log.
+
+        The benchmark definition is outside the dashboard, so the printed line is what the server
+        can read without importing the benchmark code. Cached by the log file's stat.
+        """
+        try:
+            st = (d / "es.log").stat()
+        except OSError:
+            return None
+        key = (st.st_mtime_ns, st.st_size)
+        with self.ctx.lock:
+            hit = self._random_cache.get(d.name)
+        if hit and hit[0] == key:
+            return hit[1]
+        try:
+            hits = _RANDOM_FOOD.findall((d / "es.log").read_text(errors="replace"))
+        except OSError:
+            return None
+        value = float(hits[-1]) if hits else None
+        with self.ctx.lock:
+            self._random_cache[d.name] = (key, value)
+        return value
+
+    def detail(self, d: pathlib.Path) -> dict:
+        return {"ablation": _ablation(d), "random_food": self._random_food(d)}
 
     def summary(self, d: pathlib.Path, list_ctx: set[pathlib.Path] | None) -> dict:
         run = read_json(d / "run.json", {}) or {}
