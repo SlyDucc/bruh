@@ -350,16 +350,16 @@ export function drawAgentPanel(els, replay, agent, step) {
   els.title.textContent = `Agent ${agent}${agent === replay.scout ? " (scout)" : ""}`;
   els.stats.replaceChildren();
   const stats = [
-    ["Energy", replay.arrays.energy ? fmt(replay.arrays.energy[step][agent]) : "–"],
-    ["Age", fmt(replay.arrays.age[step] ? replay.arrays.age[step][agent] : null, 0)],
+    ["Energy", fmt(replay.arrays.energy?.[step]?.[agent])],
+    ["Age", fmt(replay.arrays.age?.[step]?.[agent], 0)],
     ["Food eaten", replay.foodKnown === false ? "–"
-      : fmt(replay.arrays.foodTotal[step] ? replay.arrays.foodTotal[step][agent] : null, 1)],
+      : fmt(replay.arrays.foodTotal?.[step]?.[agent], 1)],
     ["Food this step", replay.foodKnown === false ? "–"
-      : fmt(replay.arrays.foodEaten[step] ? replay.arrays.foodEaten[step][agent] : null, 1)],
-    ["Position", replay.arrays.positions[step] && replay.arrays.positions[step][agent]
+      : fmt(replay.arrays.foodEaten?.[step]?.[agent], 1)],
+    ["Position", replay.arrays.positions?.[step]?.[agent]
       ? `${fmt(replay.arrays.positions[step][agent][0], 1)}, ${fmt(replay.arrays.positions[step][agent][1], 1)}`
       : "–"],
-    ["State", replay.arrays.alive[step] && replay.arrays.alive[step][agent] === false ? "dead" : "alive"],
+    ["State", replay.arrays.alive?.[step]?.[agent] === false ? "dead" : "alive"],
   ];
   for (const [k, v] of stats) {
     const dt = document.createElement("div");
@@ -371,14 +371,14 @@ export function drawAgentPanel(els, replay, agent, step) {
 
   els.actions.replaceChildren();
   const names = replay.actionNames;
-  const act = (replay.arrays.lastAction[step] && replay.arrays.lastAction[step][agent]) || [];
+  const act = replay.arrays.lastAction?.[step]?.[agent] || [];
   if (!act.length) {
     const p = document.createElement("div");
     p.className = "muted";
     p.textContent = "no action recorded";
     els.actions.appendChild(p);
   } else {
-    const energy = replay.arrays.energy ? replay.arrays.energy[step][agent] : 0;
+    const energy = replay.arrays.energy?.[step]?.[agent] ?? 0;
     els.actions.appendChild(barRow(
       "energy", Math.min(1, (Number(energy) || 0) / energyFull(replay)), false, posColor));
     els.actions.lastChild.querySelector(".replay-bar-value").textContent = fmt(energy);
