@@ -144,11 +144,16 @@ code {
 }
 .tiles {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-6) * 5), 1fr));
-  gap: var(--space-4); margin-bottom: var(--space-4);
+  gap: var(--space-4); margin-bottom: var(--space-4); padding: 0 var(--space-4);
 }
 .tile { min-width: 0; }
 .tile-label { color: var(--muted); font-size: var(--text-xs); }
-.tile-value { font-size: var(--text-lg); font-weight: var(--weight-heading); line-height: var(--leading); }
+.tile-value {
+  font-size: var(--text-lg); font-weight: var(--weight-heading); line-height: var(--leading);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tile-value.empty { color: var(--muted); padding: 0; text-align: left; }
+.tile-unit { color: var(--muted); font-size: var(--text-sm); font-weight: var(--weight-regular); }
 .tile-context { color: var(--muted); font-size: var(--text-sm); margin-top: var(--space-1); }
 .tile-spark { display: block; width: 100%; height: var(--space-6); margin-top: var(--space-1); }
 .tile-progress { height: var(--space-1); background: var(--line); margin-top: var(--space-2); }
