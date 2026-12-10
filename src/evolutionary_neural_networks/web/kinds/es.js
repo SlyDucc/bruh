@@ -2,7 +2,7 @@
 import { $, esc, fmtNum, ago, seriesColor, toast } from "../dom.js";
 import { api } from "../api.js";
 import { state } from "../state.js";
-import { openEsStartForm, openEsCloneForm, openEsContinueForm } from "../editor.js";
+import { openEsCloneForm, openEsContinueForm } from "../editor.js";
 import { chartBox, setChartData, createChartLink } from "../charts.js";
 import { bindViewerButtons } from "../viewer.js";
 import { notesCard, bindNotes } from "../notes.js";
@@ -89,7 +89,6 @@ export function renderShell(d) {
   $("#main").innerHTML = `
     <div class="card">
       <div class="row"><h3 class="grow" style="margin:0">${esc(d.name)} <span class="badge" id="runBadge"></span></h3>
-        <button id="esStartBtn">Start</button>
         <button class="danger" id="esStopBtn" hidden>Stop</button>
         <button id="esContinueBtn">Continue</button>
         <button id="esCloneBtn">Clone as new experiment</button></div>
@@ -121,7 +120,6 @@ export function renderShell(d) {
     if (!confirm(`Stop ${d.name}?`)) return;
     try { await api(`/api/runs/${encodeURIComponent(d.name)}/stop`, {}); toast("Stopping\u2026"); } catch (e) { toast(e.message, true); }
   };
-  $("#esStartBtn").onclick = async () => { try { await openEsStartForm(); } catch (e) { toast(e.message, true); } };
   $("#esContinueBtn").onclick = async () => { try { await openEsContinueForm(current()); } catch (e) { toast(e.message, true); } };
   $("#esCloneBtn").onclick = async () => { try { await openEsCloneForm(current()); } catch (e) { toast(e.message, true); } };
   bindViewerButtons(d, (snapshot) => ({ snapshot, rank: Number($("#arenaRank").value), seed: Number($("#arenaSeed").value) }), viewerHint);
@@ -138,7 +136,6 @@ export function update(d, rows, bench, log) {
   const badge = $("#runBadge");
   badge.textContent = d.status; badge.className = `badge ${d.status}`;
   $("#esStopBtn").hidden = d.status !== "running";
-  $("#esStartBtn").hidden = d.status === "running";
   $("#esContinueBtn").hidden = d.status === "running" || !(d.config && d.config.args);
   const args = d.config.args || {};
   let line = `generation ${fmtNum(d.step)}${d.end ? ` of ${fmtNum(d.end)}` : ""}`;

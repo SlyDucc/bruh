@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { state } from "./state.js";
 import { go } from "./router.js";
 import { kindOf } from "./kinds/index.js";
+import { openEsStartForm } from "./editor.js";
 
 export function renderSidebar() {
   const v = state.view || {};
@@ -33,6 +34,7 @@ document.addEventListener("click", (ev) => {
   if (run) return go("run", run.dataset.run);
 });
 $("#newExp").onclick = () => go("editor", { name: "", description: "", options: {} }, null);
+$("#newEsBtn").onclick = async () => { try { await openEsStartForm(); } catch (e) { toast(e.message, true); } };
 $("#compareBtn").onclick = () => {
   if (state.compare.size < 1) return toast("Check the runs to compare first");
   go("compare", [...state.compare]);
