@@ -150,6 +150,7 @@ code {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .tile-value.empty { color: var(--muted); padding: 0; text-align: left; }
+.tile-value.tile-long { white-space: normal; overflow: visible; text-overflow: clip; }
 .tile-unit { color: var(--muted); font-size: var(--text-sm); font-weight: var(--weight-regular); }
 .tile-context { color: var(--muted); font-size: var(--text-sm); margin-top: var(--space-1); }
 .tile-spark { display: block; width: 100%; height: var(--space-6); margin-top: var(--space-1); }
