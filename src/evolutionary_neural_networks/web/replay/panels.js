@@ -271,14 +271,25 @@ export function drawBrain(container, note, replay, agent, step) {
     return;
   }
 
-  // Fixed-height layout (about 480 px): rows shrink so every column fits the same height.
-  const HEIGHT = 480;
+  // Fixed-height layout (about 480 px): node rows shrink to fit, but header/idle text rows keep a
+  // minimum pitch (15 px for the 12 px label font) so labels never overlap; the canvas grows past
+  // 480 px only when even that minimum does not fit.
   const top = 30;
   const colW = 150;
   const width = Math.max(300, shownCols.length * colW);
-  const maxItems = Math.max(...shownCols.map((c) => c.items.length), 1);
-  const rowH = Math.min(26, (HEIGHT - top - 8) / maxItems);
-  const nodeR = Math.max(1.2, Math.min(9, rowH * 0.38));
+  const TEXT_PITCH = 15;
+  const counts = shownCols.map((c) => ({
+    text: c.items.filter((it) => it.kind !== "node").length,
+    nodes: c.items.filter((it) => it.kind === "node").length,
+  }));
+  const maxText = Math.max(...counts.map((c) => c.text), 0);
+  const maxNodes = Math.max(...counts.map((c) => c.nodes), 0);
+  const nodePitch = maxNodes
+    ? Math.min(26, Math.max(5, (480 - top - 8 - TEXT_PITCH * maxText) / maxNodes))
+    : 26;
+  const colHeight = (c) => TEXT_PITCH * c.text + nodePitch * c.nodes;
+  const HEIGHT = Math.max(480, top + 8 + Math.max(...counts.map(colHeight), 0));
+  const nodeR = Math.max(1.2, Math.min(9, nodePitch * 0.38));
   const svg = document.createElementNS(SVGNS, "svg");
   svg.setAttribute("viewBox", `0 0 ${width} ${HEIGHT}`);
   svg.setAttribute("class", "replay-brain-svg");
@@ -297,14 +308,17 @@ export function drawBrain(container, note, replay, agent, step) {
     label.setAttribute("class", "replay-brain-label");
     label.textContent = col.label;
     svg.appendChild(label);
-    col.items.forEach((it, idx) => {
-      const y = top + idx * rowH + rowH / 2;
+    let cursor = top;
+    col.items.forEach((it) => {
+      const pitch = it.kind === "node" ? nodePitch : TEXT_PITCH;
+      const y = cursor + pitch / 2;
+      cursor += pitch;
       if (it.kind === "node") {
         posOf.set(it.node.global, { x, y, col, section: it.section });
       } else {
         const t = document.createElementNS(SVGNS, "text");
         t.setAttribute("x", x);
-        t.setAttribute("y", y + rowH * 0.3);
+        t.setAttribute("y", y + pitch * 0.3);
         t.setAttribute("text-anchor", "middle");
         t.setAttribute("class", it.kind === "header" ? "replay-brain-section" : "replay-brain-idle");
         t.textContent = it.text;
