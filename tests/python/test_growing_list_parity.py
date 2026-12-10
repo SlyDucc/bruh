@@ -33,6 +33,11 @@ LEVELS = 15
 STEPS = 5
 
 
+# Shrunk test size (round 3): view range 2 instead of 4. Cold compile is dominated by the graph's op
+# count, so this only trims each first-_run compile by about 0.1-0.2 s, but every non-vacuity check
+# still fires at this size (levels, RigL growth, retina, hormones all probed). Shrinking the hidden
+# size measured no further gain (and broke the exact last_cost equality at range 2), so it stays at 6.
+# The arena test overrides the view range back to 3 (see there).
 def _cfg(slots=0, rigl=False, **extra):
     food = {
         "GROW_SYNAPSE_LEVELS": LEVELS,
@@ -41,6 +46,7 @@ def _cfg(slots=0, rigl=False, **extra):
         "GROW_HIDDEN_MAX": 6,
         "GROW_INIT_CONNS": 12,
         "FOOD_PATCHES": 0,
+        "TERRAIN_VIEW_RANGE": 2,
         **extra,
     }
     return food_world_config(food=food, num_agents=8, map_size=16, seed=0)
@@ -473,9 +479,11 @@ def test_list_level_arena_matches_dense_level_on_patch_v3() -> None:
     """
     from evolutionary_neural_networks.bench.arena import Arena
 
-    hand = _hand_wired_eater(GrowingBrain(_cfg()))
+    # View range 3 here, not the _cfg default 2: patch-v3 starts the agent within 1..3 cells of food
+    # (START_NEAR_FOOD=3), so at range 2 seed 0 starts out of view and never eats (probed: food 0).
+    hand = _hand_wired_eater(GrowingBrain(_cfg(TERRAIN_VIEW_RANGE=3)))
     results = []
-    for cfg in (_cfg(), _cfg(slots=256)):
+    for cfg in (_cfg(TERRAIN_VIEW_RANGE=3), _cfg(TERRAIN_VIEW_RANGE=3, slots=256)):
         arena = Arena(
             cfg, ("growing",), steps=12, benchmark="patch-v3"
         )  # 12 steps: the hand-wired eater eats on both seeds within this (food 5.7 and 18.2, probed)
