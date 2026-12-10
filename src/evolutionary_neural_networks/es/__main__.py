@@ -572,14 +572,15 @@ def main(argv=None) -> int:
     refs_val = _ref_food(scorer.arena, val_seeds, scorer.batch)
     rand_val, greedy_val, forager_val = refs_val["random"], refs_val["greedy"], refs_val["forager"]
     cross_str = f", crossover {args.crossover_rate} (ov>={args.crossover_overlap})" if args.crossover_rate > 0 else ""
-    race_str = (
-        f", seed racing {race_seeds[0]} then {race_seeds[1]} seeds (top {race_kept_count(args.population)} kept)"
+    seed_str = (
+        f"seed racing {race_seeds[0]} then {race_seeds[1]} seeds "
+        f"(top {race_kept_count(args.population)} kept; --seeds ignored)"
         if race_seeds is not None
-        else ""
+        else f"{args.seeds} seeds"
     )
     print(
         f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
-        f"{args.seeds} seeds, mutation {args.mut_std}{cross_str}{race_str}; "
+        f"{seed_str}, mutation {args.mut_std}{cross_str}; "
         f"{benchmarks[0]} (n={scorer.arena.num_alive}) "
         f"val random {rand_val:.1f}, forager {forager_val:.1f} ({100.0 * forager_val * group_mult / spawned:.1f}%)"
     )
@@ -618,12 +619,16 @@ def main(argv=None) -> int:
                    "fitness_mean": fit.mean(), "sec": round(time.perf_counter() - t0, 1)}  # fmt: skip
             if race_seeds is not None and g.stage1_fitness is not None and g.stage2_fitness is not None:
                 row.update(
+                    # fitness_mean is the stage-1 mean over the whole population, so raced and
+                    # unraced runs stay comparable; the blended fitness array would mix the
+                    # stage-2 scores of the kept genomes with stage-1 scores of the rest.
+                    fitness_mean=float(np.mean(g.stage1_fitness)),
                     stage1_mean=float(np.mean(g.stage1_fitness)),
                     stage1_max=float(np.max(g.stage1_fitness)),
                     stage2_mean=float(np.nanmean(g.stage2_fitness)),
                     stage2_max=float(np.nanmax(g.stage2_fitness)),
-                    stage1_seeds=race_seeds[0],
-                    stage2_seeds=race_seeds[1],
+                    stage1_seeds=len(seeds_gen),
+                    stage2_seeds=len(stage2_seeds),
                     race_kept=int(len(g.kept_indices)),
                 )
             last = gen == first + args.generations - 1
@@ -781,14 +786,21 @@ def _run_mixed(
 
     race_seeds = parse_race_seeds(getattr(args, "race_seeds", None))
     cross_str = f", crossover {args.crossover_rate} (ov>={args.crossover_overlap})" if args.crossover_rate > 0 else ""
-    race_str = (
-        f", seed racing {race_seeds[0]} then {race_seeds[1]} seeds (top {race_kept_count(args.population)} kept)"
-        if race_seeds is not None
-        else ""
-    )
+    if race_seeds is not None:
+        # Stage counts are rounded up per benchmark at allocation, so the totals a generation
+        # actually scores on can exceed the requested counts; the startup line logs the totals.
+        k_start = len(benchmarks)
+        actual1 = max(1, (race_seeds[0] + k_start - 1) // k_start) * k_start
+        actual2 = max(1, (race_seeds[1] + k_start - 1) // k_start) * k_start
+        seed_str = (
+            f"seed racing {actual1} then {actual2} seeds/gen across {list(benchmarks)} "
+            f"(top {race_kept_count(args.population)} kept; --seeds ignored)"
+        )
+    else:
+        seed_str = f"{args.seeds} seeds/gen across {list(benchmarks)}"
     print(
         f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
-        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}{cross_str}{race_str}"
+        f"{seed_str}, mutation {args.mut_std}{cross_str}"
     )
     t0 = time.perf_counter()
     first, next_seed = resume_state(args)
@@ -839,12 +851,16 @@ def _run_mixed(
             }
             if race_seeds is not None and g.stage1_fitness is not None and g.stage2_fitness is not None:
                 row.update(
+                    # fitness_mean is the stage-1 mean over the whole population (see the
+                    # single-benchmark path); stage seed counts are the actual totals
+                    # allocated across benchmarks, rounded up per benchmark.
+                    fitness_mean=float(np.mean(g.stage1_fitness)),
                     stage1_mean=float(np.mean(g.stage1_fitness)),
                     stage1_max=float(np.max(g.stage1_fitness)),
                     stage2_mean=float(np.nanmean(g.stage2_fitness)),
                     stage2_max=float(np.nanmax(g.stage2_fitness)),
-                    stage1_seeds=race_seeds[0],
-                    stage2_seeds=race_seeds[1],
+                    stage1_seeds=sum(len(s) for s in seeds_by_b.values()),
+                    stage2_seeds=sum(len(s) for s in stage2_by_b.values()),
                     race_kept=int(len(g.kept_indices)),
                 )
             last = gen == first + args.generations - 1
