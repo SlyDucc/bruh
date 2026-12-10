@@ -218,6 +218,43 @@ def test_dashboard_visual_tokens(project) -> None:
     assert "i % 8" in (static / "dom.js").read_text()
     theme = (static / "theme.js").read_text()
     assert "enn-dashboard-theme" in theme and "initThemeToggle" in theme
+    # PR1 review fixes: 390px overflow, borderless sections, hierarchy, ink accent, status shapes, dense sidebar.
+    assert "minmax(0, 1fr)" in dashboard
+    assert "aside, main { min-width: 0; }" in dashboard
+    assert "header { flex-wrap: wrap; }" in dashboard
+    assert ".row > input { flex: 1 1 6rem; min-width: 0; }" in dashboard
+    for block in (".card {", ".chart {"):
+        body = dashboard.split(block, 1)[1].split("}", 1)[0]
+        assert "border:" not in body and "border-radius" not in body, block
+    assert ".card h3" in dashboard and "border-top: 1px solid var(--line)" in dashboard
+    assert ".card:first-of-type h3 { border-top: 0; padding-top: 0; }" in dashboard
+    assert "details.card" in dashboard
+    assert ".card h3.run-title { font-size: var(--text-lg); }" in dashboard
+    assert "run-title" in (static / "kinds" / "es.js").read_text()
+    assert "run-title" in (static / "kinds" / "train.js").read_text()
+    assert "header h1 { font-size: var(--text-sm); color: var(--muted);" in dashboard
+    # --accent is neutral ink in every theme block, never the series-0 value.
+    for sel in (":root {", ':root:not([data-theme="light"]) {', ':root[data-theme="dark"] {'):
+        body = tokens.split(sel, 1)[1].split("}", 1)[0]
+        accent = re.search(r"--accent: (#[0-9a-f]+)", body).group(1)  # type: ignore[union-attr]
+        s0 = re.search(r"--s0: (#[0-9a-f]+)", body).group(1)  # type: ignore[union-attr]
+        assert accent != s0, sel
+    assert ".progress > div { height: 100%; background: var(--muted); }" in dashboard
+    assert re.search(r"\.dot\.finished \{[^}]*background: transparent; border: 2px solid var\(--muted\)", dashboard)
+    assert re.search(r"\.dot\.stopped \{[^}]*border-radius: 0", dashboard)
+    assert "clip-path: polygon(50% 0, 100% 100%, 0 100%)" in dashboard
+    assert ".badge.finished { color: var(--muted); }" in dashboard
+    assert "--header-height: 48px" in tokens and "--header-height: 47px" not in tokens
+    # Theme toggle is a 3-state cycle; the system state clears the saved key.
+    assert "Theme: ${mode()}" in theme and "removeItem(KEY)" in theme
+    assert 'system: "light", light: "dark", dark: "system"' in theme
+    # Sidebar: short numeric score on the title line, brains in the tooltip, one-line sub.
+    sidebar = (static / "sidebar.js").read_text()
+    assert "item-score" in sidebar and "run-name" in sidebar
+    assert "` · skill" not in sidebar
+    assert "toFixed(2)" in (static / "kinds" / "es.js").read_text()
+    assert "toFixed(2)" in (static / "kinds" / "train.js").read_text()
+    assert "humanize(k)" in (static / "kinds" / "es.js").read_text()
     # The server serves the new stylesheet as CSS.
     runs = Runs(project / "runs", project, python=str(project / "fake-python"))
     server = DashboardServer(("127.0.0.1", 0), project, runs, Experiments(project / "experiments"))

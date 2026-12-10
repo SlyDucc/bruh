@@ -17,8 +17,12 @@ export function sidebarProgress(r) {
   return "gen " + (r.end ? `${fmtNum(r.step)} / ${fmtNum(r.end)}` : fmtNum(r.step));
 }
 export function sidebarScore(r) {
-  return r.skill === null || r.skill === undefined ? "" : `${r.brain_types.join(", ")} ${(+r.skill).toFixed(3)}`;
+  return r.skill === null || r.skill === undefined ? "" : (+r.skill).toFixed(2);
 }
+const humanize = (k) => {
+  const s = String(k).replace(/_/g, " ");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
 export function compareSeries(n, d, bench, rows, acc, i) {
   const color = seriesColor(i++);
   acc["cmp-skill"].push({ name: n, color, points: bench.map((r) => [r.step, r.skill_top ?? null]) });
@@ -29,7 +33,7 @@ export function compareSeries(n, d, bench, rows, acc, i) {
 export function renderShell(d) {
   $("#main").innerHTML = `
     <div class="card">
-      <div class="row"><h3 class="grow" style="margin:0">${esc(d.name)} <span class="badge" id="runBadge"></span></h3></div>
+      <div class="row"><h3 class="grow run-title" style="margin:0">${esc(d.name)} <span class="badge" id="runBadge"></span></h3></div>
       <div class="muted" id="runLine" style="margin-top:6px"></div>
     </div>
     <div class="card" id="worldCard">
@@ -97,8 +101,8 @@ export function update(d, rows, bench, log) {
   const src = d.config.source || {};
   $("#details").innerHTML = `<div class="kv">
     <div>Directory</div><div><code>runs/${esc(d.name)}</code></div>
-    <div>Start</div><div>${esc(Object.entries(src).map(([k, v]) => `${k} ${v}`).join(", ") || "–")}</div>
-    ${set.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</div>`).join("")}
+    <div>Start</div><div>${esc(Object.entries(src).map(([k, v]) => `${humanize(k)} ${v}`).join(", ") || "–")}</div>
+    ${set.map(([k, v]) => `<div>${esc(humanize(k))}</div><div>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</div>`).join("")}
   </div>`;
 }
 
