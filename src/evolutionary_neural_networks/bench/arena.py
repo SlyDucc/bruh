@@ -345,6 +345,25 @@ BENCHMARKS["nut-v1"] = {
 }
 BENCHMARKS["nut-v1-ctrl"] = {**BENCHMARKS["nut-v1"], "ARENA_NUM_ALIVE": 1}
 
+# v2 (ADR 0011 gate, 2026-12-10): the v1 gate failed because base food was plentiful, so a carcass was a small part
+# of the group food (kill episodes ate 1.33x in hunt-v1 and 1.05x in nut-v1). v2 halves the base food, removes the
+# patches, and raises the carcass to 384 (96 in the middle, 72 on each side, under the 160 cap, so none is lost).
+# nut-v2 health 60: 2 agents net 6.89 a step, so 60 -> 4.9 after 8 steps and the nut cracks at step 9
+# (2 * 9 * 1.5 = 27 hit energy in all). 1 agent still never cracks it (regen 7 >= 6.94).
+_SCARCE_HUNT = {
+    "FOOD_SPAWN_PER_STEP": 1,
+    "FOOD_PATCHES": 0,
+    "FOOD_INITIAL_CELLS": 32,
+    "FOOD_DECAY": 0.01,
+    "FOOD_MAX_PER_CELL": 160.0,
+    "PRED_CARCASS_FOOD": 384.0,
+}
+BENCHMARKS["hunt-v2"] = {**BENCHMARKS["hunt-v1"], **_SCARCE_HUNT}
+BENCHMARKS["hunt-v2-ctrl"] = {**BENCHMARKS["hunt-v2"], "ARENA_NUM_ALIVE": 1}
+BENCHMARKS["nut-v2"] = {**BENCHMARKS["nut-v1"], **_SCARCE_HUNT, "PRED_INITIAL_ENERGY": 60.0}
+BENCHMARKS["nut-v2-pair"] = {**BENCHMARKS["nut-v2"], "ARENA_NUM_ALIVE": 2}
+BENCHMARKS["nut-v2-ctrl"] = {**BENCHMARKS["nut-v2"], "ARENA_NUM_ALIVE": 1}
+
 # ADR 0005 Step 5: 2-generation cultural transmission arena (`culture-v1`) and solo orphan control (`culture-v1-ctrl`).
 # Two fixed-cue colours (+1 / -1) have random polarity per episode so newborns cannot know the edible colour innately.
 # GROW_IMITATION wires visible neighbour actions (x_move, y_move, eat) and an evolved imitation term in M(t).

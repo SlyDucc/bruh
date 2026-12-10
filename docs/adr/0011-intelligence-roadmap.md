@@ -209,6 +209,25 @@ The scripted `hunter` is the forager that also walks to the nearest bot. It hits
 
 The solo control never kills. Groups kill in 2 of 4 episodes in both arenas. With 4 seeds the food split between episodes with and without a kill is noisy: for `nut-v1` the 2 episodes without a kill had more food. The 32-seed run must decide if kills pay. Each agent of a group eats less than a solo agent on `nut-v1-ctrl` because 4 agents share the same map food.
 
+The 32-seed test on the rented box (2026-12-10) gave this result:
+
+| Arena | Food for each agent | Food for the group | Kills in an episode | Episodes with a kill | Group food with a kill / without |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `hunt-v1` | 744.3 | 2,977 | 1.31 | 22 of 32 | 3,227 / 2,427 |
+| `hunt-v1-ctrl` | 1,084.3 | 1,084 | 0.00 | 0 of 32 | none |
+| `nut-v1` | 772.9 | 3,091 | 2.72 | 29 of 32 | 3,106 / 2,952 |
+| `nut-v1-ctrl` | 1,049.8 | 1,050 | 0.00 | 0 of 32 | none |
+
+The v1 arenas fail the gate. A kill gives only 1.33 times (hunt) and 1.05 times (nut) the group food. A solo agent eats more than each agent of a group. The map food is too plentiful, so a carcass is a small part of the food. Evolution does not run on v1.
+
+##### `nut-v2` and `hunt-v2`: less map food, larger carcass
+
+- **Map food:** 1 item for each step, no patches, 32 cells at the start, and a decay of 0.01.
+- **Carcass:** 384 food. Each cell holds at most 160, so the carcass (96 in the middle, 72 on each side) loses no food.
+- **`nut-v2` health:** 60, so 2 agents crack a nut at step 9 (27 hit energy in all). 1 agent still never cracks it.
+- **`nut-v2-pair`:** 2 agents, the minimum for a nut. An evolution run with 2 agents costs about half of a run with 4.
+- **Gate (`experiments/hunt_reference.py`):** it compares the scripted `hunter` (hits only with an ally in view) with the scripted `forager` (never hunts). The arena passes with 3 conditions. The solo hunter gets 0 kills. The hunter group gets at least 1.5 times the food of the forager group. Each agent of the hunter group eats more than the best solo agent.
+
 `pred-v2` (ADR 0005) did not evolve group hunting: it got 0.0 kills, because of the Stag Hunt valley. An agent that hits alone pays `HIT_COST` and gets nothing, so evolution never reaches the group that kills. The planned help is to start from the genomes of the level before, and audible hits (help #1 in ADR 0010).
 
 #### Step 7: procedural arenas, regret-based level replay, and archive co-evolution

@@ -122,3 +122,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added a pull request section to `AGENTS.md`: every change to `main` goes through a pull request and a merge on GitHub.
 - Added papers on selection, emergent communication, and memory within a life to the [paper list](reference/hebbian-global-signaling-papers.md). Each row gives the strength of the evidence and its limits for this project.
 - Added `scripts/vast_batch.sh` and a section in [How to run on a vast.ai box](how-to/run-on-vast-ai.md). The script runs a batch on the cheapest RTX 5080, keeps the cost in the budget, and destroys the box at the end.
+- Recorded the 32-seed gate of `hunt-v1` and `nut-v1` in ADR `0011` (fail: the map food is too plentiful). Added `hunt-v2`, `nut-v2`, and `nut-v2-pair` with less map food and a larger carcass, and a gate that compares the scripted hunter with the scripted forager.
