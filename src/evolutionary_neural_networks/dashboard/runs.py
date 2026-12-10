@@ -76,7 +76,11 @@ class Runs:
 
     def log(self, name: str, lines: int = 200) -> str:
         kind, d = self._find(name)
-        return tail_text(d / kind.log_name, lines)
+        inside = d / kind.log_name
+        if inside.exists():
+            return tail_text(inside, lines)
+        # Some ES launches write runs/<name>.es.log beside the run folder instead of inside it.
+        return tail_text(d.parent / f"{d.name}.{kind.log_name}", lines)
 
     # ----- changes -----
 
