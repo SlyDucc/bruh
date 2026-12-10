@@ -3,6 +3,7 @@
 - random: uniform random action outputs (the floor).
 - still: all outputs zero, so it never moves or eats (shows the cost of living alone).
 - greedy: walks to the nearest food cell it can see and always eats (a practical ceiling).
+- forager and hunter: the stronger scripted references (the hunter chases and hits bots, for the hunt and nut arenas).
 
 They have the same interface as JaxLife's Flax brains (initialize_carry, init, apply), so MixedBrain can hold them.
 """
@@ -15,6 +16,8 @@ from agent_brains.brain import logits_to_actions  # JaxLife
 
 from evolutionary_neural_networks.brains.actions import action_logits_size
 
+HUNTER_HIT_RANGE = 1.5  # cells: `HunterBrain` hits a bot at or inside this distance
+HUNTER_MIN_ALLIES = 1  # other agents in view that `HunterBrain` needs before it hits
 TERRAIN_FIELDS = 7  # TerrainState.to_obs: energy_amt, move_cost, push_cost, energy_gain, message, reproduce, max
 
 
@@ -299,3 +302,29 @@ class ForagerBrain(_NoParams):
             "started": jnp.asarray(1.0, jnp.float32),
         }
         return logits_to_actions(logits, self.config), new_carry
+
+
+class HunterBrain(ForagerBrain):
+    """Scripted group hunter for the hunt and nut arenas (ADR 0010): the forager, plus chasing and hitting bots.
+
+    - Walks straight to the nearest visible bot (prey or tough food) and keeps walking until it is on top of it.
+    - Hits with full strength while the bot is within `HUNTER_HIT_RANGE` cells and at least `HUNTER_MIN_ALLIES`
+      other agents are in view. Alone it waits next to the bot: a lone hit only costs energy (it cannot win).
+    - Forages like `ForagerBrain` when no bot is in view, and never hits then.
+    The ally rule is the only coordination in the script: it has no signal that calls allies.
+    """
+
+    def apply(self, params, carry, obs):
+        action, new_carry = super().apply(params, carry, obs)
+        if int(self.config.get("PREDATORS", 0)) == 0 or obs.bots.shape[0] == 0:
+            return action, new_carry
+        cell = self.config["CELL_SIZE"]
+        b0 = obs.bots[0]
+        seen = jnp.maximum(jnp.exp(b0[0]) - 1e-4, 0.0) > 1e-3
+        b_dx, b_dy = b0[1], b0[2]
+        b_dist = jnp.hypot(b_dx, b_dy)
+        n_allies = jnp.sum(jnp.maximum(jnp.exp(obs.agents[:, 0]) - 1e-4, 0.0) > 1e-3)
+        hit = jnp.where(seen & (b_dist <= HUNTER_HIT_RANGE * cell) & (n_allies >= HUNTER_MIN_ALLIES), 1.0, 0.0)
+        x_move = jnp.where(seen, jnp.clip(b_dx / 2.0, -1.0, 1.0), action.x_move)
+        y_move = jnp.where(seen, jnp.clip(b_dy / 2.0, -1.0, 1.0), action.y_move)
+        return action.replace(x_move=x_move, y_move=y_move, hit=hit), new_carry
