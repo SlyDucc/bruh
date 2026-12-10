@@ -761,3 +761,52 @@ def test_drop_onto_near_full_cell_keeps_the_remainder_carried() -> None:
         seen[fast] = (float(nxt.terrain.energy_amt[4, 4]), slot)
     assert seen[True][0] == pytest.approx(seen[False][0], abs=1e-4)
     np.testing.assert_allclose(seen[True][1], seen[False][1], atol=1e-4)
+
+
+def test_simultaneous_drops_share_the_evolving_cell_room() -> None:
+    """Two agents carrying 30 each drop onto a cell with room for 10: they share the room proportionally.
+
+    With no same-cell eater the room stays 10 (5 each, 25 kept). With an eater on the cell whose shared bite
+    frees room, the evolving room grows by the bite and the droppers share that instead. Fast and slow agree.
+    """
+    from evolutionary_neural_networks.world.setup import fast_food_arena_step
+
+    cases = [
+        # types, eat_logit, eater_is_first, expected_kept_per_dropper
+        ([0, 0], -1.0, False, 25.0),
+        ([0, 1, 1], 1.0, True, None),  # kept computed from EAT_RATE below
+    ]
+    for types, eat_logit, eater_is_first, kept in cases:
+        seen = {}
+        for fast in (False, True):
+            world, c = _scripted_world(len(types), eat_logit=eat_logit, push=-1.0, allow_carry=True, max_per_cell=64.0)
+            ws = _stacked_state(world, c, types, food=54.0, carried=30.0)
+            if eater_is_first:
+                # The eater carries nothing, so its push=-1 does not drop; it only eats.
+                ws = ws.replace(agent_states=ws.agent_states.replace(id=ws.agent_states.id.at[0, -3:].set(0.0)))
+                bite = min(float(c["EAT_RATE"]), 1.0) * 54.0
+            else:
+                bite = 0.0
+            room_evol = 10.0 + bite
+            dropped_total = min(60.0, room_evol)
+            exp_kept = 30.0 - dropped_total / 2.0
+            assert kept is None or exp_kept == pytest.approx(kept, abs=1e-9)
+            if fast:
+                genome = {"type": jnp.array(types, jnp.int32), "params": {"eat": {}, "still": {}}}
+                nxt, _ = fast_food_arena_step(world, c, None)(ws, genome)
+            else:
+                nxt, _m = world.step(ws, None)
+            terrain = float(nxt.terrain.energy_amt[4, 4])
+            assert terrain == pytest.approx(54.0 - bite + dropped_total, abs=1e-4)
+            slots = np.asarray(nxt.agent_states.id[:, -3:])
+            dropper_rows = [1, 2] if eater_is_first else [0, 1]
+            for r in dropper_rows:
+                np.testing.assert_allclose(slots[r], [1.0, exp_kept, 1.0], atol=1e-4)
+            if eater_is_first:
+                np.testing.assert_allclose(slots[0], [0.0, 0.0, 0.0], atol=1e-4)
+            # Conservation: what the droppers kept plus what landed on the cell is what they carried.
+            landed = terrain - (54.0 - bite)
+            assert float(slots[dropper_rows, 1].sum()) + landed == pytest.approx(60.0, abs=1e-4)
+            seen[fast] = (terrain, slots[dropper_rows].copy())
+        assert seen[True][0] == pytest.approx(seen[False][0], abs=1e-4)
+        np.testing.assert_allclose(seen[True][1], seen[False][1], atol=1e-4)

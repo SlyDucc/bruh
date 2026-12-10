@@ -330,6 +330,36 @@ def eat_share_rules(world, config: dict) -> None:
             terrain = terrain.replace(
                 energy_amt=terrain.energy_amt.at[rows, gx[actors], gy[actors]].add(-pick_corr[actors])
             )
+            # Simultaneous drops: carry_rules caps each drop at the start-of-step room, so several droppers on
+            # one cell can overfill it (the terrain clip then discards the overflow). Reallocate against the
+            # evolving room (start room + this step's shared bites and pickups on the cell), proportional to
+            # each carried amount. Desired drops count only droppers who actually acted (the actor rows);
+            # shared_bite/pick_new are already zero for non-actors (their actions are zero-scattered).
+            old_type, old_amt, old_cue = a.id[:, -3], a.id[:, -2], a.id[:, -1]
+            acted = jnp.zeros_like(alive).at[actors].set(True)
+            do_drop = acted & alive & (actions.push < -0.3) & (old_amt > 1e-3)
+            room_start = jnp.maximum(world_state.terrain.max_energy[gx, gy] - t_energy, 0.0)
+            drop_old = jnp.where(do_drop, jnp.minimum(old_amt, room_start), 0.0)
+            desired = jnp.where(do_drop, old_amt, 0.0)
+            freed = (same * (shared_bite + pick_new)[None, :]).sum(axis=1)
+            room_evol = jnp.maximum(room_start + freed, 0.0)
+            sum_desired = (same * desired[None, :]).sum(axis=1)
+            scale = jnp.where(sum_desired > 0.0, jnp.minimum(1.0, room_evol / jnp.maximum(sum_desired, 1e-9)), 0.0)
+            drop_new = desired * scale
+            delta = drop_new - drop_old
+            type_path = jnp.where(do_drop, jnp.where(drop_old >= old_amt, 0.0, old_type), old_type)
+            type_new = jnp.where(do_drop, jnp.where(drop_new >= old_amt, 0.0, old_type), old_type)
+            cue_path = jnp.where(do_drop & (drop_old >= old_amt), 0.0, old_cue)
+            cue_new = jnp.where(do_drop & (drop_new >= old_amt), 0.0, old_cue)
+            drop_slot_corr = jnp.stack([type_new - type_path, -delta, cue_new - cue_path], axis=-1)
+            agents = agents.replace(id=agents.id.at[rows, actors, -3:].add(drop_slot_corr[actors]))
+            t_cue = world_state.terrain.energy_gain[gx, gy]
+            dcue_old = jnp.where(do_drop & (drop_old > 0.0) & (t_energy <= 0.5), old_cue - t_cue, 0.0)
+            dcue_new = jnp.where(do_drop & (drop_new > 0.0) & (t_energy <= 0.5), old_cue - t_cue, 0.0)
+            terrain = terrain.replace(
+                energy_amt=terrain.energy_amt.at[rows, gx[actors], gy[actors]].add(delta[actors]),
+                energy_gain=terrain.energy_gain.at[rows, gx[actors], gy[actors]].add((dcue_new - dcue_old)[actors]),
+            )
         diff = diff.replace(agent_states=agents, terrain=terrain)
         eat_gain = jnp.where(alive, jnp.where(is_poison, 0.0, shared_bite), 0.0)
         return diff, hidden, reproduce, actions, energy_cost, eat_gain
@@ -1119,6 +1149,41 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             ws,
             eat_share_k,
         )
+
+        if allow_carry:
+            # Simultaneous drops: one_agent caps each drop at the start-of-step room, so several droppers on
+            # one cell can overfill it (the scatter clip below would discard the overflow). Reallocate against
+            # the evolving room (start room + this step's shared bites and pickups on the cell), proportional
+            # to each carried amount, before scattering. pick_old is recovered from carry_t_de = drop - pick.
+            old_amt_k = states_k.id[:, -2]
+            old_cue_k = states_k.id[:, -1]
+            do_drop_k = states_k.alive & (act_k.push < -0.3) & (old_amt_k > 1e-3)
+            t_energy_k = ws.terrain.energy_amt[gx_k, gy_k]
+            room_start_k = jnp.maximum(ws.terrain.max_energy[gx_k, gy_k] - t_energy_k, 0.0)
+            drop_old_k = jnp.where(do_drop_k, jnp.minimum(old_amt_k, room_start_k), 0.0)
+            pick_old_k = drop_old_k - carry_t_de_k
+            desired_k = jnp.where(do_drop_k, old_amt_k, 0.0)
+            freed_k = (same_cell * (raw_eat_k + pick_old_k)[None, :]).sum(axis=1)
+            room_evol_k = jnp.maximum(room_start_k + freed_k, 0.0)
+            sum_desired_k = (same_cell * desired_k[None, :]).sum(axis=1)
+            scale_k = jnp.where(
+                sum_desired_k > 0.0, jnp.minimum(1.0, room_evol_k / jnp.maximum(sum_desired_k, 1e-9)), 0.0
+            )
+            drop_new_k = desired_k * scale_k
+            delta_k = drop_new_k - drop_old_k
+            carry_t_de_k = carry_t_de_k + delta_k
+            fully_new_k = do_drop_k & (drop_new_k >= old_amt_k)
+            new_slot_k = new_slot_k.at[:, 0].set(
+                jnp.where(do_drop_k, jnp.where(fully_new_k, 0.0, states_k.id[:, -3]), new_slot_k[:, 0])
+            )
+            new_slot_k = new_slot_k.at[:, 1].add(-delta_k)
+            new_slot_k = new_slot_k.at[:, 2].set(
+                jnp.where(do_drop_k, jnp.where(fully_new_k, 0.0, old_cue_k), new_slot_k[:, 2])
+            )
+            t_cue_k = ws.terrain.energy_gain[gx_k % size, gy_k % size]
+            dcue_old_k = jnp.where(do_drop_k & (drop_old_k > 0.0) & (t_energy_k <= 0.5), old_cue_k - t_cue_k, 0.0)
+            dcue_new_k = jnp.where(do_drop_k & (drop_new_k > 0.0) & (t_energy_k <= 0.5), old_cue_k - t_cue_k, 0.0)
+            carry_t_dcue_k = carry_t_dcue_k + (dcue_new_k - dcue_old_k)
 
         # Scatter only the k scalar food bites (and optional carry pickup/drop) onto terrain.
         t_e = jnp.clip(ws.terrain.energy_amt.at[gx_k, gy_k].add(-raw_eat_k + carry_t_de_k), 0.0, ws.terrain.max_energy)
