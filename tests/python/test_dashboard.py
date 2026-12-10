@@ -474,6 +474,9 @@ def test_summary_tiles_review_fixes(project) -> None:
     assert "tile-value empty" in tiles and ".tile-value.empty" in css
     assert "FALLBACK_CSS" not in tiles and "ensureTileStyle" not in tiles
     assert "lineWidth = 1.5" in tiles and ".arc(" in tiles
+    # 8: raced ES runs carry a seed-racing tile with stage counts and means (mail 073 follow-up).
+    assert '"Seed racing"' in es and "stage1_mean" in es and "stage2_mean" in es
+    assert "stage1_seeds" in es and "stage2_seeds" in es and "race_kept" in es
 
 
 def test_dashboard_refuses_other_addresses(project) -> None:

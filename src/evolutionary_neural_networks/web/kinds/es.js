@@ -394,6 +394,26 @@ export function summaryTiles(d, rows, bench) {
     ? `ablation of gen ${fmtNum(social.gen)} genomes`
       + `${social.seeds !== null && social.seeds !== undefined ? `, ${fmtNum(social.seeds)} seeds` : ""}`
     : "food drop vs full validation";
+  // Seed racing (stage 1 scores the whole population, stage 2 rescores the kept genomes):
+  // shown only when a generation row carries the stage fields, so unraced runs keep the six tiles.
+  const raceRows = rows.filter((r) => tileFinite(r.stage1_mean) !== null || tileFinite(r.stage2_seeds) !== null);
+  const raceLast = raceRows[raceRows.length - 1] || null;
+  const raceS1 = raceLast ? tilePick(raceLast, ["stage1_seeds"]) : null;
+  const raceS2 = raceLast ? tilePick(raceLast, ["stage2_seeds"]) : null;
+  const raceM1 = raceLast ? tilePick(raceLast, ["stage1_mean"]) : null;
+  const raceM2 = raceLast ? tilePick(raceLast, ["stage2_mean"]) : null;
+  const raceKept = raceLast ? tilePick(raceLast, ["race_kept"]) : null;
+  const raceParts = [];
+  if (raceM1 !== null) raceParts.push(`stage 1 mean ${fmtNum(raceM1, 1)}`);
+  if (raceM2 !== null) raceParts.push(`stage 2 mean ${fmtNum(raceM2, 1)}`);
+  if (raceKept !== null) raceParts.push(`${fmtNum(raceKept)} kept`);
+  const raceTile = raceLast ? {
+      label: "Seed racing",
+      value: raceS1 !== null && raceS2 !== null ? `${fmtNum(raceS1)} then ${fmtNum(raceS2)}` : "–",
+      unit: raceS1 !== null && raceS2 !== null ? "seeds" : undefined,
+      empty: raceS1 === null || raceS2 === null,
+      context: raceParts.length ? raceParts.join(" · ") : "no stage means yet",
+    } : null;
   const socialTile = social && socialParts.length
     ? {
         label: "Social effect",
@@ -430,6 +450,7 @@ export function summaryTiles(d, rows, bench) {
       context: fitLast !== null ? `last ${fitRows.length} generations` : "no fitness recorded yet",
       spark: fitSpark.some((v) => v !== null) ? fitSpark : [],
     },
+    ...(raceTile ? [raceTile] : []),
     {
       label: "Network",
       value: sizeConns !== null ? fmtNum(sizeConns, 1) : "–",
