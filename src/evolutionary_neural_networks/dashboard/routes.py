@@ -15,6 +15,10 @@
     POST /api/runs/<run>/stop               {}
     POST /api/runs/<run>/resume             {"steps"} or {"generations", "options": {"generations"}}
     POST /api/runs/<run>/notes              {"notes"}
+    POST /api/runs/<run>/replays            {"genome", "rank"?, "seed"?}: record a replay (202, job)
+    GET  /api/runs/<run>/replays            replay files and jobs
+    GET  /api/runs/<run>/replays/<name>     the replay .npz file
+    GET  /api/runs/<run>/replays/<name>/data  the replay as JSON for the web view
     GET  /api/viewer                        the world viewer: snapshot, port, alive, ready
     POST /api/viewer/start                  {"snapshot", "rank"?, "seed"?}: show this snapshot, or the arena of
                                             a genome file (.npz) (stops the previous viewer)
@@ -27,10 +31,12 @@ the rest. A handler raises KeyError (404), ValueError (400) or OSError (500); th
 from __future__ import annotations
 
 import dataclasses
+import threading
 from collections.abc import Callable
 
 from evolutionary_neural_networks.dashboard import options as opts
 from evolutionary_neural_networks.dashboard.gpu import gpu_status
+from evolutionary_neural_networks.dashboard.replays import RawBody, ReplayJobs
 
 
 @dataclasses.dataclass(frozen=True)
@@ -161,6 +167,46 @@ def _run_notes(server, params, query, body):
     return {"ok": True}
 
 
+_REPLAYS_LOCK = threading.Lock()
+
+
+def _replays(server) -> ReplayJobs:
+    """The run's replay job manager, made on first use (the dashboard __main__ passes one in)."""
+    if getattr(server, "replays", None) is None:
+        with _REPLAYS_LOCK:
+            if getattr(server, "replays", None) is None:
+                server.replays = ReplayJobs(server.project, server.runs.root)
+    return server.replays
+
+
+def _run_replays(server, params, query, body):
+    return _replays(server).list(params["run"])
+
+
+def _run_replay_start(server, params, query, body):
+    body = body or {}
+    job = _replays(server).start(
+        params["run"],
+        body.get("genome") or body.get("genome_file"),
+        body.get("rank"),
+        body.get("seed"),
+        steps=body.get("steps"),
+        benchmark=body.get("benchmark"),
+        group_mode=body.get("group_mode"),
+        activity=body.get("activity"),
+    )
+    return 202, job
+
+
+def _run_replay_file(server, params, query, body):
+    path = _replays(server).file_path(params["run"], params["name"])
+    return RawBody(path.read_bytes(), filename=params["name"])
+
+
+def _run_replay_data(server, params, query, body):
+    return _replays(server).data(params["run"], params["name"])
+
+
 ROUTES = (
     Route("GET", "/api/options", _options),
     Route("GET", "/api/experiments", _experiments),
@@ -180,6 +226,10 @@ ROUTES = (
     Route("POST", "/api/runs/{run}/stop", _run_stop),
     Route("POST", "/api/runs/{run}/resume", _run_resume),
     Route("POST", "/api/runs/{run}/notes", _run_notes),
+    Route("GET", "/api/runs/{run}/replays", _run_replays),
+    Route("GET", "/api/runs/{run}/replays/{name}", _run_replay_file),
+    Route("GET", "/api/runs/{run}/replays/{name}/data", _run_replay_data),
+    Route("POST", "/api/runs/{run}/replays", _run_replay_start),
 )
 
 
