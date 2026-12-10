@@ -10,7 +10,7 @@ export function lineChart(canvas, series, { yLabel = "", yMin = null } = {}) {
   g.clearRect(0, 0, w, h);
   const pts = series.flatMap((s) => s.points.filter((p) => p[1] !== null && Number.isFinite(p[1])));
   const muted = cssVar("--muted"), line = cssVar("--line");
-  g.font = "11px system-ui, sans-serif";
+  g.font = `${cssVar("--weight-regular")} ${cssVar("--text-xs")} system-ui, sans-serif`;
   if (!pts.length) { g.fillStyle = muted; g.fillText("no data yet (scores appear at each snapshot)", 10, 20); canvas._chart = null; return; }
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
