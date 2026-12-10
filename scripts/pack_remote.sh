@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pack the committed code (HEAD) into a tarball for a remote GPU box. Uncommitted changes are not included.
-# Usage: scripts/pack_remote.sh [run_dir ...]   e.g. scripts/pack_remote.sh runs/es-grow-recruit-v1-dense-s0
-# Each run_dir is added as-is, so a run can continue on the box. Output: dist/enn-<commit>.tar.gz
+# Usage: scripts/pack_remote.sh [path ...]   e.g. scripts/pack_remote.sh runs/es-grow-recruit-v1-dense-s0
+# Each path (a run folder or a file) is added as-is, so a run can continue on the box. Output: dist/enn-<commit>.tar.gz
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -15,7 +15,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 git archive --format=tar --prefix=enn/ HEAD > "$tmp/code.tar"
 for run in "$@"; do
-    [[ -d "$run" ]] || { echo "missing run dir: $run" >&2; exit 1; }
+    [[ -e "$run" ]] || { echo "missing path: $run" >&2; exit 1; }
     tar --append -f "$tmp/code.tar" --transform 's,^,enn/,' "$run"
 done
 gzip -c "$tmp/code.tar" > "$out"

@@ -103,6 +103,8 @@ The script does these steps:
 - It destroys the box when the batch ends, also after an error or Ctrl+C.
 - It adds the hours and the cost to the ledger (`--ledger`, default `.mailbox/BUDGET.md`).
 
+To add a file or a folder to the upload, for example a run folder to score, use `--with <path>` one or more times.
+
 ## Troubleshooting
 
 - **The setup shows only `CpuDevice`:** the NVIDIA driver of the box is too old for CUDA 12. Rent a box with a newer driver.
