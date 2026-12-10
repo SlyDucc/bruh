@@ -119,3 +119,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 ## 2026-12-10
 
 - Added papers on selection, emergent communication, and memory within a life to the [paper list](reference/hebbian-global-signaling-papers.md). Each row gives the strength of the evidence and its limits for this project.
+- Added `scripts/vast_batch.sh` and a section in [How to run on a vast.ai box](how-to/run-on-vast-ai.md). The script runs a batch on the cheapest RTX 5080, keeps the cost in the budget, and destroys the box at the end.
