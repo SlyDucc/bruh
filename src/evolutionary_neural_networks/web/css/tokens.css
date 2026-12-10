@@ -1,0 +1,129 @@
+/* Visual tokens (ADR 0008, section 2). Every color, type size, space, and radius in dashboard.css comes from here.
+   Chart surfaces are #ffffff (light) and #191919 (dark). Change series or status values only after running the
+   dataviz palette validator (scripts/validate_palette.js, needs Node.js).
+   Series slots --s0 to --s7 keep a fixed order. A run keeps its slot while it is on the page. */
+:root {
+  color-scheme: light;
+  --surface: #ffffff;
+  --surface-subtle: #f4f4f4;
+  --surface-input: #ffffff;
+  --line: #dbdbdb;
+  --line-strong: #b5b5b5;
+  --text: #1a1a1a;
+  --muted: #5f5f5f;
+  --accent: #1a1a1a;
+  --on-accent: #ffffff;
+  --on-critical: #ffffff;
+  --status-good: #178a4c;
+  --status-warning: #b26a00;
+  --status-serious: #c25e12;
+  --status-critical: #c92a2a;
+  --edit-food: #3e9b5f;
+  --edit-erase: #8a6d3b;
+  --food-1: #eef2ee;
+  --food-2: #cfe3d4;
+  --food-3: #9cc7a8;
+  --food-4: #5da87b;
+  --food-5: #2f7d4f;
+  --s0: #2456c8;
+  --s1: #c25e12;
+  --s2: #1e8e4f;
+  --s3: #8e5bd8;
+  --s4: #d64545;
+  --s5: #0b707e;
+  --s6: #7d5f16;
+  --s7: #c2257a;
+  /* Aliases for the names the existing modules already use. */
+  --bg: var(--surface);
+  --panel: var(--surface);
+  --input: var(--surface-input);
+  --hover: var(--surface-subtle);
+  --ok: var(--status-good);
+  --warn: var(--status-warning);
+  --bad: var(--status-critical);
+  --idle: var(--muted);
+  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 15px;
+  --text-lg: 20px;
+  --text-xl: 32px;
+  --weight-regular: 400;
+  --weight-heading: 600;
+  --leading: 1.45;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --header-height: 48px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface: #191919;
+    --surface-subtle: #242424;
+    --surface-input: #1f1f1f;
+    --line: #3a3a3a;
+    --line-strong: #595959;
+    --text: #e8e8e8;
+    --muted: #a8a8a8;
+    --accent: #e8e8e8;
+    --on-accent: #191919;
+    --on-critical: #191919;
+    --status-good: #4cc38a;
+    --status-warning: #e8b93e;
+    --status-serious: #ff9a57;
+    --status-critical: #ff6b6b;
+    --edit-food: #69db8f;
+    --edit-erase: #c9a86a;
+    --food-1: #2a352d;
+    --food-2: #415c4b;
+    --food-3: #5d8a6d;
+    --food-4: #7fb294;
+    --food-5: #a3d9b8;
+    --s0: #6ea0ff;
+    --s1: #ff9a57;
+    --s2: #3fbf7f;
+    --s3: #b48cff;
+    --s4: #f06b6b;
+    --s5: #63d6e2;
+    --s6: #eac76e;
+    --s7: #f06595;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #191919;
+  --surface-subtle: #242424;
+  --surface-input: #1f1f1f;
+  --line: #3a3a3a;
+  --line-strong: #595959;
+  --text: #e8e8e8;
+  --muted: #a8a8a8;
+  --accent: #e8e8e8;
+  --on-accent: #191919;
+  --on-critical: #191919;
+  --status-good: #4cc38a;
+  --status-warning: #e8b93e;
+  --status-serious: #ff9a57;
+  --status-critical: #ff6b6b;
+  --edit-food: #69db8f;
+  --edit-erase: #c9a86a;
+  --food-1: #2a352d;
+  --food-2: #415c4b;
+  --food-3: #5d8a6d;
+  --food-4: #7fb294;
+  --food-5: #a3d9b8;
+  --s0: #6ea0ff;
+  --s1: #ff9a57;
+  --s2: #3fbf7f;
+  --s3: #b48cff;
+  --s4: #f06b6b;
+  --s5: #63d6e2;
+  --s6: #eac76e;
+  --s7: #f06595;
+}

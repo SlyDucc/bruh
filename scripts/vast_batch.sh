@@ -115,29 +115,47 @@ EOF
 }
 trap destroy EXIT INT TERM
 
-created=$(vastai create instance "$offer" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" --ssh --direct \
-    --onstart-cmd "apt-get update && apt-get install -y git curl tmux rsync ca-certificates" --raw)
-instance=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["new_contract"])' "$created")
-echo "created instance $instance"
-
-host="" port=""
-for _ in $(seq 1 60); do
-    info=$(vastai show instance "$instance" --raw 2>/dev/null || true)
-    read -r status host port < <(python3 -c '
+# Try up to 3 offers, cheapest first. A host that reports an error, or does not start in 8 minutes, is destroyed
+# (its few minutes go to the ledger) and the next offer is tried.
+mapfile -t offers < <(python3 -c '
+import json, sys
+for o in json.loads(sys.argv[1])[:3]:
+    print(o["id"], round(o["dph_total"], 4), o.get("geolocation", "?").replace(" ", "_"))
+' "$offer_json")
+status="none"
+for line in "${offers[@]}"; do
+    read -r offer dph where <<< "$line"
+    start=$(date +%s)
+    created=$(vastai create instance "$offer" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" --ssh \
+        --direct --onstart-cmd "apt-get update && apt-get install -y git curl tmux rsync ca-certificates" --raw)
+    instance=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["new_contract"])' "$created")
+    echo "created instance $instance (offer $offer, \$$dph/h, $where)"
+    host="" port=""
+    for _ in $(seq 1 32); do
+        info=$(vastai show instance "$instance" --raw 2>/dev/null || true)
+        read -r status host port < <(python3 -c '
 import json, sys
 try:
     d = json.loads(sys.argv[1])
 except Exception:
     print("unknown - -"); sys.exit()
+msg = str(d.get("status_msg") or "")
+if "error" in msg.lower() or d.get("actual_status") in ("exited", "offline"):
+    print("failed - -"); sys.exit()
 host = d.get("public_ipaddr") or d.get("ssh_host") or "-"
 ports = (d.get("ports") or {}).get("22/tcp") or []
 port = ports[0]["HostPort"] if ports else d.get("ssh_port") or "-"
 print(d.get("actual_status") or "unknown", str(host).strip(), port)
 ' "$info")
-    [[ "$status" == running && "$host" != - ]] && break
-    sleep 15
+        [[ "$status" == failed ]] && break
+        [[ "$status" == running && "$host" != - ]] && break
+        sleep 15
+    done
+    [[ "$status" == running ]] && break
+    echo "instance $instance did not start ($status); trying the next offer" >&2
+    destroy
 done
-[[ "$status" == running ]] || { echo "box did not start" >&2; exit 1; }
+[[ "$status" == running ]] || { echo "no box started" >&2; exit 1; }
 ssh_opts=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -o ServerAliveInterval=30 -p "$port")
 remote() { ssh "${ssh_opts[@]}" "root@$host" "$@"; }
 for _ in $(seq 1 40); do
