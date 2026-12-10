@@ -41,13 +41,15 @@ function fakeReplay() {
 
 const canvas = document.createElement("canvas");
 canvas.id = "replayMap";
+canvas.style.background = "var(--surface-subtle)";
 canvas.width = 640;
 canvas.height = 640;
 document.getElementById("host").appendChild(canvas);
 const replay = fakeReplay();
 { // draw a simple stand-in map frame
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#f4f4f4"; ctx.fillRect(0, 0, 640, 640);
+  const bg = getComputedStyle(document.documentElement).getPropertyValue("--surface-subtle").trim();
+  if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, 640, 640); }
   ctx.fillStyle = "#2456c8";
   for (const [x, y] of [[3,3],[4,3],[3,4],[15,15],[16,15],[15,16],[28,5]]) ctx.fillRect(x * 20, y * 20, 20, 20);
   const cols = ["#2456c8", "#c25e12", "#1e8e4f", "#8e5bd8"];

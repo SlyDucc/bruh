@@ -5,17 +5,31 @@
 //   // inside bindReplay(detail), where els/ctx/pause/play/applyReplay are in scope:
 //   const editor = mountReplayEditor({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData });
 //
-// ctx is the object bindReplay returns ({replay, step, playing, selected, name}); els holds
-// the replay section elements. Branch results load through the same candidates the editor
-// tries by default, then switch the view via applyReplay (the branch recording payload has
-// the same {meta, arrays} shape as a replay payload).
+// ctx is the object bindReplay returns ({replay, step, playing, selected, name, branchId});
+// els holds the replay section elements, including mapContainer (the canvas column).
+// The editor mounts over the same map canvas: container stays null, so createEditor wraps
+// the canvas in place inside mapContainer with the rail column to its left. Branch results
+// load state-first (GET branch state, whose arrays carry the recording) with the branch and
+// replay data endpoints as fallbacks, then switch the view via applyReplay.
 import { api } from "../../api.js";
 import { createEditor } from "./editor.js";
+
+// True when an arrays object holds nested data rows, not shape numbers ([steps, agents] lists).
+function hasNestedArrays(arrays) {
+  if (!arrays || typeof arrays !== "object") return false;
+  for (const key of ["positions", "energy", "alive", "food", "food_per_cell", "food_eaten"]) {
+    const v = arrays[key];
+    if (Array.isArray(v) && v.length && Array.isArray(v[0])) return true;
+  }
+  return false;
+}
 
 export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData }) {
   const runName = (detail && detail.name) || "";
   const encRun = encodeURIComponent(runName);
   return {
+    // No container: the editor wraps the replay map canvas where it sits in els.mapContainer.
+    container: null,
     canvas: els.map,
     getReplay: () => ctx.replay,
     getStep: () => ctx.step,
@@ -38,7 +52,12 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
     },
     getBranchId: () => (ctx.branchId || ""),
     loadData,
-    loadBranchData: async (id) => {
+    loadBranchData: async (id, state) => {
+      if (state && hasNestedArrays(state.arrays || state.data)) return state;
+      try {
+        const branchState = await api(`/api/runs/${encRun}/branches/${encodeURIComponent(id)}/state`);
+        if (branchState && hasNestedArrays(branchState.arrays || branchState.data)) return branchState;
+      } catch (_) { /* fall through to the data endpoints */ }
       const paths = [
         `/api/runs/${encRun}/branches/${encodeURIComponent(id)}/data`,
         `/api/runs/${encRun}/replays/${encodeURIComponent(id)}/data`,
@@ -46,7 +65,7 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
       for (const p of paths) {
         try {
           const payload = await api(p);
-          if (payload && typeof payload === "object" && (payload.arrays || payload.data)) return payload;
+          if (payload && hasNestedArrays(payload.arrays || payload.data)) return payload;
         } catch (_) { /* try the next candidate */ }
       }
       return null;

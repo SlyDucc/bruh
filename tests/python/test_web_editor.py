@@ -43,6 +43,100 @@ def test_editor_uses_branch_routes_and_text_content() -> None:
     assert not re.search(r"kind:\s*\"(steer|action|move_agent)\"", editor)
 
 
+def test_editor_is_mounted_in_the_replay_view() -> None:
+    replay = (server_module.STATIC_DIR / "replay" / "replay.js").read_text()
+    assert 'from "./editor/mount.js"' in replay
+    assert "mountReplayEditor" in replay
+    assert 'id="replayBranch"' in replay
+    # The button sits in the timeline row next to the scrubber and follows the current step.
+    assert replay.index('id="replayBranch"') > replay.index('id="replayScrub"')
+    assert "Branch from step" in replay
+    assert "els.branch.textContent" in replay
+    # The mount passes the replay view's real internals so the editor shares the map canvas.
+    for needle in ("detail", "ctx", "els", "pause", "togglePlay", "setStep", "applyReplay", "loadData"):
+        assert needle in replay, needle
+    assert "mapContainer" in replay
+    assert "branchId" in replay
+
+
+def test_branch_load_prefers_state_arrays() -> None:
+    mount = (EDITOR / "mount.js").read_text()
+    editor = (EDITOR / "editor.js").read_text()
+    for source in (mount, editor):
+        assert "/state" in source
+        # The branch state endpoint is tried before the data-endpoint fallbacks.
+        assert source.index("/state") < source.rindex("/data")
+    # Shape-only state payloads (arrays of shape numbers) must not be applied as a recording.
+    assert "hasNestedArrays" in mount and "hasNestedArrays" in editor
+
+
+def test_editor_rail_and_active_tool_panel() -> None:
+    editor = (EDITOR / "editor.js").read_text()
+    assert "aria-pressed" in editor
+    assert "short" in editor
+    # Only the active tool's options show; the branch controls stay available.
+    for needle in (
+        "brushSection.hidden",
+        "foodSection.hidden",
+        "agentSection.hidden",
+        "ablationSection.hidden",
+        "energyRow.hidden",
+        "rankRow.hidden",
+    ):
+        assert needle in editor, needle
+    css = (server_module.STATIC_DIR / "css" / "dashboard.css").read_text()
+    editor_css = css[css.index("/* World editor") :]
+    assert ".editor-tool" in editor_css
+    assert "min-height: calc(var(--space-6) + var(--space-2))" in editor_css  # 40px tool rows
+    assert 'aria-pressed="true"' in editor_css
+    assert "border-left: 2px solid var(--text)" in editor_css
+    assert "background: var(--surface-subtle)" in editor_css
+    # The replay media query is closed before the editor styles, so they apply at desktop width.
+    head = css[: css.index("/* World editor")].rstrip()
+    assert head.endswith("}")
+
+
+def test_pending_edits_use_edit_tokens_not_series_or_status() -> None:
+    tokens = (server_module.STATIC_DIR / "css" / "tokens.css").read_text()
+    assert tokens.count("--edit-food:") == 3
+    assert tokens.count("--edit-erase:") == 3
+    assert "--edit-food: #3e9b5f" in tokens
+    assert "--edit-erase: #8a6d3b" in tokens
+    assert "--edit-food: #69db8f" in tokens
+    assert "--edit-erase: #c9a86a" in tokens
+    editor = (EDITOR / "editor.js").read_text()
+    assert 'cssVar("--edit-food")' in editor
+    assert 'cssVar("--edit-erase")' in editor
+    assert 'cssVar("--accent")' not in editor
+    assert 'cssVar("--status-critical")' not in editor
+    assert "setLineDash" in editor
+    assert "0.15" in editor
+
+
+def test_editor_rows_and_queued_grid_gaps() -> None:
+    editor = (EDITOR / "editor.js").read_text()
+    assert "editor-branch-actions" in editor
+    assert "editor-ablation-checks" in editor
+    css = (server_module.STATIC_DIR / "css" / "dashboard.css").read_text()
+    editor_css = css[css.index("/* World editor") :]
+    assert ".editor-editrow" in editor_css
+    assert "grid-template-columns: 1fr auto" in editor_css
+    assert "justify-self: end" in editor_css
+
+
+def test_editor_surface_and_compare_stats() -> None:
+    harness = (EDITOR / "harness.html").read_text()
+    assert "var(--surface-subtle)" in harness
+    assert "#f4f4f4" not in harness
+    editor = (EDITOR / "editor.js").read_text()
+    assert "#f4f4f4" not in editor
+    # Parent vs branch stats at the current step, computed from the replay arrays.
+    assert "editor-compare" in editor
+    assert "Parent" in editor and "Branch" in editor
+    assert "foodTotal" in editor
+    assert "refreshCompare" in editor
+
+
 def test_editor_css_uses_tokens() -> None:
     css = (server_module.STATIC_DIR / "css" / "dashboard.css").read_text()
     editor_css = css[css.index("/* World editor") :]
