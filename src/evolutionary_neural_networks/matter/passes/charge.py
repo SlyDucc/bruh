@@ -4,10 +4,12 @@ This module is layer 3. It imports layers 1 and 2 only, and never
 another pass. It never names a material. It reads only the
 `conducts` and `charged_into` chemistry arrays and the cell fields.
 
-Charge diffuses in float as `charge + CHARGE_RATE` times the sum of
+Charge diffuses in float as `charge + coeff` times the sum of
 `neighbor charge - charge` over the six face neighbors whose
-material conducts. The rate 0.15 keeps the update stable: the
-worst case moves 6 times 0.15 of the gap per tick. A cell whose own
+material conducts. The per-tick coefficient is
+`minimum(CHARGE_RATE_PER_S * chem.tick_s, 0.5)`, so at the default
+tick of 0.05 seconds it is 0.15, as before. The cap keeps the update
+stable even at large ticks. A cell whose own
 material does not conduct keeps its charge. Charge is trapped in
 non-conductors: they neither receive nor give charge, because a
 conducting neighbor counts only conducting neighbors. Edge
@@ -27,7 +29,7 @@ import jax.numpy as jnp
 from ..cells import Cells
 from ..chemistry import Chemistry
 
-CHARGE_RATE = 0.15
+CHARGE_RATE_PER_S = 3.0
 _CHARGE_MIN = -127
 _CHARGE_MAX = 127
 
@@ -66,7 +68,8 @@ def charge_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Ce
     """
     charge_f = cells.charge.astype(jnp.float32)
     conducts = chem.conducts[cells.material]
-    diffused = jnp.where(conducts, charge_f + CHARGE_RATE * _conducting_delta(charge_f, conducts), charge_f)
+    coeff = jnp.minimum(jnp.float32(CHARGE_RATE_PER_S) * chem.tick_s, jnp.float32(0.5))
+    diffused = jnp.where(conducts, charge_f + coeff * _conducting_delta(charge_f, conducts), charge_f)
     charge_new = jnp.clip(jnp.rint(diffused), _CHARGE_MIN, _CHARGE_MAX).astype(jnp.int8)
     charged_into = chem.charged_into[cells.material]
     transform = (charge_new != 0) & (charged_into >= 0)

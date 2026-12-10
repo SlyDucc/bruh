@@ -16,9 +16,14 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.charge import CHARGE_RATE, charge_pass
-from evolutionary_neural_networks.matter.passes.fields import DECAY, DIFFUSE_RATE, fields_pass
-from evolutionary_neural_networks.matter.passes.life import SOLID_LIGHT_TRANSMISSION, life_pass
+from evolutionary_neural_networks.matter.passes.charge import CHARGE_RATE_PER_S, charge_pass
+from evolutionary_neural_networks.matter.passes.fields import (
+    DIFFUSE_RATE_PER_S,
+    ODOR_HALF_LIFE_S,
+    SOUND_HALF_LIFE_S,
+    fields_pass,
+)
+from evolutionary_neural_networks.matter.passes.life import life_pass
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_GERMINATE = 42
@@ -90,15 +95,24 @@ def test_age_chain_and_cap(chem: Chemistry) -> None:
 
 
 def test_light_column_shadow(chem: Chemistry) -> None:
-    """A solid at the top interior row quarters the light below it, per the formula."""
+    """A solid at the top interior row gives 0.0 below it; a clear column is 1.0 throughout."""
     cells = _cells_with(chem, 8, {(3, 6, 3): "rock"})
     out = life_pass(cells, chem, jax.random.PRNGKey(0), 0)
     column = np.array(out.light[3, :, 3]).astype(np.float32)
-    expected = np.array([0.0625] * 6 + [0.25, 1.0], dtype=np.float32)
+    expected = np.array([0.0] * 6 + [1.0, 1.0], dtype=np.float32)
     np.testing.assert_array_equal(column, expected)
     plain = life_pass(initial_cells(Config(8, 8, 8), chem), chem, jax.random.PRNGKey(0), 0)
-    assert float(plain.light[3, 5, 3]) == SOLID_LIGHT_TRANSMISSION
+    np.testing.assert_array_equal(np.array(plain.light[3, :, 3]).astype(np.float32), np.ones(8, dtype=np.float32))
     assert float(plain.light[3, 5, 3]) > float(out.light[3, 5, 3])
+
+
+def test_light_water_attenuation(chem: Chemistry) -> None:
+    """Each water cell multiplies the light below it by its 0.8 transparency."""
+    cells = _cells_with(chem, 8, {(3, 5, 3): "water", (3, 4, 3): "water"})
+    out = life_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    column = np.array(out.light[3, :, 3]).astype(np.float32)
+    expected = np.array([0.64] * 4 + [0.8, 1.0, 1.0, 1.0], dtype=np.float32)
+    np.testing.assert_allclose(column, expected, atol=2e-3)
 
 
 def test_emit_any_never_overwrites_rock(chem: Chemistry) -> None:
@@ -134,8 +148,9 @@ def test_charge_spreads_along_conductors_only(chem: Chemistry) -> None:
     cells = _cells_with(chem, 8, {(2, 2, 2): "chargedmetal", (3, 2, 2): "chargedmetal", (4, 2, 2): "rock"})
     cells = _with_charge(cells, {(2, 2, 2): 100, (4, 2, 2): 50})
     out = charge_pass(cells, chem, jax.random.PRNGKey(0), 0)
-    source_expected = round(100 + CHARGE_RATE * (0 - 100))
-    neighbor_expected = round(CHARGE_RATE * 100)
+    coeff = min(CHARGE_RATE_PER_S * float(chem.tick_s), 0.5)
+    source_expected = round(100 + coeff * (0 - 100))
+    neighbor_expected = round(coeff * 100)
     assert int(out.charge[2, 2, 2]) == source_expected
     assert int(out.charge[3, 2, 2]) == neighbor_expected
     assert int(out.charge[4, 2, 2]) == 50
@@ -160,22 +175,28 @@ def test_fields_single_source_exact_then_diffuses(chem: Chemistry) -> None:
     assert float(first.odor[1, 1, 1]) == pytest.approx(pooled, abs=1e-6)
     assert float(first.odor[2, 1, 1]) == 0.0
     second = fields_pass(first, chem, jax.random.PRNGKey(0), 0)
-    source_expected = DECAY * (pooled + DIFFUSE_RATE * (0.0 - 6.0 * pooled)) + pooled
-    neighbor_expected = DECAY * (DIFFUSE_RATE * pooled)
+    tick_s = float(chem.tick_s)
+    decay = 0.5 ** (tick_s / ODOR_HALF_LIFE_S)
+    coeff = min(DIFFUSE_RATE_PER_S * tick_s, 0.5)
+    source_expected = decay * (pooled + coeff * (0.0 - 6.0 * pooled)) + pooled
+    neighbor_expected = decay * (coeff * pooled)
     assert float(second.odor[1, 1, 1]) == pytest.approx(source_expected, abs=1e-3)
     assert float(second.odor[2, 1, 1]) == pytest.approx(neighbor_expected, abs=1e-3)
 
 
 def test_fields_decay_without_sources(chem: Chemistry) -> None:
-    """A uniform coarse field decays by DECAY per tick when no material adds odor."""
+    """A uniform coarse field decays by the half-life factor when no material adds odor."""
     cells = initial_cells(Config(8, 8, 8), chem)
     cells = cells.replace(
         odor=jnp.full(cells.odor.shape, 1.0, dtype=jnp.bfloat16),
         sound=jnp.full(cells.sound.shape, 2.0, dtype=jnp.bfloat16),
     )
     out = fields_pass(cells, chem, jax.random.PRNGKey(0), 0)
-    np.testing.assert_allclose(np.array(out.odor).astype(np.float32), DECAY, atol=2e-3)
-    np.testing.assert_allclose(np.array(out.sound).astype(np.float32), 2.0 * DECAY, atol=4e-3)
+    tick_s = float(chem.tick_s)
+    odor_decay = 0.5 ** (tick_s / ODOR_HALF_LIFE_S)
+    sound_decay = 0.5 ** (tick_s / SOUND_HALF_LIFE_S)
+    np.testing.assert_allclose(np.array(out.odor).astype(np.float32), odor_decay, atol=2e-3)
+    np.testing.assert_allclose(np.array(out.sound).astype(np.float32), 2.0 * sound_decay, atol=4e-3)
 
 
 def test_fields_determinism(chem: Chemistry) -> None:
@@ -185,3 +206,24 @@ def test_fields_determinism(chem: Chemistry) -> None:
     second = fields_pass(cells, chem, jax.random.PRNGKey(3), 0)
     np.testing.assert_array_equal(np.array(first.odor), np.array(second.odor))
     np.testing.assert_array_equal(np.array(first.sound), np.array(second.sound))
+
+
+def test_fields_halved_tick_matches_after_same_seconds() -> None:
+    """Halving tick_s and doubling the steps leaves decay-only odor close after 1 second.
+
+    A uniform odor field has no diffusion term and no sources (air and
+    the bedrock shell add no odor), so only the half-life decay acts.
+    Probing gave 0.1206 after 20 steps at 0.05 seconds and 0.1221
+    after 40 steps at 0.025 seconds, about 1.2 percent apart from
+    bfloat16 storage rounding each tick. The tolerance allows 3
+    percent relative and 0.005 absolute.
+    """
+    results = []
+    for tick_s, steps in ((0.05, 20), (0.025, 40)):
+        half_chem = compile_catalog(CATALOG_DIR, tick_s=tick_s)
+        cells = initial_cells(Config(8, 8, 8), half_chem)
+        cells = cells.replace(odor=jnp.full(cells.odor.shape, 1.0, dtype=jnp.bfloat16))
+        for _ in range(steps):
+            cells = fields_pass(cells, half_chem, jax.random.PRNGKey(0), 0)
+        results.append(float(cells.odor[2, 2, 2]))
+    assert results[1] == pytest.approx(results[0], rel=0.03, abs=0.005)
