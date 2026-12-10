@@ -15,7 +15,13 @@ def brain_factories() -> dict:
     from evolutionary_neural_networks.brains.growing import GrowingBrain
     from evolutionary_neural_networks.brains.hebbian import HebbianBrain
     from evolutionary_neural_networks.brains.mlp import MLPBrain
-    from evolutionary_neural_networks.brains.reference import ForagerBrain, GreedyBrain, RandomBrain, StillBrain
+    from evolutionary_neural_networks.brains.reference import (
+        ForagerBrain,
+        GreedyBrain,
+        HunterBrain,
+        RandomBrain,
+        StillBrain,
+    )
 
     return {
         "lstm": LSTMBrain,
@@ -26,6 +32,7 @@ def brain_factories() -> dict:
         "still": StillBrain,
         "greedy": GreedyBrain,
         "forager": ForagerBrain,
+        "hunter": HunterBrain,
     }
 
 
@@ -570,15 +577,42 @@ def growing_mutation_rules(agent, config: dict) -> None:
     agent.mutate = mutate_with_growing
 
 
-def _clamp_nonneg_hit(brain):
-    """Wraps brain.apply so action.hit >= 0 (prevents JaxLife's signed hit from inverting HIT_COST)."""
+def _clamp_nonneg_hit(brain, hit_max: float = 0.0):
+    """Wraps brain.apply so action.hit >= 0 (prevents JaxLife's signed hit from inverting HIT_COST).
+
+    `hit_max > 0` also caps the hit at `hit_max`, so no brain can hit harder than the arena allows.
+    """
     orig_apply = brain.apply
 
     def apply_nonneg_hit(genome, carry, obs):
         action, new_carry = orig_apply(genome, carry, obs)
-        return action.replace(hit=jnp.maximum(action.hit, 0.0)), new_carry
+        hit = jnp.maximum(action.hit, 0.0)
+        if hit_max > 0.0:
+            hit = jnp.minimum(hit, hit_max)
+        return action.replace(hit=hit), new_carry
 
     brain.apply = apply_nonneg_hit
+
+
+def no_agent_hits_rules(agent, config: dict) -> None:
+    """With `HIT_AGENTS` False, a hit never hurts an agent (it still hurts bots), on the slow and the fast path.
+
+    JaxLife and the fast step both take the hit damage to an agent from `infos["agent_diffs"]`, so a huge
+    distance there makes `exp(-d * HIT_DISTANCE_DECAY)` zero. The observations are built before and do not change.
+    """
+    if bool(config.get("HIT_AGENTS", True)):
+        return
+    if float(config.get("HIT_DISTANCE_DECAY", 0.0)) <= 0.0:
+        raise ValueError("HIT_AGENTS False needs HIT_DISTANCE_DECAY > 0 (the huge distance only zeroes a decaying hit)")
+    if float(config.get("PUSH_SPEED", 0.0)) > 0.0:
+        raise ValueError("HIT_AGENTS False needs PUSH_SPEED 0 (JaxLife's agent push also reads agent_diffs)")
+    collect_orig = agent.collect_obs
+
+    def collect_without_agent_hits(own_state, own_idx, world_state):
+        obs, infos = collect_orig(own_state, own_idx, world_state)
+        return obs, {**infos, "agent_diffs": jnp.full_like(infos["agent_diffs"], 1e6)}
+
+    agent.collect_obs = collect_without_agent_hits
 
 
 def predator_bot_rules(world, config: dict) -> None:
@@ -588,7 +622,15 @@ def predator_bot_rules(world, config: dict) -> None:
     `PRED_ATTACK_RANGE`. Prey damage predators physically via JaxLife's existing `action.hit` (`HIT_STRENGTH`,
     `HIT_DISTANCE_DECAY`). A predator retreats away from prey only when accumulated hit damage drops its health under
     `PRED_RETREAT_ENERGY`, and dies (respawning after `PRED_RESPAWN_STEPS`) when health hits 0.
+
+    `PRED_BEHAVIOR` picks how a bot acts: "hunt" (the default, described above), "flee" (prey: runs from the nearest
+    living agent within `PRED_SIGHT_RANGE`, wanders otherwise, never bites), or "static" (tough food: never moves and
+    never bites; agents crack it with `hit`, and `PRED_REGEN` closes it again). Health, death, carcass food, and
+    respawn work the same in every mode. No mode adds a random draw, so the draws stay the same as in "hunt".
     """
+    behavior = str(config.get("PRED_BEHAVIOR", "hunt"))
+    if behavior not in ("hunt", "flee", "static"):
+        raise ValueError(f"unknown PRED_BEHAVIOR {behavior!r}; known: 'hunt', 'flee', 'static'")
     n_pred = int(config.get("PREDATORS", 0))
     if n_pred <= 0:
         return
@@ -686,8 +728,18 @@ def predator_bot_rules(world, config: dict) -> None:
         h_norm = jnp.maximum(jnp.hypot(nhx, nhy), 1e-5)
         nhx, nhy = nhx / h_norm, nhy / h_norm
 
-        vx = jnp.where(retreating, -ux * speed, jnp.where(chasing, ux * speed, nhx * 0.5 * speed))
-        vy = jnp.where(retreating, -uy * speed, jnp.where(chasing, uy * speed, nhy * 0.5 * speed))
+        if behavior == "flee":
+            fleeing = any_prey & (d_min <= sight_px)
+            # An agent exactly on the prey gives no direction (ux = uy = 0): run along the patrol heading then.
+            away = d_min > 1e-3
+            vx = jnp.where(fleeing, jnp.where(away, -ux, nhx) * speed, nhx * 0.5 * speed)
+            vy = jnp.where(fleeing, jnp.where(away, -uy, nhy) * speed, nhy * 0.5 * speed)
+        elif behavior == "static":
+            vx = jnp.zeros_like(nhx)
+            vy = jnp.zeros_like(nhy)
+        else:
+            vx = jnp.where(retreating, -ux * speed, jnp.where(chasing, ux * speed, nhx * 0.5 * speed))
+            vy = jnp.where(retreating, -uy * speed, jnp.where(chasing, uy * speed, nhy * 0.5 * speed))
         next_x = (b.pos_x + jnp.where(active_now, vx, 0.0)) % world_size
         next_y = (b.pos_y + jnp.where(active_now, vy, 0.0)) % world_size
 
@@ -703,7 +755,7 @@ def predator_bot_rules(world, config: dict) -> None:
         bots_new = b.replace(alive=active_now | respawn_now, energy=energy, pos_x=pos_x, pos_y=pos_y, memory=mem)
 
         # Apply physical bite damage from active, non-retreating predators within attack range.
-        bites = active_now & chasing & (d_min <= attack_px)
+        bites = active_now & chasing & (d_min <= attack_px) & (behavior == "hunt")
         dmg_per_agent = jnp.zeros_like(a.energy).at[j_min].add(jnp.where(bites, damage, 0.0))
         a_energy = jnp.maximum(a.energy - dmg_per_agent, 0.0)
         a_alive = a.alive & (a_energy > 0.0)
@@ -1186,6 +1238,7 @@ def build_world(
             sensory_range_rules(world.agent, config)
         if has_predators:
             predator_bot_rules(world, config)
+        no_agent_hits_rules(world.agent, config)
         if float(config.get("MAX_ENERGY", 0.0)) > 0.0:
             max_energy_rules(world, config)
         if float(config.get("DEATH_PENALTY", 0.0)) > 0.0:
@@ -1196,7 +1249,7 @@ def build_world(
         brains = {name: factories[name](config) for name in shares}
         if has_predators:
             for b in brains.values():
-                _clamp_nonneg_hit(b)
+                _clamp_nonneg_hit(b, float(config.get("HIT_MAX", 0.0)))
         if allowed_actions is None and food:
             allowed_actions = food_world_actions(config, allow_reproduce=True)
         world.agent.network = MixedBrain(brains, shares, allowed_actions)

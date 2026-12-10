@@ -331,6 +331,34 @@ These papers replace separate prediction matrices with local temporal difference
 | Neuromodulated Spike-Timing-Dependent Plasticity, and Theory of Three-Factor Learning Rules (Frémaux, Gerstner) | 2016 | Reviews three-factor R-STDP rules where local STDP eligibility traces wait for a broadcast neuromodulator (such as phasic surprise) before changing weights. Frontiers in Neural Circuits. | [DOI](https://doi.org/10.3389/fncir.2015.00085) |
 | STDP-Compatible Approximation of Backpropagation in an Energy-Based Model (Bengio, Mesnard, Fischer, Zhang, Wu) | 2017 | Links `dw_ij` proportional to `pre_j * (post_i(t) - post_i(t-1))` to local gradient descent in recurrent networks. Neural Computation. | [DOI](https://doi.org/10.1162/NECO_a_00934) |
 
+## Selection, diversity, and curricula for the search
+
+These papers support the search changes in ADR `0011` (goal G3) and its later steps.
+The "Evidence" part of each row gives the strength of the result and the limits for this project.
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| Epsilon-Lexicase Selection for Regression (La Cava, Spector, Danai) | 2016 | Chooses parents on one test case at a time, in random order, with a tolerance from the median absolute deviation. Evidence: many independent trials on several regression problems against tournament selection, with code; often replicated. Limit: this project has about 40 noisy cases (5 arenas times 8 seeds), so seed noise can still win. GECCO 2016. | [DOI](https://doi.org/10.1145/2908812.2908898) |
+| A probabilistic and multi-objective analysis of lexicase selection and epsilon-lexicase selection (La Cava, Helmuth, Spector, Moore) | 2019 | Analysis of why lexicase keeps specialists. Evolutionary Computation. | [arXiv:1905.13266](https://arxiv.org/abs/1905.13266) |
+| Abandoning Objectives: Evolution Through the Search for Novelty Alone (Lehman, Stanley) | 2011 | Chooses new behavior, not high fitness, and solves deceptive mazes that fitness search fails. Evidence: many runs against fitness-only controls, often replicated. Limit: the result depends on the behavior descriptor. Evolutionary Computation. | [DOI](https://doi.org/10.1162/EVCO_a_00025) |
+| Illuminating search spaces by mapping elites (Mouret, Clune) | 2015 | MAP-Elites keeps the best genome in each cell of a behavior grid. Evidence: multi-seed tests with code; the base of quality-diversity work. Limit: bad descriptors waste archive cells, so the project must test its descriptors against size bins at the same compute. | [arXiv:1504.04909](https://arxiv.org/abs/1504.04909) |
+| Prioritized Level Replay (Jiang, Grefenstette, Rocktäschel) | 2021 | Replays the training levels with the highest learning potential. Evidence: multi-seed results on Procgen with code, replicated in JaxUED. Limit: its score uses a value loss, so evolution search needs a different score. ICML 2021. | [arXiv:2010.03934](https://arxiv.org/abs/2010.03934) |
+
+## Emergent communication
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| Evolutionary Conditions for the Emergence of Communication in Robots (Floreano, Mitri, Magnenat, Keller) | 2007 | Robots evolve light signals about food and poison. Signals evolve with related groups or group selection. Evidence: many replicate runs in each of 4 conditions, with signal knockouts. Limit: 1-bit signals at the food, not signals about a far place. Current Biology. | [DOI](https://doi.org/10.1016/j.cub.2007.01.058) |
+| On the Pitfalls of Measuring Emergent Communication (Lowe, Foerster, Boureau, Pineau, Dauphin) | 2019 | Shows that agents can send informative messages that no receiver uses. Defines the causal influence of communication (CIC) to measure use. Evidence: controlled multi-seed tests with code. The same problem appeared in `recruit-v1-near` (0.49 bits, but receivers ate more with messages at 0). AAMAS 2019. | [arXiv:1903.05168](https://arxiv.org/abs/1903.05168) |
+
+## Memory within a life
+
+| Paper | Year | Contents | Link |
+| :--- | :--- | :--- | :--- |
+| Prefrontal cortex as a meta-reinforcement learning system (Wang and others) | 2018 | Recurrent activity alone, with fixed weights during the episode, can learn fast within an episode. Evidence: 6 tasks from neuroscience with ablations. Limit: trained with gradients, not with evolution and local rules. For this project, the `state_reset` knockout tests recurrent memory and `learning_off` tests plasticity. Nature Neuroscience. | [DOI](https://doi.org/10.1038/s41593-018-0147-8) |
+| Cascade models of synaptically stored memories (Fusi, Drew, Abbott) | 2005 | Synapses with several states and timescales keep old memories and learn new ones. Evidence: analysis and simulation, not an agent result. Neuron. | [DOI](https://doi.org/10.1016/j.neuron.2005.02.001) |
+| Deep Sets (Zaheer and others) | 2017 | A function of a set must sum or pool per-item features. Basis for a shared encoder of neighbors in ADR `0011` step 5. Evidence: multi-seed results with code. NeurIPS 2017. | [arXiv:1703.06114](https://arxiv.org/abs/1703.06114) |
+
 ## Related work
 
 | Paper | Year | Contents | Link |

@@ -111,3 +111,15 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added a world editor to ADR `0008`. It has brushes for food, poison, water, and land, and tools for patches, predators, and agents. It also has rule and ablation panels, saved maps, and reproducible branches.
 - Added map benchmarks to ADR `0008`: a saved map can become a fixed, versioned benchmark. Made visual quality the first priority, with screenshots in each pull request.
 - Added ADR `0009`: group code by use, not by language. Moved all frontend files to `src/evolutionary_neural_networks/web/`, next to the dashboard and viewer servers, and added them to the package data. Tests stay in `tests/`.
+- Added proposed ADR `0010`: 8 levels of arenas that need more and more communication, from `recruit-v1` to mixed groups. Each level must first pass a test with scripted reference policies (mute against oracle).
+- Added the `recruit-v1` replication runs to ADR `0010`. The message result of seed 0 did not repeat on seed 1 or on `recruit-v1-near`. 1 agent alone got about the same food as the best group.
+- Added proposed [ADR 0011](adr/0011-intelligence-roadmap.md): a five-axis intelligence profile, diagnosis of the five bottlenecks, an 8-step roadmap, and a 2-week plan. It refines the build order of ADR `0010`.
+- Accepted ADR `0011` (a roadmap to higher agent intelligence). It supersedes ADR `0010`. The communication levels of ADR `0010` stay as step 5 of ADR `0011`, in a new order.
+
+## 2026-12-10
+
+- Recorded the build and a 4-seed reference test of the arenas `nut-v1` and `hunt-v1` in ADR `0011` (step 6). The new config `PRED_BEHAVIOR` makes bots that flee or stay still, `HIT_AGENTS` makes hits harmless to agents, and `HIT_MAX` caps the hit.
+- Added a pull request section to `AGENTS.md`: every change to `main` goes through a pull request and a merge on GitHub.
+- Added papers on selection, emergent communication, and memory within a life to the [paper list](reference/hebbian-global-signaling-papers.md). Each row gives the strength of the evidence and its limits for this project.
+- Added `scripts/vast_batch.sh` and a section in [How to run on a vast.ai box](how-to/run-on-vast-ai.md). The script runs a batch on the cheapest RTX 5080, keeps the cost in the budget, and destroys the box at the end.
+- Recorded the 32-seed gate of `hunt-v1` and `nut-v1` in ADR `0011` (fail: the map food is too plentiful). Added `hunt-v2`, `nut-v2`, and `nut-v2-pair` with less map food and a larger carcass, and a gate that compares the scripted hunter with the scripted forager.
