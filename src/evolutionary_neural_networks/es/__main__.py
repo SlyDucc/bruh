@@ -48,6 +48,13 @@ def parse_args(argv=None) -> argparse.Namespace:
         "keep the top 64, then rescore them on S2 seeds and select elites from those scores; "
         "default off (also 'off'); stage seeds come from the training seed stream",
     )
+    p.add_argument(
+        "--selection",
+        choices=("mean_share", "lexicase"),
+        default="mean_share",
+        help="multi-benchmark elite selection: mean_share (default, mean food_share across benchmarks) or "
+        "lexicase (epsilon-lexicase over per-(benchmark, seed) case shares; needs more than one benchmark)",
+    )
     p.add_argument("--generations", type=int, default=200)
     p.add_argument("--mut-std", type=float, default=None, help="mutation size (default: the source MUTATION_STD)")
     p.add_argument("--steps", type=int, default=400, help="steps in each arena")
@@ -441,6 +448,12 @@ def main(argv=None) -> int:
     if not benchmarks or unknown:
         print(f"unknown benchmark {unknown!r}; known: {sorted(BENCHMARKS)}", file=sys.stderr)
         return 2
+    if getattr(args, "selection", "mean_share") == "lexicase" and len(benchmarks) < 2:
+        print(
+            "--selection lexicase needs a comma-separated --benchmark list with at least two benchmarks",
+            file=sys.stderr,
+        )
+        return 2
     reserve = (4 if args.brain == "growing" else 0) if args.speciate_reserve is None else args.speciate_reserve
     if reserve < 0:
         print("need --speciate-reserve >= 0", file=sys.stderr)
@@ -818,9 +831,12 @@ def _run_mixed(
         else ""
     )
     archive_str = ", behavior archive (8 reserved slots)" if getattr(args, "archive_mode", "size") == "behavior" else ""
+    selection = getattr(args, "selection", "mean_share")
+    selection_str = ", epsilon-lexicase selection" if selection == "lexicase" else ""
     print(
         f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
-        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}{cross_str}{race_str}{archive_str}"
+        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}"
+        f"{cross_str}{race_str}{archive_str}{selection_str}"
     )
     t0 = time.perf_counter()
     first, next_seed = resume_state(args)
@@ -861,6 +877,7 @@ def _run_mixed(
                 crossover_overlap=args.crossover_overlap,
                 race_stage2_seeds_by_bench=stage2_by_b,
                 archive_mode=getattr(args, "archive_mode", "size"),
+                selection=selection,
             )
             fit = g.fitness[g.order]
             row: dict = {
@@ -881,6 +898,13 @@ def _run_mixed(
                     race_kept=int(len(g.kept_indices)),
                 )
             row.update(_archive_row(g))
+            if g.lexicase_cases_used is not None:
+                row.update(
+                    lexicase_cases_mean=float(np.mean(g.lexicase_cases_used)),
+                    lexicase_cases_used=[int(c) for c in g.lexicase_cases_used],
+                    lexicase_distinct_parents=int(g.lexicase_distinct_parents),
+                    lexicase_picks=int(len(g.lexicase_cases_used)),
+                )
             last = gen == first + args.generations - 1
             if (gen + 1) % args.bench_every == 0 or last:
                 top = take(pop, g.order[: args.bench_top])
@@ -922,6 +946,8 @@ def _run_mixed(
                     meta["race_kept"] = int(len(g.kept_indices)) if g.kept_indices is not None else None
                 if getattr(args, "archive_mode", "size") == "behavior":
                     meta["archive_mode"] = "behavior"
+                if selection == "lexicase":
+                    meta["selection"] = "lexicase"
                 off_s = f", off {100.0 * row['share_top_learning_off']:.2f}%" if off_shares else ""
                 print(
                     f"gen {gen + 1}: mean_share {100.0 * row['share_top']:.2f}%{off_s}{size_str} | "

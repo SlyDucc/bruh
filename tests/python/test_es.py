@@ -23,6 +23,8 @@ from evolutionary_neural_networks.es.search import (  # noqa: E402
     ArenaSearch,
     MultiArenaSearch,
     _archive_cells,
+    _lexicase_filter,
+    _lexicase_pick,
     behavior_archive,
     descriptors_from_traces,
     parse_race_seeds,
@@ -541,3 +543,217 @@ def test_cli_archive_size_matches_default(tmp_path, monkeypatch) -> None:
     assert all(jax.tree.leaves(jax.tree.map(np.array_equal, data_default["genome_params"], data_size["genome_params"])))
     assert config_default["args"]["archive_mode"] == "size" and config_size["args"]["archive_mode"] == "size"
     assert "archive_mode" not in data_default["meta"] and "archive_mode" not in data_size["meta"]
+
+
+def test_lexicase_single_case_picks_argmax() -> None:
+    scores = np.array([[0.0], [0.0], [10.0], [1.0]])  # median 0.5, MAD 0.5: only the argmax survives
+    # Use a sharper single case too (MAD 0), so the pick is the argmax for every seed.
+    sharp = np.array([[0.0], [0.0], [0.0], [10.0]])
+    for key in range(5):
+        winner, used = _lexicase_pick(sharp, jax.random.PRNGKey(key))
+        assert winner == 3 and used == 1
+        again, again_used = _lexicase_pick(sharp, jax.random.PRNGKey(key))
+        assert (again, again_used) == (winner, used)  # same seed, same pick
+    winners = {_lexicase_pick(scores, jax.random.PRNGKey(k))[0] for k in range(5)}
+    assert winners <= {2, 3}  # survivors are within one MAD of the best case score
+
+
+def test_lexicase_epsilon_keeps_near_best_diverse_candidates() -> None:
+    # Row 1 is near-best on case 0 and best on case 1; row 0 is the case-0 argmax.
+    scores = np.array([[100.0, 0.0], [99.0, 100.0], [0.0, 50.0], [0.0, 0.0]])
+    survivors, used = _lexicase_filter(scores, (0,))
+    assert used == 1
+    assert set(int(i) for i in survivors) == {0, 1}  # 99 is within one MAD of the case-0 best, 100
+    survivors_all, _ = _lexicase_filter(scores, (0, 1))
+    assert [int(i) for i in survivors_all] == [1]
+    for key in range(6):  # either case order ends at the diverse row 1
+        winner, _ = _lexicase_pick(scores, jax.random.PRNGKey(key))
+        assert winner == 1
+
+
+def test_lexicase_specialist_can_beat_the_mean_best() -> None:
+    # Row 1 has the best mean, but with seven zero rows the first case has MAD 0, so its unique
+    # argmax (a specialist) wins the pick before row 1 is ever compared on the other case.
+    scores = np.zeros((10, 2))
+    scores[0] = [10.0, 0.0]
+    scores[1] = [9.0, 9.0]
+    scores[2] = [0.0, 10.0]
+    assert int(np.argmax(scores.mean(axis=1))) == 1
+    picks = [_lexicase_pick(scores, jax.random.PRNGKey(k)) for k in range(20)]
+    assert {winner for winner, _ in picks} <= {0, 2}
+    assert all(used == 1 for _, used in picks)
+    with pytest.raises(ValueError, match="lexicase"):
+        _lexicase_pick(np.zeros((0, 2)), jax.random.PRNGKey(0))
+
+
+def _multi_search_with_shares(monkeypatch, shares_by_stage):
+    """Tiny MultiArenaSearch whose train_scores return scripted shares (times food_spawned) per bench block."""
+    msearch = MultiArenaSearch(
+        food_world_config(num_agents=16, map_size=16), "hebbian", ("food-v1", "patch-v1"), steps=8, batch=4
+    )
+    offsets = {}
+    start = 0
+    for b in msearch.benchmarks:
+        offsets[b] = start  # caller scripts 2 seeds per benchmark, so each block is 2 cases wide
+        start += 2
+
+    def install(stage1_shares, stage2_shares=None, s1_by=None, s2_by=None):
+        for b in msearch.benchmarks:
+            spawned = msearch.spawned[b]
+            off = offsets[b]
+
+            def fake(params, seeds, spawned=spawned, off=off, stage1_shares=stage1_shares):
+                n = rows(params)
+                if s2_by is not None and list(seeds) in s2_by.values():
+                    return stage2_shares[:n, off : off + 2] * spawned
+                return stage1_shares[:n, off : off + 2] * spawned
+
+            monkeypatch.setattr(msearch.searches[b], "train_scores", fake)
+
+    return msearch, install
+
+
+def test_multi_lexicase_step_picks_pool_and_is_deterministic(monkeypatch) -> None:
+    shares = np.array(
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.9, 0.9, 0.9, 0.9],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [0.1, 0.1, 0.1, 0.1],
+        ]
+    )
+    msearch, install = _multi_search_with_shares(monkeypatch, shares)
+    install(shares)
+    pop = msearch.fresh(jax.random.PRNGKey(1), 5)
+    start = train_seed_start(0)
+    seeds_by = {b: train_seeds(start + 2 * i, 2) for i, b in enumerate(msearch.benchmarks)}
+    g = msearch.step(jax.random.PRNGKey(0), pop, seeds_by, elites=2, mut_std=0.1, selection="lexicase")
+    assert rows(g.params) == 5
+    assert g.lexicase_cases_used is not None and len(g.lexicase_cases_used) == 2  # elites picks per generation
+    assert np.all((1 <= g.lexicase_cases_used) & (g.lexicase_cases_used <= 4))
+    assert g.lexicase_distinct_parents == len({int(i) for i in g.order[: g.lexicase_distinct_parents]})
+    assert 1 <= g.lexicase_distinct_parents <= 2
+    for k in range(g.lexicase_distinct_parents):  # pool members are unchanged copies, first in the order
+        same = jax.tree.map(lambda a, b, k=k: np.array_equal(a[k], b[g.order[k]]), g.params, pop)
+        assert all(jax.tree.leaves(same))
+    g2 = msearch.step(jax.random.PRNGKey(0), pop, seeds_by, elites=2, mut_std=0.1, selection="lexicase")
+    assert np.array_equal(g.order, g2.order)  # same seed stream: same picks, pool, and children
+    assert np.array_equal(g.lexicase_cases_used, g2.lexicase_cases_used)
+    assert all(jax.tree.leaves(jax.tree.map(lambda a, b: np.array_equal(a, b), g.params, g2.params)))
+    with pytest.raises(ValueError, match="selection"):
+        msearch.step(jax.random.PRNGKey(0), pop, seeds_by, elites=2, mut_std=0.1, selection="bogus")
+
+
+def test_multi_lexicase_raced_step_uses_stage2_cases(monkeypatch) -> None:
+    msearch, install = _multi_search_with_shares(monkeypatch, None)
+    pop = msearch.fresh(jax.random.PRNGKey(1), 5)
+    start = train_seed_start(0)
+    s1_by = {b: train_seeds(start + 2 * i, 2) for i, b in enumerate(msearch.benchmarks)}
+    s2_by = {b: train_seeds(start + 4 + 2 * i, 2) for i, b in enumerate(msearch.benchmarks)}
+    stage1 = np.array([1.0, 0.0, 0.8, 0.9, 0.1])  # per-row share on every stage-1 case
+    stage1_shares = np.repeat(stage1[:, None], 4, axis=1)
+    stage2_cases = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]])  # kept order rows
+    install(stage1_shares, stage2_shares=stage2_cases, s2_by=s2_by)
+    g = msearch.step(
+        jax.random.PRNGKey(0),
+        pop,
+        s1_by,
+        elites=2,
+        mut_std=0.1,
+        race_stage2_seeds_by_bench=s2_by,
+        race_keep=3,
+        selection="lexicase",
+    )
+    assert list(g.kept_indices) == [0, 3, 2]  # stage-1 keeping is still mean-share
+    assert g.lexicase_cases_used is not None and len(g.lexicase_cases_used) == 2
+    assert int(g.order[0]) in {0, 3, 2} and rows(g.params) == 5
+    assert sorted(int(i) for i in g.order) == list(range(5))  # order stays a full permutation
+
+
+def test_selection_defaults_off_and_matches_mean_share_step(monkeypatch) -> None:
+    """No `selection` kwarg and explicit mean_share give identical order, fitness, and children."""
+    shares = np.array(
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.9, 0.9, 0.9, 0.9],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [0.1, 0.1, 0.1, 0.1],
+        ]
+    )
+    msearch, install = _multi_search_with_shares(monkeypatch, shares)
+    install(shares)
+    pop = msearch.fresh(jax.random.PRNGKey(1), 5)
+    start = train_seed_start(0)
+    seeds_by = {b: train_seeds(start + 2 * i, 2) for i, b in enumerate(msearch.benchmarks)}
+    g_default = msearch.step(jax.random.PRNGKey(3), pop, seeds_by, elites=2, mut_std=0.1)
+    g_explicit = msearch.step(jax.random.PRNGKey(3), pop, seeds_by, elites=2, mut_std=0.1, selection="mean_share")
+    assert np.array_equal(g_default.order, g_explicit.order)
+    assert np.array_equal(g_default.fitness, g_explicit.fitness)
+    assert g_default.lexicase_cases_used is None and g_explicit.lexicase_cases_used is None
+    assert all(jax.tree.leaves(jax.tree.map(lambda a, b: np.array_equal(a, b), g_default.params, g_explicit.params)))
+
+
+def _mixed_cli_argv(out, extra):
+    argv = ["--population", "4", "--elites", "2", "--seeds", "2", "--generations", "2", "--steps", "8"]
+    argv += ["--batch", "4", "--bench-every", "1", "--bench-seeds", "2", "--bench-top", "2"]
+    argv += ["--benchmark", "food-v1,patch-v1", "--out", str(out), *extra]
+    return argv
+
+
+def test_cli_lexicase_raced_logs_selection_stats(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    out = tmp_path / "es_lex"
+    argv = _mixed_cli_argv(out, ["--selection", "lexicase", "--race-seeds", "1,2"])
+    assert es_main.main(argv) == 0
+    rows_log = [json.loads(line) for line in (out / "log.jsonl").read_text().splitlines()]
+    assert len(rows_log) == 2
+    for row in rows_log:
+        assert row["lexicase_picks"] == 2
+        assert isinstance(row["lexicase_cases_used"], list) and len(row["lexicase_cases_used"]) == 2
+        assert row["lexicase_cases_mean"] == pytest.approx(float(np.mean(row["lexicase_cases_used"])))
+        assert 1 <= row["lexicase_distinct_parents"] <= 2
+        assert row["stage1_seeds"] == 1 and row["stage2_seeds"] == 2 and row["race_kept"] == min(RACE_KEEP, 4)
+    config = json.loads((out / "config.json").read_text())
+    assert config["args"]["selection"] == "lexicase"
+    meta = snapshot.load_genomes(out / "genomes.npz")["meta"]
+    assert meta["selection"] == "lexicase" and meta["race_seeds"] == [1, 2]
+
+
+def test_cli_selection_default_matches_explicit_mean_share(tmp_path, monkeypatch) -> None:
+    """Absent `--selection` and `--selection mean_share` give identical log rows (bar timing) and elites."""
+
+    def run(name, extra):
+        out = tmp_path / name
+        assert es_main.main(_mixed_cli_argv(out, extra)) == 0
+        logged = [
+            {k: v for k, v in json.loads(line).items() if k != "sec"}
+            for line in (out / "log.jsonl").read_text().splitlines()
+        ]
+        return logged, snapshot.load_genomes(out / "genomes.npz"), json.loads((out / "config.json").read_text())
+
+    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    rows_default, data_default, config_default = run("es_sel_default", [])
+    rows_explicit, data_explicit, config_explicit = run("es_sel_explicit", ["--selection", "mean_share"])
+    assert rows_default == rows_explicit
+    assert "lexicase_cases_used" not in rows_default[0] and "lexicase_cases_used" not in rows_explicit[0]
+    assert data_default["agents"] == data_explicit["agents"]
+    assert all(
+        jax.tree.leaves(jax.tree.map(np.array_equal, data_default["genome_params"], data_explicit["genome_params"]))
+    )
+    assert config_default["args"]["selection"] == "mean_share"  # the default is recorded either way
+    assert config_explicit["args"]["selection"] == "mean_share"
+    assert "selection" not in data_default["meta"] and "selection" not in data_explicit["meta"]
+
+
+def test_cli_selection_argparse_and_single_benchmark_rejected(tmp_path, monkeypatch) -> None:
+    assert es_main.parse_args([]).selection == "mean_share"
+    assert es_main.parse_args(["--selection", "lexicase"]).selection == "lexicase"
+    with pytest.raises(SystemExit) as exc:
+        es_main.main(["--selection", "bogus"])
+    assert exc.value.code == 2  # argparse choices reject unknown selections
+    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    single = ["--population", "4", "--elites", "2", "--seeds", "1", "--generations", "1", "--steps", "8"]
+    single += ["--batch", "4", "--bench-every", "1", "--bench-seeds", "2", "--bench-top", "2"]
+    assert es_main.main([*single, "--selection", "lexicase", "--out", str(tmp_path / "x")]) == 2

@@ -135,6 +135,7 @@ Compute estimates use a vast.ai 5080 (`$0.25` per GPU hour) after Step 1 cuts ru
 - **Pass rule:** Fresh `revmix` hits `patch-v3 >= 600`, `reversal-cue-v1 >= 150` (`live / freeze >= 1.5` times), and `reversal-flip-v1 >= 250` with no manual staging. On `pred-v2`, behavioral archive achieves `pred_kills >= 1.0` per episode on at least 1 of 2 seeds or lifts held-out food by `>= 15%`.
 - **GPU cost:** `6` to `8` GPU hours (`~$2.00`).
 - **Fit with ADR 0010:** Directly attacks the Stag Hunt valley blocking Level 6 (`hunt-v1`) and the sender-receiver valley blocking Levels 3 to 7.
+- **Implementation note:** `--selection lexicase` is off by default and the default stays `mean_share`. With lexicase, `MultiArenaSearch` makes as many independent epsilon-lexicase picks as there are elite slots. Each pick starts from the whole candidate set (the population, or the kept genomes when seed racing is on). It tries the per-(arena, seed) case shares in a seeded random order. On each case it keeps the candidates whose score is within one median absolute deviation of the best case score. The distinct winners, in pick order, form the elite pool, and children fill the rest of the population as before. Each `log.jsonl` row then records `lexicase_cases_used` (cases used per pick), `lexicase_cases_mean`, `lexicase_picks`, and `lexicase_distinct_parents` (the pool size). The size-bin reserve does not apply under lexicase, so each arm tests one diversity mechanism at a time. In-life plasticity stays on in every arm.
 
 ##### Behavioral archive reserve (batch 1 G3b, 2026-12-10)
 
