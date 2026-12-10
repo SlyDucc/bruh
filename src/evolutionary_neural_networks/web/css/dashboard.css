@@ -193,8 +193,8 @@ code {
 .replay-marks { position: relative; height: var(--space-2); margin-top: var(--space-1); }
 .replay-mark { position: absolute; top: 0; width: 1px; height: var(--space-2); background: var(--text); }
 .replay-mark-death { background: var(--status-critical); }
-.replay-mark-eat { background: var(--food-5); }
-.replay-mark-call { background: var(--text); }
+.replay-mark-eat { top: 20%; height: 80%; background: var(--food-5); }
+.replay-mark-call { top: 45%; height: 55%; background: var(--text); }
 .replay-marks-legend {
   display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
   font-size: var(--text-xs); margin-top: var(--space-1);
@@ -204,7 +204,8 @@ code {
   vertical-align: middle; margin-right: var(--space-1);
 }
 .replay-marks-legend .replay-mark-legend-death { background: var(--status-critical); }
-.replay-marks-legend .replay-mark-legend-eat { background: var(--food-5); }
+.replay-marks-legend .replay-mark-legend-eat { height: calc(var(--space-2) * 0.8); background: var(--food-5); }
+.replay-marks-legend .replay-mark-legend-call { height: calc(var(--space-2) * 0.55); }
 .replay-hint { font-size: var(--text-xs); margin-top: var(--space-1); }
 .replay-raster { width: 100%; display: block; margin-top: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-subtle); cursor: pointer; }
 .replay-side { min-width: 0; }
