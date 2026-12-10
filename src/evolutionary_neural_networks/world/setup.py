@@ -602,6 +602,10 @@ def no_agent_hits_rules(agent, config: dict) -> None:
     """
     if bool(config.get("HIT_AGENTS", True)):
         return
+    if float(config.get("HIT_DISTANCE_DECAY", 0.0)) <= 0.0:
+        raise ValueError("HIT_AGENTS False needs HIT_DISTANCE_DECAY > 0 (the huge distance only zeroes a decaying hit)")
+    if float(config.get("PUSH_SPEED", 0.0)) > 0.0:
+        raise ValueError("HIT_AGENTS False needs PUSH_SPEED 0 (JaxLife's agent push also reads agent_diffs)")
     collect_orig = agent.collect_obs
 
     def collect_without_agent_hits(own_state, own_idx, world_state):

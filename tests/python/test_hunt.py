@@ -222,3 +222,12 @@ def test_fast_step_matches_world_step_through_a_kill(benchmark: str, n: int, ste
         np.asarray(fast.agent_states.energy[:n]), np.asarray(slow.agent_states.energy[:n]), atol=1e-2, rtol=1e-4
     )
     assert arena_module.REFERENCE_BRAINS == ("random", "still", "greedy", "forager")  # hunter stays out of ES logs
+
+
+@pytest.mark.parametrize("bad", [{"HIT_DISTANCE_DECAY": 0.0}, {"PUSH_SPEED": 1.0}])
+def test_hit_agents_off_rejects_configs_it_cannot_honor(bad) -> None:
+    from evolutionary_neural_networks.world.setup import no_agent_hits_rules
+
+    config = {"HIT_AGENTS": False, "HIT_DISTANCE_DECAY": 0.08, "PUSH_SPEED": 0.0, **bad}
+    with pytest.raises(ValueError):
+        no_agent_hits_rules(object(), config)
