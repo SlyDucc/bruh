@@ -69,3 +69,31 @@ def test_chart_review_fixes_are_present() -> None:
     # and getRange follows an external link.range reset.
     assert "focusout" in chart or '"blur"' in chart
     assert "link?.range" in chart
+
+
+def test_chart_single_x_domain_and_ref_label_and_resize_guard() -> None:
+    chart = _web("chart/chart.js")
+
+    # (PR3 rereview 1) A single ablation generation gives a degenerate x domain.
+    # The chart pads it symmetrically (point lands at plot center, so markers
+    # drawn at that x stay inside the plot) and forces one tick at the lone x.
+    assert "forcedTick" in chart
+    assert "if (!(x1 > x0))" in chart
+    assert "const pad = Math.abs(x0) * 0.1 || 1;" in chart
+    assert "ticks: [forcedTick]" in chart
+    # The lone forced tick is middle-anchored, not end-anchored like a last tick.
+    assert "xTicks.ticks.length > 1" in chart
+    # (PR3 rereview 2) A vertical reference label near the right edge (best gen
+    # at the last generation) right-aligns left of its line instead of
+    # overflowing the plot; away from the edge it still starts right of the line.
+    assert "nearRight" in chart
+    assert 'nearRight ? "end" : "start"' in chart
+    assert "nearRight ? x - 4 : x + 4" in chart
+    # (PR3 rereview 3) The ResizeObserver callback must not render
+    # unconditionally: it skips unchanged host sizes and defers to a frame,
+    # so the resize caused by its own render cannot loop.
+    assert "new ResizeObserver(() => render())" not in chart
+    assert "lastHostW" in chart and "lastHostH" in chart
+    assert "hostW === lastHostW && hostH === lastHostH" in chart
+    assert "requestAnimationFrame(runResize)" in chart
+    assert "cancelAnimationFrame(resizeRaf)" in chart
