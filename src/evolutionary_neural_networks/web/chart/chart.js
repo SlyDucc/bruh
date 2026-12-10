@@ -278,7 +278,16 @@ export function createChart(host, opts = {}) {
     }
     const h = Math.max(160, Math.round(Number(opts.height) || 240));
     const plotW = w - L - R, plotH = h - T - B;
-    const { x0, x1 } = effectiveDomain();
+    let { x0, x1 } = effectiveDomain();
+    // Single-x data (e.g. one ablation generation) has a degenerate domain: pad it
+    // symmetrically so the point sits at plot center, and force a tick at its x below.
+    let forcedTick = null;
+    if (!(x1 > x0)) {
+      forcedTick = x0;
+      const pad = Math.abs(x0) * 0.1 || 1;
+      x0 -= pad;
+      x1 += pad;
+    }
     let y0 = opts.yMin !== null && opts.yMin !== undefined ? Number(opts.yMin) : Infinity;
     let y1 = opts.yMax !== null && opts.yMax !== undefined ? Number(opts.yMax) : -Infinity;
     const consider = (x, y) => {
@@ -318,7 +327,7 @@ export function createChart(host, opts = {}) {
     const surfaceCol = cssVar("--surface") || "transparent";
 
     // Grid: solid 1 px hairlines on both axes.
-    const xTicks = niceTicks(x0, x1, 5);
+    const xTicks = forcedTick !== null ? { ticks: [forcedTick], step: 1 } : niceTicks(x0, x1, 5);
     const yTicks = niceTicks(y0, y1, 4);
     for (const v of yTicks.ticks) {
       const y = Y(v);
@@ -336,7 +345,7 @@ export function createChart(host, opts = {}) {
       }));
       svg.appendChild(svgEl("text", {
         x, y: T + plotH + 15,
-        "text-anchor": i === xTicks.ticks.length - 1 ? "end" : "middle",
+        "text-anchor": i === xTicks.ticks.length - 1 && xTicks.ticks.length > 1 ? "end" : "middle",
         class: "enn-chart-tick", fill: mutedCol,
       }, fmtTick(v, xTicks.step)));
     });
@@ -401,7 +410,12 @@ export function createChart(host, opts = {}) {
           x1: x, x2: x, y1: T, y2: T + plotH, class: "enn-chart-ref", stroke: strongCol,
           "stroke-width": 1, "stroke-dasharray": "3 3",
         }));
-        svg.appendChild(svgEl("text", { x: x + 4, y: T - 4, class: "enn-chart-ref-label", fill: mutedCol }, label));
+        // Keep the label inside the plot: near the right edge, right-align it left of the line.
+        const nearRight = x + 4 + label.length * 7 > L + plotW - 2;
+        svg.appendChild(svgEl("text", {
+          x: nearRight ? x - 4 : x + 4, y: T - 4,
+          "text-anchor": nearRight ? "end" : "start", class: "enn-chart-ref-label", fill: mutedCol,
+        }, label));
       } else {
         // Never skipped: an out-of-domain reference sits on the nearest plot edge,
         // with its label clamped inside the plot.
@@ -711,8 +725,21 @@ export function createChart(host, opts = {}) {
   }, { signal });
 
   let resizeObs = null;
+  let lastHostW = -1, lastHostH = -1, resizeRaf = null;
   if (typeof ResizeObserver !== "undefined") {
-    resizeObs = new ResizeObserver(() => render());
+    // Guard against the observer loop: render() rebuilds the SVG, which can resize the
+    // host and re-fire this callback in the same frame. Skip unchanged sizes and defer
+    // the render to the next frame so a resize we caused does not loop.
+    resizeObs = new ResizeObserver(() => {
+      const hostW = host.clientWidth || 0, hostH = host.clientHeight || 0;
+      if (hostW === lastHostW && hostH === lastHostH) return;
+      lastHostW = hostW;
+      lastHostH = hostH;
+      if (resizeRaf !== null) return;
+      const runResize = () => { resizeRaf = null; if (!destroyed) render(); };
+      if (typeof requestAnimationFrame === "function") resizeRaf = requestAnimationFrame(runResize);
+      else runResize();
+    });
     resizeObs.observe(host);
   }
   const onWindowResize = () => render();
@@ -750,6 +777,8 @@ export function createChart(host, opts = {}) {
       destroyed = true;
       controller.abort();
       resizeObs?.disconnect();
+      if (resizeRaf !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+      resizeRaf = null;
       themeObs?.disconnect();
       if (darkMql && onDarkChange) {
         try { darkMql.removeEventListener?.("change", onDarkChange); } catch { /* older impl */ }
