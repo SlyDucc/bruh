@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import zipfile
+import zlib
 from array import array
 
 from evolutionary_neural_networks.dashboard.files import check_name
@@ -90,8 +91,13 @@ def _npy_header(data: bytes) -> tuple[str, tuple, bool, int]:
         header = data[12:offset]
     else:
         raise ValueError(f"unsupported .npy version {major}")
-    meta = ast.literal_eval(header.decode("latin1").strip())
-    return str(meta["descr"]), tuple(int(d) for d in meta["shape"]), bool(meta["fortran_order"]), offset
+    if offset > len(data):
+        raise ValueError("truncated .npy header in replay file")
+    try:
+        meta = ast.literal_eval(header.decode("latin1").strip())
+        return str(meta["descr"]), tuple(int(d) for d in meta["shape"]), bool(meta["fortran_order"]), offset
+    except (KeyError, IndexError, TypeError, ValueError, SyntaxError) as e:
+        raise ValueError(f"unreadable .npy header in replay file: {e}") from e
 
 
 def _read_array(data: bytes) -> tuple[str, tuple, list]:
@@ -103,12 +109,16 @@ def _read_array(data: bytes) -> tuple[str, tuple, list]:
         count *= d
     if descr.startswith("<U"):
         width = int(descr[2:])
+        if len(raw) < count * width * 4:
+            raise ValueError("truncated array in replay file")
         text = raw[: count * width * 4].decode("utf-32-le").rstrip("\x00")
         return descr, shape, [text]
     code = _DTYPES.get(descr)
     if code is None:
         raise ValueError(f"unsupported array dtype {descr!r} in replay file")
     values = array(code)
+    if len(raw) < count * values.itemsize:
+        raise ValueError("truncated array in replay file")
     values.frombytes(raw[: count * values.itemsize])
     if struct.pack("@i", 1) != struct.pack("<i", 1) and descr.startswith("<"):
         values.byteswap()
@@ -122,17 +132,24 @@ def read_npz(path: pathlib.Path) -> dict[str, tuple[str, tuple, list]]:
     try:
         with zipfile.ZipFile(path) as zf:
             return {n.removesuffix(".npy"): _read_array(zf.read(n)) for n in zf.namelist() if n.endswith(".npy")}
-    except (OSError, zipfile.BadZipFile) as e:
+    except ValueError:
+        raise
+    except (OSError, EOFError, RuntimeError, struct.error, zlib.error, zipfile.BadZipFile) as e:
         raise ValueError(f"cannot read replay file {path.name}: {e}") from e
 
 
 def _nested(shape: tuple, flat: list, is_float: bool):
     """Reshapes flat values to nested lists (row-major), rounding floats to 4 decimal places."""
+    if len(flat) < _count(shape):
+        raise ValueError("truncated array in replay file")
     it = iter(flat)
 
     def build(dims):
         if not dims:
-            v = next(it)
+            try:
+                v = next(it)
+            except StopIteration as e:
+                raise ValueError("truncated array in replay file") from e
             return round(float(v), 4) if is_float else v
         return [build(dims[1:]) for _ in range(dims[0])]
 
@@ -306,7 +323,10 @@ class ReplayJobs:
 
         Positions and predator positions are in cell units. `food` is [step][cell] with the cell index
         x * map_h + y (terrain [x][y], flattened). Brain `activity` is included only when present in the
-        file and not huge (over MAX_DATA_ELEMENTS numbers); it is [step][stored agent][leaf].
+        file and not huge (over MAX_DATA_ELEMENTS numbers); it is node-aligned [step][agent][node] when
+        the file has `node_activity` (with `meta.brain`), else the flattened [step][stored agent][leaf].
+        `activity_included` in meta is False when activity was omitted. A truncated or corrupt file
+        raises ValueError. `food_eaten` is [step][agent] when present in the file.
         """
         path = self.file_path(run, name)
         if path.stat().st_size > 512 * 1024 * 1024:
@@ -321,25 +341,74 @@ class ReplayJobs:
             descr, shape, flat = arrays[key]
             return _nested(shape, flat, descr.startswith("<f"))
 
-        sent_shape = arrays["sent_msgs"][1]
-        out_arrays = {
-            "positions": nested("positions"),
-            "energy": nested("energy"),
-            "alive": [[bool(v) for v in row] for row in nested("alive")],
-            "actions": nested("last_action"),
-            "sent": nested("sent_msgs"),
-            "heard": nested("heard_msgs"),
-            "food": nested("food_per_cell"),
-            "predators": nested("predator_positions"),
-        }
-        if "brain_activity" in arrays and _count(arrays["brain_activity"][1]) <= MAX_DATA_ELEMENTS:
-            out_arrays["activity"] = nested("brain_activity")
+        for key in (
+            "positions",
+            "energy",
+            "alive",
+            "last_action",
+            "sent_msgs",
+            "heard_msgs",
+            "food_per_cell",
+            "predator_positions",
+        ):
+            if key not in arrays:
+                raise ValueError(f"replay file {name} is missing the {key} array")
+        try:
+            sent_shape = arrays["sent_msgs"][1]
+            steps = int(info["steps"])
+            agents = int(info["agents"])
+            map_size = [int(info["map"][0]), int(info["map"][1])]
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            raise ValueError(f"replay file {name} has unreadable metadata") from e
+        try:
+            out_arrays = {
+                "positions": nested("positions"),
+                "energy": nested("energy"),
+                "alive": [[bool(v) for v in row] for row in nested("alive")],
+                "actions": nested("last_action"),
+                "sent": nested("sent_msgs"),
+                "heard": nested("heard_msgs"),
+                "food": nested("food_per_cell"),
+                "predators": nested("predator_positions"),
+            }
+        except KeyError as e:
+            raise ValueError(f"replay file {name} is missing an array") from e
+        if "food_eaten" in arrays:
+            out_arrays["food_eaten"] = nested("food_eaten")
+        act_key = (
+            "node_activity" if "node_activity" in arrays else "brain_activity" if "brain_activity" in arrays else None
+        )
+        activity_included = act_key is not None and _count(arrays[act_key][1]) <= MAX_DATA_ELEMENTS
+        if activity_included:
+            out_arrays["activity"] = nested(act_key)
+
+        def opt_int(key):
+            v = info.get(key)
+            return int(v) if isinstance(v, int) and not isinstance(v, bool) else None
+
+        def opt_float(key):
+            v = info.get(key)
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+        raw_agents = info.get("activity_agents")
+        activity_agents = [int(a) for a in raw_agents] if isinstance(raw_agents, list) else []
+        brain = info.get("brain_graph")
+        if "node_activity" not in arrays or not (isinstance(brain, dict) and isinstance(brain.get("nodes"), list)):
+            brain = None
         return {
             "meta": {
-                "steps": int(info["steps"]),
-                "agents": int(info["agents"]),
-                "map": [int(info["map"][0]), int(info["map"][1])],
+                "steps": steps,
+                "agents": agents,
+                "map": map_size,
                 "channels": int(sent_shape[-1]) if len(sent_shape) == 3 else 0,
+                "hear_range": opt_float("hear_range"),
+                "vision_range": opt_int("vision_range"),
+                "scout_vision_range": opt_int("scout_vision_range"),
+                "scout_agent": opt_int("scout_agent"),
+                "selected_agent": opt_int("selected_agent") or 0,
+                "activity_agents": activity_agents,
+                "activity_included": activity_included,
+                "brain": brain,
             },
             "arrays": out_arrays,
         }

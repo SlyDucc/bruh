@@ -104,6 +104,65 @@ def test_activity_selected_only_flag(tmp_path) -> None:
         record_episode(path, rank=0, seed=-1, steps=5)
 
 
+def test_growing_replay_data_contract(tmp_path) -> None:
+    """/data meta carries the arena ranges, scout, selection, and a brain graph aligned to activity."""
+    from evolutionary_neural_networks.dashboard.replays import ReplayJobs
+
+    path, _, _ = _genome_file(tmp_path, "growing", benchmark="scout-pred-v1", copies=2, run="es-scout")
+    rec = record_episode(path, rank=0, seed=0, steps=5)
+    jobs = ReplayJobs(tmp_path, tmp_path, gpu_check=lambda: None)
+    payload = jobs.data("es-scout", rec.path.name)
+    meta, arrays = payload["meta"], payload["arrays"]
+    assert meta["hear_range"] == 10.0 and meta["vision_range"] == 1 and meta["scout_vision_range"] == 4
+    assert meta["scout_agent"] == 0
+    assert meta["selected_agent"] == rec.info["selected_agent"]
+    assert meta["activity_agents"] == rec.info["activity_agents"]
+    assert meta["activity_included"] is True
+    assert meta["brain"] is not None
+    assert len(meta["brain"]["nodes"]) == len(arrays["activity"][-1][0])
+    assert {n["group"] for n in meta["brain"]["nodes"]} == {"input", "hidden", "output"}
+    node_ids = {n["id"] for n in meta["brain"]["nodes"]}
+    assert meta["brain"]["synapses"]
+    assert all(s["from"] in node_ids and s["to"] in node_ids for s in meta["brain"]["synapses"])
+    assert np.array(arrays["food_eaten"]).shape == (5, rec.agents)
+
+
+def test_replay_data_truncated_file_raises_value_error(tmp_path) -> None:
+    """A truncated array inside a valid zip is a ValueError (400), not StopIteration/RuntimeError."""
+    import zipfile
+
+    from evolutionary_neural_networks.dashboard.replays import ReplayJobs
+
+    path, _, _ = _genome_file(tmp_path, "lstm", run="es-trunc")
+    rec = record_episode(path, rank=0, seed=0, steps=3)
+    dst = rec.path.parent / "truncated-r0-s0.npz"
+    with zipfile.ZipFile(rec.path) as zin, zipfile.ZipFile(dst, "w") as zout:
+        for name in zin.namelist():
+            data = zin.read(name)
+            if name == "positions.npy":
+                data = data[:-4]
+            zout.writestr(name, data)
+    jobs = ReplayJobs(tmp_path, tmp_path, gpu_check=lambda: None)
+    with pytest.raises(ValueError, match="truncated"):
+        jobs.data("es-trunc", dst.name)
+
+
+def test_replay_jobs_lazy_creation_is_thread_safe(tmp_path) -> None:
+    """Concurrent first uses of the lazy ReplayJobs manager create exactly one instance."""
+    from types import SimpleNamespace
+
+    from evolutionary_neural_networks.dashboard.routes import _replays
+
+    server = SimpleNamespace(project=tmp_path, runs=SimpleNamespace(root=tmp_path / "runs"))
+    made = []
+    threads = [threading.Thread(target=lambda: made.append(_replays(server))) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len({id(j) for j in made}) == 1
+
+
 def test_gpu_free_memory_check() -> None:
     from evolutionary_neural_networks.dashboard.replays import check_gpu_free
 
@@ -197,7 +256,20 @@ def test_replay_jobs_one_at_a_time_and_http_routes(tmp_path) -> None:
         status, body = request("/api/runs/es1/replays/genomes-r0-s1.npz/data")
         assert status == 200
         payload = json.loads(body)
-        assert payload["meta"] == {"steps": 5, "agents": 1, "map": [32, 32], "channels": 16}
+        assert payload["meta"] == {
+            "steps": 5,
+            "agents": 1,
+            "map": [32, 32],
+            "channels": 16,
+            "hear_range": 0.0,
+            "vision_range": 0,
+            "scout_vision_range": 0,
+            "scout_agent": None,
+            "selected_agent": 0,
+            "activity_agents": [0],
+            "activity_included": True,
+            "brain": None,
+        }
         arrays = payload["arrays"]
         assert set(arrays) == {
             "positions",
@@ -209,6 +281,7 @@ def test_replay_jobs_one_at_a_time_and_http_routes(tmp_path) -> None:
             "food",
             "predators",
             "activity",
+            "food_eaten",
         }
         assert len(arrays["positions"]) == 5 and len(arrays["positions"][0][0]) == 2
         assert len(arrays["food"]) == 5 and len(arrays["food"][0]) == 1024

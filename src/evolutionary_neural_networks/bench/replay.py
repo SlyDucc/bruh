@@ -198,6 +198,80 @@ def _flatten_activity(hidden_brain, keep: list[int], k: int):
     return jnp.concatenate(parts, axis=-1)
 
 
+def _growing_dims(replay) -> tuple[int, int, int]:
+    """(n_in, h_max, n_out) of the replay's growing brain, from the brain object or the arena config."""
+    brains = getattr(getattr(replay.arena, "net", None), "brains", {}) if replay.arena is not None else {}
+    brain_obj = brains.get("growing") if isinstance(brains, dict) else None
+    if brain_obj is not None and all(hasattr(brain_obj, a) for a in ("n_in", "h_max", "n_out")):
+        return int(brain_obj.n_in), int(brain_obj.h_max), int(brain_obj.n_out)
+    from evolutionary_neural_networks.brains.growing import DEFAULT_HIDDEN_MAX, growing_n_inputs, growing_n_outputs
+
+    config = replay.config
+    return growing_n_inputs(config), int(config.get("GROW_HIDDEN_MAX", DEFAULT_HIDDEN_MAX)), growing_n_outputs(config)
+
+
+def _node_activity(hidden_brain, k: int, n_in: int):
+    """Node-aligned activations [agent][node] for a growing carry: this step's inputs, then nodes.
+
+    `GrowingBrain.apply` stores `pre = concat[x, state_prev]` as `last_pre` and the new computational
+    nodes as `state`, so `concat[last_pre[:, :n_in], state]` is `[x_t, state_t]` with one entry per
+    node in input, hidden, output order. Returns None when the carry does not expose that shape.
+    """
+    if not isinstance(hidden_brain, dict) or "state" not in hidden_brain or "last_pre" not in hidden_brain:
+        return None
+    state, last_pre = hidden_brain["state"][:k], hidden_brain["last_pre"][:k]
+    if state.ndim != 2 or last_pre.ndim != 2 or last_pre.shape[1] - state.shape[1] != n_in:
+        return None
+    return jnp.concatenate([last_pre[:, :n_in], state], axis=-1).astype(jnp.float32)
+
+
+def _brain_graph(replay, seed: int, selected: int) -> dict | None:
+    """The selected agent's genome as {nodes, synapses} for the web brain panel, or None.
+
+    Only the growing brain exposes both its wiring and node-aligned activations in its carry (see
+    `_node_activity`); other brain types (for example the stateless MLP and the LSTM, whose carry is
+    not node activations) get None rather than a graph their recorded activity cannot align to.
+    """
+    if replay.brain != "growing":
+        return None
+    n_in, h_max, n_out = _growing_dims(replay)
+    brains = getattr(getattr(replay.arena, "net", None), "brains", {}) if replay.arena is not None else {}
+    brain_obj = brains.get("growing") if isinstance(brains, dict) else None
+    params = jax.tree.map(lambda x: x[selected], replay.group_of(seed)["params"]["growing"])
+    host = jax.tree.map(np.asarray, jax.device_get(params))
+    node_mask = np.asarray(host["node_mask"]) > 0.5
+    node_mask[h_max:] = True
+    nodes = [{"id": i, "group": "input", "active": True} for i in range(n_in)]
+    nodes += [{"id": n_in + j, "group": "hidden", "active": bool(node_mask[j])} for j in range(h_max)]
+    nodes += [{"id": n_in + h_max + j, "group": "output", "active": True} for j in range(n_out)]
+    synapses = []
+    if brain_obj is not None and getattr(brain_obj, "slots", 0):
+        syn = params["syn"] if "syn" in params else brain_obj.synapse_list(params)
+        syn_host = jax.tree.map(np.asarray, jax.device_get(syn))
+        unit = np.asarray(jax.device_get(brain_obj._unit(params)))
+        for src, dst, on, level in zip(
+            syn_host["src"], syn_host["dst"], syn_host["on"], syn_host["level0"], strict=True
+        ):
+            src, dst = int(src), int(dst)
+            if not on or not node_mask[dst]:
+                continue
+            synapses.append({"from": src, "to": n_in + dst, "weight": round(float(level) * float(unit[dst]), 4)})
+    else:
+        from evolutionary_neural_networks.brains.hebbian import W_MAX
+
+        conn = np.asarray(host["conn_mask"]) > 0.5
+        src_ok = np.concatenate([np.ones(n_in, bool), node_mask])
+        valid = conn & node_mask[:, None] & src_ok[None, :]
+        if brain_obj is not None and getattr(brain_obj, "levels", 0):
+            weights = np.asarray(jax.device_get(brain_obj.genome_levels(params, conn.astype(np.float32))))
+            weights = weights * np.asarray(jax.device_get(brain_obj._unit(params)))[:, None]
+        else:
+            weights = np.clip(np.asarray(host["w0"], dtype=np.float64), -W_MAX, W_MAX) * valid
+        for dst, src in np.argwhere(valid & (weights != 0)):
+            synapses.append({"from": int(src), "to": n_in + int(dst), "weight": round(float(weights[dst, src]), 4)})
+    return {"nodes": nodes, "synapses": synapses}
+
+
 def record_episode(
     genome_file,
     rank: int = 0,
@@ -220,7 +294,12 @@ def record_episode(
     units ([x, y], so 0 to the map size), `energy`, `alive`, `last_action`, `sent_msgs` (the agent's own
     message state), `heard_msgs` (the messages it received), `food_per_cell` (terrain energy_amount flattened
     in [x][y] order), `predator_positions` in cell units, `brain_activity` (the flattened carry of the
-    episode's brain, PRNG leaves excluded) and `food_eaten`. The "info" array holds JSON metadata.
+    episode's brain, PRNG leaves excluded), `food_eaten` and, for a growing brain, `node_activity`
+    ([step][stored agent][node], aligned to `brain_graph` in the info: this step's inputs then the
+    computational nodes). The "info" array holds JSON metadata, including the arena ranges
+    (`hear_range`, `vision_range`, `scout_vision_range`), `scout_agent` (0 when a scout rule is on,
+    else null), and `brain_graph` (the selected genome's {nodes, synapses}, or null for brain types
+    whose carry exposes no node activations).
 
     The episode steps with the same code path as benchmark scoring (`Arena._run_group`, fast step when the
     arena has one, otherwise `World.step`), so the food totals match the benchmark score for the same seed.
@@ -251,7 +330,11 @@ def record_episode(
     map_size = int(config["MAP_SIZE"])
 
     sample = replay.make_state(seed)
-    keep, leaves_info, width = _activity_plan(sample.agent_states.hidden_state_params[replay.brain], k)
+    sample_carry = sample.agent_states.hidden_state_params[replay.brain]
+    keep, leaves_info, width = _activity_plan(sample_carry, k)
+    n_in = _growing_dims(replay)[0] if replay.brain == "growing" else 0
+    node_ok = replay.brain == "growing" and _node_activity(sample_carry, k, n_in) is not None
+    brain_graph = _brain_graph(replay, seed, selected) if node_ok else None
     est_bytes = replay.steps * k * width * 4
     selected_only = activity == "selected" or (activity == "auto" and est_bytes > ACTIVITY_LIMIT_BYTES)
     activity_agents = [selected] if selected_only else list(range(k))
@@ -259,7 +342,7 @@ def record_episode(
     def extract(ws, eat):
         s = ws.agent_states
         b = ws.bot_states
-        return {
+        out = {
             "positions": jnp.stack([s.pos_x[:k], s.pos_y[:k]], axis=-1) / cell,
             "energy": s.energy[:k],
             "alive": s.alive[:k],
@@ -271,6 +354,9 @@ def record_episode(
             "brain_activity": _flatten_activity(s.hidden_state_params[replay.brain], keep, k),
             "food_eaten": eat.astype(jnp.float32),
         }
+        if node_ok:
+            out["node_activity"] = _node_activity(s.hidden_state_params[replay.brain], k, n_in)
+        return out
 
     if arena._step_fast is not None:
         group = jax.vmap(arena._prepare)(replay.group_of(seed))
@@ -325,26 +411,37 @@ def record_episode(
         "activity_agents": activity_agents,
         "activity_width": width,
         "activity_leaves": leaves_info,
+        "hear_range": float(config.get("HEAR_RANGE", 0.0) or 0.0),
+        "vision_range": int(config.get("VISION_RANGE", 0) or 0),
+        "scout_vision_range": int(config.get("SCOUT_VISION_RANGE", 0) or 0),
+        "scout_agent": 0
+        if (int(config.get("SCOUT_VISION_RANGE", 0) or 0) > 0 or config.get("ASYM_CUE_POLARITY"))
+        else None,
+        "brain_graph": brain_graph,
+        "node_activity": node_ok,
+        "node_count": int(host["node_activity"].shape[-1]) if node_ok else None,
     }
     if out_path is None:
         stem = genome_path.name.removesuffix(".npz")
         out_path = genome_path.parent / "replays" / f"{stem}-r{rank}-s{seed}.npz"
     out_path = pathlib.Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        out_path,
-        positions=host["positions"].astype(np.float32),
-        energy=host["energy"].astype(np.float32),
-        alive=host["alive"].astype(bool),
-        last_action=host["last_action"].astype(np.float32),
-        sent_msgs=host["sent_msgs"].astype(np.float32),
-        heard_msgs=host["heard_msgs"].astype(np.float32),
-        food_per_cell=host["food_per_cell"].astype(np.float32),
-        predator_positions=host["predator_positions"].astype(np.float32),
-        brain_activity=host["brain_activity"][:, activity_agents, :].astype(np.float32),
-        food_eaten=host["food_eaten"].astype(np.float32),
-        info=np.array(json.dumps(info)),
-    )
+    arrays = {
+        "positions": host["positions"].astype(np.float32),
+        "energy": host["energy"].astype(np.float32),
+        "alive": host["alive"].astype(bool),
+        "last_action": host["last_action"].astype(np.float32),
+        "sent_msgs": host["sent_msgs"].astype(np.float32),
+        "heard_msgs": host["heard_msgs"].astype(np.float32),
+        "food_per_cell": host["food_per_cell"].astype(np.float32),
+        "predator_positions": host["predator_positions"].astype(np.float32),
+        "brain_activity": host["brain_activity"][:, activity_agents, :].astype(np.float32),
+        "food_eaten": host["food_eaten"].astype(np.float32),
+        "info": np.array(json.dumps(info)),
+    }
+    if node_ok:
+        arrays["node_activity"] = host["node_activity"][:, activity_agents, :].astype(np.float32)
+    np.savez_compressed(out_path, **arrays)
     return EpisodeRecord(
         path=out_path,
         steps=replay.steps,

@@ -31,6 +31,7 @@ the rest. A handler raises KeyError (404), ValueError (400) or OSError (500); th
 from __future__ import annotations
 
 import dataclasses
+import threading
 from collections.abc import Callable
 
 from evolutionary_neural_networks.dashboard import options as opts
@@ -166,10 +167,15 @@ def _run_notes(server, params, query, body):
     return {"ok": True}
 
 
+_REPLAYS_LOCK = threading.Lock()
+
+
 def _replays(server) -> ReplayJobs:
     """The run's replay job manager, made on first use (the dashboard __main__ passes one in)."""
     if getattr(server, "replays", None) is None:
-        server.replays = ReplayJobs(server.project, server.runs.root)
+        with _REPLAYS_LOCK:
+            if getattr(server, "replays", None) is None:
+                server.replays = ReplayJobs(server.project, server.runs.root)
     return server.replays
 
 
