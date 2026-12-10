@@ -118,5 +118,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 ## 2026-12-10
 
+- Recorded the build and a 4-seed reference test of the arenas `nut-v1` and `hunt-v1` in ADR `0011` (step 6). The new config `PRED_BEHAVIOR` makes bots that flee or stay still, `HIT_AGENTS` makes hits harmless to agents, and `HIT_MAX` caps the hit.
+- Added a pull request section to `AGENTS.md`: every change to `main` goes through a pull request and a merge on GitHub.
 - Added papers on selection, emergent communication, and memory within a life to the [paper list](reference/hebbian-global-signaling-papers.md). Each row gives the strength of the evidence and its limits for this project.
 - Added `scripts/vast_batch.sh` and a section in [How to run on a vast.ai box](how-to/run-on-vast-ai.md). The script runs a batch on the cheapest RTX 5080, keeps the cost in the budget, and destroys the box at the end.
