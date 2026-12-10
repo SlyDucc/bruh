@@ -10,6 +10,13 @@ the default `start_temp` is 20. Catalog rates are per second, and
 `flammability` is a rate per second in the catalog. The compiler turns
 rates into per-tick chances.
 
+Physical units: `density` and `conductivity` are in SI units
+(kilograms per cubic meter and watts per meter per kelvin).
+`heat_capacity` is in joules per kilogram per kelvin and defaults to
+1000.0. `transparency` is a fraction from 0 to 1 for light and
+defaults to 0.0. `burn_heat` is in degrees per second; the fire pass
+multiplies it by `tick_s` to get degrees per tick.
+
 An emit rule is a `[[material.emit]]` table with `product`,
 `direction` (`up`, `down`, `any`, or `self`), `rate_per_s` (alias
 `rate`), `need` (a material name or absent for any), `temp_min`, and
@@ -89,6 +96,8 @@ class MaterialRecord:
     break_into: str | None = None
     start_temp: float = 20.0
     conductivity: float = 0.0
+    heat_capacity: float = 1000.0
+    transparency: float = 0.0
     temp_high: float | None = None
     high_into: str | None = None
     temp_low: float | None = None
@@ -250,6 +259,12 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
     density = _as_float(raw["density"], file, name, "density")
     if density < 0.0:
         _fail(file, name, "density", f"density must not be negative, got {density}")
+    heat_capacity = _as_float(raw.get("heat_capacity", 1000.0), file, name, "heat_capacity")
+    if heat_capacity < 0.0:
+        _fail(file, name, "heat_capacity", f"heat_capacity must not be negative, got {heat_capacity}")
+    transparency = _as_float(raw.get("transparency", 0.0), file, name, "transparency")
+    if not 0.0 <= transparency <= 1.0:
+        _fail(file, name, "transparency", f"transparency must be from 0 to 1, got {transparency}")
     floats = {k: _as_float(raw.get(k, 0.0), file, name, k) for k in _FLOAT_FIELDS}
     ints = {k: _as_int(raw.get(k, 0), file, name, k) for k in _INT_FIELDS}
     bools = {k: _as_bool(raw.get(k, False), file, name, k) for k in _BOOL_FIELDS}
@@ -263,6 +278,8 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
         "density": density,
         "tags": tuple(tags_raw),
         "start_temp": 20.0 if start_temp is None else start_temp,
+        "heat_capacity": heat_capacity,
+        "transparency": transparency,
         "emit": _parse_emit(raw.get("emit"), file, name),
         "source_file": file,
         "high_into": names.pop("high_into"),

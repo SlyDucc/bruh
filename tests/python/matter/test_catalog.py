@@ -54,6 +54,10 @@ def test_shipped_catalog_shapes_and_dtypes() -> None:
     assert chem.chance.shape == (n, n, 2)
     assert chem.emit_product.shape == (n, 3)
     assert chem.emit_chance.shape == (n, 3)
+    assert chem.heat_capacity.shape == (n,) and chem.heat_capacity.dtype == jnp.float32
+    assert chem.transparency.shape == (n,) and chem.transparency.dtype == jnp.float32
+    assert chem.diffusivity.shape == (n,) and chem.diffusivity.dtype == jnp.float32
+    assert chem.empty.shape == (n,) and chem.empty.dtype == jnp.bool_
 
 
 def test_shipped_catalog_states_and_densities() -> None:
@@ -87,7 +91,8 @@ def test_shipped_catalog_phase_and_fire_fields() -> None:
     assert float(chem.start_temp[fire]) == 800.0
     assert int(chem.burn_ticks[fire]) == 20
     assert int(chem.burn_into[fire]) == smoke
-    assert float(chem.burn_heat[fire]) > 0.0
+    assert float(chem.burn_heat[fire]) == 400.0
+    assert float(chem.burn_heat[idx(chem, "oil")]) == 150.0
     assert float(chem.energy[idx(chem, "seed")]) == 40.0
     assert bool(chem.carryable[idx(chem, "seed")])
     assert float(chem.energy[idx(chem, "soil")]) == 0.0
@@ -115,3 +120,43 @@ def test_shipped_catalog_reactions_and_sentinels() -> None:
     oil_chance = float(chem.flammability[oil])
     assert oil_chance == pytest.approx(1.0 - math.exp(-0.5 * 0.05), abs=1e-6)
     assert oil_chance < 0.5
+
+
+def test_shipped_catalog_heat_and_light_fields() -> None:
+    """Heat capacity, transparency, and diffusivity match the catalog values."""
+    chem = compile_catalog(CATALOG_DIR)
+    water = idx(chem, "water")
+    assert float(chem.heat_capacity[water]) == 4200.0
+    assert float(chem.transparency[idx(chem, "air")]) == pytest.approx(1.0)
+    assert float(chem.transparency[water]) == pytest.approx(0.8)
+    assert float(chem.transparency[idx(chem, "rock")]) == 0.0
+    expected = 0.6 / (1000.0 * 4200.0)
+    assert float(chem.diffusivity[water]) == pytest.approx(expected, rel=1e-5)
+    assert float(chem.diffusivity[idx(chem, "air")]) == pytest.approx(0.026 / (1.2 * 1000.0), rel=1e-5)
+
+
+def test_shipped_catalog_empty_mask() -> None:
+    """Only air is empty in the shipped catalog."""
+    chem = compile_catalog(CATALOG_DIR)
+    assert bool(chem.empty[idx(chem, "air")])
+    for name in chem.names[1:]:
+        assert not bool(chem.empty[idx(chem, name)]), name
+
+
+def test_compile_scalars_and_defaults() -> None:
+    """tick, cell, speedup, geo, and sky scalars store the compile parameters."""
+    chem = compile_catalog(CATALOG_DIR)
+    assert chem.tick_s.shape == () and chem.tick_s.dtype == jnp.float32
+    assert float(chem.tick_s) == pytest.approx(0.05)
+    assert float(chem.cell_size_m) == pytest.approx(0.25)
+    assert float(chem.geo_temp) == pytest.approx(30.0)
+    assert float(chem.sky_temp) == pytest.approx(20.0)
+    assert float(chem.heat_speedup) == pytest.approx(400000.0)
+    custom = compile_catalog(
+        CATALOG_DIR, tick_s=0.02, cell_size_m=0.5, heat_speedup=1000.0, geo_temp=35.0, sky_temp=15.0
+    )
+    assert float(custom.tick_s) == pytest.approx(0.02)
+    assert float(custom.cell_size_m) == pytest.approx(0.5)
+    assert float(custom.heat_speedup) == pytest.approx(1000.0)
+    assert float(custom.geo_temp) == pytest.approx(35.0)
+    assert float(custom.sky_temp) == pytest.approx(15.0)
