@@ -27,7 +27,12 @@ export function sidebarProgress(r) {
   return r.end ? `${fmtNum(r.step)} / ${fmtNum(r.end)}` : fmtNum(r.step);
 }
 export function sidebarScore(r) {
-  return r.bench ? r.brain_types.map((t) => r.bench[`skill_${t}`] !== undefined && r.bench[`skill_${t}`] !== null ? `${t} ${(+r.bench[`skill_${t}`]).toFixed(3)}` : "").filter(Boolean).join(", ") : "";
+  if (!r.bench) return "";
+  for (const t of r.brain_types) {
+    const v = r.bench[`skill_${t}`];
+    if (v !== undefined && v !== null) return (+v).toFixed(2);
+  }
+  return "";
 }
 export function compareSeries(n, d, bench, rows, acc, i) {
   const first = i;
@@ -49,7 +54,7 @@ export function renderShell(d) {
   chartLink = createChartLink();
   $("#main").innerHTML = `
     <div class="card">
-      <div class="row"><h3 class="grow" style="margin:0">${esc(d.name)} <span class="badge" id="runBadge"></span></h3>
+      <div class="row"><h3 class="grow run-title" style="margin:0">${esc(d.name)} <span class="badge" id="runBadge"></span></h3>
         <button id="editAs">Edit as new experiment</button>
         <span id="resumeBox" class="row" hidden><input id="resumeSteps" type="number" min="1" value="100000" style="width:110px" title="More world steps"><button id="resumeBtn">Continue</button></span>
         <button class="danger" id="stopBtn" hidden>Stop</button></div>
