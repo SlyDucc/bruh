@@ -22,6 +22,12 @@ EXPECTED_NAMES = (
     "clay",
     "mud",
     "seed",
+    "plant",
+    "fruit",
+    "rot",
+    "wood",
+    "metal",
+    "chargedmetal",
     "water",
     "ice",
     "steam",
@@ -35,11 +41,11 @@ def idx(chem: object, name: str) -> int:
 
 
 def test_shipped_catalog_names_and_order() -> None:
-    """The shipped catalog has 15 materials in sorted-file order, air first."""
+    """The shipped catalog has 21 materials in sorted-file order, air first."""
     chem = compile_catalog(CATALOG_DIR)
     assert chem.names == EXPECTED_NAMES
     assert chem.names[0] == "air"
-    assert len(chem.names) == 15
+    assert len(chem.names) == 21
 
 
 def test_shipped_catalog_shapes_and_dtypes() -> None:

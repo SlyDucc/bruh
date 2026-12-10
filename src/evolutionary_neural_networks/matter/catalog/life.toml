@@ -15,3 +15,98 @@ burn_into = "ash"
 odor = 0.1
 energy = 40.0
 carryable = true
+[[material.emit]]
+product = "plant"
+direction = "self"
+rate_per_s = 0.5
+need = "water"
+temp_min = 5.0
+temp_max = 40.0
+
+[[material]]
+name = "plant"
+color = [70, 175, 80]
+tags = ["food"]
+state = "solid"
+density = 800.0
+mass = 12.5
+hardness = 5.0
+start_temp = 20.0
+conductivity = 0.2
+max_age = 40
+age_into = "fruit"
+odor = 0.05
+energy = 20.0
+
+[[material.emit]]
+product = "seed"
+direction = "any"
+rate_per_s = 0.2
+temp_min = 10.0
+temp_max = 35.0
+
+[[material]]
+name = "fruit"
+color = [225, 80, 70]
+tags = ["food"]
+state = "solid"
+density = 900.0
+mass = 14.1
+hardness = 10.0
+start_temp = 20.0
+conductivity = 0.3
+max_age = 40
+age_into = "rot"
+odor = 0.3
+energy = 60.0
+toxicity = 0.0
+carryable = true
+
+[[material]]
+name = "rot"
+color = [95, 75, 55]
+tags = []
+state = "powder"
+density = 900.0
+mass = 14.1
+start_temp = 20.0
+conductivity = 0.3
+odor = 0.5
+energy = 5.0
+toxicity = 5.0
+
+[[material]]
+name = "wood"
+color = [145, 105, 65]
+tags = ["ground"]
+state = "solid"
+density = 600.0
+mass = 9.4
+hardness = 40.0
+start_temp = 20.0
+conductivity = 0.15
+
+[[material]]
+name = "metal"
+color = [165, 170, 180]
+tags = []
+state = "solid"
+density = 8000.0
+mass = 125.0
+hardness = 90.0
+start_temp = 20.0
+conductivity = 50.0
+conducts = true
+charged_into = "chargedmetal"
+
+[[material]]
+name = "chargedmetal"
+color = [195, 200, 215]
+tags = []
+state = "solid"
+density = 8000.0
+mass = 125.0
+hardness = 90.0
+start_temp = 20.0
+conductivity = 50.0
+conducts = true
