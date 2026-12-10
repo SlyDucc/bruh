@@ -1,4 +1,4 @@
-// World-editor slice 2 (ADR 0008 section 6, step 7): poison/water/land brushes, patch
+// Terrain editor tools (ADR 0008 section 6, step 7): poison/water/land brushes, patch
 // and predator tools, rules panel, new-arena starter, and save-map dialog, plus the
 // branch compare view. Mount beside the slice-1 editor (editor.js); integration
 // wiring in the replay view is one call each:
@@ -16,4 +16,5 @@ export {
   newArenaRequest, patchAddEdit, patchCenters, patchDeleteEdit, patchMoveEdit,
   poisonEdit, predatorAddEdit, predatorDeleteEdit, predatorMoveEdit,
   predatorPositions, ruleKeys, rulesEdit, saveMapRequest, validateEdit2, waterEdit,
+  RULE_KEYS, RULE_LABELS, nearestPatchIndex,
 } from "./edits2.js";

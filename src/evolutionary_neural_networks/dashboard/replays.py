@@ -420,6 +420,26 @@ class ReplayJobs:
             v = info.get(key)
             return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
+        raw_flags = info.get("flags") if isinstance(info.get("flags"), dict) else {}
+        flags = {
+            "FOOD_CUES": bool(raw_flags.get("FOOD_CUES", False)),
+            "FOOD_PATCHES": bool(raw_flags.get("FOOD_PATCHES", False)),
+            "PREDATORS": bool(raw_flags.get("PREDATORS", False)),
+        }
+        raw_rules = info.get("rules") if isinstance(info.get("rules"), dict) else {}
+        rules = {
+            k: v
+            for k, v in raw_rules.items()
+            if k in ("cue_polarity", "food_spawn_rate", "food_decay", "message_cost")
+            and isinstance(v, (int, float))
+            and not isinstance(v, bool)
+        }
+        raw_centers = info.get("patch_centers") if isinstance(info.get("patch_centers"), list) else []
+        patch_centers = [
+            [int(c[0]), int(c[1])]
+            for c in raw_centers
+            if isinstance(c, (list, tuple)) and len(c) >= 2 and all(isinstance(v, (int, float)) for v in c[:2])
+        ]
         raw_agents = info.get("activity_agents")
         activity_agents = [int(a) for a in raw_agents] if isinstance(raw_agents, list) else []
         brain = info.get("brain_graph")
@@ -438,6 +458,9 @@ class ReplayJobs:
                 "selected_agent": opt_int("selected_agent") or 0,
                 "activity_agents": activity_agents,
                 "activity_included": activity_included,
+                "flags": flags,
+                "rules": rules,
+                "patch_centers": patch_centers,
                 "brain": brain,
             },
             "arrays": out_arrays,

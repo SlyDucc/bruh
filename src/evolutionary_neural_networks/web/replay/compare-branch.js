@@ -185,7 +185,9 @@ export function drawMiniMap(canvas, payload, t) {
   const predators = rowsOf(arrays, ["predators", "predator_positions", "predator_pos"]);
   const predRow = predators && predators[step];
   if (predRow) {
-    ctx.fillStyle = cssVar("--status-critical");
+    // Predators are --text outline triangles, never the critical status colour.
+    ctx.strokeStyle = cssVar("--text");
+    ctx.lineWidth = Math.max(1, kx / 10);
     for (const p of predRow) {
       if (!Array.isArray(p)) continue;
       const cx = num(p[0]) * kx;
@@ -196,7 +198,7 @@ export function drawMiniMap(canvas, payload, t) {
       ctx.lineTo(cx + s, cy + s);
       ctx.lineTo(cx - s, cy + s);
       ctx.closePath();
-      ctx.fill();
+      ctx.stroke();
     }
   }
 }

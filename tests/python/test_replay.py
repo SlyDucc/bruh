@@ -127,6 +127,21 @@ def test_growing_replay_data_contract(tmp_path) -> None:
     assert np.array(arrays["food_eaten"]).shape == (5, rec.agents)
 
 
+def test_replay_data_meta_editor_fields(tmp_path) -> None:
+    """The /data meta carries the editor's flags, current rules, and patch centres."""
+    from evolutionary_neural_networks.dashboard.replays import ReplayJobs
+
+    path, _, _ = _genome_file(tmp_path, "lstm", run="es-meta")
+    rec = record_episode(path, rank=0, seed=0, steps=3)
+    jobs = ReplayJobs(tmp_path, tmp_path, gpu_check=lambda: None)
+    meta = jobs.data("es-meta", rec.path.name)["meta"]
+    assert meta["flags"] == {"FOOD_CUES": False, "FOOD_PATCHES": False, "PREDATORS": False}
+    assert meta["rules"]["food_spawn_rate"] == 1 and meta["rules"]["food_decay"] == 0.0
+    assert "cue_polarity" not in meta["rules"]  # no food cues in food-v1
+    assert meta["patch_centers"] == []
+    assert rec.info["flags"]["FOOD_CUES"] is False and rec.info["patch_centers"] == []
+
+
 def test_replay_data_truncated_file_raises_value_error(tmp_path) -> None:
     """A truncated array inside a valid zip is a ValueError (400), not StopIteration/RuntimeError."""
     import zipfile
@@ -268,6 +283,9 @@ def test_replay_jobs_one_at_a_time_and_http_routes(tmp_path) -> None:
             "selected_agent": 0,
             "activity_agents": [0],
             "activity_included": True,
+            "flags": {"FOOD_CUES": False, "FOOD_PATCHES": False, "PREDATORS": False},
+            "rules": {"food_spawn_rate": 1, "food_decay": 0.0, "message_cost": 0.0},
+            "patch_centers": [],
             "brain": None,
         }
         arrays = payload["arrays"]

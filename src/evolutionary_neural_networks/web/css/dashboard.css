@@ -146,6 +146,11 @@ code {
 .replay-list-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) 0; }
 .replay-list-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .replay-main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-4); margin-top: var(--space-3); }
+.replay-main.has-editor { grid-template-columns: calc(var(--space-6) * 7) minmax(0, 1fr) 340px; }
+.replay-editor-host { min-width: 0; }
+.replay-branch-head { margin-top: var(--space-3); }
+.replay-branch-name { font-weight: var(--weight-heading); }
+.badge-modified { color: var(--status-warning); border-color: var(--status-warning); }
 .replay-mapcol { min-width: 0; }
 .replay-map {
   width: 100%; display: block; border: 1px solid var(--line); border-radius: var(--radius-panel);
@@ -158,6 +163,14 @@ code {
 .food-legend i:nth-child(4) { background: color-mix(in srgb, var(--accent) 62%, var(--surface-subtle)); }
 .food-legend i:nth-child(5) { background: color-mix(in srgb, var(--accent) 82%, var(--surface-subtle)); }
 .food-legend i:nth-child(6) { background: var(--accent); }
+.terrain-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); font-size: var(--text-xs); color: var(--muted); margin-top: var(--space-1); }
+.terrain-legend-item { display: inline-flex; align-items: center; gap: var(--space-1); }
+.terrain-legend-item i { display: inline-block; width: var(--space-4); height: var(--space-3); text-align: center; line-height: var(--space-3); font-style: normal; }
+.legend-water { background: repeating-linear-gradient(45deg, var(--terrain-water) 0 2px, var(--surface-subtle) 2px 5px); border: 1px solid var(--line); }
+.legend-poison { color: var(--status-critical); border: 1px solid var(--line); }
+.legend-patch { border: 1.5px solid var(--text); border-radius: 50%; background: transparent; width: var(--space-3); height: var(--space-3); }
+.legend-predator { color: var(--text); }
+.legend-agent { background: var(--accent); border-radius: 50%; width: var(--space-2); height: var(--space-2); }
 .replay-timeline { margin-top: var(--space-2); }
 .replay-marks { position: relative; height: var(--space-2); margin-top: var(--space-1); }
 .replay-mark { position: absolute; top: 0; width: var(--space-1); height: var(--space-2); margin-left: calc(-1 * var(--space-1) / 2); border-radius: var(--radius-control); }
@@ -177,12 +190,12 @@ code {
 .replay-brain-svg { width: 100%; height: auto; display: block; }
 .replay-brain-label { fill: var(--muted); font-size: var(--text-xs); }
 @media (max-width: 760px) {
-  .replay-main { grid-template-columns: 1fr; }
+  .replay-main, .replay-main.has-editor { grid-template-columns: 1fr; }
   .replay-bar-row { grid-template-columns: 96px 1fr 48px; }
 /* World editor (ADR 0008 section 6): toolbar left of the replay map, preview overlay on the map. */
 .editor-mapwrap { display: flex; gap: var(--space-3); align-items: flex-start; }
 .editor { width: calc(var(--space-6) * 7); flex: none; display: flex; flex-direction: column; gap: var(--space-2); }
-.editor-tools { display: flex; flex-direction: column; gap: var(--space-1); }
+.editor-tools { display: flex; flex-direction: column; gap: var(--space-2); }
 .editor-tool { text-align: left; font-size: var(--text-xs); }
 .editor-tool.sel { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .editor-panel { display: flex; flex-direction: column; gap: var(--space-2); }
@@ -218,7 +231,7 @@ code {
 .editor2-mapbox { position: relative; flex: 1 1 var(--space-6); min-width: 0; max-width: 100%; }
 .editor2-mapbox canvas { display: block; max-width: 100%; height: auto; }
 .editor2-preview { position: absolute; inset: 0; pointer-events: auto; }
-.editor2-tools { display: flex; flex-direction: column; gap: var(--space-1); }
+.editor2-tools { display: flex; flex-direction: column; gap: var(--space-2); }
 .editor2-tool[hidden] { display: none; }
 .editor2-tool.sel {
   background: var(--hover); border-color: var(--accent); color: var(--accent); font-weight: var(--weight-heading);
@@ -230,13 +243,16 @@ code {
 .editor2-select { font-size: var(--text-sm); max-width: 100%; }
 .editor2-rules { display: flex; flex-direction: column; gap: var(--space-1); }
 .editor2-rule-key { font-size: var(--text-xs); }
+.editor2-rule-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
+.editor2-rule-current { font-size: var(--text-xs); }
+.editor2-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .editor2-modified { color: var(--status-warning); border-color: var(--status-warning); font-size: var(--text-xs); }
 .editor2-dialog {
   background: var(--surface); color: var(--text); border: 1px solid var(--line-strong);
   border-radius: var(--radius-panel); padding: var(--space-4); font-size: var(--text-sm);
 }
 .editor2-dialog::backdrop { background: var(--surface-subtle); }
-.editor2-editlist { margin: 0; padding-left: var(--space-5); font-size: var(--text-sm); }
+.editor2-editlist { margin: 0; padding-left: var(--space-5); font-size: var(--text-sm); display: flex; flex-direction: column; gap: var(--space-1); }
 .editor2-editrow { display: flex; gap: var(--space-2); align-items: baseline; }
 .editor2-status { font-size: var(--text-sm); min-height: var(--space-5); }
 .branch-compare-table { border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }

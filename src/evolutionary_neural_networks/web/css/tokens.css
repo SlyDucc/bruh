@@ -26,6 +26,7 @@
   --s5: #0b707e;
   --s6: #7d5f16;
   --s7: #c2257a;
+  --terrain-water: #7aa7c7;
   /* Aliases for the names the existing modules already use. */
   --bg: var(--surface);
   --panel: var(--surface);
@@ -79,6 +80,7 @@
     --s5: #63d6e2;
     --s6: #eac76e;
     --s7: #f06595;
+    --terrain-water: #3d5a73;
   }
 }
 :root[data-theme="dark"] {
@@ -105,4 +107,5 @@
   --s5: #63d6e2;
   --s6: #eac76e;
   --s7: #f06595;
+  --terrain-water: #3d5a73;
 }

@@ -61,6 +61,59 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
   ctx.fillStyle = cssVar("--surface-subtle") || cssVar("--s0");
   ctx.fillRect(0, 0, W, H);
 
+  // Final terrain when the recording carries it: water cells are hatched in the
+  // terrain-water token (never a series colour), poison cells carry a small
+  // status-critical X, and food-patch centres are --text rings.
+  const cellAt = (rows) => {
+    if (!rows || !rows[step]) return null;
+    const row = rows[step];
+    if (Array.isArray(row[0])) {
+      return (x, y) => row[x] && row[x][y] ? row[x][y] : 0;
+    }
+    return (x, y) => row[x * mapH + y] || 0;
+  };
+  const waterAt = cellAt(replay.arrays.water);
+  const poisonAt = cellAt(replay.arrays.poison);
+  if (waterAt || poisonAt) {
+    const water = cssVar("--terrain-water");
+    const hatchCanvas = document.createElement("canvas");
+    hatchCanvas.width = 8;
+    hatchCanvas.height = 8;
+    const hg = hatchCanvas.getContext("2d");
+    if (hg && water) {
+      hg.strokeStyle = water;
+      hg.lineWidth = 2;
+      hg.beginPath();
+      hg.moveTo(-2, 10);
+      hg.lineTo(10, -2);
+      hg.stroke();
+    }
+    const hatch = hg ? ctx.createPattern(hatchCanvas, "repeat") : null;
+    for (let x = 0; x < mapW; x++) {
+      for (let y = 0; y < mapH; y++) {
+        if (waterAt && waterAt(x, y)) {
+          ctx.fillStyle = rgba(water, 0.45);
+          ctx.fillRect(X(x), Y(y), kx + 0.5, ky + 0.5);
+          if (hatch) {
+            ctx.fillStyle = hatch;
+            ctx.fillRect(X(x), Y(y), kx + 0.5, ky + 0.5);
+          }
+        } else if (poisonAt && poisonAt(x, y) > 0) {
+          const crit = cssVar("--status-critical");
+          const inset = Math.min(kx, ky) * 0.22;
+          ctx.strokeStyle = crit;
+          ctx.lineWidth = Math.max(1, dpr);
+          ctx.beginPath();
+          ctx.moveTo(X(x) + inset, Y(y) + inset);
+          ctx.lineTo(X(x) + kx - inset, Y(y) + ky - inset);
+          ctx.moveTo(X(x) + kx - inset, Y(y) + inset);
+          ctx.lineTo(X(x) + inset, Y(y) + ky - inset);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
   const scale = foodScale(replay, step);
   if (scale) {
     const accent = cssVar("--accent");
@@ -161,9 +214,24 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
     }
   }
 
-  // Predators: triangles, so the shape carries the meaning, not only a color.
+  // Food-patch centres: --text rings (the ring carries the meaning, not a colour).
+  const centres = (replay.meta && replay.meta.patch_centers) || [];
+  if (Array.isArray(centres) && centres.length) {
+    ctx.strokeStyle = cssVar("--text");
+    ctx.lineWidth = Math.max(1.5, dpr * 1.5);
+    for (const c of centres) {
+      if (!Array.isArray(c) || c.length < 2) continue;
+      ctx.beginPath();
+      ctx.arc(X(c[0] + 0.5), Y(c[1] + 0.5), Math.max(kx, ky) * 0.42, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  // Predators: --text outline triangles (stroke only, no fill), so the shape carries
+  // the meaning and the critical status colour keeps its status-only meaning.
   const preds = (replay.arrays.predators[step] || []).filter((p) => p && p.length >= 2);
-  ctx.fillStyle = cssVar("--status-critical") || seriesColor(4);
+  ctx.strokeStyle = cssVar("--text");
+  ctx.lineWidth = Math.max(1.5, dpr * 1.5);
   const pr = Math.max(4 * dpr, cell * 0.42);
   for (const p of preds) {
     const x = X(p[0]);
@@ -173,7 +241,7 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
     ctx.lineTo(x - pr * 0.85, y + pr * 0.7);
     ctx.lineTo(x + pr * 0.85, y + pr * 0.7);
     ctx.closePath();
-    ctx.fill();
+    ctx.stroke();
   }
 
   // Agents: filled circles in per-agent (series slot) colors, scout ringed, direction tick last move.

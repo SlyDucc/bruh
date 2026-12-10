@@ -1,22 +1,35 @@
-// Wiring for the replay view (ADR 0008 section 6, slice 1): builds the editor host adapter
+// Wiring for the replay view (ADR 0008 section 6): builds the editor host adapter
 // from the replay view's internals, so mounting the editor in bindReplay is one call:
 //
 //   import { mountReplayEditor } from "./editor/mount.js";
 //   // inside bindReplay(detail), where els/ctx/pause/play/applyReplay are in scope:
 //   const editor = mountReplayEditor({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData });
 //
-// ctx is the object bindReplay returns ({replay, step, playing, selected, name}); els holds
-// the replay section elements. Branch results load through the same candidates the editor
-// tries by default, then switch the view via applyReplay (the branch recording payload has
-// the same {meta, arrays} shape as a replay payload).
+// ctx is the object bindReplay returns ({replay, step, playing, selected, name, branchId});
+// els holds the replay section elements (map, agentSel, seed, and editorHost when the
+// replay card provides one). The slice-1 editor mounts in els.editorHost (or wraps the
+// canvas when there is none), and the terrain tools (tools2.js) mount as a grouped
+// toolbar under the slice-1 rail in the same host, sharing the one map canvas: their
+// overlay sits in the slice-1 editor's map box (skipCanvasWrap) and picking a tool in
+// one editor parks the other in its pass-through tool (select / rules), so the two
+// overlays never fight over the pointer. The returned editor carries the terrain
+// tools as editor.slice2, and editor.destroy() tears both down.
+//
+// Branch results load through the same candidates the editor tries by default, then
+// switch the view via applyReplay(payload, id, id) (the branch recording payload has
+// the same {meta, arrays} shape as a replay payload). When the replay view loads a
+// plain (parent) replay through its own applyReplay, it clears ctx.branchId there so
+// the editors branch from that replay again instead of re-running the old branch.
 import { api } from "../../api.js";
 import { createEditor } from "./editor.js";
+import { createSlice2Tools } from "./tools2.js";
 
 export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData }) {
   const runName = (detail && detail.name) || "";
   const encRun = encodeURIComponent(runName);
   return {
     canvas: els.map,
+    container: els.editorHost || undefined,
     getReplay: () => ctx.replay,
     getStep: () => ctx.step,
     isPlaying: () => ctx.playing,
@@ -37,15 +50,17 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
       return Number.isInteger(fromMeta) ? fromMeta : 0;
     },
     getBranchId: () => (ctx.branchId || ""),
+    getBranchRecord: () => ctx.branchRecord || null,
+    getSavedMaps: () => ctx.savedMaps || [],
     loadData,
     loadBranchData: async (id) => {
       const paths = [
         `/api/runs/${encRun}/branches/${encodeURIComponent(id)}/data`,
         `/api/runs/${encRun}/replays/${encodeURIComponent(id)}/data`,
       ];
-      for (const p of paths) {
+      for (const pth of paths) {
         try {
-          const payload = await api(p);
+          const payload = await api(pth);
           if (payload && typeof payload === "object" && (payload.arrays || payload.data)) return payload;
         } catch (_) { /* try the next candidate */ }
       }
@@ -53,16 +68,46 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
     },
     applyReplay: (payload, id) => {
       ctx.branchId = id || "";
-      applyReplay(payload, id);
+      applyReplay(payload, id, id || undefined);
     },
     setStep,
   };
 }
 
 export function mountReplayEditor(internals) {
-  return createEditor(hostFromReplay(internals));
+  const { els, ctx } = internals;
+  const host = hostFromReplay(internals);
+  const editor = createEditor(host);
+  // Terrain tools share the map canvas and the host element: grouped under the
+  // slice-1 rail when the replay card provides editorHost, otherwise beside the
+  // editor root. skipCanvasWrap keeps their overlay inside the editor's map box.
+  const slice2 = createSlice2Tools({
+    ...host,
+    skipCanvasWrap: true,
+    onBranchCreated: async (result) => {
+      if (!result || !result.id) return;
+      const payload = await host.loadBranchData(result.id);
+      if (payload) host.applyReplay(payload, result.id);
+    },
+  });
+  // Park the terrain tools in their pass-through tool until the user picks one, so
+  // the slice-1 editor (select) and the replay map keep their pointer behaviour.
+  slice2.setTool("rules");
+  const hostEl = (els.editorHost) || (editor.element && editor.element.parentNode);
+  if (hostEl && typeof hostEl.addEventListener === "function") {
+    hostEl.addEventListener("click", (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest("button[data-tool]") : null;
+      if (!btn) return;
+      if (btn.classList.contains("editor2-tool")) editor.setTool("select");
+      else slice2.setTool("rules");
+    });
+  }
+  editor.slice2 = slice2;
+  const destroyEditor = editor.destroy;
+  editor.destroy = () => {
+    slice2.destroy();
+    destroyEditor();
+  };
+  void ctx;
+  return editor;
 }
-
-// Integration note: when the replay view loads a plain (parent) replay through its own
-// applyReplay, clear ctx.branchId there so the editor branches from that replay again
-// instead of re-running the old branch. The editor apply flow sets it (see above).
