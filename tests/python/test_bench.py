@@ -493,6 +493,54 @@ def test_oracle_causal_unlock_helpers() -> None:
     assert not bool(dead[0])
 
 
+def test_oracle_causal_hunt_bot_gating() -> None:
+    """Mail 085: causal hunt facts hold only bots a living agent sees in its vision; god holds every live bot."""
+    from types import SimpleNamespace
+
+    gate = _load_oracle_gate()
+    config = {
+        "CELL_SIZE": 8.0,
+        "MAP_SIZE": 32,
+        "TERRAIN_VIEW_RANGE": 4,
+        "VISION_RANGE": 2,
+        "SCOUT_VISION_RANGE": 0,
+        "HEAR_RANGE": 10.0,
+        "PREDATORS": 1,
+        "FOOD_PATCHES": 0,
+        "FOOD_CUES": False,
+    }
+    # Agents at cells (4, 4) and (24, 4). Bots: near (5, 4) seen by agent 0; hear-only (12, 4), 8 cells away
+    # (inside HEAR_RANGE 10, outside VISION_RANGE 2); far (16, 20), seen by nobody.
+    ws = SimpleNamespace(
+        agent_states=SimpleNamespace(
+            pos_x=jnp.array([4.5 * 8, 24.5 * 8], jnp.float32),
+            pos_y=jnp.array([4.5 * 8, 4.5 * 8], jnp.float32),
+            alive=jnp.array([True, True]),
+        ),
+        bot_states=SimpleNamespace(
+            pos_x=jnp.array([5.5 * 8, 12.5 * 8, 16.5 * 8], jnp.float32),
+            pos_y=jnp.array([4.5 * 8, 4.5 * 8, 20.5 * 8], jnp.float32),
+            energy=jnp.array([10.0, 10.0, 10.0], jnp.float32),
+        ),
+    )
+    seen = gate.bot_seen_by_agent(
+        ws.agent_states.pos_x,
+        ws.agent_states.pos_y,
+        ws.agent_states.alive,
+        ws.bot_states.pos_x,
+        ws.bot_states.pos_y,
+        config,
+    )
+    assert seen.shape == (2, 3) and bool(seen[0, 0])
+    assert not bool(seen[:, 1].any()) and not bool(seen[:, 2].any())
+    assert [bool(x) for x in gate._bot_fact_mask(ws, causal=False, config=config)] == [True, True, True]
+    assert [bool(x) for x in gate._bot_fact_mask(ws, causal=True, config=config)] == [True, False, False]
+    arena = SimpleNamespace(config=config)
+    bitten = jnp.zeros((2,), bool)
+    assert [bool(x) for x in gate._knower_mask(arena, ws, causal=False, bitten=bitten)] == [True, True]
+    assert [bool(x) for x in gate._knower_mask(arena, ws, causal=True, bitten=bitten)] == [True, False]
+
+
 def test_oracle_causal_taste_and_recruit_brain_gating() -> None:
     """No oracle steering before the causal unlock, steering after (taste polarity and recruit patch)."""
     from evolutionary_neural_networks.brains.actions import food_world_actions

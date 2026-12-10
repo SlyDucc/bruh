@@ -397,7 +397,9 @@ def sensory_range_rules(agent, config: dict) -> None:
     - `HEAR_RANGE` (H > 0): attenuates neighbour broadcast `self_message` and `message_other` delivery linearly
       to 0 at `H * CELL_SIZE`, and lets an agent detect the direction of an active call beyond `VISION_RANGE`.
     - `MUTE_MESSAGES`: every received message reads 0 (neighbour `self_message`, the neighbour-row and own-row
-      `other_message` copies, bot program columns, and the `message_other` act/delivery diff). shapes unchanged.
+      `other_message` copies, bot program columns from `3 + BOT_MEMORY_SIZE`, and the `message_other`
+      act/delivery diff). Bot memory columns (`3:3 + BOT_MEMORY_SIZE`) are not a message channel and stay.
+      Shapes unchanged.
     """
     import dataclasses
 
@@ -495,9 +497,10 @@ def sensory_range_rules(agent, config: dict) -> None:
             bots = bots.at[:, 1].set(jnp.where(b_seen, b_dx[b_idxs], 0.0))
             bots = bots.at[:, 2].set(jnp.where(b_seen, b_dy[b_idxs], 0.0))
             if mute:
-                # Bot columns 3+ (memory, then program) leak agent messages: JaxLife act writes message_other
-                # into the nearest bot's program. Zero them under MUTE (mail 075).
-                bots = bots.at[:, 3:].set(0.0)
+                # Bot program columns (from 3 + BOT_MEMORY_SIZE) leak agent messages: JaxLife act writes
+                # message_other into the nearest bot's program. Zero only those under MUTE (mails 075/085);
+                # columns 3:3 + BOT_MEMORY_SIZE are bot memory, not a message channel, and stay.
+                bots = bots.at[:, 3 + int(config.get("BOT_MEMORY_SIZE", 16)) :].set(0.0)
             # Keep infos synced so agent.act's hit targets the nearest active predator (0 damage to dead bots).
             eff_diffs = jnp.where(
                 b_active[:, None],
@@ -505,8 +508,6 @@ def sensory_range_rules(agent, config: dict) -> None:
                 jnp.full((n_bots, 2), 1e4, jnp.float32),
             )
             infos = {**infos, "bot_idxs": b_idxs, "bot_diffs": eff_diffs}
-        if mute and bots.shape[0] > 0 and bots.ndim == 2:
-            bots = bots.at[:, 3:].set(0.0)
         self_obs = obs.self
         if mute:
             # The own-observation copy of received messages is the other delivery path; zero it as well.
@@ -551,6 +552,15 @@ def audible_rules(agent, config: dict) -> None:
     The pulse is a world rule and charges no `MESSAGE_COST`; only the agent's own `action.message_other`
     pays that cost, in JaxLife's act cost and in the fast step alike.
     `eat_gain` here is after the cue-poison rule, so a poison bite (no real gain) makes no pulse.
+
+    Persistence (mail 085): there is no `MESSAGE_DECAY` constant in this code. Both steps keep
+    `tanh(old + delta)` each step, so with a silent brain (delta 0) a pulse decays only by repeated
+    tanh, `x -> tanh(x)`. A single eating pulse (brain delta 0: `tanh(1) ~ 0.76`) is still ~0.17 after
+    50 silent steps and ~0.06 after 400 steps, well above the `1e-3` message-detection threshold in
+    `sensory_range_rules`. A recent eater stays audible for tens of steps and, in a 400-step arena, for
+    the rest of the episode unless the brain emits negative channel-0 deltas that cancel it. The fast
+    step applies the pulse even without `GROW_SOCIAL` (message fields exist on every `AgentState`), so
+    fast and slow agree with social wiring on or off.
     """
     pulse = float(config.get("AUDIBLE_PULSE", 1.0))
     act = agent.act
@@ -1011,7 +1021,15 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
                 self_msg_delta = self_msg_delta.at[0].add(pulse_add)
         else:
             other_msg_delta = None
-            self_msg_delta = None
+            if audible_actions:
+                # No GROW_SOCIAL (mail 085 parity): the slow path always applies the audible pulse and the
+                # message fields exist without social wiring. Without social actions the brain delta is
+                # masked to 0, so a pulse-only delta matches the slow delta; step_fast applies it before
+                # the same tanh. Same conditions as the social branch: AUDIBLE on, alive, real eat gain.
+                pulse_add = jnp.where(alive & (real_eat > 1e-6), audible_pulse, 0.0)
+                self_msg_delta = jnp.zeros_like(action.self_message).at[0].add(pulse_add)
+            else:
+                self_msg_delta = None
 
         if hit_strength != 0.0:
             hit_v = action.hit
@@ -1105,6 +1123,9 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             )
             if mute_messages:
                 other_msg = jnp.zeros_like(other_msg)
+        elif audible_actions and sm_delta_k is not None:
+            self_msg = jnp.tanh(a.self_message.at[:k].add(sm_delta_k))
+            other_msg = a.other_message
         else:
             self_msg = a.self_message
             other_msg = a.other_message

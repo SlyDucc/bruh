@@ -765,20 +765,73 @@ def test_audible_actions_pulse_fast_slow_equal() -> None:
     )
 
 
+def test_audible_pulse_fast_slow_equal_without_social() -> None:
+    """Mail 085 parity: AUDIBLE on with GROW_SOCIAL off, the fast step pulses channel 0 like the slow step."""
+    from world.structs import AgentObservation  # JaxLife
+
+    from evolutionary_neural_networks.brains.actions import food_world_actions
+    from evolutionary_neural_networks.world.setup import build_world, fast_food_arena_step
+
+    config = _social_config(AUDIBLE_ACTIONS=True, GROW_SOCIAL=False)
+    world = build_world(
+        config,
+        food=True,
+        shares={"forager": 1.0},
+        allowed_actions=food_world_actions(config, allow_reproduce=False),
+    )
+    carry = world.agent.network.initialize_carry(jax.random.PRNGKey(0), (config["HSIZE"],))
+    tmpl = world.agent.network.init(jax.random.PRNGKey(0), carry, AgentObservation.dummy_obs(config))
+    genome = {"type": jnp.int32(0), "params": tmpl["params"]}
+    ws0 = world.initialize(jax.random.PRNGKey(0))
+    a = ws0.agent_states
+    alive = jnp.arange(16) < 2
+    px = a.pos_x.at[0].set(4.5 * 8).at[1].set(5.5 * 8)
+    py = a.pos_y.at[0].set(4.5 * 8).at[1].set(4.5 * 8)
+    a = a.replace(alive=alive, pos_x=px, pos_y=py, energy=jnp.where(alive, 32.0, 0.0))
+    terrain = ws0.terrain.replace(energy_amt=ws0.terrain.energy_amt.at[4, 4].set(32.0))
+    gp = jax.tree.map(lambda x: jnp.broadcast_to(x, (16, *jnp.shape(x))), genome)
+    ws_slow = ws0.replace(agent_states=a.replace(genome_params=gp), terrain=terrain, t=jnp.int32(ws0.t))
+    ws_fast = ws0.replace(agent_states=a.replace(genome_params=None), terrain=terrain, t=jnp.int32(ws0.t))
+    active = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, *jnp.shape(x))), genome)
+    step_fast = jax.jit(fast_food_arena_step(world, config, None))
+    for _ in range(2):
+        ws_slow, _ = world.step(ws_slow, None)
+        ws_fast, _ = step_fast(ws_fast, active)
+    np.testing.assert_allclose(
+        np.asarray(ws_slow.agent_states.self_message), np.asarray(ws_fast.agent_states.self_message), rtol=1e-5
+    )
+    np.testing.assert_allclose(
+        np.asarray(ws_slow.agent_states.energy), np.asarray(ws_fast.agent_states.energy), rtol=1e-5
+    )
+    expected = float(np.tanh(1.0 + float(np.tanh(1.0))))  # two eating steps, brain delta masked to 0
+    assert float(np.asarray(ws_slow.agent_states.self_message)[0, 0]) == pytest.approx(expected)
+
+
 def test_audible_pulse_is_additive_free_and_poison_makes_none() -> None:
     """Mails 075/078: pulse adds to the brain channel-0 delta, charges no MESSAGE_COST; poison makes none."""
     from types import SimpleNamespace
 
     import jax.numpy as jnp
+    from flax import struct
 
     from evolutionary_neural_networks.world.setup import audible_rules
+
+    # Flax struct fakes with real `.replace` semantics, matching the diff shape `act_audible` edits
+    # (mail 085: SimpleNamespace diffs have no `replace`, so this test always failed before).
+    @struct.dataclass
+    class _FakeAgents:
+        self_message: jnp.ndarray
+
+    @struct.dataclass
+    class _FakeDiff:
+        agent_states: _FakeAgents
 
     def wrapped_act(brain_ch0: float, eat_gain: float, alive: bool = True):
         agent = SimpleNamespace()
 
         def act(own_state, own_idx, world_state):
-            diff_agents = SimpleNamespace(self_message=jnp.zeros((2, 16), jnp.float32).at[1, 0].set(brain_ch0))
-            diff = SimpleNamespace(agent_states=diff_agents)
+            diff_agents = _FakeAgents(self_message=jnp.zeros((2, 16), jnp.float32).at[1, 0].set(brain_ch0))
+            diff = _FakeDiff(agent_states=diff_agents)
             return diff, {}, 0.0, None, 0.3, jnp.asarray(eat_gain, jnp.float32)
 
         agent.act = act
@@ -825,7 +878,7 @@ def test_mute_with_audible_on_still_delivers_zero_received() -> None:
 
 
 def test_mute_zeroes_bot_program_columns() -> None:
-    """Mail 075: under MUTE the bot program columns (3+) read 0; without mute they pass through."""
+    """Mails 075/085: under MUTE bot program columns (3+BOT_MEMORY_SIZE:) read 0; bot memory stays."""
 
     from evolutionary_neural_networks.brains.actions import food_world_actions
     from evolutionary_neural_networks.world.setup import build_world
@@ -858,9 +911,13 @@ def test_mute_zeroes_bot_program_columns() -> None:
         return np.asarray(obs.bots)
 
     muted = probe(True)
-    assert muted.shape[0] > 0 and np.all(muted[:, 3:] == 0)
+    assert muted.shape[0] > 0
+    memory_end = 3 + 16  # BOT_MEMORY_SIZE in jaxlife_config; program columns start here (mail 085)
+    assert np.all(muted[:, memory_end:] == 0)
+    np.testing.assert_allclose(muted[:, 3:memory_end], 0.3)  # bot memory is not a message channel
     live = probe(False)
     assert np.abs(live[:, 3:]).max() > 0  # control: program/memory columns visible without mute
+    assert np.abs(live[:, memory_end:]).max() > 0
 
 
 def test_audible_pulse_on_food_not_poison_integration() -> None:

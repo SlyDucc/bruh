@@ -271,13 +271,21 @@ If `memory-v1` or `cache-v1` stalls, diagnose with trace audits before adding ha
 
 ## G1 gate, as built
 
-The gate flags default to off. `MUTE_MESSAGES` zeroes received messages in the observation. It zeroes the caller message before the detection test. A muted caller outside vision gives no position. Under `MUTE_MESSAGES` the bot program columns also read zero. The slow predator path writes no `message_other` into a bot program.
+The gate flags default to off. `MUTE_MESSAGES` zeroes received messages in the observation. It zeroes the caller message before the detection test. A muted caller outside vision gives no position.
+
+Under `MUTE_MESSAGES` the bot program columns (from `3 + BOT_MEMORY_SIZE`) also read zero. Bot memory columns stay, because bot memory is not a message channel. The slow predator path writes no `message_other` into a bot program.
 
 Each run sets `AUDIBLE_ACTIONS` explicitly. It adds a fixed pulse to message channel 0 while an agent eats. The pulse adds to the brain's own channel-0 delta before the world applies `tanh`. It never overwrites the brain message, and the world `tanh` clips the channel to the (-1, 1) bounds. A brain keeps channel 0 for signalling and an eating brain makes the sound stronger.
 
 The pulse charges no `MESSAGE_COST`. Only the agent's own `message_other` pays that cost.
 
-A poison bite makes no pulse, because the gain after the cue rule is zero. The slow step and the fast step apply the same rule.
+A poison bite makes no pulse, because the gain after the cue rule is zero. The slow step and the fast step apply the same rule. That holds with `GROW_SOCIAL` off too, because the fast step applies the pulse outside its social branch and message fields exist without social wiring.
+
+The pulse decays slowly because there is no message-decay constant. Each step keeps `tanh(old + delta)`. A silent brain therefore leaves `x -> tanh(x)`.
+
+A pulse of `tanh(1)` (about three quarters) falls only to about a sixth after 50 silent steps. It falls to about a sixteenth after 400 steps. It stays over the one-thousandth detection threshold.
+
+A recent eater stays audible for tens of steps. In a 400-step arena it stays audible for the rest of the episode, unless the brain actively cancels channel 0.
 
 A test holds the two steps equal with each flag on and off. The parity test uses a messaging brain, not the forager.
 
@@ -291,7 +299,9 @@ At taste polarity -1 the oracle runs its forager core with the true cue guess. I
 
 It prints food and kills for two oracle arms, the mute arm, and the reactive arm. The god arm knows its fact from step 0. That fact beats any message, so the god arm never gates the verdict. `--oracle-delay` holds back even the god fact for some steps. The causal arm unlocks a fact only after a living agent could learn it. Receivers must sit inside `HEAR_RANGE` of such an agent.
 
-Taste polarity unlocks after a living agent takes its first bite, food or poison. A recruit patch unlocks after a living agent sees the patch. A patch jump resets the unlock. Memory, cache, and prey facts keep causal equal to god.
+Taste polarity unlocks after a living agent takes its first bite, food or poison. A recruit patch unlocks after a living agent sees the patch. A patch jump resets the unlock. Memory and cache facts keep causal equal to god.
+
+The prey fact does not. A bot becomes a causal fact only when a living agent sees it in its own vision. That follows the patch unlock pattern, with the scout radius for slot 0. Receivers still need a knower inside `HEAR_RANGE`. The god arm keeps every live bot.
 
 The causal arm gates the verdict. Communication arenas need 1.5 times mute. Cognitive arenas need 1.8 times reactive.
 

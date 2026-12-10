@@ -15,7 +15,8 @@ Arms (same seeds for every arm):
 - `oracle-causal`: the same facts, unlocked only when a living agent could have learned them, and only
   for receivers inside `HEAR_RANGE` of such an agent (mail 078): polarity after a living agent's first
   bite (food or poison), patch position after a living agent sees the patch in its own vision (recomputed
-  each step, so it resets when the patch jumps), and causal == god for memory/cache and the prey fact.
+  each step, so it resets when the patch jumps), the prey fact only for bots a living agent sees in its own
+  vision (mail 085; the god arm keeps every live bot), and causal == god for memory/cache.
 - `forager-mute`: reactive `ForagerBrain` agents with `MUTE_MESSAGES` on (received messages read 0, shapes unchanged).
 - `forager-reactive`: reactive `ForagerBrain` agents with messages on (the baseline).
 
@@ -26,9 +27,10 @@ cognitive arenas at >= 1.8x reactive; nut/hunt pass when solo kills == 0 and the
 gets kills while uncoordinated gets none (or at most 2/3 of them). Small seed counts print the same lines;
 nothing here is a pass claim about the full 32-seed gate.
 
-The oracle arms run one jitted `lax.scan` per seed: the privileged facts are computed from the world
-state inside the traced step, written to the policy object for that step, and cleared after it (mail 075).
-The other arms use the same slow stepping, jitted, so food and kills stay comparable. `--oracle-delay D`
+Each arm builds its jitted `lax.scan` episode once and reuses it for every seed (the seed key is the
+argument; mail 085): the privileged facts are computed from the world state inside the traced step, written
+to the policy object for that step, and cleared after it (mail 075). The other arms use the same slow
+stepping in a jitted scan, so food and kills stay comparable. `--oracle-delay D`
 holds even the god fact back for the first D steps.
 """
 
@@ -80,6 +82,41 @@ def patch_seen_mask(pos_x, pos_y, alive, centres_cells, config: dict):
     return jnp.asarray(alive, bool) & seen
 
 
+def bot_seen_by_agent(pos_x, pos_y, alive, bot_pos_x, bot_pos_y, config: dict):
+    """Living agents that see each bot inside their own vision (Chebyshev cells), shape (N, B).
+
+    Mirrors `patch_seen_mask` (the mail 085 hunt unlock): slot 0 uses `SCOUT_VISION_RANGE` when set, everyone
+    else `VISION_RANGE`, or the full terrain view when `VISION_RANGE` is 0. Bot positions are world pixels
+    and are floored to cells. Delivery to a receiver still goes through `HEAR_RANGE` in
+    `OracleBrain._near_knower`, exactly as for patches.
+    """
+    cell = float(config["CELL_SIZE"])
+    size = int(config["MAP_SIZE"])
+    half = 0.5 * size
+    gx = (jnp.floor(jnp.asarray(pos_x, jnp.float32) / cell).astype(jnp.int32)) % size
+    gy = (jnp.floor(jnp.asarray(pos_y, jnp.float32) / cell).astype(jnp.int32)) % size
+    bx = (jnp.floor(jnp.asarray(bot_pos_x, jnp.float32) / cell).astype(jnp.int32)) % size
+    by = (jnp.floor(jnp.asarray(bot_pos_y, jnp.float32) / cell).astype(jnp.int32)) % size
+    base = int(config.get("VISION_RANGE", 0)) or int(config["TERRAIN_VIEW_RANGE"])
+    scout = int(config.get("SCOUT_VISION_RANGE", 0))
+    vis = jnp.where(jnp.arange(gx.shape[0]) == 0, scout if scout > 0 else base, base)
+    dx = (bx[None, :] - gx[:, None] + half) % size - half
+    dy = (by[None, :] - gy[:, None] + half) % size - half
+    seen = (jnp.abs(dx) <= vis[:, None]) & (jnp.abs(dy) <= vis[:, None])
+    return jnp.asarray(alive, bool)[:, None] & seen
+
+
+def _bot_fact_mask(ws, causal: bool, config: dict):
+    """Which bots the oracle may know: god = every live bot; causal = live and seen in a living vision."""
+    bots = ws.bot_states
+    live = jnp.asarray(bots.energy) > 1e-3
+    if not causal:
+        return live
+    a = ws.agent_states
+    seen = bot_seen_by_agent(a.pos_x, a.pos_y, a.alive, bots.pos_x, bots.pos_y, config)
+    return live & jnp.any(seen, axis=0)
+
+
 def _knower_mask(arena: Arena, ws, causal: bool, bitten):
     """Which living agents could have taught the privileged fact at this state (mail 078 unlock rules)."""
     config = arena.config
@@ -87,11 +124,25 @@ def _knower_mask(arena: Arena, ws, causal: bool, bitten):
     if not causal:
         return alive
     if config.get("FOOD_CUES"):
-        return alive & jnp.asarray(bitten, bool)
-    if int(config.get("FOOD_PATCHES", 0)) > 0:
+        mask = alive & jnp.asarray(bitten, bool)
+        unlocked = True
+    elif int(config.get("FOOD_PATCHES", 0)) > 0:
         centres = RandomFood(config).centers(ws.base_terrain)
-        return patch_seen_mask(ws.agent_states.pos_x, ws.agent_states.pos_y, alive, centres, config)
-    return alive  # memory/cache/prey: causal == god (the agent sees the cue, season, or prey itself)
+        mask = patch_seen_mask(ws.agent_states.pos_x, ws.agent_states.pos_y, alive, centres, config)
+        unlocked = True
+    else:
+        mask = alive
+        unlocked = False
+    if int(config.get("PREDATORS", 0)) > 0:
+        # Hunt/nut (mail 085): agents who see a live bot in their own vision also teach the prey fact. With
+        # no cue/patch unlock they are the only knowers; otherwise they join the knowers above (the brain
+        # shares one knower mask across facts, and `_bot_fact_mask` gates each bot itself).
+        bots = ws.bot_states
+        seen = bot_seen_by_agent(ws.agent_states.pos_x, ws.agent_states.pos_y, alive, bots.pos_x, bots.pos_y, config)
+        live = (jnp.asarray(bots.energy) > 1e-3)[None, :]
+        bot_knower = alive & jnp.any(seen & live, axis=1)
+        mask = (mask | bot_knower) if unlocked else bot_knower
+    return mask
 
 
 def _bite_mask(ws_start, ws_end, config: dict):
@@ -105,13 +156,31 @@ def _bite_mask(ws_start, ws_end, config: dict):
     return jnp.asarray(a0.alive, bool) & ate & held_item
 
 
-def _run_oracle_episode(arena: Arena, brain_name: str, seed: int, *, causal: bool, oracle_delay: int):
-    """One jitted oracle episode: facts computed inside the scan from the world state, cleared each step."""
-    config = arena.config
+def _episode_init(arena: Arena, brain_name: str, key):
+    """Initial arena world state for a traced episode (alive slots 0..k-1, cloned genomes, int32 t)."""
     world = arena.world
     template = arena.template(jax.random.PRNGKey(0))
     genome = arena.genome(brain_name, template)
     k = arena.num_alive
+    ws = world.initialize(key)
+    a = ws.agent_states
+    n = a.alive.shape[0]
+    alive = jnp.arange(n) < k
+    idx = jnp.minimum(jnp.arange(n), k - 1)
+    gp = jax.tree.map(lambda x: x[idx], jax.tree.map(lambda x: jnp.broadcast_to(x, (k, *jnp.shape(x))), genome))
+    a = a.replace(alive=alive, energy=jnp.where(alive, config_energy(arena), 0.0), genome_params=gp)
+    ws = ws.replace(agent_states=a, t=jnp.asarray(ws.t, jnp.int32))
+    return ws, k, n
+
+
+def _make_oracle_jit(arena: Arena, brain_name: str, *, causal: bool, oracle_delay: int):
+    """Builds the jitted oracle episode once for an arm/config; the seed key is its only argument (mail 085).
+
+    Rebuilding `jax.jit(episode)` per seed recompiled the whole scan (~40 s a seed). Reusing one jitted
+    function across seeds keeps per-seed trajectories identical: the key is passed in, never captured.
+    """
+    config = arena.config
+    world = arena.world
     brain = world.agent.network.brains.get("oracle")
     has_patches = int(config.get("FOOD_PATCHES", 0)) > 0
     has_cues = bool(config.get("FOOD_CUES"))
@@ -120,14 +189,7 @@ def _run_oracle_episode(arena: Arena, brain_name: str, seed: int, *, causal: boo
     food_map = RandomFood(config) if has_patches else None
 
     def episode(key):
-        ws = world.initialize(key)
-        a = ws.agent_states
-        n = a.alive.shape[0]
-        alive = jnp.arange(n) < k
-        idx = jnp.minimum(jnp.arange(n), k - 1)
-        gp = jax.tree.map(lambda x: x[idx], jax.tree.map(lambda x: jnp.broadcast_to(x, (k, *jnp.shape(x))), genome))
-        a = a.replace(alive=alive, energy=jnp.where(alive, config_energy(arena), 0.0), genome_params=gp)
-        ws = ws.replace(agent_states=a, t=jnp.asarray(ws.t, jnp.int32))
+        ws, k, n = _episode_init(arena, brain_name, key)
         bitten0 = jnp.zeros((n,), bool)
 
         def body(carry, _):
@@ -142,7 +204,7 @@ def _run_oracle_episode(arena: Arena, brain_name: str, seed: int, *, causal: boo
             if has_bots:
                 bots = ws.bot_states
                 brain.privileged_bot = jnp.stack([bots.pos_x, bots.pos_y], axis=-1)
-                brain.privileged_bot_mask = jnp.asarray(bots.energy) > 1e-3
+                brain.privileged_bot_mask = _bot_fact_mask(ws, causal, config)
             brain.privileged_knowers = pos
             brain.privileged_knower_mask = _knower_mask(arena, ws, causal, bitten) & (t >= oracle_delay)
             ws2, metrics = world.step(ws, None)
@@ -155,8 +217,37 @@ def _run_oracle_episode(arena: Arena, brain_name: str, seed: int, *, causal: boo
         _, (foods, kills) = jax.lax.scan(body, (ws, bitten0, jnp.int32(0)), None, arena.steps)
         return foods.sum(), kills.sum()
 
+    return jax.jit(episode), brain
+
+
+def _make_plain_jit(arena: Arena, brain_name: str):
+    """Builds the jitted non-oracle episode once: a `lax.scan` over `world.step` (mail 085).
+
+    The old per-seed Python loop launched one jitted step per step (400 launches a seed); the scan keeps
+    the same step, keys, and per-step food/kills, with only the summation moved inside JAX.
+    """
+    world = arena.world
+
+    def episode(key):
+        ws, k, _n = _episode_init(arena, brain_name, key)
+
+        def body(ws, _):
+            ws2, metrics = world.step(ws, None)
+            food = jnp.asarray(metrics["eat_gain"])[:k].sum()
+            kills = jnp.asarray(metrics["pred_kills"]).sum() if "pred_kills" in metrics else jnp.zeros((), jnp.float32)
+            return ws2, (food, kills)
+
+        _, (foods, kills) = jax.lax.scan(body, ws, None, arena.steps)
+        return foods.sum(), kills.sum()
+
+    return jax.jit(episode)
+
+
+def _run_oracle_episode(arena: Arena, brain_name: str, seed: int, *, causal: bool, oracle_delay: int):
+    """One oracle seed through a freshly built jit (kept for callers that run a single seed)."""
+    episode, brain = _make_oracle_jit(arena, brain_name, causal=causal, oracle_delay=oracle_delay)
     try:
-        return tuple(float(x) for x in jax.jit(episode)(jax.random.PRNGKey(SEED_OFFSET + seed)))
+        return tuple(float(x) for x in episode(jax.random.PRNGKey(SEED_OFFSET + seed)))
     finally:
         if brain is not None:
             brain.clear_privileged()
@@ -171,45 +262,27 @@ def run_arm(
     causal: bool = False,
     oracle_delay: int = 0,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Runs one arm (a clone group of `brain`). Returns (food, kills) per seed."""
-    if oracle:
-        food_total = np.zeros(len(seeds))
-        kills_total = np.zeros(len(seeds))
-        for si, seed in enumerate(seeds):
-            food_total[si], kills_total[si] = _run_oracle_episode(
-                arena, brain, seed, causal=causal, oracle_delay=oracle_delay
-            )
-        return food_total, kills_total
-    template = arena.template(jax.random.PRNGKey(0))
-    genome = arena.genome(brain, template)
-    world = arena.world
-    step_jit = jax.jit(world.step)
+    """Runs one arm (a clone group of `brain`). Returns (food, kills) per seed.
+
+    The episode jit is built once per arm/config and reused for every seed (mail 085): the seed key is
+    passed as the argument, so each seed keeps the exact key (and trajectory) the per-seed jits produced.
+    """
     food_total = np.zeros(len(seeds))
     kills_total = np.zeros(len(seeds))
+    if oracle:
+        episode, oracle_brain = _make_oracle_jit(arena, brain, causal=causal, oracle_delay=oracle_delay)
+        try:
+            for si, seed in enumerate(seeds):
+                food_total[si], kills_total[si] = tuple(
+                    float(x) for x in episode(jax.random.PRNGKey(SEED_OFFSET + seed))
+                )
+        finally:
+            if oracle_brain is not None:
+                oracle_brain.clear_privileged()
+        return food_total, kills_total
+    episode = _make_plain_jit(arena, brain)
     for si, seed in enumerate(seeds):
-        ws = world.initialize(jax.random.PRNGKey(SEED_OFFSET + seed))
-        a = ws.agent_states
-        n = a.alive.shape[0]
-        k = arena.num_alive
-        alive = np.arange(n) < k
-        idx = np.minimum(np.arange(n), k - 1)
-        gp = jax.tree.map(
-            lambda x, idx=idx: x[idx],
-            jax.tree.map(lambda x, k=k: jnp.broadcast_to(x, (k, *jnp.shape(x))), genome),
-        )
-        a = a.replace(
-            alive=jnp.asarray(alive),
-            energy=jnp.where(jnp.asarray(alive), config_energy(arena), 0.0),
-            genome_params=gp,
-        )
-        ws = ws.replace(agent_states=a, t=jnp.asarray(ws.t, jnp.int32))
-        food = kills = 0.0
-        for _ in range(arena.steps):
-            ws, metrics = step_jit(ws, None)
-            food += float(np.asarray(metrics["eat_gain"])[:k].sum())
-            if "pred_kills" in metrics:
-                kills += float(np.asarray(metrics["pred_kills"]).sum())
-        food_total[si], kills_total[si] = food, kills
+        food_total[si], kills_total[si] = tuple(float(x) for x in episode(jax.random.PRNGKey(SEED_OFFSET + seed)))
     return food_total, kills_total
 
 
