@@ -138,25 +138,31 @@ class EsKind(RunKind):
         """The random baseline food of the run's benchmark, from the last "val random <num>" in es.log.
 
         The benchmark definition is outside the dashboard, so the printed line is what the server
-        can read without importing the benchmark code. Cached by the log file's stat.
+        can read without importing the benchmark code. Cached by the log file's stat. Some launches
+        write the log beside the run folder (runs/<name>.es.log) instead of inside it, so the inside
+        file is checked first, then that sibling file.
         """
-        try:
-            st = (d / "es.log").stat()
-        except OSError:
-            return None
-        key = (st.st_mtime_ns, st.st_size)
-        with self.ctx.lock:
-            hit = self._random_cache.get(d.name)
-        if hit and hit[0] == key:
-            return hit[1]
-        try:
-            hits = _RANDOM_FOOD.findall((d / "es.log").read_text(errors="replace"))
-        except OSError:
-            return None
-        value = float(hits[-1]) if hits else None
-        with self.ctx.lock:
-            self._random_cache[d.name] = (key, value)
-        return value
+        for path in (d / "es.log", d.parent / f"{d.name}.es.log"):
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            key = (str(path), st.st_mtime_ns, st.st_size)
+            with self.ctx.lock:
+                hit = self._random_cache.get(d.name)
+            if hit and hit[0] == key:
+                value = hit[1]
+            else:
+                try:
+                    hits = _RANDOM_FOOD.findall(path.read_text(errors="replace"))
+                except OSError:
+                    continue
+                value = float(hits[-1]) if hits else None
+                with self.ctx.lock:
+                    self._random_cache[d.name] = (key, value)
+            if value is not None:
+                return value
+        return None
 
     def detail(self, d: pathlib.Path) -> dict:
         return {"ablation": _ablation(d), "random_food": self._random_food(d)}

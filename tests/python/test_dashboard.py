@@ -423,6 +423,16 @@ def test_es_detail_ablation_and_random_food(project) -> None:
     (d / "ablate-social.json").write_text("{not json")
     assert runs.detail("es-abl")["ablation"] is None
 
+    # Sibling log: runs/<name>.es.log beside the run folder, not only inside it.
+    sib = _write_es_run(project, "es-sib", 2, [{"generation": 0, "fitness_max": 1.0, "sec": 1.0}])
+    assert runs.detail("es-sib")["random_food"] is None
+    (project / "runs" / "es-sib.es.log").write_text("gen 1 val random 50.0, forager 441.3\n")
+    assert runs.detail("es-sib")["random_food"] == 50.0
+    assert "val random 50.0" in runs.log("es-sib")
+    # Inside wins when both files carry a val random line.
+    (sib / "es.log").write_text("gen 1 val random 11.5\n")
+    assert runs.detail("es-sib")["random_food"] == 11.5
+
 
 def test_summary_tiles_review_fixes(project) -> None:
     # The JavaScript has no test runner here, so pin the review fixes as text checks on the sources.
@@ -448,6 +458,9 @@ def test_summary_tiles_review_fixes(project) -> None:
     # 3: value/unit split, no wrapping values, compact step counts.
     assert "tile-unit" in tiles and ".tile-unit" in css
     assert "white-space: nowrap" in css and "text-overflow: ellipsis" in css
+    # Long values (the social-effect drops) wrap in full instead of truncating at desktop width.
+    assert "tile-long" in tiles and "valueText.length > 18" in tiles
+    assert ".tile-value.tile-long" in css and "white-space: normal" in css and "text-overflow: clip" in css
     assert "fmtCompact" in es and "fmtCompact" in train and '"synapses"' in es
     # 4: the tile row aligns with the cards around it.
     assert "padding: 0 var(--space-4)" in css
