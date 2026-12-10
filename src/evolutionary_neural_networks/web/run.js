@@ -5,9 +5,11 @@ import { state, stopPolling } from "./state.js";
 import { renderSidebar } from "./sidebar.js";
 import { showViewer } from "./viewer.js";
 import { kindOf } from "./kinds/index.js";
+import { destroyCharts } from "./charts.js";
 
 export async function openRun(name) {
   stopPolling();
+  destroyCharts();
   state.view = { kind: "run", name, rows: [], lastStep: -1 };
   renderSidebar();
   $("#main").innerHTML = `<div class="empty">Loading ${esc(name)}…</div>`;
