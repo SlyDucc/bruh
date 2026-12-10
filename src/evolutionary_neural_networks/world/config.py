@@ -193,6 +193,9 @@ FOOD_DEFAULTS = {
     "HIT_MAX": 0.0,  # > 0: caps every brain's hit action at this value (0 = no cap, only hit >= 0 with bots)
     "PRED_BEHAVIOR": "hunt",  # "hunt": stalk and bite; "flee": prey that runs away, no bite; "static": tough food
     "PRED_CARCASS_FOOD": 0.0,  # physical food energy dropped on terrain when a predator dies (0 = off)
+    # > 0 (static nuts only): each step a nut drops this much food per HP of NET health loss (after the regen) out of
+    # its own carcass, so total food per nut stays PRED_CARCASS_FOOD; a solo hitter that cannot out-hit the regen gets 0
+    "PRED_CHIP_FOOD_PER_HP": 0.0,
 }
 
 # A water cell has this terrain move_cost (land has 1), so every brain sees water in the move-cost field of its view.

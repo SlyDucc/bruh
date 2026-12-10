@@ -193,7 +193,9 @@ def test_flee_prey_under_an_agent_still_moves() -> None:
     assert moved == pytest.approx(float(ar.config["PRED_SPEED"]), abs=1e-3)
 
 
-@pytest.mark.parametrize(("benchmark", "n", "steps"), [("hunt-v1", 3, 8), ("nut-v1", 2, 24)])
+@pytest.mark.parametrize(
+    ("benchmark", "n", "steps"), [("hunt-v1", 3, 8), ("nut-v1", 2, 24), ("nut-v2-pair-chip", 2, 20)]
+)
 def test_fast_step_matches_world_step_through_a_kill(benchmark: str, n: int, steps: int) -> None:
     """Hits, the kill, the carcass drop, and the respawn timer: the fast step and `World.step` give the same state."""
     ar = _arena(benchmark, num_alive=n)
@@ -245,3 +247,88 @@ def test_v2_arenas_are_scarce_and_keep_the_group_rule() -> None:
     assert BENCHMARKS["nut-v2"]["PRED_REGEN"] >= one_hit  # 1 agent never cracks a nut
     assert BENCHMARKS["hunt-v2"]["PRED_REGEN"] >= 2 * one_hit  # 1 or 2 agents never kill a prey
     assert BENCHMARKS["nut-v2-pair"]["ARENA_NUM_ALIVE"] == 2 and BENCHMARKS["nut-v2-ctrl"]["ARENA_NUM_ALIVE"] == 1
+
+
+def _hit_bot0(ar: Arena, ws, damage: float):
+    """One physics step with `damage` taken off bot 0 first (what the agents' hits do), as `World.step` orders it."""
+    b = ws.bot_states
+    ws = ws.replace(bot_states=b.replace(energy=b.energy.at[0].add(-damage)))
+    return ar.world.bot_update(ws, {})
+
+
+def _chip_world():
+    ar = _arena("nut-v2-pair-chip")
+    ws = _start(ar)
+    return ar, ws.replace(terrain=ws.terrain.replace(energy_amt=jnp.zeros_like(ws.terrain.energy_amt)))
+
+
+def test_chip_flag_off_is_bit_identical(monkeypatch) -> None:
+    base = dict(BENCHMARKS["nut-v2-pair"])
+    runs = []
+    for extra in ({}, {"PRED_CHIP_FOOD_PER_HP": 0.0}):
+        monkeypatch.setitem(BENCHMARKS, "nut-chip-off-test", {**base, **extra})
+        config = food_world_config(num_agents=16, map_size=32)
+        ar = Arena(config, ("hunter",), steps=30, benchmark="nut-chip-off-test")
+        ws = _stack_on_bot0(_start(ar, energy=float(ar.config["INITIAL_ENERGY"])), [1.0, 2.0])
+        runs.append(_rollout(ar, ws, 30)[0])
+    for x, y in zip(jax.tree.leaves(runs[0]), jax.tree.leaves(runs[1]), strict=True):
+        assert np.array_equal(np.asarray(x), np.asarray(y))
+
+
+def test_chip_solo_hitter_drops_no_chips_and_cracks_nothing() -> None:
+    ar = _arena("nut-v2-chip-ctrl", num_alive=1)
+    ws = _stack_on_bot0(_start(ar, energy=float(ar.config["INITIAL_ENERGY"])), [0.0])
+    ws = ws.replace(terrain=ws.terrain.replace(energy_amt=jnp.zeros_like(ws.terrain.energy_amt)))
+    group = _group(ar)
+    for _ in range(40):  # the hunter hits only with an ally in view, so this also runs the arena path
+        ws, _ = ar._step_fast(ws, group)
+        assert float(ws.bot_states.memory[0, 0]) == 0.0 and float(ws.bot_states.memory[0, 5]) == 0.0
+    # The physics alone: a hit at full strength (6.94) against a regen of 7 leaves no net loss.
+    ar, ws = _chip_world()
+    for _ in range(40):
+        metrics: dict = {}
+        b = ws.bot_states
+        ws = ws.replace(bot_states=b.replace(energy=b.energy.at[0].add(-HIT_AT_ZERO)))
+        ws = ar.world.bot_update(ws, metrics)
+        assert float(metrics["pred_chip_food"]) == 0.0 and float(metrics["pred_kills"]) == 0.0
+    assert float(ws.terrain.energy_amt.sum()) == 0.0
+
+
+def test_chip_pair_conserves_the_carcass() -> None:
+    ar, ws = _chip_world()
+    carcass = float(ar.config["PRED_CARCASS_FOOD"])
+    kills = chip_steps = 0
+    for _ in range(14):
+        timer = float(ws.bot_states.memory[0, 0])
+        metrics: dict = {}
+        b = ws.bot_states
+        ws = ws.replace(bot_states=b.replace(energy=b.energy.at[0].add(-2 * HIT_AT_ZERO)))
+        ws = ar.world.bot_update(ws, metrics)
+        kills += int(timer <= 1e-6 and float(ws.bot_states.memory[0, 0]) >= 0.99)
+        chip_steps += int(float(metrics["pred_chip_food"]) > 0.0)
+        assert float(ws.bot_states.memory.min()) >= -1.0 and float(ws.bot_states.memory.max()) <= 1.0
+        if kills:
+            break
+    assert kills == 1 and chip_steps >= 8
+    assert float(ws.terrain.energy_amt.sum()) == pytest.approx(carcass, rel=1e-5)
+    assert float(ws.terrain.energy_amt.max()) <= float(ar.config["FOOD_MAX_PER_CELL"])
+
+
+def test_chip_slots_start_full_and_reset_on_respawn() -> None:
+    ar, ws = _chip_world()
+    mem = np.asarray(ws.bot_states.memory)
+    assert np.all(mem[:, 4] == 1.0) and np.all(mem[:, 5] == 0.0)
+    for _ in range(int(ar.config["PRED_RESPAWN_STEPS"]) + 12):
+        dead = float(ws.bot_states.memory[0, 0]) > 1e-6
+        ws = _hit_bot0(ar, ws, 0.0 if dead else 2 * HIT_AT_ZERO)
+        assert -1.0 <= float(ws.bot_states.memory.min()) and float(ws.bot_states.memory.max()) <= 1.0
+    mem = np.asarray(ws.bot_states.memory[0])  # the nut respawned at full health with no chips paid, then lost health
+    assert mem[0] == 0.0 or mem[0] < 1.0
+    assert mem[4] <= 1.0 and mem[5] <= 1.0
+
+
+def test_chip_needs_a_static_nut_with_a_carcass(monkeypatch) -> None:
+    for bad in ({"PRED_BEHAVIOR": "hunt"}, {"PRED_CARCASS_FOOD": 0.0}, {"PRED_CHIP_FOOD_PER_HP": -1.0}):
+        monkeypatch.setitem(BENCHMARKS, "nut-chip-bad-test", {**BENCHMARKS["nut-v2-pair-chip"], **bad})
+        with pytest.raises(ValueError):
+            Arena(food_world_config(num_agents=16, map_size=32), ("hunter",), steps=5, benchmark="nut-chip-bad-test")

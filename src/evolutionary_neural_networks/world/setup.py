@@ -627,6 +627,12 @@ def predator_bot_rules(world, config: dict) -> None:
     living agent within `PRED_SIGHT_RANGE`, wanders otherwise, never bites), or "static" (tough food: never moves and
     never bites; agents crack it with `hit`, and `PRED_REGEN` closes it again). Health, death, carcass food, and
     respawn work the same in every mode. No mode adds a random draw, so the draws stay the same as in "hunt".
+
+    `PRED_CHIP_FOOD_PER_HP` > 0 (static only) makes a nut drop "chips" of food out of its own carcass: each step it
+    drops `PRED_CHIP_FOOD_PER_HP` x its net health loss over the step (health at the step start minus health after the
+    hits and the regen), capped by the carcass left. The kill drops the rest, so the nut never yields more than
+    `PRED_CARCASS_FOOD`. A hitter alone never out-hits the regen, so its net loss and its chips are 0. Memory slot 4
+    keeps the health at the step start / `PRED_INITIAL_ENERGY` and slot 5 the chips paid / `PRED_CARCASS_FOOD`.
     """
     behavior = str(config.get("PRED_BEHAVIOR", "hunt"))
     if behavior not in ("hunt", "flee", "static"):
@@ -652,6 +658,9 @@ def predator_bot_rules(world, config: dict) -> None:
     respawn_steps = float(config.get("PRED_RESPAWN_STEPS", 120))
     min_spawn_px = float(config.get("PRED_SPAWN_MIN_DIST", 8.0)) * cell
     carcass_food = float(config.get("PRED_CARCASS_FOOD", 0.0))
+    chip_per_hp = float(config.get("PRED_CHIP_FOOD_PER_HP", 0.0))
+    if chip_per_hp < 0.0 or (chip_per_hp > 0.0 and (behavior != "static" or carcass_food <= 0.0)):
+        raise ValueError("PRED_CHIP_FOOD_PER_HP > 0 needs PRED_BEHAVIOR 'static' and PRED_CARCASS_FOOD > 0")
     map_size = int(config["MAP_SIZE"])
     max_cell = float(config.get("FOOD_MAX_PER_CELL", 128.0))
     init_prey_slots = min(int(config.get("ARENA_NUM_ALIVE", config["NUM_AGENTS"])), int(config["NUM_AGENTS"]))
@@ -681,6 +690,8 @@ def predator_bot_rules(world, config: dict) -> None:
         px, py, hx, hy = _pick_safe_pos(k_spawn, a.pos_x, a.pos_y, prey_mask)
         mem = jnp.zeros_like(ws.bot_states.memory)
         mem = mem.at[:, 0].set(0.0).at[:, 2].set(hx).at[:, 3].set(hy)
+        if chip_per_hp > 0.0:
+            mem = mem.at[:, 4].set(1.0).at[:, 5].set(0.0)  # full health at the step start, no chips paid
         bots = ws.bot_states.replace(
             alive=jnp.ones((n_pred,), dtype=bool),
             energy=jnp.full((n_pred,), init_e, jnp.float32),
@@ -752,6 +763,15 @@ def predator_bot_rules(world, config: dict) -> None:
         regened = jnp.minimum(init_e, b.energy + regen)
         energy = jnp.where(respawn_now, init_e, jnp.where(active_now, regened, 0.0))
         mem = b.memory.at[:, 0].set(new_timer).at[:, 2].set(out_hx).at[:, 3].set(out_hy)
+        if chip_per_hp > 0.0:
+            # Net loss over the step: health at the start minus health after the hits and the regen (a kill loses all).
+            hp_start = b.memory[:, 4] * init_e
+            loss = jnp.where(killed, hp_start, jnp.where(active_now, jnp.maximum(hp_start - regened, 0.0), 0.0))
+            paid = b.memory[:, 5] * carcass_food
+            chip = jnp.clip(chip_per_hp * loss, 0.0, jnp.maximum(carcass_food - paid, 0.0))
+            paid_new = paid + chip
+            mem = mem.at[:, 4].set(jnp.where(respawn_now, 1.0, jnp.where(active_now, regened / init_e, 0.0)))
+            mem = mem.at[:, 5].set(jnp.where(respawn_now, 0.0, paid_new / carcass_food))
         bots_new = b.replace(alive=active_now | respawn_now, energy=energy, pos_x=pos_x, pos_y=pos_y, memory=mem)
 
         # Apply physical bite damage from active, non-retreating predators within attack range.
@@ -765,8 +785,15 @@ def predator_bot_rules(world, config: dict) -> None:
             # Physical carcass drop on predator death: 5-cell plus pattern (25% center, 18.75% each cardinal).
             bx = jnp.floor(b.pos_x / cell).astype(jnp.int32) % map_size
             by = jnp.floor(b.pos_y / cell).astype(jnp.int32) % map_size
-            amt = jnp.where(killed, carcass_food, 0.0)
-            t_e = world_state.terrain.energy_amt.at[bx, by].add(0.25 * amt)
+            t_e = world_state.terrain.energy_amt
+            if chip_per_hp > 0.0:
+                # The chip lands on the nut's own cell, and the kill drops what the chips left of the carcass.
+                # A cell clamp (FOOD_MAX_PER_CELL) loses the excess, as it does for the carcass.
+                t_e = t_e.at[bx, by].add(chip)
+                amt = jnp.where(killed, carcass_food - paid_new, 0.0)
+            else:
+                amt = jnp.where(killed, carcass_food, 0.0)
+            t_e = t_e.at[bx, by].add(0.25 * amt)
             for ox, oy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 t_e = t_e.at[(bx + ox) % map_size, (by + oy) % map_size].add(0.1875 * amt)
             terrain_new = world_state.terrain.replace(energy_amt=jnp.minimum(t_e, max_cell))
@@ -776,6 +803,8 @@ def predator_bot_rules(world, config: dict) -> None:
         metrics["pred_active"] = (active_now | respawn_now).sum()
         metrics["pred_kills"] = killed.sum()
         metrics["pred_damage"] = dmg_per_agent.sum()
+        if chip_per_hp > 0.0:
+            metrics["pred_chip_food"] = chip.sum()
         return world_state.replace(agent_states=agents_new, bot_states=bots_new, terrain=terrain_new, rng=rng)
 
     world.initialize = init_with_predators

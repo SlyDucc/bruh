@@ -364,6 +364,14 @@ BENCHMARKS["nut-v2"] = {**BENCHMARKS["nut-v1"], **_SCARCE_HUNT, "PRED_INITIAL_EN
 BENCHMARKS["nut-v2-pair"] = {**BENCHMARKS["nut-v2"], "ARENA_NUM_ALIVE": 2}
 BENCHMARKS["nut-v2-ctrl"] = {**BENCHMARKS["nut-v2"], "ARENA_NUM_ALIVE": 1}
 
+# Chips (valley test): the Stag Hunt has no reward before the crack, so a nut drops a chip of food of
+# PRED_CHIP_FOOD_PER_HP x its NET health loss each step, out of its own carcass (never more than 384 per nut).
+# Solo: 1 agent deals 6.94 < regen 7, so the health is full again each step, the net loss is 0, and no chip drops.
+# Pair: 2 agents deal 13.89, the net loss is 13.89 - 7 = 6.89 a step, so a chip is 0.5 * 6.89 = 3.4 food a step for
+# 8 steps (about 27.6). The crack at step 9 loses the rest of the health, and the carcass pays 384 minus the chips.
+BENCHMARKS["nut-v2-pair-chip"] = {**BENCHMARKS["nut-v2-pair"], "PRED_CHIP_FOOD_PER_HP": 0.5}
+BENCHMARKS["nut-v2-chip-ctrl"] = {**BENCHMARKS["nut-v2-pair-chip"], "ARENA_NUM_ALIVE": 1}
+
 # ADR 0005 Step 5: 2-generation cultural transmission arena (`culture-v1`) and solo orphan control (`culture-v1-ctrl`).
 # Two fixed-cue colours (+1 / -1) have random polarity per episode so newborns cannot know the edible colour innately.
 # GROW_IMITATION wires visible neighbour actions (x_move, y_move, eat) and an evolved imitation term in M(t).

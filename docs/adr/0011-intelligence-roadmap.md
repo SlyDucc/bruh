@@ -232,6 +232,17 @@ The map food is too plentiful, so a carcass is a small part of the food. Evoluti
 
 `pred-v2` (ADR 0005) did not evolve group hunting: it got 0.0 kills, because of the Stag Hunt valley. An agent that hits alone pays `HIT_COST` and gets nothing, so evolution never reaches the group that kills. The planned help is to start from the genomes of the level before, and audible hits (help #1 in ADR 0010).
 
+##### Chips: a joint-only progress signal
+
+`nut-v2-pair` has no reward before the crack. Box 1a shows it: 0.0 kills and a `hit_mean` of 0.001 on 2 seeds. The config `PRED_CHIP_FOOD_PER_HP` adds a small reward that one agent cannot farm.
+
+- **Rule:** each step, a nut drops food on its own cell. The amount is `PRED_CHIP_FOOD_PER_HP` times its net health loss. The net loss is the health at the step start minus the health after the hits and the regen.
+- **Solo:** one agent deals 6.94, which is less than the regen of 7. The nut is at full health again, so the net loss and the chip are 0.
+- **Pair:** two agents deal 13.89 and the regen takes 7. The net loss is 6.89, which gives about 3.4 food a step.
+- **Conservation:** the chips come out of the carcass, and the crack drops the rest. A nut never gives more than 384 food.
+
+The arenas `nut-v2-pair-chip` and `nut-v2-chip-ctrl` test if this signal helps evolution cross the valley.
+
 #### Step 7: procedural arenas, regret-based level replay, and archive co-evolution
 
 - **Hypothesis:** Parameterized procedural arenas vary maps, lake mazes, patch speed, reversals, famine length, predators, and group size. Prioritized Level Replay (`PLR`, regret-based UED; POET, PAIRED, ACCEL, JaxUED) plus hall-of-fame co-evolution beats any fixed arena mix on zero-shot transfer.
