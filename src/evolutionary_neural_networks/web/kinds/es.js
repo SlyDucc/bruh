@@ -8,7 +8,7 @@ import { bindViewerButtons } from "../viewer.js";
 import { notesCard, bindNotes } from "../notes.js";
 import { mountTiles } from "../tiles.js";
 import { replaySection, bindReplay, syncReplayGenomes } from "../replay/replay.js";
-import { mapHashOf } from "../replay/editor/benchmark.js";
+import { mapHashOf, uncommittedWarningText } from "../replay/editor/benchmark.js";
 
 export const viewerHint = "Choose a genome file, a genome (0 = best) and a benchmark seed, and click Watch arena to see the agents in an episode.";
 export const compareNote = "Validation skill and food of the top genomes, by generation. Runs on different benchmarks are not comparable.";
@@ -42,6 +42,14 @@ export function growSocialFlag(d) {
   walk(d?.config, 0);
   if (found === undefined) walk(d, 0);
   return found;
+}
+// The not-committed warning for the run line, when the detail carries map_uncommitted (the run's
+// benchmark is a map:* whose bench/maps files are not tracked by git in the project repo).
+export function mapUncommittedWarning(d) {
+  if (!d || d.map_uncommitted !== true) return "";
+  const bench = String(d.config?.args?.benchmark || "").split(",").map((b) => b.trim())
+    .find((b) => b.startsWith("map:"));
+  return bench ? uncommittedWarningText(bench) : "";
 }
 const pts = (rows, key) => (rows || []).filter((r) => Number.isFinite(r[key])).map((r) => [r.step, r[key]]);
 const pickKey = (rows, keys) => keys.find((k) => (rows || []).some((r) => Number.isFinite(r[k])));
@@ -160,6 +168,8 @@ export function update(d, rows, bench, log) {
   if (args.benchmark) line += ` · benchmark ${esc(args.benchmark)}`;
   const mapHash = mapHashOf(d);
   if (mapHash) line += ` · map hash ${esc(mapHash.slice(0, 12))}`;
+  const uncommitted = mapUncommittedWarning(d);
+  if (uncommitted) line += ` · <span class="benchmark-uncommitted">${esc(uncommitted)}</span>`;
   line += " · evolution search (read only)";
   $("#runLine").innerHTML = line;
   $("#runProg").style.width = d.end ? `${Math.min(100, (100 * d.step) / d.end)}%` : "0";

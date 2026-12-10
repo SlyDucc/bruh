@@ -11,6 +11,7 @@
 // the same {meta, arrays} shape as a replay payload).
 import { api } from "../../api.js";
 import { createEditor } from "./editor.js";
+import { benchmarksFromPageData, mountSaveAsBenchmark } from "./benchmark.js";
 
 export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData }) {
   const runName = (detail && detail.name) || "";
@@ -60,7 +61,31 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
 }
 
 export function mountReplayEditor(internals) {
-  return createEditor(hostFromReplay(internals));
+  const editor = createEditor(hostFromReplay(internals));
+  // Save as benchmark (ADR 0008, section 6): mount the panel in the editor panel area, below the
+  // seeded panel sections. The base choices come from the es benchmark field of the /api/options
+  // schema in page state when available, else from the caller's passthrough options.
+  const benchOpts = internals.benchmarkOptions || internals.saveAsBenchmark || {};
+  const fromSchema = benchmarksFromPageData();
+  const benchmarks = fromSchema.length ? fromSchema : (benchOpts.benchmarks ?? internals.benchmarks);
+  const panelHost = editor.element?.querySelector?.(".editor-panel") || editor.element;
+  if (panelHost) {
+    const container = document.createElement("div");
+    container.className = "benchmark-panel-host";
+    panelHost.append(container);
+    editor.benchmarkPanel = mountSaveAsBenchmark(container, {
+      ...benchOpts,
+      benchmarks,
+      sourceMap: benchOpts.sourceMap ?? internals.sourceMap,
+      terrain: benchOpts.terrain ?? internals.terrain,
+      rules: benchOpts.rules ?? internals.rules,
+      baseRules: benchOpts.baseRules ?? internals.baseRules,
+      name: benchOpts.name ?? internals.benchmarkName,
+      base: benchOpts.base ?? internals.benchmarkBase,
+      onSaved: benchOpts.onSaved ?? internals.onBenchmarkSaved,
+    });
+  }
+  return editor;
 }
 
 // Integration note: when the replay view loads a plain (parent) replay through its own

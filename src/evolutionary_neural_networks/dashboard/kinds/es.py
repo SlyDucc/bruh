@@ -86,6 +86,41 @@ def _pid_for_out(d: pathlib.Path) -> int | None:
     return None
 
 
+def _config_map_hash(config: dict) -> str | None:
+    """The terrain hash a config.json carries (MAP_TERRAIN_HASH in the merged config, or a
+    terrain_hash/map_hash spelling in config or args), or None."""
+    containers = [config.get("config"), config, config.get("args")]
+    keys = ("MAP_TERRAIN_HASH", "MAP_HASH", "terrain_hash", "map_hash", "map_terrain_hash")
+    for container in containers:
+        if isinstance(container, dict):
+            for key in keys:
+                value = container.get(key)
+                if isinstance(value, str) and value:
+                    return value
+    return None
+
+
+def _map_uncommitted(project: pathlib.Path, benchmark: str) -> bool | None:
+    """True if a map benchmark's bench/maps files are not tracked by git in the project repo,
+    False if they are, None when the git check itself fails (5s timeout)."""
+    stem = benchmark.removeprefix("map:")
+    rels = [
+        f"src/evolutionary_neural_networks/bench/maps/{stem}.npz",
+        f"src/evolutionary_neural_networks/bench/maps/{stem}.json",
+    ]
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(project), "ls-files", "--error-unmatch", "--", *rels],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.returncode != 0
+
+
 class EsKind(RunKind):
     name = "es"
     log_name = "es.log"
@@ -164,6 +199,30 @@ class EsKind(RunKind):
 
     def bench(self, d: pathlib.Path) -> list[dict]:
         return [r for r in self._rows(d) if "skill_top" in r]  # the validation scores every bench_every
+
+    def detail(self, d: pathlib.Path) -> dict:
+        """The map hash and not-committed flag for a run on a map benchmark (ADR 0008, section 6).
+
+        config.json is {args, source, config}; a map benchmark's merged config carries
+        MAP_TERRAIN_HASH. `map_hash` passes that hash through when present. `map_uncommitted` is
+        present only for a map:* benchmark: true when its bench/maps files are not tracked by git
+        in the project repo, false when they are; a failed git check omits the key.
+        """
+        config = read_json(d / "config.json", {}) or {}
+        args = config.get("args") or {}
+        out: dict = {}
+        terrain_hash = _config_map_hash(config)
+        if terrain_hash:
+            out["map_hash"] = terrain_hash
+        raw = args.get("benchmark")
+        names = [b.strip() for b in str(raw).split(",") if b.strip()] if raw else []
+        maps = [b for b in names if b.startswith("map:")]
+        if maps:
+            flags = [_map_uncommitted(self.ctx.project, b) for b in maps]
+            known = [f for f in flags if f is not None]
+            if known:
+                out["map_uncommitted"] = any(known)
+        return out
 
     # ----- changes -----
 

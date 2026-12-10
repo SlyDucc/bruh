@@ -65,6 +65,44 @@ export function rulesSummary(rules) {
   return entries.map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ");
 }
 
+export function formatRuleValue(value) {
+  if (value === undefined || value === null) return "—";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+// Rows for the rules kv table (Rule | Base | Map): base values come from `baseRules`, map values
+// from the current rule changes. A rule with no known base value shows "—" in the Base column; a
+// base rule the map does not change keeps its base value in the Map column.
+export function rulesTableRows(baseRules, rules) {
+  const base = baseRules || {};
+  const current = rules || {};
+  const keys = [...Object.keys(base), ...Object.keys(current).filter((k) => !(k in base))];
+  return keys.map((key) => ({
+    rule: key,
+    base: key in base ? formatRuleValue(base[key]) : "—",
+    map: formatRuleValue(key in current ? current[key] : base[key]),
+  }));
+}
+
+export const MAPS_DIR = "src/evolutionary_neural_networks/bench/maps";
+
+// The "<name>-v<N>" stem of a map benchmark ("map:hills-v3" -> "hills-v3").
+export function mapBenchmarkStem(name) {
+  return String(name ?? "").trim().replace(/^map:/, "");
+}
+
+// The two bench/maps files a map benchmark consists of, as project-relative paths.
+export function mapFilePaths(benchmark) {
+  const stem = mapBenchmarkStem(benchmark);
+  return { npz: `${MAPS_DIR}/${stem}.npz`, json: `${MAPS_DIR}/${stem}.json` };
+}
+
+// The not-committed warning text for a saved map benchmark (the panel renders the paths as code).
+export function uncommittedWarningText(benchmark) {
+  const paths = mapFilePaths(benchmark);
+  return `⚠ ${benchmark} is not committed — git add ${paths.npz} ${paths.json}`;
+}
+
 // The bare map name for the POST path: trims, drops a "map:" prefix and a trailing "-v<N>".
 export function normalizeMapName(name) {
   return String(name ?? "").trim().replace(/^map:/, "").replace(/-v[0-9]+$/, "");
@@ -99,8 +137,15 @@ export async function saveAsBenchmark(name, opts = {}, apiFn = api) {
 // or a benchmarks list on the current run detail. Returns [] when neither is present.
 export function benchmarksFromPageData() {
   const schema = state?.schema;
-  if (Array.isArray(schema)) {
-    const field = schema.find((f) => f && f.key === "benchmark" && Array.isArray(f.choices));
+  // state.schema is the /api/options payload: a field list, or {train: [...], es: [...]}.
+  const lists = [];
+  if (Array.isArray(schema)) lists.push(schema);
+  else if (schema && typeof schema === "object") {
+    if (Array.isArray(schema.es)) lists.push(schema.es);
+    for (const value of Object.values(schema)) if (Array.isArray(value)) lists.push(value);
+  }
+  for (const list of lists) {
+    const field = list.find((f) => f && f.key === "benchmark" && Array.isArray(f.choices));
     if (field) return field.choices;
   }
   const detail = state?.view?.detail;
@@ -126,6 +171,10 @@ export function mapHashOf(detail) {
     detail.config?.args?.map_hash,
     detail.config?.args?.map_terrain_hash,
     detail.config?.args?.terrain_hash,
+    detail.config?.config?.MAP_TERRAIN_HASH,
+    detail.config?.config?.terrain_hash,
+    detail.config?.config?.map_hash,
+    detail.config?.args?.MAP_TERRAIN_HASH,
   ];
   for (const value of candidates) {
     if (typeof value === "string" && value) return value;
@@ -142,9 +191,14 @@ function el(tag, className, text) {
 
 // Mounts the save-as-benchmark panel in `container`. Returns its elements and a setBenchmarks
 // refresher. The panel never writes page data with innerHTML: every value goes in as textContent.
+// The Rules section is a kv table (Rule | Base | Map) from opts.baseRules and the current rules;
+// after a save with committed === false a warning line under the button names the bench/maps files
+// to git add, with the paths as code elements.
 export function mountSaveAsBenchmark(container, opts = {}) {
   const prefix = opts.idPrefix || "mapBench";
   const rulesNow = () => (typeof opts.rules === "function" ? opts.rules() : opts.rules);
+  const baseRulesNow = () =>
+    typeof opts.baseRules === "function" ? opts.baseRules(baseSelect.value) : opts.baseRules;
 
   const nameInput = document.createElement("input");
   nameInput.id = `${prefix}-name`;
@@ -166,13 +220,34 @@ export function mountSaveAsBenchmark(container, opts = {}) {
     }
     if (wanted && names.includes(String(wanted))) baseSelect.value = String(wanted);
   };
-  setBenchmarks(opts.benchmarks);
 
-  const rulesText = el("p", "muted", rulesSummary(rulesNow()));
-  rulesText.id = `${prefix}-rules`;
-  const badge = el("span", "badge stopped");
+  const rulesBox = el("div", "kv benchmark-rules-table");
+  rulesBox.id = `${prefix}-rules`;
+  const refreshRules = () => {
+    const rows = rulesTableRows(baseRulesNow(), rulesNow());
+    rulesBox.replaceChildren();
+    for (const head of ["Rule", "Base", "Map"]) {
+      rulesBox.append(el("div", "benchmark-rules-head", head));
+    }
+    if (!rows.length) rulesBox.append(el("div", "", "no rule changes"), el("div", "", "—"), el("div", "", "—"));
+    for (const row of rows) {
+      rulesBox.append(el("div", "", row.rule), el("div", "", row.base), el("div", "", row.map));
+    }
+  };
+
+  const badge = el("p", "muted benchmark-saved");
   badge.id = `${prefix}-badge`;
   badge.hidden = true;
+  const warning = el("p", "benchmark-uncommitted");
+  warning.id = `${prefix}-uncommitted`;
+  warning.hidden = true;
+  const showUncommitted = (benchmark) => {
+    const paths = mapFilePaths(benchmark);
+    warning.replaceChildren();
+    warning.append(document.createTextNode(`⚠ ${benchmark} is not committed — git add `));
+    warning.append(el("code", "", paths.npz), document.createTextNode(" "), el("code", "", paths.json));
+    warning.hidden = false;
+  };
   const error = el("p", "muted");
   error.id = `${prefix}-error`;
   error.hidden = true;
@@ -181,9 +256,12 @@ export function mountSaveAsBenchmark(container, opts = {}) {
   saveButton.type = "button";
   saveButton.onclick = async () => {
     badge.hidden = true;
+    warning.hidden = true;
+    warning.replaceChildren();
     error.hidden = true;
     saveButton.disabled = true;
     try {
+      refreshRules();
       const apiFn = opts.apiFn || api;
       const result = await saveAsBenchmark(nameInput.value, {
         base: baseSelect.value,
@@ -191,8 +269,12 @@ export function mountSaveAsBenchmark(container, opts = {}) {
         sourceMap: opts.sourceMap,
         terrain: opts.terrain,
       }, apiFn);
-      badge.textContent = benchmarkBadgeText(result);
-      badge.hidden = !badge.textContent;
+      if (result && result.committed === false && result.benchmark) {
+        showUncommitted(String(result.benchmark));
+      } else {
+        badge.textContent = benchmarkBadgeText(result);
+        badge.hidden = !badge.textContent;
+      }
       if (opts.onSaved) opts.onSaved(result);
     } catch (e) {
       error.textContent = e.message;
@@ -212,15 +294,21 @@ export function mountSaveAsBenchmark(container, opts = {}) {
 
   const rulesField = el("div", "field");
   const rulesLabel = el("label", "", "Rules");
-  rulesLabel.htmlFor = rulesText.id;
-  rulesField.append(rulesLabel, rulesText);
+  rulesLabel.htmlFor = rulesBox.id;
+  rulesField.append(rulesLabel, rulesBox);
 
   const panel = el("div", "benchmark-panel");
   const fields = el("div", "fields");
   fields.append(field("Benchmark name", nameInput), field("Base benchmark", baseSelect));
   const row = el("div", "row");
-  row.append(saveButton, badge);
-  panel.append(el("div", "group-title", "Save as benchmark"), fields, rulesField, row, error);
+  row.append(saveButton);
+  panel.append(el("div", "group-title", "Save as benchmark"), fields, rulesField, row, badge, warning, error);
   container.append(panel);
-  return { panel, nameInput, baseSelect, rulesText, badge, error, saveButton, setBenchmarks };
+  baseSelect.onchange = () => refreshRules();
+  setBenchmarks(opts.benchmarks);
+  refreshRules();
+  return {
+    panel, nameInput, baseSelect, rulesText: rulesBox, rulesBox, refreshRules,
+    badge, warning, uncommitted: warning, error, saveButton, setBenchmarks,
+  };
 }

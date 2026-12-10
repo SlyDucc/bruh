@@ -119,6 +119,12 @@ code {
   font-size: var(--text-xs); background: var(--surface-subtle); padding: 0 var(--space-1);
   border-radius: var(--radius-control); word-break: break-all;
 }
+.benchmark-panel { min-width: 0; }
+.benchmark-panel .field { min-width: 0; }
+.benchmark-panel input, .benchmark-panel select { width: 100%; min-width: 0; }
+.benchmark-uncommitted { color: var(--status-warning); }
+.benchmark-rules-table { grid-template-columns: max-content 1fr 1fr; }
+.benchmark-rules-head { font-weight: var(--weight-heading); }
 @media (max-width: 760px) {
   .layout { grid-template-columns: 1fr; }
   aside { position: static; max-height: 300px; border-right: 0; border-bottom: 1px solid var(--line); }

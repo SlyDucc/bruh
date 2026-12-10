@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Save as benchmark — step 8 harness</title>
+<title>Save as benchmark: step 8 harness</title>
 <script>
   try {
     var t = localStorage.getItem("enn-dashboard-theme");
@@ -22,7 +22,7 @@
 </header>
 <main>
   <div class="card">
-    <h3>World editor — save as benchmark</h3>
+    <h3>World editor: save as benchmark</h3>
     <div id="benchPanel"></div>
   </div>
   <div class="card">
@@ -51,6 +51,7 @@ const panel = mountSaveAsBenchmark(document.getElementById("benchPanel"), {
   name: "hills",
   base: "food-v1",
   rules: { FOOD_DECAY: 0.01 },
+  baseRules: { FOOD_DECAY: 0.02 },
   sourceMap: { run: "demo-run", map: "hills" },
   apiFn: stubApi,
 });
