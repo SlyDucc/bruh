@@ -210,8 +210,8 @@ export function createChart(host, opts = {}) {
 
   function render() {
     if (destroyed) return;
-    // External writers may assign link.range directly; adopt it on the next render.
-    if (link && normalizeRange(link.range) && !rangesEqual(state.range, normalizeRange(link.range))) {
+    // External writers may assign link.range directly (including null to reset); adopt it on the next render.
+    if (link && !rangesEqual(state.range, normalizeRange(link.range))) {
       state.range = normalizeRange(link.range);
     }
     const w = Math.max(280, Math.round(root.clientWidth || host.clientWidth || 640));
