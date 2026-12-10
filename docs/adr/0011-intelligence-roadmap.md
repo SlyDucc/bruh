@@ -179,6 +179,30 @@ Compute estimates use a vast.ai 5080 (`$0.25` per GPU hour) after Step 1 cuts ru
 - **GPU cost:** `15` to `25` GPU hours across the ladder (`~$4` to `$6`).
 - **Fit with ADR 0010:** Keeps all ADR 0010 controls and arenas. Moves cheap 1-bit displaced signals (`taste-v1`) ahead of expensive 8-agent relays (`relay-v1`).
 
+##### Build and reference test of `nut-v1` and `hunt-v1`
+
+Both arenas use physical bots with a new config `PRED_BEHAVIOR` (default `hunt`, which keeps the old results). The bots never bite, so agents risk only `HIT_COST`. The fast arena step and `World.step` give the same results.
+
+- **`nut-v1`** (`static`): a nut never moves. It has 12 copies, health 100, `PRED_REGEN` 7, and a carcass of 256 food. It comes back 100 steps later at a new place.
+- **`hunt-v1`** (`flee`): prey runs away at speed 1.0 (agents move at 2.0) when an agent is within 3 cells. It has 6 copies, health 34, `PRED_REGEN` 14, and a carcass of 256 food.
+- **Damage:** a hit deals `7 * exp(-(d + 0.1) * 0.08)`, with `d` in pixels (8 per cell). At `d` = 0 this is 6.94 for each agent.
+- **Why `nut-v1` needs 2:** 1 agent deals 6.94, less than the regeneration of 7. 2 agents deal 13.89 and win 6.89 for each step, so the nut cracks at step 14. The pair pays 42 energy of `HIT_COST` for 256 food.
+- **Why `hunt-v1` needs 3:** 2 agents deal 13.89, less than the regeneration of 14. 3 agents deal 20.83, so the health falls 34, 27.2, 20.3, 13.5, 6.7, and the prey dies at step 5.
+- **Map:** both use `VISION_RANGE` 4 and a start with the group together (`SPAWN_MIN_SEP` 1, `SPAWN_MAX_SEP` 3). Agents see a bot only up to 4 cells away, and the map food is 2 items for each step.
+
+The scripted `hunter` is the forager that also walks to the nearest bot. It hits from 1.5 cells when another agent is in view. It is not in `REFERENCE_BRAINS`, so the logs of the evolution search stay the same. `experiments/hunt_reference.py` ran it on 32 seeds of 400 steps:
+
+| Arena | Food for each agent | Food for the group | Kills in an episode | Episodes with a kill | Group food with a kill | Group food without |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `hunt-v1` | 582.8 | 2,331 | 0.41 | 12 of 32 | 3,177 | 1,824 |
+| `hunt-v1-ctrl` | 1,038 | 1,038 | 0.00 | 0 of 32 | none | 1,038 |
+| `nut-v1` | 596.7 | 2,387 | 0.94 | 20 of 32 | 2,825 | 1,657 |
+| `nut-v1-ctrl` | 1,050 | 1,050 | 0.00 | 0 of 32 | none | 1,050 |
+
+The solo control never kills. A group that kills eats about 1.7 times as much as a group that does not. Each agent of a group eats less than a solo agent, because 4 agents share the same map food. So the world rewards the group, but only when the group kills.
+
+`pred-v2` (ADR 0005) did not evolve group hunting: it got 0.0 kills, because of the Stag Hunt valley. An agent that hits alone pays `HIT_COST` and gets nothing, so evolution never reaches the group that kills. The planned help is to start from the genomes of the level before, and audible hits (help #1 in ADR 0010).
+
 #### Step 7: procedural arenas, regret-based level replay, and archive co-evolution
 
 - **Hypothesis:** Parameterized procedural arenas vary maps, lake mazes, patch speed, reversals, famine length, predators, and group size. Prioritized Level Replay (`PLR`, regret-based UED; POET, PAIRED, ACCEL, JaxUED) plus hall-of-fame co-evolution beats any fixed arena mix on zero-shot transfer.
