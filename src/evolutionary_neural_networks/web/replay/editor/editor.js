@@ -36,28 +36,28 @@ import {
 } from "./edits.js";
 
 const TOOLS = [
-  { id: "select", label: "Select", hint: "Click an agent to select it. No edit is queued." },
+  { id: "select", label: "Select", short: "Select", hint: "Click an agent to select it. No edit is queued." },
   {
-    id: "food", label: "Food brush",
+    id: "food", label: "Food brush", short: "Food",
     hint: "Drag on the map to paint one food stroke. Pauses first; the stroke queues at this step.",
   },
-  { id: "erase", label: "Eraser", hint: "Drag on the map to erase food and poison in one stroke." },
-  { id: "agent_move", label: "Agent move", hint: "Click an agent, then click the cell to move it to." },
-  { id: "agent_delete", label: "Agent delete", hint: "Click an agent to queue its deletion." },
+  { id: "erase", label: "Eraser", short: "Eraser", hint: "Drag on the map to erase food and poison in one stroke." },
+  { id: "agent_move", label: "Agent move", short: "Move", hint: "Click an agent, then click the cell to move it to." },
+  { id: "agent_delete", label: "Agent delete", short: "Delete", hint: "Click an agent to queue its deletion." },
   {
-    id: "agent_energy", label: "Agent energy",
+    id: "agent_energy", label: "Agent energy", short: "Energy",
     hint: "Click an agent to set its energy from the panel (0 deletes it).",
   },
   {
-    id: "agent_add", label: "Agent add",
+    id: "agent_add", label: "Agent add", short: "Add agent",
     hint: "Click a land cell to add an agent with the genome rank from the panel.",
   },
   {
-    id: "ablation_messages", label: "Ablation: messages",
+    id: "ablation_messages", label: "Ablation: messages", short: "Ablate msg",
     hint: "Shows the ablation panel: queue a messages off, zero, or shuffle switch.",
   },
   {
-    id: "ablation_systems", label: "Ablation: hormones and plasticity",
+    id: "ablation_systems", label: "Ablation: hormones and plasticity", short: "Ablate sys",
     hint: "Shows the ablation panel: queue hormones or plasticity off.",
   },
 ];
@@ -97,6 +97,8 @@ export function createEditor(host) {
   let stroke = null;
   let hoverCell = null;
   let currentBranchId = (host.getBranchId && host.getBranchId()) || "";
+  let parentReplay = null;
+  let seenReplay = null;
   let applying = false;
   let destroyed = false;
   let lastStep = host.getStep ? host.getStep() : 0;
@@ -112,9 +114,10 @@ export function createEditor(host) {
   toolsEl.setAttribute("aria-label", "World editor tools");
   const toolButtons = new Map();
   TOOLS.forEach((t, i) => {
-    const btn = el("button", "editor-tool", `${i + 1} ${t.label}`);
+    const btn = el("button", "editor-tool", `${i + 1} ${t.short}`);
     btn.type = "button";
-    btn.title = `${t.hint} (key ${i + 1})`;
+    btn.setAttribute("aria-pressed", "false");
+    btn.title = `${t.label}: ${t.hint} (key ${i + 1})`;
     btn.dataset.tool = t.id;
     btn.onclick = () => setTool(t.id);
     toolButtons.set(t.id, btn);
@@ -130,7 +133,7 @@ export function createEditor(host) {
     return box;
   };
 
-  const foodSection = section("Food brush");
+  const brushSection = section("Brush");
   const brushRow = el("div", "row");
   brushRow.appendChild(el("span", "muted", "size"));
   const brushButtons = BRUSH_SIZES.map((size) => {
@@ -145,6 +148,9 @@ export function createEditor(host) {
     brushRow.appendChild(btn);
     return btn;
   });
+  brushSection.appendChild(brushRow);
+  const foodSection = section("Food brush");
+  const amountRow = el("div", "row");
   const amountLabel = el("label", "muted", "amount per cell");
   const amountInput = document.createElement("input");
   amountInput.type = "number";
@@ -152,8 +158,8 @@ export function createEditor(host) {
   amountInput.step = "any";
   amountInput.title = "Food added per cell (a negative amount removes food; a cell holds at most 64)";
   amountInput.className = "editor-num";
-  brushRow.append(amountLabel, amountInput);
-  foodSection.appendChild(brushRow);
+  amountRow.append(amountLabel, amountInput);
+  foodSection.appendChild(amountRow);
 
   const agentSection = section("Agent tool");
   const energyRow = el("div", "row");
@@ -212,7 +218,9 @@ export function createEditor(host) {
       plasticity: plasticityInput.checked,
     }));
   };
-  ablationSection.append(messagesRow, hormonesLabel, plasticityLabel, queueAblationBtn);
+  const ablationChecksRow = el("div", "row editor-ablation-checks");
+  ablationChecksRow.append(hormonesLabel, plasticityLabel, queueAblationBtn);
+  ablationSection.append(messagesRow, ablationChecksRow);
 
   const branchSection = section("Branch");
   const seedRow = el("div", "row");
@@ -239,7 +247,27 @@ export function createEditor(host) {
   applyBtn.onclick = () => {
     applyEdits().catch((e) => announce(e.message, true));
   };
-  branchSection.append(seedRow, undoBtn, redoBtn, applyBtn);
+  const branchActionsRow = el("div", "row editor-branch-actions");
+  branchActionsRow.append(undoBtn, redoBtn, applyBtn);
+  branchSection.append(seedRow, branchActionsRow);
+
+  const compareSection = section("Parent vs branch");
+  compareSection.hidden = true;
+  const compareEl = el("div", "editor-compare");
+  const compareColumn = (title) => {
+    const col = el("div", "editor-compare-col");
+    col.appendChild(el("div", "group-title", title));
+    const kv = el("div", "kv editor-compare-kv");
+    const foodVal = el("div", "", "-");
+    const aliveVal = el("div", "", "-");
+    kv.append(el("div", "", "Food eaten"), foodVal, el("div", "", "Alive"), aliveVal);
+    col.appendChild(kv);
+    compareEl.appendChild(col);
+    return { foodVal, aliveVal };
+  };
+  const parentStats = compareColumn("Parent");
+  const branchStats = compareColumn("Branch");
+  compareSection.appendChild(compareEl);
 
   const branchInfo = el("div", "muted editor-branch-info");
   const hint = el("div", "muted editor-hint");
@@ -284,7 +312,16 @@ export function createEditor(host) {
     tool = next;
     pendingAgent = null;
     stroke = null;
-    for (const [id, btn] of toolButtons) btn.classList.toggle("sel", id === tool);
+    for (const [id, btn] of toolButtons) {
+      btn.classList.toggle("sel", id === tool);
+      btn.setAttribute("aria-pressed", String(id === tool));
+    }
+    brushSection.hidden = !(tool === "food" || tool === "erase");
+    foodSection.hidden = tool !== "food";
+    agentSection.hidden = !(tool === "agent_energy" || tool === "agent_add");
+    energyRow.hidden = tool !== "agent_energy";
+    rankRow.hidden = tool !== "agent_add";
+    ablationSection.hidden = !tool.startsWith("ablation");
     const passThrough = tool === "select" || tool.startsWith("ablation");
     overlay.style.pointerEvents = passThrough ? "none" : "auto";
     overlay.style.cursor = tool === "food" || tool === "erase" ? "crosshair" : "pointer";
@@ -357,6 +394,7 @@ export function createEditor(host) {
     redoBtn.disabled = !queue.canRedo;
     applyBtn.disabled = applying || !queue.length;
     applyBtn.textContent = applying ? "Applying..." : (queue.length ? `Apply edits (${queue.length})` : "Apply edits");
+    refreshCompare();
     if (!currentBranchId) branchInfo.textContent = host.replayName && host.replayName()
       ? "Edits will branch from the current replay when applied."
       : "Load a replay to branch from it.";
@@ -370,6 +408,58 @@ export function createEditor(host) {
     if (state.seed !== null && state.seed !== undefined) bits.push(`seed ${state.seed}`);
     if (Array.isArray(state.edits)) bits.push(`${state.edits.length} edits applied`);
     branchInfo.textContent = bits.join(" · ");
+  }
+
+  function replayStats(r, step) {
+    if (!r || !r.arrays) return null;
+    const s = Math.max(0, Math.min(step, Math.max(0, (r.steps || 1) - 1)));
+    const aliveRow = r.arrays.alive && r.arrays.alive[s];
+    const alive = Array.isArray(aliveRow) && aliveRow.length
+      ? aliveRow.filter(Boolean).length
+      : (r.agents || 0);
+    let food = 0;
+    const eaten = r.arrays.foodEaten;
+    if (Array.isArray(r.arrays.foodTotal) && Array.isArray(r.arrays.foodTotal[s])) {
+      food = r.arrays.foodTotal[s].reduce((sum, v) => sum + (Number(v) || 0), 0);
+    } else if (Array.isArray(eaten) && eaten.length) {
+      // No cumulative totals: a decreasing column means per-step amounts (sum them),
+      // otherwise the row at this step is already the cumulative total.
+      let perStep = false;
+      for (let t = 1; t <= s && !perStep; t++) {
+        const row = eaten[t] || [];
+        const prev = eaten[t - 1] || [];
+        for (let a = 0; a < row.length; a++) {
+          if ((Number(row[a]) || 0) < (Number(prev[a]) || 0) - 1e-9) perStep = true;
+        }
+      }
+      if (perStep) {
+        for (let t = 0; t <= s; t++) food += (eaten[t] || []).reduce((sum, v) => sum + (Number(v) || 0), 0);
+      } else {
+        food = (eaten[s] || []).reduce((sum, v) => sum + (Number(v) || 0), 0);
+      }
+    }
+    const fmt = (v) => String(Math.round(v * 100) / 100);
+    return { food: fmt(food), alive: String(alive) };
+  }
+
+  function refreshCompare() {
+    const branchReplay = replay();
+    const show = Boolean(
+      currentBranchId && parentReplay && branchReplay && parentReplay !== branchReplay,
+    );
+    compareSection.hidden = !show;
+    if (!show) return;
+    const step = stepNow();
+    const parent = replayStats(parentReplay, step);
+    const branch = replayStats(branchReplay, step);
+    if (parent) {
+      parentStats.foodVal.textContent = parent.food;
+      parentStats.aliveVal.textContent = parent.alive;
+    }
+    if (branch) {
+      branchStats.foodVal.textContent = branch.food;
+      branchStats.aliveVal.textContent = branch.alive;
+    }
   }
 
   function cellFromEvent(ev) {
@@ -429,24 +519,29 @@ export function createEditor(host) {
       ctx.lineWidth = Math.max(1, overlay.width / Math.max(1, r.mapW) / 12);
       for (const [x, y] of cells) ctx.strokeRect(x * kx, y * ky, kx, ky);
     };
+    // Pending edits (queued, in-stroke, and hover preview): a 15% fill in the edit-kind
+    // token with a 1px dashed --text outline, never a series or status color.
+    const px = canvas.clientWidth ? overlay.width / Math.max(1, canvas.clientWidth) : 1;
+    const pendingCells = (cells, color) => {
+      fillCells(cells, color, 0.15);
+      ctx.save();
+      ctx.strokeStyle = cssVar("--text");
+      ctx.lineWidth = Math.max(1, px);
+      ctx.setLineDash([4 * px, 3 * px]);
+      for (const [x, y] of cells) ctx.strokeRect(x * kx, y * ky, kx, ky);
+      ctx.restore();
+    };
     // Queued brush edits at the step on screen stay highlighted until applied.
     for (const edit of queue.edits) {
       if (edit.step !== step || !edit.cells) continue;
-      if (edit.kind === "food") {
-        fillCells(edit.cells, cssVar("--accent"), 0.35);
-        strokeCells(edit.cells, cssVar("--accent"));
-      } else if (edit.kind === "erase") {
-        fillCells(edit.cells, cssVar("--status-critical"), 0.35);
-        strokeCells(edit.cells, cssVar("--status-critical"));
-      }
+      if (edit.kind === "food") pendingCells(edit.cells, cssVar("--edit-food"));
+      else if (edit.kind === "erase") pendingCells(edit.cells, cssVar("--edit-erase"));
     }
     if (tool === "food" || tool === "erase") {
       const cells = stroke
         ? [...stroke.cells].map((s) => s.split(",").map(Number))
         : hoverCell ? brushCells(hoverCell[0], hoverCell[1], brushSize(), r.mapW, r.mapH) : [];
-      const color = cssVar(tool === "food" ? "--accent" : "--status-critical");
-      fillCells(cells, color, stroke ? 0.65 : 0.55);
-      strokeCells(cells, color);
+      pendingCells(cells, cssVar(tool === "food" ? "--edit-food" : "--edit-erase"));
     } else if (tool === "agent_add" && hoverCell) {
       strokeCells([hoverCell], cssVar("--text"));
     }
@@ -600,7 +695,21 @@ export function createEditor(host) {
     }
   }
 
+  // True when an arrays object holds nested data rows, not shape numbers ([steps, agents] lists).
+  function hasNestedArrays(arrays) {
+    if (!arrays || typeof arrays !== "object") return false;
+    for (const key of ["positions", "energy", "alive", "food", "food_per_cell", "food_eaten"]) {
+      const v = arrays[key];
+      if (Array.isArray(v) && v.length && Array.isArray(v[0])) return true;
+    }
+    return false;
+  }
+
   async function fetchBranchData(encRun, id) {
+    try {
+      const state = await apiFn(`/api/runs/${encRun}/branches/${encodeURIComponent(id)}/state`);
+      if (state && hasNestedArrays(state.arrays || state.data)) return state;
+    } catch (_) { /* fall through to the data endpoints */ }
     const paths = [
       `/api/runs/${encRun}/branches/${encodeURIComponent(id)}/data`,
       `/api/runs/${encRun}/replays/${encodeURIComponent(id)}/data`,
@@ -608,7 +717,7 @@ export function createEditor(host) {
     for (const p of paths) {
       try {
         const payload = await apiFn(p);
-        if (payload && typeof payload === "object" && (payload.arrays || payload.data)) return payload;
+        if (payload && hasNestedArrays(payload.arrays || payload.data)) return payload;
       } catch (_) { /* try the next shape */ }
     }
     return null;
@@ -622,6 +731,7 @@ export function createEditor(host) {
     const sent = queue.length;
     try {
       pauseForEdit();
+      if (!currentBranchId) parentReplay = replay() || parentReplay;
       const edits = queue.toJSON();
       let id = "";
       let state = null;
@@ -706,19 +816,37 @@ export function createEditor(host) {
   }
   const poll = setInterval(() => {
     if (destroyed) return;
+    if (!document.contains(canvas)) {
+      clearInterval(poll);
+      document.removeEventListener("keydown", onKeyDown);
+      if (resizeObs) resizeObs.disconnect();
+      return;
+    }
     const s = stepNow();
-    const ext = host.getBranchId ? host.getBranchId() : "";
-    if (s !== lastStep || (ext && ext !== currentBranchId && !applying)) {
+    const r = replay();
+    const hasExt = typeof host.getBranchId === "function";
+    const ext = hasExt ? host.getBranchId() : "";
+    if (r && !ext) {
+      parentReplay = r;
+      seenReplay = r;
+    }
+    let branchChanged = false;
+    if (hasExt && ext !== currentBranchId && !applying) {
+      if (ext && parentReplay === r && seenReplay && seenReplay !== r) parentReplay = seenReplay;
+      currentBranchId = ext;
+      branchChanged = true;
+      if (ext) showBranch({ id: ext });
+      refresh();
+    }
+    if (s !== lastStep || branchChanged) {
       lastStep = s;
-      if (ext && ext !== currentBranchId && !applying) {
-        currentBranchId = ext;
-        showBranch({ id: ext });
-        refresh();
-      }
+      refreshCompare();
       drawPreview();
     }
   }, 250);
 
+  parentReplay = replay();
+  seenReplay = parentReplay;
   refreshBrushButtons();
   setTool("select");
   refresh();
@@ -738,6 +866,9 @@ export function createEditor(host) {
       drawPreview();
     },
     setBranch(id, state) {
+      if (id && (!parentReplay || parentReplay === replay()) && seenReplay && seenReplay !== replay()) {
+        parentReplay = seenReplay;
+      }
       currentBranchId = id || "";
       if (state) showBranch(state);
       else if (currentBranchId) branchInfo.textContent = `branch ${currentBranchId}`;

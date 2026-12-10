@@ -23,6 +23,8 @@
   --food-3: #9cc7a8;
   --food-4: #5da87b;
   --food-5: #2f7d4f;
+  --edit-food: #3e9b5f;
+  --edit-erase: #8a6d3b;
   --s0: #2456c8;
   --s1: #c25e12;
   --s2: #1e8e4f;
@@ -81,6 +83,8 @@
     --food-3: #5d8a6d;
     --food-4: #7fb294;
     --food-5: #a3d9b8;
+    --edit-food: #69db8f;
+    --edit-erase: #c9a86a;
     --s0: #6ea0ff;
     --s1: #ff9a57;
     --s2: #3fbf7f;
@@ -112,6 +116,8 @@
   --food-3: #5d8a6d;
   --food-4: #7fb294;
   --food-5: #a3d9b8;
+  --edit-food: #69db8f;
+  --edit-erase: #c9a86a;
   --s0: #6ea0ff;
   --s1: #ff9a57;
   --s2: #3fbf7f;
