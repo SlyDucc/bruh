@@ -22,7 +22,8 @@ import numpy as np
 import pytest
 from world.structs import AgentObservation  # JaxLife
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain, mutate_growing
+from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, mutate_growing
+from evolutionary_neural_networks.brains.hebbian import n_inputs
 from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS
 from evolutionary_neural_networks.world.config import food_world_config
 
@@ -109,11 +110,32 @@ def _obs(brain, cfg, t):
     return AgentObservation(**kw)
 
 
-def _run(brain, genome, cfg, key, steps=STEPS):
+_JIT_CACHE = {}
+
+
+def _apply_fn(brain, fast):
+    """Jitted `brain.apply`, compiled once per distinct brain config and reused across brain instances.
+
+    Every `GrowingBrain` attribute is derived from its config in `__init__`, so brains with equal
+    configs trace identically; the cached function from the first such brain is valid for all of them.
+    """
+    if not fast:
+        return brain.apply
+    key = tuple(sorted((str(k), repr(v)) for k, v in brain.config.items()))
+    fn = _JIT_CACHE.get(key)
+    if fn is None:
+        fn = jax.jit(brain.apply)
+        _JIT_CACHE[key] = fn
+    return fn
+
+
+def _run(brain, genome, cfg, key, steps=STEPS, fast=True):
+    """Run `steps` brain steps on the dummy observations. Jitted by default; `fast=False` is the plain path."""
+    apply = _apply_fn(brain, fast)
     c = brain.initialize_carry(key, (64,))
     actions, carries = [], []
     for t in range(steps):
-        a, c = brain.apply(genome, c, _obs(brain, cfg, t))
+        a, c = apply(genome, c, _obs(brain, cfg, t))
         actions.append(a)
         carries.append(c)
     return actions, carries
@@ -133,7 +155,7 @@ def _assert_actions_match(actions_d, actions_l):
                 np.testing.assert_allclose(
                     float(getattr(al, field)), float(getattr(ad, field)), atol=1e-6, err_msg=f"step {t} {field}"
                 )
-        for field in ("message_self", "message_other_repr"):
+        for field in ("self_message", "other_message"):
             vd = getattr(ad, field, None)
             if vd is not None:
                 np.testing.assert_allclose(
@@ -146,9 +168,25 @@ def _check_list_vs_dense(extra, slots=256, prepared=True):
     cfg_d, cfg_l = _cfg(**extra), _cfg(slots=slots, **extra)
     dense, lst = GrowingBrain(cfg_d), GrowingBrain(cfg_l)
     g = _dirty(_grown(dense))
+    # Force active edges from the predator/carry input range [n_inputs(cfg), n_in) to outputs: the
+    # random grown genome may have none there, and those inputs must reach list synapses too.
+    base_in = n_inputs(cfg_d)
+    extra_src = list(range(base_in, dense.n_in))[:4]
+    if extra_src:
+        cm, w0 = g["conn_mask"], g["w0"]
+        for i, s in enumerate(extra_src):
+            d = dense.h_max + i % dense.n_out
+            cm = cm.at[d, s].set(1.0)
+            w0 = w0.at[d, s].set(4.0 if i % 2 == 0 else -4.0)
+        g = {**g, "conn_mask": cm, "w0": w0}
     syn = lst.synapse_list(g)
     n_on = int(syn["on"].sum())
     assert 0 < n_on <= slots  # the contract needs slots >= active connections
+    if extra_src:
+        hit = (
+            np.asarray(syn["on"]) & (np.asarray(syn["src"]) >= base_in) & (np.asarray(syn["src"]) < dense.n_in)
+        ).any()
+        assert bool(hit), "no active list slot reads a predator/carry-range input"
     gl = lst.prepare(g) if prepared else g
     actions_d, carries_d = _run(dense, g, cfg_d, jax.random.PRNGKey(5))
     actions_l, carries_l = _run(lst, gl, cfg_l, jax.random.PRNGKey(5))
@@ -234,7 +272,7 @@ def test_list_rigl_off_by_genes_matches_fixed_list_per_flag(extra) -> None:
     cfg_f, cfg_r = _cfg(slots=256, **extra), _cfg(slots=256, rigl=True, **extra)
     fixed, rigl = GrowingBrain(cfg_f), GrowingBrain(cfg_r)
     g = _dirty(_grown(GrowingBrain(_cfg(**extra))))
-    g = {**g, "log_theta_grow": jnp.asarray(50.0, jnp.float32), "log_prune_thresh": jnp.asarray(-50.0, jnp.float32)}
+    g = {**g, "log_theta_grow": jnp.asarray(50.0, jnp.float32), "log_prune_thresh": jnp.asarray(-jnp.inf, jnp.float32)}
     on_fixed = np.asarray(fixed.synapse_list(g)["on"])
     actions_f, carries_f = _run(fixed, fixed.prepare(g), cfg_f, jax.random.PRNGKey(5))
     actions_r, carries_r = _run(rigl, g, cfg_r, jax.random.PRNGKey(5))
@@ -257,6 +295,12 @@ def test_list_rounding_is_deterministic_for_a_seed() -> None:
         np.testing.assert_array_equal(np.asarray(a["syn_level"]), np.asarray(b["syn_level"]))
         np.testing.assert_array_equal(np.asarray(a["syn_e"]), np.asarray(b["syn_e"]))
         np.testing.assert_array_equal(np.asarray(a["state"]), np.asarray(b["state"]))
+    # Non-jit smoke: the plain path agrees with the jitted one to float tolerance over a few steps
+    # (bit equality is not required; reassociation differs).
+    _, plain = _run(fixed, g_fixed, cfg_fixed, jax.random.PRNGKey(5), steps=3, fast=False)
+    for a, b in zip(plain, run1[:3], strict=True):
+        np.testing.assert_allclose(np.asarray(a["state"]), np.asarray(b["state"]), atol=1e-5)
+        np.testing.assert_allclose(np.asarray(a["syn_e"]), np.asarray(b["syn_e"]), atol=1e-5)
     assert any(
         not np.array_equal(np.asarray(a["syn_level"]), np.asarray(b["syn_level"]))
         for a, b in zip(run1, run3, strict=True)
@@ -268,10 +312,12 @@ def test_list_rounding_is_deterministic_for_a_seed() -> None:
     g_rigl = {
         **g_rigl,
         "log_theta_grow": jnp.asarray(-12.0, jnp.float32),
-        "log_prune_thresh": jnp.asarray(-50.0, jnp.float32),
+        "log_prune_thresh": jnp.asarray(-jnp.inf, jnp.float32),
     }
+    on0 = int(rigl.synapse_list(g_rigl)["on"].sum())
     _, grown1 = _run(rigl, g_rigl, cfg_rigl, jax.random.PRNGKey(5))
     _, grown2 = _run(rigl, g_rigl, cfg_rigl, jax.random.PRNGKey(5))
+    assert int(np.asarray(grown1[-1]["syn_on"]).sum()) > on0  # lifetime growth actually added synapses
     for a, b in zip(grown1, grown2, strict=True):
         np.testing.assert_array_equal(np.asarray(a["syn_src"]), np.asarray(b["syn_src"]))
         np.testing.assert_array_equal(np.asarray(a["syn_dst"]), np.asarray(b["syn_dst"]))
@@ -293,30 +339,49 @@ def test_list_contract_guards_truncation_and_incompatible_flags() -> None:
         GrowingBrain(_cfg(GROW_PREDICTIVE=True))
 
 
-def test_list_flags_default_off_bit_identical_on_patch_v3() -> None:
-    """Absent list flags and explicit defaults give bit-identical food on a small patch-v3 run."""
-    from evolutionary_neural_networks.bench.arena import Arena
-
-    base = {k: v for k, v in _cfg(slots=0).items() if k not in ("GROW_SYNAPSE_SLOTS",)}
-    base.pop("GROW_SYNAPSE_LEVELS", None)
-    explicit = {**base, "GROW_SYNAPSE_LEVELS": 0, "GROW_SYNAPSE_SLOTS": 0}
-    results = []
-    for cfg in (base, explicit):
-        arena = Arena(cfg, ("growing",), steps=60, benchmark="patch-v3")
-        genome = arena.genome("growing", arena.template(jax.random.PRNGKey(7)))
-        results.append(arena.run([genome], seeds=[0, 1], batch=2))
-    np.testing.assert_array_equal(results[0].food, results[1].food)
-    np.testing.assert_array_equal(results[0].steps_alive, results[1].steps_alive)
+def _hand_wired_eater(brain):
+    """A genome that eats: each food-grid cell wired to the x/y move outputs by its offset, and the
+    center food cell wired to the eat output, all at a large starting weight. Learning off."""
+    g0 = brain.init(jax.random.PRNGKey(1), brain.initialize_carry(jax.random.PRNGKey(0), (64,)), None)
+    cm = jnp.zeros_like(g0["conn_mask"])
+    w0 = jnp.zeros_like(g0["w0"])
+    h = brain.h_max
+    r = int(brain.config["TERRAIN_VIEW_RANGE"])
+    side = 2 * r + 1
+    x_row = h + brain.out_logits.index(0)
+    y_row = h + brain.out_logits.index(1)
+    eat_row = h + brain.out_logits.index(3)
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            idx = (r + dy) * side + (r + dx)
+            if dx != 0:
+                cm = cm.at[x_row, idx].set(1.0)
+                w0 = w0.at[x_row, idx].set(dx * 8.0)
+            if dy != 0:
+                cm = cm.at[y_row, idx].set(1.0)
+                w0 = w0.at[y_row, idx].set(dy * 8.0)
+            if dy == 0 and dx == 0:
+                cm = cm.at[eat_row, idx].set(1.0)
+                w0 = w0.at[eat_row, idx].set(8.0)
+    g = {**g0, "conn_mask": cm, "w0": w0, "log_noise": jnp.full_like(g0["log_noise"], -jnp.inf)}
+    return learning_off(g)
 
 
 def test_list_level_arena_matches_dense_level_on_patch_v3() -> None:
-    """End to end on patch-v3 (fast arena step), the list level brain scores exactly as the dense one."""
+    """End to end on patch-v3 (fast arena step), the list level brain scores exactly as the dense one.
+
+    The genome is hand-wired to eat, so the comparison is not vacuous: it must eat on both forms.
+    (Float-path patch-v3 default-off parity lives in `test_growing.py`, so it is not repeated here.)
+    """
     from evolutionary_neural_networks.bench.arena import Arena
 
+    hand = _hand_wired_eater(GrowingBrain(_cfg()))
     results = []
     for cfg in (_cfg(), _cfg(slots=256)):
         arena = Arena(cfg, ("growing",), steps=60, benchmark="patch-v3")
-        genome = arena.genome("growing", arena.template(jax.random.PRNGKey(7)))
+        genome = arena.genome("growing", arena.template(jax.random.PRNGKey(7)), {"growing": hand})
         results.append(arena.run([genome], seeds=[0, 1], batch=2))
+    assert float(results[0].food.sum()) > 0.0 and float(results[1].food.sum()) > 0.0
     np.testing.assert_array_equal(results[0].food, results[1].food)
     np.testing.assert_array_equal(results[0].steps_alive, results[1].steps_alive)
+    np.testing.assert_array_equal(results[0].final_energy, results[1].final_energy)
