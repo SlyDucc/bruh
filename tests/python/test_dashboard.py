@@ -6,8 +6,10 @@ snapshot, and stops cleanly on SIGTERM.
 
 import json
 import os
+import pathlib
 import re
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -728,3 +730,46 @@ def test_es_http_stop_and_resume(project) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_map_benchmark_route_never_imports_jax_in_the_server_process(tmp_path) -> None:
+    """POST /api/maps/{name}/benchmark writes in a child process, so the server process never imports
+    JAX, bench.arena, bench.maps or NumPy. The check runs in a fresh interpreter (importing routes and
+    calling the handler with a fake server), because this test session itself may already hold JAX."""
+    pytest.importorskip("world.world", reason="JaxLife is not importable; run scripts/link_jaxlife.sh")
+    script = "\n".join(
+        [
+            "import json, pathlib, sys, types",
+            "from evolutionary_neural_networks.dashboard import routes",
+            "size = 32",
+            "food = [[0.0] * size for _ in range(size)]",
+            "food[3][3] = 32.0",
+            "terrain = {'food': food, 'poison': [[0.0] * size for _ in range(size)],"
+            " 'water': [[False] * size for _ in range(size)], 'patch_centers': [[4, 4]]}",
+            "server = types.SimpleNamespace(project=pathlib.Path(sys.argv[1]))",
+            "handler, params = routes.match('POST', ['api', 'maps', 'probe', 'benchmark'])",
+            "result = handler(server, params, {}, {'terrain': terrain, 'base': 'food-v1', 'rules': {}})",
+            "loaded = {name: name in sys.modules for name in"
+            " ('jax', 'numpy', 'evolutionary_neural_networks.bench.arena', 'evolutionary_neural_networks.bench.maps')}",
+            "print(json.dumps({'result': result, 'loaded': loaded}))",
+        ]
+    )
+    src = str(pathlib.Path(server_module.__file__).resolve().parents[2])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env.setdefault("JAX_PLATFORMS", "cpu")
+    done = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env=env,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    report = json.loads(done.stdout.strip().splitlines()[-1])
+    assert report["result"] == {"benchmark": "map:probe-v1", "committed": False}
+    assert report["loaded"] == {"jax": False, "numpy": False, "evolutionary_neural_networks.bench.arena": False,
+                                "evolutionary_neural_networks.bench.maps": False}  # fmt: skip
+    written = tmp_path / "src" / "evolutionary_neural_networks" / "bench" / "maps"
+    assert (written / "probe-v1.npz").is_file() and (written / "probe-v1.json").is_file()

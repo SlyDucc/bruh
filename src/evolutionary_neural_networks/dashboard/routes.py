@@ -37,8 +37,12 @@ the rest. A handler raises KeyError (404), ValueError (400) or OSError (500); th
 from __future__ import annotations
 
 import dataclasses
+import json
+import os
 import pathlib
 import re
+import subprocess
+import sys
 import threading
 from collections.abc import Callable
 
@@ -307,15 +311,26 @@ def _branch_state(server, params, query, body):
     return server.replays.state(params["run"], params["id"])
 
 
-def _segment(value, what: str) -> str:
-    """One path-safe segment (no separators or dot tricks) from a request body field."""
+_MAP_BENCHMARK_TIMEOUT = 120
+
+# Runs in a child process (see _map_benchmark): imports bench.maps and bench.arena there, where JAX and
+# NumPy are welcome, and prints exactly one JSON line: {"benchmark": ..., "committed": false} on success
+# or {"error": ..., "error_type": ...} on failure. The payload on stdin is
+# {name, base, rules, terrain?, source: {run, map} | {map} | null, project, maps_dir}.
+_MAP_BENCHMARK_CHILD = """
+import json
+import pathlib
+import re
+import sys
+
+
+def _segment(value, what):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value) or ".." in value:
         raise ValueError(f"bad {what} {value!r}")
     return value
 
 
-def _source_map_terrain(server, source, maps_dir=None):
-    """Terrain arrays named by a source_map: runs/<run>/maps/<map>.npz, a bench map, or '<run>/<map>'."""
+def _source_terrain(source, project, maps_dir):
     import numpy as np
 
     from evolutionary_neural_networks.bench import maps as map_module
@@ -328,9 +343,7 @@ def _source_map_terrain(server, source, maps_dir=None):
         raise ValueError("source_map must name a saved map or carry a terrain")
     run, map_name = source.get("run"), source.get("map") or source.get("name")
     if run:
-        path = (
-            pathlib.Path(server.project) / "runs" / _segment(run, "run") / "maps" / f"{_segment(map_name, 'map')}.npz"
-        )
+        path = pathlib.Path(project) / "runs" / _segment(run, "run") / "maps" / f"{_segment(map_name, 'map')}.npz"
         if not path.is_file():
             raise KeyError(str(path))
         with np.load(path) as data:
@@ -340,28 +353,122 @@ def _source_map_terrain(server, source, maps_dir=None):
     raise ValueError("source_map must name a saved map or carry a terrain")
 
 
+try:
+    payload = json.load(sys.stdin)
+    from evolutionary_neural_networks.bench import maps as map_module
+    from evolutionary_neural_networks.bench.arena import BENCHMARKS
+
+    terrain = payload.get("terrain")
+    if terrain is None and payload.get("source") is not None:
+        terrain = _source_terrain(payload["source"], payload.get("project") or ".", payload.get("maps_dir"))
+    if terrain is None:
+        raise ValueError("send source_map (a saved map) or terrain (an editor payload)")
+    benchmark = map_module.save_benchmark(
+        payload.get("name"),
+        payload.get("base"),
+        payload.get("rules") or {},
+        terrain,
+        maps_dir=payload.get("maps_dir"),
+        benchmarks=BENCHMARKS,
+    )
+    print(json.dumps({"benchmark": benchmark, "committed": False}))
+except KeyError as exc:
+    print(json.dumps({"error": str(exc), "error_type": "KeyError"}))
+except Exception as exc:  # every child failure becomes one JSON line the server can map to a 400
+    print(json.dumps({"error": str(exc), "error_type": type(exc).__name__}))
+"""
+
+
+def _child_source(source):
+    """The child payload's source: {run, map} for a runs-local map, {map} for a bench map, else unchanged."""
+    if isinstance(source, str):
+        if "/" in source:
+            run, _, map_name = source.partition("/")
+            return {"run": run, "map": map_name}
+        return {"map": source}
+    if isinstance(source, dict):
+        out = {}
+        if source.get("run"):
+            out["run"] = source["run"]
+        map_name = source.get("map") or source.get("name")
+        if map_name:
+            out["map"] = map_name
+        return out
+    return source
+
+
+def _json_default(value):
+    """JSON for payload values a direct caller handed us as arrays (duck-typed, so no NumPy import here)."""
+    tolist = getattr(value, "tolist", None)
+    if callable(tolist):
+        return tolist()
+    raise TypeError(f"not JSON serializable: {type(value).__name__}")
+
+
 def _map_benchmark(server, params, query, body):
     """Makes a saved map into the next version of a map benchmark in bench/maps/ (ADR 0008, section 6).
 
     Body: {source_map?, terrain?, base, rules?}. source_map names a runs-local saved map
     ({"run", "map"}) or an existing bench map; terrain is an editor payload of food/poison/water/
     patch_centers lists. Returns the new benchmark name; committed is always false, because the two new
-    files are written but not committed for the user."""
-    from evolutionary_neural_networks.bench import maps as map_module
+    files are written but not committed for the user.
 
+    The writing happens in a child process, never here: bench.maps imports NumPy at module level and its
+    BENCHMARKS lookup imports bench.arena, which imports JAX, and the dashboard server process must import
+    neither. The child prints one JSON line; its errors come back as ValueError (400), or KeyError (404)
+    for a missing saved map, with the child's message."""
     body = body or {}
-    maps_dir = pathlib.Path(server.project) / "src" / "evolutionary_neural_networks" / "bench" / "maps"
+    project = pathlib.Path(server.project)
+    maps_dir = project / "src" / "evolutionary_neural_networks" / "bench" / "maps"
     terrain = body.get("terrain")
-    source = body.get("source_map")
+    source = body.get("source_map", body.get("source"))
     if terrain is None and isinstance(source, dict) and isinstance(source.get("terrain"), dict):
         terrain = source["terrain"]
-    if terrain is None and source is not None:
-        terrain = _source_map_terrain(server, source, maps_dir)
-    if terrain is None:
+    if terrain is None and source is None:
         raise ValueError("send source_map (a saved map) or terrain (an editor payload)")
-    benchmark = map_module.save_benchmark(
-        params["name"], body.get("base"), body.get("rules") or {}, terrain, maps_dir=maps_dir
-    )
+    payload = {
+        "name": params["name"],
+        "base": body.get("base"),
+        "rules": body.get("rules") or {},
+        "terrain": terrain,
+        "source": None if terrain is not None else _child_source(source),
+        "project": str(project),
+        "maps_dir": str(maps_dir),
+    }
+    env = dict(os.environ)
+    src = str(project / "src")
+    env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.3")  # the child imports JAX through bench.arena
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", _MAP_BENCHMARK_CHILD],
+            input=json.dumps(payload, default=_json_default),
+            capture_output=True,
+            text=True,
+            cwd=project,
+            env=env,
+            timeout=_MAP_BENCHMARK_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"map benchmark timed out after {_MAP_BENCHMARK_TIMEOUT}s") from None
+    lines = [line for line in (done.stdout or "").splitlines() if line.strip()]
+    result = None
+    if lines:
+        try:
+            result = json.loads(lines[-1])
+        except ValueError:
+            result = None
+    if not isinstance(result, dict):
+        detail = (done.stderr or done.stdout or "").strip()[-500:]
+        raise ValueError(f"map benchmark failed: {detail}" if detail else "map benchmark failed in child process")
+    if "error" in result:
+        message = str(result["error"])
+        if result.get("error_type") in ("KeyError", "FileNotFoundError"):
+            raise KeyError(message)
+        raise ValueError(message)
+    benchmark = result.get("benchmark")
+    if not isinstance(benchmark, str) or not benchmark:
+        raise ValueError("map benchmark child returned no benchmark name")
     return {"benchmark": benchmark, "committed": False}
 
 

@@ -9,8 +9,10 @@ seed starts from the saved terrain; agents, predators, food spawns, and patch ju
 seed. A map with water turns the water rules on (WATER_BODIES = 1) with no random lakes: the saved water
 cells are the lakes.
 
-This module imports no JAX at module level, so the dashboard server can call save_benchmark to write the
-files. apply_terrain and relocate_off_water import JAX lazily, for arena starts.
+This module imports no JAX at module level, but it does import NumPy, and save_benchmark's BENCHMARKS
+lookup imports bench.arena (JAX) lazily. The dashboard server therefore never calls it in its own process:
+its map-benchmark route spawns a child process for the write (dashboard/routes.py). apply_terrain and
+relocate_off_water import JAX lazily, for arena starts.
 """
 
 from __future__ import annotations
@@ -168,7 +170,8 @@ def terrain_hash(terrain) -> str:
 
 def normalize_terrain(terrain, map_size: int | None = None, max_per_cell: float | None = None) -> dict:
     """Canonical terrain arrays, validated and normalized: food and poison are dropped on water cells and food
-    is clipped to the base benchmark's per-cell maximum. Raises ValueError for a malformed terrain."""
+    is clipped to the base benchmark's per-cell maximum. Food must be finite and at least 0; poison holds cue
+    gains, so it must be finite and at least -1. Raises ValueError for a malformed terrain."""
     arrays = _canonical_arrays(terrain)
     food, poison, water, centers = (arrays[k] for k in TERRAIN_KEYS)
     if food.ndim != 2 or food.shape[0] != food.shape[1]:
@@ -180,9 +183,12 @@ def normalize_terrain(terrain, map_size: int | None = None, max_per_cell: float 
         raise ValueError("terrain food, poison, and water must all have the same shape")
     if centers.ndim != 2 or centers.shape[1] != 2:
         raise ValueError(f"patch_centers must be a list of [x, y] cells, not {centers.shape}")
-    for name, arr in (("food", food), ("poison", poison)):
-        if not np.all(np.isfinite(arr)) or np.any(arr < 0):
-            raise ValueError(f"terrain {name} must be finite and at least 0")
+    if not np.all(np.isfinite(food)) or np.any(food < 0):
+        raise ValueError("terrain food must be finite and at least 0")
+    # Poison holds cue gains (energy_gain), not amounts: a cue arena's poison colour is negative (the
+    # cue-rand colours run down to -1), so -1 is the floor; anything below it is not a cue gain.
+    if not np.all(np.isfinite(poison)) or np.any(poison < -1.0):
+        raise ValueError("terrain poison must be finite and at least -1 (a cue gain, not an amount)")
     if np.all(water):
         raise ValueError("terrain is all water; agents would have nowhere to start")
     if len(centers):

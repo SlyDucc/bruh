@@ -108,6 +108,38 @@ def test_validation_rejects_bad_base_rules_and_names(tmp_path) -> None:
         maps.load_map("map:hills-v9", maps_dir=directory)
 
 
+def test_negative_cue_gains_roundtrip_and_reject_below_minus_one(tmp_path) -> None:
+    """Poison holds cue gains (energy_gain), not amounts: cue-rand colours are negative down to -1, so
+    -0.5 and the -1 floor round-trip through save/load with the hash intact, while -2 and non-finite
+    gains are rejected. Food stays an amount: negative or non-finite food is still rejected."""
+    directory = tmp_path / "maps"
+    terrain = _terrain()
+    terrain["poison"] = np.zeros((32, 32), np.float32)
+    terrain["poison"][3, 3] = -0.5
+    terrain["poison"][20, 20] = -1.0
+    normalized = maps.normalize_terrain(terrain, 32, 64.0)
+    assert normalized["poison"][3, 3] == -0.5 and normalized["poison"][20, 20] == -1.0
+
+    name = maps.save_benchmark("cuehills", "cue-rand-v1", {}, terrain, maps_dir=directory)
+    _overrides, loaded = maps.load_map(name, maps_dir=directory)
+    assert loaded["poison"][3, 3] == -0.5 and loaded["poison"][20, 20] == -1.0
+
+    for bad_gain in (-2.0, np.nan, np.inf, -np.inf):
+        bad = _terrain()
+        bad["poison"] = np.zeros((32, 32), np.float32)
+        bad["poison"][0, 0] = bad_gain
+        with pytest.raises(ValueError, match="poison"):
+            maps.normalize_terrain(bad, 32, 64.0)
+        with pytest.raises(ValueError, match="poison"):
+            maps.save_benchmark("cuehills", "cue-rand-v1", {}, bad, maps_dir=directory)
+
+    for name_, arr in (("food", -0.5), ("food", np.nan)):
+        bad = _terrain()
+        bad[name_] = arr if isinstance(arr, np.ndarray) else np.full((32, 32), arr, np.float32)
+        with pytest.raises(ValueError, match="food"):
+            maps.normalize_terrain(bad, 32, 64.0)
+
+
 def test_fast_arena_step_equals_world_step_on_map_benchmark(saved_map) -> None:
     """The test_bench.py parity pattern on a map benchmark: the fast step and World.step agree."""
     name, directory = saved_map
@@ -181,3 +213,9 @@ def test_dashboard_route_writes_benchmark_from_run_and_payload(tmp_path) -> None
         handler(server, {"name": "nope"}, {}, {"source_map": {"run": "run1", "map": "missing"}, "base": "food-v1"})
     with pytest.raises(ValueError, match="unknown base"):
         handler(server, {"name": "nope"}, {}, {"terrain": payload, "base": "nope-v9"})
+    with pytest.raises(ValueError, match="not allowed"):
+        handler(server, {"name": "nope"}, {}, {"terrain": payload, "base": "food-v1", "rules": {"MAP_SIZE": 8}})
+    with pytest.raises(ValueError, match="map name"):
+        handler(server, {"name": "../hills"}, {}, {"terrain": payload, "base": "food-v1"})
+    with pytest.raises(ValueError, match="source_map"):
+        handler(server, {"name": "nope"}, {}, {"base": "food-v1"})
