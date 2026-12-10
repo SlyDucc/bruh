@@ -139,6 +139,18 @@ FOOD_DEFAULTS = {
     "FOOD_CUE_RANDOM": False,  # True: per-episode random item colours in [-1, -0.25] U [0.25, 1], >= 0.5 apart
     "FOOD_CUE_FLIP_EVERY": 0.0,  # 0: polarity stays for the whole run; T > 0: swaps every T steps
     "FOOD_POISON_RATIO": 1.0,  # energy lost per unit of poison eaten, as a multiple of eat_gain
+    # Silent-delay memory cue (world/food.py, world/setup.py; G4 memory-v1). Off by default.
+    "MEMORY_CUE": False,  # True: landmark shows MEMORY_CUE_STEPS steps, vanishes, rich patch after MEMORY_DELAY
+    "MEMORY_DELAY": 30,  # silent steps between the landmark removal and the target patch (step 40 with the defaults)
+    "MEMORY_CUE_STEPS": 10,  # steps 0..9: the landmark patch is visible; at step 10 it is removed completely
+    "MEMORY_CUE_AMOUNT": 8.0,  # food energy in each landmark cell (the distractor landmark too, when it has poison)
+    "MEMORY_TARGET_AMOUNT": 64.0,  # food energy in each target cell when the rich patch appears
+    "MEMORY_DISTRACTOR_POISON": True,  # True (needs FOOD_CUES): opposite landmark is mild poison; False: empty
+    # Alternating plenty and famine seasons (world/food.py; G4 cache-v1). Off by default.
+    "SEASONS": False,  # True: every other SEASON_LENGTH block is famine (no spawns, SEASON_FAMINE_DECAY terrain decay)
+    "SEASON_LENGTH": 100,  # steps in one plenty block and one famine block
+    "SEASON_FAMINE_DECAY": 0.05,  # share of terrain food lost per famine step (carried food never decays)
+    "FOOD_CONSERVATION_COUNTERS": False,  # True: base bits row 3 holds cumulative spawned and decayed totals
     # Sensorimotor movement-axis flip (world/food.py, world/setup.py). Off by default.
     "MOTOR_FLIP": False,  # True: per-episode random (sx, sy) in {-1, +1}^2 multiplied into movement
     "MOTOR_FLIP_EVERY": 0.0,  # 0: signs stay for the whole run; T > 0: negates both axes every T steps

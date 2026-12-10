@@ -17,7 +17,6 @@ from evolutionary_neural_networks.bench.arena import (
     BENCHMARKS,
     REFERENCE_BRAINS,
     SEED_OFFSET,
-    STEPS,
     Arena,
     food_spawned,
 )
@@ -57,7 +56,7 @@ class Scorer:
         source_config: dict,
         source_types: tuple[str, ...],
         seeds: int = 32,
-        steps: int = STEPS,
+        steps: int | None = None,
         agents_per_type: int = 16,
         batch: int = 64,
         benchmark: str = BENCHMARK,
@@ -67,7 +66,7 @@ class Scorer:
         self.benchmark = benchmark
         self.arena = Arena(source_config, self.source_types, steps=steps, benchmark=benchmark)
         self.seeds = list(range(seeds))
-        self.steps = steps
+        self.steps = self.arena.steps
         self.agents_per_type = agents_per_type
         self.batch = batch
         self._references: dict | None = None

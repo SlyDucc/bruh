@@ -381,6 +381,95 @@ def spawn_separation_rules(world, config: dict) -> None:
     world.initialize = initialize_separated
 
 
+def memory_cue_rules(world, config: dict) -> None:
+    """Wraps world.initialize for MEMORY_CUE worlds (G4 memory-v1): stamps the landmarks and the target sector.
+
+    Slot 0 starts at a random cell. The target sector is a random cell 10 to 14 cells away (wrapped distance,
+    outside the vision range of 2), drawn from the initialize seed. A plus-shaped landmark patch sits 2 cells
+    from the start in the sector direction, so the agent can see it at step 0; the distractor landmark sits 2
+    cells the opposite way (mild poison with MEMORY_DISTRACTOR_POISON, else empty). The sector, landmark, and
+    distractor cells go to base terrain bits row 2, columns 7 to 13 (flag in column 11). RandomFood.update
+    removes both landmarks completely at step MEMORY_CUE_STEPS and spawns the rich target patch at step
+    MEMORY_CUE_STEPS + MEMORY_DELAY, on the slow and the fast path alike (both call terrain_update).
+    """
+    from evolutionary_neural_networks.world.food import CUE_TYPE_A, CUE_TYPE_B
+
+    cue_amt = float(config.get("MEMORY_CUE_AMOUNT", 8.0))
+    distractor_poison = bool(config.get("MEMORY_DISTRACTOR_POISON", True))
+    has_cues = bool(config.get("FOOD_CUES", False))
+    if distractor_poison and not has_cues:
+        raise ValueError("MEMORY_DISTRACTOR_POISON needs FOOD_CUES (the poison rule reads cue types)")
+    cell, size = config["CELL_SIZE"], config["MAP_SIZE"]
+    half_c = size // 2
+    initialize = world.initialize
+    idx = jnp.arange(size)
+    gx_grid, gy_grid = jnp.meshgrid(idx, idx, indexing="ij")
+
+    def plus_mask(cx, cy):
+        dx = jnp.abs(gx_grid - cx)
+        dx = jnp.minimum(dx, size - dx)
+        dy = jnp.abs(gy_grid - cy)
+        dy = jnp.minimum(dy, size - dy)
+        return (dx + dy) <= 1
+
+    def initialize_with_memory(rng):
+        rng, rng_sector = jax.random.split(rng)
+        ws = initialize(rng)
+        a = ws.agent_states
+        sx = (jnp.floor(a.pos_x[0] / cell).astype(jnp.int32)) % size
+        sy = (jnp.floor(a.pos_y[0] / cell).astype(jnp.int32)) % size
+        cand = jax.random.randint(rng_sector, (256, 2), 0, size)
+        dx = jnp.abs(cand[:, 0] - sx)
+        dx = jnp.minimum(dx, size - dx).astype(jnp.float32)
+        dy = jnp.abs(cand[:, 1] - sy)
+        dy = jnp.minimum(dy, size - dy).astype(jnp.float32)
+        dist = jnp.hypot(dx, dy)
+        in_band = (dist >= 10.0) & (dist <= 14.0)
+        pick = jnp.where(in_band.any(), jnp.argmax(in_band), jnp.argmin(jnp.abs(dist - 12.0)))
+        tx, ty = cand[pick, 0], cand[pick, 1]
+        # Wrapped start-to-sector offset in cells, then the landmark 2 cells along that direction.
+        ox = ((tx - sx + half_c) % size) - half_c
+        oy = ((ty - sy + half_c) % size) - half_c
+        norm = jnp.maximum(jnp.hypot(ox.astype(jnp.float32), oy.astype(jnp.float32)), 1e-5)
+        lx_off = jnp.clip(jnp.round(ox.astype(jnp.float32) / norm * 2.0), -2, 2).astype(jnp.int32)
+        ly_off = jnp.clip(jnp.round(oy.astype(jnp.float32) / norm * 2.0), -2, 2).astype(jnp.int32)
+        land_x, land_y = (sx + lx_off) % size, (sy + ly_off) % size
+        dist_x, dist_y = (sx - lx_off) % size, (sy - ly_off) % size
+        land_mask = plus_mask(land_x, land_y)
+        dist_mask = plus_mask(dist_x, dist_y)
+        energy = ws.terrain.energy_amt
+        gain = ws.terrain.energy_gain
+        energy = jnp.where(land_mask, jnp.maximum(energy, cue_amt), energy)
+        if has_cues:
+            gain = jnp.where(land_mask, CUE_TYPE_A, gain)
+            gain = jnp.where(dist_mask, CUE_TYPE_B, gain)
+        if distractor_poison:
+            energy = jnp.where(dist_mask, jnp.maximum(energy, cue_amt), energy)
+        terrain = ws.terrain.replace(energy_amt=energy, energy_gain=gain)
+        bits = ws.base_terrain.bits
+        bits = (
+            bits.at[2, 7]
+            .set(tx.astype(bits.dtype))
+            .at[2, 8]
+            .set(ty.astype(bits.dtype))
+            .at[2, 9]
+            .set(land_x.astype(bits.dtype))
+            .at[2, 10]
+            .set(land_y.astype(bits.dtype))
+            .at[2, 11]
+            .set(1.0)
+            .at[2, 12]
+            .set(dist_x.astype(bits.dtype))
+            .at[2, 13]
+            .set(dist_y.astype(bits.dtype))
+        )
+        if has_cues:
+            bits = bits.at[2, 0].set(1.0)  # Type A is food and Type B is poison for the whole episode
+        return ws.replace(terrain=terrain, base_terrain=ws.base_terrain.replace(bits=bits))
+
+    world.initialize = initialize_with_memory
+
+
 def sensory_range_rules(agent, config: dict) -> None:
     """Wraps agent.collect_obs (and agent.act when HEAR_RANGE > 0) for ADR 0005 vision/hearing ranges and asymmetry.
 
@@ -1227,6 +1316,8 @@ def build_world(
             start_near_food(world, config)
         if float(config.get("SPAWN_MIN_SEP", 0.0)) > 0.0 or float(config.get("SPAWN_MAX_SEP", 0.0)) > 0.0:
             spawn_separation_rules(world, config)
+        if bool(config.get("MEMORY_CUE", False)):
+            memory_cue_rules(world, config)
         if (
             config.get("GROW_SOCIAL")
             or int(config.get("VISION_RANGE", 0)) > 0

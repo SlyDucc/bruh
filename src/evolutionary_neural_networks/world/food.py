@@ -27,6 +27,15 @@ rules when enabled: [2, 0] is the food/poison cue polarity (+1 or -1 for FOOD_CU
 movement-axis flip signs (sx, sy) and initialized flag for MOTOR_FLIP, and [2, 4..6] hold the encoded colours
 (eg_A, eg_B) and initialized flag for FOOD_CUE_RANDOM. So the world state keeps its structure, and older
 snapshots or configs without these keys act as before.
+
+With `SEASONS` on, time splits into blocks of `SEASON_LENGTH` steps: even blocks are plenty (normal spawns and
+decay), odd blocks are famine (no spawns, and terrain food decays by `SEASON_FAMINE_DECAY` a step). Carried food
+is in the agent slot, not the terrain, so it never decays. With `FOOD_CONSERVATION_COUNTERS` on, base terrain
+bits row 3 holds two running totals: [3, 0] is all food put on the map (the initial food plus every spawn, after
+the per-cell cap) and [3, 1] is all food lost to decay and drying. With `MEMORY_CUE` on, world/setup.py stamps a
+landmark patch near the start and a distractor landmark opposite it, and this update removes both completely at
+step `MEMORY_CUE_STEPS` and puts a rich patch at the stored target sector at step
+`MEMORY_CUE_STEPS + MEMORY_DELAY`. The sector and landmark cells live in base bits row 2, columns 7 to 13.
 """
 
 from __future__ import annotations
@@ -79,6 +88,26 @@ class RandomFood:
         self.motor_flip_every = int(config.get("MOTOR_FLIP_EVERY", 0))
         if self.motor_flip_every < 0:
             raise ValueError("MOTOR_FLIP_EVERY must be 0 or more")
+        self.memory_cue = bool(config.get("MEMORY_CUE", False))
+        self.memory_delay = int(config.get("MEMORY_DELAY", 30))
+        self.memory_cue_steps = int(config.get("MEMORY_CUE_STEPS", 10))
+        self.memory_cue_amount = float(config.get("MEMORY_CUE_AMOUNT", 8.0))
+        self.memory_target_amount = float(config.get("MEMORY_TARGET_AMOUNT", 64.0))
+        self.memory_distractor_poison = bool(config.get("MEMORY_DISTRACTOR_POISON", True))
+        if self.memory_cue and self.memory_delay < 0:
+            raise ValueError("MEMORY_DELAY must be 0 or more")
+        if self.memory_cue and self.memory_cue_steps < 1:
+            raise ValueError("MEMORY_CUE_STEPS must be at least 1")
+        if self.memory_cue and self.memory_distractor_poison and not self.cues:
+            raise ValueError("MEMORY_DISTRACTOR_POISON needs FOOD_CUES (the poison rule reads cue types)")
+        self.seasons = bool(config.get("SEASONS", False))
+        self.season_length = int(config.get("SEASON_LENGTH", 100))
+        self.famine_decay = float(config.get("SEASON_FAMINE_DECAY", 0.05))
+        if self.seasons and self.season_length < 1:
+            raise ValueError("SEASON_LENGTH must be at least 1")
+        if not 0.0 <= self.famine_decay <= 1.0:
+            raise ValueError("SEASON_FAMINE_DECAY must be from 0 to 1")
+        self.counters = bool(config.get("FOOD_CONSERVATION_COUNTERS", False))
 
     def water_map(self, rng) -> jnp.ndarray:
         """A new (size, size) bool map with `lakes` lakes, each a union of LAKE_DISCS discs; the map wraps."""
@@ -293,6 +322,9 @@ class RandomFood:
             sx = jnp.where(jax.random.bernoulli(rx), 1.0, -1.0)
             sy = jnp.where(jax.random.bernoulli(ry), 1.0, -1.0)
             base = self._store_motor_flip(base, sx, sy)
+        if self.counters:
+            # Row 3 collects the conservation totals: [3, 0] spawned (initial food first), [3, 1] decayed.
+            base = base.replace(bits=base.bits.at[3, 0].set(jnp.sum(energy)).at[3, 1].set(0.0))
         return terrain, base, terrain
 
     def _update_rules(self, base: TerrainState, t, rng) -> TerrainState:
@@ -339,9 +371,59 @@ class RandomFood:
             base = self._store(base, self._random_centers(rng_c))
         return world_state.replace(terrain=terrain, base_terrain=base)
 
+    def _patch_mask(self, cx, cy, plus: bool) -> jnp.ndarray:
+        """Cells of one patch at (cx, cy): a plus of 5 cells, or a 3x3 block when `plus` is False (the map wraps)."""
+        idx = jnp.arange(self.size)
+        dx = jnp.abs(idx - cx)
+        dx = jnp.minimum(dx, self.size - dx)
+        dy = jnp.abs(idx - cy)
+        dy = jnp.minimum(dy, self.size - dy)
+        if plus:
+            return (dx[:, None] + dy[None, :]) <= 1
+        return (dx[:, None] <= 1) & (dy[None, :] <= 1)
+
+    def _memory_transition(self, energy: jnp.ndarray, cue_map: jnp.ndarray, base: TerrainState, t):
+        """Removes the landmarks at the cue-step boundary and spawns the target patch after the silent delay.
+
+        The update at step t builds the terrain of step t + 1, so the landmarks are present for the agent steps
+        0..MEMORY_CUE_STEPS - 1 and gone from step MEMORY_CUE_STEPS on, and the target patch first appears at
+        step MEMORY_CUE_STEPS + MEMORY_DELAY. Returns (energy, cue_map, spawned, removed) for the counters.
+        """
+        if not self.memory_cue:
+            return energy, cue_map, 0.0, 0.0
+        ready = base.bits[2, 11] > 0.0
+        new_t = t + 1
+        land_mask = self._patch_mask(base.bits[2, 9].astype(jnp.int32), base.bits[2, 10].astype(jnp.int32), plus=True)
+        dist_mask = self._patch_mask(base.bits[2, 12].astype(jnp.int32), base.bits[2, 13].astype(jnp.int32), plus=True)
+        target_mask = self._patch_mask(base.bits[2, 7].astype(jnp.int32), base.bits[2, 8].astype(jnp.int32), plus=False)
+        gone_mask = land_mask | dist_mask
+        remove_now = ready & (new_t == self.memory_cue_steps)
+        removed = jnp.where(remove_now, jnp.sum(jnp.where(gone_mask, energy, 0.0)), 0.0)
+        energy = jnp.where(remove_now & gone_mask, 0.0, energy)
+        cue_map = jnp.where(remove_now & gone_mask, 0.0, cue_map)
+        target_now = ready & (new_t == self.memory_cue_steps + self.memory_delay)
+        capped = jnp.minimum(self.memory_target_amount, float(self.config["FOOD_MAX_PER_CELL"]))
+        spawned = jnp.where(target_now, jnp.sum(jnp.where(target_mask, capped - energy, 0.0)), 0.0)
+        energy = jnp.where(target_now & target_mask, capped, energy)
+        if self.cues:
+            cue_map = jnp.where(target_now & target_mask, CUE_TYPE_A, cue_map)
+        return energy, cue_map, spawned, removed
+
     def update(self, world_state, rng):
         terrain, base = world_state.terrain, world_state.base_terrain
-        energy = terrain.energy_amt * (1.0 - self.decay) if self.decay > 0 else terrain.energy_amt
+        t = getattr(world_state, "t", 0)
+        famine = False
+        decay_loss = 0.0
+        if self.seasons:
+            famine = ((t // self.season_length) % 2) == 1
+            decay_now = jnp.where(famine, self.famine_decay, self.decay)
+            energy = terrain.energy_amt * (1.0 - decay_now)
+            decay_loss = jnp.sum(terrain.energy_amt - energy)
+        elif self.decay > 0:
+            energy = terrain.energy_amt * (1.0 - self.decay)
+            decay_loss = jnp.sum(terrain.energy_amt - energy)
+        else:
+            energy = terrain.energy_amt
         cue_map = jnp.where(energy > 1e-3, terrain.energy_gain, 0.0) if self.cues else terrain.energy_gain
         if self.lakes:
             rng, rng_w = jax.random.split(rng)
@@ -349,42 +431,72 @@ class RandomFood:
             terrain = terrain.replace(move_cost=jnp.where(water, WATER_MOVE_COST, jnp.minimum(terrain.move_cost, 1.0)))
         if self.cues or self.motor_flip:
             rng, rng_rule = jax.random.split(rng)
-            base = self._update_rules(base, getattr(world_state, "t", 0), rng_rule)
+            base = self._update_rules(base, t, rng_rule)
         cue_a, cue_b = (
             (base.bits[2, 4], base.bits[2, 5]) if (self.cues and self.cue_random) else (CUE_TYPE_A, CUE_TYPE_B)
         )
+        spawned = 0.0
+        dry_loss = 0.0
         if not self.patches:
             if self.cues:
+                before, cue_before = energy, cue_map
                 energy, cue_map = self._spawn_cued(
                     energy, cue_map, rng, self.config["FOOD_SPAWN_PER_STEP"], None, cue_a, cue_b
                 )
-                energy = self._dry(energy, terrain)
+                if self.counters:
+                    spawned = jnp.sum(energy - before)
+                if self.seasons:
+                    spawned = jnp.where(famine, 0.0, spawned)
+                    energy, cue_map = jnp.where(famine, before, energy), jnp.where(famine, cue_before, cue_map)
+                dried = self._dry(energy, terrain)
+                if self.counters:
+                    dry_loss = jnp.sum(energy - dried)
+                energy = dried
                 cue_map = jnp.where(energy > 1e-3, cue_map, 0.0)
-                return terrain.replace(energy_amt=energy, energy_gain=cue_map), base, world_state.noise_angles
-            energy = self._spawn(energy, rng, self.config["FOOD_SPAWN_PER_STEP"])
-            return terrain.replace(energy_amt=self._dry(energy, terrain)), base, world_state.noise_angles
-        rng_new, rng_jump, rng_where, rng_food = jax.random.split(rng, 4)
-        centers = self.centers(base)  # a loaded snapshot gets its centers from prepare(), once
-        if self.move_every > 0:
-            jump = jax.random.uniform(rng_jump, (self.patches,)) < 1.0 / self.move_every
-            centers = self._move(rng_where, centers, jump)
-        if self.cues:
-            energy, cue_map = self._spawn_cued(
-                energy, cue_map, rng_food, self.config["FOOD_SPAWN_PER_STEP"], centers, cue_a, cue_b
-            )
-            energy = self._dry(energy, terrain)
-            cue_map = jnp.where(energy > 1e-3, cue_map, 0.0)
-            return (
-                terrain.replace(energy_amt=energy, energy_gain=cue_map),
-                self._store(base, centers),
-                world_state.noise_angles,
-            )
-        energy = self._spawn_in_patches(energy, rng_food, self.config["FOOD_SPAWN_PER_STEP"], centers)
-        return (
-            terrain.replace(energy_amt=self._dry(energy, terrain)),
-            self._store(base, centers),
-            world_state.noise_angles,
-        )
+            else:
+                before = energy
+                energy = self._spawn(energy, rng, self.config["FOOD_SPAWN_PER_STEP"])
+                if self.counters:
+                    spawned = jnp.sum(energy - before)
+                if self.seasons:
+                    spawned = jnp.where(famine, 0.0, spawned)
+                    energy = jnp.where(famine, before, energy)
+                dried = self._dry(energy, terrain)
+                if self.counters:
+                    dry_loss = jnp.sum(energy - dried)
+                energy = dried
+        else:
+            rng_new, rng_jump, rng_where, rng_food = jax.random.split(rng, 4)
+            centers = self.centers(base)  # a loaded snapshot gets its centers from prepare(), once
+            if self.move_every > 0:
+                jump = jax.random.uniform(rng_jump, (self.patches,)) < 1.0 / self.move_every
+                centers = self._move(rng_where, centers, jump)
+            before, cue_before = energy, cue_map
+            if self.cues:
+                energy, cue_map = self._spawn_cued(
+                    energy, cue_map, rng_food, self.config["FOOD_SPAWN_PER_STEP"], centers, cue_a, cue_b
+                )
+            else:
+                energy = self._spawn_in_patches(energy, rng_food, self.config["FOOD_SPAWN_PER_STEP"], centers)
+            if self.counters:
+                spawned = jnp.sum(energy - before)
+            if self.seasons:
+                spawned = jnp.where(famine, 0.0, spawned)
+                energy = jnp.where(famine, before, energy)
+                cue_map = jnp.where(famine, cue_before, cue_map)
+            dried = self._dry(energy, terrain)
+            if self.counters:
+                dry_loss = jnp.sum(energy - dried)
+            energy = dried
+            if self.cues:
+                cue_map = jnp.where(energy > 1e-3, cue_map, 0.0)
+            base = self._store(base, centers)
+        energy, cue_map, mem_spawned, mem_removed = self._memory_transition(energy, cue_map, base, t)
+        if self.counters:
+            spawned = spawned + mem_spawned
+            decayed = decay_loss + dry_loss + mem_removed
+            base = base.replace(bits=base.bits.at[3, 0].add(spawned).at[3, 1].add(decayed))
+        return terrain.replace(energy_amt=energy, energy_gain=cue_map), base, world_state.noise_angles
 
     def _dry(self, energy: jnp.ndarray, terrain: TerrainState) -> jnp.ndarray:
         """No food on water."""

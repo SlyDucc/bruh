@@ -505,6 +505,62 @@ BENCHMARKS["recruit-v1"] = {
 BENCHMARKS["recruit-v1-near"] = {**BENCHMARKS["recruit-v1"], "HEAR_RANGE": 10.0}
 BENCHMARKS["recruit-v1-ctrl"] = {**BENCHMARKS["recruit-v1"], "ARENA_NUM_ALIVE": 1}
 
+# G4 Axis 2 working memory (`memory-v1`): a landmark patch 2 cells from the start points toward a sector
+# 10 to 14 cells away (outside VISION_RANGE 2). The landmark and an opposite distractor landmark (mild poison,
+# FOOD_POISON_RATIO 0.25) show at steps 0..9 and are removed completely at step 10. Nothing is at the sector
+# until step 40 (MEMORY_CUE_STEPS 10 + MEMORY_DELAY 30), when a rich 3x3 patch appears there. No other food
+# spawns, so the delay is silent: no food, cue, or poison residual anywhere from step 10 to step 39.
+BENCHMARKS["memory-v1"] = {
+    "MAP_SIZE": 32,
+    "FOOD_INITIAL_CELLS": 0,
+    "FOOD_SPAWN_PER_STEP": 0,
+    "FOOD_AMOUNT": 32.0,
+    "FOOD_MAX_PER_CELL": 128.0,
+    "FOOD_DECAY": 0.0,
+    "FOOD_PATCHES": 0,
+    "WATER_BODIES": 0,
+    "START_NEAR_FOOD": 0,
+    "FOOD_CUES": True,
+    "FOOD_CUE_RANDOM": False,
+    "FOOD_CUE_FLIP_EVERY": 0.0,
+    "FOOD_POISON_RATIO": 0.25,
+    "MOTOR_FLIP": False,
+    "VISION_RANGE": 2,
+    "MEMORY_CUE": True,
+    "MEMORY_DELAY": 30,
+    "MEMORY_CUE_STEPS": 10,
+    "MEMORY_CUE_AMOUNT": 8.0,
+    "MEMORY_TARGET_AMOUNT": 64.0,
+    "MEMORY_DISTRACTOR_POISON": True,
+}
+
+# G4 Axis 3 delayed investment (`cache-v1`): 800 steps of alternating seasons (SEASONS, 100 steps each).
+# Plenty spawns normally; famine spawns nothing and terrain food decays 5% a step, while carried food does
+# not decay. ALLOW_CARRY holds up to 56 energy (the middle of the 48 to 64 range in the G4 goal), and
+# MAX_ENERGY 104 caps the stomach. Food conservation counters are on for the mass balance test.
+BENCHMARKS["cache-v1"] = {
+    "MAP_SIZE": 32,
+    "FOOD_INITIAL_CELLS": 64,
+    "FOOD_SPAWN_PER_STEP": 2,
+    "FOOD_AMOUNT": 32.0,
+    "FOOD_MAX_PER_CELL": 128.0,
+    "FOOD_DECAY": 0.001,
+    "FOOD_PATCHES": 0,
+    "WATER_BODIES": 0,
+    "START_NEAR_FOOD": 0,
+    "FOOD_CUES": False,
+    "MOTOR_FLIP": False,
+    "SEASONS": True,
+    "SEASON_LENGTH": 100,
+    "SEASON_FAMINE_DECAY": 0.05,
+    "FOOD_CONSERVATION_COUNTERS": True,
+    "ALLOW_CARRY": True,
+    "CARRY_CAPACITY": 56.0,
+    "CARRY_MOVE_COST": 0.1,
+    "MAX_ENERGY": 104.0,
+    "ARENA_STEPS": 800,
+}
+
 ARENA = BENCHMARKS[BENCHMARK]
 STEPS = 400
 SEED_OFFSET = 1_000_000  # benchmark seeds stay away from the small seeds used for evolving worlds
@@ -604,7 +660,7 @@ class Arena:
         self,
         source_config: dict,
         source_types: tuple[str, ...],
-        steps: int = STEPS,
+        steps: int | None = None,
         benchmark: str = BENCHMARK,
         *,
         num_alive: int | None = None,
@@ -616,7 +672,7 @@ class Arena:
             else arena_config(source_config, benchmark, num_alive=num_alive)
         )
         self.num_alive = int(self.config["ARENA_NUM_ALIVE"])
-        self.steps = steps
+        self.steps = int(self.config.get("ARENA_STEPS", STEPS)) if steps is None else int(steps)
         self.names = tuple(source_types) + tuple(r for r in REFERENCE_BRAINS if r not in source_types)
         # Compact dead agent padding slots only when every brain ignores extra obs.agents slots
         # (LSTM and MLP flatten obs.agents into their input layer, so their weights depend on AGENT_NUM_VIEW_AGENTS).

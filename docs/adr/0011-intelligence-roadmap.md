@@ -268,6 +268,12 @@ Every code change goes on its own branch and pull request, leaving `arena/hunt-a
 If `taste-v1` passes and `memory-v1` passes, start Step 5 (3-channel retina and shared per-neighbour encoder) and `lookout-v1` in Week 3.
 If `memory-v1` or `cache-v1` stalls, diagnose with trace audits before adding harder communication levels.
 
+#### G4 build: `memory-v1`, `cache-v1`, and the intelligence profile script
+
+- The `memory-v1` arena shows a landmark patch near the start for steps 0 to 9. The landmark points to a sector 10 to 14 cells away. At step 10 the map deletes the landmark and an opposite distractor landmark. The delay is silent. No food, cue, or poison stays on the map from step 10 to step 39. At step 40 a rich patch appears at the sector. The config key `MEMORY_DELAY` sets the silent gap. Its default is 30 steps.
+- The `cache-v1` arena runs for 800 steps. It alternates 100 steps of plenty with 100 steps of famine. Famine has no new food. Terrain food decays at 5% a step in famine. Carried food does not decay. Agents can carry at most 56 energy. This value is the middle of the range in goal G4.
+- The script `experiments/eval_intelligence_profile.py` scores the top genomes of a checkpoint file. It uses held-out seeds 0 to 31. It reports the median normalized food share for each arena. It also runs the knockout arms of goal G4. The script reports a knockout as unsupported when a brain does not have it.
+
 ## Alternatives considered
 
 - **Run ADR 0010 Levels 1 to 8 linearly as the main roadmap:** Rejected as the primary order. Individual working memory, delayed credit assignment, and valley traversal come before Levels 3 to 7. Also, 8-agent `64` by `64` `relay-v1` costs more and is harder than `taste-v1`.
