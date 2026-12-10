@@ -268,7 +268,7 @@ def _assert_actions_match(actions_d, actions_l):
         assert bool(al.eat) == bool(ad.eat) and bool(al.reproduce) == bool(ad.reproduce), f"step {t} flags"
 
 
-def _check_list_vs_dense(extra, slots=256, prepared=True):
+def _check_list_vs_dense(extra, slots=64, prepared=True):
     cfg_d, cfg_l = _cfg(**extra), _cfg(slots=slots, **extra)
     dense, lst = GrowingBrain(cfg_d), GrowingBrain(cfg_l)
     g = _dirty(_grown(dense))
@@ -352,14 +352,14 @@ COMBOS = [
 
 @pytest.mark.parametrize("extra", COMBOS)
 def test_list_level_brain_matches_dense_level_brain_per_flag(extra) -> None:
-    """List (slots=256) and dense level brains agree exactly on levels and to float tolerance on state."""
-    _check_list_vs_dense(extra, slots=256)
+    """List (slots=64; probed max active connections 27) and dense level brains agree exactly on levels."""
+    _check_list_vs_dense(extra, slots=64)
 
 
 def test_list_level_brain_all_flags_slots_512_and_unprepared() -> None:
     """The all-flags combo also matches at 512 slots, and with no `prepare` (the list is rebuilt per step)."""
     _check_list_vs_dense(ALL_FLAGS, slots=512)
-    _check_list_vs_dense(ALL_FLAGS, slots=256, prepared=False)
+    _check_list_vs_dense(ALL_FLAGS, slots=64, prepared=False)
 
 
 @pytest.mark.parametrize(
@@ -373,7 +373,7 @@ def test_list_level_brain_all_flags_slots_512_and_unprepared() -> None:
 )
 def test_list_rigl_off_by_genes_matches_fixed_list_per_flag(extra) -> None:
     """With growth and pruning off by their genes, a lifetime-RigL list brain is the fixed-wiring list brain."""
-    cfg_f, cfg_r = _cfg(slots=256, **extra), _cfg(slots=256, rigl=True, **extra)
+    cfg_f, cfg_r = _cfg(slots=64, **extra), _cfg(slots=64, rigl=True, **extra)
     fixed, rigl = GrowingBrain(cfg_f), GrowingBrain(cfg_r)
     g = _dirty(_grown(GrowingBrain(_cfg(**extra))))
     g = {**g, "log_theta_grow": jnp.asarray(50.0, jnp.float32), "log_prune_thresh": jnp.asarray(-jnp.inf, jnp.float32)}
@@ -389,7 +389,7 @@ def test_list_rigl_off_by_genes_matches_fixed_list_per_flag(extra) -> None:
 
 def test_list_rounding_is_deterministic_for_a_seed() -> None:
     """Same seed and parameters give identical arrays (fixed list and growing list); a new seed redraws."""
-    cfg_fixed = _cfg(slots=256, **ALL_FLAGS)
+    cfg_fixed = _cfg(slots=64, **ALL_FLAGS)
     fixed = GrowingBrain(cfg_fixed)
     g_fixed = fixed.prepare(_dirty(_grown(GrowingBrain(_cfg(**ALL_FLAGS)))))
     _, run1 = _run(fixed, g_fixed, cfg_fixed, jax.random.PRNGKey(5))
@@ -400,9 +400,17 @@ def test_list_rounding_is_deterministic_for_a_seed() -> None:
         np.testing.assert_array_equal(np.asarray(a["syn_e"]), np.asarray(b["syn_e"]))
         np.testing.assert_array_equal(np.asarray(a["state"]), np.asarray(b["state"]))
     # Non-jit smoke: the plain path agrees with the jitted one to float tolerance over a few steps
-    # (bit equality is not required; reassociation differs).
-    _, plain = _run(fixed, g_fixed, cfg_fixed, jax.random.PRNGKey(5), steps=3, fast=False)
-    for a, b in zip(plain, run1[:3], strict=True):
+    # (bit equality is not required; reassociation differs). Run on a minimal form (no flags,
+    # slots=64) instead of the all-flags form above: the first eager `apply` call in a process
+    # pays a multi-second warmup that grows with the graph (probed fresh process: 4.5 s minimal
+    # vs 6.7 s all-flags), and this check only compares plain vs jitted execution of one form.
+    # The minimal form is the slots=64 no-flags combo already compiled by the per-flag tests.
+    cfg_smoke = _cfg(slots=64)
+    smoke = GrowingBrain(cfg_smoke)
+    g_smoke = smoke.prepare(_dirty(_grown(GrowingBrain(_cfg()))))
+    _, smoke_jit = _run(smoke, g_smoke, cfg_smoke, jax.random.PRNGKey(5), steps=3)
+    _, plain = _run(smoke, g_smoke, cfg_smoke, jax.random.PRNGKey(5), steps=3, fast=False)
+    for a, b in zip(plain, smoke_jit, strict=True):
         np.testing.assert_allclose(np.asarray(a["state"]), np.asarray(b["state"]), atol=1e-5)
         np.testing.assert_allclose(np.asarray(a["syn_e"]), np.asarray(b["syn_e"]), atol=1e-5)
     assert any(
@@ -410,7 +418,7 @@ def test_list_rounding_is_deterministic_for_a_seed() -> None:
         for a, b in zip(run1, run3, strict=True)
     )
 
-    cfg_rigl = _cfg(slots=256, rigl=True, **ALL_FLAGS)
+    cfg_rigl = _cfg(slots=64, rigl=True, **ALL_FLAGS)
     rigl = GrowingBrain(cfg_rigl)
     g_rigl = _dirty(_grown(GrowingBrain(_cfg(**ALL_FLAGS))))
     g_rigl = {
@@ -445,8 +453,14 @@ def test_list_contract_guards_truncation_and_incompatible_flags() -> None:
 
 def _hand_wired_eater(brain):
     """A genome that eats: each food-grid cell wired to the x/y move outputs by its offset, and the
-    center food cell wired to the eat output, all at a large starting weight. Learning off."""
-    g0 = brain.init(jax.random.PRNGKey(1), brain.initialize_carry(jax.random.PRNGKey(0), (64,)), None)
+    center food cell wired to the eat output, all at a large starting weight. Learning off.
+
+    Built on `_grown` (seeded NumPy) instead of `brain.init`: the wiring below overwrites
+    `conn_mask` and `w0` outright, and with learning off the remaining parameters cannot move
+    the outputs (probed: arena food, steps alive, and final energy bit-identical). Skipping
+    `init` also skips its multi-second first-call cost.
+    """
+    g0 = _grown(brain)
     cm = jnp.zeros_like(g0["conn_mask"])
     w0 = jnp.zeros_like(g0["w0"])
     h = brain.h_max
@@ -477,25 +491,48 @@ def test_list_level_arena_matches_dense_level_on_patch_v3() -> None:
     The genome is hand-wired to eat, so the comparison is not vacuous: it must eat on both forms.
     (Float-path patch-v3 default-off parity lives in `test_growing.py`, so it is not repeated here.)
     """
-    from evolutionary_neural_networks.bench.arena import Arena
+    from evolutionary_neural_networks.bench.arena import Arena, ArenaResult
 
     # View range 3 here, not the _cfg default 2: patch-v3 starts the agent within 1..3 cells of food
     # (START_NEAR_FOOD=3), so at range 2 seed 0 starts out of view and never eats (probed: food 0).
-    # Hidden size 4 here, not 6: the hand-wired eater wires inputs straight to outputs, so food,
-    # steps alive, and final energy match at 4 (probed: food 5.73 and 18.16 on seeds 0 and 1 in both
-    # forms), and the dense world-step compile runs about 0.5 s faster. Arena asserts no last_cost,
-    # so the smaller hidden size only needs this equality, which the checks below enforce.
-    hand = _hand_wired_eater(GrowingBrain(_cfg(TERRAIN_VIEW_RANGE=3, GROW_HIDDEN_MAX=4)))
+    # Hidden size 0 here, not 6: the hand-wired eater wires inputs straight to outputs, so hidden
+    # neurons cannot affect its actions; food, steps alive, and final energy are bit-identical at
+    # 0, 4, and 6 (probed: food 5.73 and 18.16 on seeds 0 and 1 in both forms), and the world-step
+    # compile shrinks a little at each step down. Arena asserts no last_cost, so the hidden size
+    # only needs this equality, which the checks below enforce.
+    hand = _hand_wired_eater(GrowingBrain(_cfg(TERRAIN_VIEW_RANGE=3, GROW_HIDDEN_MAX=0)))
     results = []
     for cfg in (
-        _cfg(TERRAIN_VIEW_RANGE=3, GROW_HIDDEN_MAX=4),
-        _cfg(TERRAIN_VIEW_RANGE=3, GROW_HIDDEN_MAX=4, slots=256),
+        _cfg(TERRAIN_VIEW_RANGE=3, GROW_HIDDEN_MAX=0),
+        _cfg(TERRAIN_VIEW_RANGE=3, GROW_HIDDEN_MAX=0, slots=256),
     ):
         arena = Arena(
             cfg, ("growing",), steps=12, benchmark="patch-v3"
         )  # 12 steps: the hand-wired eater eats on both seeds within this (food 5.7 and 18.2, probed)
-        genome = arena.genome("growing", arena.template(jax.random.PRNGKey(7)), {"growing": hand})
-        results.append(arena.run([genome], seeds=[0, 1], batch=2))
+        # Zero-valued template params from `eval_shape` instead of `arena.template`: the growing
+        # params are overridden by `hand` below and every genome here has type "growing", so the
+        # reference brains' params are never read (probed: food, steps alive, and final energy
+        # bit-identical). This skips the multi-second first `net.init` call `template` pays.
+        key = jax.random.PRNGKey(7)
+        abstract = jax.eval_shape(
+            arena.net.init,
+            key,
+            arena.net.initialize_carry(key, (arena.config["HSIZE"],)),
+            AgentObservation.dummy_obs(arena.config),
+        )
+        template = {"params": jax.tree_util.tree_map(lambda x: jnp.zeros(x.shape, x.dtype), abstract["params"])}
+        genome = arena.genome("growing", template, {"growing": hand})
+        # One seed per run at batch=1: the batch=2 compile costs about 3 s more, and the
+        # concatenated per-seed results are bit-identical to the batch=2 run (probed).
+        per_seed = [arena.run([genome], seeds=[seed], batch=1) for seed in (0, 1)]
+        results.append(
+            ArenaResult(
+                *[
+                    np.concatenate([getattr(per_seed[0], f), getattr(per_seed[1], f)])
+                    for f in ("food", "steps_alive", "food_first_half", "food_second_half", "final_energy")
+                ]
+            )
+        )
     assert float(results[0].food.sum()) > 0.0 and float(results[1].food.sum()) > 0.0
     np.testing.assert_array_equal(results[0].food, results[1].food)
     np.testing.assert_array_equal(results[0].steps_alive, results[1].steps_alive)
