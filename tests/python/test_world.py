@@ -653,3 +653,111 @@ def test_food_cue_random_colours_vary_and_poison_matches_rule() -> None:
     occ = eg_nxt > 0.0
     assert occ.any()
     assert np.all(np.isclose(eg_nxt[occ], eg_a, atol=1e-4) | np.isclose(eg_nxt[occ], eg_b, atol=1e-4))
+
+
+def _scripted_world(act_slots, *, eat_logit=1.0, still_logit=-1.0, push=0.0, allow_carry=False, max_per_cell=200.0):
+    """A food world whose brain type 0 always uses `eat_logit`/`push` and type 1 always uses `still_logit`."""
+
+    from agent_brains.brain import logits_to_actions
+
+    from evolutionary_neural_networks.brains.actions import action_logits_size, food_world_actions
+    from evolutionary_neural_networks.brains.mixed import MixedBrain
+
+    class _Script:
+        def __init__(self, cfg, eat, push):
+            self.cfg, self.eat, self.push = cfg, eat, push
+
+        def initialize_carry(self, rng, input_shape):
+            return jnp.zeros((1,))
+
+        def init(self, rng, carry, obs):
+            return {}
+
+        def apply(self, params, carry, obs):
+            logits = jnp.zeros(action_logits_size(self.cfg)).at[2].set(self.push).at[3].set(self.eat)
+            return logits_to_actions(logits, self.cfg), carry
+
+    c = _config(
+        FOOD_INITIAL_CELLS=0,
+        FOOD_SPAWN_PER_STEP=0,
+        FOOD_DECAY=0.0,
+        FOOD_PATCHES=0,
+        FOOD_MAX_PER_CELL=max_per_cell,
+        ALLOW_CARRY=allow_carry,
+    )
+    c["MIN_AGENTS"] = 0
+    c["NO_BIRTHS"] = True
+    c["ACT_SLOTS"] = act_slots
+    world = build_world(c, food=True, shares={"still": 1.0})
+    brains = {"eat": _Script(c, eat_logit, push), "still": _Script(c, still_logit, push)}
+    world.agent.network = MixedBrain(brains, {"eat": 1.0, "still": 1.0}, food_world_actions(c, allow_reproduce=False))
+    return world, c
+
+
+def _stacked_state(world, c, types, food=100.0, carried=0.0):
+    ws = world.initialize(jax.random.PRNGKey(0))
+    n = ws.agent_states.alive.shape[0]
+    k = len(types)
+    type_arr = jnp.zeros((n,), jnp.int32).at[:k].set(jnp.array(types, jnp.int32))
+    gp = {**ws.agent_states.genome_params, "type": type_arr}
+    slot = jnp.zeros_like(ws.agent_states.id).at[:k, -3:].set(jnp.array([1.0, carried, 1.0]))
+    a = ws.agent_states.replace(
+        alive=jnp.arange(n) < k,
+        energy=jnp.where(jnp.arange(n) < k, 32.0, 0.0),
+        age=jnp.zeros_like(ws.agent_states.age),
+        pos_x=ws.agent_states.pos_x.at[:k].set(4.5 * c["CELL_SIZE"]),
+        pos_y=ws.agent_states.pos_y.at[:k].set(4.5 * c["CELL_SIZE"]),
+        genome_params=gp,
+        id=jnp.where(jnp.arange(n)[:, None] < k, slot, ws.agent_states.id.at[:, -3:].set(0.0)),
+    )
+    t = ws.terrain.replace(energy_amt=jnp.zeros_like(ws.terrain.energy_amt).at[4, 4].set(food))
+    return ws.replace(agent_states=a, terrain=t)
+
+
+def test_stacked_eating_shares_the_cell_bite_fast_and_slow() -> None:
+    """8 eaters on 100 food take 20 in total; agents with eat off do not dilute the share."""
+    from evolutionary_neural_networks.world.setup import fast_food_arena_step
+
+    for types in ([0] * 8, [0, 0, 0, 0, 1, 1, 1, 1]):
+        seen = {}
+        for fast in (False, True):
+            world, c = _scripted_world(8)
+            ws = _stacked_state(world, c, types)
+            if fast:
+                genome = {"type": jnp.array(types, jnp.int32), "params": {"eat": {}, "still": {}}}
+                nxt, eat_k = fast_food_arena_step(world, c, None)(ws, genome)
+                eaten = float(eat_k.sum())
+            else:
+                nxt, m = world.step(ws, None)
+                eaten = float(np.asarray(m["eat_gain"])[:8].sum())
+            energies = np.asarray(nxt.agent_states.energy[:8])
+            assert eaten == pytest.approx(20.0, abs=1e-4)
+            assert float(nxt.terrain.energy_amt[4, 4]) == pytest.approx(80.0, abs=1e-4)
+            # Age 0 and no movement: each agent pays only LIFE_COST (0.25), so energy gains track the bite.
+            assert float(energies.sum() - 8 * 32.0) == pytest.approx(eaten - 8 * 0.25, abs=1e-4)
+            if types[-1] == 1:
+                assert energies[0] > energies[7] + 4.0  # eaters gain 5, non-eaters gain nothing
+            seen[fast] = (float(nxt.terrain.energy_amt[4, 4]), energies)
+        assert seen[True][0] == pytest.approx(seen[False][0], abs=1e-4)
+        np.testing.assert_allclose(seen[True][1], seen[False][1], rtol=1e-5, atol=1e-4)
+
+
+def test_drop_onto_near_full_cell_keeps_the_remainder_carried() -> None:
+    """Carrying 30 onto a cell with room for 10 drops 10; the other 20 stays in the slot."""
+    from evolutionary_neural_networks.world.setup import fast_food_arena_step
+
+    seen = {}
+    for fast in (False, True):
+        world, c = _scripted_world(1, eat_logit=-1.0, push=-1.0, allow_carry=True, max_per_cell=64.0)
+        ws = _stacked_state(world, c, [0], food=54.0, carried=30.0)
+        if fast:
+            genome = {"type": jnp.array([0], jnp.int32), "params": {"eat": {}, "still": {}}}
+            nxt, _ = fast_food_arena_step(world, c, None)(ws, genome)
+        else:
+            nxt, _m = world.step(ws, None)
+        slot = np.asarray(nxt.agent_states.id[0, -3:])
+        assert float(nxt.terrain.energy_amt[4, 4]) == pytest.approx(64.0, abs=1e-4)
+        np.testing.assert_allclose(slot, [1.0, 20.0, 1.0], atol=1e-4)
+        seen[fast] = (float(nxt.terrain.energy_amt[4, 4]), slot)
+    assert seen[True][0] == pytest.approx(seen[False][0], abs=1e-4)
+    np.testing.assert_allclose(seen[True][1], seen[False][1], atol=1e-4)

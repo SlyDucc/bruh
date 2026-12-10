@@ -2,8 +2,8 @@
 
 Food is the terrain's `energy_amt`. All costs are flat and nothing drifts (no weather, no regrowth):
 each step, every cell first loses `FOOD_DECAY` of its food, then `FOOD_SPAWN_PER_STEP` cells each
-get `FOOD_AMOUNT` more energy, up to `FOOD_MAX_PER_CELL`. JaxLife's own eat action (`EAT_RATE` x cell energy
-per step) removes it.
+get `FOOD_AMOUNT` more energy, up to `FOOD_MAX_PER_CELL`. The eat action removes `EAT_RATE` x cell energy
+per step, shared equally among the alive agents eating on that cell (`eat_share_rules` in world/setup.py).
 
 With `FOOD_PATCHES` = 0 (the default), the cells are random. With K > 0, there are K patch centers, and each new
 item lands near a random center: the offset in each axis is normal with `FOOD_PATCH_RADIUS` cells as the

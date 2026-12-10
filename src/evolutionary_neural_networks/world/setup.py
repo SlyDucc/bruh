@@ -255,6 +255,88 @@ def cue_poison_rules(agent, config: dict) -> None:
     agent.act = act_with_cues
 
 
+def eat_share_rules(world, config: dict) -> None:
+    """Shares each cell's bite among the alive agents eating on that cell, on the slow path.
+
+    JaxLife's act gives every eating agent `EAT_RATE` x cell energy, so n eaters take n times the bite and
+    food is created once n x EAT_RATE > 1. This wraps `World._act_all`: after the vmapped acts return, each
+    eater's bite becomes min(EAT_RATE, 1) x cell energy / n_eaters on its cell (dead agents and agents with
+    eat off do not count), and the agent-energy diff, terrain diff, and reported eat_gain are corrected to
+    match. The fast arena step applies the same share. Nothing changes when a cell has at most
+    1 / EAT_RATE eaters. A poison bite keeps its sign: a shared poison bite still costs FOOD_POISON_RATIO x
+    the bite. Carry pickup is corrected here to the shared bite (`carry_rules` only sees the unshared one).
+    """
+    eat_rate = float(config["EAT_RATE"])
+    eff_rate = min(eat_rate, 1.0)
+    cell = float(config["CELL_SIZE"])
+    size = int(config["MAP_SIZE"])
+    n_agents = int(config["NUM_AGENTS"])
+    act_slots = int(config.get("ACT_SLOTS", 0))
+    has_cues = bool(config.get("FOOD_CUES", False))
+    cue_random = bool(config.get("FOOD_CUE_RANDOM", False))
+    poison_ratio = float(config.get("FOOD_POISON_RATIO", 1.0))
+    allow_carry = bool(config.get("ALLOW_CARRY", False))
+    carry_cap = float(config.get("CARRY_CAPACITY", 32.0))
+    act_all = world._act_all
+
+    def act_all_shared(world_state, world_state_no_params):
+        diff, hidden, reproduce, actions, energy_cost, eat_gain = act_all(world_state, world_state_no_params)
+        a = world_state.agent_states
+        alive = a.alive
+        gx = (a.pos_x // cell).astype(jnp.int32) % size
+        gy = (a.pos_y // cell).astype(jnp.int32) % size
+        t_energy = world_state.terrain.energy_amt[gx, gy]
+        eat_val = actions.eat.astype(jnp.float32)
+        eaters = alive & (eat_val != 0.0)
+        same = (gx[:, None] == gx[None, :]) & (gy[:, None] == gy[None, :])
+        n_eaters = jnp.maximum((same & eaters[None, :]).sum(axis=1), 1)
+        orig_bite = jnp.where(alive, eat_rate * t_energy * eat_val, 0.0)
+        shared_bite = jnp.where(eaters, eff_rate * t_energy * eat_val / n_eaters.astype(jnp.float32), 0.0)
+        if has_cues:
+            eg = world_state.terrain.energy_gain[gx, gy]
+            if cue_random:
+                eg_a = world_state.base_terrain.bits[2, 4]
+                eg_b = world_state.base_terrain.bits[2, 5]
+                cell_cue = jnp.where(eg >= 0.25, jnp.where(jnp.abs(eg - eg_a) <= jnp.abs(eg - eg_b), 1.0, -1.0), 0.0)
+            else:
+                cell_cue = jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
+            is_poison = (cell_cue * world_state.base_terrain.bits[2, 0]) < 0.0
+        else:
+            is_poison = jnp.zeros_like(alive)
+        # Actor rows of the diff: every slot, or the ACT_SLOTS living slots JaxLife acted on.
+        if not act_slots or act_slots >= n_agents:
+            actors = jnp.arange(n_agents)
+        else:
+            actors = jnp.argsort(~alive, stable=True)[:act_slots]
+        rows = jnp.arange(actors.shape[0])
+        energy_corr = jnp.where(is_poison, -poison_ratio * (shared_bite - orig_bite), shared_bite - orig_bite)
+        agents = diff.agent_states.replace(energy=diff.agent_states.energy.at[rows, actors].add(energy_corr[actors]))
+        terrain = diff.terrain.replace(
+            energy_amt=diff.terrain.energy_amt.at[rows, gx[actors], gy[actors]].add((orig_bite - shared_bite)[actors])
+        )
+        if allow_carry:
+            n_alive = jnp.maximum((same & alive[None, :]).sum(axis=1), 1)
+            share = t_energy / n_alive.astype(jnp.float32)
+            avail_old = jnp.maximum(share - orig_bite, 0.0)
+            avail_new = jnp.maximum(share - shared_bite, 0.0)
+            is_empty = a.id[:, -2] <= 1e-3
+            can_pick = alive & (actions.push > 0.3) & is_empty
+            pick_old = jnp.where(can_pick & (avail_old > 0.5), jnp.minimum(avail_old, carry_cap), 0.0)
+            pick_new = jnp.where(can_pick & (avail_new > 0.5), jnp.minimum(avail_new, carry_cap), 0.0)
+            pick_corr = pick_new - pick_old
+            type_corr = (pick_new > 0.0).astype(jnp.float32) - (pick_old > 0.0).astype(jnp.float32)
+            slot_corr = jnp.stack([type_corr, pick_corr, type_corr * world_state.terrain.energy_gain[gx, gy]], axis=-1)
+            agents = agents.replace(id=agents.id.at[rows, actors, -3:].add(slot_corr[actors]))
+            terrain = terrain.replace(
+                energy_amt=terrain.energy_amt.at[rows, gx[actors], gy[actors]].add(-pick_corr[actors])
+            )
+        diff = diff.replace(agent_states=agents, terrain=terrain)
+        eat_gain = jnp.where(alive, jnp.where(is_poison, 0.0, shared_bite), 0.0)
+        return diff, hidden, reproduce, actions, energy_cost, eat_gain
+
+    world._act_all = act_all_shared
+
+
 def motor_flip_rules(agent, config: dict) -> None:
     """Wraps agent.act for MOTOR_FLIP worlds: multiplies movement (dx, dy) by base_terrain.bits[2, 1..2]."""
     act = agent.act
@@ -801,6 +883,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
     move_speed = float(config["MOVE_SPEED"])
     move_cost = float(config["MOVE_COST"])
     eat_rate = float(config["EAT_RATE"])
+    eff_eat_rate = min(eat_rate, 1.0)  # shared bite is capped at the cell energy
     age_speed = float(config["AGE_SPEED"])
     age_cost = float(config["AGE_COST"])
     life_cost = float(config["LIFE_COST"])
@@ -833,9 +916,14 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
     carry_thresh = 0.3
     idxs_k = jnp.arange(k)
 
-    def one_agent(own_state, genome, own_idx, ws):
+    def brain_pass(own_state, genome, own_idx, ws):
         obs, infos = world.agent.collect_obs(own_state, own_idx, ws)
         action, hidden_new = world.agent.network.apply(genome, own_state.hidden_state_params, obs)
+        return action, hidden_new, infos["agent_idxs"], infos["agent_diffs"], infos["bot_idxs"], infos["bot_diffs"]
+
+    def one_agent(
+        own_state, genome, own_idx, action, hidden_new, a_idxs, agent_diffs, b_idxs, bot_diffs, ws, eat_share
+    ):
         alive = own_state.alive
         gx = (own_state.pos_x // cell).astype(jnp.int32)
         gy = (own_state.pos_y // cell).astype(jnp.int32)
@@ -861,7 +949,7 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             dx = dx * keep_x
             dy = dy * keep_y
 
-        raw_eat = jnp.where(alive, eat_rate * t_energy * action.eat, 0.0)
+        raw_eat = jnp.where(alive, eff_eat_rate * t_energy * action.eat * eat_share, 0.0)
         if allow_carry:
             t_cue = ws.terrain.energy_gain[gx % size, gy % size]
             all_gx = (ws.agent_states.pos_x // cell).astype(jnp.int32) % size
@@ -874,17 +962,19 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             do_pick = alive & (action.push > carry_thresh) & is_empty & (avail > 0.5)
             pick_amt = jnp.where(do_pick, jnp.minimum(avail, carry_cap), 0.0)
             do_drop = alive & (action.push < -carry_thresh) & has_item
-            drop_amt = jnp.where(do_drop, old_amt, 0.0)
+            room = jnp.maximum(ws.terrain.max_energy[gx, gy] - t_energy, 0.0)
+            drop_amt = jnp.where(do_drop, jnp.minimum(old_amt, room), 0.0)
+            fully_dropped = do_drop & (drop_amt >= old_amt)
             new_slot = jnp.array(
                 [
-                    jnp.where(do_pick, 1.0, jnp.where(do_drop, 0.0, old_type)),
-                    jnp.where(do_pick, pick_amt, jnp.where(do_drop, 0.0, old_amt)),
-                    jnp.where(do_pick, t_cue, jnp.where(do_drop, 0.0, old_cue)),
+                    jnp.where(do_pick, 1.0, jnp.where(fully_dropped, 0.0, old_type)),
+                    jnp.where(do_pick, pick_amt, jnp.where(do_drop, old_amt - drop_amt, old_amt)),
+                    jnp.where(do_pick, t_cue, jnp.where(fully_dropped, 0.0, old_cue)),
                 ],
                 jnp.float32,
             )
             carry_t_de = drop_amt - pick_amt
-            carry_t_dcue = jnp.where(do_drop & (t_energy <= 0.5), old_cue - t_cue, 0.0)
+            carry_t_dcue = jnp.where(do_drop & (drop_amt > 0.0) & (t_energy <= 0.5), old_cue - t_cue, 0.0)
             carry_m_cost = jnp.where(
                 alive & has_item,
                 carry_move_cost * (jnp.abs(action.x_move) + jnp.abs(action.y_move)),
@@ -932,7 +1022,6 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
         )
         self_de = jnp.where(alive, -e_cost + eat_e_delta, 0.0)
 
-        a_idxs = infos["agent_idxs"]
         if has_social:
             raw_om = (-ws.agent_states.other_message[a_idxs] + action.other_message) * action.message_other
             if r_hear > 0.0:
@@ -950,12 +1039,11 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
 
         if hit_strength != 0.0:
             hit_v = action.hit
-            norms_ag = jnp.linalg.norm(infos["agent_diffs"][a_idxs], axis=-1, keepdims=True) + 0.1
+            norms_ag = jnp.linalg.norm(agent_diffs[a_idxs], axis=-1, keepdims=True) + 0.1
             hit_ag = jnp.where(alive, hit_v * hit_strength * jnp.exp(-norms_ag * hit_decay), 0.0)[:, 0]
             self_de = self_de + hit_ag.sum() * hit_steal
             if has_bots:
-                b_idxs = infos["bot_idxs"]
-                norms_b = jnp.linalg.norm(infos["bot_diffs"][b_idxs], axis=-1, keepdims=True) + 0.1
+                norms_b = jnp.linalg.norm(bot_diffs[b_idxs], axis=-1, keepdims=True) + 0.1
                 hit_b = jnp.where(alive, hit_v * hit_strength * jnp.exp(-norms_b * hit_decay), 0.0)[:, 0]
                 self_de = self_de + hit_b.sum() * hit_steal
             else:
@@ -964,7 +1052,6 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             hit_ag, b_idxs, hit_b = None, None, None
 
         return (
-            hidden_new,
             gx,
             gy,
             jnp.where(alive, dx, 0.0),
@@ -989,8 +1076,18 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
         a = ws.agent_states
         alive_start = a.alive
         states_k = jax.tree.map(lambda x: x[:k], a)
+        act_k, hidden_k, a_idxs_k, agent_diffs_k, b_idxs_k, bot_diffs_k = jax.vmap(brain_pass, in_axes=(0, 0, 0, None))(
+            states_k, active_genomes, idxs_k, ws
+        )
+        # Share each cell's bite among its alive eaters; dead agents and eat-off agents do not count.
+        eat_vals_k = act_k.eat.astype(jnp.float32)
+        eaters_k = states_k.alive & (eat_vals_k != 0.0)
+        gx_all = (states_k.pos_x // cell).astype(jnp.int32) % size
+        gy_all = (states_k.pos_y // cell).astype(jnp.int32) % size
+        same_cell = (gx_all[:, None] == gx_all[None, :]) & (gy_all[:, None] == gy_all[None, :])
+        n_eaters = jnp.maximum((same_cell & eaters_k[None, :]).sum(axis=1), 1)
+        eat_share_k = jnp.where(eaters_k, 1.0 / n_eaters.astype(jnp.float32), 0.0)
         (
-            hidden_k,
             gx_k,
             gy_k,
             dx_k,
@@ -1009,7 +1106,19 @@ def fast_food_arena_step(world, config: dict, growing_type_idx: int | None):
             new_slot_k,
             carry_t_de_k,
             carry_t_dcue_k,
-        ) = jax.vmap(one_agent, in_axes=(0, 0, 0, None))(states_k, active_genomes, idxs_k, ws)
+        ) = jax.vmap(one_agent, in_axes=(0, 0, 0, 0, 0, 0, 0, 0, 0, None, 0))(
+            states_k,
+            active_genomes,
+            idxs_k,
+            act_k,
+            hidden_k,
+            a_idxs_k,
+            agent_diffs_k,
+            b_idxs_k,
+            bot_diffs_k,
+            ws,
+            eat_share_k,
+        )
 
         # Scatter only the k scalar food bites (and optional carry pickup/drop) onto terrain.
         t_e = jnp.clip(ws.terrain.energy_amt.at[gx_k, gy_k].add(-raw_eat_k + carry_t_de_k), 0.0, ws.terrain.max_energy)
@@ -1120,7 +1229,8 @@ def carry_rules(world, config: dict) -> None:
     """Adds 1 per-agent storage slot in `agent_states.id[-3:]` = (item_type, item_amt, item_cue).
 
     `action.push > 0.3` picks up food from the current cell into an empty slot (up to `CARRY_CAPACITY`);
-    `action.push < -0.3` drops the carried item onto the current cell, preserving its cue colour.
+    `action.push < -0.3` drops the carried item onto the current cell, preserving its cue colour, capped at
+    the room left in the cell (the remainder stays carried).
     Newborns and initial agents start empty-handed (`id[-3:] == 0`).
     """
     carry_cap = float(config.get("CARRY_CAPACITY", 32.0))
@@ -1155,7 +1265,7 @@ def carry_rules(world, config: dict) -> None:
         gy = (own_state.pos_y // cell).astype(jnp.int32) % size
         t_energy = world_state.terrain.energy_amt[gx, gy]
         t_cue = world_state.terrain.energy_gain[gx, gy]
-        raw_eat = jnp.where(alive, eat_rate * t_energy * action.eat, 0.0)
+        raw_eat = jnp.where(alive, eat_rate * t_energy * action.eat, 0.0)  # unshared; eat_share_rules fixes pickup
         all_gx = (world_state.agent_states.pos_x // cell).astype(jnp.int32) % size
         all_gy = (world_state.agent_states.pos_y // cell).astype(jnp.int32) % size
         n_cell = jnp.maximum(((all_gx == gx) & (all_gy == gy) & world_state.agent_states.alive).sum(), 1)
@@ -1166,10 +1276,12 @@ def carry_rules(world, config: dict) -> None:
         do_pick = alive & (action.push > carry_thresh) & is_empty & (avail > 0.5)
         pick_amt = jnp.where(do_pick, jnp.minimum(avail, carry_cap), 0.0)
         do_drop = alive & (action.push < -carry_thresh) & has_item
-        drop_amt = jnp.where(do_drop, old_amt, 0.0)
-        new_type = jnp.where(do_pick, 1.0, jnp.where(do_drop, 0.0, old_type))
-        new_amt = jnp.where(do_pick, pick_amt, jnp.where(do_drop, 0.0, old_amt))
-        new_cue = jnp.where(do_pick, t_cue, jnp.where(do_drop, 0.0, old_cue))
+        room = jnp.maximum(world_state.terrain.max_energy[gx, gy] - t_energy, 0.0)
+        drop_amt = jnp.where(do_drop, jnp.minimum(old_amt, room), 0.0)
+        fully_dropped = do_drop & (drop_amt >= old_amt)
+        new_type = jnp.where(do_pick, 1.0, jnp.where(fully_dropped, 0.0, old_type))
+        new_amt = jnp.where(do_pick, pick_amt, jnp.where(do_drop, old_amt - drop_amt, old_amt))
+        new_cue = jnp.where(do_pick, t_cue, jnp.where(fully_dropped, 0.0, old_cue))
         slot_delta = jnp.array([new_type - old_type, new_amt - old_amt, new_cue - old_cue], jnp.float32)
         c_move = jnp.where(
             alive & has_item,
@@ -1184,7 +1296,9 @@ def carry_rules(world, config: dict) -> None:
         )
         tr = tr.replace(
             energy_amt=tr.energy_amt.at[gx, gy].add(drop_amt - pick_amt),
-            energy_gain=tr.energy_gain.at[gx, gy].add(jnp.where(do_drop & (t_energy <= 0.5), old_cue - t_cue, 0.0)),
+            energy_gain=tr.energy_gain.at[gx, gy].add(
+                jnp.where(do_drop & (drop_amt > 0.0) & (t_energy <= 0.5), old_cue - t_cue, 0.0)
+            ),
         )
         diff = diff.replace(agent_states=ag, terrain=tr)
         return diff, hidden, reproduce, action, energy_cost + c_move, eat_gain
@@ -1216,6 +1330,7 @@ def build_world(
     has_predators = int(config.get("PREDATORS", 0)) > 0
     if food:
         world.terrain.terrain = RandomFood(config)
+        eat_share_rules(world, config)
         if config.get("FOOD_CUES"):
             cue_poison_rules(world.agent, config)
         if config.get("MOTOR_FLIP"):
