@@ -8,6 +8,7 @@ import { normalizeReplay } from "./normalize.js";
 import { drawMap, sizeCanvas, loudness } from "./map.js";
 import { drawRaster, sizeRaster, rasterSource } from "./raster.js";
 import { drawBrain, drawAgentPanel } from "./panels.js";
+import { mountReplayEditor } from "./editor/mount.js";
 
 const SPEEDS = [2, 8, 20, 60];
 const RUNNING = new Set(["running", "queued", "pending", "recording", "started", "in_progress", "in progress"]);
@@ -45,6 +46,8 @@ export function replaySection() {
             <input id="replayScrub" class="grow" type="range" min="0" max="0" value="0" step="1"
               aria-label="Replay step">
             <span id="replayStepLabel"></span>
+            <button id="replayBranch" type="button" aria-expanded="false"
+              title="Open the world editor over this map to branch from the current step">Branch from step 0</button>
           </div>
           <div id="replayMarks" class="replay-marks" aria-hidden="true"></div>
           <div class="replay-marks-legend muted" aria-hidden="true">
@@ -190,6 +193,8 @@ export function bindReplay(detail) {
     headNote: q("#replayHeadNote"),
     body: q("#replayBody"),
     map: q("#replayMap"),
+    branch: q("#replayBranch"),
+    mapContainer: q(".replay-mapcol"),
     play: q("#replayPlay"),
     speed: q("#replaySpeed"),
     scrub: q("#replayScrub"),
@@ -220,7 +225,9 @@ export function bindReplay(detail) {
     pollTimer: 0,
     resizeTimer: 0,
     name: "",
+    branchId: "",
   };
+  let editor = null;
   const view = state.view;
   const alive = () => document.contains(card) && (!view || view.name === runName);
 
@@ -239,6 +246,7 @@ export function bindReplay(detail) {
     );
     drawBrain(els.brain, els.brainNote, replay, ctx.selected, ctx.step);
     els.stepLabel.textContent = `step ${fmtNum(ctx.step)} / ${fmtNum(Math.max(0, replay.steps - 1))}`;
+    if (els.branch) els.branch.textContent = `Branch from step ${ctx.step}`;
     if (document.activeElement !== els.scrub) els.scrub.value = String(ctx.step);
   }
 
@@ -418,6 +426,8 @@ export function bindReplay(detail) {
       try {
         const payload = await api(`/api/runs/${encRun}/replays/${encodeURIComponent(cand)}/data`);
         if (!alive()) return;
+        ctx.branchId = "";
+        if (editor) editor.setBranch("", null);
         applyReplay(payload, clean);
         return;
       } catch (e) {
@@ -544,6 +554,17 @@ export function bindReplay(detail) {
   };
 
   els.play.onclick = () => togglePlay();
+  els.branch.onclick = () => {
+    if (!ctx.replay) return;
+    pause();
+    if (!editor) {
+      editor = mountReplayEditor({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData });
+    } else {
+      editor.element.hidden = !editor.element.hidden;
+    }
+    els.branch.setAttribute("aria-expanded", String(!editor.element.hidden));
+    resize();
+  };
   els.scrub.addEventListener("input", () => {
     pause();
     setStep(Number(els.scrub.value));

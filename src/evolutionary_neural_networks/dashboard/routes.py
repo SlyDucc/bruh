@@ -19,6 +19,9 @@
     GET  /api/runs/<run>/replays            replay files and jobs
     GET  /api/runs/<run>/replays/<name>     the replay .npz file
     GET  /api/runs/<run>/replays/<name>/data  the replay as JSON for the web view
+    POST /api/runs/<run>/replays/<name>/branch  {"step", "seed", "edits"?} -> {"id"} (runs to the end)
+    POST /api/runs/<run>/branches/<id>/control  {"action", "edits"?}
+    GET  /api/runs/<run>/branches/<id>/state    {meta, arrays (shapes), edits, parent, start_step, seed}
     GET  /api/viewer                        the world viewer: snapshot, port, alive, ready
     POST /api/viewer/start                  {"snapshot", "rank"?, "seed"?}: show this snapshot, or the arena of
                                             a genome file (.npz) (stops the previous viewer)
@@ -171,12 +174,24 @@ _REPLAYS_LOCK = threading.Lock()
 
 
 def _replays(server) -> ReplayJobs:
-    """The run's replay job manager, made on first use (the dashboard __main__ passes one in)."""
-    if getattr(server, "replays", None) is None:
+    """The run's replay job manager, made on first use (the dashboard __main__ passes one in).
+
+    server.py keeps ReplayJobs on replay_jobs and the branch manager on replays; a bare
+    namespace (tests) may have neither, so creation is lazy and thread-safe.
+    """
+    jobs = getattr(server, "replay_jobs", None)
+    if jobs is None and isinstance(getattr(server, "replays", None), ReplayJobs):
+        jobs = server.replays
+        server.replay_jobs = jobs
+    if jobs is None:
         with _REPLAYS_LOCK:
-            if getattr(server, "replays", None) is None:
-                server.replays = ReplayJobs(server.project, server.runs.root)
-    return server.replays
+            jobs = getattr(server, "replay_jobs", None)
+            if jobs is None:
+                jobs = ReplayJobs(server.project, server.runs.root)
+                server.replay_jobs = jobs
+                if getattr(server, "replays", None) is None:
+                    server.replays = jobs
+    return jobs
 
 
 def _run_replays(server, params, query, body):
@@ -207,6 +222,27 @@ def _run_replay_data(server, params, query, body):
     return _replays(server).data(params["run"], params["name"])
 
 
+def _branch_create(server, params, query, body):
+    return {
+        "id": server.replays.create_branch(
+            params["run"],
+            params["name"],
+            body.get("step"),
+            body.get("seed"),
+            body.get("edits"),
+            body.get("branch_config"),
+        )
+    }
+
+
+def _branch_control(server, params, query, body):
+    return server.replays.control(params["run"], params["id"], body.get("action"), body.get("edits"), body.get("n"))
+
+
+def _branch_state(server, params, query, body):
+    return server.replays.state(params["run"], params["id"])
+
+
 ROUTES = (
     Route("GET", "/api/options", _options),
     Route("GET", "/api/experiments", _experiments),
@@ -230,6 +266,9 @@ ROUTES = (
     Route("GET", "/api/runs/{run}/replays/{name}", _run_replay_file),
     Route("GET", "/api/runs/{run}/replays/{name}/data", _run_replay_data),
     Route("POST", "/api/runs/{run}/replays", _run_replay_start),
+    Route("POST", "/api/runs/{run}/replays/{name}/branch", _branch_create),
+    Route("POST", "/api/runs/{run}/branches/{id}/control", _branch_control),
+    Route("GET", "/api/runs/{run}/branches/{id}/state", _branch_state),
 )
 
 
