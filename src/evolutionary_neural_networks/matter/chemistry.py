@@ -1,0 +1,277 @@
+"""Chemistry compiler: catalog records to JAX arrays (ADR 0012, section 2).
+
+The compiler reads a catalog with `load_catalog` and compiles it with
+`compile_catalog` into a `Chemistry` object. Material ids follow file
+order, with `air` as id 0. Arrays are indexed by material id and use
+the same field names as the catalog. Missing `*_into` fields become
+id -1, a missing `temp_high` becomes +inf, and a missing `temp_low`
+becomes -inf.
+
+Catalog rates are per second. The compiler converts each rate to a
+per-tick chance with `rate_to_chance` for `flammability`, reaction
+chances, and emit chances. Reaction tables have shape `(N, N, K_REACT)`.
+An empty reaction slot has chance 0 and products -1, so a pass checks
+`chance > 0` before it uses a slot. A two-way reaction also fills the
+mirrored slot with the products swapped. A one-way reaction fills
+only the listed `(a, b)` slot. Emit tables have shape `(N, E_MAX)`.
+An empty emit slot has product -1, chance 0, and need -1 (any).
+
+Spread chance comes from viscosity with this formula: the spread rate
+per second is `SPREAD_RATE_REF / max(viscosity, 1e-6)`, capped at
+`SPREAD_RATE_MAX_PER_S`, and the chance is `rate_to_chance` of that
+rate. The value is meaningful only for liquids. This module is layer
+1, so it imports only the standard library, JAX, Flax, and `schema`.
+"""
+
+import math
+from pathlib import Path
+from typing import Any
+
+import flax.struct
+import jax
+import jax.numpy as jnp
+
+from .schema import ANY, E_MAX, K_REACT, Catalog, CatalogError, parse_catalog_files, resolve_catalog_files
+
+SPREAD_RATE_REF = 0.02
+SPREAD_RATE_MAX_PER_S = 20.0
+_VISCOSITY_EPS = 1e-6
+_INF = float("inf")
+
+
+def rate_to_chance(rate_per_s: float, tick_s: float) -> float:
+    """Convert a rate per second to a chance per tick, clipped to [0, 1]."""
+    chance = 1.0 - math.exp(-float(rate_per_s) * float(tick_s))
+    return float(min(1.0, max(0.0, chance)))
+
+
+def speed_to_cells_per_tick(speed_m_s: float, cell_size_m: float, tick_s: float) -> float:
+    """Convert a speed in meters per second to cells per tick."""
+    if cell_size_m <= 0:
+        raise ValueError(f"cell_size_m must be positive, got {cell_size_m}")
+    return float(speed_m_s) * float(tick_s) / float(cell_size_m)
+
+
+def spread_chance(viscosity: float, tick_s: float) -> float:
+    """Return the per-tick sideways spread chance for a viscosity value.
+
+    The spread rate per second is `SPREAD_RATE_REF` divided by the
+    viscosity (with a small floor), capped at `SPREAD_RATE_MAX_PER_S`.
+    Water at viscosity 0.001 gives chance about 0.63 at a 0.05 second
+    tick. Mud at viscosity 5.0 gives chance about 0.0002.
+    """
+    rate = min(SPREAD_RATE_MAX_PER_S, SPREAD_RATE_REF / max(float(viscosity), _VISCOSITY_EPS))
+    return rate_to_chance(rate, tick_s)
+
+
+@flax.struct.dataclass
+class Chemistry:
+    """Compiled catalog data as JAX arrays indexed by material id.
+
+    `flammability` holds a per-tick chance converted from the catalog
+    rate per second. Reaction fields are `prod_a`, `prod_b`, `chance`,
+    `temp_lo`, `temp_hi`, `charged_req`, `burning_req`, and `one_way`.
+    Requirement fields use -1 for any, 0 for must be false, and 1 for
+    must be true. Emit fields use the `emit_` prefix.
+    """
+
+    names: tuple[str, ...]
+    color: jax.Array
+    state: jax.Array
+    density: jax.Array
+    mass: jax.Array
+    viscosity: jax.Array
+    hardness: jax.Array
+    span: jax.Array
+    break_into: jax.Array
+    start_temp: jax.Array
+    conductivity: jax.Array
+    temp_high: jax.Array
+    high_into: jax.Array
+    temp_low: jax.Array
+    low_into: jax.Array
+    flammability: jax.Array
+    burn_ticks: jax.Array
+    burn_into: jax.Array
+    burn_heat: jax.Array
+    conducts: jax.Array
+    charged_into: jax.Array
+    max_age: jax.Array
+    age_into: jax.Array
+    odor: jax.Array
+    energy: jax.Array
+    toxicity: jax.Array
+    damage: jax.Array
+    carryable: jax.Array
+    spread_chance: jax.Array
+    prod_a: jax.Array
+    prod_b: jax.Array
+    chance: jax.Array
+    temp_lo: jax.Array
+    temp_hi: jax.Array
+    charged_req: jax.Array
+    burning_req: jax.Array
+    one_way: jax.Array
+    emit_product: jax.Array
+    emit_dir: jax.Array
+    emit_chance: jax.Array
+    emit_need: jax.Array
+    emit_temp_lo: jax.Array
+    emit_temp_hi: jax.Array
+
+
+def load_catalog(dir_or_path: str | Path) -> Catalog:
+    """Load and validate a catalog directory or a single TOML file."""
+    return parse_catalog_files(resolve_catalog_files(dir_or_path))
+
+
+def compile_catalog(path: str | Path, cell_size_m: float = 0.25, tick_s: float = 0.05) -> Chemistry:
+    """Compile a catalog directory or file into a Chemistry object."""
+    if cell_size_m <= 0:
+        raise ValueError(f"cell_size_m must be positive, got {cell_size_m}")
+    if tick_s < 0:
+        raise ValueError(f"tick_s must not be negative, got {tick_s}")
+    return _compile_catalog(load_catalog(path), tick_s)
+
+
+def _req_code(value: bool | None) -> int:
+    return -1 if value is None else int(value)
+
+
+def _place_reaction(
+    tables: dict[str, Any], counts: list[list[int]], i: int, j: int, values: tuple[Any, ...], a: str, b: str, file: str
+) -> None:
+    slot = counts[i][j]
+    if slot >= K_REACT:
+        raise CatalogError(
+            f"{file}: material '{a}': field 'reactions': more than K_REACT={K_REACT} reactions "
+            f"for ordered pair ('{a}', '{b}')"
+        )
+    keys = ("prod_a", "prod_b", "chance", "temp_lo", "temp_hi", "charged_req", "burning_req", "one_way")
+    for key, value in zip(keys, values, strict=True):
+        tables[key][i][j][slot] = value
+    counts[i][j] += 1
+
+
+def _fill_reactions(catalog: Catalog, index: dict[str, int], tick_s: float) -> tuple[jax.Array, ...]:
+    n = len(index)
+    tables: dict[str, Any] = {
+        "prod_a": [[[-1] * K_REACT for _ in range(n)] for _ in range(n)],
+        "prod_b": [[[-1] * K_REACT for _ in range(n)] for _ in range(n)],
+        "chance": [[[0.0] * K_REACT for _ in range(n)] for _ in range(n)],
+        "temp_lo": [[[-_INF] * K_REACT for _ in range(n)] for _ in range(n)],
+        "temp_hi": [[[_INF] * K_REACT for _ in range(n)] for _ in range(n)],
+        "charged_req": [[[-1] * K_REACT for _ in range(n)] for _ in range(n)],
+        "burning_req": [[[-1] * K_REACT for _ in range(n)] for _ in range(n)],
+        "one_way": [[[False] * K_REACT for _ in range(n)] for _ in range(n)],
+    }
+    counts = [[0] * n for _ in range(n)]
+    for reaction in catalog.reactions:
+        a_id, b_id = index[reaction.a], index[reaction.b]
+        common = (
+            rate_to_chance(reaction.rate_per_s, tick_s),
+            -_INF if reaction.temp_min is None else reaction.temp_min,
+            _INF if reaction.temp_max is None else reaction.temp_max,
+            _req_code(reaction.charged),
+            _req_code(reaction.burning),
+        )
+        values = (index[reaction.prod_a], index[reaction.prod_b], *common, reaction.one_way)
+        _place_reaction(tables, counts, a_id, b_id, values, reaction.a, reaction.b, reaction.source_file)
+        if not reaction.one_way and a_id != b_id:
+            mirrored = (index[reaction.prod_b], index[reaction.prod_a], *common, True)
+            _place_reaction(tables, counts, b_id, a_id, mirrored, reaction.b, reaction.a, reaction.source_file)
+    return (
+        jnp.asarray(tables["prod_a"], dtype=jnp.int32),
+        jnp.asarray(tables["prod_b"], dtype=jnp.int32),
+        jnp.asarray(tables["chance"], dtype=jnp.float32),
+        jnp.asarray(tables["temp_lo"], dtype=jnp.float32),
+        jnp.asarray(tables["temp_hi"], dtype=jnp.float32),
+        jnp.asarray(tables["charged_req"], dtype=jnp.int8),
+        jnp.asarray(tables["burning_req"], dtype=jnp.int8),
+        jnp.asarray(tables["one_way"], dtype=jnp.bool_),
+    )
+
+
+def _fill_emits(catalog: Catalog, index: dict[str, int], tick_s: float) -> tuple[jax.Array, ...]:
+    n = len(index)
+    product = [[-1] * E_MAX for _ in range(n)]
+    direction = [[ANY] * E_MAX for _ in range(n)]
+    chance = [[0.0] * E_MAX for _ in range(n)]
+    need = [[-1] * E_MAX for _ in range(n)]
+    temp_lo = [[-_INF] * E_MAX for _ in range(n)]
+    temp_hi = [[_INF] * E_MAX for _ in range(n)]
+    for material_id, material in enumerate(catalog.materials):
+        for slot, rule in enumerate(material.emit):
+            product[material_id][slot] = index[rule.product]
+            direction[material_id][slot] = rule.direction
+            chance[material_id][slot] = rate_to_chance(rule.rate_per_s, tick_s)
+            need[material_id][slot] = -1 if rule.need is None else index[rule.need]
+            temp_lo[material_id][slot] = -_INF if rule.temp_min is None else rule.temp_min
+            temp_hi[material_id][slot] = _INF if rule.temp_max is None else rule.temp_max
+    return (
+        jnp.asarray(product, dtype=jnp.int32),
+        jnp.asarray(direction, dtype=jnp.int32),
+        jnp.asarray(chance, dtype=jnp.float32),
+        jnp.asarray(need, dtype=jnp.int32),
+        jnp.asarray(temp_lo, dtype=jnp.float32),
+        jnp.asarray(temp_hi, dtype=jnp.float32),
+    )
+
+
+def _compile_catalog(catalog: Catalog, tick_s: float) -> Chemistry:
+    materials = catalog.materials
+    index = {material.name: i for i, material in enumerate(materials)}
+
+    def into(name: str | None) -> int:
+        return -1 if name is None else index[name]
+
+    def floats(getter: Any) -> jax.Array:
+        return jnp.asarray([getter(m) for m in materials], dtype=jnp.float32)
+
+    reactions = _fill_reactions(catalog, index, tick_s)
+    emits = _fill_emits(catalog, index, tick_s)
+    return Chemistry(
+        names=tuple(material.name for material in materials),
+        color=jnp.asarray([list(m.color) for m in materials], dtype=jnp.uint8),
+        state=jnp.asarray([m.state for m in materials], dtype=jnp.int8),
+        density=floats(lambda m: m.density),
+        mass=floats(lambda m: m.mass),
+        viscosity=floats(lambda m: m.viscosity),
+        hardness=floats(lambda m: m.hardness),
+        span=jnp.asarray([m.span for m in materials], dtype=jnp.int32),
+        break_into=jnp.asarray([into(m.break_into) for m in materials], dtype=jnp.int32),
+        start_temp=floats(lambda m: m.start_temp),
+        conductivity=floats(lambda m: m.conductivity),
+        temp_high=floats(lambda m: _INF if m.temp_high is None else m.temp_high),
+        high_into=jnp.asarray([into(m.high_into) for m in materials], dtype=jnp.int32),
+        temp_low=floats(lambda m: -_INF if m.temp_low is None else m.temp_low),
+        low_into=jnp.asarray([into(m.low_into) for m in materials], dtype=jnp.int32),
+        flammability=jnp.asarray([rate_to_chance(m.flammability, tick_s) for m in materials], dtype=jnp.float32),
+        burn_ticks=jnp.asarray([m.burn_ticks for m in materials], dtype=jnp.int32),
+        burn_into=jnp.asarray([into(m.burn_into) for m in materials], dtype=jnp.int32),
+        burn_heat=floats(lambda m: m.burn_heat),
+        conducts=jnp.asarray([m.conducts for m in materials], dtype=jnp.bool_),
+        charged_into=jnp.asarray([into(m.charged_into) for m in materials], dtype=jnp.int32),
+        max_age=jnp.asarray([m.max_age for m in materials], dtype=jnp.int32),
+        age_into=jnp.asarray([into(m.age_into) for m in materials], dtype=jnp.int32),
+        odor=floats(lambda m: m.odor),
+        energy=floats(lambda m: m.energy),
+        toxicity=floats(lambda m: m.toxicity),
+        damage=floats(lambda m: m.damage),
+        carryable=jnp.asarray([m.carryable for m in materials], dtype=jnp.bool_),
+        spread_chance=jnp.asarray([spread_chance(m.viscosity, tick_s) for m in materials], dtype=jnp.float32),
+        prod_a=reactions[0],
+        prod_b=reactions[1],
+        chance=reactions[2],
+        temp_lo=reactions[3],
+        temp_hi=reactions[4],
+        charged_req=reactions[5],
+        burning_req=reactions[6],
+        one_way=reactions[7],
+        emit_product=emits[0],
+        emit_dir=emits[1],
+        emit_chance=emits[2],
+        emit_need=emits[3],
+        emit_temp_lo=emits[4],
+        emit_temp_hi=emits[5],
+    )

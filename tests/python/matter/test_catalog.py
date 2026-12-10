@@ -1,0 +1,111 @@
+"""Tests for the shipped matter catalog (ADR 0012, slice 1)."""
+
+import math
+from pathlib import Path
+
+import jax.numpy as jnp
+import pytest
+
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.schema import GAS, LIQUID, POWDER, SOLID
+
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+EXPECTED_NAMES = (
+    "air",
+    "bedrock",
+    "fire",
+    "smoke",
+    "ash",
+    "rock",
+    "sand",
+    "soil",
+    "clay",
+    "mud",
+    "seed",
+    "water",
+    "ice",
+    "steam",
+    "oil",
+)
+
+
+def idx(chem: object, name: str) -> int:
+    """Return the material id for a name in a compiled catalog."""
+    return chem.names.index(name)  # type: ignore[attr-defined]
+
+
+def test_shipped_catalog_names_and_order() -> None:
+    """The shipped catalog has 15 materials in sorted-file order, air first."""
+    chem = compile_catalog(CATALOG_DIR)
+    assert chem.names == EXPECTED_NAMES
+    assert chem.names[0] == "air"
+    assert len(chem.names) == 15
+
+
+def test_shipped_catalog_shapes_and_dtypes() -> None:
+    """Compiled arrays have the expected shapes and dtypes."""
+    chem = compile_catalog(CATALOG_DIR)
+    n = len(chem.names)
+    assert chem.color.shape == (n, 3)
+    assert chem.color.dtype == jnp.uint8
+    assert chem.state.dtype == jnp.int8
+    assert chem.density.dtype == jnp.float32
+    assert chem.prod_a.shape == (n, n, 2)
+    assert chem.chance.shape == (n, n, 2)
+    assert chem.emit_product.shape == (n, 3)
+    assert chem.emit_chance.shape == (n, 3)
+
+
+def test_shipped_catalog_states_and_densities() -> None:
+    """States and density ordering are physically consistent."""
+    chem = compile_catalog(CATALOG_DIR)
+    assert int(chem.state[idx(chem, "rock")]) == SOLID
+    assert int(chem.state[idx(chem, "sand")]) == POWDER
+    assert int(chem.state[idx(chem, "water")]) == LIQUID
+    assert int(chem.state[idx(chem, "air")]) == GAS
+    assert float(chem.density[idx(chem, "water")]) > float(chem.density[idx(chem, "oil")])
+    assert float(chem.density[idx(chem, "oil")]) > float(chem.density[idx(chem, "steam")])
+    assert float(chem.density[idx(chem, "bedrock")]) == 5000.0
+    assert float(chem.density[idx(chem, "steam")]) == float(chem.density[idx(chem, "air")])
+
+
+def test_shipped_catalog_phase_and_fire_fields() -> None:
+    """Phase thresholds, fire data, and seed energy are consistent."""
+    chem = compile_catalog(CATALOG_DIR)
+    water, ice, steam = idx(chem, "water"), idx(chem, "ice"), idx(chem, "steam")
+    fire, smoke = idx(chem, "fire"), idx(chem, "smoke")
+    assert float(chem.temp_low[water]) == 0.0 and int(chem.low_into[water]) == ice
+    assert float(chem.temp_high[water]) == 100.0 and int(chem.high_into[water]) == steam
+    assert float(chem.temp_high[ice]) == 0.0 and int(chem.high_into[ice]) == water
+    assert float(chem.temp_low[steam]) == 100.0 and int(chem.low_into[steam]) == water
+    assert float(chem.start_temp[fire]) == 800.0
+    assert int(chem.burn_ticks[fire]) == 20
+    assert int(chem.burn_into[fire]) == smoke
+    assert float(chem.burn_heat[fire]) > 0.0
+    assert float(chem.energy[idx(chem, "seed")]) == 40.0
+    assert bool(chem.carryable[idx(chem, "seed")])
+    assert float(chem.energy[idx(chem, "soil")]) == 0.0
+
+
+def test_shipped_catalog_reactions_and_sentinels() -> None:
+    """Shipped reactions compile as documented, with -1 and inf sentinels."""
+    chem = compile_catalog(CATALOG_DIR)
+    fire, water, oil, ash = idx(chem, "fire"), idx(chem, "water"), idx(chem, "oil"), idx(chem, "ash")
+    steam, smoke, mud = idx(chem, "steam"), idx(chem, "smoke"), idx(chem, "mud")
+    assert float(chem.chance[fire, water, 0]) > 0.0
+    assert int(chem.prod_a[fire, water, 0]) == steam
+    assert int(chem.prod_b[fire, water, 0]) == steam
+    assert bool(chem.one_way[fire, water, 0])
+    assert float(chem.chance[water, fire, 0]) == 0.0
+    assert int(chem.prod_a[fire, oil, 0]) == smoke
+    assert int(chem.prod_b[fire, oil, 0]) == ash
+    assert int(chem.prod_a[ash, water, 0]) == mud
+    assert int(chem.prod_b[ash, water, 0]) == water
+    assert int((chem.chance > 0).sum()) == 5
+    bedrock = idx(chem, "bedrock")
+    assert int(chem.break_into[bedrock]) == -1
+    assert math.isinf(float(chem.temp_high[bedrock]))
+    assert math.isinf(float(chem.temp_low[bedrock]))
+    oil_chance = float(chem.flammability[oil])
+    assert oil_chance == pytest.approx(1.0 - math.exp(-0.5 * 0.05), abs=1e-6)
+    assert oil_chance < 0.5
