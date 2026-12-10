@@ -126,6 +126,14 @@ Compute estimates use a vast.ai 5080 (`$0.25` per GPU hour) after Step 1 cuts ru
 - **GPU cost:** `2` to `3` GPU hours (`~$0.75`).
 - **Fit with ADR 0010:** Keeps ADR 0010 unchanged and makes every ADR 0010 run and control (`-ctrl`, `-mute`, 2 seeds) 3 times cheaper.
 
+**Synapse-list parity check (G2a):** `tests/python/test_growing_list_parity.py` checks the contract.
+The dense level brain (`GROW_SYNAPSE_LEVELS` 15, slots 0) and the list brain (slots 256 or 512) give the same integer levels at each step.
+They need the same starting levels and the same seeded rounding draws. So both forms hash the slot index `dst * n_nodes + src`.
+The check covers hormones, phasic hormones, the retina, social inputs, predators, and the carry slot, alone and together. It also covers size costs.
+
+A list brain with lifetime RigL has no dense form. With growth and pruning off by their genes, it matches the fixed list brain.
+Parity needs at least as many slots as active connections. A genome with more connections keeps the first slots only.
+
 #### Step 2: upgrade search with epsilon-lexicase, behavioral archives, and self-adaptive mutation
 
 - **Hypothesis:** Epsilon-lexicase selection (Spector, 2012; Helmuth and others, 2015) replaces flat `mean_share` and stops multi-task gradient drowning. A behavioral archive (MAP-Elites; Mouret and Clune, 2015) replaces size bins in `select_elites` across generic axes (movement, interaction, plasticity delta) to protect valley stepping stones. Per-genome `log_mut_std` and sparse-subset weight mutation prevent meltdown past `100` synapses.

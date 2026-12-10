@@ -1,0 +1,322 @@
+"""G2a: synapse-list level brains match the dense level brain step by step (ADR 0011 Step 1).
+
+Parity contract (read from `brains/growing.py`): the dense level brain (`GROW_SYNAPSE_LEVELS=15`,
+`GROW_SYNAPSE_SLOTS=0`, lifetime RigL off) and the synapse-list brain (`GROW_SYNAPSE_SLOTS>=` the number of
+active connections) quantize identically. A starting level is `clip(round(abs(w0) / unit[dst]), 1, 15)` in the
+sign of `w0`. Each step applies `dlvl = (eta_eff * M * e - decay * w) / unit[dst]`, stochastically rounded
+with `hash_uniform(jump_bits, dst * n_nodes + src, salt)`, so the same slot index draws the same numbers in
+both forms and the integer levels match exactly. State and actions then match to float tolerance. Exact
+parity with the float brain (`GROW_SYNAPSE_LEVELS=0`) is impossible by design: levels are whole numbers.
+
+Bounds of the contract: a genome with more connections than slots keeps only the first slots (in
+`dst * n_nodes + src` order), so parity needs slots >= active connections. Dense RigL with levels is rejected
+by construction, so a list brain with lifetime RigL has no dense counterpart; its contract is that growth and
+pruning switched off by their genes reproduce the fixed-wiring list brain exactly.
+"""
+
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from world.structs import AgentObservation  # JaxLife
+
+from evolutionary_neural_networks.brains.growing import GrowingBrain, mutate_growing
+from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS
+from evolutionary_neural_networks.world.config import food_world_config
+
+LEVELS = 15
+STEPS = 10
+
+
+def _cfg(slots=0, rigl=False, **extra):
+    food = {
+        "GROW_SYNAPSE_LEVELS": LEVELS,
+        "GROW_SYNAPSE_SLOTS": slots,
+        "GROW_LIFETIME_RIGL": rigl,
+        "GROW_HIDDEN_MAX": 6,
+        "GROW_INIT_CONNS": 12,
+        "FOOD_PATCHES": 0,
+        **extra,
+    }
+    return food_world_config(food=food, num_agents=8, map_size=16, seed=0)
+
+
+def _grown(brain):
+    """One genome with hidden neurons and recurrent edges, at a learning rate that moves levels."""
+    g = brain.init(jax.random.PRNGKey(1), brain.initialize_carry(jax.random.PRNGKey(0), (64,)), None)
+    for s in range(10, 16):
+        g = mutate_growing(
+            jax.random.PRNGKey(s),
+            g,
+            0.05,
+            p_add_conn=0.6,
+            p_del_conn=0.0,
+            p_add_neuron=0.8,
+            p_del_neuron=0.0,
+            n_out=brain.n_out,  # fmt: skip
+        )
+    return {**g, "log_eta": jnp.asarray(jnp.log(2.0), jnp.float32), "w0": g["w0"] * 20.0}
+
+
+def _dirty(g):
+    """Seeded non-zero values for the zero-init hormone, STDP, retina-social, and imitation genes."""
+    keys = [k for k in g if k.startswith("hormone_") or k in ("stdp_f", "ret_msg_w", "imitation_w", "social_eat_w")]
+    out = {
+        **g,
+        **{k: g[k] + 0.3 * jax.random.normal(jax.random.PRNGKey(100 + i), g[k].shape) for i, k in enumerate(keys)},
+    }
+    for k in ("ret_soc_eat_w", "ret_soc_de_w"):
+        if k in out:
+            out[k] = out[k] + 0.3
+    return out
+
+
+def _obs(brain, cfg, t):
+    """A dummy observation with swinging energy and live social, predator, and carry inputs."""
+    obs0 = AgentObservation.dummy_obs(cfg)
+    energy = 32.0 + 10.0 * np.sin(t) + t
+    s = obs0.self.at[0].set(jnp.log(energy + 1e-4)).at[1].set(jnp.log(1.0 + t + 1e-4))
+    r = int(cfg["TERRAIN_VIEW_RANGE"])
+    side = 2 * r + 1
+    center_food = (r * TERRAIN_FIELDS) * side + r
+    grid = obs0.grid.at[center_food].set(20.0 + t).at[0].set(5.0 + t)
+    kw = {**obs0.__dict__, "self": s, "grid": grid}
+    if brain.social and obs0.agents.shape[0] > 0:
+        ag = obs0.agents.at[0, 0].set(jnp.log(30.0)).at[0, 2].set(8.0 * np.cos(t)).at[0, 3].set(8.0 * np.sin(t))
+        ag = ag.at[0, brain.self_msg_off].set(0.5)
+        if ag.shape[1] > brain.self_msg_off + 1:
+            ag = ag.at[0, brain.self_msg_off + 1].set(-0.3)
+        if brain.carry:
+            ag = ag.at[0, brain.carry_off + 1].set(10.0)
+        if brain.imitation and ag.shape[1] > 7:
+            ag = ag.at[0, 4].set(0.7).at[0, 5].set(-0.2).at[0, 7].set(1.0)
+        kw["agents"] = ag
+        kw["self"] = kw["self"].at[brain.other_msg_off].set(0.4)
+    if brain.predators:
+        kw["bots"] = (
+            jnp.zeros((1, obs0.bots.shape[1]), jnp.float32)
+            .at[0, 0]
+            .set(jnp.log(20.0))
+            .at[0, 1]
+            .set(5.0)
+            .at[0, 2]
+            .set(-3.0)
+        )
+    if brain.carry:
+        kw["self"] = kw["self"].at[brain.carry_off].set(1.0).at[brain.carry_off + 1].set(12.0)
+    return AgentObservation(**kw)
+
+
+def _run(brain, genome, cfg, key, steps=STEPS):
+    c = brain.initialize_carry(key, (64,))
+    actions, carries = [], []
+    for t in range(steps):
+        a, c = brain.apply(genome, c, _obs(brain, cfg, t))
+        actions.append(a)
+        carries.append(c)
+    return actions, carries
+
+
+def _dense_from_list(brain, syn, values, dtype):
+    dense = np.zeros((brain.m, brain.n_nodes), dtype)
+    on = np.asarray(syn["on"])
+    dense[np.asarray(syn["dst"])[on], np.asarray(syn["src"])[on]] = np.asarray(values).astype(dtype)[on]
+    return dense
+
+
+def _assert_actions_match(actions_d, actions_l):
+    for t, (ad, al) in enumerate(zip(actions_d, actions_l, strict=True)):
+        for field in ("x_move", "y_move", "hit", "message_other"):
+            if hasattr(ad, field):
+                np.testing.assert_allclose(
+                    float(getattr(al, field)), float(getattr(ad, field)), atol=1e-6, err_msg=f"step {t} {field}"
+                )
+        for field in ("message_self", "message_other_repr"):
+            vd = getattr(ad, field, None)
+            if vd is not None:
+                np.testing.assert_allclose(
+                    np.asarray(getattr(al, field)), np.asarray(vd), atol=1e-6, err_msg=f"step {t} {field}"
+                )
+        assert bool(al.eat) == bool(ad.eat) and bool(al.reproduce) == bool(ad.reproduce), f"step {t} flags"
+
+
+def _check_list_vs_dense(extra, slots=256, prepared=True):
+    cfg_d, cfg_l = _cfg(**extra), _cfg(slots=slots, **extra)
+    dense, lst = GrowingBrain(cfg_d), GrowingBrain(cfg_l)
+    g = _dirty(_grown(dense))
+    syn = lst.synapse_list(g)
+    n_on = int(syn["on"].sum())
+    assert 0 < n_on <= slots  # the contract needs slots >= active connections
+    gl = lst.prepare(g) if prepared else g
+    actions_d, carries_d = _run(dense, g, cfg_d, jax.random.PRNGKey(5))
+    actions_l, carries_l = _run(lst, gl, cfg_l, jax.random.PRNGKey(5))
+    for t, (cd, cl) in enumerate(zip(carries_d, carries_l, strict=True)):
+        np.testing.assert_array_equal(
+            _dense_from_list(lst, syn, cl["syn_level"], np.int32), np.asarray(cd["level"]), err_msg=f"step {t} level"
+        )
+        np.testing.assert_allclose(
+            _dense_from_list(lst, syn, cl["syn_e"], np.float32),
+            np.asarray(cd["e"]),
+            atol=1e-5,
+            err_msg=f"step {t} eligibility",
+        )
+        np.testing.assert_allclose(
+            np.asarray(cl["state"]), np.asarray(cd["state"]), atol=1e-5, err_msg=f"step {t} state"
+        )
+        assert float(cl["last_cost"]) == float(cd["last_cost"]), f"step {t} cost"
+        for k in ("hormones", "ret_w", "ret_e"):
+            if k in cd:
+                np.testing.assert_allclose(np.asarray(cl[k]), np.asarray(cd[k]), atol=1e-6, err_msg=f"step {t} {k}")
+    _assert_actions_match(actions_d, actions_l)
+    # Non-vacuity: learning moved levels and the optional modules carried live values.
+    assert not np.array_equal(np.asarray(carries_d[0]["level"]), np.asarray(carries_d[-1]["level"]))
+    assert float(np.abs(np.asarray(carries_d[-1]["state"])).max()) > 0.0
+    if dense.n_hormones > 0:
+        assert float(np.abs(np.asarray(carries_d[-1]["hormones"])).max()) > 0.0
+    if dense.retina:
+        assert not np.allclose(np.asarray(carries_d[0]["ret_w"]), np.asarray(carries_d[-1]["ret_w"]))
+
+
+ALL_FLAGS = {
+    "GROW_SOCIAL": True,
+    "GROW_RETINA": True,
+    "PREDATORS": 2,
+    "ALLOW_CARRY": True,
+    "GROW_HORMONES": 3,
+    "GROW_HORMONES_PHASIC": True,
+    "GROW_STDP": True,
+    "GROW_COST_SYNAPSE": 0.01,
+    "GROW_COST_NEURON": 0.05,
+    "GROW_COST_HORMONE": 0.02,
+}
+
+COMBOS = [
+    {},
+    {"GROW_HORMONES": 2},
+    {"GROW_HORMONES": 2, "GROW_HORMONES_PHASIC": True},
+    {"GROW_HORMONES": 2, "GROW_STDP": True},
+    {"GROW_RETINA": True},
+    {"GROW_SOCIAL": True},
+    {"GROW_SOCIAL": True, "GROW_RETINA": True},
+    {"PREDATORS": 2},
+    {"ALLOW_CARRY": True},
+    {"GROW_COST_SYNAPSE": 0.01, "GROW_COST_NEURON": 0.05, "GROW_COST_HORMONE": 0.02, "GROW_HORMONES": 2},
+    {"GROW_SOCIAL": True, "GROW_RETINA": True, "GROW_IMITATION": True},
+    ALL_FLAGS,
+]
+
+
+@pytest.mark.parametrize("extra", COMBOS)
+def test_list_level_brain_matches_dense_level_brain_per_flag(extra) -> None:
+    """List (slots=256) and dense level brains agree exactly on levels and to float tolerance on state."""
+    _check_list_vs_dense(extra, slots=256)
+
+
+def test_list_level_brain_all_flags_slots_512_and_unprepared() -> None:
+    """The all-flags combo also matches at 512 slots, and with no `prepare` (the list is rebuilt per step)."""
+    _check_list_vs_dense(ALL_FLAGS, slots=512)
+    _check_list_vs_dense(ALL_FLAGS, slots=256, prepared=False)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},
+        {"GROW_HORMONES": 2, "GROW_HORMONES_PHASIC": True},
+        {"GROW_SOCIAL": True, "GROW_RETINA": True},
+        ALL_FLAGS,
+    ],
+)
+def test_list_rigl_off_by_genes_matches_fixed_list_per_flag(extra) -> None:
+    """With growth and pruning off by their genes, a lifetime-RigL list brain is the fixed-wiring list brain."""
+    cfg_f, cfg_r = _cfg(slots=256, **extra), _cfg(slots=256, rigl=True, **extra)
+    fixed, rigl = GrowingBrain(cfg_f), GrowingBrain(cfg_r)
+    g = _dirty(_grown(GrowingBrain(_cfg(**extra))))
+    g = {**g, "log_theta_grow": jnp.asarray(50.0, jnp.float32), "log_prune_thresh": jnp.asarray(-50.0, jnp.float32)}
+    on_fixed = np.asarray(fixed.synapse_list(g)["on"])
+    actions_f, carries_f = _run(fixed, fixed.prepare(g), cfg_f, jax.random.PRNGKey(5))
+    actions_r, carries_r = _run(rigl, g, cfg_r, jax.random.PRNGKey(5))
+    for t, (cf, cr) in enumerate(zip(carries_f, carries_r, strict=True)):
+        np.testing.assert_array_equal(np.asarray(cr["syn_level"]), np.asarray(cf["syn_level"]), err_msg=f"step {t}")
+        np.testing.assert_array_equal(np.asarray(cr["syn_on"]), on_fixed, err_msg=f"step {t}")
+        np.testing.assert_array_equal(np.asarray(cr["state"]), np.asarray(cf["state"]), err_msg=f"step {t}")
+    _assert_actions_match(actions_f, actions_r)
+
+
+def test_list_rounding_is_deterministic_for_a_seed() -> None:
+    """Same seed and parameters give identical arrays (fixed list and growing list); a new seed redraws."""
+    cfg_fixed = _cfg(slots=256, **ALL_FLAGS)
+    fixed = GrowingBrain(cfg_fixed)
+    g_fixed = fixed.prepare(_dirty(_grown(GrowingBrain(_cfg(**ALL_FLAGS)))))
+    _, run1 = _run(fixed, g_fixed, cfg_fixed, jax.random.PRNGKey(5))
+    _, run2 = _run(fixed, g_fixed, cfg_fixed, jax.random.PRNGKey(5))
+    _, run3 = _run(fixed, g_fixed, cfg_fixed, jax.random.PRNGKey(6))
+    for a, b in zip(run1, run2, strict=True):
+        np.testing.assert_array_equal(np.asarray(a["syn_level"]), np.asarray(b["syn_level"]))
+        np.testing.assert_array_equal(np.asarray(a["syn_e"]), np.asarray(b["syn_e"]))
+        np.testing.assert_array_equal(np.asarray(a["state"]), np.asarray(b["state"]))
+    assert any(
+        not np.array_equal(np.asarray(a["syn_level"]), np.asarray(b["syn_level"]))
+        for a, b in zip(run1, run3, strict=True)
+    )
+
+    cfg_rigl = _cfg(slots=256, rigl=True, **ALL_FLAGS)
+    rigl = GrowingBrain(cfg_rigl)
+    g_rigl = _dirty(_grown(GrowingBrain(_cfg(**ALL_FLAGS))))
+    g_rigl = {
+        **g_rigl,
+        "log_theta_grow": jnp.asarray(-12.0, jnp.float32),
+        "log_prune_thresh": jnp.asarray(-50.0, jnp.float32),
+    }
+    _, grown1 = _run(rigl, g_rigl, cfg_rigl, jax.random.PRNGKey(5))
+    _, grown2 = _run(rigl, g_rigl, cfg_rigl, jax.random.PRNGKey(5))
+    for a, b in zip(grown1, grown2, strict=True):
+        np.testing.assert_array_equal(np.asarray(a["syn_src"]), np.asarray(b["syn_src"]))
+        np.testing.assert_array_equal(np.asarray(a["syn_dst"]), np.asarray(b["syn_dst"]))
+        np.testing.assert_array_equal(np.asarray(a["syn_on"]), np.asarray(b["syn_on"]))
+        np.testing.assert_array_equal(np.asarray(a["syn_level"]), np.asarray(b["syn_level"]))
+
+
+def test_list_contract_guards_truncation_and_incompatible_flags() -> None:
+    """Past the slot count the list keeps the first slots in slot order; predictive brains reject levels."""
+    brain = GrowingBrain(_cfg(slots=10))
+    g = _grown(GrowingBrain(_cfg()))
+    n_conns = int((np.asarray(g["conn_mask"]) > 0.5).sum())
+    assert n_conns > 10
+    syn = brain.synapse_list(g)
+    flat = np.flatnonzero(np.asarray(g["conn_mask"]).reshape(-1) > 0.5)[:10]
+    assert int(syn["on"].sum()) == 10
+    np.testing.assert_array_equal(np.asarray(syn["dst"]) * brain.n_nodes + np.asarray(syn["src"]), flat)
+    with pytest.raises(ValueError, match="GROW_PREDICTIVE"):
+        GrowingBrain(_cfg(GROW_PREDICTIVE=True))
+
+
+def test_list_flags_default_off_bit_identical_on_patch_v3() -> None:
+    """Absent list flags and explicit defaults give bit-identical food on a small patch-v3 run."""
+    from evolutionary_neural_networks.bench.arena import Arena
+
+    base = {k: v for k, v in _cfg(slots=0).items() if k not in ("GROW_SYNAPSE_SLOTS",)}
+    base.pop("GROW_SYNAPSE_LEVELS", None)
+    explicit = {**base, "GROW_SYNAPSE_LEVELS": 0, "GROW_SYNAPSE_SLOTS": 0}
+    results = []
+    for cfg in (base, explicit):
+        arena = Arena(cfg, ("growing",), steps=60, benchmark="patch-v3")
+        genome = arena.genome("growing", arena.template(jax.random.PRNGKey(7)))
+        results.append(arena.run([genome], seeds=[0, 1], batch=2))
+    np.testing.assert_array_equal(results[0].food, results[1].food)
+    np.testing.assert_array_equal(results[0].steps_alive, results[1].steps_alive)
+
+
+def test_list_level_arena_matches_dense_level_on_patch_v3() -> None:
+    """End to end on patch-v3 (fast arena step), the list level brain scores exactly as the dense one."""
+    from evolutionary_neural_networks.bench.arena import Arena
+
+    results = []
+    for cfg in (_cfg(), _cfg(slots=256)):
+        arena = Arena(cfg, ("growing",), steps=60, benchmark="patch-v3")
+        genome = arena.genome("growing", arena.template(jax.random.PRNGKey(7)))
+        results.append(arena.run([genome], seeds=[0, 1], batch=2))
+    np.testing.assert_array_equal(results[0].food, results[1].food)
+    np.testing.assert_array_equal(results[0].steps_alive, results[1].steps_alive)
