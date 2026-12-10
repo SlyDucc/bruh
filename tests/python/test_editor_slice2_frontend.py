@@ -18,6 +18,11 @@ EDITS2 = WEB / "replay" / "editor" / "edits2.js"
 TOOLS2 = WEB / "replay" / "editor" / "tools2.js"
 COMPARE = WEB / "replay" / "compare-branch.js"
 CSS = WEB / "css" / "dashboard.css"
+TOKENS = WEB / "css" / "tokens.css"
+MOUNT = WEB / "replay" / "editor" / "mount.js"
+REPLAY = WEB / "replay" / "replay.js"
+MAP = WEB / "replay" / "map.js"
+HARNESS2 = WEB / "replay" / "editor" / "harness2.html"
 
 
 def _read(path: pathlib.Path) -> str:
@@ -55,14 +60,16 @@ def test_slice2_final_shapes_pinned() -> None:
     assert '{ step, kind: "poison", cells:' in src
     assert '{ step, kind: "water", cells:' in src
     assert '{ step, kind: "land", cells:' in src
-    assert '{ step, kind: "patch_move", from:' in src
+    assert '{ step, kind: "patch_move", patch, cell:' in src
     assert '{ step, kind: "patch_add", cell:' in src
-    assert '{ step, kind: "patch_delete", cell:' in src
+    assert '{ step, kind: "patch_delete", patch }' in src
     assert '{ step, kind: "predator_add", cell:' in src
     assert '{ step, kind: "predator_move", predator, cell:' in src
     assert '{ step, kind: "predator_delete", predator }' in src
-    assert '{ step, kind: "rules", rules }' in src
-    assert "{ seed: Number(seed), map }" in src
+    assert '{ step, kind: "rules", changes }' in src
+    # The step-0 map goes out as the plain string Replays.create_branch0 takes.
+    assert 'map: mapKind === "saved" ? String(mapName) : mapKind' in src
+    assert "{ seed: Number(seed), map:" in src
     assert "{ name: String(name), step, branch_id:" in src
 
 
@@ -92,7 +99,7 @@ def test_api_paths_and_no_innerhtml() -> None:
 def test_modified_rules_label() -> None:
     edits = _read(EDITS2)
     assert "record.modified_rules === true" in edits
-    assert '"modified rules"' in edits
+    assert '"Modified rules"' in edits
     tools = _read(TOOLS2)
     assert "modifiedLabel" in tools and "isModifiedRules" in tools
     compare = _read(COMPARE)
@@ -134,9 +141,61 @@ def test_css_additions_use_tokens_only() -> None:
     assert "var(--text-sm)" in block and "var(--space-" in block
 
 
+def test_terrain_water_token_is_not_a_series_color() -> None:
+    css = _read(TOKENS)
+    assert "--terrain-water: #7aa7c7;" in css  # light
+    assert css.count("--terrain-water: #3d5a73;") == 2  # dark (media + data-theme)
+    assert "#7aa7c7" not in ("#2456c8", "#6ea0ff")  # never the series-0 blues
+
+
+def test_no_slice2_word_in_ui_text() -> None:
+    for path in (TOOLS2, REPLAY, HARNESS2):
+        src = _read(path)
+        assert "slice-2" not in src, path
+        assert "slice 2" not in src, path
+    tools = _read(TOOLS2)
+    assert '"Queued edits"' in tools
+    assert '"No edits queued."' in tools
+    assert "<h3>Arena replay</h3>" in _read(HARNESS2)
+
+
+def test_mounts_editor_and_terrain_tools_in_replay_card() -> None:
+    mount = _read(MOUNT)
+    assert "createSlice2Tools" in mount and "skipCanvasWrap: true" in mount
+    assert "editor.slice2 = slice2" in mount
+    replay = _read(REPLAY)
+    assert "mountReplayEditor({" in replay
+    assert 'id="replayEditorHost"' in replay
+    assert 'id="replayCompare"' in replay and "openBranchCompare(els.compareHost" in replay
+    assert 'id="replayModifiedRules"' in replay and ">Modified rules</span>" in replay
+    for label in ("water", "poison", "food patch", "predator", "agent"):
+        assert f">{label}</span>" in replay or f">{label}<" in replay, label
+
+
+def test_predators_are_text_outline_triangles() -> None:
+    tools = _read(TOOLS2)
+    assert "ctx.strokeStyle = textColor" in tools
+    assert 'cssVar("--status-critical")' in tools  # poison glyph only
+    assert _read(COMPARE).count("status-critical") == 0
+    map_js = _read(MAP)
+    assert 'ctx.strokeStyle = cssVar("--text")' in map_js
+    assert 'ctx.fillStyle = cssVar("--status-critical")' not in map_js
+
+
+def test_rules_panel_human_labels_and_current_values() -> None:
+    edits = _read(EDITS2)
+    for label in ("Food cue polarity", "Food spawn rate (per step)", "Food decay (per step)", "Message cost"):
+        assert label in edits, label
+    tools = _read(TOOLS2)
+    assert 'key === "cue_polarity"' in tools  # a select, not a number input
+    assert "current: ${String(current[key])}" in tools
+    assert 'input.step = key === "message_cost" ? "0.01" : "0.001"' in tools
+    assert "edit.changes" in tools
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_js_modules_parse_with_node() -> None:
-    for path in (EDITS2, TOOLS2, COMPARE):
+    for path in (EDITS2, TOOLS2, COMPARE, MOUNT, REPLAY, MAP):
         proc = subprocess.run(
             ["node", "--check", str(path)],
             capture_output=True,

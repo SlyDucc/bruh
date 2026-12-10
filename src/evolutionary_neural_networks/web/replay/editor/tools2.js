@@ -1,4 +1,4 @@
-// World-editor slice-2 tools (ADR 0008 section 6, step 7): poison, water, and land
+// World-editor terrain tools (ADR 0008 section 6, step 7): poison, water, and land
 // brushes, the patch and predator tools, the rules panel, the new-arena branch
 // starter, and the save-map dialog. Mounted beside the slice-1 editor (editor.js);
 // edits queue at the current step while paused and apply through the same branch
@@ -35,9 +35,9 @@
 import { api as defaultApi } from "../../api.js";
 import { cssVar, toast as defaultToast } from "../../dom.js";
 import {
-  EditQueue2, currentRules, describeEdit2, hasFoodCues,
+  EditQueue2, RULE_LABELS, currentRules, describeEdit2, hasFoodCues,
   hasFoodPatches, hasPredators, isModifiedRules, landEdit, modifiedRulesLabel,
-  newArenaRequest, patchAddEdit, patchCenters, patchDeleteEdit, patchMoveEdit,
+  nearestPatchIndex, newArenaRequest, patchAddEdit, patchCenters, patchDeleteEdit, patchMoveEdit,
   poisonEdit, predatorAddEdit, predatorDeleteEdit, predatorMoveEdit,
   predatorPositions, ruleKeys, rulesEdit, saveMapRequest, validateEdit2, waterEdit,
 } from "./edits2.js";
@@ -97,6 +97,26 @@ const TOOL_DEFS = [
   { id: "rules", label: "Rules panel", hint: "Shows the rules panel: queue rule changes from this step." },
 ];
 
+// Diagonal hatch pattern in the water token, cached as a small canvas stamped per context.
+let hatchCache = { color: null, canvas: null };
+function hatchPattern(ctx, color) {
+  if (hatchCache.color !== color || !hatchCache.canvas) {
+    const c = document.createElement("canvas");
+    c.width = 8;
+    c.height = 8;
+    const g = c.getContext("2d");
+    if (!g) return color;
+    g.strokeStyle = color;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(-2, 10);
+    g.lineTo(10, -2);
+    g.stroke();
+    hatchCache = { color, canvas: c };
+  }
+  return ctx.createPattern(hatchCache.canvas, "repeat") || color;
+}
+
 export function createSlice2Tools(host) {
   if (!host || !host.canvas) throw new Error("createSlice2Tools needs a host with a map canvas");
   const canvas = host.canvas;
@@ -124,7 +144,7 @@ export function createSlice2Tools(host) {
   const root = el("div", "editor editor2");
   const toolsEl = el("div", "editor-tools editor2-tools");
   toolsEl.setAttribute("role", "toolbar");
-  toolsEl.setAttribute("aria-label", "World editor slice 2 tools");
+  toolsEl.setAttribute("aria-label", "World editor tools");
   const toolButtons = new Map();
   for (const def of TOOL_DEFS) {
     const btn = el("button", "editor-tool editor2-tool", def.label);
@@ -280,7 +300,7 @@ export function createSlice2Tools(host) {
 
   const undoBtn = el("button", "", "Undo");
   undoBtn.type = "button";
-  undoBtn.title = "Undo the last unapplied slice-2 edit";
+  undoBtn.title = "Undo the last unapplied edit";
   undoBtn.onclick = () => undo();
   const redoBtn = el("button", "", "Redo");
   redoBtn.type = "button";
@@ -288,21 +308,23 @@ export function createSlice2Tools(host) {
   redoBtn.onclick = () => redo();
   const applyBtn = el("button", "primary", "Apply edits");
   applyBtn.type = "button";
-  applyBtn.title = "Send the queued slice-2 edits to the branch API";
+  applyBtn.title = "Send the queued edits to the branch API";
   applyBtn.onclick = () => applyEdits().catch((e) => announce(e.message, true));
   const branchRow = el("div", "row editor2-actions");
   branchRow.append(undoBtn, redoBtn, applyBtn);
-  panel.appendChild(branchRow);
+  panel.insertBefore(branchRow, arenaSection);
 
   const modifiedLabel = el("span", "badge badge-modified editor2-modified");
   modifiedLabel.hidden = true;
-  const branchInfo = el("div", "muted editor-branch-info editor2-info");
+  const branchInfo = el("span", "muted editor-branch-info editor2-info");
+  const headRow = el("div", "row editor2-head");
+  headRow.append(branchInfo, modifiedLabel);
   const hint = el("div", "muted editor-hint editor2-hint");
   const statusEl = el("div", "editor-status editor2-status");
   statusEl.setAttribute("role", "status");
-  const listTitle = el("div", "group-title", "Queued slice-2 edits");
+  const listTitle = el("div", "group-title", "Queued edits");
   const editList = el("ol", "editor-editlist editor2-editlist");
-  root.append(panel, modifiedLabel, branchInfo, hint, statusEl, listTitle, editList);
+  root.append(panel, headRow, hint, statusEl, listTitle, editList);
 
   const canvasParent = canvas.parentNode;
   const canvasNext = canvasParent ? canvas.nextSibling : null;
@@ -314,9 +336,13 @@ export function createSlice2Tools(host) {
   let wrap = null;
   if (host.container) {
     host.container.appendChild(root);
-    canvas.parentNode.insertBefore(box, canvas);
-    box.appendChild(canvas);
-    box.appendChild(overlay);
+    if (host.skipCanvasWrap && canvas.parentNode) {
+      canvas.parentNode.appendChild(overlay);
+    } else {
+      canvas.parentNode.insertBefore(box, canvas);
+      box.appendChild(canvas);
+      box.appendChild(overlay);
+    }
   } else {
     wrap = el("div", "editor-mapwrap editor2-mapwrap");
     canvas.parentNode.insertBefore(wrap, canvas);
@@ -368,20 +394,46 @@ export function createSlice2Tools(host) {
     const current = currentRules(r);
     for (const key of keys) {
       const row = el("div", "row editor2-rule-row");
-      row.appendChild(el("span", "muted editor2-rule-key", key));
-      const input = document.createElement("input");
-      input.dataset.ruleKey = key;
-      input.className = "editor-num editor2-num editor2-rule-input";
-      input.title = `Current value ${String(current[key])}`;
-      if (typeof current[key] === "boolean") {
+      const label = RULE_LABELS[key] || key.replaceAll("_", " ");
+      row.appendChild(el("span", "editor2-rule-key", label));
+      if (key === "cue_polarity") {
+        const sel = document.createElement("select");
+        sel.dataset.ruleKey = key;
+        sel.className = "editor2-select editor2-rule-input";
+        sel.title = "Food cue polarity: +1 or -1 (only in arenas with food cues)";
+        for (const v of ["1", "-1"]) {
+          const opt = document.createElement("option");
+          opt.value = v;
+          opt.textContent = v === "1" ? "+1" : "-1";
+          sel.appendChild(opt);
+        }
+        sel.value = Number(current[key]) < 0 ? "-1" : "1";
+        row.appendChild(sel);
+      } else if (typeof current[key] === "boolean") {
+        const input = document.createElement("input");
+        input.dataset.ruleKey = key;
         input.type = "checkbox";
         input.checked = current[key];
+        input.className = "editor2-rule-input";
+        row.appendChild(input);
       } else {
+        const input = document.createElement("input");
+        input.dataset.ruleKey = key;
+        input.className = "editor-num editor2-num editor2-rule-input";
         input.type = "number";
-        input.step = "any";
+        input.min = "0";
+        input.step = key === "message_cost" ? "0.01" : "0.001";
+        if (key === "food_spawn_rate") {
+          input.title = "New food items per step (whole items, 0 or more)";
+        } else if (key === "food_decay") {
+          input.title = "Share of a cell's food lost per step (0 or more)";
+        } else if (key === "message_cost") {
+          input.title = "Energy charged per message sent (0 or more)";
+        }
         input.value = String(current[key]);
+        row.appendChild(input);
       }
-      row.appendChild(input);
+      row.appendChild(el("span", "muted editor2-rule-current", `current: ${String(current[key])}`));
       rulesBody.appendChild(row);
     }
   }
@@ -397,6 +449,7 @@ export function createSlice2Tools(host) {
     stroke = null;
     for (const [id, btn] of toolButtons) btn.classList.toggle("sel", id === tool);
     overlay.style.cursor = tool === "rules" ? "default" : "crosshair";
+    overlay.style.pointerEvents = tool === "rules" ? "none" : "auto";
     if (tool === "rules") {
       rulesSection.classList.add("editor-flash");
       setTimeout(() => rulesSection.classList.remove("editor-flash"), 1200);
@@ -424,8 +477,12 @@ export function createSlice2Tools(host) {
     for (const input of rulesBody.querySelectorAll("[data-rule-key]")) {
       values[input.dataset.ruleKey] = input.type === "checkbox" ? input.checked : Number(input.value);
     }
+    if ("food_spawn_rate" in values && !Number.isInteger(values.food_spawn_rate)) {
+      setStatus("Not queued: food spawn rate must be a whole number, 0 or more (the arena spawns whole food items).");
+      return;
+    }
     const edit = rulesEdit(stepNow(), values, currentRules(replay()));
-    if (!Object.keys(edit.rules).length) {
+    if (!Object.keys(edit.changes).length) {
       setStatus("No rule changed from the arena values, so nothing was queued.");
       return;
     }
@@ -461,7 +518,7 @@ export function createSlice2Tools(host) {
       row.appendChild(del);
       editList.appendChild(row);
     });
-    if (!queue.length) editList.appendChild(el("li", "muted", "No slice-2 edits queued."));
+    if (!queue.length) editList.appendChild(el("li", "muted", "No edits queued."));
     undoBtn.disabled = !queue.canUndo;
     redoBtn.disabled = !queue.canRedo;
     applyBtn.disabled = applying || !queue.length;
@@ -543,16 +600,6 @@ export function createSlice2Tools(host) {
     return [x, y];
   }
 
-  function nearestCentre(cell, centres) {
-    let best = null;
-    let bestD = Infinity;
-    for (const c of centres) {
-      const d = Math.hypot(c[0] - cell[0], c[1] - cell[1]);
-      if (d < bestD) { bestD = d; best = c; }
-    }
-    return best && bestD <= 2.5 ? best : null;
-  }
-
   function nearestPredator(cell) {
     const positions = predatorPositions(replay(), stepNow());
     let best = -1;
@@ -569,15 +616,9 @@ export function createSlice2Tools(host) {
     if (overlay.height !== canvas.height) overlay.height = canvas.height;
   }
 
-  // Colour per brush kind. Water and land paints use a near-opaque fill so the
-  // preview shows the final look, not a translucent tint.
-  function fillFor(kind) {
-    if (kind === "water") return { color: cssVar("--s5"), alpha: 0.9 };
-    if (kind === "land") return { color: cssVar("--line-strong"), alpha: 0.9 };
-    if (kind === "poison") return { color: cssVar("--status-critical"), alpha: 0.55 };
-    return { color: cssVar("--accent"), alpha: 0.55 };
-  }
-
+  // Pending edits draw with a dashed outline and a kind tint (the final look, before
+  // applying): water is hatched in --terrain-water, poison is a small critical-coloured
+  // X, a patch centre is a --text ring, and a predator is a --text outline triangle.
   function drawPreview() {
     if (destroyed) return;
     syncOverlaySize();
@@ -588,51 +629,99 @@ export function createSlice2Tools(host) {
     if (!r || !r.mapW || !overlay.width) return;
     const kx = overlay.width / r.mapW;
     const ky = overlay.height / r.mapH;
-    const fillCells = (cells, kind, alphaBoost = 0) => {
-      const { color, alpha } = fillFor(kind);
-      ctx.fillStyle = rgba(color, Math.min(1, alpha + alphaBoost));
-      for (const [x, y] of cells) ctx.fillRect(x * kx, y * ky, kx + 1, ky + 1);
-    };
-    const strokeCells = (cells, color) => {
+    const textColor = cssVar("--text");
+    const waterColor = cssVar("--terrain-water") || cssVar("--s5");
+    const dash = Math.max(3, kx / 4);
+    const dashedCells = (cells, color) => {
+      ctx.save();
       ctx.strokeStyle = rgba(color, 0.95);
       ctx.lineWidth = Math.max(1, kx / 12);
+      ctx.setLineDash([dash, dash * 0.7]);
       for (const [x, y] of cells) ctx.strokeRect(x * kx, y * ky, kx, ky);
+      ctx.restore();
+    };
+    const tintCells = (cells, color, alpha) => {
+      ctx.fillStyle = rgba(color, alpha);
+      for (const [x, y] of cells) ctx.fillRect(x * kx, y * ky, kx + 1, ky + 1);
+    };
+    const paintBrush = (cells, kind) => {
+      if (!cells.length) return;
+      if (kind === "water") {
+        tintCells(cells, waterColor, 0.45);
+        ctx.save();
+        ctx.fillStyle = hatchPattern(ctx, waterColor);
+        for (const [x, y] of cells) ctx.fillRect(x * kx, y * ky, kx + 1, ky + 1);
+        ctx.restore();
+        dashedCells(cells, waterColor);
+      } else if (kind === "poison") {
+        const crit = cssVar("--status-critical");
+        tintCells(cells, crit, 0.18);
+        dashedCells(cells, crit);
+        ctx.save();
+        ctx.strokeStyle = crit;
+        ctx.lineWidth = Math.max(1.5, kx / 8);
+        const inset = Math.min(kx, ky) * 0.22;
+        for (const [x, y] of cells) {
+          const x0 = x * kx + inset;
+          const x1 = (x + 1) * kx - inset;
+          const y0 = y * ky + inset;
+          const y1 = (y + 1) * ky - inset;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.moveTo(x1, y0);
+          ctx.lineTo(x0, y1);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (kind === "land") {
+        tintCells(cells, cssVar("--line-strong"), 0.5);
+        dashedCells(cells, cssVar("--line-strong"));
+      }
+    };
+    const ringAt = (cell) => {
+      ctx.save();
+      ctx.strokeStyle = textColor;
+      ctx.lineWidth = Math.max(1.5, kx / 8);
+      ctx.beginPath();
+      ctx.arc((cell[0] + 0.5) * kx, (cell[1] + 0.5) * ky, Math.max(kx, ky) * 0.42, 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.restore();
+    };
+    const triangleAt = (cx, cy, s) => {
+      ctx.save();
+      ctx.strokeStyle = textColor;
+      ctx.lineWidth = Math.max(1.5, kx / 8);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - s);
+      ctx.lineTo(cx + s, cy + s);
+      ctx.lineTo(cx - s, cy + s);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
     };
     for (const edit of queue.edits) {
       if (edit.step !== stepNow()) continue;
       if (edit.cells) {
-        fillCells(edit.cells, edit.kind);
-        strokeCells(edit.cells, fillFor(edit.kind).color);
+        paintBrush(edit.cells, edit.kind);
       } else if (edit.cell && edit.kind.startsWith("patch")) {
-        strokeCells([edit.cell], cssVar("--status-warning"));
-        if (edit.from) strokeCells([edit.from], cssVar("--status-warning"));
+        ringAt(edit.cell);
+        if (edit.from) ringAt(edit.from);
       } else if (edit.cell && edit.kind.startsWith("predator")) {
-        strokeCells([edit.cell], cssVar("--status-critical"));
+        triangleAt((edit.cell[0] + 0.5) * kx, (edit.cell[1] + 0.5) * ky, Math.max(kx, ky) * 0.7);
       }
     }
     if (tool === "patch") {
-      for (const c of patchCenters(r, stepNow())) strokeCells([c], cssVar("--status-warning"));
+      for (const c of patchCenters(r, stepNow())) ringAt(c);
     }
     if (tool === "predator") {
-      ctx.fillStyle = rgba(cssVar("--status-critical"), 0.9);
-      for (const p of predatorPositions(r, stepNow())) {
-        const cx = p[0] * kx;
-        const cy = p[1] * ky;
-        const s = Math.max(kx, ky) * 0.8;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy - s);
-        ctx.lineTo(cx + s, cy + s);
-        ctx.lineTo(cx - s, cy + s);
-        ctx.closePath();
-        ctx.fill();
-      }
+      for (const p of predatorPositions(r, stepNow())) triangleAt(p[0] * kx, p[1] * ky, Math.max(kx, ky) * 0.8);
     }
     if (["poison", "water", "land"].includes(tool)) {
       const cells = stroke
         ? [...stroke.cells].map((s) => s.split(",").map(Number))
         : hoverCell ? brushCells(hoverCell[0], hoverCell[1], brushSize(), r.mapW, r.mapH) : [];
-      fillCells(cells, tool, stroke ? 0.1 : 0);
-      strokeCells(cells, fillFor(tool).color);
+      paintBrush(cells, tool);
       if (tool === "land" && cells.length) {
         setHint(`Land brush: ${cells.length} cell${cells.length === 1 ? "" : "s"} will become land.`);
       }
@@ -640,21 +729,21 @@ export function createSlice2Tools(host) {
         setHint(`Water brush: ${cells.length} cells will become water (food there is deleted).`);
       }
     } else if (tool === "patch" && hoverCell) {
-      strokeCells([hoverCell], cssVar("--status-warning"));
+      dashedCells([hoverCell], textColor);
     } else if (tool === "predator" && hoverCell) {
-      strokeCells([hoverCell], cssVar("--status-critical"));
+      triangleAt((hoverCell[0] + 0.5) * kx, (hoverCell[1] + 0.5) * ky, Math.max(kx, ky) * 0.7);
     }
-    if (pendingPatch) strokeCells([pendingPatch], cssVar("--text"));
+    if (pendingPatch) ringAt(pendingPatch.centre);
     if (pendingPredator !== null && pendingPredator >= 0) {
       const p = predatorPositions(r, stepNow())[pendingPredator];
       if (p) {
-        ctx.strokeStyle = cssVar("--text");
+        ctx.strokeStyle = textColor;
         ctx.lineWidth = Math.max(1.5, kx / 6);
         ctx.beginPath();
         ctx.arc(p[0] * kx, p[1] * ky, Math.max(kx, ky) * 0.9, 0, 2 * Math.PI);
         ctx.stroke();
       }
-      if (hoverCell) strokeCells([hoverCell], cssVar("--status-critical"));
+      if (hoverCell) dashedCells([hoverCell], textColor);
     }
   }
 
@@ -692,20 +781,22 @@ export function createSlice2Tools(host) {
       if (mode === "add") {
         queueEdit(patchAddEdit(stepNow(), cell));
       } else if (mode === "delete") {
-        const centre = nearestCentre(cell, patchCenters(r, stepNow()));
-        if (!centre) { setStatus("No food patch centre near that cell."); return; }
-        queueEdit(patchDeleteEdit(stepNow(), centre));
+        const centres = patchCenters(r, stepNow());
+        const index = nearestPatchIndex(cell, centres);
+        if (index < 0) { setStatus("No food patch centre near that cell."); return; }
+        queueEdit(patchDeleteEdit(stepNow(), index, centres[index]));
       } else if (pendingPatch === null) {
-        const centre = nearestCentre(cell, patchCenters(r, stepNow()));
-        if (!centre) {
+        const centres = patchCenters(r, stepNow());
+        const index = nearestPatchIndex(cell, centres);
+        if (index < 0) {
           setStatus("No food patch centre near that cell. Click a centre first, then its new cell.");
           return;
         }
-        pendingPatch = centre;
-        setHint(`Patch at [${centre[0]}, ${centre[1]}] picked. Click the new centre cell (Esc cancels).`);
+        pendingPatch = { index, centre: centres[index] };
+        setHint(`Patch ${index} at [${centres[index][0]}, ${centres[index][1]}] picked. Click the new centre cell (Esc cancels).`);
         drawPreview();
       } else {
-        queueEdit(patchMoveEdit(stepNow(), pendingPatch, cell));
+        queueEdit(patchMoveEdit(stepNow(), pendingPatch.index, cell, pendingPatch.centre));
       }
     } else if (tool === "predator") {
       const mode = predatorMode.value;

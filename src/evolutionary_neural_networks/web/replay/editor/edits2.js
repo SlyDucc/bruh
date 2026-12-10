@@ -1,4 +1,4 @@
-// Pure edit builders, validation, and meta readers for world-editor slice 2 (ADR 0008
+// Pure edit builders, validation, and meta readers for the terrain editor (ADR 0008
 // section 6, step 7): poison, water, land, patch, predator, and rules edits, plus the
 // new-arena starter and save-map request shapes. No DOM here: tools2.js owns the page,
 // this module owns the edit objects, so the shapes stay testable on their own.
@@ -8,17 +8,18 @@
 //   poison:         {step, kind: "poison", cells, amount}
 //   water:          {step, kind: "water", cells}
 //   land:           {step, kind: "land", cells}
-//   patch_move:     {step, kind: "patch_move", from: [x, y], cell: [x, y]}
+//   patch_move:     {step, kind: "patch_move", patch, from: [x, y], cell: [x, y]}  (patch = centre index)
 //   patch_add:      {step, kind: "patch_add", cell: [x, y]}
-//   patch_delete:   {step, kind: "patch_delete", cell: [x, y]}   (cell = the centre to delete)
+//   patch_delete:   {step, kind: "patch_delete", patch, cell: [x, y]}  (patch = centre index)
 //   predator_add:   {step, kind: "predator_add", cell: [x, y]}
 //   predator_move:  {step, kind: "predator_move", predator, cell: [x, y]}
 //   predator_delete: {step, kind: "predator_delete", predator}
-//   rules:          {step, kind: "rules", rules: {KEY: value, ...}}  (changed keys only)
+//   rules:          {step, kind: "rules", changes: {key: value, ...}}  (changed keys only, bench/edits.py)
 //
-// Backend contract assumed (step-7 backend, dashboard/replays.py + bench/edits.py; the
-// slice-1 endpoints already exist, these two are new in step 7):
-//   POST /api/runs/{run}/branches        {seed, map: {kind: "empty" | "random" | "saved", name?}}
+// Backend contract (dashboard/routes.py + dashboard/replays.py create_branch0): the step-0
+// `map` value is a plain string, "empty", "random", or a saved map name (routes also accept
+// the {kind, name?} object, but the string is the canonical shape create_branch0 takes):
+//   POST /api/runs/{run}/branches        {seed, map: "empty" | "random" | savedName}
 //   POST /api/runs/{run}/maps            {name, step, branch_id: string | null}
 // Branch creation and edit application reuse the slice-1 routes:
 //   POST /api/runs/{run}/replays/{name}/branch   {step, seed, edits?} -> {id}
@@ -50,16 +51,31 @@ export function landEdit(step, cells) {
   return { step, kind: "land", cells: cells.map(([x, y]) => [x, y]) };
 }
 
-export function patchMoveEdit(step, from, cell) {
-  return { step, kind: "patch_move", from: [from[0], from[1]], cell: [cell[0], cell[1]] };
+export function patchMoveEdit(step, patch, cell, from) {
+  const edit = { step, kind: "patch_move", patch, cell: [cell[0], cell[1]] };
+  if (Array.isArray(from)) edit.from = [from[0], from[1]];
+  return edit;
 }
 
 export function patchAddEdit(step, cell) {
   return { step, kind: "patch_add", cell: [cell[0], cell[1]] };
 }
 
-export function patchDeleteEdit(step, cell) {
-  return { step, kind: "patch_delete", cell: [cell[0], cell[1]] };
+export function patchDeleteEdit(step, patch, cell) {
+  const edit = { step, kind: "patch_delete", patch };
+  if (Array.isArray(cell)) edit.cell = [cell[0], cell[1]];
+  return edit;
+}
+
+// The index (into meta.patch_centers) of the centre nearest a cell, or -1 when none is near.
+export function nearestPatchIndex(cell, centres) {
+  let best = -1;
+  let bestD = Infinity;
+  (centres || []).forEach((c, i) => {
+    const d = Math.hypot(c[0] - cell[0], c[1] - cell[1]);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return bestD <= 2.5 ? best : -1;
 }
 
 export function predatorAddEdit(step, cell) {
@@ -74,23 +90,28 @@ export function predatorDeleteEdit(step, predator) {
   return { step, kind: "predator_delete", predator };
 }
 
+// The per-step rule keys bench/edits.py accepts mid-branch (RULE_CHANGE_KEYS).
+export const RULE_KEYS = ["cue_polarity", "food_spawn_rate", "food_decay", "message_cost"];
+
 // A rules edit carries only keys whose value differs from meta.rules (the current values);
 // the caller builds `values` from the panel inputs, this filters unchanged and unknown keys.
+// The backend shape is {kind: "rules", changes: {...}} (bench/edits.py _validate_rules).
 export function rulesEdit(step, values, currentRules) {
-  const rules = {};
+  const changes = {};
   for (const [key, value] of Object.entries(values || {})) {
     if (!currentRules || !(key in currentRules)) continue;
+    if (!RULE_KEYS.includes(key)) continue;
     if (currentRules[key] === value) continue;
-    rules[key] = value;
+    changes[key] = value;
   }
-  return { step, kind: "rules", rules };
+  return { step, kind: "rules", changes };
 }
 
-// The starter request for a branch at step 0 of a new arena (ADR 0008 section 6).
+// The starter request for a branch at step 0 of a new arena (ADR 0008 section 6). The
+// route passes `map` to Replays.create_branch0 as a plain string name, so send exactly
+// that: "empty", "random", or the saved map's name.
 export function newArenaRequest(seed, mapKind, mapName) {
-  const map = { kind: mapKind };
-  if (mapKind === "saved" && mapName) map.name = String(mapName);
-  return { seed: Number(seed), map };
+  return { seed: Number(seed), map: mapKind === "saved" ? String(mapName) : mapKind };
 }
 
 // The save-map request: the terrain at the current step of the current branch (or replay).
@@ -179,10 +200,18 @@ export function isModifiedRules(record) {
 }
 
 export function modifiedRulesLabel(record) {
-  return isModifiedRules(record) ? "modified rules" : "";
+  return isModifiedRules(record) ? "Modified rules" : "";
 }
 
-// Mirrors bench/edits.validate_edit for the slice-2 kinds (without map bounds when w/h are 0).
+// Human labels for the rules panel, keyed by the backend rule names in meta.rules.
+export const RULE_LABELS = {
+  cue_polarity: "Food cue polarity",
+  food_spawn_rate: "Food spawn rate (per step)",
+  food_decay: "Food decay (per step)",
+  message_cost: "Message cost",
+};
+
+// Mirrors bench/edits.validate_edit for these kinds (without map bounds when w/h are 0).
 export function validateEdit2(edit, mapW = 0, mapH = 0) {
   if (!edit || typeof edit !== "object") return "an edit must be an object";
   if (!EDIT2_KINDS.includes(edit.kind)) return `unknown edit kind ${String(edit.kind)}`;
@@ -198,10 +227,14 @@ export function validateEdit2(edit, mapW = 0, mapH = 0) {
   } else if (edit.kind === "water" || edit.kind === "land") {
     if (!cellsOk(edit.cells)) return `${edit.kind} edits need cells inside the map`;
   } else if (edit.kind === "patch_move") {
-    if (!cellOk(edit.from)) return "patch_move needs its current centre inside the map";
+    if (!Number.isInteger(edit.patch) || edit.patch < 0) return "patch_move needs a patch centre number";
+    if (edit.from !== undefined && !cellOk(edit.from)) return "patch_move needs its current centre inside the map";
     if (!cellOk(edit.cell)) return "patch_move needs a destination cell inside the map";
-  } else if (edit.kind === "patch_add" || edit.kind === "patch_delete") {
-    if (!cellOk(edit.cell)) return `${edit.kind} needs a cell inside the map`;
+  } else if (edit.kind === "patch_add") {
+    if (!cellOk(edit.cell)) return "patch_add needs a cell inside the map";
+  } else if (edit.kind === "patch_delete") {
+    if (!Number.isInteger(edit.patch) || edit.patch < 0) return "patch_delete needs a patch centre number";
+    if (edit.cell !== undefined && !cellOk(edit.cell)) return "patch_delete needs a cell inside the map";
   } else if (edit.kind === "predator_add") {
     if (!cellOk(edit.cell)) return "predator_add needs a cell inside the map";
   } else if (edit.kind === "predator_move") {
@@ -210,8 +243,19 @@ export function validateEdit2(edit, mapW = 0, mapH = 0) {
   } else if (edit.kind === "predator_delete") {
     if (!Number.isInteger(edit.predator) || edit.predator < 0) return "predator_delete needs a predator number";
   } else if (edit.kind === "rules") {
-    if (!edit.rules || typeof edit.rules !== "object" || Object.keys(edit.rules).length === 0) {
+    const changes = edit.changes;
+    if (!changes || typeof changes !== "object" || Object.keys(changes).length === 0) {
       return "rules edits need at least one changed rule";
+    }
+    for (const [key, value] of Object.entries(changes)) {
+      if (!RULE_KEYS.includes(key)) return `unknown rule change ${key}`;
+      if (key === "cue_polarity" && value !== 1 && value !== -1) return "cue_polarity must be 1 or -1";
+      if (key === "food_spawn_rate" && (!Number.isInteger(value) || value < 0)) {
+        return "food_spawn_rate must be a whole number, 0 or more";
+      }
+      if (key !== "cue_polarity" && key !== "food_spawn_rate" && (!numOk(value) || value < 0)) {
+        return `${key} must be a number, 0 or more`;
+      }
     }
   }
   return null;
@@ -226,23 +270,27 @@ export function describeEdit2(edit) {
   if (edit.kind === "water") return `${at}: make ${edit.cells.length} cell${edit.cells.length === 1 ? "" : "s"} water`;
   if (edit.kind === "land") return `${at}: make ${edit.cells.length} cell${edit.cells.length === 1 ? "" : "s"} land`;
   if (edit.kind === "patch_move") {
-    return `${at}: move food patch [${edit.from[0]}, ${edit.from[1]}] to [${edit.cell[0]}, ${edit.cell[1]}]`;
+    const from = Array.isArray(edit.from) ? ` [${edit.from[0]}, ${edit.from[1]}]` : "";
+    return `${at}: move food patch ${edit.patch}${from} to [${edit.cell[0]}, ${edit.cell[1]}]`;
   }
   if (edit.kind === "patch_add") return `${at}: add food patch at [${edit.cell[0]}, ${edit.cell[1]}]`;
-  if (edit.kind === "patch_delete") return `${at}: delete food patch at [${edit.cell[0]}, ${edit.cell[1]}]`;
+  if (edit.kind === "patch_delete") {
+    const cell = Array.isArray(edit.cell) ? ` at [${edit.cell[0]}, ${edit.cell[1]}]` : "";
+    return `${at}: delete food patch ${edit.patch}${cell}`;
+  }
   if (edit.kind === "predator_add") return `${at}: add predator at [${edit.cell[0]}, ${edit.cell[1]}]`;
   if (edit.kind === "predator_move") {
     return `${at}: move predator ${edit.predator} to cell [${edit.cell[0]}, ${edit.cell[1]}]`;
   }
   if (edit.kind === "predator_delete") return `${at}: delete predator ${edit.predator}`;
   if (edit.kind === "rules") {
-    const bits = Object.entries(edit.rules).map(([k, v]) => `${k}=${v}`);
+    const bits = Object.entries(edit.changes || {}).map(([k, v]) => `${k}=${v}`);
     return `${at}: rules (${bits.join(", ")})`;
   }
   return `${at}: ${String(edit.kind)}`;
 }
 
-// The not-yet-applied slice-2 edits, with undo/redo (same semantics as the slice-1 EditQueue).
+// The not-yet-applied edits, with undo/redo (same semantics as the slice-1 EditQueue).
 export class EditQueue2 {
   constructor() {
     this.edits = [];

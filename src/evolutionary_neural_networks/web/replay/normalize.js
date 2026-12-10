@@ -220,6 +220,9 @@ export function normalizeReplay(payload) {
   if (!channels && heard && heard[0] && heard[0][0]) channels = heard[0][0].length;
 
   const food = flattenFood(raw.food, steps, mapW, mapH);
+  // Optional final-terrain grids when a recording carries them (water mask, poison amounts).
+  const poison = flattenFood(pick(arrays, ["poison", "poison_per_cell", "energy_gain"]), steps, mapW, mapH);
+  const water = flattenFood(pick(arrays, ["water", "water_mask", "water_cells"]), steps, mapW, mapH);
 
   const pred3 = tensor(raw.predators);
   const predators = pred3
@@ -306,7 +309,7 @@ export function normalizeReplay(payload) {
   return {
     meta,
     arrays: {
-      positions, energy, alive, age, lastAction, sent, heard, food, predators,
+      positions, energy, alive, age, lastAction, sent, heard, food, predators, poison, water,
       foodEaten: eatPerStep, foodTotal: eatTotal, activity,
       eatAction,
     },

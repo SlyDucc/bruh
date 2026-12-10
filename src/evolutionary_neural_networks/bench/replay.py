@@ -268,6 +268,41 @@ def _stack(rows: list[dict]) -> dict:
     return {k: np.stack([r[k] for r in rows]) if rows else np.zeros((0,)) for k in rows[0]}
 
 
+def _arena_flags(config: dict) -> dict:
+    """The arena feature flags the editor gates its tools on, from the recorded config."""
+    return {
+        "FOOD_CUES": bool(config.get("FOOD_CUES", False)),
+        "FOOD_PATCHES": bool(int(config.get("FOOD_PATCHES", 0) or 0) > 0),
+        "PREDATORS": bool(int(config.get("PREDATORS", 0) or 0) > 0),
+    }
+
+
+def _arena_rules(config: dict, cue_polarity=None) -> dict:
+    """The current per-step rule values (bench/edits.py RULE_CHANGE_KEYS) when they are
+    determinable: the spawn/decay/message values come from the config, and the cue
+    polarity only from the initial state's bits (it is drawn per episode, not configured).
+    """
+    rules = {}
+    if cue_polarity in (1, -1, 1.0, -1.0):
+        rules["cue_polarity"] = int(cue_polarity)
+    if "FOOD_SPAWN_PER_STEP" in config:
+        rules["food_spawn_rate"] = int(config["FOOD_SPAWN_PER_STEP"])
+    if "FOOD_DECAY" in config:
+        rules["food_decay"] = float(config["FOOD_DECAY"])
+    if "MESSAGE_COST" in config:
+        rules["message_cost"] = float(config["MESSAGE_COST"])
+    return rules
+
+
+def _patch_centers_of(state, config: dict) -> list:
+    """The active patch centres of a world state, in cell units (bits row 0)."""
+    k = int(config.get("FOOD_PATCHES", 0) or 0)
+    if k <= 0:
+        return []
+    bits = state.base_terrain.bits
+    return [[int(bits[0, 2 * i]), int(bits[0, 2 * i + 1])] for i in range(_active_patch_count(bits, k))]
+
+
 def _meta_of(replay: ArenaReplay, seed: int, steps: int) -> dict:
     return _jsonable(
         {
@@ -279,6 +314,8 @@ def _meta_of(replay: ArenaReplay, seed: int, steps: int) -> dict:
             "brain_types": list(replay.brain_types),
             "ranks": [int(r) for r in replay.ranks_of(seed)],
             "config": {k: replay.config[k] for k in _CONFIG_KEYS if k in replay.config},
+            "flags": _arena_flags(replay.config),
+            "rules": _arena_rules(replay.config),
         }
     )
 
@@ -1227,6 +1264,9 @@ def record_episode(
         if (int(config.get("SCOUT_VISION_RANGE", 0) or 0) > 0 or config.get("ASYM_CUE_POLARITY"))
         else None,
         "brain_graph": brain_graph,
+        "flags": _arena_flags(config),
+        "rules": _arena_rules(config, float(sample.base_terrain.bits[2, 0])),
+        "patch_centers": _patch_centers_of(sample, config),
         "node_activity": node_ok,
         "node_count": int(host["node_activity"].shape[-1]) if node_ok else None,
     }
