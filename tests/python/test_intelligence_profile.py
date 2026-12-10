@@ -110,6 +110,8 @@ def test_memory_v1_silent_delay() -> None:
                 jnp.sum(jnp.where(dist, t_g, 0.0)),
                 jnp.sum(jnp.where(target, t_e, 0.0)),
                 jnp.sum(jnp.where(target, t_g, 0.0)),
+                jnp.sum(t_e),
+                jnp.sum(t_g),
             )
             ws_, _ = arena._step_fast(ws_, g_b)
             return ws_, row
@@ -128,7 +130,9 @@ def test_memory_v1_silent_delay() -> None:
     np.testing.assert_allclose(rows[:, :10, 2], 5 * 8.0, atol=1e-4)  # distractor poison patch energy
     np.testing.assert_allclose(rows[:, :10, 3], 5 * 2.0, atol=1e-4)  # distractor cue gain is Type B (2.0)
     # Steps 10..39: silent delay - no food, cue, or poison residual at landmarks, distractor, or target.
-    np.testing.assert_allclose(rows[:, 10:40, :], 0.0, atol=1e-4)
+    np.testing.assert_allclose(rows[:, 10:40, :6], 0.0, atol=1e-4)
+    # ... and nothing anywhere else on the terrain either (global sums, cols 6-7).
+    np.testing.assert_allclose(rows[:, 10:40, 6:], 0.0, atol=1e-4)
     # From step 40: the rich 3x3 target patch (9 x 64) with food cues; landmarks stay gone.
     np.testing.assert_allclose(rows[:, 40:, 4], 9 * 64.0, atol=1e-3)
     np.testing.assert_allclose(rows[:, 40:, 5], 9 * 1.0, atol=1e-4)
@@ -210,15 +214,35 @@ def test_cache_v1_conservation_under_vmap_stacked_agents() -> None:
     genome = arena.genome("growing", tpl)
     k = arena.num_alive
 
+    size = int(arena.config["MAP_SIZE"])
+    cell = float(arena.config["CELL_SIZE"])
+
     def one(g, key):
         ws = arena.world.initialize(key)
         a = ws.agent_states
         n = a.alive.shape[0]
         alive0 = jnp.arange(n) < k
+        # Stack every alive agent on agent 0's cell (the old multi-agent-one-cell duplication
+        # scenario) and stock that cell to at least 100 food; the stamped delta is added to the
+        # spawned counter so the identity below stays exact.
+        sx = (jnp.floor(a.pos_x[0] / cell).astype(jnp.int32)) % size
+        sy = (jnp.floor(a.pos_y[0] / cell).astype(jnp.int32)) % size
+        cell_food = ws.terrain.energy_amt[sy, sx]
+        stocked = jnp.maximum(cell_food, 100.0)
         ws = ws.replace(
-            agent_states=a.replace(alive=alive0, energy=jnp.where(alive0, 100.0, 0.0), genome_params=None),
+            agent_states=a.replace(
+                alive=alive0,
+                energy=jnp.where(alive0, 100.0, 0.0),
+                genome_params=None,
+                pos_x=a.pos_x.at[:k].set(a.pos_x[0]),
+                pos_y=a.pos_y.at[:k].set(a.pos_y[0]),
+            ),
+            terrain=ws.terrain.replace(energy_amt=ws.terrain.energy_amt.at[sy, sx].set(stocked)),
+            base_terrain=ws.base_terrain.replace(bits=ws.base_terrain.bits.at[3, 0].add(stocked - cell_food)),
             t=jnp.int32(ws.t),
         )
+        sa = ws.agent_states
+        stacked = jnp.all(sa.pos_x[:k] == sa.pos_x[0]) & jnp.all(sa.pos_y[:k] == sa.pos_y[0])
         g_b = jax.tree.map(lambda x: jnp.broadcast_to(x, (k, *jnp.shape(x))), g)
 
         def body(carry, _):
@@ -234,12 +258,13 @@ def test_cache_v1_conservation_under_vmap_stacked_agents() -> None:
             return (ws_, eaten), (residual, s.alive[:k].sum())
 
         _, (residual, alive_n) = jax.lax.scan(body, (ws, jnp.asarray(0.0, jnp.float32)), None, arena.steps)
-        return residual, alive_n[-1]
+        return residual, alive_n[-1], stacked
 
     fn = jax.jit(jax.vmap(one))
     g_batch = jax.tree.map(lambda x: jnp.stack([x, x]), genome)
     keys = jnp.stack([jax.random.PRNGKey(1_000_000 + s) for s in (0, 1)])
-    residual, alive_end = jax.device_get(fn(g_batch, keys))
+    residual, alive_end, stacked = jax.device_get(fn(g_batch, keys))
+    assert np.all(np.asarray(stacked))  # all alive agents really share one cell
     assert np.all(np.asarray(alive_end) == k)  # no deaths: the fixture keeps every agent alive for 130 steps
     assert float(np.max(np.abs(np.asarray(residual)))) <= 1.0  # float32 counters; see the docstring tolerance
 
