@@ -8,7 +8,7 @@ header {
   display: flex; align-items: center; gap: var(--space-4); min-height: var(--header-height);
   padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); background: var(--surface);
 }
-header h1 { font-size: var(--text-base); margin: 0; font-weight: var(--weight-heading); }
+header h1 { font-size: var(--text-sm); color: var(--muted); margin: 0; font-weight: var(--weight-heading); }
 header .gpu { margin-left: auto; color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
 .layout { display: grid; grid-template-columns: 300px 1fr; min-height: calc(100vh - var(--header-height)); }
 aside {
@@ -27,19 +27,26 @@ aside h2 {
 .item:hover { background: var(--surface-subtle); }
 .item.sel { background: var(--surface-subtle); border-left-color: var(--accent); }
 .item .main { flex: 1; min-width: 0; }
-.item .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .title { display: flex; align-items: baseline; gap: var(--space-2); }
+.item .run-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .item-score { margin-left: auto; font-variant-numeric: tabular-nums; flex: none; }
 .item .sub { color: var(--muted); font-size: var(--text-xs); }
 .dot { width: 9px; height: 9px; border-radius: 50%; margin-top: var(--space-1); flex: none; background: var(--muted); }
 .dot.running { background: var(--status-good); }
-.dot.finished { background: var(--status-good); }
-.dot.stopped { background: var(--status-warning); }
-.dot.failed { background: var(--status-critical); }
+.dot.finished { background: transparent; border: 2px solid var(--muted); }
+.dot.stopped { background: var(--status-warning); border-radius: 0; }
+.dot.failed { background: var(--status-critical); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 main { padding: var(--space-4) var(--space-5) var(--space-6); min-width: 0; }
 .card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel);
-  padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4);
+  background: var(--surface); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-6);
 }
-.card h3 { margin: 0 0 var(--space-2); font-size: var(--text-base); font-weight: var(--weight-heading); }
+.card h3 {
+  margin: 0 0 var(--space-2); font-size: var(--text-base); font-weight: var(--weight-heading);
+  border-top: 1px solid var(--line); padding-top: var(--space-3);
+}
+.card:first-of-type h3 { border-top: 0; padding-top: 0; }
+.card h3.run-title { font-size: var(--text-lg); }
+details.card { border: 1px solid var(--line); border-radius: var(--radius-panel); }
 .row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .grow { flex: 1; }
 button {
@@ -73,17 +80,16 @@ textarea { width: 100%; resize: vertical; }
   border-radius: var(--radius-panel); border: 1px solid currentColor;
 }
 .badge.running { color: var(--status-good); }
-.badge.finished { color: var(--status-good); }
+.badge.finished { color: var(--muted); }
 .badge.stopped { color: var(--status-warning); }
 .badge.failed { color: var(--status-critical); }
 .badge.unknown, .badge.viewer { color: var(--muted); }
 .muted { color: var(--muted); }
 .progress { height: var(--space-1); background: var(--line); overflow: hidden; margin-top: var(--space-2); }
-.progress > div { height: 100%; background: var(--accent); }
+.progress > div { height: 100%; background: var(--muted); }
 .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: var(--space-4); }
 .chart {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel);
-  padding: var(--space-3); min-width: 0;
+  background: var(--surface); padding: var(--space-3); min-width: 0;
 }
 .chart h4 { margin: 0 0 var(--space-1); font-size: var(--text-sm); font-weight: var(--weight-heading); }
 .legend {
@@ -120,7 +126,10 @@ code {
   border-radius: var(--radius-control); word-break: break-all;
 }
 @media (max-width: 760px) {
-  .layout { grid-template-columns: 1fr; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  aside, main { min-width: 0; }
+  header { flex-wrap: wrap; }
+  .row > input { flex: 1 1 6rem; min-width: 0; }
   aside { position: static; max-height: 300px; border-right: 0; border-bottom: 1px solid var(--line); }
   main { padding: var(--space-3) var(--space-4) var(--space-6); }
   .charts { grid-template-columns: 1fr; }
