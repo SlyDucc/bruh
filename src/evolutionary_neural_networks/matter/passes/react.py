@@ -50,19 +50,28 @@ from ..cells import Cells, block_offset
 from ..chemistry import Chemistry
 
 
-def _to_blocks(array: jax.Array, offset: tuple[int, int, int]) -> jax.Array:
-    """Roll by the negative offset and reshape into blocks for a grid array."""
-    rolled = jnp.roll(array, shift=tuple(-value for value in offset), axis=(0, 1, 2))
+def _to_blocks(array: jax.Array, offset: tuple) -> jax.Array:
+    """Roll by the negative offset and reshape into blocks for a grid array.
+
+    The offset entries may be traced scalars, so each axis rolls on
+    its own with its traced shift, as in the move pass.
+    """
+    rolled = array
+    for axis in (0, 1, 2):
+        rolled = jnp.roll(rolled, shift=-offset[axis], axis=axis)
     size_x, size_y, size_z = (int(size) for size in array.shape)
     blocked = rolled.reshape(size_x // 2, 2, size_y // 2, 2, size_z // 2, 2)
     return blocked.transpose(0, 2, 4, 1, 3, 5)
 
 
-def _from_blocks(blocks: jax.Array, offset: tuple[int, int, int]) -> jax.Array:
+def _from_blocks(blocks: jax.Array, offset: tuple) -> jax.Array:
     """Undo the block reshape and roll back by the positive offset."""
     unblocked = blocks.transpose(0, 3, 1, 4, 2, 5)
     flat = unblocked.reshape(int(blocks.shape[0]) * 2, int(blocks.shape[1]) * 2, int(blocks.shape[2]) * 2)
-    return jnp.roll(flat, shift=offset, axis=(0, 1, 2))
+    rolled = flat
+    for axis in (0, 1, 2):
+        rolled = jnp.roll(rolled, shift=offset[axis], axis=axis)
+    return rolled
 
 
 def _first(blocks: jax.Array, axis: int) -> jax.Array:
@@ -201,7 +210,7 @@ def _fire_first(
     return new_1, new_2, fired
 
 
-def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
+def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with contact reactions applied inside each block.
 
     Pairs run along axis `phase % 3`. Direction A is tried first, in
@@ -209,9 +218,23 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cel
     only. Both cells must satisfy all limits of a slot. A cell whose
     material changes gets age 0 and burn 0. Every other field stays
     at its position.
+
+    The phase may be a traced scalar, as the step passes under
+    `jax.jit`. The pairing axis then selects one of three static
+    branches with `jax.lax.switch`, so no Python control flow reads
+    a traced value. Each branch is the same computation with a
+    fixed axis, so eager and jitted results agree bit for bit.
     """
+    axis = jnp.asarray(phase, jnp.int32) % 3
+    branches = [lambda cells, a=a: _react_with_axis(cells, chem, key, phase, a) for a in (0, 1, 2)]
+    return jax.lax.switch(axis, branches, cells)
+
+
+def _react_with_axis(
+    cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array, axis: int
+) -> Cells:
+    """Return new cells with reactions applied for one fixed pairing axis."""
     offset = block_offset(phase)
-    axis = int(phase) % 3
     material = _to_blocks(cells.material, offset)
     temp = _to_blocks(cells.temp, offset)
     charge = _to_blocks(cells.charge, offset)

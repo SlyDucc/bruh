@@ -26,7 +26,7 @@ from evolutionary_neural_networks.matter.step import run_tick
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_FIRE = 13
 KEY_LISTED_OIL = 4
-KEY_TICK = 3
+KEY_TICK = 4
 
 
 @pytest.fixture(scope="module")
@@ -176,19 +176,21 @@ def test_same_key_is_deterministic(chem: Chemistry) -> None:
 
 
 def test_move_then_react_in_one_tick(chem: Chemistry) -> None:
-    """One tick through the step loop moves nothing, then reacts clay with fire.
+    """One tick through the step loop moves the fire, then reacts clay with fire.
 
-    The pair sits at y = 1 on bedrock, so move leaves both cells in
-    place. React then changes the clay cell to brick at the same
-    coordinates.
+    The pair sits at y = 1 on bedrock. The clay solid stays in place.
+    The hot fire gas swaps sideways with the air cell at z = 3, and
+    its temperature moves with it, so it lands at (3, 1, 3) at 800
+    degrees, next to the clay at (2, 1, 3). React then pairs the
+    cells along x (phase 0) and changes the clay cell to brick.
     """
     cells = _cells_with(
         chem,
-        {(2, 1, 2): "clay", (3, 1, 2): "fire"},
-        temps={(2, 1, 2): 800.0, (3, 1, 2): 800.0},
+        {(2, 1, 3): "clay", (3, 1, 2): "fire"},
+        temps={(2, 1, 3): 800.0, (3, 1, 2): 800.0},
     )
     out = run_tick(cells, chem, jax.random.PRNGKey(KEY_TICK), 0, passes=(move_pass, react_pass))
-    expected = _expected_material(chem, {(2, 1, 2): "brick", (3, 1, 2): "fire"})
+    expected = _expected_material(chem, {(2, 1, 3): "brick", (3, 1, 3): "fire"})
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
