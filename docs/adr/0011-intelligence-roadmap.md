@@ -136,6 +136,23 @@ Compute estimates use a vast.ai 5080 (`$0.25` per GPU hour) after Step 1 cuts ru
 - **GPU cost:** `6` to `8` GPU hours (`~$2.00`).
 - **Fit with ADR 0010:** Directly attacks the Stag Hunt valley blocking Level 6 (`hunt-v1`) and the sender-receiver valley blocking Levels 3 to 7.
 
+##### Behavioral archive reserve (batch 1 G3b, 2026-12-10)
+
+`--archive-mode behavior` reserves 8 of 32 elite slots for behavior representatives in `select_elites`.
+The default `size` keeps the current structural size-bin reserve.
+
+- **Descriptors:** extra rollouts on the selection seeds measure three axes per genome, with in-life plasticity on.
+  `move_rate` is the mean per-step `|dx| + |dy|` from wrapped positions.
+  `action_rate` is the mean `hit + |msg| + |carry|` (`push` is the carry control), or the mean eat action alone.
+  `plast_delta` is the mean absolute synaptic weight change from birth weights to final carry weights.
+- **Cells:** population-relative quartile bins per axis (4 bins; a constant axis collapses to one bin) follow the population spread.
+  The fittest genome in each cell represents that cell.
+  Uncovered cells come first, in seeded order.
+- **Logging:** each generation logs `archive_cells_filled`, `archive_cells_seen`, and the `desc_move_*`, `desc_action_*`, and `desc_plast_*` ranges in `log.jsonl`.
+  A stacked follow-up adds a dashboard coverage view.
+- **Control:** without the flag, or with `size`, a tiny search gives bit-identical elites and log rows.
+  Tests cover the archive alone first; self-adaptive mutation stays out of this step.
+
 #### Step 3: build individual working-memory and delayed-investment benchmarks with oracle gates
 
 - **Hypothesis:** Solo cognitive arenas (`memory-v1` delayed heading, `cache-v1` 100-step seasonal famine, and `farm-v1` `terrain_energy_gain` over `1,000` steps) expose the cognitive gaps of `GrowingBrain`. Applying ADR 0010's oracle gate makes sure these tasks reward genuine memory and planning over stateless `ForagerBrain`.

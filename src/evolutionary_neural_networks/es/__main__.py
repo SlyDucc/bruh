@@ -137,6 +137,14 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="growing brain: elite slots reserved for novel structure (default: 4 for growing, 0 otherwise)",
     )
     p.add_argument(
+        "--archive-mode",
+        choices=("size", "behavior"),
+        default="size",
+        help="elite reserve: 'size' (default) structural size bins for growing; 'behavior' reserves 8 of "
+        "32 elite slots for representatives of behavior cells over (move_rate, action_rate, plast_delta) "
+        "measured in the rollout (replaces the size reserve; in-life plasticity stays on)",
+    )
+    p.add_argument(
         "--group-mode",
         choices=("clonal", "mixed"),
         default="clonal",
@@ -313,6 +321,24 @@ def _finite(x: float) -> float | None:
 
 def _fmt(v: float | None) -> str:
     return f"{v:.3f}" if v is not None else "n/a"
+
+
+def _archive_row(gen) -> dict:
+    """`log.jsonl` fields for a behavior-archive generation (empty in size mode)."""
+    stats = getattr(gen, "archive_stats", None)
+    if stats is None:
+        return {}
+    lo, hi = stats["desc_min"], stats["desc_max"]
+    return {
+        "archive_cells_filled": int(stats["cells_filled"]),
+        "archive_cells_seen": int(stats["cells_seen"]),
+        "desc_move_min": float(lo[0]),
+        "desc_move_max": float(hi[0]),
+        "desc_action_min": float(lo[1]),
+        "desc_action_max": float(hi[1]),
+        "desc_plast_min": float(lo[2]),
+        "desc_plast_max": float(hi[2]),
+    }
 
 
 def _ref_food(arena, seeds: list[int], batch: int) -> dict[str, float]:
@@ -577,9 +603,10 @@ def main(argv=None) -> int:
         if race_seeds is not None
         else ""
     )
+    archive_str = ", behavior archive (8 reserved slots)" if getattr(args, "archive_mode", "size") == "behavior" else ""
     print(
         f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
-        f"{args.seeds} seeds, mutation {args.mut_std}{cross_str}{race_str}; "
+        f"{args.seeds} seeds, mutation {args.mut_std}{cross_str}{race_str}{archive_str}; "
         f"{benchmarks[0]} (n={scorer.arena.num_alive}) "
         f"val random {rand_val:.1f}, forager {forager_val:.1f} ({100.0 * forager_val * group_mult / spawned:.1f}%)"
     )
@@ -612,6 +639,7 @@ def main(argv=None) -> int:
                 crossover_rate=args.crossover_rate,
                 crossover_overlap=args.crossover_overlap,
                 race_stage2_seeds=stage2_seeds,
+                archive_mode=getattr(args, "archive_mode", "size"),
             )
             fit = g.fitness[g.order]
             row = {"generation": gen, "fitness_max": fit[0], "fitness_elites": fit[: args.elites].mean(),
@@ -626,6 +654,7 @@ def main(argv=None) -> int:
                     stage2_seeds=race_seeds[1],
                     race_kept=int(len(g.kept_indices)),
                 )
+            row.update(_archive_row(g))
             last = gen == first + args.generations - 1
             if (gen + 1) % args.bench_every == 0 or last:
                 top = take(pop, g.order[: args.bench_top])
@@ -676,6 +705,8 @@ def main(argv=None) -> int:
                 if race_seeds is not None:
                     meta["race_seeds"] = list(race_seeds)
                     meta["race_kept"] = int(len(g.kept_indices)) if g.kept_indices is not None else None
+                if getattr(args, "archive_mode", "size") == "behavior":
+                    meta["archive_mode"] = "behavior"
                 off = (
                     f", off {row['food_top_learning_off']:.1f} ({100.0 * row['share_top_learning_off']:.1f}%)"
                     if "food_top_learning_off" in row
@@ -786,9 +817,10 @@ def _run_mixed(
         if race_seeds is not None
         else ""
     )
+    archive_str = ", behavior archive (8 reserved slots)" if getattr(args, "archive_mode", "size") == "behavior" else ""
     print(
         f"{args.population} {args.brain} genomes ({source}), {args.elites} elites (reserve {reserve}), "
-        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}{cross_str}{race_str}"
+        f"{args.seeds} seeds/gen across {list(benchmarks)}, mutation {args.mut_std}{cross_str}{race_str}{archive_str}"
     )
     t0 = time.perf_counter()
     first, next_seed = resume_state(args)
@@ -828,6 +860,7 @@ def _run_mixed(
                 crossover_rate=args.crossover_rate,
                 crossover_overlap=args.crossover_overlap,
                 race_stage2_seeds_by_bench=stage2_by_b,
+                archive_mode=getattr(args, "archive_mode", "size"),
             )
             fit = g.fitness[g.order]
             row: dict = {
@@ -847,6 +880,7 @@ def _run_mixed(
                     stage2_seeds=race_seeds[1],
                     race_kept=int(len(g.kept_indices)),
                 )
+            row.update(_archive_row(g))
             last = gen == first + args.generations - 1
             if (gen + 1) % args.bench_every == 0 or last:
                 top = take(pop, g.order[: args.bench_top])
@@ -886,6 +920,8 @@ def _run_mixed(
                 if race_seeds is not None:
                     meta["race_seeds"] = list(race_seeds)
                     meta["race_kept"] = int(len(g.kept_indices)) if g.kept_indices is not None else None
+                if getattr(args, "archive_mode", "size") == "behavior":
+                    meta["archive_mode"] = "behavior"
                 off_s = f", off {100.0 * row['share_top_learning_off']:.2f}%" if off_shares else ""
                 print(
                     f"gen {gen + 1}: mean_share {100.0 * row['share_top']:.2f}%{off_s}{size_str} | "

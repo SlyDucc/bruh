@@ -22,10 +22,14 @@ from evolutionary_neural_networks.es.search import (  # noqa: E402
     VAL_SEED_START,
     ArenaSearch,
     MultiArenaSearch,
+    _archive_cells,
+    behavior_archive,
+    descriptors_from_traces,
     parse_race_seeds,
     race_kept_count,
     race_seed_sets,
     rows,
+    select_elites,
     take,
     train_seed_start,
     train_seeds,
@@ -390,3 +394,150 @@ def test_arena_replay_shows_the_benchmark_episode(tmp_path, monkeypatch) -> None
         assert status["step"] == replay.steps and status["paused"] and status["error"] is None
     finally:
         sim.stop(timeout=10)
+
+
+def test_descriptors_from_traces_known_values() -> None:
+    pos_x = np.array([14.0, 1.0, 2.0, 2.0])  # first step wraps: 14 -> 1 on a 16 px world is +3, not -13
+    pos_y = np.array([0.0, 0.0, 4.0, 4.0])
+    actions = np.zeros((3, 12))
+    actions[:, 2] = [0.5, -0.5, 0.0]  # push (carry control)
+    actions[:, 3] = [0.0, 1.0, 0.0]  # eat
+    actions[:, 4] = [1.0, 0.0, 0.5]  # hit
+    actions[:, 6] = [-2.0, 0.0, 1.0]  # message_other
+    desc = descriptors_from_traces(pos_x, pos_y, actions, 0.25, world_px=16.0, solo=False)
+    # dx wrapped: +3, +1, 0; dy: 0, +4, 0 -> mean(|dx| + |dy|) = (3 + 5 + 0) / 3
+    assert desc[0] == pytest.approx(8 / 3)
+    # hit + |message_other| + |push| per step: 3.5, 0.5, 1.5 -> mean 5.5 / 3
+    assert desc[1] == pytest.approx(5.5 / 3)
+    assert desc[2] == pytest.approx(0.25)
+    solo = descriptors_from_traces(pos_x, pos_y, actions, 0.25, world_px=16.0, solo=True)
+    assert solo[0] == pytest.approx(8 / 3)
+    assert solo[1] == pytest.approx(1 / 3)  # solo fallback: mean eat action, not hit/message/carry
+    assert solo[2] == pytest.approx(0.25)
+    batched = descriptors_from_traces(
+        np.stack([pos_x, pos_x]),
+        np.stack([pos_y, pos_y]),
+        np.stack([actions, actions]),
+        np.array([0.25, 0.5]),
+        world_px=16.0,
+        solo=True,
+    )
+    assert batched.shape == (2, 3)
+    assert batched[1, 2] == pytest.approx(0.5)
+
+
+def _constructed_descriptors() -> np.ndarray:
+    """24 genomes: the fittest 12 share descriptor (0, 0, 0); the rest spread over 8 other cells."""
+    desc = np.zeros((24, 3))
+    for i in range(12, 24):
+        v = i - 12
+        desc[i] = (10.0 + 10 * v, 10.0 + 10 * ((2 * v) % 12), 10.0 + 10 * ((3 * v) % 12))
+    return desc
+
+
+def test_behavior_archive_reserves_diverse_cells() -> None:
+    desc = _constructed_descriptors()
+    cells = _archive_cells(desc)
+    assert len({cells[i] for i in range(12)}) == 1  # fittest 12 by fitness order: one cell
+    assert len({cells[i] for i in range(12, 24)}) == 8
+    order = np.arange(24)
+    new_order, stats = behavior_archive(order, desc, elites=8, reserve_k=6, rng_archive=jax.random.PRNGKey(0))
+    elites = [int(i) for i in new_order[:8]]
+    assert elites[:2] == [0, 1]  # main slots (elites - reserve_k) stay by fitness
+    assert set(elites[2:]) <= set(range(12, 24))  # archive slots: representatives of other cells
+    assert len({cells[i] for i in elites}) == 7  # top cell plus six archive cells (pure fitness: one cell)
+    assert stats["cells_filled"] == 7 and stats["cells_seen"] == 9
+    np.testing.assert_allclose(stats["desc_min"], desc.min(axis=0))
+    np.testing.assert_allclose(stats["desc_max"], desc.max(axis=0))
+    # Deterministic for a seeded rng, and still a full permutation.
+    again, _ = behavior_archive(order, desc, elites=8, reserve_k=6, rng_archive=jax.random.PRNGKey(0))
+    assert np.array_equal(new_order, again)
+    assert sorted(int(i) for i in new_order) == list(range(24))
+    # Size mode through the public wrapper is untouched by descriptors.
+    assert np.array_equal(select_elites(order, None, 8), order)
+
+
+def test_step_behavior_archive_uses_descriptors(search, monkeypatch) -> None:
+    pop = search.fresh(jax.random.PRNGKey(2), 24)
+    fitness = np.arange(24, 0, -1, dtype=np.float64)
+    monkeypatch.setattr(search, "train_scores", lambda params, seeds: np.repeat(fitness[:, None], len(seeds), axis=1))
+    desc = _constructed_descriptors()
+    monkeypatch.setattr(search, "behavior_descriptors", lambda params, seeds: desc)
+    g = search.step(jax.random.PRNGKey(0), pop, [1], elites=8, mut_std=0.1, archive_mode="behavior")
+    assert g.descriptors is not None and g.descriptors.shape == (24, 3)
+    assert g.archive_stats is not None and g.archive_stats["cells_filled"] == 8
+    elites = [int(i) for i in g.order[:8]]
+    assert elites[0] == 0 and set(elites[1:]) <= set(range(12, 24))
+    g2 = search.step(jax.random.PRNGKey(0), pop, [1], elites=8, mut_std=0.1, archive_mode="behavior")
+    assert np.array_equal(g.order, g2.order)  # same seed: identical elites and children
+    assert all(jax.tree.leaves(jax.tree.map(lambda a, b: np.array_equal(a, b), g.params, g2.params)))
+    with pytest.raises(ValueError, match="archive_mode"):
+        search.step(jax.random.PRNGKey(0), pop, [1], elites=2, mut_std=0.1, archive_mode="bogus")
+
+
+def test_step_size_mode_matches_default(search, monkeypatch) -> None:
+    """Explicit `--archive-mode size` is bit-identical to the flag absent: same rng stream, order, params."""
+    pop = search.fresh(jax.random.PRNGKey(2), 6)
+    monkeypatch.setattr(
+        search, "train_scores", lambda params, seeds: np.repeat(np.arange(6, 0, -1.0)[:, None], len(seeds), axis=1)
+    )
+    a = search.step(jax.random.PRNGKey(7), pop, [1, 2], elites=2, mut_std=0.1)
+    b = search.step(jax.random.PRNGKey(7), pop, [1, 2], elites=2, mut_std=0.1, archive_mode="size")
+    assert np.array_equal(a.order, b.order)
+    assert np.array_equal(a.fitness, b.fitness)
+    assert a.descriptors is None and b.descriptors is None
+    assert a.archive_stats is None and b.archive_stats is None
+    assert all(jax.tree.leaves(jax.tree.map(lambda a_, b_: np.array_equal(a_, b_), a.params, b.params)))
+
+
+def test_cli_behavior_archive_logs_stats(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    out = tmp_path / "es_behavior"
+    argv = ["--population", "6", "--elites", "3", "--seeds", "1", "--generations", "1", "--steps", "6"]
+    argv += ["--batch", "4", "--bench-every", "1", "--bench-seeds", "1", "--bench-top", "2"]
+    argv += ["--archive-mode", "behavior", "--out", str(out)]
+    assert es_main.main(argv) == 0
+    row = json.loads((out / "log.jsonl").read_text().splitlines()[0])
+    for key in (
+        "archive_cells_filled",
+        "archive_cells_seen",
+        "desc_move_min",
+        "desc_move_max",
+        "desc_action_min",
+        "desc_action_max",
+        "desc_plast_min",
+        "desc_plast_max",
+    ):
+        assert key in row, key
+    assert row["archive_cells_seen"] >= row["archive_cells_filled"] >= 1
+    assert row["desc_move_max"] >= row["desc_move_min"]
+    assert row["desc_action_max"] >= row["desc_action_min"]
+    assert row["desc_plast_max"] >= row["desc_plast_min"] >= 0.0  # plasticity measured, never forced off
+    config = json.loads((out / "config.json").read_text())
+    assert config["args"]["archive_mode"] == "behavior"
+    assert snapshot.load_genomes(out / "genomes.npz")["meta"]["archive_mode"] == "behavior"
+
+
+def test_cli_archive_size_matches_default(tmp_path, monkeypatch) -> None:
+    """No flag and explicit `--archive-mode size` give identical log rows (bar timing) and elites."""
+
+    def run(name, extra):
+        out = tmp_path / name
+        argv = ["--population", "4", "--elites", "2", "--seeds", "2", "--generations", "2", "--steps", "8"]
+        argv += ["--batch", "4", "--bench-every", "1", "--bench-seeds", "2", "--bench-top", "2", "--out", str(out)]
+        assert es_main.main([*argv, *extra]) == 0
+        logged = [
+            {k: v for k, v in json.loads(line).items() if k != "sec"}
+            for line in (out / "log.jsonl").read_text().splitlines()
+        ]
+        return logged, snapshot.load_genomes(out / "genomes.npz"), json.loads((out / "config.json").read_text())
+
+    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    rows_default, data_default, config_default = run("es_default", [])
+    rows_size, data_size, config_size = run("es_size", ["--archive-mode", "size"])
+    assert rows_default == rows_size
+    assert "archive_cells_filled" not in rows_default[0] and "archive_cells_filled" not in rows_size[0]
+    assert data_default["agents"] == data_size["agents"]
+    assert all(jax.tree.leaves(jax.tree.map(np.array_equal, data_default["genome_params"], data_size["genome_params"])))
+    assert config_default["args"]["archive_mode"] == "size" and config_size["args"]["archive_mode"] == "size"
+    assert "archive_mode" not in data_default["meta"] and "archive_mode" not in data_size["meta"]

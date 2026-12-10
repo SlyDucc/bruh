@@ -599,6 +599,51 @@ class ArenaResult:
     final_energy: np.ndarray
 
 
+def _plastic_delta_single(brain_name: str, brain_obj, genome: dict, final_carry: dict):
+    """Mean `|w_final - w_init|` over one agent's synaptic weights (0 without in-life weight change).
+
+    `w_init` is the weight the genome starts the life with: the clipped starting weights for `hebbian`
+    (recurrent weights start at 0) and for float `growing`, or `level0 * unit` for level and synapse-list
+    `growing` brains. `w_final` is the same matrix in the carry after the last step. Only synaptic weights
+    count; traces, hormones, retina, and predictive-coding state are not part of the descriptor. In-life
+    plasticity stays on: this only reads the weights before and after the rollout.
+    """
+    if brain_name == "hebbian":
+        from evolutionary_neural_networks.brains.hebbian import W_MAX
+
+        total = jnp.asarray(0.0, jnp.float32)
+        count = 0
+        for key, init_key in (("w1", "w1_0"), ("w2", "w2_0")):
+            diff = jnp.abs(final_carry[key].astype(jnp.float32) - jnp.clip(genome[init_key], -W_MAX, W_MAX))
+            total = total + diff.sum()
+            count += int(diff.size)
+        diff = jnp.abs(final_carry["wr"].astype(jnp.float32))
+        return (total + diff.sum()) / max(count + int(diff.size), 1)
+    if brain_name == "growing":
+        if getattr(brain_obj, "slots", 0):
+            syn = genome.get("syn") or brain_obj.synapse_list(genome)
+            unit = brain_obj._unit(genome)
+            if getattr(brain_obj, "list_rigl", False):
+                dst_f, on_f = final_carry["syn_dst"], final_carry["syn_on"]
+            else:
+                dst_f, on_f = syn["dst"], syn["on"]
+            w_init = syn["level0"].astype(jnp.float32) * unit[syn["dst"]] * syn["on"]
+            w_final = final_carry["syn_level"].astype(jnp.float32) * unit[dst_f] * on_f
+            return jnp.mean(jnp.abs(w_final - w_init))
+        mask = (genome["conn_mask"] > 0.5).astype(jnp.float32)
+        if getattr(brain_obj, "levels", 0):
+            unit = brain_obj._unit(genome)[:, None]
+            w_init = brain_obj.genome_levels(genome, mask) * unit
+            final_mask = final_carry["conn_mask"].astype(jnp.float32) if "conn_mask" in final_carry else mask
+            w_final = final_carry["level"].astype(jnp.float32) * unit * final_mask
+            return jnp.mean(jnp.abs(w_final - w_init))
+        from evolutionary_neural_networks.brains.growing import W_MAX
+
+        w_init = jnp.clip(genome["w0"], -W_MAX, W_MAX) * mask
+        return jnp.mean(jnp.abs(final_carry["w"].astype(jnp.float32) - w_init))
+    return jnp.asarray(0.0, jnp.float32)
+
+
 class Arena:
     def __init__(
         self,
@@ -765,6 +810,111 @@ class Arena:
 
         _, (food, alive_t, energy_t) = jax.lax.scan(body, ws, None, self.steps)
         return food.sum(axis=0), alive_t.sum(axis=0), energy_t[-1]
+
+    def descriptors_one(self, genome, key, brain_name: str):
+        """One solo rollout trace for the behavior archive: slot 0 positions, actions, and plastic delta.
+
+        Returns `(pos_x, pos_y, actions, plast_delta)`: positions include the start position (length
+        `steps + 1`), actions are the per-step `last_action` rows (length `steps`), and `plast_delta` is
+        the mean absolute synaptic weight change over the life. This runs the same rollout as `_run_one`
+        with in-life plasticity on; it only stacks extra traces.
+        """
+        ws = self.world.initialize(key)
+        a = ws.agent_states
+        n = a.alive.shape[0]
+        alive = jnp.arange(n) == 0
+        brain_obj = self.net.brains[brain_name]
+        if self._step_fast is not None and bool(self.config.get("NO_BIRTHS", False)):
+            k = self.num_alive
+            active_genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (k, *jnp.shape(x))), self._prepare(genome))
+            a = a.replace(
+                alive=alive,
+                energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0),
+                genome_params=None,
+            )
+            ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
+            x0, y0 = ws.agent_states.pos_x[0], ws.agent_states.pos_y[0]
+
+            def body(ws, _):
+                ws, _eat = self._step_fast(ws, active_genomes)
+                s = ws.agent_states
+                return ws, (s.pos_x[0], s.pos_y[0], s.last_action[0])
+
+            ws, (px, py, act) = jax.lax.scan(body, ws, None, self.steps)
+        else:
+            a = a.replace(
+                alive=alive,
+                energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0),
+                genome_params=jax.tree.map(lambda x: jnp.broadcast_to(x, (n, *jnp.shape(x))), genome),
+            )
+            ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
+            x0, y0 = ws.agent_states.pos_x[0], ws.agent_states.pos_y[0]
+
+            def body(ws, _):
+                ws, _metrics = self.world.step(ws, None)
+                s = ws.agent_states
+                return ws, (s.pos_x[0], s.pos_y[0], s.last_action[0])
+
+            ws, (px, py, act) = jax.lax.scan(body, ws, None, self.steps)
+        final = jax.tree.map(lambda x: x[0], ws.agent_states.hidden_state_params[brain_name])
+        plast = _plastic_delta_single(brain_name, brain_obj, genome["params"][brain_name], final)
+        return jnp.concatenate([x0[None], px]), jnp.concatenate([y0[None], py]), act, plast
+
+    def descriptors_group(self, group_genomes, key, brain_name: str):
+        """One group rollout trace for the behavior archive: per-agent positions, actions, plastic deltas.
+
+        Returns `(pos_x, pos_y, actions, plast_delta)` with shapes `(steps + 1, k)`, `(steps + 1, k)`,
+        `(steps, k, 12)`, and `(k,)`. Positions include the start positions. Needs a no-births arena so
+        agent slots stay fixed for the whole rollout (every benchmark here sets `NO_BIRTHS`).
+        """
+        if not bool(self.config.get("NO_BIRTHS", False)):
+            raise ValueError("behavior descriptors need a no-births arena (agent slots stay fixed)")
+        ws = self.world.initialize(key)
+        a = ws.agent_states
+        n = a.alive.shape[0]
+        k = self.num_alive
+        alive = jnp.arange(n) < k
+        brain_obj = self.net.brains[brain_name]
+        if self._step_fast is not None:
+            group = jax.vmap(self._prepare)(group_genomes)
+            a = a.replace(
+                alive=alive,
+                energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0),
+                genome_params=None,
+            )
+            ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
+            x0, y0 = ws.agent_states.pos_x[:k], ws.agent_states.pos_y[:k]
+
+            def body(ws, _):
+                ws, _eat = self._step_fast(ws, group)
+                s = ws.agent_states
+                return ws, (s.pos_x[:k], s.pos_y[:k], s.last_action[:k])
+
+            ws, (px, py, act) = jax.lax.scan(body, ws, None, self.steps)
+            genome_for_plast = group
+        else:
+            idx = jnp.minimum(jnp.arange(n), k - 1)
+            gp = jax.tree.map(lambda x: x[idx], group_genomes)
+            a = a.replace(
+                alive=alive,
+                energy=jnp.where(alive, self.config["INITIAL_ENERGY"], 0.0),
+                genome_params=gp,
+            )
+            ws = ws.replace(agent_states=a, t=jnp.int32(ws.t))
+            x0, y0 = ws.agent_states.pos_x[:k], ws.agent_states.pos_y[:k]
+
+            def body(ws, _):
+                ws, _metrics = self.world.step(ws, None)
+                s = ws.agent_states
+                return ws, (s.pos_x[:k], s.pos_y[:k], s.last_action[:k])
+
+            ws, (px, py, act) = jax.lax.scan(body, ws, None, self.steps)
+            genome_for_plast = group_genomes
+        final = jax.tree.map(lambda x: x[:k], ws.agent_states.hidden_state_params[brain_name])
+        plast = jax.vmap(lambda g, c: _plastic_delta_single(brain_name, brain_obj, g, c))(
+            genome_for_plast["params"][brain_name], final
+        )
+        return jnp.concatenate([x0[None], px]), jnp.concatenate([y0[None], py]), act, plast
 
     def run_group(self, groups: list[list[dict]], seeds: list[int], batch: int = 64) -> GroupArenaResult:
         """Runs each group of `num_alive` genomes on every seed; ordered group-major, shape `(G * S, num_alive)`."""

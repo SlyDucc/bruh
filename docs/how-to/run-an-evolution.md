@@ -110,6 +110,8 @@ Other options: `--population` (default 256), `--elites` (default 32), `--seeds` 
 
 For `growing` genomes, `--grow-cost-synapse` and `--grow-cost-neuron` set per-step size energy costs. `--mut-add-conn`, `--mut-del-conn`, `--mut-add-neuron`, and `--mut-del-neuron` set structural mutation rates. `--speciate-reserve` (default 4) reserves elite slots for new network sizes. `log.jsonl` records `conns_top_mean` and `hidden_top_mean` at each validation check.
 
+Pass `--archive-mode behavior` to reserve 8 of 32 elite slots for behavior representatives instead of the size bins. The search measures `move_rate`, `action_rate`, and `plast_delta` per genome in the rollout and groups genomes into population-relative quartile cells. Each generation logs `archive_cells_filled`, `archive_cells_seen`, and the `desc_move_*`, `desc_action_*`, and `desc_plast_*` ranges. The default `size` keeps the old behavior exactly.
+
 For `hebbian` and `growing` genomes, each score in `log.jsonl` also has `food_top_learning_off` and `share_top_learning_off`: the score of the same genomes with plasticity turned off. If it is equal to `food_top`, the genomes are static solvers. With 256 genomes and 8 seeds, one generation runs 2,048 arenas.
 
 ## Put the food in patches
