@@ -53,7 +53,7 @@ export function replaySection() {
           <div class="replay-marks-legend muted" aria-hidden="true">
             <span><i class="replay-mark-legend-death"></i>death</span>
             <span><i class="replay-mark-legend-eat"></i>eat</span>
-            <span><i></i>call</span>
+            <span><i class="replay-mark-legend-call"></i>call</span>
           </div>
           <div class="muted replay-hint">Space plays or pauses · left and right arrows step by 1 ·
             shift with arrows steps by 10 · click an agent on the map to select it</div>
@@ -462,7 +462,13 @@ export function bindReplay(detail) {
 
     els.marks.replaceChildren();
     const denom = Math.max(1, replay.steps - 1);
+    // One tick per pixel bucket per kind, so dense events thin out instead of forming a solid bar.
+    const bucketSteps = Math.max(1, Math.ceil(replay.steps / (els.marks.clientWidth || 600)));
+    const seenBuckets = new Set();
     for (const m of buildMarks(replay)) {
+      const bucket = `${m.kind}:${Math.floor(m.t / bucketSteps)}`;
+      if (seenBuckets.has(bucket)) continue;
+      seenBuckets.add(bucket);
       const mark = document.createElement("i");
       mark.className = `replay-mark replay-mark-${m.kind}`;
       mark.style.left = `${(100 * m.t) / denom}%`;
