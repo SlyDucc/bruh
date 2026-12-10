@@ -2,7 +2,7 @@
 type: ADR
 title: "0010: a curriculum of arenas that need more and more communication"
 description: "Specifies a ladder of benchmark arenas where each level needs messages with more content, and the controls that prove each level needs communication."
-status: proposed
+status: superseded
 tags:
   - architecture
   - signaling
@@ -15,7 +15,7 @@ stale_after: "2027-06-09"
 
 # ADR 0010: a curriculum of arenas that need more and more communication
 
-- **Status:** Proposed
+- **Status:** Superseded by [ADR 0011](0011-intelligence-roadmap.md)
 - **Date:** 2026-12-09
 - **Changes:** Continues the signaling work of [ADR 0005](0005-cooperative-ecosystem-design.md).
 

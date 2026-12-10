@@ -2,7 +2,7 @@
 type: ADR
 title: "0011: a roadmap to higher agent intelligence"
 description: "Defines operational intelligence measures, diagnoses the five scaling bottlenecks, and ranks the next experiments across search, brain plasticity, environments, and compute."
-status: proposed
+status: accepted
 tags:
   - architecture
   - roadmap
@@ -37,9 +37,9 @@ stale_after: "2027-06-09"
 
 # ADR 0011: a roadmap to higher agent intelligence
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
-- **Changes:** Refocuses the build order of [ADR 0010](0010-communication-curriculum.md) and extends [ADR 0003](0003-growing-hebbian-agents-and-environment.md), [ADR 0005](0005-cooperative-ecosystem-design.md), and [ADR 0006](0006-evolved-artificial-hormones.md).
+- **Changes:** Supersedes [ADR 0010](0010-communication-curriculum.md). The communication levels and controls of ADR 0010 stay as step 5 of this roadmap, in the new order. This ADR also extends [ADR 0003](0003-growing-hebbian-agents-and-environment.md), [ADR 0005](0005-cooperative-ecosystem-design.md), and [ADR 0006](0006-evolved-artificial-hormones.md).
 
 ## Context
 
