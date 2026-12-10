@@ -97,7 +97,6 @@ export function renderShell(d) {
         <button id="esContinueBtn">Continue</button>
         <button id="esCloneBtn">Clone as new experiment</button></div>
       <div class="muted" id="runLine" style="margin-top:6px"></div>
-      <div class="progress"><div id="runProg" style="width:0"></div></div>
     </div>
     <div class="card" id="worldCard">
       <div class="row"><h3 class="grow" style="margin:0">Arena</h3>
@@ -142,20 +141,20 @@ export function update(d, rows, bench, log) {
   $("#esStopBtn").hidden = d.status !== "running";
   $("#esContinueBtn").hidden = d.status === "running" || !(d.config && d.config.args);
   const args = d.config.args || {};
-  let line = `generation ${fmtNum(d.step)}${d.end ? ` of ${fmtNum(d.end)}` : ""}`;
+  const lineParts = [`generation ${fmtNum(d.step)}${d.end ? ` of ${fmtNum(d.end)}` : ""}`];
   const last = rows[rows.length - 1];
-  if (d.status === "running" && rows.length > 1) {
+  if (d.status === "running" && rows.length > 1 && last) {
     const a = rows[Math.max(0, rows.length - 6)];
     if (last.launch === a.launch && last.sec > a.sec) {
       const spg = (last.sec - a.sec) / (last.step - a.step);
-      line += ` · ${fmtNum(spg, 1)} s/generation`;
-      if (d.end) line += ` · about ${fmtNum(((d.end - d.step) * spg) / 60, 1)} min left`;
+      lineParts.push(`${fmtNum(spg, 1)} s/generation`);
+      if (d.end) lineParts.push(`about ${fmtNum(((d.end - d.step) * spg) / 60, 1)} min left`);
     }
   }
-  if (d.time) line += ` · updated ${ago(d.time)}`;
-  if (args.benchmark) line += ` · benchmark ${esc(args.benchmark)}`;
-  line += " · evolution search";
-  $("#runLine").innerHTML = line;
+  if (d.time) lineParts.push(`updated ${ago(d.time)}`);
+  if (args.benchmark) lineParts.push(`benchmark ${args.benchmark}`);
+  lineParts.push("evolution search");
+  $("#runLine").textContent = lineParts.join(" · ");
   $("#runProg").style.width = d.end ? `${Math.min(100, (100 * d.step) / d.end)}%` : "0";
 
   mountTiles($("#runTiles"), summaryTiles(d, rows, bench));
@@ -220,7 +219,8 @@ export function update(d, rows, bench, log) {
 // Each tile reads only the detail, generation rows, and bench rows this update already received.
 // Bench rows carry food_top, val_forager, and (growing brains) conns_top_mean and hidden_top_mean on
 // single-benchmark runs, or val_<benchmark>_food_top on mixed runs; a field no row carries leaves its
-// tile at the en dash. The random reference is never stored on a row, so it shows only when present.
+// tile at the en dash. The server sends the random reference (detail.random_food, parsed from es.log)
+// and the social ablation (detail.ablation, from ablate-social.json); both stay null when unavailable.
 const tileFinite = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 function tilePick(row, keys) {
   for (const k of keys) {
@@ -229,7 +229,20 @@ function tilePick(row, keys) {
   }
   return null;
 }
-const tileSigned = (v) => `${v > 0 ? "+" : ""}${fmtNum(v, 1)}`;
+const fmtSigned = (v) => {
+  const magnitude = Number(v).toLocaleString(undefined, {
+    minimumFractionDigits: 1, maximumFractionDigits: 1,
+  });
+  return `${v > 0 ? "+" : ""}${magnitude.replace("-", "−")}`;
+};
+const tileSigned = fmtSigned;
+const fmtCompact = (v) => {
+  const n = tileFinite(v);
+  if (n === null) return "–";
+  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (Math.abs(n) >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+  return fmtNum(n);
+};
 function tileDrop(row, foodKey, directKeys, ablatedKeys) {
   const direct = tilePick(row, directKeys);
   if (direct !== null) return direct;
@@ -262,7 +275,7 @@ export function summaryTiles(d, rows, bench) {
   const benchName = foodKey && foodKey.startsWith("val_") ? foodKey.slice(4, -"_food_top".length) : null;
   const refs = (row) => {
     const out = [];
-    const rand = tilePick(row, ["food_random", "val_random", "random_food"]);
+    const rand = tilePick(row, ["food_random", "val_random", "random_food"]) ?? tileFinite(d.random_food);
     if (rand !== null) out.push(`random ${fmtNum(rand, 1)}`);
     const forage = tilePick(row, ["food_forager", "val_forager", "bench_forager", "held_out_forager"]);
     if (forage !== null) out.push(`forager ${fmtNum(forage, 1)}`);
@@ -285,64 +298,93 @@ export function summaryTiles(d, rows, bench) {
   const sizeRows = source.filter((r) => tilePick(r, ["conns_top_mean", "hidden_top_mean"]) !== null);
   const sizeLast = sizeRows[sizeRows.length - 1] || null;
   const sizeFirst = sizeRows[0] || null;
-  const sizeValue = [];
-  let sizeContext = "no network size in bench rows";
-  if (sizeLast) {
-    const c = tilePick(sizeLast, ["conns_top_mean"]);
-    const h = tilePick(sizeLast, ["hidden_top_mean"]);
-    if (c !== null) sizeValue.push(`${fmtNum(c, 1)} synapses`);
-    if (h !== null) sizeValue.push(`${fmtNum(h, 1)} hidden`);
-    sizeContext = `top genomes at gen ${fmtNum(sizeLast.step)}`;
-    if (sizeRows.length > 1) {
-      const parts = [];
-      const c0 = tilePick(sizeFirst, ["conns_top_mean"]);
-      if (c0 !== null && c !== null) parts.push(`synapses ${tileSigned(c - c0)}`);
-      const h0 = tilePick(sizeFirst, ["hidden_top_mean"]);
-      if (h0 !== null && h !== null) parts.push(`hidden ${tileSigned(h - h0)}`);
-      if (parts.length) sizeContext = `${parts.join(" · ")} vs gen ${fmtNum(sizeFirst.step)}`;
-    }
+  const sizeConns = sizeLast ? tilePick(sizeLast, ["conns_top_mean"]) : null;
+  const sizeHidden = sizeLast ? tilePick(sizeLast, ["hidden_top_mean"]) : null;
+  const sizeContextParts = [];
+  if (sizeHidden !== null) sizeContextParts.push(`${fmtNum(sizeHidden, 1)} hidden`);
+  if (sizeRows.length > 1 && sizeConns !== null) {
+    const c0 = tilePick(sizeFirst, ["conns_top_mean"]);
+    if (c0 !== null) sizeContextParts.push(`${fmtSigned(sizeConns - c0)} synapses vs gen ${fmtNum(sizeFirst.step)}`);
   }
+  const sizeContext = sizeContextParts.length
+    ? sizeContextParts.join(" · ")
+    : sizeLast ? `top genomes at gen ${fmtNum(sizeLast.step)}` : "no network sizes yet";
+  // The social effect comes from the ablation file the server sends as detail.ablation. The row sweep
+  // only serves a detail from a server that does not send the field at all (undefined, not null).
   let social = null;
-  for (let i = rows.length - 1; i >= 0 && !social; i--) {
-    const zero = tileDrop(
-      rows[i], foodKey, ["msg_zero_drop"], ["food_msg_zero", "msg_zero_food", "food_top_msg_zero"],
-    );
-    const shuffled = tileDrop(
-      rows[i], foodKey, ["msg_shuffled_drop"], ["food_msg_shuffled", "msg_shuffled_food", "food_top_msg_shuffled"],
-    );
-    if (zero !== null || shuffled !== null) social = { zero, shuffled };
+  const ablation = d.ablation && typeof d.ablation === "object" ? d.ablation : null;
+  const ablZero = ablation ? tileFinite(ablation.msg_zero_drop) : null;
+  const ablShuffled = ablation ? tileFinite(ablation.msg_shuffled_drop) : null;
+  if (ablation && (ablZero !== null || ablShuffled !== null)) {
+    social = {
+      zero: ablZero,
+      shuffled: ablShuffled,
+      gen: tileFinite(ablation.coop_best_gen),
+      seeds: tileFinite(ablation.seeds) ?? tileFinite(ablation.n),
+    };
+  } else if (d.ablation === undefined) {
+    for (let i = rows.length - 1; i >= 0 && !social; i--) {
+      const zero = tileDrop(
+        rows[i], foodKey, ["msg_zero_drop"], ["food_msg_zero", "msg_zero_food", "food_top_msg_zero"],
+      );
+      const shuffled = tileDrop(
+        rows[i], foodKey, ["msg_shuffled_drop"], ["food_msg_shuffled", "msg_shuffled_food", "food_top_msg_shuffled"],
+      );
+      if (zero !== null || shuffled !== null) social = { zero, shuffled, gen: null, seeds: null };
+    }
   }
   const socialParts = [];
   if (social) {
-    if (social.zero !== null) socialParts.push(`zero ${fmtNum(social.zero, 1)}`);
-    if (social.shuffled !== null) socialParts.push(`shuffled ${fmtNum(social.shuffled, 1)}`);
+    if (social.zero !== null) socialParts.push(`${fmtSigned(-social.zero)} zero`);
+    if (social.shuffled !== null) socialParts.push(`${fmtSigned(-social.shuffled)} shuffled`);
   }
+  const socialContext = social && social.gen !== null && social.gen !== undefined
+    ? `ablation of gen ${fmtNum(social.gen)} genomes`
+      + `${social.seeds !== null && social.seeds !== undefined ? `, ${fmtNum(social.seeds)} seeds` : ""}`
+    : "food drop vs full validation";
+  const socialTile = social && socialParts.length
+    ? {
+        label: "Social effect",
+        value: socialParts.join(" · "),
+        unit: "food",
+        context: socialContext,
+      }
+    : { label: "Social effect", value: "–", empty: true, context: "ablation not loaded" };
   return [
     {
       label: "Generation",
-      value: d.end ? `${fmtNum(step)} / ${fmtNum(d.end)}` : fmtNum(step),
+      value: d.end ? `${fmtCompact(step)} / ${fmtCompact(d.end)}` : fmtCompact(step),
       context: esPace(d, rows),
       progress: d.end ? Math.min(1, step / d.end) : null,
     },
     {
       label: "Best validation",
-      value: best ? `${fmtNum(best[foodKey], 1)} food` : "–",
+      value: best ? fmtNum(best[foodKey], 1) : "–",
+      unit: best ? "food" : undefined,
+      empty: !best,
       context: best ? bestParts.join(" · ") : "no validation yet",
     },
     {
       label: "Last validation",
-      value: lastVal ? `${fmtNum(lastVal[foodKey], 1)} food` : "–",
+      value: lastVal ? fmtNum(lastVal[foodKey], 1) : "–",
+      unit: lastVal ? "food" : undefined,
+      empty: !lastVal,
       context: lastVal ? lastParts.join(" · ") : "no validation yet",
     },
     {
       label: "Training fitness",
       value: fitLast !== null ? fmtNum(fitLast, 1) : "–",
-      context: fitRows.length ? `last ${fitRows.length} generations` : "no generations yet",
+      empty: fitLast === null,
+      context: fitLast !== null ? `last ${fitRows.length} generations` : "no fitness recorded yet",
       spark: fitSpark.some((v) => v !== null) ? fitSpark : [],
     },
-    { label: "Network", value: sizeValue.length ? sizeValue.join(" · ") : "–", context: sizeContext },
-    social
-      ? { label: "Social effect", value: `${socialParts.join(" · ")} food`, context: "food drop vs full validation" }
-      : { label: "Social effect", value: "no ablation yet", context: "needs an ablation run" },
+    {
+      label: "Network",
+      value: sizeConns !== null ? fmtNum(sizeConns, 1) : "–",
+      unit: sizeConns !== null ? "synapses" : undefined,
+      empty: sizeConns === null,
+      context: sizeContext,
+    },
+    socialTile,
   ];
 }

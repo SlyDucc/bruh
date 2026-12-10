@@ -1,44 +1,13 @@
 // Summary tiles (ADR 0008, section 3): one label, value, and context line per tile, plus an optional sparkline.
 // The caller passes plain data; this module owns the markup and draws with textContent only, never innerHTML.
-// Tile shape: { label, value, context, spark }, where spark is an optional number array (last 50 drawn).
+// Tile shape: { label, value, unit, context, spark, progress, empty }, where spark is an optional
+// number array (last 50 drawn), unit renders muted and small after the value, and empty marks a
+// missing value (the en dash) so it renders muted instead of bold.
 // Two extensions are accepted and stay harmless with plainer renderers: `sparkline` aliases `spark`, and a
 // numeric `progress` (a fraction 0..1, or { value, max }) draws a thin bar under the value.
 import { cssVar } from "./dom.js";
 
 const SPARK_POINTS = 50;
-
-// Tile layout for bases whose dashboard.css has no .tiles rules yet. Every value comes from the custom
-// properties in css/tokens.css; once dashboard.css defines .tiles, this fallback stays unused.
-const FALLBACK_CSS = `
-.tiles {
-  display: grid; gap: var(--space-4); margin-bottom: var(--space-4);
-  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-6) * 5), 1fr));
-}
-.tile { min-width: 0; }
-.tile-label { color: var(--muted); font-size: var(--text-xs); }
-.tile-value { font-size: var(--text-lg); font-weight: var(--weight-heading); line-height: var(--leading); }
-.tile-context { color: var(--muted); font-size: var(--text-sm); margin-top: var(--space-1); }
-.tile-spark { display: block; width: 100%; height: var(--space-6); margin-top: var(--space-1); }
-.tile-progress { height: var(--space-1); background: var(--line); margin-top: var(--space-2); }
-.tile-progress > div { height: 100%; background: var(--accent); }
-`;
-
-function ensureTileStyle() {
-  if (document.getElementById("tiles-fallback-style")) return;
-  let styled = false;
-  try {
-    for (const sheet of document.styleSheets) {
-      for (const rule of sheet.cssRules || []) {
-        if (rule.selectorText && rule.selectorText.includes(".tiles")) styled = true;
-      }
-    }
-  } catch (e) { /* a sheet the page may not read: fall through and inject */ }
-  if (styled) return;
-  const style = document.createElement("style");
-  style.id = "tiles-fallback-style";
-  style.textContent = FALLBACK_CSS;
-  document.head.appendChild(style);
-}
 
 function progressFraction(progress) {
   let frac = null;
@@ -80,17 +49,21 @@ function drawSparkline(canvas, spark) {
   const X = (i) => pad + (i / Math.max(1, values.length - 1)) * (Math.max(pad, w - pad) - pad);
   const Y = (y) => iy1 - ((y - y0) / (y1 - y0)) * (iy1 - iy0);
   g.strokeStyle = cssVar("--muted") || cssVar("--text");
-  g.lineWidth = 2;
+  g.lineWidth = 1.5;
   g.beginPath();
   points.forEach(([i, y], n) => (n ? g.lineTo(X(i), Y(y)) : g.moveTo(X(i), Y(y))));
   g.stroke();
+  const lastPoint = points[points.length - 1];
+  g.fillStyle = g.strokeStyle;
+  g.beginPath();
+  g.arc(X(lastPoint[0]), Y(lastPoint[1]), 2.5, 0, Math.PI * 2);
+  g.fill();
 }
 
 // Rebuilds the tiles inside el from [{ label, value, context, spark }]. Label, value, and context are
-// strings (an empty value renders blank; callers pass the en dash themselves when a datum is absent).
+// strings (callers pass the en dash with empty: true themselves when a datum is absent).
 export function mountTiles(el, tiles) {
   if (!el) return;
-  ensureTileStyle();
   el.textContent = "";
   const wrap = document.createElement("div");
   wrap.className = "tiles";
@@ -103,8 +76,16 @@ export function mountTiles(el, tiles) {
     label.className = "tile-label";
     label.textContent = String(t.label ?? "");
     const value = document.createElement("div");
-    value.className = "tile-value";
-    value.textContent = String(t.value ?? "");
+    const valueText = String(t.value ?? "");
+    value.className = t.empty || valueText === "–" ? "tile-value empty" : "tile-value";
+    value.textContent = valueText;
+    if (t.unit) {
+      value.appendChild(document.createTextNode(" "));
+      const unit = document.createElement("span");
+      unit.className = "tile-unit";
+      unit.textContent = String(t.unit);
+      value.appendChild(unit);
+    }
     box.append(label, value);
     const frac = progressFraction(t.progress);
     if (frac !== null) {
