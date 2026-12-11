@@ -2353,19 +2353,30 @@ def test_synapse_list_brain_matches_the_full_matrix_level_brain(extra, prepared)
     assert not np.array_equal(np.asarray(run_d[0]["level"]), np.asarray(run_d[-1]["level"]))
 
 
-def test_synapse_list_keeps_the_first_slots_in_slot_order() -> None:
-    """A genome with more connections than slots keeps the first ones by `dst * n_nodes + src`."""
+def test_synapse_list_rejects_overflow() -> None:
+    """More active synapses than `GROW_SYNAPSE_SLOTS` raises; at or under the limit nothing is dropped."""
     brain = GrowingBrain(_level_cfg(GROW_SYNAPSE_SLOTS=5))
     g = brain.init(jax.random.PRNGKey(1), brain.initialize_carry(jax.random.PRNGKey(0), (64,)), None)
-    syn = brain.synapse_list(g)
-    flat = np.flatnonzero(np.asarray(g["conn_mask"]).reshape(-1) > 0.5)[:5]
-    assert np.asarray(syn["on"]).all()
-    np.testing.assert_array_equal(np.asarray(syn["dst"]) * brain.n_nodes + np.asarray(syn["src"]), flat)
-    np.testing.assert_array_equal(
-        np.asarray(syn["level0"]), np.asarray(brain.genome_levels(g, g["conn_mask"])).reshape(-1)[flat]
-    )
-    roomy = GrowingBrain(_level_cfg(GROW_SYNAPSE_SLOTS=20)).synapse_list(g)
-    assert int(np.asarray(roomy["on"]).sum()) == 12 and not np.asarray(roomy["level0"])[12:].any()
+    n_active = int(network_size(g)[0])
+    assert n_active > 5
+    with pytest.raises(ValueError, match="GROW_SYNAPSE_SLOTS"):
+        brain.synapse_list(g)
+    with pytest.raises(ValueError, match="GROW_SYNAPSE_SLOTS"):
+        brain.prepare(g)
+    # Exact-fit and roomy lists keep every connection in `dst * n_nodes + src` order, with zero drops.
+    for slots in (n_active, 20):
+        fitted = GrowingBrain(_level_cfg(GROW_SYNAPSE_SLOTS=slots))
+        syn = fitted.synapse_list(g)
+        on = np.asarray(syn["on"])
+        flat = np.flatnonzero(np.asarray(g["conn_mask"]).reshape(-1) > 0.5)
+        assert flat.size == n_active
+        assert int(on.sum()) == n_active == int(network_size(g)[0])
+        np.testing.assert_array_equal(np.asarray(syn["dst"])[on] * fitted.n_nodes + np.asarray(syn["src"])[on], flat)
+        np.testing.assert_array_equal(
+            np.asarray(syn["level0"])[on],
+            np.asarray(fitted.genome_levels(g, g["conn_mask"])).reshape(-1)[flat],
+        )
+        assert not np.asarray(syn["level0"])[n_active:slots].any()
 
 
 def test_synapse_slots_need_levels() -> None:
@@ -2430,3 +2441,137 @@ def test_list_pruning_removes_weak_synapses_and_frees_their_entries() -> None:
     np.testing.assert_array_equal(np.asarray(run[0]["syn_on"]), start)  # nothing is pruned at birth
     assert start.sum() > 12 and not np.asarray(run[1]["syn_on"]).any()
     assert float(synapse_count(run[-1])) == 0.0
+
+
+def test_learning_off_disables_hormones_and_reward_dependence() -> None:
+    """learning_off (mail 223 amendment): hormones/STDP zeroed, log_noise kept, reward-invariant.
+
+    With the same per-step RNG key sequence, changing reward must not change actions/state.
+    Exploration noise stays inherited, so no claim is made across different RNG keys.
+    """
+    from world.structs import AgentObservation  # JaxLife
+
+    from evolutionary_neural_networks.brains.growing import _HORMONE_ZERO_KEYS
+
+    cfg = _cfg(
+        GROW_HIDDEN_MAX=4,
+        GROW_INIT_CONNS=6,
+        GROW_HORMONES=4,
+        GROW_HORMONES_PHASIC=True,
+        GROW_STDP=True,
+        GROW_RETINA=True,
+        GROW_PREDICTIVE=True,
+    )
+    brain = GrowingBrain(cfg)
+    obs0 = AgentObservation.dummy_obs(cfg)
+    c_init = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+    g = brain.init(jax.random.PRNGKey(1), c_init, obs0)
+    # One active hidden neuron with a self-recurrent connection and retain, plus output wiring.
+    # The energy input column stays unwired, so the reward-carrying energy jump below does
+    # not change the sensory input drive; only the modulator M(t) sees it.
+    conn_mask = (
+        jnp.zeros_like(g["conn_mask"])
+        .at[0, brain.n_in - 1]
+        .set(1.0)
+        .at[0, brain.n_in]
+        .set(1.0)
+        .at[brain.h_max, brain.n_in]
+        .set(1.0)
+        .at[brain.h_max, brain.n_in - 1]
+        .set(1.0)
+    )
+    w0 = (
+        jnp.zeros_like(g["w0"])
+        .at[0, brain.n_in - 1]
+        .set(1.0)
+        .at[0, brain.n_in]
+        .set(0.8)
+        .at[brain.h_max, brain.n_in]
+        .set(1.0)
+        .at[brain.h_max, brain.n_in - 1]
+        .set(0.3)
+    )
+    node_mask = jnp.zeros_like(g["node_mask"]).at[0].set(1.0).at[brain.h_max :].set(1.0)
+    g = {
+        **g,
+        "conn_mask": conn_mask,
+        "w0": w0,
+        "node_mask": node_mask,
+        "retain": jnp.zeros_like(g["retain"]).at[0].set(0.5),
+        "abcde": jnp.zeros_like(g["abcde"]),
+        "oja": jnp.zeros_like(g["oja"]),
+        "hormone_emit": jnp.full_like(g["hormone_emit"], 0.5),
+        "hormone_m_emit": jnp.full_like(g["hormone_m_emit"], 0.8),
+        "hormone_rec_gain": jnp.full_like(g["hormone_rec_gain"], 0.6),
+        "hormone_rec_bias": jnp.full_like(g["hormone_rec_bias"], 0.5),
+        "hormone_rec_plast": jnp.full_like(g["hormone_rec_plast"], 0.7),
+        "hormone_rec_eta": jnp.full_like(g["hormone_rec_eta"], 0.3),
+        "hormone_rec_noise": jnp.full_like(g["hormone_rec_noise"], -0.2),
+        "hormone_rec_phasic_plast": jnp.full_like(g["hormone_rec_phasic_plast"], 0.8),
+        "hormone_rec_phasic_bias": jnp.full_like(g["hormone_rec_phasic_bias"], 0.6),
+        "stdp_f": jnp.full_like(g["stdp_f"], 1.5),
+        "log_noise": jnp.asarray(jnp.log(0.5), jnp.float32),
+        "log_theta_grow": jnp.asarray(jnp.log(0.01), jnp.float32),
+        "log_prune_thresh": jnp.asarray(jnp.log(0.05), jnp.float32),
+        "pc_log_homeo": jnp.asarray(jnp.log(0.1), jnp.float32),
+    }
+    # Setup sanity: every hormone emission/receptor key is present and active, STDP is nonzero.
+    for k in _HORMONE_ZERO_KEYS:
+        assert k in g and float(jnp.abs(g[k]).max()) > 0.0
+    assert float(jnp.abs(g["stdp_f"]).max()) > 0.0
+    g_off = learning_off(g)
+    # (a) All hormone keys and STDP are zeroed by the knockout itself.
+    for k in _HORMONE_ZERO_KEYS:
+        if k in g_off:
+            np.testing.assert_array_equal(np.asarray(g_off[k]), 0.0)
+    np.testing.assert_array_equal(np.asarray(g_off["stdp_f"]), 0.0)
+    # (d) Exploration noise is inherited untouched (mail 223 amendment 1).
+    np.testing.assert_array_equal(np.asarray(g_off["log_noise"]), np.asarray(g["log_noise"]))
+
+    def obs_at(t, energy):
+        s = obs0.self.at[0].set(jnp.log(energy + 1e-4)).at[1].set(jnp.log(1.0 + t + 1e-4))
+        return AgentObservation(**{**obs0.__dict__, "self": s})
+
+    runs = {}
+    for reward_delta in (0.0, 50.0, -50.0):
+        energies = [100.0] + [100.0 + reward_delta] * 5
+        carry = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
+        actions, states = [], []
+        frozen = None
+        for t, energy in enumerate(energies):
+            action, carry = brain.apply(g_off, carry, obs_at(t, energy))
+            # (a) Hormones stay identically zero at every step (so h_gain == 1 and h_bias == 0).
+            np.testing.assert_array_equal(np.asarray(carry["hormones"]), 0.0)
+            actions.append(
+                (np.asarray(action.x_move), np.asarray(action.y_move), bool(action.eat), bool(action.reproduce))
+            )
+            states.append(np.asarray(carry["state"]))
+            if frozen is None:
+                frozen = {
+                    "w": np.asarray(carry["w"]),
+                    "ret_w": np.asarray(carry["ret_w"]),
+                    "conn_mask": np.asarray(carry["conn_mask"]),
+                    "pc_P": np.asarray(carry["pc_P"]),
+                    "pc_Q": np.asarray(carry["pc_Q"]),
+                }
+            else:
+                # (c) Weights, retina, wiring, and PC state freeze at their step-0 values.
+                np.testing.assert_array_equal(np.asarray(carry["w"]), frozen["w"])
+                np.testing.assert_array_equal(np.asarray(carry["ret_w"]), frozen["ret_w"])
+                np.testing.assert_array_equal(np.asarray(carry["conn_mask"]), frozen["conn_mask"])
+                np.testing.assert_array_equal(np.asarray(carry["pc_P"]), frozen["pc_P"])
+                np.testing.assert_array_equal(np.asarray(carry["pc_Q"]), frozen["pc_Q"])
+        runs[reward_delta] = (actions, states)
+    # (b) Same RNG key sequence: actions and state are bit-identical across reward_delta values.
+    base_actions, base_states = runs[0.0]
+    for reward_delta in (50.0, -50.0):
+        actions, states = runs[reward_delta]
+        for state, base_state in zip(states, base_states, strict=True):
+            np.testing.assert_array_equal(state, base_state)
+        for (x_move, y_move, eat, reproduce), base in zip(actions, base_actions, strict=True):
+            np.testing.assert_array_equal(x_move, base[0])
+            np.testing.assert_array_equal(y_move, base[1])
+            assert eat == base[2] and reproduce == base[3]
+    # (e) Recurrent retain dynamics stay active: hidden state keeps moving with no learning.
+    assert not np.array_equal(base_states[0], base_states[-1])
+    assert not np.allclose(base_states[0][0], base_states[-1][0])
