@@ -19,6 +19,7 @@ MATTER_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter"
 PACKAGE = "evolutionary_neural_networks.matter"
 LAYER_BY_STEM = {
     "schema": 1,
+    "schema_reactions": 1,
     "chemistry": 1,
     "cells": 2,
     "step": 4,
@@ -119,5 +120,6 @@ def test_no_module_imports_a_later_layer() -> None:
 def test_layer_one_modules_exist() -> None:
     """Layer 1 has the schema and chemistry modules from slice 1."""
     assert (MATTER_DIR / "schema.py").is_file()
+    assert (MATTER_DIR / "schema_reactions.py").is_file()
     assert (MATTER_DIR / "chemistry.py").is_file()
     assert (MATTER_DIR / "catalog").is_dir()
