@@ -162,3 +162,29 @@ def test_compile_scalars_and_defaults() -> None:
     assert float(custom.heat_speedup) == pytest.approx(1000.0)
     assert float(custom.geo_temp) == pytest.approx(35.0)
     assert float(custom.sky_temp) == pytest.approx(15.0)
+
+
+def test_shipped_catalog_mirror_ok() -> None:
+    """`mirror_ok` is true only on reverse slots of two-way reactions."""
+    chem = compile_catalog(CATALOG_DIR)
+    n = len(chem.names)
+    assert chem.mirror_ok.shape == (n, n, 2)
+    assert chem.mirror_ok.dtype == jnp.bool_
+    fire, water, oil, ash = idx(chem, "fire"), idx(chem, "water"), idx(chem, "oil"), idx(chem, "ash")
+    # Two-way reactions: listed (fire, oil) and (ash, water). The mirrored
+    # reverse slots mirror them, so mirror_ok is true there.
+    assert bool(chem.mirror_ok[oil, fire, 0])
+    assert bool(chem.mirror_ok[water, ash, 0])
+    # The listed slots do not mirror the mirrored reverse slots, because
+    # those slots carry one_way true.
+    assert not bool(chem.mirror_ok[fire, oil, 0])
+    assert not bool(chem.mirror_ok[ash, water, 0])
+    # One-way fire+water: no slot mirrors in either direction.
+    assert not bool(chem.mirror_ok[water, fire, 0])
+    assert not bool(chem.mirror_ok[fire, water, 0])
+    # Empty slots never mirror.
+    assert not bool(chem.mirror_ok[oil, fire, 1])
+    assert not bool(chem.mirror_ok[water, fire, 1])
+    assert not bool(chem.mirror_ok[idx(chem, "bedrock"), idx(chem, "rock")].any())
+    # Only the two mirrored reverse slots of the shipped two-way reactions.
+    assert int(chem.mirror_ok.sum()) == 2
