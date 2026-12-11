@@ -312,6 +312,24 @@ def test_jit_matches_eager(chem: Chemistry) -> None:
             np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))
 
 
+def test_rates_skip_off_ticks(chem: Chemistry) -> None:
+    """A pass rate above 1 runs the pass only on ticks that are multiples.
+
+    With no rates, every pass runs on every tick. With rate 2,
+    tick 1 returns the cells unchanged and tick 0 matches the
+    no-rates result.
+    """
+    cells = _random_field_cells(chem)
+    key = jax.random.PRNGKey(0)
+    skipped = run_tick(cells, chem, key, 1, rates=(2,))
+    for field in ("material", "temp", "charge", "burn", "age"):
+        np.testing.assert_array_equal(np.array(getattr(skipped, field)), np.array(getattr(cells, field)))
+    ran = run_tick(cells, chem, key, 0, rates=(2,))
+    plain = run_tick(cells, chem, key, 0)
+    for field in ("material", "temp", "charge", "burn", "age"):
+        np.testing.assert_array_equal(np.array(getattr(ran, field)), np.array(getattr(plain, field)))
+
+
 def test_move_fori_compile_time(chem: Chemistry) -> None:
     """A fori_loop over move_pass lowers fast and does not grow with ticks.
 
