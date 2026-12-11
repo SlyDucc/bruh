@@ -1,17 +1,33 @@
 /* 3D physics sandbox dock styles. Colors and spacing come from
    css/tokens.css custom properties only; this file adds layout.
-   Sandbox mode turns the main row into [3D views | dock | aside]:
-   the dock is a sticky side column that scrolls on its own so the
-   3D view stays in view. Non-sandbox rendering is unchanged. */
-body.sandbox-mode main { flex-wrap: nowrap; align-items: flex-start; }
+   Sandbox mode is two columns, [3D views | dock], with the aside
+   (selected cell, world summary, agents) wrapped full-width below
+   the 3D view. The dock is a sticky side column that scrolls on its
+   own so the 3D view stays in view. Non-sandbox rendering is unchanged. */
+body.sandbox-mode main {
+  flex-wrap: wrap; align-items: flex-start;
+  padding-inline: var(--space-3); gap: var(--space-3) var(--space-4);
+}
 
 body.sandbox-mode main > .views {
   flex: 1 1 auto; min-width: 0; flex-direction: row; flex-wrap: nowrap; align-items: flex-start;
 }
 
 body.sandbox-mode main > .views > .views { flex: 1 1 auto; min-width: 0; }
-body.sandbox-mode aside { order: 3; min-width: 0; }
-body.sandbox-mode #panel3d { flex: 1 1 auto; min-width: 0; width: 100%; }
+body.sandbox-mode aside { order: 3; flex: 1 1 100%; width: 100%; min-width: 0; }
+body.sandbox-mode #panel3d {
+  flex: 1 1 auto; min-width: 0; width: 100%; padding-inline: var(--space-2);
+}
+
+/* Canvas fills the viewport below the header. view3d.js sizes the
+   backing store from the canvas rect on every render (ensureSize),
+   so a CSS height is enough; no JS change needed. The subtraction
+   covers the header token, main padding, and panel chrome. */
+body.sandbox-mode #view3d {
+  height: calc(100vh - var(--header-height) - var(--space-4) * 8);
+  height: calc(100dvh - var(--header-height) - var(--space-4) * 8);
+  min-height: 400px; max-height: none; aspect-ratio: auto;
+}
 
 #sandbox-dock {
   order: 2; flex: 0 0 360px; width: 360px; min-width: 0; display: flex; flex-direction: column;
