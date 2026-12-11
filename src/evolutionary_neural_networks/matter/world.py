@@ -19,7 +19,7 @@ import numpy as np
 
 from ..brains.io import BrainObs
 from .actions import apply_actions
-from .bodies import Bodies, BodyConfig, apply_body_effects, compute_grounded, is_passable, resolve_burial
+from .bodies import Bodies, BodyConfig, apply_body_effects, compute_grounded, is_passable, resolve_burial, signal_width
 from .cells import Cells, Config, initial_cells
 from .chemistry import Chemistry
 from .senses import sense_all
@@ -86,6 +86,7 @@ def _initial_bodies(cells: Cells, chem: Chemistry, cfg: WorldConfig, spawn_pos) 
         inv_burn=jnp.zeros((count, cfg.body.inventory_size), jnp.uint8),
         inv_has=jnp.zeros((count, cfg.body.inventory_size), jnp.bool_),
         alive=jnp.ones((count,), jnp.bool_),
+        signal=jnp.zeros((count, signal_width(cfg.body)), jnp.float32),
     )
     return bodies.replace(grounded=compute_grounded(bodies, cells, chem))
 
