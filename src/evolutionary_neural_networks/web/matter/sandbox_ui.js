@@ -37,6 +37,7 @@ export function initSandbox(ctx) {
   const root = document.getElementById("sandbox-dock");
   if (!root) return { state, refreshGhost, setTool() {}, focusSearch() {}, setMaterial() {} };
   root.hidden = false;
+  root.setAttribute("role", "region"); root.setAttribute("aria-label", "Sandbox controls");
   document.body.classList.add("sandbox-mode");
 
   function card(title) {
@@ -48,8 +49,9 @@ export function initSandbox(ctx) {
     const b = makeEl("button", className || "", text); b.type = "button";
     b.addEventListener("click", fn); parent.appendChild(b); return b;
   }
-  function numberInput(parent, value, min, max) {
+  function numberInput(parent, value, min, max, label) {
     const el = document.createElement("input"); el.type = "number";
+    if (label) el.setAttribute("aria-label", label);
     el.value = String(value); el.min = String(min); el.max = String(max); el.step = "1";
     parent.appendChild(el); return el;
   }
@@ -66,6 +68,7 @@ export function initSandbox(ctx) {
   });
   const radiusInput = document.createElement("input");
   radiusInput.type = "range"; radiusInput.min = "0"; radiusInput.max = "8"; radiusInput.value = "0";
+  radiusInput.setAttribute("aria-label", "Brush radius");
   brushRow.appendChild(makeEl("label", "", "Radius "));
   brushRow.appendChild(radiusInput);
   const radiusOut = makeEl("span", "nums", "r=0");
@@ -80,25 +83,25 @@ export function initSandbox(ctx) {
   matRow.appendChild(matSwatch); matRow.appendChild(matName);
   const heatRow = row(toolsCard);
   heatRow.appendChild(makeEl("label", "", "Temp °C "));
-  const tempInput = numberInput(heatRow, state.tempValue, -200, 2000);
+  const tempInput = numberInput(heatRow, state.tempValue, -200, 2000, "Temperature (Celsius)");
   tempInput.addEventListener("change", () => { state.tempValue = Number(tempInput.value) || 0; });
   for (const preset of [-20, 20, 850]) button(heatRow, `${preset}°C`, () => {
     tempInput.value = String(preset); state.tempValue = preset; });
   heatRow.appendChild(makeEl("label", "", "Charge "));
-  const chargeInput = numberInput(heatRow, 0, -127, 127);
+  const chargeInput = numberInput(heatRow, 0, -127, 127, "Charge");
   chargeInput.addEventListener("change", () => { state.chargeValue = Number(chargeInput.value) || 0; });
   const agentRow = row(toolsCard);
   agentRow.appendChild(makeEl("label", "", "Agent "));
-  const kindSelect = document.createElement("select");
+  const kindSelect = document.createElement("select"); kindSelect.setAttribute("aria-label", "Agent kind");
   for (const kind of info.agent_kinds || []) kindSelect.appendChild(new Option(kind, kind));
   kindSelect.addEventListener("change", () => { state.agentKind = kindSelect.value; });
   agentRow.appendChild(kindSelect);
-  const facingSelect = document.createElement("select");
+  const facingSelect = document.createElement("select"); facingSelect.setAttribute("aria-label", "Facing");
   for (const [value, label] of [["0", "+X"], ["1", "+Z"], ["2", "-X"], ["3", "-Z"]])
     facingSelect.appendChild(new Option(label, value));
   facingSelect.addEventListener("change", () => { state.facing = Number(facingSelect.value) || 0; });
   agentRow.appendChild(makeEl("label", "", "Facing ")); agentRow.appendChild(facingSelect);
-  const slotInput = numberInput(agentRow, 0, 0, 255);
+  const slotInput = numberInput(agentRow, 0, 0, 255, "Agent slot");
   button(agentRow, "Remove", () => ctx.post({ action: "remove_agent", slot: Number(slotInput.value) || 0 }));
   button(agentRow, "Clear", () => ctx.post({ action: "clear_agents" }));
 
@@ -132,12 +135,13 @@ export function initSandbox(ctx) {
   const axisButtons = new Map();
   for (let axis = 0; axis < 3; axis++) {
     const b = button(planeRow, AXIS_NAMES[axis], () => { if (input) input.setPlaneAxis(axis); }, "sb-tool");
+    b.setAttribute("aria-label", `Work plane axis ${AXIS_NAMES[axis]}`);
     axisButtons.set(axis, b);
   }
   const planeReadout = makeEl("span", "sb-plane-readout", "");
   planeRow.appendChild(planeReadout);
-  button(planeRow, "-", () => { if (input) input.movePlane(-1); });
-  button(planeRow, "+", () => { if (input) input.movePlane(1); });
+  button(planeRow, "-", () => { if (input) input.movePlane(-1); }).setAttribute("aria-label", "Step plane back");
+  button(planeRow, "+", () => { if (input) input.movePlane(1); }).setAttribute("aria-label", "Step plane forward");
 
   function syncPlane() {
     planeToggle.checked = state.workPlaneOn;
@@ -150,7 +154,7 @@ export function initSandbox(ctx) {
   const searchRow = row(paletteCard);
   const searchInput = document.createElement("input");
   searchInput.type = "search";
-  searchInput.placeholder = "Search materials ( / )";
+  searchInput.placeholder = "Search materials ( / )"; searchInput.setAttribute("aria-label", "Search materials");
   searchRow.appendChild(searchInput);
   function stateCodeOf(matId) {
     const raw = palette.states[matId]; if (typeof raw === "number") return raw;
@@ -181,9 +185,10 @@ export function initSandbox(ctx) {
     const pickBtn = makeEl("button", "sb-mat-pick", ""); pickBtn.type = "button";
     const rgb = palette.colors[id] || [0, 0, 0], sw = makeEl("span", "sb-swatch");
     sw.style.backgroundColor = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
-    pickBtn.appendChild(sw); pickBtn.appendChild(document.createTextNode(palette.names[id]));
+    pickBtn.appendChild(sw); pickBtn.appendChild(makeEl("span", "sb-mat-name", palette.names[id]));
     pickBtn.addEventListener("click", () => setMaterial(id));
     const eyeBtn = makeEl("button", "sb-eye", "Hide"); eyeBtn.type = "button";
+    eyeBtn.setAttribute("aria-label", `Hide material ${palette.names[id]}`);
     eyeBtn.addEventListener("click", () => {
       if (state.hiddenMaterials.has(id)) state.hiddenMaterials.delete(id); else state.hiddenMaterials.add(id);
       syncEyes(); ctx.requestDraw(); refreshGhost();
@@ -193,7 +198,12 @@ export function initSandbox(ctx) {
     matRows.push({ id, row: recRow, eyeBtn, pickBtn, name: String(palette.names[id]) });
   }
   function syncEyes() {
-    for (const rec of matRows) rec.eyeBtn.textContent = state.hiddenMaterials.has(rec.id) ? "Show" : "Hide";
+    for (const rec of matRows) {
+      const hiddenNow = state.hiddenMaterials.has(rec.id);
+      rec.eyeBtn.textContent = hiddenNow ? "Show" : "Hide";
+      rec.eyeBtn.classList.toggle("sb-eye-off", hiddenNow);
+      rec.eyeBtn.setAttribute("aria-label", `${hiddenNow ? "Show" : "Hide"} material ${rec.name}`);
+    }
   }
   searchInput.addEventListener("input", () => { const query = searchInput.value.trim().toLowerCase();
     for (const rec of matRows) rec.row.hidden = query !== "" && !rec.name.toLowerCase().includes(query);
@@ -206,7 +216,7 @@ export function initSandbox(ctx) {
     const wrap = makeEl("div", "sb-cut");
     const slider = document.createElement("input");
     slider.type = "range"; slider.min = "0"; slider.max = String(Math.max(0, size - 1));
-    slider.step = "1"; slider.value = String(state[key]);
+    slider.step = "1"; slider.value = String(state[key]); slider.setAttribute("aria-label", label);
     const out = makeEl("span", "nums", `${label.split(" ")[1]} = ${state[key]} / ${size - 1}`);
     wrap.appendChild(makeEl("span", "", label)); wrap.appendChild(slider);
     wrap.appendChild(out);
@@ -237,8 +247,9 @@ export function initSandbox(ctx) {
 
   const simCard = card("Simulation");
   const tickRow = row(simCard);
-  for (const n of [1, 4, 16]) button(tickRow, `+${n}t`, () => ctx.post({ action: "tick", n }));
-  const tickInput = numberInput(tickRow, 1, 1, 64);
+  for (const n of [1, 4, 16]) button(tickRow, `+${n}t`, () => ctx.post({ action: "tick", n }))
+    .setAttribute("aria-label", `Advance ${n} ticks`);
+  const tickInput = numberInput(tickRow, 1, 1, 64, "Tick count");
   button(tickRow, "Ticks", () => {
     const n = Math.max(1, Math.min(64, Number(tickInput.value) || 1)); ctx.post({ action: "tick", n });
   });
@@ -248,7 +259,7 @@ export function initSandbox(ctx) {
   button(tickRow, "Restore", () => ctx.post({ action: "restore" }));
   const seedRow = row(simCard);
   seedRow.appendChild(makeEl("span", "", `Seed: ${info.seed}`));
-  const presetSelect = document.createElement("select");
+  const presetSelect = document.createElement("select"); presetSelect.setAttribute("aria-label", "Preset");
   for (const name of info.presets || []) presetSelect.appendChild(new Option(name, name));
   seedRow.appendChild(makeEl("label", "", "Preset ")); seedRow.appendChild(presetSelect);
   button(seedRow, "Load preset", () => ctx.post({ action: "preset", name: presetSelect.value }));
@@ -257,11 +268,12 @@ export function initSandbox(ctx) {
   for (const [index, passName] of (info.pass_names || []).entries()) {
     const passRowEl = makeEl("div", "sb-pass-row");
     const check = document.createElement("input"); check.type = "checkbox";
+    check.setAttribute("aria-label", passName);
     const enabledInit = statusNow && Array.isArray(statusNow.pass_enabled) ? statusNow.pass_enabled[index] : true;
     check.checked = enabledInit !== false;
     const rateInit = statusNow && Array.isArray(statusNow.pass_rates) ? statusNow.pass_rates[index] : 1;
     passRowEl.appendChild(check); passRowEl.appendChild(makeEl("span", "", passName));
-    const rateInput = numberInput(passRowEl, rateInit || 1, 1, 64);
+    const rateInput = numberInput(passRowEl, rateInit || 1, 1, 64, `${passName} rate`);
     simCard.appendChild(passRowEl);
     passRefs.push({ check, rateInput });
   }
@@ -274,6 +286,7 @@ export function initSandbox(ctx) {
   const sceneMsg = makeEl("span", "err", "");
   button(sceneRow, "Save scene", () => { saveScene().catch((e) => { sceneMsg.textContent = `save failed: ${e}`; }); });
   const fileInput = document.createElement("input"); fileInput.type = "file"; fileInput.accept = ".npz";
+  fileInput.setAttribute("aria-label", "Load scene file");
   sceneRow.appendChild(fileInput);
   sceneRow.appendChild(sceneMsg);
   fileInput.addEventListener("change", () => {
