@@ -13,7 +13,9 @@ chances, and emit chances. Reaction tables have shape `(N, N, K_REACT)`.
 An empty reaction slot has chance 0 and products -1, so a pass checks
 `chance > 0` before it uses a slot. A two-way reaction also fills the
 mirrored slot with the products swapped. A one-way reaction fills
-only the listed `(a, b)` slot. Emit tables have shape `(N, E_MAX)`.
+only the listed `(a, b)` slot. `mirror_ok[b, a, slot]` is true only
+when the slot mirrors a two-way slot at `(a, b)`. Emit tables have
+shape `(N, E_MAX)`.
 An empty emit slot has product -1, chance 0, and need -1 (any).
 
 Thermal diffusivity in m^2/s is `conductivity / (density *
@@ -133,6 +135,7 @@ class Chemistry:
     charged_req: jax.Array
     burning_req: jax.Array
     one_way: jax.Array
+    mirror_ok: jax.Array
     emit_product: jax.Array
     emit_dir: jax.Array
     emit_chance: jax.Array
@@ -220,6 +223,23 @@ def _fill_reactions(catalog: Catalog, index: dict[str, int], tick_s: float) -> t
         if not reaction.one_way and a_id != b_id:
             mirrored = (index[reaction.prod_b], index[reaction.prod_a], *common, True)
             _place_reaction(tables, counts, b_id, a_id, mirrored, reaction.b, reaction.a, reaction.source_file)
+    mirror = [[[False] * K_REACT for _ in range(n)] for _ in range(n)]
+    for a in range(n):
+        for b in range(n):
+            for sb in range(K_REACT):
+                for sa in range(K_REACT):
+                    if (
+                        tables["chance"][a][b][sa] > 0
+                        and not tables["one_way"][a][b][sa]
+                        and tables["chance"][b][a][sb] == tables["chance"][a][b][sa]
+                        and tables["temp_lo"][b][a][sb] == tables["temp_lo"][a][b][sa]
+                        and tables["temp_hi"][b][a][sb] == tables["temp_hi"][a][b][sa]
+                        and tables["charged_req"][b][a][sb] == tables["charged_req"][a][b][sa]
+                        and tables["burning_req"][b][a][sb] == tables["burning_req"][a][b][sa]
+                        and tables["prod_a"][b][a][sb] == tables["prod_b"][a][b][sa]
+                        and tables["prod_b"][b][a][sb] == tables["prod_a"][a][b][sa]
+                    ):
+                        mirror[b][a][sb] = True
     return (
         jnp.asarray(tables["prod_a"], dtype=jnp.int32),
         jnp.asarray(tables["prod_b"], dtype=jnp.int32),
@@ -229,6 +249,7 @@ def _fill_reactions(catalog: Catalog, index: dict[str, int], tick_s: float) -> t
         jnp.asarray(tables["charged_req"], dtype=jnp.int8),
         jnp.asarray(tables["burning_req"], dtype=jnp.int8),
         jnp.asarray(tables["one_way"], dtype=jnp.bool_),
+        jnp.asarray(mirror, dtype=jnp.bool_),
     )
 
 
@@ -324,6 +345,7 @@ def _compile_catalog(
         charged_req=reactions[5],
         burning_req=reactions[6],
         one_way=reactions[7],
+        mirror_ok=reactions[8],
         emit_product=emits[0],
         emit_dir=emits[1],
         emit_chance=emits[2],

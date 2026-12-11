@@ -9,6 +9,7 @@ was picked by an offline probe for a draw below the water spread
 chance. Random cases use a fixed numpy seed and few ticks.
 """
 
+import time
 from pathlib import Path
 
 import jax
@@ -16,7 +17,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.matter.cells import Cells, Config, block_offset, initial_cells
+from evolutionary_neural_networks.matter.cells import (
+    Cells,
+    Config,
+    block_offset,
+    from_corners,
+    initial_cells,
+    to_corners,
+)
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.step import run_tick, run_ticks
@@ -306,3 +314,101 @@ def test_jit_matches_eager(chem: Chemistry) -> None:
     for eager, jitted in ((eager_ticks, jit_ticks), (eager_one, jit_one)):
         for field in ("material", "temp", "charge", "burn", "age"):
             np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))
+
+
+def test_rates_skip_off_ticks(chem: Chemistry) -> None:
+    """A pass rate above 1 runs the pass only on ticks that are multiples.
+
+    With no rates, every pass runs on every tick. With rate 2,
+    tick 1 returns the cells unchanged and tick 0 matches the
+    no-rates result.
+    """
+    cells = _random_field_cells(chem)
+    key = jax.random.PRNGKey(0)
+    skipped = run_tick(cells, chem, key, 1, rates=(2,))
+    for field in ("material", "temp", "charge", "burn", "age"):
+        np.testing.assert_array_equal(np.array(getattr(skipped, field)), np.array(getattr(cells, field)))
+    ran = run_tick(cells, chem, key, 0, rates=(2,))
+    plain = run_tick(cells, chem, key, 0)
+    for field in ("material", "temp", "charge", "burn", "age"):
+        np.testing.assert_array_equal(np.array(getattr(ran, field)), np.array(getattr(plain, field)))
+
+
+def test_move_fori_compile_time(chem: Chemistry) -> None:
+    """A fori_loop over move_pass lowers fast and does not grow with ticks.
+
+    Timing splits trace plus HLO lowering from the XLA backend
+    compile. Lowering the 2 tick graph must stay under 3 seconds,
+    and the full compile of the 16 tick graph must stay within
+    1.5 times the full compile of the 2 tick graph.
+    """
+    cells = initial_cells(Config(8, 8, 8), chem)
+    key = jax.random.PRNGKey(0)
+
+    def make_loop(n_ticks: int):
+        """Return a jitted fori_loop over move_pass for one tick count."""
+
+        def loop_fn(cells_in, key_in):
+            def body(index, carry):
+                return move_pass(carry, chem, key_in, index % 8)
+
+            return jax.lax.fori_loop(jnp.asarray(0, jnp.int32), jnp.asarray(n_ticks, jnp.int32), body, cells_in)
+
+        return loop_fn
+
+    def timings(n_ticks: int) -> tuple[float, float]:
+        """Return lowering seconds and total compile seconds for one tick count."""
+        started = time.perf_counter()
+        lowered = jax.jit(make_loop(n_ticks)).lower(cells, key)
+        lowered_at = time.perf_counter()
+        lowered.compile()
+        return lowered_at - started, time.perf_counter() - started
+
+    lower_two, total_two = timings(2)
+    _, total_sixteen = timings(16)
+    assert lower_two < 3.0
+    assert total_sixteen <= 1.5 * total_two
+
+
+def _distinct_field_cells(chem: Chemistry) -> Cells:
+    """Return a 4x4x4 grid with random materials and distinct field values.
+
+    Every cell holds a different temp, charge, burn, and age value,
+    so each field multiset identifies its cells exactly.
+    """
+    cells = initial_cells(Config(4, 4, 4), chem)
+    rng = np.random.default_rng(3)
+    names = ("air", "sand", "water", "steam", "rock", "oil", "soil")
+    ids = np.array([_name_id(chem, name) for name in names], dtype=np.uint8)
+    material = rng.choice(ids, size=(4, 4, 4)).astype(np.uint8)
+    index = np.arange(64, dtype=np.int32).reshape(4, 4, 4)
+    return cells.replace(
+        material=jnp.asarray(material, dtype=jnp.uint8),
+        temp=jnp.asarray(index, dtype=jnp.bfloat16),
+        charge=jnp.asarray(index - 32, dtype=jnp.int8),
+        burn=jnp.asarray(index, dtype=jnp.uint8),
+        age=jnp.asarray(index, dtype=jnp.uint8),
+    )
+
+
+def test_deferred_perm_conserves_distinct_fields(chem: Chemistry) -> None:
+    """Distinct temp, charge, burn, and age multisets survive 8 ticks.
+
+    The corner helpers round-trip at traced block offsets first.
+    Eight ticks through the step loop then keep every field
+    multiset exact, and jit matches the eager result bit for bit.
+    """
+    probe = jnp.asarray(np.arange(512, dtype=np.int32).reshape(8, 8, 8))
+    for phase in (0, 7):
+        offset = block_offset(jnp.asarray(phase, jnp.int32))
+        np.testing.assert_array_equal(np.array(from_corners(to_corners(probe, offset), offset)), np.array(probe))
+    cells = _distinct_field_cells(chem)
+    key = jax.random.PRNGKey(5)
+    eager = run_ticks(cells, chem, key, 0, 8)
+    jitted = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8))(cells, key)
+    assert np.any(np.array(eager.material) != np.array(cells.material))
+    for field in ("material", "temp", "charge", "burn", "age"):
+        before = np.sort(np.array(getattr(cells, field), dtype=np.float32).ravel())
+        after = np.sort(np.array(getattr(eager, field), dtype=np.float32).ravel())
+        np.testing.assert_array_equal(after, before)
+        np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))

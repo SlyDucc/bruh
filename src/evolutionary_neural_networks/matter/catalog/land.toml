@@ -89,6 +89,7 @@ hardness = 30.0
 span = 1
 start_temp = 20.0
 conductivity = 1.0
+transparency = 0.9
 
 [[reaction]]
 a = "clay"

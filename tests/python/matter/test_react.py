@@ -10,6 +10,7 @@ temperatures by hand. The heat pass that warms cells in a full tick
 comes in a later slice.
 """
 
+import time
 from pathlib import Path
 
 import jax
@@ -26,7 +27,7 @@ from evolutionary_neural_networks.matter.step import run_tick
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_FIRE = 13
 KEY_LISTED_OIL = 4
-KEY_TICK = 4
+KEY_TICK = 2
 
 
 @pytest.fixture(scope="module")
@@ -178,19 +179,19 @@ def test_same_key_is_deterministic(chem: Chemistry) -> None:
 def test_move_then_react_in_one_tick(chem: Chemistry) -> None:
     """One tick through the step loop moves the fire, then reacts clay with fire.
 
-    The pair sits at y = 1 on bedrock. The clay solid stays in place.
-    The hot fire gas swaps sideways with the air cell at z = 3, and
-    its temperature moves with it, so it lands at (3, 1, 3) at 800
-    degrees, next to the clay at (2, 1, 3). React then pairs the
-    cells along x (phase 0) and changes the clay cell to brick.
+    The clay solid at (2, 2, 3) stays in place. The hot fire gas at
+    (3, 3, 3) swaps sideways to (2, 3, 3), and its temperature
+    moves with it, so it sits at 800 degrees next to the clay.
+    Phase 4 pairs the cells along y, and react changes the clay
+    cell to brick.
     """
     cells = _cells_with(
         chem,
-        {(2, 1, 3): "clay", (3, 1, 2): "fire"},
-        temps={(2, 1, 3): 800.0, (3, 1, 2): 800.0},
+        {(2, 2, 3): "clay", (3, 3, 3): "fire"},
+        temps={(2, 2, 3): 800.0, (3, 3, 3): 800.0},
     )
-    out = run_tick(cells, chem, jax.random.PRNGKey(KEY_TICK), 0, passes=(move_pass, react_pass))
-    expected = _expected_material(chem, {(2, 1, 3): "brick", (3, 1, 3): "fire"})
+    out = run_tick(cells, chem, jax.random.PRNGKey(KEY_TICK), 4, passes=(move_pass, react_pass))
+    expected = _expected_material(chem, {(2, 2, 3): "brick", (2, 3, 3): "fire"})
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
@@ -231,3 +232,61 @@ def test_bedrock_shell_survives_random_react_ticks(chem: Chemistry) -> None:
     shell = _shell_mask(8)
     assert np.all(result[shell] == _name_id(chem, "bedrock"))
     assert int(result.min()) >= 0 and int(result.max()) < len(chem.names)
+
+
+def test_jit_matches_eager_all_phases(chem: Chemistry) -> None:
+    """Jitted react matches eager react bit for bit at every phase 0 to 7.
+
+    The phases cover all three pairing axes and both block offset
+    parities. Eager calls take a Python int phase, while the jitted
+    call takes a traced int32 phase scalar.
+    """
+    cells = _cells_with(
+        chem,
+        _pair_cells("clay", "fire"),
+        _pair_temps(),
+        ages={(2, 3, 3): (7, 5), (3, 3, 3): (9, 3)},
+    )
+    jitted = jax.jit(lambda c, k, p: react_pass(c, chem, k, p))
+    for phase in range(8):
+        key = jax.random.fold_in(jax.random.PRNGKey(3), phase)
+        eager = react_pass(cells, chem, key, phase)
+        traced = jitted(cells, key, jnp.asarray(phase, jnp.int32))
+        for field in ("material", "temp", "charge", "burn", "age"):
+            np.testing.assert_array_equal(np.array(getattr(traced, field)), np.array(getattr(eager, field)))
+
+
+def test_react_fori_compile_time(chem: Chemistry) -> None:
+    """A fori_loop over react_pass lowers fast and does not grow with ticks.
+
+    Timing splits trace plus HLO lowering from the XLA backend
+    compile. Lowering the 2 tick graph must stay under 3 seconds,
+    and the full compile of the 16 tick graph must stay within
+    1.5 times the full compile of the 2 tick graph.
+    """
+    cells = initial_cells(Config(8, 8, 8), chem)
+    key = jax.random.PRNGKey(0)
+
+    def make_loop(n_ticks: int):
+        """Return a jitted fori_loop over react_pass for one tick count."""
+
+        def loop_fn(cells_in, key_in):
+            def body(index, carry):
+                return react_pass(carry, chem, key_in, index % 8)
+
+            return jax.lax.fori_loop(jnp.asarray(0, jnp.int32), jnp.asarray(n_ticks, jnp.int32), body, cells_in)
+
+        return loop_fn
+
+    def timings(n_ticks: int) -> tuple[float, float]:
+        """Return lowering seconds and total compile seconds for one tick count."""
+        started = time.perf_counter()
+        lowered = jax.jit(make_loop(n_ticks)).lower(cells, key)
+        lowered_at = time.perf_counter()
+        lowered.compile()
+        return lowered_at - started, time.perf_counter() - started
+
+    lower_two, total_two = timings(2)
+    _, total_sixteen = timings(16)
+    assert lower_two < 3.0
+    assert total_sixteen <= 1.5 * total_two

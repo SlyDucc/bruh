@@ -15,15 +15,16 @@ world bit for bit.
 
 The tick may be a Python int or a traced int32 scalar. No Python
 control flow depends on a tick value in `run_tick`, so one tick
-compiles under `jax.jit`. `run_ticks` has two paths with the same
-result. Eager calls run the ticks in a plain Python loop. Traced
-calls (under `jax.jit`) run them as an unrolled `jax.lax.scan` over
-the tick indices, or as a `jax.lax.fori_loop` when the tick count
-itself is traced. The scan path exists because XLA on CPU compiles
-a `while_loop` body of one move pass pathologically slowly (over
-280 seconds for 2 ticks in a probe, against about 6 seconds for
-the same body unrolled in a scan), while the unrolled scan gives
-bit-identical cells and compiles in linear time in the tick count.
+compiles under `jax.jit`. `run_ticks` has two traced paths with
+the same result. A static tick count runs as a `jax.lax.scan`
+with `unroll=1`, so the compiled body does not grow with the tick
+count. A traced tick count runs as a `jax.lax.fori_loop`. Eager
+calls run the ticks in a plain Python loop.
+
+An optional `rates` tuple gives one run rate per pass (ADR 0012
+section 4). The default `None` runs every pass on every tick. A
+rate above 1 runs its pass only on ticks that are multiples of
+the rate, under a `jax.lax.cond` on the traced tick.
 """
 
 from collections.abc import Callable
@@ -62,18 +63,33 @@ def run_tick(
     key: jax.Array,
     tick: int | jax.Array,
     passes: tuple[Pass, ...] = DEFAULT_PASSES,
+    rates: tuple[int, ...] | None = None,
 ) -> Cells:
     """Run one physics tick and return the new cells.
 
     Every pass receives the shared phase `tick % 8` as a traced
     int32 scalar. Pass `idx` in this tick receives the key folded
-    from `key` with `tick * 16 + idx`.
+    from `key` with `tick * 16 + idx`. When `rates` is given, a
+    pass with rate above 1 runs only when the tick is a multiple
+    of its rate.
     """
+    if rates is not None:
+        assert len(rates) == len(passes)
+        assert all(rate >= 1 for rate in rates)
     tick_arr = jnp.asarray(tick, jnp.int32)
     phase = tick_arr % 8
     for idx, pass_fn in enumerate(passes):
         key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
-        cells = pass_fn(cells, chem, key_i, phase)
+        if rates is None or rates[idx] == 1:
+            cells = pass_fn(cells, chem, key_i, phase)
+        else:
+            rate = rates[idx]
+            cells = jax.lax.cond(
+                (tick_arr % rate) == 0,
+                lambda c, fn=pass_fn, k=key_i: fn(c, chem, k, phase),
+                lambda c: c,
+                cells,
+            )
     return cells
 
 
@@ -89,20 +105,23 @@ def run_ticks(
     start_tick: int | jax.Array,
     n_ticks: int | jax.Array,
     passes: tuple[Pass, ...] = DEFAULT_PASSES,
+    rates: tuple[int, ...] | None = None,
 ) -> Cells:
     """Run `n_ticks` physics ticks from `start_tick` and return the cells.
 
     Eager calls loop in Python over `run_tick`, which folds each
-    tick from `start_tick`. Traced calls use an unrolled scan over
-    the tick offsets (or a `fori_loop` when `n_ticks` is traced),
-    so `jax.jit(run_ticks)` gives the same cells as the eager loop.
+    tick from `start_tick`. Traced calls use a scan with
+    `unroll=1` over the tick offsets, or a `fori_loop` when
+    `n_ticks` is traced, so `jax.jit(run_ticks)` gives the same
+    cells as the eager loop. The `rates` schedule of `run_tick`
+    applies in every path.
     """
     start_arr = jnp.asarray(start_tick, jnp.int32)
     if _is_traced(cells):
         if isinstance(n_ticks, jax.core.Tracer):
 
             def body(index: jax.Array, carry: Cells) -> Cells:
-                return run_tick(carry, chem, key, start_arr + index, passes)
+                return run_tick(carry, chem, key, start_arr + index, passes, rates)
 
             return jax.lax.fori_loop(
                 jnp.asarray(0, jnp.int32),
@@ -112,10 +131,10 @@ def run_ticks(
             )
 
         def scan_body(carry: Cells, offset: jax.Array) -> tuple[Cells, None]:
-            return run_tick(carry, chem, key, start_arr + offset, passes), None
+            return run_tick(carry, chem, key, start_arr + offset, passes, rates), None
 
-        out, _ = jax.lax.scan(scan_body, cells, jnp.arange(n_ticks, dtype=jnp.int32), unroll=True)
+        out, _ = jax.lax.scan(scan_body, cells, jnp.arange(n_ticks, dtype=jnp.int32), unroll=1)
         return out
     for step_index in range(int(n_ticks)):  # type: ignore[arg-type]
-        cells = run_tick(cells, chem, key, start_arr + step_index, passes)
+        cells = run_tick(cells, chem, key, start_arr + step_index, passes, rates)
     return cells

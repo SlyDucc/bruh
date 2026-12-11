@@ -77,6 +77,48 @@ def block_offset(phase: int | jax.Array) -> tuple[jax.Array, jax.Array, jax.Arra
     return (masked & 1, (masked >> 1) & 1, (masked >> 2) & 1)
 
 
+def shift_bit(arr: jax.Array, bit: jax.Array, axis: int, sign: int) -> jax.Array:
+    """Roll `arr` by `sign` along `axis` only where `bit` is set.
+
+    `sign` must be a Python literal -1 or +1, never a traced value,
+    so the roll is a static shift in the graph. `bit` is a traced
+    offset bit; where it is 0 the array is unchanged.
+    """
+    assert sign in (-1, 1)
+    return jnp.where(jnp.asarray(bit).astype(bool), jnp.roll(arr, sign, axis=axis), arr)
+
+
+def to_corners(arr: jax.Array, offset: tuple) -> tuple[jax.Array, ...]:
+    """Split a grid array into the 8 corner arrays of its 2x2x2 blocks.
+
+    The array is rolled by the negative block offset on each axis,
+    only where that offset bit is set. Corner `idx`, with
+    `idx = (dx << 2) | (dy << 1) | dz`, is then the strided slice
+    `rolled[dx::2, dy::2, dz::2]` of shape `(X//2, Y//2, Z//2)`.
+    """
+    rolled = arr
+    for axis in (0, 1, 2):
+        rolled = shift_bit(rolled, offset[axis], axis, -1)
+    return tuple(rolled[dx::2, dy::2, dz::2] for dx in (0, 1) for dy in (0, 1) for dz in (0, 1))
+
+
+def from_corners(corners: tuple[jax.Array, ...], offset: tuple) -> jax.Array:
+    """Join 8 corner arrays back into one grid array and roll back.
+
+    The corners are stacked, reshaped, and transposed into grid
+    order, then rolled by the positive block offset on each axis,
+    only where that offset bit is set. This is the inverse of
+    `to_corners` and uses no scatters.
+    """
+    size_x, size_y, size_z = (int(size) for size in corners[0].shape)
+    stacked = jnp.stack(corners, axis=-1).reshape(size_x, size_y, size_z, 2, 2, 2)
+    joined = stacked.transpose(0, 3, 1, 4, 2, 5).reshape(size_x * 2, size_y * 2, size_z * 2)
+    rolled = joined
+    for axis in (0, 1, 2):
+        rolled = shift_bit(rolled, offset[axis], axis, +1)
+    return rolled
+
+
 def initial_cells(config: Config, chem: Chemistry) -> Cells:
     """Build starting cells: air interior inside a bedrock shell.
 
