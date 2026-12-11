@@ -1,14 +1,15 @@
 """Compact facing patch encoder for bodies (ADR 0012, slice 7).
 
 This module is layer 5. It imports layers 1 to 4 and `bodies` and
-`actions` from its own layer, and it never names a material. One
-normalized property grid is built per step. Each living body then
-reads one forward-shifted 9 by 9 by 9 patch from a once-padded grid.
-The patch rotates into the facing frame (forward, up, right). The
-body cell sits at patch index (2, 4, 4), because the slice center
-shifts two cells forward. The output holds 27 near cells at full
-detail and 27 far cells pooled by 3 by 3 by 3 means, plus a
-16-value scalar vector. Dead bodies read all zeros.
+`actions` from its own layer, and it never names a material. Native
+fields pad once per step. Each living body then slices one
+forward-shifted 9 by 9 by 9 patch and builds only that patch. The
+patch rotates into the facing frame (forward, up, right). The body
+cell sits at patch index (2, 4, 4), because the slice center shifts
+two cells forward. The output holds 27 near cells at full detail
+and 27 far cells pooled by 3 by 3 by 3 means, plus a 16-value scalar
+vector. Dead bodies read all zeros. `build_property_grid` remains
+the reference grid builder.
 """
 
 import jax
