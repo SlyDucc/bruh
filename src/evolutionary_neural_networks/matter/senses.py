@@ -8,8 +8,7 @@ patch rotates into the facing frame (forward, up, right). The body
 cell sits at patch index (2, 4, 4), because the slice center shifts
 two cells forward. The output holds 27 near cells at full detail
 and 27 far cells pooled by 3 by 3 by 3 means, plus a 16-value scalar
-vector. Dead bodies read all zeros. `build_property_grid` remains
-the reference grid builder.
+vector. Dead bodies read all zeros. `build_property_grid` stays as reference.
 """
 
 import jax
