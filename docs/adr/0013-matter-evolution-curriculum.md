@@ -53,7 +53,7 @@ Each stage opens only after its world physics gates pass.
 | 1. Forage | Seeded ecosystem world (`scenarios/ecosystem.py`) | Unclipped non-toxic food energy eaten plus small survival term | `RandomAgent`, scripted `ReactiveForager` | Evolved food `>= 3x` random on held-out seeds, and `learning_off` knockout scores lower |
 | 2. Forage under change | Ecosystem or open floor with mid-life valence shift or held-out material | Post-shift non-toxic food energy eaten | `RandomAgent`, `FixedForager`, `AdaptiveForager` | Post-shift food `>= 1.5x` `learning_off` knockout on the same genome, and `>= 3x` random |
 | 3. Tool and terrain use | Dammed water and dry soil terrace (Slice 8 Depth task) or heat-reaction chain | Non-toxic food energy eaten | `ReactiveForager`, `WaitNearWater`, `ChainAgent` | Evolved food `>= 1.3x` both `ReactiveForager` and `WaitNearWater` with a verified multi-step chain, and plastic beats `learning_off` |
-| 4. Building | Rain, cold, or flood world (after Slice 9 `support.py` and persistent worlds) | Food energy eaten and survival | Same evolved genome with `place` disabled, scripted builder | Evolved agents achieve `>= 1.5x` food or survival over the no-`place` ablation, and plastic beats `learning_off` |
+| 4. Building | Rain, cold, or flood world (after Slice 9 `support.py` and persistent worlds), or step-up ledge (`scenarios/step_up.py`) | Food energy eaten and survival | Same evolved genome with `place` disabled, scripted builder | Evolved agents achieve `>= 1.5x` food or survival over the no-`place` ablation, and plastic beats `learning_off` |
 | 5. Cooperation | Heavy matter (`mass > push_strength`), animals, and shared building (after Slice 10) | Group food energy eaten per agent | Same evolved genome evaluated solo, scripted pair | Pair or group food per agent `>= 1.5x` solo evaluation, and plastic beats `learning_off` |
 | 6. Communication | Stage 5 tasks with asymmetric local cues (after Slice 10) | Group food energy eaten per agent | Same evolved group with `signal` muted (oracle-against-mute) | Active `signal` group food `>= 1.5x` muted group, and plastic beats `learning_off` |
 
@@ -62,6 +62,17 @@ Each stage opens only after its world physics gates pass.
 - **Fitness:** `food_energy_eaten + 0.05 * alive_steps`, where `food_energy_eaten` is the sum of unclipped non-toxic eating energy over the episode. Using unclipped eating energy avoids the `max_energy` ceiling hiding extra food eaten while full.
 - **Role of the Stage 1 knockout:** Stage 1 environments vary across seeds (different layouts and mixes of `plant`, `seed`, `fruit`, and toxic `rot`). In-life plasticity can still help. Stage 1 logs and gates the `learning_off` knockout. Stage 2 gives the decisive mid-life shift test if stationary foraging narrows the plastic gap.
 - **Replay:** every Stage 1 run saves its best genome to disk so the viewer (`evolutionary_neural_networks.viewer.matter --genome PATH`) can replay it live.
+
+### 4. Stage 4 task redesign (step-up building)
+
+The first Stage 4 water-retention dam runs (`stage4-run1` and `stage4-run2`) showed that the `dam -> water -> soil -> seed -> plant -> fruit` chain is too slow and weak inside 500 steps. Even the scripted `DamBuilder` gained only `+20` food on width-2 worlds and lost food on width-1 worlds. Evolution cannot discover building when placing does not pay.
+
+Stage 4 therefore moves to a **step-up ledge building** task (`scenarios/step_up.py`), while the Slice 9b dam remains as a physics gate:
+
+- **Task:** food (`fruit`, `max_age = 0`) sits on top of an undiggable `rock` plateau `2` cells high (`ledge_height = 2`, rising to `3` for multi-block building). Carryable `brick` blocks sit plentifully on the near floor at least `2` cells away from the ledge, leaving a clear `1`-cell apron next to the wall.
+- **Physics:** without `place`, a body cannot climb a `2`-high rock wall (mid-air climbing is impossible and `rock` hardness exceeds `dig_strength`), so `allow_place = False` scores zero. Placing `1` brick in the apron against the wall lets the body climb straight up and reach `600+` food energy at once. At `ledge_height = 3`, climbing needs a `2`-block cantilever (held by `support_pass`) or a `3`-block staircase.
+- **Gate-first rule:** before any Stage 4 evolution starts, a scripted `StepBuilder` must beat its own `allow_place = False` ablation by at least `2x` food on `8` held-out rotated seeds. It must also beat the Stage 3 best genome on those same seeds.
+- **Rules unchanged:** fitness stays `food_eaten + 0.005 * alive_steps`, layouts rotate across all `4` cardinal sides, and evaluation runs both `allow_place = False` and `learning_off` controls.
 
 ## Alternatives considered
 
@@ -127,3 +138,18 @@ Each stage opens only after its world physics gates pass.
 - **Network growth:** active hidden neurons grew to `36.8` mean (`39` max of `64`, `0%` near cap), and active synapses grew to `79.2` mean.
 - **Verdict:** FAIL. The one-cell curriculum run also never places. The full width-2 retry did not run.
 - **Note:** Stage 4 runs after the limited-vision PR use the new senses.
+
+### Stage 4 step-up gate (`experiments/results/matter_step_up_gate.json`)
+
+- **Setup:** `8` held-out rotated seeds (`40000` to `40007`), `300` steps, `14 x 10 x 14` grid, inventory size `4`, under limited vision. The scripted `StepBuilder` ran with placing on and off. The Stage 3 best genome and the Stage 1 limited-vision best genome ran zero-shot.
+- **Height `2` scores:** `StepBuilder` food `547.5` with verified building `0.75`. The no-place ablation, both evolved genomes, and `RandomAgent` all scored `0.0` food with verified `0.00`.
+- **Height `3` scores (report only):** `StepBuilder` food `480.0` with verified building `0.75`. All other agents scored `0.0`.
+- **Verdict:** PASS. All five gate clauses hold at height `2`. The gate allowed evolution to start.
+
+### Stage 4 step-up evolution, height 2 (`experiments/results/stage4-stepup-h2/`)
+
+- **Setup:** `200` generations, `64` solo agents, `300` steps on a `14 x 10 x 14` step-up world with ledge height `2` and `14` bricks. The population warm-started half from the Stage 1 limited-vision best genome and half fresh. Runtime was `771.5` seconds on one RTX 5070 Ti Laptop GPU.
+- **Held-out scores at generation `199`:** plastic `0.0`, no-place ablation `0.0`, `learning_off` knockout `0.0`, verified building `0.00` at every evaluation. The in-run `StepBuilder` baseline scored food `292.5` with verified `0.50` on the same seeds.
+- **Diagnosis:** the best genome never picks up a brick. Its inventory stays empty on all four probe seeds. Its highest body row stays at `y = 3`. Food stayed at zero because the plateau chain never starts.
+- **Network growth:** active hidden neurons fell to about `0.1` mean by generation `199`. Survival-only fitness rewarded staying alive without moving.
+- **Verdict:** FAIL. The height `3` run did not start, per the stop rule. The task passes its scripted gate, but this warm start did not find the pickup, place, and climb chain in `200` generations.
