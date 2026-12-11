@@ -68,8 +68,8 @@ def reval_stage1(smoke: bool) -> dict:
         n_seeds = 1 if smoke else 4
         eval_keys = list(jax.random.split(jax.random.PRNGKey(999_983), n_seeds))
         eval_pairs = list(zip([s1.EVAL_SEED_BASE + i for i in range(n_seeds)], eval_keys, strict=True))
-        plastic_g = s1._single_grouped(genome, 1, agents)
-        ko_g = s1._single_grouped(learning_off(genome), 1, agents)
+        plastic_g = s1._single_grouped(genome, agents, 1)
+        ko_g = s1._single_grouped(learning_off(genome), agents, 1)
         plastic, knockout = evaluator.episode_pair_mean(brain, plastic_g, ko_g, eval_pairs)
         out[label] = {
             "genome": str(genome_path.relative_to(ROOT)),

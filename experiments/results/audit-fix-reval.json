@@ -1,0 +1,52 @@
+{
+  "smoke": false,
+  "stages": {
+    "stage1-run1": {
+      "genome": "experiments/results/stage1-run1/best_genome.npz",
+      "old_plastic_food": 126.17204284667969,
+      "old_knockout_food": 13.359476089477539,
+      "new_plastic_food": 83.75015258789062,
+      "new_knockout_food": 6.250097274780273,
+      "new_plastic_beats_knockout": true,
+      "seeds": 4,
+      "steps": 400
+    },
+    "stage1-limited-vision": {
+      "genome": "experiments/results/stage1-limited-vision/best_genome.npz",
+      "old_plastic_food": 186.48458862304688,
+      "old_knockout_food": 6.406351089477539,
+      "new_plastic_food": 183.125244140625,
+      "new_knockout_food": 9.375101089477539,
+      "new_plastic_beats_knockout": true,
+      "seeds": 4,
+      "steps": 400
+    },
+    "stage2-run1": {
+      "genome": "experiments/results/stage2-run1/best_genome.npz",
+      "old_plastic_post": 103.12508392333984,
+      "old_knockout_post": 11.250027656555176,
+      "new_plastic_post": 75.00007629394531,
+      "new_knockout_post": 13.125038146972656,
+      "new_plastic_pre": 159.37510681152344,
+      "new_knockout_pre": 99.37510681152344,
+      "new_plastic_beats_knockout": true,
+      "seeds": 8,
+      "steps": 400
+    },
+    "stage3-run1": {
+      "genome": "experiments/results/stage3-run1/best_genome.npz",
+      "old_plastic_food": 247.5001220703125,
+      "old_knockout_food": 10.000141143798828,
+      "old_chain_frac": 1.0,
+      "new_plastic_food": 92.5001220703125,
+      "new_knockout_food": 10.00010871887207,
+      "new_plastic_chain_frac": 0.75,
+      "new_knockout_chain_frac": 0.75,
+      "new_plastic_beats_knockout": true,
+      "seeds": 8,
+      "steps": 500
+    }
+  },
+  "elapsed_s": 78.1,
+  "lost_plastic_gt_knockout": []
+}
