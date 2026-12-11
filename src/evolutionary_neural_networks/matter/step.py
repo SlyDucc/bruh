@@ -77,7 +77,8 @@ def run_tick(
     int32 scalar. Pass `idx` in this tick receives the key folded
     from `key` with `tick * 16 + idx`. When `rates` is given, a
     pass with rate above 1 runs only when the tick is a multiple
-    of its rate.
+    of its rate, and then receives phase `(sched // rate) % 8` so
+    it visits every phase over its run ticks.
     """
     if rates is not None:
         assert len(rates) == len(passes)
@@ -91,9 +92,10 @@ def run_tick(
             cells = pass_fn(cells, chem, key_i, phase)
         else:
             rate = rates[idx]
+            pass_phase = (sched_arr // rate) % 8
             cells = jax.lax.cond(
                 (sched_arr % rate) == 0,
-                lambda c, fn=pass_fn, k=key_i: fn(c, chem, k, phase),
+                lambda c, fn=pass_fn, k=key_i, ph=pass_phase: fn(c, chem, k, ph),
                 lambda c: c,
                 cells,
             )
