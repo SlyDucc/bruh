@@ -200,3 +200,86 @@ def test_scalar_fill_frac_and_top_slot_carried(chem: Chemistry) -> None:
         ]
     )
     np.testing.assert_allclose(np.asarray(scalar[0, 9:15]), expected, atol=1e-5)
+
+
+def _reference_rotate(patch, facing):
+    """Frozen copy of the pre-perf-2 patch rotation."""
+    rot1 = patch.transpose(2, 1, 0, 3)[:, :, ::-1, :]
+    rot2 = patch[::-1, :, ::-1, :]
+    rot3 = patch.transpose(2, 1, 0, 3)[::-1, :, :, :]
+    rot = jnp.where(facing == 0, patch, jnp.where(facing == 1, rot1, jnp.where(facing == 2, rot2, rot3)))
+    return rot.at[2, 4, 4, 9].set(jnp.float32(0.0))
+
+
+def _reference_sense_all(cells, bodies, chem, cfg):
+    """Frozen pre-perf-2 sense_all: property grid, slice, rotate, pool."""
+    from evolutionary_neural_networks.matter.actions import FWD
+    from evolutionary_neural_networks.matter.senses import (
+        HALO,
+        PATCH_SIZE,
+        SPATIAL_CHANNELS,
+        _scalar_vector,
+        build_property_grid,
+    )
+
+    padded = build_property_grid(cells, bodies, chem)
+    agent = (
+        bodies.pos,
+        bodies.facing,
+        bodies.energy,
+        bodies.health,
+        bodies.body_temp,
+        bodies.grounded,
+        bodies.inv_mat,
+        bodies.inv_temp,
+        bodies.inv_has,
+        bodies.alive,
+    )
+
+    def one(body):
+        pos, facing = body[0], body[1]
+        forward = FWD[facing]
+        cx, cy, cz = pos[0] + 2 * forward[0], pos[1], pos[2] + 2 * forward[1]
+        start = (cx + HALO - 4, cy + HALO - 4, cz + HALO - 4, 0)
+        patch = jax.lax.dynamic_slice(padded, start, (PATCH_SIZE, PATCH_SIZE, PATCH_SIZE, SPATIAL_CHANNELS))
+        rot = _reference_rotate(patch, facing)
+        near = rot[1:4, 3:6, 3:6, :].reshape(27, SPATIAL_CHANNELS)
+        far = rot.reshape(3, 3, 3, 3, 3, 3, SPATIAL_CHANNELS).mean(axis=(1, 3, 5)).reshape(27, SPATIAL_CHANNELS)
+        spatial = jnp.concatenate([near, far], axis=0)
+        scalar = _scalar_vector(body, chem, cfg)
+        aim = rot[3, 4, 4, :]
+        alive = body[9]
+        spatial = jnp.where(alive, spatial, jnp.zeros_like(spatial))
+        scalar = jnp.where(alive, scalar, jnp.zeros((16,), dtype=jnp.float32))
+        aim = jnp.where(alive, aim, jnp.zeros((SPATIAL_CHANNELS,), dtype=jnp.float32))
+        return spatial, scalar, aim
+
+    return jax.vmap(one)(agent)
+
+
+def test_slice_first_matches_reference(chem: Chemistry) -> None:
+    """Slice-first sense_all matches the frozen grid reference within 1e-5."""
+    rng = np.random.default_rng(1234)
+    grid = Config(16, 12, 16)
+    cells = initial_cells(grid, chem)
+    material = rng.integers(0, len(chem.names), size=cells.material.shape).astype(np.uint8)
+    half = cells.odor.shape
+    cells = cells.replace(
+        material=jnp.asarray(material),
+        temp=jnp.asarray(rng.normal(20.0, 15.0, cells.temp.shape), jnp.bfloat16),
+        light=jnp.asarray(rng.random(cells.light.shape), jnp.bfloat16),
+        odor=jnp.asarray(rng.normal(0.0, 2.0, half), jnp.bfloat16),
+        sound=jnp.asarray(rng.normal(0.0, 2.0, half), jnp.bfloat16),
+    )
+    positions = [(1, 1, 1), (14, 10, 14), (1, 10, 8), (14, 1, 3), (8, 6, 8), (2, 2, 13), (13, 9, 2), (7, 3, 7)]
+    bodies = _bodies(
+        positions,
+        facing=[0, 1, 2, 3, 0, 2, 1, 3],
+        alive=[True, True, True, True, True, True, True, False],
+        inv=[None, (3, 25.0, True)] + [None] * 6,
+    )
+    got = sense_all(cells, bodies, chem, CFG)
+    want = _reference_sense_all(cells, bodies, chem, CFG)
+    for got_part, want_part in zip(got, want, strict=True):
+        np.testing.assert_allclose(np.asarray(got_part), np.asarray(want_part), atol=1e-5)
+    np.testing.assert_array_equal(np.asarray(got[0][-1]), np.zeros_like(np.asarray(got[0][-1])))

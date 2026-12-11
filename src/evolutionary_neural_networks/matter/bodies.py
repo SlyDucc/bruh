@@ -89,18 +89,12 @@ def occupancy_mask(bodies: Bodies, shape: tuple[int, int, int]) -> jax.Array:
     """Return a `(X, Y, Z)` mask of cells with a living body.
 
     Dead bodies mark nothing, because the mask takes the maximum
-    with each body's alive flag.
+    with each body's alive flag. One vectorized scatter replaces
+    the per-body loop; duplicate positions keep the max, exactly
+    as sequential updates did.
     """
-    count = int(bodies.pos.shape[0])
-
-    def add_one(idx: jax.Array, carry) -> tuple[jax.Array, Bodies]:
-        mask, current = carry
-        pos = current.pos[idx]
-        return mask.at[pos[0], pos[1], pos[2]].max(current.alive[idx]), current
-
-    init = (jnp.zeros(shape, dtype=jnp.bool_), bodies)
-    mask, _ = jax.lax.fori_loop(0, count, add_one, init)
-    return mask
+    pos = bodies.pos
+    return jnp.zeros(shape, dtype=jnp.bool_).at[pos[:, 0], pos[:, 1], pos[:, 2]].max(bodies.alive)
 
 
 def _other_at(pos: jax.Array, targets: jax.Array, bodies: Bodies) -> jax.Array:
