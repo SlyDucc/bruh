@@ -6,6 +6,7 @@ a 16 by 16 by 16 grid, so every rotated patch stays inside the
 interior and holds the same cells.
 """
 
+import math
 import time
 from pathlib import Path
 
@@ -216,27 +217,93 @@ def _reference_rotate(patch, facing):
 
 
 def _reference_los_tables():
-    """Spec-formula LOS, FOV, and touch tables built independently here."""
-    import math
+    """Exact rational segment-plane LOS tables, built independently here.
 
-    los = np.full((729, 5), 202, dtype=np.int32)
+    For each patch cell, the center-to-center segment from the eye at
+    (2, 4, 4) is walked with fractions.Fraction plane-crossing times.
+    Sub-interval midpoints give the interior voxels whose open interior
+    the segment traverses. An instant crossing exactly two planes gives
+    one edge gate (the two flanking voxels). An instant crossing all
+    three planes gives one vertex gate (the six two-step paths through
+    the surrounding 2 by 2 by 2 cube). Unused slots pad with flat 202,
+    the eye cell, which always reads see-through.
+    """
+    from fractions import Fraction
+    from itertools import permutations
+
+    eye = (2, 4, 4)
+    center = (Fraction(5, 2), Fraction(9, 2), Fraction(9, 2))
+    interior = np.full((729, 12), 202, dtype=np.int32)
+    edge_gates = np.full((729, 4, 2), 202, dtype=np.int32)
+    vtx_gates = np.full((729, 4, 6, 2), 202, dtype=np.int32)
+
+    def flat(cell):
+        return cell[0] * 81 + cell[1] * 9 + cell[2]
+
     for f in range(9):
         for u in range(9):
             for r in range(9):
-                delta = (f - 2, u - 4, r - 4)
-                steps = max(abs(d) for d in delta)
-                for k in range(1, steps):
-                    cell = tuple(
-                        (2, 4, 4)[c]
-                        + (int(math.copysign(math.floor(abs(delta[c]) * k / steps + 0.5), delta[c])) if delta[c] else 0)
-                        for c in range(3)
-                    )
-                    los[f * 81 + u * 9 + r, k - 1] = cell[0] * 81 + cell[1] * 9 + cell[2]
+                delta = (f - eye[0], u - eye[1], r - eye[2])
+                if delta == (0, 0, 0):
+                    continue
+                crossings = {}
+                for axis in range(3):
+                    if delta[axis] == 0:
+                        continue
+                    lo = min(center[axis], center[axis] + delta[axis])
+                    hi = max(center[axis], center[axis] + delta[axis])
+                    plane = math.floor(lo) + 1
+                    while plane < hi:
+                        t = (Fraction(plane) - center[axis]) / delta[axis]
+                        crossings.setdefault(t, set()).add(axis)
+                        plane += 1
+                events = sorted(crossings)
+                bounds = [Fraction(0), *events, Fraction(1)]
+                voxels = []
+                for i in range(len(bounds) - 1):
+                    mid = (bounds[i] + bounds[i + 1]) / 2
+                    voxels.append(tuple(math.floor(center[c] + delta[c] * mid) for c in range(3)))
+                idx = flat((f, u, r))
+                mids = []
+                for voxel in voxels[1:-1]:
+                    if voxel not in mids:
+                        mids.append(voxel)
+                assert len(mids) <= 12
+                for j, voxel in enumerate(mids):
+                    interior[idx, j] = flat(voxel)
+                edge_idx = 0
+                vtx_idx = 0
+                for i, t in enumerate(events):
+                    pre, post = voxels[i], voxels[i + 1]
+                    axes = sorted(crossings[t])
+                    if len(axes) == 2:
+                        flanks = []
+                        for a_val in (pre[axes[0]], post[axes[0]]):
+                            for b_val in (pre[axes[1]], post[axes[1]]):
+                                cell = list(pre)
+                                cell[axes[0]] = a_val
+                                cell[axes[1]] = b_val
+                                cell = tuple(cell)
+                                if cell not in (pre, post):
+                                    flanks.append(cell)
+                        assert len(flanks) == 2 and edge_idx < 4
+                        edge_gates[idx, edge_idx] = [flat(flanks[0]), flat(flanks[1])]
+                        edge_idx += 1
+                    elif len(axes) == 3:
+                        assert vtx_idx < 4
+                        for j, perm in enumerate(permutations(range(3))):
+                            p1 = list(pre)
+                            p1[perm[0]] = post[perm[0]]
+                            p2 = list(p1)
+                            p2[perm[1]] = post[perm[1]]
+                            vtx_gates[idx, vtx_idx, j] = [flat(tuple(p1)), flat(tuple(p2))]
+                        vtx_idx += 1
     fov = np.broadcast_to(np.arange(9)[:, None, None] >= 2, (9, 9, 9)).copy()
     touch = np.zeros((9, 9, 9), dtype=bool)
     for cell in ((2, 4, 4), (3, 4, 4), (1, 4, 4), (2, 5, 4), (2, 3, 4), (2, 4, 5), (2, 4, 3)):
         touch[cell] = True
-    return jnp.asarray(los), jnp.asarray(fov), jnp.asarray(touch)
+    tables = (interior, edge_gates, vtx_gates, fov, touch)
+    return tuple(jnp.asarray(table) for table in tables)
 
 
 def _reference_sense_all(cells, bodies, chem, cfg):
@@ -264,6 +331,8 @@ def _reference_sense_all(cells, bodies, chem, cfg):
         bodies.alive,
     )
 
+    interior_idx, edge_idx, vtx_idx, fov_mask, touch_mask = _reference_los_tables()
+
     def one(body):
         pos, facing = body[0], body[1]
         forward = FWD[facing]
@@ -271,7 +340,6 @@ def _reference_sense_all(cells, bodies, chem, cfg):
         start = (cx + HALO - 4, cy + HALO - 4, cz + HALO - 4, 0)
         patch = jax.lax.dynamic_slice(padded, start, (PATCH_SIZE, PATCH_SIZE, PATCH_SIZE, SPATIAL_CHANNELS))
         rot = _reference_rotate(patch, facing)
-        los_idx, fov_mask, touch_mask = _reference_los_tables()
         mat_padded = jnp.pad(cells.material, HALO)
         mat_patch = jax.lax.dynamic_slice(mat_padded, start[:3], (PATCH_SIZE,) * 3)[..., None].astype(jnp.int32)
         rot_mat = _reference_rotate(mat_patch, facing)[..., 0]
@@ -279,7 +347,10 @@ def _reference_sense_all(cells, bodies, chem, cfg):
         valid_patch = jax.lax.dynamic_slice(valid_padded, start[:3], (PATCH_SIZE,) * 3)
         rot_valid = _reference_rotate(valid_patch[..., None].astype(jnp.float32), facing)[..., 0] > 0.5
         see_flat = (chem.transparency[rot_mat] > 0.25).reshape(729).at[202].set(True)
-        vis = jnp.all(see_flat[los_idx], axis=-1).reshape(9, 9, 9) & fov_mask
+        vis_int = jnp.all(see_flat[interior_idx], axis=-1)
+        vis_edge = jnp.all(jnp.any(see_flat[edge_idx], axis=-1), axis=-1)
+        vis_vtx = jnp.all(jnp.any(jnp.all(see_flat[vtx_idx], axis=-1), axis=-1), axis=-1)
+        vis = (vis_int & vis_edge & vis_vtx).reshape(9, 9, 9) & fov_mask
         touch_or = vis | touch_mask
         ones = jnp.ones((9, 9, 9), dtype=jnp.bool_)
         ch_mask = jnp.stack([vis, vis, vis, vis, vis, touch_or, vis, ones, ones, touch_or], axis=-1)
@@ -347,7 +418,12 @@ def _lv_sense(chem, edits, bodies=None, chem_override=None):
 
 
 def test_limited_vision_wall_occludes_fruit(chem: Chemistry) -> None:
-    """A rock between eye and fruit hides the fruit's visual channels only."""
+    """A rock between eye and fruit hides visual channels only.
+
+    Odor and sound set behind the rock pass through unchanged, a
+    second body behind the rock loses presence, and the same body
+    behind glass keeps it.
+    """
     rock_wall = {(10, 3, 8): "rock", (11, 3, 8): "fruit"}
     absent = _lv_sense(chem, {(10, 3, 8): "rock"})
     occluded = _lv_sense(chem, rock_wall)
@@ -356,9 +432,128 @@ def test_limited_vision_wall_occludes_fruit(chem: Chemistry) -> None:
         np.testing.assert_allclose(
             np.asarray(occluded[0][0, far_idx, ch]), np.asarray(absent[0][0, far_idx, ch]), atol=1e-6
         )
-    assert float(np.asarray(occluded[0][0, far_idx, 7])) != float(np.asarray(absent[0][0, far_idx, 7])) or True
     glass_wall = _lv_sense(chem, {(10, 3, 8): "glass", (11, 3, 8): "fruit"})
     assert float(np.asarray(glass_wall[0][0, far_idx, 0])) != float(np.asarray(absent[0][0, far_idx, 0]))
+
+    def with_signals(edits, bodies):
+        """Sense with real odor and sound set in the coarse cell behind the wall."""
+        cells = _lv_world(chem, edits)
+        cells = cells.replace(
+            odor=cells.odor.at[5, 1, 4].set(jnp.bfloat16(3.0)),
+            sound=cells.sound.at[5, 1, 4].set(jnp.bfloat16(3.0)),
+        )
+        return np.asarray(sense_all(cells, bodies, chem, CFG)[0][0])
+
+    one_body = _bodies([(8, 3, 8)], facing=[0])
+    rock_sig = with_signals({(10, 3, 8): "rock", (11, 3, 8): "fruit"}, one_body)
+    open_sig = with_signals({(11, 3, 8): "fruit"}, one_body)
+    for ch in (7, 8):
+        assert float(rock_sig[far_idx, ch]) != 0.0
+        np.testing.assert_allclose(rock_sig[far_idx, ch], open_sig[far_idx, ch], atol=1e-6)
+    two_bodies = _bodies([(8, 3, 8), (11, 3, 8)], facing=[0, 0])
+    rock_pres = with_signals({(10, 3, 8): "rock"}, two_bodies)
+    glass_pres = with_signals({(10, 3, 8): "glass"}, two_bodies)
+    assert float(rock_pres[far_idx, 9]) == 0.0
+    assert float(glass_pres[far_idx, 9]) != 0.0
+
+
+def test_los_blocks_straight_ahead_blocker(chem: Chemistry) -> None:
+    """Rock at delta (1,0,0) occludes the fruit at delta (2,1,0)."""
+    far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding rock and fruit cells
+    rock_only = _lv_sense(chem, {(9, 3, 8): "rock"})
+    blocked = _lv_sense(chem, {(9, 3, 8): "rock", (10, 4, 8): "fruit"})
+    for ch in (0, 1, 2, 3, 4, 6):
+        np.testing.assert_allclose(
+            np.asarray(blocked[0][0, far_idx, ch]), np.asarray(rock_only[0][0, far_idx, ch]), atol=1e-6
+        )
+    visible = _lv_sense(chem, {(10, 4, 8): "fruit"})
+    air_only = _lv_sense(chem, {})
+    assert float(np.asarray(visible[0][0, far_idx, 0])) != float(np.asarray(air_only[0][0, far_idx, 0]))
+
+
+def test_los_blocks_corner_seam_leak(chem: Chemistry) -> None:
+    """Diagonal rock pair seals the corner seam; a baffle wall hides all behind it."""
+    far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding rocks and fruit cells
+    pair = {(9, 4, 8): "rock", (9, 3, 9): "rock"}
+    pair_only = _lv_sense(chem, pair)
+    sealed = _lv_sense(chem, {**pair, (10, 4, 9): "fruit"})
+    for ch in (0, 1, 2, 3, 4, 6):
+        np.testing.assert_allclose(
+            np.asarray(sealed[0][0, far_idx, ch]), np.asarray(pair_only[0][0, far_idx, ch]), atol=1e-6
+        )
+    single_only = _lv_sense(chem, {(9, 4, 8): "rock"})
+    single_open = _lv_sense(chem, {(9, 4, 8): "rock", (10, 4, 9): "fruit"})
+    assert float(np.asarray(single_open[0][0, far_idx, 0])) != float(np.asarray(single_only[0][0, far_idx, 0]))
+    wall = {(9, y, z): "rock" for y in range(2, 7) for z in range(4, 13)}
+    fruits = {
+        (10, 3, 8): "fruit",
+        (10, 4, 8): "fruit",
+        (10, 4, 9): "fruit",
+        (10, 2, 9): "fruit",
+        (11, 3, 8): "fruit",
+        (11, 5, 10): "fruit",
+        (11, 2, 6): "fruit",
+        (12, 4, 11): "fruit",
+    }
+    wall_only = np.asarray(_lv_sense(chem, wall)[0][0])
+    wall_fruit = np.asarray(_lv_sense(chem, {**wall, **fruits})[0][0])
+    np.testing.assert_array_equal(wall_fruit, wall_only)
+
+
+def _los_probe_scenes(chem: Chemistry, delta, blocker):
+    """Probe one patch cell's LOS in forward and reversed scenes via light.
+
+    Forward scene: observer at the origin facing +x, light only at the
+    target cell. Reversed scene: observer at the target cell facing
+    back (-x), light only at the origin cell. The single rock blocker
+    sits at the same world cell in both scenes. Returns the pair of
+    visibility booleans read from the light channel (near cells read
+    directly; far cells read the pooled block, which is nonzero only
+    when the one lit cell is visible).
+    """
+    origin = (7, 7, 7)
+    target = tuple(origin[c] + delta[c] for c in range(3))
+    edits = {}
+    if blocker is not None:
+        edits[tuple(origin[c] + blocker[c] for c in range(3))] = "rock"
+    base = _cells(chem, edits, size=16)
+
+    def visible(observer, facing, lit, patch_cell):
+        cells = base.replace(light=base.light.at[lit].set(jnp.bfloat16(1.0)))
+        spatial = np.asarray(sense_all(cells, _bodies([observer], facing=[facing]), chem, CFG)[0][0])
+        f, u, r = patch_cell
+        if 1 <= f <= 3 and 3 <= u <= 5 and 3 <= r <= 5:
+            return float(spatial[(f - 1) * 9 + (u - 3) * 3 + (r - 3), 6]) != 0.0
+        block = 27 + (f // 3) * 9 + (u // 3) * 3 + (r // 3)
+        return float(spatial[block, 6]) != 0.0
+
+    forward = visible(origin, 0, target, (2 + delta[0], 4 + delta[1], 4 + delta[2]))
+    reversed_seen = visible(target, 2, origin, (2 + delta[0], 4 - delta[1], 4 + delta[2]))
+    return forward, reversed_seen
+
+
+def test_los_sees_floor_ahead_and_is_reversal_symmetric(chem: Chemistry) -> None:
+    """Floor ahead stays visible over the stance cell; LOS reverses exactly."""
+    on_floor = _lv_sense(chem, {})
+    no_floor = _lv_sense(chem, {(9, 2, 8): "air", (9, 2, 9): "air", (9, 2, 7): "air"})
+    for idx in (19, 20, 18):
+        assert float(np.asarray(on_floor[0][0, idx, 0])) != float(np.asarray(no_floor[0][0, idx, 0]))
+    mismatches = []
+    for df in range(-2, 7):
+        for du in range(-4, 5):
+            for dr in range(-4, 5):
+                delta = (df, du, dr)
+                steps = max(abs(d) for d in delta)
+                blocker = None
+                if steps > 1:
+                    blocker = tuple(
+                        int(math.copysign(math.floor(abs(delta[c]) / steps + 0.5), delta[c])) if delta[c] else 0
+                        for c in range(3)
+                    )
+                forward, reversed_seen = _los_probe_scenes(chem, delta, blocker)
+                if forward != reversed_seen:
+                    mismatches.append((delta, blocker))
+    assert mismatches == []
 
 
 def test_limited_vision_transparency_threshold_reads_chem(chem: Chemistry) -> None:
