@@ -420,3 +420,35 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry) -> None:
         after = np.sort(np.array(getattr(eager, field), dtype=np.float32).ravel())
         np.testing.assert_array_equal(after, before)
         np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))
+
+
+def test_move_pass_matches_perf3_golden(chem: Chemistry) -> None:
+    """Packed-payload move matches the git-pinned pre-perf-3 snapshot exactly."""
+    rng = np.random.default_rng(42)
+    cells = initial_cells(Config(8, 8, 8), chem)
+    pick = [
+        chem.names.index(n) for n in ("soil", "clay", "sand", "wood", "water", "air", "brick", "seed", "glass", "rock")
+    ]
+    material = np.array(cells.material)
+    material[1:-1, 1:3, 1:-1] = rng.choice(pick, size=material[1:-1, 1:3, 1:-1].shape).astype(np.uint8)
+    material[2:6, 3:5, 2:6] = rng.choice(pick, size=(4, 2, 4)).astype(np.uint8)
+    material[3, 5, 3] = chem.names.index("fire")
+    cells = cells.replace(
+        material=jnp.asarray(material, jnp.uint8),
+        temp=jnp.asarray(rng.normal(20.0, 30.0, (8, 8, 8)), jnp.bfloat16),
+        charge=jnp.asarray(rng.integers(-5, 5, (8, 8, 8)), jnp.int8),
+        burn=jnp.asarray(rng.integers(0, 4, (8, 8, 8)), jnp.uint8),
+        age=jnp.asarray(rng.integers(0, 9, (8, 8, 8)), jnp.uint8),
+    )
+    golden = np.load(Path(__file__).parent / "golden_perf3_move.npz")
+    run = jax.jit(lambda c, k, ph: move_pass(c, chem, k, ph))
+    keys = jax.random.split(jax.random.PRNGKey(123), 16)
+    for t in range(16):
+        cells = run(cells, keys[t], t)
+        jax.block_until_ready(cells.material)
+        for field in ("material", "temp", "charge", "burn", "age"):
+            want = golden[field][t]
+            got = np.asarray(getattr(cells, field))
+            if want.dtype.kind == "V":
+                got, want = got.view(np.uint16), want.view(np.uint16)
+            np.testing.assert_array_equal(got, want)
