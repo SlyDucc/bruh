@@ -396,6 +396,21 @@ def _state(base: str, version: int) -> tuple[int, str | None]:
         return r.status, r.headers.get("X-Version")
 
 
+def _published_version(base: str, since: int) -> int:
+    """Wait until /api/state publishes a version newer than ``since``."""
+    found: dict[str, int] = {}
+
+    def check() -> bool:
+        status, header = _state(base, since)
+        if status != 200 or header is None:
+            return False
+        found["v"] = int(header)
+        return since < 0 or found["v"] > since
+
+    _wait_until(check, timeout=10.0, what=f"snapshot version > {since}")
+    return found["v"]
+
+
 def test_paused_undo_publishes_new_state_version(sandbox_server) -> None:
     """Paused edit, then undo: /api/state must publish a new version (mail 241).
 
@@ -411,9 +426,7 @@ def test_paused_undo_publishes_new_state_version(sandbox_server) -> None:
     soil_id = names.index("soil")
     air_id = names.index("air") if "air" in names else int(np.argmax(info["palette"]["empty"]))
 
-    status, header = _state(base, -1)
-    assert status == 200 and header is not None
-    v0 = int(header)
+    v0 = _published_version(base, -1)
 
     status, _ = _post_control(
         base,
@@ -421,14 +434,14 @@ def test_paused_undo_publishes_new_state_version(sandbox_server) -> None:
     )
     assert status == 200
     _wait_material(base, 2, 5, 2, soil_id)
-    status, header = _state(base, v0)
-    assert status == 200 and header is not None
-    v1 = int(header)
+    v1 = _published_version(base, v0)
     assert v1 > v0
 
     status, _ = _post_control(base, {"action": "undo"})
     assert status == 200
     _wait_material(base, 2, 5, 2, air_id)
+    v2 = _published_version(base, v1)
+    assert v2 > v1
     status, header = _state(base, v1)
     assert status == 200, "undo while paused must publish a fresh snapshot, not 204"
     assert header is not None and int(header) > v1
