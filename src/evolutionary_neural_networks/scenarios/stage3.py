@@ -162,9 +162,9 @@ def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
         edible0, seedplant0, plant0 = counts(state.cells.material)
         false = jnp.zeros((), jnp.bool_)
 
-        def scan_body(carry, _offset):
+        def scan_body(carry, offset):
             cur, food, alive, dug, water, growth, placed, sprouted, prev_ed, prev_sp, prev_pl, prev_inv = carry
-            next_state, metrics = step_world(cur, genomes, chem, brain, cfg)
+            next_state, metrics = step_world(cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks)
             row = next_state.cells.material[:, 3, :]
             # Passive powder flow turns berm clay to soil next to water within
             # ticks; only a non-clay, non-soil berm cell counts as dug out.

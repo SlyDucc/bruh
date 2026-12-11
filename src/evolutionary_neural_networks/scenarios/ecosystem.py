@@ -208,8 +208,21 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
             and any((x + dx, z + dz) in wood_set for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
             and interior(x, surface_y(x, z), z)
         ]
+    # Prefer fire spots with a same-height wood neighbor to ground the
+    # overhang post (brief 181); fall back to all spots when none qualify.
+    grounded_spots = [
+        (x, z)
+        for x, z in fire_spots
+        if any(
+            (x + dx, z + dz) in wood_set and surface_y(x + dx, z + dz) == surface_y(x, z)
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
+        )
+    ]
+    if grounded_spots:
+        fire_spots = grounded_spots
     fire_cells = _pick(rng, fire_spots, 2 if interior_cols >= 200 else 1)
     fire_burn = min(int(np.asarray(chem.burn_ticks)[ids["fire"]]), 255)
+    cluster_set = set(wood_set)
     for x, z in fire_cells:
         y = surface_y(x, z)
         material[x, y, z] = ids["fire"]
@@ -218,6 +231,19 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
         if interior(x, y + 1, z):
             material[x, y + 1, z] = ids["wood"]
             wood_set.add((x, z))
+            # Ground the overhang on a post atop one adjacent cluster column
+            # at the same surface height, so the support pass keeps it.
+            posts = [
+                (x + dx, z + dz)
+                for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                if (x + dx, z + dz) in cluster_set
+                and surface_y(x + dx, z + dz) == y
+                and interior(x + dx, y + 1, z + dz)
+                and material[x + dx, y + 1, z + dz] == ids["air"]
+            ]
+            if posts:
+                wx, wz = posts[0]
+                material[wx, y + 1, wz] = ids["wood"]
     oil_placed = 0
     for x, z in fire_cells:
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):

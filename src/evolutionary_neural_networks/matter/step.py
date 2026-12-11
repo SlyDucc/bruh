@@ -69,6 +69,7 @@ def run_tick(
     tick: int | jax.Array,
     passes: tuple[Pass, ...] = DEFAULT_PASSES,
     rates: tuple[int, ...] | None = None,
+    rate_tick: int | jax.Array | None = None,
 ) -> Cells:
     """Run one physics tick and return the new cells.
 
@@ -82,6 +83,7 @@ def run_tick(
         assert len(rates) == len(passes)
         assert all(rate >= 1 for rate in rates)
     tick_arr = jnp.asarray(tick, jnp.int32)
+    sched_arr = tick_arr if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
     phase = tick_arr % 8
     for idx, pass_fn in enumerate(passes):
         key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
@@ -90,7 +92,7 @@ def run_tick(
         else:
             rate = rates[idx]
             cells = jax.lax.cond(
-                (tick_arr % rate) == 0,
+                (sched_arr % rate) == 0,
                 lambda c, fn=pass_fn, k=key_i: fn(c, chem, k, phase),
                 lambda c: c,
                 cells,
@@ -111,6 +113,7 @@ def run_ticks(
     n_ticks: int | jax.Array,
     passes: tuple[Pass, ...] = DEFAULT_PASSES,
     rates: tuple[int, ...] | None = None,
+    rate_tick: int | jax.Array | None = None,
 ) -> Cells:
     """Run `n_ticks` physics ticks from `start_tick` and return the cells.
 
@@ -126,7 +129,8 @@ def run_ticks(
         if isinstance(n_ticks, jax.core.Tracer):
 
             def body(index: jax.Array, carry: Cells) -> Cells:
-                return run_tick(carry, chem, key, start_arr + index, passes, rates)
+                sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + index
+                return run_tick(carry, chem, key, start_arr + index, passes, rates, rate_tick=sched)
 
             return jax.lax.fori_loop(
                 jnp.asarray(0, jnp.int32),
@@ -136,10 +140,12 @@ def run_ticks(
             )
 
         def scan_body(carry: Cells, offset: jax.Array) -> tuple[Cells, None]:
-            return run_tick(carry, chem, key, start_arr + offset, passes, rates), None
+            sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + offset
+            return run_tick(carry, chem, key, start_arr + offset, passes, rates, rate_tick=sched), None
 
         out, _ = jax.lax.scan(scan_body, cells, jnp.arange(n_ticks, dtype=jnp.int32), unroll=1)
         return out
     for step_index in range(int(n_ticks)):  # type: ignore[arg-type]
-        cells = run_tick(cells, chem, key, start_arr + step_index, passes, rates)
+        sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + step_index
+        cells = run_tick(cells, chem, key, start_arr + step_index, passes, rates, rate_tick=sched)
     return cells

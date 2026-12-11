@@ -309,3 +309,78 @@ def test_reset_bodies_persists_cells_and_tick(chem: Chemistry, brain: GrowingBra
     np.testing.assert_array_equal(np.asarray(reset.bodies.pos), spawn)
     np.testing.assert_array_equal(np.asarray(eager.bodies.pos), spawn)
     assert int(reset.tick) == 7 and int(reset.step) == 0
+
+
+def _small_genome(brain: GrowingBrain):
+    """Return one unbatched genome for the small brain."""
+    obs = BrainObs(
+        spatial=jnp.zeros((54, 10)),
+        scalar=jnp.zeros((16,)),
+        aim_features=jnp.zeros((10,)),
+        reward_delta=jnp.zeros(()),
+        born=jnp.zeros((), jnp.bool_),
+    )
+    key = jax.random.PRNGKey(0)
+    return brain.init(key, brain.initialize_carry(key, None), obs)
+
+
+def _jaxpr_primitives(jaxpr, found: set) -> set:
+    """Collect every primitive name in a jaxpr, recursing into sub-jaxprs."""
+    for eqn in jaxpr.eqns:
+        found.add(eqn.primitive.name)
+        stack = list(eqn.params.values())
+        while stack:
+            value = stack.pop()
+            if hasattr(value, "eqns"):
+                _jaxpr_primitives(value, found)
+            elif isinstance(value, (list, tuple)):
+                stack.extend(value)
+    return found
+
+
+def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingBrain) -> None:
+    """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps.
+
+    Discrete leaves (materials, positions, inventory) match exactly. Float
+    leaves match to 1e-5: XLA reassociates batched reductions across the
+    vmap boundary, which moved brain-carry floats by about 7e-8 here. Any
+    schedule misalignment would show up as discrete divergence instead.
+    """
+    state0 = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
+    state1 = init_world(SMALL, chem, brain, jax.random.PRNGKey(1))
+    stacked_s = jax.tree.map(lambda a, b: jnp.stack([a, b]), state0, state1)
+    genome = _small_genome(brain)
+    single_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), genome)
+    stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
+    single_final, single_metrics = jax.jit(lambda s, g: run_steps(s, g, chem, brain, SMALL, 16))(state0, single_g)
+    vmapped_final, vmapped_metrics = jax.jit(
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 16, rate_start_tick=0))(s, g)
+    )(stacked_s, stacked_g)
+    slice0_final = jax.tree.map(lambda x: x[0], vmapped_final)
+    for one, two in zip(
+        jax.tree.leaves(single_final) + [single_metrics],
+        jax.tree.leaves(slice0_final) + [jax.tree.map(lambda x: x[0], vmapped_metrics)],
+        strict=True,
+    ):
+        for a_leaf, b_leaf in zip(jax.tree.leaves(one), jax.tree.leaves(two), strict=True):
+            a_arr, b_arr = np.asarray(a_leaf), np.asarray(b_leaf)
+            if np.issubdtype(a_arr.dtype, np.floating):
+                np.testing.assert_allclose(a_arr, b_arr, rtol=1e-5, atol=1e-6)
+            else:
+                np.testing.assert_array_equal(a_arr, b_arr)
+
+
+def test_vmapped_cond_preserved_with_unbatched_rate_tick(chem: Chemistry, brain: GrowingBrain) -> None:
+    """Rate gating lowers to cond under vmap only with an unbatched rate_start_tick."""
+    state0 = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
+    stacked_s = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), state0)
+    genome = _small_genome(brain)
+    stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
+    with_rate = jax.make_jaxpr(
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4, rate_start_tick=0))(s, g)
+    )(stacked_s, stacked_g)
+    assert "cond" in _jaxpr_primitives(with_rate.jaxpr, set())
+    without_rate = jax.make_jaxpr(lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4))(s, g))(
+        stacked_s, stacked_g
+    )
+    assert "cond" not in _jaxpr_primitives(without_rate.jaxpr, set())

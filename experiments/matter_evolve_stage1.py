@@ -87,7 +87,9 @@ class _Evaluator:
 
             @jax.jit
             def run(states, genomes):
-                return jax.vmap(lambda s, g: run_steps(s, g, chem, brain, cfg, steps))(states, genomes)
+                return jax.vmap(lambda s, g: run_steps(s, g, chem, brain, cfg, steps, rate_start_tick=0))(
+                    states, genomes
+                )
 
             self._rollouts[id(brain)] = run
         return self._rollouts[id(brain)]

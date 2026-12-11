@@ -137,7 +137,7 @@ def main(argv=None) -> dict:
 
     @jax.jit
     def eval_gen(states, world_genomes):
-        final, stacked = jax.vmap(lambda s, g: run_steps(s, g, chem, brain, world_cfg, args.steps))(
+        final, stacked = jax.vmap(lambda s, g: run_steps(s, g, chem, brain, world_cfg, args.steps, rate_start_tick=0))(
             states, world_genomes
         )
         reward_sum = stacked["reward_delta"].sum(axis=1)

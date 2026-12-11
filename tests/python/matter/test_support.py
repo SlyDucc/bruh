@@ -103,3 +103,27 @@ def test_rock_plant_and_powder_never_break(chem: Chemistry) -> None:
     assert _mat(cells, chem, (8, 5, 2)) == "rock"
     assert _mat(cells, chem, (2, 5, 8)) == "plant"
     assert _mat(cells, chem, (8, 6, 6)) == "clay"
+
+
+def test_ecosystem_wood_survives_support_pass(chem: Chemistry) -> None:
+    """The generator grounds the fire overhang; support breaks no wood on seeds 0..3."""
+    from evolutionary_neural_networks.matter.step import run_ticks
+    from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
+
+    wood_id = chem.names.index("wood")
+    for seed in range(4):
+        cells = build_ecosystem_cells(Config(16, 12, 16), chem, seed)
+        before = int((np.asarray(cells.material) == wood_id).sum())
+        supported = _support(cells, chem)
+        after = int((np.asarray(supported.material) == wood_id).sum())
+        assert after == before, seed
+    # The fire pocket next to the wood still burns in a short rollout.
+    cells = build_ecosystem_cells(Config(16, 12, 16), chem, 0)
+    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(cells, jax.random.PRNGKey(0))
+    fire_or_ash = int(
+        (
+            (np.asarray(rolled.material) == chem.names.index("fire"))
+            | (np.asarray(rolled.material) == chem.names.index("ash"))
+        ).sum()
+    )
+    assert fire_or_ash > 0

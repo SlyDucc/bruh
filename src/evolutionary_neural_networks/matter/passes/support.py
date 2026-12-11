@@ -24,17 +24,15 @@ _INF = 1000
 
 
 def _vertical_up(dist: jax.Array, is_solid: jax.Array) -> jax.Array:
-    """Propagate support distance upward through solid columns."""
-    height = int(dist.shape[1])
+    """Propagate support distance upward through solid columns via associative scan."""
+    pass_through = is_solid.at[:, 0, :].set(False)
 
-    def body(carry, y):
-        current, prev_row = carry
-        row = jnp.where(is_solid[:, y, :], jnp.minimum(current[:, y, :], prev_row), current[:, y, :])
-        current = current.at[:, y, :].set(row)
-        return (current, row), None
+    def combine(left, right):
+        p1, v1 = left
+        p2, v2 = right
+        return p1 & p2, jnp.where(p2, jnp.minimum(v1, v2), v2)
 
-    init = (dist, dist[:, 0, :])
-    (out, _last), _ = jax.lax.scan(body, init, jnp.arange(1, height, dtype=jnp.int32), unroll=1)
+    _, out = jax.lax.associative_scan(combine, (pass_through, dist), axis=1)
     return out
 
 
@@ -42,14 +40,14 @@ def _horizontal(dist: jax.Array, is_solid: jax.Array) -> jax.Array:
     """Relax support distance one step sideways through solid cells."""
     pad_dist = jnp.pad(dist, ((1, 1), (0, 0), (1, 1)), constant_values=_INF)
     pad_solid = jnp.pad(is_solid, ((1, 1), (0, 0), (1, 1)), constant_values=False)
-    best = jnp.full(dist.shape, _INF, dtype=jnp.int32)
+    best = jnp.full(dist.shape, _INF, dtype=jnp.int16)
     for dist_view, solid_view in (
         (pad_dist[:-2, :, 1:-1], pad_solid[:-2, :, 1:-1]),
         (pad_dist[2:, :, 1:-1], pad_solid[2:, :, 1:-1]),
         (pad_dist[1:-1, :, :-2], pad_solid[1:-1, :, :-2]),
         (pad_dist[1:-1, :, 2:], pad_solid[1:-1, :, 2:]),
     ):
-        offer = jnp.where(solid_view, dist_view + 1, jnp.int32(_INF))
+        offer = jnp.where(solid_view, dist_view + 1, jnp.int16(_INF))
         best = jnp.minimum(best, offer)
     return jnp.where(is_solid, jnp.minimum(dist, best), dist)
 
@@ -70,8 +68,8 @@ def support_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax
     index_z = jnp.arange(size_z)[None, None, :]
     index_y = jnp.arange(size_y)[None, :, None]
     shell = (index_x == 0) | (index_x == size_x - 1) | (index_y == 0) | (index_z == 0) | (index_z == size_z - 1)
-    dist = jnp.full(material.shape, _INF, dtype=jnp.int32)
-    dist = jnp.where(is_powder | (is_solid & shell), jnp.int32(0), dist)
+    dist = jnp.full(material.shape, _INF, dtype=jnp.int16)
+    dist = jnp.where(is_powder | (is_solid & shell), jnp.int16(0), dist)
     for _round in range(2):
         dist = _vertical_up(dist, is_solid)
         dist = _horizontal(dist, is_solid)
