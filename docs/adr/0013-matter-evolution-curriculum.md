@@ -81,3 +81,19 @@ Each stage opens only after its world physics gates pass.
 
 - Stage 1 may need tuning mutation step size or episode length if random genomes rarely touch food on `32 x 16 x 32`.
 - Stages 4 to 6 depend on Slices 9 and 10 and cannot run until those slices merge.
+
+## Results
+
+### Stage 1: forage (`experiments/results/stage1-run1/`)
+
+- **Setup:** `300` generations, `64` agents (`8` per world), `400` steps on a `32 x 16 x 32` ecosystem world, `2,374.5` seconds on one RTX 5070 Ti Laptop GPU.
+- **Held-out scores at generation `299`:** plastic `126.2`, `learning_off` knockout `13.4` (`9.4x` plastic gain), `RandomAgent` `27.5` (`4.59x` random).
+- **Network growth:** active hidden neurons grew from `0` to `9.3` mean (`11` max of `64`, `0%` near cap), and active synapses grew from `16` to `41` mean.
+- **Verdict:** PASS.
+
+### Stage 2: forage under change (`experiments/results/stage2-run1/`)
+
+- **Setup:** `150` generations warm-started from the Stage 1 best genome, `64` agents (`4` per world), `400` steps on a `20 x 10 x 20` balanced two-cue world. Per-seed polarity and mid-life valence shift stay unpredictable. Runtime was `558.5` seconds on one RTX 5070 Ti Laptop GPU.
+- **Held-out post-shift scores at generation `149`:** plastic `103.1`, `learning_off` knockout `11.3` (`9.2x` plastic gain), `RandomAgent` `18.8` (`5.5x` random), `FixedForager` `15.0`, `AdaptiveForager` `88.1`.
+- **Network growth:** active hidden neurons grew to `13.4` mean (`15` max of `64`, `0%` near cap), and active synapses grew to `44` mean.
+- **Verdict:** PASS.

@@ -18,7 +18,7 @@ from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cel
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.genome_io import tile_genome
+from evolutionary_neural_networks.scenarios.stage_common import init_population_from_genome
 
 __all__ = [
     "build_stage2_cells",
@@ -160,14 +160,3 @@ def make_stage2_rollout(chem_a: Chemistry, chem_b: Chemistry, brain, cfg: WorldC
         return jax.vmap(one_world, in_axes=(0, 0, 0, 0))(states, genomes, init_polarities, shift_steps)
 
     return run
-
-
-def init_population_from_genome(genome: dict, pop: int, key: jax.Array, mutate_fn, mut_std: float) -> dict:
-    """Build a population whose slot 0 is `genome` exactly, the rest mutated."""
-    pop = int(pop)
-    if pop < 1:
-        raise ValueError(f"pop must be 1 or more, not {pop}")
-    if pop == 1:
-        return tile_genome(genome, 1)
-    kids = jax.vmap(lambda k: mutate_fn(k, genome, float(mut_std)))(jax.random.split(key, pop - 1))
-    return jax.tree.map(lambda g, k: jnp.concatenate([jnp.asarray(g)[None, ...], k], axis=0), genome, kids)
