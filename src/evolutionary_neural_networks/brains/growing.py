@@ -35,10 +35,10 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
-from agent_brains.brain import logits_to_actions  # JaxLife
 
 from evolutionary_neural_networks.brains.actions import action_logits_size
-from evolutionary_neural_networks.brains.hebbian import (
+from evolutionary_neural_networks.brains.io import BrainAction
+from evolutionary_neural_networks.brains.plasticity import (
     ENERGY_SCALE,
     INIT_WEIGHT_STD,
     M_SCALE,
@@ -47,11 +47,19 @@ from evolutionary_neural_networks.brains.hebbian import (
     REPRODUCE_SIGNAL,
     REPRODUCED,
     RETAIN_MAX,
+    TERRAIN_FIELDS,
     W_MAX,
     _eligibility,
     n_inputs,
 )
-from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS, cue_grid, food_grid, water_grid
+
+
+def _logits_to_actions(logits, config):
+    """JaxLife action conversion, imported lazily so matter mode needs no vendor/jaxlife."""
+    from agent_brains.brain import logits_to_actions
+
+    return logits_to_actions(logits, config)
+
 
 NEW_CONN_STD = 0.05  # tiny starting weight when an add-connection mutation activates a synapse
 DEFAULT_HIDDEN_MAX = 64
@@ -650,6 +658,8 @@ class GrowingBrain:
 
     def __init__(self, config: dict):
         self.config = config
+        self.brain_io = str(config.get("BRAIN_IO", "jaxlife"))
+        self.matter = self.brain_io == "matter"
         self.social = social_enabled(config)
         self.imitation = imitation_enabled(config)
         self.predators = predators_enabled(config)
@@ -668,8 +678,18 @@ class GrowingBrain:
         self.retina = retina_enabled(config)
         self.predictive = predictive_enabled(config)
         self.vision_range = int(config.get("VISION_RANGE", 0))
-        self.n_in = growing_n_inputs(config)
-        self.out_logits = growing_output_logits(config)
+        if self.matter:
+            self.n_spatial = int(config["BRAIN_SPATIAL_CELLS"])
+            self.c_cell = int(config["BRAIN_SPATIAL_CHANNELS"])
+            self.c_ret = int(config.get("BRAIN_RETINA_OUT_CHANNELS", 2))
+            self.n_scalar = int(config["BRAIN_SCALAR_INPUTS"])
+            self.n_in = self.n_spatial * (self.c_ret if self.retina else self.c_cell) + self.n_scalar
+            self.ret_shape = (self.c_cell, self.c_ret)
+            self.out_logits = tuple(range(int(config["BRAIN_N_OUTPUTS"])))
+        else:
+            self.n_in = growing_n_inputs(config)
+            self.out_logits = growing_output_logits(config)
+            self.ret_shape = (RETINA_CHANNELS,)
         self.h_max = int(config.get("GROW_HIDDEN_MAX", DEFAULT_HIDDEN_MAX))
         self.n_out = len(self.out_logits)
         self.m = self.h_max + self.n_out
@@ -682,8 +702,8 @@ class GrowingBrain:
         r_vis = int(config.get("VISION_RANGE", 0))
         r_scout = int(config.get("SCOUT_VISION_RANGE", 0))
         r_hear = float(config.get("HEAR_RANGE", 0.0))
-        r_base = float(config["TERRAIN_VIEW_RANGE"])
-        cell_px = float(config["CELL_SIZE"])
+        r_base = float(config.get("TERRAIN_VIEW_RANGE", 0))
+        cell_px = float(config.get("CELL_SIZE", 1.0))
         if self.social:
             self.view_agents = growing_view_agents(config)
             self.msg_channels = growing_msg_channels(config)
@@ -759,8 +779,8 @@ class GrowingBrain:
         if self.n_hormones > 0:
             carry["hormones"] = jnp.zeros((self.n_hormones,), jnp.float32)
         if self.retina:
-            carry["ret_w"] = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
-            carry["ret_e"] = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
+            carry["ret_w"] = jnp.zeros(self.ret_shape, jnp.float32)
+            carry["ret_e"] = jnp.zeros(self.ret_shape, jnp.float32)
             if self.imitation:
                 carry["ret_e_soc"] = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
                 carry["last_nbr_energy"] = jnp.zeros((), jnp.float32)
@@ -839,7 +859,7 @@ class GrowingBrain:
             k_rw, k_ra, k_rb = jax.random.split(jax.random.fold_in(rng, 101), 3)
             params.update(
                 {
-                    "ret_w0": 0.3 * jax.random.normal(k_rw, (RETINA_CHANNELS,), jnp.float32),
+                    "ret_w0": 0.3 * jax.random.normal(k_rw, self.ret_shape, jnp.float32),
                     "ret_a": 0.3 * jax.random.normal(k_ra, (), jnp.float32),
                     "ret_b": 0.3 * jax.random.normal(k_rb, (), jnp.float32),
                     "ret_log_eta": jnp.asarray(jnp.log(0.2), jnp.float32),
@@ -880,6 +900,8 @@ class GrowingBrain:
 
     def _retina_features(self, obs) -> tuple[jnp.ndarray, int]:
         """Per-cell local sensory features `(side, side, 4)` and center cell index for translation-invariant retina."""
+        from evolutionary_neural_networks.brains.reference import cue_grid, food_grid, water_grid
+
         f_raw = food_grid(obs, self.config) / self.food_max
         c_raw = cue_grid(obs, self.config) if self.config.get("FOOD_CUES") else jnp.zeros_like(f_raw)
         w_raw = water_grid(obs, self.config) if self.config.get("WATER_BODIES", 0) > 0 else jnp.zeros_like(f_raw)
@@ -896,6 +918,8 @@ class GrowingBrain:
         if grid_override is not None:
             f_grid = grid_override
         else:
+            from evolutionary_neural_networks.brains.reference import cue_grid, food_grid, water_grid
+
             f_grid = food_grid(obs, self.config) / self.food_max
             if self.config.get("FOOD_CUES"):
                 f_grid = f_grid * cue_grid(obs, self.config)
@@ -1060,10 +1084,16 @@ class GrowingBrain:
 
         # 1. Gene-free M(t) without walking erosion: subtract this agent's own expected step cost so normal
         #    walking/standing gives net_dE == 0 (M == 0), food gives M > 0, poison gives M < 0, birth gives +1.
-        energy = jnp.maximum(jnp.exp(obs.self[0]) - 1e-4, 0.0)
-        age = jnp.maximum(jnp.exp(obs.self[1]) - 1e-4, 0.0)
-        born = (obs.self[REPRODUCED] > 0.5) & self.birth_possible(carry["last_energy"])
-        net_dE = (energy - carry["last_energy"]) + carry["last_cost"]
+        if self.matter:
+            energy = carry["last_energy"]
+            age = jnp.zeros((), jnp.float32)
+            born = jnp.asarray(obs.born, jnp.bool_)
+            net_dE = obs.reward_delta
+        else:
+            energy = jnp.maximum(jnp.exp(obs.self[0]) - 1e-4, 0.0)
+            age = jnp.maximum(jnp.exp(obs.self[1]) - 1e-4, 0.0)
+            born = (obs.self[REPRODUCED] > 0.5) & self.birth_possible(carry["last_energy"])
+            net_dE = (energy - carry["last_energy"]) + carry["last_cost"]
         started = jnp.asarray(carry["started"], jnp.bool_)
         m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh(net_dE / M_SCALE)) * started.astype(jnp.float32)
         if self.imitation and self.view_agents > 0 and obs.agents.shape[0] > 0:
@@ -1229,19 +1259,28 @@ class GrowingBrain:
                     nbr_e_r = jnp.asarray(0.0, jnp.float32)
                     seen0_b = jnp.asarray(False, jnp.bool_)
             ret_w = jnp.clip((1.0 - ret_decay) * ret_w_prev + ret_eta * ret_dw, -W_MAX, W_MAX)
-            ret_w_eff = ret_w
-            if self.social and self.view_agents > 0 and obs.agents.shape[0] > 0 and "ret_msg_w" in genome:
-                nbr0_msg_r = obs.agents[0, self.self_msg_off : self.self_msg_off + self.msg_channels]
-                ret_w_eff = ret_w_eff + nbr0_msg_r @ genome["ret_msg_w"]
-            if self.asym_cue and "ret_scent_w" in genome:
-                ret_w_eff = ret_w_eff + obs.self[-2] * genome["ret_scent_w"]
-            ret_w_eff = jnp.clip(ret_w_eff, -W_MAX, W_MAX)
-            u_ret, c_idx = self._retina_features(obs)
-            val_grid = jnp.tanh(jnp.einsum("ijk,k->ij", u_ret, ret_w_eff))
-            x = self.inputs(obs, grid_override=val_grid)
-            u_c = u_ret[c_idx, c_idx]
-            v_c = val_grid[c_idx, c_idx]
-            ret_e = ret_trace * carry["ret_e"] + genome["ret_a"] * v_c * u_c + genome["ret_b"] * u_c
+            if self.matter:
+                encoded = jnp.tanh(obs.spatial @ ret_w)
+                x = jnp.concatenate([encoded.reshape(-1), obs.scalar])
+                u_a = obs.aim_features
+                v_a = jnp.tanh(u_a @ ret_w)
+                ret_e = (
+                    ret_trace * carry["ret_e"] + genome["ret_a"] * jnp.outer(u_a, v_a) + genome["ret_b"] * u_a[:, None]
+                )
+            else:
+                ret_w_eff = ret_w
+                if self.social and self.view_agents > 0 and obs.agents.shape[0] > 0 and "ret_msg_w" in genome:
+                    nbr0_msg_r = obs.agents[0, self.self_msg_off : self.self_msg_off + self.msg_channels]
+                    ret_w_eff = ret_w_eff + nbr0_msg_r @ genome["ret_msg_w"]
+                if self.asym_cue and "ret_scent_w" in genome:
+                    ret_w_eff = ret_w_eff + obs.self[-2] * genome["ret_scent_w"]
+                ret_w_eff = jnp.clip(ret_w_eff, -W_MAX, W_MAX)
+                u_ret, c_idx = self._retina_features(obs)
+                val_grid = jnp.tanh(jnp.einsum("ijk,k->ij", u_ret, ret_w_eff))
+                x = self.inputs(obs, grid_override=val_grid)
+                u_c = u_ret[c_idx, c_idx]
+                v_c = val_grid[c_idx, c_idx]
+                ret_e = ret_trace * carry["ret_e"] + genome["ret_a"] * v_c * u_c + genome["ret_b"] * u_c
             if self.imitation:
                 if nbr0_r is not None:
                     cell_px = float(self.config["CELL_SIZE"])
@@ -1257,6 +1296,8 @@ class GrowingBrain:
                     )
                 else:
                     ret_e_soc = jnp.zeros((RETINA_CHANNELS,), jnp.float32)
+        elif self.matter:
+            x = jnp.concatenate([obs.spatial.reshape(-1), obs.scalar])
         else:
             x = self.inputs(obs)
         if self.predictive:
@@ -1374,31 +1415,38 @@ class GrowingBrain:
             prune_age = jnp.where(conn_mask_b, prune_age, jnp.int16(0))
             grow_score = jnp.where(do_prune, 0.0, grow_score)
 
-        # 7. Compute exact expected non-eating cost of this step for the next step's gene-free M(t).
-        r = self.config["TERRAIN_VIEW_RANGE"]
-        side = 2 * r + 1
-        grid_view = obs.grid.reshape(side, TERRAIN_FIELDS, side)
-        move_mult = grid_view[r, 1, r]
-        action_logits = jnp.zeros(action_logits_size(self.config)).at[jnp.array(self.out_logits)].set(y)
-        action = logits_to_actions(action_logits, self.config)
-        if self.predators:
-            # Clamp hit >= 0: JaxLife's logits_to_actions passes raw signed logit to hit, where negative hit would
-            # invert HIT_COST into free energy and heal bots.
-            action = action.replace(hit=jnp.maximum(action.hit, 0.0))
-        step_cost = (
-            float(self.config["LIFE_COST"])
-            + age / float(self.config["AGE_COST"])
-            + float(self.config["MOVE_COST"]) * move_mult * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
-            + self._size_cost(conn_mask, node_mask, genome, jnp.abs(lvl).sum() if self.levels else None)
-        )
-        if self.social:
-            msg_mult = grid_view[r, 4, r]
-            step_cost = step_cost + float(self.config.get("MESSAGE_COST", 0.0)) * msg_mult * action.message_other
-        if self.predators:
-            step_cost = step_cost + float(self.config.get("HIT_COST", 0.0)) * action.hit
-        if self.carry:
-            has_item = (obs.self[self.carry_off + 1] > 1e-3).astype(jnp.float32)
-            step_cost = step_cost + self.carry_move_cost * has_item * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
+        if self.matter:
+            # The world handles metabolic/action costs and supplies the exact reward_delta next step.
+            step_cost = self._size_cost(conn_mask, node_mask, genome, jnp.abs(lvl).sum() if self.levels else None)
+            action = BrainAction(logits=y)
+        else:
+            # 7. Compute exact expected non-eating cost of this step for the next step's gene-free M(t).
+            r = self.config["TERRAIN_VIEW_RANGE"]
+            side = 2 * r + 1
+            grid_view = obs.grid.reshape(side, TERRAIN_FIELDS, side)
+            move_mult = grid_view[r, 1, r]
+            action_logits = jnp.zeros(action_logits_size(self.config)).at[jnp.array(self.out_logits)].set(y)
+            action = _logits_to_actions(action_logits, self.config)
+            if self.predators:
+                # Clamp hit >= 0: JaxLife's logits_to_actions passes raw signed logit to hit, where negative hit
+                # would invert HIT_COST into free energy and heal bots.
+                action = action.replace(hit=jnp.maximum(action.hit, 0.0))
+            step_cost = (
+                float(self.config["LIFE_COST"])
+                + age / float(self.config["AGE_COST"])
+                + float(self.config["MOVE_COST"]) * move_mult * (jnp.abs(action.x_move) + jnp.abs(action.y_move))
+                + self._size_cost(conn_mask, node_mask, genome, jnp.abs(lvl).sum() if self.levels else None)
+            )
+            if self.social:
+                msg_mult = grid_view[r, 4, r]
+                step_cost = step_cost + float(self.config.get("MESSAGE_COST", 0.0)) * msg_mult * action.message_other
+            if self.predators:
+                step_cost = step_cost + float(self.config.get("HIT_COST", 0.0)) * action.hit
+            if self.carry:
+                has_item = (obs.self[self.carry_off + 1] > 1e-3).astype(jnp.float32)
+                step_cost = step_cost + self.carry_move_cost * has_item * (
+                    jnp.abs(action.x_move) + jnp.abs(action.y_move)
+                )
 
         new_carry = {
             "node_mask": node_mask_b,
