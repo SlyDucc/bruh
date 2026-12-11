@@ -41,13 +41,14 @@ from .passes.heat import heat_pass
 from .passes.life import life_pass
 from .passes.move import move_pass
 from .passes.react import react_pass
+from .passes.support import support_pass
 
 Pass = Callable[[Cells, Chemistry, jax.Array, int | jax.Array], Cells]
 
-# ADR 0012 section 3 order. The support pass (order 2) arrives in a
-# later slice, so the defaults skip it for now.
+# ADR 0012 section 3 order.
 DEFAULT_PASSES: tuple[Pass, ...] = (
     move_pass,
+    support_pass,
     react_pass,
     heat_pass,
     fire_pass,
@@ -58,7 +59,7 @@ DEFAULT_PASSES: tuple[Pass, ...] = (
 
 # ADR 0012 section 4 point 4 rates, in DEFAULT_PASSES order. This
 # schedule is opt-in: callers pass it as rates=DEFAULT_PASS_RATES.
-DEFAULT_PASS_RATES: tuple[int, ...] = (1, 2, 2, 2, 2, 8, 2)
+DEFAULT_PASS_RATES: tuple[int, ...] = (1, 8, 2, 2, 2, 2, 8, 2)
 
 
 def run_tick(

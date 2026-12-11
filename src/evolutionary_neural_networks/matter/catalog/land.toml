@@ -59,6 +59,7 @@ start_temp = 20.0
 conductivity = 0.6
 heat_capacity = 900.0
 transparency = 0.0
+carryable = true
 
 [[material]]
 name = "mud"
@@ -90,6 +91,8 @@ density = 2000.0
 mass = 31.3
 hardness = 60.0
 span = 2
+break_into = "clay"
+carryable = true
 start_temp = 20.0
 conductivity = 1.0
 
@@ -102,6 +105,8 @@ density = 2500.0
 mass = 39.1
 hardness = 30.0
 span = 1
+break_into = "sand"
+carryable = true
 start_temp = 20.0
 conductivity = 1.0
 transparency = 0.9

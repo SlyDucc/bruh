@@ -192,68 +192,86 @@ def _clear_at(cells: Cells, tx: jax.Array, ty: jax.Array, tz: jax.Array, empty_u
     )
 
 
+def _first_empty(has_row) -> tuple[jax.Array, jax.Array]:
+    """Return `(has_space, first empty slot)` for one inventory row."""
+    return jnp.any(~has_row), jnp.argmax(~has_row)
+
+
+def _last_filled(has_row) -> tuple[jax.Array, jax.Array]:
+    """Return `(has_any, top filled slot)` for one inventory row."""
+    return jnp.any(has_row), (has_row.shape[0] - 1) - jnp.argmax(has_row[::-1])
+
+
 def _do_eat(cells, bodies, chem, cfg, i, choice, tx, ty, tz, valid, alive_i, empty_u8):
     """Eat a soft target cell, or a carried item when the target is empty."""
     tmat = _mat_at(cells, tx, ty, tz)
     is_empty = chem.empty[tmat]
     can_cell = alive_i & valid & ~is_empty & (chem.hardness[tmat] <= cfg.eat_max_hardness)
-    inv_has = bodies.inv_has[i, 0]
-    can_inv = alive_i & ~can_cell & ((~valid) | is_empty) & inv_has
+    has_any, slot = _last_filled(bodies.inv_has[i])
+    can_inv = alive_i & ~can_cell & ((~valid) | is_empty) & has_any
     eat_inv = alive_i & can_inv
     gain = jnp.where(
-        can_cell, chem.energy[tmat], jnp.where(eat_inv, chem.energy[bodies.inv_mat[i, 0]], jnp.float32(0.0))
+        can_cell, chem.energy[tmat], jnp.where(eat_inv, chem.energy[bodies.inv_mat[i, slot]], jnp.float32(0.0))
     )
     tox = jnp.where(
-        can_cell, chem.toxicity[tmat], jnp.where(eat_inv, chem.toxicity[bodies.inv_mat[i, 0]], jnp.float32(0.0))
+        can_cell, chem.toxicity[tmat], jnp.where(eat_inv, chem.toxicity[bodies.inv_mat[i, slot]], jnp.float32(0.0))
     )
     cells = _clear_at(cells, tx, ty, tz, empty_u8, can_cell & (jnp.asarray(choice) == _CHOICE_EAT))
     active = (jnp.asarray(choice) == _CHOICE_EAT) & (can_cell | eat_inv)
     bodies = bodies.replace(
         energy=bodies.energy.at[i].add(jnp.where(active, gain, jnp.float32(0.0))),
         health=bodies.health.at[i].add(jnp.where(active, -tox, jnp.float32(0.0))),
-        inv_has=bodies.inv_has.at[i, 0].set(jnp.where(active & eat_inv, jnp.bool_(False), inv_has)),
+        inv_has=bodies.inv_has.at[i, slot].set(jnp.where(active & eat_inv, jnp.bool_(False), bodies.inv_has[i, slot])),
     )
     return cells, bodies
 
 
 def _do_pick_up(cells, bodies, chem, i, choice, tx, ty, tz, valid, alive_i, empty_u8):
-    """Copy a carryable target cell payload into inventory slot 0."""
+    """Copy a carryable target cell payload into the first empty inventory slot."""
     tmat = _mat_at(cells, tx, ty, tz)
     cx, cy, cz = _clip3(cells, tx, ty, tz)
+    has_space, slot = _first_empty(bodies.inv_has[i])
     cond = (
         alive_i
         & valid
         & (jnp.asarray(choice) == _CHOICE_PICK_UP)
-        & ~bodies.inv_has[i, 0]
+        & has_space
         & ~chem.empty[tmat]
         & chem.carryable[tmat]
     )
     bodies = bodies.replace(
-        inv_mat=bodies.inv_mat.at[i, 0].set(jnp.where(cond, tmat, bodies.inv_mat[i, 0])),
-        inv_temp=bodies.inv_temp.at[i, 0].set(jnp.where(cond, cells.temp[cx, cy, cz], bodies.inv_temp[i, 0])),
-        inv_age=bodies.inv_age.at[i, 0].set(jnp.where(cond, cells.age[cx, cy, cz], bodies.inv_age[i, 0])),
-        inv_burn=bodies.inv_burn.at[i, 0].set(jnp.where(cond, cells.burn[cx, cy, cz], bodies.inv_burn[i, 0])),
-        inv_has=bodies.inv_has.at[i, 0].set(jnp.where(cond, jnp.bool_(True), bodies.inv_has[i, 0])),
+        inv_mat=bodies.inv_mat.at[i, slot].set(jnp.where(cond, tmat, bodies.inv_mat[i, slot])),
+        inv_temp=bodies.inv_temp.at[i, slot].set(jnp.where(cond, cells.temp[cx, cy, cz], bodies.inv_temp[i, slot])),
+        inv_age=bodies.inv_age.at[i, slot].set(jnp.where(cond, cells.age[cx, cy, cz], bodies.inv_age[i, slot])),
+        inv_burn=bodies.inv_burn.at[i, slot].set(jnp.where(cond, cells.burn[cx, cy, cz], bodies.inv_burn[i, slot])),
+        inv_has=bodies.inv_has.at[i, slot].set(jnp.where(cond, jnp.bool_(True), bodies.inv_has[i, slot])),
     )
     return _clear_at(cells, tx, ty, tz, empty_u8, cond), bodies
 
 
-def _do_place(cells, bodies, chem, i, choice, tx, ty, tz, valid, alive_i):
-    """Write inventory slot 0 into a valid empty target cell."""
+def _do_place(cells, bodies, chem, cfg, i, choice, tx, ty, tz, valid, alive_i):
+    """Write the top filled inventory slot into a valid empty target cell."""
     tmat = _mat_at(cells, tx, ty, tz)
     cx, cy, cz = _clip3(cells, tx, ty, tz)
     occupied = _occupied_by_other(bodies, tx, ty, tz, i)
+    has_any, slot = _last_filled(bodies.inv_has[i])
     cond = (
-        alive_i & valid & (jnp.asarray(choice) == _CHOICE_PLACE) & bodies.inv_has[i, 0] & chem.empty[tmat] & ~occupied
+        alive_i
+        & valid
+        & (jnp.asarray(choice) == _CHOICE_PLACE)
+        & has_any
+        & jnp.bool_(cfg.allow_place)
+        & chem.empty[tmat]
+        & ~occupied
     )
     cells = cells.replace(
-        material=cells.material.at[cx, cy, cz].set(jnp.where(cond, bodies.inv_mat[i, 0], tmat)),
-        temp=cells.temp.at[cx, cy, cz].set(jnp.where(cond, bodies.inv_temp[i, 0], cells.temp[cx, cy, cz])),
-        age=cells.age.at[cx, cy, cz].set(jnp.where(cond, bodies.inv_age[i, 0], cells.age[cx, cy, cz])),
-        burn=cells.burn.at[cx, cy, cz].set(jnp.where(cond, bodies.inv_burn[i, 0], cells.burn[cx, cy, cz])),
+        material=cells.material.at[cx, cy, cz].set(jnp.where(cond, bodies.inv_mat[i, slot], tmat)),
+        temp=cells.temp.at[cx, cy, cz].set(jnp.where(cond, bodies.inv_temp[i, slot], cells.temp[cx, cy, cz])),
+        age=cells.age.at[cx, cy, cz].set(jnp.where(cond, bodies.inv_age[i, slot], cells.age[cx, cy, cz])),
+        burn=cells.burn.at[cx, cy, cz].set(jnp.where(cond, bodies.inv_burn[i, slot], cells.burn[cx, cy, cz])),
     )
     bodies = bodies.replace(
-        inv_has=bodies.inv_has.at[i, 0].set(jnp.where(cond, jnp.bool_(False), bodies.inv_has[i, 0]))
+        inv_has=bodies.inv_has.at[i, slot].set(jnp.where(cond, jnp.bool_(False), bodies.inv_has[i, slot]))
     )
     return cells, bodies
 
@@ -313,7 +331,7 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     """Run the chosen interact sub-action and return its charged cost."""
     cells, bodies = _do_eat(cells, bodies, chem, cfg, i, choice, tx, ty, tz, valid, alive_i, empty_u8)
     cells, bodies = _do_pick_up(cells, bodies, chem, i, choice, tx, ty, tz, valid, alive_i, empty_u8)
-    cells, bodies = _do_place(cells, bodies, chem, i, choice, tx, ty, tz, valid, alive_i)
+    cells, bodies = _do_place(cells, bodies, chem, cfg, i, choice, tx, ty, tz, valid, alive_i)
     cells, dig_cost = _do_dig(cells, chem, cfg, choice, tx, ty, tz, valid, alive_i, empty_id)
     cells, push_cost = _do_push(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_u8)
     return cells, bodies, dig_cost + push_cost

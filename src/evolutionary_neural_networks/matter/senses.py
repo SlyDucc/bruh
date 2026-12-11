@@ -77,7 +77,13 @@ def _scalar_vector(body, chem: Chemistry, cfg: BodyConfig) -> jax.Array:
     properties read zero when the inventory slot is empty. The
     last value is a constant bias of 1.
     """
-    _, facing, energy, health, body_temp, grounded, inv_mat, inv_temp, inv_has, _ = body
+    _, facing, energy, health, body_temp, grounded, inv_mats, inv_temps, inv_has_row, _ = body
+    has_any = jnp.any(inv_has_row)
+    top = (inv_has_row.shape[0] - 1) - jnp.argmax(inv_has_row[::-1])
+    slot = jnp.where(has_any, top, jnp.int32(0))
+    inv_mat = inv_mats[slot]
+    inv_temp = inv_temps[slot]
+    inv_has = inv_has_row[slot]
     carried = jnp.concatenate(
         [
             chem.color[inv_mat].astype(jnp.float32) * jnp.float32(1.0 / 255.0),
@@ -96,7 +102,8 @@ def _scalar_vector(body, chem: Chemistry, cfg: BodyConfig) -> jax.Array:
             grounded.astype(jnp.float32),
         ]
     )
-    tail = jnp.asarray([inv_has.astype(jnp.float32), jnp.float32(1.0)])
+    fill_frac = inv_has_row.astype(jnp.float32).mean()
+    tail = jnp.asarray([fill_frac, jnp.float32(1.0)])
     return jnp.concatenate([head, one_hot, tail[:1], carried, tail[1:]], dtype=jnp.float32)
 
 
@@ -134,9 +141,9 @@ def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) ->
         bodies.health,
         bodies.body_temp,
         bodies.grounded,
-        bodies.inv_mat[:, 0],
-        bodies.inv_temp[:, 0],
-        bodies.inv_has[:, 0],
+        bodies.inv_mat,
+        bodies.inv_temp,
+        bodies.inv_has,
         bodies.alive,
     )
     sense = lambda one: _sense_one(padded, one, chem, cfg)  # noqa: E731

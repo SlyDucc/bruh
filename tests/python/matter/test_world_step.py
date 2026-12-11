@@ -25,7 +25,14 @@ from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, init_world, run_steps, step_world
+from evolutionary_neural_networks.matter.world import (
+    WorldConfig,
+    WorldState,
+    init_world,
+    reset_bodies,
+    run_steps,
+    step_world,
+)
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 CFG = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=4)
@@ -276,3 +283,29 @@ def test_small_step_conserves_air_rock_water_counts(chem: Chemistry, brain: Grow
     after_material = np.asarray(out.cells.material)
     after = {name: int((after_material == idx).sum()) for idx, name in enumerate(names)}
     assert after == before
+
+
+def test_reset_bodies_persists_cells_and_tick(chem: Chemistry, brain: GrowingBrain) -> None:
+    """Reset keeps placed matter and tick, restores fresh bodies, and is pure under jit."""
+    state = init_world(CFG, chem, brain, jax.random.PRNGKey(0))
+    material = np.array(state.cells.material)
+    material[4, 4, 4] = chem.names.index("wood")
+    cells = state.cells.replace(material=jnp.asarray(material, dtype=jnp.uint8))
+    dead = state.bodies.replace(
+        alive=jnp.zeros((2,), dtype=jnp.bool_),
+        energy=jnp.zeros((2,), dtype=jnp.float32),
+        inv_has=jnp.ones((2, 1), dtype=jnp.bool_),
+    )
+    state2 = state.replace(cells=cells, bodies=dead, tick=jnp.int32(7), step=jnp.int32(3))
+    spawn = np.asarray(state.bodies.pos)
+    reset = jax.jit(lambda s, k: reset_bodies(s, CFG, chem, brain, k, spawn_pos=spawn))(state2, jax.random.PRNGKey(1))
+    eager = reset_bodies(state2, CFG, chem, brain, jax.random.PRNGKey(1), spawn_pos=spawn)
+    assert chem.names[int(reset.cells.material[4, 4, 4])] == "wood"
+    np.testing.assert_array_equal(np.asarray(reset.cells.material), np.asarray(cells.material))
+    np.testing.assert_array_equal(np.asarray(eager.cells.material), np.asarray(reset.cells.material))
+    assert bool(np.asarray(reset.bodies.alive).all())
+    assert float(reset.bodies.energy[0]) == pytest.approx(CFG.body.initial_energy)
+    assert not bool(np.asarray(reset.bodies.inv_has).any())
+    np.testing.assert_array_equal(np.asarray(reset.bodies.pos), spawn)
+    np.testing.assert_array_equal(np.asarray(eager.bodies.pos), spawn)
+    assert int(reset.tick) == 7 and int(reset.step) == 0

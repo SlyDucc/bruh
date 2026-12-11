@@ -32,6 +32,7 @@ class BodyConfig:
     """Frozen body constants for one material world."""
 
     inventory_size: int = 1
+    allow_place: bool = True
     initial_energy: float = 100.0
     max_energy: float = 150.0
     max_health: float = 100.0

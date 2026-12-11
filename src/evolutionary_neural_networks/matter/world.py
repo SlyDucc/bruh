@@ -35,6 +35,7 @@ class WorldConfig:
     max_agents: int = 4
     physics_ticks: int = 4
     use_pass_rates: bool = True
+    persist_world: bool = False
 
 
 @flax.struct.dataclass
@@ -111,6 +112,36 @@ def init_world(
         brain_carry=brain_carry,
         last_reward_delta=jnp.zeros((count,), jnp.float32),
         tick=jnp.zeros((), jnp.int32),
+        step=jnp.zeros((), jnp.int32),
+        key=state_key,
+    )
+
+
+def reset_bodies(
+    state: WorldState,
+    config: WorldConfig,
+    chem: Chemistry,
+    brain,
+    key: jax.Array,
+    spawn_pos=None,
+) -> WorldState:
+    """Return the same cells and tick with fresh bodies and brain carries.
+
+    Placed matter and the tick counter persist across lives; body
+    energy, health, inventory, position, and carry reset. With
+    `spawn_pos` given the result is pure under `jax.jit`.
+    """
+    bodies = _initial_bodies(state.cells, chem, config, spawn_pos)
+    count = int(config.max_agents)
+    carry_key, state_key = jax.random.split(key, 2)
+    carry_keys = jax.random.split(carry_key, count)
+    brain_carry = jax.vmap(lambda k: brain.initialize_carry(k, None))(carry_keys)
+    return WorldState(
+        cells=state.cells,
+        bodies=bodies,
+        brain_carry=brain_carry,
+        last_reward_delta=jnp.zeros((count,), jnp.float32),
+        tick=state.tick,
         step=jnp.zeros((), jnp.int32),
         key=state_key,
     )

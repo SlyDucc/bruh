@@ -107,18 +107,21 @@ def encode_agents(bodies: Bodies) -> dict:
     Dead slots stay in place because the slot index is the identity.
     Floats round to 2 decimals and non-finite values become 0.0.
     `facing` is in 0..3 (0 = +x, 1 = +z, 2 = -x, 3 = -z). Inventory
-    fields read slot 0, or report empty when there is no slot.
+    fields read the top filled slot, or report empty when there is no slot.
     """
     pos = np.asarray(bodies.pos, dtype=np.int32)
     count = int(pos.shape[0])
     inv_has_arr = np.asarray(bodies.inv_has, dtype=bool)
     inv_mat_arr = np.asarray(bodies.inv_mat, dtype=np.int32)
     if inv_has_arr.ndim == 2 and inv_has_arr.shape[1] > 0:
-        inv_has = inv_has_arr[:, 0].tolist()
-        inv_mat = inv_mat_arr[:, 0].tolist()
+        inv_has = inv_has_arr.any(axis=1).tolist()
+        top = np.where(inv_has_arr.any(axis=1), inv_has_arr.shape[1] - 1 - np.argmax(inv_has_arr[:, ::-1], axis=1), 0)
+        inv_mat = inv_mat_arr[np.arange(count), top].tolist()
+        inv_count = inv_has_arr.sum(axis=1).tolist()
     else:
         inv_has = [False] * count
         inv_mat = [0] * count
+        inv_count = [0] * count
     return {
         "slot": list(range(count)),
         "alive": np.asarray(bodies.alive, dtype=bool).tolist(),
@@ -132,6 +135,7 @@ def encode_agents(bodies: Bodies) -> dict:
         "grounded": np.asarray(bodies.grounded, dtype=bool).tolist(),
         "inv_has": inv_has,
         "inv_mat": inv_mat,
+        "inv_count": inv_count,
     }
 
 

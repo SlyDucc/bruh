@@ -100,7 +100,12 @@ def _vertical(
 ) -> None:
     """Rule (a): a denser movable upper cell swaps with the cell below it."""
     for upper, lower in _VERTICAL:
-        do = (state[upper] != SOLID) & (state[lower] != SOLID) & (eff[lower] < eff[upper])
+        do = (
+            (state[upper] != SOLID)
+            & (state[lower] != SOLID)
+            & ~((state[upper] == POWDER) & (state[lower] == POWDER))
+            & (eff[lower] < eff[upper])
+        )
         do = do & ~moved[upper] & ~moved[lower]
         _swap(do, upper, lower, mat, state, eff, spread, moved, perm)
 
@@ -122,7 +127,7 @@ def _diagonal(
         dz = upper & 1
         targets = (((dx ^ 1) << 2) | dz, (dx << 2) | (dz ^ 1), ((dx ^ 1) << 2) | (dz ^ 1))
         for target in targets:
-            do = is_source & supported & (state[upper] != SOLID) & (state[target] != SOLID)
+            do = is_source & supported & (state[upper] != SOLID) & ((state[target] == GAS) | (state[target] == LIQUID))
             do = do & (eff[target] < eff[upper]) & ~moved[upper] & ~moved[target]
             _swap(do, upper, target, mat, state, eff, spread, moved, perm)
 
