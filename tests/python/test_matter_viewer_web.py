@@ -20,6 +20,8 @@ FRONTEND_FILES = [
     "matter/decode.js",
     "matter/canvas.js",
     "matter/main.js",
+    "matter/geom3d.js",
+    "matter/view3d.js",
 ]
 
 
@@ -72,3 +74,92 @@ def test_legacy_viewer_files_unmodified() -> None:
     if result.returncode not in (0, 1):
         pytest.skip(f"git unavailable or not a repository: {result.stderr!r}")
     assert result.returncode == 0, "legacy viewer.html/viewer.js must stay unmodified"
+
+
+def test_geom3d_exports_and_packing_rules() -> None:
+    geom = _read("matter/geom3d.js")
+    for name in (
+        "packInstances",
+        "packMarkers",
+        "isCellDrawn",
+        "pickVoxel",
+        "defaultCamera",
+        "cameraViewProj",
+        "screenRay",
+    ):
+        assert f"export function {name}" in geom, name
+    assert "CUBE_POS" in geom
+    assert "CUBE_NORM" in geom
+    assert "Float32Array(108)" in geom  # 36 vertices x 3 components
+    assert "info.palette.empty[matId]" in geom
+    assert "info.palette.states" in geom
+    assert "overlayColor" in geom
+    assert "dequantize" in geom
+    # Translucency by state, and the shared 10-float instance stride.
+    assert "0.55" in geom and "0.35" in geom
+    assert "INSTANCE_STRIDE = 10" in geom
+    # Buffers are reused through the caller-owned scratch object.
+    assert "scratch" in geom
+
+
+def test_view3d_webgl2_renderer_and_fallback() -> None:
+    view = _read("matter/view3d.js")
+    assert "export function createView3D" in view
+    assert '"webgl2"' in view
+    assert "drawArraysInstanced" in view
+    assert "#version 300 es" in view
+    assert "webglcontextlost" in view
+    # Missing WebGL2 must degrade cleanly: a supported:false handle and
+    # no console writes that would surface as console errors.
+    assert "{ supported: false }" in view
+    assert "console.error" not in view
+    assert "console.log" not in view
+    # Camera-motion rendering reuses cached buffers; packing is keyed on
+    # the snapshot and cutaway inputs only.
+    assert "packInstances" in view
+    assert "bufferData" in view
+
+
+def test_html_has_3d_panel_and_controls() -> None:
+    html = _read("matter_viewer.html")
+    for element_id in (
+        "panel3d",
+        "view3d",
+        "fallback3d",
+        "controls3d",
+        "show-shell",
+        "cut-y",
+        "cut-y-readout",
+        "cut-z-slice",
+        "reset-3d",
+    ):
+        assert f'id="{element_id}"' in html, element_id
+    assert "3D view unavailable: WebGL2 is not supported in this browser." in html
+    assert '<p id="fallback3d" class="muted" hidden>' in html
+    assert "Show shell" in html
+    assert "Cut Y" in html
+    assert "Cut Z = slice" in html
+    assert "Reset 3D" in html
+
+
+def test_main_wires_shared_selection_into_3d() -> None:
+    main = _read("matter/main.js")
+    assert "createView3D" in main
+    assert "view3d.update" in main
+    assert "view3d.setInfo" in main
+    assert "view3d.resetCamera" in main
+    # Unsupported WebGL2 hides the canvas and controls, shows the note.
+    assert "els.fallback3d.hidden = false" in main
+    assert "els.controls3d.hidden = true" in main
+    # 3D picks flow back into the shared inspector selection.
+    assert "onPick" in main
+
+
+def test_view3d_reads_clear_color_from_theme_token() -> None:
+    view = _read("matter/view3d.js")
+    assert '"--surface-subtle"' in view
+    assert '"--s0"' not in view  # slot colors are read as --s0..--s7 below
+    assert "`--s${i}`" in view
+    css = _read("matter/viewer.css")
+    assert "#view3d" in css
+    assert "var(--surface-subtle)" in css

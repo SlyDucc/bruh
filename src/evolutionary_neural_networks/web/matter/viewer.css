@@ -256,3 +256,31 @@ table.agents tbody tr.selected {
     width: 8em;
   }
 }
+
+#panel3d {
+  min-width: 0;
+}
+
+#view3d {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  cursor: grab;
+  touch-action: none;
+}
+
+#view3d[hidden],
+.view-controls[hidden] {
+  display: none;
+}
+
+#view3d:active {
+  cursor: grabbing;
+}
+
+#fallback3d {
+  margin: var(--space-2) 0 0;
+}

@@ -3,17 +3,20 @@
 // or createTextNode; no HTML strings are built.
 import { decodeSnapshot, dequantize, materialAt, topAt } from "./decode.js";
 import { FACING_LABELS, drawSideView, drawTopView } from "./canvas.js";
+import { createView3D } from "./view3d.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
   status: $("status"), pause: $("pause"), step: $("step"), speed: $("speed"), spt: $("spt"),
   seed: $("seed"), reset: $("reset"), theme: $("theme"), message: $("message"),
+  view3dCanvas: $("view3d"), fallback3d: $("fallback3d"), controls3d: $("controls3d"),
+  shell: $("show-shell"), cutY: $("cut-y"), cutYReadout: $("cut-y-readout"), cutZSlice: $("cut-z-slice"), reset3d: $("reset-3d"),
   depth: $("depth"), depthReadout: $("depth-readout"), overlay: $("overlay"),
   overlayScale: $("overlay-scale"), side: $("side"), top: $("top"),
   cellInfo: $("cell-info"), agentInfo: $("agent-info"), world: $("world"), agents: $("agents"),
 };
 
-let info = null, snap = null, version = -1, status = null;
+let info = null, snap = null, version = -1, status = null, view3d = null;
 let history = [], lastHistStep = -1, epoch = null;
 let selected = null; // {x, y, z} or null
 
@@ -40,8 +43,7 @@ function addRow(parent, label, value) {
 }
 
 function overlayNames() {
-  if (info && info.overlays && info.overlays.length) return info.overlays;
-  return snap ? Object.keys(snap.overlays) : ["temp", "light", "odor", "sound"];
+  return info && info.overlays && info.overlays.length ? info.overlays : snap ? Object.keys(snap.overlays) : ["temp", "light", "odor", "sound"];
 }
 
 function materialName(matId) {
@@ -79,6 +81,15 @@ function draw() {
   const opts = { z: currentZ(), overlay: els.overlay.value || "none", selected, cssVar: css };
   drawSideView(els.side, snap, info, opts);
   drawTopView(els.top, snap, info, opts);
+  draw3d();
+}
+
+// Mirrors the shared selection, overlay, and depth cutaway into the 3D
+// view. Cut Z follows the depth slider only while its checkbox is set.
+function draw3d() {
+  if (!view3d || !view3d.supported || !snap || !info) return;
+  const cutZ = els.cutZSlice.checked ? currentZ() : info.shape[2] - 1;
+  view3d.update(snap, { showShell: els.shell.checked, cutY: Number(els.cutY.value), cutZ }, els.overlay.value || "none", selected);
 }
 
 function renderStatus() {
@@ -100,10 +111,7 @@ function renderStatus() {
 function renderOverlayScale() {
   const name = els.overlay.value;
   const layer = name && snap ? snap.overlays[name] : null;
-  if (!layer) {
-    els.overlayScale.textContent = "";
-    return;
-  }
+  if (!layer) { els.overlayScale.textContent = ""; return; }
   const unit = name === "temp" ? " °C" : "";
   els.overlayScale.textContent = `${fmt(layer.lo, 2)}${unit} → ${fmt(layer.hi, 2)}${unit}`;
 }
@@ -188,12 +196,7 @@ function renderAgentsTable() {
       carryName(agent),
     ];
     for (const text of cells) row.appendChild(makeEl("td", "", text));
-    row.addEventListener("click", () => {
-      selected = { x: agent.x, y: agent.y, z: agent.z };
-      setZ(agent.z);
-      renderCell();
-      renderAgentsTable();
-    });
+    row.addEventListener("click", () => { selected = { x: agent.x, y: agent.y, z: agent.z }; setZ(agent.z); renderCell(); renderAgentsTable(); });
     els.agents.appendChild(row);
   }
 }
@@ -274,6 +277,11 @@ function wireControls() {
     draw();
   });
   els.depth.addEventListener("input", () => setZ(currentZ()));
+  els.shell.addEventListener("change", draw);
+  els.cutZSlice.addEventListener("change", draw);
+  els.cutY.addEventListener("input", () => { els.cutYReadout.textContent = `y = ${els.cutY.value} / ${els.cutY.max}`; draw(); });
+  els.reset3d.addEventListener("click", () => { if (view3d && view3d.supported) view3d.resetCamera(); });
+  window.addEventListener("resize", () => { if (view3d && view3d.supported) view3d.resize(); });
   els.overlay.addEventListener("change", () => {
     renderOverlayScale();
     draw();
@@ -319,8 +327,7 @@ function wireControls() {
 
 function effectiveTheme() {
   const set = document.documentElement.dataset.theme;
-  if (set === "light" || set === "dark") return set;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return set === "light" || set === "dark" ? set : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 async function refreshStatus() {
@@ -365,6 +372,8 @@ async function pollState() {
 
 async function init() {
   wireControls();
+  view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); } });
+  if (!view3d.supported) { els.view3dCanvas.hidden = true; els.controls3d.hidden = true; els.fallback3d.hidden = false; }
   els.theme.textContent = `Theme: ${effectiveTheme()}`;
   try {
     info = await (await fetch("/api/info")).json();
@@ -372,6 +381,9 @@ async function init() {
     els.status.textContent = "disconnected";
     return;
   }
+  els.cutY.max = String(info.shape[1] - 1); els.cutY.value = els.cutY.max;
+  els.cutYReadout.textContent = `y = ${els.cutY.value} / ${els.cutY.max}`;
+  if (view3d.supported) view3d.setInfo(info);
   els.depth.max = String(info.shape[2] - 1);
   setZ(Math.floor(info.shape[2] / 2));
   els.overlay.appendChild(new Option("none", "none"));

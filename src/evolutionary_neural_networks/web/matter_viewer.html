@@ -42,6 +42,20 @@
 </header>
 <main>
   <div class="views">
+  <div class="views">
+    <section class="card" id="panel3d">
+      <h2>3D view</h2>
+      <div id="controls3d" class="view-controls">
+        <label><input id="show-shell" type="checkbox"> Show shell</label>
+        <label for="cut-y">Cut Y</label>
+        <input id="cut-y" type="range" min="0" max="0" step="1" value="0">
+        <span id="cut-y-readout" class="nums">y = 0 / 0</span>
+        <label><input id="cut-z-slice" type="checkbox"> Cut Z = slice</label>
+        <button id="reset-3d" type="button">Reset 3D</button>
+      </div>
+      <canvas id="view3d" width="640" height="480" aria-label="3D view of the material world. Drag to orbit, scroll to zoom, click a cell to inspect it."></canvas>
+      <p id="fallback3d" class="muted" hidden>3D view unavailable: WebGL2 is not supported in this browser.</p>
+    </section>
     <section class="card">
       <h2>Side view</h2>
       <div class="view-controls">
