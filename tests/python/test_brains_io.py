@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -273,3 +277,34 @@ def test_matter_compile_fori_loop_under_3_seconds() -> None:
     elapsed = time.perf_counter() - start
     assert out["state"].shape == (brain.m,)
     assert elapsed < 3.0, f"compile+run took {elapsed:.2f}s"
+
+
+def test_matter_import_and_step_with_agent_brains_blocked() -> None:
+    """Matter mode imports and runs one step with `agent_brains` blocked (mail 117)."""
+    src = Path(__file__).resolve().parents[2] / "src"
+    code = (
+        "import sys\n"
+        "sys.modules['agent_brains'] = None\n"
+        "sys.modules['agent_brains.brain'] = None\n"
+        "import jax\n"
+        "import jax.numpy as jnp\n"
+        "from evolutionary_neural_networks.brains.growing import GrowingBrain\n"
+        "from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config\n"
+        "brain = GrowingBrain(matter_brain_config())\n"
+        "obs = BrainObs(\n"
+        "    spatial=jnp.zeros((54, 10), jnp.float32),\n"
+        "    scalar=jnp.zeros((16,), jnp.float32),\n"
+        "    aim_features=jnp.zeros((10,), jnp.float32),\n"
+        "    reward_delta=jnp.zeros((), jnp.float32),\n"
+        "    born=jnp.zeros((), jnp.bool_),\n"
+        ")\n"
+        "carry = brain.initialize_carry(jax.random.PRNGKey(0), (brain.n_in,))\n"
+        "genome = brain.init(jax.random.PRNGKey(1), carry, obs)\n"
+        "action, _carry = brain.apply(genome, carry, obs)\n"
+        "assert action.logits.shape == (13,)\n"
+        "print('OK')\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(src), "JAX_PLATFORMS": "cpu"}
+    result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert "OK" in result.stdout

@@ -45,28 +45,22 @@ import jax.numpy as jnp
 from agent_brains.brain import logits_to_actions  # JaxLife
 
 from evolutionary_neural_networks.brains.actions import action_logits_size
+from evolutionary_neural_networks.brains.plasticity import (
+    ENERGY_SCALE,
+    INIT_WEIGHT_STD,
+    M_SCALE,
+    OJA_START,
+    OUTPUT_LOGITS,
+    REPRODUCE_SIGNAL,
+    REPRODUCED,
+    RETAIN_MAX,
+    W_MAX,
+    _eligibility,
+    n_inputs,
+)
 from evolutionary_neural_networks.brains.reference import cue_grid, food_grid, water_grid
 
-# Logit indexes that logits_to_actions reads as x_move, y_move, eat (> 0) and reproduce (> 0).
-OUTPUT_LOGITS = (0, 1, 3, 4)
-# Energy change that gives M = tanh(1). One step of eating takes EAT_RATE (20%) of the cell, about +6 from a
-# cell of 32; one step costs LIFE_COST (0.25) + age / 256 plus up to 1 for moving.
-M_SCALE = 8.0
 BASELINE_RATE = 0.05  # running-average rate of the energy change
-W_MAX = 4.0
-ENERGY_SCALE = 5.0  # log energy / this, about 0.7 at the start energy of 32
-# AgentState.to_obs: log energy, log age, x, y, then last_action (Action.to_repr), whose index 5 is reproduce.
-REPRODUCED = 4 + 5
-REPRODUCE_SIGNAL = 1.0  # M(t) after a birth: the largest value the energy signal can reach
-INIT_WEIGHT_STD = 0.1  # spread of the starting weights in fresh genomes
-RETAIN_MAX = 0.95  # largest share of a hidden neuron's last output that it keeps (time constant about 20 steps)
-OJA_START = 0.1  # the Oja strength F of fresh genomes; older genomes get 0 (off)
-
-
-def n_inputs(config: dict) -> int:
-    """Number of brain inputs: the food in the square view, the log energy, and a bias."""
-    side = 2 * config["TERRAIN_VIEW_RANGE"] + 1
-    return side * side + 2
 
 
 def _layer_genome(rng, n_out: int, noise: bool = True) -> dict:
@@ -155,13 +149,6 @@ def upgrade_carry(carry: dict) -> dict:
     hidden = carry["w1"].shape[-2]
     zeros = jnp.zeros((*batch, hidden, hidden), carry["w1"].dtype)
     return {**carry, "wr": zeros, "er": zeros, "h": jnp.zeros((*batch, hidden), carry["w1"].dtype)}
-
-
-def _eligibility(abcde, pre, post, noise):
-    """A post pre + B pre + C post + D + E noise pre, shape (n_out, n_in)."""
-    a, b, c, d, e = (x[:, None] for x in abcde)
-    pre, post, noise = pre[None, :], post[:, None], noise[:, None]
-    return a * post * pre + b * pre + c * post + d + e * noise * pre
 
 
 class HebbianBrain:
