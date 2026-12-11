@@ -165,9 +165,16 @@ def test_chain_phase2_without_liquid_near_steers_toward_far_liquid() -> None:
 
 
 def test_place_scores_fire_on_air_above_powder_next_to_liquid() -> None:
-    """An air cell above soil with a 6-face water neighbor is plantable."""
+    """An air cell above soil with diagonal water is plantable; face-adjacent water is not.
+
+    The A2 trace (brief 170) shows a seed placed in a face-adjacent
+    inflow cell sinking below the standing row on the same step, so
+    only diagonally wetted cells fire.
+    """
     cells = _cells27({19: (SOIL, POWDER), 23: (WATER, LIQUID)})
-    assert float(_place_scores(cells)[22]) > 0.5
+    assert float(_place_scores(cells)[22]) < 0.0
+    diagonal = _cells27({19: (SOIL, POWDER), 20: (WATER, LIQUID)})
+    assert float(_place_scores(diagonal)[22]) > 0.5
     dry = _cells27({19: (SOIL, POWDER)})
     assert float(_place_scores(dry)[22]) < 0.0
 
@@ -202,7 +209,7 @@ def test_chain_agent_advances_only_after_pick_dig_see_place() -> None:
     assert int(carry["phase"]) == 2
     _a, carry = agent.apply(params, carry, _obs(inv=True))
     assert int(carry["phase"]) == 2
-    place_obs = _obs({19: (SOIL, POWDER), 23: (WATER, LIQUID)}, inv=False)
+    place_obs = _obs({19: (SOIL, POWDER), 20: (WATER, LIQUID)}, inv=False)
     action, carry = agent.apply(params, carry, place_obs)
     assert _interact_choice(action.logits) == 3
     assert int(carry["phase"]) == 3
