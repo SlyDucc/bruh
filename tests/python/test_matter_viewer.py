@@ -115,6 +115,23 @@ def test_demo_cells_contents_and_spawns(chem) -> None:
         assert state[below] in (0, 1)  # solid or powder floor
 
 
+@pytest.mark.parametrize("shape", [(16, 10, 16), (32, 16, 32)])
+def test_demo_pond_carved_into_thick_floor(chem, shape) -> None:
+    cells, _ = build_demo_cells(Config(*shape), chem, 42)
+    material = np.asarray(cells.material)
+    water = chem.names.index("water")
+    soil = chem.names.index("soil")
+    assert (material == water).any()
+    # The floor is 3 cells of soil thick away from the pond and the rock ridge.
+    assert (material[1, 1:4, 5] == soil).all()
+    empty = np.asarray(chem.empty, dtype=bool)
+    state = np.asarray(chem.state)
+    liquid = render.STATE_NAMES.index("liquid")
+    above = material[:, 1:, :]
+    capped = (material[:, :-1, :] == water) & ~empty[above] & (state[above] != liquid)
+    assert not capped.any()
+
+
 def test_info_schema() -> None:
     sim = MatterSimulation(MatterSimConfig())
     info = sim.info()

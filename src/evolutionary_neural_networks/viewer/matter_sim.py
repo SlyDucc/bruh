@@ -91,25 +91,30 @@ def build_demo_cells(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, n
     """
     size_x, size_y, size_z = grid.size_x, grid.size_y, grid.size_z
     rng = np.random.default_rng(int(seed))
-    ids = {name: _mat_id(chem, name) for name in ("soil", "rock", "water", "sand", "plant", "fruit", "wood", "fire")}
+    ids = {
+        name: _mat_id(chem, name) for name in ("air", "soil", "rock", "water", "sand", "plant", "fruit", "wood", "fire")
+    }
     base = initial_cells(grid, chem)
     material = np.asarray(base.material, dtype=np.uint8).copy()
     burn = np.zeros(material.shape, dtype=np.uint8)
     if size_x - 2 >= 6 and size_y - 2 >= 6 and size_z - 2 >= 6:
-        material[1:-1, 1, 1:-1] = ids["soil"]
-        material[1:-1, 2, 1:-1][rng.random((size_x - 2, size_z - 2)) < 0.18] = ids["soil"]
-        material[1:4, 1, 1:3] = ids["rock"]  # rock ridge, low-x low-z corner
-        material[1, 2, 1] = material[2, 2, 1] = ids["rock"]
-        pond_x0, pond_z1 = size_x // 2, size_z // 2  # shallow pond, high x low z
-        material[pond_x0 : size_x - 1, 1, 1 : pond_z1 + 1] = ids["water"]
-        material[pond_x0 : size_x - 1, 2, 1 : pond_z1 + 1] = ids["soil"]
-        material[pond_x0 + 1 : size_x - 1, 2, 1:pond_z1] = ids["water"]
+        floor_t = min(3, size_y - 2)
+        floor_top = floor_t  # soil occupies y=1..floor_top (y=0 is the shell)
+        surf = floor_top + 1  # first row above the floor, where features sit
+        material[1:-1, 1 : floor_top + 1, 1:-1] = ids["soil"]
+        material[1:-1, surf, 1:-1][rng.random((size_x - 2, size_z - 2)) < 0.18] = ids["soil"]
+        material[1:4, floor_top, 1:3] = ids["rock"]  # rock ridge, low-x low-z corner
+        material[1, surf, 1] = material[2, surf, 1] = ids["rock"]
+        pond_x0, pond_z1 = size_x // 2, size_z // 2  # pond carved into the floor, high x low z
+        pond_y0 = floor_top - min(2, floor_t) + 1  # keep soil below the water when there is room
+        material[pond_x0 : size_x - 1, pond_y0 : floor_top + 1, 1 : pond_z1 + 1] = ids["water"]
+        material[pond_x0 : size_x - 1, surf, 1 : pond_z1 + 1] = ids["air"]  # open air above the pond
         sand_x = size_x // 2 - 1  # suspended sand pile, so settling shows at once
-        material[sand_x - 1 : sand_x + 2, 2, size_z - 3 : size_z - 1] = ids["sand"]
-        material[sand_x, 3, size_z - 3] = material[sand_x, 3, size_z - 2] = ids["sand"]
+        material[sand_x - 1 : sand_x + 2, surf, size_z - 3 : size_z - 1] = ids["sand"]
+        material[sand_x, surf + 1, size_z - 3] = material[sand_x, surf + 1, size_z - 2] = ids["sand"]
         for x, z in [(2, size_z - 3), (2, size_z - 2), (3, size_z - 3)]:  # wood block opposite the pond
-            material[x, 2, z] = ids["wood"]
-        fire_pos = (3, 2, size_z - 2)
+            material[x, surf, z] = ids["wood"]
+        fire_pos = (3, surf, size_z - 2)
         material[fire_pos] = ids["fire"]
         burn[fire_pos] = min(int(np.asarray(chem.burn_ticks)[ids["fire"]]), 255)
         plant_spots = [(pond_x0 - 1, z) for z in range(1, pond_z1 + 1)]
@@ -117,14 +122,21 @@ def build_demo_cells(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, n
         picks = rng.choice(len(plant_spots), size=min(5, len(plant_spots)), replace=False)
         for pick in picks:
             x, z = plant_spots[int(pick)]
-            for y in range(2, 2 + int(rng.integers(1, 3))):
+            for y in range(surf, surf + int(rng.integers(1, 3))):
                 material[x, y, z] = ids["plant"]
-        for pick in picks[:2]:  # fruit on soil beside the first plants
+        for pick in picks[:2]:  # fruit on the soil floor beside the first plants
             x, z = plant_spots[int(pick)]
             beside = [(x, z + 1), (x + 1, z)]
-            spot = next((c for c in beside if material[c[0], 2, c[1]] == ids["soil"]), None)
+            spot = next(
+                (
+                    c
+                    for c in beside
+                    if material[c[0], floor_top, c[1]] == ids["soil"] and material[c[0], surf, c[1]] == ids["air"]
+                ),
+                None,
+            )
             if spot is not None:
-                material[spot[0], 2, spot[1]] = ids["fruit"]
+                material[spot[0], surf, spot[1]] = ids["fruit"]
     temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
     cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp, burn=jnp.asarray(burn, jnp.uint8))
     return cells, _spawn_candidates(material, chem, ids["fire"], ids["water"])
