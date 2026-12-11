@@ -338,13 +338,15 @@ def test_dig_success_and_blocked(chem: Chemistry) -> None:
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "wood", (2, 1, 5): "rock", (3, 2, 5): "rock"})
     bodies = _bodies([(2, 2, 3), (2, 2, 5)])
     cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [DIG] * 2), chem)
-    assert _mat(cells, chem, (3, 2, 3)) == "air" and _mat(cells, chem, (3, 2, 5)) == "rock"
+    # Wood now breaks into ash (catalog break_into, brief 175).
+    assert _mat(cells, chem, (3, 2, 3)) == "ash" and _mat(cells, chem, (3, 2, 5)) == "rock"
     assert [float(v) for v in expected] == pytest.approx([cfg.life_cost + cfg.action_cost, cfg.life_cost])
     assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_dig_sound, abs=0.01)
     cells = _cells(chem, {(5, 1, 2): "rock", (6, 2, 2): "soil", (5, 1, 5): "rock", (6, 2, 5): "brick"})
     bodies = _bodies([(5, 2, 2), (5, 2, 5)])
     cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [DIG] * 2), chem)
-    assert _mat(cells, chem, (6, 2, 2)) == "air" and _mat(cells, chem, (6, 2, 5)) == "air"
+    # Brick now breaks into clay (catalog break_into, brief 175).
+    assert _mat(cells, chem, (6, 2, 2)) == "air" and _mat(cells, chem, (6, 2, 5)) == "clay"
     assert [float(v) for v in expected] == pytest.approx([cfg.life_cost + cfg.action_cost] * 2)
 
 
@@ -526,3 +528,61 @@ def test_actions_compile_time(chem: Chemistry) -> None:
     _, total_sixteen = timings(16, cells4)
     assert lower_two < 3.0
     assert total_sixteen <= 1.5 * total_two
+
+
+def _bodies_c3(positions) -> Bodies:
+    """Build bodies with three inventory slots, all empty."""
+    count = len(positions)
+    return Bodies(
+        pos=jnp.asarray(positions, dtype=jnp.int32),
+        facing=jnp.zeros((count,), dtype=jnp.int32),
+        energy=jnp.full((count,), 100.0, dtype=jnp.float32),
+        health=jnp.full((count,), 100.0, dtype=jnp.float32),
+        body_temp=jnp.full((count,), 20.0, dtype=jnp.float32),
+        grounded=jnp.zeros((count,), dtype=jnp.bool_),
+        inv_mat=jnp.zeros((count, 3), dtype=jnp.uint8),
+        inv_temp=jnp.zeros((count, 3), dtype=jnp.bfloat16),
+        inv_age=jnp.zeros((count, 3), dtype=jnp.uint8),
+        inv_burn=jnp.zeros((count, 3), dtype=jnp.uint8),
+        inv_has=jnp.zeros((count, 3), dtype=jnp.bool_),
+        alive=jnp.ones((count,), dtype=jnp.bool_),
+    )
+
+
+def _run_cfg(cells, bodies, logits, chem, cfg):
+    """Run one action step with an explicit BodyConfig through jit."""
+    fn = jax.jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k))
+    return fn(cells, bodies, logits, jax.random.PRNGKey(0))
+
+
+def test_inventory_lifo_pickup_place_eat(chem: Chemistry) -> None:
+    """Three slots: pickup fills lowest empty; place and eat take the top filled."""
+    cfg = BodyConfig(inventory_size=3)
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "sand", (2, 2, 4): "seed"})
+    bodies = _bodies_c3([(2, 2, 3)])
+    cells, bodies, _ = _run_cfg(cells, bodies, _logits([{}], [PICK_UP]), chem, cfg)
+    assert np.asarray(bodies.inv_has[0]).tolist() == [True, False, False]
+    assert int(bodies.inv_mat[0, 0]) == _mid(chem, "sand")
+    cells, bodies, _ = _run_cfg(cells, bodies, _logits([{"aim_yaw": 0.9}], [PICK_UP]), chem, cfg)
+    assert np.asarray(bodies.inv_has[0]).tolist() == [True, True, False]
+    assert int(bodies.inv_mat[0, 1]) == _mid(chem, "seed")
+    cells, bodies, _ = _run_cfg(cells, bodies, _logits([{"aim_yaw": 0.9}], [PLACE]), chem, cfg)
+    assert _mat(cells, chem, (2, 2, 4)) == "seed"
+    assert np.asarray(bodies.inv_has[0]).tolist() == [True, False, False]
+    cells, bodies, _ = _run_cfg(cells, bodies, _logits([{}], [EAT]), chem, cfg)
+    assert not bool(np.asarray(bodies.inv_has[0]).any())
+    # Four steps each charge life_cost inside apply_actions; sand energy is 0.
+    assert float(bodies.energy[0]) == pytest.approx(100.0 + float(chem.energy[_mid(chem, "sand")]) - 4 * cfg.life_cost)
+
+
+def test_allow_place_false_blocks_placement(chem: Chemistry) -> None:
+    """With allow_place off, place is a no-op and the item stays carried."""
+    cfg = BodyConfig(allow_place=False)
+    cells = _cells(chem, {(2, 1, 3): "rock"})
+    bodies = _bodies_c3([(2, 2, 3)]).replace(
+        inv_mat=jnp.zeros((1, 3), dtype=jnp.uint8).at[0, 0].set(jnp.uint8(_mid(chem, "sand"))),
+        inv_has=jnp.zeros((1, 3), dtype=jnp.bool_).at[0, 0].set(True),
+    )
+    cells, bodies, _ = _run_cfg(cells, bodies, _logits([{}], [PLACE]), chem, cfg)
+    assert _mat(cells, chem, (3, 2, 3)) == "air"
+    assert bool(bodies.inv_has[0, 0])

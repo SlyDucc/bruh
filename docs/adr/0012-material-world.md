@@ -278,6 +278,8 @@ Then the world must pass these checks with scripted agents from `matter/scripted
 5. **Cooperation pays:** the test uses heavy matter, large animals, and shared building. 2 scripted agents that work together get at least 1.5 times the food of the best solo scripted agent.
 6. **Communication pays:** the test uses the same tasks. A scripted group that can use `signal` gets at least 1.5 times the food of the same group with `signal` off. This is the oracle-against-mute test of [ADR 0011](0011-intelligence-roadmap.md).
 
+Note (slice 9a, brief 175): Gate A2 uses a 300-step truncation. That window cuts off the slowest successful chains. Gate B uses a separate 400-step run and shows chain food well past baseline. Read A2 completion as a truncated-window measure, not a verdict on the agent.
+
 A sweep script in `experiments/` tunes the catalog numbers for gates 2 to 4. The sweep runs on the local GPU for short runs only, under the GPU budget rules.
 
 ### 12. Build order

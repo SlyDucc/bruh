@@ -139,7 +139,9 @@ def make_stage2_rollout(chem_a: Chemistry, chem_b: Chemistry, brain, cfg: WorldC
                 energy=jnp.where(use_a, chem_a.energy, chem_b.energy),
                 toxicity=jnp.where(use_a, chem_a.toxicity, chem_b.toxicity),
             )
-            next_state, metrics = step_world(cur_state, genomes, active, brain, cfg)
+            next_state, metrics = step_world(
+                cur_state, genomes, active, brain, cfg, rate_tick=offset * cfg.physics_ticks
+            )
             is_pre = offset < shift_step
             food = metrics["food_eaten"]
             pre = pre + jnp.where(is_pre, food, jnp.float32(0.0))

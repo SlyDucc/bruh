@@ -35,6 +35,7 @@ class WorldConfig:
     max_agents: int = 4
     physics_ticks: int = 4
     use_pass_rates: bool = True
+    persist_world: bool = False
 
 
 @flax.struct.dataclass
@@ -116,6 +117,36 @@ def init_world(
     )
 
 
+def reset_bodies(
+    state: WorldState,
+    config: WorldConfig,
+    chem: Chemistry,
+    brain,
+    key: jax.Array,
+    spawn_pos=None,
+) -> WorldState:
+    """Return the same cells and tick with fresh bodies and brain carries.
+
+    Placed matter and the tick counter persist across lives; body
+    energy, health, inventory, position, and carry reset. With
+    `spawn_pos` given the result is pure under `jax.jit`.
+    """
+    bodies = _initial_bodies(state.cells, chem, config, spawn_pos)
+    count = int(config.max_agents)
+    carry_key, state_key = jax.random.split(key, 2)
+    carry_keys = jax.random.split(carry_key, count)
+    brain_carry = jax.vmap(lambda k: brain.initialize_carry(k, None))(carry_keys)
+    return WorldState(
+        cells=state.cells,
+        bodies=bodies,
+        brain_carry=brain_carry,
+        last_reward_delta=jnp.zeros((count,), jnp.float32),
+        tick=state.tick,
+        step=jnp.zeros((), jnp.int32),
+        key=state_key,
+    )
+
+
 def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, alive: jax.Array) -> dict:
     """Return per-step metrics with no Python control flow."""
     alive_count = bodies.alive.sum()
@@ -145,7 +176,9 @@ def _zero_metrics(count: int) -> dict:
     }
 
 
-def step_world(state: WorldState, genomes, chem: Chemistry, brain, config: WorldConfig) -> tuple[WorldState, dict]:
+def step_world(
+    state: WorldState, genomes, chem: Chemistry, brain, config: WorldConfig, rate_tick=None
+) -> tuple[WorldState, dict]:
     """Run one agent step and return the new state and step metrics.
 
     The step senses, applies one brain per agent, resolves agent
@@ -179,7 +212,7 @@ def step_world(state: WorldState, genomes, chem: Chemistry, brain, config: World
     raw_eat = jnp.maximum(bodies_1.energy - energy_before + expected_cost, jnp.float32(0.0))
     food_eaten = jnp.where(bodies_1.health < health_before, jnp.float32(0.0), raw_eat)
     rates = DEFAULT_PASS_RATES if config.use_pass_rates else None
-    cells_2 = run_ticks(cells_1, chem, phys_key, state.tick, config.physics_ticks, rates=rates)
+    cells_2 = run_ticks(cells_1, chem, phys_key, state.tick, config.physics_ticks, rates=rates, rate_tick=rate_tick)
     bodies_2, crush_dmg = resolve_burial(bodies_1, cells_2, chem, config.body)
     bodies_3, reward_delta = apply_body_effects(
         bodies_2, cells_2, chem, config.body, energy_before, health_before, expected_cost, crush_dmg
@@ -197,7 +230,7 @@ def step_world(state: WorldState, genomes, chem: Chemistry, brain, config: World
 
 
 def run_steps(
-    state: WorldState, genomes, chem: Chemistry, brain, config: WorldConfig, n_steps
+    state: WorldState, genomes, chem: Chemistry, brain, config: WorldConfig, n_steps, rate_start_tick=None
 ) -> tuple[WorldState, dict]:
     """Run `n_steps` agent steps and return the final state and metrics.
 
@@ -207,16 +240,22 @@ def run_steps(
     """
     count = int(state.bodies.pos.shape[0])
 
-    def scan_body(carry: WorldState, _offset: jax.Array) -> tuple[WorldState, dict]:
-        next_state, metrics = step_world(carry, genomes, chem, brain, config)
+    def scan_body(carry: WorldState, offset: jax.Array) -> tuple[WorldState, dict]:
+        sched = (
+            None if rate_start_tick is None else jnp.asarray(rate_start_tick, jnp.int32) + offset * config.physics_ticks
+        )
+        next_state, metrics = step_world(carry, genomes, chem, brain, config, rate_tick=sched)
         return next_state, metrics
 
     if isinstance(n_steps, int) and not isinstance(n_steps, bool):
         final_state, stacked = jax.lax.scan(scan_body, state, jnp.arange(n_steps, dtype=jnp.int32), unroll=1)
         return final_state, stacked
 
-    def fori_body(_index: jax.Array, carry: tuple[WorldState, dict]) -> tuple[WorldState, dict]:
-        next_state, metrics = step_world(carry[0], genomes, chem, brain, config)
+    def fori_body(index: jax.Array, carry: tuple[WorldState, dict]) -> tuple[WorldState, dict]:
+        sched = (
+            None if rate_start_tick is None else jnp.asarray(rate_start_tick, jnp.int32) + index * config.physics_ticks
+        )
+        next_state, metrics = step_world(carry[0], genomes, chem, brain, config, rate_tick=sched)
         return next_state, metrics
 
     init = (state, _zero_metrics(count))

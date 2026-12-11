@@ -171,3 +171,32 @@ def test_jit_matches_eager(chem: Chemistry) -> None:
     jitted = jax.jit(lambda c, b: sense_all(c, b, chem, CFG))(cells, bodies)
     for eager_arr, jitted_arr in zip(eager, jitted, strict=True):
         assert np.array_equal(np.array(eager_arr), np.array(jitted_arr))
+
+
+def test_scalar_fill_frac_and_top_slot_carried(chem: Chemistry) -> None:
+    """Scalar 8 is the fill fraction; carried properties read the top filled slot."""
+    bodies = Bodies(
+        pos=jnp.asarray([[2, 2, 2]], dtype=jnp.int32),
+        facing=jnp.zeros((1,), dtype=jnp.int32),
+        energy=jnp.full((1,), 100.0, dtype=jnp.float32),
+        health=jnp.full((1,), 100.0, dtype=jnp.float32),
+        body_temp=jnp.full((1,), 20.0, dtype=jnp.float32),
+        grounded=jnp.ones((1,), dtype=jnp.bool_),
+        inv_mat=jnp.asarray([[_mid(chem, "sand"), _mid(chem, "seed"), 0]], dtype=jnp.uint8),
+        inv_temp=jnp.asarray([[20.0, 30.0, 0.0]], dtype=jnp.bfloat16),
+        inv_age=jnp.zeros((1, 3), dtype=jnp.uint8),
+        inv_burn=jnp.zeros((1, 3), dtype=jnp.uint8),
+        inv_has=jnp.asarray([[True, True, False]]),
+        alive=jnp.ones((1,), dtype=jnp.bool_),
+    )
+    cells = _cells(chem)
+    _spatial, scalar, _aim = sense_all(cells, bodies, chem, BodyConfig(inventory_size=3))
+    assert float(scalar[0, 8]) == pytest.approx(2.0 / 3.0)
+    seed_id = _mid(chem, "seed")
+    expected = np.concatenate(
+        [
+            np.asarray(chem.color[seed_id], dtype=np.float32) / 255.0,
+            [float(chem.state[seed_id]) / 3.0, np.log1p(float(chem.density[seed_id])) * 0.1, np.tanh(0.1)],
+        ]
+    )
+    np.testing.assert_allclose(np.asarray(scalar[0, 9:15]), expected, atol=1e-5)
