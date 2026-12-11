@@ -175,6 +175,62 @@ def test_sandbox_js_node_check_if_available() -> None:
         assert result.returncode == 0, f"{name}: {result.stderr}"
 
 
+def _top_level_css_rules(css: str) -> list[tuple[str, str]]:
+    # Top-level rules only: @media blocks are skipped whole, so a rule
+    # that exists only inside the narrow-viewport media query (the
+    # outer .views already wraps there) cannot satisfy a desktop check.
+    text = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    rules: list[tuple[str, str]] = []
+    i = 0
+    while i < len(text):
+        brace = text.find("{", i)
+        if brace == -1:
+            break
+        selector = " ".join(text[i:brace].split())
+        depth = 1
+        j = brace + 1
+        while j < len(text) and depth:
+            if text[j] == "{":
+                depth += 1
+            elif text[j] == "}":
+                depth -= 1
+            j += 1
+        body = " ".join(text[brace + 1 : j - 1].split())
+        if not selector.startswith("@"):
+            for part in selector.split(","):
+                rules.append((part.strip(), body))
+        i = j
+    return rules
+
+
+def test_sandbox_outer_views_wraps_so_dock_sits_beside_canvas() -> None:
+    # Mail 239, measured in Chrome: the aside and dock are children of
+    # the OUTER .views (the unclosed div in matter_viewer.html), not
+    # of main, so that outer container is the operative flex box.
+    # With flex-wrap: nowrap there, the aside's 100% basis cannot wrap
+    # and steals width from the canvas (244px at 1282px viewport).
+    # The fix is sandbox-scoped only: outer wraps, inner views take
+    # the leftover row space, dock is next, aside wraps full-width.
+    rules = dict(_top_level_css_rules(_read("matter/sandbox.css")))
+
+    outer = rules.get("body.sandbox-mode main > .views", "")
+    assert "flex-wrap: wrap" in outer, outer
+    assert "flex-wrap: nowrap" not in outer, outer
+
+    inner = rules.get("body.sandbox-mode main > .views > .views", "")
+    assert "flex: 1 1 0" in inner, inner
+    assert "min-width: 0" in inner, inner
+    assert "order: 1" in inner, inner
+
+    dock = rules.get("#sandbox-dock", "")
+    assert "order: 2" in dock, dock
+    assert "flex: 0 0 360px" in dock, dock
+
+    aside = rules.get("body.sandbox-mode aside", "")
+    assert "order: 3" in aside, aside
+    assert "flex: 1 0 100%" in aside, aside
+
+
 # Pinned identifiers for the slice-4 implementer, grouped for the report:
 # - geom3d: pickVoxelWithFace, packGhostInstances, packSandboxVoxels,
 #   cutX, hiddenMaterials, plane
