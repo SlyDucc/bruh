@@ -5,8 +5,8 @@ next to one target cell in the interior. The fire cell starts with a
 burn count of 255, the largest value the uint8 burn field can hold.
 That setup value lets the fire source outlast the ignition window.
 The fire material burns for only 20 ticks in the catalog. Wood catches
-with a per-tick chance of about 0.015, so the mean wait is about 67
-ticks and a 20 tick source would usually die first.
+with a per-tick chance of about 0.164 at the sweep-adopted catalog
+rate of brief 150, so the mean wait is about 6 ticks.
 
 The seeds come from an offline probe. Seed 0, the first seed the probe
 tried, ignites the wood cell within 400 ticks under `run_ticks` with
@@ -68,9 +68,9 @@ def _cells(chem: Chemistry, target_name: str) -> Cells:
 
 
 def test_flammable_catalog_values(chem: Chemistry) -> None:
-    """Wood, plant, and fruit compile to positive flammability and ash as the burn product."""
+    """Wood, plant, fruit, and seed compile to positive flammability and ash as the burn product."""
     ash = _id(chem, "ash")
-    expected = {"wood": (0.3, 200), "plant": (0.6, 40), "fruit": (0.05, 20)}
+    expected = {"wood": (3.582, 200), "plant": (7.164, 40), "fruit": (1.5, 20), "seed": (1.5, 10)}
     for name, (rate_per_s, burn_ticks) in expected.items():
         material = _id(chem, name)
         assert float(chem.flammability[material]) > 0.0

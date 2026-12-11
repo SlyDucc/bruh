@@ -26,13 +26,15 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.fire import fire_pass
+from evolutionary_neural_networks.matter.passes.fire import AUTO_IGNITE_TEMP, fire_pass
 from evolutionary_neural_networks.matter.passes.heat import heat_pass
+from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.passes.react import react_pass
-from evolutionary_neural_networks.matter.step import run_tick
+from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_IGNITES_OIL = 83
+KEY_THERMAL_IGNITES = 9
 KEY_BLOCKS_OIL = 0
 SIZE = 6
 
@@ -433,3 +435,90 @@ def test_fire_bakes_clay_into_brick(chem: Chemistry) -> None:
     assert max_clay_temp >= 500.0
     assert brick_tick is not None
     assert np.array(out.material)[clay] == _id(chem, "brick")
+
+
+def test_fire_pass_thermal_autoignition(chem: Chemistry) -> None:
+    """A hot combustible cell with no burning neighbor ignites at AUTO_IGNITE_TEMP.
+
+    Key 9 was probed offline: its draw at the wood cell falls below
+    the wood flammability chance. The same key at 200 degrees, below
+    the auto-ignite threshold, leaves the cell unlit.
+    """
+    wood = (3, 3, 3)
+    assert AUTO_IGNITE_TEMP == 300.0
+    hot = _cells(chem, placements={wood: "wood"}, temps={wood: 350.0})
+    out = fire_pass(hot, chem, jax.random.PRNGKey(KEY_THERMAL_IGNITES), 0)
+    assert int(out.burn[wood]) == int(chem.burn_ticks[_id(chem, "wood")])
+    cool = _cells(chem, placements={wood: "wood"}, temps={wood: 200.0})
+    out_cool = fire_pass(cool, chem, jax.random.PRNGKey(KEY_THERMAL_IGNITES), 0)
+    assert int(out_cool.burn[wood]) == 0
+    assert np.array(out_cool.material)[wood] == _id(chem, "wood")
+
+
+def _pool_cells(chem: Chemistry, size: int, water_temp: float) -> Cells:
+    """Return a 4 by 4 warm water pool at y=2 with warm air above it on an air grid."""
+    cells = initial_cells(Config(size, size, size), chem)
+    material = np.array(cells.material)
+    temp = np.array(cells.temp, dtype=np.float32)
+    lo = size // 4
+    for x in range(lo, lo + 4):
+        for z in range(lo, lo + 4):
+            material[x, 2, z] = _id(chem, "water")
+            temp[x, 2, z] = water_temp
+            temp[x, 3, z] = water_temp - 4.0
+    return cells.replace(
+        material=jnp.asarray(material, dtype=jnp.uint8),
+        temp=jnp.asarray(temp, dtype=jnp.bfloat16),
+    )
+
+
+@pytest.mark.slow
+def test_water_evaporation_rises_and_condenses() -> None:
+    """Warm water and air above 25 degrees make vapor that rises and condenses back.
+
+    The probe chemistry raises only the geothermal boundary to 40
+    degrees so the warm layer above the pool stays at or above the
+    catalog evaporation minimum of 25 degrees. The reaction, its
+    minimum, and the vapor condensation threshold are the shipped
+    catalog values. Key seed 1 was probed offline on this 8 cubed
+    grid: vapor first appears by tick 20 sampled every 5 ticks.
+    """
+    chem = compile_catalog(CATALOG_DIR, geo_temp=40.0, sky_temp=20.0)
+    water_id, vapor_id = _id(chem, "water"), _id(chem, "vapor")
+    cells = _pool_cells(chem, 8, 32.0)
+    pool_count = int((np.array(cells.material) == water_id).sum())
+    run_5_ticks = jax.jit(lambda c, k, t: run_ticks(c, chem, k, t, 5, passes=(move_pass, react_pass, heat_pass)))
+    key = jax.random.PRNGKey(1)
+    tick = 0
+    vapor_seen = False
+    vapor_peak_y = -1
+    final_water = pool_count
+    final_vapor = 0
+    for _chunk in range(120):
+        cells = run_5_ticks(cells, key, tick)
+        tick += 5
+        material = np.array(cells.material)
+        final_vapor = int((material == vapor_id).sum())
+        final_water = int((material == water_id).sum())
+        if final_vapor > 0:
+            vapor_seen = True
+            vapor_peak_y = max(vapor_peak_y, int(np.nonzero(material == vapor_id)[1].max()))
+        if vapor_seen and vapor_peak_y > 3 and final_vapor == 0 and final_water == pool_count:
+            break
+    assert vapor_seen
+    assert vapor_peak_y > 3
+    assert final_vapor == 0
+    assert final_water == pool_count
+
+
+@pytest.mark.slow
+def test_no_evaporation_at_20_degrees() -> None:
+    """Water and air held at 20 degrees never evaporate, below the 25 degree minimum."""
+    chem = compile_catalog(CATALOG_DIR, geo_temp=20.0, sky_temp=20.0)
+    vapor_id = _id(chem, "vapor")
+    cells = _pool_cells(chem, 6, 20.0)
+    run_25_ticks = jax.jit(lambda c, k, t: run_ticks(c, chem, k, t, 25, passes=(move_pass, react_pass, heat_pass)))
+    key = jax.random.PRNGKey(0)
+    for chunk in range(8):
+        cells = run_25_ticks(cells, key, chunk * 25)
+        assert int((np.array(cells.material) == vapor_id).sum()) == 0

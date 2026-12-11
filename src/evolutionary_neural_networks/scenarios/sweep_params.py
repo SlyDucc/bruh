@@ -1,6 +1,7 @@
 """Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012).
 
-`SweepParams` holds the seven swept values from brief 144 section 2.
+`SweepParams` holds the eight swept values from brief 144 section 2
+as widened by brief 150 section 2c.
 `apply_sweep_params` folds them into a compiled `Chemistry` with one
 `replace` call, so the base chemistry stays unmodified and the
 sweep script can pass each candidate as a traced pytree argument to
@@ -26,6 +27,7 @@ __all__ = ["SweepParams", "apply_sweep_params"]
 
 _SWEEP_FIELDS = (
     "heat_speedup",
+    "evap_rate",
     "soil_emit_rate",
     "mud_emit_rate",
     "plant_emit_rate",
@@ -37,9 +39,10 @@ _SWEEP_FIELDS = (
 
 @dataclass(frozen=True)
 class SweepParams:
-    """One sweep candidate: heat speed, three emit rates, plant age, and two scales."""
+    """One sweep candidate: heat speed, evaporation rate, three emit rates, plant age, and two scales."""
 
     heat_speedup: float
+    evap_rate: float
     soil_emit_rate: float
     mud_emit_rate: float
     plant_emit_rate: float
@@ -74,6 +77,8 @@ def apply_sweep_params(base_chem: Chemistry, params: SweepParams | Mapping) -> C
     mud_id = material_id(base_chem, "mud")
     plant_id = material_id(base_chem, "plant")
     wood_id = material_id(base_chem, "wood")
+    water_id = material_id(base_chem, "water")
+    air_id = material_id(base_chem, "air")
 
     emit_chance = base_chem.emit_chance.at[soil_id, 0].set(rate_to_chance(swept.soil_emit_rate, tick_s))
     emit_chance = emit_chance.at[mud_id, 0].set(rate_to_chance(swept.mud_emit_rate, tick_s))
@@ -89,8 +94,11 @@ def apply_sweep_params(base_chem: Chemistry, params: SweepParams | Mapping) -> C
 
     max_age = base_chem.max_age.at[plant_id].set(int(swept.plant_max_age))
 
+    chance = base_chem.chance.at[water_id, air_id, 0].set(rate_to_chance(swept.evap_rate, tick_s))
+
     return base_chem.replace(
         heat_speedup=jnp.asarray(float(swept.heat_speedup), jnp.float32),
+        chance=chance,
         emit_chance=emit_chance,
         flammability=flammability,
         burn_heat=burn_heat,

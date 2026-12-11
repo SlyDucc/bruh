@@ -50,6 +50,20 @@ low_into = "water"
 damage = 5.0
 
 [[material]]
+name = "vapor"
+color = [210, 225, 240]
+tags = []
+state = "gas"
+density = 0.7
+mass = 0.02
+start_temp = 25.0
+conductivity = 0.026
+heat_capacity = 2000.0
+transparency = 0.7
+temp_low = 23.0
+low_into = "water"
+
+[[material]]
 name = "oil"
 color = [80, 70, 40]
 tags = ["liquid"]
@@ -83,6 +97,15 @@ prod_a = "smoke"
 prod_b = "ash"
 rate_per_s = 2.0
 one_way = false
+
+[[reaction]]
+a = "water"
+b = "air"
+prod_a = "air"
+prod_b = "vapor"
+rate_per_s = 0.03206
+temp_min = 25.0
+one_way = true
 
 [[reaction]]
 a = "ash"

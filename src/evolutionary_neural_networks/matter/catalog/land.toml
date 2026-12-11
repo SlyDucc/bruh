@@ -43,7 +43,7 @@ odor = 0.05
 [[material.emit]]
 product = "seed"
 direction = "up"
-rate_per_s = 0.005
+rate_per_s = 0.01545
 need = "water"
 temp_min = 10.0
 temp_max = 35.0
@@ -77,7 +77,7 @@ odor = 0.2
 [[material.emit]]
 product = "plant"
 direction = "up"
-rate_per_s = 0.01
+rate_per_s = 0.102
 temp_min = 10.0
 temp_max = 35.0
 

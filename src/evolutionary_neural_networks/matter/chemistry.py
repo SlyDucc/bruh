@@ -22,7 +22,7 @@ Thermal diffusivity in m^2/s is `conductivity / (density *
 heat_capacity)` for each material, and 0 when density or heat capacity
 is not positive. The heat pass multiplies diffusivity by
 `heat_speedup` and `tick_s / cell_size_m^2`, and clamps the per-tick
-share for stability. The default `heat_speedup` is 400000.0: water has
+share for stability. The default `heat_speedup` is 488000.0: water has
 diffusivity about 1.4e-7 m^2/s, so at tick_s 0.05 and cell 0.25 m the
 per-tick share is about 0.046, and heat moves visibly within about 20
 ticks. The `empty` mask is true for materials tagged `empty` in the
@@ -48,7 +48,7 @@ import jax.numpy as jnp
 
 from .schema import ANY, E_MAX, K_REACT, Catalog, CatalogError, parse_catalog_files, resolve_catalog_files
 
-DEFAULT_HEAT_SPEEDUP = 400000.0
+DEFAULT_HEAT_SPEEDUP = 488000.0
 SPREAD_RATE_REF = 0.02
 SPREAD_RATE_MAX_PER_S = 20.0
 _VISCOSITY_EPS = 1e-6

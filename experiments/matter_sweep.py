@@ -40,6 +40,7 @@ CATALOG_DIR = (
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parent / "results" / "matter_sweep.json"
 PARAM_FIELDS = (
     "heat_speedup",
+    "evap_rate",
     "soil_emit_rate",
     "mud_emit_rate",
     "plant_emit_rate",
@@ -88,18 +89,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def sample_params(rng: np.random.Generator) -> SweepParams:
-    """Draw one candidate from the brief 144 section 2 ranges."""
+    """Draw one candidate from the brief 150 section 2c ranges."""
 
     def log_uniform(lo: float, hi: float) -> float:
         return float(math.exp(rng.uniform(math.log(lo), math.log(hi))))
 
     return SweepParams(
         heat_speedup=log_uniform(1e5, 1e6),
-        soil_emit_rate=log_uniform(0.001, 0.02),
-        mud_emit_rate=log_uniform(0.002, 0.04),
-        plant_emit_rate=log_uniform(0.05, 0.4),
-        plant_max_age=int(rng.integers(30, 161)),
-        flammability_scale=log_uniform(0.3, 2.0),
+        evap_rate=log_uniform(0.01, 0.2),
+        soil_emit_rate=log_uniform(0.01, 0.25),
+        mud_emit_rate=log_uniform(0.01, 0.25),
+        plant_emit_rate=log_uniform(0.2, 2.5),
+        plant_max_age=int(rng.integers(40, 161)),
+        flammability_scale=log_uniform(0.5, 3.0),
         burn_heat_scale=log_uniform(0.5, 2.5),
     )
 
@@ -259,8 +261,8 @@ def _print_top5(result: dict) -> None:
             f"recovery={entry['mean_recovery_ratio']:.3f} activity={entry['median_activity']:.4f}"
         )
         print(
-            f"  heat={p['heat_speedup']:.3g} soil={p['soil_emit_rate']:.3g} mud={p['mud_emit_rate']:.3g} "
-            f"plant_emit={p['plant_emit_rate']:.3g} max_age={p['plant_max_age']} "
+            f"  heat={p['heat_speedup']:.3g} evap={p['evap_rate']:.3g} soil={p['soil_emit_rate']:.3g} "
+            f"mud={p['mud_emit_rate']:.3g} plant_emit={p['plant_emit_rate']:.3g} max_age={p['plant_max_age']} "
             f"flamm={p['flammability_scale']:.2f} burnheat={p['burn_heat_scale']:.2f}"
         )
 

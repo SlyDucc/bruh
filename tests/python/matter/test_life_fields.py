@@ -120,13 +120,27 @@ def test_seed_without_water_neighbor_stays_seed(chem: Chemistry) -> None:
 
 def test_age_chain_and_cap(chem: Chemistry) -> None:
     """Plant at max age becomes fruit, fruit becomes rot, and age caps at 255."""
+    plant_cap = int(chem.max_age[_name_id(chem, "plant")])
+    fruit_cap = int(chem.max_age[_name_id(chem, "fruit")])
     cells = _cells_with(chem, 8, {(2, 2, 2): "plant", (3, 2, 2): "plant", (4, 2, 2): "fruit", (5, 2, 2): "rock"})
-    cells = _with_age(cells, {(2, 2, 2): 38, (3, 2, 2): 39, (4, 2, 2): 39, (5, 2, 2): 255})
+    cells = _with_age(
+        cells, {(2, 2, 2): plant_cap - 2, (3, 2, 2): plant_cap - 1, (4, 2, 2): fruit_cap - 1, (5, 2, 2): 255}
+    )
     out = life_pass(cells, chem, jax.random.PRNGKey(0), 0)
-    assert int(out.material[2, 2, 2]) == _name_id(chem, "plant") and int(out.age[2, 2, 2]) == 39
+    assert int(out.material[2, 2, 2]) == _name_id(chem, "plant") and int(out.age[2, 2, 2]) == plant_cap - 1
     assert int(out.material[3, 2, 2]) == _name_id(chem, "fruit") and int(out.age[3, 2, 2]) == 0
     assert int(out.material[4, 2, 2]) == _name_id(chem, "rot") and int(out.age[4, 2, 2]) == 0
     assert int(out.material[5, 2, 2]) == _name_id(chem, "rock") and int(out.age[5, 2, 2]) == 255
+
+
+def test_rot_decomposes_into_soil_at_max_age(chem: Chemistry) -> None:
+    """Rot one tick below its cap stays rot; rot at the cap becomes soil with age 0."""
+    rot_cap = int(chem.max_age[_name_id(chem, "rot")])
+    cells = _cells_with(chem, 8, {(2, 2, 2): "rot", (3, 2, 2): "rot"})
+    cells = _with_age(cells, {(2, 2, 2): rot_cap - 2, (3, 2, 2): rot_cap - 1})
+    out = life_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    assert int(out.material[2, 2, 2]) == _name_id(chem, "rot") and int(out.age[2, 2, 2]) == rot_cap - 1
+    assert int(out.material[3, 2, 2]) == _name_id(chem, "soil") and int(out.age[3, 2, 2]) == 0
 
 
 def test_light_column_shadow(chem: Chemistry) -> None:
