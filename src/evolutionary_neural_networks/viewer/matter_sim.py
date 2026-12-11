@@ -28,6 +28,7 @@ from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.genome_io import load_genome, tile_genome
 
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_AGENTS = 4
@@ -62,6 +63,7 @@ class MatterSimConfig:
     steps_per_tick: int = DEFAULT_STEPS_PER_TICK
     max_tps: float = DEFAULT_MAX_TPS
     catalog_dir: pathlib.Path = CATALOG_DIR
+    genome_path: pathlib.Path | None = None
 
 
 def _spawn_candidates(material: np.ndarray, chem: Chemistry, fire_id: int, water_id: int) -> np.ndarray | None:
@@ -142,7 +144,16 @@ class MatterSimulation:
         """Store the config and catalog. No JAX compilation and no thread start here."""
         self._config = config
         self._chem = chem if chem is not None else compile_catalog(config.catalog_dir)
-        self._brain = brain if brain is not None else GrowingBrain(matter_brain_config())
+        self._loaded_genome = None
+        loaded_cfg: dict | None = None
+        if config.genome_path is not None:
+            self._loaded_genome, loaded_cfg, _loaded_meta = load_genome(config.genome_path)
+        if brain is not None:
+            self._brain = brain
+        elif loaded_cfg:
+            self._brain = GrowingBrain(loaded_cfg)
+        else:
+            self._brain = GrowingBrain(matter_brain_config())
         self._world_cfg = WorldConfig(
             grid=Config(config.size_x, config.size_y, config.size_z),
             max_agents=config.num_agents,
@@ -273,7 +284,9 @@ class MatterSimulation:
         state = init_world(
             self._world_cfg, self._chem, self._brain, jax.random.PRNGKey(seed), spawn_pos=spawn_pos, cells=cells
         )
-        if callable(getattr(self._brain, "init", None)):
+        if self._loaded_genome is not None:
+            genomes = tile_genome(self._loaded_genome, self._config.num_agents)
+        elif callable(getattr(self._brain, "init", None)):
             genomes = make_random_genomes(self._brain, self._config.num_agents, seed)
         else:  # a stub brain without init ignores its genome entries
             genomes = jnp.zeros((self._config.num_agents,), jnp.float32)

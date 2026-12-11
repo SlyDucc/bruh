@@ -170,3 +170,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Fixed fire heat loss in the matter heat and fire passes (mail 142). Heat conduction now uses harmonic-mean conductivity with an energy-conserving cap. Burning cells with positive burn heat warm themselves, floored at their start temperature. Seed, plant, fruit, and wood now store burn heat. Soil emits seed and mud emits plant in warm wet ground.
 - Added the seeded ecosystem generator in `scenarios/ecosystem.py`, the Gates 1 to 4 runner in `experiments/matter_gates.py`, and the single-compile catalog sweep in `experiments/matter_sweep.py` (mail 144). The viewer demo terrain now uses the ecosystem generator.
 - Added the Gate 5 speed script (`experiments/matter_gate5_speed.py`, brief 145) and the shared `scenarios/evolve.py` population step it uses. The script times full generations of `run_steps` rollouts, elite selection, and growing mutation, and projects 600 generations against the 20 minute bar.
+- Added ADR `0013`: a six-stage evolution curriculum for plastic `GrowingBrain` agents in the material world. The curriculum runs from foraging to communication. Each stage has a pass bar and a fixed-weight knockout control.
+- Added the unclipped `food_eaten` and per-agent `alive` step metrics in `matter/world.py`.
+- Added the genome save and load helper in `scenarios/genome_io.py` and the viewer `--genome` replay flag.
+- Added the Stage 1 foraging evolution script in `experiments/matter_evolve_stage1.py`.

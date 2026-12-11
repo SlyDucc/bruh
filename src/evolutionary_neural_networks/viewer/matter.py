@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import pathlib
 import sys
 
 
@@ -22,6 +23,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--steps-per-tick", type=int, default=1)
     p.add_argument("--max-tps", type=float, default=10.0)
     p.add_argument("--start-paused", action="store_true", help="show the first state and wait for Resume")
+    p.add_argument("--genome", type=pathlib.Path, default=None, help="replay one saved genome in every agent")
     p.add_argument("--gpu", action="store_true", help="allow JAX to use a GPU (owner opt-in)")
     return p.parse_args(argv)
 
@@ -42,10 +44,11 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         steps_per_tick=args.steps_per_tick,
         max_tps=args.max_tps,
+        genome_path=args.genome,
     )
     try:
         sim = MatterSimulation(config)
-    except (ValueError, AssertionError) as e:
+    except (OSError, ValueError, AssertionError) as e:
         print(e, file=sys.stderr)
         return 2
     server = ViewerServer((args.host, args.port), sim, page="matter_viewer.html")

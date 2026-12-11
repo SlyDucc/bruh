@@ -1,0 +1,83 @@
+---
+type: ADR
+title: "0013: evolution curriculum in the material world"
+description: "Defines a six-stage evolution curriculum for plastic GrowingBrain agents in the 3D material world, from basic foraging to communication, with pass bars and fixed-weight knockout controls at every stage."
+status: accepted
+tags:
+  - architecture
+  - curriculum
+  - evolution
+  - plasticity
+  - matter
+generated:
+  by: human+agent
+  at: "2026-12-10T23:45:00Z"
+sources:
+  - id: adr-0011
+    title: "ADR 0011: intelligence roadmap"
+    resource: docs/adr/0011-intelligence-roadmap.md
+  - id: adr-0012
+    title: "ADR 0012: a material world with physics and chemistry"
+    resource: docs/adr/0012-material-world.md
+stale_after: "2027-06-10"
+---
+
+# ADR 0013: evolution curriculum in the material world
+
+- **Status:** Accepted
+- **Date:** 2026-12-10
+- **Changes:** Connects [ADR 0011](0011-intelligence-roadmap.md) to [ADR 0012](0012-material-world.md). Replaces ad-hoc JaxLife training runs with a staged curriculum in `matter/`.
+
+## Context
+
+[ADR 0012](0012-material-world.md) builds a 3D material world where physics, chemistry, and local senses replace hand-coded arena rules.
+Before agents build structures or cooperate, the project needs a clear sequence of evolutionary stages. The sequence climbs from basic foraging to complex social behavior. Each stage needs an explicit pass bar, a baseline to beat, and a knockout test. The knockout test checks whether in-life plasticity does real work.
+
+## Decision
+
+### 1. Hard rules for every stage
+
+1. **Plastic brains only:** every evolved agent uses `GrowingBrain` (`matter_brain_config`) with in-life plasticity on.
+2. **No hand-wired brains:** the project codes only the general senses (`matter/senses.py`) and general actions (`matter/actions.py`). Agents never receive material IDs or scripted overrides inside the brain.
+3. **Knockout control at every stage:** the project evaluates the same evolved genome with plasticity off (`brains.growing.learning_off`) on held-out seeds. The score measures the causal value of in-life learning.
+4. **Seeded randomness and held-out seeds:** every run takes an explicit seed. Training rotates or samples world seeds, and evaluation uses held-out seeds so evolution cannot memorize one map.
+5. **Capacity logging:** every generation logs active hidden slots (mean, max, and fraction of the population within 10% of `GROW_HIDDEN_MAX`) and active synapse count. The project sees capacity limits early.
+6. **GPU discipline:** run one local GPU job at a time, always under `timeout`.
+
+### 2. Six-stage curriculum
+
+Each stage opens only after its world physics gates pass.
+
+| Stage | Task | Primary fitness | Baselines | Pass bar |
+| :--- | :--- | :--- | :--- | :--- |
+| 1. Forage | Seeded ecosystem world (`scenarios/ecosystem.py`) | Unclipped non-toxic food energy eaten plus small survival term | `RandomAgent`, scripted `ReactiveForager` | Evolved food `>= 3x` random on held-out seeds, and `learning_off` knockout scores lower |
+| 2. Forage under change | Ecosystem or open floor with mid-life valence shift or held-out material | Post-shift non-toxic food energy eaten | `RandomAgent`, `FixedForager`, `AdaptiveForager` | Post-shift food `>= 1.5x` `learning_off` knockout on the same genome, and `>= 3x` random |
+| 3. Tool and terrain use | Dammed water and dry soil terrace (Slice 8 Depth task) or heat-reaction chain | Non-toxic food energy eaten | `ReactiveForager`, `WaitNearWater`, `ChainAgent` | Evolved food `>= 1.3x` both `ReactiveForager` and `WaitNearWater` with a verified multi-step chain, and plastic beats `learning_off` |
+| 4. Building | Rain, cold, or flood world (after Slice 9 `support.py` and persistent worlds) | Food energy eaten and survival | Same evolved genome with `place` disabled, scripted builder | Evolved agents achieve `>= 1.5x` food or survival over the no-`place` ablation, and plastic beats `learning_off` |
+| 5. Cooperation | Heavy matter (`mass > push_strength`), animals, and shared building (after Slice 10) | Group food energy eaten per agent | Same evolved genome evaluated solo, scripted pair | Pair or group food per agent `>= 1.5x` solo evaluation, and plastic beats `learning_off` |
+| 6. Communication | Stage 5 tasks with asymmetric local cues (after Slice 10) | Group food energy eaten per agent | Same evolved group with `signal` muted (oracle-against-mute) | Active `signal` group food `>= 1.5x` muted group, and plastic beats `learning_off` |
+
+### 3. Stage 1 details
+
+- **Fitness:** `food_energy_eaten + 0.05 * alive_steps`, where `food_energy_eaten` is the sum of unclipped non-toxic eating energy over the episode. Using unclipped eating energy avoids the `max_energy` ceiling hiding extra food eaten while full.
+- **Role of the Stage 1 knockout:** Stage 1 environments vary across seeds (different layouts and mixes of `plant`, `seed`, `fruit`, and toxic `rot`). In-life plasticity can still help. Stage 1 logs and gates the `learning_off` knockout. Stage 2 gives the decisive mid-life shift test if stationary foraging narrows the plastic gap.
+- **Replay:** every Stage 1 run saves its best genome to disk so the viewer (`evolutionary_neural_networks.viewer.matter --genome PATH`) can replay it live.
+
+## Alternatives considered
+
+- **Start straight at building or cooperation:** random initialization gets zero reward on multi-step chains and stalls evolution. Rejected.
+- **Use raw final energy as Stage 1 fitness:** `BodyConfig.max_energy` clips energy at `150.0`, so agents that eat several fruits look identical to agents that eat one. Rejected in favor of unclipped `food_eaten`.
+- **Train fixed-weight networks first and add plasticity later:** risks designing worlds and search loops around fixed policies that do not need in-life learning. Rejected by project rules.
+
+## Consequences
+
+### Positive
+
+- Gives one clear ladder from basic foraging to communication with objective pass bars.
+- Checks in-life plasticity with a causal knockout at every stage.
+- Saves replayable genomes for visual inspection in the 3D viewer.
+
+### Negative and risks
+
+- Stage 1 may need tuning mutation step size or episode length if random genomes rarely touch food on `32 x 16 x 32`.
+- Stages 4 to 6 depend on Slices 9 and 10 and cannot run until those slices merge.
