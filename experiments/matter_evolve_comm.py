@@ -324,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
         comm_pass=_judge_pass(fa, final_arms["muted"], final_arms["deaf"], final_arms["knockout"]),
         val_pass=_judge_pass(best_val["active"], best_val["muted"], best_val["deaf"], best_val["knockout"]),
     )
-    summary.update(arm_fields("best_eval", best_val), arm_fields("final_eval", final_arms), flip_fields)
+    summary.update({**arm_fields("best_eval", best_val), **arm_fields("final_eval", final_arms), **flip_fields})
     print(
         f"comm_pass={summary['comm_pass']} best_gen={best_gen} food={fa['food']:.2f} "
         f"choice={fa['choice_accuracy']:.2f} mi={fa['signal_mi_bits']:.2f}",
