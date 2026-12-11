@@ -201,9 +201,7 @@ def test_air_pair_share_is_clamped_to_one_sixth(chem: Chemistry) -> None:
     and the hot cell equilibrates in one tick.
     """
     air_diffusivity = float(chem.diffusivity[_id(chem, "air")])
-    raw_share = (
-        air_diffusivity * float(chem.heat_speedup) * float(chem.tick_s) / float(chem.cell_size_m) ** 2
-    )
+    raw_share = air_diffusivity * float(chem.heat_speedup) * float(chem.tick_s) / float(chem.cell_size_m) ** 2
     assert raw_share > 1.0 / 6.0
     hot = (3, 3, 3)
     cells = _cells(chem, temps={hot: 100.0}, fill="air")
@@ -293,6 +291,7 @@ def test_run_tick_with_heat_and_fire_passes(chem: Chemistry) -> None:
     assert int(out.burn[fire]) == 19
     assert out.material.shape == cells.material.shape
     assert out.temp.dtype == jnp.bfloat16
+
 
 def test_heat_agrees_when_tick_is_halved() -> None:
     """Twenty ticks at tick_s 0.05 and forty at tick_s 0.025 end at close temperatures.

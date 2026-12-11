@@ -72,12 +72,7 @@ def fire_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
 
     burning_neighbor = _neighbor_sum(burning_start.astype(jnp.float32)) > 0
     draws = jax.random.uniform(key, cells.material.shape)
-    ignite = (
-        ~burning_start
-        & (chem.burn_ticks[material] > 0)
-        & burning_neighbor
-        & (draws < chem.flammability[material])
-    )
+    ignite = ~burning_start & (chem.burn_ticks[material] > 0) & burning_neighbor & (draws < chem.flammability[material])
 
     burn32 = cells.burn.astype(jnp.int32)
     decremented = jnp.where(burning_start, burn32 - 1, burn32)

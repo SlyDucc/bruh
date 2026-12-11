@@ -230,9 +230,7 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
     return jax.lax.switch(axis, branches, cells)
 
 
-def _react_with_axis(
-    cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array, axis: int
-) -> Cells:
+def _react_with_axis(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array, axis: int) -> Cells:
     """Return new cells with reactions applied for one fixed pairing axis."""
     offset = block_offset(phase)
     material = _to_blocks(cells.material, offset)

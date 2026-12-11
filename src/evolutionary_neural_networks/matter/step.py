@@ -33,11 +33,27 @@ import jax.numpy as jnp
 
 from .cells import Cells
 from .chemistry import Chemistry
+from .passes.charge import charge_pass
+from .passes.fields import fields_pass
+from .passes.fire import fire_pass
+from .passes.heat import heat_pass
+from .passes.life import life_pass
 from .passes.move import move_pass
+from .passes.react import react_pass
 
 Pass = Callable[[Cells, Chemistry, jax.Array, int | jax.Array], Cells]
 
-DEFAULT_PASSES: tuple[Pass, ...] = (move_pass,)
+# ADR 0012 section 3 order. The support pass (order 2) arrives in a
+# later slice, so the defaults skip it for now.
+DEFAULT_PASSES: tuple[Pass, ...] = (
+    move_pass,
+    react_pass,
+    heat_pass,
+    fire_pass,
+    charge_pass,
+    life_pass,
+    fields_pass,
+)
 
 
 def run_tick(

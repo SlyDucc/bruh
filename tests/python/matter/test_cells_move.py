@@ -178,10 +178,14 @@ def _random_cells(chem: Chemistry) -> Cells:
 
 
 def test_conservation_over_eight_ticks(chem: Chemistry) -> None:
-    """Eight ticks through the step loop keep each material count exact."""
+    """Eight move ticks through the step loop keep each material count exact.
+
+    The move pass alone runs here, because the other default passes
+    change materials by design (phase changes, reactions, fire).
+    """
     cells = _random_cells(chem)
     before = np.bincount(np.array(cells.material).ravel(), minlength=len(chem.names))
-    out = run_ticks(cells, chem, jax.random.PRNGKey(0), 0, 8)
+    out = run_ticks(cells, chem, jax.random.PRNGKey(0), 0, 8, passes=(move_pass,))
     after = np.bincount(np.array(out.material).ravel(), minlength=len(chem.names))
     np.testing.assert_array_equal(after, before)
 
