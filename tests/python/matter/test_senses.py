@@ -475,7 +475,10 @@ def test_los_blocks_corner_seam_leak(chem: Chemistry) -> None:
     """Diagonal rock pair seals the corner seam; a baffle wall hides all behind it."""
     far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding rocks and fruit cells
     pair = {(9, 4, 8): "rock", (9, 3, 9): "rock"}
-    pair_only = _lv_sense(chem, pair)
+    # Baseline seals the fruit cell with opaque rock instead of air: fruit is
+    # itself opaque, so an air baseline would let pooled cells behind the
+    # fruit cell show through and change the block for a second reason.
+    pair_only = _lv_sense(chem, {**pair, (10, 4, 9): "rock"})
     sealed = _lv_sense(chem, {**pair, (10, 4, 9): "fruit"})
     for ch in (0, 1, 2, 3, 4, 6):
         np.testing.assert_allclose(
