@@ -31,6 +31,7 @@ from evolutionary_neural_networks.matter.passes.heat import heat_pass
 from evolutionary_neural_networks.matter.passes.life import life_pass
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.passes.react import react_pass
+from evolutionary_neural_networks.matter.passes.support import support_pass
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -70,7 +71,16 @@ def _count(cells: Cells, chem: Chemistry, name: str) -> int:
 @pytest.mark.slow
 def test_default_passes_wire(chem: Chemistry) -> None:
     """All default passes conserve counts, stay finite, and match under jit."""
-    assert DEFAULT_PASSES == (move_pass, react_pass, heat_pass, fire_pass, charge_pass, life_pass, fields_pass)
+    assert DEFAULT_PASSES == (
+        move_pass,
+        support_pass,
+        react_pass,
+        heat_pass,
+        fire_pass,
+        charge_pass,
+        life_pass,
+        fields_pass,
+    )
     cells = _initial(chem)
     key = jax.random.PRNGKey(7)
     eager = run_ticks(cells, chem, key, 0, 8)
@@ -143,7 +153,7 @@ def test_pass_rates_schedule(chem: Chemistry) -> None:
     at 0, so the maximum age after 8 ticks is 1. With all rates
     equal to 1, the maximum age is 8.
     """
-    assert DEFAULT_PASS_RATES == (1, 2, 2, 2, 2, 8, 2)
+    assert DEFAULT_PASS_RATES == (1, 8, 2, 2, 2, 2, 8, 2)
     assert len(DEFAULT_PASS_RATES) == len(DEFAULT_PASSES)
     cells = _initial(chem)
     key = jax.random.PRNGKey(7)
