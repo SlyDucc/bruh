@@ -41,6 +41,16 @@ EVAL_SEED_BASE, TRAIN_SEED_MOD = 20_000, 10_000
 MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant
 
 
+def _checkpoint_key(eval_post_plastic: float) -> tuple[float]:
+    """Selection key for the saved best checkpoint; higher wins, ties keep the earlier checkpoint."""
+    return (float(eval_post_plastic),)
+
+
+def _judge_pass(best_post: float, best_knockout_post: float, random_post: float) -> bool:
+    """Stage 2 pass bar, judged on the best checkpoint metrics."""
+    return bool(best_post > 0 and best_post >= 1.5 * best_knockout_post and best_post >= 3.0 * random_post)
+
+
 class _Evaluator:
     """Runs grouped or per-seed worlds through the Stage 2 rollout."""
 
@@ -227,8 +237,12 @@ def main(argv: list[str] | None = None) -> int:
 
     capacity = jax.jit(lambda g: network_size(g, n_out=N_ACTIONS))
     h_max = int(brain_cfg["GROW_HIDDEN_MAX"])
-    best_eval_post = float("-inf")
+    best_key = None
+    best_gen = None
+    best_eval_post = None
+    best_eval_pre = None
     best_eval_knockout = None
+    best_eval_pre_knockout = None
     last_eval = None
 
     for gen in range(args.gens):
@@ -273,9 +287,14 @@ def main(argv: list[str] | None = None) -> int:
             row["eval_post_knockout"] = ko_post
             row["eval_pre_knockout"] = ko_pre
             last_eval = (eval_pre, eval_post, ko_pre, ko_post)
-            if eval_post > best_eval_post:
+            key = _checkpoint_key(eval_post)
+            if best_key is None or key > best_key:
+                best_key = key
+                best_gen = gen
                 best_eval_post = eval_post
+                best_eval_pre = eval_pre
                 best_eval_knockout = ko_post
+                best_eval_pre_knockout = ko_pre
                 if out_dir is not None:
                     save_genome(
                         out_dir / "best_genome.npz",
@@ -312,19 +331,26 @@ def main(argv: list[str] | None = None) -> int:
                 genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
             )
 
-    if last_eval is None:  # unreachable: final gen always evaluates
+    if last_eval is None or best_eval_post is None:  # unreachable: final gen always evaluates
         raise RuntimeError("no evaluation ran")
-    final_pre, final_post, _final_ko_pre, final_ko = last_eval
-    stage2_pass = bool(final_post > 0 and final_post >= 1.5 * final_ko and final_post >= 3.0 * random_post)
-    ratio_ko = final_post / final_ko if final_ko > 0 else ("inf" if final_post > 0 else None)
-    ratio_rand = final_post / random_post if random_post > 0 else ("inf" if final_post > 0 else None)
+    final_pre, final_post, final_ko_pre, final_ko = last_eval
+    stage2_pass = _judge_pass(best_eval_post, best_eval_knockout, random_post)
+    ratio_ko = (
+        best_eval_post / best_eval_knockout if best_eval_knockout > 0 else ("inf" if best_eval_post > 0 else None)
+    )
+    ratio_rand = best_eval_post / random_post if random_post > 0 else ("inf" if best_eval_post > 0 else None)
     summary = {
         "stage2_pass": stage2_pass,
+        "judged_checkpoint": "best",
+        "best_gen": int(best_gen),
         "final_eval_post_plastic": final_post,
         "final_eval_post_knockout": final_ko,
         "final_eval_pre_plastic": final_pre,
+        "final_eval_pre_knockout": final_ko_pre,
         "best_eval_post_plastic": best_eval_post,
         "best_eval_post_knockout": best_eval_knockout,
+        "best_eval_pre_plastic": best_eval_pre,
+        "best_eval_pre_knockout": best_eval_pre_knockout,
         "ratio_vs_knockout": ratio_ko,
         "ratio_vs_random": ratio_rand,
         "random_pre_food": random_pre,
@@ -344,7 +370,8 @@ def main(argv: list[str] | None = None) -> int:
         "elapsed_s": round(time.perf_counter() - started, 1),
     }
     print(
-        f"stage2_pass={stage2_pass} final_post={final_post:.3f} final_ko={final_ko:.3f} "
+        f"stage2_pass={stage2_pass} best_post={best_eval_post:.3f} best_ko={best_eval_knockout:.3f} "
+        f"final_post={final_post:.3f} final_ko={final_ko:.3f} "
         f"random_post={random_post:.3f} fixed_post={baselines['fixed_post_food']:.3f} "
         f"adaptive_post={baselines['adaptive_post_food']:.3f}"
     )

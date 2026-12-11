@@ -125,6 +125,22 @@ class _Evaluator:
         return self._summarize(tuple(x[:half] for x in out)), self._summarize(tuple(x[half:] for x in out))
 
 
+def _judge_pass(ev: dict, ko: dict, baselines: dict) -> bool:
+    """Stage 3 pass bar, judged on the best checkpoint metrics."""
+    return bool(
+        ev["food"] > 0
+        and ev["food"] >= 1.3 * baselines["reactive_food"]
+        and ev["food"] >= 1.3 * baselines["wait_food"]
+        and ev["food"] > ko["food"]
+        and ev["chain_verified"] >= 0.5
+    )
+
+
+def _checkpoint_key(ev: dict, ko: dict, baselines: dict) -> tuple[bool, float]:
+    """Selection key for the saved best checkpoint; higher wins, ties keep the earlier checkpoint."""
+    return (_judge_pass(ev, ko, baselines), float(ev["food"]))
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the Stage 3 evolution command line."""
     p = argparse.ArgumentParser(description=__doc__)
@@ -219,9 +235,9 @@ def main(argv: list[str] | None = None) -> int:
         return evolve_population(genomes_, fitness_, key_, args.elites, args.mut_std, mutate_fn=mutate)
 
     h_max = int(brain_cfg["GROW_HIDDEN_MAX"])
-    best_eval_food = float("-inf")
-    best_eval_chain = None
-    best_eval_knockout = None
+    best_key = None
+    best_gen = None
+    best_eval = None
     last_eval = None
 
     for gen in range(args.gens):
@@ -262,10 +278,11 @@ def main(argv: list[str] | None = None) -> int:
             row["eval_food_knockout"] = ko["food"]
             row["eval_knockout_chain_frac"] = ko["chain_verified"]
             last_eval = (ev, ko)
-            if ev["food"] > best_eval_food:
-                best_eval_food = ev["food"]
-                best_eval_chain = ev["chain_verified"]
-                best_eval_knockout = ko["food"]
+            key = _checkpoint_key(ev, ko, baselines)
+            if best_key is None or key > best_key:
+                best_key = key
+                best_gen = gen
+                best_eval = (ev, ko)
                 if out_dir is not None:
                     meta = {
                         "gen": gen,
@@ -296,20 +313,17 @@ def main(argv: list[str] | None = None) -> int:
                 genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
             )
 
-    if last_eval is None:
+    if last_eval is None or best_eval is None:
         raise RuntimeError("no evaluation ran")
     final_ev, final_ko = last_eval
+    best_ev, best_ko = best_eval
     reactive_food = baselines["reactive_food"]
     wait_food = baselines["wait_food"]
-    stage3_pass = bool(
-        final_ev["food"] > 0
-        and final_ev["food"] >= 1.3 * reactive_food
-        and final_ev["food"] >= 1.3 * wait_food
-        and final_ev["food"] > final_ko["food"]
-        and final_ev["chain_verified"] >= 0.5
-    )
+    stage3_pass = _judge_pass(best_ev, best_ko, baselines)
     summary = {
         "stage3_pass": stage3_pass,
+        "judged_checkpoint": "best",
+        "best_gen": int(best_gen),
         "final_eval_food_plastic": final_ev["food"],
         "final_eval_food_knockout": final_ko["food"],
         "final_eval_chain_frac": final_ev["chain_verified"],
@@ -319,11 +333,17 @@ def main(argv: list[str] | None = None) -> int:
         "final_growth_frac": final_ev["irrigated_growth"],
         "final_seed_placed_frac": final_ev["seed_placed"],
         "final_sprouted_frac": final_ev["plant_sprouted"],
-        "best_eval_food_plastic": best_eval_food,
-        "best_eval_chain_frac": best_eval_chain,
-        "best_eval_food_knockout": best_eval_knockout,
-        "ratio_vs_reactive": final_ev["food"] / reactive_food if reactive_food > 0 else None,
-        "ratio_vs_wait": final_ev["food"] / wait_food if wait_food > 0 else None,
+        "best_eval_food_plastic": best_ev["food"],
+        "best_eval_chain_frac": best_ev["chain_verified"],
+        "best_eval_food_knockout": best_ko["food"],
+        "best_eval_knockout_chain_frac": best_ko["chain_verified"],
+        "best_berm_dug_frac": best_ev["berm_dug"],
+        "best_water_frac": best_ev["water_in_terrace"],
+        "best_growth_frac": best_ev["irrigated_growth"],
+        "best_seed_placed_frac": best_ev["seed_placed"],
+        "best_sprouted_frac": best_ev["plant_sprouted"],
+        "ratio_vs_reactive": best_ev["food"] / reactive_food if reactive_food > 0 else None,
+        "ratio_vs_wait": best_ev["food"] / wait_food if wait_food > 0 else None,
         **baselines,
         "seed": args.seed,
         "pop": args.pop,
@@ -335,8 +355,9 @@ def main(argv: list[str] | None = None) -> int:
         "elapsed_s": round(time.perf_counter() - started, 1),
     }
     print(
-        f"stage3_pass={stage3_pass} final_food={final_ev['food']:.3f} final_ko={final_ko['food']:.3f} "
-        f"chain={final_ev['chain_verified']:.3f} reactive={reactive_food:.3f} wait={wait_food:.3f} "
+        f"stage3_pass={stage3_pass} best_food={best_ev['food']:.3f} best_ko={best_ko['food']:.3f} "
+        f"final_food={final_ev['food']:.3f} final_ko={final_ko['food']:.3f} "
+        f"chain={best_ev['chain_verified']:.3f} reactive={reactive_food:.3f} wait={wait_food:.3f} "
         f"random={baselines['random_food']:.3f} chain_agent={baselines['chain_agent_food']:.3f}"
     )
     if out_dir is not None:

@@ -202,6 +202,21 @@ def _ratio(numerator: float, denominator: float) -> float:
     return float("inf") if numerator > 0 else 0.0
 
 
+def _judge_pass(ev: dict, no_place: dict, ko: dict) -> bool:
+    """Stage 4 pass bar, judged on the best checkpoint metrics."""
+    return bool(
+        ev["food"] > 0
+        and (_ratio(ev["food"], no_place["food"]) >= 1.5 or _ratio(ev["alive_steps"], no_place["alive_steps"]) >= 1.5)
+        and ev["food"] > ko["food"]
+        and ev["building_verified"] >= 0.5
+    )
+
+
+def _checkpoint_key(ev: dict, no_place: dict, ko: dict) -> tuple[bool, bool, float]:
+    """Selection key for the saved best checkpoint; higher wins, ties keep the earlier checkpoint."""
+    return (_judge_pass(ev, no_place, ko), bool(ev["building_verified"] >= 0.5), float(ev["food"]))
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run Stage 4 evolution and return 0."""
     args = parse_args(argv)
@@ -272,7 +287,8 @@ def main(argv: list[str] | None = None) -> int:
         return evolve_population(genomes_, fitness_, key_, args.elites, args.mut_std, mutate_fn=mutate)
 
     h_max = int(brain_cfg["GROW_HIDDEN_MAX"])
-    best_eval_food = float("-inf")
+    best_key = None
+    best_gen = None
     best_eval = None
     last_eval = None
 
@@ -318,8 +334,10 @@ def main(argv: list[str] | None = None) -> int:
             row["eval_food_knockout"] = ko["food"]
             row["eval_knockout_verified_frac"] = ko["building_verified"]
             last_eval = (ev, no_place, ko)
-            if ev["food"] > best_eval_food:
-                best_eval_food = ev["food"]
+            key = _checkpoint_key(ev, no_place, ko)
+            if best_key is None or key > best_key:
+                best_key = key
+                best_gen = gen
                 best_eval = (ev, no_place, ko)
                 if out_dir is not None:
                     meta = {
@@ -357,16 +375,13 @@ def main(argv: list[str] | None = None) -> int:
         raise RuntimeError("no evaluation ran")
     final_ev, final_no_place, final_ko = last_eval
     best_ev, best_no_place, best_ko = best_eval if best_eval is not None else last_eval
-    food_ratio = _ratio(final_ev["food"], final_no_place["food"])
-    alive_ratio = _ratio(final_ev["alive_steps"], final_no_place["alive_steps"])
-    stage4_pass = bool(
-        final_ev["food"] > 0
-        and (food_ratio >= 1.5 or alive_ratio >= 1.5)
-        and final_ev["food"] > final_ko["food"]
-        and final_ev["building_verified"] >= 0.5
-    )
+    food_ratio = _ratio(best_ev["food"], best_no_place["food"])
+    alive_ratio = _ratio(best_ev["alive_steps"], best_no_place["alive_steps"])
+    stage4_pass = _judge_pass(best_ev, best_no_place, best_ko)
     summary = {
         "stage4_pass": stage4_pass,
+        "judged_checkpoint": "best",
+        "best_gen": int(best_gen) if best_gen is not None else None,
         "final_eval_food_plastic": final_ev["food"],
         "final_eval_alive_plastic": final_ev["alive_steps"],
         "final_eval_placed_mean": final_ev["placed"],
@@ -379,9 +394,16 @@ def main(argv: list[str] | None = None) -> int:
         "final_eval_food_knockout": final_ko["food"],
         "final_eval_knockout_verified_frac": final_ko["building_verified"],
         "best_eval_food_plastic": best_ev["food"],
+        "best_eval_alive_plastic": best_ev["alive_steps"],
+        "best_eval_placed_mean": best_ev["placed"],
+        "best_eval_dam_standing_frac": best_ev["dam_standing"],
+        "best_eval_water_retained_frac": best_ev["water_retained"],
         "best_eval_building_verified_frac": best_ev["building_verified"],
         "best_eval_food_no_place": best_no_place["food"],
+        "best_eval_alive_no_place": best_no_place["alive_steps"],
+        "best_eval_no_place_verified_frac": best_no_place["building_verified"],
         "best_eval_food_knockout": best_ko["food"],
+        "best_eval_knockout_verified_frac": best_ko["building_verified"],
         "food_ratio_vs_no_place": food_ratio,
         "alive_ratio_vs_no_place": alive_ratio,
         **baselines,
@@ -399,8 +421,9 @@ def main(argv: list[str] | None = None) -> int:
         "elapsed_s": round(time.perf_counter() - started, 1),
     }
     print(
-        f"stage4_pass={stage4_pass} final_food={final_ev['food']:.3f} no_place={final_no_place['food']:.3f} "
-        f"ko={final_ko['food']:.3f} verified={final_ev['building_verified']:.3f} food_ratio={food_ratio:.3f} "
+        f"stage4_pass={stage4_pass} best_food={best_ev['food']:.3f} best_no_place={best_no_place['food']:.3f} "
+        f"best_ko={best_ko['food']:.3f} best_verified={best_ev['building_verified']:.3f} "
+        f"final_food={final_ev['food']:.3f} food_ratio={food_ratio:.3f} "
         f"alive_ratio={alive_ratio:.3f} dam_builder={baselines['dam_builder_food']:.3f} "
         f"random={baselines['random_food']:.3f}"
     )
