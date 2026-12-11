@@ -3,18 +3,22 @@
    Sandbox mode is two columns, [3D views | dock], with the aside
    (selected cell, world summary, agents) wrapped full-width below
    the 3D view. The dock is a sticky side column that scrolls on its
-   own so the 3D view stays in view. Non-sandbox rendering is unchanged. */
+   own so the 3D view stays in view. Non-sandbox rendering is unchanged.
+   The dock and aside are children of the OUTER .views (the unclosed
+   div in matter_viewer.html), so the wrap must be on that outer
+   container, not on main: inner .views takes row 1 beside the dock
+   and the aside (basis 100%) wraps to row 2. */
 body.sandbox-mode main {
   flex-wrap: wrap; align-items: flex-start;
   padding-inline: var(--space-3); gap: var(--space-3) var(--space-4);
 }
 
 body.sandbox-mode main > .views {
-  flex: 1 1 auto; min-width: 0; flex-direction: row; flex-wrap: nowrap; align-items: flex-start;
+  flex: 1 1 auto; min-width: 0; flex-direction: row; flex-wrap: wrap; align-items: flex-start;
 }
 
-body.sandbox-mode main > .views > .views { flex: 1 1 auto; min-width: 0; }
-body.sandbox-mode aside { order: 3; flex: 1 1 100%; width: 100%; min-width: 0; }
+body.sandbox-mode main > .views > .views { flex: 1 1 0; min-width: 0; order: 1; }
+body.sandbox-mode aside { order: 3; flex: 1 0 100%; width: 100%; min-width: 0; }
 body.sandbox-mode #panel3d {
   flex: 1 1 auto; min-width: 0; width: 100%; padding-inline: var(--space-2);
 }
