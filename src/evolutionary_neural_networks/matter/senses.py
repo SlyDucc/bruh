@@ -19,14 +19,28 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .actions import FWD
-from .bodies import Bodies, BodyConfig, occupancy_mask
+from .actions import FWD, RIGHT
+from .bodies import Bodies, BodyConfig, occupancy_mask, signal_array
 from .cells import Cells
 from .chemistry import Chemistry
 
 SPATIAL_CELLS = 54
 SPATIAL_CHANNELS = 10
 SCALAR_INPUTS = 16
+
+
+def scalar_inputs_for(cfg: BodyConfig) -> int:
+    """Return the scalar width for one body config.
+
+    Legacy configs read 16 scalars. Vocal configs append one heard
+    value per channel plus two facing-frame direction values.
+    """
+    channels = int(cfg.signal_channels)
+    if channels <= 0:
+        return SCALAR_INPUTS
+    return SCALAR_INPUTS + channels + 2
+
+
 PATCH_SIZE = 9
 HALO = 6
 PAD_C = HALO // 2 + 1  # coarse pad; keeps every patch gather index in bounds
@@ -287,8 +301,57 @@ def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
     return spatial, scalar, aim
 
 
+def _ear_scalars(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
+    """Return `(A, K + 2)` heard vocal values for every body.
+
+    Each listener reads only other living bodies. A source at
+    distance `d` contributes with weight `1 / (1 + d / R)` inside
+    twice the hearing radius and no weight past it. Heard channels
+    are the hyperbolic tangent of the weighted signal sum. Direction is the
+    energy-weighted mean horizontal unit vector to sources, read
+    in the listener facing frame. A deaf config zeroes every ear
+    value after the heard sum, and a dead listener reads zero.
+    Passive sound cells play no part here.
+    """
+    channels = int(cfg.signal_channels)
+    signal = signal_array(bodies, cfg)[:, :channels]
+    pos = bodies.pos.astype(jnp.float32)
+    delta = pos[None, :, :] - pos[:, None, :]
+    dist = jnp.sqrt(jnp.sum(delta * delta, axis=2))
+    radius = jnp.maximum(jnp.float32(cfg.hearing_radius), jnp.float32(1e-6))
+    count = int(pos.shape[0])
+    not_self = jnp.arange(count)[:, None] != jnp.arange(count)[None, :]
+    reaches = not_self & bodies.alive[None, :] & (dist <= 2.0 * radius)
+    att = jnp.where(reaches, 1.0 / (1.0 + dist / radius), jnp.float32(0.0))
+    heard = jnp.tanh(att @ signal)
+    dx = delta[:, :, 0]
+    dz = delta[:, :, 2]
+    horiz = jnp.sqrt(dx * dx + dz * dz)
+    safe_horiz = jnp.where(horiz > 0.0, horiz, jnp.float32(1.0))
+    unit_x = jnp.where(horiz > 0.0, dx / safe_horiz, jnp.float32(0.0))
+    unit_z = jnp.where(horiz > 0.0, dz / safe_horiz, jnp.float32(0.0))
+    energy = jnp.sqrt(jnp.sum(signal * signal, axis=1))
+    weight = att * energy[None, :]
+    total = jnp.sum(weight, axis=1)
+    mean_x = jnp.sum(weight * unit_x, axis=1)
+    mean_z = jnp.sum(weight * unit_z, axis=1)
+    fwd_basis = FWD[bodies.facing].astype(jnp.float32)
+    right_basis = RIGHT[bodies.facing].astype(jnp.float32)
+    safe_total = jnp.where(total > 0.0, total, jnp.float32(1.0))
+    dir_fwd = jnp.where(total > 0.0, (mean_x * fwd_basis[:, 0] + mean_z * fwd_basis[:, 1]) / safe_total, 0.0)
+    dir_right = jnp.where(total > 0.0, (mean_x * right_basis[:, 0] + mean_z * right_basis[:, 1]) / safe_total, 0.0)
+    dir_fwd = jnp.clip(dir_fwd, jnp.float32(-1.0), jnp.float32(1.0))
+    dir_right = jnp.clip(dir_right, jnp.float32(-1.0), jnp.float32(1.0))
+    ears = jnp.concatenate([heard, dir_fwd[:, None], dir_right[:, None]], axis=1)
+    ears = ears * jnp.float32(cfg.allow_hear)
+    ears = jnp.where(bodies.alive[:, None], ears, jnp.float32(0.0))
+    return ears.astype(jnp.float32)
+
+
 def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Return `(spatial, scalar, aim)` with shapes `(A,54,10)`, `(A,16)`, `(A,10)`.
+    """Return `(spatial, scalar, aim)` with shapes `(A,54,10)`, `(A,S)`, `(A,10)`.
+
+    `S` is 16 in legacy mode and `16 + K + 2` with vocal channels.
 
     Native fields are padded once (compact dtypes; coarse fields at half
     resolution). Each body slices its patch and builds only patch channels.
@@ -319,4 +382,7 @@ def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) ->
         bodies.alive,
     )
     sense = lambda one: _sense_one(pads, table, one, chem, cfg)  # noqa: E731
-    return jax.vmap(sense)(agent)
+    spatial, scalar, aim = jax.vmap(sense)(agent)
+    if int(cfg.signal_channels) >= 1:
+        scalar = jnp.concatenate([scalar, _ear_scalars(bodies, cfg)], axis=1).astype(jnp.float32)
+    return spatial, scalar, aim

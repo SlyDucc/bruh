@@ -15,12 +15,23 @@ two bodies cannot enter one cell, take one cell payload, or overlap.
 import jax
 import jax.numpy as jnp
 
-from .bodies import Bodies, BodyConfig, is_passable
+from .bodies import Bodies, BodyConfig, is_passable, signal_array
 from .cells import Cells
 from .chemistry import Chemistry
 from .schema import LIQUID
 
 N_ACTIONS = 13
+
+
+def n_actions_for(cfg: BodyConfig) -> int:
+    """Return the logit width for one body config.
+
+    Legacy configs read 13 logits. Each vocal channel past the
+    first adds one logit, so two channels read 14 logits.
+    """
+    return N_ACTIONS + max(0, int(cfg.signal_channels) - 1)
+
+
 FWD = jnp.asarray(((1, 0), (0, 1), (-1, 0), (0, -1)), dtype=jnp.int32)
 RIGHT = jnp.asarray(((0, 1), (-1, 0), (0, -1), (1, 0)), dtype=jnp.int32)
 _CHOICE_EAT = 1
@@ -303,12 +314,33 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     return cells, bodies, dig_cost + push_cost
 
 
-def _apply_signal(cells, cfg, x, y, z, signal, alive_i):
-    """Add signal sound at the body cell; return the charged cost."""
-    cond = alive_i & (jnp.abs(signal) > 0.2)
+def _apply_signal(cells, bodies, cfg, i, x, y, z, logits_i, alive_i):
+    """Emit one vocal signal for body `i`; return cells, bodies, cost.
+
+    With no vocal channels the legacy path holds: logit 6 adds sound
+    at the body cell when the sender may signal, and the stored
+    vector stays zero. With channels present the vocal vector reads
+    logit 6 plus the extra logits past the legacy width. Each
+    channel needs magnitude past the 0.2 deadband, a living sender,
+    and permission to signal. Live channels store their signed
+    value, dead channels store zero, and the charge covers only the
+    stored magnitudes. Vocal calls never write the passive sound
+    field, so movement noise stays separate from calls.
+    """
+    channels = int(cfg.signal_channels)
+    if channels >= 1:
+        vocal = jnp.concatenate([logits_i[6:7], logits_i[13 : 13 + channels - 1]]).astype(jnp.float32)
+        live = alive_i & jnp.bool_(cfg.allow_signal) & (jnp.abs(vocal) > 0.2)
+        stored = jnp.where(live, vocal, jnp.zeros_like(vocal))
+        bodies = bodies.replace(signal=bodies.signal.at[i].set(stored))
+        cost = jnp.float32(cfg.signal_cost) * jnp.abs(stored).sum()
+        return cells, bodies, cost.astype(jnp.float32)
+    signal = logits_i[6]
+    cond = alive_i & jnp.bool_(cfg.allow_signal) & (jnp.abs(signal) > 0.2)
     cells = _add_sound(cells, x, y, z, jnp.abs(signal) * jnp.float32(cfg.signal_amp), cond)
     cost = jnp.where(cond, jnp.float32(cfg.signal_cost) * jnp.abs(signal), jnp.float32(0.0))
-    return cells, cost
+    bodies = bodies.replace(signal=bodies.signal.at[i].set(jnp.zeros((1,), dtype=jnp.float32)))
+    return cells, bodies, cost
 
 
 def _step_one(idx, carry, cfg):
@@ -327,7 +359,7 @@ def _step_one(idx, carry, cfg):
     cells, bodies, action_cost = _apply_interact(
         cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, empty_u8
     )
-    cells, signal_cost = _apply_signal(cells, cfg, nx, ny, nz, logits_i[6], alive_i)
+    cells, bodies, signal_cost = _apply_signal(cells, bodies, cfg, i, nx, ny, nz, logits_i, alive_i)
     step_cost = jnp.where(alive_i, jnp.float32(cfg.life_cost) + move_cost + action_cost + signal_cost, jnp.float32(0.0))
     energy_now = jnp.where(alive_i, bodies.energy[i] - step_cost, bodies.energy[i])
     grounded_now = jnp.where(alive_i, _grounded_at(bodies, cells, chem, nx, ny, nz, i), bodies.grounded[i])
@@ -346,6 +378,7 @@ def apply_actions(cells: Cells, bodies: Bodies, logits: jax.Array, chem: Chemist
     body to take a target cell wins and later bodies see it taken.
     """
     count = int(bodies.pos.shape[0])
+    bodies = bodies.replace(signal=signal_array(bodies, cfg))
     order = jax.random.permutation(key, count)
     empty_id = jnp.argmax(chem.empty).astype(jnp.int32)
     chem_arrays = (
