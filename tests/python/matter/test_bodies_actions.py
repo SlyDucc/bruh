@@ -1,0 +1,524 @@
+"""Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7).
+
+Grids are 8 by 8 by 8, so interior coordinates run from 1 to 6.
+Logit vectors are built by name from a spec dict. The interact
+choice sets logits 7..12 to -1 with 1 at the chosen index. Leaving
+the choice out keeps all six at zero, which ties to none.
+"""
+
+import time
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from evolutionary_neural_networks.matter.actions import N_ACTIONS, apply_actions
+from evolutionary_neural_networks.matter.bodies import (
+    Bodies,
+    BodyConfig,
+    apply_body_effects,
+    compute_grounded,
+    is_passable,
+    occupancy_mask,
+    resolve_burial,
+)
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+NONE, EAT, PICK_UP, PLACE, DIG, PUSH = 0, 1, 2, 3, 4, 5
+_LOGIT_INDEX = {
+    "turn": 0,
+    "move_forward": 1,
+    "move_side": 2,
+    "jump_climb": 3,
+    "aim_pitch": 4,
+    "aim_yaw": 5,
+    "signal": 6,
+}
+
+
+@pytest.fixture(scope="module")
+def chem() -> Chemistry:
+    """Return the compiled shipped catalog."""
+    return compile_catalog(CATALOG_DIR)
+
+
+def _mid(chem: Chemistry, name: str) -> int:
+    """Return the material id for a name in a compiled catalog."""
+    return chem.names.index(name)
+
+
+def _cells(chem, placements=None, temps=None, burns=None, ages=None, size=8) -> Cells:
+    """Return initial cells with named materials and fields placed."""
+    cells = initial_cells(Config(size, size, size), chem)
+    material = np.array(cells.material)
+    temp = np.array(cells.temp)
+    burn = np.array(cells.burn)
+    age = np.array(cells.age)
+    for coord, name in (placements or {}).items():
+        material[coord] = _mid(chem, name)
+    for coord, value in (temps or {}).items():
+        temp[coord] = value
+    for coord, value in (burns or {}).items():
+        burn[coord] = value
+    for coord, value in (ages or {}).items():
+        age[coord] = value
+    return cells.replace(
+        material=jnp.asarray(material, dtype=jnp.uint8),
+        temp=jnp.asarray(temp),
+        burn=jnp.asarray(burn, dtype=jnp.uint8),
+        age=jnp.asarray(age, dtype=jnp.uint8),
+    )
+
+
+def _bodies(positions, facing=None, energy=None, health=None, temps=None, alive=None, inv=None) -> Bodies:
+    """Build bodies at fixed positions, with optional per-body fields."""
+    count = len(positions)
+    bodies = Bodies(
+        pos=jnp.asarray(positions, dtype=jnp.int32),
+        facing=jnp.asarray(facing or [0] * count, dtype=jnp.int32),
+        energy=jnp.asarray(energy or [100.0] * count, dtype=jnp.float32),
+        health=jnp.asarray(health or [100.0] * count, dtype=jnp.float32),
+        body_temp=jnp.asarray(temps or [20.0] * count, dtype=jnp.float32),
+        grounded=jnp.zeros((count,), dtype=jnp.bool_),
+        inv_mat=jnp.zeros((count, 1), dtype=jnp.uint8),
+        inv_temp=jnp.zeros((count, 1), dtype=jnp.bfloat16),
+        inv_age=jnp.zeros((count, 1), dtype=jnp.uint8),
+        inv_burn=jnp.zeros((count, 1), dtype=jnp.uint8),
+        inv_has=jnp.zeros((count, 1), dtype=jnp.bool_),
+        alive=jnp.asarray(alive or [True] * count, dtype=jnp.bool_),
+    )
+    for i, entry in enumerate(inv or [None] * count):
+        if entry is None:
+            continue
+        mat, temp, age, burn, has = entry
+        bodies = bodies.replace(
+            inv_mat=bodies.inv_mat.at[i, 0].set(jnp.uint8(mat)),
+            inv_temp=bodies.inv_temp.at[i, 0].set(jnp.bfloat16(temp)),
+            inv_age=bodies.inv_age.at[i, 0].set(jnp.uint8(age)),
+            inv_burn=bodies.inv_burn.at[i, 0].set(jnp.uint8(burn)),
+            inv_has=bodies.inv_has.at[i, 0].set(jnp.bool_(has)),
+        )
+    return bodies
+
+
+def _logits(specs, choices=None):
+    """Build a `(A, 13)` logit array from per-agent spec dicts."""
+    arr = np.zeros((len(specs), N_ACTIONS), dtype=np.float32)
+    for i, spec in enumerate(specs):
+        for name, value in spec.items():
+            arr[i, _LOGIT_INDEX[name]] = value
+        if choices is not None:
+            arr[i, 7:13] = -1.0
+            arr[i, 7 + choices[i]] = 1.0
+    return jnp.asarray(arr)
+
+
+_JIT_CACHE: dict = {}
+
+
+def _run(cells, bodies, logits, chem, seed=0):
+    """Run one action step through a cached jitted wrapper.
+
+    Eager loop dispatch recompiles the loop body on every call, so
+    repeated steps go through `jax.jit`, which compiles once per
+    body count and grid shape. One eager call in the equality test
+    covers the eager path.
+    """
+    key = (id(chem), int(bodies.pos.shape[0]), cells.material.shape)
+    wrapper = _JIT_CACHE.get(key)
+    if wrapper is None:
+        cfg = BodyConfig()
+        wrapper = jax.jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k))
+        _JIT_CACHE[key] = wrapper
+    return wrapper(cells, bodies, logits, jax.random.PRNGKey(seed))
+
+
+def _pos(bodies: Bodies, i: int) -> tuple[int, int, int]:
+    """Return body `i` position as a plain tuple."""
+    return tuple(int(v) for v in np.array(bodies.pos[i]))
+
+
+def _mat(cells: Cells, chem: Chemistry, coord) -> str:
+    """Return the material name at one cell."""
+    return chem.names[int(cells.material[coord])]
+
+
+def _count(cells: Cells, chem: Chemistry, name: str) -> int:
+    """Return how many cells hold a named material."""
+    return int(np.sum(np.array(cells.material) == _mid(chem, name)))
+
+
+def _effects(bodies, cells, chem, energy_before, health_before, expected, cfg=None):
+    """Run body effects with zero extra damage by default."""
+    zeros = jnp.zeros_like(jnp.asarray(health_before, dtype=jnp.float32))
+    return apply_body_effects(
+        bodies,
+        cells,
+        chem,
+        cfg or BodyConfig(),
+        jnp.asarray(energy_before, jnp.float32),
+        jnp.asarray(health_before, jnp.float32),
+        jnp.asarray(expected, jnp.float32),
+        zeros,
+    )
+
+
+def test_config_defaults() -> None:
+    """BodyConfig defaults match the slice 7 constants."""
+    cfg = BodyConfig()
+    assert cfg.dig_strength == 60.0 and cfg.eat_max_hardness == 15.0 and cfg.push_strength == 30.0
+    assert cfg.life_cost == 0.25 and cfg.move_cost == 0.35 and cfg.action_cost == 0.5
+    assert cfg.signal_cost == 0.1 and cfg.signal_amp == 2.0
+    assert cfg.crush_damage == 15.0 and cfg.fire_damage == 8.0 and cfg.starve_damage == 4.0
+    assert N_ACTIONS == 13
+
+
+def test_passable_and_occupancy(chem: Chemistry) -> None:
+    """Liquid and gas pass; living bodies mark the occupancy mask only."""
+    mats = jnp.asarray([_mid(chem, n) for n in ("water", "rock", "air", "sand")], dtype=jnp.uint8)
+    assert [bool(v) for v in np.array(is_passable(mats, chem))] == [True, False, True, False]
+    bodies = _bodies([(2, 2, 2), (4, 4, 4), (0, 0, 0)], alive=[True, False, False])
+    mask = np.array(occupancy_mask(bodies, (8, 8, 8)))
+    assert mask[2, 2, 2] and not mask[4, 4, 4] and not mask[0, 0, 0]
+
+
+def test_gravity_fall_land_and_blocked_move(chem: Chemistry) -> None:
+    """A body falls onto rock, grounds, and cannot enter rock."""
+    cells = _cells(chem, {(3, 1, 3): "rock"})
+    bodies = _bodies([(3, 5, 3)])
+    logits = _logits([{}], choices=[NONE])
+    for want_y in (4, 3, 2):
+        cells, bodies, _ = _run(cells, bodies, logits, chem)
+        assert _pos(bodies, 0) == (3, want_y, 3)
+    assert bool(bodies.grounded[0])
+    assert bool(compute_grounded(bodies, cells, chem)[0])
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock"})
+    bodies = _bodies([(2, 2, 3)])
+    _, bodies, expected = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
+    assert _pos(bodies, 0) == (2, 2, 3)
+    assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
+
+
+def test_climb_ledge_and_jump_in_place(chem: Chemistry) -> None:
+    """Jump plus forward climbs a ledge; jump alone rises one cell."""
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock", (5, 1, 5): "rock"})
+    bodies = _bodies([(2, 2, 3), (5, 2, 5)])
+    logits = _logits([{"move_forward": 1.0, "jump_climb": 1.0}, {"jump_climb": 1.0}], [NONE, NONE])
+    _, bodies, _ = _run(cells, bodies, logits, chem)
+    assert _pos(bodies, 0) == (3, 3, 3)
+    assert _pos(bodies, 1) == (5, 3, 5)
+
+
+def test_wade_in_liquid(chem: Chemistry) -> None:
+    """A body in water is grounded and moves through water cells."""
+    cells = _cells(chem, {(3, 1, 3): "water", (3, 2, 3): "water", (4, 2, 3): "water"})
+    bodies = _bodies([(3, 2, 3)])
+    assert bool(compute_grounded(bodies, cells, chem)[0])
+    _, bodies, _ = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
+    assert _pos(bodies, 0) == (4, 2, 3)
+    assert bool(bodies.grounded[0])
+
+
+def test_turn_and_side_move(chem: Chemistry) -> None:
+    """Turn applies before moving; side intent follows the right basis."""
+    cells = _cells(chem, {(2, 1, 2): "rock", (4, 1, 4): "rock"})
+    bodies = _bodies([(2, 2, 2), (4, 2, 4)], facing=[0, 1])
+    logits = _logits([{"turn": 1.0, "move_forward": 1.0}, {"move_side": 1.0}], [NONE, NONE])
+    _, bodies, _ = _run(cells, bodies, logits, chem)
+    assert int(bodies.facing[0]) == 1 and _pos(bodies, 0) == (2, 2, 3)
+    assert _pos(bodies, 1) == (3, 2, 4)
+
+
+def test_burial_nudge_and_crush(chem: Chemistry) -> None:
+    """Free space above nudges a buried body; trapped bodies crush."""
+    cells = _cells(
+        chem,
+        {(2, 1, 2): "rock", (2, 2, 2): "sand", (5, 1, 5): "rock", (5, 2, 5): "sand", (5, 3, 5): "sand"},
+    )
+    bodies = _bodies([(2, 2, 2), (5, 2, 5)])
+    bodies, crush = resolve_burial(bodies, cells, chem, BodyConfig())
+    assert _pos(bodies, 0) == (2, 3, 2) and float(crush[0]) == 0.0
+    assert _pos(bodies, 1) == (5, 2, 5) and float(crush[1]) == 15.0
+    assert bool(bodies.grounded[0])
+
+
+def test_contact_burn_thermal_starve_damage(chem: Chemistry) -> None:
+    """Neighbor damage, burning, heat, and starvation each harm by formula."""
+    cells = _cells(
+        chem,
+        {
+            (2, 1, 2): "rock",
+            (3, 2, 2): "fire",
+            (2, 1, 5): "rock",
+            (2, 2, 5): "rock",
+            (5, 1, 2): "rock",
+            (5, 2, 2): "rock",
+            (5, 1, 5): "rock",
+        },
+        temps={(5, 2, 2): 300.0},
+        burns={(2, 2, 5): 3},
+    )
+    bodies = _bodies([(2, 2, 2), (2, 2, 5), (5, 2, 2), (5, 2, 5)], energy=[100.0, 100.0, 100.0, 0.0])
+    bodies, reward = _effects(bodies, cells, chem, [100.0, 100.0, 100.0, 0.0], [100.0] * 4, [0.0] * 4)
+    assert [float(v) for v in bodies.health] == pytest.approx([95.0, 92.0, 96.6, 96.0])
+    assert float(bodies.body_temp[2]) == pytest.approx(62.0)
+    assert [float(v) for v in reward] == pytest.approx([-5.0, -8.0, -3.4, -4.0], abs=1e-3)
+
+
+def test_reward_walk_zero_and_eat_positive(chem: Chemistry) -> None:
+    """Walking gives a zero signal; eating fruit gives a positive one."""
+    cfg = BodyConfig()
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock"})
+    bodies = _bodies([(2, 2, 3)], health=[100.0])
+    cells, bodies, expected = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
+    assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_move_sound, abs=0.01)
+    bodies, reward = _effects(bodies, cells, chem, [100.0], [100.0], expected, cfg)
+    assert float(reward[0]) == pytest.approx(0.0, abs=1e-4)
+    assert float(bodies.energy[0]) == pytest.approx(100.0 - cfg.life_cost - cfg.move_cost)
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit"})
+    bodies = _bodies([(2, 2, 3)], energy=[50.0])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}], [EAT]), chem)
+    bodies, reward = _effects(bodies, cells, chem, [50.0], [100.0], expected, cfg)
+    assert float(reward[0]) == pytest.approx(60.0, abs=1e-3)
+
+
+def test_eat_variants(chem: Chemistry) -> None:
+    """Eat fruit and rot from cells, then food carried in inventory."""
+    cells = _cells(
+        chem,
+        {(2, 1, 2): "rock", (3, 2, 2): "fruit", (2, 1, 5): "rock", (3, 2, 5): "rot"},
+    )
+    bodies = _bodies([(2, 2, 2), (2, 2, 5)], energy=[50.0, 50.0])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [EAT] * 2), chem)
+    assert _mat(cells, chem, (3, 2, 2)) == "air" and _mat(cells, chem, (3, 2, 5)) == "air"
+    assert [float(v) for v in bodies.energy] == pytest.approx([109.75, 54.75])
+    assert [float(v) for v in bodies.health] == pytest.approx([100.0, 95.0])
+    cells = _cells(chem, {(5, 1, 2): "rock", (5, 1, 5): "rock", (6, 2, 5): "rock"})
+    fruit = _mid(chem, "fruit")
+    inv = [(fruit, 20.0, 0, 0, True)] * 2
+    bodies = _bodies([(5, 2, 2), (5, 2, 5)], energy=[50.0, 50.0], inv=inv)
+    cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [EAT] * 2), chem)
+    assert [float(v) for v in bodies.energy] == pytest.approx([109.75, 49.75])
+    assert not bool(bodies.inv_has[0, 0]) and bool(bodies.inv_has[1, 0])
+    assert _mat(cells, chem, (6, 2, 5)) == "rock"
+
+
+def test_pickup_and_place_conservation(chem: Chemistry) -> None:
+    """Pick up copies the payload; place writes it back exactly once."""
+    cells = _cells(
+        chem,
+        {(2, 1, 3): "rock", (3, 2, 3): "sand"},
+        temps={(3, 2, 3): 25.0},
+        burns={(3, 2, 3): 2},
+        ages={(3, 2, 3): 3},
+    )
+    bodies = _bodies([(2, 2, 3)])
+    assert _count(cells, chem, "sand") == 1
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PICK_UP]), chem)
+    assert bool(bodies.inv_has[0, 0]) and int(bodies.inv_mat[0, 0]) == _mid(chem, "sand")
+    assert float(bodies.inv_temp[0, 0]) == 25.0
+    assert int(bodies.inv_age[0, 0]) == 3 and int(bodies.inv_burn[0, 0]) == 2
+    assert _mat(cells, chem, (3, 2, 3)) == "air" and _count(cells, chem, "sand") == 0
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PLACE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "sand" and _count(cells, chem, "sand") == 1
+    assert float(cells.temp[3, 2, 3]) == 25.0 and int(cells.age[3, 2, 3]) == 3
+    assert int(cells.burn[3, 2, 3]) == 2 and not bool(bodies.inv_has[0, 0])
+
+
+def test_dig_success_and_blocked(chem: Chemistry) -> None:
+    """Dig breaks wood, soil, and brick; hardness blocks rock."""
+    cfg = BodyConfig()
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "wood", (2, 1, 5): "rock", (3, 2, 5): "rock"})
+    bodies = _bodies([(2, 2, 3), (2, 2, 5)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [DIG] * 2), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "air" and _mat(cells, chem, (3, 2, 5)) == "rock"
+    assert [float(v) for v in expected] == pytest.approx([cfg.life_cost + cfg.action_cost, cfg.life_cost])
+    assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_dig_sound, abs=0.01)
+    cells = _cells(chem, {(5, 1, 2): "rock", (6, 2, 2): "soil", (5, 1, 5): "rock", (6, 2, 5): "brick"})
+    bodies = _bodies([(5, 2, 2), (5, 2, 5)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [DIG] * 2), chem)
+    assert _mat(cells, chem, (6, 2, 2)) == "air" and _mat(cells, chem, (6, 2, 5)) == "air"
+    assert [float(v) for v in expected] == pytest.approx([cfg.life_cost + cfg.action_cost] * 2)
+
+
+def test_push_success_and_blocked(chem: Chemistry) -> None:
+    """Push moves light payloads; mass blocks rock and metal."""
+    cfg = BodyConfig()
+    cells = _cells(
+        chem,
+        {
+            (3, 2, 3): "sand",
+            (2, 1, 3): "rock",
+            (3, 1, 3): "rock",
+            (4, 1, 3): "rock",
+            (3, 2, 5): "rock",
+            (2, 1, 5): "rock",
+            (4, 1, 5): "rock",
+        },
+    )
+    bodies = _bodies([(2, 2, 3), (2, 2, 5)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [PUSH] * 2), chem)
+    assert _mat(cells, chem, (4, 2, 3)) == "sand" and _mat(cells, chem, (3, 2, 3)) == "air"
+    assert _mat(cells, chem, (3, 2, 5)) == "rock" and _count(cells, chem, "sand") == 1
+    assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.action_cost)
+    assert float(expected[1]) == pytest.approx(cfg.life_cost)
+    cells = _cells(
+        chem,
+        {
+            (6, 2, 2): "metal",
+            (5, 1, 2): "rock",
+            (6, 1, 2): "rock",
+            (5, 2, 5): "wood",
+            (4, 1, 5): "rock",
+            (6, 1, 5): "rock",
+        },
+    )
+    bodies = _bodies([(5, 2, 2), (4, 2, 5)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [PUSH] * 2), chem)
+    assert _mat(cells, chem, (6, 2, 5)) == "wood" and _mat(cells, chem, (5, 2, 5)) == "air"
+    assert _mat(cells, chem, (6, 2, 2)) == "metal" and _count(cells, chem, "wood") == 1
+    assert float(expected[0]) == pytest.approx(cfg.life_cost)
+    assert float(expected[1]) == pytest.approx(cfg.life_cost + cfg.action_cost)
+
+
+def test_signal_and_threshold(chem: Chemistry) -> None:
+    """A strong signal sounds and costs; a weak signal does neither."""
+    cfg = BodyConfig()
+    cells = _cells(chem, {(2, 1, 3): "rock", (5, 1, 5): "rock"})
+    bodies = _bodies([(2, 2, 3), (5, 2, 5)])
+    logits = _logits([{"signal": 1.0}, {"signal": 0.1}], [NONE, NONE])
+    cells, bodies, expected = _run(cells, bodies, logits, chem)
+    assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.signal_amp, abs=0.01)
+    assert float(cells.sound[2, 1, 2]) == 0.0
+    assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost)
+    assert float(expected[1]) == pytest.approx(cfg.life_cost)
+
+
+def test_none_choice_on_tie_and_dead_skip(chem: Chemistry) -> None:
+    """Zero choice logits mean none; dead bodies never act or pay."""
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit", (5, 1, 5): "rock"})
+    bodies = _bodies([(2, 2, 3), (5, 2, 5)], energy=[50.0, 50.0], alive=[False, True])
+    logits = _logits([{"move_forward": 1.0}, {"move_forward": 1.0}])
+    cells, bodies, expected = _run(cells, bodies, logits, chem)
+    assert _pos(bodies, 0) == (2, 2, 3) and float(bodies.energy[0]) == 50.0
+    assert float(expected[0]) == 0.0 and _mat(cells, chem, (3, 2, 3)) == "fruit"
+    assert _pos(bodies, 1) == (6, 2, 5)
+
+
+def _race_bodies() -> Bodies:
+    """Two bodies facing one shared target cell at `(3, 2, 3)`."""
+    return _bodies([(2, 2, 3), (4, 2, 3)], facing=[0, 2])
+
+
+def _race_cells(chem: Chemistry, target_name: str, target_y: int = 2) -> Cells:
+    """Ground cells plus one shared target both racers aim at."""
+    placements = {(2, 1, 3): "rock", (3, 1, 3): "rock", (4, 1, 3): "rock"}
+    placements[(3, target_y, 3)] = target_name
+    if target_y == 3:
+        placements.update({(2, 2, 3): "rock", (4, 2, 3): "rock"})
+    return _cells(chem, placements)
+
+
+def test_race_same_move_target(chem: Chemistry) -> None:
+    """Two bodies moving into one cell: exactly one enters, fairly."""
+    winners = set()
+    for seed in range(10):
+        cells = _race_cells(chem, "air")
+        bodies = _race_bodies()
+        logits = _logits([{"move_forward": 1.0}] * 2, [NONE, NONE])
+        _, bodies, _ = _run(cells, bodies, logits, chem, seed=seed)
+        spots = [_pos(bodies, 0), _pos(bodies, 1)]
+        assert spots[0] != spots[1]
+        assert sum(spot == (3, 2, 3) for spot in spots) == 1
+        winners.add(0 if spots[0] == (3, 2, 3) else 1)
+    assert winners == {0, 1}
+
+
+def test_race_same_fruit_pickup_and_eat(chem: Chemistry) -> None:
+    """Two bodies taking one fruit: exactly one wins, nothing duplicates."""
+    for seed in range(10):
+        cells = _race_cells(chem, "fruit", target_y=3)
+        bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
+        cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [PICK_UP] * 2), chem, seed=seed)
+        held = sum(bool(bodies.inv_has[i, 0]) for i in range(2))
+        assert held == 1 and _count(cells, chem, "fruit") == 0
+        cells = _race_cells(chem, "fruit", target_y=3)
+        bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
+        cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [EAT] * 2), chem, seed=seed)
+        fed = sum(float(bodies.energy[i]) > 150.0 for i in range(2))
+        assert fed == 1 and _count(cells, chem, "fruit") == 0
+
+
+def _assert_cells_equal(a: Cells, b: Cells) -> None:
+    """Assert two cell states are bit-identical field by field."""
+    for name in ("material", "temp", "charge", "burn", "age", "light", "odor", "sound"):
+        assert np.array_equal(np.asarray(getattr(a, name)), np.asarray(getattr(b, name))), name
+
+
+def _assert_bodies_equal(a: Bodies, b: Bodies) -> None:
+    """Assert two body states are bit-identical field by field."""
+    names = ("pos", "facing", "energy", "health", "body_temp", "grounded")
+    names += ("inv_mat", "inv_temp", "inv_age", "inv_burn", "inv_has", "alive")
+    for name in names:
+        assert np.array_equal(np.asarray(getattr(a, name)), np.asarray(getattr(b, name))), name
+
+
+def test_jit_matches_eager(chem: Chemistry) -> None:
+    """Jitted actions plus effects match one eager pass bit for bit."""
+    cfg = BodyConfig()
+    cells = _cells(
+        chem,
+        {(2, 1, 2): "rock", (3, 2, 2): "fruit", (5, 1, 2): "rock", (6, 2, 2): "wood"},
+    )
+    bodies = _bodies([(2, 2, 2), (5, 2, 2)], energy=[50.0, 100.0])
+    logits = _logits([{}, {"signal": 0.5}], [EAT, DIG])
+    key = jax.random.PRNGKey(7)
+    energy_before, health_before = bodies.energy, bodies.health
+    cells_e, bodies_e, expected_e = apply_actions(cells, bodies, logits, chem, cfg, key)
+    bodies_e, reward_e = _effects(bodies_e, cells_e, chem, energy_before, health_before, expected_e, cfg)
+    cells_j, bodies_j, expected_j = _run(cells, bodies, logits, chem, seed=7)
+    bodies_j, reward_j = _effects(bodies_j, cells_j, chem, energy_before, health_before, expected_j, cfg)
+    cells_j2, bodies_j2, _ = _run(cells, bodies, logits, chem, seed=7)
+    _assert_cells_equal(cells_e, cells_j)
+    _assert_cells_equal(cells_j, cells_j2)
+    _assert_bodies_equal(bodies_e, bodies_j)
+    assert np.array_equal(np.asarray(expected_e), np.asarray(expected_j))
+    assert np.array_equal(np.asarray(reward_e), np.asarray(reward_j))
+
+
+@pytest.mark.slow
+def test_actions_compile_time(chem: Chemistry) -> None:
+    """Lowering stays under 3 seconds and compile ignores body count.
+
+    Timing splits trace plus HLO lowering from backend compile, as
+    in the move compile test. Lowering the 2 body graph on an 8 cube
+    must stay under 3 seconds. The ratio pair uses a 4 cube, which
+    no other test compiles, so both compiles are fresh: the 16 body
+    compile must stay within 1.5 times the 2 body compile, because
+    the loop body compiles once.
+    """
+    cfg = BodyConfig()
+    cells8 = initial_cells(Config(8, 8, 8), chem)
+    cells4 = initial_cells(Config(4, 4, 4), chem)
+
+    def timings(count: int, cells) -> tuple[float, float]:
+        """Return lowering seconds and total compile seconds for one count."""
+        bodies = _bodies([(2, 2, 2)] * count)
+        logits = _logits([{}] * count, [NONE] * count)
+        started = time.perf_counter()
+        lowered = jax.jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k)).lower(
+            cells, bodies, logits, jax.random.PRNGKey(0)
+        )
+        lowered_at = time.perf_counter()
+        lowered.compile()
+        return lowered_at - started, time.perf_counter() - started
+
+    lower_two, _ = timings(2, cells8)
+    _, total_two = timings(2, cells4)
+    _, total_sixteen = timings(16, cells4)
+    assert lower_two < 3.0
+    assert total_sixteen <= 1.5 * total_two
