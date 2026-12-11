@@ -173,7 +173,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 remaining -= len(chunk)
-            self._send_json({"error": "scene body too large"}, HTTPStatus.PAYLOAD_TOO_LARGE)
+            self._send_json({"error": "scene body too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             return
         try:
             sim.import_scene_bytes(self.rfile.read(length) if length else b"")
