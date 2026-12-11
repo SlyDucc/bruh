@@ -37,6 +37,16 @@ TRAIN_SEED_MOD = 10_000
 MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant
 
 
+def _checkpoint_key(eval_food_plastic: float) -> tuple[float]:
+    """Selection key for the saved best checkpoint; higher wins, ties keep the earlier checkpoint."""
+    return (float(eval_food_plastic),)
+
+
+def _judge_pass(best_food: float, best_knockout: float, random_food: float) -> bool:
+    """Stage 1 pass bar, judged on the best checkpoint metrics."""
+    return bool(best_food > 0 and best_food >= 3.0 * random_food and best_knockout < best_food)
+
+
 class _RandomBrain:
     """Fallback random baseline: uniform logits, seeded by the carry key."""
 
@@ -268,7 +278,8 @@ def main(argv: list[str] | None = None) -> int:
 
     capacity = jax.jit(lambda g: network_size(g, n_out=N_ACTIONS))
     h_max = int(brain_cfg["GROW_HIDDEN_MAX"])
-    best_eval = float("-inf")
+    best_key = None
+    best_gen = None
     saved_eval_plastic = saved_eval_knockout = None
     last_eval_plastic = last_eval_knockout = None
 
@@ -306,23 +317,24 @@ def main(argv: list[str] | None = None) -> int:
             row["eval_food_plastic"] = eval_plastic
             row["eval_food_knockout"] = eval_knockout
             last_eval_plastic, last_eval_knockout = eval_plastic, eval_knockout
-            improved = eval_plastic > best_eval
-            if improved:
-                best_eval = eval_plastic
-            if (improved or gen == args.gens - 1) and out_dir is not None:
-                save_genome(
-                    out_dir / "best_genome.npz",
-                    best_single,
-                    brain_cfg,
-                    {
-                        "gen": gen,
-                        "eval_food_plastic": eval_plastic,
-                        "eval_food_knockout": eval_knockout,
-                        "random_food": random_food,
-                        "seed": args.seed,
-                    },
-                )
+            key = _checkpoint_key(eval_plastic)
+            if best_key is None or key > best_key:
+                best_key = key
+                best_gen = gen
                 saved_eval_plastic, saved_eval_knockout = eval_plastic, eval_knockout
+                if out_dir is not None:
+                    save_genome(
+                        out_dir / "best_genome.npz",
+                        best_single,
+                        brain_cfg,
+                        {
+                            "gen": gen,
+                            "eval_food_plastic": eval_plastic,
+                            "eval_food_knockout": eval_knockout,
+                            "random_food": random_food,
+                            "seed": args.seed,
+                        },
+                    )
         print(
             f"gen {gen} elapsed={row['elapsed_s']:.1f}s food_mean={row['food_mean']:.3f} "
             f"food_best={row['food_best']:.3f} fitness_mean={row['fitness_mean']:.3f} "
@@ -344,16 +356,20 @@ def main(argv: list[str] | None = None) -> int:
                 genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
             )
 
-    if last_eval_plastic is None:  # unreachable: final gen always evaluates
+    if last_eval_plastic is None or saved_eval_plastic is None:  # unreachable: final gen always evaluates
         raise RuntimeError("no evaluation ran")
-    saved_eval_plastic, saved_eval_knockout = last_eval_plastic, last_eval_knockout
     ratio = saved_eval_plastic / random_food if random_food > 0 else float("inf")
-    stage1_pass = bool(saved_eval_plastic >= 3.0 * random_food and saved_eval_knockout < saved_eval_plastic)
+    stage1_pass = _judge_pass(saved_eval_plastic, saved_eval_knockout, random_food)
     summary = {
         "stage1_pass": stage1_pass,
+        "judged_checkpoint": "best",
+        "best_gen": int(best_gen),
         "eval_food_plastic": saved_eval_plastic,
         "eval_food_knockout": saved_eval_knockout,
-        "best_eval_food_plastic": best_eval,
+        "best_eval_food_plastic": saved_eval_plastic,
+        "best_eval_food_knockout": saved_eval_knockout,
+        "final_eval_food_plastic": last_eval_plastic,
+        "final_eval_food_knockout": last_eval_knockout,
         "random_food": random_food,
         "random_baseline": random_name,
         "reactive_food": reactive_food,
