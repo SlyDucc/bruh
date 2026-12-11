@@ -71,7 +71,7 @@ def _initial_bodies(cells: Cells, chem: Chemistry, cfg: WorldConfig, spawn_pos) 
     if spawn_pos is None:
         pos = _default_positions(cells, chem, count)
     else:
-        pos = np.asarray(spawn_pos, dtype=np.int32)
+        pos = jnp.asarray(spawn_pos, dtype=jnp.int32)
         assert pos.shape == (count, 3), f"spawn_pos shape {pos.shape} is not ({count}, 3)"
     bodies = Bodies(
         pos=jnp.asarray(pos, jnp.int32),

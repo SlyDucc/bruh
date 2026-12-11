@@ -138,14 +138,13 @@ def _run_carryover(chem, grid: Config, seeds: int, steps: int, worlds) -> dict:
     finals, _hist = life1(states)
     keys = jax.random.split(jax.random.PRNGKey(777), seeds)
     forager = ReactiveForager()
-    # reset_bodies converts spawn_pos through numpy, so reset per world on the host.
-    reset_states = [
-        reset_bodies(
-            jax.tree.map(lambda x, s=s: x[s], finals), cfg_life2, chem, forager, keys[s], spawn_pos=spawns[s : s + 1]
-        )
-        for s in range(seeds)
-    ]
-    life2_states = jax.tree.map(lambda *xs: jnp.stack(xs), *reset_states)
+
+    @jax.jit
+    def reset_all(world_states, spawn_batch):
+        reset = lambda st, sp, k: reset_bodies(st, cfg_life2, chem, forager, k, spawn_pos=sp)  # noqa: E731
+        return jax.vmap(reset)(world_states, spawn_batch, keys)
+
+    life2_states = reset_all(finals, jnp.asarray(spawns, jnp.int32).reshape(seeds, 1, 3))
     fresh_states = _init_states(chem, forager, cfg_life2, cells_list, spawns)
     forager_genomes = _genomes(forager, seeds)
 

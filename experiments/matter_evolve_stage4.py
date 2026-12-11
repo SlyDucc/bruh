@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import time
-from functools import partial
 from pathlib import Path
 
 import jax
@@ -23,12 +22,13 @@ from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder, RandomAgent
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.genome_io import load_genome, save_genome, tile_genome
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.stage_common import (
+    build_batched_states,
     capacity_metrics,
     grouped,
     init_population_from_genome,
@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE, SEED_MOD = 40_000, 10_000
 FLAG_NAMES = ("placed", "dam_standing", "water_retained", "building_verified")
+MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant
 
 
 class _Evaluator:
@@ -60,7 +61,6 @@ class _Evaluator:
         self._breach_width = int(breach_width)
         self._n_bricks = int(n_bricks)
         self._rollouts: dict[tuple[int, bool], object] = {}
-        self._builders: dict[tuple[int, int, bool], object] = {}
 
     def _cfg(self, allow_place: bool) -> WorldConfig:
         body = BodyConfig(inventory_size=self._inventory_size, allow_place=allow_place)
@@ -72,59 +72,84 @@ class _Evaluator:
             self._rollouts[cache_key] = make_building_rollout(self._chem, brain, self._cfg(allow_place), self._steps)
         return self._rollouts[cache_key]
 
-    def _builder(self, brain, groups: int, allow_place: bool):
-        cache_key = (id(brain), groups, allow_place)
-        if cache_key not in self._builders:
-            chem, cfg = self._chem, self._cfg(allow_place)
-
-            @partial(jax.jit, static_argnames=("spawn",))
-            def build(cells_, spawn, key_):
-                base = init_world(cfg, chem, brain, key_, spawn_pos=np.asarray(spawn), cells=cells_)
-                if groups == 1:
-                    return jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), base)
-                key_a, key_b = jax.random.split(key_)
-                carry_keys = jax.random.split(key_a, groups).reshape(groups, 1, 2)
-                carries = jax.vmap(lambda kk: jax.vmap(lambda k: brain.initialize_carry(k, None))(kk))(carry_keys)
-                states = jax.tree.map(lambda x: jnp.broadcast_to(x, (groups,) + x.shape), base)
-                return states.replace(brain_carry=carries, key=jax.random.split(key_b, groups))
-
-            self._builders[cache_key] = build
-        return self._builders[cache_key]
-
-    def _seed_world(self, seed: int, side: int, brain, groups: int, key, allow_place: bool):
-        cells, spawn, meta = build_building_cells(
-            self._grid, self._chem, int(seed), int(side), breach_width=self._breach_width, n_bricks=self._n_bricks
-        )
-        states = self._builder(brain, groups, allow_place)(cells, tuple(map(tuple, spawn.tolist())), key)
-        shape = meta["breach_mask"].shape
-        breach = jnp.broadcast_to(jnp.asarray(meta["breach_mask"]), (groups,) + shape)
-        garden = jnp.broadcast_to(jnp.asarray(meta["garden_soil_mask"]), (groups,) + shape)
-        return states, breach, garden
+    def _seed_worlds(self, schedules, brain, groups: int, allow_place: bool):
+        """Build stacked states for all seeds under one traced-spawn jit."""
+        cells_list, spawns, breaches, gardens, keys = [], [], [], [], []
+        for seed, side, key in schedules:
+            cells, spawn, meta = build_building_cells(
+                self._grid,
+                self._chem,
+                int(seed),
+                int(side),
+                breach_width=self._breach_width,
+                n_bricks=self._n_bricks,
+            )
+            cells_list.append(cells)
+            spawns.append(spawn)
+            breaches.append(np.asarray(meta["breach_mask"]))
+            gardens.append(np.asarray(meta["garden_soil_mask"]))
+            keys.append(key)
+        cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list)
+        spawn_batch = jnp.asarray(np.concatenate(spawns, axis=0), jnp.int32).reshape(len(schedules), -1, 3)
+        cfg = self._cfg(allow_place)
+        states = build_batched_states(cfg, self._chem, brain, cells_batch, spawn_batch, jnp.stack(keys), groups)
+        return states, jnp.stack(breaches), jnp.stack(gardens)
 
     def episode_grouped(self, brain, grouped_genomes, schedules):
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
+        seeds = len(schedules)
+        states, breach, garden = self._seed_worlds(schedules, brain, groups, True)
+        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
+        genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
+        breach_r = jnp.broadcast_to(breach[:, None], (seeds, groups) + breach.shape[1:]).reshape(
+            (seeds * groups,) + breach.shape[1:]
+        )
+        garden_r = jnp.broadcast_to(garden[:, None], (seeds, groups) + garden.shape[1:]).reshape(
+            (seeds * groups,) + garden.shape[1:]
+        )
+        rollout = self._rollout(brain, True)
         foods, alives, flag_rows = [], [], []
-        for seed, side, key in schedules:
-            states, breach, garden = self._seed_world(seed, side, brain, groups, key, True)
-            out = self._rollout(brain, True)(states, grouped_genomes, breach, garden)
+        for start in range(0, seeds * groups, MAX_WORLDS):
+            stop = min(start + MAX_WORLDS, seeds * groups)
+
+            def sub(x, start=start, stop=stop):
+                return x[start:stop]
+
+            out = rollout(
+                jax.tree.map(sub, states), jax.tree.map(sub, genomes), breach_r[start:stop], garden_r[start:stop]
+            )
             foods.append(np.asarray(out[0], dtype=np.float32))
             alives.append(np.asarray(out[1], dtype=np.float32))
             flag_rows.append(np.stack([np.asarray(f, dtype=np.float32) for f in out[2:]], axis=-1))
-        return np.stack(foods), np.stack(alives), np.stack(flag_rows)
+        return (
+            np.concatenate(foods).reshape(seeds, groups, 1),
+            np.concatenate(alives).reshape(seeds, groups, 1),
+            np.concatenate(flag_rows).reshape(seeds, groups, -1),
+        )
 
-    def episode_worlds(self, brain, world_genomes, schedules, allow_place: bool = True) -> dict:
-        states_list, breach_list, garden_list = [], [], []
-        for seed, side, key in schedules:
-            states, breach, garden = self._seed_world(seed, side, brain, 1, key, allow_place)
-            states_list.append(jax.tree.map(lambda x: x[0], states))
-            breach_list.append(breach[0])
-            garden_list.append(garden[0])
-        states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
-        out = self._rollout(brain, allow_place)(states, world_genomes, jnp.stack(breach_list), jnp.stack(garden_list))
+    @staticmethod
+    def _summarize(out) -> dict:
         result = {"food": float(np.asarray(out[0]).mean()), "alive_steps": float(np.asarray(out[1]).mean())}
         for name, flags in zip(FLAG_NAMES, out[2:], strict=True):
             result[name] = float(np.asarray(flags, dtype=np.float32).mean())
         return result
+
+    def episode_worlds(self, brain, world_genomes, schedules, allow_place: bool = True) -> dict:
+        states, breach, garden = self._seed_worlds(schedules, brain, 1, allow_place)
+        return self._summarize(self._rollout(brain, allow_place)(states, world_genomes, breach, garden))
+
+    def episode_worlds_pair(self, brain, genomes_a, genomes_b, schedules) -> tuple[dict, dict]:
+        """Evaluate plastic and knockout genomes in one batched launch."""
+        states, breach, garden = self._seed_worlds(schedules, brain, 1, True)
+        both = lambda x: jnp.concatenate([x, x], axis=0)  # noqa: E731
+        out = self._rollout(brain, True)(
+            jax.tree.map(both, states),
+            jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), genomes_a, genomes_b),
+            both(breach),
+            both(garden),
+        )
+        half = len(schedules)
+        return self._summarize(tuple(x[:half] for x in out)), self._summarize(tuple(x[half:] for x in out))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -277,11 +302,10 @@ def main(argv: list[str] | None = None) -> int:
             best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
             tiled = tile_genome(best_single, args.eval_seeds * agents)
             worlds = jax.tree.map(lambda x: x.reshape((args.eval_seeds, agents) + x.shape[1:]), tiled)
-            ev = evaluator.episode_worlds(brain, worlds, eval_schedules, allow_place=True)
             no_place = evaluator.episode_worlds(brain, worlds, eval_schedules, allow_place=False)
             ko_tiled = tile_genome(learning_off(best_single), args.eval_seeds * agents)
             ko_worlds = jax.tree.map(lambda x: x.reshape((args.eval_seeds, agents) + x.shape[1:]), ko_tiled)
-            ko = evaluator.episode_worlds(brain, ko_worlds, eval_schedules, allow_place=True)
+            ev, ko = evaluator.episode_worlds_pair(brain, worlds, ko_worlds, eval_schedules)
             row["eval_food_plastic"] = ev["food"]
             row["eval_alive_plastic"] = ev["alive_steps"]
             row["eval_placed_mean"] = ev["placed"]

@@ -13,9 +13,11 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.growing import network_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainObs
+from evolutionary_neural_networks.matter.world import init_world
 from evolutionary_neural_networks.scenarios.genome_io import tile_genome
 
 __all__ = [
+    "build_batched_states",
     "capacity_metrics",
     "grouped",
     "init_population_from_genome",
@@ -72,3 +74,42 @@ def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS) -> dict:
         "synapses_mean": float(conns_arr.mean()),
         "synapses_max": float(conns_arr.max()),
     }
+
+
+_BATCH_BUILDERS: dict[tuple[int, int, int, int], object] = {}
+
+
+def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, groups: int):
+    """Build `(seeds * groups)` world states under one jit compile.
+
+    `cells_batch` is a stacked `Cells` pytree with a leading seeds axis,
+    `spawn_batch` has shape `(seeds, agents, 3)`, and `keys` has shape
+    `(seeds, 2)`. Spawn positions stay traced arrays, so no static-arg
+    recompilation happens per seed. The per-seed key splits and carry
+    replacement match the legacy per-seed stage builders exactly, so
+    batched states are bit-identical to sequential per-seed builds.
+    """
+    groups = int(groups)
+    cache_key = (id(brain), id(cfg), id(chem), groups)
+    build = _BATCH_BUILDERS.get(cache_key)
+    if build is None:
+        agents = int(cfg.max_agents)
+
+        def one_seed(cells_s, spawn_s, key_s):
+            base = init_world(cfg, chem, brain, key_s, spawn_pos=spawn_s, cells=cells_s)
+            if groups == 1:
+                return jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), base)
+            key_a, key_b = jax.random.split(key_s)
+            carry_keys = jax.random.split(key_a, groups * agents).reshape(groups, agents, 2)
+            carries = jax.vmap(lambda kk: jax.vmap(lambda k: brain.initialize_carry(k, None))(kk))(carry_keys)
+            states = jax.tree.map(lambda x: jnp.broadcast_to(x, (groups,) + x.shape), base)
+            return states.replace(brain_carry=carries, key=jax.random.split(key_b, groups))
+
+        @jax.jit
+        def build(cells_b, spawn_b, keys_b):
+            stacked = jax.vmap(one_seed)(cells_b, spawn_b, keys_b)
+            seeds = int(cells_b.material.shape[0])
+            return jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), stacked)
+
+        _BATCH_BUILDERS[cache_key] = build
+    return build(cells_batch, spawn_batch, keys)

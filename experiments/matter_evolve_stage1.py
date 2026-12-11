@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 import time
-from functools import partial
 from pathlib import Path
 
 import jax
@@ -25,15 +24,17 @@ from evolutionary_neural_networks.es.search import mutator
 from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
 from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.genome_io import save_genome, tile_genome
+from evolutionary_neural_networks.scenarios.stage_common import build_batched_states
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000
+MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant
 
 
 class _RandomBrain:
@@ -79,7 +80,6 @@ class _Evaluator:
         self._cfg = world_cfg
         self._steps = int(steps)
         self._rollouts: dict[int, object] = {}
-        self._builders: dict[tuple[int, int], object] = {}
 
     def _rollout(self, brain):
         if id(brain) not in self._rollouts:
@@ -94,38 +94,59 @@ class _Evaluator:
             self._rollouts[id(brain)] = run
         return self._rollouts[id(brain)]
 
-    def _states(self, cells, brain, groups: int, key):
-        """Build `groups` world states on one cells grid with distinct keys (jitted)."""
-        spawn = tuple(map(tuple, _spawn_pos(cells, self._chem, int(self._cfg.max_agents)).tolist()))
-        cache_key = (id(brain), groups)
-        if cache_key not in self._builders:
-            chem, cfg, agents = self._chem, self._cfg, int(self._cfg.max_agents)
+    def _seed_worlds(self, seed_keys, brain, groups: int):
+        """Build stacked states for all seeds under one traced-spawn jit."""
+        cells_list, spawns, keys = [], [], []
+        for seed, key in seed_keys:
+            cells = build_ecosystem_cells(self._cfg.grid, self._chem, int(seed))
+            cells_list.append(cells)
+            spawns.append(_spawn_pos(cells, self._chem, int(self._cfg.max_agents)))
+            keys.append(key)
+        cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list)
+        spawn_batch = jnp.asarray(np.stack(spawns), jnp.int32)
+        return build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, jnp.stack(keys), groups)
 
-            @partial(jax.jit, static_argnames=("spawn",))
-            def build(cells_, spawn, key_):
-                base = init_world(cfg, chem, brain, key_, spawn_pos=np.asarray(spawn), cells=cells_)
-                if groups == 1:
-                    return jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), base)
-                key_a, key_b = jax.random.split(key_)
-                carry_keys = jax.random.split(key_a, groups * agents).reshape(groups, agents, 2)
-                carries = jax.vmap(lambda kk: jax.vmap(lambda k: brain.initialize_carry(k, None))(kk))(carry_keys)
-                states = jax.tree.map(lambda x: jnp.broadcast_to(x, (groups,) + x.shape), base)
-                return states.replace(brain_carry=carries, key=jax.random.split(key_b, groups))
+    def _food_alive(self, brain, states, genomes):
+        """Roll out flat worlds in chunks; return per-world (food, alive) sums."""
+        foods, alives = [], []
+        total = int(jax.tree.leaves(states)[0].shape[0])
+        for start in range(0, total, MAX_WORLDS):
+            stop = min(start + MAX_WORLDS, total)
 
-            self._builders[cache_key] = build
-        return self._builders[cache_key](cells, spawn, key)
+            def sub(x, start=start, stop=stop):
+                return x[start:stop]
+
+            _final, stacked = self._rollout(brain)(jax.tree.map(sub, states), jax.tree.map(sub, genomes))
+            foods.append(np.asarray(stacked["food_eaten"].sum(axis=1), dtype=np.float32))
+            alives.append(np.asarray(stacked["alive"].sum(axis=1), dtype=np.float32))
+        return np.concatenate(foods), np.concatenate(alives)
 
     def episode(self, brain, grouped_genomes, seed_keys: list[tuple[int, object]]):
         """Return `(food, alive_steps)` arrays of shape `(seeds, groups, agents)`."""
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
-        foods, alives = [], []
-        for seed, key in seed_keys:
-            cells = build_ecosystem_cells(self._cfg.grid, self._chem, int(seed))
-            states = self._states(cells, brain, groups, key)
-            _, stacked = self._rollout(brain)(states, grouped_genomes)
-            foods.append(np.asarray(stacked["food_eaten"].sum(axis=1), dtype=np.float32))
-            alives.append(np.asarray(stacked["alive"].sum(axis=1), dtype=np.float32))
-        return np.stack(foods), np.stack(alives)
+        seeds = len(seed_keys)
+        states = self._seed_worlds(seed_keys, brain, groups)
+        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
+        genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
+        food, alive = self._food_alive(brain, states, genomes)
+        agents = int(self._cfg.max_agents)
+        return food.reshape(seeds, groups, agents), alive.reshape(seeds, groups, agents)
+
+    def episode_pair_mean(self, brain, grouped_a, grouped_b, seed_keys) -> tuple[float, float]:
+        """Mean per-agent food for two grouped genome sets in one batched launch."""
+        groups = int(jax.tree.leaves(grouped_a)[0].shape[0])
+        seeds = len(seed_keys)
+        states = self._seed_worlds(seed_keys, brain, groups)
+        both_states = jax.tree.map(lambda x: jnp.concatenate([x, x], axis=0), states)
+
+        def tiled(grouped):
+            g = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped)
+            return jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), g)
+
+        genomes = jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), tiled(grouped_a), tiled(grouped_b))
+        food, _alive = self._food_alive(brain, both_states, genomes)
+        half = seeds * groups
+        return float(food[:half].mean()), float(food[half:].mean())
 
 
 def _grouped(genomes, groups: int, agents: int):
@@ -279,8 +300,9 @@ def main(argv: list[str] | None = None) -> int:
             best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
             plastic_single = _single_grouped(best_single, args.agents_per_world, groups)
             knockout_single = _single_grouped(learning_off(best_single), args.agents_per_world, groups)
-            eval_plastic = _eval_mean_food(evaluator, brain, plastic_single, eval_pairs)
-            eval_knockout = _eval_mean_food(evaluator, brain, knockout_single, eval_pairs)
+            eval_plastic, eval_knockout = evaluator.episode_pair_mean(
+                brain, plastic_single, knockout_single, eval_pairs
+            )
             row["eval_food_plastic"] = eval_plastic
             row["eval_food_knockout"] = eval_knockout
             last_eval_plastic, last_eval_knockout = eval_plastic, eval_knockout
