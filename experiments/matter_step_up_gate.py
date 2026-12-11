@@ -52,6 +52,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.smoke:
         args.seeds = min(args.seeds, 2)
         args.steps = min(args.steps, 60)
+        args.out = args.out.with_name(args.out.stem + "_smoke" + args.out.suffix)
     if args.seeds < 1 or args.steps < 1:
         parser.error("seeds and steps must be positive")
     return args
@@ -71,7 +72,8 @@ def _worlds(chem, grid: Config, ledge_height: int, seeds: int):
     cells_list = [cells for cells, _spawn, _meta in built]
     spawns = np.concatenate([spawn for _cells, spawn, _meta in built], axis=0)
     aprons = jnp.stack([jnp.asarray(meta["apron_mask"]) for _c, _s, meta in built])
-    return cells_list, spawns, aprons, int(built[0][2]["top_y"])
+    plateaus = jnp.stack([jnp.asarray(meta["plateau_mask"]) for _c, _s, meta in built])
+    return cells_list, spawns, aprons, plateaus, int(built[0][2]["top_y"])
 
 
 def _states(chem, agent, cfg: WorldConfig, cells_list, spawns):
@@ -104,11 +106,11 @@ def _run(
     chem_build, chem_roll, grid: Config, ledge_height: int, seeds: int, steps: int, agent, genomes, allow_place: bool
 ) -> dict:
     """Run the step-up rollout for every seed with placing on or off."""
-    cells_list, spawns, aprons, top_y = _worlds(chem_build, grid, ledge_height, seeds)
+    cells_list, spawns, aprons, plateaus, top_y = _worlds(chem_build, grid, ledge_height, seeds)
     cfg = _cfg(grid, allow_place)
     states = _states(chem_build, agent, cfg, cells_list, spawns)
     rollout = make_step_up_rollout(chem_roll, agent, cfg, steps, top_y)
-    food, alive, placed, standing, reached, verified = rollout(states, genomes, aprons)
+    food, alive, placed, standing, reached, verified = rollout(states, genomes, aprons, plateaus)
     jax.block_until_ready(verified)
     result = {
         "food": float(np.asarray(food, dtype=np.float64).mean()),
@@ -129,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
     stage1lv_path = ROOT / "experiments" / "results" / "stage1-limited-vision" / "best_genome.npz"
     started = time.perf_counter()
     summary: dict = {"mode": "smoke" if args.smoke else "full", "seeds": args.seeds, "steps": args.steps}
+    summary["stage3_genome_loaded"] = stage3_path.is_file()
+    summary["stage1_limited_vision_loaded"] = stage1lv_path.is_file()
     for height in (2, 3):
         builder = StepBuilder()
         agents = [
@@ -158,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     sb = h2["step_builder"]
     bar = {
         "food_at_least_2x_no_place": bool(sb["food"] >= 2.0 * h2["step_builder_no_place"]["food"] and sb["food"] > 0),
-        "beats_stage3": bool("stage3_best" not in h2 or sb["food"] > h2["stage3_best"]["food"]),
+        "beats_stage3": bool("stage3_best" in h2 and sb["food"] > h2["stage3_best"]["food"]),
         "beats_stage1_limited_vision": bool(
             "stage1_limited_vision" not in h2 or sb["food"] > h2["stage1_limited_vision"]["food"]
         ),

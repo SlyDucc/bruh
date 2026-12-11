@@ -80,7 +80,7 @@ class _Evaluator:
 
     def _seed_worlds(self, schedules, brain, groups: int, allow_place: bool):
         """Build stacked states for all seeds under one traced-spawn jit."""
-        cells_list, spawns, aprons, keys = [], [], [], []
+        cells_list, spawns, aprons, plateaus, keys = [], [], [], [], []
         for seed, side, key in schedules:
             cells, spawn, meta = build_step_up_cells(
                 self._grid,
@@ -93,6 +93,7 @@ class _Evaluator:
             cells_list.append(cells)
             spawns.append(spawn)
             aprons.append(np.asarray(meta["apron_mask"]))
+            plateaus.append(np.asarray(meta["plateau_mask"]))
             if self._top_y is None:
                 self._top_y = int(meta["top_y"])
             keys.append(key)
@@ -100,16 +101,19 @@ class _Evaluator:
         spawn_batch = jnp.asarray(np.concatenate(spawns, axis=0), jnp.int32).reshape(len(schedules), -1, 3)
         cfg = self._cfg(allow_place)
         states = build_batched_states(cfg, self._chem, brain, cells_batch, spawn_batch, jnp.stack(keys), groups)
-        return states, jnp.stack(aprons)
+        return states, jnp.stack(aprons), jnp.stack(plateaus)
 
     def episode_grouped(self, brain, grouped_genomes, schedules):
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
         seeds = len(schedules)
-        states, apron = self._seed_worlds(schedules, brain, groups, True)
+        states, apron, plateau = self._seed_worlds(schedules, brain, groups, True)
         genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
         genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
         apron_r = jnp.broadcast_to(apron[:, None], (seeds, groups) + apron.shape[1:]).reshape(
             (seeds * groups,) + apron.shape[1:]
+        )
+        plateau_r = jnp.broadcast_to(plateau[:, None], (seeds, groups) + plateau.shape[1:]).reshape(
+            (seeds * groups,) + plateau.shape[1:]
         )
         rollout = self._rollout(brain, True)
         foods, alives, flag_rows = [], [], []
@@ -119,7 +123,9 @@ class _Evaluator:
             def sub(x, start=start, stop=stop):
                 return x[start:stop]
 
-            out = rollout(jax.tree.map(sub, states), jax.tree.map(sub, genomes), apron_r[start:stop])
+            out = rollout(
+                jax.tree.map(sub, states), jax.tree.map(sub, genomes), apron_r[start:stop], plateau_r[start:stop]
+            )
             foods.append(np.asarray(out[0], dtype=np.float32))
             alives.append(np.asarray(out[1], dtype=np.float32))
             flag_rows.append(np.stack([np.asarray(f, dtype=np.float32) for f in out[2:]], axis=-1))
@@ -137,17 +143,18 @@ class _Evaluator:
         return result
 
     def episode_worlds(self, brain, world_genomes, schedules, allow_place: bool = True) -> dict:
-        states, apron = self._seed_worlds(schedules, brain, 1, allow_place)
-        return self._summarize(self._rollout(brain, allow_place)(states, world_genomes, apron))
+        states, apron, plateau = self._seed_worlds(schedules, brain, 1, allow_place)
+        return self._summarize(self._rollout(brain, allow_place)(states, world_genomes, apron, plateau))
 
     def episode_worlds_pair(self, brain, genomes_a, genomes_b, schedules) -> tuple[dict, dict]:
         """Evaluate plastic and knockout genomes in one batched launch."""
-        states, apron = self._seed_worlds(schedules, brain, 1, True)
+        states, apron, plateau = self._seed_worlds(schedules, brain, 1, True)
         both = lambda x: jnp.concatenate([x, x], axis=0)  # noqa: E731
         out = self._rollout(brain, True)(
             jax.tree.map(both, states),
             jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), genomes_a, genomes_b),
             both(apron),
+            both(plateau),
         )
         half = len(schedules)
         return self._summarize(tuple(x[:half] for x in out)), self._summarize(tuple(x[half:] for x in out))
@@ -183,6 +190,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.seeds, args.eval_seeds, args.eval_every = 2, 2, 1
         args.steps, args.gens, args.grid = 20, 2, [12, 10, 12]
         args.physics_ticks = 1
+        args.out_dir = args.out_dir.with_name(args.out_dir.name + "-smoke")
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
         p.error("--pop must be a positive multiple of --agents-per-world")
     if args.agents_per_world != 1:

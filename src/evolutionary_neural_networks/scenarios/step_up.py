@@ -136,18 +136,22 @@ def build_step_up_cells(
 def make_step_up_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int, top_y: int):
     """Return one jitted rollout verifying the step-up chain per world.
 
-    Takes `(states, genomes, apron_masks)` with a leading worlds
-    axis and returns `(food, alive_steps, placed_in_apron,
-    step_standing, reached_ledge, building_verified)`. Placements
-    count when carried items drop while solid apron cells at
-    `y in {3, 4}` increase; standing needs a solid apron cell at
-    `y = 3` in the final state (plus `y = 4` for `top_y >= 6`).
+    Takes `(states, genomes, apron_masks, plateau_masks)` with a
+    leading worlds axis and returns `(food, alive_steps,
+    placed_in_apron, step_standing, reached_ledge,
+    building_verified)`. Placement counts when carried items drop
+    while solid apron cells at `y in {3, 4}` increase. Standing
+    needs a solid apron cell at `y = 3` in the final state, plus
+    one at `y = 4` when `top_y >= 6`. Reached needs the body at or
+    above `top_y` inside plateau columns after a placement, so a
+    mid-air jump over a floor brick never counts. Verified needs
+    all three plus at least one fruit of food in that world.
     """
     steps = int(steps)
     top_y = int(top_y)
     solid_mat = chem.state == SOLID
 
-    def one_world(state, genomes, apron_mask):
+    def one_world(state, genomes, apron_mask, plateau_mask):
         def apron_solids(material):
             rows = solid_mat[material[:, 3:5, :]]
             return (rows & apron_mask[:, None, :]).sum()
@@ -158,7 +162,10 @@ def make_step_up_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int, t
             inv_now = next_state.bodies.inv_has[0].sum()
             solids_now = apron_solids(next_state.cells.material)
             placed_new = placed | ((inv_now < prev_inv) & (solids_now > prev_solids))
-            reached_new = reached | (next_state.bodies.pos[0, 1] >= top_y)
+            pos = next_state.bodies.pos[0]
+            shape_x, shape_z = plateau_mask.shape
+            on_plateau = plateau_mask[jnp.clip(pos[0], 0, shape_x - 1), jnp.clip(pos[2], 0, shape_z - 1)]
+            reached_new = reached | (placed_new & on_plateau & (pos[1] >= top_y))
             new_carry = (
                 next_state,
                 food + metrics["food_eaten"],
@@ -188,11 +195,12 @@ def make_step_up_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int, t
         final_mat = final.cells.material
         standing = jnp.any(apron_mask & solid_mat[final_mat[:, 3, :]])
         if top_y >= 6:
-            standing = standing | jnp.any(apron_mask & solid_mat[final_mat[:, 4, :]])
-        return food, alive, placed, standing, reached, placed & standing & reached
+            standing = standing & jnp.any(apron_mask & solid_mat[final_mat[:, 4, :]])
+        verified = placed & standing & reached & (food[0] >= 59.0)
+        return food, alive, placed, standing, reached, verified
 
     @jax.jit
-    def run(states, genomes, apron_masks):
-        return jax.vmap(one_world, in_axes=(0, 0, 0))(states, genomes, apron_masks)
+    def run(states, genomes, apron_masks, plateau_masks):
+        return jax.vmap(one_world, in_axes=(0, 0, 0, 0))(states, genomes, apron_masks, plateau_masks)
 
     return run

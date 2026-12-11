@@ -164,9 +164,10 @@ class StepBuilder:
         ahead_wall = wall_n[22] > 0.5
         side_wall = (wall_n[14] > 0.5) | (wall_n[17] > 0.5) | (wall_n[12] > 0.5) | (wall_n[15] > 0.5)
         has_brick = fill > 0.05
-        trig_right = has_brick & ahead_wall & air[14]
-        trig_left = has_brick & ahead_wall & ~air[14] & air[12]
-        trig_ahead = has_brick & air[22] & side_wall & ~ahead_wall
+        fresh = ~carry["emitted"]
+        trig_right = fresh & has_brick & ahead_wall & air[14]
+        trig_left = fresh & has_brick & ahead_wall & ~air[14] & air[12]
+        trig_ahead = fresh & has_brick & air[22] & side_wall & ~ahead_wall
         trig = trig_right | trig_left | trig_ahead
         place_yaw = jnp.where(trig_right, jnp.float32(0.9), jnp.where(trig_left, jnp.float32(-0.9), zero))
         place_logits = _make_logits(zero, zero, zero, zero, zero, place_yaw, zero, _PLACE)
@@ -204,8 +205,8 @@ class StepBuilder:
         emitted = carry["emitted"] | (trig & (phase == _STEP_PLACE))
         fill_at = jnp.where(trig & (phase == _STEP_PLACE) & ~carry["emitted"], fill, carry["fill_at"])
         placed = carry["emitted"] & (fill < carry["fill_at"] - 0.01)
-        to_place = (phase == _COLLECT) & ((fill >= 0.45) | (timer > 180))
-        to_climb = (phase == _STEP_PLACE) & (placed | (timer > 120))
+        to_place = (phase == _COLLECT) & ((fill >= 0.45) | (timer > 120))
+        to_climb = (phase == _STEP_PLACE) & (placed | (timer > 90))
         new_phase = jnp.where(to_climb, jnp.int32(_CLIMB_AND_EAT), jnp.where(to_place, jnp.int32(_STEP_PLACE), phase))
         new_timer = jnp.where(new_phase != phase, jnp.zeros((), jnp.int32), timer + 1)
         new_carry = {
@@ -214,7 +215,7 @@ class StepBuilder:
             "key": next_key,
             "emitted": emitted,
             "fill_at": fill_at,
-            "second": carry["second"] | second_trig,
+            "second": carry["second"] | (second_trig & (phase == _CLIMB_AND_EAT)),
         }
         return BrainAction(logits=logits), new_carry
 
