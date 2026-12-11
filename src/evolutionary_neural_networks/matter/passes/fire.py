@@ -45,6 +45,7 @@ from ..cells import Cells
 from ..chemistry import Chemistry
 
 MAX_BURN_TEMP = 1000.0
+AUTO_IGNITE_TEMP = 300.0
 
 # Shifted slices for the 6 neighbors of a `[x, y, z]` grid in a
 # zero-padded array. A padded cell outside the grid reads as no
@@ -85,7 +86,13 @@ def fire_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
 
     burning_neighbor = _neighbor_sum(burning_start.astype(jnp.float32)) > 0
     draws = jax.random.uniform(key, cells.material.shape)
-    ignite = ~burning_start & (chem.burn_ticks[material] > 0) & burning_neighbor & (draws < chem.flammability[material])
+    hot_enough = cells.temp.astype(jnp.float32) >= jnp.float32(AUTO_IGNITE_TEMP)
+    ignite = (
+        ~burning_start
+        & (chem.burn_ticks[material] > 0)
+        & (burning_neighbor | hot_enough)
+        & (draws < chem.flammability[material])
+    )
 
     burn32 = cells.burn.astype(jnp.int32)
     decremented = jnp.where(burning_start, burn32 - 1, burn32)

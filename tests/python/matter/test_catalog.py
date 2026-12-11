@@ -33,6 +33,7 @@ EXPECTED_NAMES = (
     "water",
     "ice",
     "steam",
+    "vapor",
     "oil",
 )
 
@@ -43,11 +44,11 @@ def idx(chem: object, name: str) -> int:
 
 
 def test_shipped_catalog_names_and_order() -> None:
-    """The shipped catalog has 23 materials in sorted-file order, air first."""
+    """The shipped catalog has 24 materials in sorted-file order, air first."""
     chem = compile_catalog(CATALOG_DIR)
     assert chem.names == EXPECTED_NAMES
     assert chem.names[0] == "air"
-    assert len(chem.names) == 23
+    assert len(chem.names) == 24
 
 
 def test_shipped_catalog_shapes_and_dtypes() -> None:
@@ -96,6 +97,10 @@ def test_shipped_catalog_phase_and_fire_fields() -> None:
     assert float(chem.temp_high[water]) == 100.0 and int(chem.high_into[water]) == steam
     assert float(chem.temp_high[ice]) == 0.0 and int(chem.high_into[ice]) == water
     assert float(chem.temp_low[steam]) == 100.0 and int(chem.low_into[steam]) == water
+    vapor = idx(chem, "vapor")
+    assert int(chem.state[vapor]) == GAS
+    assert float(chem.density[vapor]) == pytest.approx(0.7)
+    assert float(chem.temp_low[vapor]) == 23.0 and int(chem.low_into[vapor]) == water
     assert float(chem.start_temp[fire]) == 800.0
     assert int(chem.burn_ticks[fire]) == 20
     assert int(chem.burn_into[fire]) == smoke
@@ -120,7 +125,13 @@ def test_shipped_catalog_reactions_and_sentinels() -> None:
     assert int(chem.prod_b[fire, oil, 0]) == ash
     assert int(chem.prod_a[ash, water, 0]) == mud
     assert int(chem.prod_b[ash, water, 0]) == water
-    assert int((chem.chance > 0).sum()) == 7
+    air, vapor = idx(chem, "air"), idx(chem, "vapor")
+    assert float(chem.chance[water, air, 0]) > 0.0
+    assert int(chem.prod_a[water, air, 0]) == air
+    assert int(chem.prod_b[water, air, 0]) == vapor
+    assert float(chem.temp_lo[water, air, 0]) == 25.0
+    assert bool(chem.one_way[water, air, 0])
+    assert int((chem.chance > 0).sum()) == 8
     bedrock = idx(chem, "bedrock")
     assert int(chem.break_into[bedrock]) == -1
     assert math.isinf(float(chem.temp_high[bedrock]))
@@ -159,7 +170,7 @@ def test_compile_scalars_and_defaults() -> None:
     assert float(chem.cell_size_m) == pytest.approx(0.25)
     assert float(chem.geo_temp) == pytest.approx(30.0)
     assert float(chem.sky_temp) == pytest.approx(20.0)
-    assert float(chem.heat_speedup) == pytest.approx(400000.0)
+    assert float(chem.heat_speedup) == pytest.approx(488000.0)
     custom = compile_catalog(
         CATALOG_DIR, tick_s=0.02, cell_size_m=0.5, heat_speedup=1000.0, geo_temp=35.0, sky_temp=15.0
     )
