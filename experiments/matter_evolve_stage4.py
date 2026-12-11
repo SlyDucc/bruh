@@ -42,12 +42,23 @@ FLAG_NAMES = ("placed", "dam_standing", "water_retained", "building_verified")
 
 
 class _Evaluator:
-    def __init__(self, chem, grid: Config, inventory_size: int, steps: int, physics_ticks: int):
+    def __init__(
+        self,
+        chem,
+        grid: Config,
+        inventory_size: int,
+        steps: int,
+        physics_ticks: int,
+        breach_width: int = 2,
+        n_bricks: int = 4,
+    ):
         self._chem = chem
         self._grid = grid
         self._inventory_size = int(inventory_size)
         self._steps = int(steps)
         self._physics_ticks = int(physics_ticks)
+        self._breach_width = int(breach_width)
+        self._n_bricks = int(n_bricks)
         self._rollouts: dict[tuple[int, bool], object] = {}
         self._builders: dict[tuple[int, int, bool], object] = {}
 
@@ -81,7 +92,9 @@ class _Evaluator:
         return self._builders[cache_key]
 
     def _seed_world(self, seed: int, side: int, brain, groups: int, key, allow_place: bool):
-        cells, spawn, meta = build_building_cells(self._grid, self._chem, int(seed), int(side))
+        cells, spawn, meta = build_building_cells(
+            self._grid, self._chem, int(seed), int(side), breach_width=self._breach_width, n_bricks=self._n_bricks
+        )
         states = self._builder(brain, groups, allow_place)(cells, tuple(map(tuple, spawn.tolist())), key)
         shape = meta["breach_mask"].shape
         breach = jnp.broadcast_to(jnp.asarray(meta["breach_mask"]), (groups,) + shape)
@@ -128,6 +141,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--survival-weight", type=float, default=0.005)
     p.add_argument("--physics-ticks", type=int, default=4)
     p.add_argument("--inventory-size", type=int, default=4)
+    p.add_argument("--breach-width", type=int, choices=(1, 2), default=2)
+    p.add_argument("--bricks", type=int, default=4)
+    p.add_argument("--mix-fresh-frac", type=float, default=0.0)
     p.add_argument("--grid", nargs=3, type=int, default=[16, 10, 16], metavar=("X", "Y", "Z"))
     p.add_argument("--gens", type=int, default=200)
     p.add_argument("--seed", type=int, default=0)
@@ -149,6 +165,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--elites must be from 1 to --pop; --seeds/--eval-seeds/--eval-every/--gens/--steps must be 1 or more")
     if args.seeds < 1 or args.eval_seeds < 1 or args.eval_every < 1 or args.gens < 1 or args.steps < 1:
         p.error("--seeds, --eval-seeds, --eval-every, --gens, and --steps must be 1 or more")
+    if args.bricks < 1 or not 0.0 <= args.mix_fresh_frac <= 1.0:
+        p.error("--bricks must be 1 or more and --mix-fresh-frac must lie in [0, 1]")
     return args
 
 
@@ -171,7 +189,9 @@ def main(argv: list[str] | None = None) -> int:
         brain_cfg = {**brain_cfg, **(loaded_cfg or {})}
     brain = GrowingBrain(brain_cfg)
     grid = Config(args.grid[0], args.grid[1], args.grid[2])
-    evaluator = _Evaluator(chem, grid, args.inventory_size, args.steps, args.physics_ticks)
+    evaluator = _Evaluator(
+        chem, grid, args.inventory_size, args.steps, args.physics_ticks, args.breach_width, args.bricks
+    )
     groups = args.pop // args.agents_per_world
     agents = args.agents_per_world
 
@@ -207,12 +227,20 @@ def main(argv: list[str] | None = None) -> int:
     history_path = out_dir / "history.jsonl" if out_dir is not None else None
 
     mutate = mutator("growing", brain_cfg)
-    if init_genome is not None:
-        genomes = init_population_from_genome(
-            init_genome, args.pop, jax.random.PRNGKey(args.seed + 777), mutate, args.mut_std
+    n_fresh = int(args.pop * args.mix_fresh_frac) if init_genome is not None else 0
+    if init_genome is not None and n_fresh < args.pop:
+        warm = init_population_from_genome(
+            init_genome, args.pop - n_fresh, jax.random.PRNGKey(args.seed + 777), mutate, args.mut_std
         )
     else:
-        genomes = random_population(brain, args.pop, args.seed)
+        warm = None
+    if init_genome is None or n_fresh:
+        fresh_count = n_fresh if init_genome is not None else args.pop
+        fresh_seed = args.seed + 4242 if init_genome is not None else args.seed
+        fresh = random_population(brain, fresh_count, fresh_seed)
+        genomes = fresh if warm is None else jax.tree.map(lambda w, f: jnp.concatenate([w, f], axis=0), warm, fresh)
+    else:
+        genomes = warm
 
     @jax.jit
     def evolve_step(genomes_, fitness_, key_):
@@ -337,6 +365,9 @@ def main(argv: list[str] | None = None) -> int:
         "pop": args.pop,
         "agents_per_world": agents,
         "inventory_size": args.inventory_size,
+        "breach_width": args.breach_width,
+        "bricks": args.bricks,
+        "mix_fresh_frac": args.mix_fresh_frac,
         "gens": args.gens,
         "steps": args.steps,
         "survival_weight": args.survival_weight,
