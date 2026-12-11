@@ -219,7 +219,10 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     choice = jnp.asarray(choice)
     has_any, slot_last = _last_filled(bodies.inv_has[i])
     has_space, slot_first = _first_empty(bodies.inv_has[i])
-    can_cell = alive_i & valid & ~is_empty & (chem.hardness[tmat] <= cfg.eat_max_hardness)
+    target_free = ~_occupied_by_other(bodies, tx, ty, tz, i)
+    tcharge = cells.charge[tcx, tcy, tcz]
+    bcharge = cells.charge[bcx, bcy, bcz]
+    can_cell = alive_i & valid & ~is_empty & (chem.hardness[tmat] <= cfg.eat_max_hardness) & target_free
     eat_inv = alive_i & ~can_cell & ((~valid) | is_empty) & has_any
     eat_active = (choice == _CHOICE_EAT) & (can_cell | eat_inv)
     gain = jnp.where(
@@ -229,17 +232,15 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
         can_cell, chem.toxicity[tmat], jnp.where(eat_inv, chem.toxicity[bodies.inv_mat[i, slot_last]], jnp.float32(0.0))
     )
     eat_clear = can_cell & (choice == _CHOICE_EAT)
-    pickup_cond = alive_i & valid & (choice == _CHOICE_PICK_UP) & has_space & ~is_empty & chem.carryable[tmat]
-    place_cond = (
-        alive_i
-        & valid
-        & (choice == _CHOICE_PLACE)
-        & has_any
-        & jnp.bool_(cfg.allow_place)
-        & is_empty
-        & ~_occupied_by_other(bodies, tx, ty, tz, i)
+    pickup_cond = (
+        alive_i & valid & (choice == _CHOICE_PICK_UP) & has_space & ~is_empty & chem.carryable[tmat] & target_free
     )
-    dig_cond = alive_i & valid & (choice == _CHOICE_DIG) & ~is_empty & (chem.hardness[tmat] <= cfg.dig_strength)
+    place_cond = (
+        alive_i & valid & (choice == _CHOICE_PLACE) & has_any & jnp.bool_(cfg.allow_place) & is_empty & target_free
+    )
+    dig_cond = (
+        alive_i & valid & (choice == _CHOICE_DIG) & ~is_empty & (chem.hardness[tmat] <= cfg.dig_strength) & target_free
+    )
     broken = jnp.where(chem.break_into[tmat] >= 0, chem.break_into[tmat], empty_id)
     push_cond = (
         alive_i
@@ -248,6 +249,7 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
         & _inside(bx, by, bz, cells.material.shape)
         & ~is_empty
         & chem.empty[bmat]
+        & target_free
         & ~_occupied_by_other(bodies, bx, by, bz, i)
         & (chem.mass[tmat] <= cfg.push_strength)
     )
@@ -262,7 +264,8 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     new_ttemp = jnp.where(place_cond, bodies.inv_temp[i, slot_last], ttemp)
     new_bmat = jnp.where(push_cond, tmat, bmat)
     new_btemp = jnp.where(push_cond, ttemp, cells.temp[bcx, bcy, bcz])
-    new_bcharge = jnp.where(push_cond, cells.charge[tcx, tcy, tcz], cells.charge[bcx, bcy, bcz])
+    new_tcharge = jnp.where(zeroed | place_cond, jnp.zeros((), dtype=cells.charge.dtype), tcharge)
+    new_bcharge = jnp.where(push_cond, tcharge, bcharge)
     new_bburn = jnp.where(push_cond, tburn, cells.burn[bcx, bcy, bcz])
     new_bage = jnp.where(push_cond, tage, cells.age[bcx, bcy, bcz])
     cells = cells.replace(
@@ -270,13 +273,14 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
         temp=cells.temp.at[tcx, tcy, tcz].set(new_ttemp),
         burn=cells.burn.at[tcx, tcy, tcz].set(new_tburn),
         age=cells.age.at[tcx, tcy, tcz].set(new_tage),
-        charge=cells.charge.at[bcx, bcy, bcz].set(new_bcharge),
+        charge=cells.charge.at[tcx, tcy, tcz].set(new_tcharge),
     )
     cells = cells.replace(
         material=cells.material.at[bcx, bcy, bcz].set(new_bmat),
         temp=cells.temp.at[bcx, bcy, bcz].set(new_btemp),
         burn=cells.burn.at[bcx, bcy, bcz].set(new_bburn),
         age=cells.age.at[bcx, bcy, bcz].set(new_bage),
+        charge=cells.charge.at[bcx, bcy, bcz].set(new_bcharge),
     )
     cells = _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond)
     slot_chosen = jnp.where(pickup_cond, slot_first, slot_last)
