@@ -1,0 +1,17 @@
+{
+  "stage1_pass": true,
+  "eval_food_plastic": 186.48458862304688,
+  "eval_food_knockout": 6.406351089477539,
+  "best_eval_food_plastic": 313.9847106933594,
+  "random_food": 39.375144958496094,
+  "random_baseline": "matter.scripted.RandomAgent",
+  "reactive_food": null,
+  "ratio_vs_random": 4.736099100577623,
+  "knockout_ratio": 0.03435324675770984,
+  "seed": 0,
+  "pop": 64,
+  "agents_per_world": 8,
+  "gens": 300,
+  "steps": 400,
+  "elapsed_s": 1245.5
+}
