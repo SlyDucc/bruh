@@ -1,0 +1,67 @@
+# Ground materials: rock, sand, soil, clay, and mud.
+
+[[material]]
+name = "rock"
+color = [130, 130, 135]
+tags = ["ground"]
+state = "solid"
+density = 2700.0
+mass = 42.0
+hardness = 80.0
+span = 2
+start_temp = 20.0
+conductivity = 3.0
+heat_capacity = 800.0
+transparency = 0.0
+
+[[material]]
+name = "sand"
+color = [220, 190, 120]
+tags = ["ground"]
+state = "powder"
+density = 1600.0
+mass = 25.0
+start_temp = 20.0
+conductivity = 0.8
+heat_capacity = 800.0
+transparency = 0.0
+carryable = true
+
+[[material]]
+name = "soil"
+color = [110, 80, 50]
+tags = ["ground"]
+state = "powder"
+density = 1200.0
+mass = 18.8
+start_temp = 20.0
+conductivity = 0.5
+heat_capacity = 900.0
+transparency = 0.0
+odor = 0.05
+
+[[material]]
+name = "clay"
+color = [180, 120, 90]
+tags = ["ground"]
+state = "powder"
+density = 1400.0
+mass = 21.9
+start_temp = 20.0
+conductivity = 0.6
+heat_capacity = 900.0
+transparency = 0.0
+
+[[material]]
+name = "mud"
+color = [100, 80, 60]
+tags = ["ground", "liquid"]
+state = "liquid"
+density = 1600.0
+mass = 25.0
+viscosity = 5.0
+start_temp = 20.0
+conductivity = 0.8
+heat_capacity = 2000.0
+transparency = 0.1
+odor = 0.2

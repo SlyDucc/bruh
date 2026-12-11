@@ -1,0 +1,19 @@
+# Life materials. Slice 1 ships only the seed. Later slices add plant matter.
+
+[[material]]
+name = "seed"
+color = [200, 170, 80]
+tags = ["food"]
+state = "powder"
+density = 900.0
+mass = 14.0
+start_temp = 20.0
+conductivity = 0.2
+heat_capacity = 1500.0
+transparency = 0.0
+flammability = 0.05
+burn_ticks = 10
+burn_into = "ash"
+odor = 0.1
+energy = 40.0
+carryable = true
