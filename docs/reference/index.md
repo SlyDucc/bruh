@@ -10,3 +10,5 @@ Keep reference files accurate and free of tutorials or opinion.
 | STE and Google style guide | ASD-STE100 rules, Google style rules, Vale levels, and vocabulary | [STE and Google style guide](ste-style-guide.md) |
 | OKF bundle specification | OKF v0.2 layout, reserved filenames, and frontmatter schema | [OKF bundle specification](okf-bundle-spec.md) |
 | Hebbian networks with global signaling: papers | Papers on Hebbian rules, evolved plasticity, neurogenesis, energy cost of size, open-ended environments, and JAX tools | [Hebbian global signaling papers](hebbian-global-signaling-papers.md) |
+| Matter guide: cells, passes, properties, cycles, and agents | Cell fields, pass order and rates, catalog properties, material cycles, senses, actions, and planned audit fixes | [Matter guide](matter-guide.md) |
+| Matter materials: generated catalog tables | One row per material property, reaction, transform, and emit rule from the catalog | [Matter materials](matter-materials.md) |
