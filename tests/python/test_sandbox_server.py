@@ -274,24 +274,26 @@ def test_sandbox_http_api_roundtrip(sandbox_server) -> None:
     _wait_status(base, "undo_depth", 0)
     assert _wait_status(base, "redo_depth", 0)["has_snapshot"] is False
 
-    # Paint through the control edit gate, then undo and redo it.
+    # Paint through the control edit gate, then undo and redo it. Cells sit
+    # at y=5: the empty preset floor is soil up to y=2, so undo there would
+    # correctly restore soil, not air.
     status, _ = _post_control(
         base,
-        {"action": "edit", "edit": {"op": "paint", "x": 2, "y": 2, "z": 2, "material": soil_id}},
+        {"action": "edit", "edit": {"op": "paint", "x": 2, "y": 5, "z": 2, "material": soil_id}},
     )
     assert status == 200
-    painted = _wait_material(base, 2, 2, 2, soil_id)
+    painted = _wait_material(base, 2, 5, 2, soil_id)
     assert painted["material_name"] == "soil"
     _wait_status(base, "undo_depth", 1)
 
     status, _ = _post_control(base, {"action": "undo"})
     assert status == 200
-    _wait_material(base, 2, 2, 2, air_id)
+    _wait_material(base, 2, 5, 2, air_id)
     _wait_status(base, "redo_depth", 1)
 
     status, _ = _post_control(base, {"action": "redo"})
     assert status == 200
-    _wait_material(base, 2, 2, 2, soil_id)
+    _wait_material(base, 2, 5, 2, soil_id)
     _wait_status(base, "undo_depth", 1)
 
     # Snapshot, edit again, then restore must bring back the snapshot exactly.
@@ -301,15 +303,15 @@ def test_sandbox_http_api_roundtrip(sandbox_server) -> None:
 
     status, _ = _post_control(
         base,
-        {"action": "edit", "edit": {"op": "paint", "x": 3, "y": 2, "z": 2, "material": sand_id}},
+        {"action": "edit", "edit": {"op": "paint", "x": 3, "y": 5, "z": 2, "material": sand_id}},
     )
     assert status == 200
-    _wait_material(base, 3, 2, 2, sand_id)
+    _wait_material(base, 3, 5, 2, sand_id)
 
     status, _ = _post_control(base, {"action": "restore"})
     assert status == 200
-    _wait_material(base, 2, 2, 2, soil_id)
-    _wait_material(base, 3, 2, 2, air_id)
+    _wait_material(base, 2, 5, 2, soil_id)
+    _wait_material(base, 3, 5, 2, air_id)
 
     # Pass toggles and rates are positional lists aligned with pass_names.
     enabled = [True] * len(PASS_NAMES)
