@@ -192,3 +192,31 @@ They stay stale records and need no re-evaluation.
 GPU gates 1 to 4 pass on the new code (`matter_gates_audit_fix.json`).
 Gate 5 steady generation time improves slightly: `4.27` seconds against `4.57` seconds on pre-fix `main` on the same GPU.
 The relative slowdown bar of plus ten percent therefore holds with margin.
+
+### Communication stage (started, brief 216, mail 218)
+
+After Stage 3, a communication stage tests whether agents can use a new vocal channel.
+A scout sees fruit through glass in one of two chambers.
+A listener behind a baffle cannot see fruit colours.
+The listener hears only a signed signal from the scout.
+The listener must enter the chamber that holds fruit.
+
+Each life holds six trials of about 60 steps.
+After each trial, the listener resets to the walkway.
+Chamber food refills for the new side, drawn from the seeded RNG.
+Brain state does not reset between trials.
+In-life learning across trials is therefore part of the task.
+
+`signal_channels=0` stays bit-identical to the pre-communication code.
+With `signal_channels=2`, agents emit and hear two signed channels.
+
+Muted and deaf controls zero one direction each.
+Held-out seeds `50000` to `50007` judge the final result only.
+Validation seeds `51000` to `51007` guide checkpoint selection.
+Training seeds stay under `10000`.
+The three seed sets never overlap.
+
+Gate-First applies in this stage.
+A scripted scout and listener pair must communicate through the channel first.
+Evolution starts only if the gate passes.
+Stage 4 building work stays parked while this stage runs.
