@@ -31,6 +31,7 @@ LAYER_BY_STEM = {
     "render": 7,
     "health": 7,
     "scripted": 7,
+    "scripted_build": 7,
 }
 
 

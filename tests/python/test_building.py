@@ -1,0 +1,169 @@
+"""Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder."""
+
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
+from evolutionary_neural_networks.matter.scripted_build import DamBuilder, _breach_scores, _brick_scores
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
+
+CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+GRID = Config(16, 10, 16)
+SMOKE_GRID = Config(14, 8, 14)
+BRICK = (165 / 255, 80 / 255, 60 / 255)
+ROCK = (0.45, 0.45, 0.45)
+AIR = (170 / 255, 200 / 255, 235 / 255)
+
+
+@pytest.fixture(scope="module")
+def chem() -> Chemistry:
+    """Return the compiled shipped catalog."""
+    return compile_catalog(CATALOG_DIR)
+
+
+class _NoopBrain:
+    """Stub brain that never moves and never interacts."""
+
+    def initialize_carry(self, key, obs=None):
+        return {"key": key}
+
+    def default_params(self) -> dict:
+        return {}
+
+    def apply(self, params, carry, obs):
+        return BrainAction(logits=jnp.zeros((13,), jnp.float32)), carry
+
+
+def _obs(cells: dict[int, tuple[tuple[float, float, float], float]] | None = None, fill: float = 0.0):
+    """Build one observation of still air with the given near cells set."""
+    spatial = np.zeros((54, 10), dtype=np.float32)
+    spatial[:, :3] = AIR
+    spatial[:, 3] = 1.0
+    for index, (rgb, state) in (cells or {}).items():
+        spatial[index] = (rgb[0], rgb[1], rgb[2], state, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    scalar = np.zeros((16,), dtype=np.float32)
+    scalar[8] = fill
+    scalar[15] = 1.0
+    return BrainObs(
+        spatial=jnp.asarray(spatial),
+        scalar=jnp.asarray(scalar),
+        aim_features=jnp.asarray(spatial[22]),
+        reward_delta=jnp.float32(0.0),
+        born=jnp.bool_(False),
+    )
+
+
+def _interact_choice(logits) -> int:
+    """Return which interact choice wins the argmax over slots 7-12."""
+    return int(np.argmax(np.asarray(logits)[7:13]))
+
+
+def test_build_building_cells_layout_all_sides(chem: Chemistry) -> None:
+    """Every orientation has 36 water, 4 bricks, a sealed-sill breach, and a pit."""
+    water = chem.names.index("water")
+    brick = chem.names.index("brick")
+    rock = chem.names.index("rock")
+    air = chem.names.index("air")
+    soil = chem.names.index("soil")
+    for side in range(4):
+        cells, spawn, meta = build_building_cells(GRID, chem, seed=9100 + side, side=side)
+        material = np.array(cells.material)
+        assert int((material == water).sum()) == 36
+        assert int((material == brick).sum()) == 4
+        assert int((material == chem.names.index("seed")).sum()) == 1
+        breach = np.argwhere(meta["breach_mask"])
+        assert len(breach) == 2
+        for x, z in breach:
+            assert material[x, 3, z] == air
+            assert material[x, 2, z] == rock
+            assert material[x, 4, z] == rock
+        pit = np.argwhere(meta["pit_mask"])
+        assert len(pit) > 0
+        for x, z in pit[::17]:
+            assert material[x, 1:4, z].tolist() == [air, air, air]
+        garden = np.argwhere(meta["garden_soil_mask"])
+        assert len(garden) >= 30
+        for x, z in garden[::13]:
+            assert material[x, 1:3, z].tolist() == [soil, soil]
+        sx, sy, sz = (int(v) for v in spawn[0])
+        assert sy == 3
+        assert material[sx, 2, sz] == soil
+
+
+def test_build_building_cells_deterministic_and_min_grid(chem: Chemistry) -> None:
+    """Same seed rebuilds identical cells; the 14 by 8 by 14 grid works."""
+    cells_a, spawn_a, _meta_a = build_building_cells(SMOKE_GRID, chem, seed=42, side=2)
+    cells_b, spawn_b, _meta_b = build_building_cells(SMOKE_GRID, chem, seed=42, side=2)
+    assert np.array_equal(np.asarray(cells_a.material), np.asarray(cells_b.material))
+    assert np.array_equal(np.asarray(spawn_a), np.asarray(spawn_b))
+    with pytest.raises(ValueError, match="square"):
+        build_building_cells(Config(14, 8, 16), chem, seed=1)
+    with pytest.raises(ValueError, match="at least 14"):
+        build_building_cells(Config(12, 8, 12), chem, seed=1)
+    with pytest.raises(ValueError, match="side must be"):
+        build_building_cells(SMOKE_GRID, chem, seed=1, side=4)
+
+
+def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
+    """A brick-plugged breach stands; an open breach does not (noop brain)."""
+    cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=4)
+    brain = _NoopBrain()
+    states_list = []
+    for plugged in (True, False):
+        cells, spawn, meta = build_building_cells(GRID, chem, seed=9200, side=0)
+        material = np.array(cells.material)
+        if plugged:
+            brick = chem.names.index("brick")
+            for x, z in np.argwhere(meta["breach_mask"]):
+                material[x, 3, z] = brick
+            cells = cells.replace(material=jnp.asarray(material, jnp.uint8))
+        state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+        states_list.append(state)
+        breach_mask = np.asarray(meta["breach_mask"])
+        garden_mask = np.asarray(meta["garden_soil_mask"])
+    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
+    rollout = make_building_rollout(chem, brain, cfg, steps=6)
+    masks = (jnp.stack([breach_mask, breach_mask]), jnp.stack([garden_mask, garden_mask]))
+    food, _alive, placed, dam, _retained, verified = rollout(states, jnp.zeros((2, 1)), *masks)
+    assert [bool(v) for v in np.asarray(dam)] == [True, False]
+    assert not bool(np.asarray(verified)[1])
+    assert float(np.asarray(food).max()) == 0.0
+    assert not bool(np.asarray(placed).any())
+
+
+def test_dam_builder_scores() -> None:
+    """Brick and breach recognizers fire on their synthetic near cells."""
+    brick_obs = _obs({22: (BRICK, 0.0)})
+    near = brick_obs.spatial[:27]
+    assert float(_brick_scores(near)[22]) > 0.15
+    assert float(_brick_scores(_obs({22: (ROCK, 0.0)}).spatial[:27])[22]) < 0.0
+    breach_obs = _obs({22: (AIR, 1.0), 19: (ROCK, 0.0)})
+    assert float(_breach_scores(breach_obs.spatial[:27])[22]) > 0.5
+    plain_obs = _obs({22: (AIR, 1.0), 19: (AIR, 1.0)})
+    assert float(_breach_scores(plain_obs.spatial[:27])[22]) < 0.0
+
+
+def test_dam_builder_phases() -> None:
+    """Collect picks up bricks, seals at the breach, then harvests."""
+    agent = DamBuilder()
+    assert ReexportedDamBuilder is DamBuilder
+    key = jax.random.PRNGKey(0)
+    carry = agent.initialize_carry(key)
+    action, _next = agent.apply(None, carry, _obs({22: (BRICK, 0.0)}))
+    assert _interact_choice(action.logits) == 2
+    _action, next_carry = agent.apply(None, carry, _obs({}, fill=0.5))
+    assert int(next_carry["phase"]) == 1
+    seal_carry = {**carry, "phase": jnp.int32(1), "timer": jnp.int32(5)}
+    breach_obs = _obs({22: (AIR, 1.0), 19: (ROCK, 0.0)}, fill=0.5)
+    action, _next = agent.apply(None, seal_carry, breach_obs)
+    assert _interact_choice(action.logits) == 3
+    _action, next_carry = agent.apply(None, seal_carry, _obs({}, fill=0.0))
+    assert int(next_carry["phase"]) == 2
