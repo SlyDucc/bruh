@@ -7,7 +7,9 @@ fills the grid with bedrock and recomputes the result from the
 chemistry. The insulated case uses a probe chemistry with every
 diffusivity set to zero, because the shipped catalog has no zero
 diffusivity material. The clamp case fills the grid with air,
-whose raw pair share is above the 1/6 cap. The halving case runs
+whose raw pair share is above the 1/8 cap. The energy case puts
+one hot water cell in air and checks that `sum(cap * temp)` over
+the interior rows is conserved in one tick. The halving case runs
 the same water grid for 20 ticks at tick_s 0.05 and for 40 ticks
 at tick_s 0.025 and compares the final temperatures. The oil
 ignition key was picked by an offline probe: seed 83 draws below
@@ -26,6 +28,7 @@ from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cel
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.passes.fire import fire_pass
 from evolutionary_neural_networks.matter.passes.heat import heat_pass
+from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.step import run_tick
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -80,10 +83,12 @@ def _cells(
 def _expected_diffusion(cells: Cells, chem: Chemistry) -> np.ndarray:
     """Recompute the heat formula from the chemistry arrays and return float temperatures."""
     temp = cells.temp.astype(jnp.float32)
-    diffusivity = chem.diffusivity[cells.material].astype(jnp.float32)
+    cap = chem.density[cells.material].astype(jnp.float32) * chem.heat_capacity[cells.material].astype(jnp.float32)
+    conductivity = chem.diffusivity[cells.material].astype(jnp.float32) * cap
     factor = chem.heat_speedup * chem.tick_s / (chem.cell_size_m**2)
     padded_temp = jnp.pad(temp, 1, mode="edge")
-    padded_diffusivity = jnp.pad(diffusivity, 1, mode="edge")
+    padded_conductivity = jnp.pad(conductivity, 1, mode="edge")
+    padded_cap = jnp.pad(cap, 1, mode="edge")
     slices = (
         (slice(2, None), slice(1, -1), slice(1, -1)),
         (slice(None, -2), slice(1, -1), slice(1, -1)),
@@ -94,7 +99,16 @@ def _expected_diffusion(cells: Cells, chem: Chemistry) -> np.ndarray:
     )
     delta = jnp.zeros_like(temp)
     for neighbor in slices:
-        share = jnp.clip(0.5 * (diffusivity + padded_diffusivity[neighbor]) * factor, 0.0, 1.0 / 6.0)
+        neighbor_conductivity = padded_conductivity[neighbor]
+        neighbor_cap = padded_cap[neighbor]
+        k_sum = conductivity + neighbor_conductivity
+        k_pair = jnp.where(
+            k_sum > 0.0,
+            2.0 * conductivity * neighbor_conductivity / jnp.where(k_sum > 0.0, k_sum, 1.0),
+            0.0,
+        )
+        g_eff = jnp.minimum(k_pair * factor, 0.125 * jnp.minimum(cap, neighbor_cap))
+        share = jnp.where(cap > 0.0, g_eff / jnp.where(cap > 0.0, cap, 1.0), 0.0)
         delta = delta + share * (padded_temp[neighbor] - temp)
     new_temp = temp + delta
     new_temp = new_temp.at[:, 0, :].set(chem.geo_temp)
@@ -192,24 +206,25 @@ def test_custom_geo_temp_sets_bottom_row() -> None:
     assert np.all(temp[:, -1, :] == np.float32(float(probe.sky_temp)))
 
 
-def test_air_pair_share_is_clamped_to_one_sixth(chem: Chemistry) -> None:
-    """Air diffuses at the clamped 1/6 share, not at its large raw share.
+def test_air_pair_share_is_clamped_to_one_eighth(chem: Chemistry) -> None:
+    """Air diffuses at the clamped 1/8 share, not at its large raw share.
 
     The raw air pair share from the chemistry scalars is about 6.9,
     which is above the cap. With the cap, a hot air cell next to
-    20 degree cells gains exactly 1/6 of the 80 degree gap per tick,
-    and the hot cell equilibrates in one tick.
+    20 degree cells gains exactly 1/8 of the 80 degree gap per tick
+    from each of its 6 neighbors, so it lands at 40 degrees and
+    keeps 25% of its temperature gap.
     """
     air_diffusivity = float(chem.diffusivity[_id(chem, "air")])
     raw_share = air_diffusivity * float(chem.heat_speedup) * float(chem.tick_s) / float(chem.cell_size_m) ** 2
-    assert raw_share > 1.0 / 6.0
+    assert raw_share > 1.0 / 8.0
     hot = (3, 3, 3)
     cells = _cells(chem, temps={hot: 100.0}, fill="air")
     out = heat_pass(cells, chem, jax.random.PRNGKey(0), 0)
     result = np.array(out.temp, dtype=np.float32)
-    expected_neighbor = np.array(jnp.asarray(20.0 + 80.0 / 6.0, dtype=jnp.bfloat16), dtype=np.float32)
+    expected_neighbor = np.array(jnp.asarray(20.0 + 80.0 / 8.0, dtype=jnp.bfloat16), dtype=np.float32)
     assert result[2, 3, 3] == expected_neighbor
-    assert result[hot] == np.float32(20.0)
+    assert result[hot] == np.float32(40.0)
 
 
 def test_fire_burns_down_to_burn_into(chem: Chemistry) -> None:
@@ -227,14 +242,19 @@ def test_fire_burns_down_to_burn_into(chem: Chemistry) -> None:
 
 
 def test_fire_heats_neighbor_by_exact_amount(chem: Chemistry) -> None:
-    """A rock neighbor gains one burning fire cell of heat and does not gain its own heat back."""
+    """A rock neighbor gains one burning fire cell of heat.
+
+    The fire cell heats itself by the same amount, floored at the
+    fire start temperature of 800 degrees, so a cell set at 100
+    degrees lands at 800 degrees while it burns.
+    """
     fire, rock = (2, 2, 2), (3, 2, 2)
     cells = _cells(chem, placements={fire: "fire", rock: "rock"}, temps={fire: 100.0, rock: 20.0}, burns={fire: 20})
     out = fire_pass(cells, chem, jax.random.PRNGKey(0), 0)
     temp = np.array(out.temp, dtype=np.float32)
     gain = np.float32(float(chem.burn_heat[_id(chem, "fire")]) * float(chem.tick_s))
     assert temp[rock] == np.float32(20.0) + gain
-    assert temp[fire] == np.float32(100.0)
+    assert temp[fire] == np.float32(800.0)
     assert np.array(out.material)[rock] == _id(chem, "rock")
     assert int(out.burn[rock]) == 0
 
@@ -317,3 +337,99 @@ def test_heat_agrees_when_tick_is_halved() -> None:
     assert coarse[2, 3, 3] > 20.0
     assert abs(float(coarse[center]) - float(fine[center])) <= 1.5
     assert abs(float(coarse[2, 3, 3]) - float(fine[2, 3, 3])) <= 1.5
+
+
+def _interior_energy(cells: Cells, chem: Chemistry) -> float:
+    """Return `sum(cap * temp)` over the rows away from the boundary rows."""
+    cap = chem.density[cells.material] * chem.heat_capacity[cells.material]
+    energy = (cap.astype(jnp.float32) * cells.temp.astype(jnp.float32))[:, 1:-1, :]
+    return float(jnp.sum(energy))
+
+
+def test_interior_thermal_energy_conserved_across_materials(chem: Chemistry) -> None:
+    """One hot water cell in air keeps the interior energy and loses under 1% of its gap.
+
+    The hot cell sits at the grid center, so in one tick only it
+    and its immediate neighbors move and the boundary rows do not
+    take heat. The interior sum uses the catalog density and heat
+    capacity of each cell material before and after the tick.
+    """
+    hot = (3, 3, 3)
+    cells = _cells(chem, placements={hot: "water"}, temps={hot: 100.0}, fill="air")
+    out = heat_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    assert _interior_energy(out, chem) == pytest.approx(_interior_energy(cells, chem), rel=0.01)
+    # 1% of the 80 degree gap to the air is 0.8 degrees.
+    assert float(out.temp[hot]) >= 99.2
+
+
+def test_fire_stays_hot_while_burning_and_cools_after_burnout(chem: Chemistry) -> None:
+    """A fire cell in air stays above 500 degrees while burning, then cools as smoke.
+
+    Each tick runs heat then fire. The fire cell must stay at or
+    above 600 degrees on every burning tick, and its neighbor air
+    must warm above 35 degrees. After it burns out into smoke, 15
+    more ticks cool the cell below 200 degrees.
+    """
+    fire = (3, 3, 3)
+    cells = _cells(chem, placements={fire: "fire"}, temps={fire: 800.0}, burns={fire: 10}, fill="air")
+    out = cells
+    for tick in range(8):
+        out = run_tick(out, chem, jax.random.PRNGKey(tick), 0, passes=(heat_pass, fire_pass))
+        assert float(out.temp[fire]) >= 600.0
+        assert float(out.temp[fire]) > 500.0
+    assert float(out.temp[2, 3, 3]) > 35.0
+    for tick in range(8, 10):
+        out = run_tick(out, chem, jax.random.PRNGKey(tick), 0, passes=(heat_pass, fire_pass))
+    assert np.array(out.material)[fire] == _id(chem, "smoke")
+    for tick in range(10, 25):
+        out = run_tick(out, chem, jax.random.PRNGKey(tick), 0, passes=(heat_pass, fire_pass))
+    assert float(out.temp[fire]) < 200.0
+
+
+def test_burning_wood_heats_neighbors(chem: Chemistry) -> None:
+    """Burning wood warms itself and an adjacent water cell over 10 ticks."""
+    wood, water = (3, 3, 3), (2, 3, 3)
+    cells = _cells(
+        chem,
+        placements={wood: "wood", water: "water"},
+        temps={wood: 20.0, water: 20.0},
+        burns={wood: 20},
+        fill="air",
+    )
+    out = cells
+    for tick in range(10):
+        out = run_tick(out, chem, jax.random.PRNGKey(tick), 0, passes=(heat_pass, fire_pass))
+    assert np.array(out.material)[wood] == _id(chem, "wood")
+    assert float(out.temp[wood]) > 20.0
+    assert float(out.temp[water]) > 20.0
+
+
+@pytest.mark.slow
+def test_fire_bakes_clay_into_brick(chem: Chemistry) -> None:
+    """Clay next to a burning fire cell reaches the brick temperature and becomes brick.
+
+    The brick reaction needs both cells at or above 500 degrees.
+    Air fill insulates the clay, so the fire neighbor heating of
+    20 degrees per tick builds up instead of spreading into clay
+    neighbors. Keys 100 and up were probed offline: brick appears
+    on tick 32, inside the 40 tick budget.
+    """
+    clay, fire = (2, 3, 3), (3, 3, 3)
+    cells = _cells(
+        chem,
+        placements={clay: "clay", fire: "fire"},
+        temps={clay: 20.0, fire: 800.0},
+        burns={fire: 60},
+        fill="air",
+    )
+    out = cells
+    max_clay_temp = 20.0
+    brick_tick = None
+    for tick in range(40):
+        out = run_tick(out, chem, jax.random.PRNGKey(100 + tick), 0, passes=(react_pass, heat_pass, fire_pass))
+        max_clay_temp = max(max_clay_temp, float(out.temp[clay]))
+        if brick_tick is None and int(out.material[clay]) == _id(chem, "brick"):
+            brick_tick = tick + 1
+    assert max_clay_temp >= 500.0
+    assert brick_tick is not None
+    assert np.array(out.material)[clay] == _id(chem, "brick")
