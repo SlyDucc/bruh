@@ -139,9 +139,18 @@ class ScriptedListener:
         nav_side = jnp.where(opening_ahead, jnp.float32(0.0), want.astype(jnp.float32) * _MOVE)
 
         zero = jnp.float32(0.0)
+        ahead_solid = obs.spatial[22, 3] <= 0.5
+        step_up = ahead_solid & (obs.spatial[25, 3] > 0.5)
+        side_step = ahead_solid & (
+            ((want > 0) & (obs.spatial[14, 3] <= 0.5) & (obs.spatial[17, 3] > 0.5))
+            | ((want < 0) & (obs.spatial[12, 3] <= 0.5) & (obs.spatial[15, 3] > 0.5))
+        )
+        nav_fwd = jnp.where(step_up, _MOVE, nav_fwd)
+        nav_side = jnp.where(step_up, zero, nav_side)
+        nav_jump = jnp.where(step_up | side_step, _MOVE, zero)
         fwd = jnp.where(chase, chase_fwd, nav_fwd)
         side = jnp.where(chase & (chase_fwd > 0.0), zero, jnp.where(chase, chase_side, nav_side))
-        jump = jnp.where(chase, chase_jump, zero)
+        jump = jnp.where(chase, chase_jump, nav_jump)
         move_logits = _make_logits(chase_turn, fwd, side, jump, zero, zero, zero, zero, _NONE)
         pitch = jnp.where(du > 0, _MOVE, jnp.where(du < 0, -_MOVE, zero))
         yaw = jnp.where(dr > 0, _MOVE, jnp.where(dr < 0, -_MOVE, zero))
