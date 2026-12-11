@@ -26,7 +26,10 @@ from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_FIRE = 13
-KEY_LISTED_OIL = 4
+# Single-draw react (brief 221 slice 4): key 4's first draw exceeds p and
+# only fired via the removed second draw. Key 13's first draw is below p
+# in both orientations (probed against react_pass).
+KEY_LISTED_OIL = 13
 KEY_TICK = 2
 
 
