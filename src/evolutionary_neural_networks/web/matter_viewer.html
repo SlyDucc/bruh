@@ -6,6 +6,7 @@
 <title>Matter viewer</title>
 <link rel="stylesheet" href="css/tokens.css">
 <link rel="stylesheet" href="matter/viewer.css">
+<link rel="stylesheet" href="matter/sandbox.css">
 <script type="module" src="matter/main.js"></script>
 </head>
 <body>
@@ -53,7 +54,8 @@
         <label><input id="cut-z-slice" type="checkbox"> Cut Z = slice</label>
         <button id="reset-3d" type="button">Reset 3D</button>
       </div>
-      <canvas id="view3d" width="640" height="480" aria-label="3D view of the material world. Drag to orbit, scroll to zoom, click a cell to inspect it."></canvas>
+      <canvas id="view3d" width="640" height="480"
+      aria-label="3D view of the material world. Drag to orbit, scroll to zoom, click a cell to inspect it."></canvas>
       <p id="fallback3d" class="muted" hidden>3D view unavailable: WebGL2 is not supported in this browser.</p>
     </section>
     <section class="card">
@@ -94,6 +96,7 @@
       </div>
     </section>
   </aside>
+  <div id="sandbox-dock" hidden></div>
 </main>
 </body>
 </html>

@@ -32,6 +32,7 @@ LAYER_BY_STEM = {
     "health": 7,
     "scripted": 7,
     "scripted_build": 7,
+    "sandbox": 7,
 }
 
 
@@ -126,6 +127,8 @@ def test_layer_one_modules_exist() -> None:
     assert (MATTER_DIR / "schema_reactions.py").is_file()
     assert (MATTER_DIR / "chemistry.py").is_file()
     assert (MATTER_DIR / "catalog").is_dir()
+    assert LAYER_BY_STEM["sandbox"] == 7
+    assert (MATTER_DIR / "sandbox.py").is_file()
 
 
 def test_no_import_cycle_in_matter() -> None:

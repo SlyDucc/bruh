@@ -1,10 +1,7 @@
-// WebGL2 instanced voxel renderer for the matter viewer. One instanced
-// draw call per buffer: opaque voxels, opaque agent markers, translucent
-// voxels (liquid and gas), and the translucent selection highlight.
-// Instance packing is cached on (snapRef, overlay, showShell, cutY, cutZ)
-// so camera motion only re-renders. If WebGL2 or shader compilation is
-// unavailable, createView3D returns { supported: false } without throwing
-// and without writing to the console, so the 2D views keep working.
+// WebGL2 instanced voxel renderer. One instanced draw per buffer:
+// opaque voxels, agent markers, translucent voxels, selection highlight,
+// and the sandbox ghost. Packing is cached so camera motion only
+// re-renders. Without WebGL2 this returns { supported: false }.
 import {
   CUBE_NORM,
   CUBE_POS,
@@ -85,12 +82,8 @@ export function createView3D(canvas, callbacks) {
   function compile(type, src) {
     const shader = gl.createShader(type);
     if (!shader) return null;
-    gl.shaderSource(shader, src);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      gl.deleteShader(shader);
-      return null;
-    }
+    gl.shaderSource(shader, src); gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) { gl.deleteShader(shader); return null; }
     return shader;
   }
   const vs = compile(gl.VERTEX_SHADER, VERT);
@@ -126,7 +119,7 @@ export function createView3D(canvas, callbacks) {
   gl.enableVertexAttribArray(1);
   gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
   const dyn = {};
-  for (const name of ["opaque", "translucent", "mOpaque", "mTrans"]) dyn[name] = gl.createBuffer();
+  for (const name of ["opaque", "translucent", "mOpaque", "mTrans", "ghost"]) dyn[name] = gl.createBuffer();
   gl.bindVertexArray(null);
 
   let info = null, snap = null, opts = {}, overlay = "none", selected = null;
@@ -138,6 +131,7 @@ export function createView3D(canvas, callbacks) {
   const pointers = new Map();
   let dragMode = "orbit", lastX = 0, lastY = 0, traveled = 0;
   let pinch = null;
+  let sandboxPacker = null, sandboxOn = false, ghostCount = 0;
 
 
   function bindInstances(buf) {
@@ -154,40 +148,26 @@ export function createView3D(canvas, callbacks) {
     }
   }
 
-  function upload(buf, packed, count) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, packed.subarray(0, count * INSTANCE_STRIDE), gl.DYNAMIC_DRAW);
-  }
+  function upload(buf, packed, count) { gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, packed.subarray(0, count * INSTANCE_STRIDE), gl.DYNAMIC_DRAW); }
 
-  function shapeNow() {
-    return (info && info.shape) || (snap && snap.shape) || null;
-  }
+  function shapeNow() { return (info && info.shape) || (snap && snap.shape) || null; }
 
   function clampCam() {
-    if (!cam) return;
-    cam.pitch = Math.min(1.48, Math.max(-1.48, cam.pitch));
-    const shape = shapeNow();
-    const maxDim = shape ? Math.max(shape[0], shape[1], shape[2], 1) : 1;
+    if (!cam) return; cam.pitch = Math.min(1.48, Math.max(-1.48, cam.pitch));
+    const shape = shapeNow(), maxDim = shape ? Math.max(shape[0], shape[1], shape[2], 1) : 1;
     cam.dist = Math.min(maxDim * 6 + 10, Math.max(2, cam.dist));
   }
 
   function ensureSize() {
-    const rect = canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round((rect.width || 640) * dpr));
-    const h = Math.max(1, Math.round((rect.height || 480) * dpr));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    gl.viewport(0, 0, w, h);
-    return w / h;
+    const rect = canvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round((rect.width || 640) * dpr)), h = Math.max(1, Math.round((rect.height || 480) * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h); return w / h;
   }
 
   function drawInstanced(buf, count) {
-    if (!count) return;
-    bindInstances(buf);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
+    if (!count) return; bindInstances(buf); gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
   }
 
   function render() {
@@ -198,10 +178,7 @@ export function createView3D(canvas, callbacks) {
     gl.uniformMatrix4fv(uViewProj, false, vp);
     // Clear color tracks the theme token, read fresh on every render so a
     // theme toggle is picked up by the next draw.
-    const clear = parseColor(
-      getComputedStyle(document.documentElement).getPropertyValue("--surface-subtle"),
-      [0.96, 0.96, 0.96],
-    );
+    const clear = parseColor(getComputedStyle(document.documentElement).getPropertyValue("--surface-subtle"), [0.96, 0.96, 0.96]);
     gl.clearColor(clear[0], clear[1], clear[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindVertexArray(vao);
@@ -215,35 +192,28 @@ export function createView3D(canvas, callbacks) {
     gl.depthMask(false);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    drawInstanced(dyn.translucent, counts.translucent);
-    drawInstanced(dyn.mTrans, counts.mTrans);
+    drawInstanced(dyn.translucent, counts.translucent); drawInstanced(dyn.mTrans, counts.mTrans);
+    drawInstanced(dyn.ghost, ghostCount);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
   }
 
   function resetCamera() {
-    const shape = shapeNow();
-    if (shape) cam = defaultCamera(shape, ensureSize());
-    clampCam();
-    render();
+    const shape = shapeNow(); if (shape) cam = defaultCamera(shape, ensureSize());
+    clampCam(); render();
   }
 
   function slotColors() {
-    const styles = getComputedStyle(document.documentElement);
-    const out = [];
+    const styles = getComputedStyle(document.documentElement), out = [];
     for (let i = 0; i < 8; i++) out.push(styles.getPropertyValue(`--s${i}`).trim());
     return out;
   }
 
   function setInfo(nextInfo) {
-    info = nextInfo || null;
-    lastSnap = null;
-    lastMarkerSnap = null;
+    info = nextInfo || null; lastSnap = null; lastMarkerSnap = null;
     if (info && info.shape && (!cam || cam.shapeKey !== info.shape.join(","))) {
-      cam = defaultCamera(info.shape, ensureSize());
-      cam.shapeKey = info.shape.join(",");
-      clampCam();
+      cam = defaultCamera(info.shape, ensureSize()); cam.shapeKey = info.shape.join(","); clampCam();
     }
     render();
   }
@@ -251,23 +221,19 @@ export function createView3D(canvas, callbacks) {
   function update(nextSnap, nextOpts, nextOverlay, nextSelected) {
     if (!nextSnap) return;
     const shapeChanged = snap && snap.shape.join(",") !== nextSnap.shape.join(",");
-    snap = nextSnap;
-    opts = nextOpts || {};
-    overlay = nextOverlay || "none";
-    selected = nextSelected || null;
+    snap = nextSnap; opts = nextOpts || {};
+    overlay = nextOverlay || "none"; selected = nextSelected || null;
     if (!cam || shapeChanged) {
       cam = defaultCamera(snap.shape, ensureSize());
       cam.shapeKey = snap.shape.join(",");
       clampCam();
     }
     if (!info) return;
-    const voxelKey = [overlay, opts.showShell ? 1 : 0, opts.cutY, opts.cutZ].join("|");
+    const voxelKey = [overlay, opts.showShell ? 1 : 0, opts.cutX, opts.cutY, opts.cutZ, opts.hiddenMaterials ? opts.hiddenMaterials.size : 0].join("|");
     if (snap !== lastSnap || voxelKey !== lastVoxelKey) {
-      const packed = packInstances(snap, info, opts, overlay, voxelScratch);
-      counts.opaque = packed.opaqueCount;
-      counts.translucent = packed.translucentCount;
-      upload(dyn.opaque, packed.opaque, packed.opaqueCount);
-      upload(dyn.translucent, packed.translucent, packed.translucentCount);
+      const packed = (sandboxPacker || packInstances)(snap, info, opts, overlay, voxelScratch);
+      counts.opaque = packed.opaqueCount; counts.translucent = packed.translucentCount;
+      upload(dyn.opaque, packed.opaque, packed.opaqueCount); upload(dyn.translucent, packed.translucent, packed.translucentCount);
       lastSnap = snap;
       lastVoxelKey = voxelKey;
       lastMarkerSnap = null;
@@ -277,10 +243,8 @@ export function createView3D(canvas, callbacks) {
     const markerKey = [selKey, opts.cutY, opts.cutZ, colors.join(",")].join("|");
     if (snap !== lastMarkerSnap || markerKey !== lastMarkerKey) {
       const packed = packMarkers(snap, opts, selected, colors, markerScratch);
-      counts.mOpaque = packed.opaqueCount;
-      counts.mTrans = packed.translucentCount;
-      upload(dyn.mOpaque, packed.opaque, packed.opaqueCount);
-      upload(dyn.mTrans, packed.translucent, packed.translucentCount);
+      counts.mOpaque = packed.opaqueCount; counts.mTrans = packed.translucentCount;
+      upload(dyn.mOpaque, packed.opaque, packed.opaqueCount); upload(dyn.mTrans, packed.translucent, packed.translucentCount);
       lastMarkerSnap = snap;
       lastMarkerKey = markerKey;
     }
@@ -291,29 +255,50 @@ export function createView3D(canvas, callbacks) {
     if (!cam) return;
     const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
     const fwd = [-cp * Math.sin(cam.yaw), -sp, -cp * Math.cos(cam.yaw)];
-    const right = normalize(cross(fwd, [0, 1, 0]));
-    const up = cross(right, fwd);
-    const scale = cam.dist * 0.0016;
+    const right = normalize(cross(fwd, [0, 1, 0])), up = cross(right, fwd), scale = cam.dist * 0.0016;
     cam.tx += -dx * scale * right[0] + dy * scale * up[0];
     cam.ty += -dx * scale * right[1] + dy * scale * up[1];
     cam.tz += -dx * scale * right[2] + dy * scale * up[2];
   }
 
-  function pickAt(clientX, clientY) {
-    if (!snap || !info || !cam) return;
+  function rayAt(clientX, clientY) {
+    if (!cam) return null;
     const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
+    if (!rect.width || !rect.height) return null;
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
     const aspect = canvas.width / Math.max(1, canvas.height);
     const { eye, invVp } = cameraViewProj(cam, aspect);
-    const ray = screenRay(ndcX, ndcY, invVp, eye);
-    const hit = pickVoxel(ray.origin, ray.dir, snap, info, {
-      showShell: opts.showShell,
-      cutY: opts.cutY,
-      cutZ: opts.cutZ,
-    });
+    return screenRay(ndcX, ndcY, invVp, eye);
+  }
+
+  function pickAt(clientX, clientY) {
+    if (!snap || !info) return;
+    const ray = rayAt(clientX, clientY);
+    if (!ray) return;
+    const hit = pickVoxel(ray.origin, ray.dir, snap, info, { showShell: opts.showShell, cutY: opts.cutY, cutZ: opts.cutZ });
     if (hit && callbacks && callbacks.onPick) callbacks.onPick(hit.x, hit.y, hit.z);
+  }
+
+  function setGhost(packed) {
+    ghostCount = packed && packed.length ? Math.floor(packed.length / INSTANCE_STRIDE) : 0;
+    if (ghostCount) upload(dyn.ghost, packed, ghostCount);
+    render();
+  }
+  function setSandbox(packer) {
+    sandboxOn = Boolean(packer); sandboxPacker = packer || null;
+    lastSnap = null; lastMarkerSnap = null; render();
+  }
+  function orbitBy(dx, dy) { if (!cam) return; cam.yaw -= dx * 0.005; cam.pitch += dy * 0.005; clampCam(); render(); }
+  function zoomBy(factor) { if (!cam || !(factor > 0)) return; cam.dist *= factor; clampCam(); render(); }
+  function focusAt(x, y, z) { if (!cam) return; cam.tx = x + 0.5; cam.ty = y + 0.5; cam.tz = z + 0.5; render(); }
+  function moveTarget(dx, dy, dz) { if (!cam) return; cam.tx += dx; cam.ty += dy; cam.tz += dz; render(); }
+  function cameraAxes() {
+    if (!cam) return null;
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const fwd = [-cp * Math.sin(cam.yaw), -sp, -cp * Math.cos(cam.yaw)];
+    const right = normalize(cross(fwd, [0, 1, 0]));
+    return { right, fwdH: normalize([fwd[0], 0, fwd[2]]), up: cross(right, fwd) };
   }
 
   canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
@@ -330,6 +315,7 @@ export function createView3D(canvas, callbacks) {
   });
   canvas.addEventListener("wheel", (ev) => {
     ev.preventDefault();
+    if (sandboxOn) return;
     if (!cam) return;
     cam.dist *= Math.exp(ev.deltaY * 0.001);
     clampCam();
@@ -337,6 +323,7 @@ export function createView3D(canvas, callbacks) {
   }, { passive: false });
   canvas.addEventListener("dblclick", () => resetCamera());
   canvas.addEventListener("pointerdown", (ev) => {
+    if (sandboxOn) return;
     try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* capture is best effort */ }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (pointers.size === 1) {
@@ -346,28 +333,20 @@ export function createView3D(canvas, callbacks) {
       dragMode = ev.button === 2 || ev.shiftKey ? "pan" : "orbit";
     } else if (pointers.size === 2) {
       const pts = [...pointers.values()];
-      pinch = {
-        dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
-        cx: (pts[0].x + pts[1].x) / 2,
-        cy: (pts[0].y + pts[1].y) / 2,
-      };
+      pinch = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+        cx: (pts[0].x + pts[1].x) / 2, cy: (pts[0].y + pts[1].y) / 2 };
       traveled = 99;
     }
   });
   canvas.addEventListener("pointermove", (ev) => {
+    if (sandboxOn) return;
     if (!pointers.has(ev.pointerId) || !cam) return;
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (pointers.size === 2 && pinch) {
       const pts = [...pointers.values()];
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const cx = (pts[0].x + pts[1].x) / 2;
-      const cy = (pts[0].y + pts[1].y) / 2;
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), cx = (pts[0].x + pts[1].x) / 2, cy = (pts[0].y + pts[1].y) / 2;
       if (pinch.dist > 0 && dist > 0) cam.dist *= pinch.dist / dist;
-      pan(cx - pinch.cx, cy - pinch.cy);
-      pinch = { dist, cx, cy };
-      clampCam();
-      render();
-      return;
+      pan(cx - pinch.cx, cy - pinch.cy); pinch = { dist, cx, cy }; clampCam(); render(); return;
     }
     if (pointers.size !== 1) return;
     const dx = ev.clientX - lastX;
@@ -385,9 +364,9 @@ export function createView3D(canvas, callbacks) {
     render();
   });
   function endPointer(ev) {
+    if (sandboxOn) return;
     const wasSingle = pointers.size === 1 && pointers.has(ev.pointerId);
-    pointers.delete(ev.pointerId);
-    if (pointers.size < 2) pinch = null;
+    pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null;
     if (wasSingle && traveled < 5) pickAt(ev.clientX, ev.clientY);
     if (pointers.size === 0) traveled = 0;
   }
@@ -395,5 +374,6 @@ export function createView3D(canvas, callbacks) {
   canvas.addEventListener("pointercancel", endPointer);
   window.addEventListener("resize", () => render());
 
-  return { supported: true, setInfo, update, render, resetCamera, resize: render };
+  return { supported: true, setInfo, update, render, resetCamera, resize: render,
+    setGhost, setSandbox, orbitBy, panBy: pan, zoomBy, focusAt, moveTarget, rayAt, cameraAxes };
 }
