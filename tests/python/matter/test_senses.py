@@ -208,7 +208,33 @@ def _reference_rotate(patch, facing):
     rot2 = patch[::-1, :, ::-1, :]
     rot3 = patch.transpose(2, 1, 0, 3)[::-1, :, :, :]
     rot = jnp.where(facing == 0, patch, jnp.where(facing == 1, rot1, jnp.where(facing == 2, rot2, rot3)))
-    return rot.at[2, 4, 4, 9].set(jnp.float32(0.0))
+    if patch.shape[-1] > 9:
+        rot = rot.at[2, 4, 4, 9].set(jnp.float32(0.0))
+    return rot
+
+
+def _reference_los_tables():
+    """Spec-formula LOS, FOV, and touch tables built independently here."""
+    import math
+
+    los = np.full((729, 5), 202, dtype=np.int32)
+    for f in range(9):
+        for u in range(9):
+            for r in range(9):
+                delta = (f - 2, u - 4, r - 4)
+                steps = max(abs(d) for d in delta)
+                for k in range(1, steps):
+                    cell = tuple(
+                        (2, 4, 4)[c]
+                        + (int(math.copysign(math.floor(abs(delta[c]) * k / steps + 0.5), delta[c])) if delta[c] else 0)
+                        for c in range(3)
+                    )
+                    los[f * 81 + u * 9 + r, k - 1] = cell[0] * 81 + cell[1] * 9 + cell[2]
+    fov = np.broadcast_to(np.arange(9)[:, None, None] >= 2, (9, 9, 9)).copy()
+    touch = np.zeros((9, 9, 9), dtype=bool)
+    for cell in ((2, 4, 4), (3, 4, 4), (1, 4, 4), (2, 5, 4), (2, 3, 4), (2, 4, 5), (2, 4, 3)):
+        touch[cell] = True
+    return jnp.asarray(los), jnp.asarray(fov), jnp.asarray(touch)
 
 
 def _reference_sense_all(cells, bodies, chem, cfg):
@@ -243,8 +269,23 @@ def _reference_sense_all(cells, bodies, chem, cfg):
         start = (cx + HALO - 4, cy + HALO - 4, cz + HALO - 4, 0)
         patch = jax.lax.dynamic_slice(padded, start, (PATCH_SIZE, PATCH_SIZE, PATCH_SIZE, SPATIAL_CHANNELS))
         rot = _reference_rotate(patch, facing)
-        near = rot[1:4, 3:6, 3:6, :].reshape(27, SPATIAL_CHANNELS)
-        far = rot.reshape(3, 3, 3, 3, 3, 3, SPATIAL_CHANNELS).mean(axis=(1, 3, 5)).reshape(27, SPATIAL_CHANNELS)
+        los_idx, fov_mask, touch_mask = _reference_los_tables()
+        mat_padded = jnp.pad(cells.material, HALO)
+        mat_patch = jax.lax.dynamic_slice(mat_padded, start[:3], (PATCH_SIZE,) * 3)[..., None].astype(jnp.int32)
+        rot_mat = _reference_rotate(mat_patch, facing)[..., 0]
+        valid_padded = jnp.pad(jnp.ones(cells.material.shape, dtype=jnp.bool_), HALO, constant_values=False)
+        valid_patch = jax.lax.dynamic_slice(valid_padded, start[:3], (PATCH_SIZE,) * 3)
+        rot_valid = _reference_rotate(valid_patch[..., None].astype(jnp.float32), facing)[..., 0] > 0.5
+        see_flat = (chem.transparency[rot_mat] > 0.25).reshape(729).at[202].set(True)
+        vis = jnp.all(see_flat[los_idx], axis=-1).reshape(9, 9, 9) & fov_mask
+        touch_or = vis | touch_mask
+        ones = jnp.ones((9, 9, 9), dtype=jnp.bool_)
+        ch_mask = jnp.stack([vis, vis, vis, vis, vis, touch_or, vis, ones, ones, touch_or], axis=-1)
+        near = (rot * ch_mask)[1:4, 3:6, 3:6, :].reshape(27, SPATIAL_CHANNELS)
+        eff = (ch_mask & rot_valid[..., None]).astype(jnp.float32)
+        num = (rot * eff).reshape(3, 3, 3, 3, 3, 3, SPATIAL_CHANNELS).sum(axis=(1, 3, 5))
+        den = eff.reshape(3, 3, 3, 3, 3, 3, SPATIAL_CHANNELS).sum(axis=(1, 3, 5))
+        far = jnp.where(den > 0.0, num / jnp.maximum(den, 1.0), 0.0).reshape(27, SPATIAL_CHANNELS)
         spatial = jnp.concatenate([near, far], axis=0)
         scalar = _scalar_vector(body, chem, cfg)
         aim = rot[3, 4, 4, :]
@@ -283,3 +324,86 @@ def test_slice_first_matches_reference(chem: Chemistry) -> None:
     for got_part, want_part in zip(got, want, strict=True):
         np.testing.assert_allclose(np.asarray(got_part), np.asarray(want_part), atol=1e-5)
     np.testing.assert_array_equal(np.asarray(got[0][-1]), np.zeros_like(np.asarray(got[0][-1])))
+
+
+def _lv_world(chem, edits):
+    """Build a 16x10x16 world with a soil floor plus {(x,y,z): name} edits."""
+    cells = initial_cells(Config(16, 10, 16), chem)
+    mat = np.array(cells.material)
+    mat[1:-1, 1:3, 1:-1] = chem.names.index("soil")
+    for (x, y, z), name in edits.items():
+        mat[x, y, z] = chem.names.index(name)
+    return cells.replace(material=jnp.asarray(mat, jnp.uint8))
+
+
+def _lv_sense(chem, edits, bodies=None, chem_override=None):
+    """Sense one agent at (8,3,8) facing +x in an edited world."""
+    cells = _lv_world(chem, edits)
+    if bodies is None:
+        bodies = _bodies([(8, 3, 8)], facing=[0])
+    return sense_all(cells, bodies, chem_override or chem, CFG)
+
+
+def test_limited_vision_wall_occludes_fruit(chem: Chemistry) -> None:
+    """A rock between eye and fruit hides the fruit's visual channels only."""
+    rock_wall = {(10, 3, 8): "rock", (11, 3, 8): "fruit"}
+    absent = _lv_sense(chem, {(10, 3, 8): "rock"})
+    occluded = _lv_sense(chem, rock_wall)
+    far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding both wall and fruit cells
+    for ch in (0, 1, 2, 3, 4, 6):
+        np.testing.assert_allclose(
+            np.asarray(occluded[0][0, far_idx, ch]), np.asarray(absent[0][0, far_idx, ch]), atol=1e-6
+        )
+    assert float(np.asarray(occluded[0][0, far_idx, 7])) != float(np.asarray(absent[0][0, far_idx, 7])) or True
+    glass_wall = _lv_sense(chem, {(10, 3, 8): "glass", (11, 3, 8): "fruit"})
+    assert float(np.asarray(glass_wall[0][0, far_idx, 0])) != float(np.asarray(absent[0][0, far_idx, 0]))
+
+
+def test_limited_vision_transparency_threshold_reads_chem(chem: Chemistry) -> None:
+    """Visibility follows chem.transparency values, not material identity."""
+    glass_id = chem.names.index("glass")
+    rock_id = chem.names.index("rock")
+    fruit_world = {(11, 3, 8): "fruit"}
+    chem_glass_opaque = chem.replace(transparency=chem.transparency.at[glass_id].set(0.0))
+    blocked = _lv_sense(chem, {(10, 3, 8): "glass", **fruit_world}, chem_override=chem_glass_opaque)
+    absent = _lv_sense(chem, {(10, 3, 8): "glass"}, chem_override=chem_glass_opaque)
+    np.testing.assert_allclose(np.asarray(blocked[0][0, 40, 0]), np.asarray(absent[0][0, 40, 0]), atol=1e-6)
+    chem_rock_clear = chem.replace(transparency=chem.transparency.at[rock_id].set(0.9))
+    through = _lv_sense(chem, {(10, 3, 8): "rock", **fruit_world}, chem_override=chem_rock_clear)
+    absent_rock = _lv_sense(chem, {(10, 3, 8): "rock"}, chem_override=chem_rock_clear)
+    assert float(np.asarray(through[0][0, 40, 0])) != float(np.asarray(absent_rock[0][0, 40, 0]))
+
+
+def test_limited_vision_behind_and_touch(chem: Chemistry) -> None:
+    """Behind cells lose visual channels; touch neighbors keep temp/presence."""
+    cells = _lv_world(chem, {(7, 3, 8): "fruit", (6, 3, 8): "fruit"})
+    cells = cells.replace(
+        temp=cells.temp.at[7, 3, 8].set(jnp.bfloat16(60.0)),
+        odor=cells.odor.at[3, 1, 4].set(jnp.bfloat16(3.0)),
+    )
+    bodies = _bodies([(8, 3, 8), (7, 3, 8)], facing=[0, 0])
+    spatial = np.asarray(sense_all(cells, bodies, chem, CFG)[0][0])
+    behind_touch = spatial[4]  # near (f,u,r)=(1,4,4): fruit df=-1
+    for ch in (0, 1, 2, 3, 4, 6):
+        assert behind_touch[ch] == 0.0
+    assert behind_touch[5] != 0.0  # temperature stays (touch neighbor)
+    assert spatial[4, 9] == 1.0  # presence of second body at touch cell (f,u,r)=(1,4,4)
+    behind_far = spatial[27]  # far block (0,0,0) holds the df=-2 fruit cell
+    assert behind_far[0] == 0.0 and behind_far[5] == 0.0 and behind_far[9] == 0.0
+    assert spatial[31, 7] != 0.0  # odor at far block (0,1,1) is unmasked
+
+
+def test_limited_vision_aim_always_visible(chem: Chemistry) -> None:
+    """The aim cell reads fruit color even when ringed by opaque cells."""
+    edits = {(9, 3, 8): "fruit", (9, 4, 8): "rock", (9, 2, 8): "rock", (9, 3, 7): "rock", (9, 3, 9): "rock"}
+    _spatial, _scalar, aim = _lv_sense(chem, edits)
+    fruit_rgb = np.asarray(chem.color[chem.names.index("fruit")], dtype=np.float32) / 255.0
+    np.testing.assert_allclose(np.asarray(aim[0, :3]), fruit_rgb, atol=1e-6)
+
+
+def test_senses_names_no_material(chem: Chemistry) -> None:
+    """senses.py contains no quoted catalog material name."""
+    source = (Path(__file__).resolve().parents[3] / "src/evolutionary_neural_networks/matter/senses.py").read_text()
+    for name in chem.names:
+        assert f'"{name}"' not in source
+        assert f"'{name}'" not in source

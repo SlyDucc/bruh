@@ -11,8 +11,11 @@ and 27 far cells pooled by 3 by 3 by 3 means, plus a 16-value scalar
 vector. Dead bodies read all zeros. `build_property_grid` stays as reference.
 """
 
+import math
+
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from .actions import FWD
 from .bodies import Bodies, BodyConfig, occupancy_mask
@@ -25,6 +28,38 @@ SCALAR_INPUTS = 16
 PATCH_SIZE = 9
 HALO = 6
 PAD_C = HALO // 2 + 1  # coarse pad; keeps every patch gather index in bounds
+OPAQUE_THRESHOLD = 0.25  # a cell is see-through iff catalog transparency exceeds this
+_EYE = (2, 4, 4)  # body cell in the facing frame; eye for line of sight
+_EYE_FLAT = _EYE[0] * 81 + _EYE[1] * 9 + _EYE[2]
+
+
+def _rounded_step(delta: int, k: int, steps: int) -> int:
+    """Round one axis of a symmetric line step (exact mirror pairs)."""
+    return int(math.copysign(math.floor(abs(delta) * k / steps + 0.5), delta)) if delta else 0
+
+
+def _build_los_idx() -> jax.Array:
+    """Return the static `(729, 5)` LOS intermediate table (eye-padded)."""
+    table = np.full((PATCH_SIZE**3, 5), _EYE_FLAT, dtype=np.int32)
+    for f in range(PATCH_SIZE):
+        for u in range(PATCH_SIZE):
+            for r in range(PATCH_SIZE):
+                delta = (f - _EYE[0], u - _EYE[1], r - _EYE[2])
+                steps = max(abs(d) for d in delta)
+                flat = f * 81 + u * 9 + r
+                for k in range(1, steps):
+                    cell = tuple(_EYE[c] + _rounded_step(delta[c], k, steps) for c in range(3))
+                    table[flat, k - 1] = cell[0] * 81 + cell[1] * 9 + cell[2]
+    return jnp.asarray(table)
+
+
+_LOS_IDX = _build_los_idx()
+_FOV_MASK = jnp.asarray(np.broadcast_to(np.arange(PATCH_SIZE)[:, None, None] >= 2, (9, 9, 9)))
+_TOUCH_MASK = (
+    jnp.zeros((9, 9, 9), dtype=jnp.bool_)
+    .at[(2, 3, 1, 2, 2, 2, 2), (4, 4, 4, 5, 3, 4, 4), (4, 4, 4, 4, 4, 5, 3)]
+    .set(True)
+)
 
 
 def build_property_grid(cells: Cells, bodies: Bodies, chem: Chemistry) -> jax.Array:
@@ -65,7 +100,9 @@ def _rotate_patch(patch: jax.Array, facing: jax.Array) -> jax.Array:
     rot2 = patch[::-1, :, ::-1, :]
     rot3 = patch.transpose(2, 1, 0, 3)[::-1, :, :, :]
     rot = jnp.where(facing == 0, patch, jnp.where(facing == 1, rot1, jnp.where(facing == 2, rot2, rot3)))
-    return rot.at[2, 4, 4, 9].set(jnp.float32(0.0))
+    if patch.shape[-1] > 9:
+        rot = rot.at[2, 4, 4, 9].set(jnp.float32(0.0))
+    return rot
 
 
 def _scalar_vector(body, chem: Chemistry, cfg: BodyConfig) -> jax.Array:
@@ -152,8 +189,19 @@ def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
     )
     patch = patch * valid[..., None]
     rot = _rotate_patch(patch, facing)
-    near = rot[1:4, 3:6, 3:6, :].reshape(27, SPATIAL_CHANNELS)
-    far = rot.reshape(3, 3, 3, 3, 3, 3, SPATIAL_CHANNELS).mean(axis=(1, 3, 5)).reshape(27, SPATIAL_CHANNELS)
+    rot_valid = _rotate_patch(valid[..., None], facing)[..., 0] > 0.5
+    rot_mat = _rotate_patch(jax.lax.dynamic_slice(pad_mat, start, size)[..., None].astype(jnp.int32), facing)[..., 0]
+    see_flat = (chem.transparency[rot_mat] > OPAQUE_THRESHOLD).reshape(PATCH_SIZE**3)
+    see_flat = see_flat.at[_EYE_FLAT].set(True)
+    vis = jnp.all(see_flat[_LOS_IDX], axis=-1).reshape(9, 9, 9) & _FOV_MASK
+    touch_or = vis | _TOUCH_MASK
+    ones = jnp.ones((9, 9, 9), dtype=jnp.bool_)
+    ch_mask = jnp.stack([vis, vis, vis, vis, vis, touch_or, vis, ones, ones, touch_or], axis=-1)
+    near = (rot * ch_mask)[1:4, 3:6, 3:6, :].reshape(27, SPATIAL_CHANNELS)
+    eff = (ch_mask & rot_valid[..., None]).astype(jnp.float32)
+    num = (rot * eff).reshape(3, 3, 3, 3, 3, 3, SPATIAL_CHANNELS).sum(axis=(1, 3, 5))
+    den = eff.reshape(3, 3, 3, 3, 3, 3, SPATIAL_CHANNELS).sum(axis=(1, 3, 5))
+    far = jnp.where(den > 0.0, num / jnp.maximum(den, 1.0), 0.0).reshape(27, SPATIAL_CHANNELS)
     spatial = jnp.concatenate([near, far], axis=0)
     scalar = _scalar_vector(body, chem, cfg)
     aim = rot[3, 4, 4, :]
@@ -167,10 +215,10 @@ def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
 def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Return `(spatial, scalar, aim)` with shapes `(A,54,10)`, `(A,16)`, `(A,10)`.
 
-    Native fields are padded once (compact dtypes; coarse fields at
-    half resolution with no full-grid repeat). Each body slices its
-    patch from the padded fields and builds only patch channels, so
-    untouched voxels never pay float32 channel construction.
+    Native fields are padded once (compact dtypes; coarse fields at half
+    resolution). Each body slices its patch and builds only patch channels.
+    Visual channels obey limited vision (forward field of view plus
+    line-of-sight occlusion); odor, sound, and touch stay unmasked.
     """
     shape = cells.material.shape
     pads = (

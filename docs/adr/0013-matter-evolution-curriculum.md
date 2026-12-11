@@ -120,3 +120,4 @@ Each stage opens only after its world physics gates pass.
 - **Diagnosis:** the best genome has wired `pick_up` and `place` outputs. It attempts pickups but never succeeds. Its inventory stays empty in the probe. The scripted `DamBuilder` also gains no food from placing on width-1 worlds, although sealed worlds keep more garden cells wet.
 - **Network growth:** active hidden neurons grew to `36.8` mean (`39` max of `64`, `0%` near cap), and active synapses grew to `79.2` mean.
 - **Verdict:** FAIL. The one-cell curriculum run also never places. The full width-2 retry did not run.
+- **Note:** Stage 4 runs after the limited-vision PR use the new senses.
