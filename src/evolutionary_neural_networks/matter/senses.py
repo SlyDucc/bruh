@@ -12,6 +12,8 @@ vector. Dead bodies read all zeros. `build_property_grid` stays as reference.
 """
 
 import math
+from fractions import Fraction
+from itertools import permutations
 
 import jax
 import jax.numpy as jnp
@@ -33,33 +35,106 @@ _EYE = (2, 4, 4)  # body cell in the facing frame; eye for line of sight
 _EYE_FLAT = _EYE[0] * 81 + _EYE[1] * 9 + _EYE[2]
 
 
-def _rounded_step(delta: int, k: int, steps: int) -> int:
-    """Round one axis of a symmetric line step (exact mirror pairs)."""
-    return int(math.copysign(math.floor(abs(delta) * k / steps + 0.5), delta)) if delta else 0
+def _build_los_tables() -> tuple[jax.Array, jax.Array, jax.Array]:
+    """Return exact rational segment-plane LOS tables.
 
+    For each patch cell, walk the center-to-center segment from the
+    eye cell with Fraction plane-crossing times. Sub-interval
+    midpoints give interior voxels; crossings of exactly two planes
+    give edge gates; crossings of all three planes give vertex gates
+    with six two-step paths. Unused slots pad with the eye flat index,
+    which always reads see-through.
+    """
+    center = (Fraction(5, 2), Fraction(9, 2), Fraction(9, 2))
+    interior = np.full((PATCH_SIZE**3, 12), _EYE_FLAT, dtype=np.int32)
+    edge_gates = np.full((PATCH_SIZE**3, 4, 2), _EYE_FLAT, dtype=np.int32)
+    vtx_gates = np.full((PATCH_SIZE**3, 4, 6, 2), _EYE_FLAT, dtype=np.int32)
 
-def _build_los_idx() -> jax.Array:
-    """Return the static `(729, 5)` LOS intermediate table (eye-padded)."""
-    table = np.full((PATCH_SIZE**3, 5), _EYE_FLAT, dtype=np.int32)
+    def flat(cell):
+        return cell[0] * 81 + cell[1] * 9 + cell[2]
+
     for f in range(PATCH_SIZE):
         for u in range(PATCH_SIZE):
             for r in range(PATCH_SIZE):
                 delta = (f - _EYE[0], u - _EYE[1], r - _EYE[2])
-                steps = max(abs(d) for d in delta)
-                flat = f * 81 + u * 9 + r
-                for k in range(1, steps):
-                    cell = tuple(_EYE[c] + _rounded_step(delta[c], k, steps) for c in range(3))
-                    table[flat, k - 1] = cell[0] * 81 + cell[1] * 9 + cell[2]
-    return jnp.asarray(table)
+                if delta == (0, 0, 0):
+                    continue
+                crossings = {}
+                for axis in range(3):
+                    if delta[axis] == 0:
+                        continue
+                    lo = min(center[axis], center[axis] + delta[axis])
+                    hi = max(center[axis], center[axis] + delta[axis])
+                    plane = math.floor(lo) + 1
+                    while plane < hi:
+                        t = (Fraction(plane) - center[axis]) / delta[axis]
+                        crossings.setdefault(t, set()).add(axis)
+                        plane += 1
+                events = sorted(crossings)
+                bounds = [Fraction(0), *events, Fraction(1)]
+                voxels = []
+                for i in range(len(bounds) - 1):
+                    mid = (bounds[i] + bounds[i + 1]) / 2
+                    voxels.append(tuple(math.floor(center[c] + delta[c] * mid) for c in range(3)))
+                idx = flat((f, u, r))
+                mids = []
+                for voxel in voxels[1:-1]:
+                    if voxel not in mids:
+                        mids.append(voxel)
+                assert len(mids) <= 12
+                for j, voxel in enumerate(mids):
+                    interior[idx, j] = flat(voxel)
+                edge_idx = 0
+                vtx_idx = 0
+                for i, t in enumerate(events):
+                    pre, post = voxels[i], voxels[i + 1]
+                    axes = sorted(crossings[t])
+                    if len(axes) == 2:
+                        flanks = []
+                        for a_val in (pre[axes[0]], post[axes[0]]):
+                            for b_val in (pre[axes[1]], post[axes[1]]):
+                                cell = list(pre)
+                                cell[axes[0]] = a_val
+                                cell[axes[1]] = b_val
+                                cell = tuple(cell)
+                                if cell not in (pre, post):
+                                    flanks.append(cell)
+                        assert len(flanks) == 2 and edge_idx < 4
+                        edge_gates[idx, edge_idx] = [flat(flanks[0]), flat(flanks[1])]
+                        edge_idx += 1
+                    elif len(axes) == 3:
+                        assert vtx_idx < 4
+                        for j, perm in enumerate(permutations(range(3))):
+                            p1 = list(pre)
+                            p1[perm[0]] = post[perm[0]]
+                            p2 = list(p1)
+                            p2[perm[1]] = post[perm[1]]
+                            vtx_gates[idx, vtx_idx, j] = [flat(tuple(p1)), flat(tuple(p2))]
+                        vtx_idx += 1
+    return jnp.asarray(interior), jnp.asarray(edge_gates), jnp.asarray(vtx_gates)
 
 
-_LOS_IDX = _build_los_idx()
+_LOS_INTERIOR, _LOS_EDGE_GATES, _LOS_VTX_GATES = _build_los_tables()
 _FOV_MASK = jnp.asarray(np.broadcast_to(np.arange(PATCH_SIZE)[:, None, None] >= 2, (9, 9, 9)))
 _TOUCH_MASK = (
     jnp.zeros((9, 9, 9), dtype=jnp.bool_)
     .at[(2, 3, 1, 2, 2, 2, 2), (4, 4, 4, 5, 3, 4, 4), (4, 4, 4, 4, 4, 5, 3)]
     .set(True)
 )
+
+
+def los_visible(see_flat: jax.Array) -> jax.Array:
+    """Return `(9, 9, 9)` visibility for one flattened patch.
+
+    Input `see_flat` has shape `(729,)` with the eye cell set True.
+    A target is visible when every interior voxel is see-through,
+    every edge gate has a see-through flank, and every vertex gate
+    has a fully see-through two-step path, all within the field of view.
+    """
+    vis_int = jnp.all(see_flat[_LOS_INTERIOR], axis=-1)
+    vis_edge = jnp.all(jnp.any(see_flat[_LOS_EDGE_GATES], axis=-1), axis=-1)
+    vis_vtx = jnp.all(jnp.any(jnp.all(see_flat[_LOS_VTX_GATES], axis=-1), axis=-1), axis=-1)
+    return (vis_int & vis_edge & vis_vtx).reshape(PATCH_SIZE, PATCH_SIZE, PATCH_SIZE) & _FOV_MASK
 
 
 def build_property_grid(cells: Cells, bodies: Bodies, chem: Chemistry) -> jax.Array:
@@ -193,7 +268,7 @@ def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
     rot_mat = _rotate_patch(jax.lax.dynamic_slice(pad_mat, start, size)[..., None].astype(jnp.int32), facing)[..., 0]
     see_flat = (chem.transparency[rot_mat] > OPAQUE_THRESHOLD).reshape(PATCH_SIZE**3)
     see_flat = see_flat.at[_EYE_FLAT].set(True)
-    vis = jnp.all(see_flat[_LOS_IDX], axis=-1).reshape(9, 9, 9) & _FOV_MASK
+    vis = los_visible(see_flat)
     touch_or = vis | _TOUCH_MASK
     ones = jnp.ones((9, 9, 9), dtype=jnp.bool_)
     ch_mask = jnp.stack([vis, vis, vis, vis, vis, touch_or, vis, ones, ones, touch_or], axis=-1)

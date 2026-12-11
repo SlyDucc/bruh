@@ -452,3 +452,72 @@ def test_move_pass_matches_perf3_golden(chem: Chemistry) -> None:
             if want.dtype.kind == "V":
                 got, want = got.view(np.uint16), want.view(np.uint16)
             np.testing.assert_array_equal(got, want)
+
+
+def _shell_less(chem: Chemistry, placements: dict[tuple[int, int, int], str]) -> Cells:
+    """Return shell-less 8x8x8 cells: air everywhere plus the placements."""
+    cells = _cells_with(chem, 8, placements)
+    material = np.full((8, 8, 8), _name_id(chem, "air"), dtype=np.uint8)
+    for coord, name in placements.items():
+        material[coord] = _name_id(chem, name)
+    return cells.replace(material=jnp.asarray(material, dtype=jnp.uint8))
+
+
+def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
+    """No move crosses a wrap edge (0 <-> 7) on a shell-less grid.
+
+    Across all phases 0..7: sand at y=0 stays at y=0 (never wraps
+    to y=7), steam at y=7 and water at y=0 never swap across the
+    y wrap, and water at x=7 (steam at z=7) never reaches the
+    x=0 (z=0) face.
+    """
+    sand_id = _name_id(chem, "sand")
+    air_id = _name_id(chem, "air")
+    steam_id = _name_id(chem, "steam")
+    water_id = _name_id(chem, "water")
+
+    cells = _shell_less(chem, {(3, 0, 3): "sand"})
+    for phase in range(8):
+        for seed in range(3):
+            out = move_pass(cells, chem, jax.random.PRNGKey(seed), phase)
+            assert int(out.material[3, 0, 3]) == sand_id, (phase, seed)
+            assert int(out.material[3, 7, 3]) == air_id, (phase, seed)
+
+    placements = {(3, 7, 3): "steam", (3, 0, 3): "water"}
+    for dx in (-1, 0, 1):
+        for dz in (-1, 0, 1):
+            if dx or dz:
+                placements[(3 + dx, 7, 3 + dz)] = "rock"
+                placements[(3 + dx, 0, 3 + dz)] = "rock"
+    cells = _shell_less(chem, placements)
+    for phase in range(8):
+        for seed in range(3):
+            out = move_pass(cells, chem, jax.random.PRNGKey(seed), phase)
+            assert int(out.material[3, 7, 3]) == steam_id, (phase, seed)
+            assert int(out.material[3, 0, 3]) == water_id, (phase, seed)
+
+    run = jax.jit(lambda c, k, p: move_pass(c, chem, k, p))
+
+    cells = _shell_less(chem, {(7, 3, 3): "water"})
+    wraps = 0
+    for phase in range(8):
+        for seed in range(50):
+            out = run(cells, jax.random.PRNGKey(seed), jnp.asarray(phase, jnp.int32))
+            wraps += int(np.any(np.array(out.material)[0] == water_id))
+    assert wraps == 0
+
+    cells = _shell_less(chem, {(3, 3, 7): "water"})
+    wraps = 0
+    for phase in range(8):
+        for seed in range(50):
+            out = run(cells, jax.random.PRNGKey(seed), jnp.asarray(phase, jnp.int32))
+            wraps += int(np.any(np.array(out.material)[:, :, 0] == water_id))
+    assert wraps == 0
+
+    cells = _shell_less(chem, {(3, 3, 7): "steam"})
+    wraps = 0
+    for phase in range(8):
+        for seed in range(50):
+            out = run(cells, jax.random.PRNGKey(seed), jnp.asarray(phase, jnp.int32))
+            wraps += int(np.any(np.array(out.material)[:, :, 0] == steam_id))
+    assert wraps == 0

@@ -77,6 +77,29 @@ def block_offset(phase: int | jax.Array) -> tuple[jax.Array, jax.Array, jax.Arra
     return (masked & 1, (masked >> 1) & 1, (masked >> 2) & 1)
 
 
+def block_valid_axes(
+    shape: tuple[int, int, int], offset: tuple[jax.Array, jax.Array, jax.Array]
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+    """Return per-axis masks of blocks whose pairs stay off the wrap edge.
+
+    Along axis `a` with `B = shape[a] // 2`, the mask has shape
+    `(shape[0] // 2, 1, 1)`, `(1, shape[1] // 2, 1)`, or
+    `(1, 1, shape[2] // 2)`, and holds
+    `(jnp.arange(B) < B - 1) | (offset[a] == 0)`. The last block on
+    an axis pairs across the toroidal wrap edge `N - 1 <-> 0` when
+    that axis offset is set, so swaps and reactions there are
+    gated off. Interior blocks and offset-free axes stay valid.
+    """
+    masks = []
+    for axis in range(3):
+        blocks = int(shape[axis]) // 2
+        valid = (jnp.arange(blocks) < blocks - 1) | (jnp.asarray(offset[axis]) == 0)
+        mask_shape = [1, 1, 1]
+        mask_shape[axis] = blocks
+        masks.append(valid.reshape(mask_shape))
+    return tuple(masks)
+
+
 def shift_bit(arr: jax.Array, bit: jax.Array, axis: int, sign: int) -> jax.Array:
     """Roll `arr` by `sign` along `axis` only where `bit` is set.
 

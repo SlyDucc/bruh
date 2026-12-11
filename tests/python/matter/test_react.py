@@ -22,11 +22,14 @@ from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cel
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.passes.react import react_pass
-from evolutionary_neural_networks.matter.step import run_tick
+from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_FIRE = 13
-KEY_LISTED_OIL = 4
+# Single-draw react (brief 221 slice 4): key 4's first draw exceeds p and
+# only fired via the removed second draw. Key 13's first draw is below p
+# in both orientations (probed against react_pass).
+KEY_LISTED_OIL = 13
 KEY_TICK = 2
 
 
@@ -66,6 +69,15 @@ def _cells_with(
         age=jnp.asarray(age, dtype=jnp.uint8),
         burn=jnp.asarray(burn, dtype=jnp.uint8),
     )
+
+
+def _shell_less_cells(chem: Chemistry, placements: dict[tuple[int, int, int], str]) -> Cells:
+    """Return shell-less 8x8x8 cells: air everywhere plus the placements."""
+    cells = initial_cells(Config(8, 8, 8), chem)
+    material = np.full(cells.material.shape, _name_id(chem, "air"), dtype=np.uint8)
+    for coord, name in placements.items():
+        material[coord] = _name_id(chem, name)
+    return cells.replace(material=jnp.asarray(material, dtype=jnp.uint8))
 
 
 def _expected_material(chem: Chemistry, placements: dict[tuple[int, int, int], str]) -> np.ndarray:
@@ -291,3 +303,96 @@ def test_react_fori_compile_time(chem: Chemistry) -> None:
     _, total_sixteen = timings(16)
     assert lower_two < 3.0
     assert total_sixteen <= 1.5 * total_two
+
+
+def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
+    """Fire+oil in both orders fires at the compiled p, with one draw.
+
+    Over 2000 seeded keys, the listed pair (fire, oil) and the
+    reversed pair (oil, fire) must each match the compiled slot
+    chance within 0.025 and match each other within 0.025. A
+    second mirrored draw would roughly double the listed rate.
+    """
+    fire_id = _name_id(chem, "fire")
+    oil_id = _name_id(chem, "oil")
+    chance = float(chem.chance[fire_id, oil_id, 0])
+    keys = jnp.stack([jax.random.PRNGKey(seed) for seed in range(2000)])
+    batched = jax.jit(jax.vmap(lambda k, c: react_pass(c, chem, k, 0), in_axes=(0, None)))
+    freqs = {}
+    for first, second, product in (("fire", "oil", "smoke"), ("oil", "fire", "ash")):
+        cells = _cells_with(chem, _pair_cells(first, second))
+        out = batched(keys, cells)
+        freqs[(first, second)] = float(jnp.mean(out.material[:, 2, 3, 3] == _name_id(chem, product)))
+    for pair, freq in freqs.items():
+        assert abs(freq - chance) <= 0.025, (pair, freq, chance)
+    assert abs(freqs[("fire", "oil")] - freqs[("oil", "fire")]) <= 0.025
+
+
+def test_react_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
+    """Fire and water never react across a wrap edge on a shell-less grid.
+
+    With fire at the high face and water at the low face on each
+    axis, no seed and no phase 0..7 may turn either cell to steam.
+    """
+    steam_id = _name_id(chem, "steam")
+    cases = (
+        ((7, 3, 3), (0, 3, 3)),
+        ((3, 7, 3), (3, 0, 3)),
+        ((3, 3, 7), (3, 3, 0)),
+    )
+    run = jax.jit(lambda c, k, p: react_pass(c, chem, k, p))
+    reactions = 0
+    for fire_coord, water_coord in cases:
+        cells = _shell_less_cells(chem, {fire_coord: "fire", water_coord: "water"})
+        for phase in range(8):
+            for seed in range(50):
+                out = run(cells, jax.random.PRNGKey(seed), jnp.asarray(phase, jnp.int32))
+                if int(out.material[fire_coord]) == steam_id:
+                    reactions += 1
+                if int(out.material[water_coord]) == steam_id:
+                    reactions += 1
+    assert reactions == 0
+
+
+def test_rate_two_react_pairs_odd_and_even_x_boundaries(chem: Chemistry) -> None:
+    """Rate-2 react reaches odd and even x boundaries alike over 16 ticks.
+
+    Twelve clay+fire pairs sit on odd x boundaries (x=1|2, y=2..3)
+    and twelve on even x boundaries (x=2|3, y=4..5), all at 800
+    degrees. The schedule isolates the react pass at rate 2 (its
+    DEFAULT_PASS_RATES entry) so move and heat cannot displace
+    the pairs; run_tick must still advance the react phase on
+    every run tick so the odd boundaries get their x-pairing
+    phase. Neither boundary may starve: before the fix the odd
+    count is exactly zero.
+    """
+    cells = initial_cells(Config(8, 8, 8), chem)
+    material = np.array(cells.material)
+    temp = np.array(cells.temp, dtype=np.float32)
+    odd_coords = [(1, y, z) for y in (2, 3) for z in range(1, 7)]
+    even_coords = [(2, y, z) for y in (4, 5) for z in range(1, 7)]
+    for x, y, z in odd_coords:
+        material[x, y, z] = _name_id(chem, "clay")
+        material[x + 1, y, z] = _name_id(chem, "fire")
+        temp[x, y, z] = 800.0
+        temp[x + 1, y, z] = 800.0
+    for x, y, z in even_coords:
+        material[x, y, z] = _name_id(chem, "clay")
+        material[x + 1, y, z] = _name_id(chem, "fire")
+        temp[x, y, z] = 800.0
+        temp[x + 1, y, z] = 800.0
+    cells = cells.replace(
+        material=jnp.asarray(material, dtype=jnp.uint8),
+        temp=jnp.asarray(temp, dtype=jnp.bfloat16),
+    )
+    run = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 16, passes=(react_pass,), rates=(2,)))
+    brick_id = _name_id(chem, "brick")
+    odd_total = 0
+    even_total = 0
+    for seed in range(8):
+        out = run(cells, jax.random.PRNGKey(seed))
+        odd_total += sum(int(out.material[coord]) == brick_id for coord in odd_coords)
+        even_total += sum(int(out.material[coord]) == brick_id for coord in even_coords)
+    assert odd_total > 0
+    assert even_total > 0
+    assert odd_total * 4 >= even_total

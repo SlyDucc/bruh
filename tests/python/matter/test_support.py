@@ -80,6 +80,43 @@ def test_wood_roof_spans_six_and_breaks_at_seven(chem: Chemistry) -> None:
     assert _mat(cells, chem, (5, 3, 9)) == "wood" and _mat(cells, chem, (7, 3, 9)) == "wood"
 
 
+def test_support_exact_alternating_staircase_and_downward_steps(chem: Chemistry) -> None:
+    """Exact span-3 distances: alternating up/side stairs and a downward hook.
+
+    Upward steps cost 0 and side or downward steps cost 1, so the
+    staircase (3,3,4)->(3,4,4)->(4,4,4)->(4,5,4)->(5,5,4)->(5,6,4)
+    off the pillar top at (2,3,4) reaches distance 3 and holds,
+    while one more side step to (6,6,4) reaches distance 4 and
+    breaks to ash. The hook (3,6,4)->(4,6,4)->(4,5,4) also reaches
+    distance 3 and holds; the next downward cell (4,4,4) reaches
+    distance 4 and breaks to ash. The staircase sits on a pillar
+    top, above the floor shell, so no step is grounded by the
+    shell itself.
+    """
+    placements = _pillar(2, 4, "wood", top=3)
+    staircase = [(3, 3, 4), (3, 4, 4), (4, 4, 4), (4, 5, 4), (5, 5, 4), (5, 6, 4)]
+    for coord in staircase:
+        placements[coord] = "wood"
+    cells = _support(_cells(chem, placements), chem)
+    for coord in staircase:
+        assert _mat(cells, chem, coord) == "wood", coord
+
+    placements[(6, 6, 4)] = "wood"
+    cells = _support(_cells(chem, placements), chem)
+    for coord in staircase:
+        assert _mat(cells, chem, coord) == "wood", coord
+    assert _mat(cells, chem, (6, 6, 4)) == "ash"
+
+    placements = _pillar(2, 4, "wood", top=6)
+    for coord in ((3, 6, 4), (4, 6, 4), (4, 5, 4), (4, 4, 4)):
+        placements[coord] = "wood"
+    cells = _support(_cells(chem, placements), chem)
+    assert _mat(cells, chem, (3, 6, 4)) == "wood"
+    assert _mat(cells, chem, (4, 6, 4)) == "wood"
+    assert _mat(cells, chem, (4, 5, 4)) == "wood"
+    assert _mat(cells, chem, (4, 4, 4)) == "ash"
+
+
 def test_brick_cantilever_breaks_beyond_span_two_to_clay(chem: Chemistry) -> None:
     """Brick span 2 holds two cells; the third breaks into clay powder."""
     placements = _pillar(3, 6, "brick")

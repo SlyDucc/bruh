@@ -390,6 +390,100 @@ def test_push_success_and_blocked(chem: Chemistry) -> None:
     assert float(expected[1]) == pytest.approx(cfg.life_cost + cfg.action_cost)
 
 
+def _with_charge(cells: Cells, charges) -> Cells:
+    """Return cells with charge values set at the given coordinates."""
+    charge = np.array(cells.charge)
+    for coord, value in charges.items():
+        charge[coord] = value
+    return cells.replace(charge=jnp.asarray(charge, dtype=cells.charge.dtype))
+
+
+def test_interact_blocked_when_target_occupied_by_other(chem: Chemistry) -> None:
+    """Eat, dig, pickup, push, and place refuse a cell held by another body."""
+    cfg = BodyConfig()
+    # Eat: fruit under body B stays, and A gains no food energy.
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (3, 2, 3): "fruit"})
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)], energy=[50.0, 100.0])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}, {}], [EAT, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "fruit"
+    assert float(bodies.energy[0]) == pytest.approx(50.0 - cfg.life_cost)
+    assert float(expected[0]) == pytest.approx(cfg.life_cost)
+    assert _pos(bodies, 1) == (3, 2, 3) and float(bodies.health[1]) == pytest.approx(100.0)
+    assert not bool(np.asarray(bodies.inv_has).any())
+    # Dig: wood under body B does not break.
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (3, 2, 3): "wood"})
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}, {}], [DIG, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "wood"
+    assert float(expected[0]) == pytest.approx(cfg.life_cost)
+    assert _pos(bodies, 1) == (3, 2, 3) and float(bodies.health[1]) == pytest.approx(100.0)
+    assert not bool(np.asarray(bodies.inv_has).any())
+    # Pick up: sand and its payload under body B stay in the cell.
+    cells = _cells(
+        chem,
+        {(2, 1, 3): "rock", (3, 1, 3): "rock", (3, 2, 3): "sand"},
+        temps={(3, 2, 3): 25.0},
+        burns={(3, 2, 3): 2},
+        ages={(3, 2, 3): 3},
+    )
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}, {}], [PICK_UP, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "sand"
+    assert float(cells.temp[3, 2, 3]) == 25.0 and int(cells.age[3, 2, 3]) == 3 and int(cells.burn[3, 2, 3]) == 2
+    assert _pos(bodies, 1) == (3, 2, 3)
+    assert not bool(np.asarray(bodies.inv_has).any())
+    # Push: sand under body B is not pushed into the empty cell beyond.
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (3, 2, 3): "sand", (4, 1, 3): "rock"})
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}, {}], [PUSH, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "sand" and _mat(cells, chem, (4, 2, 3)) == "air"
+    assert float(expected[0]) == pytest.approx(cfg.life_cost)
+    assert _pos(bodies, 1) == (3, 2, 3) and float(bodies.health[1]) == pytest.approx(100.0)
+    # Place: sand is not placed into the air cell held by body B.
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock"})
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)], inv=[(_mid(chem, "sand"), 20.0, 0, 0, True), None])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}, {}], [PLACE, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "air"
+    assert bool(bodies.inv_has[0, 0]) and int(bodies.inv_mat[0, 0]) == _mid(chem, "sand")
+    assert _pos(bodies, 1) == (3, 2, 3) and not bool(bodies.inv_has[1, 0])
+
+
+def test_charge_cleared_on_place_eat_dig_pickup_and_moved_on_push(chem: Chemistry) -> None:
+    """Place, eat, dig, and pickup clear charge; push moves it without doubling."""
+    # Place onto a charged empty cell yields a placed cell with no charge.
+    cells = _with_charge(_cells(chem, {(2, 1, 3): "rock"}), {(3, 2, 3): 5})
+    bodies = _bodies([(2, 2, 3)], inv=[(_mid(chem, "sand"), 20.0, 0, 0, True)])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PLACE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "sand" and int(cells.charge[3, 2, 3]) == 0
+    # Eat clears the charge of the eaten cell.
+    cells = _with_charge(_cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit"}), {(3, 2, 3): 5})
+    bodies = _bodies([(2, 2, 3)], energy=[50.0])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [EAT]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "air" and int(cells.charge[3, 2, 3]) == 0
+    # Dig clears the charge of the dug cell.
+    cells = _with_charge(_cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "wood"}), {(3, 2, 3): 5})
+    bodies = _bodies([(2, 2, 3)])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [DIG]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "ash" and int(cells.charge[3, 2, 3]) == 0
+    # Pick up clears the charge of the emptied cell.
+    cells = _with_charge(_cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "sand"}), {(3, 2, 3): 5})
+    bodies = _bodies([(2, 2, 3)])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PICK_UP]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "air" and int(cells.charge[3, 2, 3]) == 0
+    assert bool(bodies.inv_has[0, 0])
+    # Push moves charge to the destination, zeroes the source, and conserves the sum.
+    cells = _with_charge(
+        _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "sand", (4, 1, 3): "rock"}),
+        {(3, 2, 3): 5, (4, 2, 3): 0},
+    )
+    bodies = _bodies([(2, 2, 3)])
+    charge_before = int(np.asarray(cells.charge, dtype=np.int64).sum())
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PUSH]), chem)
+    assert _mat(cells, chem, (4, 2, 3)) == "sand" and _mat(cells, chem, (3, 2, 3)) == "air"
+    assert int(cells.charge[4, 2, 3]) == 5 and int(cells.charge[3, 2, 3]) == 0
+    assert int(np.asarray(cells.charge, dtype=np.int64).sum()) == charge_before
+
+
 def test_signal_and_threshold(chem: Chemistry) -> None:
     """A strong signal sounds and costs; a weak signal does neither."""
     cfg = BodyConfig()

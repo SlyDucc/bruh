@@ -313,3 +313,71 @@ def test_matter_import_and_step_with_agent_brains_blocked() -> None:
     result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     assert "OK" in result.stdout
+
+
+def test_matter_learning_off_invariant_to_reward() -> None:
+    """learning_off through matter_brain_config()+BrainObs: same-key reward invariance (mail 223).
+
+    Hormones and STDP zero, log_noise inherited untouched, w/ret_w/conn_mask frozen at step 0.
+    With the same per-step RNG key sequence, reward_delta must not change actions/state.
+    """
+    from evolutionary_neural_networks.brains.growing import _HORMONE_ZERO_KEYS
+
+    brain = GrowingBrain(matter_brain_config(GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6, GROW_HORMONES=4, GROW_STDP=True))
+    carry0 = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+    genome = brain.init(jax.random.PRNGKey(1), carry0, _obs(3, reward_delta=0.0))
+    genome = {
+        **genome,
+        "hormone_emit": jnp.full_like(genome["hormone_emit"], 0.5),
+        "hormone_m_emit": jnp.full_like(genome["hormone_m_emit"], 0.8),
+        "hormone_rec_gain": jnp.full_like(genome["hormone_rec_gain"], 0.6),
+        "hormone_rec_bias": jnp.full_like(genome["hormone_rec_bias"], 0.5),
+        "hormone_rec_plast": jnp.full_like(genome["hormone_rec_plast"], 0.7),
+        "hormone_rec_eta": jnp.full_like(genome["hormone_rec_eta"], 0.3),
+        "hormone_rec_noise": jnp.full_like(genome["hormone_rec_noise"], -0.2),
+        "hormone_rec_phasic_plast": jnp.full_like(genome["hormone_rec_phasic_plast"], 0.8),
+        "hormone_rec_phasic_bias": jnp.full_like(genome["hormone_rec_phasic_bias"], 0.6),
+        "stdp_f": jnp.full_like(genome["stdp_f"], 1.5),
+        "log_noise": jnp.asarray(jnp.log(0.5), jnp.float32),
+    }
+    for k in _HORMONE_ZERO_KEYS:
+        assert k in genome and float(jnp.abs(genome[k]).max()) > 0.0
+    assert float(jnp.abs(genome["stdp_f"]).max()) > 0.0
+    g_off = learning_off(genome)
+    for k in _HORMONE_ZERO_KEYS:
+        if k in g_off:
+            np.testing.assert_array_equal(np.asarray(g_off[k]), 0.0)
+    np.testing.assert_array_equal(np.asarray(g_off["stdp_f"]), 0.0)
+    # Exploration noise is inherited untouched (mail 223 amendment 1).
+    np.testing.assert_array_equal(np.asarray(g_off["log_noise"]), np.asarray(genome["log_noise"]))
+
+    runs = {}
+    for reward_delta in (0.0, 50.0, -50.0):
+        # Same spatial/scalar/aim senses and the same carry RNG key on every run.
+        obs = _obs(3, reward_delta=reward_delta)
+        carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+        logits, states = [], []
+        frozen = None
+        for _ in range(6):
+            action, carry = brain.apply(g_off, carry, obs)
+            np.testing.assert_array_equal(np.asarray(carry["hormones"]), 0.0)
+            logits.append(np.asarray(action.logits))
+            states.append(np.asarray(carry["state"]))
+            if frozen is None:
+                frozen = {
+                    "w": np.asarray(carry["w"]),
+                    "ret_w": np.asarray(carry["ret_w"]),
+                    "conn_mask": np.asarray(carry["conn_mask"]),
+                }
+            else:
+                np.testing.assert_array_equal(np.asarray(carry["w"]), frozen["w"])
+                np.testing.assert_array_equal(np.asarray(carry["ret_w"]), frozen["ret_w"])
+                np.testing.assert_array_equal(np.asarray(carry["conn_mask"]), frozen["conn_mask"])
+        runs[reward_delta] = (logits, states)
+    base_logits, base_states = runs[0.0]
+    for reward_delta in (50.0, -50.0):
+        logits, states = runs[reward_delta]
+        for step_logits, base_step in zip(logits, base_logits, strict=True):
+            np.testing.assert_array_equal(step_logits, base_step)
+        for state, base_state in zip(states, base_states, strict=True):
+            np.testing.assert_array_equal(state, base_state)

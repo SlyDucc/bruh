@@ -30,17 +30,13 @@ hold for both cells in the same way, with burning meaning burn > 0.
 An empty slot has chance 0 and never matches. A product of -1 means
 that the cell keeps its own material.
 
-If no A slot fires, direction B is tried. B may fire only through a
-slot that mirrors an A slot with chance > 0 and `one_way` false: the
-chance, the temperature range, and both requirements are equal, and
-the products are swapped. The compiler precomputes that test as
-`mirror_ok`, so B reads `mirror_ok[mat_2, mat_1]` directly. B uses
-its own draw array. When B fires, the first cell takes `prod_b` of
-the B slot and the second cell takes `prod_a` of the B slot. An
-empty A slot mirrors nothing, so a one-way reaction never fires in
-reverse. The compiler also fills the mirrored slot of a two-way
-reaction, so a reversed pair fires through direction A with the
-swapped products.
+Direction A is the only direction tried, with exactly one draw per
+pair. The compiler fills the mirrored slot of a two-way reaction in
+`tables[b, a]` with swapped products, so a reversed pair fires
+through direction A with the swapped products at the same chance.
+A one-way reaction has no mirrored slot, so it never fires in
+reverse. Pairs that would cross a toroidal wrap edge are gated off
+by the `block_valid_axes` masks.
 
 When a reaction changes the material of a cell, that cell gets age
 0 and burn 0. A cell whose material stays the same keeps its age
@@ -50,7 +46,7 @@ and its burn. Temperature and charge never change in this pass.
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells, block_offset, from_corners, to_corners
+from ..cells import Cells, block_offset, block_valid_axes, from_corners, to_corners
 from ..chemistry import Chemistry
 
 
@@ -143,13 +139,12 @@ def _fire_first(
     fired: jax.Array,
     new_1: jax.Array,
     new_2: jax.Array,
-    swapped: bool,
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Apply the first matching slot that passes its draw, in slot order."""
     for slot in range(int(chance.shape[-1])):
         fire = eligible[..., slot] & (draws[..., slot] < chance[..., slot]) & ~fired
-        target_1 = prod_second[..., slot] if swapped else prod_first[..., slot]
-        target_2 = prod_first[..., slot] if swapped else prod_second[..., slot]
+        target_1 = prod_first[..., slot]
+        target_2 = prod_second[..., slot]
         new_1 = jnp.where(fire & (target_1 >= 0), target_1, new_1)
         new_2 = jnp.where(fire & (target_2 >= 0), target_2, new_2)
         fired = fired | fire
@@ -159,11 +154,11 @@ def _fire_first(
 def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with contact reactions applied inside each block.
 
-    Pairs run along axis `phase % 3`. Direction A is tried first, in
-    slot order. Direction B is tried next, through matching slots
-    only. Both cells must satisfy all limits of a slot. A cell whose
-    material changes gets age 0 and burn 0. Every other field stays
-    at its position.
+    Pairs run along axis `phase % 3`. Direction A is tried in slot
+    order, with one draw per pair. Both cells must satisfy all
+    limits of a slot, and the pair must not cross a toroidal wrap
+    edge. A cell whose material changes gets age 0 and burn 0.
+    Every other field stays at its position.
 
     The phase may be a traced scalar, as the step passes under
     `jax.jit`. The corner helpers roll by the traced offset bits,
@@ -181,22 +176,16 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
     mat_1 = mat_1.astype(jnp.int32)
     mat_2 = mat_2.astype(jnp.int32)
     tables_a = _tables(chem, mat_1, mat_2)
-    tables_b = _tables(chem, mat_2, mat_1)
     pair_shape = mat_1.shape
     slot_count = int(chem.chance.shape[2])
-    key_a, key_b = jax.random.split(key, 2)
+    key_a = jax.random.split(key, 2)[0]
     draws_a = jax.random.uniform(key_a, pair_shape + (slot_count,))
-    draws_b = jax.random.uniform(key_b, pair_shape + (slot_count,))
     limits = (temp_1, temp_2, charge_1, charge_2, burn_1, burn_2)
-    eligible_a = _eligible(tables_a, *limits)
-    eligible_b = _eligible(tables_b, *limits) & chem.mirror_ok[mat_2, mat_1]
+    ok_x, ok_y, ok_z = block_valid_axes(cells.material.shape, offset)
+    pair_valid = jnp.where(axis == 0, ok_x, jnp.where(axis == 1, ok_y, ok_z))[..., None, None]
+    eligible_a = _eligible(tables_a, *limits) & pair_valid
     fired = jnp.zeros(pair_shape, dtype=bool)
-    new_1, new_2, fired = _fire_first(
-        tables_a[0], tables_a[1], tables_a[2], eligible_a, draws_a, fired, mat_1, mat_2, False
-    )
-    new_1, new_2, fired = _fire_first(
-        tables_b[0], tables_b[1], tables_b[2], eligible_b, draws_b, fired, new_1, new_2, True
-    )
+    new_1, new_2, fired = _fire_first(tables_a[0], tables_a[1], tables_a[2], eligible_a, draws_a, fired, mat_1, mat_2)
     new_age_1 = jnp.where(new_1 != mat_1, 0, age_1)
     new_age_2 = jnp.where(new_2 != mat_2, 0, age_2)
     new_burn_1 = jnp.where(new_1 != mat_1, 0, burn_1)
