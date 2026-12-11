@@ -95,6 +95,10 @@ def build_comm_cells(
     material[wx0 : ex1 + 1, 1:6, bz] = rock
     for d0, d1 in (door_w, door_e):
         material[d0 : d1 + 1, 1:6, bz] = air
+        # Shaft floor at y=2: the listener drops off it into the chamber,
+        # but from the chamber floor the 2-high step (shaft fill plus
+        # walkway floor) cannot be jumped or climbed.
+        material[d0 : d1 + 1, 2, bz] = rock
     material[bx0 - 1, 3:6, bz0 : bz1 + 1] = rock
     material[bx1 + 1, 3:6, bz0 : bz1 + 1] = rock
     material[bx0 - 1 : bx1 + 2, 3:6, gz - 3] = rock
