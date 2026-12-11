@@ -127,6 +127,7 @@ def test_initial_cells_shell_shapes_and_dtypes(chem: Chemistry) -> None:
         assert np.all(np.array(field) == 0)
 
 
+@pytest.mark.slow
 def test_sand_falls_over_air(chem: Chemistry) -> None:
     """Sand over air exchanges downward, and its temp moves with it."""
     cells = _cells_with(chem, 8, {(3, 3, 3): "sand"})
@@ -142,12 +143,14 @@ def test_sand_falls_over_air(chem: Chemistry) -> None:
     np.testing.assert_array_equal(np.array(out.temp), expected_temp)
 
 
+@pytest.mark.slow
 def test_water_falls_over_air(chem: Chemistry) -> None:
     """Water over air exchanges downward in one phase 0 move pass."""
     _, out = _run_move(chem, 8, {(3, 3, 3): "water"}, KEY_VERTICAL)
     np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(3, 2, 3): "water"}))
 
 
+@pytest.mark.slow
 def test_steam_rises_under_water(chem: Chemistry) -> None:
     """Steam under water exchanges upward because water is denser."""
     _, out = _run_move(chem, 8, {(3, 2, 3): "steam", (3, 3, 3): "water"}, KEY_VERTICAL)
@@ -198,6 +201,7 @@ def test_conservation_over_eight_ticks(chem: Chemistry) -> None:
     np.testing.assert_array_equal(after, before)
 
 
+@pytest.mark.slow
 def test_determinism_and_shell_intact(chem: Chemistry) -> None:
     """The same key gives the same materials bit for bit, and the shell holds."""
     cells = _random_cells(chem)
@@ -317,6 +321,7 @@ def test_jit_matches_eager(chem: Chemistry) -> None:
             np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))
 
 
+@pytest.mark.slow
 def test_rates_skip_off_ticks(chem: Chemistry) -> None:
     """A pass rate above 1 runs the pass only on ticks that are multiples.
 
@@ -393,6 +398,7 @@ def _distinct_field_cells(chem: Chemistry) -> Cells:
     )
 
 
+@pytest.mark.slow
 def test_deferred_perm_conserves_distinct_fields(chem: Chemistry) -> None:
     """Distinct temp, charge, burn, and age multisets survive 8 ticks.
 

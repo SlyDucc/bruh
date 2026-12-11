@@ -232,6 +232,7 @@ def test_matter_jit_equals_eager_and_same_key_is_deterministic() -> None:
     np.testing.assert_allclose(np.asarray(carry_jit["ret_w"]), np.asarray(carry_eager["ret_w"]), rtol=1e-6, atol=1e-7)
 
 
+@pytest.mark.slow
 def test_matter_crossover_and_mutate_handle_2d_ret_w0() -> None:
     brain = GrowingBrain(_matter_cfg())
     obs = _obs(3)
