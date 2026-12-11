@@ -116,7 +116,7 @@ def init_world(
     )
 
 
-def _metrics(bodies: Bodies, reward_delta: jax.Array) -> dict:
+def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, alive: jax.Array) -> dict:
     """Return per-step metrics with no Python control flow."""
     alive_count = bodies.alive.sum()
     denom = jnp.maximum(alive_count.astype(jnp.float32), jnp.float32(1.0))
@@ -128,6 +128,8 @@ def _metrics(bodies: Bodies, reward_delta: jax.Array) -> dict:
         "energy_mean": energy_mean,
         "health_mean": health_mean,
         "reward_delta": reward_delta,
+        "food_eaten": food_eaten,
+        "alive": alive,
     }
 
 
@@ -138,6 +140,8 @@ def _zero_metrics(count: int) -> dict:
         "energy_mean": jnp.zeros((), jnp.float32),
         "health_mean": jnp.zeros((), jnp.float32),
         "reward_delta": jnp.zeros((count,), jnp.float32),
+        "food_eaten": jnp.zeros((count,), jnp.float32),
+        "alive": jnp.zeros((count,), jnp.bool_),
     }
 
 
@@ -172,6 +176,8 @@ def step_world(state: WorldState, genomes, chem: Chemistry, brain, config: World
     energy_before = state.bodies.energy
     health_before = state.bodies.health
     cells_1, bodies_1, expected_cost = apply_actions(state.cells, state.bodies, logits, chem, config.body, act_key)
+    raw_eat = jnp.maximum(bodies_1.energy - energy_before + expected_cost, jnp.float32(0.0))
+    food_eaten = jnp.where(bodies_1.health < health_before, jnp.float32(0.0), raw_eat)
     rates = DEFAULT_PASS_RATES if config.use_pass_rates else None
     cells_2 = run_ticks(cells_1, chem, phys_key, state.tick, config.physics_ticks, rates=rates)
     bodies_2, crush_dmg = resolve_burial(bodies_1, cells_2, chem, config.body)
@@ -187,7 +193,7 @@ def step_world(state: WorldState, genomes, chem: Chemistry, brain, config: World
         step=state.step + jnp.asarray(1, jnp.int32),
         key=next_key,
     )
-    return new_state, _metrics(bodies_3, reward_delta)
+    return new_state, _metrics(bodies_3, reward_delta, food_eaten, bodies_3.alive)
 
 
 def run_steps(
