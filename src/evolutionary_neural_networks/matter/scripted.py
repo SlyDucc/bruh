@@ -103,12 +103,13 @@ def _far_seed_scores(cells: jax.Array) -> jax.Array:
 
 
 def _place_scores(cells: jax.Array) -> jax.Array:
-    """Valid plant cells: air above powder with a 26-neighbor liquid cell."""
+    """Plant cells: air above powder, diagonally wetted only (brief 170 trace)."""
     below_powder = (
         jnp.zeros((3, 3, 3), dtype=jnp.bool_).at[:, 1:, :].set(_powder_mask(cells).reshape(3, 3, 3)[:, :-1, :])
     )
     airlike = (cells[:, 3] > 0.9) & (cells[:, 5] < 0.2)
-    cand = airlike & _dilate26(_liquid_mask(cells)) & below_powder.reshape(27)
+    liquid = _liquid_mask(cells)
+    cand = airlike & _dilate26(liquid) & (_neighbor_count(liquid) == 0) & below_powder.reshape(27)
     return jnp.where(cand, jnp.float32(1.0), jnp.float32(-1.0))
 
 

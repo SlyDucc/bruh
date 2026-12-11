@@ -24,8 +24,10 @@ import pathlib
 import time
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import (
@@ -35,9 +37,15 @@ from evolutionary_neural_networks.matter.scripted import (
     RandomAgent,
     ReactiveForager,
     WaitNearWater,
+    _aim_choice,
+    _liquid_mask,
+    _place_scores,
 )
-from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.matter.senses import sense_all
+from evolutionary_neural_networks.matter.world import WorldConfig, step_world
+from evolutionary_neural_networks.scenarios.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.scripted_tasks import (
+    batched_params,
     build_adaptation_task,
     build_depth_task,
     build_reachable_task,
@@ -68,6 +76,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--shift", type=int, default=150, help="adaptation flip step (default 150)")
     parser.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT, help="JSON output path")
     parser.add_argument("--no-write", action="store_true", help="print the table but do not write JSON")
+    parser.add_argument(
+        "--trace-failing",
+        type=int,
+        default=0,
+        help="trace the first N failing A2 seeds (one water-missing, one placed-missing) and exit",
+    )
     parser.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, short rollouts, small grids")
     args = parser.parse_args(argv)
     if args.smoke:
@@ -88,6 +102,119 @@ def _rows(hist: dict, limit: int) -> dict:
 def _verdict(passed: bool) -> str:
     """Return the short pass or fail word for one gate."""
     return "PASS" if passed else "FAIL"
+
+
+def make_chain_trace_fn(agent, cfg, chem, n_steps: int, meta: dict):
+    """Jitted ChainAgent rollout recording per-step phase, action, and terrace counts."""
+    genomes = batched_params(agent.default_params(), int(cfg.max_agents))
+    berm = jnp.asarray(meta["berm"], jnp.int32)
+    x0, x1, z0, z1, y = (int(v) for v in meta["terrace"])
+    clay_id = material_id(chem, "clay")
+    water_id = material_id(chem, "water")
+    seed_id = material_id(chem, "seed")
+    plant_id = material_id(chem, "plant")
+
+    def scan_body(state, offset):
+        next_state, _metrics = step_world(state, genomes, chem, agent, cfg)
+        spatial, scalar, aim = sense_all(state.cells, state.bodies, chem, cfg.body)
+        obs = BrainObs(
+            spatial=spatial,
+            scalar=scalar,
+            aim_features=aim,
+            reward_delta=state.last_reward_delta,
+            born=jnp.zeros_like(state.last_reward_delta, dtype=jnp.bool_),
+        )
+        recorded, _carry = jax.vmap(agent.apply)(genomes, state.brain_carry, obs)
+        near_cells = obs.spatial[0, :27]
+        mat = next_state.cells.material
+        region = mat[x0:x1, y, z0:z1]
+        carry = state.brain_carry
+        hist = {
+            "pos": next_state.bodies.pos[0],
+            "facing": next_state.bodies.facing[0],
+            "phase": carry["phase"][0],
+            "timer": carry["timer"][0],
+            "dug": carry["dug"][0] if "dug" in carry else jnp.zeros((), jnp.bool_),
+            "inv_has": next_state.bodies.inv_has[0, 0],
+            "liquid_near": jnp.any(_liquid_mask(near_cells)),
+            "place_hit": _aim_choice(_place_scores(near_cells), 0.5)[0],
+            "choice": jnp.argmax(recorded.logits[0, 7:13]),
+            "pitch": recorded.logits[0, 4],
+            "yaw": recorded.logits[0, 5],
+            "berm_changed": jnp.any(mat[berm[:, 0], berm[:, 1], berm[:, 2]] != clay_id),
+            "water_cnt": (region == water_id).sum(),
+            "seed_cnt": (region == seed_id).sum(),
+            "plant_cnt": (region == plant_id).sum(),
+        }
+        return next_state, hist
+
+    def run(state):
+        _final, hist = jax.lax.scan(scan_body, state, jnp.arange(n_steps, dtype=jnp.int32), unroll=1)
+        return hist
+
+    return jax.jit(run)
+
+
+def find_failing_seeds(chem, cfg, grid, seeds: int, steps: int) -> list[tuple[int, dict, object, object, dict]]:
+    """Return one water-missing and one placed-missing failing seed, when present."""
+    agent = ChainAgent()
+    classify = make_trace_fn(agent, cfg, chem, steps, record=True)
+    found: dict[str, tuple] = {}
+    for seed in range(seeds):
+        cells, spawn, meta = build_depth_task(grid, chem, seed)
+        state = init_state(cells, spawn, chem, agent, cfg, jax.random.PRNGKey(2000 + seed))
+        hist, _final = classify(state)
+        parts = chain_parts(hist, np.asarray(cells.material), meta, chem)
+        if not parts["water_in_terrace"]:
+            found.setdefault("water_missing", (seed, parts, cells, spawn, meta))
+        elif not parts["seed_placed"]:
+            found.setdefault("placed_missing", (seed, parts, cells, spawn, meta))
+        if len(found) == 2:
+            break
+    return [found[key] for key in ("water_missing", "placed_missing") if key in found]
+
+
+def print_chain_trace(hist: dict, seed: int, parts: dict) -> None:
+    """Print transition steps plus every 15th step for one traced seed."""
+    print(f"A2 trace seed {seed}: parts={parts}")
+    a = {name: np.asarray(value) for name, value in hist.items()}
+    cols = ("phase", "dug", "inv_has", "berm_changed")
+    prev = None
+    for step in range(len(a["phase"])):
+        state_now = tuple(int(a[c][step]) for c in cols)
+        water_pos = bool(a["water_cnt"][step] > 0)
+        transition = prev is not None and (state_now != prev or water_pos != bool(a["water_cnt"][step - 1] > 0))
+        if transition or step % 15 == 0:
+            pos = a["pos"][step]
+            print(
+                f"{step} | ({pos[0]},{pos[1]},{pos[2]}) | {int(a['facing'][step])} | "
+                f"phase={int(a['phase'][step])} timer={int(a['timer'][step])} dug={int(a['dug'][step])} "
+                f"inv={int(a['inv_has'][step])} liq={int(a['liquid_near'][step])} place={int(a['place_hit'][step])} "
+                f"choice={int(a['choice'][step])} aim=({float(a['pitch'][step]):.2f},{float(a['yaw'][step]):.2f}) "
+                f"water={int(a['water_cnt'][step])} seed={int(a['seed_cnt'][step])} plant={int(a['plant_cnt'][step])}"
+            )
+        prev = state_now
+
+
+def run_trace_failing(chem, args, grid) -> int:
+    """Classify A2 seeds, then print compact traces for the first failing ones."""
+    steps = min(300, args.steps_depth)
+    cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=4)
+    picked = find_failing_seeds(chem, cfg, grid, args.seeds, steps)[: args.trace_failing]
+    if not picked:
+        print("A2 trace: no failing seeds found")
+        return 0
+    agent = ChainAgent()
+    trace_fns = {}
+    for seed, parts, cells, spawn, meta in picked:
+        key = (meta["terrace"], tuple(meta["berm"][0]))
+        if key not in trace_fns:
+            trace_fns[key] = make_chain_trace_fn(agent, cfg, chem, steps, meta)
+        state = init_state(cells, spawn, chem, agent, cfg, jax.random.PRNGKey(2000 + seed))
+        hist = trace_fns[key](state)
+        jax.block_until_ready(hist["phase"])
+        print_chain_trace(hist, seed, parts)
+    return 0
 
 
 def run_gate_a1(chem, lives: int, steps: int) -> dict:
@@ -182,6 +309,8 @@ def main(argv: list[str] | None = None) -> int:
     chem = compile_catalog(CATALOG_DIR)
     depth_grid = Config(12, 8, 12) if args.smoke else Config(16, 12, 16)
     adapt_grid = Config(12, 8, 12) if args.smoke else Config(16, 10, 16)
+    if args.trace_failing > 0:
+        return run_trace_failing(chem, args, depth_grid)
     started = time.perf_counter()
     gate_a1 = run_gate_a1(chem, args.lives_a1, args.steps_a1)
     gate_depth = run_depth(chem, args.seeds, args.steps_depth, depth_grid)
