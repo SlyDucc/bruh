@@ -24,6 +24,10 @@ from evolutionary_neural_networks.matter.scripted import (
     RandomAgent,
     ReactiveForager,
     WaitNearWater,
+    _edible_scores,
+    _far_liquid_scores,
+    _far_seed_scores,
+    _place_scores,
 )
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
@@ -33,6 +37,11 @@ AGENTS = (RandomAgent, ReactiveForager, WaitNearWater, ChainAgent, AdaptiveForag
 RED = (225 / 255, 80 / 255, 70 / 255)
 GOLD = (200 / 255, 170 / 255, 80 / 255)
 AIR = (170 / 255, 200 / 255, 235 / 255)
+WATER = (40 / 255, 100 / 255, 220 / 255)
+SOIL = (110 / 255, 80 / 255, 50 / 255)
+CLAY = (180 / 255, 120 / 255, 90 / 255)
+POWDER = 1.0 / 3.0
+LIQUID = 2.0 / 3.0
 
 
 @pytest.fixture(scope="module")
@@ -65,6 +74,21 @@ def _obs(
 def _eat_wins(logits) -> bool:
     """Return where the eat choice wins the interact argmax."""
     return int(np.argmax(np.asarray(logits)[7:13])) == 1
+
+
+def _interact_choice(logits) -> int:
+    """Return the winning interact choice index (0 none, 1 eat, 2 pick, 3 place, 4 dig)."""
+    return int(np.argmax(np.asarray(logits)[7:13]))
+
+
+def _cells27(cells: dict[int, tuple[tuple[float, float, float], float]]) -> jax.Array:
+    """Build a 27-cell patch of still air with the given cells set."""
+    arr = np.zeros((27, 10), dtype=np.float32)
+    arr[:, :3] = AIR
+    arr[:, 3] = 1.0
+    for index, (rgb, state) in cells.items():
+        arr[index] = (rgb[0], rgb[1], rgb[2], state, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    return jnp.asarray(arr)
 
 
 def test_duck_interface_jit_vmap_deterministic() -> None:
@@ -107,6 +131,50 @@ def test_near_layout_aims_match_senses() -> None:
         assert _eat_wins(logits), index
         assert logits[4] == pytest.approx(pitch, abs=0.01), index
         assert logits[5] == pytest.approx(yaw, abs=0.01), index
+
+
+def test_place_scores_fire_on_air_above_powder_next_to_liquid() -> None:
+    """An air cell above soil with a 6-face water neighbor is plantable."""
+    cells = _cells27({19: (SOIL, POWDER), 23: (WATER, LIQUID)})
+    assert float(_place_scores(cells)[22]) > 0.5
+    dry = _cells27({19: (SOIL, POWDER)})
+    assert float(_place_scores(dry)[22]) < 0.0
+
+
+def test_far_scores_pool_basin_and_seed_blocks() -> None:
+    """Pooled far blocks score liquid and food despite diluted mean state."""
+    basin_rgb = tuple(((18 * w + 9 * r) / 27.0) for w, r in zip(WATER, (130 / 255, 130 / 255, 135 / 255), strict=True))
+    cells = _cells27({5: (basin_rgb, 0.44), 6: (GOLD, 0.74)})
+    assert float(_far_liquid_scores(cells)[5]) > 0.22
+    assert float(_far_seed_scores(cells)[6]) > 0.15
+    gold = jnp.asarray([[*GOLD]], dtype=jnp.float32)
+    assert float(_edible_scores(cells, gold, far=True)[6]) > 0.65
+    assert float(_edible_scores(cells, gold)[6]) < 0.0
+
+
+def test_chain_agent_advances_only_after_pick_dig_see_place() -> None:
+    """Phase 1 needs a dig before seen water counts; phase 2 needs the drop."""
+    agent = ChainAgent()
+    params = agent.default_params()
+    carry = agent.initialize_carry(jax.random.PRNGKey(0), None)
+    _a, carry = agent.apply(params, carry, _obs(inv=False))
+    assert int(carry["phase"]) == 0
+    _a, carry = agent.apply(params, carry, _obs(inv=True))
+    assert int(carry["phase"]) == 1
+    _a, carry = agent.apply(params, carry, _obs({16: (WATER, LIQUID)}, inv=True))
+    assert int(carry["phase"]) == 1 and not bool(carry["dug"])
+    dig_obs = _obs({22: (CLAY, POWDER), 27: (WATER, 0.5)}, inv=True)
+    action, carry = agent.apply(params, carry, dig_obs)
+    assert _interact_choice(action.logits) == 4
+    assert int(carry["phase"]) == 1 and bool(carry["dug"])
+    _a, carry = agent.apply(params, carry, _obs({16: (WATER, LIQUID)}, inv=True))
+    assert int(carry["phase"]) == 2
+    _a, carry = agent.apply(params, carry, _obs(inv=True))
+    assert int(carry["phase"]) == 2
+    place_obs = _obs({19: (SOIL, POWDER), 23: (WATER, LIQUID)}, inv=False)
+    action, carry = agent.apply(params, carry, place_obs)
+    assert _interact_choice(action.logits) == 3
+    assert int(carry["phase"]) == 3
 
 
 def test_adaptive_flips_after_negative_reward_fixed_does_not() -> None:

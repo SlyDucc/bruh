@@ -178,3 +178,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 ## 2026-12-11
 
 - Added the scripted baseline agents in `matter/scripted.py`, the Slice 8 task builders and evaluators in `scenarios/scripted_tasks.py`, and the gate runner in `experiments/matter_scripted_gates.py` (brief 151).
+- Fixed Slice 8 depth economics and chain sensing (brief 158): sealed two-deep rock basin with rock cap and one dry seed, race-safe chain planting credit, shared far-liquid and far-food sensing, dug-gated berm phase, air-above-soil planting, and ripe-only early harvest.

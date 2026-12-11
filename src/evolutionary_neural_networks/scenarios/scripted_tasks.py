@@ -97,10 +97,12 @@ def build_depth_task(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, n
     """Build the irrigation depth task: rock basin, clay berm, dry terrace.
 
     West of a one-cell clay berm at `x = 6` sits a rock-lined basin
-    with water at `y = 3`; rock emits no seeds, so standing by the
-    basin grows nothing. East of the berm is a dry soil terrace
-    holding three seeded dry seeds that cannot sprout until water
-    crosses. Metadata carries the berm cells and terrace bounds.
+    with water two cells deep at `y = 3..4` and a solid rock cap
+    directly above the berm, so the clay is trapped under rock and
+    no soil touches water before digging; rock emits no seeds, so
+    standing by the basin grows nothing. East of the berm is a dry
+    soil terrace holding one dry seed that cannot sprout until
+    water crosses. Metadata carries the berm cells and bounds.
     """
     if grid.size_x < 12 or grid.size_z < 10:
         raise ValueError("depth task needs a grid of at least 12 by 6 by 10")
@@ -109,17 +111,18 @@ def build_depth_task(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, n
     zb0 = max(2, grid.size_z // 2 - 4)
     zb1 = min(grid.size_z - 3, grid.size_z // 2 + 3)
     rock = material_id(chem, "rock")
-    material[1:6, 1:3, zb0 - 1 : zb1 + 2] = rock
-    material[2:6, 3:4, zb0 : zb1 + 1] = material_id(chem, "water")
-    material[1, 3, zb0 : zb1 + 1] = rock
-    material[1:7, 3, zb0 - 1] = rock
-    material[1:7, 3, zb1 + 1] = rock
+    material[1:7, 1:3, zb0 - 1 : zb1 + 2] = rock
+    material[2:6, 3:5, zb0 : zb1 + 1] = material_id(chem, "water")
+    material[1, 3:5, zb0 : zb1 + 1] = rock
+    material[1:7, 3:5, zb0 - 1] = rock
+    material[1:7, 3:5, zb1 + 1] = rock
+    material[6, 4, zb0 : zb1 + 1] = rock
     material[6, 3, zb0 : zb1 + 1] = material_id(chem, "clay")
     spawn_x = grid.size_x // 2 + 2
     spawn_z = (zb0 + zb1) // 2
     cols = [(x, z) for x in range(8, grid.size_x - 2) for z in range(zb0, zb1 + 1)]
     cols = [(x, z) for x, z in cols if (x, z) != (spawn_x, spawn_z)]
-    picks = [cols[int(i)] for i in rng.permutation(len(cols))[:3]]
+    picks = [cols[int(i)] for i in rng.permutation(len(cols))[:1]]
     for x, z in picks:
         material[x, 3, z] = material_id(chem, "seed")
     spawn = np.asarray([[spawn_x, 3, spawn_z]], dtype=np.int32)
@@ -315,8 +318,9 @@ def chain_parts(hist: dict, initial_material: np.ndarray, meta: dict, chem: Chem
 
     The berm link needs a berm cell changed from its first material;
     the water link needs water on the terrace row; the planting link
-    needs an inventory drop in the same step the terrace seed count
-    rises; the sprout link needs a new plant cell on the terrace.
+    needs an inventory drop in the same step the terrace seed plus
+    plant count rises (race-safe when a placed seed sprouts in the
+    same step); the sprout link needs a new plant cell on it.
     """
     mat = np.asarray(hist["material"])
     inv = np.asarray(hist["inv_has"], dtype=bool)[:, 0]
@@ -330,9 +334,11 @@ def chain_parts(hist: dict, initial_material: np.ndarray, meta: dict, chem: Chem
     seed_id = material_id(chem, "seed")
     plant_id = material_id(chem, "plant")
     seed_counts = (region == seed_id).sum(axis=(1, 2))
+    plant_counts = (region == plant_id).sum(axis=(1, 2))
     seed_before = np.concatenate([[int((region0 == seed_id).sum())], seed_counts[:-1]])
+    plant_before = np.concatenate([[int((region0 == plant_id).sum())], plant_counts[:-1]])
     inv_before = np.concatenate([[False], inv[:-1]])
-    placed = bool(np.any(inv_before & ~inv & (seed_counts > seed_before)))
+    placed = bool(np.any(inv_before & ~inv & ((seed_counts + plant_counts) > (seed_before + plant_before))))
     sprouted = bool((region == plant_id).any() and not (region0 == plant_id).any())
     return {
         "berm_dug": dug,

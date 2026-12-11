@@ -1,21 +1,16 @@
 """Scripted baseline agents for the Slice 8 gates (ADR 0012, section 9).
 
-Layer 7: imports layers 1 to 6 and `brains.io` only, names no material.
-Every agent obeys the `GrowingBrain` duck interface: `initialize_carry(key,
-obs)` and `apply(params, carry, obs) -> (BrainAction, new_carry)`, so the
-agents plug into `matter.world` under `jax.jit` and `jax.vmap`.
+Layer 7: imports layers 1 to 6 and `brains.io` only, names no material. Every agent obeys the `GrowingBrain` duck
+interface: `initialize_carry(key, obs)` and `apply(params, carry, obs) -> (BrainAction, new_carry)`, so the agents
+plug into `matter.world` under `jax.jit` and `jax.vmap`.
 
-Layout verified against `senses.py`: `spatial[:27]` reshapes to `(3, 3, 3,
-10)` in `(forward, up, right)` order; near index is `f * 9 + u * 3 + r`,
-body at `(1, 1, 1)` (13), aim cell ahead at `(2, 1, 1)` (22). `spatial[27:]`
-is pooled 3 by 3 by 3 blocks in the same order. Channels: RGB, state
-(solid 0, powder 1/3, liquid 2/3, gas 1), log density, tanh temperature,
-light, odor, sound, presence. `scalar[8]` is the inventory flag.
-Logits follow `actions.py`: 0 turn, 1 forward, 2 side, 3 jump, 4 pitch,
-5 yaw, 6 signal, 7 to 12 interact over [none, eat, pick up, place, dig,
-push]. Positive turn, side, and yaw mean right. Scripted agents are
-fixed gate baselines only, never inside evolved brains.
-"""
+Layout verified against `senses.py`: `spatial[:27]` reshapes to `(3, 3, 3, 10)` in `(forward, up, right)` order; near
+index is `f * 9 + u * 3 + r`, body at `(1, 1, 1)` (13), aim cell ahead at `(2, 1, 1)` (22). `spatial[27:]` is pooled 3
+by 3 by 3 blocks in the same order. Channels: RGB, state (solid 0, powder 1/3, liquid 2/3, gas 1), log density, tanh
+temperature, light, odor, sound, presence. `scalar[8]` is the inventory flag.
+
+Logits follow `actions.py`: 0 turn, 1 forward, 2 side, 3 jump, 4 pitch, 5 yaw, 6 signal, 7 to 12 interact over [none,
+eat, pick up, place, dig, push]. Positive turn, side, and yaw mean right."""
 
 from __future__ import annotations
 
@@ -29,7 +24,6 @@ __all__ = ["AdaptiveForager", "ChainAgent", "FixedForager", "RandomAgent", "Reac
 _MOVE = jnp.float32(0.9)
 _NONE = -1
 _EAT, _PICK_UP, _PLACE, _DIG = 1, 2, 3, 4
-# Aimable cells as (index, pitch, yaw) units, best first: ahead, right, left, above, below, diagonals.
 _AIMABLE = (
     (22, 0, 0),
     (14, 0, 1),
@@ -41,7 +35,6 @@ _AIMABLE = (
     (11, -1, 1),
     (9, -1, -1),
 )
-# Default edible cue colors in [0, 1]: red, green, golden. Colors only.
 _DEFAULT_RGB = jnp.asarray([[225.0, 80.0, 70.0], [70.0, 175.0, 80.0], [200.0, 170.0, 80.0]], dtype=jnp.float32) / 255.0
 _LIQUID_STATE = jnp.float32(2.0 / 3.0)
 _POWDER_STATE = jnp.float32(1.0 / 3.0)
@@ -64,11 +57,12 @@ def _patches(obs) -> tuple[jax.Array, jax.Array]:
     return obs.spatial[:27], obs.spatial[27:]
 
 
-def _edible_scores(cells: jax.Array, protos: jax.Array) -> jax.Array:
+def _edible_scores(cells: jax.Array, protos: jax.Array, far: bool = False) -> jax.Array:
     rgb = cells[:, :3]
     dist = ((rgb[:, None, :] - protos[None, :, :]) ** 2).sum(axis=-1)
     prox = jnp.exp(-4.0 * dist.min(axis=1))
-    ok = (cells[:, 3] <= 0.5) & (cells[:, 5] <= 0.4)
+    ok_state = (cells[:, 3] < 0.98) if far else (cells[:, 3] <= 0.5)
+    ok = ok_state & (cells[:, 5] <= 0.4)
     return jnp.where(ok, prox + 0.25 * cells[:, 7], jnp.float32(-1.0))
 
 
@@ -88,18 +82,12 @@ def _neighbor_count(mask27: jax.Array) -> jax.Array:
     return total.reshape(27)
 
 
-def _berm_scores(cells: jax.Array) -> jax.Array:
-    cand = _powder_mask(cells) & (_neighbor_count(_liquid_mask(cells)) > 0) & (cells[:, 5] <= 0.4)
-    scores = jnp.where(cand, jnp.float32(1.0), jnp.float32(-1.0))
-    return scores.at[13].set(-1.0).at[10].set(-1.0)
-
-
-def _barrier_scores(near_cells: jax.Array, far_cells: jax.Array) -> jax.Array:
-    far_liquid = (_far_liquid_scores(far_cells) > 0.35).reshape(3, 3, 3)
-    cand = _powder_mask(near_cells).reshape(3, 3, 3) & far_liquid
-    cand = cand.reshape(27) & (near_cells[:, 5] <= 0.4)
-    scores = jnp.where(cand, jnp.float32(1.0), jnp.float32(-1.0))
-    return scores.at[13].set(-1.0).at[10].set(-1.0)
+def _berm_candidates(cells: jax.Array, far_liquid_max: jax.Array) -> jax.Array:
+    """Score aimable body-level cells (22, 14, 12) that are cool powder berm."""
+    side = jnp.any(jnp.asarray([22, 14, 12])[:, None] == jnp.arange(27)[None, :], axis=0)
+    cand = _powder_mask(cells) & (cells[:, 5] <= 0.4)
+    cand = cand & ((_neighbor_count(_liquid_mask(cells)) > 0) | (far_liquid_max > 0.22))
+    return jnp.where(side & cand, jnp.float32(1.0), jnp.float32(-1.0))
 
 
 def _seed_scores(cells: jax.Array) -> jax.Array:
@@ -108,18 +96,25 @@ def _seed_scores(cells: jax.Array) -> jax.Array:
     return jnp.where(ok, golden, jnp.float32(-1.0))
 
 
+def _far_seed_scores(cells: jax.Array) -> jax.Array:
+    warm = cells[:, 0] + cells[:, 1] - 2.0 * cells[:, 2]
+    ok = (cells[:, 3] < 0.98) & (cells[:, 5] <= 0.4)
+    return jnp.where(ok, warm, jnp.float32(-1.0))
+
+
 def _place_scores(cells: jax.Array) -> jax.Array:
-    wet = (_powder_mask(cells) & (_neighbor_count(_liquid_mask(cells)) > 0)).reshape(3, 3, 3)
-    below_wet = jnp.zeros((3, 3, 3), dtype=jnp.bool_).at[:, 1:, :].set(wet[:, :-1, :])
+    """Valid plant cells: air above powder with a 6-face liquid neighbor."""
+    below_powder = (
+        jnp.zeros((3, 3, 3), dtype=jnp.bool_).at[:, 1:, :].set(_powder_mask(cells).reshape(3, 3, 3)[:, :-1, :])
+    )
     airlike = (cells[:, 3] > 0.9) & (cells[:, 5] < 0.2)
-    return jnp.where(airlike & below_wet.reshape(27), jnp.float32(1.0), jnp.float32(-1.0))
+    cand = airlike & (_neighbor_count(_liquid_mask(cells)) > 0) & below_powder.reshape(27)
+    return jnp.where(cand, jnp.float32(1.0), jnp.float32(-1.0))
 
 
 def _far_liquid_scores(cells: jax.Array) -> jax.Array:
-    state = cells[:, 3]
-    mix = (state > 0.55) & (state < 0.98)
-    score = 4.0 * jnp.clip(0.98 - state, 0.0, None) * jnp.clip(cells[:, 2] - cells[:, 0], 0.0, None)
-    return jnp.where(mix, score, jnp.float32(-1.0))
+    blue = cells[:, 2] - cells[:, 0]
+    return jnp.where((cells[:, 3] < 0.92) & (blue > 0.22), blue, jnp.float32(-1.0))
 
 
 def _aim_choice(scores: jax.Array, threshold: float) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
@@ -233,7 +228,7 @@ class ReactiveForager:
         params = _params_or_default(params, self)
         near_cells, far_cells = _patches(obs)
         near_scores = _edible_scores(near_cells, params["target_rgb"])
-        far_scores = _edible_scores(far_cells, params["target_rgb"])
+        far_scores = _edible_scores(far_cells, params["target_rgb"], far=True)
         logits, next_key, _idx, _acted = _steer(near_scores, far_scores, near_cells, carry["key"], _EAT, 0.65, 0.65)
         return BrainAction(logits=logits), {"key": next_key}
 
@@ -273,7 +268,12 @@ class ChainAgent:
     """Four-phase chain: fetch a golden seed, dig a berm, plant, then harvest."""
 
     def initialize_carry(self, key, obs=None):
-        return {"phase": jnp.zeros((), jnp.int32), "timer": jnp.zeros((), jnp.int32), "key": key}
+        return {
+            "phase": jnp.zeros((), jnp.int32),
+            "timer": jnp.zeros((), jnp.int32),
+            "key": key,
+            "dug": jnp.zeros((), jnp.bool_),
+        }
 
     def apply(self, params, carry, obs):
         """Run the phase state machine purely on the current observation."""
@@ -283,31 +283,34 @@ class ChainAgent:
         phase = carry["phase"]
         timer = carry["timer"]
         go = lambda sn, sf, act, tn, tf: _steer(sn, sf, near_cells, key, act, tn, tf)[0]  # noqa: E731
-        seed_logits = go(_seed_scores(near_cells), _seed_scores(far_cells), _PICK_UP, 0.15, 0.15)
-        berm_n = jnp.maximum(_berm_scores(near_cells), _barrier_scores(near_cells, far_cells))
-        berm_f = _berm_scores(far_cells)
-        dig_logits = go(berm_n, berm_f, _DIG, 0.5, 0.5)
-        liquid_logits = go(
-            jnp.where(_liquid_mask(near_cells), 1.0, -1.0), _far_liquid_scores(far_cells), _NONE, 0.5, 0.35
-        )
-        has_berm = (jnp.max(berm_n) > 0.5) | (jnp.max(berm_f) > 0.5)
-        dig_phase = jnp.where(has_berm, dig_logits, liquid_logits)
+        seed_logits = go(_seed_scores(near_cells), _far_seed_scores(far_cells), _PICK_UP, 0.15, 0.15)
+        far_liquid = _far_liquid_scores(far_cells)
+        berm_n = _berm_candidates(near_cells, jnp.max(far_liquid))
+        dig_phase, _dk, _di, acted_dig = _steer(berm_n, far_liquid, near_cells, key, _DIG, 0.5, 0.22)
+        dug = carry.get("dug", jnp.zeros((), jnp.bool_)) | (acted_dig & (phase == 1))
         place_n = _place_scores(near_cells)
-        place_f = _place_scores(far_cells)
-        plant_logits = jnp.where(
-            (jnp.max(place_n) > 0.5) | (jnp.max(place_f) > 0.5),
-            go(place_n, place_f, _PLACE, 0.5, 0.5),
-            jnp.where(has_berm, dig_logits, liquid_logits),
-        )
-        edible_n = _edible_scores(near_cells, params["target_rgb"])
-        edible_f = _edible_scores(far_cells, params["target_rgb"])
+        place_hit = _aim_choice(place_n, 0.5)[0]
+        liq = _liquid_mask(near_cells).reshape(3, 3, 3).astype(jnp.float32)
+        total = liq.sum() + jnp.float32(1e-6)
+        axis = jnp.asarray([0.0, 1.0, 2.0], dtype=jnp.float32)
+        cf = (liq.sum(axis=(1, 2)) * axis).sum() / total
+        cr = (liq.sum(axis=(0, 1)) * axis).sum() / total
+        tf = jnp.clip(1.0 + jnp.sign(1.0 - cf), 0.0, 2.0).astype(jnp.int32)
+        tr = jnp.clip(1.0 + jnp.sign(1.0 - cr), 0.0, 2.0).astype(jnp.int32)
+        away = _move_toward(near_cells, tf * 9 + 3 + tr, near_cells[22, 3] > 0.5, near_cells[22, 5] > 0.4)
+        away_logits = _make_logits(away[0], away[1], away[2], away[3], 0.0, 0.0, 0.0, _NONE)
+        plant_logits = jnp.where(place_hit, go(place_n, _place_scores(far_cells), _PLACE, 0.5, 0.5), away_logits)
         seed_proto = params.get("seed_rgb", _DEFAULT_RGB[2])
-        plantable = jnp.concatenate([params["target_rgb"], seed_proto[None, :]], axis=0)
-        late_n = _edible_scores(near_cells, plantable)
-        late_f = _edible_scores(far_cells, plantable)
-        sprout_window_passed = timer > 25
-        edible_n = jnp.where(sprout_window_passed, late_n, edible_n)
-        edible_f = jnp.where(sprout_window_passed, late_f, edible_f)
+        early_protos = jnp.concatenate([params["target_rgb"][:1], seed_proto[None, :]], axis=0)
+        late_protos = jnp.concatenate([params["target_rgb"], seed_proto[None, :]], axis=0)
+        edible_n = jnp.where(
+            timer > 220, _edible_scores(near_cells, late_protos), _edible_scores(near_cells, early_protos)
+        )
+        edible_f = jnp.where(
+            timer > 220,
+            _edible_scores(far_cells, late_protos, far=True),
+            _edible_scores(far_cells, early_protos, far=True),
+        )
         harvest_logits, next_key, _i, _a = _steer(edible_n, edible_f, near_cells, key, _EAT, 0.65, 0.65)
         logits = jnp.where(
             phase == 0,
@@ -317,13 +320,13 @@ class ChainAgent:
         inv_has = obs.scalar[8] > 0.5
         liquid_near = jnp.any(_liquid_mask(near_cells))
         to_one = (phase == 0) & inv_has
-        to_two = (phase == 1) & (liquid_near | (timer > 140))
+        to_two = (phase == 1) & ((dug & liquid_near) | (timer > 180))
         to_three = (phase == 2) & (~inv_has | (timer > 160))
         new_phase = jnp.where(
             to_three, jnp.int32(3), jnp.where(to_two, jnp.int32(2), jnp.where(to_one, jnp.int32(1), phase))
         )
         new_timer = jnp.where(new_phase != phase, jnp.zeros((), jnp.int32), timer + 1)
-        new_carry = {"phase": new_phase, "timer": new_timer, "key": next_key}
+        new_carry = {"phase": new_phase, "timer": new_timer, "key": next_key, "dug": dug}
         return BrainAction(logits=logits), new_carry
 
     def default_params(self) -> dict:
@@ -360,7 +363,7 @@ class FixedForager(_CueForager):
     def _cue_scores(self, carry, obs, params, near_cells, far_cells):
         protos = params["cue_a"][None, :]
         zero = jnp.zeros((), jnp.float32)
-        return _edible_scores(near_cells, protos), _edible_scores(far_cells, protos), zero, zero
+        return _edible_scores(near_cells, protos), _edible_scores(far_cells, protos, far=True), zero, zero
 
     def _next_carry(self, next_key, val_a, val_b, ate_a, ate_b):
         return {"key": next_key}
@@ -380,8 +383,8 @@ class AdaptiveForager(_CueForager):
         val_b = jnp.where(carry["pending_b"], 0.5 * carry["val_b"] + 0.5 * obs.reward_delta, carry["val_b"])
         protos_a = params["cue_a"][None, :]
         protos_b = params["cue_b"][None, :]
-        scores_a = (_edible_scores(near_cells, protos_a), _edible_scores(far_cells, protos_a))
-        scores_b = (_edible_scores(near_cells, protos_b), _edible_scores(far_cells, protos_b))
+        scores_a = (_edible_scores(near_cells, protos_a), _edible_scores(far_cells, protos_a, far=True))
+        scores_b = (_edible_scores(near_cells, protos_b), _edible_scores(far_cells, protos_b, far=True))
         prefer_a = val_a > val_b + 0.5
         prefer_b = val_b > val_a + 0.5
         near_scores = jnp.where(

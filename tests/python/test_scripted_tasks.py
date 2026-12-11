@@ -57,7 +57,7 @@ def test_reachable_task_layout(chem: Chemistry) -> None:
 
 
 def test_depth_task_berm_terrace_setup(chem: Chemistry) -> None:
-    """The berm is clay with water west of it and dry seeds east on the terrace."""
+    """The berm is clay under a rock cap, water two deep west, one dry seed east."""
     cells, spawn, meta = build_depth_task(Config(16, 12, 16), chem, 0)
     material = np.asarray(cells.material)
     assert cells.material.shape == (16, 12, 16)
@@ -65,11 +65,42 @@ def test_depth_task_berm_terrace_setup(chem: Chemistry) -> None:
     for bx, by, bz in meta["berm"]:
         assert int(material[bx, by, bz]) == material_id(chem, "clay")
         assert int(material[bx - 1, by, bz]) == material_id(chem, "water")
-    assert _count(cells, chem, "seed") == 3
+    zb0 = int(min(int(bz) for _bx, _by, bz in meta["berm"]))
+    zb1 = int(max(int(bz) for _bx, _by, bz in meta["berm"]))
+    water_id = material_id(chem, "water")
+    assert (material[2:6, 3:5, zb0 : zb1 + 1] == water_id).all()
+    assert (material[6, 4, zb0 : zb1 + 1] == material_id(chem, "rock")).all()
+    assert (material[6, 1:3, zb0 : zb1 + 1] == material_id(chem, "rock")).all()
+    assert _count(cells, chem, "seed") == 1
     x0, x1, z0, z1, y = meta["terrace"]
     terrace = material[x0:x1, y, z0:z1]
-    assert not (terrace == material_id(chem, "water")).any()
-    assert (terrace == material_id(chem, "seed")).sum() == 3
+    assert not (terrace == water_id).any()
+    assert (terrace == material_id(chem, "seed")).sum() == 1
+    water = material == water_id
+    pad = np.pad(water, 1)
+    near_water = np.zeros_like(water)
+    for dx in range(3):
+        for dy in range(3):
+            for dz in range(3):
+                near_water |= pad[dx : dx + water.shape[0], dy : dy + water.shape[1], dz : dz + water.shape[2]]
+    assert not ((material == material_id(chem, "soil")) & near_water).any()
+
+
+def test_chain_parts_seed_placed_is_race_safe(chem: Chemistry) -> None:
+    """A seed placed and sprouted in one step still credits the planting link."""
+    cells, _spawn, meta = build_depth_task(Config(16, 12, 16), chem, 0)
+    initial = np.asarray(cells.material)
+    picked = initial.copy()
+    picked[initial == material_id(chem, "seed")] = material_id(chem, "air")
+    x0, x1, z0, z1, ty = (int(v) for v in meta["terrace"])
+    air_cells = np.argwhere(picked[x0:x1, ty, z0:z1] == material_id(chem, "air"))
+    px, pz = (int(v) for v in air_cells[0])
+    placed = picked.copy()
+    placed[x0 + px, ty, z0 + pz] = material_id(chem, "plant")
+    hist = {"material": np.stack([picked, placed]), "inv_has": np.asarray([[True], [False]])}
+    parts = chain_parts(hist, initial, meta, chem)
+    assert parts["seed_placed"]
+    assert parts["plant_sprouted"]
 
 
 def test_depth_task_rejects_tiny_grid(chem: Chemistry) -> None:
