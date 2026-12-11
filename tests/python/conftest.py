@@ -1,4 +1,4 @@
-"""Pytest options for the matter tests."""
+"""Pytest options for the python tests: slow tests need --runslow."""
 
 import pytest
 

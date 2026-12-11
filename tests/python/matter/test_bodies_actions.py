@@ -203,6 +203,7 @@ def test_gravity_fall_land_and_blocked_move(chem: Chemistry) -> None:
     assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
 
 
+@pytest.mark.slow
 def test_climb_ledge_and_jump_in_place(chem: Chemistry) -> None:
     """Jump plus forward climbs a ledge; jump alone rises one cell."""
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock", (5, 1, 5): "rock"})
@@ -223,6 +224,7 @@ def test_wade_in_liquid(chem: Chemistry) -> None:
     assert bool(bodies.grounded[0])
 
 
+@pytest.mark.slow
 def test_turn_and_side_move(chem: Chemistry) -> None:
     """Turn applies before moving; side intent follows the right basis."""
     cells = _cells(chem, {(2, 1, 2): "rock", (4, 1, 4): "rock"})
@@ -286,6 +288,7 @@ def test_reward_walk_zero_and_eat_positive(chem: Chemistry) -> None:
     assert float(reward[0]) == pytest.approx(60.0, abs=1e-3)
 
 
+@pytest.mark.slow
 def test_eat_variants(chem: Chemistry) -> None:
     """Eat fruit and rot from cells, then food carried in inventory."""
     cells = _cells(
@@ -467,6 +470,7 @@ def _assert_bodies_equal(a: Bodies, b: Bodies) -> None:
         assert np.array_equal(np.asarray(getattr(a, name)), np.asarray(getattr(b, name))), name
 
 
+@pytest.mark.slow
 def test_jit_matches_eager(chem: Chemistry) -> None:
     """Jitted actions plus effects match one eager pass bit for bit."""
     cfg = BodyConfig()
