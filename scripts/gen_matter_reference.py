@@ -21,7 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.schema import DIRECTION_BY_NAME, STATE_BY_NAME
+from evolutionary_neural_networks.matter.schema import (
+    DIRECTION_BY_NAME,
+    STATE_BY_NAME,
+    UNSUPPORTED_BY_NAME,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -29,6 +33,7 @@ DEFAULT_OUT = ROOT / "docs" / "reference" / "matter-materials.md"
 
 STATE_BY_CODE = {code: name for name, code in STATE_BY_NAME.items()}
 DIRECTION_BY_CODE = {code: name for name, code in DIRECTION_BY_NAME.items()}
+UNSUPPORTED_BY_CODE = {code: name for name, code in UNSUPPORTED_BY_NAME.items()}
 
 # (field, units or type, meaning) for the glossary table.
 GLOSSARY: tuple[tuple[str, str, str], ...] = (
@@ -40,11 +45,17 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
     ("mass", "catalog value, no unit in the schema", "Push checks compare summed push force with this value."),
     ("viscosity", "catalog value, no unit in the schema", "Liquid sideways spread chance falls as viscosity rises."),
     ("hardness", "catalog value, no unit in the schema", "Eat and dig checks compare this value with agent limits."),
-    ("span", "cells, integer", "Support distance limit for a solid with a break product."),
+    ("span", "cells, integer", "Support distance limit for a solid. Distance over span means unsupported."),
     (
         "break_into",
         "material name or none (-1)",
-        "Product when support distance exceeds span, or when dig breaks the cell.",
+        "Product when an unsupported break solid breaks, or when dig breaks the cell.",
+    ),
+    (
+        "unsupported",
+        "fall or break",
+        "Action for an unsupported solid. Fall keeps the cell material and drops it one cell per tick. "
+        "Break turns the cell into break_into, so break needs a break_into product.",
     ),
     ("start_temp", "degrees Celsius", "Initial cell temperature for this material."),
     ("conductivity", "watts per meter per kelvin", "Thermal conductivity in the catalog."),
@@ -174,7 +185,7 @@ def _materials_table(chem: Chemistry) -> list[str]:
     data = _per_material(chem)
     header = (
         ("id", "name", "state", "color")
-        + ("density", "mass", "viscosity", "hardness", "span", "break_into")
+        + ("density", "mass", "viscosity", "hardness", "span", "break_into", "unsupported")
         + ("start_temp", "conductivity", "heat_capacity", "transparency", "diffusivity")
         + ("temp_high", "high_into", "temp_low", "low_into")
         + ("flammability", "burn_ticks", "burn_into", "burn_heat")
@@ -184,6 +195,7 @@ def _materials_table(chem: Chemistry) -> list[str]:
     colors = chem.color.tolist()
     states = chem.state.tolist()
     spread = chem.spread_chance.tolist()
+    unsupported = chem.unsupported.tolist()
     int_fields = ("span", "burn_ticks", "max_age")
     rows: list[tuple[str, ...]] = []
     for i, name in enumerate(chem.names):
@@ -193,6 +205,7 @@ def _materials_table(chem: Chemistry) -> list[str]:
             "state": f"{STATE_BY_CODE[int(states[i])]} ({int(states[i])})",
             "color": ", ".join(str(int(part)) for part in colors[i]),
             "spread_chance": _float(spread[i]),
+            "unsupported": UNSUPPORTED_BY_CODE[int(unsupported[i])],
         }
         for field in MATERIAL_FIELDS:
             cells[field] = str(int(data[field][i])) if field in int_fields else _float(data[field][i])
