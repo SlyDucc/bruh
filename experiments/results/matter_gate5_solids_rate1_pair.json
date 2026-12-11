@@ -1,0 +1,30 @@
+{
+  "device": "cuda:0",
+  "pop": 256,
+  "agents_per_world": 16,
+  "seeds": 4,
+  "steps": 400,
+  "physics_ticks": 4,
+  "grid": [
+    32,
+    16,
+    32
+  ],
+  "elites": 32,
+  "mut_std": 0.05,
+  "gens_timed": 3,
+  "worlds": 64,
+  "world_steps_per_gen": 25600,
+  "compile_eval_s": 17.689335072995164,
+  "compile_evolve_s": 5.812739839006099,
+  "mean_eval_s": 5.001897565326847,
+  "mean_evolve_s": 0.0025479603306545564,
+  "mean_gen_s": 5.004445525657502,
+  "world_steps_per_sec": 5118.057630260003,
+  "target_gens": 600,
+  "projected_minutes": 50.04445525657502,
+  "bar_minutes": 20.0,
+  "meets_bar_on_this_device": false,
+  "smoke": false,
+  "note": "measures matter.world.run_steps + elite selection + growing mutation; plasticity on"
+}
