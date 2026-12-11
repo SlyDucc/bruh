@@ -36,9 +36,10 @@ Up, down, and any write only into a cell that still holds an
 empty material (`chem.empty`) in the evolving material array.
 Self writes the source cell itself. Every cell changed by an emit
 write gets age 0 and burn 0. Targets outside the grid are dropped,
-never wrapped:
-shifts use padding, not rolls. The block phase does not apply,
-because no rule here works inside 2 by 2 by 2 blocks.
+never wrapped: the snapshot and the per-slot codes are padded once,
+and each target pulls from its padded source slice. The block
+phase does not apply, because no rule here works inside
+2 by 2 by 2 blocks.
 """
 
 import jax
@@ -53,35 +54,19 @@ _OFFSETS_26 = tuple(
     (dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1) if (dx, dy, dz) != (0, 0, 0)
 )
 _FACE_OFFSETS = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
-
-
-def _shift(arr: jax.Array, axis: int, step: int, fill: float) -> jax.Array:
-    """Move content along one axis by `step` cells with `fill` at the edge.
-
-    The result at index `i` is the input at index `i - step`, so
-    positive steps move content toward higher indices. Vacated and
-    out-of-grid positions take `fill`. Nothing wraps around.
-    """
-    if step == 0:
-        return arr
-    size = int(arr.shape[axis])
-    pad_width = [(0, 0)] * arr.ndim
-    slices: list[slice] = [slice(None)] * arr.ndim
-    if step > 0:
-        pad_width[axis] = (step, 0)
-        slices[axis] = slice(0, size)
-    else:
-        pad_width[axis] = (0, -step)
-        slices[axis] = slice(-step, -step + size)
-    return jnp.pad(arr, pad_width, constant_values=fill)[tuple(slices)]
-
-
-def _move(arr: jax.Array, offset: tuple[int, int, int], fill: float) -> jax.Array:
-    """Move content by an `(x, y, z)` offset with padding, axis by axis."""
-    out = arr
-    for axis, step in enumerate(offset):
-        out = _shift(out, axis, step, fill)
-    return out
+# Batch priority within one slot: (source code, emit offset). Codes 0
+# and 1 are the up and down batches. Codes 2 to 7 are the six any
+# batches in face order. The self batch has no offset and runs last.
+_PULL_SPECS = (
+    (0, (0, 1, 0)),
+    (1, (0, -1, 0)),
+    (2, (1, 0, 0)),
+    (3, (-1, 0, 0)),
+    (4, (0, 1, 0)),
+    (5, (0, -1, 0)),
+    (6, (0, 0, 1)),
+    (7, (0, 0, -1)),
+)
 
 
 def _light(material: jax.Array, chem: Chemistry) -> jax.Array:
@@ -120,46 +105,20 @@ def _age(material: jax.Array, age: jax.Array, chem: Chemistry) -> tuple[jax.Arra
     return new_material, new_age_u8
 
 
-def _need_ok(snapshot_i: jax.Array, need: jax.Array) -> jax.Array:
-    """Return where no need is set or a 26-neighbor holds the needed material."""
+def _need_ok(padded_snap: jax.Array, need: jax.Array, shape: tuple[int, int, int]) -> jax.Array:
+    """Return where no need is set or a 26-neighbor holds the needed material.
+
+    `padded_snap` is the snapshot padded by one cell of -1 on every
+    side, so the neighbor at offset `(dx, dy, dz)` is one slice of
+    the padded array. Out-of-grid neighbors read -1 and never match
+    a needed material id.
+    """
+    sx, sy, sz = shape
     ok = need < 0
-    for offset in _OFFSETS_26:
-        pull = (-offset[0], -offset[1], -offset[2])
-        neighbor = _move(snapshot_i, pull, -1)
+    for dx, dy, dz in _OFFSETS_26:
+        neighbor = padded_snap[1 + dx : 1 + dx + sx, 1 + dy : 1 + dy + sy, 1 + dz : 1 + dz + sz]
         ok = ok | (neighbor == need)
     return ok
-
-
-def _apply_batch(
-    cur_material: jax.Array,
-    cur_age: jax.Array,
-    cur_burn: jax.Array,
-    written: jax.Array,
-    eligible: jax.Array,
-    product: jax.Array,
-    offset: tuple[int, int, int] | None,
-    chem: Chemistry,
-) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
-    """Write one direction batch into the evolving arrays, first write wins.
-
-    A `None` offset is the self batch. Other offsets push candidates
-    into the target frame by padding shifts. Up, down, and any
-    batches write only into cells that still hold an empty material
-    and hold no earlier write from this call.
-    """
-    if offset is None:
-        can_write = eligible & ~written
-        new_product = product
-    else:
-        eligible_t = _move(eligible, offset, False)
-        product_t = _move(jnp.where(eligible, product, -1), offset, -1)
-        can_write = eligible_t & ~written & chem.empty[cur_material]
-        new_product = product_t
-    cur_material = jnp.where(can_write, new_product, cur_material)
-    cur_age = jnp.where(can_write, jnp.uint8(0), cur_age)
-    cur_burn = jnp.where(can_write, jnp.uint8(0), cur_burn)
-    written = written | can_write
-    return cur_material, cur_age, cur_burn, written
 
 
 def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
@@ -168,38 +127,59 @@ def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     The key splits into one key per emit slot, and each slot key
     splits into a chance draw and an any-direction choice draw.
     The phase is unused, because no life rule is block based.
+
+    Each slot first encodes every source cell with one int8 code
+    for the batch it belongs to (0 up, 1 down, 2 to 7 any in face
+    order, 8 self, -1 ineligible). The codes and products are
+    padded once per slot. Each target then pulls the source one
+    step against the emit offset, so a source emitting to
+    `p + offset` lands at `p + offset`. Batches run in code order
+    and the first hit per cell wins, which matches applying one
+    write batch at a time in the same order.
     """
     light = _light(cells.material, chem)
     snapshot, age = _age(cells.material, cells.age, chem)
     snapshot_i = snapshot.astype(jnp.int32)
+    padded_snap = jnp.pad(snapshot_i, 1, constant_values=-1)
     temp_f = cells.temp.astype(jnp.float32)
     cur_material = snapshot_i
     cur_age = age
     cur_burn = cells.burn
     written = jnp.zeros(snapshot.shape, dtype=bool)
     slot_keys = jax.random.split(key, E_MAX)
+    sx, sy, sz = snapshot.shape
     for slot in range(E_MAX):
         chance_key, choice_key = jax.random.split(slot_keys[slot], 2)
-        mat_i = snapshot_i
-        product = chem.emit_product[mat_i, slot]
-        direction = chem.emit_dir[mat_i, slot]
+        product = chem.emit_product[snapshot_i, slot]
+        direction = chem.emit_dir[snapshot_i, slot]
         eligible = (
             (product >= 0)
-            & _need_ok(snapshot_i, chem.emit_need[mat_i, slot])
-            & (temp_f >= chem.emit_temp_lo[mat_i, slot])
-            & (temp_f <= chem.emit_temp_hi[mat_i, slot])
-            & (jax.random.uniform(chance_key, snapshot.shape) < chem.emit_chance[mat_i, slot])
+            & _need_ok(padded_snap, chem.emit_need[snapshot_i, slot], snapshot.shape)
+            & (temp_f >= chem.emit_temp_lo[snapshot_i, slot])
+            & (temp_f <= chem.emit_temp_hi[snapshot_i, slot])
+            & (jax.random.uniform(chance_key, snapshot.shape) < chem.emit_chance[snapshot_i, slot])
         )
-        batches: list[tuple[jax.Array, tuple[int, int, int] | None]] = [
-            (eligible & (direction == UP), (0, 1, 0)),
-            (eligible & (direction == DOWN), (0, -1, 0)),
-        ]
         choice = jax.random.randint(choice_key, snapshot.shape, 0, len(_FACE_OFFSETS))
-        for index, face in enumerate(_FACE_OFFSETS):
-            batches.append((eligible & (direction == ANY) & (choice == index), face))
-        batches.append((eligible & (direction == SELF), None))
-        for batch_eligible, offset in batches:
-            cur_material, cur_age, cur_burn, written = _apply_batch(
-                cur_material, cur_age, cur_burn, written, batch_eligible, product, offset, chem
-            )
+        code = jnp.where(eligible & (direction == UP), jnp.int8(0), jnp.int8(-1))
+        code = jnp.where(eligible & (direction == DOWN), jnp.int8(1), code)
+        code = jnp.where(eligible & (direction == ANY), (choice + 2).astype(jnp.int8), code)
+        code = jnp.where(eligible & (direction == SELF), jnp.int8(8), code)
+        pad_code = jnp.pad(code, 1, constant_values=jnp.int8(-1))
+        pad_prod = jnp.pad(product, 1, constant_values=-1)
+        slot_can_empty = ~written & chem.empty[cur_material]
+        slot_prod = cur_material
+        slot_taken = jnp.zeros(snapshot.shape, dtype=bool)
+        for want_code, (ox, oy, oz) in _PULL_SPECS:
+            src_code = pad_code[1 - ox : 1 - ox + sx, 1 - oy : 1 - oy + sy, 1 - oz : 1 - oz + sz]
+            src_prod = pad_prod[1 - ox : 1 - ox + sx, 1 - oy : 1 - oy + sy, 1 - oz : 1 - oz + sz]
+            hit = (src_code == want_code) & slot_can_empty & ~slot_taken
+            slot_prod = jnp.where(hit, src_prod, slot_prod)
+            slot_taken = slot_taken | hit
+        self_hit = (code == 8) & ~written & ~slot_taken
+        slot_prod = jnp.where(self_hit, product, slot_prod)
+        slot_taken = slot_taken | self_hit
+        cur_material = jnp.where(slot_taken, slot_prod, cur_material)
+        cur_age = jnp.where(slot_taken, jnp.uint8(0), cur_age)
+        cur_burn = jnp.where(slot_taken, jnp.uint8(0), cur_burn)
+        written = written | slot_taken
     return cells.replace(material=cur_material.astype(jnp.uint8), age=cur_age, burn=cur_burn, light=light)
