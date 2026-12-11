@@ -91,6 +91,12 @@ Each stage opens only after its world physics gates pass.
 - **Network growth:** active hidden neurons grew from `0` to `9.3` mean (`11` max of `64`, `0%` near cap), and active synapses grew from `16` to `41` mean.
 - **Verdict:** PASS.
 
+### Stage 1 re-evolution under limited vision (`experiments/results/stage1-limited-vision/`)
+
+- **Setup:** `300` generations, `64` agents (`8` per world), `400` steps on a `32 x 16 x 32` ecosystem world under limited vision. Runtime was `1245.5` seconds on one RTX 5070 Ti Laptop GPU.
+- **Held-out scores at generation `299`:** plastic `186.5`, `learning_off` knockout `6.4` (`29.1x` plastic gain), `RandomAgent` `39.4` (`4.74x` random). Best checkpoint plastic score was `314.0`.
+- **Verdict:** PASS. Re-evolution under limited vision clears the Stage 1 bar. Zero-shot re-evaluation had scored `133.0` for the old Stage 1 genome under limited vision.
+
 ### Stage 2: forage under change (`experiments/results/stage2-run1/`)
 
 - **Setup:** `150` generations warm-started from the Stage 1 best genome, `64` agents (`4` per world), `400` steps on a `20 x 10 x 20` balanced two-cue world. Per-seed polarity and mid-life valence shift stay unpredictable. Runtime was `558.5` seconds on one RTX 5070 Ti Laptop GPU.
@@ -120,3 +126,4 @@ Each stage opens only after its world physics gates pass.
 - **Diagnosis:** the best genome has wired `pick_up` and `place` outputs. It attempts pickups but never succeeds. Its inventory stays empty in the probe. The scripted `DamBuilder` also gains no food from placing on width-1 worlds, although sealed worlds keep more garden cells wet.
 - **Network growth:** active hidden neurons grew to `36.8` mean (`39` max of `64`, `0%` near cap), and active synapses grew to `79.2` mean.
 - **Verdict:** FAIL. The one-cell curriculum run also never places. The full width-2 retry did not run.
+- **Note:** Stage 4 runs after the limited-vision PR use the new senses.
