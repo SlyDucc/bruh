@@ -97,3 +97,17 @@ Each stage opens only after its world physics gates pass.
 - **Held-out post-shift scores at generation `149`:** plastic `103.1`, `learning_off` knockout `11.3` (`9.2x` plastic gain), `RandomAgent` `18.8` (`5.5x` random), `FixedForager` `15.0`, `AdaptiveForager` `88.1`.
 - **Network growth:** active hidden neurons grew to `13.4` mean (`15` max of `64`, `0%` near cap), and active synapses grew to `44` mean.
 - **Verdict:** PASS.
+
+### Stage 3: tool and terrain use (`experiments/results/stage3-run1/`)
+
+- **Setup:** `200` generations warm-started from the Stage 2 best genome, `64` solo agents, `500` steps on a `16 x 10 x 16` rotated depth-task world. Runtime was `834.9` seconds on one RTX 5070 Ti Laptop GPU.
+- **Held-out scores at generation `199`:** plastic `247.5`, `learning_off` knockout `10.0` (`24.8x` plastic gain), `ReactiveForager` `35.0` and `WaitNearWater` `35.0` (`7.1x` each), `ChainAgent` `352.5`, verified chain `1.00`.
+- **Network growth:** active hidden neurons grew to `21.1` mean (`22` max of `64`, `0%` near cap), and active synapses grew to `54.8` mean.
+- **Verdict:** PASS.
+
+### Stage 4: building (`experiments/results/stage4-run1/`)
+
+- **Setup:** `200` generations warm-started from the Stage 3 best genome, `64` solo agents, `500` steps on a `16 x 10 x 16` rotated dam world with inventory size `4`. Runtime was `2856.3` seconds on one RTX 5070 Ti Laptop GPU.
+- **Held-out scores at generation `199`:** plastic `32.5`, no-place ablation `32.5` (`1.00x` food and survival), `learning_off` knockout `5.0`, `DamBuilder` `57.5` with verified building `0.88`, `RandomAgent` `0.0`. Placed count and verified building stayed `0.00` in every generation.
+- **Network growth:** active hidden neurons grew to `30.0` mean (`31` max of `64`, `0%` near cap), and active synapses grew to `68.6` mean.
+- **Verdict:** FAIL. The evolved agents forage directly and never discover the pickup, place, and seal chain. The scripted `DamBuilder` passes the building gate on the same held-out seeds. The task is solvable, but this warm start did not find building in `200` generations.
