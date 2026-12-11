@@ -25,6 +25,7 @@ SPATIAL_CHANNELS = 10
 SCALAR_INPUTS = 16
 PATCH_SIZE = 9
 HALO = 6
+PAD_C = HALO // 2 + 1  # coarse pad; keeps every patch gather index in bounds
 
 
 def build_property_grid(cells: Cells, bodies: Bodies, chem: Chemistry) -> jax.Array:
@@ -107,13 +108,50 @@ def _scalar_vector(body, chem: Chemistry, cfg: BodyConfig) -> jax.Array:
     return jnp.concatenate([head, one_hot, tail[:1], carried, tail[1:]], dtype=jnp.float32)
 
 
-def _sense_one(padded: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
-    """Sense one body from the padded grid; zeros when not alive."""
+def _mat_table(chem: Chemistry) -> jax.Array:
+    """Return the per-material `(N, 5)` table: color, state/3, log density.
+
+    Matches the first five channels of `build_property_grid` exactly.
+    """
+    color = chem.color.astype(jnp.float32) * jnp.float32(1.0 / 255.0)
+    state = (chem.state.astype(jnp.float32) * jnp.float32(1.0 / 3.0))[:, None]
+    density = (jnp.log1p(jnp.maximum(chem.density.astype(jnp.float32), 0.0)) * jnp.float32(0.1))[:, None]
+    return jnp.concatenate([color, state, density], axis=-1)
+
+
+def _coarse_patch(pad_coarse: jax.Array, sx, sy, sz) -> jax.Array:
+    """Gather the `(9, 9, 9)` coarse patch for one full-res patch start.
+
+    Padded full-res index `p` reads coarse `(p - HALO) // 2 + PAD_C`.
+    Indices stay in bounds; the valid mask zeroes out-of-grid cells.
+    """
+    axis = jnp.arange(PATCH_SIZE)
+    ix = (sx + axis - HALO) // 2 + PAD_C
+    iy = (sy + axis - HALO) // 2 + PAD_C
+    iz = (sz + axis - HALO) // 2 + PAD_C
+    return pad_coarse[ix[:, None, None], iy[None, :, None], iz[None, None, :]]
+
+
+def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
+    """Sense one body from padded native fields; zeros when not alive."""
+    pad_mat, pad_temp, pad_light, pad_pres, pad_valid, pad_odor, pad_sound = pads
     pos, facing = body[0], body[1]
     forward = FWD[facing]
     cx, cy, cz = pos[0] + 2 * forward[0], pos[1], pos[2] + 2 * forward[1]
-    start = (cx + HALO - 4, cy + HALO - 4, cz + HALO - 4, 0)
-    patch = jax.lax.dynamic_slice(padded, start, (PATCH_SIZE, PATCH_SIZE, PATCH_SIZE, SPATIAL_CHANNELS))
+    sx, sy, sz = cx + HALO - 4, cy + HALO - 4, cz + HALO - 4
+    size = (PATCH_SIZE, PATCH_SIZE, PATCH_SIZE)
+    start = (sx, sy, sz)
+    feat = table[jax.lax.dynamic_slice(pad_mat, start, size)]
+    temp = jnp.tanh((jax.lax.dynamic_slice(pad_temp, start, size).astype(jnp.float32) - 20.0) * jnp.float32(0.01))
+    light = jax.lax.dynamic_slice(pad_light, start, size).astype(jnp.float32)
+    odor = jnp.tanh(_coarse_patch(pad_odor, sx, sy, sz).astype(jnp.float32))
+    sound = jnp.tanh(_coarse_patch(pad_sound, sx, sy, sz).astype(jnp.float32))
+    present = jax.lax.dynamic_slice(pad_pres, start, size).astype(jnp.float32)
+    valid = jax.lax.dynamic_slice(pad_valid, start, size).astype(jnp.float32)
+    patch = jnp.concatenate(
+        [feat, temp[..., None], light[..., None], odor[..., None], sound[..., None], present[..., None]], axis=-1
+    )
+    patch = patch * valid[..., None]
     rot = _rotate_patch(patch, facing)
     near = rot[1:4, 3:6, 3:6, :].reshape(27, SPATIAL_CHANNELS)
     far = rot.reshape(3, 3, 3, 3, 3, 3, SPATIAL_CHANNELS).mean(axis=(1, 3, 5)).reshape(27, SPATIAL_CHANNELS)
@@ -130,10 +168,22 @@ def _sense_one(padded: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
 def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Return `(spatial, scalar, aim)` with shapes `(A,54,10)`, `(A,16)`, `(A,10)`.
 
-    The property grid is built once. One vmapped slice reads each
-    body patch, so the step pays one pad and one slice per body.
+    Native fields are padded once (compact dtypes; coarse fields at
+    half resolution with no full-grid repeat). Each body slices its
+    patch from the padded fields and builds only patch channels, so
+    untouched voxels never pay float32 channel construction.
     """
-    padded = build_property_grid(cells, bodies, chem)
+    shape = cells.material.shape
+    pads = (
+        jnp.pad(cells.material, HALO, mode="constant", constant_values=0),
+        jnp.pad(cells.temp, HALO, mode="constant", constant_values=jnp.bfloat16(20.0)),
+        jnp.pad(cells.light, HALO, mode="constant", constant_values=jnp.bfloat16(0.0)),
+        jnp.pad(occupancy_mask(bodies, shape), HALO, mode="constant", constant_values=False),
+        jnp.pad(jnp.ones(shape, dtype=jnp.bool_), HALO, mode="constant", constant_values=False),
+        jnp.pad(cells.odor, PAD_C, mode="constant", constant_values=jnp.bfloat16(0.0)),
+        jnp.pad(cells.sound, PAD_C, mode="constant", constant_values=jnp.bfloat16(0.0)),
+    )
+    table = _mat_table(chem)
     agent = (
         bodies.pos,
         bodies.facing,
@@ -146,5 +196,5 @@ def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) ->
         bodies.inv_has,
         bodies.alive,
     )
-    sense = lambda one: _sense_one(padded, one, chem, cfg)  # noqa: E731
+    sense = lambda one: _sense_one(pads, table, one, chem, cfg)  # noqa: E731
     return jax.vmap(sense)(agent)
