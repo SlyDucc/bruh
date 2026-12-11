@@ -389,7 +389,15 @@ def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry) -> None:
     Amendment (mail 245, Gate 4 plant cycle guard): plant (span 0)
     directly above soil (powder ground, support distance 0) and
     fruit directly above a plant (distance 0 by the upward step)
-    are supported, so the solids-fall change must not move them.
+    are supported, so the solids-fall change must not move them while rooted.
+    Amended after slice-2 probing (brief 243 section 1.2/2.3: plant and
+    fruit are fall-default solids, span 0): powder soil can slide out
+    from under a plant column in the move pass, after which the column
+    legitimately falls intact and re-grounds on the soil below (seed 42:
+    columns (10, 14) and (14, 6) drop 2 cells, centroid 7.2 -> 6.4, all
+    10 plants conserved, every column ends rooted on soil). The guard
+    therefore pins end-state rootedness of every plant column and the
+    attached fruit staying on top of its column, not a frozen centroid.
     The shipped preset places its one fruit on soil, never adjacent
     to a plant (nearest plant is 6+ cells away at seed 42), so this
     test also attaches one fruit directly above the topmost plant
@@ -410,7 +418,6 @@ def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry) -> None:
         return int(((mat == plant_id)[:, 1:, :] & (mat == soil_id)[:, :-1, :]).sum())
 
     assert on_soil(material) > 0, "ecosystem: no plant rooted on soil"
-    plant_centroid_before = _centroid_y(material, plant_id)
 
     air_id = _mid(chem, "air")
     candidates = [
@@ -427,9 +434,22 @@ def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry) -> None:
 
     stepped = step_scene_ticks(scene, chem, 32)
     after = np.asarray(stepped.cells.material)
-    assert int((after == plant_id).sum()) > 0, "ecosystem: all plants gone after 32 ticks"
-    assert _centroid_y(after, plant_id) >= plant_centroid_before - 1e-6, "ecosystem: plants fell"
-    assert on_soil(after) > 0, "ecosystem: no plant rooted on soil after 32 ticks"
+    assert int((after == plant_id).sum()) == int((material == plant_id).sum()), "ecosystem: plant count changed"
+    lowest: dict[tuple[int, int], int] = {}
+    for px, py, pz in np.argwhere(after == plant_id):
+        key = (int(px), int(pz))
+        lowest[key] = min(lowest.get(key, int(py)), int(py))
+    assert lowest, "ecosystem: all plants gone after 32 ticks"
+    for (px, pz), ly in lowest.items():
+        assert ly > 0 and int(after[px, ly - 1, pz]) == soil_id, (
+            f"ecosystem: plant column {(px, pz)} not rooted on soil (lowest y={ly})"
+        )
+    assert on_soil(after) == len(lowest), "ecosystem: on-soil plant count != plant columns"
     for coord in fruit_coords:
         assert int(after[coord]) == fruit_id, f"ecosystem: preset fruit fell or changed at {coord}"
-    assert int(after[attached]) == fruit_id, "ecosystem: fruit attached to plant fell or changed"
+    host_top = max(
+        int(py) for px, py, pz in np.argwhere(after == plant_id) if (int(px), int(pz)) == (attached[0], attached[2])
+    )
+    assert int(after[attached[0], host_top + 1, attached[2]]) == fruit_id, (
+        "ecosystem: fruit attached to plant fell or changed"
+    )
