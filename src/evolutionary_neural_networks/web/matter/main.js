@@ -114,10 +114,7 @@ function renderStatus() {
 function renderOverlayScale() {
   const name = els.overlay.value;
   const layer = name && snap ? snap.overlays[name] : null;
-  if (!layer) {
-    els.overlayScale.textContent = "";
-    return;
-  }
+  if (!layer) { els.overlayScale.textContent = ""; return; }
   const range = layer.range || layer;
   const unit = name === "temp" ? " °C" : "";
   els.overlayScale.textContent = `${fmt(range.lo, 2)}${unit} → ${fmt(range.hi, 2)}${unit}`;
@@ -396,8 +393,7 @@ async function init() {
   els.overlay.appendChild(new Option("none", "none"));
   for (const name of overlayNames()) els.overlay.appendChild(new Option(name, name));
   els.seed.value = info.seed;
-  pollState();
-  pollStatus();
+  pollState(); pollStatus();
 }
 
 init();

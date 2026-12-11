@@ -7,6 +7,15 @@ import { dequantize, materialAt } from "./decode.js";
 import { overlayColor } from "./canvas.js";
 
 export const INSTANCE_STRIDE = 10;
+// Field offsets within one instance, in floats and in bytes. The byte
+// values derive from the float offsets, so the two cannot drift apart.
+export const INSTANCE_OFFSETS = { pos: 0, scale: 3, color: 6 };
+export const INSTANCE_STRIDE_BYTES = INSTANCE_STRIDE * Float32Array.BYTES_PER_ELEMENT;
+export const INSTANCE_OFFSETS_BYTES = {
+  pos: INSTANCE_OFFSETS.pos * Float32Array.BYTES_PER_ELEMENT,
+  scale: INSTANCE_OFFSETS.scale * Float32Array.BYTES_PER_ELEMENT,
+  color: INSTANCE_OFFSETS.color * Float32Array.BYTES_PER_ELEMENT,
+};
 
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const STATE_NUM = { solid: 0, powder: 1, liquid: 2, gas: 3 };
@@ -208,9 +217,25 @@ export function packMarkers(snap, opts, selected, paletteColors, scratch) {
   return { opaque: box.opaque, opaqueCount, translucent: box.translucent, translucentCount };
 }
 
-export function defaultCamera(shape) {
+// Vertical field of view (45 degrees), shared by the projection in
+// cameraViewProj and the default-camera fit below so they cannot drift.
+export const CAMERA_FOV = Math.PI / 4;
+
+export function defaultCamera(shape, aspect) {
   const [sizeX, sizeY, sizeZ] = shape;
-  return { yaw: 0.72, pitch: 0.52, dist: 1.45 * Math.max(sizeX, sizeZ), tx: sizeX / 2, ty: sizeY * 0.35, tz: sizeZ / 2 };
+  // Fit the whole world box by its bounding sphere: center at the box
+  // center, radius half the box diagonal. The eye distance must put the
+  // sphere inside the frustum, so asin(radius / dist) must stay within
+  // half the smaller of the vertical and horizontal fields of view. A
+  // 1.05 margin keeps the box comfortably inside the frame.
+  const radius = 0.5 * Math.sqrt(sizeX * sizeX + sizeY * sizeY + sizeZ * sizeZ);
+  const halfV = CAMERA_FOV / 2;
+  let half = halfV;
+  if (aspect && Number.isFinite(aspect) && aspect > 0) {
+    half = Math.min(halfV, Math.atan(Math.tan(halfV) * aspect));
+  }
+  const dist = (radius / Math.sin(half)) * 1.05;
+  return { yaw: 0.72, pitch: 0.52, dist, tx: sizeX / 2, ty: sizeY / 2, tz: sizeZ / 2 };
 }
 
 function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
@@ -281,7 +306,7 @@ export function cameraViewProj(cam, aspect) {
   view[4] = right[1]; view[5] = up[1]; view[6] = -fwd[1]; view[7] = 0;
   view[8] = right[2]; view[9] = up[2]; view[10] = -fwd[2]; view[11] = 0;
   view[12] = -dot(right, eye); view[13] = -dot(up, eye); view[14] = dot(fwd, eye); view[15] = 1;
-  const f = 1 / Math.tan((45 * Math.PI) / 360);
+  const f = 1 / Math.tan(CAMERA_FOV / 2);
   const near = Math.max(0.05, cam.dist * 0.01);
   const far = cam.dist * 20 + 100;
   const proj = new Float32Array(16);

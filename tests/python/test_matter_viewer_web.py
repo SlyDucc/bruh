@@ -182,3 +182,50 @@ def test_view3d_reads_clear_color_from_theme_token() -> None:
     css = _read("matter/viewer.css")
     assert "#view3d" in css
     assert "var(--surface-subtle)" in css
+
+
+def test_view3d_instance_layout_from_geom3d() -> None:
+    geom = _read("matter/geom3d.js")
+    assert "export const INSTANCE_STRIDE = 10" in geom
+    offsets = re.search(
+        r"INSTANCE_OFFSETS\s*=\s*\{\s*pos:\s*(\d+),\s*scale:\s*(\d+),\s*color:\s*(\d+)\s*\}",
+        geom,
+    )
+    assert offsets is not None
+    assert tuple(int(group) for group in offsets.groups()) == (0, 3, 6)
+    assert "INSTANCE_OFFSETS_BYTES" in geom
+    assert "INSTANCE_STRIDE_BYTES" in geom
+    view = _read("matter/view3d.js")
+    for name in (
+        "INSTANCE_OFFSETS",
+        "INSTANCE_OFFSETS_BYTES",
+        "INSTANCE_STRIDE",
+        "INSTANCE_STRIDE_BYTES",
+    ):
+        assert name in view, name
+    bind = view[view.index("function bindInstances") : view.index("function upload")]
+    assert "INSTANCE_OFFSETS_BYTES" in bind
+    assert "INSTANCE_STRIDE_BYTES" in bind
+    # No numeric literal layout in the instanced binding: no all-numeric
+    # [loc, size, offset] tuples and no literal stride or offset counts.
+    assert not re.search(r"\[\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\]", bind)
+    assert not re.search(r"\b(40|28|24|12)\b", bind)
+    assert "count * INSTANCE_STRIDE" in view
+
+
+def test_view3d_framing_mail135() -> None:
+    css = _read("matter/viewer.css")
+    block = re.search(r"#view3d\s*\{(.*?)\}", css, flags=re.DOTALL)
+    assert block is not None
+    assert "aspect-ratio" in block.group(1)
+    assert "70vh" in block.group(1)
+    geom = _read("matter/geom3d.js")
+    cam = re.search(r"export function defaultCamera\(.*\n\}", geom, flags=re.DOTALL)
+    assert cam is not None
+    body = cam.group(0)
+    assert "CAMERA_FOV" in body
+    assert "Math.sqrt" in body
+    assert "Math.sin" in body
+    assert "sizeY / 2" in body
+    assert "0.35" not in body
+    assert "export const CAMERA_FOV" in geom

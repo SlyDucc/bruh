@@ -8,6 +8,8 @@
 import {
   CUBE_NORM,
   CUBE_POS,
+  INSTANCE_OFFSETS, INSTANCE_OFFSETS_BYTES,
+  INSTANCE_STRIDE, INSTANCE_STRIDE_BYTES,
   cameraViewProj,
   defaultCamera,
   makeScratch,
@@ -140,17 +142,21 @@ export function createView3D(canvas, callbacks) {
 
   function bindInstances(buf) {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    const layout = [[2, 3, 0], [3, 4, 12], [4, 4, 28]];
+    const layout = [
+      [2, INSTANCE_OFFSETS.scale - INSTANCE_OFFSETS.pos, INSTANCE_OFFSETS_BYTES.pos],
+      [3, INSTANCE_OFFSETS.color - INSTANCE_OFFSETS.scale, INSTANCE_OFFSETS_BYTES.scale],
+      [4, INSTANCE_STRIDE - INSTANCE_OFFSETS.color, INSTANCE_OFFSETS_BYTES.color],
+    ];
     for (const [loc, size, offset] of layout) {
       gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 40, offset);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, INSTANCE_STRIDE_BYTES, offset);
       gl.vertexAttribDivisor(loc, 1);
     }
   }
 
   function upload(buf, packed, count) {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, packed.subarray(0, count * 10), gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, packed.subarray(0, count * INSTANCE_STRIDE), gl.DYNAMIC_DRAW);
   }
 
   function shapeNow() {
@@ -218,7 +224,7 @@ export function createView3D(canvas, callbacks) {
 
   function resetCamera() {
     const shape = shapeNow();
-    if (shape) cam = defaultCamera(shape);
+    if (shape) cam = defaultCamera(shape, ensureSize());
     clampCam();
     render();
   }
@@ -235,7 +241,7 @@ export function createView3D(canvas, callbacks) {
     lastSnap = null;
     lastMarkerSnap = null;
     if (info && info.shape && (!cam || cam.shapeKey !== info.shape.join(","))) {
-      cam = defaultCamera(info.shape);
+      cam = defaultCamera(info.shape, ensureSize());
       cam.shapeKey = info.shape.join(",");
       clampCam();
     }
@@ -250,7 +256,7 @@ export function createView3D(canvas, callbacks) {
     overlay = nextOverlay || "none";
     selected = nextSelected || null;
     if (!cam || shapeChanged) {
-      cam = defaultCamera(snap.shape);
+      cam = defaultCamera(snap.shape, ensureSize());
       cam.shapeKey = snap.shape.join(",");
       clampCam();
     }
