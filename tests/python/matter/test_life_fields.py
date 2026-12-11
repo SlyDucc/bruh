@@ -307,6 +307,7 @@ def test_emit_self_runs_after_incoming_up(chem: Chemistry) -> None:
     assert int(out.material[3, 2, 3]) == _name_id(chem, "rock")
 
 
+@pytest.mark.slow
 def test_life_fori_loop_compile_time_flat(chem: Chemistry) -> None:
     """The fori_loop life graph compiles in under 3 seconds and stays flat.
 

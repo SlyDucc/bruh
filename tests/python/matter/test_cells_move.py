@@ -303,6 +303,7 @@ def test_temp_multiset_conserved_under_move(chem: Chemistry) -> None:
         np.testing.assert_array_equal(after_f, before_f)
 
 
+@pytest.mark.slow
 def test_jit_matches_eager(chem: Chemistry) -> None:
     """Jit of run_tick and run_ticks matches the eager result bit for bit."""
     cells = _random_field_cells(chem)
@@ -334,6 +335,7 @@ def test_rates_skip_off_ticks(chem: Chemistry) -> None:
         np.testing.assert_array_equal(np.array(getattr(ran, field)), np.array(getattr(plain, field)))
 
 
+@pytest.mark.slow
 def test_move_fori_compile_time(chem: Chemistry) -> None:
     """A fori_loop over move_pass lowers fast and does not grow with ticks.
 

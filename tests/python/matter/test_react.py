@@ -256,6 +256,7 @@ def test_jit_matches_eager_all_phases(chem: Chemistry) -> None:
             np.testing.assert_array_equal(np.array(getattr(traced, field)), np.array(getattr(eager, field)))
 
 
+@pytest.mark.slow
 def test_react_fori_compile_time(chem: Chemistry) -> None:
     """A fori_loop over react_pass lowers fast and does not grow with ticks.
 

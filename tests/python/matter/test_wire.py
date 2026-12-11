@@ -67,6 +67,7 @@ def _count(cells: Cells, chem: Chemistry, name: str) -> int:
     return int((np.array(cells.material) == chem.names.index(name)).sum())
 
 
+@pytest.mark.slow
 def test_default_passes_wire(chem: Chemistry) -> None:
     """All default passes conserve counts, stay finite, and match under jit."""
     assert DEFAULT_PASSES == (move_pass, react_pass, heat_pass, fire_pass, charge_pass, life_pass, fields_pass)
@@ -95,6 +96,7 @@ def _compile_seconds(fn, *args) -> tuple[float, float]:
     return lowered_at - started, time.perf_counter() - started
 
 
+@pytest.mark.slow
 def test_compile_lowering_stays_flat(chem: Chemistry) -> None:
     """Lowering stays flat in the tick count for the scan and fori paths.
 
@@ -131,6 +133,7 @@ def test_compile_lowering_stays_flat(chem: Chemistry) -> None:
     assert total_sixteen <= max(1.5 * total_two, total_two + 1.5)
 
 
+@pytest.mark.slow
 def test_pass_rates_schedule(chem: Chemistry) -> None:
     """The default rates run life once in 8 ticks and match under jit.
 
