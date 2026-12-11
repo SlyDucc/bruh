@@ -327,7 +327,11 @@ def retina_off(params: dict) -> dict:
 
 
 def learning_off(params: dict) -> dict:
-    """The genome (or batch) with all plasticity, decay, lifetime growth/pruning, retina, and PC off."""
+    """The genome (or batch) with all plasticity, decay, lifetime growth/pruning, retina, PC, hormones, and STDP off.
+
+    Exploration noise (`log_noise`) stays inherited because noise is not learning. Starting weights, fixed
+    retinal encoder weights, structural masks, and recurrent retention stay intact.
+    """
     out = {
         **params,
         "log_eta": jnp.full_like(params["log_eta"], -jnp.inf),
@@ -337,7 +341,7 @@ def learning_off(params: dict) -> dict:
         out["log_theta_grow"] = jnp.full_like(out["log_theta_grow"], jnp.inf)
     if "log_prune_thresh" in out:
         out["log_prune_thresh"] = jnp.full_like(out["log_prune_thresh"], -jnp.inf)
-    return retina_off(pc_off(out))
+    return stdp_off(hormones_off(retina_off(pc_off(out))))
 
 
 def hormones_off(params: dict) -> dict:
@@ -995,12 +999,15 @@ class GrowingBrain:
     def synapse_list(self, genome: dict) -> dict:
         """The genome's active connections as a list of `slots` entries, in slot order `dst * n_nodes + src`.
 
-        Each entry has `src`, `dst`, `on` (False for unused entries), and the starting `level0`. If the genome has
-        more connections than slots, the list keeps the first `slots` of them.
+        Each entry has `src`, `dst`, `on` (False for unused entries), and the starting `level0`. A concrete
+        genome with more connections than slots raises `ValueError` instead of silently dropping connections.
         """
         node_b = (genome["node_mask"] > 0.5).at[self.h_max :].set(True)
         src_b = jnp.concatenate([jnp.ones((self.n_in,), jnp.bool_), node_b])
         mask = (genome["conn_mask"] > 0.5) & node_b[:, None] & src_b[None, :]
+        active = mask.sum()
+        if not isinstance(active, jax.core.Tracer) and int(active) > self.slots:
+            raise ValueError(f"active synapses ({int(active)}) exceed GROW_SYNAPSE_SLOTS ({self.slots})")
         (flat,) = jnp.nonzero(mask.reshape(-1), size=self.slots, fill_value=-1)
         on = flat >= 0
         flat = jnp.where(on, flat, 0)

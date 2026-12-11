@@ -39,7 +39,14 @@ Before agents build structures or cooperate, the project needs a clear sequence 
 
 1. **Plastic brains only:** every evolved agent uses `GrowingBrain` (`matter_brain_config`) with in-life plasticity on.
 2. **No hand-wired brains:** the project codes only the general senses (`matter/senses.py`) and general actions (`matter/actions.py`). Agents never receive material IDs or scripted overrides inside the brain.
-3. **Knockout control at every stage:** the project evaluates the same evolved genome with plasticity off (`brains.growing.learning_off`) on held-out seeds. The score measures the causal value of in-life learning.
+3. **Knockout control at every stage:** the project evaluates the same evolved genome with learning off
+   (`brains.growing.learning_off`) on held-out seeds. The score measures the causal value of in-life learning. The
+   knockout contract is exact. `learning_off` freezes or zeroes synaptic plasticity and decay, lifetime growth and
+   pruning, the retina, predictive coding, STDP, and all hormone emission and receptor weights. It keeps inherited
+   starting weights, fixed retinal encoder weights, structural masks, and recurrent retention intact. Exploration noise
+   (`log_noise`) stays inherited because noise is not learning. Removing noise only in the knockout arm would handicap
+   the control. With the same per-step RNG key, actions and state stay bit-identical when the reward signal changes. The
+   contract makes no claim across different RNG keys, because inherited noise uses the key.
 4. **Seeded randomness and held-out seeds:** every run takes an explicit seed. Training rotates or samples world seeds, and evaluation uses held-out seeds so evolution cannot memorize one map.
 5. **Capacity logging:** every generation logs active hidden slots (mean, max, and fraction of the population within 10% of `GROW_HIDDEN_MAX`) and active synapse count. The project sees capacity limits early.
 6. **GPU discipline:** run one local GPU job at a time, always under `timeout`.
