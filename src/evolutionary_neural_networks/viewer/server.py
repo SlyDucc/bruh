@@ -7,6 +7,10 @@ Endpoints:
     GET  /api/state?v=N         latest snapshot; 204 if the caller already has version N
     GET  /api/history?since=S   metrics rows with step > S
     POST /api/control           {"action": "pause" | "resume" | "step" | "reset" | "set", ...}
+    GET  /api/cell?x=&y=&z=     sandbox only: one cell and its reactions (404 otherwise)
+    GET  /api/agent_senses?slot=  sandbox only: one agent vision mask (404 otherwise)
+    GET  /api/scene             sandbox only: scene .npz bytes (404 otherwise)
+    POST /api/scene             sandbox only: load scene .npz bytes (404 otherwise)
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ STATIC_TYPES = {
     ".js": "text/javascript; charset=utf-8",
 }
 MAX_BODY = 4096
+MAX_SCENE_BODY = 8 * 1024 * 1024
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
@@ -107,10 +112,74 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         elif url.path == "/api/history":
             self._send_json(sim.history(_int_param(query, "since", -1)))
+        elif url.path == "/api/cell":
+            self._sandbox_cell(sim, query)
+        elif url.path == "/api/agent_senses":
+            self._sandbox_senses(sim, query)
+        elif url.path == "/api/scene":
+            self._sandbox_scene_get(sim)
         elif not url.path.startswith("/api/"):
             self._serve_static(url.path)
         else:
             self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+    def _sandbox_cell(self, sim, query) -> None:
+        if not hasattr(sim, "inspect_cell"):
+            self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+            return
+        try:
+            coords = [int(query[name][0]) for name in ("x", "y", "z")]
+        except (KeyError, ValueError, IndexError):
+            self._send_json({"error": "x, y, and z parameters are required"}, HTTPStatus.BAD_REQUEST)
+            return
+        try:
+            self._send_json(sim.inspect_cell(*coords))
+        except ValueError as e:
+            self._send_json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
+
+    def _sandbox_senses(self, sim, query) -> None:
+        if not hasattr(sim, "agent_senses"):
+            self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+            return
+        try:
+            self._send_json(sim.agent_senses(_int_param(query, "slot", 0)))
+        except ValueError as e:
+            self._send_json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
+
+    def _sandbox_scene_get(self, sim) -> None:
+        if not hasattr(sim, "export_scene_bytes"):
+            self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+            return
+        try:
+            self._send(HTTPStatus.OK, sim.export_scene_bytes(), "application/octet-stream")
+        except ValueError as e:
+            self._send_json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
+
+    def _sandbox_scene_post(self, sim) -> None:
+        if not hasattr(sim, "import_scene_bytes"):
+            self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if length < 0:
+            self._send_json({"error": "bad body length"}, HTTPStatus.BAD_REQUEST)
+            return
+        if length > MAX_SCENE_BODY:
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+            self._send_json({"error": "scene body too large"}, HTTPStatus.PAYLOAD_TOO_LARGE)
+            return
+        try:
+            sim.import_scene_bytes(self.rfile.read(length) if length else b"")
+            self._send_json(sim.status() if hasattr(sim, "status") else {"ok": True})
+        except ValueError as e:
+            self._send_json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
 
     def _serve_static(self, url_path: str) -> None:
         resolved = (STATIC_DIR / url_path.lstrip("/")).resolve()
@@ -122,6 +191,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802 - name from BaseHTTPRequestHandler
         if not self._host_ok():
+            return
+        if urlparse(self.path).path == "/api/scene":
+            self._sandbox_scene_post(self.server.sim)
             return
         if urlparse(self.path).path != "/api/control":
             self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
