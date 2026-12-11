@@ -120,6 +120,7 @@ def run_depth(chem, seeds: int, steps: int, grid: Config) -> dict:
     }
     foods: dict[str, list[np.ndarray]] = {name: [] for name in agents}
     chain_done = random_done = 0
+    link_counts: dict[str, int] = {}
     for seed in range(seeds):
         cells, spawn, meta = build_depth_task(grid, chem, seed)
         initial = np.asarray(cells.material)
@@ -132,6 +133,8 @@ def run_depth(chem, seeds: int, steps: int, grid: Config) -> dict:
                 parts = chain_parts(_rows(hist, min(300, steps)), initial, meta, chem)
                 if name == "chain":
                     chain_done += int(all(parts.values()))
+                    for link, seen in parts.items():
+                        link_counts[link] = link_counts.get(link, 0) + int(seen)
                 else:
                     random_done += int(all(parts.values()))
     means = {name: mean_food(np.stack(rows)) for name, rows in foods.items()}
@@ -141,6 +144,7 @@ def run_depth(chem, seeds: int, steps: int, grid: Config) -> dict:
         "wait_food": means["wait"],
         "chain_completion": chain_done / seeds,
         "random_completion": random_done / seeds,
+        "links": link_counts,
     }
     result["gate_b_pass"] = bool(
         means["chain"] > 0 and means["chain"] >= 1.5 * means["reactive"] and means["chain"] >= 1.5 * means["wait"]
@@ -193,6 +197,10 @@ def main(argv: list[str] | None = None) -> int:
         f"random {gate_depth['random_completion']:.1%}"
     )
     print(f"{a2_line} {_verdict(gate_depth['gate_a2_pass'])}")
+    links = gate_depth.get("links", {})
+    if links:
+        link_line = ", ".join(f"{name} {count}/{args.seeds}" for name, count in links.items())
+        print(f"  A2 links (chain): {link_line}")
     b_line = (
         f"Gate B depth food: chain {gate_depth['chain_food']:.1f}, reactive {gate_depth['reactive_food']:.1f}, "
         f"wait {gate_depth['wait_food']:.1f}"
@@ -215,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
             "pass": gate_depth["gate_a2_pass"],
             "chain_completion": gate_depth["chain_completion"],
             "random_completion": gate_depth["random_completion"],
+            "links": gate_depth.get("links", {}),
         },
         "gate_b": {
             "pass": gate_depth["gate_b_pass"],
