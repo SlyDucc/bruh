@@ -22,6 +22,9 @@ DOWN = 1
 ANY = 2
 SELF = 3
 DIRECTION_BY_NAME = {"up": UP, "down": DOWN, "any": ANY, "self": SELF}
+UNSUPPORTED_FALL = 0
+UNSUPPORTED_BREAK = 1
+UNSUPPORTED_BY_NAME: dict[str, int] = {"fall": UNSUPPORTED_FALL, "break": UNSUPPORTED_BREAK}
 
 
 class CatalogError(ValueError):

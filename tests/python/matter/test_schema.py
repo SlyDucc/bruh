@@ -11,7 +11,7 @@ from evolutionary_neural_networks.matter.chemistry import (
     rate_to_chance,
     speed_to_cells_per_tick,
 )
-from evolutionary_neural_networks.matter.schema import CatalogError
+from evolutionary_neural_networks.matter.schema import UNSUPPORTED_BREAK, UNSUPPORTED_FALL, CatalogError
 
 
 def write_catalog(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -207,3 +207,24 @@ def test_empty_tag_compiles_to_mask(tmp_path: Path) -> None:
     chem = compile_catalog(write_catalog(tmp_path, {"a.toml": text}))
     assert bool(chem.empty[0])
     assert not bool(chem.empty[1])
+
+
+def test_unsupported_field_defaults_to_fall_and_validates_break_into(tmp_path: Path) -> None:
+    """Omitted unsupported falls; break needs break_into; unknown values fail."""
+    chem = compile_catalog(write_catalog(tmp_path, {"a.toml": air() + material("rock")}))
+    assert chem.unsupported.shape == (2,)
+    assert int(chem.unsupported[0]) == UNSUPPORTED_FALL
+    assert int(chem.unsupported[chem.names.index("rock")]) == UNSUPPORTED_FALL
+    text = air() + material("wood", 'unsupported = "break"\nbreak_into = "ash"\n') + material("ash")
+    chem = compile_catalog(write_catalog(tmp_path, {"a.toml": text}))
+    assert int(chem.unsupported[chem.names.index("wood")]) == UNSUPPORTED_BREAK
+    compile_error(
+        tmp_path,
+        {"a.toml": air() + material("wood", 'unsupported = "break"\n')},
+        "a.toml",
+        "wood",
+        "unsupported",
+        "unsupported='break' requires break_into",
+    )
+    unknown = air() + material("wood", 'unsupported = "explode"\nbreak_into = "ash"\n') + material("ash")
+    compile_error(tmp_path, {"a.toml": unknown}, "a.toml", "wood", "unsupported", "explode")

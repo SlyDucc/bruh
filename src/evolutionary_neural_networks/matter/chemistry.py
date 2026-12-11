@@ -103,6 +103,7 @@ class Chemistry:
     hardness: jax.Array
     span: jax.Array
     break_into: jax.Array
+    unsupported: jax.Array
     start_temp: jax.Array
     conductivity: jax.Array
     heat_capacity: jax.Array
@@ -313,6 +314,7 @@ def _compile_catalog(
         hardness=floats(lambda m: m.hardness),
         span=jnp.asarray([m.span for m in materials], dtype=jnp.int32),
         break_into=jnp.asarray([into(m.break_into) for m in materials], dtype=jnp.int32),
+        unsupported=jnp.asarray([m.unsupported for m in materials], dtype=jnp.int8),
         start_temp=floats(lambda m: m.start_temp),
         conductivity=floats(lambda m: m.conductivity),
         heat_capacity=floats(lambda m: m.heat_capacity),
