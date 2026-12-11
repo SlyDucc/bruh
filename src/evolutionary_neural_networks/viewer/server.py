@@ -18,6 +18,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 STATIC_DIR = pathlib.Path(__file__).resolve().parents[1] / "web"  # the one frontend folder (ADR 0009)
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+}
 MAX_BODY = 4096
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
@@ -32,9 +37,10 @@ class ViewerServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], sim):
+    def __init__(self, address: tuple[str, int], sim, page: str = "viewer.html"):
         super().__init__(address, _Handler)
         self.sim = sim
+        self.page = page
         port = self.server_address[1]
         self.allowed_hosts = None
         if address[0] in LOOPBACK:
@@ -80,7 +86,7 @@ class _Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         sim = self.server.sim
         if url.path in ("/", "/index.html"):
-            self._send(HTTPStatus.OK, (STATIC_DIR / "viewer.html").read_bytes(), "text/html; charset=utf-8")
+            self._send(HTTPStatus.OK, (STATIC_DIR / self.server.page).read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/info":
             self._send_json(sim.info())
         elif url.path == "/api/status":
@@ -101,8 +107,18 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         elif url.path == "/api/history":
             self._send_json(sim.history(_int_param(query, "since", -1)))
+        elif not url.path.startswith("/api/"):
+            self._serve_static(url.path)
         else:
             self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+    def _serve_static(self, url_path: str) -> None:
+        resolved = (STATIC_DIR / url_path.lstrip("/")).resolve()
+        content_type = STATIC_TYPES.get(resolved.suffix)
+        if content_type is None or not resolved.is_relative_to(STATIC_DIR.resolve()) or not resolved.is_file():
+            self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+            return
+        self._send(HTTPStatus.OK, resolved.read_bytes(), content_type)
 
     def do_POST(self):  # noqa: N802 - name from BaseHTTPRequestHandler
         if not self._host_ok():
