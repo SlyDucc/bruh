@@ -19,6 +19,7 @@ MATTER_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter"
 PACKAGE = "evolutionary_neural_networks.matter"
 LAYER_BY_STEM = {
     "schema": 1,
+    "schema_base": 1,
     "schema_reactions": 1,
     "chemistry": 1,
     "cells": 2,
@@ -120,6 +121,36 @@ def test_no_module_imports_a_later_layer() -> None:
 def test_layer_one_modules_exist() -> None:
     """Layer 1 has the schema and chemistry modules from slice 1."""
     assert (MATTER_DIR / "schema.py").is_file()
+    assert (MATTER_DIR / "schema_base.py").is_file()
     assert (MATTER_DIR / "schema_reactions.py").is_file()
     assert (MATTER_DIR / "chemistry.py").is_file()
     assert (MATTER_DIR / "catalog").is_dir()
+
+
+def test_no_import_cycle_in_matter() -> None:
+    """The matter package import graph has no cycle (mail 110)."""
+    modules = sorted(MATTER_DIR.rglob("*.py"))
+    names = {dotted_name(path) for path in modules}
+    graph: dict[str, set[str]] = {}
+    for path in modules:
+        deps: set[str] = set()
+        for module in imports_of(path):
+            matches = [name for name in names if module == name or module.startswith(name + ".")]
+            if matches:
+                deps.add(max(matches, key=len))
+        graph[dotted_name(path)] = deps
+    state: dict[str, int] = {}
+
+    def visit(node: str, trail: list[str]) -> None:
+        state[node] = 1
+        for nxt in sorted(graph.get(node, set())):
+            if state.get(nxt) == 1:
+                cycle = trail[trail.index(nxt) :] + [nxt]
+                raise AssertionError(f"import cycle in matter: {' -> '.join(cycle)}")
+            if nxt not in state:
+                visit(nxt, trail + [nxt])
+        state[node] = 2
+
+    for node in sorted(graph):
+        if node not in state:
+            visit(node, [node])

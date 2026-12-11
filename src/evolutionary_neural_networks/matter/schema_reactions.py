@@ -1,16 +1,16 @@
 """Reaction and emit records for the material catalog (ADR 0012, section 2).
 
-The material record and the shared field helpers stay in `schema`.
-This module is layer 1 and imports those helpers from `schema`. It
-holds the emit rule and the contact reaction records and their TOML
-parsing. `schema` re-exports the record types, so imports from
-`schema` keep working.
+The emit rule and the contact reaction records and their TOML
+parsing live here. The shared constants and field helpers come from
+`schema_base`. This module is layer 1 and imports no other project
+module. `schema` imports this module and re-exports the record
+types, so imports from `schema` keep working.
 """
 
 from dataclasses import dataclass, field, fields
 from typing import Any
 
-from .schema import (
+from .schema_base import (
     ANY,
     DIRECTION_BY_NAME,
     DOWN,

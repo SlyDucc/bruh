@@ -20,10 +20,12 @@ multiplies it by `tick_s` to get degrees per tick.
 An emit rule is a `[[material.emit]]` table with `product`,
 `direction` (`up`, `down`, `any`, or `self`), `rate_per_s` (alias
 `rate`), `need` (a material name or absent for any), `temp_min`, and
-`temp_max`. This module uses only the standard library and, lazily,
-`schema_reactions` (also layer 1). The reaction and emit record types
-live in `schema_reactions`; this module re-exports them, so existing
-imports from `schema` keep working.
+`temp_max`. This module uses only the standard library plus
+`schema_base` and `schema_reactions` (also layer 1), imported at the
+top. The shared constants and field helpers live in `schema_base`.
+The reaction and emit record types live in `schema_reactions`; this
+module re-exports them, so existing imports from `schema` keep
+working.
 """
 
 from __future__ import annotations
@@ -32,24 +34,54 @@ import tomllib
 from collections import Counter
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import Any
 
-if TYPE_CHECKING:
-    from .schema_reactions import EmitRule, ReactionRecord
+from .schema_base import (
+    ANY,
+    DIRECTION_BY_NAME,
+    DOWN,
+    E_MAX,
+    GAS,
+    K_REACT,
+    LIQUID,
+    N_MAX,
+    POWDER,
+    SELF,
+    SOLID,
+    STATE_BY_NAME,
+    UP,
+    CatalogError,
+    _as_bool,
+    _as_float,
+    _as_int,
+    _fail,
+    _opt_float,
+    _opt_name,
+)
+from .schema_reactions import EmitRule, ReactionRecord, _parse_emit, _parse_reaction
 
-N_MAX = 256
-E_MAX = 3
-K_REACT = 2
-SOLID = 0
-POWDER = 1
-LIQUID = 2
-GAS = 3
-STATE_BY_NAME = {"solid": SOLID, "powder": POWDER, "liquid": LIQUID, "gas": GAS}
-UP = 0
-DOWN = 1
-ANY = 2
-SELF = 3
-DIRECTION_BY_NAME = {"up": UP, "down": DOWN, "any": ANY, "self": SELF}
+__all__ = [
+    "ANY",
+    "DIRECTION_BY_NAME",
+    "DOWN",
+    "E_MAX",
+    "GAS",
+    "K_REACT",
+    "LIQUID",
+    "N_MAX",
+    "POWDER",
+    "SELF",
+    "SOLID",
+    "STATE_BY_NAME",
+    "UP",
+    "Catalog",
+    "CatalogError",
+    "EmitRule",
+    "MaterialRecord",
+    "ReactionRecord",
+    "parse_catalog_files",
+    "resolve_catalog_files",
+]
 _INTO_FIELDS = ("break_into", "high_into", "low_into", "burn_into", "charged_into", "age_into")
 _FLOAT_FIELDS = (
     "mass",
@@ -65,15 +97,6 @@ _FLOAT_FIELDS = (
 )
 _INT_FIELDS = ("span", "burn_ticks", "max_age")
 _BOOL_FIELDS = ("conducts", "carryable")
-
-
-class CatalogError(ValueError):
-    """Raised when a catalog file fails schema validation."""
-
-
-def _fail(file: str, material: str, field_name: str, detail: str) -> NoReturn:
-    """Raise a CatalogError that names the file, material, and field."""
-    raise CatalogError(f"{file}: material '{material}': field '{field_name}': {detail}")
 
 
 @dataclass(frozen=True)
@@ -126,46 +149,6 @@ class Catalog:
 _MATERIAL_KEYS = {f.name for f in fields(MaterialRecord)} - {"source_file"}
 
 
-def _as_float(value: Any, file: str, material: str, field_name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        _fail(file, material, field_name, f"expected a number, got {value!r}")
-    return float(value)
-
-
-def _as_int(value: Any, file: str, material: str, field_name: str) -> int:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    _fail(file, material, field_name, f"expected an integer, got {value!r}")
-
-
-def _as_bool(value: Any, file: str, material: str, field_name: str) -> bool:
-    if not isinstance(value, bool):
-        _fail(file, material, field_name, f"expected true or false, got {value!r}")
-    return value
-
-
-def _opt_float(raw: dict[str, Any], key: str, file: str, material: str) -> float | None:
-    return None if raw.get(key) is None else _as_float(raw[key], file, material, key)
-
-
-def _opt_name(raw: dict[str, Any], key: str, file: str, material: str) -> str | None:
-    value = raw.get(key)
-    if value is None:
-        return None
-    if not isinstance(value, str) or not value:
-        _fail(file, material, key, f"expected a material name, got {value!r}")
-    return value
-
-
-def _req_name(raw: dict[str, Any], key: str, file: str, material: str) -> str:
-    value = _opt_name(raw, key, file, material)
-    if value is None:
-        _fail(file, material, key, "missing required field")
-    return value
-
-
 def _parse_color(value: Any, file: str, material: str) -> tuple[int, int, int]:
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         _fail(file, material, "color", f"expected 3 integers from 0 to 255, got {value!r}")
@@ -176,8 +159,6 @@ def _parse_color(value: Any, file: str, material: str) -> tuple[int, int, int]:
 
 
 def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
-    from .schema_reactions import _parse_emit
-
     material = raw.get("name") if isinstance(raw, dict) else None
     label = material if isinstance(material, str) and material else f"<material {index}>"
     if not isinstance(raw, dict):
@@ -303,8 +284,6 @@ def parse_catalog_files(paths: Any) -> Catalog:
     Each file may hold `[[material]]` and `[[reaction]]` tables. The
     plural keys `[[materials]]` and `[[reactions]]` are also accepted.
     """
-    from .schema_reactions import _parse_reaction
-
     materials: list[MaterialRecord] = []
     reactions: list[ReactionRecord] = []
     for path in paths:
@@ -326,19 +305,3 @@ def parse_catalog_files(paths: Any) -> Catalog:
     _check_references(catalog)
     _check_reaction_counts(catalog)
     return catalog
-
-
-def __getattr__(name: str) -> Any:
-    """Return a reaction or emit record re-exported from `schema_reactions`."""
-    if name in {"EmitRule", "ReactionRecord"}:
-        from . import schema_reactions
-
-        value = getattr(schema_reactions, name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    """List module attributes, including the lazy reaction re-exports."""
-    return sorted(set(globals()) | {"EmitRule", "ReactionRecord"})
