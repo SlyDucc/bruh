@@ -164,3 +164,104 @@ def test_ecosystem_wood_survives_support_pass(chem: Chemistry) -> None:
         ).sum()
     )
     assert fire_or_ash > 0
+
+
+def _centroid_y(cells: Cells, chem: Chemistry, name: str) -> float:
+    """Return the mean y of cells holding material `name`."""
+    ys = np.nonzero(np.asarray(cells.material) == chem.names.index(name))[1]
+    return float(ys.mean())
+
+
+def _coords_of(cells: Cells, chem: Chemistry, name: str) -> set:
+    """Return the set of (x, y, z) coordinates holding material `name`."""
+    coords = np.argwhere(np.asarray(cells.material) == chem.names.index(name))
+    return {tuple(int(v) for v in coord) for coord in coords}
+
+
+def test_wide_slab_falls_as_rigid_sequence(chem: Chemistry) -> None:
+    """A floating rock slab wider than span falls intact, 1 cell per support tick.
+
+    Contract (brief 243, mail 245): an unsupported fall-default solid
+    (rock, span 2, no break_into) drops straight down as a connected
+    shape on every support_pass run, keeps every cell (no breaking,
+    no shearing), and stops permanently once it rests on the floor
+    shell. The final support rate in step.py is an implementation
+    choice (mail 245 rate ladder), so this test pins descent per
+    support_pass run, not per scheduled tick.
+    """
+    placements = {(x, y, 5): "rock" for x in range(3, 9) for y in (6, 7)}
+    cells = _cells(chem, placements)
+    start = _coords_of(cells, chem, "rock")
+    assert len(start) == 12
+    # Six cells of air below the slab bottom (y=6) down to the floor shell (y=0).
+    expected_centroids = [5.5, 4.5, 3.5, 2.5, 1.5, 1.5, 1.5]
+    for tick, expected in enumerate(expected_centroids, start=1):
+        cells = _support(cells, chem)
+        assert _centroid_y(cells, chem, "rock") == expected, f"tick {tick}"
+        rested = {(x, y - min(tick, 5), z) for (x, y, z) in start}
+        assert _coords_of(cells, chem, "rock") == rested, f"tick {tick}: slab shape changed"
+
+
+def test_unsupported_solid_breaks_at_span(chem: Chemistry) -> None:
+    """Beyond span: break-default solids break, fall-default solids fall.
+
+    Wood (span 3, unsupported='break'): the cell at distance 4 from
+    the grounded pillar becomes ash; cells at distance 1..3 stay.
+    Rock (span 2, fall by default): the cell at distance 3 with air
+    below stays rock and drops 1 cell per support tick until it
+    rests on the floor shell, where it stays (no oscillation).
+    """
+    placements = _pillar(3, 4, "wood")
+    for x in (4, 5, 6, 7):
+        placements[(x, 3, 4)] = "wood"
+    cells = _support(_cells(chem, placements), chem)
+    for x in (4, 5, 6):
+        assert _mat(cells, chem, (x, 3, 4)) == "wood"
+    assert _mat(cells, chem, (7, 3, 4)) == "ash"
+
+    placements = _pillar(3, 4, "rock")
+    for x in (4, 5, 6):
+        placements[(x, 3, 4)] = "rock"
+    cells = _cells(chem, placements)
+    cells = _support(cells, chem)
+    assert _mat(cells, chem, (4, 3, 4)) == "rock" and _mat(cells, chem, (5, 3, 4)) == "rock"
+    assert _mat(cells, chem, (6, 3, 4)) == "air" and _mat(cells, chem, (6, 2, 4)) == "rock"
+    cells = _support(cells, chem)
+    assert _mat(cells, chem, (6, 2, 4)) == "air" and _mat(cells, chem, (6, 1, 4)) == "rock"
+    cells = _support(cells, chem)
+    assert _mat(cells, chem, (6, 1, 4)) == "rock" and _mat(cells, chem, (6, 3, 4)) == "air"
+
+
+def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
+    """A PC-off body beside a falling slab never changes the descent.
+
+    The body runs a GrowingBrain genome with predictive coding
+    ablated off (`pc_off`) and is rotated through all four facings.
+    support_pass is Layer 3 and never reads bodies or brains, so the
+    slab must descend exactly 1 cell per physics tick for every
+    facing. Pass rates are disabled here (one support run per tick)
+    because the shipped support rate is chosen by the mail 245
+    ladder; this pins descent per support run, invariant to facing.
+    """
+    from evolutionary_neural_networks.brains.growing import GrowingBrain, pc_off
+    from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+    from evolutionary_neural_networks.scenarios.sandbox_presets import matter_brain_config
+    from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
+
+    placements = {(x, y, 5): "rock" for x in range(3, 9) for y in (6, 7)}
+    cells = _cells(chem, placements)
+    brain = GrowingBrain(matter_brain_config())
+    carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
+    genomes = batched_params(pc_off(brain.init(jax.random.PRNGKey(1), carry, None)), 1)
+    cfg = WorldConfig(grid=Config(12, 10, 12), max_agents=1, physics_ticks=1, use_pass_rates=False)
+    sequences = []
+    for facing in range(4):
+        state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[2, 1, 5]]), cells=cells)
+        state = state.replace(bodies=state.bodies.replace(facing=jnp.asarray([facing], jnp.int32)))
+        centroids = []
+        for _step in range(3):
+            state, _metrics = step_world(state, genomes, chem, brain, cfg)
+            centroids.append(_centroid_y(state.cells, chem, "rock"))
+        sequences.append(centroids)
+    assert sequences[0] == [5.5, 4.5, 3.5]
+    assert all(sequence == sequences[0] for sequence in sequences[1:])
