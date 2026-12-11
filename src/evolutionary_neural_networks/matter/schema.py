@@ -20,28 +20,68 @@ multiplies it by `tick_s` to get degrees per tick.
 An emit rule is a `[[material.emit]]` table with `product`,
 `direction` (`up`, `down`, `any`, or `self`), `rate_per_s` (alias
 `rate`), `need` (a material name or absent for any), `temp_min`, and
-`temp_max`. This module uses only the standard library.
+`temp_max`. This module uses only the standard library plus
+`schema_base` and `schema_reactions` (also layer 1), imported at the
+top. The shared constants and field helpers live in `schema_base`.
+The reaction and emit record types live in `schema_reactions`; this
+module re-exports them, so existing imports from `schema` keep
+working.
 """
+
+from __future__ import annotations
 
 import tomllib
 from collections import Counter
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
-N_MAX = 256
-E_MAX = 3
-K_REACT = 2
-SOLID = 0
-POWDER = 1
-LIQUID = 2
-GAS = 3
-STATE_BY_NAME = {"solid": SOLID, "powder": POWDER, "liquid": LIQUID, "gas": GAS}
-UP = 0
-DOWN = 1
-ANY = 2
-SELF = 3
-DIRECTION_BY_NAME = {"up": UP, "down": DOWN, "any": ANY, "self": SELF}
+from .schema_base import (
+    ANY,
+    DIRECTION_BY_NAME,
+    DOWN,
+    E_MAX,
+    GAS,
+    K_REACT,
+    LIQUID,
+    N_MAX,
+    POWDER,
+    SELF,
+    SOLID,
+    STATE_BY_NAME,
+    UP,
+    CatalogError,
+    _as_bool,
+    _as_float,
+    _as_int,
+    _fail,
+    _opt_float,
+    _opt_name,
+)
+from .schema_reactions import EmitRule, ReactionRecord, _parse_emit, _parse_reaction
+
+__all__ = [
+    "ANY",
+    "DIRECTION_BY_NAME",
+    "DOWN",
+    "E_MAX",
+    "GAS",
+    "K_REACT",
+    "LIQUID",
+    "N_MAX",
+    "POWDER",
+    "SELF",
+    "SOLID",
+    "STATE_BY_NAME",
+    "UP",
+    "Catalog",
+    "CatalogError",
+    "EmitRule",
+    "MaterialRecord",
+    "ReactionRecord",
+    "parse_catalog_files",
+    "resolve_catalog_files",
+]
 _INTO_FIELDS = ("break_into", "high_into", "low_into", "burn_into", "charged_into", "age_into")
 _FLOAT_FIELDS = (
     "mass",
@@ -57,27 +97,6 @@ _FLOAT_FIELDS = (
 )
 _INT_FIELDS = ("span", "burn_ticks", "max_age")
 _BOOL_FIELDS = ("conducts", "carryable")
-
-
-class CatalogError(ValueError):
-    """Raised when a catalog file fails schema validation."""
-
-
-def _fail(file: str, material: str, field_name: str, detail: str) -> NoReturn:
-    """Raise a CatalogError that names the file, material, and field."""
-    raise CatalogError(f"{file}: material '{material}': field '{field_name}': {detail}")
-
-
-@dataclass(frozen=True)
-class EmitRule:
-    """One emit rule from a material record."""
-
-    product: str
-    direction: int = ANY
-    rate_per_s: float = 0.0
-    need: str | None = None
-    temp_min: float | None = None
-    temp_max: float | None = None
 
 
 @dataclass(frozen=True)
@@ -120,23 +139,6 @@ class MaterialRecord:
 
 
 @dataclass(frozen=True)
-class ReactionRecord:
-    """One contact reaction between two materials."""
-
-    a: str
-    b: str
-    prod_a: str
-    prod_b: str
-    rate_per_s: float
-    temp_min: float | None = None
-    temp_max: float | None = None
-    charged: bool | None = None
-    burning: bool | None = None
-    one_way: bool = False
-    source_file: str = field(default="", compare=False)
-
-
-@dataclass(frozen=True)
 class Catalog:
     """A parsed and validated catalog."""
 
@@ -145,48 +147,6 @@ class Catalog:
 
 
 _MATERIAL_KEYS = {f.name for f in fields(MaterialRecord)} - {"source_file"}
-_REACTION_KEYS = ({f.name for f in fields(ReactionRecord)} - {"source_file"}) | {"rate"}
-_EMIT_KEYS = {f.name for f in fields(EmitRule)} | {"rate", "chance_per_s"}
-
-
-def _as_float(value: Any, file: str, material: str, field_name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        _fail(file, material, field_name, f"expected a number, got {value!r}")
-    return float(value)
-
-
-def _as_int(value: Any, file: str, material: str, field_name: str) -> int:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    _fail(file, material, field_name, f"expected an integer, got {value!r}")
-
-
-def _as_bool(value: Any, file: str, material: str, field_name: str) -> bool:
-    if not isinstance(value, bool):
-        _fail(file, material, field_name, f"expected true or false, got {value!r}")
-    return value
-
-
-def _opt_float(raw: dict[str, Any], key: str, file: str, material: str) -> float | None:
-    return None if raw.get(key) is None else _as_float(raw[key], file, material, key)
-
-
-def _opt_name(raw: dict[str, Any], key: str, file: str, material: str) -> str | None:
-    value = raw.get(key)
-    if value is None:
-        return None
-    if not isinstance(value, str) or not value:
-        _fail(file, material, key, f"expected a material name, got {value!r}")
-    return value
-
-
-def _req_name(raw: dict[str, Any], key: str, file: str, material: str) -> str:
-    value = _opt_name(raw, key, file, material)
-    if value is None:
-        _fail(file, material, key, "missing required field")
-    return value
 
 
 def _parse_color(value: Any, file: str, material: str) -> tuple[int, int, int]:
@@ -196,46 +156,6 @@ def _parse_color(value: Any, file: str, material: str) -> tuple[int, int, int]:
     if any(not 0 <= part <= 255 for part in parts):
         _fail(file, material, "color", f"expected 3 integers from 0 to 255, got {value!r}")
     return (parts[0], parts[1], parts[2])
-
-
-def _parse_direction(value: Any, file: str, material: str) -> int:
-    if isinstance(value, str) and value.lower() in DIRECTION_BY_NAME:
-        return DIRECTION_BY_NAME[value.lower()]
-    if isinstance(value, int) and not isinstance(value, bool) and value in (UP, DOWN, ANY, SELF):
-        return value
-    _fail(file, material, "emit.direction", f"expected up, down, any, or self, got {value!r}")
-
-
-def _parse_emit_rule(raw: Any, file: str, material: str, index: int) -> EmitRule:
-    if not isinstance(raw, dict):
-        _fail(file, material, "emit", f"emit rule {index} must be a table, got {raw!r}")
-    for key in sorted(raw):
-        if key not in _EMIT_KEYS:
-            _fail(file, material, f"emit.{key}", "unknown field")
-    rate_key = next((k for k in ("rate_per_s", "rate", "chance_per_s") if k in raw), None)
-    if rate_key is None:
-        _fail(file, material, "emit.rate_per_s", "missing required field")
-    rate = _as_float(raw[rate_key], file, material, "emit.rate_per_s")
-    if rate < 0.0:
-        _fail(file, material, "emit.rate_per_s", f"rate must not be negative, got {rate}")
-    return EmitRule(
-        product=_req_name(raw, "product", file, material),
-        direction=_parse_direction(raw.get("direction", "any"), file, material),
-        rate_per_s=rate,
-        need=_opt_name(raw, "need", file, material),
-        temp_min=_opt_float(raw, "temp_min", file, material),
-        temp_max=_opt_float(raw, "temp_max", file, material),
-    )
-
-
-def _parse_emit(value: Any, file: str, material: str) -> tuple[EmitRule, ...]:
-    if value is None:
-        return ()
-    if not isinstance(value, list):
-        _fail(file, material, "emit", f"expected a list of emit rules, got {value!r}")
-    if len(value) > E_MAX:
-        _fail(file, material, "emit", f"at most E_MAX={E_MAX} emit rules per material, got {len(value)}")
-    return tuple(_parse_emit_rule(rule, file, material, i) for i, rule in enumerate(value))
 
 
 def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
@@ -288,35 +208,6 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
     for part in (floats, ints, bools, names, phases):
         data.update(part)
     return MaterialRecord(**data)
-
-
-def _parse_reaction(raw: Any, file: str, index: int) -> ReactionRecord:
-    if not isinstance(raw, dict):
-        _fail(file, "<reaction>", "reaction", f"reaction {index} must be a table, got {raw!r}")
-    label = raw.get("a") if isinstance(raw.get("a"), str) else "<reaction>"
-    for key in sorted(raw):
-        if key not in _REACTION_KEYS:
-            _fail(file, label, key, "unknown field")
-    rate_key = next((k for k in ("rate_per_s", "rate") if k in raw), None)
-    if rate_key is None:
-        _fail(file, label, "rate_per_s", "missing required field")
-    rate = _as_float(raw[rate_key], file, label, "rate_per_s")
-    if rate < 0.0:
-        _fail(file, label, "rate_per_s", f"rate must not be negative, got {rate}")
-    tri = {k: (None if raw.get(k) is None else _as_bool(raw[k], file, label, k)) for k in ("charged", "burning")}
-    data: dict[str, Any] = {
-        "a": _req_name(raw, "a", file, label),
-        "b": _req_name(raw, "b", file, label),
-        "prod_a": _req_name(raw, "prod_a", file, label),
-        "prod_b": _req_name(raw, "prod_b", file, label),
-        "rate_per_s": rate,
-        "temp_min": _opt_float(raw, "temp_min", file, label),
-        "temp_max": _opt_float(raw, "temp_max", file, label),
-        "one_way": _as_bool(raw.get("one_way", False), file, label, "one_way"),
-        "source_file": file,
-    }
-    data.update(tri)
-    return ReactionRecord(**data)
 
 
 def _check_names(catalog: Catalog) -> None:
