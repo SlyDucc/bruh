@@ -55,6 +55,10 @@ class BodyConfig:
     starve_damage: float = 4.0
     heal_rate: float = 0.5
     health_m_weight: float = 1.0
+    signal_channels: int = 0
+    allow_signal: bool = True
+    allow_hear: bool = True
+    hearing_radius: float = 12.0
 
 
 @flax.struct.dataclass
@@ -63,6 +67,12 @@ class Bodies:
 
     `facing` is in 0..3 (0 = +x, 1 = +z, 2 = -x, 3 = -z). Inventory
     arrays have shape `(A, C)` with `C = BodyConfig.inventory_size`.
+    `signal` holds the latest vocal vector per body with shape
+    `(A, max(1, K))`, where `K = BodyConfig.signal_channels`. It
+    defaults to `None` so hand-built bodies in existing code stay
+    valid without naming the field. `None` means no vocal store yet
+    and reads as zeros through `signal_array`. Code that builds a
+    world through layer 6 always materializes a real float32 array.
     """
 
     pos: jax.Array
@@ -77,6 +87,34 @@ class Bodies:
     inv_burn: jax.Array
     inv_has: jax.Array
     alive: jax.Array
+    signal: jax.Array | None = None
+
+
+def signal_width(cfg: BodyConfig) -> int:
+    """Return the stored vocal width `max(1, K)` for one body config."""
+    return max(1, int(cfg.signal_channels))
+
+
+def signal_array(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
+    """Return `bodies.signal` as an `(A, max(1, K))` float32 array.
+
+    A `None` store from a hand-built body reads as zeros, so legacy
+    call sites that never set the field keep working. A stored array
+    of a different width is truncated or zero-padded to the width
+    the config asks for, which keeps traces shaped by the config.
+    """
+    width = signal_width(cfg)
+    count = int(bodies.pos.shape[0])
+    stored = bodies.signal
+    if stored is None:
+        return jnp.zeros((count, width), dtype=jnp.float32)
+    present = int(stored.shape[1])
+    values = stored.astype(jnp.float32)
+    if present > width:
+        return values[:, :width]
+    if present < width:
+        return jnp.pad(values, ((0, 0), (0, width - present)))
+    return values
 
 
 def is_passable(material: jax.Array, chem: Chemistry) -> jax.Array:
