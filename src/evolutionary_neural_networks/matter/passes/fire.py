@@ -14,8 +14,12 @@ of the tick heat their 6 neighbors. A neighbor gains
 `burn_heat` is in degrees per second and `tick_s` is in seconds,
 so the product is degrees per tick. Fire stores 400 degrees per
 second, so at the default tick_s of 0.05 one burning fire cell
-adds 20 degrees to a neighbor in one tick. A burning cell does
-not heat itself by its own heat. Zero padding means a cell at the
+adds 20 degrees to a neighbor in one tick. A burning cell with
+positive `burn_heat` also heats itself by the same product,
+floored at its material `start_temp` and capped at
+`MAX_BURN_TEMP` (1000 degrees), so a fire cell stays at or above
+its 800 degree start temperature while it burns instead of being
+averaged cold by the heat pass. Zero padding means a cell at the
 border has no neighbor outside the grid.
 
 Second, a cell that is not burning, has `burn_ticks` above zero,
@@ -39,6 +43,8 @@ import jax.numpy as jnp
 
 from ..cells import Cells
 from ..chemistry import Chemistry
+
+MAX_BURN_TEMP = 1000.0
 
 # Shifted slices for the 6 neighbors of a `[x, y, z]` grid in a
 # zero-padded array. A padded cell outside the grid reads as no
@@ -68,7 +74,14 @@ def fire_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     material = cells.material
     burning_start = cells.burn > 0
     heat_out = jnp.where(burning_start, chem.burn_heat[material].astype(jnp.float32) * chem.tick_s, 0.0)
-    heated_temp = cells.temp.astype(jnp.float32) + _neighbor_sum(heat_out)
+    temp_with_nbrs = cells.temp.astype(jnp.float32) + _neighbor_sum(heat_out)
+    self_active = burning_start & (chem.burn_heat[material] > 0.0)
+    self_cap = jnp.maximum(chem.start_temp[material].astype(jnp.float32), jnp.float32(MAX_BURN_TEMP))
+    self_heated = jnp.minimum(
+        jnp.maximum(temp_with_nbrs + heat_out, chem.start_temp[material].astype(jnp.float32)),
+        self_cap,
+    )
+    heated_temp = jnp.where(self_active, self_heated, temp_with_nbrs)
 
     burning_neighbor = _neighbor_sum(burning_start.astype(jnp.float32)) > 0
     draws = jax.random.uniform(key, cells.material.shape)

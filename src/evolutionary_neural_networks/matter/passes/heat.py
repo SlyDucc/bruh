@@ -2,30 +2,31 @@
 
 This module is layer 3. It imports layers 1 and 2 only, and never
 another pass. It never names a material. Every rule reads only the
-`diffusivity`, `temp_high`, `high_into`, `temp_low`, and `low_into`
-arrays of the chemistry, plus the `tick_s`, `cell_size_m`,
-`heat_speedup`, `geo_temp`, and `sky_temp` scalars.
+`density`, `heat_capacity`, `diffusivity`, `temp_high`, `high_into`,
+`temp_low`, and `low_into` arrays of the chemistry, plus the
+`tick_s`, `cell_size_m`, `heat_speedup`, `geo_temp`, and `sky_temp`
+scalars.
 
-Diffusion is explicit and static. Work happens in float32 from the
-bfloat16 temperature field. Each cell takes a share of the
-temperature gap to each of its 6 neighbors. The share for one
-neighbor is the pair coefficient
-
-`clamp(0.5 * (diffusivity_i + diffusivity_j) * heat_speedup *
-tick_s / cell_size_m^2, 0, 1/6)`.
-
-`diffusivity` is in m^2/s, `tick_s` is in seconds, and
-`cell_size_m` is in meters, so the product before the clamp is
-dimensionless. The `heat_speedup` scalar is a dimensionless game
-speed (default 400000). Water has diffusivity about 1.4e-7 m^2/s,
-so at tick_s 0.05 and cell size 0.25 m the share is about 0.046.
-The clamp caps each pair share at 1/6, so the total share over
-6 neighbors stays below 1 and the explicit step stays stable
-even for materials with a large diffusivity, such as air.
-Neighbors come from shifted slices of edge-padded arrays. Edge
-padding copies the cell value at the border, so the temperature
-gap to a padded neighbor is zero and no heat crosses the side
-faces.
+Conduction is energy-conserving and explicit. Work happens in
+float32 from the bfloat16 temperature field. Each cell has a
+volumetric heat capacity `cap = density * heat_capacity` and an
+effective conductivity `k = diffusivity * cap`. That product
+equals the catalog conductivity for materials with positive
+density and heat capacity, and it stays zero when a probe sets
+`diffusivity` to zero. For each of the 6 neighbors, the pair
+conductivity is the harmonic mean `2 * k_i * k_j / (k_i + k_j)`,
+the dimensionless conductance is `g_raw = k_pair * heat_speedup *
+tick_s / cell_size_m^2`, and the symmetric cap is
+`g_eff = min(g_raw, 1/8 * min(cap_i, cap_j))`. A cell gains
+`share = g_eff / cap_i` of the temperature gap to that neighbor.
+The transferred energy `g_eff * (T_j - T_i)` is equal and opposite
+for both cells, so total `sum(cap * temp)` is conserved away from
+the boundary rows. The 1/8 cap keeps at least 25% of a cell heat
+over 6 neighbors and removes the old checkerboard wipeout, where
+air averaged a fire cell to its neighbors in one tick. Neighbors
+come from shifted slices of edge-padded arrays. Edge padding
+copies the cell value at the border, so the temperature gap to a
+padded neighbor is zero and no heat crosses the side faces.
 
 After diffusion, the bottom row `y = 0` is set to `geo_temp` and
 the top row `y = Y - 1` is set to `sky_temp`. The bottom row is
@@ -54,7 +55,7 @@ from ..chemistry import Chemistry
 
 # Shifted slice pairs for the 6 neighbors of a `[x, y, z]` grid in an
 # edge-padded array. Each pair reads the same neighbor cell from the
-# padded temperature array and from the padded diffusivity array.
+# padded temperature, conductivity, and heat-capacity arrays.
 _NEIGHBOR_SLICES = (
     (slice(2, None), slice(1, -1), slice(1, -1)),
     (slice(None, -2), slice(1, -1), slice(1, -1)),
@@ -64,9 +65,10 @@ _NEIGHBOR_SLICES = (
     (slice(1, -1), slice(1, -1), slice(None, -2)),
 )
 
-# Per-pair stability cap. Six neighbors at the cap give a total
-# share of 1, so no cell gives away more heat than it holds.
-_MAX_PAIR_SHARE = 1.0 / 6.0
+# Per-pair stability cap on the symmetric conductance. Six
+# neighbors at the cap move at most 3/4 of a cell heat, so every
+# cell keeps at least 25% of its temperature gap.
+_MAX_PAIR_SHARE = 0.125
 
 
 def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
@@ -79,17 +81,26 @@ def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     """
     del key, phase
     temp = cells.temp.astype(jnp.float32)
-    diffusivity = chem.diffusivity[cells.material].astype(jnp.float32)
+    cap = chem.density[cells.material].astype(jnp.float32) * chem.heat_capacity[cells.material].astype(jnp.float32)
+    conductivity = chem.diffusivity[cells.material].astype(jnp.float32) * cap
     # Dimensionless factor from the compile scalars. The scalars stay
     # as arrays here, so the pass also works under `jax.jit`.
     factor = chem.heat_speedup * chem.tick_s / (chem.cell_size_m**2)
     padded_temp = jnp.pad(temp, 1, mode="edge")
-    padded_diffusivity = jnp.pad(diffusivity, 1, mode="edge")
+    padded_conductivity = jnp.pad(conductivity, 1, mode="edge")
+    padded_cap = jnp.pad(cap, 1, mode="edge")
     delta = jnp.zeros_like(temp)
     for neighbor in _NEIGHBOR_SLICES:
         neighbor_temp = padded_temp[neighbor]
-        neighbor_diffusivity = padded_diffusivity[neighbor]
-        share = jnp.clip(0.5 * (diffusivity + neighbor_diffusivity) * factor, 0.0, _MAX_PAIR_SHARE)
+        neighbor_conductivity = padded_conductivity[neighbor]
+        neighbor_cap = padded_cap[neighbor]
+        k_sum = conductivity + neighbor_conductivity
+        k_pair = jnp.where(
+            k_sum > 0.0, 2.0 * conductivity * neighbor_conductivity / jnp.where(k_sum > 0.0, k_sum, 1.0), 0.0
+        )
+        g_raw = k_pair * factor
+        g_eff = jnp.minimum(g_raw, _MAX_PAIR_SHARE * jnp.minimum(cap, neighbor_cap))
+        share = jnp.where(cap > 0.0, g_eff / jnp.where(cap > 0.0, cap, 1.0), 0.0)
         delta = delta + share * (neighbor_temp - temp)
     new_temp = temp + delta
     new_temp = new_temp.at[:, 0, :].set(chem.geo_temp)
