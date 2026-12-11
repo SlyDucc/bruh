@@ -78,6 +78,9 @@ function setZ(z) {
 
 function draw() {
   if (!snap || !info) return;
+  const [sizeX, sizeY, sizeZ] = snap.shape;
+  els.side.style.setProperty("--canvas-aspect", String(sizeX / Math.max(1, sizeY)));
+  els.top.style.setProperty("--canvas-aspect", String(sizeX / Math.max(1, sizeZ)));
   const opts = { z: currentZ(), overlay: els.overlay.value || "none", selected, cssVar: css };
   drawSideView(els.side, snap, info, opts);
   drawTopView(els.top, snap, info, opts);
@@ -111,9 +114,13 @@ function renderStatus() {
 function renderOverlayScale() {
   const name = els.overlay.value;
   const layer = name && snap ? snap.overlays[name] : null;
-  if (!layer) { els.overlayScale.textContent = ""; return; }
+  if (!layer) {
+    els.overlayScale.textContent = "";
+    return;
+  }
+  const range = layer.range || layer;
   const unit = name === "temp" ? " °C" : "";
-  els.overlayScale.textContent = `${fmt(layer.lo, 2)}${unit} → ${fmt(layer.hi, 2)}${unit}`;
+  els.overlayScale.textContent = `${fmt(range.lo, 2)}${unit} → ${fmt(range.hi, 2)}${unit}`;
 }
 
 function agentAtCell(cell) {

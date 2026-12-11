@@ -60,6 +60,25 @@ def test_css_uses_only_token_colors() -> None:
     assert "var(--status-critical)" in css
 
 
+def test_canvas_size_selection_and_overlay_scale_mail135() -> None:
+    css = _read("matter/viewer.css")
+    assert "60vh" in css
+    assert "--canvas-aspect" in css
+    assert "margin-inline: auto" in css
+    canvas = _read("matter/canvas.js")
+    frame = re.search(r"function frameCell\(.*?\n\}", canvas, flags=re.DOTALL)
+    assert frame is not None
+    assert "strokeRect" in frame.group(0)
+    assert "fillRect" not in frame.group(0)
+    assert "overlaySnapshotT" in canvas
+    decode = _read("matter/decode.js")
+    assert "SPAN_FLOORS" in decode
+    assert "snapshotRange" in decode
+    main = _read("matter/main.js")
+    assert "--canvas-aspect" in main
+    assert "layer.range" in main
+
+
 def test_legacy_viewer_files_unmodified() -> None:
     repo = Path(__file__).resolve().parents[2]
     rel = [
