@@ -186,10 +186,14 @@ def _random_cells(chem: Chemistry) -> Cells:
 
 
 def test_conservation_over_eight_ticks(chem: Chemistry) -> None:
-    """Eight ticks through the step loop keep each material count exact."""
+    """Eight move ticks through the step loop keep each material count exact.
+
+    The move pass alone runs here, because the other default passes
+    change materials by design (phase changes, reactions, fire).
+    """
     cells = _random_cells(chem)
     before = np.bincount(np.array(cells.material).ravel(), minlength=len(chem.names))
-    out = run_ticks(cells, chem, jax.random.PRNGKey(0), 0, 8)
+    out = run_ticks(cells, chem, jax.random.PRNGKey(0), 0, 8, passes=(move_pass,))
     after = np.bincount(np.array(out.material).ravel(), minlength=len(chem.names))
     np.testing.assert_array_equal(after, before)
 
@@ -299,6 +303,7 @@ def test_temp_multiset_conserved_under_move(chem: Chemistry) -> None:
         np.testing.assert_array_equal(after_f, before_f)
 
 
+@pytest.mark.slow
 def test_jit_matches_eager(chem: Chemistry) -> None:
     """Jit of run_tick and run_ticks matches the eager result bit for bit."""
     cells = _random_field_cells(chem)
@@ -321,15 +326,16 @@ def test_rates_skip_off_ticks(chem: Chemistry) -> None:
     """
     cells = _random_field_cells(chem)
     key = jax.random.PRNGKey(0)
-    skipped = run_tick(cells, chem, key, 1, rates=(2,))
+    skipped = run_tick(cells, chem, key, 1, passes=(move_pass,), rates=(2,))
     for field in ("material", "temp", "charge", "burn", "age"):
         np.testing.assert_array_equal(np.array(getattr(skipped, field)), np.array(getattr(cells, field)))
-    ran = run_tick(cells, chem, key, 0, rates=(2,))
-    plain = run_tick(cells, chem, key, 0)
+    ran = run_tick(cells, chem, key, 0, passes=(move_pass,), rates=(2,))
+    plain = run_tick(cells, chem, key, 0, passes=(move_pass,))
     for field in ("material", "temp", "charge", "burn", "age"):
         np.testing.assert_array_equal(np.array(getattr(ran, field)), np.array(getattr(plain, field)))
 
 
+@pytest.mark.slow
 def test_move_fori_compile_time(chem: Chemistry) -> None:
     """A fori_loop over move_pass lowers fast and does not grow with ticks.
 
@@ -400,8 +406,8 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry) -> None:
         np.testing.assert_array_equal(np.array(from_corners(to_corners(probe, offset), offset)), np.array(probe))
     cells = _distinct_field_cells(chem)
     key = jax.random.PRNGKey(5)
-    eager = run_ticks(cells, chem, key, 0, 8)
-    jitted = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8))(cells, key)
+    eager = run_ticks(cells, chem, key, 0, 8, passes=(move_pass,))
+    jitted = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8, passes=(move_pass,)))(cells, key)
     assert np.any(np.array(eager.material) != np.array(cells.material))
     for field in ("material", "temp", "charge", "burn", "age"):
         before = np.sort(np.array(getattr(cells, field), dtype=np.float32).ravel())

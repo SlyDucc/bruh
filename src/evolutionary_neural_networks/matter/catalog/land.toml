@@ -65,3 +65,46 @@ conductivity = 0.8
 heat_capacity = 2000.0
 transparency = 0.1
 odor = 0.2
+
+[[material]]
+name = "brick"
+color = [165, 80, 60]
+tags = ["ground"]
+state = "solid"
+density = 2000.0
+mass = 31.3
+hardness = 60.0
+span = 2
+start_temp = 20.0
+conductivity = 1.0
+
+[[material]]
+name = "glass"
+color = [170, 220, 230]
+tags = ["ground"]
+state = "solid"
+density = 2500.0
+mass = 39.1
+hardness = 30.0
+span = 1
+start_temp = 20.0
+conductivity = 1.0
+transparency = 0.9
+
+[[reaction]]
+a = "clay"
+b = "fire"
+prod_a = "brick"
+prod_b = "fire"
+rate_per_s = 2.0
+temp_min = 500.0
+one_way = true
+
+[[reaction]]
+a = "sand"
+b = "fire"
+prod_a = "glass"
+prod_b = "fire"
+rate_per_s = 1.0
+temp_min = 700.0
+one_way = true

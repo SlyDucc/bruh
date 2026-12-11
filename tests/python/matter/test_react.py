@@ -1,0 +1,293 @@
+"""Tests for the react pass (ADR 0012, slice 3).
+
+Exact cases run one react pass at phase 0 on an 8x8x8 grid. Phase 0
+pairs cells along x, so the placements at (2, 3, 3) and (3, 3, 3)
+form one pair inside block (1, 1, 1). The first cell of the pair is
+the one at x = 2. Keys are fixed; each key was picked by an offline
+probe so that the chance draw for the pair fires. Both cells must
+meet the temperature limits, so the exact cases set both cell
+temperatures by hand. The heat pass that warms cells in a full tick
+comes in a later slice.
+"""
+
+import time
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.passes.move import move_pass
+from evolutionary_neural_networks.matter.passes.react import react_pass
+from evolutionary_neural_networks.matter.step import run_tick
+
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+KEY_FIRE = 13
+KEY_LISTED_OIL = 4
+KEY_TICK = 2
+
+
+@pytest.fixture(scope="module")
+def chem() -> Chemistry:
+    """Return the compiled shipped catalog."""
+    return compile_catalog(CATALOG_DIR)
+
+
+def _name_id(chem: Chemistry, name: str) -> int:
+    """Return the material id for a name in a compiled catalog."""
+    return chem.names.index(name)
+
+
+def _cells_with(
+    chem: Chemistry,
+    placements: dict[tuple[int, int, int], str],
+    temps: dict[tuple[int, int, int], float] | None = None,
+    ages: dict[tuple[int, int, int], tuple[int, int]] | None = None,
+) -> Cells:
+    """Return initial 8x8x8 cells with named materials, temps, and age and burn set."""
+    cells = initial_cells(Config(8, 8, 8), chem)
+    material = np.array(cells.material)
+    temp = np.array(cells.temp, dtype=np.float32)
+    age = np.zeros(material.shape, dtype=np.uint8)
+    burn = np.zeros(material.shape, dtype=np.uint8)
+    for coord, name in placements.items():
+        material[coord] = _name_id(chem, name)
+    for coord, value in (temps or {}).items():
+        temp[coord] = value
+    for coord, (age_value, burn_value) in (ages or {}).items():
+        age[coord] = age_value
+        burn[coord] = burn_value
+    return cells.replace(
+        material=jnp.asarray(material, dtype=jnp.uint8),
+        temp=jnp.asarray(temp, dtype=jnp.bfloat16),
+        age=jnp.asarray(age, dtype=jnp.uint8),
+        burn=jnp.asarray(burn, dtype=jnp.uint8),
+    )
+
+
+def _expected_material(chem: Chemistry, placements: dict[tuple[int, int, int], str]) -> np.ndarray:
+    """Return the expected material array: shell, air interior, placements."""
+    return np.array(_cells_with(chem, placements).material)
+
+
+def _pair_cells(first: str, second: str, temp: float = 800.0) -> dict[tuple[int, int, int], str]:
+    """Return the x pair at (2, 3, 3) and (3, 3, 3) with names in pair order."""
+    return {(2, 3, 3): first, (3, 3, 3): second}
+
+
+def _pair_temps(temp: float = 800.0) -> dict[tuple[int, int, int], float]:
+    """Return one temperature for both cells of the standard pair."""
+    return {(2, 3, 3): temp, (3, 3, 3): temp}
+
+
+def test_clay_and_fire_make_brick(chem: Chemistry) -> None:
+    """Clay with fire at 800 degrees becomes brick, and fire stays fire.
+
+    Only the clay cell changes material, so only its age and burn
+    reset. The fire cell keeps its age and burn. Temperature and
+    charge stay at their positions.
+    """
+    cells = _cells_with(
+        chem,
+        _pair_cells("clay", "fire"),
+        _pair_temps(),
+        ages={(2, 3, 3): (7, 5), (3, 3, 3): (9, 3), (5, 5, 5): (11, 2)},
+    )
+    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    expected = _expected_material(chem, _pair_cells("brick", "fire"))
+    np.testing.assert_array_equal(np.array(out.material), expected)
+    assert int(out.age[2, 3, 3]) == 0 and int(out.burn[2, 3, 3]) == 0
+    assert int(out.age[3, 3, 3]) == 9 and int(out.burn[3, 3, 3]) == 3
+    assert int(out.age[5, 5, 5]) == 11 and int(out.burn[5, 5, 5]) == 2
+    np.testing.assert_array_equal(np.array(out.temp), np.array(cells.temp))
+    np.testing.assert_array_equal(np.array(out.charge), np.array(cells.charge))
+
+
+def test_sand_and_fire_make_glass(chem: Chemistry) -> None:
+    """Sand with fire at 800 degrees becomes glass, and fire stays fire."""
+    cells = _cells_with(chem, _pair_cells("sand", "fire"), _pair_temps())
+    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    expected = _expected_material(chem, _pair_cells("glass", "fire"))
+    np.testing.assert_array_equal(np.array(out.material), expected)
+
+
+def test_clay_below_temp_min_stays_clay(chem: Chemistry) -> None:
+    """Clay below the minimum temperature does not react, even with hot fire.
+
+    Both cells must be in the temperature range. The clay cell at
+    100 degrees blocks the reaction although the fire cell is hot.
+    """
+    cells = _cells_with(
+        chem,
+        _pair_cells("clay", "fire"),
+        temps={(2, 3, 3): 100.0, (3, 3, 3): 800.0},
+        ages={(2, 3, 3): (7, 5)},
+    )
+    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    expected = _expected_material(chem, _pair_cells("clay", "fire"))
+    np.testing.assert_array_equal(np.array(out.material), expected)
+    assert int(out.age[2, 3, 3]) == 7 and int(out.burn[2, 3, 3]) == 5
+
+
+def test_one_way_reaction_does_not_fire_in_reverse(chem: Chemistry) -> None:
+    """Fire before clay in the pair does not make brick.
+
+    The clay and fire reaction is one-way, so the reversed pair
+    keeps both materials at the same temperatures and key.
+    """
+    cells = _cells_with(chem, _pair_cells("fire", "clay"), _pair_temps())
+    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    expected = _expected_material(chem, _pair_cells("fire", "clay"))
+    np.testing.assert_array_equal(np.array(out.material), expected)
+
+
+def test_two_way_reaction_fires_in_reverse(chem: Chemistry) -> None:
+    """Oil before fire reacts as the mirror of the listed fire and oil pair.
+
+    The listed pair is fire and oil, with products smoke and ash.
+    This reversed pair gives ash to the oil cell and smoke to the
+    fire cell, through the mirrored slot the compiler fills.
+    """
+    cells = _cells_with(chem, _pair_cells("oil", "fire"))
+    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    expected = _expected_material(chem, _pair_cells("ash", "smoke"))
+    np.testing.assert_array_equal(np.array(out.material), expected)
+
+
+def test_two_way_reaction_fires_as_listed(chem: Chemistry) -> None:
+    """Fire before oil gives smoke and ash, as the catalog lists."""
+    cells = _cells_with(chem, _pair_cells("fire", "oil"))
+    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_LISTED_OIL), 0)
+    expected = _expected_material(chem, _pair_cells("smoke", "ash"))
+    np.testing.assert_array_equal(np.array(out.material), expected)
+
+
+def test_same_key_is_deterministic(chem: Chemistry) -> None:
+    """The same key gives the same material, age, and burn arrays."""
+    cells = _cells_with(chem, _pair_cells("clay", "fire"), _pair_temps(), ages={(2, 3, 3): (7, 5)})
+    key = jax.random.PRNGKey(KEY_FIRE)
+    first = react_pass(cells, chem, key, 0)
+    second = react_pass(cells, chem, key, 0)
+    np.testing.assert_array_equal(np.array(first.material), np.array(second.material))
+    np.testing.assert_array_equal(np.array(first.age), np.array(second.age))
+    np.testing.assert_array_equal(np.array(first.burn), np.array(second.burn))
+
+
+def test_move_then_react_in_one_tick(chem: Chemistry) -> None:
+    """One tick through the step loop moves the fire, then reacts clay with fire.
+
+    The clay solid at (2, 2, 3) stays in place. The hot fire gas at
+    (3, 3, 3) swaps sideways to (2, 3, 3), and its temperature
+    moves with it, so it sits at 800 degrees next to the clay.
+    Phase 4 pairs the cells along y, and react changes the clay
+    cell to brick.
+    """
+    cells = _cells_with(
+        chem,
+        {(2, 2, 3): "clay", (3, 3, 3): "fire"},
+        temps={(2, 2, 3): 800.0, (3, 3, 3): 800.0},
+    )
+    out = run_tick(cells, chem, jax.random.PRNGKey(KEY_TICK), 4, passes=(move_pass, react_pass))
+    expected = _expected_material(chem, {(2, 2, 3): "brick", (2, 3, 3): "fire"})
+    np.testing.assert_array_equal(np.array(out.material), expected)
+
+
+def _shell_mask(size: int) -> np.ndarray:
+    """Return where a cubic grid of one size is on its outer shell."""
+    index = np.arange(size)
+    shell_x = (index == 0) | (index == size - 1)
+    mask = np.zeros((size, size, size), dtype=bool)
+    mask[shell_x, :, :] = True
+    mask[:, shell_x, :] = True
+    mask[:, :, shell_x] = True
+    return mask
+
+
+def test_bedrock_shell_survives_random_react_ticks(chem: Chemistry) -> None:
+    """Eight phases on a random grid keep the shell and valid material ids.
+
+    The interior holds a seeded random mix of reacting and plain
+    materials at random hot and cold temperatures. Each phase pairs
+    along a rotating axis with a rotating block offset.
+    """
+    cells = initial_cells(Config(8, 8, 8), chem)
+    material = np.array(cells.material)
+    temp = np.array(cells.temp, dtype=np.float32)
+    names = ("air", "clay", "sand", "fire", "water", "oil", "steam", "rock")
+    ids = np.array([_name_id(chem, name) for name in names], dtype=np.uint8)
+    rng = np.random.default_rng(7)
+    material[1:-1, 1:-1, 1:-1] = rng.choice(ids, size=(6, 6, 6))
+    temp[1:-1, 1:-1, 1:-1] = rng.uniform(0.0, 900.0, size=(6, 6, 6))
+    cells = cells.replace(
+        material=jnp.asarray(material, dtype=jnp.uint8),
+        temp=jnp.asarray(temp, dtype=jnp.bfloat16),
+    )
+    key = jax.random.PRNGKey(0)
+    for phase in range(8):
+        cells = react_pass(cells, chem, jax.random.fold_in(key, phase), phase)
+    result = np.array(cells.material)
+    shell = _shell_mask(8)
+    assert np.all(result[shell] == _name_id(chem, "bedrock"))
+    assert int(result.min()) >= 0 and int(result.max()) < len(chem.names)
+
+
+def test_jit_matches_eager_all_phases(chem: Chemistry) -> None:
+    """Jitted react matches eager react bit for bit at every phase 0 to 7.
+
+    The phases cover all three pairing axes and both block offset
+    parities. Eager calls take a Python int phase, while the jitted
+    call takes a traced int32 phase scalar.
+    """
+    cells = _cells_with(
+        chem,
+        _pair_cells("clay", "fire"),
+        _pair_temps(),
+        ages={(2, 3, 3): (7, 5), (3, 3, 3): (9, 3)},
+    )
+    jitted = jax.jit(lambda c, k, p: react_pass(c, chem, k, p))
+    for phase in range(8):
+        key = jax.random.fold_in(jax.random.PRNGKey(3), phase)
+        eager = react_pass(cells, chem, key, phase)
+        traced = jitted(cells, key, jnp.asarray(phase, jnp.int32))
+        for field in ("material", "temp", "charge", "burn", "age"):
+            np.testing.assert_array_equal(np.array(getattr(traced, field)), np.array(getattr(eager, field)))
+
+
+@pytest.mark.slow
+def test_react_fori_compile_time(chem: Chemistry) -> None:
+    """A fori_loop over react_pass lowers fast and does not grow with ticks.
+
+    Timing splits trace plus HLO lowering from the XLA backend
+    compile. Lowering the 2 tick graph must stay under 3 seconds,
+    and the full compile of the 16 tick graph must stay within
+    1.5 times the full compile of the 2 tick graph.
+    """
+    cells = initial_cells(Config(8, 8, 8), chem)
+    key = jax.random.PRNGKey(0)
+
+    def make_loop(n_ticks: int):
+        """Return a jitted fori_loop over react_pass for one tick count."""
+
+        def loop_fn(cells_in, key_in):
+            def body(index, carry):
+                return react_pass(carry, chem, key_in, index % 8)
+
+            return jax.lax.fori_loop(jnp.asarray(0, jnp.int32), jnp.asarray(n_ticks, jnp.int32), body, cells_in)
+
+        return loop_fn
+
+    def timings(n_ticks: int) -> tuple[float, float]:
+        """Return lowering seconds and total compile seconds for one tick count."""
+        started = time.perf_counter()
+        lowered = jax.jit(make_loop(n_ticks)).lower(cells, key)
+        lowered_at = time.perf_counter()
+        lowered.compile()
+        return lowered_at - started, time.perf_counter() - started
+
+    lower_two, total_two = timings(2)
+    _, total_sixteen = timings(16)
+    assert lower_two < 3.0
+    assert total_sixteen <= 1.5 * total_two
