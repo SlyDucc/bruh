@@ -325,11 +325,11 @@ def test_rates_skip_off_ticks(chem: Chemistry) -> None:
     """
     cells = _random_field_cells(chem)
     key = jax.random.PRNGKey(0)
-    skipped = run_tick(cells, chem, key, 1, rates=(2,))
+    skipped = run_tick(cells, chem, key, 1, passes=(move_pass,), rates=(2,))
     for field in ("material", "temp", "charge", "burn", "age"):
         np.testing.assert_array_equal(np.array(getattr(skipped, field)), np.array(getattr(cells, field)))
-    ran = run_tick(cells, chem, key, 0, rates=(2,))
-    plain = run_tick(cells, chem, key, 0)
+    ran = run_tick(cells, chem, key, 0, passes=(move_pass,), rates=(2,))
+    plain = run_tick(cells, chem, key, 0, passes=(move_pass,))
     for field in ("material", "temp", "charge", "burn", "age"):
         np.testing.assert_array_equal(np.array(getattr(ran, field)), np.array(getattr(plain, field)))
 
@@ -404,8 +404,8 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry) -> None:
         np.testing.assert_array_equal(np.array(from_corners(to_corners(probe, offset), offset)), np.array(probe))
     cells = _distinct_field_cells(chem)
     key = jax.random.PRNGKey(5)
-    eager = run_ticks(cells, chem, key, 0, 8)
-    jitted = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8))(cells, key)
+    eager = run_ticks(cells, chem, key, 0, 8, passes=(move_pass,))
+    jitted = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8, passes=(move_pass,)))(cells, key)
     assert np.any(np.array(eager.material) != np.array(cells.material))
     for field in ("material", "temp", "charge", "burn", "age"):
         before = np.sort(np.array(getattr(cells, field), dtype=np.float32).ravel())
