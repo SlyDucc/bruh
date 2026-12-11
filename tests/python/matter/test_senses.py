@@ -14,10 +14,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.senses import sense_all
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 CFG = BodyConfig()
@@ -407,3 +409,88 @@ def test_senses_names_no_material(chem: Chemistry) -> None:
     for name in chem.names:
         assert f'"{name}"' not in source
         assert f"'{name}'" not in source
+
+
+class _GenomeLogitBrain:
+    """A stub brain whose genome rows are the logits it emits."""
+
+    def initialize_carry(self, key, obs):
+        return jnp.zeros((), jnp.int32)
+
+    def apply(self, genome, carry, obs):
+        return BrainAction(logits=genome), carry
+
+
+def _turn_world(chem, edits):
+    """Return one agent at (8, 3, 8) facing +x, one physics tick, and turn genomes."""
+    brain = _GenomeLogitBrain()
+    cfg = WorldConfig(grid=Config(16, 10, 16), max_agents=1, physics_ticks=1, body=CFG)
+    state = init_world(
+        cfg,
+        chem,
+        brain,
+        jax.random.PRNGKey(0),
+        spawn_pos=np.asarray([(8, 3, 8)], dtype=np.int32),
+        cells=_lv_world(chem, edits),
+    )
+    logits = np.zeros(13, dtype=np.float32)
+    logits[0] = 1.0  # turn only; no move, aim, signal, or interact logits set
+    genomes = jnp.asarray(np.stack([logits]))
+    return cfg, brain, state, genomes
+
+
+def _sense_first(state, chem):
+    """Return the first body spatial sense as a numpy array."""
+    return np.asarray(sense_all(state.cells, state.bodies, chem, CFG)[0][0])
+
+
+def test_turn_reveals_cell_directly_behind(chem: Chemistry) -> None:
+    """Fruit behind hides, then two real turn steps bring it ahead into view."""
+    cfg, brain, state, genomes = _turn_world(chem, {(7, 3, 8): "fruit"})
+    behind = 4  # near (f, u, r) = (1, 4, 4), the touch cell behind the eye
+    before = _sense_first(state, chem)
+    for ch in (0, 1, 2, 3, 4, 6):
+        assert before[behind, ch] == 0.0
+    for _ in range(2):
+        state, _metrics = step_world(state, genomes, chem, brain, cfg)
+    assert np.array_equal(np.asarray(state.bodies.pos), np.asarray([[8, 3, 8]]))
+    assert int(state.bodies.facing[0]) == 2
+    after = _sense_first(state, chem)
+    fruit_red = float(chem.color[_mid(chem, "fruit"), 0]) / 255.0
+    assert float(after[NEAR_AHEAD, 0]) == pytest.approx(fruit_red, abs=1e-6)
+
+
+def test_turn_toward_side_behind_cell_reveals_it(chem: Chemistry) -> None:
+    """Fruit behind and to the side hides, then one turn toward it reveals it."""
+    cfg, brain, state, genomes = _turn_world(chem, {(7, 3, 9): "fruit"})
+    behind_side = 5  # near (f, u, r) = (1, 4, 5): one back and one right
+    ahead_side = 23  # near (f, u, r) = (3, 4, 5) after one +x to +z turn
+    before = _sense_first(state, chem)
+    for ch in (0, 1, 2, 3, 4, 6):
+        assert before[behind_side, ch] == 0.0
+    state, _metrics = step_world(state, genomes, chem, brain, cfg)
+    assert np.array_equal(np.asarray(state.bodies.pos), np.asarray([[8, 3, 8]]))
+    assert int(state.bodies.facing[0]) == 1
+    after = _sense_first(state, chem)
+    fruit_red = float(chem.color[_mid(chem, "fruit"), 0]) / 255.0
+    assert float(after[ahead_side, 0]) == pytest.approx(fruit_red, abs=1e-6)
+
+
+def test_turning_costs_only_life_cost(chem: Chemistry) -> None:
+    """Two turn-only steps charge life cost twice and no move cost.
+
+    Arithmetic: energy starts at CFG.initial_energy (100). Each step
+    charges CFG.life_cost (0.25) and nothing else, so two steps leave
+    100 - 2 * 0.25 = 99.5. A move cost would also charge
+    CFG.move_cost (0.35) per step and leave 98.8 instead.
+    """
+    cfg, brain, state, genomes = _turn_world(chem, {(7, 3, 8): "fruit"})
+    start = float(state.bodies.energy[0])
+    assert start == pytest.approx(CFG.initial_energy, abs=1e-6)
+    for _ in range(2):
+        state, _metrics = step_world(state, genomes, chem, brain, cfg)
+    assert np.array_equal(np.asarray(state.bodies.pos), np.asarray([[8, 3, 8]]))
+    expected = start - 2 * CFG.life_cost
+    assert float(state.bodies.energy[0]) == pytest.approx(expected, abs=1e-6)
+    with_move = start - 2 * (CFG.life_cost + CFG.move_cost)
+    assert float(state.bodies.energy[0]) != pytest.approx(with_move, abs=1e-6)
