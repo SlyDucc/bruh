@@ -1,0 +1,140 @@
+/* 3D physics sandbox dock styles. Colors and spacing come from
+   css/tokens.css custom properties only; this file adds layout.
+   Sandbox mode is two columns, [3D views | dock], with the aside
+   (selected cell, world summary, agents) wrapped full-width below
+   the 3D view. The dock is a sticky side column that scrolls on its
+   own so the 3D view stays in view. Non-sandbox rendering is unchanged.
+   The dock and aside are children of the OUTER .views (the unclosed
+   div in matter_viewer.html), so the wrap must be on that outer
+   container, not on main: inner .views takes row 1 beside the dock
+   and the aside (basis 100%) wraps to row 2. */
+body.sandbox-mode main {
+  flex-wrap: wrap; align-items: flex-start;
+  padding-inline: var(--space-3); gap: var(--space-3) var(--space-4);
+}
+
+body.sandbox-mode main > .views {
+  flex: 1 1 auto; min-width: 0; flex-direction: row; flex-wrap: wrap; align-items: flex-start;
+}
+
+body.sandbox-mode main > .views > .views { flex: 1 1 0; min-width: 0; order: 1; }
+body.sandbox-mode aside { order: 3; flex: 1 0 100%; width: 100%; min-width: 0; }
+body.sandbox-mode #panel3d {
+  flex: 1 1 auto; min-width: 0; width: 100%; padding-inline: var(--space-2);
+}
+
+/* Canvas fills the viewport below the header. view3d.js sizes the
+   backing store from the canvas rect on every render (ensureSize),
+   so a CSS height is enough; no JS change needed. The subtraction
+   covers the header token, main padding, and panel chrome. */
+body.sandbox-mode #view3d {
+  height: calc(100vh - var(--header-height) - var(--space-4) * 8);
+  height: calc(100dvh - var(--header-height) - var(--space-4) * 8);
+  min-height: 400px; max-height: none; aspect-ratio: auto;
+}
+
+#sandbox-dock {
+  order: 2; flex: 0 0 360px; width: 360px; min-width: 0; display: flex; flex-direction: column;
+  gap: var(--space-2); position: sticky; top: var(--space-4); align-self: flex-start;
+  max-height: calc(100vh - var(--space-4) * 2); max-height: calc(100dvh - var(--space-4) * 2);
+  overflow-y: auto; overscroll-behavior: contain; padding-right: var(--space-1);
+}
+
+#sandbox-dock[hidden] { display: none; }
+
+.sb-card {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-panel); padding: var(--space-2) var(--space-3);
+}
+
+.sb-card h2 {
+  margin: 0 0 var(--space-1); font-size: var(--text-sm); font-weight: var(--weight-heading);
+  color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+}
+
+.sb-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-1); font-size: var(--text-sm);
+}
+
+.sb-row:last-child { margin-bottom: 0; }
+
+.sb-tool[aria-pressed="true"] {
+  background: var(--accent); color: var(--on-accent); border-color: var(--accent);
+}
+
+.sb-plane-readout { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.sb-group {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-1); margin-bottom: var(--space-2);
+}
+
+.sb-group h3 {
+  grid-column: 1 / -1; margin: var(--space-1) 0 0; font-size: var(--text-sm);
+  font-weight: var(--weight-heading); color: var(--muted);
+}
+
+.sb-mat-row { position: relative; min-width: 0; font-size: var(--text-sm); }
+.sb-mat-row[hidden] { display: none; }
+
+.sb-mat-pick {
+  display: flex; align-items: center; gap: var(--space-1); width: 100%;
+  padding: var(--space-1) 3em var(--space-1) var(--space-2); text-align: left; white-space: nowrap;
+}
+
+.sb-mat-pick .sb-mat-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.sb-swatch {
+  display: inline-block; width: 0.9em; height: 0.9em; flex: 0 0 auto;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-control);
+}
+
+.sb-mat-pick[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.sb-eye {
+  position: absolute; top: 50%; right: var(--space-1); transform: translateY(-50%);
+  padding: 0 var(--space-1); font-size: var(--text-xs); line-height: 1.7;
+  opacity: 0; background: var(--surface);
+}
+
+.sb-mat-row:hover .sb-eye, .sb-mat-row:focus-within .sb-eye, .sb-eye.sb-eye-off { opacity: 1; }
+.sb-eye:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.sb-cut {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+  gap: var(--space-1) var(--space-2); margin-bottom: var(--space-1); font-size: var(--text-sm);
+}
+
+.sb-pass-row {
+  display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm);
+  margin-bottom: var(--space-1);
+}
+
+.sb-pass-row input[type="number"] { width: 6em; }
+
+.sb-inspect table {
+  width: 100%; border-collapse: collapse; font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-inspect th, .sb-inspect td {
+  padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line);
+  text-align: left; overflow-wrap: anywhere;
+}
+
+.sb-refs { margin-top: var(--space-2); font-size: var(--text-sm); }
+.sb-refs summary { cursor: pointer; color: var(--muted); font-weight: var(--weight-heading); }
+.sb-help li { margin-bottom: var(--space-1); }
+
+@media (max-width: 900px) {
+  body.sandbox-mode main { flex-wrap: wrap; }
+  body.sandbox-mode main > .views { flex-direction: column; flex-wrap: wrap; }
+
+  body.sandbox-mode main > .views > .views, body.sandbox-mode aside { width: 100%; min-width: 0; }
+
+  #sandbox-dock {
+    position: static; flex: 1 1 100%; width: 100%; max-height: none;
+    overflow-y: visible; padding-right: 0;
+  }
+}
