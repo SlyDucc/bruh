@@ -7,6 +7,7 @@ and the spread key makes a plant seed one face neighbor. Charge
 and fields cases use hand-computed values from the pass formulas.
 """
 
+import time
 from pathlib import Path
 
 import jax
@@ -24,10 +25,12 @@ from evolutionary_neural_networks.matter.passes.fields import (
     fields_pass,
 )
 from evolutionary_neural_networks.matter.passes.life import life_pass
+from evolutionary_neural_networks.matter.schema import ANY, DOWN, SELF, UP
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_GERMINATE = 42
 KEY_SPREAD = 225
+KEY_ANY_TIE = 30
 
 
 @pytest.fixture(scope="module")
@@ -64,6 +67,38 @@ def _with_charge(cells: Cells, updates: dict[tuple[int, int, int], int]) -> Cell
     for coord, value in updates.items():
         charge[coord] = value
     return cells.replace(charge=jnp.asarray(charge, dtype=jnp.int8))
+
+
+def _emit_chem(chem: Chemistry, rules: dict[str, tuple[str, int]]) -> Chemistry:
+    """Return the catalog with the given slot 0 emit rules at chance 1.
+
+    Each rule maps a source material name to the product material
+    name and a direction constant from `matter.schema`. The temp
+    range is open and no material is needed, so placement alone
+    decides whether a rule fires.
+    """
+    product = np.array(chem.emit_product)
+    direction = np.array(chem.emit_dir)
+    chance = np.array(chem.emit_chance)
+    need = np.array(chem.emit_need)
+    temp_lo = np.array(chem.emit_temp_lo)
+    temp_hi = np.array(chem.emit_temp_hi)
+    for source, (made, arrow) in rules.items():
+        row = _name_id(chem, source)
+        product[row, 0] = _name_id(chem, made)
+        direction[row, 0] = arrow
+        chance[row, 0] = 1.0
+        need[row, 0] = -1
+        temp_lo[row, 0] = -np.inf
+        temp_hi[row, 0] = np.inf
+    return chem.replace(
+        emit_product=jnp.asarray(product),
+        emit_dir=jnp.asarray(direction),
+        emit_chance=jnp.asarray(chance),
+        emit_need=jnp.asarray(need),
+        emit_temp_lo=jnp.asarray(temp_lo),
+        emit_temp_hi=jnp.asarray(temp_hi),
+    )
 
 
 def test_seed_germinates_with_water_neighbor(chem: Chemistry) -> None:
@@ -227,3 +262,71 @@ def test_fields_halved_tick_matches_after_same_seconds() -> None:
             cells = fields_pass(cells, half_chem, jax.random.PRNGKey(0), 0)
         results.append(float(cells.odor[2, 2, 2]))
     assert results[1] == pytest.approx(results[0], rel=0.03, abs=0.005)
+
+
+def test_life_jit_matches_eager_eight_ticks(chem: Chemistry) -> None:
+    """A jitted life pass matches the eager pass field by field over 8 ticks."""
+    cells = _cells_with(chem, 8, {(3, 3, 3): "seed", (4, 3, 3): "water", (2, 4, 2): "plant", (5, 5, 5): "plant"})
+    key = jax.random.PRNGKey(11)
+
+    def step(carry: Cells) -> Cells:
+        return life_pass(carry, chem, key, 0)
+
+    jitted = jax.jit(step)
+    eager_cells, jit_cells = cells, cells
+    for _ in range(8):
+        eager_cells = life_pass(eager_cells, chem, key, 0)
+        jit_cells = jitted(jit_cells)
+        for name in ("material", "age", "burn", "light"):
+            np.testing.assert_array_equal(np.array(getattr(eager_cells, name)), np.array(getattr(jit_cells, name)))
+
+
+def test_emit_up_beats_down_into_same_empty(chem: Chemistry) -> None:
+    """Rock below emitting up beats wood above emitting down into one air cell."""
+    tied = _emit_chem(chem, {"rock": ("seed", UP), "wood": ("plant", DOWN)})
+    cells = _cells_with(tied, 8, {(3, 2, 3): "rock", (3, 4, 3): "wood"})
+    out = life_pass(cells, tied, jax.random.PRNGKey(0), 0)
+    assert int(out.material[3, 3, 3]) == _name_id(chem, "seed")
+    assert int(out.age[3, 3, 3]) == 0
+
+
+def test_emit_any_plus_x_beats_minus_x(chem: Chemistry) -> None:
+    """Under key 30 the +x any batch wins over -x into one shared air cell."""
+    tied = _emit_chem(chem, {"rock": ("seed", ANY), "wood": ("plant", ANY)})
+    cells = _cells_with(tied, 8, {(2, 3, 3): "rock", (4, 3, 3): "wood"})
+    out = life_pass(cells, tied, jax.random.PRNGKey(KEY_ANY_TIE), 0)
+    assert int(out.material[3, 3, 3]) == _name_id(chem, "seed")
+
+
+def test_emit_self_runs_after_incoming_up(chem: Chemistry) -> None:
+    """An air cell with a self rule takes the incoming up write from below first."""
+    tied = _emit_chem(chem, {"air": ("seed", SELF), "rock": ("plant", UP)})
+    cells = _cells_with(tied, 8, {(3, 2, 3): "rock"})
+    out = life_pass(cells, tied, jax.random.PRNGKey(0), 0)
+    assert int(out.material[3, 3, 3]) == _name_id(chem, "plant")
+    assert int(out.material[3, 2, 3]) == _name_id(chem, "rock")
+
+
+def test_life_fori_loop_compile_time_flat(chem: Chemistry) -> None:
+    """The fori_loop life graph compiles in under 3 seconds and stays flat.
+
+    The tick count is a traced argument, so the compiled graph is
+    the same for 2 and 16 ticks. The 16 tick time must stay under
+    3.0 seconds and within 1.0 second of the 2 tick time.
+    """
+    cells = initial_cells(Config(8, 8, 8), chem)
+    key = jax.random.PRNGKey(0)
+
+    def run(n_ticks: int) -> Cells:
+        def body(_index: int, carry: Cells) -> Cells:
+            return life_pass(carry, chem, key, 0)
+
+        return jax.lax.fori_loop(0, n_ticks, body, cells)
+
+    times = {}
+    for n_ticks in (2, 16):
+        start = time.perf_counter()
+        jax.jit(run).lower(n_ticks).compile()
+        times[n_ticks] = time.perf_counter() - start
+    assert times[16] < 3.0
+    assert times[16] <= times[2] + 1.0
