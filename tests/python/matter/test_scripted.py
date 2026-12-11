@@ -133,6 +133,37 @@ def test_near_layout_aims_match_senses() -> None:
         assert logits[5] == pytest.approx(yaw, abs=0.01), index
 
 
+def test_far_seed_scores_ignore_underground_warm_soil() -> None:
+    """Underground (du == -1) far blocks never score, even when warm soil."""
+    warm_soil = (0.37, 0.29, 0.22)
+    for index in (0, 1, 2, 9, 19, 20):
+        cells = _cells27({index: (warm_soil, POWDER)})
+        assert float(_far_seed_scores(cells)[index]) == -1.0, index
+    body_level = _cells27({4: (warm_soil, POWDER)})
+    assert float(_far_seed_scores(body_level)[4]) > 0.15
+
+
+def test_place_scores_fire_on_diagonal_liquid_neighbor() -> None:
+    """A diagonally adjacent (26-neighbor) water cell makes the air cell plantable."""
+    cells = _cells27({19: (SOIL, POWDER), 20: (WATER, LIQUID)})
+    assert float(_place_scores(cells)[22]) > 0.5
+    dry = _cells27({19: (SOIL, POWDER)})
+    assert float(_place_scores(dry)[22]) < 0.0
+
+
+def test_chain_phase2_without_liquid_near_steers_toward_far_liquid() -> None:
+    """Phase 2 with no near liquid turns back toward far liquid, not away."""
+    agent = ChainAgent()
+    carry = agent.initialize_carry(jax.random.PRNGKey(0), None)
+    carry["phase"] = jnp.int32(2)
+    # Far block 4 (behind, body level) holds pooled water; near patch is all air.
+    obs = _obs({31: (WATER, 0.44)}, inv=True)
+    action, _carry = agent.apply(agent.default_params(), carry, obs)
+    logits = np.asarray(action.logits)
+    assert float(logits[0]) > 0.5
+    assert float(logits[1]) == pytest.approx(0.0, abs=0.01)
+
+
 def test_place_scores_fire_on_air_above_powder_next_to_liquid() -> None:
     """An air cell above soil with a 6-face water neighbor is plantable."""
     cells = _cells27({19: (SOIL, POWDER), 23: (WATER, LIQUID)})
@@ -144,12 +175,12 @@ def test_place_scores_fire_on_air_above_powder_next_to_liquid() -> None:
 def test_far_scores_pool_basin_and_seed_blocks() -> None:
     """Pooled far blocks score liquid and food despite diluted mean state."""
     basin_rgb = tuple(((18 * w + 9 * r) / 27.0) for w, r in zip(WATER, (130 / 255, 130 / 255, 135 / 255), strict=True))
-    cells = _cells27({5: (basin_rgb, 0.44), 6: (GOLD, 0.74)})
+    cells = _cells27({5: (basin_rgb, 0.44), 4: (GOLD, 0.74)})
     assert float(_far_liquid_scores(cells)[5]) > 0.22
-    assert float(_far_seed_scores(cells)[6]) > 0.15
+    assert float(_far_seed_scores(cells)[4]) > 0.15
     gold = jnp.asarray([[*GOLD]], dtype=jnp.float32)
-    assert float(_edible_scores(cells, gold, far=True)[6]) > 0.65
-    assert float(_edible_scores(cells, gold)[6]) < 0.0
+    assert float(_edible_scores(cells, gold, far=True)[4]) > 0.65
+    assert float(_edible_scores(cells, gold)[4]) < 0.0
 
 
 def test_chain_agent_advances_only_after_pick_dig_see_place() -> None:
