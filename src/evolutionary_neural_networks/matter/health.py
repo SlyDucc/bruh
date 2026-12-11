@@ -237,8 +237,19 @@ def detect_tick_cycles(
     condense = jnp.maximum(
         direct_condense, jnp.maximum(jnp.minimum(vapor_before - vapor_after, liquid_after - liquid_before), 0)
     )
-    ignitions = _sum(masks.combustible[prev] & (prev_burn == 0) & (next_burn > 0))
-    burnouts = _sum((prev_burn > 0) & (next_burn == 0) & masks.burn_product[nxt])
+    direct_ign = _sum(masks.combustible[prev] & (prev_burn == 0) & (next_burn > 0))
+    net_ign = jnp.maximum(
+        _sum(masks.combustible[nxt] & (next_burn > 0)) - _sum(masks.combustible[prev] & (prev_burn > 0)), 0
+    )
+    ignitions = jnp.maximum(direct_ign, net_ign)
+    direct_burnouts = _sum((prev_burn > 0) & (next_burn == 0) & masks.burn_product[nxt])
+    net_burnouts = jnp.maximum(
+        jnp.minimum(
+            _sum(prev_burn > 0) - _sum(next_burn > 0), _sum(masks.burn_product[nxt]) - _sum(masks.burn_product[prev])
+        ),
+        0,
+    )
+    burnouts = jnp.maximum(direct_burnouts, net_burnouts)
     seen = jnp.asarray(burnout_seen, dtype=jnp.bool_) | (burnouts > 0)
     growth = jnp.where(seen, _sum(~masks.edible[prev] & masks.edible[nxt]), jnp.zeros((), jnp.int32))
     deltas = CycleCounts(
