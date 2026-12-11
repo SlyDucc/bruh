@@ -127,20 +127,35 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=500)
     parser.add_argument("--pop", type=int, default=64)
+    parser.add_argument("--extra-genome", type=pathlib.Path, default=None)
+    parser.add_argument("--breach-width", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--bricks", type=int, default=4)
     args = parser.parse_args(argv)
     started = time.perf_counter()
     chem = compile_catalog(CATALOG_DIR)
     brick_id, water_id = chem.names.index("brick"), chem.names.index("water")
     genome3, loaded_cfg, _m = load_genome(ROOT / "experiments/results/stage3-run1/best_genome.npz")
     genome4, _c4, _m4 = load_genome(ROOT / "experiments/results/stage4-run1/best_genome.npz")
+    extra_label, extra_genome = None, None
+    if args.extra_genome is not None:
+        extra_genome, _ce, _me = load_genome(args.extra_genome)
+        extra_label = args.extra_genome.parent.name
     brain_cfg = {**matter_brain_config(), **(loaded_cfg or {})}
     brain = GrowingBrain(brain_cfg)
     h_max = int(brain_cfg["GROW_HIDDEN_MAX"])
     print("== Wiring rows h_max+7..h_max+12: output conns w0norm node ==")
-    for label, genome in (("stage3", genome3), ("stage4", genome4)):
+    wiring_genomes = [("stage3", genome3), ("stage4", genome4)]
+    if extra_genome is not None:
+        wiring_genomes.append((extra_label, extra_genome))
+    for label, genome in wiring_genomes:
         for name, conns, norm, node in _wiring(genome, h_max):
             print(f"{label} {name} conns={conns} w0norm={norm:.3f} node={node:.0f}")
-    built = [build_building_cells(GRID, chem, seed=EVAL_BASE + i, side=i % 4) for i in range(8)]
+    built = [
+        build_building_cells(
+            GRID, chem, seed=EVAL_BASE + i, side=i % 4, breach_width=args.breach_width, n_bricks=args.bricks
+        )
+        for i in range(8)
+    ]
     cells_list = [c for c, _s, _mm in built]
     spawns = np.concatenate([s for _c, s, _mm in built], axis=0)
     breach8 = jnp.stack([jnp.asarray(m2["breach_mask"]) for _c, _s, m2 in built])
@@ -174,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
             lambda x: x.reshape((args.pop, 1) + x.shape[1:]), random_population(brain, args.pop, 999)
         ),
     }
+    if extra_genome is not None:
+        pops[extra_label] = grouped1(extra_genome)
     print("== Link counts: pop allow " + " ".join(COUNTERS) + " max_inv ==")
     for allow in (True, False):
         cfg = _cfg(allow)
