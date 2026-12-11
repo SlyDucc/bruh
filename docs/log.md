@@ -174,3 +174,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added the unclipped `food_eaten` and per-agent `alive` step metrics in `matter/world.py`.
 - Added the genome save and load helper in `scenarios/genome_io.py` and the viewer `--genome` replay flag.
 - Added the Stage 1 foraging evolution script in `experiments/matter_evolve_stage1.py`.
+
+## 2026-12-11
+
+- Added the scripted baseline agents in `matter/scripted.py`, the Slice 8 task builders and evaluators in `scenarios/scripted_tasks.py`, and the gate runner in `experiments/matter_scripted_gates.py` (brief 151).
