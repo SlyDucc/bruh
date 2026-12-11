@@ -4,75 +4,56 @@
 import { decodeSnapshot, dequantize, materialAt, topAt } from "./decode.js";
 import { FACING_LABELS, drawSideView, drawTopView } from "./canvas.js";
 import { createView3D } from "./view3d.js";
+import { initSandbox } from "./sandbox_ui.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  status: $("status"), pause: $("pause"), step: $("step"), speed: $("speed"), spt: $("spt"),
-  seed: $("seed"), reset: $("reset"), theme: $("theme"), message: $("message"),
-  view3dCanvas: $("view3d"), fallback3d: $("fallback3d"), controls3d: $("controls3d"),
-  shell: $("show-shell"), cutY: $("cut-y"), cutYReadout: $("cut-y-readout"), cutZSlice: $("cut-z-slice"), reset3d: $("reset-3d"),
-  depth: $("depth"), depthReadout: $("depth-readout"), overlay: $("overlay"),
-  overlayScale: $("overlay-scale"), side: $("side"), top: $("top"),
-  cellInfo: $("cell-info"), agentInfo: $("agent-info"), world: $("world"), agents: $("agents"),
+  status: $("status"), pause: $("pause"), step: $("step"), speed: $("speed"), spt: $("spt"), seed: $("seed"),
+  reset: $("reset"), theme: $("theme"), message: $("message"), view3dCanvas: $("view3d"),
+  fallback3d: $("fallback3d"), controls3d: $("controls3d"), shell: $("show-shell"), cutY: $("cut-y"),
+  cutYReadout: $("cut-y-readout"), cutZSlice: $("cut-z-slice"), reset3d: $("reset-3d"), depth: $("depth"),
+  depthReadout: $("depth-readout"), overlay: $("overlay"), overlayScale: $("overlay-scale"), side: $("side"),
+  top: $("top"), cellInfo: $("cell-info"), agentInfo: $("agent-info"), world: $("world"), agents: $("agents"),
 };
 
-let info = null, snap = null, version = -1, status = null, view3d = null;
+let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null;
 let history = [], lastHistStep = -1, epoch = null;
 let selected = null; // {x, y, z} or null
 
-function css(name) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-}
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
-function fmt(x, digits = 2) {
-  return x === null || x === undefined || !Number.isFinite(Number(x)) ? "–" : Number(x).toFixed(digits);
-}
+function fmt(x, digits = 2) { return x === null || x === undefined || !Number.isFinite(Number(x)) ? "–" : Number(x).toFixed(digits); }
 
 function makeEl(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
+  const node = document.createElement(tag); if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
 }
 
 function addRow(parent, label, value) {
   parent.appendChild(makeEl("span", "", label));
-  const val = makeEl("b", "", value);
-  parent.appendChild(val);
-  return val;
+  const val = makeEl("b", "", value); parent.appendChild(val); return val;
 }
 
-function overlayNames() {
-  return info && info.overlays && info.overlays.length ? info.overlays : snap ? Object.keys(snap.overlays) : ["temp", "light", "odor", "sound"];
-}
+function overlayNames() { return info && info.overlays && info.overlays.length ? info.overlays : snap ? Object.keys(snap.overlays) : ["temp", "light", "odor", "sound"]; }
 
-function materialName(matId) {
-  const names = (info.palette && info.palette.names) || [];
-  return names[matId] !== undefined ? names[matId] : `material ${matId}`;
-}
+function materialName(matId) { const names = (info.palette && info.palette.names) || []; return names[matId] !== undefined ? names[matId] : `material ${matId}`; }
 
 function materialState(matId) {
-  const states = (info.palette && info.palette.states) || [];
-  const state = states[matId];
+  const states = (info.palette && info.palette.states) || [], state = states[matId];
   if (typeof state === "string") return state;
   if (typeof state === "number") return (info.state_names || [])[state] || `state ${state}`;
   return "–";
 }
 
-function carryName(agent) {
-  return agent.inv_has ? materialName(agent.inv_mat) : "none";
-}
+function carryName(agent) { return agent.inv_has ? materialName(agent.inv_mat) : "none"; }
 
-function currentZ() {
-  return Number(els.depth.value) || 0;
-}
+function currentZ() { return Number(els.depth.value) || 0; }
 
 function setZ(z) {
   if (!info) return;
-  const maxZ = info.shape[2] - 1;
-  const clamped = Math.min(maxZ, Math.max(0, z));
-  els.depth.value = String(clamped);
-  els.depthReadout.textContent = `z = ${clamped} / ${maxZ}`;
+  const maxZ = info.shape[2] - 1, clamped = Math.min(maxZ, Math.max(0, z));
+  els.depth.value = String(clamped); els.depthReadout.textContent = `z = ${clamped} / ${maxZ}`;
   draw();
 }
 
@@ -82,9 +63,7 @@ function draw() {
   els.side.style.setProperty("--canvas-aspect", String(sizeX / Math.max(1, sizeY)));
   els.top.style.setProperty("--canvas-aspect", String(sizeX / Math.max(1, sizeZ)));
   const opts = { z: currentZ(), overlay: els.overlay.value || "none", selected, cssVar: css };
-  drawSideView(els.side, snap, info, opts);
-  drawTopView(els.top, snap, info, opts);
-  draw3d();
+  drawSideView(els.side, snap, info, opts); drawTopView(els.top, snap, info, opts); draw3d();
 }
 
 // Mirrors the shared selection, overlay, and depth cutaway into the 3D
@@ -92,7 +71,10 @@ function draw() {
 function draw3d() {
   if (!view3d || !view3d.supported || !snap || !info) return;
   const cutZ = els.cutZSlice.checked ? currentZ() : info.shape[2] - 1;
-  view3d.update(snap, { showShell: els.shell.checked, cutY: Number(els.cutY.value), cutZ }, els.overlay.value || "none", selected);
+  const opts = { showShell: els.shell.checked, cutY: Number(els.cutY.value), cutZ };
+  if (sandbox) Object.assign(opts, { cutX: sandbox.state.cutX, cutY: sandbox.state.cutY, cutZ: sandbox.state.cutZ,
+    showShell: sandbox.state.showShell, hiddenMaterials: sandbox.state.hiddenMaterials });
+  view3d.update(snap, opts, els.overlay.value || "none", selected);
 }
 
 function renderStatus() {
@@ -120,10 +102,7 @@ function renderOverlayScale() {
   els.overlayScale.textContent = `${fmt(range.lo, 2)}${unit} → ${fmt(range.hi, 2)}${unit}`;
 }
 
-function agentAtCell(cell) {
-  if (!snap || !cell) return null;
-  return snap.agents.find((a) => a.x === cell.x && a.y === cell.y && a.z === cell.z) || null;
-}
+function agentAtCell(cell) { return snap && cell ? snap.agents.find((a) => a.x === cell.x && a.y === cell.y && a.z === cell.z) || null : null; }
 
 function renderCell() {
   els.cellInfo.replaceChildren();
@@ -235,9 +214,7 @@ async function post(body) {
   }
 }
 
-function togglePause() {
-  post({ action: status && status.paused ? "resume" : "pause" });
-}
+function togglePause() { post({ action: status && status.paused ? "resume" : "pause" }); }
 
 function postSpeed() {
   post({
@@ -249,10 +226,7 @@ function postSpeed() {
 
 function cellFromEvent(ev, canvas, sizeX, sizeY) {
   const rect = canvas.getBoundingClientRect();
-  const fx = (ev.clientX - rect.left) / rect.width;
-  const fy = (ev.clientY - rect.top) / rect.height;
-  const col = Math.floor(fx * sizeX);
-  const row = Math.floor(fy * sizeY);
+  const col = Math.floor((ev.clientX - rect.left) / rect.width * sizeX), row = Math.floor((ev.clientY - rect.top) / rect.height * sizeY);
   if (col < 0 || row < 0 || col >= sizeX || row >= sizeY) return null;
   return { col, row };
 }
@@ -314,6 +288,7 @@ function wireControls() {
   window.addEventListener("keydown", (ev) => {
     const tag = ev.target && ev.target.tagName;
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    if (sandbox) return; // sandbox input owns the keyboard in sandbox mode
     if (ev.key === " ") {
       if (tag === "BUTTON") return; // the focused button handles Space itself
       ev.preventDefault();
@@ -353,10 +328,7 @@ async function refreshStatus() {
   }
 }
 
-async function pollStatus() {
-  await refreshStatus();
-  setTimeout(pollStatus, 500);
-}
+async function pollStatus() { await refreshStatus(); setTimeout(pollStatus, 500); }
 
 async function pollState() {
   try {
@@ -388,6 +360,10 @@ async function init() {
   els.cutY.max = String(info.shape[1] - 1); els.cutY.value = els.cutY.max;
   els.cutYReadout.textContent = `y = ${els.cutY.value} / ${els.cutY.max}`;
   if (view3d.supported) view3d.setInfo(info);
+  if (info.sandbox && view3d.supported) {
+    sandbox = initSandbox({ info, view3d, post, getSnap: () => snap, getSelected: () => selected, getStatus: () => status,
+      isPaused: () => Boolean(status && status.paused), onSelect: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); }, requestDraw: draw });
+  }
   els.depth.max = String(info.shape[2] - 1);
   setZ(Math.floor(info.shape[2] / 2));
   els.overlay.appendChild(new Option("none", "none"));

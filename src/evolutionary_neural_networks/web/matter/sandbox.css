@@ -1,0 +1,156 @@
+/* 3D physics sandbox dock styles. Colors and spacing come from
+   css/tokens.css custom properties only; this file adds layout. */
+body.sandbox-mode main {
+  align-items: flex-start;
+}
+
+body.sandbox-mode #panel3d {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+#sandbox-dock {
+  flex: 1 1 340px;
+  min-width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+#sandbox-dock[hidden] {
+  display: none;
+}
+
+.sb-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: var(--space-3);
+}
+
+.sb-card h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-heading);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.sb-row:last-child {
+  margin-bottom: 0;
+}
+
+.sb-tool[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.sb-plane-readout {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sb-group h3 {
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-heading);
+  color: var(--muted);
+}
+
+.sb-mat-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  font-size: var(--text-sm);
+}
+
+.sb-mat-row[hidden] {
+  display: none;
+}
+
+.sb-mat-row .sb-mat-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sb-mat-row .sb-eye {
+  flex: 0 0 auto;
+}
+
+.sb-swatch {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  flex: 0 0 auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+}
+
+.sb-mat-pick[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sb-cut {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.sb-pass-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-1);
+}
+
+.sb-pass-row input[type="number"] {
+  width: 6em;
+}
+
+.sb-inspect table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-inspect th,
+.sb-inspect td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.sb-refs {
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.sb-refs summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: var(--weight-heading);
+}
+
+.sb-help li {
+  margin-bottom: var(--space-1);
+}
