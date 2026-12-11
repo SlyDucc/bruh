@@ -383,7 +383,10 @@ def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c:
             food_mask = west if food_side == 0 else east
             other_mask = east if food_side == 0 else west
             fruit_cols = np.any(material == fruit, axis=1)
-            assert int((fruit_cols & food_mask).sum()) == int((material == fruit).sum()) >= 8
+            # Columns vs columns: fruit stacks several cells per column, so
+            # comparing columns in-mask against total fruit cells would fail
+            # even with perfect placement (11 cols vs 35 cells at 16x10x16).
+            assert int((fruit_cols & food_mask).sum()) == int(fruit_cols.sum()) >= 8
             assert int((fruit_cols & other_mask).sum()) == 0
             passable = np.asarray(is_passable(cells.material, chem_c))
             assert all(bool(passable[tuple(pos)]) for pos in spawn)
@@ -424,9 +427,9 @@ def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass) -> None:
     assert found is not None, "comm world has no accessible glass face to dig"
     glass_cell, stand, facing = found
     _wcfg, bodies0 = _comm_bodies(chem_c, cells, spawn, meta)
-    pos = np.asarray(bodies0.pos)
+    pos = np.array(bodies0.pos)
     pos[0] = stand
-    facing_arr = np.asarray(bodies0.facing)
+    facing_arr = np.array(bodies0.facing)
     facing_arr[0] = facing
     bodies = bodies0.replace(
         pos=jnp.asarray(pos, dtype=jnp.int32),
@@ -465,15 +468,19 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, cfg2
             if not (1 <= nx <= shape[0] - 2 and 1 <= nz <= shape[2] - 2):
                 continue
             toward = (walk_x - x) * dx + (walk_z - z) * dz
-            if toward > 0 and not passable[nx, 1, nz]:
+            # Rock-ahead only: fruit columns inside the chamber are climbable
+            # furniture (brief 216 pins them y=1..5 near the glass); climbing
+            # one stays inside the chamber and proves nothing about the
+            # baffle. The claim under test is the rock wall climb.
+            if toward > 0 and int(material[nx, 1, nz]) == _mid(chem_c, "rock"):
                 score = abs(walk_x - x) + abs(walk_z - z)
                 if best is None or score < best[0]:
                     best = (score, (x, 1, z), facing)
     assert best is not None, "comm world has no chamber floor cell beside the baffle wall"
     _score, start, facing = best
-    pos = np.asarray(bodies0.pos)
+    pos = np.array(bodies0.pos)
     pos[1] = start
-    facing_arr = np.asarray(bodies0.facing)
+    facing_arr = np.array(bodies0.facing)
     facing_arr[1] = facing
     bodies = bodies0.replace(
         pos=jnp.asarray(pos, dtype=jnp.int32),
