@@ -111,3 +111,12 @@ Each stage opens only after its world physics gates pass.
 - **Held-out scores at generation `199`:** plastic `32.5`, no-place ablation `32.5` (`1.00x` food and survival), `learning_off` knockout `5.0`, `DamBuilder` `57.5` with verified building `0.88`, `RandomAgent` `0.0`. Placed count and verified building stayed `0.00` in every generation.
 - **Network growth:** active hidden neurons grew to `30.0` mean (`31` max of `64`, `0%` near cap), and active synapses grew to `68.6` mean.
 - **Verdict:** FAIL. The evolved agents forage directly and never discover the pickup, place, and seal chain. The scripted `DamBuilder` passes the building gate on the same held-out seeds. The task is solvable, but this warm start did not find building in `200` generations.
+
+### Stage 4 retry: width-1 curriculum (`experiments/results/stage4-run2/`)
+
+- **Setup:** `200` generations warm-started from the Stage 3 best genome. `64` solo agents, `500` steps on a `16 x 10 x 16` dam world with a one-cell breach, six bricks, and inventory size `4`. Runtime was `2762.8` seconds on one RTX 5070 Ti Laptop GPU.
+- **Held-out scores at generation `199`:** plastic `52.5`, no-place ablation `52.5` (`1.00x`), `learning_off` knockout `5.0`, `DamBuilder` `40.0` with verified building `0.63`, `RandomAgent` `12.5`.
+- Placed count and verified building stayed `0.00` in every generation. The width-2 run did not start, per the stop rule.
+- **Diagnosis:** the best genome has wired `pick_up` and `place` outputs. It attempts pickups but never succeeds. Its inventory stays empty in the probe. The scripted `DamBuilder` also gains no food from placing on width-1 worlds, although sealed worlds keep more garden cells wet.
+- **Network growth:** active hidden neurons grew to `36.8` mean (`39` max of `64`, `0%` near cap), and active synapses grew to `79.2` mean.
+- **Verdict:** FAIL. The one-cell curriculum run also never places. The full width-2 retry did not run.

@@ -12,7 +12,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
 from evolutionary_neural_networks.matter.scripted_build import DamBuilder, _breach_scores, _brick_scores
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -167,3 +167,56 @@ def test_dam_builder_phases() -> None:
     assert _interact_choice(action.logits) == 3
     _action, next_carry = agent.apply(None, seal_carry, _obs({}, fill=0.0))
     assert int(next_carry["phase"]) == 2
+
+
+def test_breach_width_and_brick_count(chem: Chemistry) -> None:
+    """Width 1 gives a one-cell breach; six bricks place six brick cells."""
+    brick = chem.names.index("brick")
+    for width, expected in ((1, 1), (2, 2)):
+        cells, _spawn, meta = build_building_cells(GRID, chem, seed=9300, side=0, breach_width=width, n_bricks=6)
+        material = np.array(cells.material)
+        assert int(meta["breach_mask"].sum()) == expected
+        assert int((material == brick).sum()) == 6
+        for x, z in np.argwhere(meta["breach_mask"]):
+            assert material[x, 3, z] == chem.names.index("air")
+            assert material[x, 2, z] == chem.names.index("rock")
+    with pytest.raises(ValueError, match="breach_width"):
+        build_building_cells(GRID, chem, seed=9300, side=0, breach_width=3)
+    with pytest.raises(ValueError, match="n_bricks"):
+        build_building_cells(GRID, chem, seed=9300, side=0, n_bricks=0)
+
+
+def test_single_breach_plug_keeps_water_out_of_pit(chem: Chemistry) -> None:
+    """One plugged width-1 breach cell stops all drainage over 500 ticks."""
+    cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=4)
+    brain = _NoopBrain()
+    water = chem.names.index("water")
+    brick = chem.names.index("brick")
+    states_list = []
+    pit_masks = []
+    for plugged in (True, False):
+        cells, spawn, meta = build_building_cells(GRID, chem, seed=9400, side=0, breach_width=1)
+        material = np.array(cells.material)
+        if plugged:
+            for x, z in np.argwhere(meta["breach_mask"]):
+                material[x, 3, z] = brick
+            cells = cells.replace(material=jnp.asarray(material, jnp.uint8))
+        states_list.append(init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells))
+        pit_masks.append(np.asarray(meta["pit_mask"]))
+    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
+
+    @jax.jit
+    def run(world_states):
+        def one(state):
+            return run_steps(state, jnp.zeros((1,), jnp.float32), chem, brain, cfg, 125, rate_start_tick=0)[0]
+
+        return jax.vmap(one)(world_states)
+
+    finals = run(states)
+    jax.block_until_ready(finals.cells.material)
+    counts = []
+    for i in range(2):
+        mat = np.asarray(finals.cells.material)[i]
+        counts.append(int(((mat[:, 1:4, :] == water) & pit_masks[i][:, None, :]).sum()))
+    assert counts[0] == 0
+    assert counts[1] > 0

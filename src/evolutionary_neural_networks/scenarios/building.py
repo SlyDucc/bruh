@@ -26,7 +26,7 @@ from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_gr
 __all__ = ["build_building_cells", "make_building_rollout"]
 
 
-def _layout(grid: Config, rng: np.random.Generator) -> dict:
+def _layout(grid: Config, rng: np.random.Generator, n_bricks: int = 4) -> dict:
     """Return canonical (side 0) layout landmarks for a square grid."""
     n = grid.size_x
     zc = n // 2
@@ -44,9 +44,9 @@ def _layout(grid: Config, rng: np.random.Generator) -> dict:
     near = [
         (x, z) for (x, z) in sorted(bed_set) if east - 3 <= x <= east - 1 and zb - 2 <= z <= zb + 3 and (x, z) != spawn
     ]
-    if len(near) < 4:
-        raise ValueError("garden too small to place four bricks near the breach")
-    bricks = [near[int(i)] for i in rng.permutation(len(near))[:4]]
+    if len(near) < n_bricks:
+        raise ValueError(f"garden too small to place {n_bricks} bricks near the breach")
+    bricks = [near[int(i)] for i in rng.permutation(len(near))[:n_bricks]]
     dry = [
         (x, z)
         for (x, z) in sorted(bed_set)
@@ -69,14 +69,14 @@ def _layout(grid: Config, rng: np.random.Generator) -> dict:
 
 
 def build_building_cells(
-    grid: Config, chem: Chemistry, seed: int, side: int | None = None
+    grid: Config, chem: Chemistry, seed: int, side: int | None = None, breach_width: int = 2, n_bricks: int = 4
 ) -> tuple[Cells, np.ndarray, dict]:
     """Build one rotated dam task world with a solo garden spawn.
 
     Canonical layout (`side = 0`): water reservoir west on a rock
     floor, rock spill and dry soil beds in the middle, a rock east
-    wall with a two-cell breach on a rock sill, and a deep air pit
-    beyond it. Four bricks and one dry seed sit on garden beds.
+    wall with a `breach_width`-cell breach on a rock sill, and a deep
+    air pit beyond it. `n_bricks` bricks and one dry seed sit on beds.
     Returns `(cells, spawn_pos, meta)` with `y = 3` breach, garden
     soil, and pit masks in `(X, Z)` form.
     """
@@ -90,7 +90,11 @@ def build_building_cells(
     side = int(side)
     if side not in (0, 1, 2, 3):
         raise ValueError(f"side must be 0, 1, 2, or 3, not {side}")
-    lay = _layout(grid, rng)
+    if breach_width not in (1, 2):
+        raise ValueError(f"breach_width must be 1 or 2, not {breach_width}")
+    if n_bricks < 1:
+        raise ValueError(f"n_bricks must be at least 1, not {n_bricks}")
+    lay = _layout(grid, rng, n_bricks)
     n, zc, east, zb = grid.size_x, lay["zc"], lay["east"], lay["zb"]
     res_z0, res_z1 = lay["res_z0"], lay["res_z1"]
     base = initial_cells(grid, chem)
@@ -110,14 +114,14 @@ def build_building_cells(
     material[1 : east + 1, 3:5, 2] = rock
     material[1 : east + 1, 3:5, n - 3] = rock
     material[east, 2:5, 2 : n - 2] = rock
-    material[east, 3, zb : zb + 2] = air
+    material[east, 3, zb : zb + breach_width] = air
     material[2:5, 3:5, res_z0 : res_z1 + 1] = material_id(chem, "water")
     for x, z in lay["bricks"]:
         material[x, 3, z] = material_id(chem, "brick")
     sx, sz = lay["seed_col"]
     material[sx, 3, sz] = material_id(chem, "seed")
     breach_mask = np.zeros((n, n), dtype=bool)
-    breach_mask[east, zb : zb + 2] = True
+    breach_mask[east, zb : zb + breach_width] = True
     garden_mask = np.zeros((n, n), dtype=bool)
     for x, z in lay["beds"]:
         garden_mask[x, z] = True
