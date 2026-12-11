@@ -1,8 +1,9 @@
-// Pure canvas rendering for the side and top views. Each draw call sizes the
-// canvas backing store to one pixel per cell; CSS scales it up with
-// image-rendering: pixelated, so cells stay crisp at any screen size.
+// Pure canvas rendering for the side and top views. Cell colors are built
+// at one pixel per cell and scaled up nearest-neighbor, while the canvas
+// backing store keeps SCALE pixels per cell so vector marks (the selection
+// outline, agent facing ticks) stay sub-cell instead of filling a cell.
 // Colors come from the server palette and from the --s0..--s7 design tokens.
-import { materialAt, overlayAt, topAt } from "./decode.js";
+import { materialAt, overlaySnapshotT, topAt } from "./decode.js";
 
 export const FACING_LABELS = ["+x", "+z", "-x", "-z"];
 
@@ -55,23 +56,40 @@ function slotColor(opts, slot) {
   return cssVar(opts, `--s${((slot % 8) + 8) % 8}`) || cssVar(opts, "--text");
 }
 
+const SCALE = 4;
+const BACKING_PX = 1 / SCALE; // one backing-store pixel, in cell units
+let scratch = null;
+
 function fitCanvas(canvas, width, height) {
-  if (canvas.width !== width) canvas.width = width;
-  if (canvas.height !== height) canvas.height = height;
+  const w = width * SCALE, h = height * SCALE;
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
   const ctx = canvas.getContext("2d");
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
   ctx.imageSmoothingEnabled = false;
   return ctx;
 }
 
-function overlayTint(opts, snap, name, x, y, z) {
-  if (!name || !snap.overlays[name]) return null;
-  return overlayColor(name, overlayAt(snap.overlays[name], x, y, z).t);
+function blitCells(ctx, img, width, height) {
+  if (!scratch) scratch = document.createElement("canvas");
+  scratch.width = width;
+  scratch.height = height;
+  scratch.getContext("2d").putImageData(img, 0, 0);
+  ctx.drawImage(scratch, 0, 0, width, height);
 }
 
+function overlayTint(opts, snap, name, x, y, z) {
+  if (!name || !snap.overlays[name]) return null;
+  return overlayColor(name, overlaySnapshotT(snap.overlays[name], x, y, z));
+}
+
+// Selection outline: one backing pixel wide and inset by half that width,
+// so the stroke stays inside the cell and the cell stays visible.
 function frameCell(ctx, x, y, color) {
+  const half = BACKING_PX / 2;
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x + 0.5, y + 0.5, 1, 1);
+  ctx.lineWidth = BACKING_PX;
+  ctx.strokeRect(x + half, y + half, 1 - 2 * half, 1 - 2 * half);
 }
 
 // Side view: x left to right, y bottom to top, at the given depth z.
@@ -94,7 +112,7 @@ export function drawSideView(canvas, snap, info, opts) {
       img.data[o + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
+  blitCells(ctx, img, sizeX, sizeY);
 
   // Agents on this slice: solid fill plus a facing mark. Agents one slice
   // away get a dashed outline only, so the slice stays readable.
@@ -104,7 +122,7 @@ export function drawSideView(canvas, snap, info, opts) {
     if (dz > 1 || agent.x < 0 || agent.y < 0 || agent.x >= sizeX || agent.y >= sizeY) continue;
     const cx = agent.x, cy = sizeY - 1 - agent.y;
     ctx.strokeStyle = slotColor(opts, agent.slot);
-    ctx.lineWidth = 1;
+    ctx.lineWidth = BACKING_PX;
     if (dz === 1) {
       ctx.setLineDash([0.4, 0.3]);
       ctx.strokeRect(cx + 0.5, cy + 0.5, 1, 1);
@@ -153,7 +171,7 @@ export function drawTopView(canvas, snap, info, opts) {
       img.data[o + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
+  blitCells(ctx, img, sizeX, sizeZ);
 
   // Hairline across the row of the active side-view slice.
   if (opts.z >= 0 && opts.z < sizeZ) {
@@ -169,7 +187,7 @@ export function drawTopView(canvas, snap, info, opts) {
     ctx.fillStyle = slotColor(opts, agent.slot);
     ctx.fillRect(cx, cy, 1, 1);
     ctx.strokeStyle = cssVar(opts, "--surface");
-    ctx.lineWidth = 1;
+    ctx.lineWidth = BACKING_PX;
     const ex = cx + 0.5 + [0.4, 0, -0.4, 0][agent.facing] || cx + 0.5;
     const ey = cy + 0.5 + [0, 0.4, 0, -0.4][agent.facing] || cy + 0.5;
     ctx.beginPath();

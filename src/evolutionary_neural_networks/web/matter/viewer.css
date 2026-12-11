@@ -119,8 +119,12 @@ main {
 }
 
 canvas.view {
+  --canvas-aspect: 1;
   display: block;
-  width: 100%;
+  margin-inline: auto;
+  width: min(100%, calc(60vh * var(--canvas-aspect)));
+  max-width: 100%;
+  max-height: 60vh;
   height: auto;
   background: var(--surface-subtle);
   border: 1px solid var(--line);

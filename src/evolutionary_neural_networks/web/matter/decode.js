@@ -31,16 +31,49 @@ function normalizeAgents(raw) {
   }));
 }
 
+// Smallest span a snapshot overlay range may have, in overlay units. The
+// floor stops a uniform snapshot (all cells equal) from dividing by zero and
+// from amplifying quantization noise into full-scale tint.
+export const SPAN_FLOORS = { temp: 1.0, light: 0.05, odor: 0.05, sound: 0.05 };
+
+// The dequantized range of one snapshot layer, widened to the span floor
+// around its midpoint when the snapshot span is smaller than the floor.
+// Falls back to the payload lo/hi when either is not finite or data is empty.
+export function snapshotRange(name, lo, hi, data) {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || !data || data.length === 0) {
+    return { lo, hi };
+  }
+  let qMin = 255, qMax = 0;
+  for (let i = 0; i < data.length; i++) {
+    const q = data[i];
+    if (q < qMin) qMin = q;
+    if (q > qMax) qMax = q;
+  }
+  const vMin = lo + (qMin / 255) * (hi - lo);
+  const vMax = lo + (qMax / 255) * (hi - lo);
+  let rLo = Math.min(vMin, vMax);
+  let rHi = Math.max(vMin, vMax);
+  const floor = SPAN_FLOORS[name] !== undefined ? SPAN_FLOORS[name] : 0.05;
+  if (rHi - rLo < floor) {
+    const mid = (rLo + rHi) / 2;
+    rLo = mid - floor / 2;
+    rHi = mid + floor / 2;
+  }
+  return { lo: rLo, hi: rHi };
+}
+
 export function decodeSnapshot(raw) {
   const shape = raw.shape || [0, 0, 0];
   const overlays = {};
   for (const [name, layer] of Object.entries(raw.overlays || {})) {
+    const data = decodeBase64Bytes(layer.data || "");
     overlays[name] = {
       lo: layer.lo,
       hi: layer.hi,
+      range: snapshotRange(name, layer.lo, layer.hi, data),
       shape: layer.shape,
       worldShape: shape,
-      data: decodeBase64Bytes(layer.data || ""),
+      data,
     };
   }
   return {
@@ -75,6 +108,19 @@ export function overlayAt(overlay, x, y, z) {
 
 export function dequantize(overlay, x, y, z) {
   return overlayAt(overlay, x, y, z).value;
+}
+
+// Normalized 0..1 position of a cell within the snapshot range computed at
+// decode time, so a narrow snapshot (for example a 20 C world on a broad
+// 0..1000 C payload scale) still spans the full tint ramp. Falls back to
+// the payload-normalized t when no snapshot range is present.
+export function overlaySnapshotT(overlay, x, y, z) {
+  const at = overlayAt(overlay, x, y, z);
+  const range = overlay.range;
+  if (!range || !Number.isFinite(range.lo) || !Number.isFinite(range.hi)) return at.t;
+  const span = range.hi - range.lo;
+  if (!(span > 0) || !Number.isFinite(at.value)) return at.t;
+  return Math.min(1, Math.max(0, (at.value - range.lo) / span));
 }
 
 export function materialAt(snap, x, y, z) {
