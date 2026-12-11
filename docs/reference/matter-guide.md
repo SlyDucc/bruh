@@ -61,7 +61,7 @@ Only world construction looks materials up by name.
 
 ## How one tick runs
 
-`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 8, 2, 2, 2, 2, 8, 2)`. Callers opt in to that schedule. The default `rates=None` runs every pass on every tick. A rate over 1 runs a pass only on ticks that divide by the rate. One shared block phase `tick % 8` reaches every pass in a tick.
+`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2)`. Callers opt in to that schedule. The default `rates=None` runs every pass on every tick. A rate over 1 runs a pass only on ticks that divide by the rate. One shared block phase `tick % 8` reaches every pass in a tick.
 
 Each pass reads the phase and splits the same block grid differently.
 
@@ -79,9 +79,17 @@ Passes in step order:
    Denser movable cells drop, powders and liquids slide diagonally down.
    Liquids and gases also swap sideways by spread chance.
 
-2. Support, rate 8 (`passes/support.py:support_pass`).
-   Unsupported interior solids break when support distance exceeds `span`.
+2. Support, rate 1 (`passes/support.py:support_pass`).
+   The pass runs on every move tick and recomputes support distance each tick.
+   A break solid breaks when support distance exceeds `span`.
    A broken cell takes `break_into` and resets age and burn.
+   A fall solid drops one cell per move tick and keeps its material.
+   Stacked fall cells in one column drop together, so no gaps form.
+   Material, temp, charge, burn, and age travel with the falling cell.
+   A block on flowing sand follows the sand down with no lag.
+   A fall pushes aside lighter gas or liquid under it as it drops.
+   It stops on a solid, a powder, the floor, or a denser fluid under it.
+   A landed block becomes supported on the next tick and stays put.
 
 3. React, rate 2 (`passes/react.py:react_pass`).
    Paired neighbor cells test catalog contact reactions.
@@ -142,11 +150,23 @@ Support properties:
 
 - `span` sets the support distance a solid tolerates (`passes/support.py:support_pass`).
 
-- `break_into` names the product after an unsupported solid breaks.
+- `unsupported` is `fall` or `break` and picks the unsupported action.
+
+- `break` needs a `break_into` product, and the schema rejects `break` without one.
+
+- `wood`, `brick`, and `glass` set `unsupported` to `break`.
+
+- `rock`, `metal`, `ice`, `plant`, `fruit`, `bedrock`, and `chargedmetal` take the default `fall`.
+
+- Fall solids need no `break_into` product.
+
+- `break_into` names the product after an unsupported break solid breaks.
 
 - `brick` breaks into `clay`, `glass` into `sand`, and `wood` into `ash`.
 
-- `rock` and `bedrock` set no `break_into` product.
+- A fall drops through gas or liquid only when the cell under it is lighter.
+  `rock` sinks through `water`.
+  `ice` falls through `air` and floats on `water`.
 
 - Powder cells and shell solids count as ground at distance zero.
 
@@ -236,7 +256,7 @@ A `fire` and `water` reaction turns both cells into `steam`. Exact thresholds ac
 
 Fire cycles burn fuels into `ash` and `smoke`. `plant`, `fruit`, `seed`, and `wood` burn into `ash`. `oil` and `fire` burn into `smoke`. `ash` and `water` react into `mud` plus `water`. `clay` fires into `brick` at 500 degrees and over. `sand` fires into `glass` at 700 degrees and over.
 
-Unsupported `brick` breaks back to `clay`. Unsupported `glass` breaks back to `sand`.
+Unsupported `brick` breaks back to `clay`. Unsupported `glass` breaks back to `sand`. Unsupported `wood` breaks back to `ash`. Unsupported fall solids such as `rock` and `ice` drop intact instead.
 
 Life cycles run through emit rules and aging. `soil` emits `seed` upward near `water` between 10 and 35 degrees. `seed` emits `plant` into self near `water` between 5 and 40 degrees. `mud` emits `plant` upward between 10 and 35 degrees. `plant` emits `seed` to a random face neighbor in that range. `plant` ages into `fruit`, `fruit` ages into `rot`, and `rot` ages into `soil`.
 
@@ -353,7 +373,9 @@ Successful moves add passive move sound 0.3.
 Move cost charges 0.35 only on an actual cell change.
 Eat, pickup, and place charge no `action_cost` on `main`.
 
-Buried bodies nudge up or take crush damage (`bodies.py:resolve_burial`).
+A falling solid can land on a body (`bodies.py:resolve_burial`).
+A free passable cell over the body nudges the body up onto the solid with no damage.
+A blocked cell over the body applies `crush_damage` to the body.
 Contact, heat, cold, and starvation harm bodies after physics.
 Healing runs only with zero harm and high energy.
 

@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import pytest
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.schema import GAS, LIQUID, POWDER, SOLID
+from evolutionary_neural_networks.matter.schema import GAS, LIQUID, POWDER, SOLID, UNSUPPORTED_BREAK, UNSUPPORTED_FALL
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EXPECTED_NAMES = (
@@ -205,3 +205,14 @@ def test_shipped_catalog_mirror_ok() -> None:
     assert not bool(chem.mirror_ok[idx(chem, "bedrock"), idx(chem, "rock")].any())
     # Only the two mirrored reverse slots of the shipped two-way reactions.
     assert int(chem.mirror_ok.sum()) == 2
+
+
+def test_shipped_catalog_unsupported_policies() -> None:
+    """Wood, brick, and glass break; the other named solids fall intact."""
+    chem = compile_catalog(CATALOG_DIR)
+    assert chem.unsupported.shape == (len(chem.names),)
+    assert chem.unsupported.dtype == jnp.int8
+    for name in ("wood", "brick", "glass"):
+        assert int(chem.unsupported[idx(chem, name)]) == UNSUPPORTED_BREAK, name
+    for name in ("rock", "metal", "chargedmetal", "ice", "plant", "fruit", "bedrock"):
+        assert int(chem.unsupported[idx(chem, name)]) == UNSUPPORTED_FALL, name

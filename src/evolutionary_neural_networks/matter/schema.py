@@ -49,6 +49,9 @@ from .schema_base import (
     SELF,
     SOLID,
     STATE_BY_NAME,
+    UNSUPPORTED_BREAK,
+    UNSUPPORTED_BY_NAME,
+    UNSUPPORTED_FALL,
     UP,
     CatalogError,
     _as_bool,
@@ -73,6 +76,9 @@ __all__ = [
     "SELF",
     "SOLID",
     "STATE_BY_NAME",
+    "UNSUPPORTED_BREAK",
+    "UNSUPPORTED_BY_NAME",
+    "UNSUPPORTED_FALL",
     "UP",
     "Catalog",
     "CatalogError",
@@ -113,6 +119,7 @@ class MaterialRecord:
     hardness: float = 0.0
     span: int = 0
     break_into: str | None = None
+    unsupported: int = UNSUPPORTED_FALL
     start_temp: float = 20.0
     conductivity: float = 0.0
     heat_capacity: float = 1000.0
@@ -191,6 +198,12 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
     names = {k: _opt_name(raw, k, file, name) for k in _INTO_FIELDS}
     phases = {k: _opt_float(raw, k, file, name) for k in ("temp_high", "temp_low")}
     start_temp = _opt_float(raw, "start_temp", file, name)
+    unsupported_raw = raw.get("unsupported", "fall")
+    if not isinstance(unsupported_raw, str) or unsupported_raw not in UNSUPPORTED_BY_NAME:
+        _fail(file, name, "unsupported", f"expected one of {sorted(UNSUPPORTED_BY_NAME)}, got {unsupported_raw!r}")
+    unsupported = UNSUPPORTED_BY_NAME[unsupported_raw]
+    if unsupported == UNSUPPORTED_BREAK and names["break_into"] is None:
+        _fail(file, name, "unsupported", "unsupported='break' requires break_into")
     data: dict[str, Any] = {
         "name": name,
         "color": _parse_color(raw["color"], file, name),
@@ -200,6 +213,7 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
         "start_temp": 20.0 if start_temp is None else start_temp,
         "heat_capacity": heat_capacity,
         "transparency": transparency,
+        "unsupported": unsupported,
         "emit": _parse_emit(raw.get("emit"), file, name),
         "source_file": file,
         "high_into": names.pop("high_into"),

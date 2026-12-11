@@ -98,6 +98,7 @@ mass = 9.4
 hardness = 40.0
 span = 3
 break_into = "ash"
+unsupported = "break"
 carryable = true
 start_temp = 20.0
 conductivity = 0.15

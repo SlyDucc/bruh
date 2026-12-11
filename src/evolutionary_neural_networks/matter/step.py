@@ -59,7 +59,9 @@ DEFAULT_PASSES: tuple[Pass, ...] = (
 
 # ADR 0012 section 4 point 4 rates, in DEFAULT_PASSES order. This
 # schedule is opt-in: callers pass it as rates=DEFAULT_PASS_RATES.
-DEFAULT_PASS_RATES: tuple[int, ...] = (1, 8, 2, 2, 2, 2, 8, 2)
+# Support runs every tick so unsupported solids fall one cell per
+# move tick and re-support with no lag.
+DEFAULT_PASS_RATES: tuple[int, ...] = (1, 1, 2, 2, 2, 2, 8, 2)
 
 
 def run_tick(

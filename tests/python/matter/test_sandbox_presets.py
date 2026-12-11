@@ -381,3 +381,75 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
         assert _as_int(stepped.step) == 1, f"{kind}: step did not advance"
         energy = np.asarray(stepped.bodies.energy).astype(np.float32)
         assert bool(np.all(np.isfinite(energy))), f"{kind}: energy not finite"
+
+
+def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry) -> None:
+    """Ecosystem preset over 32 ticks: rooted plants and attached fruit never fall.
+
+    Amendment (mail 245, Gate 4 plant cycle guard): plant (span 0)
+    directly above soil (powder ground, support distance 0) and
+    fruit directly above a plant (distance 0 by the upward step)
+    are supported, so the solids-fall change must not move them while rooted.
+    Amended after slice-2 probing (brief 243 section 1.2/2.3: plant and
+    fruit are fall-default solids, span 0): powder soil can slide out
+    from under a plant column in the move pass, after which the column
+    legitimately falls intact and re-grounds on the soil below (seed 42:
+    columns (10, 14) and (14, 6) drop 2 cells, centroid 7.2 -> 6.4, all
+    10 plants conserved, every column ends rooted on soil). The guard
+    therefore pins end-state rootedness of every plant column and the
+    attached fruit staying on top of its column, not a frozen centroid.
+    The shipped preset places its one fruit on soil, never adjacent
+    to a plant (nearest plant is 6+ cells away at seed 42), so this
+    test also attaches one fruit directly above the topmost plant
+    in the preset scene to pin the attached-fruit clause.
+    """
+    import dataclasses
+
+    grid = _grid_for("ecosystem")
+    scene = build_preset_scene("ecosystem", grid, chem, seed=SEED, max_agents=MAX_AGENTS)
+    material = np.asarray(scene.cells.material)
+    plant_id, fruit_id, soil_id = _mid(chem, "plant"), _mid(chem, "fruit"), _mid(chem, "soil")
+    plant_coords = np.argwhere(material == plant_id)
+    fruit_coords = [tuple(int(v) for v in coord) for coord in np.argwhere(material == fruit_id)]
+    assert plant_coords.shape[0] > 0, "ecosystem: no plant placed"
+    assert fruit_coords, "ecosystem: no fruit placed"
+
+    def on_soil(mat: np.ndarray) -> int:
+        return int(((mat == plant_id)[:, 1:, :] & (mat == soil_id)[:, :-1, :]).sum())
+
+    assert on_soil(material) > 0, "ecosystem: no plant rooted on soil"
+
+    air_id = _mid(chem, "air")
+    candidates = [
+        coord
+        for coord in plant_coords
+        if int(coord[1]) <= grid.size_y - 3 and int(material[int(coord[0]), int(coord[1]) + 1, int(coord[2])]) == air_id
+    ]
+    assert candidates, "ecosystem: no plant with air above it"
+    top = max(candidates, key=lambda coord: int(coord[1]))
+    attached = (int(top[0]), int(top[1]) + 1, int(top[2]))
+    new_material = material.copy()
+    new_material[attached] = fruit_id
+    scene = dataclasses.replace(scene, cells=scene.cells.replace(material=jnp.asarray(new_material, jnp.uint8)))
+
+    stepped = step_scene_ticks(scene, chem, 32)
+    after = np.asarray(stepped.cells.material)
+    assert int((after == plant_id).sum()) == int((material == plant_id).sum()), "ecosystem: plant count changed"
+    lowest: dict[tuple[int, int], int] = {}
+    for px, py, pz in np.argwhere(after == plant_id):
+        key = (int(px), int(pz))
+        lowest[key] = min(lowest.get(key, int(py)), int(py))
+    assert lowest, "ecosystem: all plants gone after 32 ticks"
+    for (px, pz), ly in lowest.items():
+        assert ly > 0 and int(after[px, ly - 1, pz]) == soil_id, (
+            f"ecosystem: plant column {(px, pz)} not rooted on soil (lowest y={ly})"
+        )
+    assert on_soil(after) == len(lowest), "ecosystem: on-soil plant count != plant columns"
+    for coord in fruit_coords:
+        assert int(after[coord]) == fruit_id, f"ecosystem: preset fruit fell or changed at {coord}"
+    host_top = max(
+        int(py) for px, py, pz in np.argwhere(after == plant_id) if (int(px), int(pz)) == (attached[0], attached[2])
+    )
+    assert int(after[attached[0], host_top + 1, attached[2]]) == fruit_id, (
+        "ecosystem: fruit attached to plant fell or changed"
+    )
