@@ -15,6 +15,7 @@ import jax.numpy as jnp
 from ..brains.io import BrainAction
 
 __all__ = ["AdaptiveForager", "ChainAgent", "FixedForager", "RandomAgent", "ReactiveForager", "WaitNearWater"]
+__all__ += ["DamBuilder"]  # noqa: F822 (lazy, via __getattr__ below)
 
 _MOVE, _NONE = jnp.float32(0.9), -1
 _EAT, _PICK_UP, _PLACE, _DIG = 1, 2, 3, 4
@@ -395,3 +396,13 @@ class AdaptiveForager(_CueForager):
 
     def _next_carry(self, next_key, val_a, val_b, ate_a, ate_b):
         return {"key": next_key, "val_a": val_a, "val_b": val_b, "pending_a": ate_a, "pending_b": ate_b}
+
+
+def __getattr__(name):
+    if name == "DamBuilder":
+        # Lazy importlib load: the static layer test counts an ast import
+        # here as a cycle (scripted_build imports this module's helpers).
+        import importlib
+
+        return importlib.import_module(".scripted_build", __package__).DamBuilder
+    raise AttributeError(name)

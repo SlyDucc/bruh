@@ -1,0 +1,213 @@
+"""Water-retention dam building task family (ADR 0012 Slice 9b).
+
+A solo physics-only building task: a walled western reservoir of
+water drains through a two-cell breach in the eastern garden wall
+into a deep pit unless the agent plugs it with carried bricks.
+Plugging the breach backs water up over the dry soil garden beds,
+which irrigates the seed planted there. There is no hand-coded
+shelter bonus; `place` pays only through water retention and the
+life pass. The layout rotates by `side` quarter turns so no blind
+route can be memorized. Material names live only here.
+"""
+
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.schema import SOLID
+from evolutionary_neural_networks.matter.world import WorldConfig, step_world
+from evolutionary_neural_networks.scenarios.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_grid, _rotate_mask
+
+__all__ = ["build_building_cells", "make_building_rollout"]
+
+
+def _layout(grid: Config, rng: np.random.Generator) -> dict:
+    """Return canonical (side 0) layout landmarks for a square grid."""
+    n = grid.size_x
+    zc = n // 2
+    east = zc + 1
+    zb = zc - 1 + int(rng.integers(-1, 2))
+    beds: list[tuple[int, int]] = []
+    for x in range(5, east):
+        for z in list(range(zc - 5, zc - 2)) + list(range(zc + 2, zc + 5)):
+            beds.append((x, z))
+    for x in (east - 2, east - 1):
+        for z in range(zc - 2, zc + 2):
+            beds.append((x, z))
+    bed_set = set(beds)
+    spawn = (east - 1, zc)
+    near = [
+        (x, z) for (x, z) in sorted(bed_set) if east - 3 <= x <= east - 1 and zb - 2 <= z <= zb + 3 and (x, z) != spawn
+    ]
+    if len(near) < 4:
+        raise ValueError("garden too small to place four bricks near the breach")
+    bricks = [near[int(i)] for i in rng.permutation(len(near))[:4]]
+    dry = [
+        (x, z)
+        for (x, z) in sorted(bed_set)
+        if x >= east - 2 and (zc - 5 <= z <= zc - 3 or zc + 2 <= z <= zc + 4) and (x, z) != spawn
+    ]
+    if not dry:
+        raise ValueError("garden too small to place a dry seed away from the spill")
+    seed_col = dry[int(rng.permutation(len(dry))[0])]
+    return {
+        "zc": zc,
+        "east": east,
+        "zb": zb,
+        "res_z0": zc - 3,
+        "res_z1": zc + 2,
+        "beds": sorted(bed_set),
+        "spawn": spawn,
+        "bricks": bricks,
+        "seed_col": seed_col,
+    }
+
+
+def build_building_cells(
+    grid: Config, chem: Chemistry, seed: int, side: int | None = None
+) -> tuple[Cells, np.ndarray, dict]:
+    """Build one rotated dam task world with a solo garden spawn.
+
+    Canonical layout (`side = 0`): water reservoir west on a rock
+    floor, rock spill and dry soil beds in the middle, a rock east
+    wall with a two-cell breach on a rock sill, and a deep air pit
+    beyond it. Four bricks and one dry seed sit on garden beds.
+    Returns `(cells, spawn_pos, meta)` with `y = 3` breach, garden
+    soil, and pit masks in `(X, Z)` form.
+    """
+    if grid.size_x != grid.size_z:
+        raise ValueError(f"building rotation needs a square grid, got {grid.size_x} by {grid.size_z}")
+    if grid.size_x < 14 or grid.size_y < 8:
+        raise ValueError(f"building needs a grid of at least 14 by 8 by 14, got {grid}")
+    rng = np.random.default_rng(int(seed))
+    if side is None:
+        side = int(rng.integers(0, 4))
+    side = int(side)
+    if side not in (0, 1, 2, 3):
+        raise ValueError(f"side must be 0, 1, 2, or 3, not {side}")
+    lay = _layout(grid, rng)
+    n, zc, east, zb = grid.size_x, lay["zc"], lay["east"], lay["zb"]
+    res_z0, res_z1 = lay["res_z0"], lay["res_z1"]
+    base = initial_cells(grid, chem)
+    material = np.array(base.material)
+    soil = material_id(chem, "soil")
+    rock = material_id(chem, "rock")
+    air = material_id(chem, "air")
+    material[1:-1, 1:3, 1:-1] = soil
+    material[east + 1 : n - 1, 1:4, 2 : n - 2] = air
+    material[1:7, 1:3, res_z0 - 1 : res_z1 + 2] = rock
+    material[5:7, 1:3, zc - 2 : zc + 2] = rock
+    for x, z in lay["beds"]:
+        material[x, 1:3, z] = soil
+    material[1, 3:5, res_z0 - 1 : res_z1 + 2] = rock
+    material[1 : east + 1, 3:5, res_z0 - 1] = rock
+    material[1 : east + 1, 3:5, res_z1 + 1] = rock
+    material[1 : east + 1, 3:5, 2] = rock
+    material[1 : east + 1, 3:5, n - 3] = rock
+    material[east, 2:5, 2 : n - 2] = rock
+    material[east, 3, zb : zb + 2] = air
+    material[2:5, 3:5, res_z0 : res_z1 + 1] = material_id(chem, "water")
+    for x, z in lay["bricks"]:
+        material[x, 3, z] = material_id(chem, "brick")
+    sx, sz = lay["seed_col"]
+    material[sx, 3, sz] = material_id(chem, "seed")
+    breach_mask = np.zeros((n, n), dtype=bool)
+    breach_mask[east, zb : zb + 2] = True
+    garden_mask = np.zeros((n, n), dtype=bool)
+    for x, z in lay["beds"]:
+        garden_mask[x, z] = True
+    pit_mask = np.zeros((n, n), dtype=bool)
+    pit_mask[east + 1 : n - 1, 2 : n - 2] = True
+    material = _rotate_grid(material, side)
+    breach_mask = _rotate_mask(breach_mask, side)
+    garden_mask = _rotate_mask(garden_mask, side)
+    pit_mask = _rotate_mask(pit_mask, side)
+    spawn_x, spawn_z = _rot_point(lay["spawn"][0], lay["spawn"][1], side, n)
+    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
+    cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+    spawn = np.asarray([[spawn_x, 3, spawn_z]], dtype=np.int32)
+    meta = {
+        "breach_mask": breach_mask,
+        "garden_soil_mask": garden_mask,
+        "pit_mask": pit_mask,
+        "side": side,
+    }
+    return cells, spawn, meta
+
+
+def make_building_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
+    """Return one jitted rollout verifying the dam chain per world.
+
+    Takes `(states, genomes, breach_masks, garden_masks)` with a
+    leading worlds axis and returns `(food, alive_steps, placed,
+    dam_standing, water_retained, building_verified)`. Food and
+    alive steps have shape `(worlds, agents)`; the rest have shape
+    `(worlds,)`. `dam_standing` needs a solid in a breach cell at
+    `y = 3` in the final state; `water_retained` needs water on a
+    garden bed at `y = 3` at step `>= min(150, steps - 1)` with the
+    dam standing then; `building_verified` needs both at the end.
+    """
+    steps = int(steps)
+    brick_id = material_id(chem, "brick")
+    water_id = material_id(chem, "water")
+    solid_mat = chem.state == SOLID
+    threshold = jnp.asarray(min(150, max(steps - 1, 0)), jnp.int32)
+
+    def one_world(state, genomes, breach_mask, garden_mask):
+        def breach_bricks(material):
+            return ((material[:, 3, :] == brick_id) & breach_mask).sum()
+
+        def dam_of(material):
+            return jnp.any(breach_mask & solid_mat[material[:, 3, :]])
+
+        false = jnp.zeros((), jnp.bool_)
+
+        def scan_body(carry, offset):
+            cur, food, alive, placed, retained, prev_bricks, prev_inv = carry
+            next_state, metrics = step_world(cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks)
+            row = next_state.cells.material[:, 3, :]
+            bricks_now = breach_bricks(next_state.cells.material)
+            inv_now = next_state.bodies.inv_has[0].sum()
+            placed_new = placed | ((inv_now < prev_inv) & (bricks_now > prev_bricks))
+            dam_now = jnp.any(breach_mask & solid_mat[row])
+            wet = jnp.any(garden_mask & (row == water_id))
+            retained_new = retained | ((offset >= threshold) & dam_now & wet)
+            new_carry = (
+                next_state,
+                food + metrics["food_eaten"],
+                alive + metrics["alive"].astype(jnp.float32),
+                placed_new,
+                retained_new,
+                bricks_now,
+                inv_now,
+            )
+            return new_carry, None
+
+        count = int(state.bodies.pos.shape[0])
+        zero = jnp.zeros((count,), jnp.float32)
+        init_carry = (
+            state,
+            zero,
+            zero,
+            false,
+            false,
+            breach_bricks(state.cells.material),
+            state.bodies.inv_has[0].sum(),
+        )
+        (final, food, alive, placed, retained, _b, _i), _ = jax.lax.scan(
+            scan_body, init_carry, jnp.arange(steps, dtype=jnp.int32), unroll=1
+        )
+        dam = dam_of(final.cells.material)
+        water_retained = retained & dam
+        return food, alive, placed, dam, water_retained, dam & water_retained
+
+    @jax.jit
+    def run(states, genomes, breach_masks, garden_masks):
+        return jax.vmap(one_world, in_axes=(0, 0, 0, 0))(states, genomes, breach_masks, garden_masks)
+
+    return run
