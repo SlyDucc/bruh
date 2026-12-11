@@ -38,6 +38,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+
+from evolutionary_neural_networks.matter import sandbox
+from evolutionary_neural_networks.matter.bodies import BodyConfig
+from evolutionary_neural_networks.matter.cells import Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.sandbox import (
     MAX_BRUSH_RADIUS,
     TEMP_MAX,
@@ -53,11 +58,6 @@ from evolutionary_neural_networks.matter.sandbox import (
     save_scene,
     step_scene_ticks,
 )
-
-from evolutionary_neural_networks.matter import sandbox
-from evolutionary_neural_networks.matter.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
 

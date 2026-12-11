@@ -82,9 +82,8 @@ def _make_sim(grid=GRID, seed: int = 42, preset: str = "empty"):
     fallbacks for equivalent spellings; a ``TypeError`` from an unmatched
     signature moves to the next attempt, any other error propagates.
     """
-    from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimulation
-
     from evolutionary_neural_networks.matter.cells import Config
+    from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimulation
 
     try:
         from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig

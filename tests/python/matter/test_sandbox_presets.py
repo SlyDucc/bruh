@@ -31,19 +31,19 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+
+from evolutionary_neural_networks.brains.io import BrainObs
+from evolutionary_neural_networks.matter.cells import Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene, step_scene_ticks
+from evolutionary_neural_networks.matter.schema import POWDER
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.sandbox_presets import (
     AGENT_KINDS,
     PRESET_NAMES,
     build_preset_scene,
     make_sandbox_agent,
 )
-
-from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.schema import POWDER
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
