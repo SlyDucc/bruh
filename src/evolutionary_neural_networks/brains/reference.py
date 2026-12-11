@@ -15,10 +15,10 @@ import jax.numpy as jnp
 from agent_brains.brain import logits_to_actions  # JaxLife
 
 from evolutionary_neural_networks.brains.actions import action_logits_size
+from evolutionary_neural_networks.brains.plasticity import TERRAIN_FIELDS
 
 HUNTER_HIT_RANGE = 1.5  # cells: `HunterBrain` hits a bot at or inside this distance
 HUNTER_MIN_ALLIES = 1  # other agents in view that `HunterBrain` needs before it hits
-TERRAIN_FIELDS = 7  # TerrainState.to_obs: energy_amt, move_cost, push_cost, energy_gain, message, reproduce, max
 
 
 class _NoParams:

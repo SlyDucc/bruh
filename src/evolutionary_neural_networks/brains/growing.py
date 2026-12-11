@@ -38,48 +38,20 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.actions import action_logits_size
 from evolutionary_neural_networks.brains.io import BrainAction
-
-try:
-    from evolutionary_neural_networks.brains.hebbian import (
-        ENERGY_SCALE,
-        INIT_WEIGHT_STD,
-        M_SCALE,
-        OJA_START,
-        OUTPUT_LOGITS,
-        REPRODUCE_SIGNAL,
-        REPRODUCED,
-        RETAIN_MAX,
-        W_MAX,
-        _eligibility,
-        n_inputs,
-    )
-    from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS, cue_grid, food_grid, water_grid
-except ImportError:  # matter mode without vendor/jaxlife: hebbian/reference import agent_brains at module level
-    ENERGY_SCALE = 5.0
-    INIT_WEIGHT_STD = 0.1
-    M_SCALE = 8.0
-    OJA_START = 0.1
-    OUTPUT_LOGITS = (0, 1, 3, 4)
-    REPRODUCE_SIGNAL = 1.0
-    REPRODUCED = 4 + 5
-    RETAIN_MAX = 0.95
-    W_MAX = 4.0
-
-    def _eligibility(abcde, pre, post, noise):
-        a, b, c, d, e = (x[:, None] for x in abcde)
-        pre, post, noise = pre[None, :], post[:, None], noise[:, None]
-        return a * post * pre + b * pre + c * post + d + e * noise * pre
-
-    def n_inputs(config: dict) -> int:
-        side = 2 * config["TERRAIN_VIEW_RANGE"] + 1
-        return side * side + 2
-
-    TERRAIN_FIELDS = 7
-
-    def _no_jaxlife(*args, **kwargs):
-        raise RuntimeError("legacy JaxLife grids need vendor/jaxlife (BRAIN_IO='matter' does not)")
-
-    cue_grid = food_grid = water_grid = _no_jaxlife
+from evolutionary_neural_networks.brains.plasticity import (
+    ENERGY_SCALE,
+    INIT_WEIGHT_STD,
+    M_SCALE,
+    OJA_START,
+    OUTPUT_LOGITS,
+    REPRODUCE_SIGNAL,
+    REPRODUCED,
+    RETAIN_MAX,
+    TERRAIN_FIELDS,
+    W_MAX,
+    _eligibility,
+    n_inputs,
+)
 
 
 def _logits_to_actions(logits, config):
@@ -928,6 +900,8 @@ class GrowingBrain:
 
     def _retina_features(self, obs) -> tuple[jnp.ndarray, int]:
         """Per-cell local sensory features `(side, side, 4)` and center cell index for translation-invariant retina."""
+        from evolutionary_neural_networks.brains.reference import cue_grid, food_grid, water_grid
+
         f_raw = food_grid(obs, self.config) / self.food_max
         c_raw = cue_grid(obs, self.config) if self.config.get("FOOD_CUES") else jnp.zeros_like(f_raw)
         w_raw = water_grid(obs, self.config) if self.config.get("WATER_BODIES", 0) > 0 else jnp.zeros_like(f_raw)
@@ -944,6 +918,8 @@ class GrowingBrain:
         if grid_override is not None:
             f_grid = grid_override
         else:
+            from evolutionary_neural_networks.brains.reference import cue_grid, food_grid, water_grid
+
             f_grid = food_grid(obs, self.config) / self.food_max
             if self.config.get("FOOD_CUES"):
                 f_grid = f_grid * cue_grid(obs, self.config)
