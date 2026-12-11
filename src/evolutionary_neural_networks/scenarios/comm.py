@@ -158,8 +158,10 @@ def make_comm_rollout(
     """Return a jitted multi-trial rollout returning `(group_food, alive_steps, scout_sig_mean,
     chose_correct, chose_any, trial_correct, trial_food, food_side_seq, final_listener_carry)`.
     Scout brain drives agent 0, listener agent 1 (listener carry from `state.brain_carry[1]`;
-    scout carry inits from `state.key`). Chamber entry or timeout ends a trial: bodies reset,
-    fruit refills for the redrawn side (`bernoulli(fold_in(rng_keys[w], 1000+t), 0.5)`), carries persist."""
+    scout carry inits from `state.key`). Choice seals at first chamber entry; the first eat
+    (`trial_food >= 1`: one fruit nets 60, while a non-eating step's food is a ~1e-6 residual)
+    or timeout ends a trial: bodies reset, fruit refills for the redrawn side
+    (`bernoulli(fold_in(rng_keys[w], 1000+t), 0.5)`), carries persist."""
     steps_per_trial, trials = int(steps_per_trial), int(trials)
     if steps_per_trial < 1 or trials < 1:
         raise ValueError("steps_per_trial and trials must be 1 or more")
@@ -245,8 +247,10 @@ def make_comm_rollout(
             in_w = west[jnp.clip(pos[0], 0, west.shape[0] - 1), jnp.clip(pos[2], 0, west.shape[1] - 1)]
             in_e = east[jnp.clip(pos[0], 0, west.shape[0] - 1), jnp.clip(pos[2], 0, west.shape[1] - 1)]
             entered = in_w | in_e
-            chosen, correct = chosen | entered, correct | (entered & ((in_w & (side == 0)) | (in_e & (side == 1))))
-            end = (entered | (sit >= steps_per_trial - 1)) & (tidx < trials)
+            entered_correct = (in_w & (side == 0)) | (in_e & (side == 1))
+            first_entry = entered & ~chosen
+            chosen, correct = chosen | entered, correct | (first_entry & entered_correct)
+            end = ((acc >= 1.0) | (sit >= steps_per_trial - 1)) & (tidx < trials)
             idx, nidx = jnp.clip(tidx, 0, trials - 1), tidx + 1
             tf = tf.at[idx].set(jnp.where(end, acc, tf[idx]))
             tc = tc.at[idx].set(jnp.where(end, correct, tc[idx]))
