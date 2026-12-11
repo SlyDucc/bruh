@@ -24,7 +24,7 @@ __all__ = ["ScriptedListener", "ScriptedScout"]
 
 _MOVE, _SCAN_FWD, _NONE, _EAT = jnp.float32(0.9), jnp.float32(0.5), -1, 1
 _RED = jnp.asarray([225.0, 80.0, 70.0], dtype=jnp.float32) / 255.0
-_SEEN, _SCAN_MARGIN = 0.6, 1.0
+_SEEN, _SCAN_MARGIN = 0.6, 0.1  # far-block dilution caps the column sum gap near 0.2
 
 
 def _make_logits(turn, fwd, side, jump, pitch, yaw, signal0, signal1, interact: int) -> jax.Array:
@@ -52,6 +52,7 @@ def _side_totals(obs, target: jax.Array) -> tuple[jax.Array, jax.Array, jax.Arra
     """Return `(left_max, right_max, left_sum, right_sum)` over near and far halves."""
     near = _red_scores(obs.spatial[:27], target).reshape(3, 3, 3)
     far = _red_scores(obs.spatial[27:], target).reshape(3, 3, 3)
+    far = far.at[:, 0, :].set(-1.0)  # below-body far row is settling-ground noise, not a target
     left = jnp.concatenate([near[:, :, 0].reshape(-1), far[:, :, 0].reshape(-1)])
     right = jnp.concatenate([near[:, :, 2].reshape(-1), far[:, :, 2].reshape(-1)])
     positive = lambda half: jnp.maximum(half, jnp.float32(0.0))  # noqa: E731
@@ -93,13 +94,15 @@ class ScriptedScout:
 class ScriptedListener:
     """Steers by the heard sign, then chases and eats the red target.
 
-    Heard channel 0 above `0.1` heads for the left opening, below `-0.1`
-    for the right opening, and near zero keeps the side latched in the
+    Heard channel 0 above `0.1` strafes right, below `-0.1` strafes
+    left (the facings oppose, so the scout's left call is the
+    listener's right), and near zero keeps the side latched in the
     carry (drawn 50/50 from the carry key on the first step). Strafing
     toward the chosen side stays dominant over a half-strength forward
     logit until the opening is ahead, then forward takes over. A red
     target in the near patch overrides steering: distant targets are
-    approached, and a target one cell ahead is aimed at and eaten.
+    approached, and an aimable target (beside, above, below, or one
+    cell ahead) is aimed at and eaten.
     """
 
     def initialize_carry(self, key, obs=None):
@@ -111,11 +114,15 @@ class ScriptedListener:
         best = jnp.argmax(near_scores)
         df, du, dr = best // 9 - 1, (best % 9) // 3 - 1, best % 3 - 1
         seen = near_scores[best] > _SEEN
-        eat_now = seen & (df < 0)
+        aimable = ((df == 0) & ((du != 0) | (dr != 0))) | ((df > 0) & (du == 0) & (dr == 0))
+        eat_now = seen & aimable
         chase = seen & ~eat_now
-        ahead_passable = obs.spatial[4, 3] > 0.5
+        ahead_passable = obs.spatial[22, 3] > 0.5
         chase_side = jnp.where(dr > 0, _MOVE, jnp.where(dr < 0, -_MOVE, jnp.float32(0.0)))
-        chase_fwd = jnp.where((dr == 0) | ahead_passable, _MOVE, jnp.float32(0.0))
+        chase_fwd = jnp.where(
+            ((df > 0) & ((dr == 0) | ahead_passable)) | ((df == 0) & (dr == 0)), _MOVE, jnp.float32(0.0)
+        )
+        chase_turn = jnp.where(chase & (df < 0) & (dr == 0), _MOVE, jnp.float32(0.0))
         chase_jump = jnp.where((du > 0) & ~ahead_passable, _MOVE, jnp.float32(0.0))
 
         heard = obs.scalar[16]
@@ -124,8 +131,8 @@ class ScriptedListener:
         latched = carry["side"]
         want = jnp.where(
             heard > 0.1,
-            jnp.int32(-1),
-            jnp.where(heard < -0.1, jnp.int32(1), jnp.where(latched != 0, latched, drawn)),
+            jnp.int32(1),
+            jnp.where(heard < -0.1, jnp.int32(-1), jnp.where(latched != 0, latched, drawn)),
         )
         opening_ahead = (obs.spatial[22, 3] > 0.5) & ahead_passable
         nav_fwd = jnp.where(opening_ahead, _MOVE, _SCAN_FWD)
@@ -135,7 +142,7 @@ class ScriptedListener:
         fwd = jnp.where(chase, chase_fwd, nav_fwd)
         side = jnp.where(chase & (chase_fwd > 0.0), zero, jnp.where(chase, chase_side, nav_side))
         jump = jnp.where(chase, chase_jump, zero)
-        move_logits = _make_logits(zero, fwd, side, jump, zero, zero, zero, zero, _NONE)
+        move_logits = _make_logits(chase_turn, fwd, side, jump, zero, zero, zero, zero, _NONE)
         pitch = jnp.where(du > 0, _MOVE, jnp.where(du < 0, -_MOVE, zero))
         yaw = jnp.where(dr > 0, _MOVE, jnp.where(dr < 0, -_MOVE, zero))
         eat_logits = _make_logits(zero, zero, zero, zero, pitch, yaw, zero, zero, _EAT)
