@@ -32,6 +32,7 @@ LAYER_BY_STEM = {
     "health": 7,
     "scripted": 7,
     "scripted_build": 7,
+    "scripted_comm": 7,
 }
 
 
