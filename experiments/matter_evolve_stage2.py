@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import json
 import time
-from functools import partial
 from pathlib import Path
 
 import jax
@@ -23,7 +22,7 @@ from evolutionary_neural_networks.es.search import mutator
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.genome_io import load_genome, save_genome, tile_genome
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
@@ -34,10 +33,12 @@ from evolutionary_neural_networks.scenarios.stage2 import (
     make_stage2_rollout,
     stage2_chems,
 )
+from evolutionary_neural_networks.scenarios.stage_common import build_batched_states
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE, TRAIN_SEED_MOD = 20_000, 10_000
+MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant
 
 
 class _Evaluator:
@@ -46,59 +47,75 @@ class _Evaluator:
     def __init__(self, chem_a, chem_b, world_cfg: WorldConfig, steps: int):
         self._chem_a, self._chem_b, self._cfg, self._steps = chem_a, chem_b, world_cfg, int(steps)
         self._rollouts: dict[int, object] = {}
-        self._builders: dict[tuple[int, int], object] = {}
 
     def _rollout(self, brain):
         if id(brain) not in self._rollouts:
             self._rollouts[id(brain)] = make_stage2_rollout(self._chem_a, self._chem_b, brain, self._cfg, self._steps)
         return self._rollouts[id(brain)]
 
-    def _builder(self, brain, groups: int):
-        cache_key = (id(brain), groups)
-        if cache_key not in self._builders:
-            chem, cfg, agents = self._chem_a, self._cfg, int(self._cfg.max_agents)
-
-            @partial(jax.jit, static_argnames=("spawn",))
-            def build(cells_, spawn, key_):
-                base = init_world(cfg, chem, brain, key_, spawn_pos=np.asarray(spawn), cells=cells_)
-                if groups == 1:
-                    return jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), base)
-                key_a, key_b = jax.random.split(key_)
-                carry_keys = jax.random.split(key_a, groups * agents).reshape(groups, agents, 2)
-                carries = jax.vmap(lambda kk: jax.vmap(lambda k: brain.initialize_carry(k, None))(kk))(carry_keys)
-                states = jax.tree.map(lambda x: jnp.broadcast_to(x, (groups,) + x.shape), base)
-                return states.replace(brain_carry=carries, key=jax.random.split(key_b, groups))
-
-            self._builders[cache_key] = build
-        return self._builders[cache_key]
-
-    def _seed_states(self, seed: int, brain, groups: int, key):
-        """Return batched states for one seed plus polarity/shift arrays."""
-        cells, spawn = build_stage2_cells(self._cfg.grid, self._chem_a, int(seed), int(self._cfg.max_agents))
-        return self._builder(brain, groups)(cells, tuple(map(tuple, spawn.tolist())), key)
+    def _seed_worlds(self, schedules, brain, groups: int):
+        """Build stacked states for all seeds under one traced-spawn jit."""
+        cells_list, spawns, keys = [], [], []
+        for seed, key, _p, _s in schedules:
+            cells, spawn = build_stage2_cells(self._cfg.grid, self._chem_a, int(seed), int(self._cfg.max_agents))
+            cells_list.append(cells)
+            spawns.append(spawn)
+            keys.append(key)
+        cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list)
+        spawn_batch = jnp.asarray(np.stack(spawns), jnp.int32)
+        states = build_batched_states(self._cfg, self._chem_a, brain, cells_batch, spawn_batch, jnp.stack(keys), groups)
+        pol = jnp.repeat(jnp.asarray([s[2] for s in schedules], jnp.int32), groups)
+        shifts = jnp.repeat(jnp.asarray([s[3] for s in schedules], jnp.int32), groups)
+        return states, pol, shifts
 
     def episode_grouped(self, brain, grouped_genomes, schedules):
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
+        seeds = len(schedules)
+        states, pol, shifts = self._seed_worlds(schedules, brain, groups)
+        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
+        genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
+        rollout = self._rollout(brain)
         pres, posts, alives = [], [], []
-        for seed, key, polarity, shift in schedules:
-            states = self._seed_states(seed, brain, groups, key)
-            pol = jnp.full((groups,), polarity, jnp.int32)
-            shifts = jnp.full((groups,), shift, jnp.int32)
-            pre, post, alive = self._rollout(brain)(states, grouped_genomes, pol, shifts)
+        for start in range(0, seeds * groups, MAX_WORLDS):
+            stop = min(start + MAX_WORLDS, seeds * groups)
+
+            def sub(x, start=start, stop=stop):
+                return x[start:stop]
+
+            pre, post, alive = rollout(
+                jax.tree.map(sub, states), jax.tree.map(sub, genomes), pol[start:stop], shifts[start:stop]
+            )
             pres.append(np.asarray(pre, dtype=np.float32))
             posts.append(np.asarray(post, dtype=np.float32))
             alives.append(np.asarray(alive, dtype=np.float32))
-        return np.stack(pres), np.stack(posts), np.stack(alives)
+        agents = int(self._cfg.max_agents)
+        shape = (seeds, groups, agents)
+        return (
+            np.concatenate(pres).reshape(shape),
+            np.concatenate(posts).reshape(shape),
+            np.concatenate(alives).reshape(shape),
+        )
+
+    @staticmethod
+    def _means(out) -> tuple[float, float, float]:
+        return tuple(float(np.asarray(x).mean()) for x in out)
 
     def episode_worlds(self, brain, world_genomes, schedules):
-        states_list = [
-            jax.tree.map(lambda x: x[0], self._seed_states(seed, brain, 1, key)) for seed, key, _p, _s in schedules
-        ]
-        states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
-        pol = jnp.asarray([s[2] for s in schedules], jnp.int32)
-        shifts = jnp.asarray([s[3] for s in schedules], jnp.int32)
-        pre, post, alive = self._rollout(brain)(states, world_genomes, pol, shifts)
-        return float(np.asarray(pre).mean()), float(np.asarray(post).mean()), float(np.asarray(alive).mean())
+        states, pol, shifts = self._seed_worlds(schedules, brain, 1)
+        return self._means(self._rollout(brain)(states, world_genomes, pol, shifts))
+
+    def episode_worlds_pair(self, brain, genomes_a, genomes_b, schedules):
+        """Evaluate plastic and knockout genomes in one batched launch."""
+        states, pol, shifts = self._seed_worlds(schedules, brain, 1)
+        both = lambda x: jnp.concatenate([x, x], axis=0)  # noqa: E731
+        out = self._rollout(brain)(
+            jax.tree.map(both, states),
+            jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), genomes_a, genomes_b),
+            both(pol),
+            both(shifts),
+        )
+        half = len(schedules)
+        return self._means(tuple(x[:half] for x in out)), self._means(tuple(x[half:] for x in out))
 
 
 def _worlds_genomes(single_genome, worlds: int, agents: int):
@@ -247,9 +264,10 @@ def main(argv: list[str] | None = None) -> int:
             best_idx = int(np.argmax(fitness))
             best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
             worlds = _worlds_genomes(best_single, args.eval_seeds, agents)
-            eval_pre, eval_post, _a = evaluator.episode_worlds(brain, worlds, eval_schedules)
             ko_worlds = _worlds_genomes(learning_off(best_single), args.eval_seeds, agents)
-            ko_pre, ko_post, _b = evaluator.episode_worlds(brain, ko_worlds, eval_schedules)
+            (eval_pre, eval_post, _a), (ko_pre, ko_post, _b) = evaluator.episode_worlds_pair(
+                brain, worlds, ko_worlds, eval_schedules
+            )
             row["eval_post_plastic"] = eval_post
             row["eval_pre_plastic"] = eval_pre
             row["eval_post_knockout"] = ko_post
