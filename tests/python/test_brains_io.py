@@ -11,6 +11,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from evolutionary_neural_networks.brains.growing import (
     GrowingBrain,
@@ -105,6 +106,7 @@ def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
     assert brain.ret_shape == (10, 2)
 
 
+@pytest.mark.slow
 def test_legacy_golden_trace_matches_stored_values() -> None:
     from evolutionary_neural_networks.world.config import food_world_config
 
@@ -139,6 +141,7 @@ def test_legacy_golden_trace_matches_stored_values() -> None:
     np.testing.assert_allclose(float(carry["state"].sum()), GOLDEN_STATE_SUM, rtol=1e-6, atol=1e-7)
 
 
+@pytest.mark.slow
 def test_matter_roundtrip_jit_and_vmap() -> None:
     brain = GrowingBrain(_matter_cfg())
     obs = _obs(3)
@@ -279,6 +282,7 @@ def test_matter_compile_fori_loop_under_3_seconds() -> None:
     assert elapsed < 3.0, f"compile+run took {elapsed:.2f}s"
 
 
+@pytest.mark.slow
 def test_matter_import_and_step_with_agent_brains_blocked() -> None:
     """Matter mode imports and runs one step with `agent_brains` blocked (mail 117)."""
     src = Path(__file__).resolve().parents[2] / "src"
