@@ -100,6 +100,7 @@ class _Handler(BaseHTTPRequestHandler):
             version, data = sim.state(_int_param(query, "v", -1))
             if data is None:
                 self.send_response(HTTPStatus.NO_CONTENT)
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Version", str(version))
                 self.end_headers()
                 return

@@ -208,6 +208,9 @@ async function post(body) {
       status = j;
       renderStatus();
     }
+    // Undo/redo/restore/preset/reset change the world while paused; force a
+    // fresh snapshot now instead of relying on the version poll (mail 241).
+    if (["undo", "redo", "restore", "preset", "reset"].includes(body.action)) void refreshStateNow();
     setTimeout(refreshStatus, 150); // show the effect without waiting for the next poll
   } catch (e) {
     els.message.textContent = `request failed: ${e}`;
@@ -330,16 +333,30 @@ async function refreshStatus() {
 
 async function pollStatus() { await refreshStatus(); setTimeout(pollStatus, 500); }
 
+async function fetchState(v) {
+  const r = await fetch(`/api/state?v=${v}`, { cache: "no-store" });
+  if (r.status !== 200) return false;
+  const header = r.headers.get("X-Version");
+  version = header === null ? version + 1 : Number(header);
+  snap = decodeSnapshot(await r.json());
+  draw();
+  renderPanels();
+  return true;
+}
+
+// Force a fresh snapshot after world-changing control posts while paused,
+// then rebuild the sandbox ghost against the new snapshot (mail 241).
+async function refreshStateNow() {
+  try {
+    if (await fetchState(-1) && sandbox && sandbox.refreshGhost) sandbox.refreshGhost();
+  } catch (e) {
+    els.status.textContent = "disconnected";
+  }
+}
+
 async function pollState() {
   try {
-    const r = await fetch(`/api/state?v=${version}`);
-    if (r.status === 200) {
-      const header = r.headers.get("X-Version");
-      version = header === null ? version + 1 : Number(header);
-      snap = decodeSnapshot(await r.json());
-      draw();
-      renderPanels();
-    }
+    await fetchState(version);
   } catch (e) {
     els.status.textContent = "disconnected";
   }
