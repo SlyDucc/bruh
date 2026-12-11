@@ -586,3 +586,85 @@ def test_allow_place_false_blocks_placement(chem: Chemistry) -> None:
     cells, bodies, _ = _run_cfg(cells, bodies, _logits([{}], [PLACE]), chem, cfg)
     assert _mat(cells, chem, (3, 2, 3)) == "air"
     assert bool(bodies.inv_has[0, 0])
+
+
+def test_apply_actions_matches_perf3_golden_and_conflict_order(chem: Chemistry) -> None:
+    """Collapsed scatters match the git-pinned snapshot, conflict winner included.
+
+    Four agents aim a pickup at the same brick. Exactly one (the
+    first in the drawn order for the step key) must end up
+    carrying it, identical to the pre-change resolution.
+    """
+    cfg = BodyConfig(inventory_size=4)
+    cells = initial_cells(Config(16, 10, 16), chem)
+    names = chem.names
+    mat = np.array(cells.material)
+    mat[1:-1, 1:3, 1:-1] = names.index("soil")
+    mat[8, 3, 8] = names.index("brick")
+    mat[8, 3, 7] = names.index("fruit")
+    mat[9, 3, 8] = names.index("soil")
+    mat[11, 3, 11] = names.index("seed")
+    cells = cells.replace(material=jnp.asarray(mat, jnp.uint8))
+    pos = [(7, 3, 8), (7, 3, 8), (7, 3, 8), (7, 3, 8), (8, 3, 6), (8, 3, 10), (10, 3, 8), (11, 3, 12), (3, 3, 3)]
+    facing = [0, 0, 0, 0, 1, 2, 2, 3, 0]
+    count = len(pos)
+    inv_mat = np.zeros((count, 4), np.uint8)
+    inv_has = np.zeros((count, 4), bool)
+    inv_mat[5, 3] = names.index("brick")
+    inv_has[5, 3] = True
+    bodies = Bodies(
+        pos=jnp.asarray(pos, jnp.int32),
+        facing=jnp.asarray(facing, jnp.int32),
+        energy=jnp.full((count,), 100.0, jnp.float32),
+        health=jnp.full((count,), 100.0, jnp.float32),
+        body_temp=jnp.full((count,), 20.0, jnp.float32),
+        grounded=jnp.ones((count,), jnp.bool_),
+        inv_mat=jnp.asarray(inv_mat),
+        inv_temp=jnp.zeros((count, 4), jnp.bfloat16),
+        inv_age=jnp.zeros((count, 4), jnp.uint8),
+        inv_burn=jnp.zeros((count, 4), jnp.uint8),
+        inv_has=jnp.asarray(inv_has),
+        alive=jnp.ones((count,), jnp.bool_),
+    )
+    logits = np.zeros((count, 13), np.float32)
+    logits[0:4, 9] = 0.9
+    logits[4, 8] = 0.9
+    logits[5, 10] = 0.9
+    logits[6, 11] = 0.9
+    logits[7, 12] = 0.9
+    logits[8, 1] = 0.9
+    logits[8, 6] = 0.9
+    apply = jax.jit(lambda c, b, k: apply_actions(c, b, jnp.asarray(logits), chem, cfg, k))
+    golden = np.load(Path(__file__).parent / "golden_perf3_actions.npz")
+    keys = jax.random.split(jax.random.PRNGKey(777), 3)
+    for t in range(3):
+        cells, bodies, expected = apply(cells, bodies, keys[t])
+        jax.block_until_ready(cells.material)
+        got_map = {f"cells_{f}": getattr(cells, f) for f in ("material", "temp", "charge", "burn", "age", "sound")}
+        got_map.update(
+            {
+                f"bodies_{f}": getattr(bodies, f)
+                for f in (
+                    "pos",
+                    "facing",
+                    "energy",
+                    "health",
+                    "inv_mat",
+                    "inv_temp",
+                    "inv_age",
+                    "inv_burn",
+                    "inv_has",
+                    "alive",
+                    "grounded",
+                )
+            }
+        )
+        got_map["expected"] = expected
+        for name, got in got_map.items():
+            want = golden[name][t]
+            got_arr = np.asarray(got)
+            if want.dtype.kind == "V":
+                got_arr, want = got_arr.view(np.uint16), want.view(np.uint16)
+            np.testing.assert_array_equal(got_arr, want)
+        if t == 0:
+            assert int(np.asarray(bodies.inv_has)[0:4].sum()) == 1
