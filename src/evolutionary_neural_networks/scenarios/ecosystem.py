@@ -55,7 +55,9 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     Features: heightfield soil with rock outcrops and clay pond-bank
     pockets, a carved pond with open air above, a sand dune, plant
     columns with seed and fruit near the pond, a wood cluster near
-    the pond, and a fire pocket next to the wood with oil on the
+    the pond, and a fire pocket next to the wood (with a solid wood cell
+    directly above each fire cell when interior, and a plant column
+    within two cells of the wood cluster when available) with oil on the
     pond surface nearby. Placement degrades gracefully on small
     grids and never overwrites the shell or a cell above water.
     """
@@ -213,6 +215,9 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
         material[x, y, z] = ids["fire"]
         burn[x, y, z] = fire_burn
         occupied.add((x, z))
+        if interior(x, y + 1, z):
+            material[x, y + 1, z] = ids["wood"]
+            wood_set.add((x, z))
     oil_placed = 0
     for x, z in fire_cells:
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
@@ -239,6 +244,13 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
         plant_spots = _pick(rng, bank_columns(max_dist), plant_count)
         if plant_spots:
             break
+    if wood_set and not any(max(abs(x - wx), abs(z - wz)) <= 2 for x, z in plant_spots for wx, wz in wood_set):
+        near_wood = [
+            (x, z)
+            for x, z in bank_columns(99)
+            if (x, z) not in plant_spots and any(max(abs(x - wx), abs(z - wz)) <= 2 for wx, wz in wood_set)
+        ]
+        plant_spots = plant_spots + _pick(rng, near_wood, 1)
     plant_set = set(plant_spots)
     for x, z in plant_spots:
         height = int(rng.integers(1, 4))

@@ -263,3 +263,28 @@ def test_measure_health_and_recovery_jit_vmap(chem: Chemistry) -> None:
     assert np.asarray(recovery.edible_per_window).shape == (2, 2)
     assert bool(np.all(np.isfinite(np.asarray(recovery.recovery_ratio))))
     np.testing.assert_array_equal(np.asarray(recovery.edible_final), np.asarray(recovery.edible_per_window)[:, -1])
+
+
+def test_motion_safe_ignitions_and_burnouts(chem: Chemistry) -> None:
+    """A burning gas that moves then burns out counts; a moved combustible that ignites counts.
+
+    The same-cell checks read zero in both transitions, because the
+    burning cell is not in the source cell after the move. The
+    net-count fallback sees the group change instead.
+    """
+    counts, _seen = _detect(
+        _cells_with(chem, {(2, 2, 2): ("fire", 1, 0)}),
+        _cells_with(chem, {(2, 3, 2): "smoke"}),
+        chem,
+        _zero_counts(),
+        jnp.asarray(False),
+    )
+    assert _counts_dict(counts)["burnouts"] == 1
+    counts, _seen = _detect(
+        _cells_with(chem, {(2, 2, 2): ("wood", 0, 0)}),
+        _cells_with(chem, {(2, 3, 2): ("wood", 3, 0)}),
+        chem,
+        _zero_counts(),
+        jnp.asarray(False),
+    )
+    assert _counts_dict(counts)["ignitions"] == 1
