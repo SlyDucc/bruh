@@ -138,3 +138,18 @@ Stage 4 therefore moves to a **step-up ledge building** task (`scenarios/step_up
 - **Network growth:** active hidden neurons grew to `36.8` mean (`39` max of `64`, `0%` near cap), and active synapses grew to `79.2` mean.
 - **Verdict:** FAIL. The one-cell curriculum run also never places. The full width-2 retry did not run.
 - **Note:** Stage 4 runs after the limited-vision PR use the new senses.
+
+### Stage 4 step-up gate (`experiments/results/matter_step_up_gate.json`)
+
+- **Setup:** `8` held-out rotated seeds (`40000` to `40007`), `300` steps, `14 x 10 x 14` grid, inventory size `4`, under limited vision. The scripted `StepBuilder` ran with placing on and off. The Stage 3 best genome and the Stage 1 limited-vision best genome ran zero-shot.
+- **Height `2` scores:** `StepBuilder` food `547.5` with verified building `0.75`. The no-place ablation, both evolved genomes, and `RandomAgent` all scored `0.0` food with verified `0.00`.
+- **Height `3` scores (report only):** `StepBuilder` food `480.0` with verified building `0.75`. All other agents scored `0.0`.
+- **Verdict:** PASS. All five gate clauses hold at height `2`. The gate allowed evolution to start.
+
+### Stage 4 step-up evolution, height 2 (`experiments/results/stage4-stepup-h2/`)
+
+- **Setup:** `200` generations, `64` solo agents, `300` steps on a `14 x 10 x 14` step-up world with ledge height `2` and `14` bricks. The population warm-started half from the Stage 1 limited-vision best genome and half fresh. Runtime was `771.5` seconds on one RTX 5070 Ti Laptop GPU.
+- **Held-out scores at generation `199`:** plastic `0.0`, no-place ablation `0.0`, `learning_off` knockout `0.0`, verified building `0.00` at every evaluation. The in-run `StepBuilder` baseline scored food `292.5` with verified `0.50` on the same seeds.
+- **Diagnosis:** the best genome never picks up a brick. Its inventory stays empty on all four probe seeds. Its highest body row stays at `y = 3`. Food stayed at zero because the plateau chain never starts.
+- **Network growth:** active hidden neurons fell to about `0.1` mean by generation `199`. Survival-only fitness rewarded staying alive without moving.
+- **Verdict:** FAIL. The height `3` run did not start, per the stop rule. The task passes its scripted gate, but this warm start did not find the pickup, place, and climb chain in `200` generations.
