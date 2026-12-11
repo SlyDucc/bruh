@@ -160,3 +160,35 @@ Stage 4 therefore moves to a **step-up ledge building** task (`scenarios/step_up
 - **Diagnosis:** the best genome never picks up a brick. Its inventory stays empty on all four probe seeds. Its highest body row stays at `y = 3`. Food stayed at zero because the plateau chain never starts.
 - **Network growth:** active hidden neurons fell to about `0.1` mean by generation `199`. Survival-only fitness rewarded staying alive without moving.
 - **Verdict:** FAIL. The height `3` run did not start, per the stop rule. The task passes its scripted gate, but this warm start did not find the pickup, place, and climb chain in `200` generations.
+
+### Audit-fix re-evaluation (`experiments/results/audit-fix-reval.json`)
+
+The audit fix batch (brief 221) changed exact line of sight, the `learning_off` knockout, action target rules, and physics passes.
+Committed stage results therefore use old code.
+`experiments/audit_fix_reval.py` re-evaluates each saved best genome on the new code.
+It uses the same held-out seeds, evaluation keys, and step counts as each stage run.
+It runs no evolution.
+The original summary files stay unchanged as historical records.
+
+| Result | Metric | Old plastic | Old knockout | New plastic | New knockout |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| `stage1-run1` | food | `126.2` | `13.4` | `83.8` | `6.3` |
+| `stage1-limited-vision` | food | `186.5` | `6.4` | `183.1` | `9.4` |
+| `stage2-run1` | post-shift food | `103.1` | `11.3` | `75.0` | `13.1` |
+| `stage3-run1` | food | `247.5` | `10.0` | `92.5` | `10.0` |
+
+Plastic scores drop on three stages, as expected.
+The new knockout freezes hormones and STDP as well as synaptic plasticity.
+Exploration noise stays in both arms, per the mail 223 amendment.
+Plastic still beats the new knockout on every re-evaluated stage.
+
+One narrowing needs care.
+Stage 3 verified-chain fraction falls from `1.00` to `0.75` in both arms on the new code.
+Food still separates the arms by about nine times.
+The chain claim now rests on food, not on the chain fraction alone.
+
+Stage 4 results (`stage4-run1`, `stage4-run2`, `stage4-stepup-h2`) already fail under the old code.
+They stay stale records and need no re-evaluation.
+GPU gates 1 to 4 pass on the new code (`matter_gates_audit_fix.json`).
+Gate 5 steady generation time improves slightly: `4.27` seconds against `4.57` seconds on pre-fix `main` on the same GPU.
+The relative slowdown bar of plus ten percent therefore holds with margin.

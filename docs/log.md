@@ -196,3 +196,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   retina, and predictive coding. Exploration noise (`log_noise`) stays inherited because noise is not learning.
   `synapse_list` now raises `ValueError` when a concrete genome has more active synapses than `GROW_SYNAPSE_SLOTS`, and
   `prepare` raises the same error. Updated ADR 0013 section 1 item 3 with the exact knockout contract.
+- 2026-12-11: ADR 0013 audit-fix re-evaluation table. Old stage genomes re-score lower under brief 221. Plastic still beats knockout on food at every stage.
