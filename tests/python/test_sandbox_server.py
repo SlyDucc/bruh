@@ -389,6 +389,56 @@ def test_sandbox_http_api_roundtrip(sandbox_server) -> None:
     assert _get_json(base, "/api/info")["shape"] == list(GRID)
 
 
+def _state(base: str, version: int) -> tuple[int, str | None]:
+    """GET /api/state?v=VERSION; return (status, X-Version header)."""
+    with urllib.request.urlopen(base + f"/api/state?v={version}") as r:
+        r.read()
+        return r.status, r.headers.get("X-Version")
+
+
+def test_paused_undo_publishes_new_state_version(sandbox_server) -> None:
+    """Paused edit, then undo: /api/state must publish a new version (mail 241).
+
+    A client holding the post-edit version must get a 200 snapshot with a
+    higher X-Version after undo, not a 204, and the cell must be air again.
+    Snapshot posts must also show up as has_snapshot in /api/status.
+    """
+    _, base = sandbox_server
+    assert _post_control(base, {"action": "pause"})[0] == 200
+
+    info = _get_json(base, "/api/info")
+    names = info["palette"]["names"]
+    soil_id = names.index("soil")
+    air_id = names.index("air") if "air" in names else int(np.argmax(info["palette"]["empty"]))
+
+    status, header = _state(base, -1)
+    assert status == 200 and header is not None
+    v0 = int(header)
+
+    status, _ = _post_control(
+        base,
+        {"action": "edit", "edit": {"op": "paint", "x": 2, "y": 5, "z": 2, "material": soil_id}},
+    )
+    assert status == 200
+    _wait_material(base, 2, 5, 2, soil_id)
+    status, header = _state(base, v0)
+    assert status == 200 and header is not None
+    v1 = int(header)
+    assert v1 > v0
+
+    status, _ = _post_control(base, {"action": "undo"})
+    assert status == 200
+    _wait_material(base, 2, 5, 2, air_id)
+    status, header = _state(base, v1)
+    assert status == 200, "undo while paused must publish a fresh snapshot, not 204"
+    assert header is not None and int(header) > v1
+    assert _cell(base, 2, 5, 2)["material"] == air_id
+
+    status, _ = _post_control(base, {"action": "snapshot"})
+    assert status == 200
+    _wait_status(base, "has_snapshot", True)
+
+
 def test_cli_parse_sandbox_flags() -> None:
     defaults = matter_cli.parse_args([])
     assert defaults.sandbox is False
