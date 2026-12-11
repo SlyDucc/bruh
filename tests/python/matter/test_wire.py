@@ -153,7 +153,7 @@ def test_pass_rates_schedule(chem: Chemistry) -> None:
     at 0, so the maximum age after 8 ticks is 1. With all rates
     equal to 1, the maximum age is 8.
     """
-    assert DEFAULT_PASS_RATES == (1, 8, 2, 2, 2, 2, 8, 2)
+    assert DEFAULT_PASS_RATES == (1, 1, 2, 2, 2, 2, 8, 2)
     assert len(DEFAULT_PASS_RATES) == len(DEFAULT_PASSES)
     cells = _initial(chem)
     key = jax.random.PRNGKey(7)

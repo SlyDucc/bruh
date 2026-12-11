@@ -1,4 +1,4 @@
-"""Support pass: unsupported solids break down (ADR 0012, section 3).
+"""Support pass: unsupported solids break or fall (ADR 0012, section 3).
 
 This module is layer 3. A solid cell holds only when connected to
 bearing ground within its `span`: powder cells and outer-shell
@@ -6,10 +6,12 @@ solids are ground at distance zero. Support distance is the exact
 shortest path over solid cells from that ground, where upward
 steps cost 0 and horizontal or downward steps (including hanging
 below a cell) cost 1, and cost-1 steps never run through powder.
-An interior solid whose distance exceeds its span and which has a `break_into`
-material becomes that material with age and burn reset; the move
-pass then lets any resulting powder fall. The relaxation is exact
-for catalog spans up to three and fully deterministic.
+An interior solid whose distance exceeds its span follows its
+catalog `unsupported` policy: a `break` solid with a `break_into`
+material becomes that material with age and burn reset, while a
+`fall` solid drops one cell intact inside its column. The
+relaxation is exact for catalog spans up to three and fully
+deterministic.
 """
 
 from __future__ import annotations
@@ -19,9 +21,10 @@ import jax.numpy as jnp
 
 from ..cells import Cells
 from ..chemistry import Chemistry
-from ..schema import POWDER, SOLID
+from ..schema import GAS, LIQUID, POWDER, SOLID, UNSUPPORTED_BREAK, UNSUPPORTED_FALL
 
 _INF = 1000
+_REF_TEMP_K = 293.15
 
 
 def _vertical_up(dist: jax.Array, is_solid: jax.Array) -> jax.Array:
@@ -61,13 +64,74 @@ def _step_cost1(dist: jax.Array, is_solid: jax.Array) -> jax.Array:
     return jnp.where(is_solid, jnp.minimum(dist, best), dist)
 
 
+def _eff_density(chem: Chemistry, material: jax.Array, temp: jax.Array) -> jax.Array:
+    """Return the effective density of cells from material and temperature.
+
+    Gas cells scale density by `293.15 / (temp + 273.15)` with temp
+    clamped to at least -200 degrees, matching the move pass.
+    Other states use density as is.
+    """
+    temp_f32 = temp.astype(jnp.float32)
+    factor = _REF_TEMP_K / (jnp.maximum(temp_f32, -200.0) + 273.15)
+    return jnp.where(chem.state[material] == GAS, chem.density[material] * factor, chem.density[material])
+
+
+def _fall_solids(cells: Cells, chem: Chemistry, falls: jax.Array) -> Cells:
+    """Drop each falling run one cell by an exact column permutation.
+
+    A maximal contiguous vertical run of `falls` cells drops when
+    its bottom cell sits at `y >= 2` over a lighter gas or liquid
+    cell. One upward associative scan carries the displaced source
+    row `bottom - 1` to every cell of the run. The source row for
+    a cell is the cell above it inside a dropping run, the
+    displaced row at the run top, and the cell itself elsewhere.
+    Distinct runs shift inside disjoint row intervals, so the
+    source map is a bijection of each column: every material and
+    payload multiset is conserved bit for bit. Only `material`,
+    `temp`, `charge`, `burn`, and `age` permute; `light`, `odor`,
+    and `sound` stay at their grid positions.
+    """
+    material = cells.material
+    state = chem.state[material]
+    is_fluid = (state == GAS) | (state == LIQUID)
+    eff = _eff_density(chem, material, cells.temp)
+    size_y = int(material.shape[1])
+    index_y = jnp.arange(size_y, dtype=jnp.int32)[None, :, None]
+    falls_below = jnp.pad(falls, ((0, 0), (1, 0), (0, 0)), constant_values=False)[:, :-1, :]
+    fluid_below = jnp.pad(is_fluid, ((0, 0), (1, 0), (0, 0)), constant_values=False)[:, :-1, :]
+    eff_below = jnp.pad(eff, ((0, 0), (1, 0), (0, 0)), constant_values=jnp.inf)[:, :-1, :]
+    is_bottom = falls & ~falls_below
+    can_drop = is_bottom & (index_y >= 2) & fluid_below & (eff_below < eff)
+    pass_through = falls & falls_below
+    init_src = jnp.where(can_drop, index_y - 1, jnp.int32(-1))
+
+    def combine(left, right):
+        p1, v1 = left
+        p2, v2 = right
+        return p1 & p2, jnp.where(p2, v1, v2)
+
+    _, displaced = jax.lax.associative_scan(combine, (pass_through, init_src), axis=1)
+    drops = falls & (displaced >= 0)
+    drops_above = jnp.pad(drops, ((0, 0), (0, 1), (0, 0)), constant_values=False)[:, 1:, :]
+    src = jnp.where(drops_above, index_y + 1, jnp.where(drops, displaced, index_y)).astype(jnp.int32)
+    return cells.replace(
+        material=jnp.take_along_axis(cells.material, src, axis=1),
+        temp=jnp.take_along_axis(cells.temp, src, axis=1),
+        charge=jnp.take_along_axis(cells.charge, src, axis=1),
+        burn=jnp.take_along_axis(cells.burn, src, axis=1),
+        age=jnp.take_along_axis(cells.age, src, axis=1),
+    )
+
+
 def support_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
-    """Break interior solids whose support distance exceeds their span.
+    """Break or drop interior solids whose support distance exceeds their span.
 
     Powder and outer-shell solids start at distance zero. Three
     rounds of one upward scan and one cost-1 relaxation, plus a
     final upward scan, give exact distances for every catalog
-    span (at most three); anything farther breaks.
+    span (at most three). Beyond span, `break` solids become
+    their `break_into` material and `fall` solids drop one cell
+    intact through lighter gas or liquid.
     """
     del key, phase  # deterministic relaxation needs no randomness or block phase
     material = cells.material
@@ -85,10 +149,13 @@ def support_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax
         dist = _step_cost1(dist, is_solid)
     dist = _vertical_up(dist, is_solid)
     interior = jnp.zeros(material.shape, dtype=bool).at[1:-1, 1:-1, 1:-1].set(True)
-    breaks = interior & is_solid & (chem.break_into[material] >= 0) & (dist > chem.span[material])
-    broken = chem.break_into[material].astype(jnp.uint8)
-    return cells.replace(
-        material=jnp.where(breaks, broken, material),
+    unsupported_solid = interior & is_solid & (dist > chem.span[material])
+    breaks = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_BREAK) & (chem.break_into[material] >= 0)
+    falls = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_FALL)
+    break_target = chem.break_into[material].astype(jnp.uint8)
+    broken_cells = cells.replace(
+        material=jnp.where(breaks, break_target, material),
         age=jnp.where(breaks, jnp.uint8(0), cells.age),
         burn=jnp.where(breaks, jnp.uint8(0), cells.burn),
     )
+    return _fall_solids(broken_cells, chem, falls)

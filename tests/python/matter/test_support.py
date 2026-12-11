@@ -134,12 +134,22 @@ def test_floating_glass_breaks_to_sand(chem: Chemistry) -> None:
 
 
 def test_rock_plant_and_powder_never_break(chem: Chemistry) -> None:
-    """Materials without break_into stay intact; powder is always ground."""
+    """Fall-default solids drop intact and never break; powder stays put.
+
+    Floating rock and plant (both fall by default, no `break_into`)
+    each drop 1 cell per support run while remaining rock and
+    plant; the clay powder cell is ground and untouched. The move
+    pass is not involved here, so the powder does not slide.
+    """
     placements = {(8, 5, 2): "rock", (2, 5, 8): "plant", (8, 6, 6): "clay"}
     cells = _support(_cells(chem, placements), chem)
-    assert _mat(cells, chem, (8, 5, 2)) == "rock"
-    assert _mat(cells, chem, (2, 5, 8)) == "plant"
+    assert _mat(cells, chem, (8, 4, 2)) == "rock" and _mat(cells, chem, (8, 5, 2)) == "air"
+    assert _mat(cells, chem, (2, 4, 8)) == "plant" and _mat(cells, chem, (2, 5, 8)) == "air"
     assert _mat(cells, chem, (8, 6, 6)) == "clay"
+    cells = _support(cells, chem)
+    assert _mat(cells, chem, (8, 3, 2)) == "rock" and _mat(cells, chem, (2, 3, 8)) == "plant"
+    assert _mat(cells, chem, (8, 6, 6)) == "clay"
+    assert len(_coords_of(cells, chem, "rock")) == 1 and len(_coords_of(cells, chem, "plant")) == 1
 
 
 def test_ecosystem_wood_survives_support_pass(chem: Chemistry) -> None:
@@ -265,3 +275,295 @@ def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
         sequences.append(centroids)
     assert sequences[0] == [5.5, 4.5, 3.5]
     assert all(sequence == sequences[0] for sequence in sequences[1:])
+
+
+def test_lone_rock_falls_to_floor_preserving_payloads(chem: Chemistry) -> None:
+    """A lone rock drops 1 cell per support run to the floor, payloads intact.
+
+    The rock starts at `(5, 6, 5)` carrying temp 123, charge 7,
+    age 11, and burn 3. Each support run moves it down exactly one
+    cell with every payload value travelling along; `light` stays
+    at its grid position. Once it rests at `(5, 1, 5)` on the floor
+    shell it stays there on further runs (no oscillation).
+    """
+    cells = _cells(chem, {(5, 6, 5): "rock"})
+    temp = np.array(cells.temp)
+    temp[5, 6, 5] = np.float32(123.0)
+    charge = np.array(cells.charge)
+    charge[5, 6, 5] = 7
+    burn = np.array(cells.burn)
+    burn[5, 6, 5] = 3
+    age = np.array(cells.age)
+    age[5, 6, 5] = 11
+    light = np.array(cells.light)
+    light[5, 6, 5] = np.float32(5.0)
+    cells = cells.replace(
+        temp=jnp.asarray(temp),
+        charge=jnp.asarray(charge),
+        burn=jnp.asarray(burn),
+        age=jnp.asarray(age),
+        light=jnp.asarray(light),
+    )
+    for expected_y in (5, 4, 3, 2, 1, 1, 1):
+        cells = _support(cells, chem)
+        assert _coords_of(cells, chem, "rock") == {(5, expected_y, 5)}, expected_y
+        assert float(cells.temp[5, expected_y, 5]) == 123.0
+        assert int(cells.charge[5, expected_y, 5]) == 7
+        assert int(cells.burn[5, expected_y, 5]) == 3
+        assert int(cells.age[5, expected_y, 5]) == 11
+    assert float(cells.light[5, 6, 5]) == 5.0 and float(cells.light[5, 1, 5]) == 0.0
+
+
+def test_rock_bridge_span2_holds_and_span3_middle_falls(chem: Chemistry) -> None:
+    """A span-2 rock bridge holds; a span-3 bridge loses only its middle cell.
+
+    Pillars at `x=2` and `x=7` carry bridge cells `x=3..6` at
+    `y=3` (max support distance 2, equal to rock span), so nothing
+    moves. Pillars at `x=2` and `x=8` stretch the bridge to
+    `x=3..7`; the middle cell `x=5` sits at distance 3 and drops
+    straight down, while `x=3, 4, 6, 7` stay intact at `y=3`.
+    """
+    placements = {**_pillar(2, 5, "rock"), **_pillar(7, 5, "rock")}
+    for x in range(3, 7):
+        placements[(x, 3, 5)] = "rock"
+    cells = _support(_cells(chem, placements), chem)
+    assert all(_mat(cells, chem, (x, 3, 5)) == "rock" for x in range(3, 7))
+
+    placements = {**_pillar(2, 5, "rock"), **_pillar(8, 5, "rock")}
+    for x in range(3, 8):
+        placements[(x, 3, 5)] = "rock"
+    cells = _support(_cells(chem, placements), chem)
+    assert _mat(cells, chem, (5, 3, 5)) == "air" and _mat(cells, chem, (5, 2, 5)) == "rock"
+    for x in (3, 4, 6, 7):
+        assert _mat(cells, chem, (x, 3, 5)) == "rock", x
+    cells = _support(_support(cells, chem), chem)
+    assert _mat(cells, chem, (5, 1, 5)) == "rock"
+    for x in (3, 4, 6, 7):
+        assert _mat(cells, chem, (x, 3, 5)) == "rock", x
+
+
+def test_floating_2x2x2_rock_cube_falls_intact_without_shearing(chem: Chemistry) -> None:
+    """A floating 2x2x2 rock cube drops intact, 1 cell per support run.
+
+    The cube at `y=5, 6` visits `y=4, 5`, then `y=3, 4`, then
+    `y=2, 3`, then `y=1, 2`, with all 8 cells contiguous at every
+    tick, and then stops cleanly on the floor shell.
+    """
+    placements = {(x, y, z): "rock" for x in (5, 6) for y in (5, 6) for z in (5, 6)}
+    cells = _cells(chem, placements)
+    start = _coords_of(cells, chem, "rock")
+    assert len(start) == 8
+    for tick in range(1, 7):
+        cells = _support(cells, chem)
+        drop = min(tick, 4)
+        expected = {(x, y - drop, z) for (x, y, z) in start}
+        assert _coords_of(cells, chem, "rock") == expected, f"tick {tick}"
+
+
+def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry) -> None:
+    """A rock on a sand pile follows the sand down as it slides away.
+
+    Two sand cells sit on the edge of a rock ledge (`y=1, 2`,
+    `x=2..5`) with the rock on top at `(5, 5, 5)`. Powder under
+    the rock grounds it, so it holds until the move pass slides
+    the sand off the ledge edge; then each support run drops the
+    rock one cell after the sand. After 12 scheduled ticks
+    (`DEFAULT_PASS_RATES`) the rock rests on the ledge top at
+    `(5, 3, 5)`, directly below its start, with both sand cells
+    gone from the column.
+    """
+    from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
+
+    placements = {(x, y, 5): "rock" for x in range(2, 6) for y in (1, 2)}
+    placements[(5, 3, 5)] = "sand"
+    placements[(5, 4, 5)] = "sand"
+    placements[(5, 5, 5)] = "rock"
+    cells = _cells(chem, placements)
+    assert _mat(cells, chem, (5, 5, 5)) == "rock"
+    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 12, rates=DEFAULT_PASS_RATES))(cells, jax.random.PRNGKey(7))
+    assert _mat(rolled, chem, (5, 3, 5)) == "rock"
+    assert _mat(rolled, chem, (5, 4, 5)) == "air" and _mat(rolled, chem, (5, 5, 5)) == "air"
+    assert len(_coords_of(rolled, chem, "sand")) == 2
+    assert all(_mat(rolled, chem, (x, 2, 5)) == "rock" for x in range(2, 6))
+
+
+def test_rock_sinks_in_water_while_ice_floats(chem: Chemistry) -> None:
+    """Rock (2700) sinks through water (1000); ice (917) floats on it.
+
+    The rock starts just above a five-cell water column and
+    displaces one water cell above itself per support run until
+    it rests on the floor shell. The ice starts in air above a
+    three-cell water column, falls through the air, and stops on
+    top of the water because water is denser than ice. Material
+    counts stay exact throughout.
+    """
+    placements = {(5, y, 5): "water" for y in range(1, 6)}
+    placements[(5, 6, 5)] = "rock"
+    cells = _cells(chem, placements)
+    for expected_y in (5, 4, 3, 2, 1, 1):
+        cells = _support(cells, chem)
+        assert _coords_of(cells, chem, "rock") == {(5, expected_y, 5)}, expected_y
+        assert len(_coords_of(cells, chem, "water")) == 5
+    assert _mat(cells, chem, (5, 6, 5)) == "water"
+
+    placements = {(8, y, 8): "water" for y in range(1, 4)}
+    placements[(8, 6, 8)] = "ice"
+    cells = _cells(chem, placements)
+    for expected_y in (5, 4, 4, 4):
+        cells = _support(cells, chem)
+        assert _coords_of(cells, chem, "ice") == {(8, expected_y, 8)}, expected_y
+        assert len(_coords_of(cells, chem, "water")) == 3
+    assert _mat(cells, chem, (8, 3, 8)) == "water" and _mat(cells, chem, (8, 5, 8)) == "air"
+
+
+def test_support_fall_conserves_material_and_payload_multisets_and_matches_jit(chem: Chemistry) -> None:
+    """Random fall-default grids conserve every payload multiset; jit equals eager.
+
+    The interior is filled at random with fall-default solids,
+    fluids, and powders (no `break` materials, whose transformation
+    is pinned by the cantilever tests), each cell carrying random
+    temp, charge, burn, and age. Three support runs must permute
+    whole columns only: the sorted `(material, temp, charge, burn,
+    age)` multiset is bit-identical before and after, and the
+    jitted result equals the eager result in every field.
+    """
+    rng = np.random.default_rng(1234)
+    cells = _cells(chem, {})
+    names = ("rock", "metal", "ice", "plant", "fruit", "air", "water", "sand", "clay")
+    ids = np.array([chem.names.index(name) for name in names], dtype=np.uint8)
+    shape = np.asarray(cells.material).shape
+    interior = tuple(slice(1, -1) for _ in shape)
+    material = np.array(cells.material)
+    material[interior] = rng.choice(ids, size=material[interior].shape)
+    temp = np.array(cells.temp)
+    temp[interior] = rng.choice(np.array([0.0, 20.0, 50.0, 100.0], dtype=np.float32), size=temp[interior].shape)
+    charge = np.array(cells.charge)
+    charge[interior] = rng.integers(-5, 6, size=charge[interior].shape)
+    burn = np.array(cells.burn)
+    burn[interior] = rng.integers(0, 4, size=burn[interior].shape)
+    age = np.array(cells.age)
+    age[interior] = rng.integers(0, 10, size=age[interior].shape)
+    cells = cells.replace(
+        material=jnp.asarray(material),
+        temp=jnp.asarray(temp),
+        charge=jnp.asarray(charge),
+        burn=jnp.asarray(burn),
+        age=jnp.asarray(age),
+    )
+
+    def multiset(c: Cells) -> list:
+        """Return the sorted per-cell payload tuples of one grid."""
+        return sorted(
+            zip(
+                np.asarray(c.material).ravel().tolist(),
+                np.asarray(c.temp).astype(np.float32).ravel().tolist(),
+                np.asarray(c.charge).ravel().tolist(),
+                np.asarray(c.burn).ravel().tolist(),
+                np.asarray(c.age).ravel().tolist(),
+                strict=True,
+            )
+        )
+
+    before = multiset(cells)
+    eager = cells
+    for _round in range(3):
+        eager = support_pass(eager, chem, jax.random.PRNGKey(0), 0)
+    jitted = cells
+    for _round in range(3):
+        jitted = _support(jitted, chem)
+    assert multiset(eager) == before
+    assert not np.array_equal(np.asarray(eager.material), material), "random grid produced no fall"
+    for field in ("material", "temp", "charge", "burn", "age", "light", "odor", "sound"):
+        np.testing.assert_array_equal(np.asarray(getattr(jitted, field)), np.asarray(getattr(eager, field)))
+
+
+def test_falling_rock_landing_on_body_nudges_or_crushes(chem: Chemistry) -> None:
+    """Via `step_world`: a lone landed rock nudges up; a cube crushes.
+
+    `support_pass` is layer 3 and never reads bodies; `step_world`
+    runs `resolve_burial` after physics. A lone rock falling into
+    the body cell at `(5, 1, 5)` leaves air above, so the body
+    nudges up onto it at `y=2` with health unchanged. A falling
+    2x2x2 cube fills the cell above the body too, so the body
+    stays trapped and takes exactly `crush_damage` (15) once.
+    Pass rates are disabled (one support run per physics tick) so
+    the landing tick is pinned independent of the scheduled rate,
+    as in the PC-off test above. Assertions stop at the landing
+    step, before the brain walks the nudged body onward.
+    """
+    from evolutionary_neural_networks.brains.growing import GrowingBrain, pc_off
+    from evolutionary_neural_networks.matter.bodies import BodyConfig
+    from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+    from evolutionary_neural_networks.scenarios.sandbox_presets import matter_brain_config
+    from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
+
+    brain = GrowingBrain(matter_brain_config())
+    carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
+    genomes = batched_params(pc_off(brain.init(jax.random.PRNGKey(1), carry, None)), 1)
+    cfg = WorldConfig(grid=Config(12, 10, 12), max_agents=1, physics_ticks=1, use_pass_rates=False)
+
+    def run_two_steps(placements: dict):
+        """Run one body under falling rock for two world steps."""
+        cells = _cells(chem, placements)
+        state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[5, 1, 5]]), cells=cells)
+        health_before = float(np.asarray(state.bodies.health)[0])
+        state, _metrics = step_world(state, genomes, chem, brain, cfg)
+        mid = (np.asarray(state.bodies.pos).tolist(), _coords_of(state.cells, chem, "rock"))
+        state, _metrics = step_world(state, genomes, chem, brain, cfg)
+        return state, health_before, mid
+
+    state, health_before, mid = run_two_steps({(5, 3, 5): "rock"})
+    assert mid == ([[5, 1, 5]], {(5, 2, 5)})
+    assert _coords_of(state.cells, chem, "rock") == {(5, 1, 5)}
+    assert np.asarray(state.bodies.pos).tolist() == [[5, 2, 5]]
+    assert float(np.asarray(state.bodies.health)[0]) == health_before
+
+    cube = {(x, y, z): "rock" for x in (5, 6) for y in (3, 4) for z in (5, 6)}
+    state, health_before, mid = run_two_steps(cube)
+    assert mid[0] == [[5, 1, 5]]
+    expected_cube = {(x, y, z) for x in (5, 6) for y in (1, 2) for z in (5, 6)}
+    assert _coords_of(state.cells, chem, "rock") == expected_cube
+    assert np.asarray(state.bodies.pos).tolist() == [[5, 1, 5]]
+    assert float(np.asarray(state.bodies.health)[0]) == health_before - BodyConfig().crush_damage
+
+
+def test_building_and_stepup_placed_bricks_stay_supported(chem: Chemistry) -> None:
+    """Scenario bricks stay brick under `support_pass`: step-up floor and breach.
+
+    Every brick the `build_step_up_cells` and `build_building_cells`
+    builders place keeps its exact coordinates through repeated
+    support runs. A brick placed on the step-up apron floor (`y=3`
+    over soil) and a brick placed in the building breach (`y=3`
+    over the rock sill, flanked by the east wall) likewise stay
+    intact, so placed-brick scenarios neither break nor fall.
+    """
+    from evolutionary_neural_networks.scenarios.building import build_building_cells
+    from evolutionary_neural_networks.scenarios.step_up import build_step_up_cells
+
+    cells, _spawn, meta = build_step_up_cells(Config(12, 10, 12), chem, 42, side=0)
+    bricks_before = _coords_of(cells, chem, "brick")
+    assert bricks_before
+    supported = _support(_support(cells, chem), chem)
+    assert _coords_of(supported, chem, "brick") == bricks_before
+
+    apron_x, apron_z = (int(v) for v in np.argwhere(meta["apron_mask"])[0])
+    assert _mat(cells, chem, (apron_x, 2, apron_z)) == "soil"
+    material = np.array(cells.material)
+    material[apron_x, 3, apron_z] = chem.names.index("brick")
+    placed = _support(_support(cells.replace(material=jnp.asarray(material, jnp.uint8)), chem), chem)
+    assert _mat(placed, chem, (apron_x, 3, apron_z)) == "brick"
+    assert len(_coords_of(placed, chem, "brick")) == len(bricks_before) + 1
+
+    cells, _spawn, meta = build_building_cells(Config(16, 10, 16), chem, 42, side=0)
+    bricks_before = _coords_of(cells, chem, "brick")
+    assert bricks_before
+    supported = _support(_support(cells, chem), chem)
+    assert _coords_of(supported, chem, "brick") == bricks_before
+
+    breach_x, breach_z = (int(v) for v in np.argwhere(meta["breach_mask"])[0])
+    assert _mat(cells, chem, (breach_x, 2, breach_z)) == "rock"
+    material = np.array(cells.material)
+    material[breach_x, 3, breach_z] = chem.names.index("brick")
+    placed = _support(_support(cells.replace(material=jnp.asarray(material, jnp.uint8)), chem), chem)
+    assert _mat(placed, chem, (breach_x, 3, breach_z)) == "brick"
+    assert len(_coords_of(placed, chem, "brick")) == len(bricks_before) + 1
