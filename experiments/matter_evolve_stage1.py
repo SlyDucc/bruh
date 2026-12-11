@@ -247,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     h_max = int(brain_cfg["GROW_HIDDEN_MAX"])
     best_eval = float("-inf")
     saved_eval_plastic = saved_eval_knockout = None
+    last_eval_plastic = last_eval_knockout = None
 
     for gen in range(args.gens):
         train_seeds = [(args.seed + gen * args.seeds + s) % TRAIN_SEED_MOD for s in range(args.seeds)]
@@ -280,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
             eval_knockout = _eval_mean_food(evaluator, brain, knockout_single, eval_pairs)
             row["eval_food_plastic"] = eval_plastic
             row["eval_food_knockout"] = eval_knockout
+            last_eval_plastic, last_eval_knockout = eval_plastic, eval_knockout
             improved = eval_plastic > best_eval
             if improved:
                 best_eval = eval_plastic
@@ -318,8 +320,9 @@ def main(argv: list[str] | None = None) -> int:
                 genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
             )
 
-    if saved_eval_plastic is None:  # only reachable if every save was skipped (--no-write)
-        saved_eval_plastic, saved_eval_knockout = best_eval, best_eval
+    if last_eval_plastic is None:  # unreachable: final gen always evaluates
+        raise RuntimeError("no evaluation ran")
+    saved_eval_plastic, saved_eval_knockout = last_eval_plastic, last_eval_knockout
     ratio = saved_eval_plastic / random_food if random_food > 0 else float("inf")
     stage1_pass = bool(saved_eval_plastic >= 3.0 * random_food and saved_eval_knockout < saved_eval_plastic)
     summary = {
