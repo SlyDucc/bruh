@@ -4,12 +4,11 @@ This module is layer 5. It imports layers 1 to 4 and `bodies` and
 `actions` from its own layer, and it never names a material. One
 normalized property grid is built per step. Each living body then
 reads one forward-shifted 9 by 9 by 9 patch from a once-padded grid.
-The patch rotates into the facing frame, so axis 0 is forward, axis
-1 is up, and axis 2 is right. The body cell sits at patch index
-(2, 4, 4), because the slice center shifts two cells forward. The
-output holds 27 near cells at full detail and 27 far cells pooled
-by 3 by 3 by 3 means, plus a 16-value scalar vector. Dead bodies
-read all zeros. `world.py` wraps the arrays into a brain view.
+The patch rotates into the facing frame (forward, up, right). The
+body cell sits at patch index (2, 4, 4), because the slice center
+shifts two cells forward. The output holds 27 near cells at full
+detail and 27 far cells pooled by 3 by 3 by 3 means, plus a
+16-value scalar vector. Dead bodies read all zeros.
 """
 
 import jax
