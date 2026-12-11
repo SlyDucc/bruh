@@ -1,0 +1,157 @@
+"""Cell state and grid patterns for the material world (ADR 0012, sections 1, 5, and 9).
+
+This module is layer 2. It imports layer 1 only (the chemistry
+compiler). `Cells` holds one array per field. Axes are indexed
+`[x, y, z]`, and gravity acts toward `y = 0`. Full-resolution fields
+have shape `(X, Y, Z)`. The coarse fields `odor` and `sound` have
+half resolution on each axis, shape `(X//2, Y//2, Z//2)`.
+
+`initial_cells` builds a world with an air interior and an outer
+shell on all six faces. The shell material and the interior material
+are found by name in the chemistry, because this boundary
+construction is the one place that needs named materials. Pass code
+never names a material.
+"""
+
+from dataclasses import dataclass
+
+import flax.struct
+import jax
+import jax.numpy as jnp
+
+from .chemistry import Chemistry
+
+
+@dataclass(frozen=True)
+class Config:
+    """Frozen grid configuration for one material world.
+
+    All three sizes must be even and at least 4, so that the grid
+    splits into `2 x 2 x 2` blocks and keeps an interior. `cell_size_m`
+    is the edge length of one cell in meters. `tick_s` is the length
+    of one physics tick in seconds.
+    """
+
+    size_x: int
+    size_y: int
+    size_z: int
+    cell_size_m: float = 0.25
+    tick_s: float = 0.05
+
+    def __post_init__(self) -> None:
+        """Assert that every size is even and at least 4."""
+        for name, size in (("size_x", self.size_x), ("size_y", self.size_y), ("size_z", self.size_z)):
+            assert size >= 4, f"{name} must be at least 4, got {size}"
+            assert size % 2 == 0, f"{name} must be even, got {size}"
+
+
+@flax.struct.dataclass
+class Cells:
+    """All cell fields of one world (ADR 0012, section 5).
+
+    `material` is a material id per cell. `temp` is temperature per
+    cell in degrees. `charge` is electric charge per cell. `burn` is
+    burn ticks left and `age` is age in ticks. `light` is light per
+    cell. `odor` and `sound` are coarse fields at half resolution.
+    """
+
+    material: jax.Array
+    temp: jax.Array
+    charge: jax.Array
+    burn: jax.Array
+    age: jax.Array
+    light: jax.Array
+    odor: jax.Array
+    sound: jax.Array
+
+
+def block_offset(phase: int | jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+    """Return the `(ox, oy, oz)` block offset for a phase in 0..7.
+
+    The low bit is the x offset, the next bit is the y offset, and
+    the high bit is the z offset. The phase is taken modulo 8. The
+    phase may be a Python int or a traced int32 scalar, so the
+    result holds int32 scalars that `jnp.roll` accepts as shifts.
+    """
+    masked = jnp.asarray(phase, jnp.int32) % 8
+    return (masked & 1, (masked >> 1) & 1, (masked >> 2) & 1)
+
+
+def shift_bit(arr: jax.Array, bit: jax.Array, axis: int, sign: int) -> jax.Array:
+    """Roll `arr` by `sign` along `axis` only where `bit` is set.
+
+    `sign` must be a Python literal -1 or +1, never a traced value,
+    so the roll is a static shift in the graph. `bit` is a traced
+    offset bit; where it is 0 the array is unchanged.
+    """
+    assert sign in (-1, 1)
+    return jnp.where(jnp.asarray(bit).astype(bool), jnp.roll(arr, sign, axis=axis), arr)
+
+
+def to_corners(arr: jax.Array, offset: tuple) -> tuple[jax.Array, ...]:
+    """Split a grid array into the 8 corner arrays of its 2x2x2 blocks.
+
+    The array is rolled by the negative block offset on each axis,
+    only where that offset bit is set. Corner `idx`, with
+    `idx = (dx << 2) | (dy << 1) | dz`, is then the strided slice
+    `rolled[dx::2, dy::2, dz::2]` of shape `(X//2, Y//2, Z//2)`.
+    """
+    rolled = arr
+    for axis in (0, 1, 2):
+        rolled = shift_bit(rolled, offset[axis], axis, -1)
+    return tuple(rolled[dx::2, dy::2, dz::2] for dx in (0, 1) for dy in (0, 1) for dz in (0, 1))
+
+
+def from_corners(corners: tuple[jax.Array, ...], offset: tuple) -> jax.Array:
+    """Join 8 corner arrays back into one grid array and roll back.
+
+    The corners are stacked, reshaped, and transposed into grid
+    order, then rolled by the positive block offset on each axis,
+    only where that offset bit is set. This is the inverse of
+    `to_corners` and uses no scatters.
+    """
+    size_x, size_y, size_z = (int(size) for size in corners[0].shape)
+    stacked = jnp.stack(corners, axis=-1).reshape(size_x, size_y, size_z, 2, 2, 2)
+    joined = stacked.transpose(0, 3, 1, 4, 2, 5).reshape(size_x * 2, size_y * 2, size_z * 2)
+    rolled = joined
+    for axis in (0, 1, 2):
+        rolled = shift_bit(rolled, offset[axis], axis, +1)
+    return rolled
+
+
+def initial_cells(config: Config, chem: Chemistry) -> Cells:
+    """Build starting cells: air interior inside a bedrock shell.
+
+    The outer shell on all six faces is the immovable shell material,
+    found by name in `chem.names`. The interior is filled with the
+    material found by the name looked up for that purpose, also in
+    `chem.names`. Temperature starts at each material start
+    temperature. Every other field starts at zero.
+    """
+    shell_id = chem.names.index("bedrock")
+    air_id = chem.names.index("air")
+    size_x, size_y, size_z = config.size_x, config.size_y, config.size_z
+    index_x = jnp.arange(size_x)[:, None, None]
+    index_y = jnp.arange(size_y)[None, :, None]
+    index_z = jnp.arange(size_z)[None, None, :]
+    is_shell = (
+        (index_x == 0)
+        | (index_x == size_x - 1)
+        | (index_y == 0)
+        | (index_y == size_y - 1)
+        | (index_z == 0)
+        | (index_z == size_z - 1)
+    )
+    material = jnp.where(is_shell, shell_id, air_id).astype(jnp.uint8)
+    temp = chem.start_temp[material].astype(jnp.bfloat16)
+    half_shape = (size_x // 2, size_y // 2, size_z // 2)
+    return Cells(
+        material=material,
+        temp=temp,
+        charge=jnp.zeros((size_x, size_y, size_z), dtype=jnp.int8),
+        burn=jnp.zeros((size_x, size_y, size_z), dtype=jnp.uint8),
+        age=jnp.zeros((size_x, size_y, size_z), dtype=jnp.uint8),
+        light=jnp.zeros((size_x, size_y, size_z), dtype=jnp.bfloat16),
+        odor=jnp.zeros(half_shape, dtype=jnp.bfloat16),
+        sound=jnp.zeros(half_shape, dtype=jnp.bfloat16),
+    )

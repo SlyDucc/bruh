@@ -1,0 +1,206 @@
+"""Move pass: gravity and flow by exchange inside 2x2x2 blocks (ADR 0012).
+
+This module is layer 3. It imports layers 1 and 2 only, and never
+another pass. It never names a material. Every rule reads only the
+`state`, effective `density`, and `spread_chance` registers, plus
+the per-cell temperature for gas density.
+
+The grid is split into 8 corner registers per field, one
+`(BX, BY, BZ)` array per corner of the 2x2x2 blocks, by the shared
+helpers in `cells`. Corner `idx` packs the inner offsets as
+`idx = (dx << 2) | (dy << 1) | dz`. A seeded bit per block mirrors
+the inner x and z axes before the rules and undoes the mirror
+after the rules; reversing both axes sends corner `idx` to
+`idx ^ 5`. Rules then run in a fixed static order: vertical
+swaps, diagonal slides, then sideways swaps. A moved mask gives
+each cell at most one swap per tick.
+
+Only the kinematic registers `material`, `state`, effective
+density, and spread chance take part in the rule swaps, together
+with the moved mask and a permutation register that records where
+each cell started. The payload fields `temp`, `charge`, `burn`,
+and `age` are permuted once at the end by that register, so their
+values travel with their matter. `light`, `odor`, and `sound` are
+fields of space and stay at their positions.
+
+Gas density depends on temperature: a gas cell uses the effective
+density `density * 293.15 / (temp + 273.15)` with temp clamped to
+at least -200 degrees. Other states use density as is. So hot gas
+rises and cold gas sinks. A gas source also swaps sideways with
+any gas cell of a different material, whatever the density order.
+"""
+
+import jax
+import jax.numpy as jnp
+
+from ..cells import Cells, block_offset, from_corners, to_corners
+from ..chemistry import Chemistry
+from ..schema import GAS, LIQUID, POWDER, SOLID
+
+_REF_TEMP_K = 293.15
+_VERTICAL = ((2, 0), (3, 1), (6, 4), (7, 5))
+_SIDEWAYS = ((0, 4), (1, 5), (2, 6), (3, 7), (0, 1), (2, 3), (4, 5), (6, 7))
+
+
+def _eff_density(chem: Chemistry, material: jax.Array, temp: jax.Array) -> jax.Array:
+    """Return the effective density of cells from material and temperature.
+
+    Gas cells scale density by `293.15 / (temp + 273.15)` with temp
+    clamped to at least -200 degrees. Other states use density.
+    """
+    temp_f32 = temp.astype(jnp.float32)
+    factor = _REF_TEMP_K / (jnp.maximum(temp_f32, -200.0) + 273.15)
+    return jnp.where(chem.state[material] == GAS, chem.density[material] * factor, chem.density[material])
+
+
+def _mirror_corners(corners: tuple[jax.Array, ...], bit: jax.Array) -> tuple[jax.Array, ...]:
+    """Reverse the inner x and z axes of every block whose bit is set.
+
+    Reversing both axes sends corner `idx` to `idx ^ 5`, so each
+    position `i` takes the value at `i ^ 5` where the bit holds
+    and keeps its own value elsewhere. Applying it twice restores
+    the corners.
+    """
+    return tuple(jnp.where(bit, corners[i ^ 5], corners[i]) for i in range(8))
+
+
+def _swap(
+    do: jax.Array,
+    a: int,
+    b: int,
+    mat: list[jax.Array],
+    state: list[jax.Array],
+    eff: list[jax.Array],
+    spread: list[jax.Array],
+    moved: list[jax.Array],
+    perm: list[jax.Array],
+) -> None:
+    """Exchange corners `a` and `b` of every register list where `do` holds.
+
+    The moved mask is set at both corners where the swap happens.
+    The payload fields never take part; they follow the
+    permutation register at the end of the pass.
+    """
+    mat[a], mat[b] = jnp.where(do, mat[b], mat[a]), jnp.where(do, mat[a], mat[b])
+    state[a], state[b] = jnp.where(do, state[b], state[a]), jnp.where(do, state[a], state[b])
+    eff[a], eff[b] = jnp.where(do, eff[b], eff[a]), jnp.where(do, eff[a], eff[b])
+    spread[a], spread[b] = jnp.where(do, spread[b], spread[a]), jnp.where(do, spread[a], spread[b])
+    perm[a], perm[b] = jnp.where(do, perm[b], perm[a]), jnp.where(do, perm[a], perm[b])
+    moved[a] = jnp.where(do, True, moved[a])
+    moved[b] = jnp.where(do, True, moved[b])
+
+
+def _vertical(
+    mat: list[jax.Array],
+    state: list[jax.Array],
+    eff: list[jax.Array],
+    spread: list[jax.Array],
+    moved: list[jax.Array],
+    perm: list[jax.Array],
+) -> None:
+    """Rule (a): a denser movable upper cell swaps with the cell below it."""
+    for upper, lower in _VERTICAL:
+        do = (state[upper] != SOLID) & (state[lower] != SOLID) & (eff[lower] < eff[upper])
+        do = do & ~moved[upper] & ~moved[lower]
+        _swap(do, upper, lower, mat, state, eff, spread, moved, perm)
+
+
+def _diagonal(
+    mat: list[jax.Array],
+    state: list[jax.Array],
+    eff: list[jax.Array],
+    spread: list[jax.Array],
+    moved: list[jax.Array],
+    perm: list[jax.Array],
+) -> None:
+    """Rule (b): an unsupported powder or liquid slides diagonally down."""
+    for upper in (2, 3, 6, 7):
+        below = upper ^ 2
+        supported = ~((state[below] != SOLID) & (eff[below] < eff[upper]))
+        is_source = (state[upper] == POWDER) | (state[upper] == LIQUID)
+        dx = (upper >> 2) & 1
+        dz = upper & 1
+        targets = (((dx ^ 1) << 2) | dz, (dx << 2) | (dz ^ 1), ((dx ^ 1) << 2) | (dz ^ 1))
+        for target in targets:
+            do = is_source & supported & (state[upper] != SOLID) & (state[target] != SOLID)
+            do = do & (eff[target] < eff[upper]) & ~moved[upper] & ~moved[target]
+            _swap(do, upper, target, mat, state, eff, spread, moved, perm)
+
+
+def _sideways(
+    mat: list[jax.Array],
+    state: list[jax.Array],
+    eff: list[jax.Array],
+    spread: list[jax.Array],
+    moved: list[jax.Array],
+    perm: list[jax.Array],
+    draws: jax.Array,
+) -> None:
+    """Rule (c): a liquid or gas swaps sideways by its spread chance.
+
+    Each undirected edge gets one try with either end as the
+    source. A liquid source swaps only into a lighter cell. A gas
+    source swaps with any gas cell of a different material,
+    whatever the density order. The source end also needs its own
+    spread draw to pass.
+    """
+    for a, b in _SIDEWAYS:
+        a_ok = (
+            ((state[a] == LIQUID) & (eff[b] < eff[a])) | ((state[a] == GAS) & (state[b] == GAS) & (mat[b] != mat[a]))
+        ) & (draws[a] < spread[a])
+        b_ok = (
+            ((state[b] == LIQUID) & (eff[a] < eff[b])) | ((state[b] == GAS) & (state[a] == GAS) & (mat[a] != mat[b]))
+        ) & (draws[b] < spread[b])
+        do = (a_ok | b_ok) & (state[a] != SOLID) & (state[b] != SOLID) & ~moved[a] & ~moved[b]
+        _swap(do, a, b, mat, state, eff, spread, moved, perm)
+
+
+def _permute_payload(arr: jax.Array, offset: tuple, mirror_bit: jax.Array, perm_idx: jax.Array) -> jax.Array:
+    """Move one payload field with its matter by the permutation register.
+
+    The field is mirrored into rule coordinates, gathered by the
+    starting corner each position ended with, un-mirrored back to
+    world block coordinates, and joined into a grid array.
+    """
+    mirrored = _mirror_corners(to_corners(arr, offset), mirror_bit)
+    stacked = jnp.stack(mirrored, axis=-1)
+    permuted = jnp.take_along_axis(stacked, perm_idx, axis=-1)
+    restored = _mirror_corners(tuple(permuted[..., i] for i in range(8)), mirror_bit)
+    return from_corners(restored, offset)
+
+
+def move_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
+    """Return new cells with payload cells exchanged by gravity and flow rules.
+
+    The key is split into a mirror key and a sideways draw key.
+    The phase may be a Python int or a traced int32 scalar; the
+    block offset rolls with static shifts guarded by the offset
+    bits. `material`, `temp`, `charge`, `burn`, and `age` move
+    together. `light`, `odor`, and `sound` stay.
+    """
+    offset = block_offset(phase)
+    state_3d = chem.state[cells.material]
+    eff_3d = _eff_density(chem, cells.material, cells.temp)
+    spread_3d = chem.spread_chance[cells.material]
+    block_shape = tuple(int(size) // 2 for size in cells.material.shape)
+    mirror_key, sideways_key = jax.random.split(key, 2)
+    mirror_bit = jax.random.uniform(mirror_key, block_shape) < 0.5
+    mat = list(_mirror_corners(to_corners(cells.material, offset), mirror_bit))
+    state = list(_mirror_corners(to_corners(state_3d, offset), mirror_bit))
+    eff = list(_mirror_corners(to_corners(eff_3d, offset), mirror_bit))
+    spread = list(_mirror_corners(to_corners(spread_3d, offset), mirror_bit))
+    moved = [jnp.zeros(block_shape, dtype=bool) for _ in range(8)]
+    perm = [jnp.full(block_shape, i, dtype=jnp.uint8) for i in range(8)]
+    _vertical(mat, state, eff, spread, moved, perm)
+    _diagonal(mat, state, eff, spread, moved, perm)
+    draws = jax.random.uniform(sideways_key, (8, *block_shape))
+    _sideways(mat, state, eff, spread, moved, perm, draws)
+    perm_idx = jnp.stack(perm, axis=-1)
+    material = from_corners(_mirror_corners(tuple(mat), mirror_bit), offset)
+    return cells.replace(
+        material=material,
+        temp=_permute_payload(cells.temp, offset, mirror_bit, perm_idx),
+        charge=_permute_payload(cells.charge, offset, mirror_bit, perm_idx),
+        burn=_permute_payload(cells.burn, offset, mirror_bit, perm_idx),
+        age=_permute_payload(cells.age, offset, mirror_bit, perm_idx),
+    )
