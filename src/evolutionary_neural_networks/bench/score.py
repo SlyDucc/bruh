@@ -93,16 +93,8 @@ class Scorer:
             self._references = self._by_group(self._table(genomes), list(REFERENCE_BRAINS))
         return self._references
 
-    def score(self, world_state=None, rng: np.random.Generator | None = None) -> dict:
-        """Scores up to agents_per_type living agents of each type from `world_state` (a mixed population).
-
-        Without a world state, scores fresh genomes of each type. Returns the benchmark results: the
-        settings, the agents scored, the mean food and skill of each agent ("per_agent", with its world slot),
-        and for each group (brain types, then the reference brains) the summaries of each metric, the skill,
-        and the paired differences to random and greedy.
-        """
-        t0 = time.perf_counter()
-        rng = rng if rng is not None else np.random.default_rng(0)
+    def _collect_genomes(self, world_state, rng: np.random.Generator):
+        """The agents to score as (picked slots by type, genome trees, type per genome)."""
         if world_state is not None:
             picked = pick_agents(world_state, self.source_types, self.agents_per_type, rng)
             params_of = world_state.agent_states.genome_params["params"]
@@ -116,6 +108,19 @@ class Scorer:
                 params = None if params_of is None else jax.tree.map(lambda x, i=i: x[i], params_of)
                 genomes.append(self.arena.genome(name, template, params))
                 groups.append(name)
+        return picked, genomes, groups
+
+    def score(self, world_state=None, rng: np.random.Generator | None = None) -> dict:
+        """Scores up to agents_per_type living agents of each type from `world_state` (a mixed population).
+
+        Without a world state, scores fresh genomes of each type. Returns the benchmark results: the
+        settings, the agents scored, the mean food and skill of each agent ("per_agent", with its world slot),
+        and for each group (brain types, then the reference brains) the summaries of each metric, the skill,
+        and the paired differences to random and greedy.
+        """
+        t0 = time.perf_counter()
+        rng = rng if rng is not None else np.random.default_rng(0)
+        picked, genomes, groups = self._collect_genomes(world_state, rng)
         table = self._table(genomes) if genomes else None
         per_seed = {**self.references(), **(self._by_group(table, groups) if genomes else {})}
         order = [n for n in self.source_types if n in per_seed] + [r for r in REFERENCE_BRAINS if r in per_seed]
