@@ -209,6 +209,10 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 ## 2026-12-12
 
+- Added ADR `0014`: one job for each module and function, with hard limits for file size, function size, and complexity.
+- Added the code-size checker in `scripts/check_code_size.py` with the JavaScript scan in `scripts/_js_size_scan.py`.
+- Added contract tests for the checker in `tests/python/test_code_size.py`.
+- Added the one-job limits to the code style notes in `AGENTS.md`.
 - Updated [How to use the physics sandbox](how-to/use-the-physics-sandbox.md) for the live sandbox play bar.
   The guide (brief 273 slice 5) now covers the bottom play bar and instant pause, resume, and reset controls.
   It covers the perf panel and the compile banner. It covers the GPU choice rules with a 0.20 VRAM cap.

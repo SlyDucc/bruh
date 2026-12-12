@@ -19,6 +19,10 @@ where = ["src"]
     "web/*.html",
     "web/*.js",
     "web/kinds/*.js",
+    "web/chart/*.js",
+    "web/chart/*.css",
+    "web/replay/*.js",
+    "web/replay/editor/*.js",
     "web/css/*.css",
     "web/matter/*.js",
     "web/matter/*.css",
@@ -40,4 +44,31 @@ target-version = "py312"
 extend-exclude = ["vendor"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP"]
+select = ["E", "F", "W", "I", "B", "UP", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"experiments/matter_evolve_comm.py" = ["C901"]
+"experiments/matter_evolve_stage1.py" = ["C901"]
+"experiments/matter_evolve_stage2.py" = ["C901"]
+"experiments/matter_evolve_stage3.py" = ["C901"]
+"experiments/matter_evolve_stage4.py" = ["C901"]
+"experiments/matter_evolve_stage4_stepup.py" = ["C901"]
+"src/evolutionary_neural_networks/bench/edits.py" = ["C901"]
+"src/evolutionary_neural_networks/bench/replay.py" = ["C901"]
+"src/evolutionary_neural_networks/brains/growing.py" = ["C901"]
+"src/evolutionary_neural_networks/dashboard/replays.py" = ["C901"]
+"src/evolutionary_neural_networks/es/__main__.py" = ["C901"]
+"src/evolutionary_neural_networks/matter/sandbox.py" = ["C901"]
+"src/evolutionary_neural_networks/matter/schema.py" = ["C901"]
+"src/evolutionary_neural_networks/matter/senses.py" = ["C901"]
+"src/evolutionary_neural_networks/scenarios/ecosystem.py" = ["C901"]
+"src/evolutionary_neural_networks/scenarios/genome_io.py" = ["C901"]
+"src/evolutionary_neural_networks/train/loop.py" = ["C901"]
+"src/evolutionary_neural_networks/viewer/sandbox_sim.py" = ["C901"]
+"src/evolutionary_neural_networks/world/setup.py" = ["C901"]
+"tests/python/matter/test_cells_move.py" = ["C901"]
+"tests/python/matter/test_senses.py" = ["C901"]
+"tests/python/test_sandbox_web.py" = ["C901"]

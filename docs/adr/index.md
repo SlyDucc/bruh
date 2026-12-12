@@ -29,3 +29,4 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 | `0011` | A roadmap to higher agent intelligence | Accepted | [A roadmap to higher agent intelligence](0011-intelligence-roadmap.md) |
 | `0012` | A material world with physics and chemistry | Accepted | [A material world with physics and chemistry](0012-material-world.md) |
 | `0013` | Evolution curriculum in the material world | Accepted | [Evolution curriculum in the material world](0013-matter-evolution-curriculum.md) |
+| `0014` | One job for each module and function | Accepted | [One job for each module and function](0014-one-job-module-and-function-limits.md) |
