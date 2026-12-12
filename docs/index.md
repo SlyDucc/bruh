@@ -14,6 +14,11 @@ generated:
 # Documentation hub
 
 This bundle organizes project documentation with the Diataxis framework and the Open Knowledge Format (`OKF` v0.2).
+The project centers on the 3D material world.
+Agents with neural-network brains live in a simulated world of physical materials.
+They learn during each life and evolve across generations.
+
+Start with the [getting started tutorial](tutorials/getting-started.md), then use the physics sandbox viewer.
 Every Markdown file follows ASD-STE100 and Google developer documentation style rules checked with Vale.
 
 ## Diataxis quadrants
@@ -29,6 +34,12 @@ Every Markdown file follows ASD-STE100 and Google developer documentation style 
 
 Record every cross-cutting technical choice in an ADR before you write source code.
 Browse the full list in the [ADR index](adr/index.md) and review updates in the [Knowledge bundle log](log.md).
+
+## Reports and audits
+
+Experiment reports live in the [reports index](reports/index.md).
+Read-only code and test audits live in the [audit index](audit/index.md).
+Start new documents from the [templates index](templates/index.md).
 
 ## Documentation standards
 
