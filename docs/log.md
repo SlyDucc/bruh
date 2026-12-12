@@ -221,5 +221,11 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   Rewrote `README.md`, `docs/index.md`, and the getting-started tutorial around the 3D material world.
   Moved the 2026-11-30 handoff to `reports/` and added frontmatter and indexes for `reports/` and `audit/`.
   Added `tests/python/test_docs_okf.py` to enforce frontmatter, section indexes, and relative link integrity.
+- Added the architecture, physics, agent loop, and performance explanations (brief 299 PR D3).
+  Rewrote the [architecture overview](explanation/architecture-overview.md) around the 3D material world.
+  Added [material world physics](explanation/material-world-physics.md), [agent loop and learning](explanation/agent-loop-and-learning.md), and [performance model](explanation/performance-model.md).
+- Added generated project references (brief 299 PR D4a, mail 300).
+  The generator writes the CLI reference and the package map from help output and module summaries.
+  A drift test compares each committed file with a fresh render.
 - Added how-to guides for matter evolution stages, tests and checks, step-speed profiling, and agent work (brief 299 PR D2, mail 300).
   Marked the JaxLife viewer, evolution, and performance guides as Legacy JaxLife 2D with material-world links.
