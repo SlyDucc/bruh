@@ -17,7 +17,7 @@ const els = {
 };
 
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null;
-let statusRefreshTimer = null, refreshingState = false, refreshAgain = false;
+let statusRefreshTimer = null, refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
 let selected = null; // {x, y, z} or null
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
@@ -332,14 +332,15 @@ async function refreshStatus() {
 async function pollStatus() { await refreshStatus(); setTimeout(pollStatus, 500); }
 
 async function fetchState(v) {
+  const seq = ++stateSeq;
   const r = await fetch(`/api/state?v=${v}`, { cache: "no-store" });
   if (r.status !== 200) return false;
   const header = r.headers.get("X-Version");
   const nextVersion = header === null ? version + 1 : Number(header);
   const raw = await r.json();
-  // An older forced refresh must not roll back a newer poll or pay to decode stale bytes.
-  if (nextVersion < version) return false;
-  version = nextVersion;
+  // An older request's response must not roll back a newer one. Order by request, not X-Version (it restarts at 0).
+  if (seq < appliedStateSeq) return false;
+  appliedStateSeq = seq; version = nextVersion;
   snap = decodeSnapshot(raw);
   draw();
   renderPanels();

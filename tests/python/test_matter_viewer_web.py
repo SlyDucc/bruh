@@ -45,6 +45,13 @@ def test_matter_frontend_is_in_package_data() -> None:
     assert "web/matter/*.css" in patterns
 
 
+def test_state_fetch_orders_by_request_not_server_version() -> None:
+    """A restarted server counts X-Version from 0 again; an open page must still accept its snapshots."""
+    main = _read("matter/main.js")
+    assert "seq < appliedStateSeq" in main
+    assert "nextVersion < version" not in main
+
+
 def test_html_links_tokens_and_module_without_inline_script() -> None:
     html = _read("matter_viewer.html")
     assert 'href="css/tokens.css"' in html
