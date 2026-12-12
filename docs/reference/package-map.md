@@ -16,18 +16,18 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 247 files in 22 folders.
+This file lists 258 files in 22 folders.
 
 ## Summary
 
 | Folder | Files |
 | :--- | ---: |
 | `experiments` | 19 |
-| `scripts` | 7 |
+| `scripts` | 8 |
 | `src/evolutionary_neural_networks` | 3 |
-| `src/evolutionary_neural_networks/bench` | 6 |
+| `src/evolutionary_neural_networks/bench` | 11 |
 | `src/evolutionary_neural_networks/brains` | 9 |
-| `src/evolutionary_neural_networks/dashboard` | 12 |
+| `src/evolutionary_neural_networks/dashboard` | 17 |
 | `src/evolutionary_neural_networks/dashboard/kinds` | 4 |
 | `src/evolutionary_neural_networks/es` | 3 |
 | `src/evolutionary_neural_networks/matter` | 17 |
@@ -76,6 +76,7 @@ This file lists 247 files in 22 folders.
 | `_gen_cli_ref.py` | Render the CLI reference from the help output of each command. |
 | `_gen_pkg_map.py` | Render the package map from tracked Python and JavaScript files. |
 | `_js_size_scan.py` | Scan JavaScript text for function spans and module-purpose headers. |
+| `_matter_ref_tables.py` | Defines the static tables for the matter reference generator. |
 | `bench_sandbox.py` | Benchmark the live sandbox simulation (brief 273 sections 3.2 and 3.5). |
 | `check_code_size.py` | Check tracked Python and JavaScript files against the one-job size limits. |
 | `gen_matter_reference.py` | Generate the compiled matter reference from the catalog. |
@@ -96,7 +97,12 @@ This file lists 247 files in 22 folders.
 | `__init__.py` | Fixed-seed benchmarks for agent brains, separate from the evolving world. |
 | `__main__.py` | Run the food-v1 benchmark. |
 | `arena.py` | The arena benchmarks (food-v1, patch-v1/v2, water-v1/v2, cue-v1, flip-v1): one agent alone, no births. |
+| `arena_defs.py` | Defines the core arena benchmark registry entries. |
+| `arena_defs_extra.py` | Registers the remaining arena benchmarks and arena settings. |
+| `arena_eval.py` | Runs brains in arena benchmarks and collects episode metrics. |
 | `edits.py` | Pure edit functions for arena branches (ADR 0008 section 6, slices 1-2). |
+| `edits_apply.py` | Applies validated branch edits to a world state. |
+| `edits_validate.py` | Validates branch edit dictionaries against the edit kinds. |
 | `replay.py` | One benchmark arena episode with evolved genomes, for the world viewer. |
 | `score.py` | Scores a population in an arena benchmark, for the benchmark command and the trainer. |
 
@@ -125,6 +131,11 @@ This file lists 247 files in 22 folders.
 | `gpu.py` | GPU memory and load, from nvidia-smi. |
 | `options.py` | A program's command-line options as a form schema, and form values back to a command line. |
 | `procs.py` | Process helpers for the dashboard: what is running (Linux /proc) and how to start a detached process. |
+| `replay_branches.py` | Creates and controls replay branches and saved maps. |
+| `replay_io.py` | Reads replay recordings and builds their JSON data payloads. |
+| `replay_jobs.py` | Manages dashboard arena replay recording jobs. |
+| `replay_records.py` | Prepares, stores, and reads replay branch records and run paths. |
+| `replay_workers.py` | Runs replay branch recomputation in child processes. |
 | `replays.py` | Replay branches for the dashboard (ADR 0008 sections 6-7, slices 1-2): no JAX in the server process. |
 | `routes.py` | The dashboard's HTTP API as a route table. |
 | `runs.py` | Runs: the directories in runs/. |
