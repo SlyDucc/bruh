@@ -17,7 +17,7 @@ const els = {
 };
 
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null;
-let history = [], lastHistStep = -1, epoch = null;
+let statusRefreshTimer = null, refreshingState = false, refreshAgain = false;
 let selected = null; // {x, y, z} or null
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
@@ -63,7 +63,11 @@ function draw() {
   els.side.style.setProperty("--canvas-aspect", String(sizeX / Math.max(1, sizeY)));
   els.top.style.setProperty("--canvas-aspect", String(sizeX / Math.max(1, sizeZ)));
   const opts = { z: currentZ(), overlay: els.overlay.value || "none", selected, cssVar: css };
-  drawSideView(els.side, snap, info, opts); drawTopView(els.top, snap, info, opts); draw3d();
+  const refs = els.side.closest("details");
+  if (!refs || refs.open) {
+    drawSideView(els.side, snap, info, opts); drawTopView(els.top, snap, info, opts);
+  }
+  draw3d();
 }
 
 // Mirrors the shared selection, overlay, and depth cutaway into the 3D
@@ -192,6 +196,8 @@ function renderPanels() {
 }
 
 async function post(body) {
+  // Every non-edit command observes all earlier pointer edits, even during the batching window.
+  if (sandbox && body.action !== "edit" && sandbox.flushEdits) await sandbox.flushEdits();
   try {
     const r = await fetch("/api/control", {
       method: "POST",
@@ -208,10 +214,11 @@ async function post(body) {
       status = j;
       renderStatus();
     }
-    // Undo/redo/restore/preset/reset change the world while paused; force a
-    // fresh snapshot now instead of relying on the version poll (mail 241).
-    if (["undo", "redo", "restore", "preset", "reset"].includes(body.action)) void refreshStateNow();
-    setTimeout(refreshStatus, 150); // show the effect without waiting for the next poll
+    // Synchronous world changes refresh now; queued ticks/resets still arrive through the poller.
+    const fresh = ["edit", "undo", "redo", "restore", "preset", "reset", "spawn_agent", "remove_agent", "clear_agents"];
+    if (fresh.includes(body.action)) void refreshStateNow();
+    if (body.action !== "edit" && statusRefreshTimer === null)
+      statusRefreshTimer = setTimeout(() => { statusRefreshTimer = null; refreshStatus(); }, 150);
   } catch (e) {
     els.message.textContent = `request failed: ${e}`;
   }
@@ -316,15 +323,6 @@ async function refreshStatus() {
   try {
     status = await (await fetch("/api/status")).json();
     renderStatus();
-    if (status.epoch !== epoch) {
-      history = [];
-      lastHistStep = -1;
-      epoch = status.epoch;
-    }
-    const rows = await (await fetch(`/api/history?since=${lastHistStep}`)).json();
-    for (const row of rows) history.push(row);
-    if (history.length > 3000) history = history.slice(-3000);
-    if (history.length) lastHistStep = history[history.length - 1].step;
     renderWorld();
   } catch (e) {
     els.status.textContent = "disconnected";
@@ -337,21 +335,29 @@ async function fetchState(v) {
   const r = await fetch(`/api/state?v=${v}`, { cache: "no-store" });
   if (r.status !== 200) return false;
   const header = r.headers.get("X-Version");
-  version = header === null ? version + 1 : Number(header);
-  snap = decodeSnapshot(await r.json());
+  const nextVersion = header === null ? version + 1 : Number(header);
+  const raw = await r.json();
+  // An older forced refresh must not roll back a newer poll or pay to decode stale bytes.
+  if (nextVersion < version) return false;
+  version = nextVersion;
+  snap = decodeSnapshot(raw);
   draw();
   renderPanels();
   return true;
 }
 
-// Force a fresh snapshot after world-changing control posts while paused,
-// then rebuild the sandbox ghost against the new snapshot (mail 241).
+// Refresh after world-changing posts (mail 241). Concurrent callers share
+// one transfer and request at most one trailing snapshot and ghost rebuild.
 async function refreshStateNow() {
+  if (refreshingState) { refreshAgain = true; return; }
+  refreshingState = true;
   try {
-    if (await fetchState(-1) && sandbox && sandbox.refreshGhost) sandbox.refreshGhost();
-  } catch (e) {
-    els.status.textContent = "disconnected";
-  }
+    do {
+      refreshAgain = false;
+      if (await fetchState(-1) && sandbox && sandbox.refreshGhost) sandbox.refreshGhost();
+    } while (refreshAgain);
+  } catch (e) { els.status.textContent = "disconnected"; }
+  finally { refreshingState = false; }
 }
 
 async function pollState() {

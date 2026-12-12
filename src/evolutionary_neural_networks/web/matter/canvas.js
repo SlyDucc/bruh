@@ -4,34 +4,10 @@
 // outline, agent facing ticks) stay sub-cell instead of filling a cell.
 // Colors come from the server palette and from the --s0..--s7 design tokens.
 import { materialAt, overlaySnapshotT, topAt } from "./decode.js";
+import { overlayColor } from "./color3d.js";
 
+export { overlayColor } from "./color3d.js";
 export const FACING_LABELS = ["+x", "+z", "-x", "-z"];
-
-const RAMPS = {
-  // name: ramp stops as [r, g, b] triplets plus a maxAlpha
-  temp: { maxAlpha: 0.55, stops: [[41, 76, 200], [240, 180, 60], [200, 40, 30]] },
-  light: { maxAlpha: 0.55, stops: [[10, 10, 30], [250, 215, 90]] },
-  odor: { maxAlpha: 0.6, stops: [[0, 0, 0], [20, 190, 150]] },
-  sound: { maxAlpha: 0.6, stops: [[0, 0, 0], [170, 90, 230]] },
-};
-
-function clamp01(t) {
-  return Math.min(1, Math.max(0, t));
-}
-
-// The overlay tint color at normalized position t: [r, g, b, alpha].
-// Multi-stop ramps (temp) interpolate between neighboring stops.
-export function overlayColor(name, t) {
-  const ramp = RAMPS[name];
-  if (!ramp) return [0, 0, 0, 0];
-  const stops = ramp.stops;
-  const pos = clamp01(t) * (stops.length - 1);
-  const i = Math.min(stops.length - 2, Math.floor(pos));
-  const frac = pos - i;
-  const a = stops[i], b = stops[i + 1];
-  const mix = (k) => Math.round(a[k] + (b[k] - a[k]) * frac);
-  return [mix(0), mix(1), mix(2), ramp.maxAlpha * clamp01(t)];
-}
 
 function blend(base, tint) {
   const [r, g, b, alpha] = tint;

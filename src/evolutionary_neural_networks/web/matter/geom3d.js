@@ -4,7 +4,8 @@
 // without a browser. Instances use one shared stride of 10 floats:
 // [px, py, pz, sx, sy, sz, r, g, b, a] (position, scale, color, alpha).
 import { dequantize, materialAt } from "./decode.js";
-import { overlayColor } from "./canvas.js";
+import { overlayColor } from "./color3d.js";
+import { cross, dot, normalize, sub } from "./math3d.js";
 
 export const INSTANCE_STRIDE = 10;
 // Field offsets within one instance, in floats and in bytes. The byte
@@ -17,7 +18,6 @@ export const INSTANCE_OFFSETS_BYTES = {
   color: INSTANCE_OFFSETS.color * Float32Array.BYTES_PER_ELEMENT,
 };
 
-const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const STATE_NUM = { solid: 0, powder: 1, liquid: 2, gas: 3 };
 
 // Unit cube faces as [normal, four corners]; triangles are (0,1,2) and
@@ -53,166 +53,156 @@ function stateOf(info, matId) {
   return 0;
 }
 
-function isOpaqueState(info, matId) {
-  const state = stateOf(info, matId);
-  return state === 0 || state === 1;
+// hiddenMaterials may be a Set, an array of ids, or a boolean mask.
+export function isHiddenMaterial(hiddenMaterials, matId) {
+  if (!hiddenMaterials) return false;
+  if (typeof hiddenMaterials.has === "function") return hiddenMaterials.has(matId);
+  return Boolean(hiddenMaterials[matId]) || hiddenMaterials.includes(matId);
 }
 
-// opts: { showShell, cutY, cutZ }. Cells above either cut plane, shell
-// cells when the shell is hidden, and empty (air) cells are never drawn.
+// opts: { showShell, cutX, cutY, cutZ, hiddenMaterials }. Clipped, hidden,
+// shell-hidden, and empty cells are not drawn.
 export function isCellDrawn(snap, info, x, y, z, opts) {
   const [sizeX, sizeY, sizeZ] = snap.shape;
   if (x < 0 || y < 0 || z < 0 || x >= sizeX || y >= sizeY || z >= sizeZ) return false;
   const o = opts || {};
+  const cutX = o.cutX === undefined ? sizeX - 1 : o.cutX;
   const cutY = o.cutY === undefined ? sizeY - 1 : o.cutY;
   const cutZ = o.cutZ === undefined ? sizeZ - 1 : o.cutZ;
-  if (y > cutY || z > cutZ) return false;
+  if (x > cutX || y > cutY || z > cutZ) return false;
   if (!o.showShell && (x === 0 || x === sizeX - 1 || y === 0 || y === sizeY - 1 || z === 0 || z === sizeZ - 1)) {
     return false;
   }
   const matId = materialAt(snap, x, y, z);
-  if (matId < 0) return false;
+  if (matId < 0 || isHiddenMaterial(o.hiddenMaterials, matId)) return false;
   if (info && info.palette && info.palette.empty && info.palette.empty[matId]) return false;
   return true;
 }
 
 export function makeScratch() {
-  return { opaque: new Float32Array(0), translucent: new Float32Array(0) };
+  return { opaque: new Float32Array(0), translucent: new Float32Array(0), classes: new Int8Array(0) };
 }
 
-function growScratch(scratch, count) {
+export function growScratch(scratch, count) {
   const need = Math.max(INSTANCE_STRIDE, count * INSTANCE_STRIDE);
   if (!scratch.opaque || scratch.opaque.length < need) scratch.opaque = new Float32Array(need);
   if (!scratch.translucent || scratch.translucent.length < need) {
     scratch.translucent = new Float32Array(need);
   }
+  if (!scratch.classes || scratch.classes.length < count) scratch.classes = new Int8Array(count);
   return scratch;
 }
 
-function putInstance(buf, count, px, py, pz, sx, sy, sz, r, g, b, a) {
+export function putInstance(buf, count, px, py, pz, sx, sy, sz, r, g, b, a) {
   const o = count * INSTANCE_STRIDE;
   buf[o] = px; buf[o + 1] = py; buf[o + 2] = pz;
   buf[o + 3] = sx; buf[o + 4] = sy; buf[o + 5] = sz;
   buf[o + 6] = r; buf[o + 7] = g; buf[o + 8] = b; buf[o + 9] = a;
 }
 
-function drawnOpaque(snap, info, x, y, z, opts) {
-  return isCellDrawn(snap, info, x, y, z, opts) && isOpaqueState(info, materialAt(snap, x, y, z));
+const PALETTE_CACHE = new WeakMap();
+
+function paletteTables(info) {
+  const palette = info && info.palette;
+  if (!palette || typeof palette !== "object") {
+    return { empty: new Uint8Array(256), opaque: new Uint8Array(256).fill(1),
+      alpha: new Float32Array(256).fill(1), colors: new Float32Array(256 * 3) };
+  }
+  const cached = PALETTE_CACHE.get(palette);
+  if (cached) return cached;
+  const table = { empty: new Uint8Array(256), opaque: new Uint8Array(256), alpha: new Float32Array(256),
+    colors: new Float32Array(256 * 3) };
+  const colors = palette.colors || [];
+  for (let matId = 0; matId < 256; matId++) {
+    table.empty[matId] = info.palette.empty && info.palette.empty[matId] ? 1 : 0;
+    const state = info.palette.states ? stateOf(info, matId) : 0, opaque = state === 0 || state === 1;
+    table.opaque[matId] = opaque ? 1 : 0;
+    table.alpha[matId] = opaque ? 1 : state === 2 ? 0.55 : 0.35;
+    const base = colors[matId] || [0, 0, 0];
+    table.colors.set(base, matId * 3);
+  }
+  PALETTE_CACHE.set(palette, table);
+  return table;
 }
 
-// Packs voxels into opaque and translucent instance buffers with CPU
-// neighbor face culling. Callers run this only when the snapshot or the
-// cutaway inputs change, never while the camera moves. The scratch
-// buffers are reused across calls and grow only when the grid grows.
+// Packs both viewer and sandbox voxels. A reusable byte-per-cell class
+// table replaces repeated materialAt/palette queries for every neighbor.
+// Overlay tints are computed at most once per quantized value, not voxel.
 export function packInstances(snap, info, opts, overlayName, scratch) {
-  const [sizeX, sizeY, sizeZ] = snap.shape;
-  const box = growScratch(scratch || makeScratch(), sizeX * sizeY * sizeZ);
-  const layer = overlayName && overlayName !== "none" && snap.overlays ? snap.overlays[overlayName] : null;
-  const colors = (info.palette && info.palette.colors) || [];
-  let opaqueCount = 0;
-  let translucentCount = 0;
-  for (let z = 0; z < sizeZ; z++) {
-    for (let y = 0; y < sizeY; y++) {
-      for (let x = 0; x < sizeX; x++) {
-        if (!isCellDrawn(snap, info, x, y, z, opts)) continue;
-        const matId = materialAt(snap, x, y, z);
-        const state = stateOf(info, matId);
-        const opaque = state === 0 || state === 1;
-        let keep = false;
-        for (const [dx, dy, dz] of DIRS) {
-          const nx = x + dx, ny = y + dy, nz = z + dz;
-          if (opaque) {
-            if (!drawnOpaque(snap, info, nx, ny, nz, opts)) { keep = true; break; }
-          } else if (materialAt(snap, nx, ny, nz) !== matId && !drawnOpaque(snap, info, nx, ny, nz, opts)) {
-            keep = true;
-            break;
-          }
-        }
-        if (!keep) continue;
-        const base = colors[matId] || [0, 0, 0];
-        let r = base[0], g = base[1], b = base[2];
-        if (layer) {
-          const span = layer.hi - layer.lo || 1;
-          const t = (dequantize(layer, x, y, z) - layer.lo) / span;
-          const tint = overlayColor(overlayName, t);
-          const a = tint[3];
-          r = r * (1 - a) + tint[0] * a;
-          g = g * (1 - a) + tint[1] * a;
-          b = b * (1 - a) + tint[2] * a;
-        }
-        const alpha = opaque ? 1.0 : state === 2 ? 0.55 : 0.35;
-        if (opaque) {
-          putInstance(box.opaque, opaqueCount, x, y, z, 1, 1, 1, r / 255, g / 255, b / 255, alpha);
-          opaqueCount += 1;
-        } else {
-          putInstance(box.translucent, translucentCount, x, y, z, 1, 1, 1, r / 255, g / 255, b / 255, alpha);
-          translucentCount += 1;
-        }
+  const [sizeX, sizeY, sizeZ] = snap.shape, total = sizeX * sizeY * sizeZ;
+  const o = opts || {}, material = snap.material, table = paletteTables(info);
+  const box = growScratch(scratch || makeScratch(), total), classes = box.classes;
+  classes.fill(-1, 0, total);
+  const edge = o.showShell ? 0 : 1;
+  const x0 = edge, y0 = edge, z0 = edge;
+  const x1 = Math.min(o.cutX === undefined ? sizeX - 1 : o.cutX, sizeX - 1 - edge);
+  const y1 = Math.min(o.cutY === undefined ? sizeY - 1 : o.cutY, sizeY - 1 - edge);
+  const z1 = Math.min(o.cutZ === undefined ? sizeZ - 1 : o.cutZ, sizeZ - 1 - edge);
+  let opaqueCount = 0, translucentCount = 0;
+  if (x0 > x1 || y0 > y1 || z0 > z1) {
+    return { opaque: box.opaque, opaqueCount, translucent: box.translucent, translucentCount };
+  }
+  let hidden = null;
+  if (o.hiddenMaterials) {
+    hidden = new Uint8Array(256);
+    for (let id = 0; id < 256; id++) hidden[id] = isHiddenMaterial(o.hiddenMaterials, id) ? 1 : 0;
+  }
+  for (let z = z0; z <= z1; z++) {
+    for (let y = y0; y <= y1; y++) {
+      let index = (z * sizeY + y) * sizeX + x0;
+      for (let x = x0; x <= x1; x++, index++) {
+        const id = material[index];
+        if (id < 0 || id > 255 || table.empty[id] || (hidden && hidden[id])) continue;
+        classes[index] = table.opaque[id];
       }
     }
   }
-  return { opaque: box.opaque, opaqueCount, translucent: box.translucent, translucentCount };
-}
 
-// Resolves one palette color to [r, g, b] in 0..1. Accepts an [r, g, b]
-// array in 0..255 or 0..1 space, or a CSS color string such as "#2456c8"
-// or "rgb(36, 86, 200)" (the --s0..--s7 token values from computed style).
-function rgb01(color) {
-  if (Array.isArray(color) || ArrayBuffer.isView(color)) {
-    return [0, 1, 2].map((i) => (Number(color[i]) > 1 ? Number(color[i]) / 255 : Number(color[i]) || 0));
-  }
-  if (typeof color === "string") {
-    const text = color.trim();
-    let m = text.match(/^#([0-9a-f]{6})$/i);
-    if (m) {
-      const n = parseInt(m[1], 16);
-      return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  const layer = overlayName && overlayName !== "none" && snap.overlays ? snap.overlays[overlayName] : null;
+  const layerShape = layer && layer.shape ? layer.shape : snap.shape;
+  const shiftX = layerShape[0] === sizeX ? 0 : 1, shiftY = layerShape[1] === sizeY ? 0 : 1;
+  const shiftZ = layerShape[2] === sizeZ ? 0 : 1, layerX = layerShape[0], layerY = layerShape[1];
+  const tintReady = layer ? new Uint8Array(256) : null;
+  const tintLut = layer ? new Float64Array(256 * 4) : null;
+  let matId = 0, opaque = false;
+  function exposed(nx, ny, nz) {
+    if (nx < x0 || nx > x1 || ny < y0 || ny > y1 || nz < z0 || nz > z1) {
+      if (opaque || nx < 0 || ny < 0 || nz < 0 || nx >= sizeX || ny >= sizeY || nz >= sizeZ) return true;
+      return material[(nz * sizeY + ny) * sizeX + nx] !== matId;
     }
-    m = text.match(/^#([0-9a-f]{3})$/i);
-    if (m) return [...m[1]].map((ch) => parseInt(ch + ch, 16) / 255);
-    m = text.match(/rgba?\(([^)]+)\)/);
-    if (m) {
-      const parts = m[1].split(",").map((p) => Number(p));
-      return [0, 1, 2].map((i) => (parts[i] > 1 ? parts[i] / 255 : parts[i] || 0));
+    const index = (nz * sizeY + ny) * sizeX + nx;
+    return opaque ? classes[index] !== 1 : classes[index] !== 1 && material[index] !== matId;
+  }
+  for (let z = z0; z <= z1; z++) {
+    for (let y = y0; y <= y1; y++) {
+      let index = (z * sizeY + y) * sizeX + x0;
+      for (let x = x0; x <= x1; x++, index++) {
+        const kind = classes[index];
+        if (kind < 0) continue;
+        matId = material[index]; opaque = kind === 1;
+        if (!exposed(x + 1, y, z) && !exposed(x - 1, y, z) && !exposed(x, y + 1, z)
+            && !exposed(x, y - 1, z) && !exposed(x, y, z + 1) && !exposed(x, y, z - 1)) continue;
+        const colorAt = matId * 3;
+        let r = table.colors[colorAt], g = table.colors[colorAt + 1], b = table.colors[colorAt + 2];
+        if (layer) {
+          const q = layer.data[((z >> shiftZ) * layerY + (y >> shiftY)) * layerX + (x >> shiftX)];
+          if (!tintReady[q]) {
+            const range = layer.range || layer;
+            const span = range.hi - range.lo || 1;
+            const t = (dequantize(layer, x, y, z) - range.lo) / span;
+            tintLut.set(overlayColor(overlayName, t), q * 4);
+            tintReady[q] = 1;
+          }
+          const at = q * 4, a = tintLut[at + 3];
+          r = r * (1 - a) + tintLut[at] * a;
+          g = g * (1 - a) + tintLut[at + 1] * a;
+          b = b * (1 - a) + tintLut[at + 2] * a;
+        }
+        const target = opaque ? box.opaque : box.translucent, count = opaque ? opaqueCount : translucentCount;
+        putInstance(target, count, x, y, z, 1, 1, 1, r / 255, g / 255, b / 255, table.alpha[matId]);
+        if (opaque) opaqueCount += 1; else translucentCount += 1;
+      }
     }
-  }
-  return [1, 1, 1];
-}
-
-// Facing nose offset and scale per facing (0 +x, 1 +z, 2 -x, 3 -z),
-// relative to the agent cell corner. The +x entry is the brief example.
-const NOSES = [
-  [[0.85, 0.45, 0.38], [0.32, 0.24, 0.24]],
-  [[0.38, 0.45, 0.85], [0.24, 0.24, 0.32]],
-  [[-0.17, 0.45, 0.38], [0.32, 0.24, 0.24]],
-  [[0.38, 0.45, -0.17], [0.24, 0.24, 0.32]],
-];
-
-// Packs agent bodies and facing noses (opaque) plus the selected-cell
-// highlight (translucent). paletteColors is the resolved --s0..--s7 set.
-export function packMarkers(snap, opts, selected, paletteColors, scratch) {
-  const [sizeX, sizeY, sizeZ] = snap.shape;
-  const o = opts || {};
-  const cutY = o.cutY === undefined ? sizeY - 1 : o.cutY;
-  const cutZ = o.cutZ === undefined ? sizeZ - 1 : o.cutZ;
-  const agents = (snap.agents || []).filter((a) => a && a.alive && a.y <= cutY && a.z <= cutZ);
-  const box = growScratch(scratch || makeScratch(), agents.length * 2 + 1);
-  let opaqueCount = 0;
-  for (const agent of agents) {
-    const colors = paletteColors || [];
-    const rgb = rgb01(colors[((agent.slot % 8) + 8) % 8]);
-    const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-    const accent = lum > 0.55 ? [0.05, 0.05, 0.05] : [1, 1, 1];
-    putInstance(box.opaque, opaqueCount, agent.x + 0.15, agent.y + 0.05, agent.z + 0.15, 0.7, 0.9, 0.7, rgb[0], rgb[1], rgb[2], 1.0);
-    opaqueCount += 1;
-    const [off, scale] = NOSES[agent.facing] || NOSES[0];
-    putInstance(box.opaque, opaqueCount, agent.x + off[0], agent.y + off[1], agent.z + off[2], scale[0], scale[1], scale[2], accent[0], accent[1], accent[2], 1.0);
-    opaqueCount += 1;
-  }
-  let translucentCount = 0;
-  if (selected && selected.x >= 0 && selected.y >= 0 && selected.z >= 0 && selected.x < sizeX && selected.y < sizeY && selected.z < sizeZ) {
-    putInstance(box.translucent, 0, selected.x - 0.04, selected.y - 0.04, selected.z - 0.04, 1.08, 1.08, 1.08, 1.0, 0.85, 0.2, 0.35);
-    translucentCount = 1;
   }
   return { opaque: box.opaque, opaqueCount, translucent: box.translucent, translucentCount };
 }
@@ -236,14 +226,6 @@ export function defaultCamera(shape, aspect) {
   }
   const dist = (radius / Math.sin(half)) * 1.05;
   return { yaw: 0.72, pitch: 0.52, dist, tx: sizeX / 2, ty: sizeY / 2, tz: sizeZ / 2 };
-}
-
-function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
-function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
-function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-function normalize(a) {
-  const len = Math.hypot(a[0], a[1], a[2]) || 1;
-  return [a[0] / len, a[1] / len, a[2] / len];
 }
 
 // Column-major matrix product a * b.
@@ -292,15 +274,26 @@ function invert(m) {
   return out;
 }
 
-// Perspective (45 degree) view-projection for the orbit camera. Returns
-// the eye point plus column-major vp and invVp matrices as Float32Array(16).
-export function cameraViewProj(cam, aspect) {
+export function cameraBasis(cam) {
   const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-  const eye = [cam.tx + cam.dist * cp * Math.sin(cam.yaw), cam.ty + cam.dist * sp, cam.tz + cam.dist * cp * Math.cos(cam.yaw)];
-  const target = [cam.tx, cam.ty, cam.tz];
-  const fwd = normalize(sub(target, eye));
+  const eye = [cam.tx + cam.dist * cp * Math.sin(cam.yaw), cam.ty + cam.dist * sp,
+    cam.tz + cam.dist * cp * Math.cos(cam.yaw)];
+  const fwd = normalize(sub([cam.tx, cam.ty, cam.tz], eye));
   const right = normalize(cross(fwd, [0, 1, 0]));
-  const up = cross(right, fwd);
+  return { eye, fwd, right, up: cross(right, fwd) };
+}
+
+// Analytic pinhole ray: no 4x4 inverse is needed on the pointer path.
+export function cameraRay(cam, aspect, ndcX, ndcY) {
+  const { eye, fwd, right, up } = cameraBasis(cam), tanHalf = Math.tan(CAMERA_FOV / 2);
+  const x = ndcX * tanHalf * aspect, y = ndcY * tanHalf;
+  return { origin: eye, dir: normalize([fwd[0] + right[0] * x + up[0] * y,
+    fwd[1] + right[1] * x + up[1] * y, fwd[2] + right[2] * x + up[2] * y]) };
+}
+
+// Pass withInverse=false for rendering, which only needs vp.
+export function cameraViewProj(cam, aspect, withInverse = true) {
+  const { eye, fwd, right, up } = cameraBasis(cam);
   const view = new Float32Array(16);
   view[0] = right[0]; view[1] = up[0]; view[2] = -fwd[0]; view[3] = 0;
   view[4] = right[1]; view[5] = up[1]; view[6] = -fwd[1]; view[7] = 0;
@@ -314,7 +307,7 @@ export function cameraViewProj(cam, aspect) {
   proj[10] = (far + near) / (near - far); proj[11] = -1;
   proj[14] = (2 * far * near) / (near - far); proj[15] = 0;
   const vp = multiply(proj, view);
-  return { eye, vp, invVp: invert(vp) };
+  return { eye, vp, invVp: withInverse ? invert(vp) : null };
 }
 
 function applyVec4(m, v) {

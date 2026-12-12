@@ -7,6 +7,7 @@ structure. No browser or server runs here.
 
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,14 @@ def test_frontend_files_exist_and_stay_under_line_cap() -> None:
         path = WEB / name
         assert path.is_file(), name
         assert len(path.read_text().splitlines()) < 400, name
+
+
+def test_matter_frontend_is_in_package_data() -> None:
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text())
+    patterns = data["tool"]["setuptools"]["package-data"]["evolutionary_neural_networks"]
+    assert "web/matter/*.js" in patterns
+    assert "web/matter/*.css" in patterns
 
 
 def test_html_links_tokens_and_module_without_inline_script() -> None:
@@ -97,9 +106,9 @@ def test_legacy_viewer_files_unmodified() -> None:
 
 def test_geom3d_exports_and_packing_rules() -> None:
     geom = _read("matter/geom3d.js")
+    assert "export function packMarkers" in _read("matter/markers3d.js")
     for name in (
         "packInstances",
-        "packMarkers",
         "isCellDrawn",
         "pickVoxel",
         "defaultCamera",
@@ -112,7 +121,8 @@ def test_geom3d_exports_and_packing_rules() -> None:
     assert "Float32Array(108)" in geom  # 36 vertices x 3 components
     assert "info.palette.empty[matId]" in geom
     assert "info.palette.states" in geom
-    assert "overlayColor" in geom
+    assert 'from "./color3d.js"' in geom
+    assert 'from "./canvas.js"' not in geom  # pure 3D geometry must not depend on the 2D canvas renderer
     assert "dequantize" in geom
     # Translucency by state, and the shared 10-float instance stride.
     assert "0.55" in geom and "0.35" in geom

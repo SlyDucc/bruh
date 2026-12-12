@@ -42,6 +42,10 @@ FRONTEND_FILES = [
 ]
 # New slice-4 files and their strict line caps (brief 230 section 1.4).
 SANDBOX_FILES = {
+    "matter/color3d.js": 100,
+    "matter/markers3d.js": 100,
+    "matter/math3d.js": 80,
+    "matter/sandbox_edits.js": 100,
     "matter/sandbox_geom3d.js": 280,
     "matter/sandbox_input3d.js": 280,
     "matter/sandbox_ui.js": 380,

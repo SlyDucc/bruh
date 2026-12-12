@@ -7,14 +7,16 @@ import {
   CUBE_POS,
   INSTANCE_OFFSETS, INSTANCE_OFFSETS_BYTES,
   INSTANCE_STRIDE, INSTANCE_STRIDE_BYTES,
+  cameraBasis,
+  cameraRay,
   cameraViewProj,
   defaultCamera,
   makeScratch,
   packInstances,
-  packMarkers,
   pickVoxel,
-  screenRay,
 } from "./geom3d.js";
+import { parseColor } from "./color3d.js";
+import { packMarkers } from "./markers3d.js";
 
 const VERT = `#version 300 es
 layout(location = 0) in vec3 aPos;
@@ -43,32 +45,6 @@ void main() {
   float lit = 0.42 + 0.58 * diff;
   fragColor = vec4(vColor.rgb * lit, vColor.a);
 }`;
-
-// Resolves a CSS color (token hex or rgb()) to [r, g, b] in 0..1.
-function parseColor(text, fallback) {
-  if (typeof text === "string") {
-    const value = text.trim();
-    let m = value.match(/^#([0-9a-f]{6})$/i);
-    if (m) {
-      const n = parseInt(m[1], 16);
-      return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
-    }
-    m = value.match(/^#([0-9a-f]{3})$/i);
-    if (m) return [...m[1]].map((ch) => parseInt(ch + ch, 16) / 255);
-    m = value.match(/rgba?\(([^)]+)\)/);
-    if (m) {
-      const parts = m[1].split(",").map((p) => Number(p));
-      return [0, 1, 2].map((i) => (parts[i] > 1 ? parts[i] / 255 : parts[i] || 0));
-    }
-  }
-  return fallback;
-}
-
-function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
-function normalize(a) {
-  const len = Math.hypot(a[0], a[1], a[2]) || 1;
-  return [a[0] / len, a[1] / len, a[2] / len];
-}
 
 export function createView3D(canvas, callbacks) {
   let gl = null;
@@ -110,16 +86,18 @@ export function createView3D(canvas, callbacks) {
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     return buf;
   }
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  makeStatic(CUBE_POS);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-  makeStatic(CUBE_NORM);
-  gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
-  const dyn = {};
-  for (const name of ["opaque", "translucent", "mOpaque", "mTrans", "ghost"]) dyn[name] = gl.createBuffer();
+  const staticBufs = [makeStatic(CUBE_POS), makeStatic(CUBE_NORM)], dyn = {};
+  for (const name of ["opaque", "translucent", "mOpaque", "mTrans", "ghost"]) {
+    const buf = gl.createBuffer(), vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    for (let loc = 0; loc < 2; loc++) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, staticBufs[loc]);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
+    }
+    bindInstances(buf);
+    dyn[name] = { buf, vao };
+  }
   gl.bindVertexArray(null);
 
   let info = null, snap = null, opts = {}, overlay = "none", selected = null;
@@ -148,8 +126,11 @@ export function createView3D(canvas, callbacks) {
     }
   }
 
-  function upload(buf, packed, count) { gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, packed.subarray(0, count * INSTANCE_STRIDE), gl.DYNAMIC_DRAW); }
+  function upload(entry, packed, count) {
+    if (!count) return; // a zero draw count already ignores any stale buffer contents
+    gl.bindBuffer(gl.ARRAY_BUFFER, entry.buf);
+    gl.bufferData(gl.ARRAY_BUFFER, packed.subarray(0, count * INSTANCE_STRIDE), gl.DYNAMIC_DRAW);
+  }
 
   function shapeNow() { return (info && info.shape) || (snap && snap.shape) || null; }
 
@@ -166,14 +147,22 @@ export function createView3D(canvas, callbacks) {
     gl.viewport(0, 0, w, h); return w / h;
   }
 
-  function drawInstanced(buf, count) {
-    if (!count) return; bindInstances(buf); gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
+  function drawInstanced(entry, count) {
+    if (!count) return;
+    gl.bindVertexArray(entry.vao);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
   }
 
+  let frameId = 0;
   function render() {
+    if (frameId || lost) return;
+    frameId = window.requestAnimationFrame(() => { frameId = 0; drawFrame(); });
+  }
+
+  function drawFrame() {
     if (lost || !snap || !cam) return;
     const aspect = ensureSize();
-    const { vp } = cameraViewProj(cam, aspect);
+    const { vp } = cameraViewProj(cam, aspect, false);
     gl.useProgram(prog);
     gl.uniformMatrix4fv(uViewProj, false, vp);
     // Clear color tracks the theme token, read fresh on every render so a
@@ -181,7 +170,6 @@ export function createView3D(canvas, callbacks) {
     const clear = parseColor(getComputedStyle(document.documentElement).getPropertyValue("--surface-subtle"), [0.96, 0.96, 0.96]);
     gl.clearColor(clear[0], clear[1], clear[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.bindVertexArray(vao);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
@@ -229,18 +217,18 @@ export function createView3D(canvas, callbacks) {
       clampCam();
     }
     if (!info) return;
-    const voxelKey = [overlay, opts.showShell ? 1 : 0, opts.cutX, opts.cutY, opts.cutZ, opts.hiddenMaterials ? opts.hiddenMaterials.size : 0].join("|");
+    const hiddenKey = opts.hiddenMaterials ? [...opts.hiddenMaterials].sort((a, b) => a - b).join(",") : "";
+    const voxelKey = [overlay, opts.showShell ? 1 : 0, opts.cutX, opts.cutY, opts.cutZ, hiddenKey].join("|");
     if (snap !== lastSnap || voxelKey !== lastVoxelKey) {
       const packed = (sandboxPacker || packInstances)(snap, info, opts, overlay, voxelScratch);
       counts.opaque = packed.opaqueCount; counts.translucent = packed.translucentCount;
       upload(dyn.opaque, packed.opaque, packed.opaqueCount); upload(dyn.translucent, packed.translucent, packed.translucentCount);
       lastSnap = snap;
       lastVoxelKey = voxelKey;
-      lastMarkerSnap = null;
     }
     const colors = slotColors();
     const selKey = selected ? `${selected.x},${selected.y},${selected.z}` : "";
-    const markerKey = [selKey, opts.cutY, opts.cutZ, colors.join(",")].join("|");
+    const markerKey = [selKey, opts.cutX, opts.cutY, opts.cutZ, colors.join(",")].join("|");
     if (snap !== lastMarkerSnap || markerKey !== lastMarkerKey) {
       const packed = packMarkers(snap, opts, selected, colors, markerScratch);
       counts.mOpaque = packed.opaqueCount; counts.mTrans = packed.translucentCount;
@@ -253,9 +241,7 @@ export function createView3D(canvas, callbacks) {
 
   function pan(dx, dy) {
     if (!cam) return;
-    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-    const fwd = [-cp * Math.sin(cam.yaw), -sp, -cp * Math.cos(cam.yaw)];
-    const right = normalize(cross(fwd, [0, 1, 0])), up = cross(right, fwd), scale = cam.dist * 0.0016;
+    const { right, up } = cameraBasis(cam), scale = cam.dist * 0.0016;
     cam.tx += -dx * scale * right[0] + dy * scale * up[0];
     cam.ty += -dx * scale * right[1] + dy * scale * up[1];
     cam.tz += -dx * scale * right[2] + dy * scale * up[2];
@@ -268,8 +254,7 @@ export function createView3D(canvas, callbacks) {
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
     const aspect = canvas.width / Math.max(1, canvas.height);
-    const { eye, invVp } = cameraViewProj(cam, aspect);
-    return screenRay(ndcX, ndcY, invVp, eye);
+    return cameraRay(cam, aspect, ndcX, ndcY);
   }
 
   function pickAt(clientX, clientY) {
@@ -295,16 +280,16 @@ export function createView3D(canvas, callbacks) {
   function moveTarget(dx, dy, dz) { if (!cam) return; cam.tx += dx; cam.ty += dy; cam.tz += dz; render(); }
   function cameraAxes() {
     if (!cam) return null;
-    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-    const fwd = [-cp * Math.sin(cam.yaw), -sp, -cp * Math.cos(cam.yaw)];
-    const right = normalize(cross(fwd, [0, 1, 0]));
-    return { right, fwdH: normalize([fwd[0], 0, fwd[2]]), up: cross(right, fwd) };
+    const { right, fwd, up } = cameraBasis(cam), len = Math.hypot(fwd[0], fwd[2]) || 1;
+    return { right, fwdH: [fwd[0] / len, 0, fwd[2] / len], up };
   }
 
   canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
   canvas.addEventListener("webglcontextlost", (ev) => {
     ev.preventDefault();
     lost = true;
+    if (frameId) window.cancelAnimationFrame(frameId);
+    frameId = 0;
   });
   canvas.addEventListener("webglcontextrestored", () => {
     lost = false;

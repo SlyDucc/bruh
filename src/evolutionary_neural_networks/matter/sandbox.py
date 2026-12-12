@@ -9,6 +9,7 @@ no catalog material name; materials travel as integer ids only.
 """
 
 import dataclasses
+import functools
 import json
 import math
 from pathlib import Path
@@ -110,23 +111,33 @@ def _is_shell(cell: tuple[int, int, int], shape: tuple[int, int, int]) -> bool:
     return any(cell[a] == 0 or cell[a] == shape[a] - 1 for a in range(3))
 
 
-def _brush_cells(
+@functools.lru_cache(maxsize=18)
+def _brush_offsets(radius: int, shape_name: str) -> np.ndarray:
+    """Return cached `(dx, dy, dz)` rows for one validated brush."""
+    axis = np.arange(-radius, radius + 1, dtype=np.int16)
+    offsets = np.stack(np.meshgrid(axis, axis, axis, indexing="ij"), axis=-1).reshape(-1, 3)
+    if shape_name == "sphere":
+        offsets = offsets[np.sum(offsets.astype(np.int32) ** 2, axis=1) <= radius * radius]
+    return offsets
+
+
+def _brush_index(
     center: tuple[int, int, int], radius: int, shape_name: str, shape: tuple[int, int, int], include_shell: bool
-) -> list[tuple[int, int, int]]:
-    """Return the in-bounds brush cells under the shell guard."""
-    found = []
-    for dx in range(-radius, radius + 1):
-        for dy in range(-radius, radius + 1):
-            for dz in range(-radius, radius + 1):
-                if shape_name == "sphere" and dx * dx + dy * dy + dz * dz > radius * radius:
-                    continue
-                cell = (center[0] + dx, center[1] + dy, center[2] + dz)
-                if not all(0 <= cell[a] < shape[a] for a in range(3)):
-                    continue
-                if not include_shell and _is_shell(cell, shape):
-                    continue
-                found.append(cell)
-    return found
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """Return numpy index arrays for the in-bounds brush cells, or None when empty."""
+    if radius == 0:
+        if not include_shell and _is_shell(center, shape):
+            return None
+        return tuple(np.asarray([value], dtype=np.intp) for value in center)
+    coords = _brush_offsets(radius, shape_name) + np.asarray(center, dtype=np.int64)
+    limits = np.asarray(shape, dtype=np.int64)
+    valid = np.all((coords >= 0) & (coords < limits), axis=1)
+    if not include_shell:
+        valid &= np.all((coords > 0) & (coords < limits - 1), axis=1)
+    coords = coords[valid]
+    if not len(coords):
+        return None
+    return coords[:, 0], coords[:, 1], coords[:, 2]
 
 
 def _material_field(edit: dict, chem: Chemistry) -> int:
@@ -137,46 +148,60 @@ def _material_field(edit: dict, chem: Chemistry) -> int:
     return value
 
 
-def _empty_id(chem: Chemistry) -> int:
-    """Return the first material id tagged as the empty material."""
-    return int(np.argmax(np.asarray(chem.empty)))
+_EDIT_DTYPES = {
+    "material": jnp.uint8,
+    "temp": jnp.bfloat16,
+    "charge": jnp.int8,
+    "burn": jnp.uint8,
+    "age": jnp.uint8,
+}
 
 
-def _editable_arrays(cells: Cells) -> dict:
-    """Return mutable numpy copies of the five editable cell fields."""
-    return {
-        "material": np.array(cells.material, dtype=np.int64),
-        "temp": np.array(cells.temp, dtype=np.float32),
-        "charge": np.array(cells.charge, dtype=np.int64),
-        "burn": np.array(cells.burn, dtype=np.int64),
-        "age": np.array(cells.age, dtype=np.int64),
-    }
+class _EditWorkspace:
+    """Lazily copy only touched fields and upload them once per public edit."""
+
+    def __init__(self, cells: Cells, chem: Chemistry):
+        self.cells = cells
+        self.chem = chem
+        self.shape = tuple(int(size) for size in cells.material.shape)
+        self.arrays: dict[str, np.ndarray] = {}
+        self._start_temp: np.ndarray | None = None
+        self._empty_id: int | None = None
+
+    def field(self, name: str) -> np.ndarray:
+        if name not in self.arrays:
+            # Native dtypes keep bfloat16 rounding between sub-edits and halve integer copy sizes.
+            self.arrays[name] = np.array(getattr(self.cells, name), copy=True)
+        return self.arrays[name]
+
+    def start_temp(self, target: int) -> np.floating:
+        if self._start_temp is None:
+            self._start_temp = np.asarray(self.chem.start_temp, dtype=np.float32)
+        return self._start_temp[target]
+
+    def empty_id(self) -> int:
+        if self._empty_id is None:
+            self._empty_id = int(np.argmax(np.asarray(self.chem.empty)))
+        return self._empty_id
 
 
-def _finish_cells(base: Cells, arrays: dict) -> Cells:
-    """Return base cells with the given numpy-backed fields replaced."""
-    return base.replace(
-        material=jnp.asarray(arrays["material"], jnp.uint8),
-        temp=jnp.asarray(arrays["temp"], jnp.float32).astype(jnp.bfloat16),
-        charge=jnp.asarray(arrays["charge"], jnp.int8),
-        burn=jnp.asarray(arrays["burn"], jnp.uint8),
-        age=jnp.asarray(arrays["age"], jnp.uint8),
-    )
+def _finish_cells(base: Cells, arrays: dict[str, np.ndarray]) -> Cells:
+    """Return base cells with only the touched numpy-backed fields replaced."""
+    if not arrays:
+        return base
+    return base.replace(**{name: jnp.asarray(arr, _EDIT_DTYPES[name]) for name, arr in arrays.items()})
 
 
-def _paint_cells(cells: list, arrays: dict, target: int, chem: Chemistry, keep_temp: bool) -> None:
-    """Set material and reset counters on the given cells in place."""
-    if not cells:
+def _paint_region(work: _EditWorkspace, index, target: int, keep_temp: bool) -> None:
+    """Set material and reset counters through numpy index arrays or a slice."""
+    if index is None:
         return
-    xs = [c[0] for c in cells]
-    ys = [c[1] for c in cells]
-    zs = [c[2] for c in cells]
-    arrays["material"][xs, ys, zs] = target
+    work.field("material")[index] = target
     if not keep_temp:
-        arrays["temp"][xs, ys, zs] = np.asarray(chem.start_temp, dtype=np.float32)[target]
-    arrays["age"][xs, ys, zs] = 0
-    arrays["burn"][xs, ys, zs] = 0
-    arrays["charge"][xs, ys, zs] = 0
+        work.field("temp")[index] = work.start_temp(target)
+    work.field("age")[index] = 0
+    work.field("burn")[index] = 0
+    work.field("charge")[index] = 0
 
 
 def _center(edit: dict, shape: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -188,61 +213,50 @@ def _center(edit: dict, shape: tuple[int, int, int]) -> tuple[int, int, int]:
     )
 
 
-def _apply_edit_inner(cells: Cells, edit: dict, chem: Chemistry, nested: bool) -> Cells:
-    """Apply one validated edit dict; see `apply_edit` for the contract."""
+def _apply_edit_inner(work: _EditWorkspace, edit: dict, nested: bool) -> None:
+    """Apply one edit into the shared host workspace; see `apply_edit` for the contract."""
     if not isinstance(edit, dict):
         raise ValueError("edit must be a dict")
     op = edit.get("op")
     if not isinstance(op, str):
         raise ValueError("edit op must be a string")
-    shape = tuple(int(s) for s in cells.material.shape)
+    shape, chem = work.shape, work.chem
     if op == "batch":
         if nested:
             raise ValueError("batch edits cannot nest")
         subs = edit.get("edits")
         if not isinstance(subs, (list, tuple)) or not 1 <= len(subs) <= 512:
             raise ValueError("batch edits must hold 1..512 sub-edits")
-        out = cells
         for sub in subs:
-            out = _apply_edit_inner(out, sub, chem, nested=True)
-        return out
+            _apply_edit_inner(work, sub, nested=True)
+        return
     if op in ("paint", "erase"):
-        target = _material_field(edit, chem) if op == "paint" else _empty_id(chem)
+        target = _material_field(edit, chem) if op == "paint" else work.empty_id()
         center = _center(edit, shape)
         radius, shape_name = _brush(edit)
-        selected = _brush_cells(center, radius, shape_name, shape, _bool_field(edit, "include_shell"))
-        arrays = _editable_arrays(cells)
-        _paint_cells(selected, arrays, target, chem, _bool_field(edit, "keep_temp"))
-        return _finish_cells(cells, arrays)
+        selected = _brush_index(center, radius, shape_name, shape, _bool_field(edit, "include_shell"))
+        _paint_region(work, selected, target, _bool_field(edit, "keep_temp"))
+        return
     if op == "box":
-        lo = (
-            _coord_field(edit, "x0", shape[0]),
-            _coord_field(edit, "y0", shape[1]),
-            _coord_field(edit, "z0", shape[2]),
-        )
-        hi = (
-            _coord_field(edit, "x1", shape[0]),
-            _coord_field(edit, "y1", shape[1]),
-            _coord_field(edit, "z1", shape[2]),
-        )
+        lo = tuple(_coord_field(edit, f"{axis}0", shape[a]) for a, axis in enumerate("xyz"))
+        hi = tuple(_coord_field(edit, f"{axis}1", shape[a]) for a, axis in enumerate("xyz"))
         raw = edit.get("material", None)
         if raw is None:
-            target = _empty_id(chem)
+            target = work.empty_id()
         elif _is_int(raw) and 0 <= int(raw) < len(chem.names):
             target = int(raw)
         else:
             raise ValueError("material id is out of range")
-        include_shell = _bool_field(edit, "include_shell")
-        selected = [
-            (x, y, z)
-            for x in range(min(lo[0], hi[0]), max(lo[0], hi[0]) + 1)
-            for y in range(min(lo[1], hi[1]), max(lo[1], hi[1]) + 1)
-            for z in range(min(lo[2], hi[2]), max(lo[2], hi[2]) + 1)
-            if include_shell or not _is_shell((x, y, z), shape)
-        ]
-        arrays = _editable_arrays(cells)
-        _paint_cells(selected, arrays, target, chem, _bool_field(edit, "keep_temp"))
-        return _finish_cells(cells, arrays)
+        starts = [min(lo[a], hi[a]) for a in range(3)]
+        stops = [max(lo[a], hi[a]) + 1 for a in range(3)]
+        if not _bool_field(edit, "include_shell"):
+            starts = [max(starts[a], 1) for a in range(3)]
+            stops = [min(stops[a], shape[a] - 1) for a in range(3)]
+        region = None
+        if all(starts[a] < stops[a] for a in range(3)):
+            region = tuple(slice(starts[a], stops[a]) for a in range(3))
+        _paint_region(work, region, target, _bool_field(edit, "keep_temp"))
+        return
     if op == "heat":
         has_temp = "temp" in edit
         has_delta = "delta_temp" in edit
@@ -250,33 +264,26 @@ def _apply_edit_inner(cells: Cells, edit: dict, chem: Chemistry, nested: bool) -
             raise ValueError("heat needs exactly one of temp or delta_temp")
         center = _center(edit, shape)
         radius, shape_name = _brush(edit)
-        selected = _brush_cells(center, radius, shape_name, shape, _bool_field(edit, "include_shell"))
-        arrays = _editable_arrays(cells)
-        if not selected:
-            return _finish_cells(cells, arrays)
-        xs = [c[0] for c in selected]
-        ys = [c[1] for c in selected]
-        zs = [c[2] for c in selected]
+        selected = _brush_index(center, radius, shape_name, shape, _bool_field(edit, "include_shell"))
+        if selected is None:
+            return
         if has_temp:
             value = np.float32(_float_value(edit["temp"], "temp"))
-            arrays["temp"][xs, ys, zs] = np.clip(value, np.float32(TEMP_MIN), np.float32(TEMP_MAX))
+            work.field("temp")[selected] = np.clip(value, np.float32(TEMP_MIN), np.float32(TEMP_MAX))
         else:
             delta = np.float32(_float_value(edit["delta_temp"], "delta_temp"))
-            updated = arrays["temp"][xs, ys, zs] + delta
-            arrays["temp"][xs, ys, zs] = np.clip(updated, np.float32(TEMP_MIN), np.float32(TEMP_MAX))
-        return _finish_cells(cells, arrays)
+            temp = work.field("temp")
+            updated = temp[selected] + delta
+            temp[selected] = np.clip(updated, np.float32(TEMP_MIN), np.float32(TEMP_MAX))
+        return
     if op == "charge":
         value = _int_field(edit, "charge")
         center = _center(edit, shape)
         radius, shape_name = _brush(edit)
-        selected = _brush_cells(center, radius, shape_name, shape, _bool_field(edit, "include_shell"))
-        arrays = _editable_arrays(cells)
-        if selected:
-            xs = [c[0] for c in selected]
-            ys = [c[1] for c in selected]
-            zs = [c[2] for c in selected]
-            arrays["charge"][xs, ys, zs] = max(-127, min(127, value))
-        return _finish_cells(cells, arrays)
+        selected = _brush_index(center, radius, shape_name, shape, _bool_field(edit, "include_shell"))
+        if selected is not None:
+            work.field("charge")[selected] = max(-127, min(127, value))
+        return
     raise ValueError(f"unknown edit op {op}")
 
 
@@ -284,11 +291,15 @@ def apply_edit(cells: Cells, edit: dict, chem: Chemistry) -> Cells:
     """Apply one pure sandbox edit and return new cells.
 
     Supports paint, erase, box, heat, charge, and batch ops with
-    cube or sphere brushes. The input cells are never mutated.
+    cube or sphere brushes. A batch shares one host workspace and
+    one device upload per touched field, with bfloat16 rounding
+    preserved between sub-edits. The input cells are never mutated.
     Shell cells are skipped unless include_shell is set. Invalid
     ops, types, coordinates, materials, or brushes raise ValueError.
     """
-    return _apply_edit_inner(cells, edit, chem, nested=False)
+    work = _EditWorkspace(cells, chem)
+    _apply_edit_inner(work, edit, nested=False)
+    return _finish_cells(cells, work.arrays)
 
 
 def _vec3(value: object, name: str) -> tuple[float, float, float]:
