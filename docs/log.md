@@ -206,3 +206,10 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   checks for fluid displacement, landing re-support, and burial crush.
 - Removed the project name from the docs. The README and `AGENTS.md` now describe the project instead. The
   remote-run folder and archive in [Run on vast.ai](how-to/run-on-vast-ai.md) are now `repo`.
+
+## 2026-12-12
+
+- Updated [How to use the physics sandbox](how-to/use-the-physics-sandbox.md) for the live sandbox play bar.
+  The guide (brief 273 slice 5) now covers the bottom play bar and instant pause, resume, and reset controls.
+  It covers the perf panel and the compile banner. It covers the GPU choice rules with a 0.20 VRAM cap.
+  It covers the persistent JAX cache, background warmup, and safe test ports.
