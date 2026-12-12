@@ -195,9 +195,13 @@ class MatterSimulation:
         with self._wake:
             if action == "pause":
                 self._paused = True
+                if self._status not in ("error", "stopped"):
+                    self._status = "paused"
             elif action == "resume":
                 self._paused = False
                 self._pending_steps = 0
+                if self._status not in ("error", "stopped"):
+                    self._status = "running" if self._compiled else "compiling"
             elif action == "step":
                 self._paused = True
                 self._pending_steps += 1

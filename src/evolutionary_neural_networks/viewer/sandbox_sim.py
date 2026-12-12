@@ -32,55 +32,25 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter import render
-from evolutionary_neural_networks.matter.actions import apply_actions
-from evolutionary_neural_networks.matter.bodies import (
-    Bodies,
-    BodyConfig,
-    apply_body_effects,
-    compute_grounded,
-    resolve_burial,
-)
+from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig, compute_grounded
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.senses import sense_all
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_ticks
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
+from evolutionary_neural_networks.viewer.sandbox_runner import SandboxRunnerMixin
+from evolutionary_neural_networks.viewer.sandbox_state import MAX_STEPS_PER_TICK, SandboxStateMixin, _pass_names
 
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_PHYSICS_TICKS = 4
+MAX_PHYSICS_TICKS = 16
 DEFAULT_STEPS_PER_TICK = 1
 DEFAULT_MAX_TPS = 10.0
 DEFAULT_CAPACITY_FLOOR = 8
-MAX_STEPS_PER_TICK = 64
 MAX_TICKS_PER_COMMAND = 64
 MIN_MAX_TPS = 0.5
 MAX_MAX_TPS = 30.0
 MAX_SEED = 2**32 - 1
 CATALOG_DIR = pathlib.Path(__file__).resolve().parents[1] / "matter" / "catalog"
-
-_FALLBACK_PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
-_FALLBACK_PRESETS = (
-    "empty",
-    "ecosystem",
-    "building",
-    "step_up",
-    "water_cycle",
-    "fire_cycle",
-    "plant_cycle",
-    "support_collapse",
-    "powder_flow",
-)
-_FALLBACK_AGENT_KINDS = (
-    "random",
-    "reactive",
-    "wait_near_water",
-    "chain",
-    "fixed",
-    "adaptive",
-    "dam_builder",
-    "step_builder",
-)
 
 
 def _check_int(value, lo: int, hi: int, name: str) -> int:
@@ -113,6 +83,7 @@ class SandboxSimConfig:
     catalog_dir: pathlib.Path = CATALOG_DIR
     genome_path: pathlib.Path | None = None
     preset: str | None = "empty"
+    warmup: bool = False
 
 
 def _empty_bodies(count: int, cfg: BodyConfig) -> Bodies:
@@ -173,34 +144,7 @@ def _jsonable(value):
     return value
 
 
-def _pass_names() -> list[str]:
-    try:
-        from evolutionary_neural_networks.matter.sandbox import PASS_NAMES
-
-        return list(PASS_NAMES)
-    except (ImportError, AttributeError):
-        return list(_FALLBACK_PASS_NAMES)
-
-
-def _preset_names() -> list[str]:
-    try:
-        from evolutionary_neural_networks.scenarios.sandbox_presets import PRESET_NAMES
-
-        return list(PRESET_NAMES)
-    except (ImportError, AttributeError):
-        return list(_FALLBACK_PRESETS)
-
-
-def _registry_agent_kinds() -> list[str]:
-    try:
-        from evolutionary_neural_networks.scenarios.sandbox_presets import AGENT_KINDS
-
-        return list(AGENT_KINDS)
-    except (ImportError, AttributeError):
-        return list(_FALLBACK_AGENT_KINDS)
-
-
-class SandboxSimulation:
+class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
     """A material sandbox world stepped by a thread, like `MatterSimulation`.
 
     Starts paused. World edits, undo/redo, snapshot/restore, preset loads,
@@ -233,8 +177,14 @@ class SandboxSimulation:
         self._steps_per_tick = _check_int(config.steps_per_tick, 1, MAX_STEPS_PER_TICK, "steps_per_tick")
         self._max_tps = _check_tps(config.max_tps)
         self._seed = _check_int(config.seed, 0, MAX_SEED, "seed")
-        self._physics_ticks = _check_int(config.physics_ticks, 1, 64, "physics_ticks")
+        self._physics_ticks = _check_int(config.physics_ticks, 1, MAX_PHYSICS_TICKS, "physics_ticks")
+        self._device = "gpu" if jax.default_backend() in ("gpu", "cuda", "rocm") else "cpu"
 
+        self._init_runtime_fields(history_len)
+        self._build_initial_scene()
+
+    def _init_runtime_fields(self, history_len: int) -> None:
+        """Initialise locks, counters, and world state containers (called from `__init__`)."""
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
         self._step_lock = threading.Lock()
@@ -260,20 +210,33 @@ class SandboxSimulation:
         self._kinds: list[str | None] = [None] * self._capacity
         self._rng_key = jax.random.PRNGKey(self._seed)
         self._last_reward = jnp.zeros((self._capacity,), jnp.float32)
-        self._pass_enabled: tuple[bool, ...] = (True,) * len(_FALLBACK_PASS_NAMES)
-        self._pass_rates: tuple[int, ...] = (1,) * len(_FALLBACK_PASS_NAMES)
+        self._pass_enabled: tuple[bool, ...] = (True,) * len(DEFAULT_PASS_RATES)
+        self._pass_rates: tuple[int, ...] = tuple(DEFAULT_PASS_RATES)
         self._preset: str | None = None
         self._phys_fns: dict = {}
         self._agent_fns: tuple | None = None
         self._brain_fns: dict = {}
+        self._brain_vmap_fns: dict = {}
+        self._brain_vmap_bad: set = set()
+        self._fn_lock = threading.Lock()
         self._edits_waiting = 0
         self._compiled = False
+        self._scene_gen = 0
+        self._pub_seq = 0
+        self._pub_published_seq = 0
+        self._compile_count = 0
+        self._compile_state = "idle"
+        self._compile_label = ""
+        self._compile_started: float | None = None
+        self._last_step_ms = 0.0
 
-        if config.preset is not None:
+    def _build_initial_scene(self) -> None:
+        """Build the preset or empty initial scene and the sim thread handle (called from `__init__`)."""
+        if self._config.preset is not None:
             from evolutionary_neural_networks.scenarios.sandbox_presets import build_preset_scene
 
             scene = build_preset_scene(
-                config.preset, self._grid, self._chem, seed=self._seed, max_agents=self._capacity
+                self._config.preset, self._grid, self._chem, seed=self._seed, max_agents=self._capacity
             )
             self._apply_scene_locked(scene)
         else:
@@ -281,90 +244,30 @@ class SandboxSimulation:
             self._bodies = _empty_bodies(self._capacity, self._body_cfg)
 
         self._thread = threading.Thread(target=self._loop, name="sandbox-sim", daemon=True)
+        self._warmup_thread: threading.Thread | None = None
+        self._want_warmup = bool(self._config.warmup)
 
     def start(self) -> None:
-        """Start the background simulation thread."""
+        """Start warmup (if configured) and the background simulation thread.
+
+        Warmup starts here, not in `__init__`, so a caller can import a scene
+        first and the background compile dry-runs the imported world.
+        """
+        if self._want_warmup and self._warmup_thread is None:
+            self._warmup_thread = threading.Thread(target=self._warmup_run, name="sandbox-warmup", daemon=True)
+            self._warmup_thread.start()
         self._thread.start()
 
     def stop(self, timeout: float | None = None) -> None:
-        """Ask the thread to stop and wait up to `timeout` seconds for it."""
+        """Ask the threads to stop and wait up to `timeout` seconds in total for them."""
+        deadline = None if timeout is None else time.monotonic() + timeout
         with self._wake:
             self._stop = True
             self._wake.notify_all()
         self._thread.join(timeout)
-
-    @property
-    def _has_genome(self) -> bool:
-        return self._loaded_genome is not None
-
-    def _agent_kind_names(self) -> list[str]:
-        kinds = _registry_agent_kinds()
-        if self._has_genome and "genome" not in kinds:
-            kinds.append("genome")
-        return kinds
-
-    def info(self) -> dict:
-        """Return the fixed facts about this sandbox world for the page."""
-        shape = [int(size) for size in np.asarray(self._cells.material).shape]
-        return {
-            "kind": "matter",
-            "sandbox": True,
-            "shape": shape,
-            "layout": "zyx",
-            "top_layout": "zx",
-            "cell_size_m": float(self._grid.cell_size_m),
-            "tick_s": float(self._grid.tick_s),
-            "physics_ticks": int(self._physics_ticks),
-            "num_agents": int(self._capacity),
-            "seed": int(self._seed),
-            "max_steps_per_tick": MAX_STEPS_PER_TICK,
-            "max_tps": float(self._max_tps),
-            "overlays": list(render.OVERLAY_NAMES),
-            "state_names": list(render.STATE_NAMES),
-            "palette": render.palette_info(self._chem),
-            "pass_names": _pass_names(),
-            "presets": _preset_names(),
-            "agent_kinds": self._agent_kind_names(),
-            "has_genome": bool(self._has_genome),
-        }
-
-    def status(self) -> dict:
-        """Return the current run status for the page."""
-        with self._lock:
-            return self._status_locked()
-
-    def state(self, since_version: int = -1) -> tuple[int, bytes | None]:
-        """Return (version, JSON) of the latest snapshot, or (version, None) if the caller has it."""
-        with self._lock:
-            if self._version == since_version or not self._snapshot_json:
-                return self._version, None
-            return self._version, self._snapshot_json
-
-    def history(self, since_step: int = -1) -> list[dict]:
-        """Return metrics rows with step greater than `since_step`."""
-        with self._lock:
-            return [row for row in self._history if row["step"] > since_step]
-
-    def _status_locked(self) -> dict:
-        return {
-            "status": self._status,
-            "paused": self._paused,
-            "step": int(self._step),
-            "tick": int(self._tick),
-            "epoch": int(self._epoch),
-            "seed": int(self._seed),
-            "steps_per_tick": int(self._steps_per_tick),
-            "max_tps": float(self._max_tps),
-            "steps_per_sec": round(self._sps, 1),
-            "error": self._error,
-            "pass_enabled": [bool(v) for v in self._pass_enabled],
-            "pass_rates": [int(v) for v in self._pass_rates],
-            "undo_depth": len(self._undo),
-            "redo_depth": len(self._redo),
-            "has_snapshot": self._snapshot is not None,
-            "preset": self._preset,
-            "agent_kinds": self._agent_kind_names(),
-        }
+        if self._warmup_thread is not None:
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+            self._warmup_thread.join(remaining)
 
     # ----- control (any thread) -----
 
@@ -385,19 +288,23 @@ class SandboxSimulation:
             "clear_agents",
         ):
             return self._control_mutation(cmd, action)
+        if action == "reset":
+            return self._control_reset(cmd)
         with self._wake:
             if action == "pause":
                 self._paused = True
+                if self._status not in ("error", "stopped"):
+                    self._status = "paused"
             elif action == "resume":
                 self._paused = False
                 self._pending_steps = 0
+                if self._status not in ("error", "stopped"):
+                    self._status = "running" if self._compiled else "compiling"
             elif action == "step":
                 self._paused = True
                 self._pending_steps += 1
             elif action == "tick":
                 self._pending_ticks += _check_int(cmd.get("n", 1), 1, MAX_TICKS_PER_COMMAND, "n")
-            elif action == "reset":
-                self._reset_seed = _check_int(cmd.get("seed", self._seed), 0, MAX_SEED, "seed")
             elif action == "set":
                 steps = (
                     _check_int(cmd["steps_per_tick"], 1, MAX_STEPS_PER_TICK, "steps_per_tick")
@@ -405,17 +312,37 @@ class SandboxSimulation:
                     else None
                 )
                 tps = _check_tps(cmd["max_tps"]) if "max_tps" in cmd else None
-                if steps is None and tps is None:
-                    raise ValueError("set needs steps_per_tick and/or max_tps")
+                ticks = (
+                    _check_int(cmd["physics_ticks"], 1, MAX_PHYSICS_TICKS, "physics_ticks")
+                    if "physics_ticks" in cmd
+                    else None
+                )
+                if steps is None and tps is None and ticks is None:
+                    raise ValueError("set needs steps_per_tick and/or max_tps and/or physics_ticks")
                 if steps is not None:
                     self._steps_per_tick = steps
                 if tps is not None:
                     self._max_tps = tps
+                if ticks is not None:
+                    self._physics_ticks = ticks
             else:
                 raise ValueError(f"unknown action: {action!r}")
             self._control_gen += 1
             self._wake.notify_all()
             return self._status_locked()
+
+    def _control_reset(self, cmd: dict) -> dict:
+        """Reset the world synchronously under the edit lock and return the fresh status."""
+        seed = _check_int(cmd.get("seed", self._seed), 0, MAX_SEED, "seed")
+        with self._edit_lock():
+            captured = self._reset_locked(seed)
+            self._publish_captured(captured)
+            with self._wake:
+                if self._status not in ("error", "stopped"):
+                    self._status = "paused" if self._paused else ("running" if self._compiled else "compiling")
+                self._control_gen += 1
+                self._wake.notify_all()
+                return self._status_locked()
 
     def _control_edit(self, cmd: dict) -> dict:
         edit = cmd.get("edit")
@@ -423,12 +350,17 @@ class SandboxSimulation:
             raise ValueError("edit must be an object")
         from evolutionary_neural_networks.matter.sandbox import apply_edit
 
+        epoch = cmd.get("epoch", edit.get("epoch"))
+        clean_edit = {k: v for k, v in edit.items() if k != "epoch"}
         with self._edit_lock():
-            new_cells = apply_edit(self._cells, edit, self._chem)
+            if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch < self._epoch:
+                raise ValueError("stale epoch")
+            new_cells = apply_edit(self._cells, clean_edit, self._chem)
             self._undo.append(self._cells)
             self._redo.clear()
             self._cells = new_cells
-            self._publish(None)
+            captured = self._capture_publish(None)
+        self._publish_captured(captured)
         with self._wake:
             self._control_gen += 1
             self._wake.notify_all()
@@ -456,41 +388,52 @@ class SandboxSimulation:
             while self._edits_waiting and not self._stop:
                 self._wake.wait(0.05)
 
+    def _yield_step_lock(self) -> None:
+        """Release the step lock, let waiting edits run, then reacquire it. Caller holds it on entry."""
+        self._step_lock.release()
+        try:
+            self._yield_to_edits()
+        finally:
+            self._step_lock.acquire()
+
     def _control_mutation(self, cmd: dict, action: str) -> dict:
+        captured = None
         with self._edit_lock():
             if action == "undo":
                 if not self._undo:
                     raise ValueError("nothing to undo")
                 self._redo.append(self._cells)
                 self._cells = self._undo.pop()
-                self._publish(None)
+                captured = self._capture_publish(None)
             elif action == "redo":
                 if not self._redo:
                     raise ValueError("nothing to redo")
                 self._undo.append(self._cells)
                 self._cells = self._redo.pop()
-                self._publish(None)
+                captured = self._capture_publish(None)
             elif action == "snapshot":
                 self._snapshot = self._make_scene()
             elif action == "restore":
                 if self._snapshot is None:
                     raise ValueError("no snapshot to restore")
                 self._apply_scene_locked(self._snapshot)
-                self._publish(None)
+                captured = self._capture_publish(None)
             elif action == "passes":
                 self._apply_passes(cmd)
             elif action == "preset":
                 self._apply_preset(cmd)
-                self._publish(None)
+                captured = self._capture_publish(None)
             elif action == "spawn_agent":
                 self._apply_spawn(cmd)
-                self._publish(None)
+                captured = self._capture_publish(None)
             elif action == "remove_agent":
                 self._apply_remove(cmd)
-                self._publish(None)
+                captured = self._capture_publish(None)
             elif action == "clear_agents":
                 self._apply_clear_agents()
-                self._publish(None)
+                captured = self._capture_publish(None)
+        if captured is not None:
+            self._publish_captured(captured)
         with self._wake:
             self._control_gen += 1
             self._wake.notify_all()
@@ -546,33 +489,6 @@ class SandboxSimulation:
         with self._lock:
             self._history.clear()
             self._epoch += 1
-
-    def _make_agent(self, kind: str):
-        from evolutionary_neural_networks.scenarios.sandbox_presets import make_sandbox_agent
-
-        return make_sandbox_agent(kind, self._loaded_genome, self._loaded_cfg)
-
-    def _new_carry(self, brain):
-        self._rng_key, key = jax.random.split(self._rng_key)
-        return brain.initialize_carry(key, None)
-
-    def _ensure_brain(self, slot: int) -> tuple:
-        entry = self._brains.get(slot)
-        if entry is None:
-            kind = self._kinds[slot] or "random"
-            brain, params = self._make_agent(kind)
-            entry = (brain, params, self._new_carry(brain))
-            self._brains[slot] = entry
-        return entry
-
-    def _brain_apply(self, slot: int, brain):
-        """Return a jitted `brain.apply`, shared by every brain of the same kind; eager apply is slow."""
-        key = (self._kinds[slot] or "random", type(brain))
-        fn = self._brain_fns.get(key)
-        if fn is None:
-            fn = jax.jit(brain.apply)
-            self._brain_fns[key] = fn
-        return fn
 
     def _apply_spawn(self, cmd: dict) -> None:
         kind = cmd.get("kind")
@@ -672,7 +588,7 @@ class SandboxSimulation:
         from evolutionary_neural_networks.matter.sandbox import load_scene
 
         scene = load_scene(io.BytesIO(bytes(raw)), self._chem)
-        with self._step_lock:
+        with self._edit_lock():
             self._apply_scene_locked(scene)
             self._undo.clear()
             self._redo.clear()
@@ -680,7 +596,10 @@ class SandboxSimulation:
             with self._lock:
                 self._history.clear()
                 self._epoch += 1
-            self._publish(None)
+            captured = self._capture_publish(None)
+        self._publish_captured(captured)
+        with self._wake:
+            self._wake.notify_all()
 
     def _make_scene(self):
         from evolutionary_neural_networks.matter.sandbox import Scene
@@ -711,8 +630,9 @@ class SandboxSimulation:
         size = len(self._pass_enabled)
         self._pass_enabled = tuple((enabled + [True] * size)[:size])
         self._pass_rates = tuple((rates + [1] * size)[:size])
-        if scene.physics_ticks:
+        if scene.physics_ticks and 1 <= int(scene.physics_ticks) <= MAX_PHYSICS_TICKS:
             self._physics_ticks = int(scene.physics_ticks)
+        self._scene_gen += 1
         self._rng_key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(self._seed)
         kinds = [kind or None for kind in (scene.agent_kinds or ())]
         self._kinds = (kinds + [None] * self._capacity)[: self._capacity]
@@ -722,150 +642,119 @@ class SandboxSimulation:
 
     # ----- stepping -----
 
-    def _run_physics_cells(self, cells: Cells, key, tick: int, n_ticks: int) -> Cells:
-        """Run enabled physics passes for `n_ticks` under a cached jit (rate schedule applied)."""
-        passes = tuple(p for p, on in zip(DEFAULT_PASSES, self._pass_enabled, strict=False) if on)
-        if not passes or n_ticks <= 0:
-            return cells
-        filtered_rates = tuple(r for r, on in zip(self._pass_rates, self._pass_enabled, strict=False) if on)
-        rates = None if all(r == 1 for r in filtered_rates) else filtered_rates
-        cache_key = (self._pass_enabled, self._pass_rates, int(n_ticks))
-        fn = self._phys_fns.get(cache_key)
-        if fn is None:
-            chem = self._chem
-            count = int(n_ticks)
-
-            def run(c, k, t):
-                return run_ticks(c, chem, k, t, count, passes=passes, rates=rates)
-
-            fn = jax.jit(run)
-            self._phys_fns[cache_key] = fn
-        return fn(cells, key, jnp.asarray(int(tick), jnp.int32))
-
-    def _agent_jits(self) -> tuple:
-        """Jit sense, actions, and body effects once; unjitted, `apply_actions` recompiles its loop every step."""
-        if self._agent_fns is None:
-            chem, cfg = self._chem, self._body_cfg
-
-            def effects(bodies_1, cells_2, energy_before, health_before, expected_cost):
-                bodies_2, crush_dmg = resolve_burial(bodies_1, cells_2, chem, cfg)
-                return apply_body_effects(
-                    bodies_2, cells_2, chem, cfg, energy_before, health_before, expected_cost, crush_dmg
-                )
-
-            self._agent_fns = (
-                jax.jit(lambda c, b: sense_all(c, b, chem, cfg)),
-                jax.jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k)),
-                jax.jit(effects),
-            )
-        return self._agent_fns
-
-    def _agent_step_locked(self) -> dict:
-        """One agent step (sense, brains, actions, physics, body effects). Step lock held."""
-        alive = np.asarray(self._bodies.alive, dtype=bool)
-        sense_fn, act_fn, effects_fn = self._agent_jits()
-        spatial, scalar, aim = sense_fn(self._cells, self._bodies)
-        logits = [jnp.zeros((13,), jnp.float32) for _ in range(self._capacity)]
-        for slot in range(self._capacity):
-            if not alive[slot]:
-                continue
-            brain, params, carry = self._ensure_brain(slot)
-            obs = BrainObs(
-                spatial=spatial[slot],
-                scalar=scalar[slot],
-                aim_features=aim[slot],
-                reward_delta=self._last_reward[slot],
-                born=jnp.bool_(False),
-            )
-            action, new_carry = self._brain_apply(slot, brain)(params, carry, obs)
-            logits[slot] = jnp.asarray(action.logits, dtype=jnp.float32)
-            self._brains[slot] = (brain, params, new_carry)
-        stacked = jnp.stack(logits) if logits else jnp.zeros((0, 13), jnp.float32)
-        stacked = jnp.where(jnp.asarray(alive)[:, None], stacked, jnp.zeros_like(stacked))
-        next_key, act_key, phys_key = jax.random.split(self._rng_key, 3)
-        energy_before = self._bodies.energy
-        health_before = self._bodies.health
-        cells_1, bodies_1, expected_cost = act_fn(self._cells, self._bodies, stacked, act_key)
-        cells_2 = self._run_physics_cells(cells_1, phys_key, self._tick, self._physics_ticks)
-        bodies_3, reward_delta = effects_fn(bodies_1, cells_2, energy_before, health_before, expected_cost)
-        raw_eat = jnp.maximum(bodies_3.energy - energy_before + expected_cost, jnp.float32(0.0))
-        food_eaten = jnp.where(bodies_3.health < health_before, jnp.float32(0.0), raw_eat)
-        self._cells = cells_2
-        self._bodies = bodies_3
-        self._tick += int(self._physics_ticks)
-        self._step += 1
-        self._rng_key = next_key
-        self._last_reward = reward_delta
-        alive_count = bodies_3.alive.sum()
-        denom = jnp.maximum(alive_count.astype(jnp.float32), jnp.float32(1.0))
-        zero = jnp.float32(0.0)
-        return {
-            "alive_count": alive_count,
-            "energy_mean": jnp.where(bodies_3.alive, bodies_3.energy, zero).sum() / denom,
-            "health_mean": jnp.where(bodies_3.alive, bodies_3.health, zero).sum() / denom,
-            "reward_delta": reward_delta,
-            "food_eaten": food_eaten,
-            "alive": bodies_3.alive,
-        }
-
-    def step_once(self) -> None:
-        """Run one agent step synchronously and publish the new snapshot and metrics row."""
-        started = time.perf_counter()
-        with self._step_lock:
-            metrics = self._agent_step_locked()
-            self._publish(metrics)
-        rate = 1.0 / max(time.perf_counter() - started, 1e-6)
-        with self._lock:
-            self._compiled = True
-            self._sps = 0.8 * self._sps + 0.2 * rate if self._sps else rate
-
-    def _physics_once(self, n_ticks: int) -> None:
-        """Run `n_ticks` physics-only ticks synchronously (step counter unchanged) and publish."""
-        with self._step_lock:
-            next_key, phys_key = jax.random.split(self._rng_key, 2)
-            self._cells = self._run_physics_cells(self._cells, phys_key, self._tick, int(n_ticks))
-            self._tick += int(n_ticks)
-            self._rng_key = next_key
-            self._publish(None)
-
     def reset_state(self, seed: int | None = None) -> None:
-        """Build a fresh world from `seed` (default: the current seed) and publish it."""
+        """Build a fresh world from `seed` (default: the current seed) and publish it synchronously."""
         seed = _check_int(self._seed if seed is None else seed, 0, MAX_SEED, "seed")
-        with self._step_lock:
-            if self._preset is not None:
-                from evolutionary_neural_networks.scenarios.sandbox_presets import build_preset_scene
+        with self._edit_lock():
+            captured = self._reset_locked(seed)
+            self._publish_captured(captured)
+        with self._wake:
+            self._control_gen += 1
+            self._wake.notify_all()
 
-                grid = Config(*[int(s) for s in np.asarray(self._cells.material).shape])
-                scene = build_preset_scene(self._preset, grid, self._chem, seed=seed, max_agents=self._capacity)
-                self._apply_scene_locked(scene)
-            else:
-                self._cells = initial_cells(self._grid, self._chem)
-                self._bodies = _empty_bodies(self._capacity, self._body_cfg)
-                self._seed = seed
-                self._tick = 0
-                self._step = 0
-                self._rng_key = jax.random.PRNGKey(seed)
-                self._brains.clear()
-            self._undo.clear()
-            self._redo.clear()
-            self._snapshot = None
-            with self._lock:
-                self._history.clear()
-                self._epoch += 1
-            self._publish(None)
+    def _reset_locked(self, seed: int):
+        """Reset the world under the step lock and capture its host publish. Returns the capture."""
+        if self._preset is not None:
+            from evolutionary_neural_networks.scenarios.sandbox_presets import build_preset_scene
 
-    def _publish(self, metrics: dict | None) -> None:
-        """Encode the current cells and bodies as the latest viewer snapshot."""
-        payload = render.encode_host_snapshot(
-            int(self._step), int(self._tick), self._cells, self._bodies, self._empty_mask
-        )
-        data = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
-        row = render.metrics_row(payload["step"], payload["tick"], metrics) if metrics is not None else None
+            grid = Config(*[int(s) for s in np.asarray(self._cells.material).shape])
+            scene = build_preset_scene(self._preset, grid, self._chem, seed=seed, max_agents=self._capacity)
+            self._apply_scene_locked(scene)
+        else:
+            self._cells = initial_cells(self._grid, self._chem)
+            self._bodies = _empty_bodies(self._capacity, self._body_cfg)
+            self._seed = seed
+            self._tick = 0
+            self._step = 0
+            self._rng_key = jax.random.PRNGKey(seed)
+            self._brains.clear()
+            self._scene_gen += 1
+        self._undo.clear()
+        self._redo.clear()
+        self._snapshot = None
         with self._lock:
+            self._history.clear()
+            self._epoch += 1
+        return self._capture_publish(None, from_host=True)
+
+    def _capture_publish(self, metrics: dict | None, *, from_host: bool = False):
+        """Snapshot the publish inputs under the step lock and stamp them with the next sequence and epoch."""
+        with self._lock:
+            self._pub_seq += 1
+            seq = self._pub_seq
+            epoch = int(self._epoch)
+        return (seq, int(self._step), int(self._tick), self._cells, self._bodies, metrics, from_host, epoch)
+
+    def _append_history_row(self, row: dict) -> None:
+        """Append one metrics row in step order. Caller holds `_lock` and has deduped by step."""
+        if not self._history or row["step"] >= self._history[-1]["step"]:
+            self._history.append(row)
+            return
+        rows = sorted([*self._history, row], key=lambda item: item["step"])
+        self._history.clear()
+        self._history.extend(rows)
+
+    def _publish_captured(self, captured) -> None:
+        """Encode one captured state outside the step lock and store it unless a newer publish landed.
+
+        One batched `device_get` pulls every field the snapshot needs (plus
+        metrics); the monotonic sequence guard under `_lock` stops an older
+        loop-step encode from overwriting a newer edit or reset snapshot.
+        A stale same-epoch capture still contributes its metrics row (deduped
+        by step), so a superseding edit publish cannot lose a step's history.
+        Host captures (reset) skip the device copy entirely.
+        """
+        seq, step, tick, cells, bodies, metrics, from_host, epoch = captured
+        if from_host:
+            host_cells, host_bodies, host_metrics = cells, bodies, metrics
+        else:
+            device_metrics = metrics is not None and any(isinstance(v, jax.Array) for v in metrics.values())
+            if device_metrics:
+                material, temp, light, odor, sound, host_bodies, m_alive, m_energy, m_health = jax.device_get(
+                    (
+                        cells.material,
+                        cells.temp,
+                        cells.light,
+                        cells.odor,
+                        cells.sound,
+                        bodies,
+                        metrics["alive_count"],
+                        metrics["energy_mean"],
+                        metrics["health_mean"],
+                    )
+                )
+                host_metrics = {"alive_count": m_alive, "energy_mean": m_energy, "health_mean": m_health}
+            else:
+                material, temp, light, odor, sound, host_bodies = jax.device_get(
+                    (cells.material, cells.temp, cells.light, cells.odor, cells.sound, bodies)
+                )
+                host_metrics = metrics
+            # `encode_host_snapshot` reads only material and the overlay fields.
+            host_cells = Cells(
+                material=material,
+                temp=temp,
+                charge=cells.charge,
+                burn=cells.burn,
+                age=cells.age,
+                light=light,
+                odor=odor,
+                sound=sound,
+            )
+        payload = render.encode_host_snapshot(step, tick, host_cells, host_bodies, self._empty_mask)
+        data = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
+        row = render.metrics_row(payload["step"], payload["tick"], host_metrics) if host_metrics is not None else None
+        with self._lock:
+            if row is not None and epoch == self._epoch and all(r["step"] != row["step"] for r in self._history):
+                self._append_history_row(row)
+            if seq < self._pub_published_seq:
+                return
+            self._pub_published_seq = seq
             self._snapshot_json = data
             self._version += 1
-            if row is not None:
-                self._history.append(row)
+
+    def _publish(self, metrics: dict | None) -> None:
+        """Encode the current cells and bodies as the latest viewer snapshot (compatibility shim)."""
+        self._publish_captured(self._capture_publish(metrics))
 
     def _loop(self) -> None:
         try:
