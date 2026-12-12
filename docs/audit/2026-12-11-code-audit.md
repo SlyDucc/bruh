@@ -1,3 +1,13 @@
+---
+type: Reference
+title: "Code audit, 2026-12-11"
+description: "Read-only audit of the source code covering matter physics, brains, scenarios, and viewer slices."
+status: active
+tags:
+  - audit
+  - code-quality
+---
+
 # Code audit, 2026-12-11
 
 Mail 209 requests a read-only audit. No source changes accompany this document.
