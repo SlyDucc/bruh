@@ -5,6 +5,7 @@ import { attachSandboxInput } from "./sandbox_input3d.js";
 import { createInspector } from "./sandbox_inspect.js";
 import { packSandboxVoxels } from "./sandbox_geom3d.js";
 import { createEditQueue } from "./sandbox_edits.js";
+import { createSandboxLive } from "./sandbox_live.js";
 
 function makeEl(tag, className, text) {
   const node = document.createElement(tag);
@@ -36,11 +37,16 @@ export function initSandbox(ctx) {
   let input = null;
   const refreshGhost = () => { if (input) input.refreshGhost(); };
   const root = document.getElementById("sandbox-dock");
-  if (!root) return { state, refreshGhost, setTool() {}, focusSearch() {}, setMaterial() {} };
+  if (!root) return { state, refreshGhost, setTool() {}, focusSearch() {}, setMaterial() {},
+    flushEdits: async () => {}, dropPendingEdits() {}, onStatus() {}, onSnapshot() {} };
   root.hidden = false;
   root.setAttribute("role", "region"); root.setAttribute("aria-label", "Sandbox controls");
   document.body.classList.add("sandbox-mode");
-  const editQueue = createEditQueue((edit) => ctx.post({ action: "edit", edit }));
+  let sandboxLive = null;
+  const editQueue = createEditQueue((edit) => ctx.post({ action: "edit", edit }), {
+    onChange: () => sandboxLive?.onChange(), onBatchCommitted: (ms) => sandboxLive?.onBatchCommitted(ms) });
+  sandboxLive = createSandboxLive({ info, view3d, post: ctx.post, getStatus: ctx.getStatus,
+    getSnap: ctx.getSnap, perf: ctx.perf, playbarEl: ctx.playbarEl, editQueue });
 
   function card(title) {
     const c = makeEl("section", "sb-card"); c.appendChild(makeEl("h2", "", title));
@@ -344,7 +350,7 @@ export function initSandbox(ctx) {
   helpCard.appendChild(helpDetails);
 
   if (view3d && typeof view3d.setSandbox === "function") view3d.setSandbox(packSandboxVoxels);
-  input = attachSandboxInput(view3d, {
+  input = attachSandboxInput(sandboxLive.view3d, {
     state,
     info: () => info,
     snap: () => ctx.getSnap(),
@@ -358,9 +364,10 @@ export function initSandbox(ctx) {
     onPlaneChange: () => syncPlane(),
     onBrushChange: () => syncBrush(),
     focusSearch: () => { searchInput.focus(); searchInput.select(); },
-    togglePause: () => ctx.post({ action: ctx.isPaused() ? "resume" : "pause" }),
+    togglePause: () => ctx.togglePause(),
   });
   syncTools(); syncBrush(); syncPlane(); syncEyes(); setMaterial(state.materialId);
   return { state, inspector, setTool, setMaterial, refreshGhost: () => refreshGhost(), flushEdits: editQueue.flush,
+    dropPendingEdits: editQueue.dropPending, onStatus: sandboxLive.onStatus, onSnapshot: sandboxLive.onSnapshot,
     focusSearch: () => { searchInput.focus(); searchInput.select(); } };
 }

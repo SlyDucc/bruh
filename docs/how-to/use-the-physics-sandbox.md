@@ -45,12 +45,88 @@ Pass `--grid X Y Z` to set the grid size at start.
 Pass `--scene FILE` to load a saved `.npz` scene at start.
 The `--scene` flag turns sandbox mode on.
 
+Pass `--cpu` to run the world on the CPU.
+Pass `--gpu` to run the world on a GPU.
+Pass `--physics-ticks N` to set physics ticks per step.
+The range for `N` is 1 to 16.
+The default value is 4.
+
+Pass `--no-warmup` to turn off background warmup at start.
+Do not pass `--cpu` and `--gpu` together.
+The command gives exit code `2` and prints an error to stderr.
+
 ```bash
 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --grid 32 16 32 --preset water_cycle
 ```
 
 ```bash
 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --scene saved-scene.npz
+```
+
+## Choose a device
+
+The server prints the chosen device and the reason at start.
+With `--sandbox`, the server probes the GPU first.
+The probe reads the card name, used memory, total memory, and util.
+The server chooses the GPU only when all three limits hold.
+
+Used memory stays at or under 1500 MB.
+Free memory stays at 3000 MB or more.
+The card util stays at or under 20 percent.
+The server falls back to the CPU when a limit fails.
+`--cpu` forces the CPU.
+
+`--gpu` forces a GPU.
+When you pass neither flag, a non-empty `JAX_PLATFORMS` wins.
+Without `--sandbox`, the default device is the CPU.
+Pass `--gpu` to opt in to a GPU for the non-sandbox viewer.
+
+For the sandbox, the server caps viewer VRAM at a fraction of 0.20.
+The cap uses `XLA_PYTHON_CLIENT_MEM_FRACTION`.
+The server keeps a value that you set in the environment.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --cpu
+```
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --gpu --physics-ticks 2
+```
+
+## Use the compile cache and warmup
+
+The server sets `JAX_COMPILATION_CACHE_DIR` to `.cache/jax` in the repository root.
+The cache persists across runs on the same machine.
+Repeat starts then reuse compiled kernels from disk.
+The server sets `JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS` to `0`.
+The server sets `JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES` to `-1`.
+These two values cache each compile, even a fast one.
+
+Set `ENN_NO_JAX_CACHE=1` to turn the cache off.
+The fallback cache path is `~/.cache/enn-jax`.
+
+```bash
+ENN_NO_JAX_CACHE=1 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox
+```
+
+At start, the server warms up the physics path in a background thread.
+Warmup compiles and dry-runs one physics tick.
+Warmup never blocks edits or status requests.
+Warmup never changes the step count or the tick count.
+
+Pass `--no-warmup` to skip warmup.
+The first step then pays the compile cost.
+Read the compile banner section for the warmup state.
+
+## Pick a safe port
+
+`/api` tests and manual checks never use port 8080.
+Port 8080 stays reserved for the live viewer.
+Test servers bind port 0, and the system gives a free port.
+Manual check servers use `--port` with 8090 or a higher value.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --port 8091
 ```
 
 ## Presets
@@ -218,6 +294,81 @@ Hidden materials also vanish from picking.
 Use **Hide liquids** and **Hide gases** for a fast state filter.
 Show the material again with the same eye toggle.
 
+## Use the bottom play bar
+
+The play bar sits at the bottom of the 3D panel.
+You reach every playback control in one place.
+Each control gives a hit target of at least 40px.
+The header keeps the title, the status line, the message, and **Theme**.
+The play bar holds the playback controls only.
+
+| Control | Id | Action |
+| :--- | :--- | :--- |
+| Pause and Resume | `#pause` | Hold or run the world |
+| Step | `#step` | Run one step while paused |
+| Reset | `#reset` | Restart the world from the seed |
+| Speed | `#speed` | Set the ticks per second cap |
+| Steps/tick | `#spt` | Set the steps per tick |
+| Ticks/step | the Ticks/step control | Set physics ticks in each step |
+| Seed | `#seed` | Set the seed for the next reset |
+| Perf | `#perf-toggle` | Show or hide the perf panel |
+
+Speed caps the tick rate at 1, 2, 5, 10, 20, or 30 TPS.
+Steps/tick offers 1, 2, 4, 8, or 16 steps.
+Ticks/step offers 1, 2, or 4 physics ticks.
+The server accepts physics ticks from 1 to 16.
+
+Change Ticks/step at any time, even while the world runs.
+The change triggers no new physics compile.
+The play bar shows a one-line CPU hint near Ticks/step on the CPU.
+
+Steps/tick and Ticks/step do different jobs.
+Steps/tick sets how many steps run per tick.
+Ticks/step sets how many physics ticks run in each step.
+Press `Space` or `P` to toggle Pause and Resume too.
+
+### Feel instant controls
+
+Click Pause, Resume, or Reset, and the button reacts at once.
+The label flips on the same frame as the click.
+The status text flips at the same time.
+The change hits the screen before the server reply lands.
+The page restores the prior state when the request fails.
+
+Pause, Resume, Speed, and Reset never wait for pending edits.
+Reset drops unsent edits at once and clears the world on the server.
+The cleared world comes back in one snapshot round trip.
+Pending edits show in the ghost preview on the click frame.
+Undo and Redo still wait for pending edits, by design.
+
+### Read the compile banner
+
+The compile banner appears in the 3D panel while the server compiles.
+The banner names the current job, such as `physics` or `agents`.
+A brain job reads as `brain:<kind>`.
+The banner shows the elapsed seconds for the current job.
+The state runs from warming to compiling to ready.
+The banner hides at the ready state.
+
+Edits and status requests still work during a compile.
+The status line shows the device and the last step time in ms.
+
+### Read the perf panel
+
+Click **Perf** in the play bar to open the perf panel.
+Click **Perf** again to hide the panel.
+The panel shows frame, draw, edit, and step readings:
+
+- **Frame p50 and p95:** the time between frames, in ms.
+- **Draw p95:** the draw time per frame at the 95th percentile.
+- **Edit p50 and p95:** the time from an edit to the next snapshot, in ms.
+- **Step ms:** the last server step time in ms.
+- **Samples:** the count of frames in the current window.
+
+A frame p95 under 16.7 ms keeps motion smooth at 60 frames per second.
+Drag the camera and paint cells to stress the readings.
+Use the panel to find slow frames before you file a report.
+
 ## Run, undo, and snapshot
 
 Press `.` or `ArrowRight` to run one tick.
@@ -300,3 +451,12 @@ The shell guard applies in Python code too.
 - **The plane stays out of view:** Press `F` on a cell, and check the plane index in the toolbar.
 - **A box does not commit:** Drag up or down to set a height, and click again to commit.
 - **Undo does nothing:** Undo acts on edits only, so restore a snapshot for a full scene reset.
+- **The server picks the CPU for `--sandbox`:** The probe found used memory over 1500 MB.
+  The probe found free memory under 3000 MB, or util over 20 percent.
+  Free the card, or pass `--gpu`.
+- **The first step takes long:** Start without `--no-warmup`, so background warmup pays the compile cost first.
+- **The compile banner stays open:** Read the job label and the elapsed seconds, and wait for the ready state.
+  Copies of the cache speed up later starts.
+- **Frame p95 stays high in the perf panel:** Lower Ticks/step, shrink the grid, or pause agents before you paint.
+- **A manual check port fails:** Bind port 0 for tests, or use `--port` with 8090 or a higher value.
+  Never use port 8080 for checks.

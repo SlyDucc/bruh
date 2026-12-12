@@ -290,3 +290,55 @@ table.agents tbody tr.selected {
 #fallback3d {
   margin: var(--space-2) 0 0;
 }
+
+.playbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.playbar label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.playbar button,
+.playbar select,
+.playbar input {
+  min-height: 40px;
+}
+
+.play-primary {
+  min-width: 88px;
+  font-weight: var(--weight-heading);
+}
+
+.play-primary.is-paused {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.compile-banner {
+  margin-top: var(--space-2);
+  color: var(--status-warning);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.perf-panel {
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.compile-banner[hidden],
+.perf-panel[hidden] {
+  display: none;
+}
