@@ -36,6 +36,26 @@ function hasNestedArrays(arrays) {
   return false;
 }
 
+// Branch payload candidates: the state endpoint first, then the data fallbacks.
+async function fetchBranchPayload(encRun, id, state) {
+  if (state && hasNestedArrays(state.arrays || state.data)) return state;
+  try {
+    const branchState = await api(`/api/runs/${encRun}/branches/${encodeURIComponent(id)}/state`);
+    if (branchState && hasNestedArrays(branchState.arrays || branchState.data)) return branchState;
+  } catch (_) { /* fall through to the data endpoints */ }
+  const paths = [
+    `/api/runs/${encRun}/branches/${encodeURIComponent(id)}/data`,
+    `/api/runs/${encRun}/replays/${encodeURIComponent(id)}/data`,
+  ];
+  for (const pth of paths) {
+    try {
+      const payload = await api(pth);
+      if (payload && typeof payload === "object" && hasNestedArrays(payload.arrays || payload.data)) return payload;
+    } catch (_) { /* try the next candidate */ }
+  }
+  return null;
+}
+
 // True when an arrays object holds nested data rows, not shape numbers ([steps, agents] lists).
 export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, applyReplay, loadData }) {
   const runName = (detail && detail.name) || "";
@@ -68,24 +88,7 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
     getBranchRecord: () => ctx.branchRecord || null,
     getSavedMaps: () => ctx.savedMaps || [],
     loadData,
-    loadBranchData: async (id, state) => {
-      if (state && hasNestedArrays(state.arrays || state.data)) return state;
-      try {
-        const branchState = await api(`/api/runs/${encRun}/branches/${encodeURIComponent(id)}/state`);
-        if (branchState && hasNestedArrays(branchState.arrays || branchState.data)) return branchState;
-      } catch (_) { /* fall through to the data endpoints */ }
-      const paths = [
-        `/api/runs/${encRun}/branches/${encodeURIComponent(id)}/data`,
-        `/api/runs/${encRun}/replays/${encodeURIComponent(id)}/data`,
-      ];
-      for (const pth of paths) {
-        try {
-          const payload = await api(pth);
-          if (payload && typeof payload === "object" && hasNestedArrays(payload.arrays || payload.data)) return payload;
-        } catch (_) { /* try the next candidate */ }
-      }
-      return null;
-    },
+    loadBranchData: (id, state) => fetchBranchPayload(encRun, id, state),
     applyReplay: (payload, id) => {
       ctx.branchId = id || "";
       applyReplay(payload, id, id || undefined);
@@ -98,6 +101,34 @@ export function hostFromReplay({ detail, ctx, els, pause, togglePlay, setStep, a
 // no editor host) is registered while its editor lives, so a second mount attempt
 // returns the existing editor instead of stacking a duplicate rail, queue, and tools.
 const mountedEditors = new WeakMap();
+
+// The terrain tools (tools2) joined onto the one editor: same rail, panel, and queue.
+function buildSlice2(host, editor) {
+  return createSlice2Tools({
+    ...host,
+    skipCanvasWrap: true,
+    combinedRail: editor.rail,
+    combinedPanel: editor.panel,
+    combinedApply: () => editor.applyEdits(),
+    setCombinedStatus: (msg) => editor.setStatus(msg),
+    setCombinedHint: (msg) => editor.setHintText(msg),
+    onBranchCreated: async (result) => {
+      if (!result || !result.id) return;
+      const payload = await host.loadBranchData(result.id);
+      if (payload) host.applyReplay(payload, result.id);
+    },
+  });
+}
+
+// Picking a tool in one tool set parks the other in its pass-through tool.
+function parkOtherTool(hostEl, editor, slice2) {
+  hostEl.addEventListener("click", (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest("button[data-tool]") : null;
+    if (!btn) return;
+    if (btn.classList.contains("editor2-tool")) editor.setTool("select");
+    else slice2.setTool("rules");
+  });
+}
 
 export function mountReplayEditor(internals) {
   const { els, ctx } = internals;
@@ -128,32 +159,12 @@ export function mountReplayEditor(internals) {
   // Terrain tools join the editor's rail and panel: skipCanvasWrap keeps their
   // overlay inside the editor's map box, and combinedApply routes their Apply
   // through the editor's one queue/apply path.
-  slice2 = createSlice2Tools({
-    ...host,
-    skipCanvasWrap: true,
-    combinedRail: editor.rail,
-    combinedPanel: editor.panel,
-    combinedApply: () => editor.applyEdits(),
-    setCombinedStatus: (msg) => editor.setStatus(msg),
-    setCombinedHint: (msg) => editor.setHintText(msg),
-    onBranchCreated: async (result) => {
-      if (!result || !result.id) return;
-      const payload = await host.loadBranchData(result.id);
-      if (payload) host.applyReplay(payload, result.id);
-    },
-  });
+  slice2 = buildSlice2(host, editor);
   // Park the terrain tools in their pass-through tool until the user picks one, so
   // the slice-1 editor (select) and the replay map keep their pointer behaviour.
   slice2.setTool("rules");
   const hostEl = (els.editorHost) || (editor.element && editor.element.parentNode);
-  if (hostEl && typeof hostEl.addEventListener === "function") {
-    hostEl.addEventListener("click", (ev) => {
-      const btn = ev.target && ev.target.closest ? ev.target.closest("button[data-tool]") : null;
-      if (!btn) return;
-      if (btn.classList.contains("editor2-tool")) editor.setTool("select");
-      else slice2.setTool("rules");
-    });
-  }
+  if (hostEl && typeof hostEl.addEventListener === "function") parkOtherTool(hostEl, editor, slice2);
   editor.slice2 = slice2;
   const destroyEditor = editor.destroy;
   editor.destroy = () => {

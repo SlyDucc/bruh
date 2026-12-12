@@ -20,6 +20,55 @@ function scaled(series, mode) {
     : s));
 }
 
+// The chart list for one render: the two headline charts plus the kinds' extra charts.
+function compareChartList(extra) {
+  return [["cmp-skill", { yMin: 0, yLabel: "skill" }],
+    ["cmp-food", { yMin: 0, yLabel: "food eaten" }], ...extra.map(([, id, o]) => [id, o || {}])];
+}
+
+// Draws every compare chart from the fetched run data held on the view state.
+function renderCompare(view, data) {
+  if (!data || state.view?.kind !== "compare") return;
+  const foodLabel = view.mode === "relative" ? "food (relative to forager)" : "food eaten";
+  const charts = compareChartList(view.extra)
+    .map(([id, o]) => [id, id === "cmp-food" ? { ...o, yLabel: foodLabel } : o]);
+  // Every kind's charts get a list: a run's kind can change after the view opened (its host is then missing).
+  // charts entries are [id, opts] and compareCharts entries are [title, id], so each shape
+  // is destructured on its own; destructuring the mixed list as [, id] took opts as the key.
+  const ids = [...charts.map(([id]) => id),
+    ...Object.values(KINDS).flatMap((k) => k.compareCharts.map(([, id]) => id))];
+  const acc = Object.fromEntries(ids.map((id) => [id, []]));
+  acc.__refs = {};
+  let i = 0;
+  for (const { n, d, bench, rows } of data) i = kindOf(d.kind).compareSeries(n, d, bench, rows, acc, i);
+  for (const [id, o] of charts) {
+    const opts = o;
+    // Relative mode scales the food chart only; skill and the extra charts stay raw.
+    const series = id === "cmp-food" ? scaled(acc[id] || [], view.mode) : acc[id] || [];
+    const seen = new Set();
+    const refLines = (acc.__refs?.[id] || []).filter((r) => {
+      const key = `${r.label}|${r.value}|${r.forager ?? ""}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).map((r) => (view.mode === "relative" && id === "cmp-food" && r.forager
+      ? { value: r.value / r.forager, label: r.label } : { value: r.value, label: r.label }));
+    setChartData(id, { series, refLines }, { link: view.link, xLabel: view.xLabel, ...opts });
+  }
+}
+
+// Fetches every compared run's detail, bench, and metric rows, then re-renders.
+async function drawCompare(view) {
+  const data = await Promise.all(view.names.map(async (n) => {
+    const enc = encodeURIComponent(n);
+    const [d, bench, rows] = await Promise.all([api(`/api/runs/${enc}`),
+      api(`/api/runs/${enc}/bench`), api(`/api/runs/${enc}/metrics`)]);
+    return { n, d, bench, rows };
+  }));
+  view.lastData = data;
+  renderCompare(view, data);
+}
+
 export async function openCompare(names) {
   stopPolling();
   destroyCharts();
@@ -31,9 +80,7 @@ export async function openCompare(names) {
   const [skillTitle, foodTitle] = kinds[kinds.length - 1].compareTitles;
   const extra = kinds.flatMap((k) => k.compareCharts);
   const xLabel = kinds.length === 1 && kinds[0] === KINDS.train ? "world step" : "generation";
-  const link = createChartLink();
-  let mode = "raw";
-  let lastData = null;
+  const view = { names, extra, xLabel, link: createChartLink(), mode: "raw", lastData: null };
   $("#main").innerHTML = `<div class="card"><h3>Comparing ${names.length} run${names.length > 1 ? "s" : ""}</h3>
     <div class="muted">${note}</div>
     <div class="row" style="margin-top:8px"><label class="muted" for="cmpYMode">Y axis</label>
@@ -41,46 +88,7 @@ export async function openCompare(names) {
     <option value="raw">raw</option><option value="relative">relative to forager</option></select></div></div>
     <div class="charts">${chartBox(skillTitle, "cmp-skill")}${chartBox(foodTitle, "cmp-food")}${
       extra.map(([title, id]) => chartBox(title, id)).join("")}</div>`;
-  const render = (data) => {
-    if (!data || state.view?.kind !== "compare") return;
-    const foodLabel = mode === "relative" ? "food (relative to forager)" : "food eaten";
-    const charts = [["cmp-skill", { yMin: 0, yLabel: "skill" }],
-      ["cmp-food", { yMin: 0, yLabel: foodLabel }], ...extra.map(([, id, o]) => [id, o || {}])];
-    // Every kind's charts get a list: a run's kind can change after the view opened (its host is then missing).
-    // charts entries are [id, opts] and compareCharts entries are [title, id], so each shape
-    // is destructured on its own; destructuring the mixed list as [, id] took opts as the key.
-    const ids = [...charts.map(([id]) => id),
-      ...Object.values(KINDS).flatMap((k) => k.compareCharts.map(([, id]) => id))];
-    const acc = Object.fromEntries(ids.map((id) => [id, []]));
-    acc.__refs = {};
-    let i = 0;
-    for (const { n, d, bench, rows } of data) i = kindOf(d.kind).compareSeries(n, d, bench, rows, acc, i);
-    for (const [id, o] of charts) {
-      const opts = o;
-      // Relative mode scales the food chart only; skill and the extra charts stay raw.
-      const series = id === "cmp-food" ? scaled(acc[id] || [], mode) : acc[id] || [];
-      const seen = new Set();
-      const refLines = (acc.__refs?.[id] || []).filter((r) => {
-        const key = `${r.label}|${r.value}|${r.forager ?? ""}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      }).map((r) => (mode === "relative" && id === "cmp-food" && r.forager
-        ? { value: r.value / r.forager, label: r.label } : { value: r.value, label: r.label }));
-      setChartData(id, { series, refLines }, { link, xLabel, ...opts });
-    }
-  };
-  const draw = async () => {
-    const data = await Promise.all(names.map(async (n) => {
-      const enc = encodeURIComponent(n);
-      const [d, bench, rows] = await Promise.all([api(`/api/runs/${enc}`),
-        api(`/api/runs/${enc}/bench`), api(`/api/runs/${enc}/metrics`)]);
-      return { n, d, bench, rows };
-    }));
-    lastData = data;
-    render(data);
-  };
-  $("#cmpYMode")?.addEventListener("change", (ev) => { mode = ev.target.value; render(lastData); });
-  try { await draw(); } catch (e) { toast(e.message, true); }
-  state.timer = setInterval(() => draw().catch(() => {}), 10000);
+  $("#cmpYMode")?.addEventListener("change", (ev) => { view.mode = ev.target.value; renderCompare(view, view.lastData); });
+  try { await drawCompare(view); } catch (e) { toast(e.message, true); }
+  state.timer = setInterval(() => drawCompare(view).catch(() => {}), 10000);
 }

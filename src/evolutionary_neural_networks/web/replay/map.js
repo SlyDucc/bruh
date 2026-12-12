@@ -46,21 +46,9 @@ function wrapDelta(d, size) {
   return v;
 }
 
-// Draws one frame. stepFloat drives the call rings: its fractional part is the progress
-// inside the current step, so a ring expands while the step plays.
-export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx || !replay || !replay.steps) return;
-  const W = canvas.width;
-  const H = canvas.height;
-  const dpr = Math.max(1, W / Math.max(1, canvas.clientWidth || W));
-  const { mapW, mapH } = replay;
-  const kx = W / mapW;
-  const ky = H / mapH;
-  const cell = Math.min(kx, ky);
-  const X = (x) => x * kx;
-  const Y = (y) => y * ky;
 
+function drawTerrain(g) {
+  const { ctx, replay, step, mapW, mapH, kx, ky, X, Y, dpr, W, H } = g;
   ctx.fillStyle = cssVar("--surface-subtle") || cssVar("--s0");
   ctx.fillRect(0, 0, W, H);
 
@@ -116,7 +104,10 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
       }
     }
   }
+}
 
+function drawFood(g) {
+  const { ctx, replay, step, mapW, mapH, kx, ky, X, Y } = g;
   const scale = foodScale(replay, step);
   if (scale) {
     // Sequential neutral-to-green ramp (--food-1..5), bucketed by value against the episode max.
@@ -132,11 +123,10 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
       }
     }
   }
+}
 
-  const pos = replay.arrays.positions[step] || [];
-  const aliveRow = replay.arrays.alive[step] || [];
-  const isAlive = (a) => aliveRow[a] !== false;
-
+function drawTrails(g) {
+  const { ctx, replay, step, dpr, X, Y, pos, isAlive } = g;
   // Trails: the last 20 positions of each living agent, fading toward the past.
   for (let a = 0; a < replay.agents; a++) {
     if (!isAlive(a) || !pos[a]) continue;
@@ -161,7 +151,10 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
       pen = { x: X(p[0]), y: Y(p[1]) };
     }
   }
+}
 
+function drawSelectionRanges(g) {
+  const { ctx, replay, step, selected, kx, ky, cell, X, Y, dpr, W, H, pos, isAlive } = g;
   // Selected agent ranges (under the bodies, over the food).
   const selP = pos[selected];
   if (selP && isAlive(selected)) {
@@ -193,9 +186,11 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
       ctx.restore();
     }
   }
+}
 
+function drawCalls(g) {
+  const { ctx, replay, step, mapW, mapH, kx, ky, cell, X, Y, dpr, pos, isAlive } = g;
   // Calls at this step: a ring at the hearing range, opacity by loudness; lines go to hearers.
-  void stepFloat;
   const sent = replay.arrays.sent;
   const heard = replay.arrays.heard;
   for (let a = 0; a < replay.agents; a++) {
@@ -228,7 +223,10 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
       ctx.stroke();
     }
   }
+}
 
+function drawPatchCentres(g) {
+  const { ctx, replay, kx, ky, X, Y, dpr } = g;
   // Food-patch centres: --text rings (the ring carries the meaning, not a colour).
   const centres = (replay.meta && replay.meta.patch_centers) || [];
   if (Array.isArray(centres) && centres.length) {
@@ -241,7 +239,10 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
       ctx.stroke();
     }
   }
+}
 
+function drawPredators(g) {
+  const { ctx, replay, step, kx, ky, cell, X, Y, dpr } = g;
   // Predators: --text outline triangles (stroke only, no fill), so the shape carries
   // the meaning and the critical status colour keeps its status-only meaning.
   const preds = (replay.arrays.predators[step] || []).filter((p) => p && p.length >= 2);
@@ -258,7 +259,10 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
     ctx.closePath();
     ctx.stroke();
   }
+}
 
+function drawAgents(g) {
+  const { ctx, replay, selected, cell, X, Y, dpr, pos, isAlive } = g;
   // Agents: filled circles in per-agent (series slot) colors, scout ringed, direction tick last move.
   const ar = Math.max(3.5 * dpr, cell * 0.34);
   for (let a = 0; a < replay.agents; a++) {
@@ -284,6 +288,11 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
       ctx.stroke();
     }
   }
+}
+
+function drawDirectionTicks(g) {
+  const { ctx, replay, step, mapW, mapH, cell, X, Y, dpr, pos, isAlive } = g;
+  const ar = Math.max(3.5 * dpr, cell * 0.34);
   for (let a = 0; a < replay.agents; a++) {
     if (!pos[a] || !isAlive(a)) continue;
     let dx = 0;
@@ -311,6 +320,33 @@ export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
     ctx.lineTo(x + (dx / len) * ar * 1.7, y + (dy / len) * ar * 1.7);
     ctx.stroke();
   }
+}
+
+export function drawMap(canvas, replay, step, stepFloat, selected, opts = {}) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !replay || !replay.steps) return;
+  const W = canvas.width;
+  const H = canvas.height;
+  const dpr = Math.max(1, W / Math.max(1, canvas.clientWidth || W));
+  const { mapW, mapH } = replay;
+  const kx = W / mapW;
+  const ky = H / mapH;
+  const cell = Math.min(kx, ky);
+  const X = (x) => x * kx;
+  const Y = (y) => y * ky;
+  const pos = replay.arrays.positions[step] || [];
+  const aliveRow = replay.arrays.alive[step] || [];
+  const isAlive = (a) => aliveRow[a] !== false;
+  const g = { ctx, replay, step, selected, W, H, dpr, mapW, mapH, kx, ky, cell, X, Y, pos, aliveRow, isAlive };
+  drawTerrain(g);
+  drawFood(g);
+  drawTrails(g);
+  drawSelectionRanges(g);
+  drawCalls(g);
+  drawPatchCentres(g);
+  drawPredators(g);
+  drawAgents(g);
+  drawDirectionTicks(g);
   if (opts.onDraw) opts.onDraw();
 }
 

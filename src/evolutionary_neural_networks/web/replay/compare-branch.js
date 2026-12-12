@@ -118,45 +118,37 @@ function rgba(color, alpha) {
   return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.max(0, Math.min(1, alpha))})`;
 }
 
-// A small map frame: food cells (accent alpha by amount) plus agent dots at a step.
-// Deliberately independent of replay/map.js so this panel works before the full
-// replay view is mounted: two mini canvases, parent and branch.
-export function drawMiniMap(canvas, payload, t) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx || !payload) return;
-  const W = canvas.width;
-  const H = canvas.height;
-  const meta = metaOf(payload);
-  const arrays = arraysOf(payload);
-  const step = Math.max(0, Math.floor(num(t)));
+
+function miniMapDims(meta, arrays, food, step) {
   let mapW = Math.floor(num((Array.isArray(meta.map) && meta.map[0]) || meta.map_size || meta.mapW || 0));
   let mapH = Math.floor(num((Array.isArray(meta.map) && meta.map[1]) || meta.map_size || meta.mapH || 0));
-  const food = rowsOf(arrays, ["food", "food_per_cell", "food_grid", "terrain_food"]);
   if ((!mapW || !mapH) && food && food[step]) {
     const row = food[step];
     if (Array.isArray(row[0])) { mapW = row.length; mapH = row[0].length; }
     else { mapW = Math.round(Math.sqrt(row.length)); mapH = mapW; }
   }
   if (!mapW) { mapW = 32; mapH = 32; }
-  ctx.fillStyle = cssVar("--surface-subtle") || cssVar("--bg");
-  ctx.fillRect(0, 0, W, H);
-  const kx = W / mapW;
-  const ky = H / mapH;
-  if (food && food[step]) {
-    const row = food[step];
-    const flat = Array.isArray(row[0]);
-    let max = 0;
-    for (const v of flat ? row.flat() : row) max = Math.max(max, num(v));
-    const scale = max || 1;
-    for (let x = 0; x < mapW; x++) {
-      for (let y = 0; y < mapH; y++) {
-        const v = num(flat ? (row[x] && row[x][y]) : row[x * mapH + y]);
-        if (v <= 0) continue;
-        ctx.fillStyle = rgba(cssVar("--accent"), 0.12 + 0.88 * Math.min(1, v / scale));
-        ctx.fillRect(x * kx, y * ky, kx + 0.5, ky + 0.5);
-      }
+  return { mapW, mapH };
+}
+
+function drawMiniFood(ctx, food, step, mapW, mapH, kx, ky) {
+  if (!food || !food[step]) return;
+  const row = food[step];
+  const flat = Array.isArray(row[0]);
+  let max = 0;
+  for (const v of flat ? row.flat() : row) max = Math.max(max, num(v));
+  const scale = max || 1;
+  for (let x = 0; x < mapW; x++) {
+    for (let y = 0; y < mapH; y++) {
+      const v = num(flat ? (row[x] && row[x][y]) : row[x * mapH + y]);
+      if (v <= 0) continue;
+      ctx.fillStyle = rgba(cssVar("--accent"), 0.12 + 0.88 * Math.min(1, v / scale));
+      ctx.fillRect(x * kx, y * ky, kx + 0.5, ky + 0.5);
     }
   }
+}
+
+function drawMiniAgents(ctx, payload, meta, arrays, step, kx, ky) {
   const positions = rowsOf(arrays, ["positions", "position", "pos"]);
   const aliveRows = rowsOf(arrays, ["alive", "alive_flags", "is_alive"]);
   // The scout ring follows the recording's scout, never agent 0 by default.
@@ -182,6 +174,9 @@ export function drawMiniMap(canvas, payload, t) {
       }
     });
   }
+}
+
+function drawMiniPredators(ctx, arrays, step, kx, ky) {
   const predators = rowsOf(arrays, ["predators", "predator_positions", "predator_pos"]);
   const predRow = predators && predators[step];
   if (predRow) {
@@ -203,6 +198,25 @@ export function drawMiniMap(canvas, payload, t) {
   }
 }
 
+export function drawMiniMap(canvas, payload, t) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !payload) return;
+  const W = canvas.width;
+  const H = canvas.height;
+  const meta = metaOf(payload);
+  const arrays = arraysOf(payload);
+  const step = Math.max(0, Math.floor(num(t)));
+  const food = rowsOf(arrays, ["food", "food_per_cell", "food_grid", "terrain_food"]);
+  const { mapW, mapH } = miniMapDims(meta, arrays, food, step);
+  ctx.fillStyle = cssVar("--surface-subtle") || cssVar("--bg");
+  ctx.fillRect(0, 0, W, H);
+  const kx = W / mapW;
+  const ky = H / mapH;
+  drawMiniFood(ctx, food, step, mapW, mapH, kx, ky);
+  drawMiniAgents(ctx, payload, meta, arrays, step, kx, ky);
+  drawMiniPredators(ctx, arrays, step, kx, ky);
+}
+
 function fmt(v) {
   return Number.isFinite(v) ? String(Math.round(v * 10) / 10) : "0";
 }
@@ -215,31 +229,17 @@ function statRow(label, parentValue, branchValue) {
   return tr;
 }
 
-// Builds the compare panel inside `container` (cleared first) and returns handles.
-// opts: {parent, branch, branchRecord, step (optional: default each recording's last
-// step), loadParent(payload), loadBranch(payload), announce(msg, err)}
-export function openBranchCompare(container, opts = {}) {
-  const announce = (msg, err) => {
-    if (opts.announce) opts.announce(msg, err);
-    else defaultToast(msg, err);
-  };
-  container.replaceChildren();
-  const root = el("div", "branch-compare card");
-  const head = el("div", "row branch-compare-head");
-  head.appendChild(el("h3", "grow", "Branch compare"));
-  const record = opts.branchRecord || opts.branch || null;
-  if (isModifiedRules(record)) {
-    head.appendChild(el("span", "badge badge-modified", modifiedRulesLabel(record)));
-  }
-  root.appendChild(head);
-
+function compareStatsFor(opts) {
   const parentStats = opts.step === undefined
     ? finalStats(opts.parent)
     : { ...statsAt(opts.parent, opts.step), steps: finalStats(opts.parent).steps };
   const branchStats = opts.step === undefined
     ? finalStats(opts.branch)
     : { ...statsAt(opts.branch, opts.step), steps: finalStats(opts.branch).steps };
+  return { parentStats, branchStats };
+}
 
+function buildCompareTable(parentStats, branchStats) {
   const table = el("table", "branch-compare-table");
   const thead = el("thead");
   const headRow = el("tr");
@@ -255,14 +255,10 @@ export function openBranchCompare(container, opts = {}) {
     String(branchStats.steps ? branchStats.step : 0),
   ));
   table.appendChild(tbody);
-  root.appendChild(table);
+  return table;
+}
 
-  const note = el("div", "muted branch-compare-note",
-    isModifiedRules(record)
-      ? "This branch runs modified rules, so parent and branch are not the same arena."
-      : "Food eaten and alive counts are computed in the page from the recording arrays.");
-  root.appendChild(note);
-
+function buildCompareCanvases() {
   const canvases = el("div", "branch-compare-canvases");
   const parentBox = el("figure", "branch-compare-box");
   parentBox.appendChild(el("figcaption", "muted", "Parent"));
@@ -279,8 +275,10 @@ export function openBranchCompare(container, opts = {}) {
   branchCanvas.height = 256;
   branchBox.appendChild(branchCanvas);
   canvases.append(parentBox, branchBox);
-  root.appendChild(canvases);
+  return { canvases, parentCanvas, branchCanvas };
+}
 
+function buildCompareActions(container, opts, announce) {
   const actions = el("div", "row branch-compare-actions");
   const loadParentBtn = el("button", "", "Load parent in replay view");
   loadParentBtn.type = "button";
@@ -303,9 +301,34 @@ export function openBranchCompare(container, opts = {}) {
     announce("Loaded branch in the replay view");
   };
   actions.append(loadParentBtn, loadBranchBtn);
-  root.appendChild(actions);
-  container.appendChild(root);
+  return actions;
+}
 
+export function openBranchCompare(container, opts = {}) {
+  const announce = (msg, err) => {
+    if (opts.announce) opts.announce(msg, err);
+    else defaultToast(msg, err);
+  };
+  container.replaceChildren();
+  const root = el("div", "branch-compare card");
+  const head = el("div", "row branch-compare-head");
+  head.appendChild(el("h3", "grow", "Branch compare"));
+  const record = opts.branchRecord || opts.branch || null;
+  if (isModifiedRules(record)) {
+    head.appendChild(el("span", "badge badge-modified", modifiedRulesLabel(record)));
+  }
+  root.appendChild(head);
+  const { parentStats, branchStats } = compareStatsFor(opts);
+  root.appendChild(buildCompareTable(parentStats, branchStats));
+  const note = el("div", "muted branch-compare-note",
+    isModifiedRules(record)
+      ? "This branch runs modified rules, so parent and branch are not the same arena."
+      : "Food eaten and alive counts are computed in the page from the recording arrays.");
+  root.appendChild(note);
+  const { canvases, parentCanvas, branchCanvas } = buildCompareCanvases();
+  root.appendChild(canvases);
+  root.appendChild(buildCompareActions(container, opts, announce));
+  container.appendChild(root);
   drawMiniMap(parentCanvas, opts.parent, parentStats.step);
   drawMiniMap(branchCanvas, opts.branch, branchStats.step);
   return {

@@ -16,6 +16,11 @@ def _web(name: str) -> str:
     return path.read_text()
 
 
+def _web_glob(pattern: str) -> str:
+    web = Path(evolutionary_neural_networks.__file__).parent / "web"
+    return "".join(path.read_text() for path in sorted(web.glob(pattern)))
+
+
 def test_compare_builds_ids_from_each_entry_shape() -> None:
     src = _web("compare.js")
     # charts entries are [id, opts]; compareCharts entries are [title, id].
@@ -30,9 +35,9 @@ def test_compare_builds_ids_from_each_entry_shape() -> None:
 
 
 def test_chart_review_fixes_are_present() -> None:
-    chart = _web("chart/chart.js")
+    chart = _web_glob("chart/*.js")
     chart_css = _web("chart/chart.css")
-    es = _web("kinds/es.js")
+    es = _web_glob("kinds/es*.js")
     train = _web("kinds/train.js")
     compare = _web("compare.js")
 
@@ -72,7 +77,7 @@ def test_chart_review_fixes_are_present() -> None:
 
 
 def test_chart_single_x_domain_and_ref_label_and_resize_guard() -> None:
-    chart = _web("chart/chart.js")
+    chart = _web_glob("chart/*.js")
 
     # (PR3 rereview 1) A single ablation generation gives a degenerate x domain.
     # The chart pads it symmetrically (point lands at plot center, so markers

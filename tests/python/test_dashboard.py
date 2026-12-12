@@ -437,7 +437,7 @@ def test_es_detail_ablation_and_random_food(project) -> None:
 def test_summary_tiles_review_fixes(project) -> None:
     # The JavaScript has no test runner here, so pin the review fixes as text checks on the sources.
     static = server_module.STATIC_DIR
-    es = (static / "kinds" / "es.js").read_text()
+    es = "".join(path.read_text() for path in sorted((static / "kinds").glob("es*.js")))
     train = (static / "kinds" / "train.js").read_text()
     tiles = (static / "tiles.js").read_text()
     css = (static / "css" / "dashboard.css").read_text()

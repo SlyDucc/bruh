@@ -25,6 +25,10 @@ MAP = WEB / "replay" / "map.js"
 HARNESS2 = WEB / "replay" / "editor" / "harness2.html"
 
 
+def _glob_text(pattern: str) -> str:
+    return "".join(path.read_text(encoding="utf-8") for path in sorted(WEB.glob(pattern)))
+
+
 def _read(path: pathlib.Path) -> str:
     assert path.is_file(), f"missing {path}"
     return path.read_text(encoding="utf-8")
@@ -74,7 +78,7 @@ def test_slice2_final_shapes_pinned() -> None:
 
 
 def test_visibility_gating() -> None:
-    src = _read(TOOLS2)
+    src = _glob_text("replay/editor/tools2*.js")
     assert "hasFoodCues(replay)" in src
     assert "slice2ToolsFor" in src
     edits = _read(EDITS2)
@@ -86,7 +90,7 @@ def test_visibility_gating() -> None:
 
 
 def test_api_paths_and_no_innerhtml() -> None:
-    tools = _read(TOOLS2)
+    tools = _glob_text("replay/editor/tools2*.js")
     assert "/branches/${encodeURIComponent(branchId)}/control" in tools or "/control" in tools
     assert "apply_edits" in tools
     assert "/replays/${encodeURIComponent(replayName)}/branch" in tools or "/branch`" in tools
@@ -100,7 +104,7 @@ def test_modified_rules_label() -> None:
     edits = _read(EDITS2)
     assert "record.modified_rules === true" in edits
     assert '"Modified rules"' in edits
-    tools = _read(TOOLS2)
+    tools = _glob_text("replay/editor/tools2*.js")
     assert "modifiedLabel" in tools and "isModifiedRules" in tools
     compare = _read(COMPARE)
     assert "modifiedRulesLabel(record)" in compare
@@ -118,7 +122,7 @@ def test_compare_stats_from_arrays() -> None:
 
 
 def test_tools2_destroy_restores_host_canvas() -> None:
-    src = _read(TOOLS2)
+    src = _glob_text("replay/editor/tools2*.js")
     assert "canvasParent" in src and "canvasNext" in src
     destroy = src.split("destroy() {", 1)[1]
     assert "insertBefore(canvas" in destroy or "appendChild(canvas)" in destroy
@@ -149,11 +153,14 @@ def test_terrain_water_token_is_not_a_series_color() -> None:
 
 
 def test_no_slice2_word_in_ui_text() -> None:
-    for path in (TOOLS2, REPLAY, HARNESS2):
-        src = _read(path)
-        assert "slice-2" not in src, path
-        assert "slice 2" not in src, path
-    tools = _read(TOOLS2)
+    for label, src in (
+        ("tools2", _glob_text("replay/editor/tools2*.js")),
+        ("replay", _glob_text("replay/*.js")),
+        ("harness2", _read(HARNESS2)),
+    ):
+        assert "slice-2" not in src, label
+        assert "slice 2" not in src, label
+    tools = _glob_text("replay/editor/tools2*.js")
     assert '"Queued edits"' in tools
     assert '"No edits queued."' in tools
     assert "<h3>Arena replay</h3>" in _read(HARNESS2)
@@ -163,7 +170,7 @@ def test_mounts_editor_and_terrain_tools_in_replay_card() -> None:
     mount = _read(MOUNT)
     assert "createSlice2Tools" in mount and "skipCanvasWrap: true" in mount
     assert "editor.slice2 = slice2" in mount
-    replay = _read(REPLAY)
+    replay = _glob_text("replay/*.js")
     assert "mountReplayEditor({" in replay
     assert 'id="replayEditorHost"' in replay
     assert 'id="replayCompare"' in replay and "openBranchCompare(els.compareHost" in replay
@@ -173,7 +180,7 @@ def test_mounts_editor_and_terrain_tools_in_replay_card() -> None:
 
 
 def test_predators_are_text_outline_triangles() -> None:
-    tools = _read(TOOLS2)
+    tools = _glob_text("replay/editor/tools2*.js")
     assert "ctx.strokeStyle = textColor" in tools
     assert 'cssVar("--status-critical")' in tools  # poison glyph only
     assert _read(COMPARE).count("status-critical") == 0
@@ -186,7 +193,7 @@ def test_rules_panel_human_labels_and_current_values() -> None:
     edits = _read(EDITS2)
     for label in ("Food cue polarity", "Food spawn rate (per step)", "Food decay (per step)", "Message cost"):
         assert label in edits, label
-    tools = _read(TOOLS2)
+    tools = _glob_text("replay/editor/tools2*.js")
     assert 'key === "cue_polarity"' in tools  # a select, not a number input
     assert "current: ${String(current[key])}" in tools
     assert 'input.step = key === "message_cost" ? "0.01" : "0.001"' in tools
@@ -200,7 +207,7 @@ def test_editor_mounts_exactly_once_per_replay_card() -> None:
     assert "mountedEditors.has(guardEl)" in mount
     assert 'guardEl.dataset.mountedEditor = "1"' in mount
     assert "mountedEditors.delete(guardEl)" in mount  # destroy releases the host
-    replay = _read(REPLAY)
+    replay = _glob_text("replay/*.js")
     assert "let editor = null" not in replay
     assert "if (!ctx.editor)" in replay
     assert "ctx.editor = mountReplayEditor" in replay
@@ -212,7 +219,7 @@ def test_modified_rules_badge_hidden_and_evidence_based() -> None:
     assert ".badge[hidden] { display: none; }" in _read(CSS)
     edits = _read(EDITS2)
     assert "Object.keys(e.changes).length > 0" in edits
-    tools = _read(TOOLS2)
+    tools = _glob_text("replay/editor/tools2*.js")
     assert "queuedRules" in tools
     assert "meta.rules is empty" not in tools
     assert "No editable rules in this arena." in tools
@@ -220,7 +227,15 @@ def test_modified_rules_badge_hidden_and_evidence_based() -> None:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_js_modules_parse_with_node() -> None:
-    for path in (EDITS2, TOOLS2, COMPARE, MOUNT, REPLAY, MAP):
+    paths = [
+        EDITS2,
+        COMPARE,
+        MOUNT,
+        MAP,
+        *sorted(WEB.glob("replay/editor/tools2*.js")),
+        *sorted(WEB.glob("replay/*.js")),
+    ]
+    for path in paths:
         proc = subprocess.run(
             ["node", "--check", str(path)],
             capture_output=True,
@@ -236,9 +251,9 @@ def test_single_combined_editor_one_rail_one_queue_one_apply() -> None:
     editor's one apply path, and replay.js mounts only from the Branch button (no
     auto-mount on replay load, no second toggle target)."""
     mount = _read(MOUNT)
-    tools = _read(TOOLS2)
-    editor = _read(WEB / "replay" / "editor" / "editor.js")
-    replay = _read(REPLAY)
+    tools = _glob_text("replay/editor/tools2*.js")
+    editor = _glob_text("replay/editor/*.js")
+    replay = _glob_text("replay/*.js")
     # Single mount call sites.
     assert mount.count("export function mountReplayEditor") == 1
     assert mount.count("createEditor(") == 1

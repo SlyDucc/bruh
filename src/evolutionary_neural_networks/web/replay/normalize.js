@@ -105,24 +105,18 @@ function looksCumulative(mat, steps, agents) {
   return true;
 }
 
-export function normalizeReplay(payload) {
-  const root = payload && typeof payload === "object" ? payload : {};
-  const meta = pick(root, ["meta", "info", "metadata"]) || {};
-  const arrays = pick(root, ["arrays", "data"]) || {};
-  const raw = {};
-  for (const [key, names] of Object.entries(ALIASES)) raw[key] = pick(arrays, names);
-
+function replayDims(meta, raw) {
   let steps = Math.floor(num(pickMeta(meta, ["steps", "n_steps", "T"]), 0));
   if (!steps && Array.isArray(raw.positions)) steps = raw.positions.length;
   if (!steps && Array.isArray(raw.energy)) steps = raw.energy.length;
   if (!steps && Array.isArray(raw.food)) steps = raw.food.length;
-
   let agents = Math.floor(num(pickMeta(meta, ["agents", "num_agents", "n_agents", "N"]), 0));
   if (!agents && Array.isArray(raw.positions) && Array.isArray(raw.positions[0])) agents = raw.positions[0].length;
   if (!agents && Array.isArray(raw.energy) && Array.isArray(raw.energy[0])) agents = raw.energy[0].length;
-  agents = Math.max(1, agents);
-  steps = Math.max(0, steps);
+  return { steps: Math.max(0, steps), agents: Math.max(1, agents) };
+}
 
+function mapDims(meta, raw) {
   const map = pickMeta(meta, ["map", "map_size_xy", "size_xy"]);
   let mapW = 0;
   let mapH = 0;
@@ -144,7 +138,10 @@ export function normalizeReplay(payload) {
       mapH = mapW;
     }
   }
+  return { mapW, mapH };
+}
 
+function normalizePositions(raw, meta, steps, agents, mapW, mapH) {
   const positionsIn = tensor(raw.positions) || [];
   let positions = [];
   for (let t = 0; t < steps; t++) {
@@ -163,7 +160,14 @@ export function normalizeReplay(payload) {
       positions = positions.map((row) => row.map(([x, y]) => [x / cellSize, y / cellSize]));
     }
   }
+  return { positions, cellSize };
+}
 
+function padAgentMatrix(mat, steps, agents) {
+  return mat ? mat.slice(0, steps).map((row) => Array.from({ length: agents }, (_, a) => num(row[a]))) : null;
+}
+
+function normalizeAlive(raw, steps, agents) {
   let alive = matrix(raw.alive);
   if (alive) {
     alive = alive.slice(0, steps).map((row) => Array.from({ length: agents }, (_, a) => !!row[a]));
@@ -172,17 +176,15 @@ export function normalizeReplay(payload) {
     alive = (e || []).slice(0, steps).map((row) => Array.from({ length: agents }, (_, a) => num(row[a]) > 0));
   }
   while (alive && alive.length < steps) alive.push(new Array(agents).fill(true));
+  return alive;
+}
 
-  const energyMat = matrix(raw.energy);
-  const energy = energyMat
-    ? energyMat.slice(0, steps).map((row) => Array.from({ length: agents }, (_, a) => num(row[a])))
-    : null;
-
+function normalizeAge(raw, alive, steps, agents) {
   const ageMat = matrix(raw.age);
-  const age = ageMat
-    ? ageMat.slice(0, steps).map((row) => Array.from({ length: agents }, (_, a) => num(row[a])))
-    : deriveAge(alive, steps, agents);
+  return ageMat ? padAgentMatrix(ageMat, steps, agents) : deriveAge(alive, steps, agents);
+}
 
+function normalizeLastAction(raw, steps, agents) {
   let lastAction = tensor(raw.lastAction);
   if (!lastAction && Array.isArray(raw.lastAction)) {
     const m = matrix(raw.lastAction);
@@ -193,47 +195,32 @@ export function normalizeReplay(payload) {
   }
   if (!lastAction) lastAction = [];
   while (lastAction.length < steps) lastAction.push(Array.from({ length: agents }, () => []));
+  return lastAction;
+}
 
-  const wrapTensor = (arr) => {
-    let t3 = tensor(arr);
-    if (!t3 && Array.isArray(arr) && arr.length && Array.isArray(arr[0]) && !Array.isArray(arr[0][0])) {
-      t3 = arr.slice(0, steps).map((row) => [row.map(num)]);
-      if (agents > 1 && t3.length && t3[0][0].length === agents) {
-        t3 = arr.slice(0, steps).map((row) => Array.from({ length: agents }, (_, a) => [num(row[a])]));
-      }
+function wrapTensor(arr, steps, agents) {
+  let t3 = tensor(arr);
+  if (!t3 && Array.isArray(arr) && arr.length && Array.isArray(arr[0]) && !Array.isArray(arr[0][0])) {
+    t3 = arr.slice(0, steps).map((row) => [row.map(num)]);
+    if (agents > 1 && t3.length && t3[0][0].length === agents) {
+      t3 = arr.slice(0, steps).map((row) => Array.from({ length: agents }, (_, a) => [num(row[a])]));
     }
-    return t3;
-  };
-  const padTensor = (t3) => {
-    if (!t3) return null;
-    const out = t3.slice(0, steps).map((row) =>
-      Array.from({ length: agents }, (_, a) => (row[a] ? row[a] : [])),
-    );
-    while (out.length < steps) out.push(Array.from({ length: agents }, () => []));
-    return out;
-  };
-  const sent = padTensor(wrapTensor(raw.sent));
-  const heard = padTensor(wrapTensor(raw.heard));
+  }
+  return t3;
+}
 
-  let channels = Math.floor(num(pickMeta(meta, ["channels", "n_channels", "message_channels"]), 0));
-  if (!channels && sent && sent[0] && sent[0][0]) channels = sent[0][0].length;
-  if (!channels && heard && heard[0] && heard[0][0]) channels = heard[0][0].length;
+function padTensor(t3, steps, agents) {
+  if (!t3) return null;
+  const out = t3.slice(0, steps).map((row) =>
+    Array.from({ length: agents }, (_, a) => (row[a] ? row[a] : [])),
+  );
+  while (out.length < steps) out.push(Array.from({ length: agents }, () => []));
+  return out;
+}
 
-  const food = flattenFood(raw.food, steps, mapW, mapH);
-  // Optional final-terrain grids when a recording carries them (water mask, poison amounts).
-  const poison = flattenFood(pick(arrays, ["poison", "poison_per_cell", "energy_gain"]), steps, mapW, mapH);
-  const water = flattenFood(pick(arrays, ["water", "water_mask", "water_cells"]), steps, mapW, mapH);
-
-  const pred3 = tensor(raw.predators);
-  const predators = pred3
-    ? pred3.slice(0, steps).map((row) => row.filter((p) => p.length >= 2).map((p) => [num(p[0]), num(p[1])]))
-    : [];
-
+function foodTotals(raw, steps, agents) {
   const foodKnown = Array.isArray(raw.foodEaten);
-  const eatMat = matrix(raw.foodEaten);
-  const foodEaten = eatMat
-    ? eatMat.slice(0, steps).map((row) => Array.from({ length: agents }, (_, a) => num(row[a])))
-    : null;
+  const foodEaten = padAgentMatrix(matrix(raw.foodEaten), steps, agents);
   const cumulative = looksCumulative(foodEaten, steps, agents);
   const eatPerStep = [];
   const eatTotal = [];
@@ -254,7 +241,10 @@ export function normalizeReplay(payload) {
     eatPerStep.push(sRow);
     eatTotal.push(tRow);
   }
+  return { foodKnown, eatPerStep, eatTotal };
+}
 
+function eatActionMatrix(lastAction, meta, steps, agents) {
   // The JSON route may omit food_eaten; the eat component of last_action then marks eat steps.
   const actionNamesNow = Array.isArray(meta.action_names) && meta.action_names.length
     ? meta.action_names.map(String) : ACTION_NAMES;
@@ -268,7 +258,10 @@ export function normalizeReplay(payload) {
     }
     eatAction.push(row);
   }
+  return eatAction;
+}
 
+function activityMatrix(raw, steps) {
   let activity = null;
   const actRaw = raw.activity;
   if (Array.isArray(actRaw) && actRaw.length) {
@@ -280,9 +273,10 @@ export function normalizeReplay(payload) {
       );
     }
   }
-  const activityAgents = pickMeta(meta, ["activity_agents", "activityAgents"]);
-  const selRaw = pickMeta(meta, ["selected_agent", "selectedAgent"]);
+  return activity;
+}
 
+function scoutIndexOf(meta, agents) {
   // The scout index comes only from the payload metadata (scout_agent, else scout);
   // absent or out of range means no scout, so consumers draw no ring and no "(scout)".
   const scoutRaw = pickMeta(meta, ["scout_agent", "scout", "scout_index", "scoutIndex"]);
@@ -293,15 +287,57 @@ export function normalizeReplay(payload) {
     if (isNum(idx)) scout = Math.floor(idx);
   }
   if (scout !== null && (scout < 0 || scout >= agents)) scout = null;
+  return scout;
+}
 
-  const activityAgentsList = Array.isArray(activityAgents)
-    ? activityAgents.map((v) => Math.floor(num(v))).filter((v) => v >= 0 && v < agents)
-    : null;
+function selectedAgentOf(meta, agents, activityAgentsList) {
+  const selRaw = pickMeta(meta, ["selected_agent", "selectedAgent"]);
   let selectedAgent = 0;
   if (isNum(selRaw)) selectedAgent = Math.min(Math.floor(selRaw), Math.max(0, agents - 1));
   else if (activityAgentsList && activityAgentsList.length === 1) selectedAgent = activityAgentsList[0];
-  selectedAgent = Math.max(0, selectedAgent);
+  return Math.max(0, selectedAgent);
+}
 
+function terrainArrays(meta, arrays, raw, steps, mapW, mapH, sent, heard) {
+  let channels = Math.floor(num(pickMeta(meta, ["channels", "n_channels", "message_channels"]), 0));
+  if (!channels && sent && sent[0] && sent[0][0]) channels = sent[0][0].length;
+  if (!channels && heard && heard[0] && heard[0][0]) channels = heard[0][0].length;
+  const food = flattenFood(raw.food, steps, mapW, mapH);
+  // Optional final-terrain grids when a recording carries them (water mask, poison amounts).
+  const poison = flattenFood(pick(arrays, ["poison", "poison_per_cell", "energy_gain"]), steps, mapW, mapH);
+  const water = flattenFood(pick(arrays, ["water", "water_mask", "water_cells"]), steps, mapW, mapH);
+  const pred3 = tensor(raw.predators);
+  const predators = pred3
+    ? pred3.slice(0, steps).map((row) => row.filter((p) => p.length >= 2).map((p) => [num(p[0]), num(p[1])]))
+    : [];
+  return { channels, food, poison, water, predators };
+}
+
+export function normalizeReplay(payload) {
+  const root = payload && typeof payload === "object" ? payload : {};
+  const meta = pick(root, ["meta", "info", "metadata"]) || {};
+  const arrays = pick(root, ["arrays", "data"]) || {};
+  const raw = {};
+  for (const [key, names] of Object.entries(ALIASES)) raw[key] = pick(arrays, names);
+  const { steps, agents } = replayDims(meta, raw);
+  const { mapW, mapH } = mapDims(meta, raw);
+  const { positions, cellSize } = normalizePositions(raw, meta, steps, agents, mapW, mapH);
+  const alive = normalizeAlive(raw, steps, agents);
+  const energy = padAgentMatrix(matrix(raw.energy), steps, agents);
+  const age = normalizeAge(raw, alive, steps, agents);
+  const lastAction = normalizeLastAction(raw, steps, agents);
+  const sent = padTensor(wrapTensor(raw.sent, steps, agents), steps, agents);
+  const heard = padTensor(wrapTensor(raw.heard, steps, agents), steps, agents);
+  const { channels, food, poison, water, predators } = terrainArrays(meta, arrays, raw, steps, mapW, mapH, sent, heard);
+  const { foodKnown, eatPerStep, eatTotal } = foodTotals(raw, steps, agents);
+  const eatAction = eatActionMatrix(lastAction, meta, steps, agents);
+  const activity = activityMatrix(raw, steps);
+  const activityAgents = pickMeta(meta, ["activity_agents", "activityAgents"]);
+  const activityAgentsList = Array.isArray(activityAgents)
+    ? activityAgents.map((v) => Math.floor(num(v))).filter((v) => v >= 0 && v < agents)
+    : null;
+  const scout = scoutIndexOf(meta, agents);
+  const selectedAgent = selectedAgentOf(meta, agents, activityAgentsList);
   const hearRangeRaw = pickMeta(meta, ["HEAR_RANGE", "hear_range", "hearing_range"]);
   const visionRaw = pickMeta(meta, ["VISION_RANGE", "vision_range", "vision"]);
   const scoutVisionRaw = pickMeta(meta, ["SCOUT_VISION_RANGE", "scout_vision_range", "scout_vision"]);

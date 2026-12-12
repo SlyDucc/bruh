@@ -60,6 +60,56 @@ function drawSparkline(canvas, spark) {
   g.fill();
 }
 
+// One tile box: label, value (with optional unit), optional progress bar, optional sparkline
+// canvas (registered in sparklines for the caller to draw), and the context line.
+function buildTileBox(tile, sparklines) {
+  const t = tile || {};
+  const box = document.createElement("div");
+  box.className = "tile";
+  const label = document.createElement("div");
+  label.className = "tile-label";
+  label.textContent = String(t.label ?? "");
+  const value = document.createElement("div");
+  const valueText = String(t.value ?? "");
+  // Long values (e.g. the two social-effect drops) wrap instead of truncating; short values stay one-line.
+  const longClass = valueText.length > 18 ? " tile-long" : "";
+  value.className = (t.empty || valueText === "–" ? "tile-value empty" : "tile-value") + longClass;
+  value.textContent = valueText;
+  if (t.unit) {
+    value.appendChild(document.createTextNode(" "));
+    const unit = document.createElement("span");
+    unit.className = "tile-unit";
+    unit.textContent = String(t.unit);
+    value.appendChild(unit);
+  }
+  box.append(label, value);
+  const frac = progressFraction(t.progress);
+  if (frac !== null) {
+    const bar = document.createElement("div");
+    bar.className = "tile-progress";
+    const fill = document.createElement("div");
+    fill.style.width = `${Math.round(frac * 100)}%`;
+    bar.appendChild(fill);
+    box.appendChild(bar);
+  }
+  const spark = t.spark ?? t.sparkline;
+  if (Array.isArray(spark) && spark.length) {
+    const canvas = document.createElement("canvas");
+    canvas.className = "tile-spark";
+    canvas.setAttribute("aria-hidden", "true");
+    box.appendChild(canvas);
+    sparklines.push([canvas, spark]);
+  }
+  const contextText = String(t.context ?? "");
+  if (contextText) {
+    const context = document.createElement("div");
+    context.className = "tile-context";
+    context.textContent = contextText;
+    box.appendChild(context);
+  }
+  return box;
+}
+
 // Rebuilds the tiles inside el from [{ label, value, context, spark }]. Label, value, and context are
 // strings (callers pass the en dash with empty: true themselves when a datum is absent).
 export function mountTiles(el, tiles) {
@@ -68,53 +118,7 @@ export function mountTiles(el, tiles) {
   const wrap = document.createElement("div");
   wrap.className = "tiles";
   const sparklines = [];
-  for (const tile of Array.isArray(tiles) ? tiles : []) {
-    const t = tile || {};
-    const box = document.createElement("div");
-    box.className = "tile";
-    const label = document.createElement("div");
-    label.className = "tile-label";
-    label.textContent = String(t.label ?? "");
-    const value = document.createElement("div");
-    const valueText = String(t.value ?? "");
-    // Long values (e.g. the two social-effect drops) wrap instead of truncating; short values stay one-line.
-    const longClass = valueText.length > 18 ? " tile-long" : "";
-    value.className = (t.empty || valueText === "–" ? "tile-value empty" : "tile-value") + longClass;
-    value.textContent = valueText;
-    if (t.unit) {
-      value.appendChild(document.createTextNode(" "));
-      const unit = document.createElement("span");
-      unit.className = "tile-unit";
-      unit.textContent = String(t.unit);
-      value.appendChild(unit);
-    }
-    box.append(label, value);
-    const frac = progressFraction(t.progress);
-    if (frac !== null) {
-      const bar = document.createElement("div");
-      bar.className = "tile-progress";
-      const fill = document.createElement("div");
-      fill.style.width = `${Math.round(frac * 100)}%`;
-      bar.appendChild(fill);
-      box.appendChild(bar);
-    }
-    const spark = t.spark ?? t.sparkline;
-    if (Array.isArray(spark) && spark.length) {
-      const canvas = document.createElement("canvas");
-      canvas.className = "tile-spark";
-      canvas.setAttribute("aria-hidden", "true");
-      box.appendChild(canvas);
-      sparklines.push([canvas, spark]);
-    }
-    const contextText = String(t.context ?? "");
-    if (contextText) {
-      const context = document.createElement("div");
-      context.className = "tile-context";
-      context.textContent = contextText;
-      box.appendChild(context);
-    }
-    wrap.appendChild(box);
-  }
+  for (const tile of Array.isArray(tiles) ? tiles : []) wrap.appendChild(buildTileBox(tile, sparklines));
   el.appendChild(wrap);
   // Draw after attaching, so each canvas has its laid-out size. Redraw on window resize so
   // sparklines do not stretch when the grid reflows; replace any listener from a prior mount.

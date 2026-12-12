@@ -105,7 +105,8 @@ export function fieldInput(f, value, disabled = false) {
   const step = f.type === "float" ? "any" : "1";
   return `<input id="${id}" type="${type}" step="${step}" value="${esc(prefilled)}"${dis}>`;
 }
-export function openEditor(exp, originalName, formOpts = {}) {
+
+function editorFormState(exp, originalName, formOpts) {
   const kind = formOpts.kind || "train";
   const mode = formOpts.mode || "edit";
   const isEs = kind === "es";
@@ -121,35 +122,35 @@ export function openEditor(exp, originalName, formOpts = {}) {
   const note = isEs
     ? "Fields are prefilled with the search defaults. Hover a field for its meaning. Changed fields are bold."
     : "Fields are prefilled with the trainer defaults. Hover a field for its meaning. Changed fields are bold.";
-  stopPolling();
-  state.view = { kind: "exp", name: originalName };
-  renderSidebar();
-  // Only groups that have fields in this schema get a heading (no empty Search/Growth in the trainer form).
   const groups = [...new Set([...GROUP_ORDER, ...schema.map((f) => f.group)])]
     .filter((g) => schema.some((f) => f.group === g));
-  const isChanged = (f) => {
-    const v = exp.options[f.key];
-    return v !== undefined && String(v) !== String(f.default ?? "");
-  };
-  const normalHtml = `
+  return { kind, mode, isEs, isContinue, runName, schema, title, primaryLabel, nameLabel, note, groups };
+}
+
+function fieldIsChanged(exp, f) {
+  const v = exp.options[f.key];
+  return v !== undefined && String(v) !== String(f.default ?? "");
+}
+
+function normalFormHtml(exp, form) {
+  return `
       <div class="fields" style="margin-top:12px">
-        <div class="field"><label for="expName">${esc(nameLabel)}</label><input id="expName" value="${esc(exp.name)}" placeholder="lstm-baseline"></div>
+        <div class="field"><label for="expName">${esc(form.nameLabel)}</label><input id="expName" value="${esc(exp.name)}" placeholder="lstm-baseline"></div>
         <div class="field wide"><label for="expDesc">Description</label><input id="expDesc" value="${esc(exp.description)}" placeholder="What this experiment tests"></div>
       </div>
-      ${groups.map((g) => `<div class="group-title">${esc(g)}</div><div class="fields">${
-        schema.filter((f) => f.group === g).map((f) => `
-          <div class="field ${WIDE_KEYS.has(f.key) ? "wide " : ""}${isChanged(f) ? "changed" : ""}" title="${esc(f.help)}">
+      ${form.groups.map((g) => `<div class="group-title">${esc(g)}</div><div class="fields">${
+        form.schema.filter((f) => f.group === g).map((f) => `
+          <div class="field ${WIDE_KEYS.has(f.key) ? "wide " : ""}${fieldIsChanged(exp, f) ? "changed" : ""}" title="${esc(f.help)}">
             <label for="f-${f.key}">${esc(humanLabel(f.key))}${f.flag ? ` <code>${esc(f.flag)}</code>` : ""}</label>${fieldInput(f, exp.options[f.key])}</div>`).join("")
       }</div>`).join("")}
-      <p class="muted" style="margin:12px 0 0;font-size:12px">${esc(note)}</p>`;
-  // Continue summary: detail.step is the last logged generation count (EsKind.summary: the last
-  // row's step = generation + 1), so the next generation is step + 1. The genome file mirrors
-  // resume() in dashboard/kinds/es.py, which prefers genomes.npz, then genomes-best.npz.
-  const contDetail = formOpts.detail || {};
-  const contBasenames = (contDetail.genome_files || []).map((fp) => String(fp).split("/").pop());
-  const genomeBasename = contBasenames.find((b) => b === "genomes.npz") || contBasenames.find((b) => b === "genomes-best.npz") || "genomes.npz";
-  const nextGen = (Number.isFinite(contDetail.step) ? contDetail.step : 0) + 1;
-  const continueHtml = `
+      <p class="muted" style="margin:12px 0 0;font-size:12px">${esc(form.note)}</p>`;
+}
+
+// Continue summary: detail.step is the last logged generation count (EsKind.summary: the last
+// row's step = generation + 1), so the next generation is step + 1. The genome file mirrors
+// resume() in dashboard/kinds/es.py, which prefers genomes.npz, then genomes-best.npz.
+function continueFormHtml(formOpts) {
+  return `
       <p id="continueSummary" style="margin:12px 0 0"></p>
       <div class="fields" style="margin-top:12px">
         <div class="field"><label for="f-generations">More generations</label><input id="f-generations" type="number" step="1" min="1" value="100"></div>
@@ -157,86 +158,89 @@ export function openEditor(exp, originalName, formOpts = {}) {
       <details style="margin-top:12px"><summary>Options (from config.json, fixed)</summary>
         <div class="kv" id="continueOptions" style="margin-top:8px"></div>
       </details>`;
-  $("#main").innerHTML = `
-    <div class="card">
-      <div class="row"><h3 class="grow" style="margin:0">${esc(title)}</h3>
-        ${!isEs && originalName ? `<button class="danger" id="delExp">Delete</button>` : ""}
-        <button id="saveCopy" ${!isEs && originalName ? "" : "hidden"}>Save as copy</button>
-        <button id="saveExp" ${isEs ? "hidden" : ""}>Save</button>
-        <button class="primary" id="runExp">${esc(primaryLabel)}</button></div>
-      ${isContinue ? continueHtml : normalHtml}
-      <div class="row" style="margin-top:12px"><button class="primary" id="runExpEnd">${esc(primaryLabel)}</button></div>
-    </div>`;
-  if (isContinue) {
-    $("#continueSummary").textContent = `Resumes ${runName} at gen ${nextGen} from ${genomeBasename}`;
-    const kv = $("#continueOptions");
-    for (const [k, v] of Object.entries(exp.options || {})) {
-      if (k === "generations") continue;
-      const keyEl = document.createElement("div");
-      keyEl.textContent = k;
-      const valEl = document.createElement("div");
-      valEl.textContent = typeof v === "object" ? JSON.stringify(v) : String(v);
-      kv.append(keyEl, valEl);
-    }
+}
+
+function fillContinueSummary(exp, form, formOpts) {
+  const contDetail = formOpts.detail || {};
+  const contBasenames = (contDetail.genome_files || []).map((fp) => String(fp).split("/").pop());
+  const genomeBasename = contBasenames.find((b) => b === "genomes.npz") || contBasenames.find((b) => b === "genomes-best.npz") || "genomes.npz";
+  const nextGen = (Number.isFinite(contDetail.step) ? contDetail.step : 0) + 1;
+  $("#continueSummary").textContent = `Resumes ${form.runName} at gen ${nextGen} from ${genomeBasename}`;
+  const kv = $("#continueOptions");
+  for (const [k, v] of Object.entries(exp.options || {})) {
+    if (k === "generations") continue;
+    const keyEl = document.createElement("div");
+    keyEl.textContent = k;
+    const valEl = document.createElement("div");
+    valEl.textContent = typeof v === "object" ? JSON.stringify(v) : String(v);
+    kv.append(keyEl, valEl);
   }
-  const read = () => {
-    const options = {};
-    for (const f of schema) {
-      const el = document.getElementById(`f-${f.key}`);
-      if (!el) continue;
-      if (f.type === "bool") { if (el.checked) options[f.key] = true; continue; }
-      if (el.value === "") continue;
-      options[f.key] = f.type === "int" || f.type === "float" ? Number(el.value) : el.value;
+}
+
+function readEditorForm(schema) {
+  const options = {};
+  for (const f of schema) {
+    const el = document.getElementById(`f-${f.key}`);
+    if (!el) continue;
+    if (f.type === "bool") { if (el.checked) options[f.key] = true; continue; }
+    if (el.value === "") continue;
+    options[f.key] = f.type === "int" || f.type === "float" ? Number(el.value) : el.value;
+  }
+  return { name: $("#expName").value.trim(), description: $("#expDesc").value.trim(), options };
+}
+
+function onEditorFormInput(ev, schema) {
+  const field = ev.target.closest(".field");
+  if (!field || !ev.target.id.startsWith("f-")) return;
+  const f = schema.find((x) => x.key === ev.target.id.slice(2));
+  const dflt = f ? f.default : undefined;
+  const changed = ev.target.type === "checkbox" ? ev.target.checked !== Boolean(dflt) : ev.target.value !== String(dflt ?? "");
+  field.classList.toggle("changed", changed);
+}
+
+async function saveExperiment(form, originalName, asCopy) {
+  const e = readEditorForm(form.schema);
+  if (asCopy && e.name === originalName) e.name = `${e.name}-copy`;
+  const saved = await api("/api/experiments/save", { ...e, old_name: asCopy ? null : originalName });
+  await refreshLists();
+  toast(`Saved ${saved.name}`);
+  return saved;
+}
+
+async function submitEditorRun(form, originalName) {
+  try {
+    if (form.isContinue) {
+      const generations = Number(document.getElementById("f-generations")?.value);
+      if (!Number.isInteger(generations) || generations < 1) { toast("generations must be a whole number of at least 1", true); return; }
+      await api(`/api/runs/${encodeURIComponent(form.runName)}/resume`, { generations, options: { generations } });
+      toast("Continuing from the last genomes");
+      await refreshLists();
+      go("run", form.runName);
+      return;
     }
-    return { name: $("#expName").value.trim(), description: $("#expDesc").value.trim(), options };
-  };
-  $("#main").oninput = (ev) => {
-    const field = ev.target.closest(".field");
-    if (!field || !ev.target.id.startsWith("f-")) return;
-    const f = schema.find((x) => x.key === ev.target.id.slice(2));
-    const dflt = f ? f.default : undefined;
-    const changed = ev.target.type === "checkbox" ? ev.target.checked !== Boolean(dflt) : ev.target.value !== String(dflt ?? "");
-    field.classList.toggle("changed", changed);
-  };
-  const save = async (asCopy = false) => {
-    const e = read();
-    if (asCopy && e.name === originalName) e.name = `${e.name}-copy`;
-    const saved = await api("/api/experiments/save", { ...e, old_name: asCopy ? null : originalName });
-    await refreshLists();
-    toast(`Saved ${saved.name}`);
-    return saved;
-  };
-  const saveBtn = $("#saveExp");
-  if (saveBtn) saveBtn.onclick = async () => { try { const s = await save(); openExperiment(s.name); } catch (e) { toast(e.message, true); } };
-  const copyBtn = $("#saveCopy");
-  if (copyBtn) copyBtn.onclick = async () => { try { const s = await save(true); openExperiment(s.name); } catch (e) { toast(e.message, true); } };
-  const submitRun = async () => {
-    try {
-      if (isContinue) {
-        const generations = Number(document.getElementById("f-generations")?.value);
-        if (!Number.isInteger(generations) || generations < 1) { toast("generations must be a whole number of at least 1", true); return; }
-        await api(`/api/runs/${encodeURIComponent(runName)}/resume`, { generations, options: { generations } });
-        toast("Continuing from the last genomes");
-        await refreshLists();
-        go("run", runName);
-        return;
-      }
-      if (isEs) {
-        const e = read();
-        if (!e.name) { toast("Give the run an output name first", true); return; }
-        const { run } = await api("/api/runs/start", { experiment: e.name, name: e.name, kind: "es", options: e.options });
-        toast(`Started ${run}`);
-        await refreshLists();
-        go("run", run);
-        return;
-      }
-      const s = await save();
-      const { run } = await api("/api/runs/start", { experiment: s.name, options: s.options });
+    if (form.isEs) {
+      const e = readEditorForm(form.schema);
+      if (!e.name) { toast("Give the run an output name first", true); return; }
+      const { run } = await api("/api/runs/start", { experiment: e.name, name: e.name, kind: "es", options: e.options });
       toast(`Started ${run}`);
       await refreshLists();
       go("run", run);
-    } catch (e) { toast(e.message, true); }
-  };
+      return;
+    }
+    const s = await saveExperiment(form, originalName, false);
+    const { run } = await api("/api/runs/start", { experiment: s.name, options: s.options });
+    toast(`Started ${run}`);
+    await refreshLists();
+    go("run", run);
+  } catch (e) { toast(e.message, true); }
+}
+
+function wireEditorButtons(form, originalName) {
+  const saveBtn = $("#saveExp");
+  if (saveBtn) saveBtn.onclick = async () => { try { const s = await saveExperiment(form, originalName, false); openExperiment(s.name); } catch (e) { toast(e.message, true); } };
+  const copyBtn = $("#saveCopy");
+  if (copyBtn) copyBtn.onclick = async () => { try { const s = await saveExperiment(form, originalName, true); openExperiment(s.name); } catch (e) { toast(e.message, true); } };
+  const submitRun = () => submitEditorRun(form, originalName);
   $("#runExp").onclick = submitRun;
   const runEnd = $("#runExpEnd");
   if (runEnd) runEnd.onclick = submitRun;
@@ -246,4 +250,27 @@ export function openEditor(exp, originalName, formOpts = {}) {
     try { await api("/api/experiments/delete", { name: originalName }); await refreshLists(); $("#main").innerHTML = `<div class="empty">Deleted.</div>`; state.view = null; renderSidebar(); }
     catch (e) { toast(e.message, true); }
   };
+}
+
+export function openEditor(exp, originalName, formOpts = {}) {
+  const form = editorFormState(exp, originalName, formOpts);
+  stopPolling();
+  state.view = { kind: "exp", name: originalName };
+  renderSidebar();
+  // Only groups that have fields in this schema get a heading (no empty Search/Growth in the trainer form).
+  const normalHtml = normalFormHtml(exp, form);
+  const continueHtml = continueFormHtml(formOpts);
+  $("#main").innerHTML = `
+    <div class="card">
+      <div class="row"><h3 class="grow" style="margin:0">${esc(form.title)}</h3>
+        ${!form.isEs && originalName ? `<button class="danger" id="delExp">Delete</button>` : ""}
+        <button id="saveCopy" ${!form.isEs && originalName ? "" : "hidden"}>Save as copy</button>
+        <button id="saveExp" ${form.isEs ? "hidden" : ""}>Save</button>
+        <button class="primary" id="runExp">${esc(form.primaryLabel)}</button></div>
+      ${form.isContinue ? continueHtml : normalHtml}
+      <div class="row" style="margin-top:12px"><button class="primary" id="runExpEnd">${esc(form.primaryLabel)}</button></div>
+    </div>`;
+  if (form.isContinue) fillContinueSummary(exp, form, formOpts);
+  $("#main").oninput = (ev) => onEditorFormInput(ev, form.schema);
+  wireEditorButtons(form, originalName);
 }

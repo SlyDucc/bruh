@@ -10,6 +10,16 @@ import re
 from evolutionary_neural_networks.dashboard import server as server_module
 
 EDITOR = server_module.STATIC_DIR / "replay" / "editor"
+
+
+def _all_editor() -> str:
+    return "".join(path.read_text() for path in sorted(EDITOR.glob("editor*.js")))
+
+
+def _all_replay() -> str:
+    return "".join(path.read_text() for path in sorted((server_module.STATIC_DIR / "replay").glob("*.js")))
+
+
 KINDS = {"food", "erase", "agent_move", "agent_delete", "agent_energy", "agent_add", "ablation"}
 
 
@@ -30,7 +40,7 @@ def test_editor_modules_exist() -> None:
 
 
 def test_editor_uses_branch_routes_and_text_content() -> None:
-    editor = (EDITOR / "editor.js").read_text()
+    editor = _all_editor()
     mount = (EDITOR / "mount.js").read_text()
     for route in ("/replays/", "/branch", "/branches/", "/control", "/state"):
         assert route in editor, route
@@ -46,7 +56,7 @@ def test_editor_uses_branch_routes_and_text_content() -> None:
 
 
 def test_editor_is_mounted_in_the_replay_view() -> None:
-    replay = (server_module.STATIC_DIR / "replay" / "replay.js").read_text()
+    replay = _all_replay()
     assert 'from "./editor/mount.js"' in replay
     assert "mountReplayEditor" in replay
     assert 'id="replayBranch"' in replay
@@ -63,7 +73,7 @@ def test_editor_is_mounted_in_the_replay_view() -> None:
 
 def test_branch_load_prefers_state_arrays() -> None:
     mount = (EDITOR / "mount.js").read_text()
-    editor = (EDITOR / "editor.js").read_text()
+    editor = _all_editor()
     for source in (mount, editor):
         assert "/state" in source
         # The branch state endpoint is tried before the data-endpoint fallbacks.
@@ -73,7 +83,7 @@ def test_branch_load_prefers_state_arrays() -> None:
 
 
 def test_editor_rail_and_active_tool_panel() -> None:
-    editor = (EDITOR / "editor.js").read_text()
+    editor = _all_editor()
     assert "aria-pressed" in editor
     assert "short" in editor
     # Only the active tool's options show; the branch controls stay available.
@@ -106,7 +116,7 @@ def test_pending_edits_use_edit_tokens_not_series_or_status() -> None:
     assert "--edit-erase: #8a6d3b" in tokens
     assert "--edit-food: #69db8f" in tokens
     assert "--edit-erase: #c9a86a" in tokens
-    editor = (EDITOR / "editor.js").read_text()
+    editor = _all_editor()
     assert 'cssVar("--edit-food")' in editor
     assert 'cssVar("--edit-erase")' in editor
     assert 'cssVar("--accent")' not in editor
@@ -116,7 +126,7 @@ def test_pending_edits_use_edit_tokens_not_series_or_status() -> None:
 
 
 def test_editor_rows_and_queued_grid_gaps() -> None:
-    editor = (EDITOR / "editor.js").read_text()
+    editor = _all_editor()
     assert "editor-branch-actions" in editor
     assert "editor-ablation-checks" in editor
     css = (server_module.STATIC_DIR / "css" / "dashboard.css").read_text()
@@ -130,7 +140,7 @@ def test_editor_surface_and_compare_stats() -> None:
     harness = (EDITOR / "harness.html").read_text()
     assert "var(--surface-subtle)" in harness
     assert "#f4f4f4" not in harness
-    editor = (EDITOR / "editor.js").read_text()
+    editor = _all_editor()
     assert "#f4f4f4" not in editor
     # Parent vs branch stats at the current step, computed from the replay arrays.
     assert "editor-compare" in editor

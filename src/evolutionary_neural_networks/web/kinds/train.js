@@ -130,13 +130,8 @@ export function renderShell(d) {
     go("editor", { name: `${d.experiment || "run"}-v2`, description: `Based on ${d.name}`, options }, null);
   };
 }
-export function update(d, rows, bench, log) {
-  state.view.detail = d;
-  refreshSnapshots(d);
-  const badge = $("#runBadge");
-  badge.textContent = d.status; badge.className = `badge ${d.status}`;
-  $("#stopBtn").hidden = d.status !== "running";
-  $("#resumeBox").hidden = d.status === "running" || !d.snapshots.length || !d.from_dashboard;
+
+function trainRunLine(d, rows) {
   const last = rows[rows.length - 1];
   const lineParts = [];
   if (rows.length > 1 && d.status === "running" && last) {
@@ -154,17 +149,43 @@ export function update(d, rows, bench, log) {
   }
   if (d.time) lineParts.push(`updated ${ago(d.time)}`);
   if (d.experiment) lineParts.push(`experiment ${d.experiment}`);
-  $("#runLine").textContent = lineParts.join(" · ");
+  return lineParts.join(" · ");
+}
 
-  mountTiles($("#runTiles"), summaryTiles(d, rows, bench));
+function trainChartData(d, rows, bench) {
   const types = d.brain_types;
   const groups = bench.length ? Object.keys(bench[bench.length - 1]).filter((k) => k.startsWith("skill_")).map((k) => k.slice(6)) : [];
   const ordered = [...types.filter((t) => groups.includes(t)), ...groups.filter((g) => !types.includes(g))];
   const colorOf = (n) => seriesColor([...types, "random", "still", "greedy", "forager"].indexOf(n));
-  const xOpts = { link: chartLink, xLabel: "world step" };
   const trainPts = (src, key) => src.filter((r) => Number.isFinite(r[key])).map((r) => [r.step, r[key]]);
   const skillGroups = ordered.filter((g) => !["random", "still", "greedy", "forager"].includes(g));
   const foodGroups = ordered.filter((g) => !REF_GROUPS.includes(g));
+  return { types, ordered, colorOf, trainPts, skillGroups, foodGroups };
+}
+
+function trainDetailsHtml(d, types) {
+  const launch = d.run.launches || [];
+  const snap = d.snapshots[d.snapshots.length - 1];
+  const cfg = d.config.config || {};
+  return `<div class="kv">
+    <div>Brain types</div><div>${esc(types.join(", ") || "–")}${d.config.shares ? ` (shares ${esc(JSON.stringify(d.config.shares))})` : ""}</div>
+    <div>World</div><div>${esc(cfg.NUM_AGENTS ?? "–")} agents · ${esc(cfg.MAP_SIZE ?? "–")}×${esc(cfg.MAP_SIZE ?? "–")} map · seed ${esc(cfg.INIT_RNG ?? "–")}</div>
+    <div>Launches</div><div>${launch.map((l) => `${new Date(l.time * 1000).toLocaleString()}: <code>${esc(l.argv.join(" "))}</code>`).join("<br>") || "not started from the dashboard"}</div>
+    <div>Snapshots</div><div>${d.snapshots.length}${snap ? ` · newest <code>${esc(snap)}</code>` : ""}</div>
+  </div>`;
+}
+
+export function update(d, rows, bench, log) {
+  state.view.detail = d;
+  refreshSnapshots(d);
+  const badge = $("#runBadge");
+  badge.textContent = d.status; badge.className = `badge ${d.status}`;
+  $("#stopBtn").hidden = d.status !== "running";
+  $("#resumeBox").hidden = d.status === "running" || !d.snapshots.length || !d.from_dashboard;
+  $("#runLine").textContent = trainRunLine(d, rows);
+  mountTiles($("#runTiles"), summaryTiles(d, rows, bench));
+  const { types, colorOf, trainPts, skillGroups, foodGroups } = trainChartData(d, rows, bench);
+  const xOpts = { link: chartLink, xLabel: "world step" };
   setChartData("c-skill", { series: skillGroups.map((g) => ({ name: g, color: colorOf(g), markers: true,
     points: trainPts(bench, `skill_${g}`) })), refLines: skillRefLines(bench) },
     { ...xOpts, yLabel: "skill", yMin: 0 });
@@ -180,16 +201,7 @@ export function update(d, rows, bench, log) {
   const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
   pre.textContent = log || "(no output yet)";
   if (atEnd) pre.scrollTop = pre.scrollHeight;
-
-  const launch = d.run.launches || [];
-  const snap = d.snapshots[d.snapshots.length - 1];
-  const cfg = d.config.config || {};
-  $("#details").innerHTML = `<div class="kv">
-    <div>Brain types</div><div>${esc(types.join(", ") || "–")}${d.config.shares ? ` (shares ${esc(JSON.stringify(d.config.shares))})` : ""}</div>
-    <div>World</div><div>${esc(cfg.NUM_AGENTS ?? "–")} agents · ${esc(cfg.MAP_SIZE ?? "–")}×${esc(cfg.MAP_SIZE ?? "–")} map · seed ${esc(cfg.INIT_RNG ?? "–")}</div>
-    <div>Launches</div><div>${launch.map((l) => `${new Date(l.time * 1000).toLocaleString()}: <code>${esc(l.argv.join(" "))}</code>`).join("<br>") || "not started from the dashboard"}</div>
-    <div>Snapshots</div><div>${d.snapshots.length}${snap ? ` · newest <code>${esc(snap)}</code>` : ""}</div>
-  </div>`;
+  $("#details").innerHTML = trainDetailsHtml(d, types);
 }
 
 // ----- Summary tiles (ADR 0008, section 3) -----
@@ -239,31 +251,38 @@ function trainPace(d, rows) {
   if (d.status === "running" && d.end && d.end > d.step) s += ` · ${fmtNum((d.end - d.step) / sps / 60, 1)} min left`;
   return s;
 }
-export function summaryTiles(d, rows, bench) {
+
+function trainRefs(row) {
+  const out = [];
+  const rand = tilePick(row, ["food_random", "val_random", "random_food"]);
+  if (rand !== null) out.push(`random ${fmtNum(rand, 1)}`);
+  const forage = tilePick(row, ["food_forager", "val_forager", "bench_forager", "held_out_forager"]);
+  if (forage !== null) out.push(`forager ${fmtNum(forage, 1)}`);
+  return out;
+}
+
+function trainValidation(d, rows, bench) {
   const types = d.brain_types || [];
   const primary = types.find((t) => bench.some((r) => tileFinite(r[`food_${t}`]) !== null)) || types[0] || null;
   const foodKey = primary ? `food_${primary}` : null;
   const valRows = foodKey ? bench.filter((r) => tileFinite(r[foodKey]) !== null) : [];
-  const refs = (row) => {
-    const out = [];
-    const rand = tilePick(row, ["food_random", "val_random", "random_food"]);
-    if (rand !== null) out.push(`random ${fmtNum(rand, 1)}`);
-    const forage = tilePick(row, ["food_forager", "val_forager", "bench_forager", "held_out_forager"]);
-    if (forage !== null) out.push(`forager ${fmtNum(forage, 1)}`);
-    return out;
-  };
   let best = null;
   for (const r of valRows) if (!best || r[foodKey] > best[foodKey]) best = r;
   const lastVal = valRows[valRows.length - 1] || null;
   const prevVal = valRows[valRows.length - 2] || null;
-  const step = tileFinite(d.step) ?? 0;
   const typePart = types.length > 1 ? primary : null;
-  const bestParts = best ? [typePart, `step ${fmtNum(best.step)}`, ...refs(best)].filter(Boolean) : [];
+  const bestParts = best ? [typePart, `step ${fmtNum(best.step)}`, ...trainRefs(best)].filter(Boolean) : [];
   const lastParts = [];
   if (lastVal) {
     const change = prevVal ? `${tileSigned(lastVal[foodKey] - prevVal[foodKey])} food vs previous check` : null;
     lastParts.push(change || `step ${fmtNum(lastVal.step)}`);
   }
+  return { primary, foodKey, best, lastVal, bestParts, lastParts };
+}
+
+export function summaryTiles(d, rows, bench) {
+  const { primary, foodKey, best, lastVal, bestParts, lastParts } = trainValidation(d, rows, bench);
+  const step = tileFinite(d.step) ?? 0;
   const agents = tileLast(rows, ["num_agents", ...(primary ? [`count_${primary}`] : [])])
     || tileLast(bench, ["num_agents"]);
   const foodPerAgent = tileLast(rows, ["food_per_agent", ...(primary ? [`food_per_agent_${primary}`] : [])])
