@@ -51,7 +51,7 @@ export function attachSandboxInput(view, ctx) {
   function ghostColor(tool, cool) {
     const info = ctx.info();
     const rgb = info && info.palette && info.palette.colors ? info.palette.colors[state.materialId] : null;
-    if (tool === "erase") return [1, 0.3, 0.25];
+    if (tool === "erase" || (tool === "box" && (boxState ? boxState.erase : shiftDown))) return [1, 0.3, 0.25];
     if (tool === "heat") return cool ? [0.35, 0.6, 1] : [1, 0.55, 0.25];
     if (tool === "charge") return [0.3, 0.85, 0.9];
     if (tool === "inspect") return [0.9, 0.85, 0.3];
@@ -117,9 +117,10 @@ export function attachSandboxInput(view, ctx) {
   function boxPointerDown(hit) {
     if (boxState && boxState.phase === "height") { commitBox(); boxState = null; boxHeight = 1; return; }
     if (!hit) return;
-    const anchor = effTool().tool === "erase" ? [hit.x, hit.y, hit.z] : (hit.adjacent || [hit.x, hit.y, hit.z]);
+    const erase = shiftDown;
+    const anchor = erase ? [hit.x, hit.y, hit.z] : (hit.adjacent || [hit.x, hit.y, hit.z]);
     boxState = { phase: "footprint", a: anchor.slice(), b: anchor.slice(),
-      normal: anchorNormal(hit), erase: effTool().tool === "erase", lockY: 0 };
+      normal: anchorNormal(hit), erase, lockY: 0 };
     boxHeight = 1;
   }
   function movePlane(delta) {
@@ -138,7 +139,8 @@ export function attachSandboxInput(view, ctx) {
   canvas.addEventListener("auxclick", (ev) => { if (ev.button === 1) ev.preventDefault(); });
   canvas.addEventListener("pointerdown", (ev) => {
     try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* capture is best effort */ }
-    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); lastHit = hitAt(ev.clientX, ev.clientY);
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (!boxState || boxState.phase !== "height") lastHit = hitAt(ev.clientX, ev.clientY);
     if (pointers.size === 2) {
       const pts = [...pointers.values()];
       pinch = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
@@ -159,6 +161,13 @@ export function attachSandboxInput(view, ctx) {
     refreshGhost();
   });
   canvas.addEventListener("pointermove", (ev) => {
+    if (boxState && boxState.phase === "height") {
+      const axis = boxState.normal[0] !== 0 ? 0 : boxState.normal[1] !== 0 ? 1 : 2;
+      const snap = ctx.snap(), maxCells = snap ? snap.shape[axis] : 64;
+      let h = 1 - Math.round((ev.clientY - boxState.lockY) / 10);
+      if (h === 0) h = ev.clientY >= boxState.lockY ? -1 : 1;
+      boxHeight = clamp(h, -maxCells, maxCells); refreshGhost(); return;
+    }
     lastHit = hitAt(ev.clientX, ev.clientY);
     if (pointers.has(ev.pointerId)) pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (pinch && pointers.size === 2) {
@@ -182,12 +191,6 @@ export function attachSandboxInput(view, ctx) {
     } else if (boxState && boxState.phase === "footprint") {
       const cell = targetCell(lastHit, boxState.erase ? "erase" : "attach");
       if (cell) boxState.b = cell.slice();
-    } else if (boxState && boxState.phase === "height") {
-      const axis = boxState.normal[0] !== 0 ? 0 : boxState.normal[1] !== 0 ? 1 : 2;
-      const snap = ctx.snap(), maxCells = snap ? snap.shape[axis] : 64;
-      let h = 1 - Math.round((ev.clientY - boxState.lockY) / 10);
-      if (h === 0) h = ev.clientY >= boxState.lockY ? -1 : 1;
-      boxHeight = clamp(h, -maxCells, maxCells);
     } else applyStroke(lastHit);
     refreshGhost();
   });
@@ -199,13 +202,13 @@ export function attachSandboxInput(view, ctx) {
     if (shortClick && (drag.mode === "orbit" || drag.mode === "pan")) {
       if (drag.button === 2 && hit) editAt("erase", [hit.x, hit.y, hit.z]);
       else if (drag.button === 1 || (drag.button === 0 && drag.alt)) pickMaterialAt(hit);
-    } else if (shortClick && drag.mode === "edit") {
+    } else if (drag.mode === "edit") {
       const { tool } = effTool();
       if (tool === "box" && boxState && boxState.phase === "footprint") {
         Object.assign(boxState, { phase: "height", lockY: ev.clientY }); boxHeight = 1;
       }
-      else if (tool === "inspect" && hit) { ctx.onSelect(hit.x, hit.y, hit.z); ctx.onInspect(hit); }
-      else if (tool === "spawn") applyToolAt(hit);
+      else if (shortClick && tool === "inspect" && hit) { ctx.onSelect(hit.x, hit.y, hit.z); ctx.onInspect(hit); }
+      else if (shortClick && tool === "spawn") applyToolAt(hit);
     }
     drag = null; refreshGhost();
   }

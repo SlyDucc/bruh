@@ -4,6 +4,7 @@
 import { attachSandboxInput } from "./sandbox_input3d.js";
 import { createInspector } from "./sandbox_inspect.js";
 import { packSandboxVoxels } from "./sandbox_geom3d.js";
+import { createEditQueue } from "./sandbox_edits.js";
 
 function makeEl(tag, className, text) {
   const node = document.createElement(tag);
@@ -39,6 +40,7 @@ export function initSandbox(ctx) {
   root.hidden = false;
   root.setAttribute("role", "region"); root.setAttribute("aria-label", "Sandbox controls");
   document.body.classList.add("sandbox-mode");
+  const editQueue = createEditQueue((edit) => ctx.post({ action: "edit", edit }));
 
   function card(title) {
     const c = makeEl("section", "sb-card"); c.appendChild(makeEl("h2", "", title));
@@ -291,12 +293,16 @@ export function initSandbox(ctx) {
   sceneRow.appendChild(sceneMsg);
   fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0]; if (!file) return;
-    file.arrayBuffer().then((buf) => fetch("/api/scene", {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf,
-    })).then((res) => { if (!res.ok) throw new Error("load failed"); sceneMsg.textContent = ""; })
+    file.arrayBuffer().then(async (buf) => {
+      await editQueue.flush();
+      return fetch("/api/scene", {
+        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf,
+      });
+    }).then((res) => { if (!res.ok) throw new Error("load failed"); sceneMsg.textContent = ""; })
       .catch((e) => { sceneMsg.textContent = `load failed: ${e}`; });
   });
   async function saveScene() {
+    await editQueue.flush();
     const res = await fetch("/api/scene");
     if (!res.ok) throw new Error("scene request failed");
     const blob = await res.blob();
@@ -318,6 +324,7 @@ export function initSandbox(ctx) {
     if (section) refs.appendChild(section);
   }
   root.appendChild(refs);
+  refs.addEventListener("toggle", () => ctx.requestDraw());
   const helpCard = card("Controls");
   const helpDetails = makeEl("details", "sb-help");
   helpDetails.appendChild(makeEl("summary", "", "Mouse and keyboard bindings"));
@@ -342,7 +349,7 @@ export function initSandbox(ctx) {
     info: () => info,
     snap: () => ctx.getSnap(),
     selected: () => ctx.getSelected(),
-    postEdit: (edit) => ctx.post({ action: "edit", edit }),
+    postEdit: (edit) => editQueue.push(edit),
     postControl: (cmd) => ctx.post(cmd),
     onInspect: (cell) => inspector.inspectCell(cell.x, cell.y, cell.z),
     onPickMaterial: (id) => setMaterial(id),
@@ -354,6 +361,6 @@ export function initSandbox(ctx) {
     togglePause: () => ctx.post({ action: ctx.isPaused() ? "resume" : "pause" }),
   });
   syncTools(); syncBrush(); syncPlane(); syncEyes(); setMaterial(state.materialId);
-  return { state, inspector, setTool, setMaterial, refreshGhost: () => refreshGhost(),
+  return { state, inspector, setTool, setMaterial, refreshGhost: () => refreshGhost(), flushEdits: editQueue.flush,
     focusSearch: () => { searchInput.focus(); searchInput.select(); } };
 }

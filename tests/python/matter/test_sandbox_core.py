@@ -471,6 +471,43 @@ def test_apply_edit_3d_paint_erase_box_heat_charge_batch_pure_and_shell_safe(che
         apply_edit(cells, "paint", chem)
 
 
+def test_edit_workspace_uploads_once_and_preserves_sequential_bfloat16(chem: Chemistry, monkeypatch) -> None:
+    """A batch finishes once, touches only edited fields, and rounds temp after every sub-edit."""
+    base = _modified(chem, temps={(3, 3, 3): 20.0})
+    subs = [{"op": "heat", "x": 3, "y": 3, "z": 3, "delta_temp": 0.1} for _ in range(37)]
+    expected = base
+    for sub in subs:
+        expected = apply_edit(expected, sub, chem)
+
+    finishes = []
+    original_finish = sandbox._finish_cells
+
+    def record_finish(cells, arrays):
+        finishes.append(set(arrays))
+        return original_finish(cells, arrays)
+
+    monkeypatch.setattr(sandbox, "_finish_cells", record_finish)
+    actual = apply_edit(base, {"op": "batch", "edits": subs}, chem)
+    _assert_cells_bit_equal(actual, expected)
+    assert finishes == [{"temp"}]
+    for field in CELLS_FIELDS:
+        if field != "temp":
+            assert getattr(actual, field) is getattr(base, field), field
+
+
+def test_single_field_edits_share_untouched_arrays(chem: Chemistry) -> None:
+    """Heat and charge edits do not copy or replace the other four editable arrays."""
+    base = _modified(chem)
+    for edit, touched in (
+        ({"op": "heat", "x": 3, "y": 3, "z": 3, "temp": 80.0}, "temp"),
+        ({"op": "charge", "x": 3, "y": 3, "z": 3, "charge": 4}, "charge"),
+    ):
+        out = apply_edit(base, edit, chem)
+        for field in CELLS_FIELDS:
+            if field not in (touched, "light", "odor", "sound"):
+                assert getattr(out, field) is getattr(base, field), (touched, field)
+
+
 def test_ray_pick_voxel_all_six_faces_diagonal_cutaway_and_hidden_materials(chem: Chemistry) -> None:
     """Exact DDA hits on six faces, diagonal, cut, hidden, shell, miss, inside.
 

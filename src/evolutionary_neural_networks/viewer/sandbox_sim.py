@@ -148,7 +148,10 @@ def _resize_bodies(bodies: Bodies, count: int) -> Bodies:
             values = values[:count]
         return jnp.asarray(values, dtype=values.dtype)
 
-    fields = {name: fix(getattr(bodies, name)) for name in Bodies.__dataclass_fields__}
+    fields = {
+        name: None if getattr(bodies, name) is None else fix(getattr(bodies, name))
+        for name in Bodies.__dataclass_fields__
+    }
     return Bodies(**fields)
 
 
@@ -596,8 +599,11 @@ class SandboxSimulation:
         brain, params = self._make_agent(kind)
         carry = self._new_carry(brain)
         cfg = self._body_cfg
-        fields = {name: getattr(self._bodies, name) for name in Bodies.__dataclass_fields__}
-        arrays = {name: np.array(v) for name, v in fields.items() if v is not None}
+        arrays = {
+            name: np.array(value)
+            for name in Bodies.__dataclass_fields__
+            if (value := getattr(self._bodies, name)) is not None
+        }
         arrays["pos"][slot] = pos
         arrays["facing"][slot] = facing
         arrays["alive"][slot] = True
@@ -610,12 +616,9 @@ class SandboxSimulation:
         arrays["inv_age"][slot] = 0
         arrays["inv_burn"][slot] = 0
         arrays["inv_has"][slot] = False
-        bodies = Bodies(
-            **{
-                name: None if v is None else jnp.asarray(arrays[name], dtype=arrays[name].dtype)
-                for name, v in fields.items()
-            }
-        )
+        if "signal" in arrays:
+            arrays["signal"][slot] = 0
+        bodies = self._bodies.replace(**{name: jnp.asarray(v, dtype=v.dtype) for name, v in arrays.items()})
         self._bodies = bodies.replace(grounded=compute_grounded(bodies, self._cells, self._chem))
         self._kinds[slot] = kind
         self._brains[slot] = (brain, params, carry)
