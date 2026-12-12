@@ -759,7 +759,7 @@ options:
 
 ## Python scripts
 
-This section lists 4 scripts.
+This section lists 5 scripts.
 
 ### `scripts/bench_sandbox.py`
 
@@ -846,6 +846,23 @@ Generate the CLI reference and the package map.
 options:
   -h, --help  show this help message and exit
   --check     exit 1 when a committed file differs from a fresh render
+```
+
+### `scripts/verify_one_job_parity.py`
+
+Command: `.venv/bin/python scripts/verify_one_job_parity.py --help`.
+
+```text
+usage: verify_one_job_parity.py [-h] --mode {capture,check} --suite SUITE [--out OUT] [--ref REF]
+
+Captures and checks bit-identical 400-step world and ES behaviour for one-job refactors.
+
+options:
+  -h, --help            show this help message and exit
+  --mode {capture,check}
+  --suite SUITE
+  --out OUT
+  --ref REF
 ```
 
 ## Shell scripts

@@ -16,20 +16,20 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 247 files in 22 folders.
+This file lists 259 files in 22 folders.
 
 ## Summary
 
 | Folder | Files |
 | :--- | ---: |
 | `experiments` | 19 |
-| `scripts` | 7 |
+| `scripts` | 8 |
 | `src/evolutionary_neural_networks` | 3 |
 | `src/evolutionary_neural_networks/bench` | 6 |
 | `src/evolutionary_neural_networks/brains` | 9 |
 | `src/evolutionary_neural_networks/dashboard` | 12 |
 | `src/evolutionary_neural_networks/dashboard/kinds` | 4 |
-| `src/evolutionary_neural_networks/es` | 3 |
+| `src/evolutionary_neural_networks/es` | 9 |
 | `src/evolutionary_neural_networks/matter` | 17 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/scenarios` | 13 |
@@ -41,7 +41,7 @@ This file lists 247 files in 22 folders.
 | `src/evolutionary_neural_networks/web/matter` | 17 |
 | `src/evolutionary_neural_networks/web/replay` | 6 |
 | `src/evolutionary_neural_networks/web/replay/editor` | 7 |
-| `src/evolutionary_neural_networks/world` | 6 |
+| `src/evolutionary_neural_networks/world` | 11 |
 | `tests/python` | 46 |
 | `tests/python/matter` | 30 |
 
@@ -80,6 +80,7 @@ This file lists 247 files in 22 folders.
 | `check_code_size.py` | Check tracked Python and JavaScript files against the one-job size limits. |
 | `gen_matter_reference.py` | Generate the compiled matter reference from the catalog. |
 | `gen_project_reference.py` | Generate the CLI reference and the package map from the tracked sources. |
+| `verify_one_job_parity.py` | Captures and checks bit-identical 400-step world and ES behaviour for one-job refactors. |
 
 ## `src/evolutionary_neural_networks`
 
@@ -144,9 +145,15 @@ This file lists 247 files in 22 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `__init__.py` | - |
+| `__init__.py` | Direct-selection evolution strategies for arena benchmarks. |
 | `__main__.py` | Evolve genomes by direct selection in an arena benchmark (es/search.py). |
+| `cli.py` | Argument parsing and source-population loading for ES searches. |
+| `openai_es.py` | Genetic operators, selection ranking, and training-seed streams for arena ES. |
+| `run_mixed.py` | Runs a mixed-benchmark direct-selection search across several arenas. |
+| `run_single.py` | Runs the single-benchmark ES loop and its validation scoring helpers. |
+| `runner.py` | Runs a single-benchmark direct-selection search to completion. |
 | `search.py` | Direct selection in the food-v1 arena: each genome gets its own fitness, the food it eats alone. |
+| `truncation_es.py` | Truncation-selection arena searches scoring genomes by food eaten. |
 
 ## `src/evolutionary_neural_networks/matter`
 
@@ -311,8 +318,13 @@ This file lists 247 files in 22 folders.
 | :--- | :--- |
 | `__init__.py` | Worlds built on JaxLife: a food-only map and a population that mixes brain types. |
 | `cli.py` | Command-line options for building a world, shared by the viewer and the trainer. |
+| `cli_args.py` | Grouped argument helpers for the world command-line options. |
 | `config.py` | Config dicts for JaxLife worlds, built the same way as vendor/jaxlife/src/main.py. |
+| `fast_step.py` | Fast arena stepping for food worlds without births. |
 | `food.py` | A JaxLife map where food appears at random cells, or in patches. |
+| `predator_rules.py` | Physical predator bot rules for hunt, flee, and static arena modes. |
+| `rules_arena.py` | Arena rule wrappers for sensory ranges, predator bots, and carrying items. |
+| `rules_world.py` | World rule wrappers for water, cues, spawning, growing costs, hits, and energy caps. |
 | `setup.py` | Builds a JaxLife World with this project's map and brains swapped in. |
 | `stepper.py` | Compiled world stepping, shared by the viewer and the trainer. |
 
