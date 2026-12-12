@@ -172,6 +172,68 @@ def _score(activity, ratios, after_delete, complete, args: argparse.Namespace) -
     }
 
 
+def _compile_sweep_fns(base_chem, n_windows: int, window_ticks: int):
+    """Build the single-compile health and recovery functions for every candidate."""
+
+    def health(cells_in, chem_leaves, key):
+        return measure_health(cells_in, _chem_from_leaves(base_chem, chem_leaves), key, n_windows, window_ticks)
+
+    def recovery(cells_in, chem_leaves, key):
+        return measure_recovery(cells_in, _chem_from_leaves(base_chem, chem_leaves), key, n_windows, window_ticks)
+
+    health_fn = jax.jit(jax.vmap(health, in_axes=(0, None, 0)))
+    recovery_fn = jax.jit(jax.vmap(recovery, in_axes=(0, None, 0)))
+    return health_fn, recovery_fn
+
+
+def _run_candidate(index, params, base_chem, stacked, keys, health_fn, recovery_fn, args) -> dict:
+    """Score one candidate chemistry and print its one-line progress summary."""
+    chem = apply_sweep_params(base_chem, params)
+    run_started = time.perf_counter()
+    report = health_fn(stacked, _chem_leaves(chem), keys)
+    rec = recovery_fn(stacked, _chem_leaves(chem), keys)
+    _block((report, rec))
+    scored = _score(
+        report.activity_per_window,
+        rec.recovery_ratio,
+        rec.edible_after_delete,
+        cycles_complete(report.cycles),
+        args,
+    )
+    entry = {
+        "run": index,
+        "params": {
+            name: (int(getattr(params, name)) if name == "plant_max_age" else float(getattr(params, name)))
+            for name in PARAM_FIELDS
+        },
+        "seconds": float(time.perf_counter() - run_started),
+        "edible_start": [int(v) for v in np.asarray(rec.edible_start).reshape(-1)],
+        **scored,
+    }
+    print(
+        f"run {index}: gates2-4={scored['gates_passed']}/3 recovery={scored['mean_recovery_ratio']:.3f} "
+        f"activity={scored['median_activity']:.4f} cycles={scored['cycle_rates']}",
+        flush=True,
+    )
+    return entry
+
+
+def _sweep_config(args: argparse.Namespace, runs_completed: int, started: float) -> dict:
+    """Build the run-configuration block of the sweep result."""
+    return {
+        "runs_requested": int(args.runs),
+        "runs_completed": runs_completed,
+        "seeds": int(args.seeds),
+        "ticks": int(args.ticks),
+        "window_ticks": int(args.window_ticks),
+        "grid": [int(v) for v in args.grid],
+        "seed": int(args.seed),
+        "max_seconds": float(args.max_seconds),
+        "elapsed_s": float(time.perf_counter() - started),
+        "smoke": bool(args.smoke),
+    }
+
+
 def run_sweep(args: argparse.Namespace) -> dict:
     """Run the sweep under one compile and return the strict-JSON result."""
     base_chem = compile_catalog(CATALOG_DIR)
@@ -179,70 +241,21 @@ def run_sweep(args: argparse.Namespace) -> dict:
     n_windows = args.ticks // args.window_ticks
     rng = np.random.default_rng(int(args.seed))
     candidates = [sample_params(rng) for _ in range(args.runs)]
-
     cells = [build_ecosystem_cells(grid, base_chem, seed) for seed in range(args.seeds)]
     stacked = jax.tree_util.tree_map(lambda *parts: jnp.stack(parts, axis=0), *cells)
     keys = jax.random.split(jax.random.PRNGKey(0), args.seeds)
-
-    def health(cells_in, chem_leaves, key):
-        return measure_health(cells_in, _chem_from_leaves(base_chem, chem_leaves), key, n_windows, args.window_ticks)
-
-    def recovery(cells_in, chem_leaves, key):
-        return measure_recovery(cells_in, _chem_from_leaves(base_chem, chem_leaves), key, n_windows, args.window_ticks)
-
-    health_fn = jax.jit(jax.vmap(health, in_axes=(0, None, 0)))
-    recovery_fn = jax.jit(jax.vmap(recovery, in_axes=(0, None, 0)))
-
+    health_fn, recovery_fn = _compile_sweep_fns(base_chem, n_windows, args.window_ticks)
     started = time.perf_counter()
     results = []
     for index, params in enumerate(candidates):
         if index > 0 and time.perf_counter() - started >= args.max_seconds:
             break
-        chem = apply_sweep_params(base_chem, params)
-        run_started = time.perf_counter()
-        report = health_fn(stacked, _chem_leaves(chem), keys)
-        rec = recovery_fn(stacked, _chem_leaves(chem), keys)
-        _block((report, rec))
-        scored = _score(
-            report.activity_per_window,
-            rec.recovery_ratio,
-            rec.edible_after_delete,
-            cycles_complete(report.cycles),
-            args,
-        )
-        entry = {
-            "run": index,
-            "params": {
-                name: (int(getattr(params, name)) if name == "plant_max_age" else float(getattr(params, name)))
-                for name in PARAM_FIELDS
-            },
-            "seconds": float(time.perf_counter() - run_started),
-            "edible_start": [int(v) for v in np.asarray(rec.edible_start).reshape(-1)],
-            **scored,
-        }
-        results.append(entry)
-        print(
-            f"run {index}: gates2-4={scored['gates_passed']}/3 recovery={scored['mean_recovery_ratio']:.3f} "
-            f"activity={scored['median_activity']:.4f} cycles={scored['cycle_rates']}",
-            flush=True,
-        )
-
+        results.append(_run_candidate(index, params, base_chem, stacked, keys, health_fn, recovery_fn, args))
     ranked = sorted(results, key=lambda e: tuple(e["rank_key"]), reverse=True)
     for rank, entry in enumerate(ranked):
         entry["rank"] = rank
     return {
-        "config": {
-            "runs_requested": int(args.runs),
-            "runs_completed": len(results),
-            "seeds": int(args.seeds),
-            "ticks": int(args.ticks),
-            "window_ticks": int(args.window_ticks),
-            "grid": [int(v) for v in args.grid],
-            "seed": int(args.seed),
-            "max_seconds": float(args.max_seconds),
-            "elapsed_s": float(time.perf_counter() - started),
-            "smoke": bool(args.smoke),
-        },
+        "config": _sweep_config(args, len(results), started),
         "results_ranked": ranked,
         "note": "One compile reused for every candidate; catalog files are never modified by this script.",
     }
