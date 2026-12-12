@@ -66,6 +66,4 @@ max-complexity = 12
 "src/evolutionary_neural_networks/scenarios/ecosystem.py" = ["C901"]
 "src/evolutionary_neural_networks/scenarios/genome_io.py" = ["C901"]
 "src/evolutionary_neural_networks/viewer/sandbox_sim.py" = ["C901"]
-"tests/python/matter/test_cells_move.py" = ["C901"]
-"tests/python/matter/test_senses.py" = ["C901"]
 "tests/python/test_sandbox_web.py" = ["C901"]
