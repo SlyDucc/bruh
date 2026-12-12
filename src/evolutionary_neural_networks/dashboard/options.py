@@ -12,8 +12,6 @@ import ast
 import functools
 import math
 import pathlib
-import threading
-import types
 from collections.abc import Callable
 
 # Options the dashboard sets itself, or that make no sense in a form.
@@ -238,35 +236,13 @@ to_argv = TRAIN.to_argv
 # ----- the evolution search -----
 ES_RUN_KEYS = ("generations", "population", "elites", "seeds", "steps", "batch", "seed")
 ES_HIDDEN = {"help", "out"}  # the dashboard sets --out itself
-_es_lock = threading.Lock()
-_es_captured: list[argparse.ArgumentParser] = []
-
-
-class _CapturedParser(argparse.ArgumentParser):
-    """An ArgumentParser that records itself, so the search parser can be captured below."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        _es_captured.append(self)
 
 
 def _es_parser() -> argparse.ArgumentParser:
-    """The search's parser. Its module has parse_args but no build_parser (unlike the trainer), so call
-    parse_args([]) with a stand-in argparse module and keep the parser it builds. Nothing runs the search."""
-    from evolutionary_neural_networks.es import __main__ as es_main
+    """The search's parser, from its build_parser (the trainer's parser is built the same way)."""
+    from evolutionary_neural_networks.es.cli import build_parser
 
-    fake = types.SimpleNamespace(
-        ArgumentParser=_CapturedParser, RawDescriptionHelpFormatter=argparse.RawDescriptionHelpFormatter
-    )
-    with _es_lock:
-        _es_captured.clear()
-        real = es_main.argparse
-        es_main.argparse = fake
-        try:
-            es_main.parse_args([])
-        finally:
-            es_main.argparse = real
-        return _es_captured[0]
+    return build_parser()
 
 
 def _es_group(key: str, run_keys: tuple[str, ...]) -> str:

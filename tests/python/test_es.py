@@ -17,6 +17,7 @@ import time  # noqa: E402
 from evolutionary_neural_networks import snapshot  # noqa: E402
 from evolutionary_neural_networks.bench.arena import SEED_OFFSET  # noqa: E402
 from evolutionary_neural_networks.es import __main__ as es_main  # noqa: E402
+from evolutionary_neural_networks.es import runner as es_runner  # noqa: E402
 from evolutionary_neural_networks.es.search import (  # noqa: E402
     RACE_KEEP,
     VAL_SEED_START,
@@ -93,7 +94,7 @@ def test_step_keeps_elites_in_fitness_order(search) -> None:
 
 
 def test_cli_writes_log_and_genome_file(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    monkeypatch.setattr(es_runner, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     out = tmp_path / "es"
     argv = ["--population", "4", "--elites", "2", "--seeds", "2", "--generations", "2", "--steps", "8"]
     argv += ["--batch", "4", "--bench-every", "1", "--bench-seeds", "2", "--bench-top", "2", "--out", str(out)]
@@ -109,7 +110,7 @@ def test_cli_writes_log_and_genome_file(tmp_path, monkeypatch) -> None:
     assert "bench_skill_top_learning_off" in rows_log[-1]
     data = snapshot.load_genomes(out / "genomes.npz")
     assert data["brain_types"] == ["hebbian"] and len(data["agents"]) == 2
-    assert data["meta"]["generation"] == 1
+    assert data["meta"]["generation"] == 1 and data["config"]["NUM_AGENTS"] == data["config"]["MAP_SIZE"] == 16
     assert data["meta"]["next_train_seed"] == train_seed_start(0) + 4
     assert data["meta"]["seeds"] == [SEED_OFFSET, SEED_OFFSET + 1]
     assert data["meta"]["val_seeds"] == [SEED_OFFSET + VAL_SEED_START, SEED_OFFSET + VAL_SEED_START + 1]
@@ -119,7 +120,7 @@ def test_cli_writes_log_and_genome_file(tmp_path, monkeypatch) -> None:
 
 def test_cli_saves_best_validation_genomes_on_drop(tmp_path, monkeypatch) -> None:
     """genomes-best.npz retains the highest-validation generation even if a later generation scores lower."""
-    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    monkeypatch.setattr(es_runner, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     val_scores = iter([50.0, 10.0])  # gen 0 val > gen 1 val
     orig_food = ArenaSearch.food
 
@@ -191,7 +192,6 @@ def test_race_step_uses_stage2_scores(search, monkeypatch) -> None:
     assert g.order[0] == 3
     assert np.isnan(g.stage2_fitness[[1, 4, 5]]).all()  # never re-scored
     assert g.fitness[3] == pytest.approx(50.0)
-    # With the default keep, a population smaller than 64 is kept whole.
     g_all = search.step(jax.random.PRNGKey(0), pop, s1, elites=2, mut_std=0.1, race_stage2_seeds=s2)
     assert list(g_all.kept_indices) == [0, 3, 2, 5, 4, 1]
     assert len(g_all.kept_indices) == min(RACE_KEEP, 6)
@@ -243,7 +243,7 @@ def test_race_step_same_seed_rerun_identical_elites(search) -> None:
 
 
 def test_cli_race_seeds_logs_both_stages(tmp_path, monkeypatch, capsys) -> None:
-    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    monkeypatch.setattr(es_runner, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     out = tmp_path / "es_race"
     argv = ["--population", "4", "--elites", "2", "--seeds", "2", "--generations", "2", "--steps", "8"]
     argv += ["--batch", "4", "--bench-every", "1", "--bench-seeds", "2", "--bench-top", "2"]
@@ -279,7 +279,7 @@ def test_cli_race_seeds_off_matches_default(tmp_path, monkeypatch) -> None:
         ]
         return logged, snapshot.load_genomes(out / "genomes.npz"), json.loads((out / "config.json").read_text())
 
-    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    monkeypatch.setattr(es_runner, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     rows_default, data_default, config_default = run("es_default", [])
     rows_off, data_off, config_off = run("es_off", ["--race-seeds", "off"])
     assert rows_default == rows_off
@@ -309,7 +309,7 @@ def test_skill_guards_zero_span() -> None:
 
 
 def test_cli_trains_in_the_patch_arena(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    monkeypatch.setattr(es_runner, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     out = tmp_path / "es"
     argv = ["--population", "4", "--elites", "2", "--seeds", "1", "--generations", "1", "--steps", "8"]
     argv += ["--batch", "4", "--bench-seeds", "2", "--bench-top", "2", "--benchmark", "patch-v1", "--out", str(out)]
@@ -343,7 +343,7 @@ def test_arena_replay_shows_the_benchmark_episode(tmp_path, monkeypatch) -> None
     from evolutionary_neural_networks.es.search import run_only
     from evolutionary_neural_networks.viewer.sim import Simulation
 
-    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    monkeypatch.setattr(es_runner, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     out = tmp_path / "es"
     argv = ["--brain", "growing", "--benchmark", "pred-v1", "--population", "4", "--elites", "2", "--seeds", "1"]
     argv += ["--generations", "1", "--steps", "6", "--batch", "4", "--bench-seeds", "1", "--bench-top", "2"]
@@ -476,7 +476,7 @@ def test_race_reserve_picks_only_kept_genomes(monkeypatch) -> None:
 
 def test_cli_resume_from_raced_checkpoint(tmp_path, monkeypatch, capsys) -> None:
     """A search continued from a raced checkpoint resumes racing on fresh training seeds."""
-    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    monkeypatch.setattr(es_runner, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     out = tmp_path / "es_race_resume"
     base = ["--population", "4", "--elites", "2", "--seeds", "7", "--steps", "8", "--batch", "4"]
     base += ["--bench-every", "1", "--bench-seeds", "2", "--bench-top", "2", "--race-seeds", "1,2"]
@@ -501,7 +501,7 @@ def test_cli_resume_from_raced_checkpoint(tmp_path, monkeypatch, capsys) -> None
 
 def test_cli_race_group_arena_and_mixed_group_mode(tmp_path, monkeypatch) -> None:
     """A raced run works in a multi-agent arena (num_alive > 1) in clonal and mixed group modes."""
-    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    monkeypatch.setattr(es_runner, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     for name, extra in (("clonal", []), ("mixed", ["--group-mode", "mixed"])):
         out = tmp_path / f"es_race_group_{name}"
         argv = ["--brain", "growing", "--benchmark", "pred-v1", "--population", "4", "--elites", "2"]
@@ -520,7 +520,7 @@ def test_cli_mixed_benchmarks_race_logs_actual_stage_totals(tmp_path, monkeypatc
     Requesting 3 then 5 seeds across 2 benchmarks allocates 2 per benchmark in stage 1
     and 3 per benchmark in stage 2, so the actual totals are 4 and 6, not 3 and 5.
     """
-    monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
+    monkeypatch.setattr(es_runner, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     out = tmp_path / "es_race_mixed"
     argv = ["--population", "4", "--elites", "2", "--seeds", "9", "--generations", "1", "--steps", "8"]
     argv += ["--batch", "4", "--bench-every", "1", "--bench-seeds", "2", "--bench-top", "2"]

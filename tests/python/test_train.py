@@ -45,6 +45,33 @@ def test_train_logs_snapshots_and_scores(tmp_path) -> None:
     assert data["meta"] == {"step": 24, "seed": 3} and data["brain_types"] == ["mlp", "greedy"]
 
 
+def test_train_stop_row_reports_current_step_after_crash(tmp_path, monkeypatch) -> None:
+    """A crash mid-run still writes the stop row with the last completed step, not the start step."""
+    from evolutionary_neural_networks.world import stepper
+
+    real_make_chunk = stepper.make_chunk
+    calls = {"n": 0}
+
+    def flaky_make_chunk(world, brain_types):
+        run_chunk = real_make_chunk(world, brain_types)
+
+        def crashing_chunk(state, n):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("boom")
+            return run_chunk(state, n)
+
+        return crashing_chunk
+
+    monkeypatch.setattr(stepper, "make_chunk", flaky_make_chunk)
+    setup = world_from_args(parse_args(TINY))
+    opts = TrainOptions(steps=20, chunk=8, snapshot_every=100, bench_seeds=0)
+    with pytest.raises(RuntimeError, match="boom"):
+        train(setup, tmp_path, opts, out=lambda _line: None)
+    rows = _rows(tmp_path / "metrics.jsonl")
+    assert rows[-1]["event"] == "stop" and rows[-1]["step"] == 8
+
+
 def test_food_decay_option() -> None:
     from evolutionary_neural_networks.bench.arena import arena_config
 

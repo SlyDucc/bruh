@@ -127,8 +127,9 @@ def _maybe_log_progress(setup, out, step, end, snapshot_every, means, t_last, st
     return t_last, steps_since
 
 
-def _run_steps(setup, opts, log, scorer, snapshots, saved, seed, log_dir, out, run_chunk, state, start, end):
+def _run_steps(setup, opts, log, scorer, snapshots, saved, seed, log_dir, out, run_chunk, state, start, end, progress):
     step, interrupted = start, False
+    progress["step"] = step  # the caller's stop row reads the real counter, even after a crash
     t_last = time.perf_counter()
     steps_since = 0
     try:
@@ -137,6 +138,7 @@ def _run_steps(setup, opts, log, scorer, snapshots, saved, seed, log_dir, out, r
             new_state, means = run_chunk(state, jnp.int32(n))
             means = jax.device_get(means)
             state, step = new_state, step + n
+            progress["step"] = step
             steps_since += n
             _write_metrics(log, {**encode.metrics_row(step, means), "time": round(time.time(), 1)})
             now = time.perf_counter()
@@ -186,15 +188,18 @@ def train(setup: WorldSetup, log_dir, opts: TrainOptions, out: Callable[[str], N
     out(f"running steps {start} -> {end} in chunks of {opts.chunk}; logging to {log_dir}")
     t_start = time.perf_counter()
     step, interrupted = start, False
+    progress = {"step": start}
     run_chunk = stepper.make_chunk(setup.world, setup.brain_types)
     try:
         state, step, interrupted = _run_steps(
-            setup, opts, log, scorer, snapshots, saved, seed, log_dir, out, run_chunk, state, start, end
+            setup, opts, log, scorer, snapshots, saved, seed, log_dir, out, run_chunk, state, start, end, progress
         )
     finally:
         signal.signal(signal.SIGTERM, old_term)
         signal.signal(signal.SIGINT, old_int)
-        _write_metrics(log, {"event": "stop", "step": step, "interrupted": interrupted, "time": time.time()})
+        _write_metrics(
+            log, {"event": "stop", "step": progress["step"], "interrupted": interrupted, "time": time.time()}
+        )
         log.close()
     out(f"done: {step - start} steps in {(time.perf_counter() - t_start) / 60:.1f} min")
     return {"start": start, "end": step, "snapshots": snapshots, "interrupted": interrupted}

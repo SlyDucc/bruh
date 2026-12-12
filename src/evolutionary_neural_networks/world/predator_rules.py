@@ -218,7 +218,18 @@ def _bot_update_predators(p, world_state, metrics):
 
 
 def predator_bot_rules(world, config: dict) -> None:
-    """Wires physical predator bots onto the world (see the module helpers for the hunt/flee/static modes)."""
+    """Physical `hit`-based predators on JaxLife's BotState (ADR 0005 Step 3; no magic neighbor-count flee rules).
+
+    Predators stalk the nearest living prey within `PRED_SIGHT_RANGE` at `PRED_SPEED` and deal `PRED_DAMAGE` within
+    `PRED_ATTACK_RANGE`. Prey damage predators physically via JaxLife's existing `action.hit` (`HIT_STRENGTH`,
+    `HIT_DISTANCE_DECAY`). A predator retreats away from prey only when accumulated hit damage drops its health under
+    `PRED_RETREAT_ENERGY`, and dies (respawning after `PRED_RESPAWN_STEPS`) when health hits 0.
+
+    `PRED_BEHAVIOR` picks how a bot acts: "hunt" (the default, described above), "flee" (prey: runs from the nearest
+    living agent within `PRED_SIGHT_RANGE`, wanders otherwise, never bites), or "static" (tough food: never moves and
+    never bites; agents crack it with `hit`, and `PRED_REGEN` closes it again). Health, death, carcass food, and
+    respawn work the same in every mode. No mode adds a random draw, so the draws stay the same as in "hunt".
+    """
     p = _predator_params(config)
     if p is None:
         return

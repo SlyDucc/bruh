@@ -63,12 +63,12 @@ def _args_error(args, race_seeds) -> str | None:
     ):
         return (
             "need 0 < --elites <= --population, 1 <= --bench-top <= --elites, "
-            " and --seeds, --generations, --bench-every, --bench-seeds, --steps, --batch of at least 1"
+            "and --seeds, --generations, --bench-every, --bench-seeds, --steps, --batch of at least 1"
         )
     if race_seeds is not None and args.elites > race_kept_count(args.population):
         return (
             f"need --elites <= {race_kept_count(args.population)} with --race-seeds "
-            " (elites are selected from the genomes kept after stage 1)"
+            "(elites are selected from the genomes kept after stage 1)"
         )
     return None
 

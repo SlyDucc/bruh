@@ -128,10 +128,10 @@ def _one_agent_eat(p, ws, gx, gy, raw_eat):
             eg_a = ws.base_terrain.bits[2, 4]
             eg_b = ws.base_terrain.bits[2, 5]
             is_a = jnp.abs(eg - eg_a) <= jnp.abs(eg - eg_b)
-            p.cell_cue = jnp.where(eg >= 0.25, jnp.where(is_a, 1.0, -1.0), 0.0)
+            cell_cue = jnp.where(eg >= 0.25, jnp.where(is_a, 1.0, -1.0), 0.0)
         else:
-            p.cell_cue = jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
-        is_poison = (p.cell_cue * ws.base_terrain.bits[2, 0]) < 0.0
+            cell_cue = jnp.where(eg >= 1.5, -1.0, jnp.where(eg >= 0.5, 1.0, 0.0))
+        is_poison = (cell_cue * ws.base_terrain.bits[2, 0]) < 0.0
         eat_e_delta = jnp.where(is_poison, -p.poison_ratio * raw_eat, raw_eat)
         real_eat = jnp.where(is_poison, 0.0, raw_eat)
     else:

@@ -234,7 +234,8 @@ def _add_repro_rule_args(p) -> None:
     )
 
 
-def parse_args(argv=None) -> argparse.Namespace:
+def build_parser() -> argparse.ArgumentParser:
+    """The search's argument parser, built without parsing (the dashboard reads its schema)."""
     p = argparse.ArgumentParser(description=_DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
     _add_source_args(p)
     _add_run_args(p)
@@ -244,7 +245,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     _add_es_rule_args(p)
     _add_world_rule_args(p)
     _add_repro_rule_args(p)
-    return p.parse_args(argv)
+    return p
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    return build_parser().parse_args(argv)
 
 
 def initial_population(args, search, rng):

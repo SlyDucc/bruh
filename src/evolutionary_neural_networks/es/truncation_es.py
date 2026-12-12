@@ -211,6 +211,12 @@ class ArenaSearch:
         race_stage2_seeds: list[int] | None = None,
         race_keep: int = RACE_KEEP,
     ) -> Generation:
+        """Scores the population on `seeds`, then makes the next one: the elites and their mutated children.
+
+        With `race_stage2_seeds`, `seeds` are stage-1 seeds: score all on them, re-score the top
+        `race_kept_count(n, race_keep)` on the stage-2 seeds, and select (elites and reserve) from those.
+        Without it, the scoring, ranking and RNG use are exactly the flat one-stage search.
+        """
         n = rows(params)
         if not 0 < elites <= n:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")
@@ -315,6 +321,11 @@ class MultiArenaSearch:
         race_stage2_seeds_by_bench: dict[str, list[int]] | None = None,
         race_keep: int = RACE_KEEP,
     ) -> Generation:
+        """Scores the population across all training benchmarks using mean food_share, then selects and mutates.
+
+        With `race_stage2_seeds_by_bench`, `seeds_by_bench` are the stage-1 seeds per benchmark: the kept
+        genomes are re-scored per benchmark on the stage-2 seeds, and selection uses those stage-2 shares.
+        """
         n = rows(params)
         if not 0 < elites <= n:
             raise ValueError(f"elites must be from 1 to the population size {n}, not {elites}")

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.brains.reference import TERRAIN_FIELDS
+from evolutionary_neural_networks.brains.plasticity import TERRAIN_FIELDS
 
 
 def _sensory_params(config):
@@ -141,7 +141,17 @@ def _act_with_hear_range(p, act, own_state, own_idx, world_state):
 
 
 def sensory_range_rules(agent, config: dict) -> None:
-    """Wraps agent.collect_obs (and agent.act when HEAR_RANGE > 0) for ADR 0005 vision/hearing ranges and asymmetry."""
+    """Wraps agent.collect_obs (and agent.act when HEAR_RANGE > 0) for ADR 0005 vision/hearing ranges and asymmetry.
+
+    - `VISION_RANGE` (R > 0): zero-masks `obs.grid` cells outside Chebyshev radius R (keeping 9x9 shape) and
+      limits visual detection of silent neighbours and predators to `(R + 0.5) * CELL_SIZE`.
+    - `SCOUT_VISION_RANGE` (S > 0): gives slot 0 Chebyshev radius S while peers keep `VISION_RANGE`.
+    - `ASYM_CUE_POLARITY`: writes `(polarity, 1.0)` for slot 0 and `(0.0, 0.0)` for peers into `obs.self[-2:]`.
+    - Signed wrapped `(dx, dy)` in `obs.agents[:, 2:4]` replace JaxLife's unsigned `abs` offsets when
+      `GROW_SOCIAL`, `VISION_RANGE > 0`, `SCOUT_VISION_RANGE > 0`, `ASYM_CUE_POLARITY`, or `HEAR_RANGE > 0` is active.
+    - `HEAR_RANGE` (H > 0): attenuates neighbour broadcast `self_message` and `message_other` delivery linearly
+      to 0 at `H * CELL_SIZE`, and lets an agent detect the direction of an active call beyond `VISION_RANGE`.
+    """
     p = _sensory_params(config)
     collect_obs = agent.collect_obs
 
@@ -206,7 +216,12 @@ def _carry_step(p, own_state, own_idx, world_state, action):
 
 
 def carry_rules(world, config: dict) -> None:
-    """Adds 1 per-agent storage slot in `agent_states.id[-3:]` = (item_type, item_amt, item_cue)."""
+    """Adds 1 per-agent storage slot in `agent_states.id[-3:]` = (item_type, item_amt, item_cue).
+
+    `action.push > 0.3` picks up food from the current cell into an empty slot (up to `CARRY_CAPACITY`);
+    `action.push < -0.3` drops the carried item onto the current cell, preserving its cue colour.
+    Newborns and initial agents start empty-handed (`id[-3:] == 0`).
+    """
     p = _carry_params(config)
     init_orig = world.initialize
 
