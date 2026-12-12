@@ -67,29 +67,15 @@ class _Stop(Exception):
     pass
 
 
-def train(setup: WorldSetup, log_dir, opts: TrainOptions, out: Callable[[str], None] = print) -> dict:
-    """Runs the evolution and returns {"start", "end", "snapshots", "interrupted"}.
+def _write_metrics(log, row: dict) -> None:
+    log.write(json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n")
 
-    Ctrl+C or SIGTERM stops the run after the current chunk and saves a final snapshot (without scoring it).
-    """
-    opts.check()
-    log_dir = pathlib.Path(log_dir)
-    log_dir.mkdir(parents=True, exist_ok=True)
-    config_path = log_dir / "config.json"
-    if not config_path.exists():
-        info = {"config": setup.config, "brain_types": list(setup.brain_types), "shares": setup.shares}
-        _write_json(config_path, {**info, "time": time.time()})
 
-    init = stepper.make_init(setup.world)
-    run_chunk = stepper.make_chunk(setup.world, setup.brain_types)
-    seed = setup.meta.get("seed", setup.config["INIT_RNG"])
-    if setup.initial_state is not None:
-        state = jax.device_put(setup.initial_state)
-    else:
-        state = init(jax.random.PRNGKey(seed))
-    start = int(state.t)
-    end = start + opts.steps
+def _on_term(signum, frame):
+    raise _Stop
 
+
+def _make_scorer(setup, opts, out):
     scorer = None
     if opts.bench_seeds > 0:
         if setup.food and setup.shares:
@@ -102,49 +88,48 @@ def train(setup: WorldSetup, log_dir, opts: TrainOptions, out: Callable[[str], N
             scorer.references()  # compile errors and out-of-memory show now, not at the first snapshot
         else:
             out("benchmark off: food-v1 needs the food world with a mixed brain population")
+    return scorer
 
-    log = open(log_dir / "metrics.jsonl", "a", buffering=1)  # noqa: SIM115
 
-    def write(row: dict) -> None:
-        log.write(json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n")
+def _save_snapshot(log_dir, setup, seed, scorer, snapshots, saved, out, step, world_state, score):
+    path = log_dir / "snapshots" / f"step{step:08d}.pkl"
+    snapshot.save(path, setup.config, setup.brain_types, world_state, {"step": step, "seed": seed}, setup.shares)
+    snapshots.append(str(path))
+    saved["step"] = step  # before scoring, so a stop during scoring does not save again
+    msg = f"saved {path}"
+    if score and scorer is not None:
+        try:
+            results = scorer.score(world_state, np.random.default_rng(step))
+        except (KeyboardInterrupt, _Stop):
+            raise
+        except Exception as e:  # a failed score loses one point of the curve, not the run
+            out(f"{msg}; food-v1 failed: {e!r}")
+            return
+        results["source"] = {"snapshot": str(path), "step": step, "agents": results["agents"]}
+        _write_json(log_dir / "bench" / f"step{step:08d}.json", results)
+        row = _curve_row(step, results)
+        with open(log_dir / "bench.jsonl", "a") as f:
+            f.write(json.dumps(row, separators=(",", ":")) + "\n")
+        skills = ", ".join(
+            f"{n} {row[f'skill_{n}']:.3f}" for n in setup.brain_types if row.get(f"skill_{n}") is not None
+        )
+        msg += f"; food-v1 skill: {skills or 'no living agents'} ({results['elapsed_sec']:.0f} s)"
+    out(msg)
 
-    snapshots: list[str] = []
-    saved = {"step": None}
 
-    def save(step: int, world_state, score: bool) -> None:
-        path = log_dir / "snapshots" / f"step{step:08d}.pkl"
-        snapshot.save(path, setup.config, setup.brain_types, world_state, {"step": step, "seed": seed}, setup.shares)
-        snapshots.append(str(path))
-        saved["step"] = step  # before scoring, so a stop during scoring does not save again
-        msg = f"saved {path}"
-        if score and scorer is not None:
-            try:
-                results = scorer.score(world_state, np.random.default_rng(step))
-            except (KeyboardInterrupt, _Stop):
-                raise
-            except Exception as e:  # a failed score loses one point of the curve, not the run
-                out(f"{msg}; food-v1 failed: {e!r}")
-                return
-            results["source"] = {"snapshot": str(path), "step": step, "agents": results["agents"]}
-            _write_json(log_dir / "bench" / f"step{step:08d}.json", results)
-            row = _curve_row(step, results)
-            with open(log_dir / "bench.jsonl", "a") as f:
-                f.write(json.dumps(row, separators=(",", ":")) + "\n")
-            skills = ", ".join(
-                f"{n} {row[f'skill_{n}']:.3f}" for n in setup.brain_types if row.get(f"skill_{n}") is not None
-            )
-            msg += f"; food-v1 skill: {skills or 'no living agents'} ({results['elapsed_sec']:.0f} s)"
-        out(msg)
+def _maybe_log_progress(setup, out, step, end, snapshot_every, means, t_last, steps_since, now):
+    if now - t_last >= 30 or step == end or step % snapshot_every == 0:
+        sps = steps_since / max(now - t_last, 1e-6)
+        eta = (end - step) / sps if sps > 0 else math.inf
+        counts = " ".join(f"{n_}={means[f'count_{n_}']:.0f}" for n_ in setup.brain_types if f"count_{n_}" in means)
+        out(f"step {step:>9} {sps:6.1f} steps/s  agents {counts}  eta {eta / 60:5.1f} min")
+        t_last, steps_since = now, 0
+    return t_last, steps_since
 
-    def on_term(signum, frame):
-        raise _Stop
 
-    old_term = signal.signal(signal.SIGTERM, on_term)
-    old_int = signal.getsignal(signal.SIGINT)
-    write({"event": "start", "step": start, "end": end, "seed": seed, "pid": os.getpid(), "time": time.time()})
-    out(f"running steps {start} -> {end} in chunks of {opts.chunk}; logging to {log_dir}")
+def _run_steps(setup, opts, log, scorer, snapshots, saved, seed, log_dir, out, run_chunk, state, start, end):
     step, interrupted = start, False
-    t_start = t_last = time.perf_counter()
+    t_last = time.perf_counter()
     steps_since = 0
     try:
         while step < end:
@@ -153,18 +138,13 @@ def train(setup: WorldSetup, log_dir, opts: TrainOptions, out: Callable[[str], N
             means = jax.device_get(means)
             state, step = new_state, step + n
             steps_since += n
-            write({**encode.metrics_row(step, means), "time": round(time.time(), 1)})
+            _write_metrics(log, {**encode.metrics_row(step, means), "time": round(time.time(), 1)})
             now = time.perf_counter()
-            if now - t_last >= 30 or step == end or step % opts.snapshot_every == 0:
-                sps = steps_since / max(now - t_last, 1e-6)
-                eta = (end - step) / sps if sps > 0 else math.inf
-                counts = " ".join(
-                    f"{n_}={means[f'count_{n_}']:.0f}" for n_ in setup.brain_types if f"count_{n_}" in means
-                )
-                out(f"step {step:>9} {sps:6.1f} steps/s  agents {counts}  eta {eta / 60:5.1f} min")
-                t_last, steps_since = now, 0
+            t_last, steps_since = _maybe_log_progress(
+                setup, out, step, end, opts.snapshot_every, means, t_last, steps_since, now
+            )
             if step % opts.snapshot_every == 0 or step == end:
-                save(step, state, score=True)
+                _save_snapshot(log_dir, setup, seed, scorer, snapshots, saved, out, step, state, True)
                 t_last, steps_since = time.perf_counter(), 0  # scoring time is not world-stepping time
     except (KeyboardInterrupt, _Stop):
         interrupted = True
@@ -172,11 +152,49 @@ def train(setup: WorldSetup, log_dir, opts: TrainOptions, out: Callable[[str], N
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         out(f"stopping at step {step}")
         if saved["step"] != step:
-            save(step, state, score=False)
+            _save_snapshot(log_dir, setup, seed, scorer, snapshots, saved, out, step, state, False)
+    return state, step, interrupted
+
+
+def train(setup: WorldSetup, log_dir, opts: TrainOptions, out: Callable[[str], None] = print) -> dict:
+    """Runs the evolution and returns {"start", "end", "snapshots", "interrupted"}.
+
+    Ctrl+C or SIGTERM stops the run after the current chunk and saves a final snapshot (without scoring it).
+    """
+    opts.check()
+    log_dir = pathlib.Path(log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    config_path = log_dir / "config.json"
+    if not config_path.exists():
+        info = {"config": setup.config, "brain_types": list(setup.brain_types), "shares": setup.shares}
+        _write_json(config_path, {**info, "time": time.time()})
+    seed = setup.meta.get("seed", setup.config["INIT_RNG"])
+    if setup.initial_state is not None:
+        state = jax.device_put(setup.initial_state)
+    else:
+        state = stepper.make_init(setup.world)(jax.random.PRNGKey(seed))
+    start = int(state.t)
+    end = start + opts.steps
+    scorer = _make_scorer(setup, opts, out)
+    log = open(log_dir / "metrics.jsonl", "a", buffering=1)  # noqa: SIM115
+    snapshots: list[str] = []
+    saved = {"step": None}
+    old_term = signal.signal(signal.SIGTERM, _on_term)
+    old_int = signal.getsignal(signal.SIGINT)
+    start_row = {"event": "start", "step": start, "end": end, "seed": seed, "pid": os.getpid(), "time": time.time()}
+    _write_metrics(log, start_row)
+    out(f"running steps {start} -> {end} in chunks of {opts.chunk}; logging to {log_dir}")
+    t_start = time.perf_counter()
+    step, interrupted = start, False
+    run_chunk = stepper.make_chunk(setup.world, setup.brain_types)
+    try:
+        state, step, interrupted = _run_steps(
+            setup, opts, log, scorer, snapshots, saved, seed, log_dir, out, run_chunk, state, start, end
+        )
     finally:
         signal.signal(signal.SIGTERM, old_term)
         signal.signal(signal.SIGINT, old_int)
-        write({"event": "stop", "step": step, "interrupted": interrupted, "time": time.time()})
+        _write_metrics(log, {"event": "stop", "step": step, "interrupted": interrupted, "time": time.time()})
         log.close()
     out(f"done: {step - start} steps in {(time.perf_counter() - t_start) / 60:.1f} min")
     return {"start": start, "end": step, "snapshots": snapshots, "interrupted": interrupted}

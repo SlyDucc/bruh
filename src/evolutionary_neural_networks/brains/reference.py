@@ -104,6 +104,147 @@ class GreedyBrain(_NoParams):
         return logits_to_actions(logits, self.config), carry
 
 
+def _cue_update(config, carry, obs, food, energy, started, r):
+    cue = carry["cue"]
+    good_cue, bad_cue = carry["good_cue"], carry["bad_cue"]
+    cell_cue = jnp.asarray(0.0, jnp.float32)
+    if config.get("FOOD_CUES"):
+        last_ate = obs.self[4 + 3] > 0.5  # Action.to_repr index 3 is eat
+        cgrid = cue_grid(obs, config)
+        cell_cue = cgrid[r, r]
+        if config.get("FOOD_CUE_RANDOM"):
+            age = jnp.exp(obs.self[1])
+            base_cost = (
+                float(config["LIFE_COST"])
+                + age / float(config["AGE_COST"])
+                + float(config["EAT_COST"])
+                + float(config["MOVE_COST"])
+            )
+            d_e = energy - carry["last_energy"]
+            tasted = started & last_ate & (carry["last_cell_food"] > 4.0)
+            ate_good = (d_e + base_cost) > 0.5 * float(config["EAT_RATE"]) * carry["last_cell_food"]
+            lc = carry["last_cell_cue"]
+            good_cue = jnp.where(
+                tasted & ate_good,
+                lc,
+                jnp.where(tasted & (~ate_good) & (jnp.abs(good_cue - lc) < 0.15), 99.0, good_cue),
+            )
+            bad_cue = jnp.where(
+                tasted & (~ate_good),
+                lc,
+                jnp.where(tasted & ate_good & (jnp.abs(bad_cue - lc) < 0.15), 99.0, bad_cue),
+            )
+            know_good = good_cue < 10.0
+            know_bad = bad_cue < 10.0
+            edible_mask = jnp.where(
+                know_good,
+                jnp.abs(cgrid - good_cue) < 0.15,
+                jnp.where(know_bad, jnp.abs(cgrid - bad_cue) >= 0.15, jnp.ones_like(cgrid, dtype=bool)),
+            )
+            target_food = jnp.where(edible_mask & (food > 0.5), food, 0.0)
+            eat_now = edible_mask[r, r] & (food[r, r] > 0.5)
+        else:
+            poisoned = started & last_ate & ((energy - carry["last_energy"]) < -3.0)
+            cue = jnp.where(poisoned, -cue, cue)
+            target_food = jnp.where(cgrid * cue > 0.0, food, 0.0)
+            eat_now = (cgrid[r, r] * cue) > 0.0
+    else:
+        target_food = food
+        eat_now = jnp.asarray(True)
+    return cue, good_cue, bad_cue, cell_cue, target_food, eat_now
+
+
+def _infer_flip(config, carry, started, half, world_size, px, py):
+    sx, sy = carry["sx"], carry["sy"]
+    if config.get("MOTOR_FLIP"):
+        dx_obs = (px - carry["last_pos"][0] + half) % world_size - half
+        dy_obs = (py - carry["last_pos"][1] + half) % world_size - half
+        ok_x = started & (jnp.abs(carry["last_cmd"][0]) > 0.1) & (jnp.abs(dx_obs) > 0.05)
+        ok_y = started & (jnp.abs(carry["last_cmd"][1]) > 0.1) & (jnp.abs(dy_obs) > 0.05)
+        sx = jnp.where(ok_x, jnp.where(dx_obs * carry["last_cmd"][0] > 0.0, 1.0, -1.0), sx)
+        sy = jnp.where(ok_y, jnp.where(dy_obs * carry["last_cmd"][1] > 0.0, 1.0, -1.0), sy)
+    return sx, sy
+
+
+def _best_food_target(target_food, r, cell, px, py):
+    offsets = jnp.arange(-r, r + 1)
+    dy, dx = jnp.meshgrid(offsets, offsets, indexing="ij")
+    dist = jnp.hypot(dx, dy)
+    # Value per travel step: leave drained cells (< 2 energy) when richer food is in view.
+    score = jnp.where(target_food > 0.5, target_food / (1.0 + 0.8 * dist), -1.0)
+    best = jnp.argmax(score)
+    tx, ty = dx.reshape(-1)[best], dy.reshape(-1)[best]
+    has_food = score.reshape(-1)[best] > 0
+    target_x = (jnp.floor(px / cell) + tx + 0.5) * cell
+    target_y = (jnp.floor(py / cell) + ty + 0.5) * cell
+    chase_x = jnp.clip((target_x - px) / 2.0, -1.0, 1.0)
+    chase_y = jnp.clip((target_y - py) / 2.0, -1.0, 1.0)
+    return has_food, chase_x, chase_y
+
+
+def _sweep_update(carry, has_food):
+    # Wait briefly (4 steps) at a recently active patch before launching a torus-covering sweep.
+    seen = jnp.where(has_food, jnp.int32(1), carry["seen"])
+    empty = jnp.where(has_food, jnp.int32(0), carry["empty"] + jnp.int32(1))
+    wait_patch = (~has_food) & (seen > 0) & (empty <= 4)
+    sweeping = (~has_food) & (~wait_patch)
+
+    hx, hy = carry["hx"], carry["hy"]
+    sweep = jnp.where(sweeping, carry["sweep"] + jnp.int32(1), jnp.int32(0))
+    turn = sweeping & (sweep >= 96)
+    hx = jnp.where(turn, -carry["hy"], hx)
+    hy = jnp.where(turn, carry["hx"], hy)
+    sweep = jnp.where(turn, jnp.int32(0), sweep)
+    return seen, empty, wait_patch, sweeping, hx, hy, sweep
+
+
+def _slide_around_water(config, obs, r, cell, px, py, raw_x, raw_y, sweeping, hx, hy, carry_hx):
+    wgrid = water_grid(obs, config)
+    speed = float(config["MOVE_SPEED"])
+    cx0 = jnp.floor(px / cell).astype(jnp.int32)
+    cy0 = jnp.floor(py / cell).astype(jnp.int32)
+
+    def is_wet(mx, my):
+        dcx = jnp.clip(jnp.floor((px + speed * mx) / cell).astype(jnp.int32) - cx0, -r, r)
+        dcy = jnp.clip(jnp.floor((py + speed * my) / cell).astype(jnp.int32) - cy0, -r, r)
+        return wgrid[r + dcy, r + dcx] > 0.5
+
+    blocked = is_wet(raw_x, raw_y)
+    slide_x = ~is_wet(raw_x, 0.0) & (jnp.abs(raw_x) > 0.1)
+    slide_y = ~is_wet(0.0, raw_y) & (jnp.abs(raw_y) > 0.1)
+    alt_x = jnp.where(slide_x, raw_x, jnp.where(slide_y, 0.0, -raw_y))
+    alt_y = jnp.where(slide_x, 0.0, jnp.where(slide_y, raw_y, raw_x))
+    raw_x = jnp.where(blocked, alt_x, raw_x)
+    raw_y = jnp.where(blocked, alt_y, raw_y)
+    shore_turn = blocked & sweeping
+    hx = jnp.where(shore_turn, -hy, hx)
+    hy = jnp.where(shore_turn, carry_hx, hy)
+    return raw_x, raw_y, hx, hy
+
+
+def _react_to_predator(config, obs, cell, cmd_x, cmd_y, sx, sy):
+    b0 = obs.bots[0]
+    b_energy = jnp.maximum(jnp.exp(b0[0]) - 1e-4, 0.0)
+    b_seen = b_energy > 1e-3
+    b_dx, b_dy = b0[1], b0[2]
+    b_dist = jnp.hypot(b_dx, b_dy)
+    # Hit whenever a predator is within strike range; if alone, flee away while striking; if an ally is
+    # visible nearby, hold ground/engage so two agents physically defeat the predator together.
+    ally_seen = (
+        jnp.any(jnp.maximum(jnp.exp(obs.agents[:, 0]) - 1e-4, 0.0) > 1e-3)
+        if obs.agents.shape[0] > 0
+        else jnp.asarray(False)
+    )
+    hit_val = jnp.where(b_seen & (b_dist <= 2.2 * cell), 1.0, 0.0)
+    flee = b_seen & (~ally_seen) & (b_dist <= 2.4 * cell)
+    b_norm = jnp.maximum(b_dist, 1e-5)
+    flee_x = jnp.clip(-b_dx / b_norm, -1.0, 1.0) * sx
+    flee_y = jnp.clip(-b_dy / b_norm, -1.0, 1.0) * sy
+    cmd_x = jnp.where(flee, flee_x, cmd_x)
+    cmd_y = jnp.where(flee, flee_y, cmd_y)
+    return cmd_x, cmd_y, hit_val
+
+
 class ForagerBrain(_NoParams):
     """Stronger scripted reference: chases rich visible food, sweeps when empty, slides around water, adapts to flips.
 
@@ -146,137 +287,22 @@ class ForagerBrain(_NoParams):
         energy = jnp.exp(obs.self[0])
         px, py = obs.self[2], obs.self[3]
         started = carry["started"] > 0.5
-
-        cue = carry["cue"]
-        good_cue, bad_cue = carry["good_cue"], carry["bad_cue"]
-        cell_cue = jnp.asarray(0.0, jnp.float32)
-        if self.config.get("FOOD_CUES"):
-            last_ate = obs.self[4 + 3] > 0.5  # Action.to_repr index 3 is eat
-            cgrid = cue_grid(obs, self.config)
-            cell_cue = cgrid[r, r]
-            if self.config.get("FOOD_CUE_RANDOM"):
-                age = jnp.exp(obs.self[1])
-                base_cost = (
-                    float(self.config["LIFE_COST"])
-                    + age / float(self.config["AGE_COST"])
-                    + float(self.config["EAT_COST"])
-                    + float(self.config["MOVE_COST"])
-                )
-                d_e = energy - carry["last_energy"]
-                tasted = started & last_ate & (carry["last_cell_food"] > 4.0)
-                ate_good = (d_e + base_cost) > 0.5 * float(self.config["EAT_RATE"]) * carry["last_cell_food"]
-                lc = carry["last_cell_cue"]
-                good_cue = jnp.where(
-                    tasted & ate_good,
-                    lc,
-                    jnp.where(tasted & (~ate_good) & (jnp.abs(good_cue - lc) < 0.15), 99.0, good_cue),
-                )
-                bad_cue = jnp.where(
-                    tasted & (~ate_good),
-                    lc,
-                    jnp.where(tasted & ate_good & (jnp.abs(bad_cue - lc) < 0.15), 99.0, bad_cue),
-                )
-                know_good = good_cue < 10.0
-                know_bad = bad_cue < 10.0
-                edible_mask = jnp.where(
-                    know_good,
-                    jnp.abs(cgrid - good_cue) < 0.15,
-                    jnp.where(know_bad, jnp.abs(cgrid - bad_cue) >= 0.15, jnp.ones_like(cgrid, dtype=bool)),
-                )
-                target_food = jnp.where(edible_mask & (food > 0.5), food, 0.0)
-                eat_now = edible_mask[r, r] & (food[r, r] > 0.5)
-            else:
-                poisoned = started & last_ate & ((energy - carry["last_energy"]) < -3.0)
-                cue = jnp.where(poisoned, -cue, cue)
-                target_food = jnp.where(cgrid * cue > 0.0, food, 0.0)
-                eat_now = (cgrid[r, r] * cue) > 0.0
-        else:
-            target_food = food
-            eat_now = jnp.asarray(True)
-
-        sx, sy = carry["sx"], carry["sy"]
-        if self.config.get("MOTOR_FLIP"):
-            dx_obs = (px - carry["last_pos"][0] + half) % world_size - half
-            dy_obs = (py - carry["last_pos"][1] + half) % world_size - half
-            ok_x = started & (jnp.abs(carry["last_cmd"][0]) > 0.1) & (jnp.abs(dx_obs) > 0.05)
-            ok_y = started & (jnp.abs(carry["last_cmd"][1]) > 0.1) & (jnp.abs(dy_obs) > 0.05)
-            sx = jnp.where(ok_x, jnp.where(dx_obs * carry["last_cmd"][0] > 0.0, 1.0, -1.0), sx)
-            sy = jnp.where(ok_y, jnp.where(dy_obs * carry["last_cmd"][1] > 0.0, 1.0, -1.0), sy)
-
-        offsets = jnp.arange(-r, r + 1)
-        dy, dx = jnp.meshgrid(offsets, offsets, indexing="ij")
-        dist = jnp.hypot(dx, dy)
-        # Value per travel step: leave drained cells (< 2 energy) when richer food is in view.
-        score = jnp.where(target_food > 0.5, target_food / (1.0 + 0.8 * dist), -1.0)
-        best = jnp.argmax(score)
-        tx, ty = dx.reshape(-1)[best], dy.reshape(-1)[best]
-        has_food = score.reshape(-1)[best] > 0
-        target_x = (jnp.floor(px / cell) + tx + 0.5) * cell
-        target_y = (jnp.floor(py / cell) + ty + 0.5) * cell
-        chase_x = jnp.clip((target_x - px) / 2.0, -1.0, 1.0)
-        chase_y = jnp.clip((target_y - py) / 2.0, -1.0, 1.0)
-
-        # Wait briefly (4 steps) at a recently active patch before launching a torus-covering sweep.
-        seen = jnp.where(has_food, jnp.int32(1), carry["seen"])
-        empty = jnp.where(has_food, jnp.int32(0), carry["empty"] + jnp.int32(1))
-        wait_patch = (~has_food) & (seen > 0) & (empty <= 4)
-        sweeping = (~has_food) & (~wait_patch)
-
-        hx, hy = carry["hx"], carry["hy"]
-        sweep = jnp.where(sweeping, carry["sweep"] + jnp.int32(1), jnp.int32(0))
-        turn = sweeping & (sweep >= 96)
-        hx = jnp.where(turn, -carry["hy"], hx)
-        hy = jnp.where(turn, carry["hx"], hy)
-        sweep = jnp.where(turn, jnp.int32(0), sweep)
-
+        cue, good_cue, bad_cue, cell_cue, target_food, eat_now = _cue_update(
+            self.config, carry, obs, food, energy, started, r
+        )
+        sx, sy = _infer_flip(self.config, carry, started, half, world_size, px, py)
+        has_food, chase_x, chase_y = _best_food_target(target_food, r, cell, px, py)
+        seen, empty, wait_patch, sweeping, hx, hy, sweep = _sweep_update(carry, has_food)
         raw_x = jnp.where(has_food, chase_x, jnp.where(wait_patch, 0.0, hx))
         raw_y = jnp.where(has_food, chase_y, jnp.where(wait_patch, 0.0, hy))
-
-        # Slide around water if the next step enters a water cell.
         if self.config.get("WATER_BODIES", 0) > 0:
-            wgrid = water_grid(obs, self.config)
-            speed = float(self.config["MOVE_SPEED"])
-            cx0 = jnp.floor(px / cell).astype(jnp.int32)
-            cy0 = jnp.floor(py / cell).astype(jnp.int32)
-
-            def is_wet(mx, my):
-                dcx = jnp.clip(jnp.floor((px + speed * mx) / cell).astype(jnp.int32) - cx0, -r, r)
-                dcy = jnp.clip(jnp.floor((py + speed * my) / cell).astype(jnp.int32) - cy0, -r, r)
-                return wgrid[r + dcy, r + dcx] > 0.5
-
-            blocked = is_wet(raw_x, raw_y)
-            slide_x = ~is_wet(raw_x, 0.0) & (jnp.abs(raw_x) > 0.1)
-            slide_y = ~is_wet(0.0, raw_y) & (jnp.abs(raw_y) > 0.1)
-            alt_x = jnp.where(slide_x, raw_x, jnp.where(slide_y, 0.0, -raw_y))
-            alt_y = jnp.where(slide_x, 0.0, jnp.where(slide_y, raw_y, raw_x))
-            raw_x = jnp.where(blocked, alt_x, raw_x)
-            raw_y = jnp.where(blocked, alt_y, raw_y)
-            shore_turn = blocked & sweeping
-            hx = jnp.where(shore_turn, -hy, hx)
-            hy = jnp.where(shore_turn, carry["hx"], hy)
-
+            raw_x, raw_y, hx, hy = _slide_around_water(
+                self.config, obs, r, cell, px, py, raw_x, raw_y, sweeping, hx, hy, carry["hx"]
+            )
         cmd_x, cmd_y = raw_x * sx, raw_y * sy
         hit_val = jnp.asarray(0.0, jnp.float32)
         if int(self.config.get("PREDATORS", 0)) > 0 and obs.bots.shape[0] > 0:
-            b0 = obs.bots[0]
-            b_energy = jnp.maximum(jnp.exp(b0[0]) - 1e-4, 0.0)
-            b_seen = b_energy > 1e-3
-            b_dx, b_dy = b0[1], b0[2]
-            b_dist = jnp.hypot(b_dx, b_dy)
-            # Hit whenever a predator is within strike range; if alone, flee away while striking; if an ally is
-            # visible nearby, hold ground/engage so two agents physically defeat the predator together.
-            ally_seen = (
-                jnp.any(jnp.maximum(jnp.exp(obs.agents[:, 0]) - 1e-4, 0.0) > 1e-3)
-                if obs.agents.shape[0] > 0
-                else jnp.asarray(False)
-            )
-            hit_val = jnp.where(b_seen & (b_dist <= 2.2 * cell), 1.0, 0.0)
-            flee = b_seen & (~ally_seen) & (b_dist <= 2.4 * cell)
-            b_norm = jnp.maximum(b_dist, 1e-5)
-            flee_x = jnp.clip(-b_dx / b_norm, -1.0, 1.0) * sx
-            flee_y = jnp.clip(-b_dy / b_norm, -1.0, 1.0) * sy
-            cmd_x = jnp.where(flee, flee_x, cmd_x)
-            cmd_y = jnp.where(flee, flee_y, cmd_y)
+            cmd_x, cmd_y, hit_val = _react_to_predator(self.config, obs, cell, cmd_x, cmd_y, sx, sy)
         logits = jnp.zeros(action_logits_size(self.config))
         logits = logits.at[0].set(cmd_x)
         logits = logits.at[1].set(cmd_y)

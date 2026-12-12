@@ -31,12 +31,7 @@ DEFAULTS = {
 }
 
 
-def jaxlife_config(**overrides) -> dict:
-    """Builds the JaxLife config dict the same way main.py does, from its option names (snake_case)."""
-    unknown = set(overrides) - set(DEFAULTS)
-    if unknown:
-        raise ValueError(f"unknown JaxLife options: {sorted(unknown)}")
-    a = {**DEFAULTS, **overrides}
+def _core_config(a) -> dict:
     return {
         "NUM_AGENTS": a["num_agents"],
         "MIN_AGENTS": a["num_agents"] // 4,
@@ -57,6 +52,11 @@ def jaxlife_config(**overrides) -> dict:
         "EAT_COST": 0.1,
         "AGE_SPEED": 1.0,
         "MESSAGE_COST": 0.0,
+    }
+
+
+def _agent_config(a) -> dict:
+    return {
         "MAX_REPRODUCE_COST": a["max_reproduce_cost"],
         "REPRODUCE_FACTOR": 2,
         "HIT_STEAL_FRACTION": a["hit_steal_fraction"],
@@ -67,6 +67,11 @@ def jaxlife_config(**overrides) -> dict:
         "HSIZE": a["hsize"],
         "ID_SIZE": 8,
         "EAT_RATE": a["eat_rate"],
+    }
+
+
+def _terrain_config(a) -> dict:
+    return {
         "IMG_SIZE_H": 512,
         "IMG_SIZE_W": 512,
         "FPS": 8,
@@ -106,6 +111,15 @@ def jaxlife_config(**overrides) -> dict:
         # The viewer takes its own snapshots; keeping every world state would only use memory.
         "RETURN_WORLD_STATE": False,
     }
+
+
+def jaxlife_config(**overrides) -> dict:
+    """Builds the JaxLife config dict the same way main.py does, from its option names (snake_case)."""
+    unknown = set(overrides) - set(DEFAULTS)
+    if unknown:
+        raise ValueError(f"unknown JaxLife options: {sorted(unknown)}")
+    a = {**DEFAULTS, **overrides}
+    return {**_core_config(a), **_agent_config(a), **_terrain_config(a)}
 
 
 # JaxLife settings that switch off everything except moving, eating, reproducing, and living costs.
