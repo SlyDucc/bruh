@@ -221,3 +221,6 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   Rewrote `README.md`, `docs/index.md`, and the getting-started tutorial around the 3D material world.
   Moved the 2026-11-30 handoff to `reports/` and added frontmatter and indexes for `reports/` and `audit/`.
   Added `tests/python/test_docs_okf.py` to enforce frontmatter, section indexes, and relative link integrity.
+- Added the architecture, physics, agent loop, and performance explanations (brief 299 PR D3).
+  Rewrote the [architecture overview](explanation/architecture-overview.md) around the 3D material world.
+  Added [material world physics](explanation/material-world-physics.md), [agent loop and learning](explanation/agent-loop-and-learning.md), and [performance model](explanation/performance-model.md).
