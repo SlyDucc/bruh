@@ -88,13 +88,8 @@ def _stage4_ev(food: float, alive_steps: float, building_verified: float) -> dic
     }
 
 
-def test_all_stage_scripts_judge_best_and_never_overwrite_with_worse_final():
-    s1 = _load_script("stage1")
-    s2 = _load_script("stage2")
-    s3 = _load_script("stage3")
-    s4 = _load_script("stage4")
-    s4_stepup = _load_script("stage4_stepup")
-
+def _check_stage1(s1) -> None:
+    """Stage1 scalar helpers: worse finals never replace the best; verdict follows best."""
     # (a) + (b), stage1 scalar helpers: worse final never replaces best;
     # the verdict follows the best checkpoint, not the final generation.
     assert isinstance(s1._checkpoint_key(10.0), tuple) and len(s1._checkpoint_key(10.0)) == 1
@@ -111,6 +106,9 @@ def test_all_stage_scripts_judge_best_and_never_overwrite_with_worse_final():
     assert s1._judge_pass(0.0, 0.0, 0.0) is False
     assert s1._judge_pass(0.0, -1.0, 0.0) is False
 
+
+def _check_stage2(s2) -> None:
+    """Stage2 scalar helpers: worse finals never replace the best; verdict follows best."""
     # (a) + (b), stage2 scalar helpers.
     assert isinstance(s2._checkpoint_key(10.0), tuple) and len(s2._checkpoint_key(10.0)) == 1
     assert s2._checkpoint_key(10.0) > s2._checkpoint_key(5.0)
@@ -123,6 +121,9 @@ def test_all_stage_scripts_judge_best_and_never_overwrite_with_worse_final():
     assert s2._judge_pass(10.0, 4.0, 2.0) is True
     assert s2._judge_pass(0.0, 0.0, 0.0) is False  # post-plastic zero rejected
 
+
+def _check_stage3(s3) -> None:
+    """Stage3 dict helpers: passing beats higher-food failing; verdict follows best."""
     # (a) + (b) + (c), stage3 dict helpers: a passing checkpoint with lower
     # food beats a non-passing checkpoint with higher food, and the verdict
     # follows the best checkpoint rather than the final generation.
@@ -152,6 +153,9 @@ def test_all_stage_scripts_judge_best_and_never_overwrite_with_worse_final():
     keys3 = [key_high3, key_passing3, s3._checkpoint_key(_stage3_ev(30.0, 0.4), ko3, baselines3)]
     assert _retained_index(keys3) == 1  # (a) later higher-food failures never overwrite
 
+
+def _check_stage4_pair(s4, s4_stepup) -> None:
+    """Stage4 dict helpers: passing or verified beats higher-food failing checkpoints."""
     # (a) + (b) + (c), stage4 and stage4_stepup dict helpers.
     passing4 = _stage4_ev(food=10.0, alive_steps=100.0, building_verified=0.8)
     passing4_no_place = _stage4_ev(food=5.0, alive_steps=50.0, building_verified=0.0)  # food ratio 2.0
@@ -174,3 +178,15 @@ def test_all_stage_scripts_judge_best_and_never_overwrite_with_worse_final():
         assert key_verified > key_high, label  # verified element breaks the tie before food
         keys = [key_high, key_passing, script._checkpoint_key(high_food_failing4, failing4_no_place, ko4_low)]
         assert _retained_index(keys) == 1, label  # (a) worse finals never overwrite the best
+
+
+def test_all_stage_scripts_judge_best_and_never_overwrite_with_worse_final():
+    s1 = _load_script("stage1")
+    s2 = _load_script("stage2")
+    s3 = _load_script("stage3")
+    s4 = _load_script("stage4")
+    s4_stepup = _load_script("stage4_stepup")
+    _check_stage1(s1)
+    _check_stage2(s2)
+    _check_stage3(s3)
+    _check_stage4_pair(s4, s4_stepup)
