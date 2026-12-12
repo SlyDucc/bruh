@@ -229,3 +229,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   A drift test compares each committed file with a fresh render.
 - Added how-to guides for matter evolution stages, tests and checks, step-speed profiling, and agent work (brief 299 PR D2, mail 300).
   Marked the JaxLife viewer, evolution, and performance guides as Legacy JaxLife 2D with material-world links.
+- Added the one-heavy-job rule (`flock /tmp/enn-tests.lock`) to the test and agent how-to guides (PR D2 review).

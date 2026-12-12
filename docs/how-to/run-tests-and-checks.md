@@ -28,6 +28,19 @@ Run lint, docs, and size checks after the tests.
 - Start each command from the repository root.
 - Keep `JAX_PLATFORMS=cpu` for the default suite.
 
+## Run one heavy job at a time
+
+Parallel test runs can crash the machine.
+Run only one heavy job at a time: a pytest run, a bench script, a parity check script, or an experiment.
+Wrap each heavy command in `flock` with the shared lock file:
+
+```bash
+flock /tmp/enn-tests.lock env JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/test_docs_okf.py
+```
+
+The command waits until the previous heavy job releases the lock.
+The lint gates and the size check are light, so they do not need the lock.
+
 ## Run the default CPU suite
 
 1. Run the full default suite:

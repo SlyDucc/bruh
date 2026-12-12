@@ -63,6 +63,12 @@ Claim a checkout before you edit shared files.
 
 One agent owns each file in each slice.
 
+## Run one heavy job at a time
+
+Agents can write code in parallel, but only one heavy job runs on the machine at a time.
+Wrap each pytest, bench, parity check, or experiment command as `flock /tmp/enn-tests.lock <command>`.
+For details, see [How to run tests and checks](run-tests-and-checks.md).
+
 ## Respect the port rules
 
 Port 8080 stays reserved for the owner live viewer.
