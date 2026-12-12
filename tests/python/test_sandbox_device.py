@@ -12,7 +12,7 @@ import pytest
 from evolutionary_neural_networks.viewer import device as device_mod
 from evolutionary_neural_networks.viewer import matter as matter_cli
 from evolutionary_neural_networks.viewer.device import (
-    GPU_FREE_MAX_USED_MB,
+    GPU_FREE_MARGIN_MB,
     GPU_FREE_MAX_UTIL,
     GPU_FREE_MIN_FREE_MB,
     SANDBOX_MEM_FRACTION,
@@ -29,11 +29,15 @@ def _free_status(**overrides):
 
 
 def test_select_device_sandbox_auto_gpu_when_free() -> None:
-    assert GPU_FREE_MAX_USED_MB == 1500
+    assert GPU_FREE_MARGIN_MB == 1024
     assert GPU_FREE_MIN_FREE_MB == 3000
     assert GPU_FREE_MAX_UTIL == 20
     assert SANDBOX_MEM_FRACTION == "0.20"
     assert is_gpu_free(_free_status()) is True
+    # 1.5 GB held by another job on a 12 GB card still leaves the GPU free.
+    assert is_gpu_free(_free_status(memory_used_mb=1500, memory_total_mb=12000, utilization=5)) is True
+    # Exactly the required free memory (max(3000, 20% of 16000 + 1024) = 4224) is free.
+    assert is_gpu_free(_free_status(memory_used_mb=16000 - 4224, memory_total_mb=16000, utilization=20)) is True
     device, reason, updates = select_viewer_device(
         sandbox=True, gpu=False, cpu=False, env={}, probe=lambda: _free_status()
     )
@@ -53,8 +57,10 @@ def test_select_device_sandbox_auto_gpu_when_free() -> None:
 
 def test_select_device_sandbox_falls_back_to_cpu_when_gpu_busy_or_missing() -> None:
     busy = [
-        _free_status(memory_used_mb=GPU_FREE_MAX_USED_MB + 1),
-        _free_status(memory_total_mb=100 + GPU_FREE_MIN_FREE_MB - 1),
+        # Free memory (16000 - 12000 = 4000) below the required 4224 MB.
+        _free_status(memory_used_mb=12000, memory_total_mb=16000),
+        # One MB short of the 3000 MB floor on a small card.
+        _free_status(memory_used_mb=100, memory_total_mb=100 + GPU_FREE_MIN_FREE_MB - 1),
         _free_status(utilization=GPU_FREE_MAX_UTIL + 1),
         None,
     ]
@@ -80,10 +86,21 @@ def test_select_device_respects_flags_and_jax_platforms_env() -> None:
     # Non-sandbox default opts into CPU explicitly.
     default = select_viewer_device(sandbox=False, gpu=False, cpu=False, env={})
     assert default == ("cpu", "default (pass --gpu to opt in)", {"JAX_PLATFORMS": "cpu"})
-    # An explicit JAX_PLATFORMS in the environment is never overridden.
-    for platforms, expected in (("cpu", "cpu"), ("gpu", "gpu")):
+    # An explicit JAX_PLATFORMS is never overridden, but a GPU chosen through it
+    # still gets the 0.20 memory cap unless the env already sets the fraction.
+    for platforms, expected, updates in (
+        ("cpu", "cpu", {}),
+        ("gpu", "gpu", {"XLA_PYTHON_CLIENT_MEM_FRACTION": "0.20"}),
+    ):
         got = select_viewer_device(sandbox=True, gpu=False, cpu=False, env={"JAX_PLATFORMS": platforms})
-        assert got[0] == expected and got[2] == {}, platforms
+        assert got[0] == expected and got[2] == updates, platforms
+    capped = select_viewer_device(
+        sandbox=True,
+        gpu=False,
+        cpu=False,
+        env={"JAX_PLATFORMS": "gpu", "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.50"},
+    )
+    assert capped[0] == "gpu" and capped[2] == {}
     with pytest.raises(ValueError):
         select_viewer_device(sandbox=False, gpu=True, cpu=True, env={})
     # device.py stays stdlib-only: no jax or numpy imports.

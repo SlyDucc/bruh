@@ -180,6 +180,11 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
         self._physics_ticks = _check_int(config.physics_ticks, 1, MAX_PHYSICS_TICKS, "physics_ticks")
         self._device = "gpu" if jax.default_backend() in ("gpu", "cuda", "rocm") else "cpu"
 
+        self._init_runtime_fields(history_len)
+        self._build_initial_scene()
+
+    def _init_runtime_fields(self, history_len: int) -> None:
+        """Initialise locks, counters, and world state containers (called from `__init__`)."""
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
         self._step_lock = threading.Lock()
@@ -225,11 +230,13 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
         self._compile_started: float | None = None
         self._last_step_ms = 0.0
 
-        if config.preset is not None:
+    def _build_initial_scene(self) -> None:
+        """Build the preset or empty initial scene and the sim thread handle (called from `__init__`)."""
+        if self._config.preset is not None:
             from evolutionary_neural_networks.scenarios.sandbox_presets import build_preset_scene
 
             scene = build_preset_scene(
-                config.preset, self._grid, self._chem, seed=self._seed, max_agents=self._capacity
+                self._config.preset, self._grid, self._chem, seed=self._seed, max_agents=self._capacity
             )
             self._apply_scene_locked(scene)
         else:
@@ -238,22 +245,29 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
 
         self._thread = threading.Thread(target=self._loop, name="sandbox-sim", daemon=True)
         self._warmup_thread: threading.Thread | None = None
-        if config.warmup:
-            self._warmup_thread = threading.Thread(target=self._warmup_run, name="sandbox-warmup", daemon=True)
-            self._warmup_thread.start()
-
-    # ----- compile telemetry & counted JITs -----
+        self._want_warmup = bool(self._config.warmup)
 
     def start(self) -> None:
-        """Start the background simulation thread."""
+        """Start warmup (if configured) and the background simulation thread.
+
+        Warmup starts here, not in `__init__`, so a caller can import a scene
+        first and the background compile dry-runs the imported world.
+        """
+        if self._want_warmup and self._warmup_thread is None:
+            self._warmup_thread = threading.Thread(target=self._warmup_run, name="sandbox-warmup", daemon=True)
+            self._warmup_thread.start()
         self._thread.start()
 
     def stop(self, timeout: float | None = None) -> None:
-        """Ask the thread to stop and wait up to `timeout` seconds for it."""
+        """Ask the threads to stop and wait up to `timeout` seconds in total for them."""
+        deadline = None if timeout is None else time.monotonic() + timeout
         with self._wake:
             self._stop = True
             self._wake.notify_all()
         self._thread.join(timeout)
+        if self._warmup_thread is not None:
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+            self._warmup_thread.join(remaining)
 
     # ----- control (any thread) -----
 
@@ -275,16 +289,7 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
         ):
             return self._control_mutation(cmd, action)
         if action == "reset":
-            seed = _check_int(cmd.get("seed", self._seed), 0, MAX_SEED, "seed")
-            with self._edit_lock():
-                captured = self._reset_locked(seed)
-                self._publish_captured(captured)
-                with self._wake:
-                    if self._status not in ("error", "stopped"):
-                        self._status = "paused" if self._paused else ("running" if self._compiled else "compiling")
-                    self._control_gen += 1
-                    self._wake.notify_all()
-                    return self._status_locked()
+            return self._control_reset(cmd)
         with self._wake:
             if action == "pause":
                 self._paused = True
@@ -326,14 +331,31 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
             self._wake.notify_all()
             return self._status_locked()
 
+    def _control_reset(self, cmd: dict) -> dict:
+        """Reset the world synchronously under the edit lock and return the fresh status."""
+        seed = _check_int(cmd.get("seed", self._seed), 0, MAX_SEED, "seed")
+        with self._edit_lock():
+            captured = self._reset_locked(seed)
+            self._publish_captured(captured)
+            with self._wake:
+                if self._status not in ("error", "stopped"):
+                    self._status = "paused" if self._paused else ("running" if self._compiled else "compiling")
+                self._control_gen += 1
+                self._wake.notify_all()
+                return self._status_locked()
+
     def _control_edit(self, cmd: dict) -> dict:
         edit = cmd.get("edit")
         if not isinstance(edit, dict):
             raise ValueError("edit must be an object")
         from evolutionary_neural_networks.matter.sandbox import apply_edit
 
+        epoch = cmd.get("epoch", edit.get("epoch"))
+        clean_edit = {k: v for k, v in edit.items() if k != "epoch"}
         with self._edit_lock():
-            new_cells = apply_edit(self._cells, edit, self._chem)
+            if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch < self._epoch:
+                raise ValueError("stale epoch")
+            new_cells = apply_edit(self._cells, clean_edit, self._chem)
             self._undo.append(self._cells)
             self._redo.clear()
             self._cells = new_cells
@@ -656,11 +678,21 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
         return self._capture_publish(None, from_host=True)
 
     def _capture_publish(self, metrics: dict | None, *, from_host: bool = False):
-        """Snapshot the publish inputs under the step lock and stamp them with the next sequence."""
+        """Snapshot the publish inputs under the step lock and stamp them with the next sequence and epoch."""
         with self._lock:
             self._pub_seq += 1
             seq = self._pub_seq
-        return (seq, int(self._step), int(self._tick), self._cells, self._bodies, metrics, from_host)
+            epoch = int(self._epoch)
+        return (seq, int(self._step), int(self._tick), self._cells, self._bodies, metrics, from_host, epoch)
+
+    def _append_history_row(self, row: dict) -> None:
+        """Append one metrics row in step order. Caller holds `_lock` and has deduped by step."""
+        if not self._history or row["step"] >= self._history[-1]["step"]:
+            self._history.append(row)
+            return
+        rows = sorted([*self._history, row], key=lambda item: item["step"])
+        self._history.clear()
+        self._history.extend(rows)
 
     def _publish_captured(self, captured) -> None:
         """Encode one captured state outside the step lock and store it unless a newer publish landed.
@@ -668,9 +700,11 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
         One batched `device_get` pulls every field the snapshot needs (plus
         metrics); the monotonic sequence guard under `_lock` stops an older
         loop-step encode from overwriting a newer edit or reset snapshot.
+        A stale same-epoch capture still contributes its metrics row (deduped
+        by step), so a superseding edit publish cannot lose a step's history.
         Host captures (reset) skip the device copy entirely.
         """
-        seq, step, tick, cells, bodies, metrics, from_host = captured
+        seq, step, tick, cells, bodies, metrics, from_host, epoch = captured
         if from_host:
             host_cells, host_bodies, host_metrics = cells, bodies, metrics
         else:
@@ -710,13 +744,13 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
         data = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
         row = render.metrics_row(payload["step"], payload["tick"], host_metrics) if host_metrics is not None else None
         with self._lock:
+            if row is not None and epoch == self._epoch and all(r["step"] != row["step"] for r in self._history):
+                self._append_history_row(row)
             if seq < self._pub_published_seq:
                 return
             self._pub_published_seq = seq
             self._snapshot_json = data
             self._version += 1
-            if row is not None:
-                self._history.append(row)
 
     def _publish(self, metrics: dict | None) -> None:
         """Encode the current cells and bodies as the latest viewer snapshot (compatibility shim)."""

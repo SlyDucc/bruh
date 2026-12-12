@@ -283,14 +283,14 @@ class SandboxRunnerMixin:
                 return None
             cells_1 = self._cells
             bodies_1 = self._bodies
-        cells_2, final_tick, aborted, yielded = self._physics_loop_locked(
+        self._bodies = bodies_1
+        cells_2, final_tick, aborted, _yielded = self._physics_loop_locked(
             cells_1, phys_key, int(self._tick), int(self._physics_ticks)
         )
         if aborted:
             return None
-        effects_bodies = self._bodies if yielded else bodies_1
         bodies_3, reward_delta, metrics, _food_eaten = effects_fn(
-            effects_bodies, cells_2, energy_before, health_before, expected_cost
+            self._bodies, cells_2, energy_before, health_before, expected_cost
         )
         alive_count, energy_mean, health_mean = metrics
         self._cells = cells_2

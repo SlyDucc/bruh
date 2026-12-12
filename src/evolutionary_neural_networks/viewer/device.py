@@ -6,56 +6,89 @@ can run (and be tested) before JAX is imported and without a GPU present.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import shutil
 import subprocess
 from collections.abc import Callable, Mapping, MutableMapping
 
-GPU_FREE_MAX_USED_MB = 1500
 GPU_FREE_MIN_FREE_MB = 3000
+GPU_FREE_MARGIN_MB = 1024
 GPU_FREE_MAX_UTIL = 20
 SANDBOX_MEM_FRACTION = "0.20"
 
 _MEM_FRACTION_ENV = "XLA_PYTHON_CLIENT_MEM_FRACTION"
+_GPU_MEM_FRACTION = 0.20
+_SMI_TIMEOUT_S = 5
 
 
-def probe_gpu_status() -> dict | None:
-    """Return one GPU's status from `nvidia-smi`, or None if unavailable."""
+def _visible_gpu_ids(env: Mapping[str, str]) -> list[str] | None:
+    """Return the `CUDA_VISIBLE_DEVICES` ids, or None when the variable is unset (all GPUs visible)."""
+    if "CUDA_VISIBLE_DEVICES" not in env:
+        return None
+    return [item.strip() for item in env["CUDA_VISIBLE_DEVICES"].split(",") if item.strip() and item.strip() != "-1"]
+
+
+def _parse_gpu_rows(stdout: str) -> list[dict]:
+    """Parse `nvidia-smi` CSV rows into status dicts, skipping malformed lines."""
+    rows = []
+    for line in stdout.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) != 4:
+            continue
+        try:
+            rows.append(
+                {
+                    "name": parts[0],
+                    "memory_used_mb": int(parts[1]),
+                    "memory_total_mb": int(parts[2]),
+                    "utilization": int(parts[3]),
+                }
+            )
+        except ValueError:
+            continue
+    return rows
+
+
+def _worst_gpu_status(rows: list[dict]) -> dict:
+    """Summarise several GPUs by their least free memory and highest utilization."""
+    representative = dict(min(rows, key=lambda row: row["memory_total_mb"] - row["memory_used_mb"]))
+    representative["utilization"] = max(row["utilization"] for row in rows)
+    return representative
+
+
+def probe_gpu_status(env: Mapping[str, str] | None = None) -> dict | None:
+    """Return the worst visible GPU's status from `nvidia-smi`, or None if unavailable or none are visible.
+
+    Honours `CUDA_VISIBLE_DEVICES`: an empty value means no GPU is visible, and
+    listed ids restrict the query to exactly the GPUs JAX would see.
+    """
+    visible = _visible_gpu_ids(os.environ if env is None else env)
+    if visible is not None and not visible:
+        return None
     binary = shutil.which("nvidia-smi")
     if binary is None:
         return None
+    cmd = [binary, "--query-gpu=name,memory.used,memory.total,utilization.gpu", "--format=csv,noheader,nounits"]
+    if visible:
+        cmd += ["-i", ",".join(visible)]
     try:
-        result = subprocess.run(
-            [
-                binary,
-                "--query-gpu=name,memory.used,memory.total,utilization.gpu",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError:
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_SMI_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0 or not result.stdout.strip():
         return None
-    line = result.stdout.strip().splitlines()[0]
-    parts = [part.strip() for part in line.split(",")]
-    if len(parts) != 4:
-        return None
-    try:
-        return {
-            "name": parts[0],
-            "memory_used_mb": int(parts[1]),
-            "memory_total_mb": int(parts[2]),
-            "utilization": int(parts[3]),
-        }
-    except ValueError:
-        return None
+    rows = _parse_gpu_rows(result.stdout)
+    return _worst_gpu_status(rows) if rows else None
 
 
 def is_gpu_free(status: dict | None) -> bool:
-    """True iff `status` shows a GPU idle enough to self-select."""
+    """True iff `status` shows a GPU idle enough to self-select: low utilization and enough free memory.
+
+    Free memory must cover both the 3000 MB floor and the 0.20 JAX memory
+    fraction of the card plus a 1024 MB margin, so another job holding memory
+    does not by itself push the viewer to the CPU.
+    """
     if status is None:
         return False
     try:
@@ -64,7 +97,8 @@ def is_gpu_free(status: dict | None) -> bool:
         util = int(status["utilization"])
     except (KeyError, TypeError, ValueError):
         return False
-    return used <= GPU_FREE_MAX_USED_MB and (total - used) >= GPU_FREE_MIN_FREE_MB and util <= GPU_FREE_MAX_UTIL
+    required_free = max(GPU_FREE_MIN_FREE_MB, int(_GPU_MEM_FRACTION * total) + GPU_FREE_MARGIN_MB)
+    return (total - used) >= required_free and util <= GPU_FREE_MAX_UTIL
 
 
 def _mem_fraction_update(env: Mapping[str, str]) -> dict[str, str]:
@@ -97,7 +131,8 @@ def select_viewer_device(
         return "gpu", "--gpu flag", _mem_fraction_update(env)
     platforms = env.get("JAX_PLATFORMS", "")
     if platforms:
-        return _device_from_jax_platforms(platforms), "JAX_PLATFORMS env", {}
+        chosen = _device_from_jax_platforms(platforms)
+        return chosen, "JAX_PLATFORMS env", _mem_fraction_update(env) if chosen == "gpu" else {}
     if not sandbox:
         return "cpu", "default (pass --gpu to opt in)", {"JAX_PLATFORMS": "cpu"}
     try:
@@ -132,7 +167,7 @@ def configure_jax_cache(env: MutableMapping[str, str], default_dir: pathlib.Path
 
 
 __all__ = [
-    "GPU_FREE_MAX_USED_MB",
+    "GPU_FREE_MARGIN_MB",
     "GPU_FREE_MAX_UTIL",
     "GPU_FREE_MIN_FREE_MB",
     "SANDBOX_MEM_FRACTION",
