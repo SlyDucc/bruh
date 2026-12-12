@@ -240,130 +240,112 @@ def step_world(
     return new_state, _metrics(bodies_3, reward_delta, food_eaten, bodies_3.alive)
 
 
-def run_steps(
-    state: WorldState, genomes, chem: Chemistry, brain, config: WorldConfig, n_steps, rate_start_tick=None
-) -> tuple[WorldState, dict]:
-    """Run `n_steps` agent steps and return the final state and metrics.
+def _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period):
+    """Return one static-schedule step function with a per-step barrier."""
 
-    A static Python int step count runs as a scan with `unroll=1` and
-    returns metrics stacked over steps. A traced step count runs as
-    a `fori_loop` and returns the metrics of the last step.
+    def static_step(carry: WorldState, sched, position_in_super: int):
+        next_state, metrics = step_world(
+            carry,
+            genomes,
+            chem,
+            brain,
+            config,
+            rate_tick=sched,
+            static_rate_mod=(rate_start + position_in_super * ticks_per_step) % period,
+        )
 
-    With pass rates on and a Python-int `rate_start_tick`, the rate
-    schedule of every step is known at trace time. Steps group into
-    super-steps of `S = period // gcd(period, k)` agent steps (`k` is
-    `config.physics_ticks`, `period` is the rates cycle length), because
-    `S * k` ticks is a multiple of the period, so the schedule residues
-    repeat each super-step. Each step forwards its residue as
-    `static_rate_mod`, and no step emits a runtime `cond`. A static
-    count scans over whole super-steps with `unroll=1` and unrolls the
-    tail steps; a traced count runs two `fori_loop`s (whole
-    super-steps, then the tail) and returns last-step metrics. All
-    other cases keep the scan / `fori_loop` behavior below.
-    """
-    count = int(state.bodies.pos.shape[0])
+        # Per-step barrier, as in the scan reference: without it the compiler
+        # may fuse across steps and change float32 results by 1 ULP.
+        def barrier(x):
+            return jax.lax.optimization_barrier(x)
 
-    if config.use_pass_rates and isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool):
-        period = rate_cycle_period(DEFAULT_PASS_RATES)
-        ticks_per_step = int(config.physics_ticks)
-        super_steps = period // math.gcd(period, ticks_per_step)
-        rate_start = int(rate_start_tick)
-        rate_start_arr = jnp.asarray(rate_start, jnp.int32)
-        ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
+        return jax.tree.map(barrier, next_state), jax.tree.map(barrier, metrics)
 
-        def static_step(carry: WorldState, sched, position_in_super: int):
-            next_state, metrics = step_world(
-                carry,
-                genomes,
-                chem,
-                brain,
-                config,
-                rate_tick=sched,
-                static_rate_mod=(rate_start + position_in_super * ticks_per_step) % period,
+    return static_step
+
+
+def _run_steps_static_int(
+    state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
+):
+    """Run a static step count on the static schedule, scanning whole super-steps."""
+    rate_start_arr = jnp.asarray(rate_start, jnp.int32)
+    ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
+    static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period)
+    if n_steps <= 0:
+        empty = {key: jnp.zeros((0,) + value.shape, value.dtype) for key, value in _zero_metrics(count).items()}
+        return state, empty
+    whole_blocks, tail_steps = divmod(n_steps, super_steps)
+    final_state = state
+    stacked = None
+    if whole_blocks > 0:
+
+        def block_body(carry: WorldState, block: jax.Array) -> tuple[WorldState, dict]:
+            cur = carry
+            block_metrics = []
+            for position in range(super_steps):
+                sched = rate_start_arr + (block * super_steps + position) * ticks_arr
+                cur, metrics = static_step(cur, sched, position)
+                block_metrics.append(metrics)
+            stacked_block = jax.tree.map(lambda *leaves: jnp.stack(leaves), *block_metrics)
+            return cur, stacked_block
+
+        final_state, scan_stacked = jax.lax.scan(block_body, state, jnp.arange(whole_blocks, dtype=jnp.int32), unroll=1)
+        stacked = jax.tree.map(lambda x: x.reshape((whole_blocks * super_steps,) + x.shape[2:]), scan_stacked)
+    if tail_steps > 0:
+        cur = final_state
+        tail_metrics = []
+        for position in range(tail_steps):
+            sched = rate_start_arr + jnp.asarray((whole_blocks * super_steps + position) * ticks_per_step, jnp.int32)
+            cur, metrics = static_step(cur, sched, position)
+            tail_metrics.append(metrics)
+        tail_stacked = jax.tree.map(lambda *leaves: jnp.stack(leaves), *tail_metrics)
+        final_state = cur
+        if stacked is None:
+            stacked = tail_stacked
+        else:
+            stacked = jax.tree.map(
+                lambda first, second: jnp.concatenate([first, second], axis=0), stacked, tail_stacked
             )
+    return final_state, stacked
 
-            # Keep each unrolled step's fusion group local to that step, as
-            # in the scan / fori_loop reference, where a loop boundary
-            # separates steps. Without this barrier the compiler may fuse
-            # across unrolled steps and contract (or not contract) a
-            # multiply-add differently, changing float32 results by 1 ULP.
-            def barrier(x):
-                return jax.lax.optimization_barrier(x)
 
-            return jax.tree.map(barrier, next_state), jax.tree.map(barrier, metrics)
+def _run_steps_static_traced(
+    state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
+):
+    """Run a traced step count on the static schedule with two `fori_loop`s."""
+    rate_start_arr = jnp.asarray(rate_start, jnp.int32)
+    ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
+    static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period)
+    n_steps_arr = jnp.asarray(n_steps, jnp.int32)
+    whole_blocks_t = n_steps_arr // super_steps
+    tail_steps_t = n_steps_arr % super_steps
 
-        if isinstance(n_steps, int) and not isinstance(n_steps, bool):
-            if n_steps <= 0:
-                empty = {key: jnp.zeros((0,) + value.shape, value.dtype) for key, value in _zero_metrics(count).items()}
-                return state, empty
-            whole_blocks, tail_steps = divmod(n_steps, super_steps)
-            final_state = state
-            stacked = None
-            if whole_blocks > 0:
+    def super_body(index: jax.Array, carry: tuple[WorldState, dict]) -> tuple[WorldState, dict]:
+        cur_state, last_metrics = carry
+        for position in range(super_steps):
+            sched = rate_start_arr + (index * super_steps + position) * ticks_arr
+            cur_state, last_metrics = static_step(cur_state, sched, position)
+        return cur_state, last_metrics
 
-                def block_body(carry: WorldState, block: jax.Array) -> tuple[WorldState, dict]:
-                    cur = carry
-                    block_metrics = []
-                    for position in range(super_steps):
-                        sched = rate_start_arr + (block * super_steps + position) * ticks_arr
-                        cur, metrics = static_step(cur, sched, position)
-                        block_metrics.append(metrics)
-                    stacked_block = jax.tree.map(lambda *leaves: jnp.stack(leaves), *block_metrics)
-                    return cur, stacked_block
+    def tail_body(index: jax.Array, carry: tuple[WorldState, dict]) -> tuple[WorldState, dict]:
+        # Traced tail position: unroll each position with its static residue
+        # and select the matching one, which keeps the jaxpr cond-free.
+        cur_state, last_metrics = carry
+        for position in range(super_steps):
+            sched = rate_start_arr + (whole_blocks_t * super_steps + position) * ticks_arr
+            next_state, next_metrics = static_step(cur_state, sched, position)
+            commit = position == index
+            cur_state = jax.tree.map(lambda new, old, c=commit: jnp.where(c, new, old), next_state, cur_state)
+            last_metrics = jax.tree.map(lambda new, old, c=commit: jnp.where(c, new, old), next_metrics, last_metrics)
+        return cur_state, last_metrics
 
-                final_state, scan_stacked = jax.lax.scan(
-                    block_body, state, jnp.arange(whole_blocks, dtype=jnp.int32), unroll=1
-                )
-                stacked = jax.tree.map(lambda x: x.reshape((whole_blocks * super_steps,) + x.shape[2:]), scan_stacked)
-            if tail_steps > 0:
-                cur = final_state
-                tail_metrics = []
-                for position in range(tail_steps):
-                    sched = rate_start_arr + jnp.asarray(
-                        (whole_blocks * super_steps + position) * ticks_per_step, jnp.int32
-                    )
-                    cur, metrics = static_step(cur, sched, position)
-                    tail_metrics.append(metrics)
-                tail_stacked = jax.tree.map(lambda *leaves: jnp.stack(leaves), *tail_metrics)
-                final_state = cur
-                if stacked is None:
-                    stacked = tail_stacked
-                else:
-                    stacked = jax.tree.map(
-                        lambda first, second: jnp.concatenate([first, second], axis=0), stacked, tail_stacked
-                    )
-            return final_state, stacked
+    init = (state, _zero_metrics(count))
+    after_blocks = jax.lax.fori_loop(jnp.zeros((), jnp.int32), whole_blocks_t, super_body, init)
+    return jax.lax.fori_loop(jnp.zeros((), jnp.int32), tail_steps_t, tail_body, after_blocks)
 
-        n_steps_arr = jnp.asarray(n_steps, jnp.int32)
-        whole_blocks_t = n_steps_arr // super_steps
-        tail_steps_t = n_steps_arr % super_steps
 
-        def super_body(index: jax.Array, carry: tuple[WorldState, dict]) -> tuple[WorldState, dict]:
-            cur_state, last_metrics = carry
-            for position in range(super_steps):
-                sched = rate_start_arr + (index * super_steps + position) * ticks_arr
-                cur_state, last_metrics = static_step(cur_state, sched, position)
-            return cur_state, last_metrics
-
-        def tail_body(index: jax.Array, carry: tuple[WorldState, dict]) -> tuple[WorldState, dict]:
-            # The tail position is traced, so its residue cannot be picked
-            # in Python. Unroll every position with its own static residue
-            # and commit only the position matching `index` (a `select` on
-            # values, not a `cond`), which keeps the traced jaxpr cond-free.
-            cur_state, last_metrics = carry
-            for position in range(super_steps):
-                sched = rate_start_arr + (whole_blocks_t * super_steps + position) * ticks_arr
-                next_state, next_metrics = static_step(cur_state, sched, position)
-                commit = position == index
-                cur_state = jax.tree.map(lambda new, old, c=commit: jnp.where(c, new, old), next_state, cur_state)
-                last_metrics = jax.tree.map(
-                    lambda new, old, c=commit: jnp.where(c, new, old), next_metrics, last_metrics
-                )
-            return cur_state, last_metrics
-
-        init = (state, _zero_metrics(count))
-        after_blocks = jax.lax.fori_loop(jnp.zeros((), jnp.int32), whole_blocks_t, super_body, init)
-        return jax.lax.fori_loop(jnp.zeros((), jnp.int32), tail_steps_t, tail_body, after_blocks)
+def _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count):
+    """Run steps with the plain scan or `fori_loop` and a traced schedule."""
 
     def scan_body(carry: WorldState, offset: jax.Array) -> tuple[WorldState, dict]:
         sched = (
@@ -385,3 +367,33 @@ def run_steps(
 
     init = (state, _zero_metrics(count))
     return jax.lax.fori_loop(jnp.zeros((), jnp.int32), jnp.asarray(n_steps, jnp.int32), fori_body, init)
+
+
+def run_steps(
+    state: WorldState, genomes, chem: Chemistry, brain, config: WorldConfig, n_steps, rate_start_tick=None
+) -> tuple[WorldState, dict]:
+    """Run `n_steps` agent steps and return the final state and metrics.
+
+    A static Python int step count returns metrics stacked over
+    steps; a traced count returns the metrics of the last step. With
+    pass rates on and a Python-int `rate_start_tick`, steps group
+    into super-steps of `S = period // gcd(period, k)` steps and
+    each step forwards its residue as `static_rate_mod`, so no step
+    emits a runtime `cond` (see `_run_steps_static_int` and
+    `_run_steps_static_traced`). All other cases keep the plain
+    scan / `fori_loop` behavior of `_run_steps_fallback`.
+    """
+    count = int(state.bodies.pos.shape[0])
+    if config.use_pass_rates and isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool):
+        period = rate_cycle_period(DEFAULT_PASS_RATES)
+        ticks_per_step = int(config.physics_ticks)
+        super_steps = period // math.gcd(period, ticks_per_step)
+        rate_start = int(rate_start_tick)
+        if isinstance(n_steps, int) and not isinstance(n_steps, bool):
+            return _run_steps_static_int(
+                state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
+            )
+        return _run_steps_static_traced(
+            state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
+        )
+    return _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count)

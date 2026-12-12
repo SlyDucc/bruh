@@ -157,6 +157,67 @@ def _is_traced(cells: Cells) -> bool:
     return isinstance(cells.material, jax.core.Tracer)
 
 
+def _is_static_ticks(n_ticks, rates, base_mod) -> bool:
+    """Return whether traced ticks can use the static unrolled schedule."""
+    return isinstance(n_ticks, int) and not isinstance(n_ticks, bool) and rates is not None and base_mod is not None
+
+
+def _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base_mod):
+    """Run traced ticks with a known schedule residue, unrolled over one rate period."""
+    period = rate_cycle_period(rates)
+    sched_base_arr = start_arr if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
+
+    def tick_at(carry: Cells, tick_offset, residue: int) -> Cells:
+        return run_tick(
+            carry,
+            chem,
+            key,
+            start_arr + tick_offset,
+            passes,
+            rates,
+            rate_tick=None if rate_tick is None else sched_base_arr + tick_offset,
+            static_sched_mod=residue % period,
+        )
+
+    if n_ticks <= period:
+        for offset in range(n_ticks):
+            cells = tick_at(cells, offset, base_mod + offset)
+        return cells
+    whole_cycles, tail = divmod(n_ticks, period)
+
+    def cycle_body(carry: Cells, cycle: jax.Array) -> tuple[Cells, None]:
+        out = carry
+        for off in range(period):
+            out = tick_at(out, cycle * period + off, base_mod + off)
+        return out, None
+
+    out, _ = jax.lax.scan(cycle_body, cells, jnp.arange(whole_cycles, dtype=jnp.int32), unroll=1)
+    for off in range(tail):
+        out = tick_at(out, whole_cycles * period + off, base_mod + off)
+    return out
+
+
+def _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick):
+    """Run traced ticks with a traced count as a `jax.lax.fori_loop`."""
+
+    def body(index: jax.Array, carry: Cells) -> Cells:
+        sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + index
+        return run_tick(carry, chem, key, start_arr + index, passes, rates, rate_tick=sched)
+
+    return jax.lax.fori_loop(jnp.asarray(0, jnp.int32), jnp.asarray(n_ticks, jnp.int32), body, cells)
+
+
+def _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick):
+    """Run traced ticks with a static count as a `jax.lax.scan` with `unroll=1`."""
+
+    def scan_body(carry: Cells, offset: jax.Array) -> tuple[Cells, None]:
+        sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + offset
+        return run_tick(carry, chem, key, start_arr + offset, passes, rates, rate_tick=sched), None
+
+    out, _ = jax.lax.scan(scan_body, cells, jnp.arange(n_ticks, dtype=jnp.int32), unroll=1)
+    return out
+
+
 def run_ticks(
     cells: Cells,
     chem: Chemistry,
@@ -170,78 +231,22 @@ def run_ticks(
 ) -> Cells:
     """Run `n_ticks` physics ticks from `start_tick` and return the cells.
 
-    Eager calls loop in Python over `run_tick`, which folds each
-    tick from `start_tick`. Traced calls use a scan with
-    `unroll=1` over the tick offsets, or a `fori_loop` when
-    `n_ticks` is traced, so `jax.jit(run_ticks)` gives the same
-    cells as the eager loop. The `rates` schedule of `run_tick`
-    applies in every path.
-
-    When the cells are traced, the tick count is a Python int, rates
-    are given, and the base schedule residue is known at trace time
-    (from `static_sched_mod`, a Python-int `rate_tick`, or a
-    Python-int `start_tick` with no `rate_tick`), the ticks unroll
-    over one rate period: at most one period unrolls directly, and
-    longer runs scan over whole periods with `unroll=1` plus an
-    unrolled tail. Each tick passes its residue as
-    `static_sched_mod`, so no tick emits a `lax.cond`. All other
-    cases keep the scan / `fori_loop` / eager behavior above.
+    Eager calls loop in Python over `run_tick`. Traced calls with a
+    known schedule residue unroll over one rate period (see
+    `_run_ticks_static`), so no tick emits a `lax.cond`. Other traced
+    calls use a scan with `unroll=1`, or a `fori_loop` when `n_ticks`
+    is traced. The `rates` schedule of `run_tick` applies in every
+    path, and every path gives the same cells.
     """
     start_arr = jnp.asarray(start_tick, jnp.int32)
-    if _is_traced(cells):
-        base_mod = _static_sched_mod(static_sched_mod, rate_tick, start_tick)
-        if isinstance(n_ticks, int) and not isinstance(n_ticks, bool) and rates is not None and base_mod is not None:
-            period = rate_cycle_period(rates)
-            sched_base_arr = start_arr if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
-
-            def tick_at(carry: Cells, tick_offset, residue: int) -> Cells:
-                return run_tick(
-                    carry,
-                    chem,
-                    key,
-                    start_arr + tick_offset,
-                    passes,
-                    rates,
-                    rate_tick=None if rate_tick is None else sched_base_arr + tick_offset,
-                    static_sched_mod=residue % period,
-                )
-
-            if n_ticks <= period:
-                for offset in range(n_ticks):
-                    cells = tick_at(cells, offset, base_mod + offset)
-                return cells
-            whole_cycles, tail = divmod(n_ticks, period)
-
-            def cycle_body(carry: Cells, cycle: jax.Array) -> tuple[Cells, None]:
-                out = carry
-                for off in range(period):
-                    out = tick_at(out, cycle * period + off, base_mod + off)
-                return out, None
-
-            out, _ = jax.lax.scan(cycle_body, cells, jnp.arange(whole_cycles, dtype=jnp.int32), unroll=1)
-            for off in range(tail):
-                out = tick_at(out, whole_cycles * period + off, base_mod + off)
-            return out
-        if isinstance(n_ticks, jax.core.Tracer):
-
-            def body(index: jax.Array, carry: Cells) -> Cells:
-                sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + index
-                return run_tick(carry, chem, key, start_arr + index, passes, rates, rate_tick=sched)
-
-            return jax.lax.fori_loop(
-                jnp.asarray(0, jnp.int32),
-                jnp.asarray(n_ticks, jnp.int32),
-                body,
-                cells,
-            )
-
-        def scan_body(carry: Cells, offset: jax.Array) -> tuple[Cells, None]:
-            sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + offset
-            return run_tick(carry, chem, key, start_arr + offset, passes, rates, rate_tick=sched), None
-
-        out, _ = jax.lax.scan(scan_body, cells, jnp.arange(n_ticks, dtype=jnp.int32), unroll=1)
-        return out
-    for step_index in range(int(n_ticks)):  # type: ignore[arg-type]
-        sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + step_index
-        cells = run_tick(cells, chem, key, start_arr + step_index, passes, rates, rate_tick=sched)
-    return cells
+    if not _is_traced(cells):
+        for step_index in range(int(n_ticks)):  # type: ignore[arg-type]
+            sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + step_index
+            cells = run_tick(cells, chem, key, start_arr + step_index, passes, rates, rate_tick=sched)
+        return cells
+    base_mod = _static_sched_mod(static_sched_mod, rate_tick, start_tick)
+    if _is_static_ticks(n_ticks, rates, base_mod):
+        return _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base_mod)
+    if isinstance(n_ticks, jax.core.Tracer):
+        return _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick)
+    return _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick)
