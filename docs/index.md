@@ -1,7 +1,7 @@
 ---
 okf_version: "0.2"
-title: "Evolutionary Neural Networks knowledge bundle"
-description: "Diataxis documentation, ADRs, and specifications for Evolutionary Neural Networks."
+title: "Knowledge bundle"
+description: "Diataxis documentation, ADRs, and specifications for this project."
 status: active
 tags:
   - okf

@@ -37,14 +37,14 @@ The pack script puts the committed code in one file. The box does not need acces
 4. Copy the file to the box. Use your port, address, and commit:
 
    ```bash
-   scp -P <port> dist/enn-<commit>.tar.gz root@<address>:~
+   scp -P <port> dist/repo-<commit>.tar.gz root@<address>:~
    ```
 
 5. Log in, unpack the file, and run the setup script:
 
    ```bash
    ssh -p <port> root@<address>
-   tar xzf enn-<commit>.tar.gz && cd enn
+   tar xzf repo-<commit>.tar.gz && cd repo
    scripts/setup_remote.sh
    ```
 
@@ -60,7 +60,7 @@ The pack script puts the committed code in one file. The box does not need acces
 8. Copy the results to your computer:
 
    ```bash
-   rsync -avz -e "ssh -p <port>" root@<address>:~/enn/runs/<name> runs/
+   rsync -avz -e "ssh -p <port>" root@<address>:~/repo/runs/<name> runs/
    ```
 
 9. Destroy the box on the vast.ai **Instances** page. A stopped box continues to cost money for its disk.
@@ -76,7 +76,7 @@ ssh -p <port> -L 8090:localhost:8090 root@<address>
 `scripts/vast_batch.sh` does all the steps for a batch of runs, and destroys the box at the end.
 
 1. Commit the code that you want to run.
-2. Write a batch file with one command for each line. Each command runs in `~/enn` on the box, at the same time as the other commands. Write the outputs under `runs/`:
+2. Write a batch file with one command for each line. Each command runs in `~/repo` on the box, at the same time as the other commands. Write the outputs under `runs/`:
 
    ```text
    .venv/bin/python -m evolutionary_neural_networks.es --benchmark patch-v3 --seed 0 --out runs/<name>-s0

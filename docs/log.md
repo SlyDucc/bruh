@@ -204,3 +204,5 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Documented unsupported fall and break solids (brief 243 slice 3). The generated matter tables now list
   `unsupported` for every material. The matter guide covers rate 1 support, intact column falls, density
   checks for fluid displacement, landing re-support, and burial crush.
+- Removed the project name from the docs. The README and `AGENTS.md` now describe the project instead. The
+  remote-run folder and archive in [Run on vast.ai](how-to/run-on-vast-ai.md) are now `repo`.

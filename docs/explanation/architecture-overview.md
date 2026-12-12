@@ -1,7 +1,7 @@
 ---
 type: Explanation
 title: "Architecture overview"
-description: "Describes the main parts of Evolutionary Neural Networks and how they connect."
+description: "Describes the main parts of the project and how they connect."
 status: active
 tags:
   - architecture

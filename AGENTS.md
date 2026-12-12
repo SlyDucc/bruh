@@ -1,6 +1,7 @@
 # Agent notes
 
-Evolutionary Neural Networks: replace this line with one or two sentences about what the project does.
+Agents with neural-network brains live in a simulated 3D world of physical materials. The brains learn during each life, and evolution changes the brains over generations.
+The goal is agents that evolve a high level of intelligence.
 Read `README.md` and `docs/adr/` for the design.
 
 ## Layout

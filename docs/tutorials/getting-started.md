@@ -1,7 +1,7 @@
 ---
 type: Tutorial
 title: "Getting started"
-description: "Shows how to set up Evolutionary Neural Networks and run its tests for the first time."
+description: "Shows how to set up the project and run its tests for the first time."
 status: draft
 tags:
   - tutorial
@@ -16,7 +16,7 @@ stale_after: "2027-05-30"
 
 ## Learning goal
 
-Set up a local copy of Evolutionary Neural Networks, build it, and run the tests.
+Set up a local copy of the project, build it, and run the tests.
 
 ## Prerequisites
 
