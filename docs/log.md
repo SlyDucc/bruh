@@ -221,3 +221,6 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   Rewrote `README.md`, `docs/index.md`, and the getting-started tutorial around the 3D material world.
   Moved the 2026-11-30 handoff to `reports/` and added frontmatter and indexes for `reports/` and `audit/`.
   Added `tests/python/test_docs_okf.py` to enforce frontmatter, section indexes, and relative link integrity.
+- Added generated project references (brief 299 PR D4a, mail 300).
+  The generator writes the CLI reference and the package map from help output and module summaries.
+  A drift test compares each committed file with a fresh render.
