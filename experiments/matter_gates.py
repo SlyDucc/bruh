@@ -124,18 +124,8 @@ def _block(values) -> None:
     jax.tree_util.tree_map(lambda v: v.block_until_ready(), values)
 
 
-def run_gates(args: argparse.Namespace) -> dict:
-    """Run Gates 1 to 4 and return the strict-JSON result dictionary."""
-    chem = compile_catalog(CATALOG_DIR)
-    grid = Config(*args.grid)
-    n_windows = args.ticks // args.window_ticks
-    gate1_ticks = min(200, args.ticks)
-    started = time.perf_counter()
-    stacked = _stack_cells(grid, chem, args.seeds)
-    keys = jax.random.split(jax.random.PRNGKey(0), args.seeds)
-    timings: dict[str, float] = {}
-
-    leaves = _chem_leaves(chem)
+def _run_gate1(stacked, leaves, chem, keys, gate1_ticks):
+    """Run Gate 1 conservation over all seeds and return (conserved, elapsed seconds)."""
 
     def gate1(cells, chem_leaves, key):
         return check_move_conservation(cells, _chem_from_leaves(chem, chem_leaves), key, gate1_ticks)
@@ -143,42 +133,83 @@ def run_gates(args: argparse.Namespace) -> dict:
     t0 = time.perf_counter()
     conserved, _before, _after = jax.jit(jax.vmap(gate1, in_axes=(0, None, 0)))(stacked, leaves, keys)
     _block(conserved)
-    timings["gate1_s"] = time.perf_counter() - t0
-    gate1_pass = bool(np.asarray(conserved).all())
+    return conserved, time.perf_counter() - t0
+
+
+def _run_health_recovery(stacked, leaves, chem, keys, n_windows, window_ticks):
+    """Run the health and recovery measurements and return (report, rec, timings)."""
 
     def health(cells, chem_leaves, key):
-        return measure_health(cells, _chem_from_leaves(chem, chem_leaves), key, n_windows, args.window_ticks)
+        return measure_health(cells, _chem_from_leaves(chem, chem_leaves), key, n_windows, window_ticks)
 
     t0 = time.perf_counter()
     report = jax.jit(jax.vmap(health, in_axes=(0, None, 0)))(stacked, leaves, keys)
     _block(report)
-    timings["gate2_gate4_s"] = time.perf_counter() - t0
+    timings = {"gate2_gate4_s": time.perf_counter() - t0}
 
     def recovery(cells, chem_leaves, key):
-        return measure_recovery(cells, _chem_from_leaves(chem, chem_leaves), key, n_windows, args.window_ticks)
+        return measure_recovery(cells, _chem_from_leaves(chem, chem_leaves), key, n_windows, window_ticks)
 
     t0 = time.perf_counter()
     rec = jax.jit(jax.vmap(recovery, in_axes=(0, None, 0)))(stacked, leaves, keys)
     _block(rec)
     timings["gate3_s"] = time.perf_counter() - t0
-    timings["total_s"] = time.perf_counter() - started
+    return report, rec, timings
 
+
+def _gate1_block(conserved, seeds: int, gate1_ticks: int) -> dict:
+    """Build the Gate 1 conservation result block."""
+    return {
+        "pass": bool(np.asarray(conserved).all()),
+        "conserved_seeds": int(np.asarray(conserved).sum()),
+        "seeds": int(seeds),
+        "ticks": int(gate1_ticks),
+    }
+
+
+def _gate2_block(report, args: argparse.Namespace, n_windows: int):
+    """Build the Gate 2 activity result block and return it with the settle count."""
     activity = np.asarray(report.activity_per_window, dtype=np.float64)
     settle = min(args.settle_windows, max(0, n_windows - 1)) if n_windows > 1 else 0
     post = activity[:, settle:] if settle else activity
-    per_seed_median = [float(np.median(row)) for row in post]
     median_activity = float(np.median(post)) if post.size else 0.0
     in_band = (post >= args.activity_lo) & (post <= args.activity_hi)
     in_band_fraction = float(in_band.mean()) if post.size else 0.0
     gate2_pass = bool(
         median_activity > 0.0 and args.activity_lo <= median_activity <= args.activity_hi and in_band_fraction >= 0.5
     )
+    block = {
+        "pass": gate2_pass,
+        "median": median_activity,
+        "min": float(post.min()) if post.size else 0.0,
+        "max": float(post.max()) if post.size else 0.0,
+        "in_band_fraction": in_band_fraction,
+        "per_seed_median": [float(np.median(row)) for row in post],
+        "per_seed_min": [float(v) for v in post.min(axis=1)] if post.size else [],
+        "per_seed_max": [float(v) for v in post.max(axis=1)] if post.size else [],
+        "rule": "median in band and positive, and at least half of post-settle windows in band",
+    }
+    return block, settle
 
+
+def _gate3_block(rec) -> dict:
+    """Build the Gate 3 recovery result block."""
     ratios = _floats(rec.recovery_ratio)
     mean_ratio = float(np.mean(ratios)) if ratios else 0.0
     after_delete = [int(v) for v in np.asarray(rec.edible_after_delete).reshape(-1)]
-    gate3_pass = bool(mean_ratio >= 0.5 and all(v == 0 for v in after_delete))
+    return {
+        "pass": bool(mean_ratio >= 0.5 and all(v == 0 for v in after_delete)),
+        "mean_recovery_ratio": mean_ratio,
+        "fraction_seeds_ratio_ge_0_5": float(np.mean([r >= 0.5 for r in ratios])) if ratios else 0.0,
+        "per_seed_ratio": ratios,
+        "edible_start": [int(v) for v in np.asarray(rec.edible_start).reshape(-1)],
+        "edible_after_delete": after_delete,
+        "edible_final": [int(v) for v in np.asarray(rec.edible_final).reshape(-1)],
+    }
 
+
+def _gate4_block(report) -> dict:
+    """Build the Gate 4 cycles result block with per-cycle completion and event totals."""
     complete = cycles_complete(report.cycles)
     cycle_results = {}
     gate4_pass = True
@@ -193,54 +224,52 @@ def run_gates(args: argparse.Namespace) -> dict:
             "fraction": count / len(done) if done else 0.0,
             "pass": passed_cycle,
         }
-
     event_totals = {name: int(np.asarray(getattr(report.cycles, name)).sum()) for name in CYCLE_EVENT_FIELDS}
+    return {"pass": bool(gate4_pass), "cycles": cycle_results, "event_totals": event_totals}
 
+
+def _config_block(args: argparse.Namespace, n_windows: int, gate1_ticks: int, settle: int) -> dict:
+    """Build the run-configuration block of the gates result."""
     return {
-        "config": {
-            "seeds": int(args.seeds),
-            "ticks": int(args.ticks),
-            "window_ticks": int(args.window_ticks),
-            "n_windows": int(n_windows),
-            "grid": [int(v) for v in args.grid],
-            "activity_lo": float(args.activity_lo),
-            "activity_hi": float(args.activity_hi),
-            "settle_windows": int(settle),
-            "gate1_ticks": int(gate1_ticks),
-            "smoke": bool(args.smoke),
-            "full_adr": bool(args.full_adr),
-        },
+        "seeds": int(args.seeds),
+        "ticks": int(args.ticks),
+        "window_ticks": int(args.window_ticks),
+        "n_windows": int(n_windows),
+        "grid": [int(v) for v in args.grid],
+        "activity_lo": float(args.activity_lo),
+        "activity_hi": float(args.activity_hi),
+        "settle_windows": int(settle),
+        "gate1_ticks": int(gate1_ticks),
+        "smoke": bool(args.smoke),
+        "full_adr": bool(args.full_adr),
+    }
+
+
+def run_gates(args: argparse.Namespace) -> dict:
+    """Run Gates 1 to 4 and return the strict-JSON result dictionary."""
+    chem = compile_catalog(CATALOG_DIR)
+    grid = Config(*args.grid)
+    n_windows = args.ticks // args.window_ticks
+    gate1_ticks = min(200, args.ticks)
+    started = time.perf_counter()
+    stacked = _stack_cells(grid, chem, args.seeds)
+    keys = jax.random.split(jax.random.PRNGKey(0), args.seeds)
+    leaves = _chem_leaves(chem)
+    conserved, gate1_s = _run_gate1(stacked, leaves, chem, keys, gate1_ticks)
+    report, rec, timings = _run_health_recovery(stacked, leaves, chem, keys, n_windows, args.window_ticks)
+    timings = {"gate1_s": gate1_s, **timings, "total_s": time.perf_counter() - started}
+    gate2, settle = _gate2_block(report, args, n_windows)
+    gates = {
+        "gate1_conservation": _gate1_block(conserved, args.seeds, gate1_ticks),
+        "gate2_activity": gate2,
+        "gate3_recovery": _gate3_block(rec),
+        "gate4_cycles": _gate4_block(report),
+    }
+    return {
+        "config": _config_block(args, n_windows, gate1_ticks, settle),
         "timings_s": {k: float(v) for k, v in timings.items()},
-        "gates": {
-            "gate1_conservation": {
-                "pass": gate1_pass,
-                "conserved_seeds": int(np.asarray(conserved).sum()),
-                "seeds": int(args.seeds),
-                "ticks": int(gate1_ticks),
-            },
-            "gate2_activity": {
-                "pass": gate2_pass,
-                "median": median_activity,
-                "min": float(post.min()) if post.size else 0.0,
-                "max": float(post.max()) if post.size else 0.0,
-                "in_band_fraction": in_band_fraction,
-                "per_seed_median": per_seed_median,
-                "per_seed_min": [float(v) for v in post.min(axis=1)] if post.size else [],
-                "per_seed_max": [float(v) for v in post.max(axis=1)] if post.size else [],
-                "rule": "median in band and positive, and at least half of post-settle windows in band",
-            },
-            "gate3_recovery": {
-                "pass": gate3_pass,
-                "mean_recovery_ratio": mean_ratio,
-                "fraction_seeds_ratio_ge_0_5": float(np.mean([r >= 0.5 for r in ratios])) if ratios else 0.0,
-                "per_seed_ratio": ratios,
-                "edible_start": [int(v) for v in np.asarray(rec.edible_start).reshape(-1)],
-                "edible_after_delete": after_delete,
-                "edible_final": [int(v) for v in np.asarray(rec.edible_final).reshape(-1)],
-            },
-            "gate4_cycles": {"pass": bool(gate4_pass), "cycles": cycle_results, "event_totals": event_totals},
-        },
-        "all_pass": bool(gate1_pass and gate2_pass and gate3_pass and gate4_pass),
+        "gates": gates,
+        "all_pass": bool(all(g["pass"] for g in gates.values())),
     }
 
 

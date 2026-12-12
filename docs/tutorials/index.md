@@ -7,4 +7,4 @@ Each tutorial builds practical understanding instead of listing exhaustive optio
 
 | Tutorial | Scope | Status | Guide |
 | :--- | :--- | :--- | :--- |
-| Getting started | Set up the project and run the tests for the first time | Draft | [Getting started](getting-started.md) |
+| Getting started | Set up the project, run the physics sandbox, and run a matter evolution smoke check | Active | [Getting started](getting-started.md) |
