@@ -51,9 +51,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Build the simulation and serve it until Ctrl-C."""
-    args = parse_args(argv)
+def _apply_device(args: argparse.Namespace) -> bool:
+    """Select the JAX device for `args` and apply its env updates. False means `main` should exit 2."""
     from evolutionary_neural_networks.viewer.device import configure_jax_cache, select_viewer_device
 
     try:
@@ -62,50 +61,67 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ValueError as e:
         print(e, file=sys.stderr)
-        return 2
+        return False
     os.environ.update(env_updates)
     configure_jax_cache(os.environ)
     print(f"Device: {device} ({reason})")
-    from evolutionary_neural_networks.viewer.server import ViewerServer
+    return True
 
+
+def _build_sandbox_sim(args: argparse.Namespace):
+    """Build the sandbox simulation for `args`, importing any `--scene` before the caller starts it."""
+    from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
+
+    sim = SandboxSimulation(
+        SandboxSimConfig(
+            size_x=args.size[0],
+            size_y=args.size[1],
+            size_z=args.size[2],
+            num_agents=args.agents,
+            seed=args.seed,
+            steps_per_tick=args.steps_per_tick,
+            max_tps=args.max_tps,
+            genome_path=args.genome,
+            preset=args.preset,
+            physics_ticks=args.physics_ticks,
+            warmup=not args.no_warmup,
+        )
+    )
+    if args.scene is not None:
+        sim.import_scene_bytes(pathlib.Path(args.scene).read_bytes())
+    return sim
+
+
+def _build_matter_sim(args: argparse.Namespace):
+    """Build the plain matter simulation for `args`."""
+    from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
+
+    config = MatterSimConfig(
+        size_x=args.size[0],
+        size_y=args.size[1],
+        size_z=args.size[2],
+        num_agents=args.agents,
+        seed=args.seed,
+        steps_per_tick=args.steps_per_tick,
+        max_tps=args.max_tps,
+        genome_path=args.genome,
+    )
+    return MatterSimulation(config)
+
+
+def _build_sim(args: argparse.Namespace):
+    """Build the simulation selected by `args`, or None after printing the build error."""
     try:
-        if args.sandbox:
-            from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
-
-            sim = SandboxSimulation(
-                SandboxSimConfig(
-                    size_x=args.size[0],
-                    size_y=args.size[1],
-                    size_z=args.size[2],
-                    num_agents=args.agents,
-                    seed=args.seed,
-                    steps_per_tick=args.steps_per_tick,
-                    max_tps=args.max_tps,
-                    genome_path=args.genome,
-                    preset=args.preset,
-                    physics_ticks=args.physics_ticks,
-                    warmup=not args.no_warmup,
-                )
-            )
-            if args.scene is not None:
-                sim.import_scene_bytes(pathlib.Path(args.scene).read_bytes())
-        else:
-            from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
-
-            config = MatterSimConfig(
-                size_x=args.size[0],
-                size_y=args.size[1],
-                size_z=args.size[2],
-                num_agents=args.agents,
-                seed=args.seed,
-                steps_per_tick=args.steps_per_tick,
-                max_tps=args.max_tps,
-                genome_path=args.genome,
-            )
-            sim = MatterSimulation(config)
+        return _build_sandbox_sim(args) if args.sandbox else _build_matter_sim(args)
     except (OSError, ValueError, AssertionError) as e:
         print(e, file=sys.stderr)
-        return 2
+        return None
+
+
+def _serve(args: argparse.Namespace, sim) -> int:
+    """Serve `sim` until Ctrl-C, starting paused when `--start-paused` or `--sandbox` asks for it."""
+    from evolutionary_neural_networks.viewer.server import ViewerServer
+
     server = ViewerServer((args.host, args.port), sim, page="matter_viewer.html")
     print(f"Viewer on http://{args.host}:{args.port}  (first step compiles; the page shows the status)")
     if args.start_paused or args.sandbox:
@@ -119,6 +135,17 @@ def main(argv: list[str] | None = None) -> int:
         server.server_close()
         sim.stop(timeout=5)
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Build the simulation and serve it until Ctrl-C."""
+    args = parse_args(argv)
+    if not _apply_device(args):
+        return 2
+    sim = _build_sim(args)
+    if sim is None:
+        return 2
+    return _serve(args, sim)
 
 
 if __name__ == "__main__":
