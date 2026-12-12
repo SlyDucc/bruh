@@ -135,23 +135,24 @@ def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistr
     """Top row, side walls, powder grounding, bit 31 at Y=32, and the Y=34 fallback."""
     _reference()
 
-    # Top row: an interior top cell is not grounded by the shell. A lone
-    # span-1 glass at the top breaks to sand, while a wood cantilever at
-    # the top row holds for three cells and breaks at the fourth.
+    # Top row: the reference exempts every border cell (its unsupported
+    # check runs on the [1:-1, 1:-1, 1:-1] interior only), so top-row
+    # cells never break whatever their support. Bit-exactness with the
+    # reference is the contract here (276 invariant 1); the bitpacked
+    # shell mask must likewise keep border columns grounded.
     cells = _run_both(chem, _cells_with(chem, (12, 16, 12), {(5, 15, 5): "glass"}), 1, "top glass")
-    assert _mat(cells, chem, (5, 15, 5)) == "sand"
+    assert _mat(cells, chem, (5, 15, 5)) == "glass"
     placements = {(3, y, 4): "wood" for y in range(1, 16)}
     for x in (4, 5, 6, 7):
         placements[(x, 15, 4)] = "wood"
     cells = _run_both(chem, _cells_with(chem, (12, 16, 12), placements), 1, "top cantilever")
-    for x in (4, 5, 6):
+    for x in (4, 5, 6, 7):
         assert _mat(cells, chem, (x, 15, 4)) == "wood", x
-    assert _mat(cells, chem, (7, 15, 4)) == "ash"
 
     # Side walls are grounded at every height: glass one cell in from a
     # grounded wood wall column holds its span-1 support at the top row,
-    # on both the x=0 and z=0 walls, while glass with no solid path to a
-    # wall breaks.
+    # on both the x=0 and z=0 walls. Distant top-row glass also holds,
+    # per the border exemption above.
     placements = {(0, y, 5): "wood" for y in range(16)}
     placements.update({(5, y, 0): "wood" for y in range(16)})
     placements[(1, 15, 5)] = "glass"
@@ -160,7 +161,7 @@ def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistr
     cells = _run_both(chem, _cells_with(chem, (12, 16, 12), placements), 1, "side walls")
     assert _mat(cells, chem, (1, 15, 5)) == "glass"
     assert _mat(cells, chem, (5, 15, 1)) == "glass"
-    assert _mat(cells, chem, (3, 15, 5)) == "sand"
+    assert _mat(cells, chem, (3, 15, 5)) == "glass"
 
     # Powder grounds only the solid directly above it: glass above clay
     # holds, while glass beside the powder, hanging below it, or above a
@@ -172,18 +173,18 @@ def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistr
     assert _mat(cells, chem, (5, 6, 5)) == "sand"
     assert _mat(cells, chem, (6, 3, 5)) == "sand"
 
-    # Y=32 uses bit 31: a wood pillar to the top row carries a three-cell
-    # cantilever at y=31 and breaks the fourth, and unsupported top glass
-    # still breaks (no shift overflow grounds it).
+    # Y=32 uses bit 31: a wood pillar to the top row carries the
+    # cantilever at y=31, and top glass holds by the border exemption
+    # (no shift overflow grounds it spuriously either — the _run_both
+    # bit-exact asserts above pin this against the reference).
     placements = {(3, y, 4): "wood" for y in range(1, 32)}
     for x in (4, 5, 6, 7):
         placements[(x, 31, 4)] = "wood"
     placements[(8, 31, 8)] = "glass"
     cells = _run_both(chem, _cells_with(chem, (12, 32, 12), placements), 1, "Y=32 bit 31")
-    for x in (4, 5, 6):
+    for x in (4, 5, 6, 7):
         assert _mat(cells, chem, (x, 31, 4)) == "wood", x
-    assert _mat(cells, chem, (7, 31, 4)) == "ash"
-    assert _mat(cells, chem, (8, 31, 8)) == "sand"
+    assert _mat(cells, chem, (8, 31, 8)) == "glass"
 
     # Y=34 falls back to the reference implementation and matches it.
     rng = np.random.default_rng(7)

@@ -371,7 +371,7 @@ def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingB
 
 
 def test_vmapped_cond_preserved_with_unbatched_rate_tick(chem: Chemistry, brain: GrowingBrain) -> None:
-    """Rate gating lowers to cond under vmap only with an unbatched rate_start_tick."""
+    """Brief 276 static schedule: no cond under vmap, with or without rate_start_tick."""
     state0 = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
     stacked_s = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), state0)
     genome = _small_genome(brain)
@@ -379,7 +379,7 @@ def test_vmapped_cond_preserved_with_unbatched_rate_tick(chem: Chemistry, brain:
     with_rate = jax.make_jaxpr(
         lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4, rate_start_tick=0))(s, g)
     )(stacked_s, stacked_g)
-    assert "cond" in _jaxpr_primitives(with_rate.jaxpr, set())
+    assert "cond" not in _jaxpr_primitives(with_rate.jaxpr, set())
     without_rate = jax.make_jaxpr(lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4))(s, g))(
         stacked_s, stacked_g
     )
