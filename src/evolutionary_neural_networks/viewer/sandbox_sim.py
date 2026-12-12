@@ -17,6 +17,7 @@ or first step with living agents (the zero-brain fast path).
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import math
@@ -263,6 +264,9 @@ class SandboxSimulation:
         self._pass_rates: tuple[int, ...] = (1,) * len(_FALLBACK_PASS_NAMES)
         self._preset: str | None = None
         self._phys_fns: dict = {}
+        self._agent_fns: tuple | None = None
+        self._brain_fns: dict = {}
+        self._edits_waiting = 0
         self._compiled = False
 
         if config.preset is not None:
@@ -419,7 +423,7 @@ class SandboxSimulation:
             raise ValueError("edit must be an object")
         from evolutionary_neural_networks.matter.sandbox import apply_edit
 
-        with self._step_lock:
+        with self._edit_lock():
             new_cells = apply_edit(self._cells, edit, self._chem)
             self._undo.append(self._cells)
             self._redo.clear()
@@ -430,8 +434,30 @@ class SandboxSimulation:
             self._wake.notify_all()
             return self._status_locked()
 
+    @contextlib.contextmanager
+    def _edit_lock(self):
+        """Hold the step lock for a page edit; the loop yields to waiting edits between steps."""
+        with self._lock:
+            self._edits_waiting += 1
+        try:
+            self._step_lock.acquire()
+        finally:
+            with self._wake:
+                self._edits_waiting -= 1
+                self._wake.notify_all()
+        try:
+            yield
+        finally:
+            self._step_lock.release()
+
+    def _yield_to_edits(self) -> None:
+        """Let page edits that wait for the step lock go first, so a running world stays editable."""
+        with self._wake:
+            while self._edits_waiting and not self._stop:
+                self._wake.wait(0.05)
+
     def _control_mutation(self, cmd: dict, action: str) -> dict:
-        with self._step_lock:
+        with self._edit_lock():
             if action == "undo":
                 if not self._undo:
                     raise ValueError("nothing to undo")
@@ -538,6 +564,15 @@ class SandboxSimulation:
             entry = (brain, params, self._new_carry(brain))
             self._brains[slot] = entry
         return entry
+
+    def _brain_apply(self, slot: int, brain):
+        """Return a jitted `brain.apply`, shared by every brain of the same kind; eager apply is slow."""
+        key = (self._kinds[slot] or "random", type(brain))
+        fn = self._brain_fns.get(key)
+        if fn is None:
+            fn = jax.jit(brain.apply)
+            self._brain_fns[key] = fn
+        return fn
 
     def _apply_spawn(self, cmd: dict) -> None:
         kind = cmd.get("kind")
@@ -707,11 +742,29 @@ class SandboxSimulation:
             self._phys_fns[cache_key] = fn
         return fn(cells, key, jnp.asarray(int(tick), jnp.int32))
 
+    def _agent_jits(self) -> tuple:
+        """Jit sense, actions, and body effects once; unjitted, `apply_actions` recompiles its loop every step."""
+        if self._agent_fns is None:
+            chem, cfg = self._chem, self._body_cfg
+
+            def effects(bodies_1, cells_2, energy_before, health_before, expected_cost):
+                bodies_2, crush_dmg = resolve_burial(bodies_1, cells_2, chem, cfg)
+                return apply_body_effects(
+                    bodies_2, cells_2, chem, cfg, energy_before, health_before, expected_cost, crush_dmg
+                )
+
+            self._agent_fns = (
+                jax.jit(lambda c, b: sense_all(c, b, chem, cfg)),
+                jax.jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k)),
+                jax.jit(effects),
+            )
+        return self._agent_fns
+
     def _agent_step_locked(self) -> dict:
         """One agent step (sense, brains, actions, physics, body effects). Step lock held."""
-        cfg = self._body_cfg
         alive = np.asarray(self._bodies.alive, dtype=bool)
-        spatial, scalar, aim = sense_all(self._cells, self._bodies, self._chem, cfg)
+        sense_fn, act_fn, effects_fn = self._agent_jits()
+        spatial, scalar, aim = sense_fn(self._cells, self._bodies)
         logits = [jnp.zeros((13,), jnp.float32) for _ in range(self._capacity)]
         for slot in range(self._capacity):
             if not alive[slot]:
@@ -724,7 +777,7 @@ class SandboxSimulation:
                 reward_delta=self._last_reward[slot],
                 born=jnp.bool_(False),
             )
-            action, new_carry = brain.apply(params, carry, obs)
+            action, new_carry = self._brain_apply(slot, brain)(params, carry, obs)
             logits[slot] = jnp.asarray(action.logits, dtype=jnp.float32)
             self._brains[slot] = (brain, params, new_carry)
         stacked = jnp.stack(logits) if logits else jnp.zeros((0, 13), jnp.float32)
@@ -732,12 +785,9 @@ class SandboxSimulation:
         next_key, act_key, phys_key = jax.random.split(self._rng_key, 3)
         energy_before = self._bodies.energy
         health_before = self._bodies.health
-        cells_1, bodies_1, expected_cost = apply_actions(self._cells, self._bodies, stacked, self._chem, cfg, act_key)
+        cells_1, bodies_1, expected_cost = act_fn(self._cells, self._bodies, stacked, act_key)
         cells_2 = self._run_physics_cells(cells_1, phys_key, self._tick, self._physics_ticks)
-        bodies_2, crush_dmg = resolve_burial(bodies_1, cells_2, self._chem, cfg)
-        bodies_3, reward_delta = apply_body_effects(
-            bodies_2, cells_2, self._chem, cfg, energy_before, health_before, expected_cost, crush_dmg
-        )
+        bodies_3, reward_delta = effects_fn(bodies_1, cells_2, energy_before, health_before, expected_cost)
         raw_eat = jnp.maximum(bodies_3.energy - energy_before + expected_cost, jnp.float32(0.0))
         food_eaten = jnp.where(bodies_3.health < health_before, jnp.float32(0.0), raw_eat)
         self._cells = cells_2
@@ -857,6 +907,7 @@ class SandboxSimulation:
                     self._physics_once(ticks)
                 else:
                     for _ in range(steps):
+                        self._yield_to_edits()
                         self.step_once()
                         with self._lock:
                             if self._control_gen != gen or self._stop:
