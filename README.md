@@ -1,6 +1,7 @@
-# Evolutionary Neural Networks
+# Overview
 
-Replace this paragraph with a short description of the project.
+Agents with neural-network brains live in a simulated 3D world of physical materials. The brains learn during each life, and evolution changes the brains over generations.
+The goal is agents that evolve a high level of intelligence.
 
 ## Documentation
 

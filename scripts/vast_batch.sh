@@ -5,7 +5,7 @@
 #                              [--ledger .mailbox/BUDGET.md] [--with PATH]... [--dry-run]
 #
 # BATCH_FILE: one shell command per line (blank lines and lines starting with # are skipped). Each command runs
-# in ~/enn on the box, in its own tmux session, at the same time as the others. Each gets
+# in ~/repo on the box, in its own tmux session, at the same time as the others. Each gets
 # XLA_PYTHON_CLIENT_MEM_FRACTION = 0.9 / (number of commands). Write outputs under runs/.
 #
 # --with PATH adds a file or folder (for example a run folder to score, or an untracked script) to the upload.
@@ -165,11 +165,11 @@ done
 echo "box ready at $host:$port"
 
 scp -P "$port" -o StrictHostKeyChecking=accept-new "$tarball" "root@$host:~/"
-remote "tar xzf ~/$(basename "$tarball") && cd ~/enn && scripts/setup_remote.sh" | tail -3
+remote "tar xzf ~/$(basename "$tarball") && cd ~/repo && scripts/setup_remote.sh" | tail -3
 
 for i in "${!cmds[@]}"; do
     q=$(printf '%q' "${cmds[$i]}")
-    remote "cd ~/enn && mkdir -p runs && tmux new -d -s j$i \"export XLA_PYTHON_CLIENT_MEM_FRACTION=$mem; \
+    remote "cd ~/repo && mkdir -p runs && tmux new -d -s j$i \"export XLA_PYTHON_CLIENT_MEM_FRACTION=$mem; \
         bash -c $q > runs/$tag-j$i.log 2>&1; echo EXIT \\\$? >> runs/$tag-j$i.log; touch runs/.$tag-done-j$i\""
 done
 echo "started $n commands; polling every ${poll}s, stopping at ${max_hours} h"
@@ -177,8 +177,8 @@ echo "started $n commands; polling every ${poll}s, stopping at ${max_hours} h"
 deadline=$((start + $(python3 -c "print(int($max_hours * 3600))")))
 while true; do
     sleep "$poll"
-    rsync -az -e "ssh ${ssh_opts[*]}" "root@$host:~/enn/runs/" runs/ || echo "rsync failed, will retry"
-    done_n=$(remote "ls ~/enn/runs/.$tag-done-j* 2>/dev/null | wc -l" || echo 0)
+    rsync -az -e "ssh ${ssh_opts[*]}" "root@$host:~/repo/runs/" runs/ || echo "rsync failed, will retry"
+    done_n=$(remote "ls ~/repo/runs/.$tag-done-j* 2>/dev/null | wc -l" || echo 0)
     echo "$(date +%H:%M) done $done_n/$n"
     [[ "$done_n" -ge "$n" ]] && break
     if [[ $(date +%s) -ge $deadline ]]; then
@@ -186,6 +186,6 @@ while true; do
         break
     fi
 done
-rsync -az -e "ssh ${ssh_opts[*]}" "root@$host:~/enn/runs/" runs/ || true
+rsync -az -e "ssh ${ssh_opts[*]}" "root@$host:~/repo/runs/" runs/ || true
 grep -H "^EXIT" runs/$tag-j*.log 2>/dev/null || true
 echo "results are in runs/"
