@@ -67,15 +67,8 @@
     "tests/python/matter/test_sandbox_presets.py": 455,
     "tests/python/matter/test_senses.py": 694,
     "tests/python/matter/test_support.py": 569,
-    "tests/python/test_comm_stage.py": 745,
-    "tests/python/test_dashboard.py": 866,
-    "tests/python/test_edits.py": 1252,
-    "tests/python/test_es.py": 537,
     "tests/python/test_growing.py": 2577,
-    "tests/python/test_hebbian.py": 405,
-    "tests/python/test_replay.py": 497,
-    "tests/python/test_sandbox_server.py": 494,
-    "tests/python/test_world.py": 655
+    "tests/python/test_sandbox_server.py": 494
   },
   "functions": {
     "experiments/ablate_culture.py::main": 75,
@@ -213,11 +206,6 @@
     "tests/python/matter/test_senses.py::_reference_los_tables": 88,
     "tests/python/matter/test_senses.py::_reference_sense_all": 63,
     "tests/python/matter/test_stage_checkpoints.py::test_all_stage_scripts_judge_best_and_never_overwrite_with_worse_final": 86,
-    "tests/python/test_brains_io.py::test_matter_learning_off_invariant_to_reward": 66,
-    "tests/python/test_comm_stage.py::test_comm_world_information_asymmetry_all_rotations": 62,
-    "tests/python/test_dashboard.py::test_dashboard_visual_tokens": 91,
-    "tests/python/test_dashboard.py::test_es_start_stop_resume": 66,
-    "tests/python/test_edits.py::branch_server": 63,
     "tests/python/test_growing.py::test_adr4_predictive_coding_loop_alignment_and_knockout": 149,
     "tests/python/test_growing.py::test_adr5_step1_social_io_shapes_mutation_and_message_delivery": 84,
     "tests/python/test_growing.py::test_adr5_step4_es_crossover_cli_and_zero_rate_parity": 64,
@@ -232,8 +220,6 @@
     "tests/python/test_growing.py::test_learning_off_disables_hormones_and_reward_dependence": 132,
     "tests/python/test_growing.py::test_observational_plastic_retina_imitation": 69,
     "tests/python/test_matter_3d_runtime.py::test_voxel_packing_matches_reference_and_uses_snapshot_overlay_range": 89,
-    "tests/python/test_replay.py::test_recording_matches_real_run_config_bench_score": 61,
-    "tests/python/test_replay.py::test_replay_jobs_one_at_a_time_and_http_routes": 113,
     "tests/python/test_sandbox_server.py::test_sandbox_http_api_roundtrip": 137,
     "tests/python/test_sandbox_web.py::test_sandbox_web_structure_line_limits_safety_and_3d_only": 106
   },
@@ -243,8 +229,6 @@
     "max_func_lines": 60
   },
   "missing_headers": [
-    "src/evolutionary_neural_networks/es/__init__.py",
-    "tests/python/test_smoke.py",
-    "tests/python/test_viewer.py"
+    "src/evolutionary_neural_networks/es/__init__.py"
   ]
 }
