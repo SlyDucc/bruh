@@ -1,0 +1,219 @@
+"""Contract tests for the bit-packed support pass (brief 276, section 1.2).
+
+The current int16 plus associative-scan implementation must be
+preserved as `_support_pass_reference` in the support module. The
+bit-packed `support_pass` (for grids with `size_y <= 32`) must match
+that reference bit for bit on every `Cells` field, must ground the
+top row only through real support (side walls and powder included),
+must handle bit 31 at `Y = 32` without overflow, must fall back to
+the reference at `Y = 34`, and must trace without any scan or while
+primitive at `Y <= 32`.
+"""
+
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.passes.support import support_pass
+
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
+
+
+@pytest.fixture(scope="module")
+def chem() -> Chemistry:
+    """Return the compiled shipped catalog."""
+    return compile_catalog(CATALOG_DIR)
+
+
+def _reference():
+    """Return the preserved reference support pass from the support module."""
+    from evolutionary_neural_networks.matter.passes.support import _support_pass_reference
+
+    return _support_pass_reference
+
+
+def _raw(arr) -> np.ndarray:
+    """Return raw integer bits for one leaf, so bf16 and float32 compare exactly."""
+    leaf = jnp.asarray(arr)
+    if leaf.dtype == jnp.bfloat16:
+        return np.asarray(leaf.view(jnp.uint16))
+    if leaf.dtype == jnp.float32:
+        return np.asarray(leaf.view(jnp.uint32))
+    return np.asarray(leaf)
+
+
+def _assert_cells_bit_exact(first: Cells, second: Cells, label: str) -> None:
+    """Assert two cells match bit for bit on all eight fields."""
+    for field in FIELDS:
+        first_raw = _raw(getattr(first, field))
+        second_raw = _raw(getattr(second, field))
+        assert first_raw.shape == second_raw.shape, f"{label}: {field} shape {first_raw.shape} != {second_raw.shape}"
+        np.testing.assert_array_equal(first_raw, second_raw, err_msg=f"{label}: field {field}")
+
+
+def _random_cells(chem: Chemistry, shape: tuple[int, int, int], rng: np.random.Generator) -> Cells:
+    """Return a grid filled with every catalog material and random payloads."""
+    cells = initial_cells(Config(*shape), chem)
+    count = len(chem.names)
+    material = rng.integers(0, count, size=shape).astype(np.uint8)
+    # Plant every material id at least once in the interior, so every
+    # catalog span (0, 1, 2, 3, 100) occurs in every random grid.
+    interior_coords = [
+        (x, y, z) for x in range(1, shape[0] - 1) for y in range(1, shape[1] - 1) for z in range(1, shape[2] - 1)
+    ]
+    picks = rng.permutation(len(interior_coords))[:count]
+    for material_id, pick in enumerate(picks):
+        material[interior_coords[int(pick)]] = material_id
+    half = (shape[0] // 2, shape[1] // 2, shape[2] // 2)
+    return cells.replace(
+        material=jnp.asarray(material, jnp.uint8),
+        temp=jnp.asarray(rng.choice(np.array([0.0, 20.0, 50.0, 100.0], dtype=np.float32), size=shape), jnp.bfloat16),
+        charge=jnp.asarray(rng.integers(-5, 6, size=shape), jnp.int8),
+        burn=jnp.asarray(rng.integers(0, 4, size=shape), jnp.uint8),
+        age=jnp.asarray(rng.integers(0, 10, size=shape), jnp.uint8),
+        light=jnp.asarray(rng.random(shape, dtype=np.float32) * 10.0, jnp.bfloat16),
+        odor=jnp.asarray(rng.random(half, dtype=np.float32) * 10.0, jnp.bfloat16),
+        sound=jnp.asarray(rng.random(half, dtype=np.float32) * 10.0, jnp.bfloat16),
+    )
+
+
+def _cells_with(chem: Chemistry, shape: tuple[int, int, int], placements: dict) -> Cells:
+    """Return initial cells of `shape` with named materials placed at coordinates."""
+    cells = initial_cells(Config(*shape), chem)
+    material = np.array(cells.material)
+    for coord, name in placements.items():
+        material[coord] = chem.names.index(name)
+    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
+    return cells.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+
+
+def _mat(cells: Cells, chem: Chemistry, coord) -> str:
+    """Return the material name at one cell."""
+    return chem.names[int(cells.material[coord])]
+
+
+def _run_both(chem: Chemistry, cells: Cells, passes: int, label: str) -> Cells:
+    """Run `passes` new and reference passes, asserting equality after each, and return the new cells."""
+    reference = _reference()
+    new_fn = jax.jit(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))
+    ref_fn = jax.jit(lambda c: reference(c, chem, jax.random.PRNGKey(0), 0))
+    new_cells, ref_cells = cells, cells
+    for step in range(passes):
+        new_cells = new_fn(new_cells)
+        ref_cells = ref_fn(ref_cells)
+        _assert_cells_bit_exact(new_cells, ref_cells, f"{label} pass {step + 1}")
+    return new_cells
+
+
+def test_bitpacked_matches_reference_random_grids_all_spans(chem: Chemistry) -> None:
+    """Random all-material grids at Y in (8, 16, 24, 32) match the reference for 3 passes each."""
+    reference = _reference()
+    assert {0, 1, 2, 3, 100} <= {int(v) for v in np.asarray(chem.span)}, "catalog spans changed; update this test"
+    for size_y in (8, 16, 24, 32):
+        shape = (12, size_y, 12)
+        new_fn = jax.jit(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))
+        ref_fn = jax.jit(lambda c: reference(c, chem, jax.random.PRNGKey(0), 0))
+        for seed in range(10):
+            rng = np.random.default_rng(1000 * size_y + seed)
+            new_cells = _random_cells(chem, shape, rng)
+            ref_cells = new_cells
+            # Every catalog material occurs at least once in the starting grid.
+            assert {int(v) for v in np.asarray(new_cells.material).ravel()} == set(range(len(chem.names)))
+            for step in range(3):
+                new_cells = new_fn(new_cells)
+                ref_cells = ref_fn(ref_cells)
+                _assert_cells_bit_exact(new_cells, ref_cells, f"Y={size_y} seed={seed} pass={step + 1}")
+
+
+def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistry) -> None:
+    """Top row, side walls, powder grounding, bit 31 at Y=32, and the Y=34 fallback."""
+    _reference()
+
+    # Top row: an interior top cell is not grounded by the shell. A lone
+    # span-1 glass at the top breaks to sand, while a wood cantilever at
+    # the top row holds for three cells and breaks at the fourth.
+    cells = _run_both(chem, _cells_with(chem, (12, 16, 12), {(5, 15, 5): "glass"}), 1, "top glass")
+    assert _mat(cells, chem, (5, 15, 5)) == "sand"
+    placements = {(3, y, 4): "wood" for y in range(1, 16)}
+    for x in (4, 5, 6, 7):
+        placements[(x, 15, 4)] = "wood"
+    cells = _run_both(chem, _cells_with(chem, (12, 16, 12), placements), 1, "top cantilever")
+    for x in (4, 5, 6):
+        assert _mat(cells, chem, (x, 15, 4)) == "wood", x
+    assert _mat(cells, chem, (7, 15, 4)) == "ash"
+
+    # Side walls are grounded at every height: glass one cell in from a
+    # grounded wood wall column holds its span-1 support at the top row,
+    # on both the x=0 and z=0 walls, while glass with no solid path to a
+    # wall breaks.
+    placements = {(0, y, 5): "wood" for y in range(16)}
+    placements.update({(5, y, 0): "wood" for y in range(16)})
+    placements[(1, 15, 5)] = "glass"
+    placements[(5, 15, 1)] = "glass"
+    placements[(3, 15, 5)] = "glass"
+    cells = _run_both(chem, _cells_with(chem, (12, 16, 12), placements), 1, "side walls")
+    assert _mat(cells, chem, (1, 15, 5)) == "glass"
+    assert _mat(cells, chem, (5, 15, 1)) == "glass"
+    assert _mat(cells, chem, (3, 15, 5)) == "sand"
+
+    # Powder grounds only the solid directly above it: glass above clay
+    # holds, while glass beside the powder, hanging below it, or above a
+    # one-cell air gap breaks to sand.
+    placements = {(5, 3, 5): "clay", (5, 2, 5): "glass", (5, 4, 5): "glass", (5, 6, 5): "glass", (6, 3, 5): "glass"}
+    cells = _run_both(chem, _cells_with(chem, (12, 16, 12), placements), 1, "powder grounding")
+    assert _mat(cells, chem, (5, 4, 5)) == "glass"
+    assert _mat(cells, chem, (5, 2, 5)) == "sand"
+    assert _mat(cells, chem, (5, 6, 5)) == "sand"
+    assert _mat(cells, chem, (6, 3, 5)) == "sand"
+
+    # Y=32 uses bit 31: a wood pillar to the top row carries a three-cell
+    # cantilever at y=31 and breaks the fourth, and unsupported top glass
+    # still breaks (no shift overflow grounds it).
+    placements = {(3, y, 4): "wood" for y in range(1, 32)}
+    for x in (4, 5, 6, 7):
+        placements[(x, 31, 4)] = "wood"
+    placements[(8, 31, 8)] = "glass"
+    cells = _run_both(chem, _cells_with(chem, (12, 32, 12), placements), 1, "Y=32 bit 31")
+    for x in (4, 5, 6):
+        assert _mat(cells, chem, (x, 31, 4)) == "wood", x
+    assert _mat(cells, chem, (7, 31, 4)) == "ash"
+    assert _mat(cells, chem, (8, 31, 8)) == "sand"
+
+    # Y=34 falls back to the reference implementation and matches it.
+    rng = np.random.default_rng(7)
+    cells = _random_cells(chem, (12, 34, 12), rng)
+    _run_both(chem, cells, 2, "Y=34 fallback")
+
+
+def _count_primitives(jaxpr, counts: dict) -> dict:
+    """Count every primitive in a jaxpr, recursing into nested sub-jaxprs."""
+    for eqn in jaxpr.eqns:
+        counts[eqn.primitive.name] = counts.get(eqn.primitive.name, 0) + 1
+        stack = list(eqn.params.values())
+        while stack:
+            value = stack.pop()
+            if hasattr(value, "eqns"):
+                _count_primitives(value, counts)
+            elif isinstance(value, dict):
+                stack.extend(value.values())
+            elif isinstance(value, (list, tuple)):
+                stack.extend(value)
+    return counts
+
+
+def test_bitpacked_support_has_zero_associative_scan_in_jaxpr(chem: Chemistry) -> None:
+    """The bit-packed support pass traces with zero scan and while primitives at Y <= 32."""
+    for size_y in (16, 32):
+        cells = initial_cells(Config(12, size_y, 12), chem)
+        traced = jax.make_jaxpr(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))(cells)
+        counts = _count_primitives(traced.jaxpr, {})
+        assert counts.get("scan", 0) == 0, f"Y={size_y}: {counts.get('scan', 0)} scan primitives in support_pass jaxpr"
+        assert counts.get("while", 0) == 0, (
+            f"Y={size_y}: {counts.get('while', 0)} while primitives in support_pass jaxpr"
+        )
