@@ -16,13 +16,13 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 246 files in 22 folders.
+This file lists 247 files in 22 folders.
 
 ## Summary
 
 | Folder | Files |
 | :--- | ---: |
-| `experiments` | 27 |
+| `experiments` | 19 |
 | `scripts` | 7 |
 | `src/evolutionary_neural_networks` | 3 |
 | `src/evolutionary_neural_networks/bench` | 6 |
@@ -43,23 +43,16 @@ This file lists 246 files in 22 folders.
 | `src/evolutionary_neural_networks/web/replay/editor` | 7 |
 | `src/evolutionary_neural_networks/world` | 6 |
 | `tests/python` | 46 |
-| `tests/python/matter` | 21 |
+| `tests/python/matter` | 30 |
 
 ## `experiments`
 
 | File | Summary |
 | :--- | :--- |
-| `ablate_culture.py` | ADR 0005 Step 5: 2-generation cultural transmission and cross-fostering proof test (`culture-v1`). |
-| `ablate_pc.py` | ADR 0004 measurement and causal ablation suite for predictive-coding `GrowingBrain` checkpoints. |
-| `ablate_phasic_stdp.py` | Causal ablation, polarity split, and 4-quadrant audit for phasic-hormone + STDP `GrowingBrain` checkpoints. |
-| `ablate_plasticity.py` | Dissects what drives the learning-on vs learning-off gap in evolved Hebbian genomes. |
-| `ablate_provision.py` | Behavioral, causal, and open-world costly-reproduction audit for `provision-v1` (cap + carry + death penalty). |
+| `_ablate_social_eval.py` | Trace recording and social ablation evaluation for `ablate_social.py`. |
 | `ablate_social.py` | Social complexity metrics and message ablations for ADR 0005 (`coop-v1`, `pred-v1`). |
 | `audit_fix_reval.py` | Re-evaluate committed stage best genomes under the audit-fix code (mail 223 slice 6). |
 | `check_static_solver.py` | Score the 8 best genomes of a genome file on food-v1 with the full arena (no patch 0004 switches). |
-| `diagnose_arena_cue.py` | Real-arena diagnostics for why HebbianBrain fails on cue-v1/cue-mild-v1/cue-rand-v1 (ADR 0003, mail 018). |
-| `diagnose_one_bite.py` | Diagnoses why HebbianBrain + ES fails to learn cue associations (ADR 0003, mail 018). |
-| `diagnose_stage4.py` | Diagnose why Stage 4 evolution never places bricks (brief 186, Step 1). |
 | `hunt_reference.py` | Reference gate for the hunt and nut arenas (ADR 0011). |
 | `limited_vision_reval.py` | Zero-shot re-evaluation of Stage 1-3 genomes under limited vision (brief 194). |
 | `matter_building_gate.py` | Run the ADR 0012 Slice 9b building gate (water-retention dam). |
@@ -75,7 +68,6 @@ This file lists 246 files in 22 folders.
 | `matter_scripted_gates.py` | Run the ADR 0012 Slice 8 scripted-agent gates (Reachable, Depth, Adaptation). |
 | `matter_step_up_gate.py` | Run the Stage 4 step-up gate-first check (brief 199, mail 201). |
 | `matter_sweep.py` | Sweep catalog parameters for ADR 0012 Gates 2 to 4, one compile. |
-| `test_plasticity_dropin.py` | Specialized unseen drop-in plasticity proof test (mid-life reversal worlds). |
 
 ## `scripts`
 
@@ -379,12 +371,20 @@ This file lists 246 files in 22 folders.
 
 | File | Summary |
 | :--- | :--- |
+| `_bodies_helpers.py` | Shared builders for the rigid-body and action test modules. |
+| `_cells_move_helpers.py` | Shared builders for the cells and move-pass test modules. |
+| `_heat_fire_helpers.py` | Shared builders for the heat and fire test modules. |
+| `_senses_helpers.py` | Shared builders and frozen reference helpers for the senses test modules. |
 | `test_bodies_actions.py` | Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7). |
+| `test_bodies_actions_interact.py` | Tests for body interact actions: eat, dig, push, pickup, and place. |
+| `test_bodies_actions_race.py` | Tests for contested body actions, inventory stacks, and the perf3 golden. |
 | `test_catalog.py` | Tests for the shipped matter catalog (ADR 0012, slice 1). |
 | `test_cells_move.py` | Tests for cells, the move pass, and the step runner (ADR 0012, slice 2). |
+| `test_cells_move_fields.py` | Tests for move-pass field conservation, golden parity, and wrap edges. |
 | `test_flammable_catalog.py` | Tests for flammable wood, plant, and fruit in the shipped catalog (mail 137). |
 | `test_health.py` | Tests for the health metrics and cycle detectors (ADR 0012, slice 6b). |
 | `test_heat_fire.py` | Tests for the heat and fire passes (ADR 0012, slice 4). |
+| `test_heat_fire_burn.py` | Tests for fire burning, ignition, and water evaporation. |
 | `test_import_layers.py` | Import-layer test for the matter package (ADR 0012, section 9). |
 | `test_life_fields.py` | Tests for the life, charge, and fields passes (ADR 0012, slice 5). |
 | `test_react.py` | Tests for the react pass (ADR 0012, slice 3). |
@@ -395,6 +395,7 @@ This file lists 246 files in 22 folders.
 | `test_schema.py` | Schema validation and conversion tests for the matter catalog. |
 | `test_scripted.py` | Tests for the scripted baseline agents (ADR 0012, slice 8). |
 | `test_senses.py` | Tests for the compact facing patch encoder (ADR 0012, slice 7). |
+| `test_senses_limited_vision.py` | Tests for limited vision occlusion, line of sight, and turning reveal. |
 | `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule (brief 221, slice 5). |
 | `test_support.py` | Tests for the support pass (ADR 0012, slice 9a): spans, breaks, and intact solids. |
 | `test_wire.py` | Tests for the wired default passes (ADR 0012, slice 6). |

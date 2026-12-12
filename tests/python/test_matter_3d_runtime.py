@@ -22,9 +22,7 @@ def run_node(source: str) -> None:
     assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
 
 
-def test_voxel_packing_matches_reference_and_uses_snapshot_overlay_range() -> None:
-    run_node(
-        r"""
+_VOXEL_PACKING_PREAMBLE_JS = r"""
 import assert from "node:assert/strict";
 import { overlayColor } from "./src/evolutionary_neural_networks/web/matter/color3d.js";
 import { overlayColor as canvasOverlayColor } from "./src/evolutionary_neural_networks/web/matter/canvas.js";
@@ -79,6 +77,9 @@ function reference(snap, opts) {
 }
 let seed = 123456789;
 const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+"""
+
+_VOXEL_PACKING_LOOP_JS = r"""
 for (const shape of [[8, 6, 10], [16, 8, 16]]) {
   for (let c = 0; c < 6; c++) {
     const [sx, sy, sz] = shape, material = new Uint8Array(sx * sy * sz);
@@ -94,6 +95,9 @@ for (const shape of [[8, 6, 10], [16, 8, 16]]) {
     }
   }
 }
+"""
+
+_VOXEL_PACKING_OVERLAY_JS = r"""
 const shape = [8, 8, 8], material = new Uint8Array(512);
 material[(2 * 8 + 2) * 8 + 2] = 1;
 const data = new Uint8Array(64).fill(51); // 20 C on the 0..100 payload scale
@@ -110,7 +114,11 @@ const agents = [{ slot: 0, alive: true, x: 2, y: 2, z: 2, facing: 0 },
 const markers = packMarkers({ shape, agents }, { cutX: 3 }, null, [], makeScratch());
 assert.equal(markers.opaqueCount, 2);
 """
-    )
+
+
+def test_voxel_packing_matches_reference_and_uses_snapshot_overlay_range() -> None:
+    run_node(_VOXEL_PACKING_PREAMBLE_JS + _VOXEL_PACKING_LOOP_JS)
+    run_node(_VOXEL_PACKING_PREAMBLE_JS + _VOXEL_PACKING_OVERLAY_JS)
 
 
 def test_camera_ray_avoids_inverse_and_matches_screen_ray() -> None:

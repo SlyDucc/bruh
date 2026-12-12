@@ -303,20 +303,8 @@ def run_adaptation(chem, seeds: int, steps: int, shift: int, grid: Config) -> di
     return result
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run all Slice 8 gates, print the table, and write the JSON summary."""
-    args = parse_args(argv)
-    chem = compile_catalog(CATALOG_DIR)
-    depth_grid = Config(12, 8, 12) if args.smoke else Config(16, 12, 16)
-    adapt_grid = Config(12, 8, 12) if args.smoke else Config(16, 10, 16)
-    if args.trace_failing > 0:
-        return run_trace_failing(chem, args, depth_grid)
-    started = time.perf_counter()
-    gate_a1 = run_gate_a1(chem, args.lives_a1, args.steps_a1)
-    gate_depth = run_depth(chem, args.seeds, args.steps_depth, depth_grid)
-    gate_c = run_adaptation(chem, args.seeds, args.steps_adapt, args.shift, adapt_grid)
-    elapsed = time.perf_counter() - started
-    passed = bool(gate_a1["pass"] and gate_depth["gate_a2_pass"] and gate_depth["gate_b_pass"] and gate_c["pass"])
+def _print_gates(args, gate_a1, gate_depth, gate_c, passed, elapsed) -> None:
+    """Print the Slice 8 gate table for one completed run."""
     print(f"Slice 8 scripted gates ({'smoke' if args.smoke else 'full'}), {elapsed:.1f}s")
     a1_line = f"Gate A1 reachable interactions: {gate_a1['detectors_hit']}/7 ({gate_a1['fraction']:.1%})"
     print(f"{a1_line} {_verdict(gate_a1['pass'])}")
@@ -341,7 +329,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(f"{c_line} {_verdict(gate_c['pass'])}")
     print(f"Overall: {_verdict(passed)}")
-    summary = {
+
+
+def _summary(args, gate_a1, gate_depth, gate_c, passed, elapsed) -> dict:
+    """Build the strict-JSON summary dictionary for one completed run."""
+    return {
         "mode": "smoke" if args.smoke else "full",
         "seeds": args.seeds,
         "lives_a1": args.lives_a1,
@@ -363,6 +355,24 @@ def main(argv: list[str] | None = None) -> int:
         "gate_c": gate_c,
         "pass": passed,
     }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run all Slice 8 gates, print the table, and write the JSON summary."""
+    args = parse_args(argv)
+    chem = compile_catalog(CATALOG_DIR)
+    depth_grid = Config(12, 8, 12) if args.smoke else Config(16, 12, 16)
+    adapt_grid = Config(12, 8, 12) if args.smoke else Config(16, 10, 16)
+    if args.trace_failing > 0:
+        return run_trace_failing(chem, args, depth_grid)
+    started = time.perf_counter()
+    gate_a1 = run_gate_a1(chem, args.lives_a1, args.steps_a1)
+    gate_depth = run_depth(chem, args.seeds, args.steps_depth, depth_grid)
+    gate_c = run_adaptation(chem, args.seeds, args.steps_adapt, args.shift, adapt_grid)
+    elapsed = time.perf_counter() - started
+    passed = bool(gate_a1["pass"] and gate_depth["gate_a2_pass"] and gate_depth["gate_b_pass"] and gate_c["pass"])
+    _print_gates(args, gate_a1, gate_depth, gate_c, passed, elapsed)
+    summary = _summary(args, gate_a1, gate_depth, gate_c, passed, elapsed)
     if not args.no_write:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
