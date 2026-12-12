@@ -23,13 +23,14 @@ body.sandbox-mode #panel3d {
   flex: 1 1 auto; min-width: 0; width: 100%; padding-inline: var(--space-2);
 }
 
-/* Canvas fills the viewport below the header. view3d.js sizes the
-   backing store from the canvas rect on every render (ensureSize),
-   so a CSS height is enough; no JS change needed. The subtraction
-   covers the header token, main padding, and panel chrome. */
+/* Canvas fills the viewport below the header, minus the bottom
+   playbar inside #panel3d, so canvas + playbar fit in 100dvh with
+   no page scroll. view3d.js sizes the backing store from the canvas
+   rect on every render (ensureSize), so a CSS height is enough.
+   The subtraction covers header, padding, panel chrome, playbar. */
 body.sandbox-mode #view3d {
-  height: calc(100vh - var(--header-height) - var(--space-4) * 8);
-  height: calc(100dvh - var(--header-height) - var(--space-4) * 8);
+  height: calc(100vh - var(--header-height) - var(--space-4) * 11);
+  height: calc(100dvh - var(--header-height) - var(--space-4) * 11);
   min-height: 400px; max-height: none; aspect-ratio: auto;
 }
 
@@ -58,6 +59,15 @@ body.sandbox-mode #view3d {
 }
 
 .sb-row:last-child { margin-bottom: 0; }
+
+.sb-ticks {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  font-size: var(--text-sm); min-height: 40px;
+}
+
+.sb-ticks select { min-height: 40px; }
+
+.sb-ticks-hint { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
 
 .sb-tool[aria-pressed="true"] {
   background: var(--accent); color: var(--on-accent); border-color: var(--accent);

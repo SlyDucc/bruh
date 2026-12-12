@@ -153,7 +153,7 @@ export function createView3D(canvas, callbacks) {
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
   }
 
-  let frameId = 0;
+  let frameId = 0, lastFrameTs = 0;
   function render() {
     if (frameId || lost) return;
     frameId = window.requestAnimationFrame(() => { frameId = 0; drawFrame(); });
@@ -161,6 +161,7 @@ export function createView3D(canvas, callbacks) {
 
   function drawFrame() {
     if (lost || !snap || !cam) return;
+    const frameStart = performance.now();
     const aspect = ensureSize();
     const { vp } = cameraViewProj(cam, aspect, false);
     gl.useProgram(prog);
@@ -185,6 +186,10 @@ export function createView3D(canvas, callbacks) {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
+    const frameEnd = performance.now();
+    const intervalMs = lastFrameTs ? frameEnd - lastFrameTs : frameEnd - frameStart;
+    lastFrameTs = frameEnd;
+    if (callbacks && callbacks.onFrame) callbacks.onFrame(frameEnd - frameStart, intervalMs);
   }
 
   function resetCamera() {
