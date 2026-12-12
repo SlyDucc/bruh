@@ -1,7 +1,8 @@
 """Serve a material world in the viewer: python -m evolutionary_neural_networks.viewer.matter --port 8080.
 
-CPU-only by default: `main` sets `JAX_PLATFORMS=cpu` before importing JAX
-or the simulation, unless `--gpu` is passed. Nothing starts on import.
+`main` picks the device via `viewer.device` (CPU by default, a free GPU for
+`--sandbox`, `--gpu`/`--cpu` to force) before importing JAX or the simulation.
+Nothing starts on import.
 """
 
 from __future__ import annotations
@@ -25,6 +26,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--start-paused", action="store_true", help="show the first state and wait for Resume")
     p.add_argument("--genome", type=pathlib.Path, default=None, help="replay one saved genome in every agent")
     p.add_argument("--gpu", action="store_true", help="allow JAX to use a GPU (owner opt-in)")
+    p.add_argument("--cpu", action="store_true", help="force JAX onto the CPU")
+    p.add_argument("--physics-ticks", type=int, default=4, help="physics ticks per sandbox step (1..16, if supported)")
+    p.add_argument("--no-warmup", action="store_true", help="skip background sandbox warmup")
     p.add_argument("--sandbox", action="store_true", help="serve the 3D physics sandbox (starts paused)")
     p.add_argument(
         "--grid", nargs=3, type=int, default=None, metavar=("X", "Y", "Z"), help="grid size (overrides --size)"
@@ -40,14 +44,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.preset = "empty"
     if args.grid is not None:
         args.size = list(args.grid)
+    if args.gpu and args.cpu:
+        p.error("--gpu and --cpu are mutually exclusive")
+    if not 1 <= args.physics_ticks <= 16:
+        p.error("--physics-ticks must be between 1 and 16")
     return args
 
 
 def main(argv: list[str] | None = None) -> int:
     """Build the simulation and serve it until Ctrl-C."""
     args = parse_args(argv)
-    if not args.gpu:
-        os.environ.setdefault("JAX_PLATFORMS", "cpu")
+    from evolutionary_neural_networks.viewer.device import configure_jax_cache, select_viewer_device
+
+    try:
+        device, reason, env_updates = select_viewer_device(
+            sandbox=args.sandbox, gpu=args.gpu, cpu=args.cpu, env=os.environ
+        )
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    os.environ.update(env_updates)
+    configure_jax_cache(os.environ)
+    print(f"Device: {device} ({reason})")
     from evolutionary_neural_networks.viewer.server import ViewerServer
 
     try:
@@ -65,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
                     max_tps=args.max_tps,
                     genome_path=args.genome,
                     preset=args.preset,
+                    physics_ticks=args.physics_ticks,
+                    warmup=not args.no_warmup,
                 )
             )
             if args.scene is not None:
