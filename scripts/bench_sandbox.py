@@ -190,16 +190,14 @@ def _run_breakdown(sim, args: argparse.Namespace, rng: random.Random) -> None:
         server.server_close()
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Build the sim, warm it, measure steps, and optionally break out HTTP latencies."""
-    args = parse_args(argv)
-    # Imported after parsing so --help stays clean and port validation runs first.
+def _build_sim(args: argparse.Namespace):
+    """Build the SandboxSimulation for bench args (imports deferred so --help stays clean)."""
     from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
 
     config_kwargs: dict = {}
     if "warmup" in SandboxSimConfig.__dataclass_fields__:
         config_kwargs["warmup"] = False
-    sim = SandboxSimulation(
+    return SandboxSimulation(
         SandboxSimConfig(
             size_x=int(args.grid[0]),
             size_y=int(args.grid[1]),
@@ -212,43 +210,62 @@ def main(argv: list[str] | None = None) -> int:
             **config_kwargs,
         )
     )
+
+
+def _prepare_sim(sim, args: argparse.Namespace, rng: random.Random) -> None:
+    """Apply physics_ticks, spawn agents, and run the warm-up steps."""
+    try:
+        sim.control({"action": "set", "physics_ticks": int(args.physics_ticks)})
+    except ValueError:
+        print("note: set physics_ticks unsupported on this tree; config value used")
+    _spawn_agents(sim, args, rng)
+    for _ in range(int(args.warmup_steps)):
+        sim.step_once()
+
+
+def _measure_steps(sim, args: argparse.Namespace) -> list[float]:
+    """Time the measured step_once calls after warm-up."""
+    step_ms: list[float] = []
+    for _ in range(int(args.steps)):
+        tick = time.perf_counter()
+        sim.step_once()
+        step_ms.append((time.perf_counter() - tick) * 1000.0)
+    return step_ms
+
+
+def _print_benchmark_summary(args: argparse.Namespace, status_before: dict, status_after: dict, step_ms) -> None:
+    """Print grid/telemetry/compile-delta/step timing lines."""
+    print(f"grid={list(args.grid)} agents={args.agents} preset={args.preset} physics_ticks={args.physics_ticks}")
+    print(
+        f"device={_telemetry(status_after, 'device')} "
+        f"compile_state={_telemetry(status_after, 'compile_state')} "
+        f"compile_label={_telemetry(status_after, 'compile_label')!r} "
+        f"compile_elapsed_s={_telemetry(status_after, 'compile_elapsed_s')} "
+        f"last_step_ms={_telemetry(status_after, 'last_step_ms')}"
+    )
+    compile_before = status_before.get("compile_count")
+    if isinstance(compile_before, int) and isinstance(status_after.get("compile_count"), int):
+        print(
+            f"compile_count: {compile_before} -> {status_after['compile_count']} (delta "
+            f"{status_after['compile_count'] - compile_before} over {args.steps} measured steps)"
+        )
+    else:
+        print("compile_count: n/a (pre-contract status)")
+    _summarize("step_once", step_ms)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Build the sim, warm it, measure steps, and optionally break out HTTP latencies."""
+    args = parse_args(argv)
+    sim = _build_sim(args)
     started_here = False
     try:
         rng = random.Random(int(args.seed) + 777)
-        try:
-            sim.control({"action": "set", "physics_ticks": int(args.physics_ticks)})
-        except ValueError:
-            print("note: set physics_ticks unsupported on this tree; config value used")
-        _spawn_agents(sim, args, rng)
-        for _ in range(int(args.warmup_steps)):
-            sim.step_once()
+        _prepare_sim(sim, args, rng)
         status_before = sim.status()
-        compile_before = status_before.get("compile_count")
-
-        step_ms: list[float] = []
-        for _ in range(int(args.steps)):
-            tick = time.perf_counter()
-            sim.step_once()
-            step_ms.append((time.perf_counter() - tick) * 1000.0)
+        step_ms = _measure_steps(sim, args)
         status_after = sim.status()
-
-        print(f"grid={list(args.grid)} agents={args.agents} preset={args.preset} physics_ticks={args.physics_ticks}")
-        print(
-            f"device={_telemetry(status_after, 'device')} "
-            f"compile_state={_telemetry(status_after, 'compile_state')} "
-            f"compile_label={_telemetry(status_after, 'compile_label')!r} "
-            f"compile_elapsed_s={_telemetry(status_after, 'compile_elapsed_s')} "
-            f"last_step_ms={_telemetry(status_after, 'last_step_ms')}"
-        )
-        if isinstance(compile_before, int) and isinstance(status_after.get("compile_count"), int):
-            print(
-                f"compile_count: {compile_before} -> {status_after['compile_count']} (delta "
-                f"{status_after['compile_count'] - compile_before} over {args.steps} measured steps)"
-            )
-        else:
-            print("compile_count: n/a (pre-contract status)")
-        _summarize("step_once", step_ms)
-
+        _print_benchmark_summary(args, status_before, status_after, step_ms)
         if args.breakdown:
             sim.start()
             started_here = True
