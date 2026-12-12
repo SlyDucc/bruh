@@ -133,6 +133,9 @@ export function attachSandboxInput(view, ctx) {
     ctx.onPlaneChange(); refreshGhost();
   }
   canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  // Middle-drag pans: stop the browser's middle-click autoscroll and paste.
+  canvas.addEventListener("mousedown", (ev) => { if (ev.button === 1) ev.preventDefault(); });
+  canvas.addEventListener("auxclick", (ev) => { if (ev.button === 1) ev.preventDefault(); });
   canvas.addEventListener("pointerdown", (ev) => {
     try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* capture is best effort */ }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); lastHit = hitAt(ev.clientX, ev.clientY);
