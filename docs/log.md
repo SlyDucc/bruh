@@ -221,3 +221,5 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   Rewrote `README.md`, `docs/index.md`, and the getting-started tutorial around the 3D material world.
   Moved the 2026-11-30 handoff to `reports/` and added frontmatter and indexes for `reports/` and `audit/`.
   Added `tests/python/test_docs_okf.py` to enforce frontmatter, section indexes, and relative link integrity.
+- Added how-to guides for matter evolution stages, tests and checks, step-speed profiling, and agent work (brief 299 PR D2, mail 300).
+  Marked the JaxLife viewer, evolution, and performance guides as Legacy JaxLife 2D with material-world links.
