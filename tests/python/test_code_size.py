@@ -1,7 +1,10 @@
 """Contract tests for the one-job code-size checker and its allowlist rules."""
 
 import importlib.util
+import json
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -204,5 +207,45 @@ def test_pyproject_c901_per_file_ignores_match_allowlist_exactly(tmp_path):
     assert missing_files - configured == set()
 
 
+def _git_stdout(args):
+    done = subprocess.run(args, cwd=REPO, capture_output=True, text=True, check=False)
+    return done.stdout if done.returncode == 0 and done.stdout.strip() else None
+
+
+def _allowlist_from_text(text):
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+        handle.write(text)
+        path = handle.name
+    return CHECK.load_allowlist(path)
+
+
+def _merge_base_allowlist():
+    """Allowlist at the merge-base with origin/main (fallback main), or None to skip."""
+    for ref in ("origin/main", "main"):
+        base = _git_stdout(["git", "merge-base", "HEAD", ref])
+        if base is None:
+            continue
+        text = _git_stdout(["git", "show", f"{base.strip()}:scripts/code_size_allowlist.json"])
+        if text is not None:
+            return _allowlist_from_text(text)
+    return None
+
+
+def _gate_shrink_problems(current, base):
+    return CHECK.check_shrink_only(current, base)
+
+
+def test_live_gate_shrink_rejects_raised_cap():
+    base = _matching_allowlist()
+    raised = {**base, "files": {"big.py": 501}}
+    problems = _gate_shrink_problems(raised, base)
+    assert any("raised cap" in problem for problem in problems)
+    assert _gate_shrink_problems(base, base) == []
+
+
 def test_repo_code_size_and_complexity_gate():
     assert CHECK.main(["--root", str(REPO)]) == 0
+    base = _merge_base_allowlist()
+    if base is not None:
+        current = json.loads((REPO / "scripts" / "code_size_allowlist.json").read_text())
+        assert _gate_shrink_problems(current, base) == []
