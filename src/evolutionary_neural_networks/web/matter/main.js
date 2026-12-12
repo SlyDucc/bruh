@@ -5,6 +5,7 @@ import { decodeSnapshot, dequantize, materialAt, topAt } from "./decode.js";
 import { FACING_LABELS, drawSideView, drawTopView } from "./canvas.js";
 import { createView3D } from "./view3d.js";
 import { initSandbox } from "./sandbox_ui.js";
+import { createPlaybarController } from "./playbar.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -14,10 +15,11 @@ const els = {
   cutYReadout: $("cut-y-readout"), cutZSlice: $("cut-z-slice"), reset3d: $("reset-3d"), depth: $("depth"),
   depthReadout: $("depth-readout"), overlay: $("overlay"), overlayScale: $("overlay-scale"), side: $("side"),
   top: $("top"), cellInfo: $("cell-info"), agentInfo: $("agent-info"), world: $("world"), agents: $("agents"),
+  playbarEl: $("playbar"), perfToggle: $("perf-toggle"), compileBanner: $("compile-banner"), perfPanel: $("perf-panel"),
 };
 
-let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null;
-let statusRefreshTimer = null, refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
+let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null, playbar = null;
+let refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
 let selected = null; // {x, y, z} or null
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
@@ -79,22 +81,6 @@ function draw3d() {
   if (sandbox) Object.assign(opts, { cutX: sandbox.state.cutX, cutY: sandbox.state.cutY, cutZ: sandbox.state.cutZ,
     showShell: sandbox.state.showShell, hiddenMaterials: sandbox.state.hiddenMaterials });
   view3d.update(snap, opts, els.overlay.value || "none", selected);
-}
-
-function renderStatus() {
-  if (!status) return;
-  els.status.replaceChildren();
-  els.status.appendChild(document.createTextNode(
-    `${status.status} · step ${status.step} · tick ${status.tick} · ${fmt(status.steps_per_sec, 0)} steps/s`));
-  if (status.error !== null && status.error !== undefined) {
-    els.status.appendChild(makeEl("span", "err", ` · ${String(status.error)}`));
-  }
-  els.pause.textContent = status.paused ? "Resume" : "Pause";
-  for (const [selectEl, value] of [[els.speed, status.max_tps], [els.spt, status.steps_per_tick]]) {
-    if (document.activeElement !== selectEl && value !== null && value !== undefined) {
-      if ([...selectEl.options].some((o) => o.value === String(value))) selectEl.value = String(value);
-    }
-  }
 }
 
 function renderOverlayScale() {
@@ -195,44 +181,10 @@ function renderPanels() {
   renderOverlayScale();
 }
 
-async function post(body) {
-  // Every non-edit command observes all earlier pointer edits, even during the batching window.
-  if (sandbox && body.action !== "edit" && sandbox.flushEdits) await sandbox.flushEdits();
-  try {
-    const r = await fetch("/api/control", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const j = await r.json().catch(() => null);
-    if (!r.ok) {
-      els.message.textContent = (j && j.error) || "request failed";
-      return;
-    }
-    els.message.textContent = "";
-    if (j && j.status !== undefined) {
-      status = j;
-      renderStatus();
-    }
-    // Synchronous world changes refresh now; queued ticks/resets still arrive through the poller.
-    const fresh = ["edit", "undo", "redo", "restore", "preset", "reset", "spawn_agent", "remove_agent", "clear_agents"];
-    if (fresh.includes(body.action)) void refreshStateNow();
-    if (body.action !== "edit" && statusRefreshTimer === null)
-      statusRefreshTimer = setTimeout(() => { statusRefreshTimer = null; refreshStatus(); }, 150);
-  } catch (e) {
-    els.message.textContent = `request failed: ${e}`;
-  }
-}
+// Control posts, optimistic toggling, and status rendering live in playbar.js.
+function post(body) { return playbar ? playbar.post(body) : Promise.resolve(); }
 
-function togglePause() { post({ action: status && status.paused ? "resume" : "pause" }); }
-
-function postSpeed() {
-  post({
-    action: "set",
-    steps_per_tick: Number(els.spt.value),
-    max_tps: Number(els.speed.value),
-  });
-}
+function togglePause() { if (playbar) void playbar.togglePause(); }
 
 function cellFromEvent(ev, canvas, sizeX, sizeY) {
   const rect = canvas.getBoundingClientRect();
@@ -242,22 +194,6 @@ function cellFromEvent(ev, canvas, sizeX, sizeY) {
 }
 
 function wireControls() {
-  els.pause.addEventListener("click", togglePause);
-  els.step.addEventListener("click", () => post({ action: "step" }));
-  els.speed.addEventListener("change", postSpeed);
-  els.spt.addEventListener("change", postSpeed);
-  els.reset.addEventListener("click", () => {
-    const text = els.seed.value.trim();
-    const seed = Number(text);
-    if (!/^\d+$/.test(text) || !Number.isSafeInteger(seed) || seed < 0 || seed > 4294967295) {
-      els.message.textContent = "Seed must be an integer from 0 to 4294967295.";
-      return;
-    }
-    els.message.textContent = "";
-    selected = null;
-    renderCell();
-    post({ action: "reset", seed });
-  });
   els.theme.addEventListener("click", () => {
     const effective = effectiveTheme();
     document.documentElement.dataset.theme = effective === "dark" ? "light" : "dark";
@@ -319,18 +255,6 @@ function effectiveTheme() {
   return set === "light" || set === "dark" ? set : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
-async function refreshStatus() {
-  try {
-    status = await (await fetch("/api/status")).json();
-    renderStatus();
-    renderWorld();
-  } catch (e) {
-    els.status.textContent = "disconnected";
-  }
-}
-
-async function pollStatus() { await refreshStatus(); setTimeout(pollStatus, 500); }
-
 async function fetchState(v) {
   const seq = ++stateSeq;
   const r = await fetch(`/api/state?v=${v}`, { cache: "no-store" });
@@ -344,6 +268,7 @@ async function fetchState(v) {
   snap = decodeSnapshot(raw);
   draw();
   renderPanels();
+  if (sandbox && sandbox.onSnapshot) sandbox.onSnapshot();
   return true;
 }
 
@@ -371,8 +296,18 @@ async function pollState() {
 }
 
 async function init() {
+  playbar = createPlaybarController(
+    { pause: els.pause, step: els.step, reset: els.reset, speed: els.speed, spt: els.spt, seed: els.seed,
+      status: els.status, message: els.message, compileBanner: els.compileBanner, perfPanel: els.perfPanel,
+      perfToggle: els.perfToggle },
+    { flushEdits: () => (sandbox && sandbox.flushEdits ? sandbox.flushEdits() : null),
+      dropPendingEdits: () => (sandbox && sandbox.dropPendingEdits ? sandbox.dropPendingEdits() : null),
+      refreshStateNow: () => refreshStateNow(),
+      onBeforeReset: () => { selected = null; renderCell(); },
+      onStatusApplied: (st) => { status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
   wireControls();
-  view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); } });
+  view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); },
+    onFrame: (drawMs, intervalMs) => playbar.perf.recordFrame(drawMs, intervalMs) });
   if (!view3d.supported) { els.view3dCanvas.hidden = true; els.controls3d.hidden = true; els.fallback3d.hidden = false; }
   els.theme.textContent = `Theme: ${effectiveTheme()}`;
   try {
@@ -385,15 +320,18 @@ async function init() {
   els.cutYReadout.textContent = `y = ${els.cutY.value} / ${els.cutY.max}`;
   if (view3d.supported) view3d.setInfo(info);
   if (info.sandbox && view3d.supported) {
-    sandbox = initSandbox({ info, view3d, post, getSnap: () => snap, getSelected: () => selected, getStatus: () => status,
-      isPaused: () => Boolean(status && status.paused), onSelect: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); }, requestDraw: draw });
+    sandbox = initSandbox({ info, view3d, post, getSnap: () => snap, getSelected: () => selected,
+      getStatus: () => playbar.getStatus(), isPaused: () => Boolean(playbar.getStatus().paused),
+      onSelect: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); },
+      requestDraw: draw, refreshStateNow, togglePause: () => playbar.togglePause(), perf: playbar.perf,
+      playbarEl: els.playbarEl });
   }
   els.depth.max = String(info.shape[2] - 1);
   setZ(Math.floor(info.shape[2] / 2));
   els.overlay.appendChild(new Option("none", "none"));
   for (const name of overlayNames()) els.overlay.appendChild(new Option(name, name));
   els.seed.value = info.seed;
-  pollState(); pollStatus();
+  pollState();
 }
 
 init();
