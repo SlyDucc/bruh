@@ -44,7 +44,9 @@ export function initSandbox(ctx) {
   document.body.classList.add("sandbox-mode");
   let sandboxLive = null;
   const editQueue = createEditQueue((edit) => ctx.post({ action: "edit", edit }), {
-    onChange: () => sandboxLive?.onChange(), onBatchCommitted: (ms) => sandboxLive?.onBatchCommitted(ms) });
+    getEpoch: () => ctx.getStatus?.()?.epoch,
+    onChange: () => sandboxLive?.onChange(),
+    onBatchCommitted: (ms, edits) => sandboxLive?.onBatchCommitted(ms, edits) });
   sandboxLive = createSandboxLive({ info, view3d, post: ctx.post, getStatus: ctx.getStatus,
     getSnap: ctx.getSnap, perf: ctx.perf, playbarEl: ctx.playbarEl, editQueue });
 

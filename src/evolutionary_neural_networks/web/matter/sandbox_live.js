@@ -1,188 +1,117 @@
-// Live pending-edit preview: expands queued edits to cells, packs them
-// into the shared ghost instance stride, and merges them with the hover
-// ghost. Cell rules mirror the server brush rules in matter/sandbox.py:
-// brush offsets clipped to bounds, shell cells skipped unless
-// include_shell, box corners order-free, batch flattened. Pure helpers
-// are Node-testable; createSandboxLive wires the single edit queue from
-// sandbox_ui.js into view3d ghost rendering and the playbar ticks select.
+// Live pending-edit preview wiring: merges queued edits and the hover
+// ghost into view3d and syncs the ticks select with the server status.
+// The committed batch ghost stays until the first snapshot after commit.
+import { expandEditCells, mergeGhostBuffers, packPendingInstances } from "./sandbox_live_preview.js";
+
+export { expandEditCells, mergeGhostBuffers, packPendingInstances };
+
 const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
-const intOf = (value) => {
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.trunc(n) : null;
-};
-const isShellCell = (shape, x, y, z) => x === 0 || y === 0 || z === 0
-  || x === shape[0] - 1 || y === shape[1] - 1 || z === shape[2] - 1;
 
-export function expandEditCells(edit, shape, maxCells = 2048) {
-  const out = [];
-  if (!edit || !shape || shape.length < 3) return out;
-  const cap = maxCells === undefined || maxCells === null ? 2048 : Math.max(0, Math.trunc(maxCells));
-  if (!(cap > 0)) return out;
-  const inBounds = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < shape[0] && y < shape[1] && z < shape[2];
-  function addBrush(e) {
-    const cx = intOf(e.x), cy = intOf(e.y), cz = intOf(e.z);
-    if (cx === null || cy === null || cz === null) return;
-    const radius = Math.max(0, intOf(e.brush_size ?? 0) || 0);
-    const sphere = e.brush_shape === "sphere";
-    const includeShell = Boolean(e.include_shell);
-    for (let dx = -radius; dx <= radius; dx++) {
-      for (let dy = -radius; dy <= radius; dy++) {
-        for (let dz = -radius; dz <= radius; dz++) {
-          if (out.length >= cap) return;
-          if (sphere && dx * dx + dy * dy + dz * dz > radius * radius) continue;
-          const x = cx + dx, y = cy + dy, z = cz + dz;
-          if (!inBounds(x, y, z)) continue;
-          if (!includeShell && isShellCell(shape, x, y, z)) continue;
-          out.push([x, y, z]);
-        }
-      }
-    }
+export function syncTicksSelect(select, value) {
+  if (!select || value === null || value === undefined) return false;
+  const text = String(value);
+  const options = select.options ? [...select.options] : [];
+  if (!options.some((option) => String(option.value) === text)) {
+    const option = typeof Option !== "undefined" ? new Option(text, text)
+      : { value: text, textContent: text, label: text };
+    if (typeof select.appendChild === "function") select.appendChild(option);
+    else if (Array.isArray(select.options)) select.options.push(option);
+    else return false;
   }
-  function addBox(e) {
-    const fields = ["x", "y", "z"].map((axis) => {
-      const a = intOf(e[`${axis}0`]), b = intOf(e[`${axis}1`]);
-      return a === null || b === null ? null : [Math.min(a, b), Math.max(a, b)];
-    });
-    if (fields.some((f) => f === null)) return;
-    const includeShell = Boolean(e.include_shell);
-    for (let x = fields[0][0]; x <= fields[0][1]; x++) {
-      for (let y = fields[1][0]; y <= fields[1][1]; y++) {
-        for (let z = fields[2][0]; z <= fields[2][1]; z++) {
-          if (out.length >= cap) return;
-          if (!inBounds(x, y, z)) continue;
-          if (!includeShell && isShellCell(shape, x, y, z)) continue;
-          out.push([x, y, z]);
-        }
-      }
-    }
-  }
-  function addEdit(e) {
-    if (!e || out.length >= cap) return;
-    if (e.op === "batch") {
-      for (const sub of e.edits || []) addEdit(sub);
-    } else if (e.op === "paint" || e.op === "erase" || e.op === "heat" || e.op === "charge") {
-      addBrush(e);
-    } else if (e.op === "box") {
-      addBox(e);
-    }
-  }
-  addEdit(edit);
-  return out;
+  select.value = text;
+  return true;
 }
 
-function editColor(edit, info) {
-  const colors = info && info.palette && info.palette.colors;
-  if ((edit.op === "paint" || edit.op === "box") && edit.material !== undefined && colors) {
-    const rgb = colors[edit.material];
-    if (rgb) return [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255];
-  }
-  if (edit.op === "erase" || edit.op === "box") return [1, 0.3, 0.25];
-  if (edit.op === "heat") return Number(edit.delta_temp) < 0 ? [0.35, 0.6, 1] : [1, 0.55, 0.25];
-  if (edit.op === "charge") return [0.3, 0.85, 0.9];
-  if (edit.op === "spawn") return [1, 0.85, 0.2];
-  return [1, 1, 1];
+function resolveInfo(ctx) {
+  if (typeof ctx.info === "function") return ctx.info();
+  if (ctx.info) return ctx.info;
+  return typeof ctx.getInfo === "function" ? ctx.getInfo() : null;
 }
 
-function leafEdits(edits, out) {
-  for (const edit of edits || []) {
-    if (edit && edit.op === "batch") leafEdits(edit.edits, out);
-    else if (edit) out.push(edit);
-  }
-  return out;
+function resolveShape(ctx) {
+  const info = resolveInfo(ctx);
+  const snap = typeof ctx.getSnap === "function" ? ctx.getSnap()
+    : typeof ctx.snap === "function" ? ctx.snap() : null;
+  return (info && info.shape) || (snap && snap.shape) || ctx.shape || null;
 }
 
-export function packPendingInstances(edits, info, shape) {
-  const values = [];
-  for (const edit of leafEdits(edits, [])) {
-    const [r, g, b] = editColor(edit, info);
-    for (const [x, y, z] of expandEditCells(edit, shape)) {
-      values.push(x, y, z, 1.04, 1.04, 1.04, r, g, b, 0.55);
-    }
-  }
-  return Float32Array.from(values); // 10 floats per cell: pos, scale, rgb, alpha
+function renderGhost(state) {
+  if (typeof state.baseView.setGhost !== "function") return;
+  const edits = state.ctx.editQueue && typeof state.ctx.editQueue.activeEdits === "function"
+    ? state.ctx.editQueue.activeEdits() : [];
+  const pending = packPendingInstances(edits, resolveInfo(state.ctx), resolveShape(state.ctx));
+  state.baseView.setGhost(mergeGhostBuffers(mergeGhostBuffers(state.hover, pending), state.committed));
 }
 
-export function mergeGhostBuffers(hoverPacked, pendingPacked) {
-  const a = hoverPacked && hoverPacked.length ? hoverPacked : new Float32Array(0);
-  const b = pendingPacked && pendingPacked.length ? pendingPacked : new Float32Array(0);
-  const out = new Float32Array(a.length + b.length);
-  out.set(a, 0);
-  out.set(b, a.length);
-  return out;
+function commitBatch(state, edits) {
+  if (state.commitAt === null) state.commitAt = nowMs();
+  if (edits && edits.length)
+    state.committed = packPendingInstances(edits, resolveInfo(state.ctx), resolveShape(state.ctx));
+  renderGhost(state);
+}
+
+function applySnapshot(state) {
+  if (state.commitAt !== null) {
+    const perf = state.ctx.perf || state.ctx.perfMonitor;
+    if (perf && typeof perf.recordEditMs === "function") perf.recordEditMs(nowMs() - state.commitAt);
+    state.commitAt = null;
+  }
+  state.committed = new Float32Array(0);
+  renderGhost(state);
+}
+
+function applyStatus(state, status) {
+  const next = status || (typeof state.ctx.getStatus === "function" ? state.ctx.getStatus() : null);
+  if (next) state.lastStatus = next;
+  if (state.ticksSelect && state.lastStatus) syncTicksSelect(state.ticksSelect, state.lastStatus.physics_ticks);
+  if (state.ticksHint) {
+    const device = (state.lastStatus && state.lastStatus.device) || (resolveInfo(state.ctx) || {}).device;
+    state.ticksHint.textContent = device === "cpu" ? "CPU: more ticks = slower steps" : "";
+  }
+  return state.lastStatus;
+}
+
+function mountTicksSelect(state) {
+  const host = state.ctx.playbarEl;
+  if (!host || typeof document === "undefined") return;
+  const wrap = document.createElement("span");
+  wrap.className = "sb-ticks";
+  const label = document.createElement("label");
+  label.textContent = "Ticks/step ";
+  state.ticksSelect = document.createElement("select");
+  state.ticksSelect.setAttribute("aria-label", "Physics ticks per step");
+  for (const n of [1, 2, 4]) state.ticksSelect.appendChild(new Option(String(n), String(n)));
+  state.ticksSelect.addEventListener("change", () => {
+    if (typeof state.ctx.post === "function")
+      state.ctx.post({ action: "set", physics_ticks: Number(state.ticksSelect.value) });
+  });
+  label.appendChild(state.ticksSelect);
+  wrap.appendChild(label);
+  state.ticksHint = document.createElement("span");
+  state.ticksHint.className = "sb-ticks-hint";
+  wrap.appendChild(state.ticksHint);
+  host.appendChild(wrap);
+}
+
+function makeLiveState(ctx) {
+  const state = { ctx, baseView: ctx.view3d || {}, hover: new Float32Array(0),
+    committed: new Float32Array(0), commitAt: null, lastStatus: null, ticksSelect: null, ticksHint: null,
+    view3d: null };
+  state.view3d = { ...state.baseView, setGhost(packed) {
+    state.hover = packed || new Float32Array(0); renderGhost(state); } };
+  return state;
 }
 
 export function createSandboxLive(ctx) {
-  const baseView = ctx.view3d || {};
-  let hover = new Float32Array(0), commitAt = null, lastStatus = null;
-  let ticksSelect = null, ticksHint = null;
-  function resolveInfo() {
-    if (typeof ctx.info === "function") return ctx.info();
-    if (ctx.info) return ctx.info;
-    return typeof ctx.getInfo === "function" ? ctx.getInfo() : null;
-  }
-  function resolveShape() {
-    const info = resolveInfo(), snap = typeof ctx.getSnap === "function" ? ctx.getSnap()
-      : typeof ctx.snap === "function" ? ctx.snap() : null;
-    return (info && info.shape) || (snap && snap.shape) || ctx.shape || null;
-  }
-  function renderGhost() {
-    if (typeof baseView.setGhost !== "function") return;
-    const edits = ctx.editQueue && typeof ctx.editQueue.activeEdits === "function"
-      ? ctx.editQueue.activeEdits() : [];
-    const pending = packPendingInstances(edits, resolveInfo(), resolveShape());
-    baseView.setGhost(mergeGhostBuffers(hover, pending));
-  }
-  const view3d = {
-    ...baseView,
-    setGhost(packed) { hover = packed || new Float32Array(0); renderGhost(); },
-  };
-  function onStatus(status) {
-    const next = status || (typeof ctx.getStatus === "function" ? ctx.getStatus() : null);
-    if (next) lastStatus = next;
-    if (ticksSelect && lastStatus && [1, 2, 4].includes(lastStatus.physics_ticks)) {
-      ticksSelect.value = String(lastStatus.physics_ticks);
-    }
-    if (ticksHint) {
-      const device = (lastStatus && lastStatus.device) || (resolveInfo() || {}).device;
-      ticksHint.textContent = device === "cpu" ? "CPU: more ticks = slower steps" : "";
-    }
-    return lastStatus;
-  }
-  function onSnapshot() {
-    if (commitAt !== null) {
-      const perf = ctx.perf || ctx.perfMonitor;
-      if (perf && typeof perf.recordEditMs === "function") perf.recordEditMs(nowMs() - commitAt);
-      commitAt = null;
-    }
-    renderGhost();
-  }
-  function mountTicksSelect() {
-    const host = ctx.playbarEl;
-    if (!host || typeof document === "undefined") return;
-    const wrap = document.createElement("span");
-    wrap.className = "sb-ticks";
-    const label = document.createElement("label");
-    label.textContent = "Ticks/step ";
-    ticksSelect = document.createElement("select");
-    ticksSelect.setAttribute("aria-label", "Physics ticks per step");
-    for (const n of [1, 2, 4]) ticksSelect.appendChild(new Option(String(n), String(n)));
-    ticksSelect.addEventListener("change", () => {
-      if (typeof ctx.post === "function") ctx.post({ action: "set", physics_ticks: Number(ticksSelect.value) });
-    });
-    label.appendChild(ticksSelect);
-    wrap.appendChild(label);
-    ticksHint = document.createElement("span");
-    ticksHint.className = "sb-ticks-hint";
-    wrap.appendChild(ticksHint);
-    host.appendChild(wrap);
-  }
-  mountTicksSelect();
-  onStatus();
+  const state = makeLiveState(ctx);
+  mountTicksSelect(state);
+  applyStatus(state, null);
   return {
-    view3d,
-    refreshGhost: renderGhost,
-    onChange: renderGhost,
-    onBatchCommitted() { if (commitAt === null) commitAt = nowMs(); },
-    onStatus, onSnapshot,
+    view3d: state.view3d,
+    refreshGhost: () => renderGhost(state),
+    onChange: () => renderGhost(state),
+    onBatchCommitted: (_ms, edits) => commitBatch(state, edits),
+    onStatus: (status) => applyStatus(state, status),
+    onSnapshot: () => applySnapshot(state),
   };
 }
