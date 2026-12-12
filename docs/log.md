@@ -206,3 +206,10 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   checks for fluid displacement, landing re-support, and burial crush.
 - Removed the project name from the docs. The README and `AGENTS.md` now describe the project instead. The
   remote-run folder and archive in [Run on vast.ai](how-to/run-on-vast-ai.md) are now `repo`.
+
+## 2026-12-12
+
+- Added ADR `0014`: one job for each module and function, with hard limits for file size, function size, and complexity.
+- Added the code-size checker in `scripts/check_code_size.py` with the JavaScript scan in `scripts/_js_size_scan.py`.
+- Added contract tests for the checker in `tests/python/test_code_size.py`.
+- Added the one-job limits to the code style notes in `AGENTS.md`.
