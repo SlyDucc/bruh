@@ -27,6 +27,7 @@ Read `README.md` and `docs/adr/` for the design.
 
 - 120-column limit in all languages (`docs/adr/0002-source-layout-and-code-style.md`).
 - Match the surrounding code. Keep changes small and focused.
+- One job for each file and each function: at most 400 lines per file, 60 lines per function, and McCabe complexity 12. Each file opens with a one-sentence module header (`docs/adr/0014-one-job-module-and-function-limits.md`). The script `scripts/check_code_size.py` checks these limits.
 
 ## Pull requests
 

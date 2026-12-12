@@ -26,6 +26,8 @@ This structure lets both human contributors and AI coding agents navigate projec
 
 - **`docs/index.md`:** Bundle root entrypoint carrying `okf_version: "0.2"` in YAML frontmatter.
 - **Quadrant `index.md` files:** Progressive-disclosure entrypoints inside `adr/`, `tutorials/`, `how-to/`, `reference/`, and `explanation/`.
+- **`docs/reports/`:** Dated experiment reports and handoffs, each with `type: Reference` frontmatter, indexed by `docs/reports/index.md`.
+- **`docs/audit/`:** Dated read-only code and test audits, each with `type: Reference` frontmatter, indexed by `docs/audit/index.md`.
 - **`docs/templates/`:** Starting files for each document type. Each template carries `type: Template`.
 - **`docs/log.md`:** Chronological update history for changes across the knowledge bundle.
 - **Non-reserved files:** All concept, decision, guide, and reference `.md` files inside `docs/`.

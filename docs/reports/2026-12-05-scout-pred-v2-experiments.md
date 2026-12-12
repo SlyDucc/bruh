@@ -1,3 +1,14 @@
+---
+type: Reference
+title: "Scout predator arena report (2026-12-05)"
+description: "Report on the scout and predator arena experiments (v2), with held-out evaluation and causal controls."
+status: active
+tags:
+  - report
+  - arena
+  - ablation
+---
+
 # Scout predator arena report (2026-12-05)
 
 This report gives the results of 6 evolution runs on the 1-predator `scout-pred-v2` arena (ADR `0005`).
