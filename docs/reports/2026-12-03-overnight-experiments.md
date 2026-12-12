@@ -1,3 +1,14 @@
+---
+type: Reference
+title: "Overnight evolution and causal ablation report (2026-12-03)"
+description: "Report on 17 sequential GPU evolution runs and their causal ablations, with held-out seeds and matched controls."
+status: active
+tags:
+  - report
+  - evolution
+  - ablation
+---
+
 # Overnight evolution and causal ablation report (2026-12-03)
 
 This report summarizes 17 sequential GPU evolution runs (totaling ~7 hours across 600 to 2,000 generations) and their causal ablations.
