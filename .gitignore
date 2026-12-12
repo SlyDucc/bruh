@@ -40,3 +40,6 @@ runs/
 # Mailbox between the two agents (see .mailbox/PROTOCOL.md)
 .mailbox/
 .review
+
+# Local agent worktrees
+.worktrees/
