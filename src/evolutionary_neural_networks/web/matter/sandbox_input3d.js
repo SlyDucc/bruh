@@ -227,7 +227,7 @@ export function attachSandboxInput(view, ctx) {
   }
   window.addEventListener("keydown", (ev) => {
     const tag = ev.target && ev.target.tagName; if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
-    if (ev.key === " " && tag === "BUTTON") return;
+    if (ev.key === " ") ev.preventDefault(); // Space always pauses, even when a tool button has focus
     shiftDown = Boolean(ev.shiftKey); if (ev.key === "Shift") { refreshGhost(); return; }
     if (ev.ctrlKey || ev.metaKey) {
       const ck = ev.key.toLowerCase();
@@ -271,7 +271,7 @@ export function attachSandboxInput(view, ctx) {
   window.addEventListener("keyup", (ev) => {
     const wasShift = shiftDown; shiftDown = Boolean(ev.shiftKey);
     if (ev.key === "Shift" && wasShift) refreshGhost();
-    if (ev.key === " ") { if (spaceDown && !spaceDragged) ctx.togglePause(); spaceDown = false; }
+    if (ev.key === " ") { ev.preventDefault(); if (spaceDown && !spaceDragged) ctx.togglePause(); spaceDown = false; }
   });
   window.addEventListener("blur", () => { spaceDown = false; shiftDown = false; drag = null; pinch = null; });
   refreshGhost(); return { refreshGhost, cancelBox, movePlane, setPlaneAxis };
