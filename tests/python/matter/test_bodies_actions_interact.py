@@ -1,0 +1,264 @@
+"""Tests for body interact actions: eat, dig, push, pickup, and place."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from _bodies_helpers import (
+    DIG,
+    EAT,
+    NONE,
+    PICK_UP,
+    PLACE,
+    PUSH,
+    _bodies,
+    _cells,
+    _count,
+    _effects,
+    _logits,
+    _mat,
+    _mid,
+    _pos,
+    _run,
+    _with_charge,
+)
+
+from evolutionary_neural_networks.matter.bodies import BodyConfig
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+
+
+@pytest.fixture(scope="module")
+def chem() -> Chemistry:
+    """Return the compiled shipped catalog."""
+    return compile_catalog(CATALOG_DIR)
+
+
+def test_reward_walk_zero_and_eat_positive(chem: Chemistry) -> None:
+    """Walking gives a zero signal; eating fruit gives a positive one."""
+    cfg = BodyConfig()
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock"})
+    bodies = _bodies([(2, 2, 3)], health=[100.0])
+    cells, bodies, expected = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
+    assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_move_sound, abs=0.01)
+    bodies, reward = _effects(bodies, cells, chem, [100.0], [100.0], expected, cfg)
+    assert float(reward[0]) == pytest.approx(0.0, abs=1e-4)
+    assert float(bodies.energy[0]) == pytest.approx(100.0 - cfg.life_cost - cfg.move_cost)
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit"})
+    bodies = _bodies([(2, 2, 3)], energy=[50.0])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}], [EAT]), chem)
+    bodies, reward = _effects(bodies, cells, chem, [50.0], [100.0], expected, cfg)
+    assert float(reward[0]) == pytest.approx(60.0, abs=1e-3)
+
+
+@pytest.mark.slow
+def test_eat_variants(chem: Chemistry) -> None:
+    """Eat fruit and rot from cells, then food carried in inventory."""
+    cells = _cells(
+        chem,
+        {(2, 1, 2): "rock", (3, 2, 2): "fruit", (2, 1, 5): "rock", (3, 2, 5): "rot"},
+    )
+    bodies = _bodies([(2, 2, 2), (2, 2, 5)], energy=[50.0, 50.0])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [EAT] * 2), chem)
+    assert _mat(cells, chem, (3, 2, 2)) == "air" and _mat(cells, chem, (3, 2, 5)) == "air"
+    assert [float(v) for v in bodies.energy] == pytest.approx([109.75, 54.75])
+    assert [float(v) for v in bodies.health] == pytest.approx([100.0, 95.0])
+    cells = _cells(chem, {(5, 1, 2): "rock", (5, 1, 5): "rock", (6, 2, 5): "rock"})
+    fruit = _mid(chem, "fruit")
+    inv = [(fruit, 20.0, 0, 0, True)] * 2
+    bodies = _bodies([(5, 2, 2), (5, 2, 5)], energy=[50.0, 50.0], inv=inv)
+    cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [EAT] * 2), chem)
+    assert [float(v) for v in bodies.energy] == pytest.approx([109.75, 49.75])
+    assert not bool(bodies.inv_has[0, 0]) and bool(bodies.inv_has[1, 0])
+    assert _mat(cells, chem, (6, 2, 5)) == "rock"
+
+
+def test_pickup_and_place_conservation(chem: Chemistry) -> None:
+    """Pick up copies the payload; place writes it back exactly once."""
+    cells = _cells(
+        chem,
+        {(2, 1, 3): "rock", (3, 2, 3): "sand"},
+        temps={(3, 2, 3): 25.0},
+        burns={(3, 2, 3): 2},
+        ages={(3, 2, 3): 3},
+    )
+    bodies = _bodies([(2, 2, 3)])
+    assert _count(cells, chem, "sand") == 1
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PICK_UP]), chem)
+    assert bool(bodies.inv_has[0, 0]) and int(bodies.inv_mat[0, 0]) == _mid(chem, "sand")
+    assert float(bodies.inv_temp[0, 0]) == 25.0
+    assert int(bodies.inv_age[0, 0]) == 3 and int(bodies.inv_burn[0, 0]) == 2
+    assert _mat(cells, chem, (3, 2, 3)) == "air" and _count(cells, chem, "sand") == 0
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PLACE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "sand" and _count(cells, chem, "sand") == 1
+    assert float(cells.temp[3, 2, 3]) == 25.0 and int(cells.age[3, 2, 3]) == 3
+    assert int(cells.burn[3, 2, 3]) == 2 and not bool(bodies.inv_has[0, 0])
+
+
+def test_dig_success_and_blocked(chem: Chemistry) -> None:
+    """Dig breaks wood, soil, and brick; hardness blocks rock."""
+    cfg = BodyConfig()
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "wood", (2, 1, 5): "rock", (3, 2, 5): "rock"})
+    bodies = _bodies([(2, 2, 3), (2, 2, 5)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [DIG] * 2), chem)
+    # Wood now breaks into ash (catalog break_into, brief 175).
+    assert _mat(cells, chem, (3, 2, 3)) == "ash" and _mat(cells, chem, (3, 2, 5)) == "rock"
+    assert [float(v) for v in expected] == pytest.approx([cfg.life_cost + cfg.action_cost, cfg.life_cost])
+    assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_dig_sound, abs=0.01)
+    cells = _cells(chem, {(5, 1, 2): "rock", (6, 2, 2): "soil", (5, 1, 5): "rock", (6, 2, 5): "brick"})
+    bodies = _bodies([(5, 2, 2), (5, 2, 5)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [DIG] * 2), chem)
+    # Brick now breaks into clay (catalog break_into, brief 175).
+    assert _mat(cells, chem, (6, 2, 2)) == "air" and _mat(cells, chem, (6, 2, 5)) == "clay"
+    assert [float(v) for v in expected] == pytest.approx([cfg.life_cost + cfg.action_cost] * 2)
+
+
+def test_push_success_and_blocked(chem: Chemistry) -> None:
+    """Push moves light payloads; mass blocks rock and metal."""
+    cfg = BodyConfig()
+    cells = _cells(
+        chem,
+        {
+            (3, 2, 3): "sand",
+            (2, 1, 3): "rock",
+            (3, 1, 3): "rock",
+            (4, 1, 3): "rock",
+            (3, 2, 5): "rock",
+            (2, 1, 5): "rock",
+            (4, 1, 5): "rock",
+        },
+    )
+    bodies = _bodies([(2, 2, 3), (2, 2, 5)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [PUSH] * 2), chem)
+    assert _mat(cells, chem, (4, 2, 3)) == "sand" and _mat(cells, chem, (3, 2, 3)) == "air"
+    assert _mat(cells, chem, (3, 2, 5)) == "rock" and _count(cells, chem, "sand") == 1
+    assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.action_cost)
+    assert float(expected[1]) == pytest.approx(cfg.life_cost)
+    cells = _cells(
+        chem,
+        {
+            (6, 2, 2): "metal",
+            (5, 1, 2): "rock",
+            (6, 1, 2): "rock",
+            (5, 2, 5): "wood",
+            (4, 1, 5): "rock",
+            (6, 1, 5): "rock",
+        },
+    )
+    bodies = _bodies([(5, 2, 2), (4, 2, 5)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [PUSH] * 2), chem)
+    assert _mat(cells, chem, (6, 2, 5)) == "wood" and _mat(cells, chem, (5, 2, 5)) == "air"
+    assert _mat(cells, chem, (6, 2, 2)) == "metal" and _count(cells, chem, "wood") == 1
+    assert float(expected[0]) == pytest.approx(cfg.life_cost)
+    assert float(expected[1]) == pytest.approx(cfg.life_cost + cfg.action_cost)
+
+
+def test_interact_blocked_when_target_occupied_by_other(chem: Chemistry) -> None:
+    """Eat, dig, pickup, push, and place refuse a cell held by another body."""
+    cfg = BodyConfig()
+    # Eat: fruit under body B stays, and A gains no food energy.
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (3, 2, 3): "fruit"})
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)], energy=[50.0, 100.0])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}, {}], [EAT, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "fruit"
+    assert float(bodies.energy[0]) == pytest.approx(50.0 - cfg.life_cost)
+    assert float(expected[0]) == pytest.approx(cfg.life_cost)
+    assert _pos(bodies, 1) == (3, 2, 3) and float(bodies.health[1]) == pytest.approx(100.0)
+    assert not bool(np.asarray(bodies.inv_has).any())
+    # Dig: wood under body B does not break.
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (3, 2, 3): "wood"})
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}, {}], [DIG, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "wood"
+    assert float(expected[0]) == pytest.approx(cfg.life_cost)
+    assert _pos(bodies, 1) == (3, 2, 3) and float(bodies.health[1]) == pytest.approx(100.0)
+    assert not bool(np.asarray(bodies.inv_has).any())
+    # Pick up: sand and its payload under body B stay in the cell.
+    cells = _cells(
+        chem,
+        {(2, 1, 3): "rock", (3, 1, 3): "rock", (3, 2, 3): "sand"},
+        temps={(3, 2, 3): 25.0},
+        burns={(3, 2, 3): 2},
+        ages={(3, 2, 3): 3},
+    )
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}, {}], [PICK_UP, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "sand"
+    assert float(cells.temp[3, 2, 3]) == 25.0 and int(cells.age[3, 2, 3]) == 3 and int(cells.burn[3, 2, 3]) == 2
+    assert _pos(bodies, 1) == (3, 2, 3)
+    assert not bool(np.asarray(bodies.inv_has).any())
+    # Push: sand under body B is not pushed into the empty cell beyond.
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (3, 2, 3): "sand", (4, 1, 3): "rock"})
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}, {}], [PUSH, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "sand" and _mat(cells, chem, (4, 2, 3)) == "air"
+    assert float(expected[0]) == pytest.approx(cfg.life_cost)
+    assert _pos(bodies, 1) == (3, 2, 3) and float(bodies.health[1]) == pytest.approx(100.0)
+    # Place: sand is not placed into the air cell held by body B.
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock"})
+    bodies = _bodies([(2, 2, 3), (3, 2, 3)], inv=[(_mid(chem, "sand"), 20.0, 0, 0, True), None])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}, {}], [PLACE, NONE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "air"
+    assert bool(bodies.inv_has[0, 0]) and int(bodies.inv_mat[0, 0]) == _mid(chem, "sand")
+    assert _pos(bodies, 1) == (3, 2, 3) and not bool(bodies.inv_has[1, 0])
+
+
+def test_charge_cleared_on_place_eat_dig_pickup_and_moved_on_push(chem: Chemistry) -> None:
+    """Place, eat, dig, and pickup clear charge; push moves it without doubling."""
+    # Place onto a charged empty cell yields a placed cell with no charge.
+    cells = _with_charge(_cells(chem, {(2, 1, 3): "rock"}), {(3, 2, 3): 5})
+    bodies = _bodies([(2, 2, 3)], inv=[(_mid(chem, "sand"), 20.0, 0, 0, True)])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PLACE]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "sand" and int(cells.charge[3, 2, 3]) == 0
+    # Eat clears the charge of the eaten cell.
+    cells = _with_charge(_cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit"}), {(3, 2, 3): 5})
+    bodies = _bodies([(2, 2, 3)], energy=[50.0])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [EAT]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "air" and int(cells.charge[3, 2, 3]) == 0
+    # Dig clears the charge of the dug cell.
+    cells = _with_charge(_cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "wood"}), {(3, 2, 3): 5})
+    bodies = _bodies([(2, 2, 3)])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [DIG]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "ash" and int(cells.charge[3, 2, 3]) == 0
+    # Pick up clears the charge of the emptied cell.
+    cells = _with_charge(_cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "sand"}), {(3, 2, 3): 5})
+    bodies = _bodies([(2, 2, 3)])
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PICK_UP]), chem)
+    assert _mat(cells, chem, (3, 2, 3)) == "air" and int(cells.charge[3, 2, 3]) == 0
+    assert bool(bodies.inv_has[0, 0])
+    # Push moves charge to the destination, zeroes the source, and conserves the sum.
+    cells = _with_charge(
+        _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "sand", (4, 1, 3): "rock"}),
+        {(3, 2, 3): 5, (4, 2, 3): 0},
+    )
+    bodies = _bodies([(2, 2, 3)])
+    charge_before = int(np.asarray(cells.charge, dtype=np.int64).sum())
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PUSH]), chem)
+    assert _mat(cells, chem, (4, 2, 3)) == "sand" and _mat(cells, chem, (3, 2, 3)) == "air"
+    assert int(cells.charge[4, 2, 3]) == 5 and int(cells.charge[3, 2, 3]) == 0
+    assert int(np.asarray(cells.charge, dtype=np.int64).sum()) == charge_before
+
+
+def test_signal_and_threshold(chem: Chemistry) -> None:
+    """A strong signal sounds and costs; a weak signal does neither."""
+    cfg = BodyConfig()
+    cells = _cells(chem, {(2, 1, 3): "rock", (5, 1, 5): "rock"})
+    bodies = _bodies([(2, 2, 3), (5, 2, 5)])
+    logits = _logits([{"signal": 1.0}, {"signal": 0.1}], [NONE, NONE])
+    cells, bodies, expected = _run(cells, bodies, logits, chem)
+    assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.signal_amp, abs=0.01)
+    assert float(cells.sound[2, 1, 2]) == 0.0
+    assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost)
+    assert float(expected[1]) == pytest.approx(cfg.life_cost)
+
+
+def test_none_choice_on_tie_and_dead_skip(chem: Chemistry) -> None:
+    """Zero choice logits mean none; dead bodies never act or pay."""
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit", (5, 1, 5): "rock"})
+    bodies = _bodies([(2, 2, 3), (5, 2, 5)], energy=[50.0, 50.0], alive=[False, True])
+    logits = _logits([{"move_forward": 1.0}, {"move_forward": 1.0}])
+    cells, bodies, expected = _run(cells, bodies, logits, chem)
+    assert _pos(bodies, 0) == (2, 2, 3) and float(bodies.energy[0]) == 50.0
+    assert float(expected[0]) == 0.0 and _mat(cells, chem, (3, 2, 3)) == "fruit"
+    assert _pos(bodies, 1) == (6, 2, 5)
