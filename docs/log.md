@@ -227,3 +227,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added generated project references (brief 299 PR D4a, mail 300).
   The generator writes the CLI reference and the package map from help output and module summaries.
   A drift test compares each committed file with a fresh render.
+- Added configuration, HTTP API, and glossary references (brief 299 PR D4b, mail 300).
+  The [configuration and presets reference](reference/config-and-presets.md) lists GrowingBrain keys, matter constants, and sandbox presets.
+  The [HTTP APIs reference](reference/http-apis.md) lists viewer, sandbox, legacy viewer, and dashboard routes.
+  The [glossary](reference/glossary.md) defines project terms in alphabetical order.
