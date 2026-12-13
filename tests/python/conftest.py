@@ -1,16 +1,18 @@
 """Pytest setup for the python tests: slow marks, the JAX compile cache, and the duration gate.
 
 Set ENN_TEST_JAX_CACHE=0 to disable the persistent compile cache (cold measurements).
-The cache stays at or below ENN_TEST_JAX_CACHE_MAX_BYTES (default 2 GiB); the oldest
-entries are pruned when this module loads.
-Tests over ENN_TEST_REPORT_SECS (default 10) are written to .cache/test-durations.json
-and printed at the end of the run. The gate is report-only by default; set
-ENN_TEST_DURATION_GATE=1 or pass --strict-duration to fail non-slow tests over
-ENN_TEST_FAIL_SECS (default 30).
+The cache stays at or below ENN_TEST_JAX_CACHE_MAX_BYTES (default 2 GiB).
+Tests over ENN_TEST_REPORT_SECS (default 1.0) are written to .cache/test-durations.json
+and printed at the end of the run; the gate is report-only unless --strict-duration
+(or ENN_TEST_DURATION_GATE=1) fails non-slow tests over ENN_TEST_FAIL_SECS (default 3.0).
+On CPU without --runslow, XLA_FLAGS gains test-only -O0 compile flags (opt out with
+ENN_TEST_XLA_FAST=0). The session fixtures at the end compile canonical 8x8x8 passes
+and worlds lazily on first use, never at collection.
 """
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -45,12 +47,12 @@ def _flagged(name: str) -> bool:
 
 def report_secs() -> float:
     """Return the seconds threshold above which tests enter the duration report."""
-    return _env_seconds("ENN_TEST_REPORT_SECS", 10.0)
+    return _env_seconds("ENN_TEST_REPORT_SECS", 1.0)
 
 
 def fail_secs() -> float:
     """Return the seconds threshold above which a non-slow test fails the run."""
-    return _env_seconds("ENN_TEST_FAIL_SECS", 30.0)
+    return _env_seconds("ENN_TEST_FAIL_SECS", 3.0)
 
 
 def cache_cap_bytes() -> int:
@@ -89,6 +91,24 @@ def _prune_jax_cache(cap: int | None = None) -> None:
         excess -= size
 
 
+def _setup_xla_fast_compile() -> None:
+    """Append test-only XLA -O0 flags for fast CPU compiles, unless explicitly disabled.
+
+    Enabled only when `--runslow` is absent, ENN_TEST_XLA_FAST is on (default), and
+    JAX_PLATFORMS is cpu (the default when unset). Skipped when an optimization level
+    flag is already present in XLA_FLAGS. Must run before `_setup_jax_cache` imports jax.
+    """
+    if "--runslow" in sys.argv or not _enabled("ENN_TEST_XLA_FAST"):
+        return
+    if os.environ.get("JAX_PLATFORMS", "cpu").strip().lower() != "cpu":
+        return
+    flags = os.environ.get("XLA_FLAGS", "")
+    if "--xla_backend_optimization_level" in flags:
+        return
+    fast = "--xla_backend_optimization_level=0 --xla_llvm_disable_expensive_passes=true"
+    os.environ["XLA_FLAGS"] = f"{flags} {fast}".strip()
+
+
 def _setup_jax_cache() -> None:
     """Point JAX at the persistent test compile cache unless it is disabled by env."""
     if not _enabled("ENN_TEST_JAX_CACHE"):
@@ -104,6 +124,7 @@ def _setup_jax_cache() -> None:
     jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
 
 
+_setup_xla_fast_compile()
 _setup_jax_cache()
 
 
@@ -205,3 +226,169 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         reporter.write_line(f"[duration] {row['seconds']:.1f}s slow={row['slow']} {row['id']}")
     for nodeid in _violations:
         reporter.write_line(f"[duration-gate] non-slow test over {fail_secs():g}s: {nodeid}")
+
+
+# --- Canonical session fixtures (brief 372 section 3C): lazy, compiled on first use ---
+
+CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+
+
+def _canonical_constants():
+    """Build CANONICAL_GRID and CANONICAL_WORLD_CFG: 8x8x8, 2 agents, 1 tick, pass rates on."""
+    from evolutionary_neural_networks.matter.cells import Config
+    from evolutionary_neural_networks.matter.world import WorldConfig
+
+    grid = Config(8, 8, 8)
+    return grid, WorldConfig(grid=grid, max_agents=2, physics_ticks=1, use_pass_rates=True)
+
+
+CANONICAL_GRID, CANONICAL_WORLD_CFG = _canonical_constants()
+
+
+class _GenomeLogitBrain:
+    """Stub brain emitting its genome row directly as logits (zeros means noop)."""
+
+    def initialize_carry(self, key, obs):
+        """Return a scalar zero carry (pattern from test_world_food_metric.py)."""
+        import jax.numpy as jnp
+
+        return jnp.zeros((), jnp.int32)
+
+    def apply(self, genome, carry, obs):
+        """Return the genome row as the action logits, carry unchanged."""
+        from evolutionary_neural_networks.brains.io import BrainAction
+
+        return BrainAction(logits=genome), carry
+
+
+def _build_pass_jit(name: str, chem):
+    """Return the jitted canonical wrapper for one pass name, closing over the session chem.
+
+    Passes keep their `(cells, chem, key, phase)` shape; `sense_all` keeps
+    `(cells, bodies)` and `apply_actions` keeps `(cells, bodies, logits, key)`, with
+    chem and the canonical body config captured here, never traced.
+    """
+    import jax
+
+    from evolutionary_neural_networks.matter.actions import apply_actions
+    from evolutionary_neural_networks.matter.passes.charge import charge_pass
+    from evolutionary_neural_networks.matter.passes.fields import fields_pass
+    from evolutionary_neural_networks.matter.passes.fire import fire_pass
+    from evolutionary_neural_networks.matter.passes.heat import heat_pass
+    from evolutionary_neural_networks.matter.passes.life import life_pass
+    from evolutionary_neural_networks.matter.passes.move import move_pass
+    from evolutionary_neural_networks.matter.passes.react import react_pass
+    from evolutionary_neural_networks.matter.passes.support import support_pass
+    from evolutionary_neural_networks.matter.senses import sense_all
+
+    body_cfg = CANONICAL_WORLD_CFG.body
+    if name == "sense_all":
+        return jax.jit(lambda cells, bodies: sense_all(cells, bodies, chem, body_cfg))
+    if name == "apply_actions":
+        return jax.jit(lambda cells, bodies, logits, key: apply_actions(cells, bodies, logits, chem, body_cfg, key))
+    passes = {
+        "move": move_pass,
+        "support": support_pass,
+        "react": react_pass,
+        "heat": heat_pass,
+        "fire": fire_pass,
+        "charge": charge_pass,
+        "life": life_pass,
+        "fields": fields_pass,
+    }
+    pass_fn = passes[name]
+    return jax.jit(lambda cells, key, phase, fn=pass_fn: fn(cells, chem, key, phase))
+
+
+class _LazyPassJits(dict):
+    """Session pass jits by name; each name is built and compiled on first access only."""
+
+    def __init__(self, chem):
+        """Store the session chem captured by every pass closure."""
+        super().__init__()
+        self._chem = chem
+
+    def __missing__(self, name):
+        """Build, cache, and return the jitted pass for `name` (KeyError if unknown)."""
+        built = _build_pass_jit(name, self._chem)
+        self[name] = built
+        return built
+
+
+@pytest.fixture(scope="session")
+def chem():
+    """Return the shipped catalog compiled once for the whole session."""
+    from evolutionary_neural_networks.matter.chemistry import compile_catalog
+
+    return compile_catalog(CATALOG_DIR)
+
+
+@pytest.fixture(scope="session")
+def canonical_brain():
+    """Return the small GrowingBrain: 8 hidden slots, 6 init conns, no hormones.
+
+    Spatial defaults (54 cells, 10 channels, 16 scalars, 13 outputs) are kept:
+    `sense_all` always emits `(A, 54, 10)`, whatever the grid size.
+    """
+    from evolutionary_neural_networks.brains.growing import GrowingBrain
+    from evolutionary_neural_networks.brains.io import matter_brain_config
+
+    return GrowingBrain(matter_brain_config(GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6, GROW_HORMONES=0))
+
+
+@pytest.fixture(scope="session")
+def canonical_logit_brain():
+    """Return the stub brain whose `(2, 13)` genome rows are emitted as logits."""
+    return _GenomeLogitBrain()
+
+
+@pytest.fixture(scope="session")
+def canonical_pass_jits(chem):
+    """Return the lazy canonical pass jits by name (see `_build_pass_jit` signatures)."""
+    return _LazyPassJits(chem)
+
+
+@pytest.fixture(scope="session")
+def canonical_step_world(chem, canonical_brain):
+    """Return `jax.jit(step_world)` bound to the canonical config and GrowingBrain."""
+    import jax
+
+    from evolutionary_neural_networks.matter.world import step_world
+
+    return jax.jit(lambda state, genomes: step_world(state, genomes, chem, canonical_brain, CANONICAL_WORLD_CFG))
+
+
+@pytest.fixture(scope="session")
+def canonical_step_logit(chem, canonical_logit_brain):
+    """Return `jax.jit(step_world)` bound to the canonical config and the logit stub brain."""
+    import jax
+
+    from evolutionary_neural_networks.matter.world import step_world
+
+    brain = canonical_logit_brain
+    return jax.jit(lambda state, genomes: step_world(state, genomes, chem, brain, CANONICAL_WORLD_CFG))
+
+
+@pytest.fixture(scope="session")
+def canonical_run_tick(chem):
+    """Return `jax.jit(run_tick)` with DEFAULT_PASSES and DEFAULT_PASS_RATES captured."""
+    import jax
+
+    from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_tick
+
+    return jax.jit(
+        lambda cells, key, tick: run_tick(cells, chem, key, tick, passes=DEFAULT_PASSES, rates=DEFAULT_PASS_RATES)
+    )
+
+
+@pytest.fixture(scope="session")
+def canonical_sandbox_sim(chem):
+    """Return one paused 8x8x8 SandboxSimulation (8 agents, empty preset, no warmup).
+
+    The real constructor takes a `SandboxSimConfig`; reset it with `reset_state`
+    between tests (wiring is the sandbox slice's job, not this fixture's).
+    """
+    from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
+
+    config = SandboxSimConfig(size_x=8, size_y=8, size_z=8, num_agents=8, preset="empty", warmup=False)
+    return SandboxSimulation(config, chem=chem)
