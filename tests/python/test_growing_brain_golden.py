@@ -79,6 +79,12 @@ def _tweak(name: str, genome: dict) -> dict:
             out[key] = _fill(out[key], value)
     if name == "stdp":
         out["stdp_f"] = _fill(out["stdp_f"], 1.5)
+    if name == "pc":
+        # Seeded init leaves hidden nodes masked off (node_mask[:h_max] and hidden conn rows are 0),
+        # which makes the predictive-coding weight update identically zero. Enable the hidden nodes
+        # (h_max=4 in _init_brain) and their incoming input/state connections so the PC path runs.
+        out["node_mask"] = out["node_mask"].at[:4].set(1.0)
+        out["conn_mask"] = out["conn_mask"].at[:4, :8].set(1.0).at[:4, 20:24].set(1.0)
     return out
 
 
