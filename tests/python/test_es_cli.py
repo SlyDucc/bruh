@@ -12,7 +12,6 @@ import pytest  # noqa: E402
 pytest.importorskip("world.world", reason="JaxLife is not importable; run scripts/link_jaxlife.sh")
 
 import json  # noqa: E402
-import time  # noqa: E402
 
 from es_helpers import _cli_log_and_genome_setup, _make_search
 
@@ -67,7 +66,6 @@ def test_arena_replay_shows_the_benchmark_episode(tmp_path, monkeypatch) -> None
     from evolutionary_neural_networks.bench.arena import Arena
     from evolutionary_neural_networks.bench.replay import arena_replay
     from evolutionary_neural_networks.es.search import run_only
-    from evolutionary_neural_networks.viewer.sim import Simulation
 
     monkeypatch.setattr(es_main, "source_config", lambda args: food_world_config(num_agents=16, map_size=16))
     out = tmp_path / "es"
@@ -99,26 +97,6 @@ def test_arena_replay_shows_the_benchmark_episode(tmp_path, monkeypatch) -> None
     run_only(arena.net, "growing")
     expected = arena._run_group(replay.group_of(3), jax.random.PRNGKey(SEED_OFFSET + 3))[0]
     np.testing.assert_allclose(np.asarray(food.sum(0)), np.asarray(expected), rtol=1e-5, atol=1e-4)
-
-    # The viewer simulation starts from the replay state and pauses at the end of the episode.
-    sim = Simulation(
-        {**replay.config, "INIT_RNG": 3},
-        steps_per_tick=4,
-        max_tps=0,
-        world=replay.world,
-        brain_types=replay.brain_types,
-        make_state=replay.make_state,
-        pause_at=replay.steps,
-    )
-    sim.start()
-    try:
-        deadline = time.time() + 120
-        while sim.status()["step"] < replay.steps and time.time() < deadline:
-            time.sleep(0.05)
-        status = sim.status()
-        assert status["step"] == replay.steps and status["paused"] and status["error"] is None
-    finally:
-        sim.stop(timeout=10)
 
 
 def _encode_ids(pop):

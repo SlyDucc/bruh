@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 273 files in 22 folders.
+This file lists 204 files in 15 folders.
 
 ## Summary
 
@@ -27,22 +27,15 @@ This file lists 273 files in 22 folders.
 | `src/evolutionary_neural_networks` | 3 |
 | `src/evolutionary_neural_networks/bench` | 6 |
 | `src/evolutionary_neural_networks/brains` | 10 |
-| `src/evolutionary_neural_networks/dashboard` | 12 |
-| `src/evolutionary_neural_networks/dashboard/kinds` | 4 |
 | `src/evolutionary_neural_networks/es` | 3 |
 | `src/evolutionary_neural_networks/matter` | 17 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/scenarios` | 13 |
 | `src/evolutionary_neural_networks/train` | 3 |
-| `src/evolutionary_neural_networks/viewer` | 11 |
-| `src/evolutionary_neural_networks/web` | 14 |
-| `src/evolutionary_neural_networks/web/chart` | 2 |
-| `src/evolutionary_neural_networks/web/kinds` | 3 |
+| `src/evolutionary_neural_networks/viewer` | 8 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
-| `src/evolutionary_neural_networks/web/replay` | 6 |
-| `src/evolutionary_neural_networks/web/replay/editor` | 7 |
 | `src/evolutionary_neural_networks/world` | 6 |
-| `tests/python` | 71 |
+| `tests/python` | 53 |
 | `tests/python/matter` | 30 |
 
 ## `experiments`
@@ -114,32 +107,6 @@ This file lists 273 files in 22 folders.
 | `mutate.py` | Matter-mode mutation and crossover hooks for `GrowingBrain` genomes. |
 | `plasticity.py` | Shared plasticity constants and helpers for the Hebbian brains. |
 | `reference.py` | Hand-written reference brains with no parameters, for benchmarks and as viewer opponents. |
-
-## `src/evolutionary_neural_networks/dashboard`
-
-| File | Summary |
-| :--- | :--- |
-| `__init__.py` | Experiment dashboard: Python -m evolutionary_neural_networks.dashboard. |
-| `__main__.py` | Experiment dashboard: edit experiments, start and stop training runs, and watch their curves. |
-| `experiments.py` | Experiments: saved option sets in experiments/*.json. |
-| `files.py` | Small file helpers for the dashboard: run and experiment names, JSON files, and JSON-lines logs. |
-| `gpu.py` | GPU memory and load, from nvidia-smi. |
-| `options.py` | A program's command-line options as a form schema, and form values back to a command line. |
-| `procs.py` | Process helpers for the dashboard: what is running (Linux /proc) and how to start a detached process. |
-| `replays.py` | Replay branches for the dashboard (ADR 0008 sections 6-7, slices 1-2): no JAX in the server process. |
-| `routes.py` | The dashboard's HTTP API as a route table. |
-| `runs.py` | Runs: the directories in runs/. |
-| `server.py` | HTTP server for the dashboard: transport, guards, and static files. |
-| `viewer_proc.py` | One world viewer at a time, started by the dashboard on a run's snapshot. |
-
-## `src/evolutionary_neural_networks/dashboard/kinds`
-
-| File | Summary |
-| :--- | :--- |
-| `__init__.py` | The kinds of run the dashboard knows. |
-| `base.py` | The interface of a kind of run. |
-| `es.py` | Runs of the evolution search (`evolutionary_neural_networks.es`): log.jsonl (one row for each generation) and config.json. |
-| `train.py` | Runs of the trainer (`evolutionary_neural_networks.train`). |
 
 ## `src/evolutionary_neural_networks/es`
 
@@ -216,50 +183,13 @@ This file lists 273 files in 22 folders.
 | File | Summary |
 | :--- | :--- |
 | `__init__.py` | Localhost web viewer for a running JaxLife world. |
-| `__main__.py` | Run a JaxLife world and serve the viewer: Python -m evolutionary_neural_networks.viewer --port 8080. |
 | `device.py` | Choose the JAX device for the viewer and configure its compile cache. |
-| `encode.py` | Turns host-side JaxLife arrays into the JSON payloads the browser reads. |
 | `matter.py` | Serve a material world in the viewer: Python -m evolutionary_neural_networks.viewer.matter --port 8080. |
 | `matter_sim.py` | Runs a material world for the viewer (ADR 0012, build step 3b). |
 | `sandbox_runner.py` | Runs sandbox physics ticks and agent steps for the simulation. |
 | `sandbox_sim.py` | Runs a material sandbox world for the viewer (brief 230, slice 3). |
 | `sandbox_state.py` | Holds sandbox status, info, compile telemetry, and warmup for the simulation. |
 | `server.py` | HTTP server for the viewer: the page, JSON endpoints, and a control endpoint. |
-| `sim.py` | Runs a JaxLife world in a background thread and keeps the latest snapshot for the viewer. |
-
-## `src/evolutionary_neural_networks/web`
-
-| File | Summary |
-| :--- | :--- |
-| `api.js` | Fetch wrapper for the dashboard's JSON API: GET without a body, POST with one. |
-| `charts.js` | Chart adapter (ADR 0008, section 4). |
-| `compare.js` | The compare view: one set of SVG charts for the checked runs, with series supplied by each run's kind. |
-| `dom.js` | DOM and formatting helpers shared by every module. |
-| `editor.js` | The experiment editor: open a saved experiment, and the form for editing, saving, and running one. |
-| `main.js` | Boot: register the views, wire the window, load the option schema, and start the refresh timers. |
-| `notes.js` | The Notes card shared by every run view: its markup and its save binding. |
-| `router.js` | View registry so modules can open each other's views without importing each other. |
-| `run.js` | The run view: open a run, poll its data, and hand each update to the run kind's module. |
-| `sidebar.js` | The sidebar lists (experiments and runs), their click handling, the GPU readout, and the periodic refresh. |
-| `state.js` | The one shared mutable state object, and the polling timers that hang off it. |
-| `theme.js` | Header theme toggle. |
-| `tiles.js` | Summary tiles (ADR 0008, section 3): one label, value, and context line per tile, plus an optional sparkline. |
-| `viewer.js` | The world and arena viewer: buttons, snapshot list, and the status line and iframe. |
-
-## `src/evolutionary_neural_networks/web/chart`
-
-| File | Summary |
-| :--- | :--- |
-| `chart.js` | SVG line chart module (ADR 0008, section 4). |
-| `index.js` | SVG chart module entry point (ADR 0008, section 4). |
-
-## `src/evolutionary_neural_networks/web/kinds`
-
-| File | Summary |
-| :--- | :--- |
-| `es.js` | The evolution search run kind: one row per generation, validation scores, and the arena viewer. |
-| `index.js` | Registry of run kinds. |
-| `train.js` | The trainer run kind: world-step metrics, food-v1 skill charts, and run controls. |
 
 ## `src/evolutionary_neural_networks/web/matter`
 
@@ -283,29 +213,6 @@ This file lists 273 files in 22 folders.
 | `sandbox_ui.js` | Sandbox dock UI, built with createElement/textContent only. |
 | `view3d.js` | WebGL2 instanced voxel renderer. |
 
-## `src/evolutionary_neural_networks/web/replay`
-
-| File | Summary |
-| :--- | :--- |
-| `compare-branch.js` | Branch compare view (ADR 0008 section 6, step 7): the branch and its parent side by side. |
-| `map.js` | The replay map: a canvas with the food grid (one hue, alpha by amount), agent trails and bodies. |
-| `normalize.js` | Replay payload reader: turns the replay JSON ({meta, arrays}) into the canonical shapes the replay view draws. |
-| `panels.js` | Panels beside the map: the selected agent's numbers and action bars, and its brain graph. |
-| `raster.js` | The message raster: one row per agent and channel, one column per step. |
-| `replay.js` | The arena replay section of an evolution search run (ADR 0008 section 5). |
-
-## `src/evolutionary_neural_networks/web/replay/editor`
-
-| File | Summary |
-| :--- | :--- |
-| `editor.js` | The world editor toolbar for the arena replay (ADR 0008 section 6, slice 1): food and erase brushes. |
-| `edits.js` | Pure edit builders, validation, and the undoable edit queue for the world editor (ADR 0008 section 6, slice 1). |
-| `edits2.js` | Pure edit builders, validation, and meta readers for the terrain editor (ADR 0008 section 6, step 7): poison, water, land. |
-| `index.js` | The world editor for arena replays (ADR 0008 section 6, slice 1). |
-| `index2.js` | Terrain editor tools (ADR 0008 section 6, step 7): poison/water/land brushes, patch and predator tools, rules panel, new-arena starter. |
-| `mount.js` | Wiring for the replay view (ADR 0008 section 6): builds the editor host adapter from the replay view's internals. |
-| `tools2.js` | World-editor terrain tools (ADR 0008 section 6, step 7): poison, water, and land brushes, the patch and predator tools. |
-
 ## `src/evolutionary_neural_networks/world`
 
 | File | Summary |
@@ -324,10 +231,7 @@ This file lists 273 files in 22 folders.
 | `brains_io_helpers.py` | Shared matter-brain configs, observations, and golden data for the brain I/O tests. |
 | `comm_helpers.py` | Shared catalog builders and constants for the communication-stage test modules. |
 | `conftest.py` | pytest options for the Python tests: slow tests need --runslow. |
-| `dashboard_helpers.py` | Shared project builder and HTTP helpers for the dashboard test modules. |
-| `edits_helpers.py` | Shared config and replay builders for the world-edit and branch test modules. |
 | `es_helpers.py` | Shared search builder for the evolution-search test modules. |
-| `replay_helpers.py` | Shared config and genome-file builders for the replay test modules. |
 | `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
 | `test_bench.py` | Metrics, reference brains, snapshots, and the food-v1 arena, on CPU with tiny worlds. |
 | `test_brains_io.py` | Tests for the world-agnostic brain I/O adapter and GrowingBrain matter mode (step 7a). |
@@ -336,17 +240,7 @@ This file lists 273 files in 22 folders.
 | `test_comm_rollout.py` | Communication-stage rollout, seed-set, and scripted-agent tests. |
 | `test_comm_stage.py` | Contract tests for communication stage C1 (brief 216, mail 218 amendments). |
 | `test_comm_world.py` | Communication-stage world tests for visibility asymmetry and glass digging. |
-| `test_dashboard.py` | The experiment dashboard: options, experiment files, run processes and the HTTP API, without JAX. |
-| `test_dashboard_es.py` | Dashboard evolution-search run, resume, and HTTP route tests. |
-| `test_dashboard_viewer.py` | Dashboard world-viewer process and static-file serving tests. |
-| `test_dashboard_visual.py` | Dashboard stylesheet, theme, and page token tests. |
 | `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
-| `test_editor_slice2_frontend.py` | Static contract tests for the slice-2 world-editor frontend (ADR 0008 section 6, step 7). |
-| `test_edits.py` | Direct world-edit tests for food, agents, and edit validation on a built world. |
-| `test_edits_branch.py` | Branch recording tests for replay identity, message ablations, rank, and cursor control. |
-| `test_edits_branch0.py` | Step-zero branch tests against benchmark, patch, and cue replays. |
-| `test_edits_http.py` | Branch HTTP endpoint tests driven by a fake runner with no JAX job. |
-| `test_edits_rich.py` | Direct world-edit tests for poison, water, land, patches, predators, and rules. |
 | `test_es.py` | Direct selection in the arena (es/), on CPU with a short arena. |
 | `test_es_cli.py` | Evolution-search CLI, checkpoint resume, and arena-replay tests. |
 | `test_es_race.py` | Evolution-search race seeding and staged scoring tests. |
@@ -361,9 +255,6 @@ This file lists 273 files in 22 folders.
 | `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
 | `test_project_reference.py` | Contract tests for the generated CLI reference and package map documents. |
-| `test_replay.py` | Replay recording tests against Arena benchmark scores. |
-| `test_replay_data.py` | Dashboard replay data payload contract tests. |
-| `test_replay_jobs.py` | Dashboard replay job queue and HTTP route tests. |
 | `test_sandbox_device.py` | Contract tests for viewer device auto-choose, JAX cache, and CLI flags (273 section 3.1). |
 | `test_sandbox_live_fixes.py` | Contract tests for the PR 73 live-sandbox review fixes. |
 | `test_sandbox_live_web.py` | Static markup, line-cap, and safety-token contract checks for the live sandbox playbar. |
@@ -384,9 +275,7 @@ This file lists 273 files in 22 folders.
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013, brief 176). |
 | `test_step_up.py` | Tests for the Stage 4 step-up ledge task (brief 199, mail 201 amendment 1). |
 | `test_train.py` | The headless trainer on CPU with a tiny food world. |
-| `test_viewer.py` | Viewer encoding, snapshot payload, and control-route tests. |
-| `test_web_compare.py` | Static checks for the compare view and the SVG chart review fixes (PR 3). |
-| `test_web_editor.py` | The world editor frontend (ADR 0008 section 6, slice 1): module presence and the branch contract. |
+| `test_viewer.py` | Viewer server HTTP route and control tests. |
 | `test_world.py` | Food-only world tests for random food, patch food, and patch centres. |
 | `test_world_cues.py` | World tests for food cues, poison schedules, and motor-flip rules. |
 | `test_world_population.py` | World tests for mixed populations, reproduction, and extinction reseeding. |

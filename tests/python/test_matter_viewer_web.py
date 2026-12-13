@@ -6,11 +6,8 @@ structure. No browser or server runs here.
 """
 
 import re
-import subprocess
 import tomllib
 from pathlib import Path
-
-import pytest
 
 import evolutionary_neural_networks
 
@@ -93,22 +90,6 @@ def test_canvas_size_selection_and_overlay_scale_mail135() -> None:
     main = _read("matter/main.js")
     assert "--canvas-aspect" in main
     assert "layer.range" in main
-
-
-def test_legacy_viewer_files_unmodified() -> None:
-    repo = Path(__file__).resolve().parents[2]
-    rel = [
-        "src/evolutionary_neural_networks/web/viewer.html",
-        "src/evolutionary_neural_networks/web/viewer.js",
-    ]
-    result = subprocess.run(
-        ["git", "diff", "--quiet", "HEAD", "--", *rel],
-        cwd=repo,
-        capture_output=True,
-    )
-    if result.returncode not in (0, 1):
-        pytest.skip(f"git unavailable or not a repository: {result.stderr!r}")
-    assert result.returncode == 0, "legacy viewer.html/viewer.js must stay unmodified"
 
 
 def test_geom3d_exports_and_packing_rules() -> None:
