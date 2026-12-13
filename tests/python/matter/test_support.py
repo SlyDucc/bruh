@@ -457,20 +457,25 @@ def test_support_fall_conserves_material_and_payload_multisets_and_matches_jit(
         np.testing.assert_array_equal(np.asarray(getattr(jitted, field)), np.asarray(getattr(eager, field)))
 
 
-def test_step_world_lone_rock_lands_and_nudges(chem: Chemistry, canonical_brain, canonical_step_world) -> None:
-    """One canonical `step_world` on the 8-cube: physics drops the rock, then burial nudges the body up unharmed.
+def test_step_world_lone_rock_lands_and_nudges(chem: Chemistry, canonical_logit_brain, canonical_step_logit) -> None:
+    """One canonical logit `step_world` on the 8-cube: physics drops the rock, then burial nudges the body up unharmed.
 
-    Round 3 S1: canonical GrowingBrain step; second idle body pins the 2-agent shape.
+    Round 3 S1 (mail 383): zero logits are a noop, so positions stay deterministic
+    (a GrowingBrain step could move them); second idle body pins the 2-agent shape.
     """
-    carry = canonical_brain.initialize_carry(jax.random.PRNGKey(0), None)
-    genomes = batched_params(pc_off(canonical_brain.init(jax.random.PRNGKey(1), carry, None)), 2)
+    genomes = jnp.zeros((2, 13), jnp.float32)
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True)
     cells = _cells(chem, {(2, 2, 2): "rock"}, size=(8, 8, 8))
     state = init_world(
-        cfg, chem, canonical_brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[2, 1, 2], [5, 1, 5]]), cells=cells
+        cfg,
+        chem,
+        canonical_logit_brain,
+        jax.random.PRNGKey(0),
+        spawn_pos=jnp.asarray([[2, 1, 2], [5, 1, 5]]),
+        cells=cells,
     )
     health_before = float(np.asarray(state.bodies.health)[0])
-    state, _metrics = canonical_step_world(state, genomes)
+    state, _metrics = canonical_step_logit(state, genomes)
     assert _coords_of(state.cells, chem, "rock") == {(2, 1, 2)}
     assert np.asarray(state.bodies.pos).tolist() == [[2, 2, 2], [5, 1, 5]]
     assert float(np.asarray(state.bodies.health)[0]) == health_before
@@ -484,7 +489,9 @@ def test_falling_rock_landing_on_body_nudges_or_crushes(chem, canonical_logit_br
     `resolve_burial` after physics: the lone rock leaves air above,
     so the body nudges to `y=2` unharmed; the 2x2x2 cube fills that
     cell too, so the body stays trapped and takes crush_damage.
-    Pass rates on: support runs on ticks 0 and 2, landing on step 3.
+    Pass rates on: support rate 1 runs every tick, so solids drop one cell
+    per step. The cube spans x,z in (4, 5) (mail 383), clear of the x=7/z=7
+    shell: it lands on step 2 and crushes on steps 2 and 3.
     """
     from evolutionary_neural_networks.matter.bodies import BodyConfig
 
@@ -515,13 +522,13 @@ def test_falling_rock_landing_on_body_nudges_or_crushes(chem, canonical_logit_br
     assert np.asarray(state.bodies.pos).tolist() == [[5, 2, 5], [2, 1, 2]]
     assert float(np.asarray(state.bodies.health)[0]) == health_before
 
-    cube = {(x, y, z): "rock" for x in (5, 6) for y in (3, 4) for z in (5, 6)}
+    cube = {(x, y, z): "rock" for x in (4, 5) for y in (3, 4) for z in (4, 5)}
     state, health_before, mid = run_three_steps(cube)
     assert mid[0] == [[5, 1, 5], [2, 1, 2]]
-    expected_cube = {(x, y, z) for x in (5, 6) for y in (1, 2) for z in (5, 6)}
+    expected_cube = {(x, y, z) for x in (4, 5) for y in (1, 2) for z in (4, 5)}
     assert _coords_of(state.cells, chem, "rock") == expected_cube
     assert np.asarray(state.bodies.pos).tolist() == [[5, 1, 5], [2, 1, 2]]
-    assert float(np.asarray(state.bodies.health)[0]) == health_before - BodyConfig().crush_damage
+    assert float(np.asarray(state.bodies.health)[0]) == health_before - 2 * BodyConfig().crush_damage
 
 
 def test_building_and_stepup_placed_bricks_stay_supported(chem: Chemistry, support_jit) -> None:
