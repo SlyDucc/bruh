@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 271 files in 22 folders.
+This file lists 273 files in 22 folders.
 
 ## Summary
 
@@ -26,7 +26,7 @@ This file lists 271 files in 22 folders.
 | `scripts` | 7 |
 | `src/evolutionary_neural_networks` | 3 |
 | `src/evolutionary_neural_networks/bench` | 6 |
-| `src/evolutionary_neural_networks/brains` | 9 |
+| `src/evolutionary_neural_networks/brains` | 10 |
 | `src/evolutionary_neural_networks/dashboard` | 12 |
 | `src/evolutionary_neural_networks/dashboard/kinds` | 4 |
 | `src/evolutionary_neural_networks/es` | 3 |
@@ -42,7 +42,7 @@ This file lists 271 files in 22 folders.
 | `src/evolutionary_neural_networks/web/replay` | 6 |
 | `src/evolutionary_neural_networks/web/replay/editor` | 7 |
 | `src/evolutionary_neural_networks/world` | 6 |
-| `tests/python` | 70 |
+| `tests/python` | 71 |
 | `tests/python/matter` | 30 |
 
 ## `experiments`
@@ -111,6 +111,7 @@ This file lists 271 files in 22 folders.
 | `io.py` | World-agnostic brain I/O for the matter world (step 7a). |
 | `mixed.py` | One population with several brain types, as JaxLife needs one genome shape for all agents. |
 | `mlp.py` | A small evolved MLP brain: a second fixed-weight baseline next to JaxLife's LSTM. |
+| `mutate.py` | Matter-mode mutation and crossover hooks for `GrowingBrain` genomes. |
 | `plasticity.py` | Shared plasticity constants and helpers for the Hebbian brains. |
 | `reference.py` | Hand-written reference brains with no parameters, for benchmarks and as viewer opponents. |
 
@@ -351,6 +352,7 @@ This file lists 271 files in 22 folders.
 | `test_es_race.py` | Evolution-search race seeding and staged scoring tests. |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
 | `test_growing.py` | Tests for the growing Hebbian brain (ADR 0003, stages 2-4). |
+| `test_growing_brain.py` | Matter-mode `GrowingBrain` structural mutation keeps every output neuron active. |
 | `test_hebbian.py` | Hebbian brain unit tests for the learning rule at birth and during life. |
 | `test_hebbian_world.py` | Hebbian brain tests inside built worlds and the arena. |
 | `test_hunt.py` | PRED_BEHAVIOR (flee prey and static tough food) and the hunt-v1 and nut-v1 arenas (ADR 0010). |
