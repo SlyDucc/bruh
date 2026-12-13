@@ -30,13 +30,7 @@ def test_generated_cli_reference_is_current() -> None:
     generator = _load_generator()
     rendered = generator.render_cli_reference()
     assert CLI_REFERENCE_PATH.read_bytes() == rendered.encode("utf-8")
-    for module in (
-        "evolutionary_neural_networks.viewer.matter",
-        "evolutionary_neural_networks.train",
-        "evolutionary_neural_networks.bench",
-        "evolutionary_neural_networks.bench.replay",
-        "evolutionary_neural_networks.es",
-    ):
+    for module in ("evolutionary_neural_networks.viewer.matter",):
         assert module in rendered, module
 
 

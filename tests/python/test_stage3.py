@@ -9,7 +9,7 @@ import pytest
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
-from evolutionary_neural_networks.es.search import mutator
+from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
@@ -188,7 +188,7 @@ def test_stage_common_helpers() -> None:
         assert single_grouped({"w": jnp.ones((6,))}, agents=2, groups=3)["w"].shape == (3, 2, 6)
         single = random_population(brain, 1, seed=9)
         single = jax.tree.map(lambda x: x[0], single)
-        warmed = init_population_from_genome(single, 3, jax.random.PRNGKey(1), mutator("growing", brain_cfg), 0.05)
+        warmed = init_population_from_genome(single, 3, jax.random.PRNGKey(1), growing_mutator(brain_cfg), 0.05)
     for leaf, slot_zero in zip(jax.tree.leaves(warmed), jax.tree.leaves(single), strict=True):
         assert leaf.shape[0] == 3
         np.testing.assert_array_equal(np.asarray(leaf[0]), np.asarray(slot_zero))

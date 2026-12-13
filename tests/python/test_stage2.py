@@ -9,7 +9,7 @@ import pytest
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs, matter_brain_config
-from evolutionary_neural_networks.es.search import mutator
+from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
@@ -150,7 +150,7 @@ def test_init_population_from_genome_keeps_slot_zero_exact() -> None:
     key = jax.random.PRNGKey(3)
     with jax.disable_jit():
         genome = brain.init(key, brain.initialize_carry(key, None), obs)
-        pop = init_population_from_genome(genome, 3, jax.random.PRNGKey(4), mutator("growing", cfg), 0.05)
+        pop = init_population_from_genome(genome, 3, jax.random.PRNGKey(4), growing_mutator(cfg), 0.05)
     pop_leaves = jax.tree_util.tree_leaves_with_path(pop)
     genome_leaves = jax.tree_util.tree_leaves_with_path(genome)
     for (path, leaf), (_path2, slot_zero) in zip(pop_leaves, genome_leaves, strict=True):

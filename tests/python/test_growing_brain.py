@@ -1,6 +1,6 @@
 """Matter-mode `GrowingBrain` structural mutation keeps every output neuron active.
 
-Regression test for the legacy `es.search.mutator("growing", cfg)` bug: it passed
+Regression test for the legacy growing-mutator factory bug: it passed
 `n_out = 4` (legacy `OUTPUT_LOGITS`) instead of `BRAIN_N_OUTPUTS` (13 or 14), so
 `enforce_masks` and neuron deletion treated nine matter outputs as hidden slots.
 """
