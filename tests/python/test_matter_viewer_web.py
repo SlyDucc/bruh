@@ -27,11 +27,10 @@ def _read(name: str) -> str:
     return (WEB / name).read_text()
 
 
-def test_frontend_files_exist_and_stay_under_line_cap() -> None:
+def test_frontend_files_exist() -> None:
+    """Frontend files exist; line caps are checked by scripts/check_code_size.py."""
     for name in FRONTEND_FILES:
-        path = WEB / name
-        assert path.is_file(), name
-        assert len(path.read_text().splitlines()) < 400, name
+        assert (WEB / name).is_file(), name
 
 
 def test_matter_frontend_is_in_package_data() -> None:

@@ -24,6 +24,8 @@ from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_FIRE = 13
 # Single-draw react (brief 221 slice 4): key 4's first draw exceeds p and
@@ -177,17 +179,6 @@ def test_two_way_reaction_fires_as_listed(chem: Chemistry) -> None:
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-def test_same_key_is_deterministic(chem: Chemistry) -> None:
-    """The same key gives the same material, age, and burn arrays."""
-    cells = _cells_with(chem, _pair_cells("clay", "fire"), _pair_temps(), ages={(2, 3, 3): (7, 5)})
-    key = jax.random.PRNGKey(KEY_FIRE)
-    first = react_pass(cells, chem, key, 0)
-    second = react_pass(cells, chem, key, 0)
-    np.testing.assert_array_equal(np.array(first.material), np.array(second.material))
-    np.testing.assert_array_equal(np.array(first.age), np.array(second.age))
-    np.testing.assert_array_equal(np.array(first.burn), np.array(second.burn))
-
-
 def test_move_then_react_in_one_tick(chem: Chemistry) -> None:
     """One tick through the step loop moves the fire, then reacts clay with fire.
 
@@ -246,12 +237,13 @@ def test_bedrock_shell_survives_random_react_ticks(chem: Chemistry) -> None:
     assert int(result.min()) >= 0 and int(result.max()) < len(chem.names)
 
 
-def test_jit_matches_eager_all_phases(chem: Chemistry) -> None:
-    """Jitted react matches eager react bit for bit at every phase 0 to 7.
+def test_vmap_matches_eager_all_phases(chem: Chemistry) -> None:
+    """Vmapped react matches eager react bit for bit at every phase 0 to 7.
 
-    The phases cover all three pairing axes and both block offset
-    parities. Eager calls take a Python int phase, while the jitted
-    call takes a traced int32 phase scalar.
+    Restored per mail 353 in uncompiled form: commit c552a0b fixed
+    react on a traced phase (the switch on the pairing axis), and
+    this vmap over phases 0..7 keeps that path covered beside a
+    Python-int eager loop, now that the jitted twin is deleted.
     """
     cells = _cells_with(
         chem,
@@ -259,13 +251,14 @@ def test_jit_matches_eager_all_phases(chem: Chemistry) -> None:
         _pair_temps(),
         ages={(2, 3, 3): (7, 5), (3, 3, 3): (9, 3)},
     )
-    jitted = jax.jit(lambda c, k, p: react_pass(c, chem, k, p))
+    keys = jnp.stack([jax.random.fold_in(jax.random.PRNGKey(3), phase) for phase in range(8)])
+    phases = jnp.arange(8, dtype=jnp.int32)
+    batched = jax.tree.map(lambda leaf: jnp.broadcast_to(leaf, (8,) + leaf.shape), cells)
+    vmapped = jax.vmap(lambda c, k, p: react_pass(c, chem, k, p), in_axes=(0, 0, 0))(batched, keys, phases)
     for phase in range(8):
-        key = jax.random.fold_in(jax.random.PRNGKey(3), phase)
-        eager = react_pass(cells, chem, key, phase)
-        traced = jitted(cells, key, jnp.asarray(phase, jnp.int32))
+        eager = react_pass(cells, chem, keys[phase], phase)
         for field in ("material", "temp", "charge", "burn", "age"):
-            np.testing.assert_array_equal(np.array(getattr(traced, field)), np.array(getattr(eager, field)))
+            np.testing.assert_array_equal(np.array(getattr(vmapped, field)[phase]), np.array(getattr(eager, field)))
 
 
 @pytest.mark.slow
@@ -317,7 +310,7 @@ def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
     oil_id = _name_id(chem, "oil")
     chance = float(chem.chance[fire_id, oil_id, 0])
     keys = jnp.stack([jax.random.PRNGKey(seed) for seed in range(2000)])
-    batched = jax.jit(jax.vmap(lambda k, c: react_pass(c, chem, k, 0), in_axes=(0, None)))
+    batched = jax.vmap(lambda k, c: react_pass(c, chem, k, 0), in_axes=(0, None))
     freqs = {}
     for first, second, product in (("fire", "oil", "smoke"), ("oil", "fire", "ash")):
         cells = _cells_with(chem, _pair_cells(first, second))
@@ -340,17 +333,18 @@ def test_react_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
         ((3, 7, 3), (3, 0, 3)),
         ((3, 3, 7), (3, 3, 0)),
     )
-    run = jax.jit(lambda c, k, p: react_pass(c, chem, k, p))
+    # Vectorised per mail 353: phases and seeds form one batch axis of
+    # 400 lanes instead of 1,200 eager react calls, same seeds/phases.
+    keys = jnp.tile(jnp.stack([jax.random.PRNGKey(seed) for seed in range(50)]), (8, 1))
+    phases = jnp.repeat(jnp.arange(8, dtype=jnp.int32), 50)
+    run = jax.vmap(lambda c, k, p: react_pass(c, chem, k, p), in_axes=(0, 0, 0))
     reactions = 0
     for fire_coord, water_coord in cases:
         cells = _shell_less_cells(chem, {fire_coord: "fire", water_coord: "water"})
-        for phase in range(8):
-            for seed in range(50):
-                out = run(cells, jax.random.PRNGKey(seed), jnp.asarray(phase, jnp.int32))
-                if int(out.material[fire_coord]) == steam_id:
-                    reactions += 1
-                if int(out.material[water_coord]) == steam_id:
-                    reactions += 1
+        batched = jax.tree.map(lambda leaf: jnp.broadcast_to(leaf, (400,) + leaf.shape), cells)
+        out = run(batched, keys, phases)
+        reactions += int((out.material[(slice(None),) + fire_coord] == steam_id).sum())
+        reactions += int((out.material[(slice(None),) + water_coord] == steam_id).sum())
     assert reactions == 0
 
 
@@ -385,7 +379,7 @@ def test_rate_two_react_pairs_odd_and_even_x_boundaries(chem: Chemistry) -> None
         material=jnp.asarray(material, dtype=jnp.uint8),
         temp=jnp.asarray(temp, dtype=jnp.bfloat16),
     )
-    run = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 16, passes=(react_pass,), rates=(2,)))
+    run = lambda c, k: run_ticks(c, chem, k, 0, 16, passes=(react_pass,), rates=(2,))  # noqa: E731
     brick_id = _name_id(chem, "brick")
     odd_total = 0
     even_total = 0

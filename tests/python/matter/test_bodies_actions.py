@@ -23,6 +23,8 @@ from evolutionary_neural_networks.matter.bodies import (
 )
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
@@ -68,15 +70,25 @@ def test_gravity_fall_land_and_blocked_move(chem: Chemistry) -> None:
     assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
 
 
-@pytest.mark.slow
 def test_climb_ledge_and_jump_in_place(chem: Chemistry) -> None:
-    """Jump plus forward climbs a ledge; jump alone rises one cell."""
+    """Jump plus forward climbs a ledge; jump alone rises one cell.
+
+    Un-slowed at the tiny size (mail 344, mail 346): one eager action
+    step on the 8 cube. This is the fast sibling for the slow
+    step-up curriculum gate in tests/python/test_step_up.py.
+    """
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock", (5, 1, 5): "rock"})
     bodies = _bodies([(2, 2, 3), (5, 2, 5)])
     logits = _logits([{"move_forward": 1.0, "jump_climb": 1.0}, {"jump_climb": 1.0}], [NONE, NONE])
     _, bodies, _ = _run(cells, bodies, logits, chem)
     assert _pos(bodies, 0) == (3, 3, 3)
     assert _pos(bodies, 1) == (5, 3, 5)
+    # A two-high wall is not climbable in one jump: the forward cell at
+    # jump height is rock, so the body stays on its own column.
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock", (3, 3, 3): "rock"})
+    bodies = _bodies([(2, 2, 3)])
+    _, bodies, _ = _run(cells, bodies, _logits([{"move_forward": 1.0, "jump_climb": 1.0}], [NONE]), chem)
+    assert _pos(bodies, 0)[0] == 2
 
 
 def test_wade_in_liquid(chem: Chemistry) -> None:
@@ -89,15 +101,25 @@ def test_wade_in_liquid(chem: Chemistry) -> None:
     assert bool(bodies.grounded[0])
 
 
-@pytest.mark.slow
 def test_turn_and_side_move(chem: Chemistry) -> None:
-    """Turn applies before moving; side intent follows the right basis."""
+    """Turn applies before moving; side intent follows the right basis.
+
+    Un-slowed (mail 344): also asserts the turn-only step cost on one
+    body and one step, the assert deleted with
+    test_senses_limited_vision.py::test_turning_costs_only_life_cost.
+    """
     cells = _cells(chem, {(2, 1, 2): "rock", (4, 1, 4): "rock"})
     bodies = _bodies([(2, 2, 2), (4, 2, 4)], facing=[0, 1])
     logits = _logits([{"turn": 1.0, "move_forward": 1.0}, {"move_side": 1.0}], [NONE, NONE])
     _, bodies, _ = _run(cells, bodies, logits, chem)
     assert int(bodies.facing[0]) == 1 and _pos(bodies, 0) == (2, 2, 3)
     assert _pos(bodies, 1) == (3, 2, 4)
+    # Turn-only: position holds and the expected step cost is life cost alone.
+    cells = _cells(chem, {(2, 1, 2): "rock"})
+    bodies = _bodies([(2, 2, 2)], facing=[0])
+    _, bodies, expected = _run(cells, bodies, _logits([{"turn": 1.0}], [NONE]), chem)
+    assert int(bodies.facing[0]) == 1 and _pos(bodies, 0) == (2, 2, 2)
+    assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
 
 
 def test_burial_nudge_and_crush(chem: Chemistry) -> None:

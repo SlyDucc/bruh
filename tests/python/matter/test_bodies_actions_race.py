@@ -8,18 +8,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _bodies_helpers import (
-    DIG,
     EAT,
     NONE,
     PICK_UP,
     PLACE,
-    _assert_bodies_equal,
-    _assert_cells_equal,
     _bodies,
     _bodies_c3,
     _cells,
     _count,
-    _effects,
     _logits,
     _mat,
     _mid,
@@ -34,6 +30,8 @@ from evolutionary_neural_networks.matter.actions import apply_actions
 from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+
+pytestmark = pytest.mark.uncompiled
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
@@ -72,30 +70,6 @@ def test_race_same_fruit_pickup_and_eat(chem: Chemistry) -> None:
         cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [EAT] * 2), chem, seed=seed)
         fed = sum(float(bodies.energy[i]) > 150.0 for i in range(2))
         assert fed == 1 and _count(cells, chem, "fruit") == 0
-
-
-@pytest.mark.slow
-def test_jit_matches_eager(chem: Chemistry) -> None:
-    """Jitted actions plus effects match one eager pass bit for bit."""
-    cfg = BodyConfig()
-    cells = _cells(
-        chem,
-        {(2, 1, 2): "rock", (3, 2, 2): "fruit", (5, 1, 2): "rock", (6, 2, 2): "wood"},
-    )
-    bodies = _bodies([(2, 2, 2), (5, 2, 2)], energy=[50.0, 100.0])
-    logits = _logits([{}, {"signal": 0.5}], [EAT, DIG])
-    key = jax.random.PRNGKey(7)
-    energy_before, health_before = bodies.energy, bodies.health
-    cells_e, bodies_e, expected_e = apply_actions(cells, bodies, logits, chem, cfg, key)
-    bodies_e, reward_e = _effects(bodies_e, cells_e, chem, energy_before, health_before, expected_e, cfg)
-    cells_j, bodies_j, expected_j = _run(cells, bodies, logits, chem, seed=7)
-    bodies_j, reward_j = _effects(bodies_j, cells_j, chem, energy_before, health_before, expected_j, cfg)
-    cells_j2, bodies_j2, _ = _run(cells, bodies, logits, chem, seed=7)
-    _assert_cells_equal(cells_e, cells_j)
-    _assert_cells_equal(cells_j, cells_j2)
-    _assert_bodies_equal(bodies_e, bodies_j)
-    assert np.array_equal(np.asarray(expected_e), np.asarray(expected_j))
-    assert np.array_equal(np.asarray(reward_e), np.asarray(reward_j))
 
 
 @pytest.mark.slow

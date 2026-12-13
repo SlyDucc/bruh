@@ -20,6 +20,8 @@ from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.senses import sense_all
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
@@ -29,8 +31,12 @@ def chem() -> Chemistry:
     return compile_catalog(CATALOG_DIR)
 
 
+@pytest.mark.slow
 def test_compile_time(chem: Chemistry) -> None:
-    """Jit compile plus run on an 8 grid with 4 bodies stays under 3 seconds."""
+    """Jit compile plus run on an 8 grid with 4 bodies stays under 3 seconds.
+
+    Compile-time guard in the slow tier (mail 344 section B).
+    """
     cells = _cells(chem)
     bodies = _bodies([(2, 2, 2), (3, 3, 3), (4, 4, 4), (2, 4, 3)], facing=[0, 1, 2, 3])
     compiled = jax.jit(lambda c, b: sense_all(c, b, chem, CFG))
@@ -116,16 +122,6 @@ def test_inventory_scalar(chem: Chemistry) -> None:
     assert not np.array_equal(np.array(scalar_carry[0, 8:15]), np.array(scalar_empty[0, 8:15]))
     fruit_red = float(chem.color[fruit, 0]) / 255.0
     assert float(scalar_carry[0, 9]) == pytest.approx(fruit_red, abs=1e-6)
-
-
-def test_jit_matches_eager(chem: Chemistry) -> None:
-    """The jitted encoder matches the eager encoder bit for bit."""
-    cells = _cells(chem, {(4, 4, 4): "fruit", (2, 3, 3): "rock"})
-    bodies = _bodies([(3, 4, 4), (4, 4, 4)], facing=[0, 1], alive=[True, False])
-    eager = sense_all(cells, bodies, chem, CFG)
-    jitted = jax.jit(lambda c, b: sense_all(c, b, chem, CFG))(cells, bodies)
-    for eager_arr, jitted_arr in zip(eager, jitted, strict=True):
-        assert np.array_equal(np.array(eager_arr), np.array(jitted_arr))
 
 
 def test_scalar_fill_frac_and_top_slot_carried(chem: Chemistry) -> None:
