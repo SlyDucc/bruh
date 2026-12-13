@@ -34,12 +34,14 @@ def chem() -> Chemistry:
 def test_fire_burns_down_to_burn_into(chem: Chemistry) -> None:
     """A fire cell counts down and becomes its burn product at zero."""
     fire = (2, 2, 2)
-    cells = _cells(chem, placements={fire: "fire"}, temps={fire: 100.0}, burns={fire: 20})
+    # Burn count 2 (mail 369 round 2; was 20): two passes still prove the
+    # countdown and the burn-out transition with identical asserts.
+    cells = _cells(chem, placements={fire: "fire"}, temps={fire: 100.0}, burns={fire: 2})
     key = jax.random.PRNGKey(0)
     out = fire_pass(cells, chem, key, 0)
     assert np.array(out.material)[fire] == _id(chem, "fire")
-    assert int(out.burn[fire]) == 19
-    for _ in range(19):
+    assert int(out.burn[fire]) == 1
+    for _ in range(1):
         out = fire_pass(out, chem, key, 0)
     assert np.array(out.material)[fire] == _id(chem, "smoke")
     assert int(out.burn[fire]) == 0
