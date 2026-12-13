@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 163 files in 11 folders.
+This file lists 164 files in 11 folders.
 
 ## Summary
 
@@ -25,11 +25,11 @@ This file lists 163 files in 11 folders.
 | `experiments` | 15 |
 | `scripts` | 9 |
 | `src/evolutionary_neural_networks` | 1 |
-| `src/evolutionary_neural_networks/brains` | 5 |
+| `src/evolutionary_neural_networks/brains` | 6 |
 | `src/evolutionary_neural_networks/matter` | 17 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
-| `src/evolutionary_neural_networks/scenarios` | 13 |
-| `src/evolutionary_neural_networks/viewer` | 8 |
+| `src/evolutionary_neural_networks/scenarios` | 12 |
+| `src/evolutionary_neural_networks/viewer` | 9 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
 | `tests/python` | 35 |
 | `tests/python/matter` | 34 |
@@ -79,6 +79,7 @@ This file lists 163 files in 11 folders.
 | File | Summary |
 | :--- | :--- |
 | `__init__.py` | Matter-mode brains: the growing Hebbian brain and its matter I/O. |
+| `genome_io.py` | Save and load evolved genomes as single `.npz` files (ADR 0013 replay). |
 | `growing.py` | Growing Hebbian brain in matter mode: fixed max size, active masks, CTRNN recurrence, and RigL growth. |
 | `io.py` | Matter brain I/O: `GrowingBrain` reads a `BrainObs` and returns a `BrainAction`. |
 | `mutate.py` | Matter-mode mutation and crossover hooks for `GrowingBrain` genomes. |
@@ -129,8 +130,7 @@ This file lists 163 files in 11 folders.
 | `comm.py` | Communication two-room task (ADR 0013 Stage C1, brief 216, mail 218). |
 | `ecosystem.py` | Seeded ecosystem terrain for the matter world (ADR 0012, section 11). |
 | `evolve.py` | One evolution step over a batched genome pytree. |
-| `genome_io.py` | Save and load evolved genomes as single `.npz` files (ADR 0013 replay). |
-| `sandbox_presets.py` | Sandbox preset scenes, starter cycles, and the scripted agent registry. |
+| `grid_ops.py` | Shared square-grid rotation, validation, and cell-building helpers for rotated scenario tasks. |
 | `scripted_tasks.py` | Task builders and metric evaluators for the Slice 8 scripted gates. |
 | `stage2.py` | Stage 2 forage-under-change builders and rollout (ADR 0013, Stage 2). |
 | `stage3.py` | Stage 3 tool/terrain-use task family and verified chain rollout (ADR 0013). |
@@ -146,6 +146,7 @@ This file lists 163 files in 11 folders.
 | `device.py` | Choose the JAX device for the viewer and configure its compile cache. |
 | `matter.py` | Serve a material world in the viewer: Python -m evolutionary_neural_networks.viewer.matter --port 8080. |
 | `matter_sim.py` | Runs a material world for the viewer (ADR 0012, build step 3b). |
+| `sandbox_presets.py` | Sandbox preset scenes, starter cycles, and the scripted agent registry. |
 | `sandbox_runner.py` | Runs sandbox physics ticks and agent steps for the simulation. |
 | `sandbox_sim.py` | Runs a material sandbox world for the viewer (brief 230, slice 3). |
 | `sandbox_state.py` | Holds sandbox status, info, compile telemetry, and warmup for the simulation. |
