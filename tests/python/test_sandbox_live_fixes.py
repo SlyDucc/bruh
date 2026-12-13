@@ -10,6 +10,7 @@ import urllib.request
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from evolutionary_neural_networks.viewer import device as device_mod
 from evolutionary_neural_networks.viewer.device import is_gpu_free, probe_gpu_status, select_viewer_device
@@ -93,14 +94,30 @@ def _release_yielded_edit(sim, fired: list) -> None:
         sim._step_lock.release()
 
 
-def test_bodies_match_control_when_edit_yields_mid_physics() -> None:
+@pytest.fixture(scope="module")
+def sim_warmed():
+    """One 8-cubed sim with physics and brain compiles paid in setup (mail 369 item 3).
+
+    Setup spawns the random agent, steps once, and resets to seed 42, so
+    the yield test's control and yielded steps run on cached fns.
+    """
+    sim = _make_sim()
+    _spawn_random(sim)
+    sim.step_once()
+    sim.reset_state(42)
+    yield sim
+
+
+def test_bodies_match_control_when_edit_yields_mid_physics(sim_warmed) -> None:
     """An edit forcing a mid-physics yield must not lose the step's agent actions.
 
     Shrunk per mail 344: the smallest grid that still yields (8 cubed,
     centre spawn) with the fewest physics ticks that can yield (2),
-    and one sim reused for the control run.
+    and one sim reused for the control run. Per mail 369 the warmed
+    module fixture pays the compiles in setup; the grid, spawn, tick
+    count, and bit-equality asserts are unchanged.
     """
-    sim = _make_sim(physics_ticks=2)
+    sim = sim_warmed
     # build_preset_scene/_apply_scene_locked reset physics_ticks to 4 in init.
     sim.control({"action": "set", "physics_ticks": 2})
     _spawn_random(sim)

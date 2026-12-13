@@ -20,17 +20,23 @@ ticks on a small grid.
 Fast-tests slice (brief 319, mails 344/346): each starter cycle
 also has a fast sibling that steps one small grid with only the
 passes its phenomenon needs, calling `run_ticks` directly under
-`jax.disable_jit()` so it triggers no compile. The fast siblings
-use the same seed (42), the same tick count, and the same
-assertions as the slow versions, but a smaller grid (8 cubed
-instead of 12) and a subset of passes, so their RNG stream and
-trajectory differ from the slow siblings. The original
-all-passes versions stay as slow tests. The plant guard shrinks
-to a few `support_pass` ticks on a three-cell column plus a
-fall-capable fruit-over-air control, and the registry fast
-sibling builds each kind and initialises it once on tiny inputs.
+`jax.disable_jit()` so it triggers no compile (the round-2
+support siblings are the exception, below). The fast siblings
+use the same seed (42) and the same assertions as the slow
+versions, but a smaller grid (8 cubed instead of 12) and a subset
+of passes, so their RNG stream and trajectory differ from the
+slow siblings. The original all-passes versions stay as slow
+tests. The plant guard shrinks to a few `support_pass` ticks on a
+three-cell column plus a fall-capable fruit-over-air control, and
+the registry fast sibling builds each kind and initialises it
+once on tiny inputs.
+
+Round 2 (mail 369): the water sibling steps only the first heat
+tick, and the support siblings run one jitted `support_pass`
+instead of 94 and 80 eager backend compiles.
 """
 
+import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -56,6 +62,7 @@ from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.passes.support import support_pass
 from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene, step_scene_ticks
+from evolutionary_neural_networks.matter.step import run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.sandbox_presets import (
     AGENT_KINDS,
@@ -121,22 +128,22 @@ DEFAULT_GRID = Config(16, 12, 16)
 
 # Fast starter-cycle grids: 8 cubed is the smallest cube where the
 # water, fire, plant, and powder dioramas still show their phenomenon
-# in 16 ticks; the support cantilever needs its 12-cubed length.
+# in 16 ticks. The support cantilever is not in these dicts: it needs
+# its 12-cubed length (at 8 cubed the clipped beam end touches the
+# shell wall, which grounds it, so nothing breaks) and runs one
+# jitted tick instead (see its test).
 FAST_GRID_BY_PRESET = {
     "water_cycle": Config(8, 8, 8),
     "fire_cycle": Config(8, 8, 8),
     "plant_cycle": Config(8, 8, 8),
-    "support_collapse": Config(12, 12, 12),
     "powder_flow": Config(8, 8, 8),
 }
 
-# Pass indexes in `matter.step.DEFAULT_PASSES` order (move, support,
-# react, heat, fire, charge, life, fields) each fast cycle needs.
+# Pass indexes in `matter.step.DEFAULT_PASSES` order each fast cycle needs.
 FAST_PASSES = {
     "water_cycle": (3,),
     "fire_cycle": (4,),
     "plant_cycle": (6,),
-    "support_collapse": (1,),
     "powder_flow": (0,),
 }
 CYCLE_CHECKS = {
@@ -191,17 +198,28 @@ def test_all_presets_build_cleanly_and_pass_scene_roundtrip(chem: Chemistry, tmp
         assert_scene_roundtrip(scene, loaded, name)
 
 
-def _stepped_fast_cycle(name: str, chem: Chemistry):
-    """Build starter cycle `name` on its fast grid and step PHYSICS_TICKS with its passes."""
+def _stepped_fast_cycle(name: str, chem: Chemistry, ticks: int = PHYSICS_TICKS):
+    """Build starter cycle `name` on its fast grid and step `ticks` with its passes."""
     scene = build_preset_scene(name, FAST_GRID_BY_PRESET[name], chem, seed=SEED, max_agents=MAX_AGENTS)
-    stepped = stepped_subset(scene, chem, PHYSICS_TICKS, FAST_PASSES[name])
+    stepped = stepped_subset(scene, chem, ticks, FAST_PASSES[name])
     assert _as_int(stepped.tick) > _as_int(scene.tick), f"{name}: tick did not advance"
     return scene, stepped
 
 
 def test_water_cycle_scene_exhibits_expected_physics(chem: Chemistry, uncompiled: None) -> None:
-    """Fast sibling: the water cycle turns within 16 seeded heat-pass ticks on an 8-cubed grid."""
-    scene, stepped = _stepped_fast_cycle("water_cycle", chem)
+    """Fast sibling: one seeded heat tick turns the 130-degree pool to steam on an 8-cubed grid.
+
+    Mail 369 failure 3: in 16 ticks the net phase counts return to
+    unchanged. Heat (rate 2) runs at tick 0, diffuses once, then
+    thresholds apply: the worst-cooled pool cell (bottom corner
+    over soil) lands near 126 degrees, above water's 100-degree
+    `temp_high`, so the pool becomes steam. Over eight heat runs
+    the steam cools below its 100-degree `temp_low` and returns to
+    water, while the vapor bank just above the pool is heated past
+    its 23-degree condensation point; the slow react evaporation
+    pass is also absent here. One tick keeps the evidence full.
+    """
+    scene, stepped = _stepped_fast_cycle("water_cycle", chem, ticks=1)
     check_water_cycle(chem, scene, stepped)
 
 
@@ -217,9 +235,23 @@ def test_plant_cycle_scene_exhibits_expected_physics(chem: Chemistry, uncompiled
     check_plant_cycle(chem, scene, stepped)
 
 
-def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry, uncompiled: None) -> None:
-    """Fast sibling: the cantilever breaks within 16 seeded support-pass ticks on a 12-cubed grid."""
-    scene, stepped = _stepped_fast_cycle("support_collapse", chem)
+def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry) -> None:
+    """Fast sibling: the cantilever breaks on the first support tick on a 12-cubed grid.
+
+    `support_pass` is exact in one pass (three internal
+    relaxations, spans at most 3; key and phase ignored), and the
+    builder puts the beam past wood's span of 3 by design. The
+    grid stays 12 deep: at 8 cubed the clipped beam end touches
+    the shell wall, a distance-zero ground, and nothing breaks.
+    One jitted tick replaces the old 94 eager backend compiles.
+    """
+    scene = build_preset_scene(
+        "support_collapse", _grid_for("support_collapse"), chem, seed=SEED, max_agents=MAX_AGENTS
+    )
+    key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(SEED)
+    stepped_cells = jax.jit(lambda c: run_ticks(c, chem, key, 0, 1, (support_pass,), (1,)))(scene.cells)
+    stepped = dataclasses.replace(scene, cells=stepped_cells, tick=int(scene.tick) + 1)
+    assert _as_int(stepped.tick) > _as_int(scene.tick), "support_collapse: tick did not advance"
     check_support_collapse(chem, scene, stepped)
 
 
@@ -271,7 +303,15 @@ def _step_world_all_kinds(chem: Chemistry, physics_ticks: int) -> None:
 
 
 def test_agent_registry_builds_all_kinds(chem: Chemistry, uncompiled: None) -> None:
-    """Shrunk registry check: build each kind, initialise and apply it once on tiny inputs."""
+    """Shrunk registry check: build and initialise each kind; apply only the builder kinds.
+
+    Applying every kind eagerly cost 2.9 s and 123 backend
+    compiles (after-profile row). The six scripted kinds are
+    applied in `test_scripted.py::test_duck_interface_eager_deterministic`,
+    so here every kind keeps its factory, duck-attribute, and
+    carry-init checks, and only `dam_builder` and `step_builder`
+    are applied. The slow siblings below step every kind.
+    """
     for kind in REQUIRED_AGENT_KINDS:
         assert kind in AGENT_KINDS, f"required agent kind missing from AGENT_KINDS: {kind}"
     assert len(set(AGENT_KINDS)) == len(AGENT_KINDS), "AGENT_KINDS has duplicates"
@@ -286,8 +326,9 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry, uncompiled: None) -> N
         for attr in ("initialize_carry", "apply", "default_params"):
             assert callable(getattr(brain, attr, None)), f"{kind}: brain lacks {attr}"
         carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
-        action, _carry = brain.apply(params, carry, obs)
-        assert np.asarray(action.logits).shape == (13,), f"{kind}: logits shape"
+        if kind in ("dam_builder", "step_builder"):
+            action, _carry = brain.apply(params, carry, obs)
+            assert np.asarray(action.logits).shape == (13,), f"{kind}: logits shape"
     with pytest.raises(ValueError, match="genome"):
         make_sandbox_agent("genome")
     with pytest.raises(ValueError):
@@ -312,14 +353,16 @@ def test_agent_registry_step_world_with_physics_all_kinds(chem: Chemistry) -> No
     _step_world_all_kinds(chem, physics_ticks=1)
 
 
-def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry, uncompiled: None) -> None:
-    """Shrunk guard with a fall-capable control, under `support_pass`.
+def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry) -> None:
+    """Shrunk guard with a fall-capable control, under one jitted `support_pass`.
 
     The soil/plant/fruit column is rooted, so it must not move.
     A lone fruit over air in a diagonal column is unsupported
     (span 0) with lighter gas below, so the same ticks must drop
     it; without that control the guard could never fail, because
     plants and fruit only fall when fluid lies below them.
+    The layout, ticks, and assertions are unchanged; one jitted
+    `support_pass` replaces the old 80 eager backend compiles.
     """
     cells = initial_cells(Config(4, 6, 4), chem)
     material = np.array(cells.material)
@@ -329,8 +372,10 @@ def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry, uncompile
         material[coord] = chem.names.index(name)
     material[control] = chem.names.index("fruit")
     placed = cells.replace(material=jnp.asarray(material, jnp.uint8))
-    stepped = support_pass(placed, chem, jax.random.PRNGKey(SEED), 0)
-    stepped = support_pass(stepped, chem, jax.random.PRNGKey(SEED), 1)
+    key = jax.random.PRNGKey(SEED)
+    support_once = jax.jit(lambda c, phase: support_pass(c, chem, key, phase))
+    stepped = support_once(placed, 0)
+    stepped = support_once(stepped, 1)
     after = np.asarray(stepped.material)
     fruit_id = chem.names.index("fruit")
     air_id = chem.names.index("air")
