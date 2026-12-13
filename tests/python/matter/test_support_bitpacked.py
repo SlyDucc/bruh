@@ -12,8 +12,8 @@ primitive at `Y <= 32`.
 Execution tests are marked `uncompiled` (mail 346): the matter conftest
 runs them under `jax.disable_jit()` on tiny grids, so they trigger no
 compile. The jaxpr test uses `jax.make_jaxpr` only. Default tier keeps
-the 20-grid random subset (mail 369); the full 40-grid sweep (20.3 s,
-558 compiles) and the edge cases (12.5 s, 469 compiles) are slow.
+the 20-grid random subset (mail 369) and the Y=34 fallback check
+(mail 372); the full 40-grid sweep and other edge cases are slow.
 """
 
 from pathlib import Path
@@ -158,19 +158,31 @@ def test_bitpacked_matches_reference_random_grids_full_sweep_slow(chem: Chemistr
 
 @pytest.mark.slow
 @pytest.mark.uncompiled
-def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistry) -> None:
-    """Top row, side walls, powder, bit 31 at Y=32, Y=34 fallback. Slow: 12.5 s / 469 compiles cold.
+def test_bitpacked_edge_cases_sky_ungrounded_y32(chem: Chemistry) -> None:
+    """Top row, side walls, powder, bit 31 at Y=32. Slow: 12.5 s / 469 compiles cold.
 
-    Scenarios are pinned to Y=16/32/34 coordinates, so grids cannot shrink without changing
-    the asserted placements. Fast siblings: the 20-grid random test and the jaxpr test below.
+    Scenarios are pinned to Y=16/32 coordinates, so grids cannot shrink without changing the
+    asserted placements. Fast siblings: the 20-grid random test, the jaxpr test, and the
+    default Y=34 fallback test in this file.
     Explicit `disable_jit` keeps the mail 346 rule (the slow mark re-enables jit in conftest).
     """
     with jax.disable_jit():
         _check_edge_cases(chem)
 
 
+@pytest.mark.uncompiled
+def test_bitpacked_y34_fallback_matches_reference(chem: Chemistry) -> None:
+    """Y=34 exceeds the bit-packed width: `support_pass` falls back to the reference and matches it.
+
+    Default sibling of the slow edge-case test (mail 372); random grids stop at Y=32.
+    """
+    rng = np.random.default_rng(7)
+    cells = _random_cells(chem, (8, 34, 8), rng)
+    _run_both(chem, cells, 2, "Y=34 fallback")
+
+
 def _check_edge_cases(chem: Chemistry) -> None:
-    """Run the top-row, side-wall, powder, bit-31, and fallback scenarios against the reference."""
+    """Run the top-row, side-wall, powder, and bit-31 scenarios against the reference."""
     _reference()
 
     # Top row: the reference exempts every border cell (its unsupported
@@ -223,11 +235,6 @@ def _check_edge_cases(chem: Chemistry) -> None:
     for x in (4, 5, 6, 7):
         assert _mat(cells, chem, (x, 31, 4)) == "wood", x
     assert _mat(cells, chem, (8, 31, 8)) == "glass"
-
-    # Y=34 falls back to the reference implementation and matches it.
-    rng = np.random.default_rng(7)
-    cells = _random_cells(chem, (10, 34, 10), rng)
-    _run_both(chem, cells, 2, "Y=34 fallback")
 
 
 def _count_primitives(jaxpr, counts: dict) -> dict:
