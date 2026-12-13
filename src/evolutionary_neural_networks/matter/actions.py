@@ -43,6 +43,8 @@ def __getattr__(name: str) -> jax.Array:
     if name not in {"FWD", "RIGHT"}:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return _basis_jax(name)
+
+
 _CHOICE_EAT = 1
 _CHOICE_PICK_UP = 2
 _CHOICE_PLACE = 3
