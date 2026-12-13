@@ -28,6 +28,15 @@ Run lint, docs, and size checks after the tests.
 - Start each command from the repository root.
 - Keep `JAX_PLATFORMS=cpu` for the default suite.
 
+## JAX compile cache
+
+The test setup keeps a persistent JAX compile cache in `.cache/jax-tests/`.
+The cache size cap is 2 GiB by default.
+The setup deletes the oldest entries at the start of a run until the cache fits the cap.
+Set `ENN_TEST_JAX_CACHE_MAX_BYTES` to a byte count to change the cap.
+Set `ENN_TEST_JAX_CACHE=0` to disable the cache.
+Delete `.cache/jax-tests/` to clear the cache.
+
 ## Run one heavy job at a time
 
 Parallel test runs can crash the machine.

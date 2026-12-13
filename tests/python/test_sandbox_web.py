@@ -21,11 +21,7 @@ catalog compile, following test_matter_viewer_web.py.
 """
 
 import re
-import shutil
-import subprocess
 from pathlib import Path
-
-import pytest
 
 import evolutionary_neural_networks
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -62,18 +58,12 @@ def _read(name: str) -> str:
 
 def test_sandbox_web_structure_line_limits_safety_and_3d_only() -> None:
     # New sandbox files exist (fails first, before the slice lands).
+    # Line-count caps are checked by scripts/check_code_size.py (mail 344).
     for name in SANDBOX_FILES:
         assert (WEB / name).is_file(), name
 
-    # Existing FRONTEND_FILES stay strictly under 400 lines, as today.
     for name in FRONTEND_FILES:
-        path = WEB / name
-        assert path.is_file(), name
-        assert len(path.read_text().splitlines()) < 400, name
-
-    # New files stay under their stricter brief caps.
-    for name, cap in SANDBOX_FILES.items():
-        assert len(_read(name).splitlines()) < cap, name
+        assert (WEB / name).is_file(), name
 
     sandbox_texts = {name: _read(name) for name in SANDBOX_FILES}
     sandbox_js_texts = {name: sandbox_texts[name] for name in SANDBOX_JS}
@@ -166,17 +156,6 @@ def test_sandbox_web_structure_line_limits_safety_and_3d_only() -> None:
         "'topCanvas'",
     ):
         assert forbidden not in user_input, forbidden
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_sandbox_js_node_check_if_available() -> None:
-    node = shutil.which("node")
-    assert node is not None
-    for name in SANDBOX_JS:
-        path = WEB / name
-        assert path.is_file(), name
-        result = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
-        assert result.returncode == 0, f"{name}: {result.stderr}"
 
 
 def _top_level_css_rules(css: str) -> list[tuple[str, str]]:

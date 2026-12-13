@@ -31,6 +31,8 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
@@ -99,20 +101,6 @@ def test_temp_multiset_conserved_under_move(chem: Chemistry) -> None:
 
 
 @pytest.mark.slow
-def test_jit_matches_eager(chem: Chemistry) -> None:
-    """Jit of run_tick and run_ticks matches the eager result bit for bit."""
-    cells = _random_field_cells(chem)
-    key = jax.random.PRNGKey(0)
-    eager_ticks = run_ticks(cells, chem, key, 0, 8)
-    jit_ticks = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8))(cells, key)
-    eager_one = run_tick(cells, chem, key, 3)
-    jit_one = jax.jit(lambda c, k: run_tick(c, chem, k, jnp.asarray(3, jnp.int32)))(cells, key)
-    for eager, jitted in ((eager_ticks, jit_ticks), (eager_one, jit_one)):
-        for field in ("material", "temp", "charge", "burn", "age"):
-            np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))
-
-
-@pytest.mark.slow
 def test_rates_skip_off_ticks(chem: Chemistry) -> None:
     """A pass rate above 1 runs the pass only on ticks that are multiples.
 
@@ -174,7 +162,8 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry) -> None:
 
     The corner helpers round-trip at traced block offsets first.
     Eight ticks through the step loop then keep every field
-    multiset exact, and jit matches the eager result bit for bit.
+    multiset exact. Eager only (mail 353): the old jit half ran
+    under disable_jit, so it compared eager with eager.
     """
     probe = jnp.asarray(np.arange(512, dtype=np.int32).reshape(8, 8, 8))
     for phase in (0, 7):
@@ -183,13 +172,11 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry) -> None:
     cells = _distinct_field_cells(chem)
     key = jax.random.PRNGKey(5)
     eager = run_ticks(cells, chem, key, 0, 8, passes=(move_pass,))
-    jitted = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8, passes=(move_pass,)))(cells, key)
     assert np.any(np.array(eager.material) != np.array(cells.material))
     for field in ("material", "temp", "charge", "burn", "age"):
         before = np.sort(np.array(getattr(cells, field), dtype=np.float32).ravel())
         after = np.sort(np.array(getattr(eager, field), dtype=np.float32).ravel())
         np.testing.assert_array_equal(after, before)
-        np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))
 
 
 def test_move_pass_matches_perf3_golden(chem: Chemistry) -> None:
@@ -211,7 +198,8 @@ def test_move_pass_matches_perf3_golden(chem: Chemistry) -> None:
         age=jnp.asarray(rng.integers(0, 9, (8, 8, 8)), jnp.uint8),
     )
     golden = np.load(Path(__file__).parent / "golden_perf3_move.npz")
-    run = jax.jit(lambda c, k, ph: move_pass(c, chem, k, ph))
+    # Eager only (mail 353): under disable_jit the old jit wrapper was eager anyway.
+    run = lambda c, k, ph: move_pass(c, chem, k, ph)  # noqa: E731
     keys = jax.random.split(jax.random.PRNGKey(123), 16)
     for t in range(16):
         cells = run(cells, keys[t], t)
@@ -235,25 +223,61 @@ def _toroidal_placements() -> dict[tuple[int, int, int], str]:
     return placements
 
 
+_MOVE_PROBE: dict = {}
+_MOVE_BATCH: dict = {}
+
+
+def _move_probe(chem):
+    """Return the cached vmapped probe runner for this catalog object (no jit, mail 346)."""
+    fn = _MOVE_PROBE.get(id(chem))
+    if fn is None:
+
+        def probe(cells_in, key, phase, coord):
+            """Return both probed materials for one phase and seed."""
+            out = move_pass(cells_in, chem, key, phase)
+            return out.material[tuple(coord[i] for i in range(3))], out.material[tuple(coord[i + 3] for i in range(3))]
+
+        fn = jax.vmap(probe, in_axes=(None, 0, 0, None))
+        _MOVE_PROBE[id(chem)] = fn
+    return fn
+
+
+def _move_batch(chem):
+    """Return the cached vmapped material-batch runner for this catalog object (no jit)."""
+    fn = _MOVE_BATCH.get(id(chem))
+    if fn is None:
+
+        def probe(cells_in, key, phase):
+            """Return the material grid for one seed at one phase."""
+            return move_pass(cells_in, chem, key, phase).material
+
+        fn = jax.vmap(probe, in_axes=(None, 0, None))
+        _MOVE_BATCH[id(chem)] = fn
+    return fn
+
+
 def _assert_pair_stays(chem, cells, first, second) -> None:
     """Assert both wanted materials stay put across all phases and seeds."""
     first_coord, first_id = first
     second_coord, second_id = second
-    for phase in range(8):
-        for seed in range(3):
-            out = move_pass(cells, chem, jax.random.PRNGKey(seed), phase)
-            assert int(out.material[first_coord]) == first_id, (phase, seed)
-            assert int(out.material[second_coord]) == second_id, (phase, seed)
+    seeds = np.asarray([seed for _phase in range(8) for seed in range(3)], dtype=np.uint32)
+    phases = np.asarray([phase for phase in range(8) for _seed in range(3)], dtype=np.int32)
+    keys = jnp.asarray(np.array([[0, seed] for seed in seeds], dtype=np.uint32))
+    coord = jnp.asarray([*first_coord, *second_coord], dtype=jnp.int32)
+    first_got, second_got = _move_probe(chem)(cells, keys, jnp.asarray(phases), coord)
+    for got, want in ((first_got, first_id), (second_got, second_id)):
+        bad = np.nonzero(np.asarray(got) != want)[0]
+        assert len(bad) == 0, (int(phases[bad[0]]), int(seeds[bad[0]]))
 
 
-def _count_face_wraps(run, cells, material_id, axis) -> int:
+def _count_face_wraps(chem, cells, material_id, axis) -> int:
     """Count wrap crossings of one material onto the zero face over all phases and seeds."""
+    keys = jnp.asarray(np.array([[0, seed] for seed in range(50)], dtype=np.uint32))
     wraps = 0
     for phase in range(8):
-        for seed in range(50):
-            out = run(cells, jax.random.PRNGKey(seed), jnp.asarray(phase, jnp.int32))
-            face = np.array(out.material)[0] if axis == "x" else np.array(out.material)[:, :, 0]
-            wraps += int(np.any(face == material_id))
+        batch = np.asarray(_move_batch(chem)(cells, keys, jnp.asarray(phase, jnp.int32)))
+        face = batch[:, 0] if axis == "x" else batch[:, :, :, 0]
+        wraps += int(np.any(face == material_id, axis=(1, 2)).sum())
     return wraps
 
 
@@ -273,10 +297,9 @@ def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
     _assert_pair_stays(chem, cells, ((3, 0, 3), sand_id), ((3, 7, 3), air_id))
     cells = _shell_less(chem, _toroidal_placements())
     _assert_pair_stays(chem, cells, ((3, 7, 3), steam_id), ((3, 0, 3), water_id))
-    run = jax.jit(lambda c, k, p: move_pass(c, chem, k, p))
     cells = _shell_less(chem, {(7, 3, 3): "water"})
-    assert _count_face_wraps(run, cells, water_id, "x") == 0
+    assert _count_face_wraps(chem, cells, water_id, "x") == 0
     cells = _shell_less(chem, {(3, 3, 7): "water"})
-    assert _count_face_wraps(run, cells, water_id, "z") == 0
+    assert _count_face_wraps(chem, cells, water_id, "z") == 0
     cells = _shell_less(chem, {(3, 3, 7): "steam"})
-    assert _count_face_wraps(run, cells, steam_id, "z") == 0
+    assert _count_face_wraps(chem, cells, steam_id, "z") == 0

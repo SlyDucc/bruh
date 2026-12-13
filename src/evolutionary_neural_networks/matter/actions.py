@@ -1,16 +1,15 @@
 """Conflict-free body actions from 13 logits (ADR 0012, slice 7).
 
-This module is layer 5. It imports layers 1 to 4 and `bodies`, and it
-never names a material. Cells cleared by an action take the first
-material id with the `empty` tag in the compiled chemistry.
+This module is layer 5. It imports layers 1 to 4 and `bodies`, and it never names a material. Cells cleared by an
+action take the first material id with the `empty` tag in the compiled chemistry.
 
-Logit layout: 0 turn, 1 move_forward, 2 move_side, 3 jump_climb,
-4 aim_pitch, 5 aim_yaw, 6 signal, and 7..12 an interact choice over
-[none, eat, pick_up, place, dig, push]. The interact sub-action is
-the argmax of logits 7..12; ties go to the lowest index, so none
-wins ties. Actions resolve one body at a time in a drawn order, so
-two bodies cannot enter one cell, take one cell payload, or overlap.
+Logit layout: 0 turn, 1 move_forward, 2 move_side, 3 jump_climb, 4 aim_pitch, 5 aim_yaw, 6 signal, and 7..12 an
+interact choice over [none, eat, pick_up, place, dig, push]. The interact sub-action is the argmax of logits 7..12;
+ties go to the lowest index, so none wins ties. Actions resolve one body at a time in a drawn order, so two bodies
+cannot enter one cell, take one cell payload, or overlap.
 """
+
+from functools import cache
 
 import jax
 import jax.numpy as jnp
@@ -32,8 +31,21 @@ def n_actions_for(cfg: BodyConfig) -> int:
     return N_ACTIONS + max(0, int(cfg.signal_channels) - 1)
 
 
-FWD = jnp.asarray(((1, 0), (0, 1), (-1, 0), (0, -1)), dtype=jnp.int32)
-RIGHT = jnp.asarray(((0, 1), (-1, 0), (0, -1), (1, 0)), dtype=jnp.int32)
+@cache
+def _basis_jax(name: str) -> jax.Array:
+    """Return cached JAX basis table named `name`, built under compile-time eval (no tracer cached)."""
+    table = ((1, 0), (0, 1), (-1, 0), (0, -1)) if name == "FWD" else ((0, 1), (-1, 0), (0, -1), (1, 0))
+    with jax.ensure_compile_time_eval():
+        return jnp.asarray(table, dtype=jnp.int32)
+
+
+def __getattr__(name: str) -> jax.Array:
+    """Return `FWD` or `RIGHT` as a JAX array, built on first access so import does no JAX work."""
+    if name not in {"FWD", "RIGHT"}:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _basis_jax(name)
+
+
 _CHOICE_EAT = 1
 _CHOICE_PICK_UP = 2
 _CHOICE_PLACE = 3
@@ -47,11 +59,6 @@ class _ChemView:
     def __init__(self, arrays) -> None:
         (self.state, self.empty, self.hardness, self.energy) = arrays[:4]
         (self.toxicity, self.carryable, self.break_into, self.mass) = arrays[4:]
-
-
-def _chem_view(arrays) -> _ChemView:
-    """Wrap carried chemistry arrays for attribute access in helpers."""
-    return _ChemView(arrays)
 
 
 def _inside(x: jax.Array, y: jax.Array, z: jax.Array, shape: tuple[int, int, int]) -> jax.Array:
@@ -114,8 +121,8 @@ def _move_intent(logits_i: jax.Array, facing_new: jax.Array) -> tuple[jax.Array,
     side = logits_i[2]
     use_forward = jnp.abs(forward) >= jnp.abs(side)
     has_intent = jnp.maximum(jnp.abs(forward), jnp.abs(side)) > 0.33
-    basis_f = FWD[facing_new]
-    basis_r = RIGHT[facing_new]
+    basis_f = _basis_jax("FWD")[facing_new]
+    basis_r = _basis_jax("RIGHT")[facing_new]
     basis_x = jnp.where(use_forward, basis_f[0], basis_r[0])
     basis_z = jnp.where(use_forward, basis_f[1], basis_r[1])
     value = jnp.where(use_forward, forward, side)
@@ -183,8 +190,8 @@ def _aim_dir(logits_i: jax.Array, facing_new: jax.Array) -> tuple[jax.Array, jax
     """Return the aim direction `(ax, ay, az)` from pitch and yaw logits."""
     ay = jnp.where(logits_i[4] > 0.33, 1, jnp.where(logits_i[4] < -0.33, -1, 0)).astype(jnp.int32)
     yaw = logits_i[5]
-    forward = FWD[facing_new]
-    right = RIGHT[facing_new]
+    forward = _basis_jax("FWD")[facing_new]
+    right = _basis_jax("RIGHT")[facing_new]
     straight = (ay != 0) & (jnp.abs(yaw) < 0.25)
     to_right = yaw > 0.33
     to_left = yaw < -0.33
@@ -206,15 +213,11 @@ def _last_filled(has_row) -> tuple[jax.Array, jax.Array]:
 def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, empty_u8):
     """Run the chosen interact sub-action with one scatter set per field.
 
-    Choices are exclusive, so per field at most one sub-action ever
-    writes a given cell. Payloads are gathered once, scalar outcomes
-    are selected with `where` chains in the legacy order (eat,
-    pickup, place, dig, push), and each field takes a single scatter
-    at the target (plus one at the push destination). The dig sound
-    keeps its legacy position between the interact and signal adds,
-    so sound accumulation order is unchanged. Bodies are still
-    resolved one at a time in the drawn order, so an earlier body
-    still wins a contested target cell.
+    Choices are exclusive, so per field at most one sub-action ever writes a given cell. Payloads are gathered once,
+    scalar outcomes are selected with `where` chains in the legacy order (eat, pickup, place, dig, push), and each
+    field takes a single scatter at the target (plus one at the push destination). The dig sound keeps its legacy
+    position between the interact and signal adds, so sound accumulation order is unchanged. Bodies are still
+    resolved one at a time in the drawn order, so an earlier body still wins a contested target cell.
     """
     tcx, tcy, tcz = _clip3(cells, tx, ty, tz)
     bx, by, bz = tx + ax, ty + ay, tz + az
@@ -317,15 +320,11 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
 def _apply_signal(cells, bodies, cfg, i, x, y, z, logits_i, alive_i):
     """Emit one vocal signal for body `i`; return cells, bodies, cost.
 
-    With no vocal channels the legacy path holds: logit 6 adds sound
-    at the body cell when the sender may signal, and the stored
-    vector stays zero. With channels present the vocal vector reads
-    logit 6 plus the extra logits past the legacy width. Each
-    channel needs magnitude past the 0.2 deadband, a living sender,
-    and permission to signal. Live channels store their signed
-    value, dead channels store zero, and the charge covers only the
-    stored magnitudes. Vocal calls never write the passive sound
-    field, so movement noise stays separate from calls.
+    With no vocal channels the legacy path holds: logit 6 adds sound at the body cell when the sender may signal,
+    and the stored vector stays zero. With channels present the vocal vector reads logit 6 plus the extra logits
+    past the legacy width. Each channel needs magnitude past the 0.2 deadband, a living sender, and permission to
+    signal. Live channels store their signed value, dead channels store zero, and the charge covers only the stored
+    magnitudes. Vocal calls never write the passive sound field, so movement noise stays separate from calls.
     """
     channels = int(cfg.signal_channels)
     if channels >= 1:
@@ -346,7 +345,7 @@ def _apply_signal(cells, bodies, cfg, i, x, y, z, logits_i, alive_i):
 def _step_one(idx, carry, cfg):
     """Resolve one body in the drawn order, then charge its step costs."""
     cells, bodies, expected, logits, order, empty_id, chem_arrays = carry
-    chem = _chem_view(chem_arrays)
+    chem = _ChemView(chem_arrays)
     i = order[idx]
     logits_i = logits[i]
     alive_i = bodies.alive[i]

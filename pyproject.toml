@@ -29,6 +29,8 @@ where = ["src"]
 testpaths = ["tests/python"]
 markers = [
     "slow: marks tests that take over 10 seconds (skip unless --runslow is given)",
+    "compiled: world-level jit/vmap test allowed to compile (mail 346)",
+    "uncompiled: tiny-grid physics unit test run under jax.disable_jit (mail 346)",
 ]
 
 # PEP 8 with a 120-column limit (docs/adr/0002-source-layout-and-code-style.md).

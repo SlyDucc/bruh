@@ -7,10 +7,17 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.growing import GrowingBrain, pc_off
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.passes.support import support_pass
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.sandbox_presets import matter_brain_config
+from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 
+pytestmark = pytest.mark.uncompiled
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
@@ -20,9 +27,9 @@ def chem() -> Chemistry:
     return compile_catalog(CATALOG_DIR)
 
 
-def _cells(chem: Chemistry, placements: dict) -> Cells:
-    """Return initial cells on a 12 by 10 by 12 grid with named materials placed."""
-    cells = initial_cells(Config(12, 10, 12), chem)
+def _cells(chem: Chemistry, placements: dict, size: tuple[int, int, int] = (12, 10, 12)) -> Cells:
+    """Return initial cells on the given grid (default 12 by 10 by 12) with named materials placed."""
+    cells = initial_cells(Config(*size), chem)
     material = np.array(cells.material)
     for coord, name in placements.items():
         material[coord] = chem.names.index(name)
@@ -31,9 +38,8 @@ def _cells(chem: Chemistry, placements: dict) -> Cells:
 
 
 def _support(cells: Cells, chem: Chemistry) -> Cells:
-    """Run one jitted support pass."""
-    fn = jax.jit(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))
-    return fn(cells)
+    """Run one eager support pass (uncompiled under the module marker)."""
+    return support_pass(cells, chem, jax.random.PRNGKey(0), 0)
 
 
 def _mat(cells: Cells, chem: Chemistry, coord) -> str:
@@ -152,28 +158,28 @@ def test_rock_plant_and_powder_never_break(chem: Chemistry) -> None:
     assert len(_coords_of(cells, chem, "rock")) == 1 and len(_coords_of(cells, chem, "plant")) == 1
 
 
-def test_ecosystem_wood_survives_support_pass(chem: Chemistry) -> None:
-    """The generator grounds the fire overhang; support breaks no wood on seeds 0..3."""
-    from evolutionary_neural_networks.matter.step import run_ticks
-    from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
+def _wood_before_after(chem: Chemistry, seed: int, grid: Config):
+    """Return wood counts before/after one support pass, plus the seeded cells."""
+    cells = build_ecosystem_cells(grid, chem, seed)
+    count = lambda c: int((np.asarray(c.material) == chem.names.index("wood")).sum())  # noqa: E731
+    return count(cells), count(_support(cells, chem)), cells
 
-    wood_id = chem.names.index("wood")
+
+def test_ecosystem_wood_survives_support_pass(chem: Chemistry) -> None:
+    """Seed 0 tiny grid: support breaks no wood (shrunk, mail 344)."""
+    before, after, _cells = _wood_before_after(chem, 0, Config(12, 10, 12))
+    assert after == before
+
+
+@pytest.mark.slow
+def test_ecosystem_wood_survives_support_pass_all_seeds(chem: Chemistry) -> None:
+    """Seeds 0..3 full grid stay wood-safe, and the fire pocket still burns."""
     for seed in range(4):
-        cells = build_ecosystem_cells(Config(16, 12, 16), chem, seed)
-        before = int((np.asarray(cells.material) == wood_id).sum())
-        supported = _support(cells, chem)
-        after = int((np.asarray(supported.material) == wood_id).sum())
+        before, after, _cells = _wood_before_after(chem, seed, Config(16, 12, 16))
         assert after == before, seed
-    # The fire pocket next to the wood still burns in a short rollout.
-    cells = build_ecosystem_cells(Config(16, 12, 16), chem, 0)
-    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(cells, jax.random.PRNGKey(0))
-    fire_or_ash = int(
-        (
-            (np.asarray(rolled.material) == chem.names.index("fire"))
-            | (np.asarray(rolled.material) == chem.names.index("ash"))
-        ).sum()
-    )
-    assert fire_or_ash > 0
+    seed0 = _wood_before_after(chem, 0, Config(16, 12, 16))[2]
+    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(seed0, jax.random.PRNGKey(0))
+    assert len(_coords_of(rolled, chem, "fire")) + len(_coords_of(rolled, chem, "ash")) > 0
 
 
 def _centroid_y(cells: Cells, chem: Chemistry, name: str) -> float:
@@ -242,6 +248,7 @@ def test_unsupported_solid_breaks_at_span(chem: Chemistry) -> None:
     assert _mat(cells, chem, (6, 1, 4)) == "rock" and _mat(cells, chem, (6, 3, 4)) == "air"
 
 
+@pytest.mark.slow
 def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
     """A PC-off body beside a falling slab never changes the descent.
 
@@ -251,13 +258,8 @@ def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
     slab must descend exactly 1 cell per physics tick for every
     facing. Pass rates are disabled here (one support run per tick)
     because the shipped support rate is chosen by the mail 245
-    ladder; this pins descent per support run, invariant to facing.
+    ladder; this pins descent per support run, invariant to facing (slow, mail 344).
     """
-    from evolutionary_neural_networks.brains.growing import GrowingBrain, pc_off
-    from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
-    from evolutionary_neural_networks.scenarios.sandbox_presets import matter_brain_config
-    from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
-
     placements = {(x, y, 5): "rock" for x in range(3, 9) for y in (6, 7)}
     cells = _cells(chem, placements)
     brain = GrowingBrain(matter_brain_config())
@@ -372,15 +374,13 @@ def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry) -> None:
     `(5, 3, 5)`, directly below its start, with both sand cells
     gone from the column.
     """
-    from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
-
     placements = {(x, y, 5): "rock" for x in range(2, 6) for y in (1, 2)}
     placements[(5, 3, 5)] = "sand"
     placements[(5, 4, 5)] = "sand"
     placements[(5, 5, 5)] = "rock"
-    cells = _cells(chem, placements)
+    cells = _cells(chem, placements, size=(8, 8, 8))
     assert _mat(cells, chem, (5, 5, 5)) == "rock"
-    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 12, rates=DEFAULT_PASS_RATES))(cells, jax.random.PRNGKey(7))
+    rolled = run_ticks(cells, chem, jax.random.PRNGKey(7), 0, 12, rates=DEFAULT_PASS_RATES)  # eager (346)
     assert _mat(rolled, chem, (5, 3, 5)) == "rock"
     assert _mat(rolled, chem, (5, 4, 5)) == "air" and _mat(rolled, chem, (5, 5, 5)) == "air"
     assert len(_coords_of(rolled, chem, "sand")) == 2

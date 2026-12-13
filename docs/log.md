@@ -240,3 +240,5 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added [ADR 0015: retire the legacy 2D JaxLife stack](adr/0015-retire-legacy-2d-jaxlife-stack.md) and marked ADR `0005`, ADR `0007`, and ADR `0008` as superseded by ADR `0015`.
 - Added `brains/mutate.py` with `growing_mutator` and `growing_crosser` that read `BRAIN_N_OUTPUTS`, and pointed the seven matter evolution scripts at the new mutator.
 - Added `tests/python/test_growing_brain.py` to prove structural mutation keeps all 13 and 14 matter output neurons active.
+- Documented the capped JAX test compile cache in [How to run tests and checks](how-to/run-tests-and-checks.md).
+  The setup deletes the oldest entries over the 2 GiB cap at the start of a run.
