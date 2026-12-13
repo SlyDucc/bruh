@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 247 files in 22 folders.
+This file lists 271 files in 22 folders.
 
 ## Summary
 
@@ -42,7 +42,7 @@ This file lists 247 files in 22 folders.
 | `src/evolutionary_neural_networks/web/replay` | 6 |
 | `src/evolutionary_neural_networks/web/replay/editor` | 7 |
 | `src/evolutionary_neural_networks/world` | 6 |
-| `tests/python` | 46 |
+| `tests/python` | 70 |
 | `tests/python/matter` | 30 |
 
 ## `experiments`
@@ -320,28 +320,48 @@ This file lists 247 files in 22 folders.
 
 | File | Summary |
 | :--- | :--- |
+| `brains_io_helpers.py` | Shared matter-brain configs, observations, and golden data for the brain I/O tests. |
+| `comm_helpers.py` | Shared catalog builders and constants for the communication-stage test modules. |
 | `conftest.py` | pytest options for the Python tests: slow tests need --runslow. |
+| `dashboard_helpers.py` | Shared project builder and HTTP helpers for the dashboard test modules. |
+| `edits_helpers.py` | Shared config and replay builders for the world-edit and branch test modules. |
+| `es_helpers.py` | Shared search builder for the evolution-search test modules. |
+| `replay_helpers.py` | Shared config and genome-file builders for the replay test modules. |
 | `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
 | `test_bench.py` | Metrics, reference brains, snapshots, and the food-v1 arena, on CPU with tiny worlds. |
 | `test_brains_io.py` | Tests for the world-agnostic brain I/O adapter and GrowingBrain matter mode (step 7a). |
 | `test_building.py` | Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder. |
 | `test_code_size.py` | Contract tests for the one-job code-size checker and its allowlist rules. |
+| `test_comm_rollout.py` | Communication-stage rollout, seed-set, and scripted-agent tests. |
 | `test_comm_stage.py` | Contract tests for communication stage C1 (brief 216, mail 218 amendments). |
+| `test_comm_world.py` | Communication-stage world tests for visibility asymmetry and glass digging. |
 | `test_dashboard.py` | The experiment dashboard: options, experiment files, run processes and the HTTP API, without JAX. |
+| `test_dashboard_es.py` | Dashboard evolution-search run, resume, and HTTP route tests. |
+| `test_dashboard_viewer.py` | Dashboard world-viewer process and static-file serving tests. |
+| `test_dashboard_visual.py` | Dashboard stylesheet, theme, and page token tests. |
 | `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
 | `test_editor_slice2_frontend.py` | Static contract tests for the slice-2 world-editor frontend (ADR 0008 section 6, step 7). |
-| `test_edits.py` | World edits, branch recording/running, and the branch HTTP endpoints (ADR 0008 section 6, slice 1). |
+| `test_edits.py` | Direct world-edit tests for food, agents, and edit validation on a built world. |
+| `test_edits_branch.py` | Branch recording tests for replay identity, message ablations, rank, and cursor control. |
+| `test_edits_branch0.py` | Step-zero branch tests against benchmark, patch, and cue replays. |
+| `test_edits_http.py` | Branch HTTP endpoint tests driven by a fake runner with no JAX job. |
+| `test_edits_rich.py` | Direct world-edit tests for poison, water, land, patches, predators, and rules. |
 | `test_es.py` | Direct selection in the arena (es/), on CPU with a short arena. |
+| `test_es_cli.py` | Evolution-search CLI, checkpoint resume, and arena-replay tests. |
+| `test_es_race.py` | Evolution-search race seeding and staged scoring tests. |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
 | `test_growing.py` | Tests for the growing Hebbian brain (ADR 0003, stages 2-4). |
-| `test_hebbian.py` | The Hebbian brain: zero weights at birth, the learning rule, and its place in worlds and the arena. |
+| `test_hebbian.py` | Hebbian brain unit tests for the learning rule at birth and during life. |
+| `test_hebbian_world.py` | Hebbian brain tests inside built worlds and the arena. |
 | `test_hunt.py` | PRED_BEHAVIOR (flee prey and static tough food) and the hunt-v1 and nut-v1 arenas (ADR 0010). |
 | `test_matter_3d_runtime.py` | Node runtime checks for the pure and WebGL-facing 3D building modules. |
 | `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
 | `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
 | `test_project_reference.py` | Contract tests for the generated CLI reference and package map documents. |
-| `test_replay.py` | Replay recording (bench/replay.record_episode) and the dashboard replay routes (ADR 0008 section 5). |
+| `test_replay.py` | Replay recording tests against Arena benchmark scores. |
+| `test_replay_data.py` | Dashboard replay data payload contract tests. |
+| `test_replay_jobs.py` | Dashboard replay job queue and HTTP route tests. |
 | `test_sandbox_device.py` | Contract tests for viewer device auto-choose, JAX cache, and CLI flags (273 section 3.1). |
 | `test_sandbox_live_fixes.py` | Contract tests for the PR 73 live-sandbox review fixes. |
 | `test_sandbox_live_web.py` | Static markup, line-cap, and safety-token contract checks for the live sandbox playbar. |
@@ -356,16 +376,20 @@ This file lists 247 files in 22 folders.
 | `test_scenarios.py` | Fast CPU tests for the seeded ecosystem generator and sweep parameters. |
 | `test_scenarios_evolve.py` | Tests for the scenarios package: population evolution on tiny pytrees. |
 | `test_scripted_tasks.py` | Tests for the Slice 8 task builders and evaluators. |
-| `test_smoke.py` | - |
+| `test_smoke.py` | Smoke test that the package imports and reports a version. |
 | `test_stage2.py` | Tests for the ADR 0013 Stage 2 forage-under-change builders and rollout. |
 | `test_stage3.py` | Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers. |
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013, brief 176). |
 | `test_step_up.py` | Tests for the Stage 4 step-up ledge task (brief 199, mail 201 amendment 1). |
 | `test_train.py` | The headless trainer on CPU with a tiny food world. |
-| `test_viewer.py` | - |
+| `test_viewer.py` | Viewer encoding, snapshot payload, and control-route tests. |
 | `test_web_compare.py` | Static checks for the compare view and the SVG chart review fixes (PR 3). |
 | `test_web_editor.py` | The world editor frontend (ADR 0008 section 6, slice 1): module presence and the branch contract. |
-| `test_world.py` | Food-only world and mixed brains, on CPU with a tiny JaxLife world. |
+| `test_world.py` | Food-only world tests for random food, patch food, and patch centres. |
+| `test_world_cues.py` | World tests for food cues, poison schedules, and motor-flip rules. |
+| `test_world_population.py` | World tests for mixed populations, reproduction, and extinction reseeding. |
+| `test_world_water.py` | World tests for lakes, water movement, action masks, and population shares. |
+| `world_helpers.py` | Shared config and snapshot-state builders for the world test modules. |
 
 ## `tests/python/matter`
 

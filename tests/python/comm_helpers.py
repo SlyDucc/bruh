@@ -1,0 +1,88 @@
+"""Shared catalog builders and constants for the communication-stage test modules."""
+
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.scenarios.comm import (
+    comm_chem,
+)
+
+CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+GRID_MIN = Config(14, 10, 14)
+NEAR_AHEAD = 22
+_FWD_XZ = ((1, 0), (0, 1), (-1, 0), (0, -1))
+
+
+def _make_chem() -> Chemistry:
+    """Return the compiled shipped catalog."""
+    return compile_catalog(CATALOG_DIR)
+
+
+def _make_chem_c(chem: Chemistry) -> Chemistry:
+    """Return the comm chemistry (no fruit rot, glass hardness 80)."""
+    return comm_chem(chem)
+
+
+def _mid(chem: Chemistry, name: str) -> int:
+    """Return the material id for a name in a compiled catalog."""
+    return chem.names.index(name)
+
+
+class _StubBrain:
+    """Carry-only brain for `init_world`; tests drive actions directly."""
+
+    def initialize_carry(self, key, obs=None):
+        return {"key": key}
+
+    def default_params(self) -> dict:
+        return {}
+
+    def apply(self, params, carry, obs):
+        return BrainAction(logits=jnp.zeros((13,), jnp.float32)), carry
+
+
+def _logits(specs, width):
+    """Build a `(A, width)` logit array from per-agent index maps."""
+    arr = np.zeros((len(specs), width), dtype=np.float32)
+    for i, spec in enumerate(specs):
+        for index, value in spec.items():
+            arr[i, index] = value
+    return jnp.asarray(arr)
+
+
+def _fresh_genome(brain_cfg: dict, seed: int):
+    """Return one `GrowingBrain` genome built the way `test_genome_io` does."""
+    brain = GrowingBrain(brain_cfg)
+    obs = _matter_obs(int(brain_cfg["BRAIN_SCALAR_INPUTS"]), seed=21)
+    genome = brain.init(jax.random.PRNGKey(seed), brain.initialize_carry(jax.random.PRNGKey(seed), None), obs)
+    return brain, genome
+
+
+def _fruit_rgb(chem: Chemistry) -> np.ndarray:
+    """Return the normalised fruit colour from the compiled catalog."""
+    return np.asarray(chem.color[_mid(chem, "fruit")], dtype=np.float32) / 255.0
+
+
+def _min_fruit_dist(spatial_agent, fruit_rgb: np.ndarray) -> float:
+    """Return the least RGB distance to fruit over sensed cells."""
+    rgb = np.asarray(spatial_agent)[..., 0:3].reshape(-1, 3)
+    return float(np.linalg.norm(rgb - fruit_rgb[None, :], axis=1).min())
+
+
+def _matter_obs(scalar_len: int, seed: int) -> BrainObs:
+    """Return a fixed non-zero matter observation for genome tests."""
+    rng = np.random.default_rng(seed)
+    return BrainObs(
+        spatial=jnp.asarray(rng.normal(0.0, 0.5, (54, 10)), dtype=jnp.float32),
+        scalar=jnp.asarray(np.linspace(-0.5, 0.5, scalar_len), dtype=np.float32),
+        aim_features=jnp.zeros((10,), dtype=jnp.float32),
+        reward_delta=jnp.zeros((), dtype=jnp.float32),
+        born=jnp.zeros((), dtype=jnp.bool_),
+    )

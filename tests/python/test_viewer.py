@@ -1,3 +1,5 @@
+"""Viewer encoding, snapshot payload, and control-route tests."""
+
 import base64
 import json
 import threading
