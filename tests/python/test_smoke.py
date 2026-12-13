@@ -1,7 +1,5 @@
-"""Smoke test that the package imports and reports a version."""
+"""Smoke tests for the package import.
 
-import evolutionary_neural_networks
-
-
-def test_version() -> None:
-    assert evolutionary_neural_networks.__version__
+`test_version` was deleted in T0 (mail 344, section B): it only checked a version string, which any import
+covers. This file stays as a placeholder until a real smoke test replaces it.
+"""

@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 272 files in 22 folders.
+This file lists 270 files in 22 folders.
 
 ## Summary
 
@@ -42,7 +42,7 @@ This file lists 272 files in 22 folders.
 | `src/evolutionary_neural_networks/web/replay` | 6 |
 | `src/evolutionary_neural_networks/web/replay/editor` | 7 |
 | `src/evolutionary_neural_networks/world` | 6 |
-| `tests/python` | 70 |
+| `tests/python` | 68 |
 | `tests/python/matter` | 30 |
 
 ## `experiments`
@@ -355,7 +355,6 @@ This file lists 272 files in 22 folders.
 | `test_hebbian.py` | Hebbian brain unit tests for the learning rule at birth and during life. |
 | `test_hebbian_world.py` | Hebbian brain tests inside built worlds and the arena. |
 | `test_hunt.py` | PRED_BEHAVIOR (flee prey and static tough food) and the hunt-v1 and nut-v1 arenas (ADR 0010). |
-| `test_matter_3d_runtime.py` | Node runtime checks for the pure and WebGL-facing 3D building modules. |
 | `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
 | `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
@@ -366,8 +365,7 @@ This file lists 272 files in 22 folders.
 | `test_sandbox_device.py` | Contract tests for viewer device auto-choose, JAX cache, and CLI flags (273 section 3.1). |
 | `test_sandbox_live_fixes.py` | Contract tests for the PR 73 live-sandbox review fixes. |
 | `test_sandbox_live_web.py` | Static markup, line-cap, and safety-token contract checks for the live sandbox playbar. |
-| `test_sandbox_live_web_fixes.py` | Contract tests for the PR 73 live-sandbox web fixes. |
-| `test_sandbox_live_web_node.py` | Node runtime tests for the live sandbox playbar and ghost merge (brief 273). |
+| `test_sandbox_live_web_fixes.py` | Line-cap checks for the PR 73 live-sandbox web modules. |
 | `test_sandbox_perf.py` | Zero-recompile, bit-for-bit parity, and control-validation tests for the live sandbox. |
 | `test_sandbox_perf_bars.py` | Slow GPU/CPU step and HTTP latency bars for the live sandbox (brief 273 section 3.2). |
 | `test_sandbox_perf_controls.py` | HTTP control-contract and edit/control latency tests for the live sandbox. |
@@ -377,7 +375,7 @@ This file lists 272 files in 22 folders.
 | `test_scenarios.py` | Fast CPU tests for the seeded ecosystem generator and sweep parameters. |
 | `test_scenarios_evolve.py` | Tests for the scenarios package: population evolution on tiny pytrees. |
 | `test_scripted_tasks.py` | Tests for the Slice 8 task builders and evaluators. |
-| `test_smoke.py` | Smoke test that the package imports and reports a version. |
+| `test_smoke.py` | Smoke tests for the package import. |
 | `test_stage2.py` | Tests for the ADR 0013 Stage 2 forage-under-change builders and rollout. |
 | `test_stage3.py` | Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers. |
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013, brief 176). |
