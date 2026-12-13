@@ -44,4 +44,3 @@ select = ["E", "F", "W", "I", "B", "UP", "C901"]
 max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
-"tests/python/test_sandbox_web.py" = ["C901"]

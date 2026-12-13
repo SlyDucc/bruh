@@ -1,21 +1,7 @@
 {
-  "c901": {
-    "tests/python/test_sandbox_web.py::test_sandbox_web_structure_line_limits_safety_and_3d_only": 15
-  },
-  "files": {
-    "scripts/gen_matter_reference.py": 458,
-    "tests/python/matter/test_sandbox_core.py": 1045,
-    "tests/python/matter/test_support.py": 569,
-    "tests/python/test_sandbox_server.py": 494
-  },
-  "functions": {
-    "scripts/gen_matter_reference.py::_transform_rows": 61,
-    "scripts/gen_matter_reference.py::render": 100,
-    "tests/python/matter/test_sandbox_core.py::test_agent_vision_mask_and_action_decode": 68,
-    "tests/python/matter/test_sandbox_core.py::test_apply_edit_3d_paint_erase_box_heat_charge_batch_pure_and_shell_safe": 259,
-    "tests/python/matter/test_sandbox_core.py::test_inspect_cell_fields_and_neighbor_reactions": 88,
-    "tests/python/test_sandbox_web.py::test_sandbox_web_structure_line_limits_safety_and_3d_only": 106
-  },
+  "c901": {},
+  "files": {},
+  "functions": {},
   "limits": {
     "max_complexity": 12,
     "max_file_lines": 400,

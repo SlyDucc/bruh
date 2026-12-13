@@ -56,32 +56,41 @@ def _read(name: str) -> str:
     return (WEB / name).read_text()
 
 
-def test_sandbox_web_structure_line_limits_safety_and_3d_only() -> None:
-    # New sandbox files exist (fails first, before the slice lands).
-    # Line-count caps are checked by scripts/check_code_size.py (mail 344).
+def _sandbox_texts() -> dict[str, str]:
+    """Return the text of every sandbox frontend file, by relative name."""
+    return {name: _read(name) for name in SANDBOX_FILES}
+
+
+def _combined_js(texts: dict[str, str]) -> str:
+    """Return the concatenated sandbox JavaScript text."""
+    return "\n".join(texts[name] for name in SANDBOX_JS)
+
+
+def test_sandbox_web_files_exist() -> None:
+    """Every new sandbox file and every existing frontend file is present."""
     for name in SANDBOX_FILES:
         assert (WEB / name).is_file(), name
 
     for name in FRONTEND_FILES:
         assert (WEB / name).is_file(), name
 
-    sandbox_texts = {name: _read(name) for name in SANDBOX_FILES}
-    sandbox_js_texts = {name: sandbox_texts[name] for name in SANDBOX_JS}
-    combined_js = "\n".join(sandbox_js_texts.values())
-    geom = sandbox_texts["matter/sandbox_geom3d.js"]
-    user_input = sandbox_texts["matter/sandbox_input3d.js"]
-    inspect = sandbox_texts["matter/sandbox_inspect.js"]
-    css = sandbox_texts["matter/sandbox.css"]
-    html = _read("matter_viewer.html")
 
-    # 120-column limit on the new sandbox files and the touched HTML.
-    # (main.js/geom3d.js carry pre-existing >120 lines and are excluded.)
+def test_sandbox_web_files_within_120_columns() -> None:
+    """The new sandbox files and the touched HTML stay within the 120-column limit."""
+    sandbox_texts = _sandbox_texts()
+    html = _read("matter_viewer.html")
     for name in [*SANDBOX_FILES, "matter_viewer.html"]:
         text = html if name == "matter_viewer.html" else sandbox_texts[name]
         for lineno, line in enumerate(text.splitlines(), start=1):
             assert len(line) <= 120, f"{name}:{lineno} exceeds 120 columns"
 
-    # Safety tokens: zero in the new sandbox JS/CSS.
+
+def test_sandbox_web_safety_tokens_and_no_remote_urls() -> None:
+    """No forbidden tokens in sandbox JS/CSS, no remote URLs in HTML, and local script sources only."""
+    sandbox_texts = _sandbox_texts()
+    sandbox_js_texts = {name: sandbox_texts[name] for name in SANDBOX_JS}
+    css = sandbox_texts["matter/sandbox.css"]
+    html = _read("matter_viewer.html")
     for name, text in {**sandbox_js_texts, "matter/sandbox.css": css}.items():
         for forbidden in FORBIDDEN_TOKENS:
             assert forbidden not in text, f"{name}: {forbidden}"
@@ -93,11 +102,18 @@ def test_sandbox_web_structure_line_limits_safety_and_3d_only() -> None:
     for src in re.findall(r'<script[^>]*\bsrc="([^"]+)"', html):
         assert not src.startswith(("http://", "https://", "//")), src
 
-    # CSS tokens only: no hex colors (comments stripped), var() present.
+
+def test_sandbox_web_css_uses_tokens_only() -> None:
+    """Sandbox CSS carries no hex colors outside comments and uses var() tokens."""
+    css = _sandbox_texts()["matter/sandbox.css"]
     css_without_comments = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
     assert not re.search(r"#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z])", css_without_comments)
     assert "var(--" in css
 
+
+def test_sandbox_web_no_hardcoded_material_names() -> None:
+    """Sandbox JS contains zero quoted catalog material names."""
+    combined_js = _combined_js(_sandbox_texts())
     # Zero hardcoded catalog material names, quoted, in the sandbox JS.
     catalog_dir = Path(evolutionary_neural_networks.__file__).parent / "matter" / "catalog"
     chem = compile_catalog(catalog_dir)
@@ -105,7 +121,10 @@ def test_sandbox_web_structure_line_limits_safety_and_3d_only() -> None:
         for quote in ('"', "'", "`"):
             assert f"{quote}{material_name}{quote}" not in combined_js, material_name
 
-    # Geom markers: ray-pick mirror, ghost/box packing, cut + hidden + plane.
+
+def test_sandbox_web_geom_markers() -> None:
+    """Geom module carries the ray-pick, ghost/box packing, cut, hidden, and plane markers."""
+    geom = _sandbox_texts()["matter/sandbox_geom3d.js"]
     for marker in (
         "export function pickVoxelWithFace",
         "export function packGhostInstances",
@@ -116,6 +135,10 @@ def test_sandbox_web_structure_line_limits_safety_and_3d_only() -> None:
     ):
         assert marker in geom, marker
 
+
+def test_sandbox_web_input_markers() -> None:
+    """Input module carries Alt, Shift, contextmenu, DRAG_PX, plane keys, boxHeight, Escape, and pointermove markers."""
+    user_input = _sandbox_texts()["matter/sandbox_input3d.js"]
     # Input markers: Alt trackpad fallback, Shift invert, RMB split
     # (contextmenu suppression plus the DRAG_PX threshold), work-plane keys,
     # box drag-height, Esc cancel, and live ghost on pointermove.
@@ -133,16 +156,24 @@ def test_sandbox_web_structure_line_limits_safety_and_3d_only() -> None:
     ):
         assert marker in user_input, marker
 
-    # Work-plane state identifiers (input handling + toolbar index display).
+
+def test_sandbox_web_workplane_markers() -> None:
+    """Combined sandbox JS carries the work-plane state identifiers."""
+    combined_js = _combined_js(_sandbox_texts())
     for marker in ("workPlane", "planeAxis", "planeIndex"):
         assert marker in combined_js, marker
 
-    # Inspector endpoints.
+
+def test_sandbox_web_inspect_endpoints() -> None:
+    """Inspector module calls the cell and agent-senses endpoints."""
+    inspect = _sandbox_texts()["matter/sandbox_inspect.js"]
     assert "/api/cell" in inspect
     assert "/api/agent_senses" in inspect
 
-    # 3D-only editing: the input module listens on the 3D canvas (id
-    # "view3d") and never references the read-only 2D side/top canvases.
+
+def test_sandbox_web_input_is_3d_only() -> None:
+    """Input module listens on the 3D canvas and never references the read-only 2D side/top canvases."""
+    user_input = _sandbox_texts()["matter/sandbox_input3d.js"]
     for forbidden in (
         "#side",
         "#top",
