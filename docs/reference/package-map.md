@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 164 files in 11 folders.
+This file lists 168 files in 11 folders.
 
 ## Summary
 
@@ -25,13 +25,13 @@ This file lists 164 files in 11 folders.
 | `experiments` | 15 |
 | `scripts` | 9 |
 | `src/evolutionary_neural_networks` | 1 |
-| `src/evolutionary_neural_networks/brains` | 6 |
+| `src/evolutionary_neural_networks/brains` | 9 |
 | `src/evolutionary_neural_networks/matter` | 17 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/scenarios` | 12 |
 | `src/evolutionary_neural_networks/viewer` | 9 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
-| `tests/python` | 35 |
+| `tests/python` | 36 |
 | `tests/python/matter` | 34 |
 
 ## `experiments`
@@ -81,8 +81,11 @@ This file lists 164 files in 11 folders.
 | `__init__.py` | Matter-mode brains: the growing Hebbian brain and its matter I/O. |
 | `genome_io.py` | Save and load evolved genomes as single `.npz` files (ADR 0013 replay). |
 | `growing.py` | Growing Hebbian brain in matter mode: fixed max size, active masks, CTRNN recurrence, and RigL growth. |
+| `growing_config.py` | Growing-brain config predicates, seeded hash helpers, knockouts, and genome size/mask utilities. |
+| `growing_step.py` | Signal and recurrence stage helpers for `GrowingBrain.apply`: plain calls, no extra `jit` boundaries. |
+| `growing_synapses.py` | Synapse setup, weight update, Oja shrinkage, and pruning stages for `GrowingBrain.apply`. |
 | `io.py` | Matter brain I/O: `GrowingBrain` reads a `BrainObs` and returns a `BrainAction`. |
-| `mutate.py` | Matter-mode mutation and crossover hooks for `GrowingBrain` genomes. |
+| `mutate.py` | Structural mutation and crossover for `GrowingBrain` genomes, plus matter-mode hooks. |
 | `plasticity.py` | Shared plasticity constants and helpers for the matter-mode growing brain. |
 
 ## `src/evolutionary_neural_networks/matter`
@@ -191,6 +194,7 @@ This file lists 164 files in 11 folders.
 | `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
 | `test_growing_brain.py` | Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015, slice R3). |
+| `test_growing_brain_golden.py` | Golden equivalence capture for `GrowingBrain` (refactor slice R2 step 0). |
 | `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
 | `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |

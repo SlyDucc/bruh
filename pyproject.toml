@@ -50,7 +50,6 @@ max-complexity = 12
 "experiments/matter_evolve_stage3.py" = ["C901"]
 "experiments/matter_evolve_stage4.py" = ["C901"]
 "experiments/matter_evolve_stage4_stepup.py" = ["C901"]
-"src/evolutionary_neural_networks/brains/growing.py" = ["C901"]
 "src/evolutionary_neural_networks/matter/sandbox.py" = ["C901"]
 "src/evolutionary_neural_networks/matter/schema.py" = ["C901"]
 "src/evolutionary_neural_networks/matter/senses.py" = ["C901"]
