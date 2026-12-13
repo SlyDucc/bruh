@@ -147,7 +147,6 @@ Costs come from `BodyConfig` in `matter/bodies.py`.
 ## The growing brain in matter mode
 
 `GrowingBrain` in `brains/growing.py` runs in matter mode from `BrainObs`.
-Matter mode needs no `vendor/jaxlife` import.
 `matter_brain_config` in `brains/io.py` builds the config.
 Defaults read 54 spatial cells and 10 channels.
 
@@ -223,7 +222,7 @@ Lifetime growth tracks a causal score per synapse.
 A score over threshold turns a synapse on at weight zero.
 A weak synapse stays off for many steps, then prunes.
 Matter defaults keep lifetime growth off.
-Legacy configs turn lifetime growth on by default.
+The brain code default turns lifetime growth on.
 
 Size costs stay configurable.
 Synapse, neuron, and hormone weights each hold a cost.
@@ -234,10 +233,10 @@ Experiments set nonzero costs to test economy pressure.
 
 Signal uses logit 6.
 A signal needs absolute logit over 0.2.
-Legacy configs add sound at the body cell.
-Sound amplitude reads absolute logit times 2.0.
+With no vocal channels, a signal adds sound at the body cell.
+Sound amplitude reads absolute logit times the signal amplitude.
 
-Stored signal vectors stay zero in legacy mode.
+Stored signal vectors stay zero then.
 
 Vocal configs store a signal vector per body.
 Each channel past the first adds one logit.
@@ -275,8 +274,6 @@ A Jaccard overlap gate checks structural compatibility.
 Incompatible parents fall back to a copy of parent one.
 Default overlap threshold measures 0.3.
 
-Two evolution engines serve two worlds.
-Legacy arenas use `es/search.py` truncation selection.
 Matter scripts use `scenarios/evolve.py:evolve_population`.
 Matter evolution keeps elites unchanged.
 

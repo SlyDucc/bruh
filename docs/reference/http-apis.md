@@ -1,13 +1,12 @@
 ---
 type: Reference
 title: "HTTP APIs reference"
-description: "Lists viewer and dashboard routes with methods, fields, responses, and status codes verified against source code."
+description: "Lists matter viewer and physics sandbox routes with methods, fields, responses, and status codes verified against source code."
 status: active
 tags:
   - http
   - api
   - viewer
-  - dashboard
   - sandbox
 generated:
   by: human+agent
@@ -35,20 +34,17 @@ Detail responses return a JSON object.
 
 | Port | Server | Source default |
 | :--- | :--- | :--- |
-| 8080 | Matter viewer and legacy JaxLife viewer | `viewer/matter.py`, `viewer/__main__.py` |
-| 8090 | Experiment dashboard | `dashboard/__main__.py` |
-| 8091 | World viewer started by the dashboard | `dashboard/__main__.py` |
+| 8080 | Matter viewer | `viewer/matter.py` |
+| 8091 | Matter viewer manual checks | `viewer/matter.py` |
 
 Port 8080 holds the owner live viewer.
 Tests and review servers never contact port 8080.
 Test servers use port 0 or a port from 8091 upward.
-The dashboard viewer port defaults to 8091 and accepts `--viewer-port`.
 
 ## Viewer server (shared)
 
 `viewer/server.py` serves one simulation.
 The matter command passes page `matter_viewer.html`.
-The legacy command passes the default page `viewer.html`.
 Static files serve only `.html`, `.css`, and `.js` files under `web/`.
 Unknown API paths return 404 with error `not found`.
 
@@ -190,131 +186,3 @@ The POST limit is 8 MiB.
 An oversize body returns 413.
 A bad scene returns 400.
 A good POST returns the status object.
-
-## Legacy JaxLife viewer
-
-Command module: `evolutionary_neural_networks.viewer`.
-File: `viewer/__main__.py`.
-Simulation: `Simulation` in `viewer/sim.py`.
-This server serves the JaxLife world and arena replays.
-It has no cell, senses, or scene routes.
-
-### Command line defaults
-
-| Flag | Default |
-| :--- | :--- |
-| `--host` | `127.0.0.1` |
-| `--port` | 8080 |
-| `--steps-per-tick` | 4 |
-| `--max-tps` | 30.0; 0 means no cap |
-| `--log-dir` | `runs/viewer-<time>` |
-| `--no-log` | off |
-| `--start-paused` | off |
-| `--arena` | none; genome file for one arena episode |
-| `--arena-rank` | 0 |
-| `--arena-seed` | 0 |
-| `--arena-benchmark` | none; benchmark of the genome file |
-
-World and brain flags come from `world/cli.py` (`add_world_args`).
-
-### Info and status fields
-
-`GET /api/info` returns map size, cell size, and world size.
-It returns agent and bot counts, initial energy, and seed.
-It returns layer names, action names, metric keys, and brain types.
-It returns scout vision fields for limited vision worlds.
-
-`GET /api/status` returns the run status object.
-`GET /api/history` returns metric rows past the `since` step.
-Each history row carries the epoch value.
-
-### Control actions
-
-| Action | Extra fields | Effect |
-| :--- | :--- | :--- |
-| `pause` | none | Pauses the loop |
-| `resume` | none | Resumes the loop |
-| `step` | none | Pauses and runs one world step |
-| `reset` | `seed` (optional) | Restarts with the given or current seed |
-| `set` | `steps_per_tick` | Changes steps per snapshot chunk |
-| `save` | none | Writes a snapshot file; needs a log dir |
-
-`save` adds a `saved` path field to the status response.
-`save` fails when logging is off (`--no-log`).
-An unknown action returns 400.
-
-## Experiment dashboard
-
-Command module: `evolutionary_neural_networks.dashboard`.
-Files: `dashboard/server.py`, `dashboard/routes.py`, and `dashboard/replays.py`.
-The dashboard binds loopback only and errors on other addresses.
-Default port is 8090 (`--port`).
-Default viewer port is 8091 (`--viewer-port`).
-Project root comes from `--project` (default `.`).
-
-### Guards and limits
-
-| Rule | Value | Status on failure |
-| :--- | :--- | :--- |
-| Host header | loopback name with port | 403 `forbidden host` |
-| Origin header on POST | must match Host when present | 403 `forbidden origin` |
-| POST content type | `application/json` | 415 |
-| POST body limit (`MAX_BODY`) | 64 KiB | 413 `body too large` |
-| POST body shape | one JSON object | 400 |
-| `options` field | one JSON object when present | 400 |
-
-Handlers raise `KeyError` for 404, `ValueError` for 400, and `OSError` for 500.
-A handler tuple `(status, object)` sends that status with JSON.
-A replay start returns 202 with the job object.
-A replay file return sends raw bytes with a filename header.
-
-### Routes
-
-| Method | Path | Query or body | Response |
-| :--- | :--- | :--- | :--- |
-| GET | `/api/options` | none | 200 train and es option schemas |
-| GET | `/api/experiments` | none | 200 saved experiment list |
-| POST | `/api/experiments/save` | `name`, `description`, `options`, `old_name` | 200 saved experiment |
-| POST | `/api/experiments/delete` | `name` | 200 `{"ok": true}` |
-| GET | `/api/runs` | none | 200 run summaries, newest first |
-| GET | `/api/gpu` | none | 200 GPU status object or null |
-| GET | `/api/runs/<run>` | none | 200 run detail object |
-| GET | `/api/runs/<run>/metrics` | `?since=S` | 200 metric rows past S |
-| GET | `/api/runs/<run>/bench` | none | 200 benchmark rows |
-| GET | `/api/runs/<run>/log` | `?lines=N` (1 to 2000, default 200) | 200 `{"log": text}` |
-| POST | `/api/runs/start` | `experiment`, `options`, `name`, `kind` | 200 `{"run": name}` |
-| POST | `/api/runs/<run>/stop` | `{}` | 200 `{"ok": true}` |
-| POST | `/api/runs/<run>/resume` | `steps` or generations fields | 200 `{"ok": true}` |
-| POST | `/api/runs/<run>/notes` | `notes` | 200 `{"ok": true}` |
-| POST | `/api/runs/<run>/replays` | `genome`, `rank`, `seed`, extras | 202 replay job object |
-| GET | `/api/runs/<run>/replays` | none | 200 replay files and jobs |
-| GET | `/api/runs/<run>/replays/<name>` | none | 200 replay `.npz` file bytes |
-| GET | `/api/runs/<run>/replays/<name>/data` | none | 200 replay JSON data |
-| POST | `/api/runs/<run>/replays/<name>/branch` | `step`, `seed`, `edits` | 200 `{"id": branch}` |
-| POST | `/api/runs/<run>/branches` | `seed`, `map`, `benchmark`, `edits` | 200 `{"id": branch}` |
-| POST | `/api/runs/<run>/maps` | `name`, `branch_id`, `replay`, `step` | 200 `{name, step, hash}` |
-| POST | `/api/runs/<run>/branches/<id>/control` | `action`, `edits`, `n` | 200 branch control result |
-| GET | `/api/runs/<run>/branches/<id>/state` | none | 200 branch meta, shapes, and edits |
-| GET | `/api/viewer` | none | 200 viewer status or null |
-| POST | `/api/viewer/start` | `snapshot`, `rank`, `seed` | 200 viewer start result |
-| POST | `/api/viewer/stop` | `{}` | 200 `{"ok": true}` |
-
-Run start `kind` defaults to `train`.
-Kind `es` starts an evolution search run.
-Resume accepts `steps`, `generations`, or nested `options` values.
-Replay start also accepts `genome_file`, `steps`, `benchmark`, `group_mode`, and `activity`.
-
-Branch create needs a start `step` and a `seed`.
-Step zero branch create needs `seed`.
-The `map` field takes `empty`, `random`, a saved name, or a kind object.
-Map save needs a `name`.
-Viewer start takes a snapshot name or a genome `.npz` file.
-
-Viewer routes return 400 when the dashboard has no viewer.
-Other viewer POST paths return 404.
-
-### Static pages
-
-`GET /` serves `web/index.html`.
-Other GET paths outside `/api/` serve `.html`, `.css`, and `.js` files under `web/`.
-Missing static files return 404.

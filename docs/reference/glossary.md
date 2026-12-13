@@ -60,13 +60,8 @@ Bodies wade in liquid cells and gas cells.
 
 A branch is a copy of work that grows apart from its start point.
 Git branches hold code changes for pull requests.
-A replay branch holds one edited episode variant.
-
-The dashboard starts a branch from a replay step.
-A branch starts with a branch seed and a list of edits.
-The branch re-runs the episode from the start step.
-
-See `dashboard/replays.py` and `bench/replay.py`.
+Each slice merges through its own GitHub pull request.
+A branch starts from the base commit and grows apart.
 
 ## Brief
 
@@ -82,16 +77,12 @@ Numbers like 299 in mail names identify the brief.
 ## Carry slot
 
 A carry slot stores one item for one agent.
-The JaxLife food world uses one slot per agent.
-Config keys `ALLOW_CARRY` and `CARRY_CAPACITY` control it.
-
-Pickup and drop use the push logit.
-A value greater than 0.3 picks up the item.
-A value less than minus 0.3 drops the item.
-
 The matter world stores items in body inventory slots.
 `BodyConfig.inventory_size` sets the slot count.
 The default count is one slot per body.
+
+Pickup and place use the pick up and place interact logits.
+Argmax picks the interact choice for a step.
 
 
 ## Cell
@@ -118,7 +109,7 @@ Sandbox edits carry an epoch value.
 The server rejects an edit with a stale epoch.
 
 Status objects report the current epoch.
-See `viewer/sim.py` and `viewer/sandbox_sim.py`.
+See `viewer/sandbox_sim.py`.
 
 ## Gate
 
@@ -224,8 +215,6 @@ A snapshot is a saved copy of world state at one version.
 Viewer state JSON is one snapshot form.
 The state route returns 204 for a known version.
 
-Viewer save writes snapshot files under the log dir.
-Training saves periodic snapshots for scoring.
 Sandbox snapshot stores one scene in memory.
 
 The restore action reloads the stored scene.
@@ -238,10 +227,6 @@ Stage 1 covers foraging.
 
 Later stages cover building and communication.
 Each stage has a pass bar and a knockout control.
-ADR 0003 also uses stage for brain growth steps.
-
-Stage 2 adds the growing brain structure.
-Stage 3 adds lifetime growth and pruning.
 
 ## Step and tick
 
@@ -254,7 +239,6 @@ One step resolves actions for every body.
 One step then runs `physics_ticks` ticks.
 
 The default is 4 ticks per step.
-In the legacy JaxLife world, one step is one world update.
 
 ## Voxel
 

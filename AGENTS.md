@@ -9,12 +9,11 @@ Read `README.md` and `docs/adr/` for the design.
 | Path | Contents |
 | :--- | :--- |
 | `src/` | Project source code. Group code by use, next to the code that uses it (`docs/adr/0009-group-code-by-use.md`) |
-| `src/evolutionary_neural_networks/web/` | The one frontend folder: dashboard and viewer pages, CSS, and ES modules. No build step |
+| `src/evolutionary_neural_networks/web/` | The one frontend folder: the matter viewer page, CSS, and ES modules. No build step |
 | `tests/` | Tests, one folder for each language |
 | `scripts/` | Build, setup, and check scripts |
 | `experiments/` | One-off scripts, benchmarks, and results. Do not import from here. |
 | `docs/` | `OKF` documentation bundle: ADRs, tutorials, how-to guides, reference, and explanation |
-| `vendor/` | Git-ignored upstream checkouts: `vendor/jaxlife` (`github.com/luchris429/jaxlife`, commit `28d97fe`) |
 
 ## Documentation
 

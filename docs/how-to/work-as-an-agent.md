@@ -75,8 +75,6 @@ Port 8080 stays reserved for the owner live viewer.
 Never bind or contact port 8080 in tests.
 Test servers bind port 0 for a free port.
 Manual check servers use port 8091 or a higher value.
-The dashboard uses port 8090.
-The bench script rejects port 8080 at start.
 
 ## Follow the worktree and pull request flow
 
