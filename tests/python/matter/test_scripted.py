@@ -5,11 +5,16 @@ near index `f * 9 + u * 3 + r` in `(forward, up, right)` order, so
 22 is one step ahead, 14 is right, 12 is left, 16 is above, and 10
 is below the body. The world rollout test is marked slow because
 one `run_steps` compile on CPU takes over ten seconds, as is the
-jit and vmap duck-interface test, whose eager fast sibling runs
-by default (round 2, mail 369).
+jit and vmap duck-interface test, whose fast sibling runs by
+default (round 2, mail 369). Migrated off the removed shim
+(mail 385) per brief 372 section 3B: the score sweeps below run as
+one jitted vmap, the world rollout keeps its own slow jitted
+`run_steps` on the session `chem` (scripted brain, 2 ticks: a
+non-canonical config), the default duck sibling runs one jitted
+init-plus-applies per kind (round 3, mail 386 item 7), the
+stepwise behaviour tests below stay eager, and the compiled
+jit plus vmap path is proven by the slow sibling.
 """
-
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -18,7 +23,7 @@ import pytest
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
     ChainAgent,
@@ -34,9 +39,6 @@ from evolutionary_neural_networks.matter.scripted import (
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 
-pytestmark = pytest.mark.uncompiled
-
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 AGENTS = (RandomAgent, ReactiveForager, WaitNearWater, ChainAgent, AdaptiveForager, FixedForager)
 RED = (225 / 255, 80 / 255, 70 / 255)
 GOLD = (200 / 255, 170 / 255, 80 / 255)
@@ -46,12 +48,6 @@ SOIL = (110 / 255, 80 / 255, 50 / 255)
 CLAY = (180 / 255, 120 / 255, 90 / 255)
 POWDER = 1.0 / 3.0
 LIQUID = 2.0 / 3.0
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
 
 
 def _obs(
@@ -95,24 +91,41 @@ def _cells27(cells: dict[int, tuple[tuple[float, float, float], float]]) -> jax.
     return jnp.asarray(arr)
 
 
-def test_duck_interface_eager_deterministic() -> None:
-    """Fast sibling: every agent repeats deterministically eager and keeps its carry shape.
+def test_duck_interface_jitted_deterministic() -> None:
+    """Fast sibling: every agent repeats deterministically under one jit per kind.
 
-    The slow sibling `test_duck_interface_jit_vmap_deterministic`
-    keeps the second-apply carry check, the per-kind vmapped carry
-    init, and the one shared jit plus vmap compile. This default
-    sibling keeps the per-kind init, apply, determinism, logits
-    shape, and carry-shape stability (initial carry versus carry
-    after one apply), with no jit or vmap compile. The after-profile
-    row for the combined test was 2.7 s with 146 backend compiles.
+    Round 3 row (mail 386 item 7): the former eager sibling took
+    2.8 s cold with 179 compiles, one kernel per eager op across
+    six kinds. Brief 372 section 3B.2 applies: each `apply` is at
+    least 15 primitives and runs more than once, so it must call
+    `jax.jit`; section 3B.4 allows default eager only for trivial
+    under-10-op once helpers, which this is not. No conftest
+    canonical fixture fits: `canonical_step_logit` and
+    `canonical_pass_jits` compile world and pass steps, not a
+    scripted `BrainObs` apply, and the kinds carry heterogeneous
+    params and carries, so each kind gets one jitted
+    init-plus-two-applies (six compiles). Every assert and seed
+    from the eager sibling is kept: seed 3, logits shape (13,),
+    exact repeat determinism, and carry-shape stability
+    (initial carry versus carry after one apply). Real eager
+    semantics stay covered by default in the stepwise tests
+    below (near layout, chain phases, adaptive flip, random
+    determinism) and for every kind in the slow sibling's eager
+    loop, a section 3B.4(b) slow parity guard.
     """
     obs = _obs({22: (RED, 0.0)})
     for cls in AGENTS:
         agent = cls()
         params = agent.default_params()
-        carry = agent.initialize_carry(jax.random.PRNGKey(3), None)
-        first, carry2 = agent.apply(params, carry, obs)
-        repeat, _again = agent.apply(params, carry, obs)
+
+        def run(key, o, agent=agent, params=params):
+            """Init the carry, apply twice from it, and return both rounds."""
+            carry = agent.initialize_carry(key, None)
+            first, carry2 = agent.apply(params, carry, o)
+            repeat, _again = agent.apply(params, carry, o)
+            return first, repeat, carry, carry2
+
+        first, repeat, carry, carry2 = jax.jit(run)(jax.random.PRNGKey(3), obs)
         assert first.logits.shape == (13,)
         np.testing.assert_array_equal(np.asarray(first.logits), np.asarray(repeat.logits))
         assert [x.shape for x in jax.tree.leaves(carry)] == [x.shape for x in jax.tree.leaves(carry2)]
@@ -129,7 +142,7 @@ def test_duck_interface_jit_vmap_deterministic() -> None:
     the compiled path for all of them. Slow in round 2 (mail 369)
     because the shared jit and vmap compiles dominate its row (2.7 s,
     146 compiles); its fast sibling is
-    `test_duck_interface_eager_deterministic` above.
+    `test_duck_interface_jitted_deterministic` above.
     """
     obs = _obs({22: (RED, 0.0)})
     for cls in AGENTS:
@@ -179,19 +192,27 @@ def test_near_layout_aims_match_senses() -> None:
 def test_far_seed_scores_ignore_underground_warm_soil() -> None:
     """Underground (du == -1) far blocks never score, even when warm soil."""
     warm_soil = (0.37, 0.29, 0.22)
-    for index in (0, 1, 2, 9, 19, 20):
-        cells = _cells27({index: (warm_soil, POWDER)})
-        assert float(_far_seed_scores(cells)[index]) == -1.0, index
-    body_level = _cells27({4: (warm_soil, POWDER)})
-    assert float(_far_seed_scores(body_level)[4]) > 0.15
+    underground = (0, 1, 2, 9, 19, 20)
+    patches = [_cells27({index: (warm_soil, POWDER)}) for index in underground]
+    patches.append(_cells27({4: (warm_soil, POWDER)}))
+    # One jitted vmap over the sweep (brief 372 section 3B item 3); same indexes and thresholds.
+    scores = jax.jit(jax.vmap(_far_seed_scores))(jnp.stack(patches))
+    for row, index in enumerate(underground):
+        assert float(scores[row, index]) == -1.0, index
+    assert float(scores[len(underground), 4]) > 0.15
 
 
 def test_place_scores_fire_on_diagonal_liquid_neighbor() -> None:
     """A diagonally adjacent (26-neighbor) water cell makes the air cell plantable."""
-    cells = _cells27({19: (SOIL, POWDER), 20: (WATER, LIQUID)})
-    assert float(_place_scores(cells)[22]) > 0.5
-    dry = _cells27({19: (SOIL, POWDER)})
-    assert float(_place_scores(dry)[22]) < 0.0
+    batch = jnp.stack(
+        [
+            _cells27({19: (SOIL, POWDER), 20: (WATER, LIQUID)}),
+            _cells27({19: (SOIL, POWDER)}),
+        ]
+    )
+    scores = jax.jit(jax.vmap(_place_scores))(batch)
+    assert float(scores[0, 22]) > 0.5
+    assert float(scores[1, 22]) < 0.0
 
 
 def test_chain_phase2_without_liquid_near_steers_toward_far_liquid() -> None:
@@ -214,23 +235,28 @@ def test_place_scores_fire_on_air_above_powder_next_to_liquid() -> None:
     inflow cell sinking below the standing row on the same step, so
     only diagonally wetted cells fire.
     """
-    cells = _cells27({19: (SOIL, POWDER), 23: (WATER, LIQUID)})
-    assert float(_place_scores(cells)[22]) < 0.0
-    diagonal = _cells27({19: (SOIL, POWDER), 20: (WATER, LIQUID)})
-    assert float(_place_scores(diagonal)[22]) > 0.5
-    dry = _cells27({19: (SOIL, POWDER)})
-    assert float(_place_scores(dry)[22]) < 0.0
+    batch = jnp.stack(
+        [
+            _cells27({19: (SOIL, POWDER), 23: (WATER, LIQUID)}),
+            _cells27({19: (SOIL, POWDER), 20: (WATER, LIQUID)}),
+            _cells27({19: (SOIL, POWDER)}),
+        ]
+    )
+    scores = jax.jit(jax.vmap(_place_scores))(batch)
+    assert float(scores[0, 22]) < 0.0
+    assert float(scores[1, 22]) > 0.5
+    assert float(scores[2, 22]) < 0.0
 
 
 def test_far_scores_pool_basin_and_seed_blocks() -> None:
     """Pooled far blocks score liquid and food despite diluted mean state."""
     basin_rgb = tuple(((18 * w + 9 * r) / 27.0) for w, r in zip(WATER, (130 / 255, 130 / 255, 135 / 255), strict=True))
     cells = _cells27({5: (basin_rgb, 0.44), 4: (GOLD, 0.74)})
-    assert float(_far_liquid_scores(cells)[5]) > 0.22
-    assert float(_far_seed_scores(cells)[4]) > 0.15
     gold = jnp.asarray([[*GOLD]], dtype=jnp.float32)
-    assert float(_edible_scores(cells, gold, far=True)[4]) > 0.65
-    assert float(_edible_scores(cells, gold)[4]) < 0.0
+    assert float(jax.jit(_far_liquid_scores)(cells)[5]) > 0.22
+    assert float(jax.jit(_far_seed_scores)(cells)[4]) > 0.15
+    assert float(jax.jit(lambda c: _edible_scores(c, gold, far=True))(cells)[4]) > 0.65
+    assert float(jax.jit(lambda c: _edible_scores(c, gold))(cells)[4]) < 0.0
 
 
 def test_chain_agent_advances_only_after_pick_dig_see_place() -> None:

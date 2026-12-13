@@ -1,4 +1,4 @@
-"""Shared helpers for the sandbox presets tests: scene asserts and an uncompiled subset stepper."""
+"""Shared helpers for the sandbox presets tests: scene asserts and a canonical subset stepper."""
 
 import dataclasses
 
@@ -24,6 +24,17 @@ BODIES_FIELDS = (
 )
 
 _SHELL_MASKS: dict[tuple[int, int, int], np.ndarray] = {}
+
+
+def apply_once_jitted(brain, params, carry, obs):
+    """Apply `brain` once under a single jit and return its action.
+
+    Mail 386 item 6: eager ``apply`` calls compile one kernel per op
+    (the two builder kinds cost 99 compiles in round 3); one jit per
+    brain folds the whole apply into a single compile.
+    """
+    action, _carry = jax.jit(brain.apply)(params, carry, obs)
+    return action
 
 
 def _mid(chem, name: str) -> int:
@@ -112,8 +123,8 @@ def assert_scene_roundtrip(scene, loaded, name: str) -> None:
 def stepped_subset(scene, chem, n_ticks: int, idxs: tuple[int, ...]):
     """Step `scene` with passes `idxs` at the shipped rates, calling `run_ticks` directly.
 
-    Callers run under `jax.disable_jit()` (mail 346), so this loops
-    eagerly in Python and triggers no compile.
+    This loops in Python over `run_ticks` with no compile; the presets
+    tests step through `canonical_pass_jits` instead (mail 385).
     """
     passes = tuple(DEFAULT_PASSES[i] for i in idxs)
     rates = tuple(DEFAULT_PASS_RATES[i] for i in idxs)

@@ -19,6 +19,7 @@ Y=34 fallback check (mail 372); the full sweep and edges are slow.
 
 import jax
 import jax.numpy as jnp
+import ml_dtypes
 import numpy as np
 import pytest
 
@@ -63,9 +64,43 @@ def _assert_cells_bit_exact(first: Cells, second: Cells, label: str) -> None:
         np.testing.assert_array_equal(first_raw, second_raw, err_msg=f"{label}: field {field}")
 
 
+_BASE_CELLS: dict = {}
+_START_TEMP: dict = {}
+
+
+def _base_cells(chem: Chemistry, shape: tuple[int, int, int]) -> Cells:
+    """Return the cached bare grid of one shape (round-4 E).
+
+    `initial_cells` runs eager jnp ops per call, one kernel per op and
+    shape; the random sweep builds 20 grids (mail 386 item 6 row:
+    3.1 s, 79 compiles). Callers copy fields into numpy first, so the
+    cached leaves are never mutated.
+    """
+    key = (id(chem), shape)
+    cells = _BASE_CELLS.get(key)
+    if cells is None:
+        cells = initial_cells(Config(*shape), chem)
+        _BASE_CELLS[key] = cells
+    return cells
+
+
+def _start_temp_np(chem: Chemistry) -> np.ndarray:
+    """Return catalog start temperatures as one cached numpy array."""
+    start = _START_TEMP.get(id(chem))
+    if start is None:
+        start = np.asarray(chem.start_temp)
+        _START_TEMP[id(chem)] = start
+    return start
+
+
 def _random_cells(chem: Chemistry, shape: tuple[int, int, int], rng: np.random.Generator) -> Cells:
-    """Return a grid filled with every catalog material and random payloads."""
-    cells = initial_cells(Config(*shape), chem)
+    """Return a grid filled with every catalog material and random payloads.
+
+    Every field is built and cast in numpy (bf16 via `ml_dtypes`), then
+    transferred with one `jnp.asarray` each, so setup compiles no cast
+    or indexing kernels per grid (round-4 E, mail 386 item 6).
+    """
+    cells = _base_cells(chem, shape)
     count = len(chem.names)
     material = rng.integers(0, count, size=shape).astype(np.uint8)
     # Plant every material id at least once in the interior, so every
@@ -77,26 +112,27 @@ def _random_cells(chem: Chemistry, shape: tuple[int, int, int], rng: np.random.G
     for material_id, pick in enumerate(picks):
         material[interior_coords[int(pick)]] = material_id
     half = (shape[0] // 2, shape[1] // 2, shape[2] // 2)
+    temp = rng.choice(np.array([0.0, 20.0, 50.0, 100.0], dtype=np.float32), size=shape)
     return cells.replace(
-        material=jnp.asarray(material, jnp.uint8),
-        temp=jnp.asarray(rng.choice(np.array([0.0, 20.0, 50.0, 100.0], dtype=np.float32), size=shape), jnp.bfloat16),
-        charge=jnp.asarray(rng.integers(-5, 6, size=shape), jnp.int8),
-        burn=jnp.asarray(rng.integers(0, 4, size=shape), jnp.uint8),
-        age=jnp.asarray(rng.integers(0, 10, size=shape), jnp.uint8),
-        light=jnp.asarray(rng.random(shape, dtype=np.float32) * 10.0, jnp.bfloat16),
-        odor=jnp.asarray(rng.random(half, dtype=np.float32) * 10.0, jnp.bfloat16),
-        sound=jnp.asarray(rng.random(half, dtype=np.float32) * 10.0, jnp.bfloat16),
+        material=jnp.asarray(material),
+        temp=jnp.asarray(temp.astype(ml_dtypes.bfloat16)),
+        charge=jnp.asarray(rng.integers(-5, 6, size=shape).astype(np.int8)),
+        burn=jnp.asarray(rng.integers(0, 4, size=shape).astype(np.uint8)),
+        age=jnp.asarray(rng.integers(0, 10, size=shape).astype(np.uint8)),
+        light=jnp.asarray((rng.random(shape, dtype=np.float32) * 10.0).astype(ml_dtypes.bfloat16)),
+        odor=jnp.asarray((rng.random(half, dtype=np.float32) * 10.0).astype(ml_dtypes.bfloat16)),
+        sound=jnp.asarray((rng.random(half, dtype=np.float32) * 10.0).astype(ml_dtypes.bfloat16)),
     )
 
 
 def _cells_with(chem: Chemistry, shape: tuple[int, int, int], placements: dict) -> Cells:
     """Return initial cells of `shape` with named materials placed at coordinates."""
-    cells = initial_cells(Config(*shape), chem)
+    cells = _base_cells(chem, shape)
     material = np.array(cells.material)
     for coord, name in placements.items():
         material[coord] = chem.names.index(name)
-    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-    return cells.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+    temp = _start_temp_np(chem)[material].astype(ml_dtypes.bfloat16)
+    return cells.replace(material=jnp.asarray(material), temp=jnp.asarray(temp))
 
 
 def _mat(cells: Cells, chem: Chemistry, coord) -> str:
@@ -136,12 +172,19 @@ _DEFAULT_SEEDS = {8: (0, 1, 2), 16: (0, 1, 2, 3, 4), 24: (0, 1, 2, 3, 4), 32: (0
 
 
 def _check_random_grids(chem: Chemistry, seeds_by_y: dict, runners=None) -> None:
-    """Check seeded random grids at each Y in `seeds_by_y` against the reference for 3 passes each."""
+    """Check seeded random grids at each Y in `seeds_by_y` against the reference for 3 passes each.
+
+    Round-4 E keeps the seeded 20-grid default (mail 369) and the
+    per-height jitted runners (one compile per runner per Y shape);
+    the other 79-compile storm came from eager setup in
+    `_random_cells`, now numpy-built (round3-over1s row 3.1 s / 79).
+    """
     reference = _reference()
     new_run = runners[0] if runners is not None else None
     ref_run = runners[1] if runners is not None else None
     assert {0, 1, 2, 3, 100} <= {int(v) for v in np.asarray(chem.span)}, "catalog spans changed; update this test"
     key = jax.random.PRNGKey(0)
+    phase = jnp.asarray(0, jnp.int32)
     for size_y, seeds in seeds_by_y.items():
         shape = (8, size_y, 8)
         for seed in seeds:
@@ -152,8 +195,8 @@ def _check_random_grids(chem: Chemistry, seeds_by_y: dict, runners=None) -> None
             assert {int(v) for v in np.asarray(new_cells.material).ravel()} == set(range(len(chem.names)))
             for step in range(3):
                 if new_run is not None:
-                    new_cells = new_run(new_cells, key, jnp.asarray(0, jnp.int32))
-                    ref_cells = ref_run(ref_cells, key, jnp.asarray(0, jnp.int32))
+                    new_cells = new_run(new_cells, key, phase)
+                    ref_cells = ref_run(ref_cells, key, phase)
                 else:
                     new_cells = support_pass(new_cells, chem, key, 0)
                     ref_cells = reference(ref_cells, chem, key, 0)
