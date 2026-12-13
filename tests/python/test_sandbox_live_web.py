@@ -58,7 +58,7 @@ COLUMN_FILES = [
 
 FORBIDDEN_TOKENS = ("innerHTML", "outerHTML", "eval(", "http://", "https://")
 PLAYBAR_IDS = ("pause", "step", "reset", "speed", "spt", "seed", "perf-toggle")
-# Quoted catalog names that legitimately appear in sandbox_sim.py as a
+# Quoted catalog names that legitimately appear in sandbox/sim.py as a
 # pass name ("fire") and a field key ("seed"), not as material references.
 SIM_NAME_COLLISIONS = {"fire", "seed"}
 
@@ -156,9 +156,9 @@ def _assert_no_catalog_material_names() -> None:
     device = PACKAGE / "viewer" / "device.py"
     if device.is_file():
         quoted_scopes.append(("viewer/device.py", device.read_text(), set()))
-    for name in ("viewer/sandbox_sim.py", "viewer/sandbox_state.py"):
+    for name in ("viewer/sandbox/sim.py", "viewer/sandbox/state.py"):
         quoted_scopes.append((name, (PACKAGE / name).read_text(), SIM_NAME_COLLISIONS))
-    quoted_scopes.append(("viewer/sandbox_runner.py", (PACKAGE / "viewer" / "sandbox_runner.py").read_text(), set()))
+    quoted_scopes.append(("viewer/sandbox/runner.py", (PACKAGE / "viewer/sandbox/runner.py").read_text(), set()))
     for scope_name, text, allowed in quoted_scopes:
         for material_name in chem.names:
             if material_name in allowed:

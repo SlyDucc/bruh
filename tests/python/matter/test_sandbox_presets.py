@@ -64,7 +64,7 @@ from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene, 
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
-from evolutionary_neural_networks.viewer.sandbox_presets import (
+from evolutionary_neural_networks.viewer.sandbox.presets import (
     AGENT_KINDS,
     PRESET_NAMES,
     build_preset_scene,

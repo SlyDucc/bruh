@@ -10,9 +10,6 @@
     "src/evolutionary_neural_networks/matter/schema.py::_parse_material": 15,
     "src/evolutionary_neural_networks/matter/senses.py::_build_los_tables": 20,
     "src/evolutionary_neural_networks/scenarios/ecosystem.py::build_ecosystem_cells": 54,
-    "src/evolutionary_neural_networks/viewer/sandbox_sim.py::_control_mutation": 14,
-    "src/evolutionary_neural_networks/viewer/sandbox_sim.py::_loop": 13,
-    "src/evolutionary_neural_networks/viewer/sandbox_sim.py::control": 15,
     "tests/python/test_sandbox_web.py::test_sandbox_web_structure_line_limits_safety_and_3d_only": 15
   },
   "files": {
@@ -21,7 +18,6 @@
     "scripts/gen_matter_reference.py": 458,
     "src/evolutionary_neural_networks/brains/growing.py": 1142,
     "src/evolutionary_neural_networks/matter/scripted.py": 408,
-    "src/evolutionary_neural_networks/viewer/sandbox_sim.py": 812,
     "tests/python/matter/test_sandbox_core.py": 1045,
     "tests/python/matter/test_support.py": 569,
     "tests/python/test_sandbox_server.py": 494
