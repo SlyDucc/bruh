@@ -19,13 +19,13 @@ import time
 import jax
 import jax.numpy as jnp
 
+from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import ChainAgent, ReactiveForager, WaitNearWater
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
 

@@ -7,9 +7,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
-from evolutionary_neural_networks.scenarios.genome_io import load_genome, save_genome, tile_genome
 from evolutionary_neural_networks.viewer.matter import parse_args
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 

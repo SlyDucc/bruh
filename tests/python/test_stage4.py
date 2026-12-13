@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.bodies import BodyConfig
@@ -14,7 +15,6 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
-from evolutionary_neural_networks.scenarios.genome_io import load_genome, tile_genome
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 STAGE3_GENOME = Path(__file__).resolve().parents[2] / "experiments/results/stage3-run1/best_genome.npz"

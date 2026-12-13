@@ -18,7 +18,13 @@ from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, WorldState
 from evolutionary_neural_networks.scenarios.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_grid, _rotate_mask
+from evolutionary_neural_networks.scenarios.grid_ops import (
+    cells_from_material,
+    rot_point,
+    rotate_grid,
+    rotate_mask,
+    validate_square_side,
+)
 
 __all__ = ["build_comm_cells", "comm_chem", "food_side_draw", "make_comm_rollout", "signal_mutual_info_bits"]
 EVAL_SEED_BASE, VAL_SEED_BASE, TRAIN_SEED_MOD = 50000, 51000, 10000
@@ -72,10 +78,7 @@ def build_comm_cells(
     chambers split by a rock center wall, opaque baffle with two doorways, raised walkway.
     Fruit only in the `food_side` chamber (8 scatter + columns behind glass).
     Returns `(cells, spawn (2, 3) int32, meta)`."""
-    if grid.size_x != grid.size_z:
-        raise ValueError(f"comm rotation needs a square grid, got {grid.size_x} by {grid.size_z}")
-    if grid.size_x < 14 or grid.size_y < 8:
-        raise ValueError(f"comm needs a grid of at least 14 by 8 by 14, got {grid}")
+    validate_square_side(grid, "comm", 14, 8)
     rng = np.random.default_rng(int(seed))
     side = int(rng.integers(0, 4)) if side is None else int(side)
     food_side = int(rng.integers(0, 2)) if food_side is None else int(food_side)
@@ -113,12 +116,11 @@ def build_comm_cells(
     east_mask = np.zeros((n, n), dtype=bool)
     west_mask[wx0 : wx1 + 1, z0 : z1 + 1] = True
     east_mask[ex0 : ex1 + 1, z0 : z1 + 1] = True
-    material = _rotate_grid(material, side)
-    west_mask, east_mask = _rotate_mask(west_mask, side), _rotate_mask(east_mask, side)
-    sx, sz = _rot_point(cx, bz1, side, n)
-    lx, lz = _rot_point(cx, walk_z0, side, n)
-    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-    cells = initial_cells(grid, chem).replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+    material = rotate_grid(material, side)
+    west_mask, east_mask = rotate_mask(west_mask, side), rotate_mask(east_mask, side)
+    sx, sz = rot_point(cx, bz1, side, n)
+    lx, lz = rot_point(cx, walk_z0, side, n)
+    cells = cells_from_material(initial_cells(grid, chem), chem, material)
     spawn = np.asarray([[sx, 3, sz], [lx, 3, lz]], dtype=np.int32)
     meta = {
         "west_mask": west_mask,

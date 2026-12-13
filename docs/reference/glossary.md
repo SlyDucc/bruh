@@ -188,7 +188,7 @@ The controller code lives in `web/matter/playbar_controller.js`.
 
 A preset is a named starter scene.
 Presets build cells from catalog material names.
-`scenarios/sandbox_presets.py` owns the preset builders.
+`viewer/sandbox_presets.py` owns the preset builders.
 
 A preset name chooses one builder function.
 The same seed builds the same preset cells.

@@ -18,6 +18,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import save_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, network_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainAction, BrainObs, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -27,7 +28,6 @@ from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
 from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
-from evolutionary_neural_networks.scenarios.genome_io import save_genome, tile_genome
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states
 
 ROOT = Path(__file__).resolve().parents[1]

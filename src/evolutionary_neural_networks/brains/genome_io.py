@@ -109,6 +109,54 @@ def _dummy_obs(cfg: dict):
     )
 
 
+def _embed_dense(name, old_arr, out, old_m, old_n_in, old_n_nodes, new_n_in):
+    """Embed one dense `(m, n_nodes)` leaf, shifting old node sources by input growth."""
+    if old_arr.shape != (old_m, old_n_nodes):
+        raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
+    out = out.at[:old_m, :old_n_in].set(old_arr[:, :old_n_in])
+    return out.at[:old_m, new_n_in : new_n_in + old_m].set(old_arr[:, old_n_in:])
+
+
+def _embed_node_vec(name, old_arr, out, old_m, h_max):
+    """Embed one per-node vector leaf, activating every output slot in `node_mask`."""
+    if old_arr.ndim != 1 or old_arr.shape[0] != old_m:
+        raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
+    out = out.at[:old_m].set(old_arr)
+    return out.at[h_max:].set(1.0) if name == "node_mask" else out
+
+
+def _embed_node_mat(name, old_arr, out, old_m):
+    """Embed one per-node matrix leaf into the top-left block of `out`."""
+    if old_arr.ndim != 2 or old_arr.shape[1] != old_m or old_arr.shape[0] > out.shape[0]:
+        raise ValueError(f"{name} shape {old_arr.shape} does not match old/new config")
+    return out.at[: old_arr.shape[0], :old_m].set(old_arr)
+
+
+def _embed_pc(name, old_arr, out, old_m, old_n_in, h_max):
+    """Embed one predictive-coding leaf (`pc_P` or `pc_Q`) into `out`."""
+    if name == "pc_P":
+        if old_arr.shape != (old_n_in, old_m):
+            raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
+        return out.at[:old_n_in, :old_m].set(old_arr)
+    if old_arr.shape != (h_max, old_n_in):
+        raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
+    return out.at[:, :old_n_in].set(old_arr)
+
+
+def _rebuild_genome(old_node, new_node, embed):
+    """Rebuild `new_node` leaves from `old_node`, embedding each leaf present in both."""
+    built: dict = {}
+    for leaf_name, new_val in new_node.items():
+        if isinstance(new_val, dict):
+            old_child = old_node.get(leaf_name, {}) if isinstance(old_node, dict) else {}
+            built[leaf_name] = _rebuild_genome(old_child if isinstance(old_child, dict) else {}, new_val, embed)
+        elif isinstance(old_node, dict) and leaf_name in old_node:
+            built[leaf_name] = embed(leaf_name, old_node[leaf_name], new_val)
+        else:
+            built[leaf_name] = jnp.zeros_like(jnp.asarray(new_val))
+    return built
+
+
 def upgrade_genome_io(genome: dict, old_cfg: dict, new_cfg: dict, key) -> dict:
     """Embed a `GrowingBrain` genome built for `old_cfg` into the `new_cfg` shapes.
 
@@ -142,30 +190,16 @@ def upgrade_genome_io(genome: dict, old_cfg: dict, new_cfg: dict, key) -> dict:
         old_arr = jnp.asarray(old_val)
         out = jnp.zeros_like(jnp.asarray(new_template))
         if name in _DENSE_MATRIX_LEAVES:
-            if old_arr.shape != (old_m, old_brain.n_nodes):
-                raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-            out = out.at[:old_m, :old_n_in].set(old_arr[:, :old_n_in])
-            return out.at[:old_m, new_n_in : new_n_in + old_m].set(old_arr[:, old_n_in:])
+            return _embed_dense(name, old_arr, out, old_m, old_n_in, old_brain.n_nodes, new_n_in)
         if name == "syn_src":
             src = old_arr.astype(jnp.int32)
             return jnp.where(src >= old_n_in, src + delta_in, src).astype(out.dtype)
         if name in _NODE_VECTOR_LEAVES:
-            if old_arr.ndim != 1 or old_arr.shape[0] != old_m:
-                raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-            out = out.at[:old_m].set(old_arr)
-            return out.at[h_max:].set(1.0) if name == "node_mask" else out
+            return _embed_node_vec(name, old_arr, out, old_m, h_max)
         if name in _NODE_MATRIX_LEAVES:
-            if old_arr.ndim != 2 or old_arr.shape[1] != old_m or old_arr.shape[0] > out.shape[0]:
-                raise ValueError(f"{name} shape {old_arr.shape} does not match old/new config")
-            return out.at[: old_arr.shape[0], :old_m].set(old_arr)
-        if name == "pc_P":
-            if old_arr.shape != (old_n_in, old_m):
-                raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-            return out.at[:old_n_in, :old_m].set(old_arr)
-        if name == "pc_Q":
-            if old_arr.shape != (h_max, old_n_in):
-                raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-            return out.at[:, :old_n_in].set(old_arr)
+            return _embed_node_mat(name, old_arr, out, old_m)
+        if name in ("pc_P", "pc_Q"):
+            return _embed_pc(name, old_arr, out, old_m, old_n_in, h_max)
         if old_arr.shape == out.shape:
             return out.at[...].set(old_arr)
         if old_arr.ndim == out.ndim and all(d <= n for d, n in zip(old_arr.shape, out.shape, strict=True)):
@@ -173,19 +207,7 @@ def upgrade_genome_io(genome: dict, old_cfg: dict, new_cfg: dict, key) -> dict:
             return out.at[slices].set(old_arr)
         raise ValueError(f"cannot embed leaf {name!r} from shape {old_arr.shape} into {out.shape}")
 
-    def rebuild(old_node: dict, new_node: dict) -> dict:
-        built: dict = {}
-        for leaf_name, new_val in new_node.items():
-            if isinstance(new_val, dict):
-                old_child = old_node.get(leaf_name, {}) if isinstance(old_node, dict) else {}
-                built[leaf_name] = rebuild(old_child if isinstance(old_child, dict) else {}, new_val)
-            elif isinstance(old_node, dict) and leaf_name in old_node:
-                built[leaf_name] = embed(leaf_name, old_node[leaf_name], new_val)
-            else:
-                built[leaf_name] = jnp.zeros_like(jnp.asarray(new_val))
-        return built
-
-    return rebuild(genome, template)
+    return _rebuild_genome(genome, template, embed)
 
 
 def tile_genome(genome: dict, count: int) -> dict:

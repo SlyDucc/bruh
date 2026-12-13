@@ -19,6 +19,7 @@ from comm_helpers import (
     _mid,
 )
 
+from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.matter.bodies import BodyConfig
@@ -33,7 +34,6 @@ from evolutionary_neural_networks.scenarios.comm import (
     food_side_draw,
     signal_mutual_info_bits,
 )
-from evolutionary_neural_networks.scenarios.genome_io import tile_genome
 
 
 @pytest.fixture(scope="module")

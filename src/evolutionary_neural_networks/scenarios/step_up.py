@@ -20,7 +20,13 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.schema import SOLID
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_grid, _rotate_mask
+from evolutionary_neural_networks.scenarios.grid_ops import (
+    cells_from_material,
+    rot_point,
+    rotate_grid,
+    rotate_mask,
+    validate_square_side,
+)
 
 __all__ = ["build_step_up_cells", "make_step_up_rollout", "step_up_chem"]
 
@@ -81,10 +87,7 @@ def build_step_up_cells(
     `(cells, spawn_pos, meta)` where `meta` holds rotated `(X, Z)`
     `apron_mask` and `plateau_mask` plus `top_y` and `ledge_height`.
     """
-    if grid.size_x != grid.size_z:
-        raise ValueError(f"step-up rotation needs a square grid, got {grid.size_x} by {grid.size_z}")
-    if grid.size_x < 12 or grid.size_y < 10:
-        raise ValueError(f"step-up needs a grid of at least 12 by 10 by 12, got {grid}")
+    validate_square_side(grid, "step-up", 12, 10)
     if ledge_height not in (2, 3):
         raise ValueError(f"ledge_height must be 2 or 3, not {ledge_height}")
     if n_bricks < 1:
@@ -116,12 +119,11 @@ def build_step_up_cells(
     apron_mask[ledge_x - 1, 1 : n - 1] = True
     plateau_mask = np.zeros((n, n), dtype=bool)
     plateau_mask[ledge_x : n - 1, 1 : n - 1] = True
-    material = _rotate_grid(material, side)
-    apron_mask = _rotate_mask(apron_mask, side)
-    plateau_mask = _rotate_mask(plateau_mask, side)
-    spawn_x, spawn_z = _rot_point(lay["spawn"][0], lay["spawn"][1], side, n)
-    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-    cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+    material = rotate_grid(material, side)
+    apron_mask = rotate_mask(apron_mask, side)
+    plateau_mask = rotate_mask(plateau_mask, side)
+    spawn_x, spawn_z = rot_point(lay["spawn"][0], lay["spawn"][1], side, n)
+    cells = cells_from_material(base, chem, material)
     spawn = np.asarray([[spawn_x, 3, spawn_z]], dtype=np.int32)
     meta = {
         "apron_mask": apron_mask,

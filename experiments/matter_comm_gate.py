@@ -18,6 +18,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -30,7 +31,6 @@ from evolutionary_neural_networks.scenarios.comm import (
     make_comm_rollout,
     signal_mutual_info_bits,
 )
-from evolutionary_neural_networks.scenarios.genome_io import tile_genome
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"

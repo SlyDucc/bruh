@@ -16,6 +16,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, network_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainObs, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -24,7 +25,6 @@ from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
-from evolutionary_neural_networks.scenarios.genome_io import load_genome, save_genome, tile_genome
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.stage2 import (
     build_stage2_cells,

@@ -11,10 +11,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import network_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainObs
 from evolutionary_neural_networks.matter.world import init_world
-from evolutionary_neural_networks.scenarios.genome_io import tile_genome
 
 __all__ = [
     "build_batched_states",

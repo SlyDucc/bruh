@@ -12,8 +12,8 @@ from evolutionary_neural_networks.matter.passes.support import _support_pass_ref
 from evolutionary_neural_networks.matter.step import run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
-from evolutionary_neural_networks.scenarios.sandbox_presets import matter_brain_config
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
+from evolutionary_neural_networks.viewer.sandbox_presets import matter_brain_config
 
 pytestmark = pytest.mark.xdist_group("passes")
 

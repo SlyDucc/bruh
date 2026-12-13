@@ -47,7 +47,7 @@ def _pass_names() -> list[str]:
 
 def _preset_names() -> list[str]:
     try:
-        from evolutionary_neural_networks.scenarios.sandbox_presets import PRESET_NAMES
+        from evolutionary_neural_networks.viewer.sandbox_presets import PRESET_NAMES
 
         return list(PRESET_NAMES)
     except (ImportError, AttributeError):
@@ -56,7 +56,7 @@ def _preset_names() -> list[str]:
 
 def _registry_agent_kinds() -> list[str]:
     try:
-        from evolutionary_neural_networks.scenarios.sandbox_presets import AGENT_KINDS
+        from evolutionary_neural_networks.viewer.sandbox_presets import AGENT_KINDS
 
         return list(AGENT_KINDS)
     except (ImportError, AttributeError):

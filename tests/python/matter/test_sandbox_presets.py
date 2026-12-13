@@ -63,13 +63,13 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene, step_scene_ticks
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
-from evolutionary_neural_networks.scenarios.sandbox_presets import (
+from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
+from evolutionary_neural_networks.viewer.sandbox_presets import (
     AGENT_KINDS,
     PRESET_NAMES,
     build_preset_scene,
     make_sandbox_agent,
 )
-from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 
 pytestmark = pytest.mark.xdist_group("passes")
 

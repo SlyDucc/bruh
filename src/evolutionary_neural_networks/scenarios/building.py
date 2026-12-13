@@ -21,7 +21,13 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.schema import SOLID
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_grid, _rotate_mask
+from evolutionary_neural_networks.scenarios.grid_ops import (
+    cells_from_material,
+    rot_point,
+    rotate_grid,
+    rotate_mask,
+    validate_square_side,
+)
 
 __all__ = ["build_building_cells", "dam_standing", "make_building_rollout"]
 
@@ -80,10 +86,7 @@ def build_building_cells(
     Returns `(cells, spawn_pos, meta)` with `y = 3` breach, garden
     soil, and pit masks in `(X, Z)` form.
     """
-    if grid.size_x != grid.size_z:
-        raise ValueError(f"building rotation needs a square grid, got {grid.size_x} by {grid.size_z}")
-    if grid.size_x < 14 or grid.size_y < 8:
-        raise ValueError(f"building needs a grid of at least 14 by 8 by 14, got {grid}")
+    validate_square_side(grid, "building", 14, 8)
     rng = np.random.default_rng(int(seed))
     if side is None:
         side = int(rng.integers(0, 4))
@@ -127,13 +130,12 @@ def build_building_cells(
         garden_mask[x, z] = True
     pit_mask = np.zeros((n, n), dtype=bool)
     pit_mask[east + 1 : n - 1, 2 : n - 2] = True
-    material = _rotate_grid(material, side)
-    breach_mask = _rotate_mask(breach_mask, side)
-    garden_mask = _rotate_mask(garden_mask, side)
-    pit_mask = _rotate_mask(pit_mask, side)
-    spawn_x, spawn_z = _rot_point(lay["spawn"][0], lay["spawn"][1], side, n)
-    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-    cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+    material = rotate_grid(material, side)
+    breach_mask = rotate_mask(breach_mask, side)
+    garden_mask = rotate_mask(garden_mask, side)
+    pit_mask = rotate_mask(pit_mask, side)
+    spawn_x, spawn_z = rot_point(lay["spawn"][0], lay["spawn"][1], side, n)
+    cells = cells_from_material(base, chem, material)
     spawn = np.asarray([[spawn_x, 3, spawn_z]], dtype=np.int32)
     meta = {
         "breach_mask": breach_mask,

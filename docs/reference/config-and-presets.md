@@ -243,9 +243,9 @@ Logits 7 to 12 choose none, eat, pick up, place, dig, or push.
 
 ## Sandbox presets and scenes
 
-Preset scenes live in `scenarios/sandbox_presets.py`.
+Preset scenes live in `viewer/sandbox_presets.py`.
 The headless scene record lives in `matter/sandbox.py` as `Scene`.
-Preset names come from `PRESET_NAMES` in `scenarios/sandbox_presets.py`.
+Preset names come from `PRESET_NAMES` in `viewer/sandbox_presets.py`.
 
 | Preset | Builder | Contents |
 | :--- | :--- | :--- |
@@ -273,7 +273,7 @@ Scene files use format version 1 (`SCENE_FORMAT_VERSION`).
 
 ### Sandbox starter agents
 
-`AGENT_KINDS` in `scenarios/sandbox_presets.py` lists nine kinds.
+`AGENT_KINDS` in `viewer/sandbox_presets.py` lists nine kinds.
 Scripted kinds return a fresh brain with default parameters.
 The `genome` kind needs a loaded genome.
 It wraps the genome in a `GrowingBrain` with the loaded or default matter config.
