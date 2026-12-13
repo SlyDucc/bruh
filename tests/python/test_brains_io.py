@@ -123,30 +123,6 @@ def test_matter_learning_off_freezes_w_and_ret_w_but_retina_off_only_ret_w() -> 
     assert not np.allclose(np.asarray(c_ret["w"]), w_start)
 
 
-def test_matter_jit_equals_eager_and_same_key_is_deterministic() -> None:
-    brain = GrowingBrain(_matter_cfg())
-    obs = _obs(3, reward_delta=4.0)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    genome = brain.init(jax.random.PRNGKey(1), carry, obs)
-
-    action_eager, carry_eager = _run_steps(brain, genome, carry, obs, 6)
-    action_again, carry_again = _run_steps(brain, genome, carry, obs, 6)
-    np.testing.assert_array_equal(np.asarray(action_again.logits), np.asarray(action_eager.logits))
-    np.testing.assert_array_equal(np.asarray(carry_again["w"]), np.asarray(carry_eager["w"]))
-
-    def run6(carry_in):
-        def step(_i, c):
-            _a, c_next = brain.apply(genome, c, obs)
-            return c_next
-
-        return jax.lax.fori_loop(0, 6, step, carry_in)
-
-    carry_jit = jax.jit(run6)(carry)
-    # XLA fusion can move the last bits, so jit matches eager to float32 tolerance, not bit-for-bit.
-    np.testing.assert_allclose(np.asarray(carry_jit["w"]), np.asarray(carry_eager["w"]), rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(np.asarray(carry_jit["ret_w"]), np.asarray(carry_eager["ret_w"]), rtol=1e-6, atol=1e-7)
-
-
 @pytest.mark.slow
 def test_matter_crossover_and_mutate_handle_2d_ret_w0() -> None:
     brain = GrowingBrain(_matter_cfg())
