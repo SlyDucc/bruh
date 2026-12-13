@@ -11,7 +11,7 @@ from evolutionary_neural_networks.matter.chemistry import (
     rate_to_chance,
     speed_to_cells_per_tick,
 )
-from evolutionary_neural_networks.matter.schema import UNSUPPORTED_BREAK, UNSUPPORTED_FALL, CatalogError
+from evolutionary_neural_networks.matter.schema.base import UNSUPPORTED_BREAK, UNSUPPORTED_FALL, CatalogError
 
 
 def write_catalog(tmp_path: Path, files: dict[str, str]) -> Path:

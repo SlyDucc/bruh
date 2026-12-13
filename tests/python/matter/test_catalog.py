@@ -7,7 +7,14 @@ import jax.numpy as jnp
 import pytest
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.schema import GAS, LIQUID, POWDER, SOLID, UNSUPPORTED_BREAK, UNSUPPORTED_FALL
+from evolutionary_neural_networks.matter.schema.base import (
+    GAS,
+    LIQUID,
+    POWDER,
+    SOLID,
+    UNSUPPORTED_BREAK,
+    UNSUPPORTED_FALL,
+)
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EXPECTED_NAMES = (

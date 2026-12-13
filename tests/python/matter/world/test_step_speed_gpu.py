@@ -20,7 +20,7 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
 @pytest.fixture(scope="module")

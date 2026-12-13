@@ -4,7 +4,7 @@ Layer 7: imports `brains.io` only and names no material. Both agents obey the
 `GrowingBrain` duck interface `initialize_carry(key, obs)` /
 `apply(params, carry, obs) -> (BrainAction, new_carry)` and plug into
 `matter.world` under `jax.jit`/`jax.vmap` with 14 logits.
-Layout (`senses.py`): `spatial[:27]` reshapes to `(3, 3, 3, 10)` in
+Layout (`agents/senses.py`): `spatial[:27]` reshapes to `(3, 3, 3, 10)` in
 `(forward, up, right)` order; `spatial[27:]` is pooled 3x3x3 blocks.
 Channels: RGB, state (solid 0, powder 1/3, liquid 2/3, gas 1), then log
 density at index 5. `scalar[16]` is the first heard channel. Logits:

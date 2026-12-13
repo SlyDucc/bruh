@@ -15,10 +15,10 @@ import numpy as np
 import pytest
 from _senses_helpers import CFG, NEAR_AHEAD, NEAR_CENTER, _bodies, _cells, _mid, _reference_sense_all
 
-from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig
+from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
+from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.senses import sense_all
 
 pytestmark = pytest.mark.xdist_group("passes")
 

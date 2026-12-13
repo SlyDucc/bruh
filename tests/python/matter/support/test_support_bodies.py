@@ -285,7 +285,7 @@ def test_falling_rock_landing_on_body_nudges_or_crushes(chem, canonical_logit_br
     per step. The cube spans x,z in (4, 5) (mail 383), clear of the x=7/z=7
     shell: it lands on step 2 and crushes on steps 2 and 3.
     """
-    from evolutionary_neural_networks.matter.bodies import BodyConfig
+    from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True)
     genomes = jnp.zeros((2, 13), jnp.float32)

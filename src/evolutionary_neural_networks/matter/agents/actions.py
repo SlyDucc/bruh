@@ -8,10 +8,10 @@ from functools import cache
 import jax
 import jax.numpy as jnp
 
+from ..cells import Cells
+from ..chemistry import Chemistry
+from ..schema.base import LIQUID
 from .bodies import Bodies, BodyConfig, is_passable, signal_array
-from .cells import Cells
-from .chemistry import Chemistry
-from .schema import LIQUID
 
 N_ACTIONS = 13
 

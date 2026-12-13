@@ -12,11 +12,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.actions import apply_actions
-from evolutionary_neural_networks.matter.bodies import apply_body_effects, compute_grounded, resolve_burial
+from evolutionary_neural_networks.matter.agents.actions import apply_actions
+from evolutionary_neural_networks.matter.agents.bodies import apply_body_effects, compute_grounded, resolve_burial
+from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, WorldState
 from evolutionary_neural_networks.scenarios.ecosystem import material_id

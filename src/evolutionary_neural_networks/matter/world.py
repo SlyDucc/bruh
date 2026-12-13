@@ -19,11 +19,19 @@ import jax.numpy as jnp
 import numpy as np
 
 from ..brains.io import BrainObs
-from .actions import apply_actions
-from .bodies import Bodies, BodyConfig, apply_body_effects, compute_grounded, is_passable, resolve_burial, signal_width
+from .agents.actions import apply_actions
+from .agents.bodies import (
+    Bodies,
+    BodyConfig,
+    apply_body_effects,
+    compute_grounded,
+    is_passable,
+    resolve_burial,
+    signal_width,
+)
+from .agents.senses import sense_all
 from .cells import Cells, Config, initial_cells
 from .chemistry import Chemistry
-from .senses import sense_all
 from .step import DEFAULT_PASS_RATES, rate_cycle_period, run_ticks
 
 

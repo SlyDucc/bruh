@@ -8,7 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.matter.bodies import Bodies
+from evolutionary_neural_networks.matter.agents.bodies import Bodies
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.render import (
@@ -22,7 +22,7 @@ from evolutionary_neural_networks.matter.render import (
     quantize_field,
     top_view,
 )
-from evolutionary_neural_networks.matter.schema import GAS, LIQUID, POWDER, SOLID
+from evolutionary_neural_networks.matter.schema.base import GAS, LIQUID, POWDER, SOLID
 from evolutionary_neural_networks.matter.world import WorldState
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"

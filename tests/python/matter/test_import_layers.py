@@ -18,15 +18,9 @@ ROOT = Path(__file__).resolve().parents[3]
 MATTER_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter"
 PACKAGE = "evolutionary_neural_networks.matter"
 LAYER_BY_STEM = {
-    "schema": 1,
-    "schema_base": 1,
-    "schema_reactions": 1,
     "chemistry": 1,
     "cells": 2,
     "step": 4,
-    "bodies": 5,
-    "actions": 5,
-    "senses": 5,
     "world": 6,
     "render": 7,
     "health": 7,
@@ -42,6 +36,10 @@ def layer_of(path: Path) -> int:
         return 3
     if rel.parts[0] == "catalog":
         return 1
+    if rel.parts[0] == "schema":
+        return 1
+    if rel.parts[0] == "agents":
+        return 5
     if rel.parts[0] in ("sandbox", "scripted"):
         return 7
     if path.name == "__init__.py":
@@ -63,6 +61,10 @@ def layer_of_import(module: str) -> int | None:
             return 3
         if first == "catalog":
             return 1
+        if first == "schema":
+            return 1
+        if first == "agents":
+            return 5
         if first in ("sandbox", "scripted"):
             return 7
         return LAYER_BY_STEM.get(first, 99)
@@ -108,7 +110,7 @@ def test_no_module_imports_a_later_layer() -> None:
     """Every matter module imports only its own layer and earlier layers."""
     modules = sorted(MATTER_DIR.rglob("*.py"))
     names = {path.name for path in modules}
-    assert {"__init__.py", "schema.py", "chemistry.py"} <= names
+    assert {"__init__.py", "materials.py", "chemistry.py"} <= names
     for path in modules:
         rel = path.relative_to(MATTER_DIR)
         own_layer = layer_of(path)
@@ -125,9 +127,10 @@ def test_no_module_imports_a_later_layer() -> None:
 
 def test_layer_one_modules_exist() -> None:
     """Layer 1 has the schema and chemistry modules from slice 1."""
-    assert (MATTER_DIR / "schema.py").is_file()
-    assert (MATTER_DIR / "schema_base.py").is_file()
-    assert (MATTER_DIR / "schema_reactions.py").is_file()
+    assert (MATTER_DIR / "schema" / "__init__.py").is_file()
+    assert (MATTER_DIR / "schema" / "base.py").is_file()
+    assert (MATTER_DIR / "schema" / "materials.py").is_file()
+    assert (MATTER_DIR / "schema" / "reactions.py").is_file()
     assert (MATTER_DIR / "chemistry.py").is_file()
     assert (MATTER_DIR / "catalog").is_dir()
     assert LAYER_BY_STEM["sandbox"] == 7

@@ -46,7 +46,8 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 
-from .schema import ANY, E_MAX, K_REACT, Catalog, CatalogError, parse_catalog_files, resolve_catalog_files
+from .schema.base import ANY, E_MAX, K_REACT, CatalogError
+from .schema.materials import Catalog, parse_catalog_files, resolve_catalog_files
 
 DEFAULT_HEAT_SPEEDUP = 488000.0
 SPREAD_RATE_REF = 0.02
