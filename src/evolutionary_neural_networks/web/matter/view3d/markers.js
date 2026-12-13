@@ -1,6 +1,6 @@
 // Agent body, facing-nose, and selection instance packing for the 3D view.
-import { rgb01 } from "./color3d.js";
-import { growScratch, makeScratch, putInstance } from "./geom3d.js";
+import { rgb01 } from "./color.js";
+import { growScratch, makeScratch, putInstance } from "./geom.js";
 
 // Facing nose offset and scale per facing (0 +x, 1 +z, 2 -x, 3 -z).
 const NOSES = [

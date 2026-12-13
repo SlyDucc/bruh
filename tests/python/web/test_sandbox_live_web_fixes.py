@@ -16,13 +16,13 @@ def test_owned_modules_exist_and_carry_headers() -> None:
     names = (
         "matter/playbar.js",
         "matter/playbar_controller.js",
-        "matter/sandbox_edits.js",
-        "matter/sandbox_live.js",
-        "matter/sandbox_live_preview.js",
-        "matter/sandbox_ui.js",
+        "matter/sandbox/edits.js",
+        "matter/sandbox/live.js",
+        "matter/sandbox/live_preview.js",
+        "matter/sandbox/ui.js",
     )
     for name in names:
         assert (WEB / name).is_file(), name
-    for name in ("matter/playbar_controller.js", "matter/sandbox_live_preview.js"):
+    for name in ("matter/playbar_controller.js", "matter/sandbox/live_preview.js"):
         first = next(line for line in (WEB / name).read_text().splitlines() if line.strip())
         assert first.lstrip().startswith("//"), name

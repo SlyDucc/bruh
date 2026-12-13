@@ -1,7 +1,7 @@
 // Live pending-edit preview wiring: merges queued edits and the hover
 // ghost into view3d and syncs the ticks select with the server status.
 // The committed batch ghost stays until the first snapshot after commit.
-import { expandEditCells, mergeGhostBuffers, packPendingInstances } from "./sandbox_live_preview.js";
+import { expandEditCells, mergeGhostBuffers, packPendingInstances } from "./live_preview.js";
 
 export { expandEditCells, mergeGhostBuffers, packPendingInstances };
 

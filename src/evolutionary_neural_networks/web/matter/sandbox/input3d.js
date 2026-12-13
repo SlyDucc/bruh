@@ -1,7 +1,7 @@
 // Sandbox 3D input for the view3d canvas only: camera, LMB tools,
 // fast modifiers, ghost preview, work plane, box drag-height flow.
-import { materialAt } from "./decode.js";
-import { packGhostInstances, pickVoxelWithFace } from "./sandbox_geom3d.js";
+import { materialAt } from "../decode.js";
+import { packGhostInstances, pickVoxelWithFace } from "./geom3d.js";
 export const DRAG_PX = 5;
 const TOOL_KEYS = { t: "attach", "1": "attach", r: "erase", "2": "erase", b: "box", "3": "box",
   h: "heat", "4": "heat", c: "charge", "5": "charge", i: "inspect", "6": "inspect", g: "spawn", "7": "spawn" };

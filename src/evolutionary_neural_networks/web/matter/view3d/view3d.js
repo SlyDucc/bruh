@@ -14,10 +14,10 @@ import {
   makeScratch,
   packInstances,
   pickVoxel,
-} from "./geom3d.js";
-import { parseColor } from "./color3d.js";
-import { packMarkers } from "./markers3d.js";
-import { createDynamicBuffers, createProgram, makeStaticBuffer } from "./view3d_gl.js";
+} from "./geom.js";
+import { parseColor } from "./color.js";
+import { packMarkers } from "./markers.js";
+import { createDynamicBuffers, createProgram, makeStaticBuffer } from "./gl.js";
 
 const VERT = `#version 300 es
 layout(location = 0) in vec3 aPos;

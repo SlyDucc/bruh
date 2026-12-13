@@ -5,16 +5,16 @@ mail 232 amendments 1 (work plane), 4 (box drag-height) and 5 (ghost
 plane/cut). Written failing-first: the sandbox files do not exist yet.
 
 Pinned marker substrings the slice-4 implementer must include:
-- sandbox_geom3d.js: "export function pickVoxelWithFace",
+- sandbox/geom3d.js: "export function pickVoxelWithFace",
   "export function packGhostInstances", "export function packSandboxVoxels",
   "cutX", "hiddenMaterials", "plane" (pick opts carry the work plane).
-- sandbox_input3d.js: "shiftKey", "Alt" or "altKey", "contextmenu",
+- sandbox/input3d.js: "shiftKey", "Alt" or "altKey", "contextmenu",
   "DRAG_PX" (the 5px drag threshold, e.g. DRAG_PX = 5), "PageUp",
   "PageDown", "boxHeight", "Escape", "pointermove", "view3d" (the 3D
   canvas id it listens on; no "#side"/"#top" 2D canvas references).
 - sandbox JS combined: "workPlane", "planeAxis", "planeIndex".
-- sandbox_inspect.js: "/api/cell", "/api/agent_senses".
-- matter_viewer.html: 'href="matter/sandbox.css"'.
+- sandbox/inspect.js: "/api/cell", "/api/agent_senses".
+- matter_viewer.html: 'href="matter/sandbox/sandbox.css"'.
 
 No browser or server runs here; these are pure text checks plus one
 catalog compile, following test_matter_viewer_web.py.
@@ -33,20 +33,20 @@ FRONTEND_FILES = [
     "matter/decode.js",
     "matter/canvas.js",
     "matter/main.js",
-    "matter/geom3d.js",
-    "matter/view3d.js",
+    "matter/view3d/geom.js",
+    "matter/view3d/view3d.js",
 ]
 # New slice-4 files and their strict line caps (brief 230 section 1.4).
 SANDBOX_FILES = {
-    "matter/color3d.js": 100,
-    "matter/markers3d.js": 100,
-    "matter/math3d.js": 80,
-    "matter/sandbox_edits.js": 100,
-    "matter/sandbox_geom3d.js": 280,
-    "matter/sandbox_input3d.js": 280,
-    "matter/sandbox_ui.js": 380,
-    "matter/sandbox_inspect.js": 250,
-    "matter/sandbox.css": 200,
+    "matter/view3d/color.js": 100,
+    "matter/view3d/markers.js": 100,
+    "matter/view3d/math.js": 80,
+    "matter/sandbox/edits.js": 100,
+    "matter/sandbox/geom3d.js": 280,
+    "matter/sandbox/input3d.js": 280,
+    "matter/sandbox/ui.js": 380,
+    "matter/sandbox/inspect.js": 250,
+    "matter/sandbox/sandbox.css": 200,
 }
 SANDBOX_JS = [name for name in SANDBOX_FILES if name.endswith(".js")]
 FORBIDDEN_TOKENS = ("innerHTML", "outerHTML", "eval(", "http://", "https://")
@@ -89,23 +89,23 @@ def test_sandbox_web_safety_tokens_and_no_remote_urls() -> None:
     """No forbidden tokens in sandbox JS/CSS, no remote URLs in HTML, and local script sources only."""
     sandbox_texts = _sandbox_texts()
     sandbox_js_texts = {name: sandbox_texts[name] for name in SANDBOX_JS}
-    css = sandbox_texts["matter/sandbox.css"]
+    css = sandbox_texts["matter/sandbox/sandbox.css"]
     html = _read("matter_viewer.html")
-    for name, text in {**sandbox_js_texts, "matter/sandbox.css": css}.items():
+    for name, text in {**sandbox_js_texts, "matter/sandbox/sandbox.css": css}.items():
         for forbidden in FORBIDDEN_TOKENS:
             assert forbidden not in text, f"{name}: {forbidden}"
 
     # HTML: no remote URLs, sandbox.css is linked, script srcs stay local.
     assert "http://" not in html
     assert "https://" not in html
-    assert 'href="matter/sandbox.css"' in html
+    assert 'href="matter/sandbox/sandbox.css"' in html
     for src in re.findall(r'<script[^>]*\bsrc="([^"]+)"', html):
         assert not src.startswith(("http://", "https://", "//")), src
 
 
 def test_sandbox_web_css_uses_tokens_only() -> None:
     """Sandbox CSS carries no hex colors outside comments and uses var() tokens."""
-    css = _sandbox_texts()["matter/sandbox.css"]
+    css = _sandbox_texts()["matter/sandbox/sandbox.css"]
     css_without_comments = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
     assert not re.search(r"#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z])", css_without_comments)
     assert "var(--" in css
@@ -124,7 +124,7 @@ def test_sandbox_web_no_hardcoded_material_names() -> None:
 
 def test_sandbox_web_geom_markers() -> None:
     """Geom module carries the ray-pick, ghost/box packing, cut, hidden, and plane markers."""
-    geom = _sandbox_texts()["matter/sandbox_geom3d.js"]
+    geom = _sandbox_texts()["matter/sandbox/geom3d.js"]
     for marker in (
         "export function pickVoxelWithFace",
         "export function packGhostInstances",
@@ -138,7 +138,7 @@ def test_sandbox_web_geom_markers() -> None:
 
 def test_sandbox_web_input_markers() -> None:
     """Input module carries Alt, Shift, contextmenu, DRAG_PX, plane keys, boxHeight, Escape, and pointermove markers."""
-    user_input = _sandbox_texts()["matter/sandbox_input3d.js"]
+    user_input = _sandbox_texts()["matter/sandbox/input3d.js"]
     # Input markers: Alt trackpad fallback, Shift invert, RMB split
     # (contextmenu suppression plus the DRAG_PX threshold), work-plane keys,
     # box drag-height, Esc cancel, and live ghost on pointermove.
@@ -166,14 +166,14 @@ def test_sandbox_web_workplane_markers() -> None:
 
 def test_sandbox_web_inspect_endpoints() -> None:
     """Inspector module calls the cell and agent-senses endpoints."""
-    inspect = _sandbox_texts()["matter/sandbox_inspect.js"]
+    inspect = _sandbox_texts()["matter/sandbox/inspect.js"]
     assert "/api/cell" in inspect
     assert "/api/agent_senses" in inspect
 
 
 def test_sandbox_web_input_is_3d_only() -> None:
     """Input module listens on the 3D canvas and never references the read-only 2D side/top canvases."""
-    user_input = _sandbox_texts()["matter/sandbox_input3d.js"]
+    user_input = _sandbox_texts()["matter/sandbox/input3d.js"]
     for forbidden in (
         "#side",
         "#top",
@@ -225,7 +225,7 @@ def test_sandbox_outer_views_wraps_so_dock_sits_beside_canvas() -> None:
     # and steals width from the canvas (244px at 1282px viewport).
     # The fix is sandbox-scoped only: outer wraps, inner views take
     # the leftover row space, dock is next, aside wraps full-width.
-    rules = dict(_top_level_css_rules(_read("matter/sandbox.css")))
+    rules = dict(_top_level_css_rules(_read("matter/sandbox/sandbox.css")))
 
     outer = rules.get("body.sandbox-mode main > .views", "")
     assert "flex-wrap: wrap" in outer, outer
@@ -252,7 +252,7 @@ def test_sandbox_outer_views_wraps_so_dock_sits_beside_canvas() -> None:
 #   PageDown, boxHeight, Escape, pointermove, view3d
 # - combined sandbox JS: workPlane, planeAxis, planeIndex
 # - inspect: /api/cell, /api/agent_senses
-# - html: href="matter/sandbox.css"
+# - html: href="matter/sandbox/sandbox.css"
 PINNED_MARKERS = (
     "pickVoxelWithFace",
     "packGhostInstances",
@@ -275,5 +275,5 @@ PINNED_MARKERS = (
     "planeIndex",
     "/api/cell",
     "/api/agent_senses",
-    'href="matter/sandbox.css"',
+    'href="matter/sandbox/sandbox.css"',
 )

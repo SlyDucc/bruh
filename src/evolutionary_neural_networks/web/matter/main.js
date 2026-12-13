@@ -3,8 +3,8 @@
 // or createTextNode; no HTML strings are built.
 import { decodeSnapshot, dequantize, materialAt, topAt } from "./decode.js";
 import { FACING_LABELS, drawSideView, drawTopView } from "./canvas.js";
-import { createView3D } from "./view3d.js";
-import { initSandbox } from "./sandbox_ui.js";
+import { createView3D } from "./view3d/view3d.js";
+import { initSandbox } from "./sandbox/ui.js";
 import { createPlaybarController } from "./playbar.js";
 
 const $ = (id) => document.getElementById(id);
