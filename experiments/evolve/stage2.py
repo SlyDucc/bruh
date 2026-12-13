@@ -41,6 +41,13 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     run_stage_loop,
     write_summary,
 )
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.tasks.stage2 import (
+    build_stage2_cells,
+    draw_shift_schedule,
+    make_stage2_rollout,
+    stage2_chems,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"

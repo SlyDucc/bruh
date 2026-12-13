@@ -18,7 +18,6 @@ import time
 
 import jax
 import jax.numpy as jnp
-from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
@@ -28,6 +27,7 @@ from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import ChainAgent, ReactiveForager, WaitNearWater
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -73,9 +73,8 @@ def _stage1(chem) -> dict:
 
 
 def _stage2(chem) -> dict:
-    from evolutionary_neural_networks.scenarios.tasks.stage2 import draw_shift_schedule, stage2_chems
-
     from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
+    from evolutionary_neural_networks.scenarios.tasks.stage2 import draw_shift_schedule, stage2_chems
 
     mod = _load_stage(2)
     chem_a, chem_b = stage2_chems(chem)

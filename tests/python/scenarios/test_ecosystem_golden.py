@@ -13,9 +13,9 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
-CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GOLDEN = Path(__file__).resolve().parent / "golden_ecosystem_r5.npz"
 TINY_GRID = Config(12, 10, 12)
 FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")

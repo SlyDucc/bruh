@@ -26,21 +26,6 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
-from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
-    batched_params,
-    build_adaptation_task,
-    build_depth_task,
-    build_reachable_task,
-    chain_parts,
-    init_state,
-    interaction_detectors,
-    make_trace_fn,
-    mean_food,
-    phase_chems,
-    post_shift_food,
-)
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.senses import sense_all
@@ -58,6 +43,20 @@ from evolutionary_neural_networks.matter.scripted import (
     _place_scores,
 )
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
+    batched_params,
+    build_adaptation_task,
+    build_depth_task,
+    build_reachable_task,
+    chain_parts,
+    init_state,
+    interaction_detectors,
+    make_trace_fn,
+    mean_food,
+    phase_chems,
+    post_shift_food,
+)
 
 CATALOG_DIR = (
     pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"

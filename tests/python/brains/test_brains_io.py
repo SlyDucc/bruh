@@ -178,7 +178,7 @@ def test_matter_compile_fori_loop_under_3_seconds() -> None:
 @pytest.mark.slow
 def test_matter_import_and_step_with_agent_brains_blocked() -> None:
     """Matter mode imports and runs one step with `agent_brains` blocked (mail 117)."""
-    src = Path(__file__).resolve().parents[2] / "src"
+    src = Path(__file__).resolve().parents[3] / "src"
     code = (
         "import sys\n"
         "sys.modules['agent_brains'] = None\n"

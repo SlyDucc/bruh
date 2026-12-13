@@ -21,7 +21,7 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry, rate_to_chance
 
-from .ecosystem import material_id
+from .tasks.ecosystem import material_id
 
 __all__ = ["SweepParams", "apply_sweep_params"]
 

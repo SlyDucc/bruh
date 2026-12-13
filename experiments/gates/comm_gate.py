@@ -17,13 +17,6 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from evolutionary_neural_networks.scenarios.tasks.comm import (
-    EVAL_SEED_BASE,
-    build_comm_cells,
-    comm_chem,
-    make_comm_rollout,
-    signal_mutual_info_bits,
-)
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
@@ -31,6 +24,13 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.scenarios.tasks.comm import (
+    EVAL_SEED_BASE,
+    build_comm_cells,
+    comm_chem,
+    make_comm_rollout,
+    signal_mutual_info_bits,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"

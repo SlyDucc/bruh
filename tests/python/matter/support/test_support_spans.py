@@ -10,7 +10,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.support import support_pass
 from evolutionary_neural_networks.matter.step import run_ticks
-from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -203,8 +203,8 @@ def test_building_and_stepup_placed_bricks_stay_supported(chem: Chemistry, suppo
     including bricks on the step-up apron and in the building breach. Builder
     minimum grids (mail 369): step-up 12x10x12, building 14x8x14.
     """
-    from evolutionary_neural_networks.scenarios.building import build_building_cells
-    from evolutionary_neural_networks.scenarios.step_up import build_step_up_cells
+    from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
+    from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells
 
     cells, _spawn, meta = build_step_up_cells(Config(12, 10, 12), chem, 42, side=0)
     bricks_before = _coords_of(cells, chem, "brick")
