@@ -89,6 +89,7 @@ def _assert_close_state(first: WorldState, second: WorldState) -> None:
             np.testing.assert_array_equal(first_arr, second_arr)
 
 
+@pytest.mark.uncompiled
 def test_init_world_defaults(chem: Chemistry, brain: GrowingBrain) -> None:
     """Init places bodies on passable floor cells and zeroes the counters."""
     assert brain.n_out == 13
@@ -106,19 +107,40 @@ def test_init_world_defaults(chem: Chemistry, brain: GrowingBrain) -> None:
     assert state.brain_carry["state"].shape == (2, brain.m)
 
 
-@pytest.mark.slow
-def test_rollout_jit_matches_eager_loop_and_is_deterministic(chem: Chemistry, brain: GrowingBrain) -> None:
-    """Jitted `run_steps` matches a test-side eager loop to float rounding."""
-    state = init_world(CFG, chem, brain, jax.random.PRNGKey(0))
+@pytest.fixture(scope="module")
+def compiled_rollout(chem: Chemistry, brain: GrowingBrain):
+    """Return the one shared compiled tiny rollout (2 steps on SMALL), warmed once.
+
+    This is the single compiled world step the mail 346 allowance
+    permits the default suite: the jit-matches-eager test and the
+    determinism repeat share this fixture instead of compiling ad hoc.
+    """
+    fn = jax.jit(lambda s, g: run_steps(s, g, chem, brain, SMALL, 2))
+    state = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
+    warmed, _metrics = fn(state, _genomes(brain, 2))
+    jax.block_until_ready(warmed.bodies.energy)
+    return fn
+
+
+@pytest.mark.compiled
+def test_rollout_jit_matches_eager_loop_and_is_deterministic(
+    chem: Chemistry, brain: GrowingBrain, compiled_rollout
+) -> None:
+    """Jitted `run_steps` matches a test-side eager loop to float rounding.
+
+    The one kept world-level jit-eager and determinism test (mail
+    344 section B, mail 346): tiny grid, 2 steps, through the shared
+    compiled_rollout fixture.
+    """
+    state = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
     genomes = _genomes(brain, 2)
     eager_state = state
     eager_metrics = None
-    for _ in range(4):
-        eager_state, eager_metrics = step_world(eager_state, genomes, chem, brain, CFG)
-    jit_fn = jax.jit(lambda s, g: run_steps(s, g, chem, brain, CFG, 4))
-    jit_state, jit_metrics = jit_fn(state, genomes)
+    for _ in range(2):
+        eager_state, eager_metrics = step_world(eager_state, genomes, chem, brain, SMALL)
+    jit_state, jit_metrics = compiled_rollout(state, genomes)
     _assert_close_state(jit_state, eager_state)
-    assert float(jit_state.tick) == 16.0 and float(jit_state.step) == 4.0
+    assert float(jit_state.tick) == 2.0 and float(jit_state.step) == 2.0
     for name in ("energy_mean", "health_mean"):
         assert float(jit_metrics[name][-1]) == float(eager_metrics[name])
     np.testing.assert_array_equal(
@@ -126,7 +148,7 @@ def test_rollout_jit_matches_eager_loop_and_is_deterministic(chem: Chemistry, br
     )
     for arr in (jit_state.bodies.energy, jit_state.bodies.health, jit_state.last_reward_delta):
         assert bool(jnp.all(jnp.isfinite(arr)))
-    again_state, _again_metrics = jit_fn(state, genomes)
+    again_state, _again_metrics = compiled_rollout(state, genomes)
     _assert_same_state(again_state, jit_state)
 
 
@@ -151,10 +173,14 @@ def test_vmap_over_worlds_is_distinct_and_deterministic(chem: Chemistry, brain: 
     assert bool(jnp.all(jnp.isfinite(first.bodies.health)))
 
 
-@pytest.mark.slow
+@pytest.mark.uncompiled
 def test_dead_agent_is_isolated(chem: Chemistry, brain: GrowingBrain) -> None:
-    """A dead agent keeps its carry, position, energy, and health across steps."""
-    state = init_world(CFG, chem, brain, jax.random.PRNGKey(3))
+    """A dead agent keeps its carry, position, energy, and health across steps.
+
+    Un-slowed at the tiny size (mail 344): this covers every assert of
+    the deleted eager twin, including the live agent staying finite.
+    """
+    state = init_world(SMALL, chem, brain, jax.random.PRNGKey(3))
     bodies = state.bodies.replace(
         alive=jnp.asarray([True, False]),
         energy=jnp.asarray([100.0, 42.0]),
@@ -166,7 +192,7 @@ def test_dead_agent_is_isolated(chem: Chemistry, brain: GrowingBrain) -> None:
     dead_pos = np.asarray(state.bodies.pos[1])
     current = state
     for _ in range(3):
-        current, metrics = step_world(current, genomes, chem, brain, CFG)
+        current, metrics = step_world(current, genomes, chem, brain, SMALL)
         assert float(metrics["alive_count"]) == 1.0
         np.testing.assert_array_equal(np.asarray(current.bodies.pos[1]), dead_pos)
         assert float(current.bodies.energy[1]) == 42.0
@@ -219,20 +245,11 @@ def test_compile_lowering_stays_flat(chem: Chemistry, brain: GrowingBrain) -> No
     assert total_eight <= max(1.5 * total_two, total_two + 1.5)
 
 
-@pytest.fixture(scope="module")
-def small_jit(chem: Chemistry, brain: GrowingBrain):
-    """Return the compiled one-step function for the smallest grid, warmed once."""
-    fn = jax.jit(lambda s, g: step_world(s, g, chem, brain, SMALL))
+@pytest.mark.uncompiled
+def test_small_grid_one_step_finite_and_advances(chem: Chemistry, brain: GrowingBrain) -> None:
+    """One eager step on the smallest grid advances step and tick and stays finite (mail 346 smoke)."""
     state = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
-    warmed, _metrics = fn(state, _genomes(brain, 2))
-    jax.block_until_ready(warmed.bodies.energy)
-    return fn
-
-
-def test_small_grid_one_step_finite_and_advances(chem: Chemistry, brain: GrowingBrain, small_jit) -> None:
-    """One step on the smallest grid advances step and tick and stays finite."""
-    state = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
-    out, metrics = small_jit(state, _genomes(brain, 2))
+    out, metrics = step_world(state, _genomes(brain, 2), chem, brain, SMALL)
     assert float(out.step) == 1.0 and float(out.tick) == 1.0
     assert float(metrics["alive_count"]) == 2.0
     for leaf in jax.tree.leaves(out):
@@ -241,29 +258,8 @@ def test_small_grid_one_step_finite_and_advances(chem: Chemistry, brain: Growing
             assert bool(np.all(np.isfinite(arr)))
 
 
-def test_dead_agent_eager_step_keeps_dead_body_and_carry(chem: Chemistry, brain: GrowingBrain) -> None:
-    """One eager step leaves a dead agent carry, position, energy, and health unchanged."""
-    state = init_world(SMALL, chem, brain, jax.random.PRNGKey(3))
-    bodies = state.bodies.replace(
-        alive=jnp.asarray([False, True]),
-        energy=jnp.asarray([42.0, 100.0]),
-        health=jnp.asarray([33.0, 100.0]),
-    )
-    state = state.replace(bodies=bodies)
-    dead_leaves = [np.array(leaf[0]) for leaf in jax.tree.leaves(state.brain_carry)]
-    dead_pos = np.asarray(state.bodies.pos[0])
-    out, metrics = step_world(state, _genomes(brain, 2), chem, brain, SMALL)
-    assert float(metrics["alive_count"]) == 1.0
-    np.testing.assert_array_equal(np.asarray(out.bodies.pos[0]), dead_pos)
-    assert float(out.bodies.energy[0]) == 42.0
-    assert float(out.bodies.health[0]) == 33.0
-    for leaf, dead_leaf in zip(jax.tree.leaves(out.brain_carry), dead_leaves, strict=True):
-        np.testing.assert_array_equal(np.asarray(leaf[0]), dead_leaf)
-    assert bool(jnp.all(jnp.isfinite(out.bodies.energy[1])))
-    assert bool(jnp.all(jnp.isfinite(out.bodies.health[1])))
-
-
-def test_small_step_conserves_air_rock_water_counts(chem: Chemistry, brain: GrowingBrain, small_jit) -> None:
+@pytest.mark.uncompiled
+def test_small_step_conserves_air_rock_water_counts(chem: Chemistry, brain: GrowingBrain) -> None:
     """One small step preserves each material count in an air, rock, and water grid."""
     cells = initial_cells(Config(4, 4, 4), chem)
     material = np.array(cells.material)
@@ -279,14 +275,15 @@ def test_small_step_conserves_air_rock_water_counts(chem: Chemistry, brain: Grow
     state = state.replace(bodies=state.bodies.replace(alive=jnp.zeros((2,), dtype=jnp.bool_)))
     before = {name: int((material == idx).sum()) for idx, name in enumerate(names)}
     assert {name for name, count in before.items() if count} == {"air", "bedrock", "rock", "water"}
-    out, _metrics = small_jit(state, _genomes(brain, 2))
+    out, _metrics = step_world(state, _genomes(brain, 2), chem, brain, SMALL)
     after_material = np.asarray(out.cells.material)
     after = {name: int((after_material == idx).sum()) for idx, name in enumerate(names)}
     assert after == before
 
 
+@pytest.mark.uncompiled
 def test_reset_bodies_persists_cells_and_tick(chem: Chemistry, brain: GrowingBrain) -> None:
-    """Reset keeps placed matter and tick, restores fresh bodies, and is pure under jit."""
+    """Reset keeps placed matter and tick and restores fresh bodies."""
     state = init_world(CFG, chem, brain, jax.random.PRNGKey(0))
     material = np.array(state.cells.material)
     material[4, 4, 4] = chem.names.index("wood")
@@ -338,6 +335,7 @@ def _jaxpr_primitives(jaxpr, found: set) -> set:
     return found
 
 
+@pytest.mark.compiled
 def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingBrain) -> None:
     """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps.
 
@@ -352,9 +350,9 @@ def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingB
     genome = _small_genome(brain)
     single_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), genome)
     stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
-    single_final, single_metrics = jax.jit(lambda s, g: run_steps(s, g, chem, brain, SMALL, 16))(state0, single_g)
+    single_final, single_metrics = jax.jit(lambda s, g: run_steps(s, g, chem, brain, SMALL, 2))(state0, single_g)
     vmapped_final, vmapped_metrics = jax.jit(
-        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 16, rate_start_tick=0))(s, g)
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 2, rate_start_tick=0))(s, g)
     )(stacked_s, stacked_g)
     slice0_final = jax.tree.map(lambda x: x[0], vmapped_final)
     for one, two in zip(
@@ -370,6 +368,7 @@ def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingB
                 np.testing.assert_array_equal(a_arr, b_arr)
 
 
+@pytest.mark.compiled
 def test_vmapped_cond_preserved_with_unbatched_rate_tick(chem: Chemistry, brain: GrowingBrain) -> None:
     """Rate gating lowers to cond under vmap only with an unbatched rate_start_tick."""
     state0 = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
