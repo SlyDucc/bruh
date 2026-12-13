@@ -83,12 +83,15 @@ def _assert_zero_recompiles(sim, measured_steps: int, between=None, count_before
 def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
     """Mixed agents, interleaved edits, and two tick counts never recompile.
 
-    Merged per mail 344 from the five 50-step tests: one warm-up, then
-    four measured steps total across both tick counts (mail 369: one
-    measured step per tick count still triggers any recompile, which
-    happens on the first step after a change). Two reactive agents keep
-    the vmapped-brain path in sandbox_runner (a kind with at least 2
-    agents) exercised beside six other kinds.
+    Round3-over1s row: 10.0 s cold, 16 compiles, 4.3 s warm (execution).
+    The module fixture already pays the mixed-kind warm-up steps in setup
+    and the per-sim fn caches survive `reset_state`, so this test needs no
+    warm-up steps of its own: one measured step at `physics_ticks=1` after
+    an edit, and one at `physics_ticks=4` (mail 369: one measured step per
+    tick count still triggers any recompile, which happens on the first
+    step after a change). Two reactive agents keep the vmapped-brain path
+    in sandbox_runner (a kind with at least 2 agents) exercised beside
+    six other kinds.
     """
     _reset(sim8)
     assert _compile_count(sim8) >= 0
@@ -97,33 +100,27 @@ def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
     assert len(kinds) == 8
     _spawn(sim8, kinds, SMALL, rng)
     soil = _soil_id(sim8)
-    sim8.control({"action": "set", "physics_ticks": 1})
-    before = _warm_and_count(sim8)
-
-    def edit_between(index: int) -> None:
-        if index % 2 == 1:
-            x, y, z = rng.randrange(1, SMALL[0] - 1), SMALL[1] - 2, rng.randrange(1, SMALL[2] - 1)
-            sim8.control({"action": "edit", "edit": {"op": "paint", "x": x, "y": y, "z": z, "material": soil}})
-
-    _assert_zero_recompiles(sim8, 2, between=edit_between, count_before=before)
-    for ticks in (1, 4):
-        body = sim8.control({"action": "set", "physics_ticks": ticks})
-        assert body.get("physics_ticks") == ticks, (
-            f"set physics_ticks={ticks} not reflected: {body.get('physics_ticks')!r}"
-        )
-        _assert_zero_recompiles(sim8, 1, count_before=_compile_count(sim8))
+    body = sim8.control({"action": "set", "physics_ticks": 1})
+    assert body.get("physics_ticks") == 1, f"set physics_ticks=1 not reflected: {body.get('physics_ticks')!r}"
+    before = _compile_count(sim8)
+    x, y, z = rng.randrange(1, SMALL[0] - 1), SMALL[1] - 2, rng.randrange(1, SMALL[2] - 1)
+    sim8.control({"action": "edit", "edit": {"op": "paint", "x": x, "y": y, "z": z, "material": soil}})
+    _assert_zero_recompiles(sim8, 1, count_before=before)
+    body = sim8.control({"action": "set", "physics_ticks": 4})
+    assert body.get("physics_ticks") == 4, f"set physics_ticks=4 not reflected: {body.get('physics_ticks')!r}"
+    _assert_zero_recompiles(sim8, 1, count_before=_compile_count(sim8))
     assert _compile_count(sim8) == before, "changing physics_ticks must not recompile the physics JIT"
     _assert_status_contract(sim8.status())
     assert sim8.info().get("device") == _expected_device()
 
 
-def test_preset_none_constructor_defaults_pass_rates() -> None:
+def test_preset_none_constructor_defaults_pass_rates(chem) -> None:
     """`preset=None` constructor defaults `pass_rates` to `DEFAULT_PASS_RATES` (mail 383 item 2).
 
     The 4-cubed sim is built with `warmup=False` and never stepped, so no physics compiles: `status()`
     right after construction must already report the sandbox_sim constructor defaults, every pass enabled.
     """
-    sim = _make_sim((4, 4, 4), preset=None, warmup=False)
+    sim = _make_sim((4, 4, 4), preset=None, warmup=False, chem=chem)
     status = sim.status()
     assert status["pass_rates"] == list(DEFAULT_PASS_RATES)
     assert [bool(v) for v in status["pass_enabled"]] == [True] * len(DEFAULT_PASS_RATES)

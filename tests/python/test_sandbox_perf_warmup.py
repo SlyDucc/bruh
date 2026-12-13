@@ -15,13 +15,17 @@ from sandbox_perf_helpers import (
 from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig
 
 
-def _exercise_background_warmup() -> float:
+def _exercise_background_warmup(chem=None) -> float:
     """Start warmup via start(), edit during it, then check the zero-mutation contract.
 
     Returns the edit latency in ms. Stage-1 fix 8 moved warmup thread startup
     from __init__ into SandboxSimulation.start(), and stop() joins it.
+    The session catalog is passed in when available (round3-over1s row:
+    warmup_nonblocking 1.1 s cold and warm, so execution plus the fresh
+    sim's catalog build dominated; the background physics compile itself
+    is the contract under test and stays).
     """
-    sim = _make_sim(SMALL, num_agents=0, warmup=True)
+    sim = _make_sim(SMALL, num_agents=0, warmup=True, chem=chem)
     try:
         sim.start()
         soil = _soil_id(sim)
@@ -50,16 +54,16 @@ def _exercise_background_warmup() -> float:
                 pass
 
 
-def test_background_warmup_nonblocking_and_zero_extra_compiles() -> None:
+def test_background_warmup_nonblocking_and_zero_extra_compiles(chem) -> None:
     """warmup=True compiles in the background without mutating or blocking edits (273 3.2)."""
     fields = SandboxSimConfig.__dataclass_fields__
     assert "warmup" in fields, "SandboxSimConfig missing warmup field (brief 273 section 1.2)"
-    edit_ms = _exercise_background_warmup()
+    edit_ms = _exercise_background_warmup(chem=chem)
     assert edit_ms >= 0.0  # the <50 ms bar lives in the slow twin below (mail 291)
 
 
 @pytest.mark.slow
-def test_background_warmup_nonblocking_and_zero_extra_compiles_slow_bars() -> None:
+def test_background_warmup_nonblocking_and_zero_extra_compiles_slow_bars(chem) -> None:
     """Slow twin (mail 291): the edit-during-warmup < 50 ms wall-clock bar."""
-    edit_ms = _exercise_background_warmup()
+    edit_ms = _exercise_background_warmup(chem=chem)
     assert edit_ms < 50.0, f"edit during warmup took {edit_ms:.1f} ms >= 50 ms"
