@@ -3,9 +3,9 @@
 // picker. This module touches no DOM and no WebGL, so it can be checked
 // without a browser. Instances use one shared stride of 10 floats:
 // [px, py, pz, sx, sy, sz, r, g, b, a] (position, scale, color, alpha).
-import { dequantize, materialAt } from "./decode.js";
-import { overlayColor } from "./color3d.js";
-import { cross, dot, normalize, sub } from "./math3d.js";
+import { dequantize, materialAt } from "../decode.js";
+import { overlayColor } from "./color.js";
+import { cross, dot, normalize, sub } from "./math.js";
 
 export const INSTANCE_STRIDE = 10;
 // Field offsets within one instance, in floats and in bytes. The byte

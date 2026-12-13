@@ -20,6 +20,8 @@ where = ["src"]
     "web/css/*.css",
     "web/matter/*.js",
     "web/matter/*.css",
+    "web/matter/*/*.js",
+    "web/matter/*/*.css",
     "matter/catalog/*.toml",
 ]
 
