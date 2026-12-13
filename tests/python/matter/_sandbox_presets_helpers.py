@@ -1,4 +1,4 @@
-"""Shared helpers for the sandbox presets tests: scene asserts and an uncompiled subset stepper."""
+"""Shared helpers for the sandbox presets tests: scene asserts and a canonical subset stepper."""
 
 import dataclasses
 
@@ -112,8 +112,8 @@ def assert_scene_roundtrip(scene, loaded, name: str) -> None:
 def stepped_subset(scene, chem, n_ticks: int, idxs: tuple[int, ...]):
     """Step `scene` with passes `idxs` at the shipped rates, calling `run_ticks` directly.
 
-    Callers run under `jax.disable_jit()` (mail 346), so this loops
-    eagerly in Python and triggers no compile.
+    This loops in Python over `run_ticks` with no compile; the presets
+    tests step through `canonical_pass_jits` instead (mail 385).
     """
     passes = tuple(DEFAULT_PASSES[i] for i in idxs)
     rates = tuple(DEFAULT_PASS_RATES[i] for i in idxs)
