@@ -18,7 +18,6 @@ import numpy as np
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
-from evolutionary_neural_networks.scenarios.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.grid_ops import (
     cells_from_material,
     rot_point,
@@ -26,6 +25,7 @@ from evolutionary_neural_networks.scenarios.grid_ops import (
     rotate_mask,
     validate_square_side,
 )
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
 
 __all__ = ["build_stage3_cells", "make_stage3_rollout", "stage3_flags"]
 

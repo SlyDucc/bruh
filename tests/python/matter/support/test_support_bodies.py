@@ -11,7 +11,7 @@ from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.support import _support_pass_reference, support_pass
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
-from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.viewer.sandbox.presets import matter_brain_config
 
 pytestmark = pytest.mark.xdist_group("passes")

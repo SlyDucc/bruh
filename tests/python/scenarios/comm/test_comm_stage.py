@@ -29,7 +29,7 @@ Pinned API (brief section 1 as amended by mail 218):
 - `comm_chem(chem)`, `build_comm_cells(grid, chem, seed, side=None,`
   `food_side=None)`, `make_comm_rollout(...)`, and
   `signal_mutual_info_bits(scout_sig_mean, food_sides)` in
-  `scenarios/comm.py`, plus constants `EVAL_SEED_BASE = 50000`,
+  `scenarios/tasks/comm.py`, plus constants `EVAL_SEED_BASE = 50000`,
   `VAL_SEED_BASE = 51000`, and `TRAIN_SEED_MOD = 10000` (mail 218.3).
 - `make_comm_rollout(chem, brain_scout, brain_listener, cfg,`
   `steps_per_trial=60, trials=6, rng_keys=...)` returns a jitted

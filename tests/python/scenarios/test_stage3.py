@@ -12,15 +12,15 @@ from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_con
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
-from evolutionary_neural_networks.scenarios.stage3 import build_stage3_cells, make_stage3_rollout, stage3_flags
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
     grouped,
     random_population,
     single_grouped,
 )
+from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells, make_stage3_rollout, stage3_flags
 
-CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(12, 8, 12)
 # Height 6 puts the y=3 scenario row in the interior, below the top shell.
 TINY_GRID = Config(4, 6, 4)

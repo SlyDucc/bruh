@@ -39,7 +39,7 @@ from evolutionary_neural_networks.matter.scripted.ops import (
     _place_scores,
 )
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
-from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 
 AGENTS = (RandomAgent, ReactiveForager, WaitNearWater, ChainAgent, AdaptiveForager, FixedForager)
 RED = (225 / 255, 80 / 255, 70 / 255)

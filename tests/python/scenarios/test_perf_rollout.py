@@ -16,10 +16,10 @@ from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies
-from evolutionary_neural_networks.scenarios.stage3 import build_stage3_cells
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states
+from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells
 
-CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(12, 8, 12)
 
 

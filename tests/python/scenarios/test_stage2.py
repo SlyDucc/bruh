@@ -13,7 +13,7 @@ from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
-from evolutionary_neural_networks.scenarios.stage2 import (
+from evolutionary_neural_networks.scenarios.tasks.stage2 import (
     build_stage2_cells,
     draw_shift_schedule,
     init_population_from_genome,
@@ -21,7 +21,7 @@ from evolutionary_neural_networks.scenarios.stage2 import (
     stage2_chems,
 )
 
-CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
 @pytest.fixture(scope="module")

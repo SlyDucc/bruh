@@ -17,8 +17,8 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, ChainAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.scripted_tasks import (
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     build_adaptation_task,
     build_depth_task,
     build_reachable_task,
@@ -28,7 +28,7 @@ from evolutionary_neural_networks.scenarios.scripted_tasks import (
     phase_chems,
 )
 
-CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
 @pytest.fixture(scope="module")

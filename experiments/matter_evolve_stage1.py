@@ -25,7 +25,6 @@ from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
-from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     grouped,
@@ -39,6 +38,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     run_stage_loop,
     write_summary,
 )
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
