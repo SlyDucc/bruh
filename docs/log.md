@@ -234,3 +234,9 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   The [configuration and presets reference](reference/config-and-presets.md) lists GrowingBrain keys, matter constants, and sandbox presets.
   The [HTTP APIs reference](reference/http-apis.md) lists viewer, sandbox, legacy viewer, and dashboard routes.
   The [glossary](reference/glossary.md) defines project terms in alphabetical order.
+
+## 2026-12-12
+
+- Added [ADR 0015: retire the legacy 2D JaxLife stack](adr/0015-retire-legacy-2d-jaxlife-stack.md) and marked ADR `0005`, ADR `0007`, and ADR `0008` as superseded by ADR `0015`.
+- Added `brains/mutate.py` with `growing_mutator` and `growing_crosser` that read `BRAIN_N_OUTPUTS`, and pointed the seven matter evolution scripts at the new mutator.
+- Added `tests/python/test_growing_brain.py` to prove structural mutation keeps all 13 and 14 matter output neurons active.

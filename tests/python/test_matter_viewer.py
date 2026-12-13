@@ -53,7 +53,7 @@ class FakeSim:
 
 @pytest.fixture
 def server():
-    srv = ViewerServer(("127.0.0.1", 0), FakeSim(), page="viewer.html")
+    srv = ViewerServer(("127.0.0.1", 0), FakeSim(), page="matter_viewer.html")
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
@@ -78,7 +78,7 @@ def test_static_routes_serve_page_and_web_assets(server) -> None:
     assert status == 200 and content_type == "text/html" and b"<canvas" in body
     status, content_type, _ = _get(server + "/css/tokens.css")
     assert status == 200 and content_type == "text/css"
-    status, content_type, _ = _get(server + "/dom.js")
+    status, content_type, _ = _get(server + "/matter/main.js")
     assert status == 200 and content_type == "text/javascript"
 
 

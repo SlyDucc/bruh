@@ -2,7 +2,7 @@
 type: ADR
 title: "0008: dashboard visual design, run visualization, and manual interaction"
 description: "Specifies a new visual design, run summary tiles, interactive charts, an arena replay view, run controls, and a world editor for the experiment dashboard."
-status: proposed
+status: superseded
 tags:
   - architecture
   - dashboard
@@ -15,7 +15,7 @@ stale_after: "2027-06-09"
 
 # ADR 0008: dashboard visual design, run visualization, and manual interaction
 
-- **Status:** Proposed
+- **Status:** Superseded by [ADR 0015](0015-retire-legacy-2d-jaxlife-stack.md)
 - **Date:** 2026-12-09
 - **Changes:** Extends [ADR 0007](0007-dashboard-module-architecture.md). The module split stays. Page files are in `src/evolutionary_neural_networks/web/` ([ADR 0009](0009-group-code-by-use.md)).
 

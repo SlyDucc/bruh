@@ -13,7 +13,7 @@ The outer training loop in `es.search` drives the bench arena, so it
 cannot run matter worlds yet. This script instead composes the same
 pieces directly: `run_steps` for rollouts, elite selection in
 `scenarios.evolve.evolve_population`, and mutation. Mutation uses the
-growing-aware mutator from `es.search`, because plain Gaussian noise
+growing-aware mutator from `brains.mutate`, because plain Gaussian noise
 would corrupt the binary masks in a `GrowingBrain` genome.
 
 Episode fitness for one agent is the reward deltas summed over the
@@ -35,7 +35,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.es.search import mutator
+from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
@@ -131,7 +131,7 @@ def main(argv=None) -> dict:
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
     )
-    mutate_fn = mutator("growing", brain_cfg)
+    mutate_fn = growing_mutator(brain_cfg)
     states = _initial_states(world_cfg, chem, brain, worlds, args.agents_per_world)
     genomes = make_random_genomes(brain, args.pop, 0)
 
