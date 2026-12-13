@@ -1,7 +1,8 @@
-"""Holds sandbox status, info, compile telemetry, and warmup for the simulation."""
+"""Holds sandbox status, info, reads, compile telemetry, and warmup for the simulation."""
 
 from __future__ import annotations
 
+import math
 import time
 
 import jax
@@ -47,7 +48,7 @@ def _pass_names() -> list[str]:
 
 def _preset_names() -> list[str]:
     try:
-        from evolutionary_neural_networks.viewer.sandbox_presets import PRESET_NAMES
+        from evolutionary_neural_networks.viewer.sandbox.presets import PRESET_NAMES
 
         return list(PRESET_NAMES)
     except (ImportError, AttributeError):
@@ -56,11 +57,29 @@ def _preset_names() -> list[str]:
 
 def _registry_agent_kinds() -> list[str]:
     try:
-        from evolutionary_neural_networks.viewer.sandbox_presets import AGENT_KINDS
+        from evolutionary_neural_networks.viewer.sandbox.presets import AGENT_KINDS
 
         return list(AGENT_KINDS)
     except (ImportError, AttributeError):
         return list(_FALLBACK_AGENT_KINDS)
+
+
+def _jsonable(value):
+    """Recursively convert arrays and scalars to strict JSON values (non-finite floats become None)."""
+    if isinstance(value, np.ndarray):
+        return _jsonable(value.tolist())
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    return value
 
 
 class SandboxStateMixin:
@@ -200,3 +219,22 @@ class SandboxStateMixin:
             "preset": self._preset,
             "agent_kinds": self._agent_kind_names(),
         }
+
+    def inspect_cell(self, x: int, y: int, z: int) -> dict:
+        """Return every field of one cell plus its neighbor reactions (slice 1 `inspect_cell`)."""
+        from evolutionary_neural_networks.matter.sandbox import inspect_cell as _inspect_cell
+
+        with self._lock:
+            cells = self._cells
+        return _jsonable(_inspect_cell(cells, self._chem, int(x), int(y), int(z)))
+
+    def agent_senses(self, slot: int) -> dict:
+        """Return the vision mask dict for one agent slot as strict JSON values."""
+        from evolutionary_neural_networks.matter.sandbox import agent_vision_mask
+        from evolutionary_neural_networks.viewer.sandbox.controls import _check_int
+
+        slot = _check_int(slot, 0, self._capacity - 1, "slot")
+        with self._lock:
+            cells, bodies = self._cells, self._bodies
+        mask = agent_vision_mask(cells, bodies, self._chem, self._body_cfg, slot)
+        return _jsonable(mask)

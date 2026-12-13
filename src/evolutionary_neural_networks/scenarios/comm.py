@@ -5,6 +5,8 @@ Layout rotates by `side` quarter turns. Material names live only here.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -153,6 +155,172 @@ def food_side_draw(key, t):
     return jax.random.bernoulli(jax.random.fold_in(key, 1000 + t), 0.5).astype(jnp.int32)
 
 
+@dataclass(frozen=True)
+class _CommCtx:
+    """Trace-time context shared by the comm rollout helpers."""
+
+    chem: Chemistry
+    brain_scout: object
+    brain_listener: object
+    cfg: WorldConfig
+    steps_per_trial: int
+    trials: int
+    n_sig: int
+    fruit_id: int
+    air_id: int
+
+
+def _eligibility(fruit0, west, east):
+    """Return `(elig, any3)`: refill-eligible fruit cells and chamber mask3d."""
+    xs = jnp.arange(west.shape[0], dtype=jnp.float32)[:, None]
+    zs = jnp.arange(west.shape[1], dtype=jnp.float32)[None, :]
+
+    def cent(mask, vals):
+        return (mask * vals).sum() / jnp.maximum(mask.sum().astype(jnp.float32), 1.0)
+
+    use_x = jnp.abs(cent(west, xs) - cent(east, xs)) >= jnp.abs(cent(west, zs) - cent(east, zs))
+    flipped = jnp.where(use_x, jnp.flip(fruit0, axis=0), jnp.flip(fruit0, axis=2))
+    elig = fruit0 | flipped
+    for _ax in (0, 2):  # scout-axis mirror is grid flip rolled by one; union covers both
+        elig = elig | jnp.roll(flipped, 1, axis=_ax) | jnp.roll(flipped, -1, axis=_ax)
+    any3 = jnp.broadcast_to((west | east)[:, None, :], fruit0.shape)
+    return elig, any3
+
+
+def _trial_reset(st, side_new, ctx, template, spawn_pos, init_facing, elig, any3, west, east):
+    """Reset bodies to spawn and refill fruit for `side_new`; carries persist."""
+    chosen3 = jnp.broadcast_to(jnp.where(side_new == 0, west, east)[:, None, :], elig.shape)
+    mat = jnp.where((st.cells.material == ctx.fruit_id) & any3, jnp.uint8(ctx.air_id), st.cells.material)
+    mat = jnp.where(elig & chosen3, jnp.uint8(ctx.fruit_id), mat)
+    temp = jnp.where(any3, ctx.chem.start_temp[mat].astype(jnp.bfloat16), st.cells.temp)
+    cells = st.cells.replace(material=mat, temp=temp, age=jnp.where(any3, jnp.zeros_like(st.cells.age), st.cells.age))
+    fresh = template.replace(pos=spawn_pos, facing=init_facing, alive=jnp.ones_like(template.alive))
+    if hasattr(template, "signal"):
+        fresh = fresh.replace(signal=jnp.zeros_like(template.signal))
+    return st.replace(cells=cells, bodies=fresh.replace(grounded=compute_grounded(fresh, cells, ctx.chem)))
+
+
+def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
+    """Advance one comm tick with scout/listener brains; return food and alive."""
+    chem, cfg = ctx.chem, ctx.cfg
+    alive = st.bodies.alive
+    spatial, scalar, aim = sense_all(st.cells, st.bodies, chem, cfg.body)
+    obs = BrainObs(spatial, scalar, aim, st.last_reward_delta, jnp.zeros((2,), jnp.bool_))
+    act_s, next_s = ctx.brain_scout.apply(genome_s, c_s, jax.tree.map(lambda x: x[0], obs))
+    act_l, next_l = ctx.brain_listener.apply(genome_l, c_l, jax.tree.map(lambda x: x[1], obs))
+    width = max(int(act_s.logits.shape[0]), int(act_l.logits.shape[0]))
+    pad = lambda lg: lg if int(lg.shape[0]) >= width else jnp.pad(lg, (0, width - int(lg.shape[0])))  # noqa: E731
+    logits = jnp.where(alive[:, None], jnp.stack([pad(act_s.logits), pad(act_l.logits)]), 0.0)
+    next_s = jax.tree.map(lambda n_, o: jnp.where(alive[0], n_, o), next_s, c_s)
+    next_l = jax.tree.map(lambda n_, o: jnp.where(alive[1], n_, o), next_l, c_l)
+    next_key, act_key, phys_key = jax.random.split(st.key, 3)
+    e_b, h_b = st.bodies.energy, st.bodies.health
+    cells1, bodies1, expected = apply_actions(st.cells, st.bodies, logits, chem, cfg.body, act_key)
+    food = jnp.where(bodies1.health < h_b, 0.0, jnp.maximum(bodies1.energy - e_b + expected, jnp.float32(0.0)))
+    rates = DEFAULT_PASS_RATES if cfg.use_pass_rates else None
+    cells2 = run_ticks(
+        cells1, chem, phys_key, st.tick, cfg.physics_ticks, rates=rates, rate_tick=offset * cfg.physics_ticks
+    )
+    bodies2, crush = resolve_burial(bodies1, cells2, chem, cfg.body)
+    bodies3, reward = apply_body_effects(bodies2, cells2, chem, cfg.body, e_b, h_b, expected, crush)
+    new_state = WorldState(
+        cells=cells2,
+        bodies=bodies3,
+        brain_carry=st.brain_carry,
+        last_reward_delta=reward,
+        tick=st.tick + jnp.asarray(cfg.physics_ticks, jnp.int32),
+        step=st.step + jnp.asarray(1, jnp.int32),
+        key=next_key,
+    )
+    return new_state, next_s, next_l, food.astype(jnp.float32), bodies3.alive
+
+
+def _scan_update(
+    carry, offset, ctx, genome_s, genome_l, rng_key, west, east, elig, any3, template, spawn_pos, init_facing
+):
+    """Advance one scan step; seal choice at entry and reset ended trials."""
+    cur, c_s, c_l, tidx, sit, side, acc, chosen, correct, tf, tc, tch, seq, alive_sum, sig_sum = carry
+    nxt, c_s, c_l, food, alive_now = _comm_step(cur, c_s, c_l, offset, genome_s, genome_l, ctx)
+    sig = nxt.bodies.signal[0, : ctx.n_sig] if hasattr(nxt.bodies, "signal") else jnp.zeros((ctx.n_sig,), jnp.float32)
+    acc = acc + food[1]
+    pos = nxt.bodies.pos[1]
+    in_w = west[jnp.clip(pos[0], 0, west.shape[0] - 1), jnp.clip(pos[2], 0, west.shape[1] - 1)]
+    in_e = east[jnp.clip(pos[0], 0, west.shape[0] - 1), jnp.clip(pos[2], 0, west.shape[1] - 1)]
+    entered = in_w | in_e
+    entered_correct = (in_w & (side == 0)) | (in_e & (side == 1))
+    first_entry = entered & ~chosen
+    chosen, correct = chosen | entered, correct | (first_entry & entered_correct)
+    end = ((acc >= 1.0) | (sit >= ctx.steps_per_trial - 1)) & (tidx < ctx.trials)
+    idx, nidx = jnp.clip(tidx, 0, ctx.trials - 1), tidx + 1
+    tf = tf.at[idx].set(jnp.where(end, acc, tf[idx]))
+    tc = tc.at[idx].set(jnp.where(end, correct, tc[idx]))
+    tch = tch.at[idx].set(jnp.where(end, chosen, tch[idx]))
+    drawn = food_side_draw(rng_key, nidx)
+    take = end & (nidx < ctx.trials)
+    nclip = jnp.clip(nidx, 0, ctx.trials - 1)
+    seq = seq.at[nclip].set(jnp.where(take, drawn, seq[nclip]))
+    side_next = jnp.where(take, drawn, side)
+    reset = lambda st: _trial_reset(st, side_next, ctx, template, spawn_pos, init_facing, elig, any3, west, east)  # noqa: E731
+    nxt = jax.lax.cond(end, reset, lambda st: st, nxt)
+    zero_b = jnp.zeros((), jnp.bool_)
+    tidx2, sit2 = jnp.where(end, nidx, tidx), jnp.where(end, jnp.int32(0), sit + 1)
+    acc2, ch2, co2 = (
+        jnp.where(end, jnp.float32(0.0), acc),
+        jnp.where(end, zero_b, chosen),
+        jnp.where(end, zero_b, correct),
+    )
+    al2, sg2 = alive_sum + alive_now.astype(jnp.float32), sig_sum + sig.astype(jnp.float32)
+    return (nxt, c_s, c_l, tidx2, sit2, side_next, acc2, ch2, co2, tf, tc, tch, seq, al2, sg2), None
+
+
+def _finalize_metrics(final, total):
+    """Return rollout metrics from the scanned final carry."""
+    tf, tc, tch, seq = final[9], final[10], final[11], final[12]
+    return tf.sum(), final[13], final[14] / jnp.float32(total), tc[-1], tch[-1], tc, tf, seq, final[2]
+
+
+def _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
+    """Run all trials for one world under `ctx` and return final metrics."""
+    if int(state.bodies.pos.shape[0]) != 2:
+        raise ValueError("comm rollout needs exactly 2 agents (scout, listener)")
+    spawn_pos, init_facing = state.bodies.pos, state.bodies.facing
+    template = state.bodies  # fresh bodies at spawn: zero inventory, full energy/health
+    carry_s = ctx.brain_scout.initialize_carry(jax.random.split(state.key, 2)[1], None)
+    carry_l = jax.tree.map(lambda x: x[1], state.brain_carry)
+    fruit0 = state.cells.material == ctx.fruit_id
+    elig, any3 = _eligibility(fruit0, west, east)
+    side0 = food0.astype(jnp.int32)
+    zero_b = jnp.zeros((), jnp.bool_)
+    zf, zb = jnp.zeros((ctx.trials,), jnp.float32), jnp.zeros((ctx.trials,), jnp.bool_)
+    seq0 = jnp.zeros((ctx.trials,), jnp.int32).at[0].set(side0)
+    init = (
+        state,
+        carry_s,
+        carry_l,
+        jnp.int32(0),
+        jnp.int32(0),
+        side0,
+        jnp.float32(0.0),
+        zero_b,
+        zero_b,
+        zf,
+        zb,
+        zb,
+        seq0,
+        jnp.zeros((2,), jnp.float32),
+        jnp.zeros((ctx.n_sig,), jnp.float32),
+    )
+    total = ctx.steps_per_trial * ctx.trials
+
+    def scan_body(carry, offset):
+        return _scan_update(
+            carry, offset, ctx, genome_s, genome_l, rng_key, west, east, elig, any3, template, spawn_pos, init_facing
+        )
+
+    final, _ = jax.lax.scan(scan_body, init, jnp.arange(total, dtype=jnp.int32), unroll=1)
+    return _finalize_metrics(final, total)
+
+
 def make_comm_rollout(
     chem: Chemistry,
     brain_scout,
@@ -176,132 +344,21 @@ def make_comm_rollout(
         raise ValueError("rng_keys is required when trials > 1")
     fruit_id, air_id = material_id(chem, "fruit"), material_id(chem, "air")
     n_sig = max(1, int(getattr(cfg.body, "signal_channels", 0) or 0))
-    total = steps_per_trial * trials
     rng_arr = None if rng_keys is None else jnp.asarray(rng_keys)
+    ctx = _CommCtx(
+        chem=chem,
+        brain_scout=brain_scout,
+        brain_listener=brain_listener,
+        cfg=cfg,
+        steps_per_trial=steps_per_trial,
+        trials=trials,
+        n_sig=n_sig,
+        fruit_id=fruit_id,
+        air_id=air_id,
+    )
 
     def one_world(state, genome_s, genome_l, west, east, food0, rng_key):
-        if int(state.bodies.pos.shape[0]) != 2:
-            raise ValueError("comm rollout needs exactly 2 agents (scout, listener)")
-        spawn_pos, init_facing = state.bodies.pos, state.bodies.facing
-        template = state.bodies  # fresh bodies at spawn: zero inventory, full energy/health
-        carry_s = brain_scout.initialize_carry(jax.random.split(state.key, 2)[1], None)
-        carry_l = jax.tree.map(lambda x: x[1], state.brain_carry)
-        fruit0 = state.cells.material == fruit_id
-        xs = jnp.arange(west.shape[0], dtype=jnp.float32)[:, None]
-        zs = jnp.arange(west.shape[1], dtype=jnp.float32)[None, :]
-
-        def cent(mask, vals):
-            return (mask * vals).sum() / jnp.maximum(mask.sum().astype(jnp.float32), 1.0)
-
-        use_x = jnp.abs(cent(west, xs) - cent(east, xs)) >= jnp.abs(cent(west, zs) - cent(east, zs))
-        flipped = jnp.where(use_x, jnp.flip(fruit0, axis=0), jnp.flip(fruit0, axis=2))
-        elig = fruit0 | flipped
-        for _ax in (0, 2):  # scout-axis mirror is grid flip rolled by one; union covers both
-            elig = elig | jnp.roll(flipped, 1, axis=_ax) | jnp.roll(flipped, -1, axis=_ax)
-        any3 = jnp.broadcast_to((west | east)[:, None, :], fruit0.shape)
-
-        def reset_state(st, side_new):
-            chosen3 = jnp.broadcast_to(jnp.where(side_new == 0, west, east)[:, None, :], fruit0.shape)
-            mat = jnp.where((st.cells.material == fruit_id) & any3, jnp.uint8(air_id), st.cells.material)
-            mat = jnp.where(elig & chosen3, jnp.uint8(fruit_id), mat)
-            temp = jnp.where(any3, chem.start_temp[mat].astype(jnp.bfloat16), st.cells.temp)
-            cells = st.cells.replace(
-                material=mat, temp=temp, age=jnp.where(any3, jnp.zeros_like(st.cells.age), st.cells.age)
-            )
-            fresh = template.replace(pos=spawn_pos, facing=init_facing, alive=jnp.ones_like(template.alive))
-            if hasattr(template, "signal"):
-                fresh = fresh.replace(signal=jnp.zeros_like(template.signal))
-            return st.replace(cells=cells, bodies=fresh.replace(grounded=compute_grounded(fresh, cells, chem)))
-
-        def step(st, c_s, c_l, offset):
-            alive = st.bodies.alive
-            spatial, scalar, aim = sense_all(st.cells, st.bodies, chem, cfg.body)
-            obs = BrainObs(spatial, scalar, aim, st.last_reward_delta, jnp.zeros((2,), jnp.bool_))
-            act_s, next_s = brain_scout.apply(genome_s, c_s, jax.tree.map(lambda x: x[0], obs))
-            act_l, next_l = brain_listener.apply(genome_l, c_l, jax.tree.map(lambda x: x[1], obs))
-            width = max(int(act_s.logits.shape[0]), int(act_l.logits.shape[0]))
-            pad = lambda lg: lg if int(lg.shape[0]) >= width else jnp.pad(lg, (0, width - int(lg.shape[0])))  # noqa: E731
-            logits = jnp.where(alive[:, None], jnp.stack([pad(act_s.logits), pad(act_l.logits)]), 0.0)
-            next_s = jax.tree.map(lambda n_, o: jnp.where(alive[0], n_, o), next_s, c_s)
-            next_l = jax.tree.map(lambda n_, o: jnp.where(alive[1], n_, o), next_l, c_l)
-            next_key, act_key, phys_key = jax.random.split(st.key, 3)
-            e_b, h_b = st.bodies.energy, st.bodies.health
-            cells1, bodies1, expected = apply_actions(st.cells, st.bodies, logits, chem, cfg.body, act_key)
-            food = jnp.where(bodies1.health < h_b, 0.0, jnp.maximum(bodies1.energy - e_b + expected, jnp.float32(0.0)))
-            rates = DEFAULT_PASS_RATES if cfg.use_pass_rates else None
-            cells2 = run_ticks(
-                cells1, chem, phys_key, st.tick, cfg.physics_ticks, rates=rates, rate_tick=offset * cfg.physics_ticks
-            )
-            bodies2, crush = resolve_burial(bodies1, cells2, chem, cfg.body)
-            bodies3, reward = apply_body_effects(bodies2, cells2, chem, cfg.body, e_b, h_b, expected, crush)
-            new_state = WorldState(
-                cells=cells2,
-                bodies=bodies3,
-                brain_carry=st.brain_carry,
-                last_reward_delta=reward,
-                tick=st.tick + jnp.asarray(cfg.physics_ticks, jnp.int32),
-                step=st.step + jnp.asarray(1, jnp.int32),
-                key=next_key,
-            )
-            return new_state, next_s, next_l, food.astype(jnp.float32), bodies3.alive
-
-        def scan_body(carry, offset):
-            cur, c_s, c_l, tidx, sit, side, acc, chosen, correct, tf, tc, tch, seq, alive_sum, sig_sum = carry
-            nxt, c_s, c_l, food, alive_now = step(cur, c_s, c_l, offset)
-            sig = nxt.bodies.signal[0, :n_sig] if hasattr(nxt.bodies, "signal") else jnp.zeros((n_sig,), jnp.float32)
-            acc = acc + food[1]
-            pos = nxt.bodies.pos[1]
-            in_w = west[jnp.clip(pos[0], 0, west.shape[0] - 1), jnp.clip(pos[2], 0, west.shape[1] - 1)]
-            in_e = east[jnp.clip(pos[0], 0, west.shape[0] - 1), jnp.clip(pos[2], 0, west.shape[1] - 1)]
-            entered = in_w | in_e
-            entered_correct = (in_w & (side == 0)) | (in_e & (side == 1))
-            first_entry = entered & ~chosen
-            chosen, correct = chosen | entered, correct | (first_entry & entered_correct)
-            end = ((acc >= 1.0) | (sit >= steps_per_trial - 1)) & (tidx < trials)
-            idx, nidx = jnp.clip(tidx, 0, trials - 1), tidx + 1
-            tf = tf.at[idx].set(jnp.where(end, acc, tf[idx]))
-            tc = tc.at[idx].set(jnp.where(end, correct, tc[idx]))
-            tch = tch.at[idx].set(jnp.where(end, chosen, tch[idx]))
-            drawn = food_side_draw(rng_key, nidx)
-            take = end & (nidx < trials)
-            nclip = jnp.clip(nidx, 0, trials - 1)
-            seq = seq.at[nclip].set(jnp.where(take, drawn, seq[nclip]))
-            side_next = jnp.where(take, drawn, side)
-            nxt = jax.lax.cond(end, lambda st: reset_state(st, side_next), lambda st: st, nxt)
-            zero_b = jnp.zeros((), jnp.bool_)
-            tidx2, sit2 = jnp.where(end, nidx, tidx), jnp.where(end, jnp.int32(0), sit + 1)
-            acc2, ch2, co2 = (
-                jnp.where(end, jnp.float32(0.0), acc),
-                jnp.where(end, zero_b, chosen),
-                jnp.where(end, zero_b, correct),
-            )
-            al2, sg2 = alive_sum + alive_now.astype(jnp.float32), sig_sum + sig.astype(jnp.float32)
-            return (nxt, c_s, c_l, tidx2, sit2, side_next, acc2, ch2, co2, tf, tc, tch, seq, al2, sg2), None
-
-        side0 = food0.astype(jnp.int32)
-        zero_b = jnp.zeros((), jnp.bool_)
-        zf, zb = jnp.zeros((trials,), jnp.float32), jnp.zeros((trials,), jnp.bool_)
-        seq0 = jnp.zeros((trials,), jnp.int32).at[0].set(side0)
-        init = (
-            state,
-            carry_s,
-            carry_l,
-            jnp.int32(0),
-            jnp.int32(0),
-            side0,
-            jnp.float32(0.0),
-            zero_b,
-            zero_b,
-            zf,
-            zb,
-            zb,
-            seq0,
-            jnp.zeros((2,), jnp.float32),
-            jnp.zeros((n_sig,), jnp.float32),
-        )
-        final, _ = jax.lax.scan(scan_body, init, jnp.arange(total, dtype=jnp.int32), unroll=1)
-        tf, tc, tch, seq = final[9], final[10], final[11], final[12]
-        return tf.sum(), final[13], final[14] / jnp.float32(total), tc[-1], tch[-1], tc, tf, seq, final[2]
+        return _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx)
 
     @jax.jit
     def run(states, scout_genomes, listener_genomes, west_masks, east_masks, food_sides):

@@ -24,6 +24,8 @@ temperature, as in `initial_cells`.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -49,19 +51,64 @@ def _pick(rng: np.random.Generator, candidates: list[tuple[int, int]], count: in
     return [candidates[int(i)] for i in order[:count]]
 
 
+@dataclass
+class _Terrain:
+    """Mutable terrain state threaded through the placement helpers."""
+
+    size_x: int
+    size_y: int
+    size_z: int
+    ids: dict
+    material: np.ndarray
+    burn: np.ndarray
+    top: np.ndarray
+    pond_mask: np.ndarray
+    pond_top: np.ndarray
+    occupied: set = field(default_factory=set)
+
+    def interior(self, x: int, y: int, z: int) -> bool:
+        return 1 <= x < self.size_x - 1 and 1 <= y < self.size_y - 1 and 1 <= z < self.size_z - 1
+
+    def surface_y(self, x: int, z: int) -> int:
+        return int(self.top[x, z]) + 1
+
+    def land_columns(self) -> list[tuple[int, int]]:
+        return [(x, z) for x in range(1, self.size_x - 1) for z in range(1, self.size_z - 1)]
+
+    def pond_distance(self, x: int, z: int) -> int:
+        if not self.pond_mask.any():
+            return 99
+        pond_xs, pond_zs = np.nonzero(self.pond_mask)
+        return int(np.max(np.maximum(np.abs(pond_xs - x), np.abs(pond_zs - z)).min(), 0))
+
+    def bank_columns(self, max_dist: int) -> list[tuple[int, int]]:
+        return [
+            (x, z)
+            for x, z in self.land_columns()
+            if not self.pond_mask[x, z] and (x, z) not in self.occupied and self.pond_distance(x, z) <= max_dist
+        ]
+
+    def interior_cols(self) -> int:
+        return max(1, (self.size_x - 2) * (self.size_z - 2))
+
+
+def _pond_center(rng: np.random.Generator, radius: int, size: int) -> int:
+    """Draw one pond center coordinate, relaxing the edge margin on tiny grids."""
+    lo, hi = radius + 2, size - 2 - radius
+    if hi <= lo:
+        lo, hi = max(1, radius), size - radius
+    return int(rng.integers(lo, hi))
+
+
 def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     """Build one seeded ecosystem world on `grid` from `chem`.
 
-    Features: heightfield soil with rock outcrops and clay pond-bank
-    pockets, a carved pond with open air above, a sand dune, plant
-    columns with seed and fruit near the pond, a wood cluster near
-    the pond, and a fire pocket next to the wood (with a solid wood cell
-    directly above each fire cell when interior, and a plant column
-    within two cells of the wood cluster when available) with oil on the
-    pond surface nearby. Placement degrades gracefully on small
-    grids and never overwrites the shell or a cell above water.
+    Heightfield soil, a carved pond, clay and rock, a sand dune, a
+    wood cluster with a fire pocket and oil near the pond, and plant
+    columns with seed and fruit nearby. Degrades on small grids and
+    never overwrites the shell or a cell above water. The placement
+    helpers draw from one `rng` in a fixed sequence (R5 golden test).
     """
-    size_x, size_y, size_z = grid.size_x, grid.size_y, grid.size_z
     rng = np.random.default_rng(int(seed))
     ids = {
         name: material_id(chem, name)
@@ -69,242 +116,240 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     }
     base = initial_cells(grid, chem)
     material = np.asarray(base.material, dtype=np.uint8).copy()
-    burn = np.zeros(material.shape, dtype=np.uint8)
-
-    def interior(x: int, y: int, z: int) -> bool:
-        return 1 <= x < size_x - 1 and 1 <= y < size_y - 1 and 1 <= z < size_z - 1
-
-    # Low-frequency heightfield: a seeded 3 by 3 coarse map of floor
-    # heights. The floor top is at least y=3 where the grid allows it,
-    # so the soil under the bank stays three cells thick.
-    top_hi = max(1, size_y - 4)
+    t = _Terrain(
+        size_x=grid.size_x,
+        size_y=grid.size_y,
+        size_z=grid.size_z,
+        ids=ids,
+        material=material,
+        burn=np.zeros(material.shape, dtype=np.uint8),
+        top=np.zeros((grid.size_x, grid.size_z), dtype=np.int64),
+        pond_mask=np.zeros((grid.size_x, grid.size_z), dtype=bool),
+        pond_top=np.zeros((grid.size_x, grid.size_z), dtype=np.int64),
+    )
+    top_hi = max(1, grid.size_y - 4)
     top_lo = min(3, top_hi)
     coarse = rng.integers(top_lo, top_hi + 1, size=(3, 3))
-    top = np.zeros((size_x, size_z), dtype=np.int64)
-    for x in range(1, size_x - 1):
-        for z in range(1, size_z - 1):
-            top[x, z] = coarse[min(2, x * 3 // size_x), min(2, z * 3 // size_z)]
-            material[x, 1 : int(top[x, z]) + 1, z] = ids["soil"]
+    for x in range(1, grid.size_x - 1):
+        for z in range(1, grid.size_z - 1):
+            t.top[x, z] = coarse[min(2, x * 3 // grid.size_x), min(2, z * 3 // grid.size_z)]
+            t.material[x, 1 : int(t.top[x, z]) + 1, z] = ids["soil"]
+    _carve_pond(t, rng)
+    outcrop_spots = _place_clay_rock(t, rng)
+    _place_sand_dune(t, rng, outcrop_spots)
+    wood_set = _place_wood_cluster(t, rng)
+    _place_fire_pocket(t, rng, chem, wood_set)
+    _place_vegetation(t, rng, wood_set)
+    temp = chem.start_temp[jnp.asarray(t.material, jnp.uint8)].astype(jnp.bfloat16)
+    return base.replace(material=jnp.asarray(t.material, jnp.uint8), temp=temp, burn=jnp.asarray(t.burn, jnp.uint8))
 
-    def surface_y(x: int, z: int) -> int:
-        return int(top[x, z]) + 1
 
-    def land_columns() -> list[tuple[int, int]]:
-        return [(x, z) for x in range(1, size_x - 1) for z in range(1, size_z - 1)]
-
-    # Carved pond. The center and radii stay at least two cells from
-    # the interior edge, so the pond never reaches the x=1 column and
-    # the bank keeps its full soil thickness.
-    pond_mask = np.zeros((size_x, size_z), dtype=bool)
-    pond_top = np.zeros((size_x, size_z), dtype=np.int64)
-    radius_x = int(rng.integers(max(1, size_x // 6), max(2, size_x // 4) + 1))
-    radius_z = int(rng.integers(max(1, size_z // 6), max(2, size_z // 4) + 1))
-    radius_x = max(1, min(radius_x, max(1, (size_x - 5) // 2)))
-    radius_z = max(1, min(radius_z, max(1, (size_z - 5) // 2)))
-
-    def _center(radius: int, size: int) -> int:
-        lo, hi = radius + 2, size - 2 - radius
-        if hi <= lo:  # tiny grid: relax the two-cell edge margin
-            lo, hi = max(1, radius), size - radius
-        return int(rng.integers(lo, hi))
-
-    center_x = _center(radius_x, size_x)
-    center_z = _center(radius_z, size_z)
+def _carve_pond(t: _Terrain, rng: np.random.Generator) -> None:
+    """Carve the pond; center and radii stay two cells from the interior edge."""
+    radius_x = int(rng.integers(max(1, t.size_x // 6), max(2, t.size_x // 4) + 1))
+    radius_z = int(rng.integers(max(1, t.size_z // 6), max(2, t.size_z // 4) + 1))
+    radius_x = max(1, min(radius_x, max(1, (t.size_x - 5) // 2)))
+    radius_z = max(1, min(radius_z, max(1, (t.size_z - 5) // 2)))
+    center_x = _pond_center(rng, radius_x, t.size_x)
+    center_z = _pond_center(rng, radius_z, t.size_z)
     pond_depth = int(rng.integers(2, 4))
-    for x in range(1, size_x - 1):
-        for z in range(1, size_z - 1):
+    for x in range(1, t.size_x - 1):
+        for z in range(1, t.size_z - 1):
             if ((x - center_x) / radius_x) ** 2 + ((z - center_z) / radius_z) ** 2 <= 1.0:
-                pond_mask[x, z] = True
-    for x, z in land_columns():
-        if not pond_mask[x, z]:
+                t.pond_mask[x, z] = True
+    for x, z in t.land_columns():
+        if not t.pond_mask[x, z]:
             continue
-        water_top = int(top[x, z]) - 1
+        water_top = int(t.top[x, z]) - 1
         if water_top < 1:
-            pond_mask[x, z] = False
+            t.pond_mask[x, z] = False
             continue
-        pond_top[x, z] = water_top
+        t.pond_top[x, z] = water_top
         water_bot = max(1, water_top - pond_depth + 1)
         if water_bot > 1 and rng.random() < 0.5:
-            material[x, water_bot - 1, z] = ids["rock"] if rng.random() < 0.5 else ids["clay"]
-        material[x, water_bot : water_top + 1, z] = ids["water"]
-        material[x, water_top + 1 : size_y - 1, z] = ids["air"]
+            t.material[x, water_bot - 1, z] = t.ids["rock"] if rng.random() < 0.5 else t.ids["clay"]
+        t.material[x, water_bot : water_top + 1, z] = t.ids["water"]
+        t.material[x, water_top + 1 : t.size_y - 1, z] = t.ids["air"]
 
-    def pond_distance(x: int, z: int) -> int:
-        if not pond_mask.any():
-            return 99
-        pond_xs, pond_zs = np.nonzero(pond_mask)
-        return int(np.max(np.maximum(np.abs(pond_xs - x), np.abs(pond_zs - z)).min(), 0))
 
-    # Clay pockets along the pond bank, and rock outcrops set back
-    # from the interior edge so the x=1 and z=1 columns keep soil.
-    for x, z in land_columns():
-        if pond_mask[x, z] or pond_distance(x, z) != 1:
+def _place_clay_rock(t: _Terrain, rng: np.random.Generator) -> list[tuple[int, int]]:
+    """Place clay bank pockets and rock outcrops; return the outcrop spots."""
+    for x, z in t.land_columns():
+        if t.pond_mask[x, z] or t.pond_distance(x, z) != 1:
             continue
         if rng.random() < 0.5:
-            material[x, int(top[x, z]), z] = ids["clay"]
+            t.material[x, int(t.top[x, z]), z] = t.ids["clay"]
     outcrop_spots = [
-        (x, z) for x, z in land_columns() if 2 <= x <= size_x - 3 and 2 <= z <= size_z - 3 and not pond_mask[x, z]
+        (x, z)
+        for x, z in t.land_columns()
+        if 2 <= x <= t.size_x - 3 and 2 <= z <= t.size_z - 3 and not t.pond_mask[x, z]
     ]
     for x, z in _pick(rng, outcrop_spots, max(1, len(outcrop_spots) // 12)):
-        material[x, int(top[x, z]), z] = ids["rock"]
+        t.material[x, int(t.top[x, z]), z] = t.ids["rock"]
+    return outcrop_spots
 
-    occupied: set[tuple[int, int]] = set()
 
-    # Sand dune: a small mound on a land column away from the pond,
-    # sitting on the soil so gravity settling shows at once.
-    dune_spots = [(x, z) for x, z in outcrop_spots if pond_distance(x, z) >= 2]
+def _place_sand_dune(t: _Terrain, rng: np.random.Generator, outcrop_spots: list[tuple[int, int]]) -> None:
+    """Place a small sand mound on a land column away from the pond."""
+    dune_spots = [(x, z) for x, z in outcrop_spots if t.pond_distance(x, z) >= 2]
     for x, z in _pick(rng, dune_spots, 1):
-        occupied.add((x, z))
+        t.occupied.add((x, z))
         for dx, dz in ((0, 0), (1, 0), (0, 1)):
             nx, nz = x + dx, z + dz
-            y = surface_y(nx, nz) if interior(nx, surface_y(nx, nz), nz) and not pond_mask[nx, nz] else -1
+            y = t.surface_y(nx, nz) if t.interior(nx, t.surface_y(nx, nz), nz) and not t.pond_mask[nx, nz] else -1
             if y > 0:
-                material[nx, y, nz] = ids["sand"]
-                occupied.add((nx, nz))
-        if interior(x, surface_y(x, z) + 1, z):
-            material[x, surface_y(x, z) + 1, z] = ids["sand"]
+                t.material[nx, y, nz] = t.ids["sand"]
+                t.occupied.add((nx, nz))
+        if t.interior(x, t.surface_y(x, z) + 1, z):
+            t.material[x, t.surface_y(x, z) + 1, z] = t.ids["sand"]
 
-    interior_cols = max(1, (size_x - 2) * (size_z - 2))
 
-    # Wood cluster near the pond bank, on the surface.
-    def bank_columns(max_dist: int) -> list[tuple[int, int]]:
-        return [
-            (x, z)
-            for x, z in land_columns()
-            if not pond_mask[x, z] and (x, z) not in occupied and pond_distance(x, z) <= max_dist
-        ]
-
-    wood_count = int(np.clip(round(interior_cols * 0.014), 2, 12))
+def _place_wood_cluster(t: _Terrain, rng: np.random.Generator) -> set[tuple[int, int]]:
+    """Place the wood cluster near the pond bank, on the surface."""
+    wood_count = int(np.clip(round(t.interior_cols() * 0.014), 2, 12))
     wood_cells: list[tuple[int, int]] = []
     for max_dist in (2, 3, 99):
-        wood_cells = _pick(rng, bank_columns(max_dist), wood_count)
+        wood_cells = _pick(rng, t.bank_columns(max_dist), wood_count)
         if wood_cells:
             break
     wood_set = set(wood_cells)
     for index, (x, z) in enumerate(wood_cells):
-        y = surface_y(x, z)
-        if not interior(x, y, z):
+        y = t.surface_y(x, z)
+        if not t.interior(x, y, z):
             continue
-        material[x, y, z] = ids["wood"]
-        occupied.add((x, z))
-        if index % 3 == 2 and interior(x, y + 1, z):
-            material[x, y + 1, z] = ids["wood"]
+        t.material[x, y, z] = t.ids["wood"]
+        t.occupied.add((x, z))
+        if index % 3 == 2 and t.interior(x, y + 1, z):
+            t.material[x, y + 1, z] = t.ids["wood"]
+    return wood_set
 
-    # Fire pocket next to the wood and near the pond, with oil on
-    # the adjacent pond surface. Fire gets its catalog burn ticks.
-    fire_spots: list[tuple[int, int]] = []
-    for x, z in land_columns():
-        if pond_mask[x, z] or (x, z) in occupied:
+
+def _near_any(x: int, z: int, targets: set[tuple[int, int]]) -> bool:
+    """Return whether a 4-neighbor of `(x, z)` is in `targets`."""
+    return any((x + dx, z + dz) in targets for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+
+
+def _fire_spots(t: _Terrain, wood_set: set[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Return fire spots near wood and pond, preferring grounded neighbors."""
+    spots: list[tuple[int, int]] = []
+    for x, z in t.land_columns():
+        if t.pond_mask[x, z] or (x, z) in t.occupied:
             continue
-        near_wood = any((x + dx, z + dz) in wood_set for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-        if near_wood and pond_distance(x, z) <= 2 and interior(x, surface_y(x, z), z):
-            fire_spots.append((x, z))
-    if not fire_spots:
-        fire_spots = [
+        if _near_any(x, z, wood_set) and t.pond_distance(x, z) <= 2 and t.interior(x, t.surface_y(x, z), z):
+            spots.append((x, z))
+    if not spots:
+        spots = [
             (x, z)
-            for x, z in land_columns()
-            if not pond_mask[x, z]
-            and (x, z) not in occupied
-            and any((x + dx, z + dz) in wood_set for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-            and interior(x, surface_y(x, z), z)
+            for x, z in t.land_columns()
+            if not t.pond_mask[x, z]
+            and (x, z) not in t.occupied
+            and _near_any(x, z, wood_set)
+            and t.interior(x, t.surface_y(x, z), z)
         ]
-    # Prefer fire spots with a same-height wood neighbor to ground the
-    # overhang post (brief 181); fall back to all spots when none qualify.
-    grounded_spots = [
+    grounded = [
         (x, z)
-        for x, z in fire_spots
+        for x, z in spots
         if any(
-            (x + dx, z + dz) in wood_set and surface_y(x + dx, z + dz) == surface_y(x, z)
+            (x + dx, z + dz) in wood_set and t.surface_y(x + dx, z + dz) == t.surface_y(x, z)
             for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
         )
     ]
-    if grounded_spots:
-        fire_spots = grounded_spots
-    fire_cells = _pick(rng, fire_spots, 2 if interior_cols >= 200 else 1)
-    fire_burn = min(int(np.asarray(chem.burn_ticks)[ids["fire"]]), 255)
+    return grounded or spots
+
+
+def _place_fire_pocket(t: _Terrain, rng: np.random.Generator, chem: Chemistry, wood_set: set) -> None:
+    """Place fire next to the wood, ground its overhang, then oil the pond."""
+    fire_cells = _pick(rng, _fire_spots(t, wood_set), 2 if t.interior_cols() >= 200 else 1)
+    fire_burn = min(int(np.asarray(chem.burn_ticks)[t.ids["fire"]]), 255)
     cluster_set = set(wood_set)
     for x, z in fire_cells:
-        y = surface_y(x, z)
-        material[x, y, z] = ids["fire"]
-        burn[x, y, z] = fire_burn
-        occupied.add((x, z))
-        if interior(x, y + 1, z):
-            material[x, y + 1, z] = ids["wood"]
+        y = t.surface_y(x, z)
+        t.material[x, y, z] = t.ids["fire"]
+        t.burn[x, y, z] = fire_burn
+        t.occupied.add((x, z))
+        if t.interior(x, y + 1, z):
+            t.material[x, y + 1, z] = t.ids["wood"]
             wood_set.add((x, z))
-            # Ground the overhang on a post atop one adjacent cluster column
-            # at the same surface height, so the support pass keeps it.
             posts = [
                 (x + dx, z + dz)
                 for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
                 if (x + dx, z + dz) in cluster_set
-                and surface_y(x + dx, z + dz) == y
-                and interior(x + dx, y + 1, z + dz)
-                and material[x + dx, y + 1, z + dz] == ids["air"]
+                and t.surface_y(x + dx, z + dz) == y
+                and t.interior(x + dx, y + 1, z + dz)
+                and t.material[x + dx, y + 1, z + dz] == t.ids["air"]
             ]
             if posts:
                 wx, wz = posts[0]
-                material[wx, y + 1, wz] = ids["wood"]
+                t.material[wx, y + 1, wz] = t.ids["wood"]
+    _place_oil(t, rng, fire_cells)
+
+
+def _place_oil(t: _Terrain, rng: np.random.Generator, fire_cells: list[tuple[int, int]]) -> None:
+    """Place oil on the pond surface adjacent to fire, else nearest pond cell."""
     oil_placed = 0
     for x, z in fire_cells:
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             nx, nz = x + dx, z + dz
-            if 0 <= nx < size_x and 0 <= nz < size_z and pond_mask[nx, nz] and pond_top[nx, nz] >= 1:
-                material[nx, int(pond_top[nx, nz]), nz] = ids["oil"]
+            if 0 <= nx < t.size_x and 0 <= nz < t.size_z and t.pond_mask[nx, nz] and t.pond_top[nx, nz] >= 1:
+                t.material[nx, int(t.pond_top[nx, nz]), nz] = t.ids["oil"]
                 oil_placed += 1
                 break
-    if oil_placed == 0 and fire_cells and pond_mask.any():
+    if oil_placed == 0 and fire_cells and t.pond_mask.any():
         fx, fz = fire_cells[0]
-        pond_cols = [(int(x), int(z)) for x, z in zip(*np.nonzero(pond_mask), strict=True)]
+        pond_cols = [(int(x), int(z)) for x, z in zip(*np.nonzero(t.pond_mask), strict=True)]
         nearest = min(max(abs(x - fx), abs(z - fz)) for x, z in pond_cols)
         choices = [(x, z) for x, z in pond_cols if max(abs(x - fx), abs(z - fz)) == nearest]
         nx, nz = choices[int(rng.integers(0, len(choices)))]
-        if pond_top[nx, nz] >= 1:
-            material[nx, int(pond_top[nx, nz]), nz] = ids["oil"]
+        if t.pond_top[nx, nz] >= 1:
+            t.material[nx, int(t.pond_top[nx, nz]), nz] = t.ids["oil"]
 
-    # Vegetation near the pond: plant columns, then seed and fruit
-    # scattered on the soil surface nearby. On the default grid
-    # this holds well over 15 edible cells for Gate 3 recovery.
-    plant_count = int(np.clip(round(interior_cols * 0.018), 2, 16))
+
+def _near_target(x: int, z: int, targets: set[tuple[int, int]]) -> bool:
+    """Return whether any target lies within Chebyshev distance two."""
+    return any(max(abs(x - tx), abs(z - tz)) <= 2 for tx, tz in targets)
+
+
+def _scatter_spots(t: _Terrain) -> list[tuple[int, int]]:
+    """Return unoccupied land columns near the pond with an interior surface."""
+    return [
+        (x, z)
+        for x, z in t.land_columns()
+        if not t.pond_mask[x, z]
+        and (x, z) not in t.occupied
+        and t.pond_distance(x, z) <= 5
+        and t.interior(x, t.surface_y(x, z), z)
+    ]
+
+
+def _place_vegetation(t: _Terrain, rng: np.random.Generator, wood_set: set) -> None:
+    """Place plant columns near the pond, then scatter seed and fruit nearby."""
+    plant_count = int(np.clip(round(t.interior_cols() * 0.018), 2, 16))
     plant_spots: list[tuple[int, int]] = []
     for max_dist in (3, 5, 99):
-        plant_spots = _pick(rng, bank_columns(max_dist), plant_count)
+        plant_spots = _pick(rng, t.bank_columns(max_dist), plant_count)
         if plant_spots:
             break
-    if wood_set and not any(max(abs(x - wx), abs(z - wz)) <= 2 for x, z in plant_spots for wx, wz in wood_set):
+    if wood_set and not any(_near_target(x, z, wood_set) for x, z in plant_spots):
         near_wood = [
-            (x, z)
-            for x, z in bank_columns(99)
-            if (x, z) not in plant_spots and any(max(abs(x - wx), abs(z - wz)) <= 2 for wx, wz in wood_set)
+            (x, z) for x, z in t.bank_columns(99) if (x, z) not in plant_spots and _near_target(x, z, wood_set)
         ]
         plant_spots = plant_spots + _pick(rng, near_wood, 1)
-    plant_set = set(plant_spots)
     for x, z in plant_spots:
         height = int(rng.integers(1, 4))
-        for y in range(surface_y(x, z), surface_y(x, z) + height):
-            if interior(x, y, z):
-                material[x, y, z] = ids["plant"]
-        occupied.add((x, z))
-    scatter_spots = [
-        (x, z)
-        for x, z in land_columns()
-        if not pond_mask[x, z]
-        and (x, z) not in occupied
-        and pond_distance(x, z) <= 5
-        and interior(x, surface_y(x, z), z)
-    ]
+        for y in range(t.surface_y(x, z), t.surface_y(x, z) + height):
+            if t.interior(x, y, z):
+                t.material[x, y, z] = t.ids["plant"]
+        t.occupied.add((x, z))
+    scatter_spots = _scatter_spots(t)
     for x, z in _pick(rng, scatter_spots, max(2, plant_count // 2)):
-        material[x, surface_y(x, z), z] = ids["seed"]
-        occupied.add((x, z))
+        t.material[x, t.surface_y(x, z), z] = t.ids["seed"]
+        t.occupied.add((x, z))
     fruit_done = 0
     for x, z in _pick(rng, scatter_spots, plant_count):
-        if (x, z) in occupied:
+        if (x, z) in t.occupied:
             continue
-        material[x, surface_y(x, z), z] = ids["fruit"]
-        occupied.add((x, z))
+        t.material[x, t.surface_y(x, z), z] = t.ids["fruit"]
+        t.occupied.add((x, z))
         fruit_done += 1
         if fruit_done >= max(1, plant_count // 3):
             break
-    _ = plant_set, wood_set
-
-    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-    return base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp, burn=jnp.asarray(burn, jnp.uint8))

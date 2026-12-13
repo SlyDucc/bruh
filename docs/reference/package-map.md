@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 166 files in 12 folders.
+This file lists 176 files in 14 folders.
 
 ## Summary
 
@@ -26,13 +26,15 @@ This file lists 166 files in 12 folders.
 | `scripts` | 9 |
 | `src/evolutionary_neural_networks` | 1 |
 | `src/evolutionary_neural_networks/brains` | 6 |
-| `src/evolutionary_neural_networks/matter` | 14 |
+| `src/evolutionary_neural_networks/matter` | 13 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
+| `src/evolutionary_neural_networks/matter/sandbox` | 5 |
 | `src/evolutionary_neural_networks/matter/scripted` | 5 |
 | `src/evolutionary_neural_networks/scenarios` | 12 |
-| `src/evolutionary_neural_networks/viewer` | 9 |
-| `src/evolutionary_neural_networks/web/matter` | 17 |
-| `tests/python` | 35 |
+| `src/evolutionary_neural_networks/viewer` | 5 |
+| `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
+| `src/evolutionary_neural_networks/web/matter` | 19 |
+| `tests/python` | 36 |
 | `tests/python/matter` | 34 |
 
 ## `experiments`
@@ -97,7 +99,6 @@ This file lists 166 files in 12 folders.
 | `chemistry.py` | Chemistry compiler: catalog records to JAX arrays (ADR 0012, section 2). |
 | `health.py` | Pure health metrics and cycle detectors for the material world (ADR 0012, section 11). |
 | `render.py` | Viewer payload encoding for the material world (ADR 0012, layer 7). |
-| `sandbox.py` | Headless physics sandbox core: edits, ray picking, inspection, scenes. |
 | `schema.py` | Catalog schema for the material world (ADR 0012, section 2). |
 | `schema_base.py` | Shared constants and field helpers for the catalog schema (ADR 0012). |
 | `schema_reactions.py` | Reaction and emit records for the material catalog (ADR 0012, section 2). |
@@ -118,6 +119,16 @@ This file lists 166 files in 12 folders.
 | `move.py` | Move pass: gravity and flow by exchange inside 2x2x2 blocks (ADR 0012). |
 | `react.py` | React pass: contact reactions inside 2x2x2 blocks (ADR 0012, sections 3 and 7). |
 | `support.py` | Support pass: unsupported solids break or fall (ADR 0012, section 3). |
+
+## `src/evolutionary_neural_networks/matter/sandbox`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Headless physics sandbox core: edits, ray picking, inspection, scenes. |
+| `edits.py` | Headless sandbox edits: the single pure edit gate over painted cells. |
+| `inspect.py` | Headless sandbox inspection: cell reports, vision masks, action decode. |
+| `ray.py` | Headless sandbox ray picking: the exact 3D DDA voxel picker. |
+| `scene.py` | Headless sandbox scenes: the bit-exact `.npz` save and load pair. |
 
 ## `src/evolutionary_neural_networks/matter/scripted`
 
@@ -154,11 +165,19 @@ This file lists 166 files in 12 folders.
 | `device.py` | Choose the JAX device for the viewer and configure its compile cache. |
 | `matter.py` | Serve a material world in the viewer: Python -m evolutionary_neural_networks.viewer.matter --port 8080. |
 | `matter_sim.py` | Runs a material world for the viewer (ADR 0012, build step 3b). |
-| `sandbox_presets.py` | Sandbox preset scenes, starter cycles, and the scripted agent registry. |
-| `sandbox_runner.py` | Runs sandbox physics ticks and agent steps for the simulation. |
-| `sandbox_sim.py` | Runs a material sandbox world for the viewer (brief 230, slice 3). |
-| `sandbox_state.py` | Holds sandbox status, info, compile telemetry, and warmup for the simulation. |
 | `server.py` | HTTP server for the viewer: the page, JSON endpoints, and a control endpoint. |
+
+## `src/evolutionary_neural_networks/viewer/sandbox`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Live material sandbox simulation modules for the viewer. |
+| `controls.py` | Applies viewer control commands to the sandbox simulation. |
+| `presets.py` | Sandbox preset scenes, starter cycles, and the scripted agent registry. |
+| `publish.py` | Publishes sandbox snapshots and runs the simulation thread loop. |
+| `runner.py` | Runs sandbox physics ticks and agent steps for the simulation. |
+| `sim.py` | Runs a material sandbox world for the viewer (brief 230, slice 3). |
+| `state.py` | Holds sandbox status, info, reads, compile telemetry, and warmup for the simulation. |
 
 ## `src/evolutionary_neural_networks/web/matter`
 
@@ -180,7 +199,9 @@ This file lists 166 files in 12 folders.
 | `sandbox_live.js` | Live pending-edit preview wiring. |
 | `sandbox_live_preview.js` | Packs queued sandbox edits into ghost instances for the live preview. |
 | `sandbox_ui.js` | Sandbox dock UI, built with createElement/textContent only. |
+| `sandbox_ui_cards.js` | Sandbox dock cards: tool, plane, material, visibility, simulation, inspector, and help builders shared by sandbox_ui.js through one state object. |
 | `view3d.js` | WebGL2 instanced voxel renderer. |
+| `view3d_gl.js` | WebGL2 program and buffer setup for view3d: shader compile and link, static cube buffers, and the dynamic instanced buffers. |
 
 ## `tests/python`
 
@@ -197,6 +218,7 @@ This file lists 166 files in 12 folders.
 | `test_comm_stage.py` | Contract tests for communication stage C1 (brief 216, mail 218 amendments). |
 | `test_comm_world.py` | Communication-stage world tests for visibility asymmetry and glass digging. |
 | `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
+| `test_ecosystem_golden.py` | Golden test for `build_ecosystem_cells` (R5, brief 412 §3, mail 413 item 1). |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
 | `test_growing_brain.py` | Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015, slice R3). |
 | `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
