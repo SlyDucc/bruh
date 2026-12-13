@@ -19,7 +19,7 @@ from evolutionary_neural_networks.world.setup import build_world  # noqa: E402
 def _run(shares, steps=60):
     from evolutionary_neural_networks.world import stepper
 
-    config = food_world_config(food={"FOOD_SPAWN_PER_STEP": 4, "FOOD_PATCHES": 2}, num_agents=4, map_size=8, seed=0)
+    config = food_world_config(food={"FOOD_SPAWN_PER_STEP": 4}, num_agents=16, map_size=16, seed=0)
     world = build_world(config, food=True, shares=shares)
     ws = stepper.make_init(world)(jax.random.PRNGKey(0))
     return jax.jit(lambda s: jax.lax.fori_loop(0, steps, lambda _, s: world.step(s, None)[0], s))(ws)

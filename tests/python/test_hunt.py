@@ -19,7 +19,7 @@ HIT_AT_ZERO = 7.0 * np.exp(-0.1 * 0.08)  # HIT_STRENGTH * exp(-(d + 0.1) * HIT_D
 
 
 def _arena(benchmark: str, num_alive: int | None = None, steps: int = 60) -> Arena:
-    config = food_world_config(num_agents=8, map_size=32)
+    config = food_world_config(num_agents=16, map_size=32)
     return Arena(config, ("hunter",), steps=steps, benchmark=benchmark, num_alive=num_alive)
 
 
@@ -49,68 +49,20 @@ def _stack_on_bot0(ws, offsets: list[float]):
     return ws.replace(agent_states=a.replace(pos_x=x, pos_y=y))
 
 
-_MAX_ROLLOUT_STEPS = 80  # longest rollout in this file; the runner scans this far and masks
-_RUNNERS: dict = {}
-_BOT_JIT: dict = {}
-_STEP_JIT: dict = {}
-
-
-def _arena_key(arena: Arena, k: int):
-    """Fingerprint of the arena config bits that change the compiled step."""
-    c = arena.config
-    return (c.get("PRED_BEHAVIOR"), c.get("HIT_AGENTS"), c.get("PRED_REGEN"), k)
-
-
-def _runner(arena: Arena, k: int):
-    """Return a cached jitted rollout runner; `steps` is a traced argument."""
-    key = _arena_key(arena, k)
-    if key not in _RUNNERS:
-
-        def run(ws, group, steps):
-            def body(ws, i):
-                timer = ws.bot_states.memory[:, 0]
-                food_before = ws.terrain.energy_amt.sum()
-                stepped, _ = arena._step_fast(ws, group)
-                killed = (timer <= 1e-6) & (stepped.bot_states.memory[:, 0] >= 0.99)
-                gain = jnp.where(killed.any(), stepped.terrain.energy_amt.sum() - food_before, 0.0)
-                live = i < steps
-                ws = jax.tree.map(lambda new, old: jnp.where(live, new, old), stepped, ws)
-                out = (
-                    jnp.where(live, killed.sum(), 0),
-                    ws.bot_states.pos_x[0],
-                    ws.bot_states.pos_y[0],
-                    jnp.where(live, gain, 0.0),
-                )
-                return ws, out
-
-            final, (kills, bx, by, gain) = jax.lax.scan(body, ws, jnp.arange(_MAX_ROLLOUT_STEPS))
-            return final, kills, bx, by, gain
-
-        _RUNNERS[key] = jax.jit(run)
-    return _RUNNERS[key]
-
-
-def _bot_jit(arena: Arena):
-    """Return a cached jitted `bot_update` for this arena config."""
-    key = _arena_key(arena, 0)
-    if key not in _BOT_JIT:
-        _BOT_JIT[key] = jax.jit(lambda ws: arena.world.bot_update(ws, {}))
-    return _BOT_JIT[key]
-
-
-def _world_step_jit(arena: Arena):
-    """Return a cached jitted `World.step` for this arena config."""
-    key = _arena_key(arena, 0)
-    if key not in _STEP_JIT:
-        _STEP_JIT[key] = jax.jit(lambda ws: arena.world.step(ws, None))
-    return _STEP_JIT[key]
-
-
 def _rollout(arena: Arena, ws, steps: int):
     """Steps `steps` times on the fast path; returns (final ws, kills, bot-0 positions, terrain food gain at kills)."""
-    assert steps <= _MAX_ROLLOUT_STEPS
-    ws, kills, bx, by, gain = _runner(arena, arena.num_alive)(ws, _group(arena), jnp.int32(steps))
-    return ws, int(kills[:steps].sum()), np.asarray(bx[:steps]), np.asarray(by[:steps]), float(gain[:steps].max())
+    group = _group(arena)
+
+    def body(ws, _):
+        timer = ws.bot_states.memory[:, 0]
+        food_before = ws.terrain.energy_amt.sum()
+        ws, _ = arena._step_fast(ws, group)
+        killed = (timer <= 1e-6) & (ws.bot_states.memory[:, 0] >= 0.99)
+        gain = jnp.where(killed.any(), ws.terrain.energy_amt.sum() - food_before, 0.0)
+        return ws, (killed.sum(), ws.bot_states.pos_x[0], ws.bot_states.pos_y[0], gain)
+
+    ws, (kills, bx, by, gain) = jax.lax.scan(body, ws, None, steps)
+    return ws, int(kills.sum()), np.asarray(bx), np.asarray(by), float(gain.max())
 
 
 def test_pred_behavior_default_is_hunt_and_unknown_values_raise() -> None:
@@ -129,7 +81,7 @@ def test_flee_prey_runs_away_and_never_bites(monkeypatch) -> None:
     ar = _arena("hunt-v1", num_alive=1)
     ws = _stack_on_bot0(_start(ar), [10.0])  # inside the prey's sight (24 px) and a hunter's bite range (12 px)
     d0 = 10.0
-    after = _bot_jit(ar)(ws)
+    after = ar.world.bot_update(ws, {})
     d1 = float(jnp.abs(after.bot_states.pos_x[0] - after.agent_states.pos_x[0]))
     assert d1 == pytest.approx(d0 + float(ar.config["PRED_SPEED"]), abs=1e-3)  # one step straight away
     assert float(after.agent_states.energy[0]) == 1000.0
@@ -138,16 +90,15 @@ def test_flee_prey_runs_away_and_never_bites(monkeypatch) -> None:
     monkeypatch.setitem(BENCHMARKS["hunt-v1"], "PRED_BEHAVIOR", "hunt")
     hunt = _arena("hunt-v1", num_alive=1)
     ws = _stack_on_bot0(_start(hunt), [10.0])
-    assert float(_bot_jit(hunt)(ws).agent_states.energy[0]) < 1000.0
+    assert float(hunt.world.bot_update(ws, {}).agent_states.energy[0]) < 1000.0
 
 
 def test_static_bot_never_moves_or_bites() -> None:
     ar = _arena("nut-v1", num_alive=1)
     ws = _stack_on_bot0(_start(ar), [3.0])
     x0, y0 = np.asarray(ws.bot_states.pos_x), np.asarray(ws.bot_states.pos_y)
-    bot = _bot_jit(ar)
     for _ in range(20):
-        ws = bot(ws)
+        ws = ar.world.bot_update(ws, {})
     np.testing.assert_array_equal(np.asarray(ws.bot_states.pos_x), x0)
     np.testing.assert_array_equal(np.asarray(ws.bot_states.pos_y), y0)
     assert float(ws.agent_states.energy[0]) == 1000.0
@@ -163,23 +114,18 @@ def test_close_range_damage_matches_the_benchmark_arithmetic() -> None:
 
 
 @pytest.mark.parametrize(
-    ("benchmark", "n", "expect_kill"),
-    [
-        ("hunt-v1", 1, False),
-        ("hunt-v1", 2, False),
-        ("hunt-v1", 3, True),
-        ("nut-v1", 1, False),
-        ("nut-v1", 2, True),
-    ],
+    ("benchmark", "kills_with"),
+    [("hunt-v1", {1: False, 2: False, 3: True}), ("nut-v1", {1: False, 2: True})],
 )
-def test_hitters_need_enough_agents_to_kill(monkeypatch, benchmark: str, n: int, expect_kill: bool) -> None:
+def test_hitters_need_enough_agents_to_kill(monkeypatch, benchmark: str, kills_with: dict) -> None:
     monkeypatch.setattr(reference, "HUNTER_MIN_ALLIES", 0)  # hit with no ally in view: tests the physics only
-    ar = _arena(benchmark, num_alive=n)
-    ws = _stack_on_bot0(_start(ar), [1.0 + i for i in range(n)])
-    _, kills, _, _, gain = _rollout(ar, ws, 80)
-    assert (kills > 0) == expect_kill, f"{benchmark} with {n} hitters"
-    if expect_kill:
-        assert gain > 200.0  # the carcass (256) lands on the map, less what the agents eat that step
+    for n, expect_kill in kills_with.items():
+        ar = _arena(benchmark, num_alive=n)
+        ws = _stack_on_bot0(_start(ar), [1.0 + i for i in range(n)])
+        _, kills, _, _, gain = _rollout(ar, ws, 80)
+        assert (kills > 0) == expect_kill, f"{benchmark} with {n} hitters"
+        if expect_kill:
+            assert gain > 200.0  # the carcass (256) lands on the map, less what the agents eat that step
 
 
 def test_static_nut_stays_in_place_while_cracked(monkeypatch) -> None:
@@ -239,7 +185,7 @@ def test_hit_is_capped_by_hit_max() -> None:
 def test_flee_prey_under_an_agent_still_moves() -> None:
     ar = _arena("hunt-v1", num_alive=1)
     ws = _stack_on_bot0(_start(ar), [0.0])  # the agent sits exactly on the prey
-    after = _bot_jit(ar)(ws)
+    after = ar.world.bot_update(ws, {})
     moved = np.hypot(
         float(after.bot_states.pos_x[0] - ws.bot_states.pos_x[0]),
         float(after.bot_states.pos_y[0] - ws.bot_states.pos_y[0]),
@@ -261,9 +207,8 @@ def test_fast_step_matches_world_step_through_a_kill(benchmark: str, n: int, ste
     )
     fast, _, _, _, _ = _rollout(ar, ws0, steps)
     killed = 0
-    step_jit = _world_step_jit(ar)
     for _ in range(steps):
-        slow, metrics = step_jit(slow)
+        slow, metrics = ar.world.step(slow, None)
         killed += int(metrics["pred_kills"])
     assert killed == 1
     for name in ("energy", "pos_x", "pos_y", "memory"):
