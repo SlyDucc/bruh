@@ -113,7 +113,9 @@ def test_draw_shift_schedule_deterministic_balanced_in_range() -> None:
 def test_rollout_flips_valence_at_traced_shift(chem: Chemistry) -> None:
     """Eating fruit pays 60 before the shift and 0 after it, reversed by polarity."""
     chem_a, chem_b = stage2_chems(chem)
-    grid = Config(7, 5, 7)
+    # Smallest even cube keeping spawn (2, 3, 3) and fruit (3..4, 3, 3)
+    # in the interior, off the bedrock shell (cells.Config needs even >= 4).
+    grid = Config(6, 6, 6)
     cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
     base = initial_cells(grid, chem)
     material = np.array(base.material)
@@ -127,8 +129,9 @@ def test_rollout_flips_valence_at_traced_shift(chem: Chemistry) -> None:
     state = init_world(cfg, chem_a, brain, jax.random.PRNGKey(0), spawn_pos=np.asarray([[2, 3, 3]]), cells=cells)
     states = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), state)
     rollout = make_stage2_rollout(chem_a, chem_b, brain, cfg, steps=4)
-    with jax.disable_jit():
-        pre, post, alive = rollout(states, jnp.zeros((2, 1)), jnp.asarray([0, 1]), jnp.asarray([2, 2], jnp.int32))
+    # The rollout is internally jitted: one compile on the tiny grid beats
+    # an eager primitive storm over 4 steps x 2 worlds.
+    pre, post, alive = rollout(states, jnp.zeros((2, 1)), jnp.asarray([0, 1]), jnp.asarray([2, 2], jnp.int32))
     assert float(pre[0, 0]) == pytest.approx(60.0, abs=0.1)
     assert float(post[0, 0]) == pytest.approx(0.0, abs=0.01)
     assert float(pre[1, 0]) == pytest.approx(0.0, abs=0.01)
@@ -147,10 +150,16 @@ def test_init_population_from_genome_keeps_slot_zero_exact() -> None:
         reward_delta=jnp.zeros(()),
         born=jnp.zeros((), jnp.bool_),
     )
-    key = jax.random.PRNGKey(3)
-    with jax.disable_jit():
+
+    # One jitted init+mutate body (both are jit-clean by design) replaces
+    # the eager storm: 246 compiles eager vs a single compile here.
+    @jax.jit
+    def make_population(key):
         genome = brain.init(key, brain.initialize_carry(key, None), obs)
         pop = init_population_from_genome(genome, 3, jax.random.PRNGKey(4), growing_mutator(cfg), 0.05)
+        return genome, pop
+
+    genome, pop = make_population(jax.random.PRNGKey(3))
     pop_leaves = jax.tree_util.tree_leaves_with_path(pop)
     genome_leaves = jax.tree_util.tree_leaves_with_path(genome)
     for (path, leaf), (_path2, slot_zero) in zip(pop_leaves, genome_leaves, strict=True):

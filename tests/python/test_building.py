@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
-from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
 from evolutionary_neural_networks.matter.scripted_build import DamBuilder, _breach_scores, _brick_scores
@@ -21,6 +21,7 @@ SMOKE_GRID = Config(14, 8, 14)
 BRICK = (165 / 255, 80 / 255, 60 / 255)
 ROCK = (0.45, 0.45, 0.45)
 AIR = (170 / 255, 200 / 255, 235 / 255)
+TINY_GRID = Config(4, 4, 4)
 
 
 @pytest.fixture(scope="module")
@@ -112,34 +113,51 @@ def test_build_building_cells_deterministic_and_min_grid(chem: Chemistry) -> Non
         build_building_cells(SMOKE_GRID, chem, seed=1, side=4)
 
 
+def _tiny_dam_states(chem: Chemistry, brain: _NoopBrain):
+    """Return plugged/open 4-cube worlds plus breach and garden masks.
+
+    The breach cell (2, 3, 2) sits on rock at (2, 2, 2) inside the
+    shell, so a brick plug stays put for the one rollout step.
+    """
+    cfg = WorldConfig(grid=TINY_GRID, max_agents=1, physics_ticks=1)
+    breach_mask = np.zeros((4, 4), dtype=bool)
+    breach_mask[2, 2] = True
+    states_list = []
+    for plugged in (True, False):
+        base = initial_cells(TINY_GRID, chem)
+        material = np.array(base.material)
+        material[2, 2, 2] = chem.names.index("rock")
+        material[2, 3, 2] = chem.names.index("brick") if plugged else chem.names.index("air")
+        temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
+        cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+        spawn = np.asarray([[1, 2, 1]], dtype=np.int32)
+        states_list.append(init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells))
+    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
+    garden_mask = np.zeros((4, 4), dtype=bool)
+    return cfg, states, breach_mask, garden_mask
+
+
 def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
     """A brick-plugged breach stands; an open breach does not (noop brain).
 
-    The dam predicate runs on synthetic plugged/open breach cells,
-    then one tiny uncompiled rollout step checks the wiring.
+    The dam predicate runs on the real plugged/open layout, then one
+    jitted rollout step on a shared tiny grid checks the wiring: the
+    eager 14-grid rollout cost 865 compiles, one tiny jit compile
+    exercises the same production predicate and plumbing.
     """
-    cfg = WorldConfig(grid=SMOKE_GRID, max_agents=1, physics_ticks=1)
     brain = _NoopBrain()
-    states_list = []
-    breach_mask = garden_mask = None
     for plugged in (True, False):
-        cells, spawn, meta = build_building_cells(SMOKE_GRID, chem, seed=9200, side=0)
-        material = np.array(cells.material)
+        _cells, _spawn, meta = build_building_cells(SMOKE_GRID, chem, seed=9200, side=0)
+        material = np.array(_cells.material)
         if plugged:
             brick = chem.names.index("brick")
             for x, z in np.argwhere(meta["breach_mask"]):
                 material[x, 3, z] = brick
-            cells = cells.replace(material=jnp.asarray(material, jnp.uint8))
-        state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
-        states_list.append(state)
-        breach_mask = np.asarray(meta["breach_mask"])
-        garden_mask = np.asarray(meta["garden_soil_mask"])
-        assert bool(dam_standing(material, chem, breach_mask)) == plugged
-    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
+        assert bool(dam_standing(material, chem, np.asarray(meta["breach_mask"]))) == plugged
+    cfg, states, breach_mask, garden_mask = _tiny_dam_states(chem, brain)
     rollout = make_building_rollout(chem, brain, cfg, steps=1)
     masks = (jnp.stack([breach_mask, breach_mask]), jnp.stack([garden_mask, garden_mask]))
-    with jax.disable_jit():
-        food, _alive, placed, dam, _retained, verified = rollout(states, jnp.zeros((2, 1)), *masks)
+    food, _alive, placed, dam, _retained, verified = rollout(states, jnp.zeros((2, 1)), *masks)
     assert [bool(v) for v in np.asarray(dam)] == [True, False]
     assert not bool(np.asarray(verified)[1])
     assert float(np.asarray(food).max()) == 0.0

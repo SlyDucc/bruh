@@ -10,7 +10,7 @@ import pytest
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.stage3 import build_stage3_cells, make_stage3_rollout, stage3_flags
@@ -24,6 +24,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(12, 8, 12)
+TINY_GRID = Config(4, 4, 4)
 
 
 @pytest.fixture(scope="module")
@@ -95,15 +96,46 @@ def test_build_stage3_cells_all_sides_sealed_and_deterministic(chem: Chemistry) 
     assert len(set(counts)) == 1
 
 
+def _tiny_flag_states(chem: Chemistry, brain: _NoopBrain):
+    """Return dug/intact 4-cube worlds plus batched berm and terrace masks.
+
+    The berm cell (2, 3, 2) sits on rock at (2, 2, 2); the flooded
+    terrace cell (1, 3, 1) sits on rock at (1, 2, 1), both inside the
+    shell, so neither cell moves during the two rollout steps.
+    """
+    cfg = WorldConfig(grid=TINY_GRID, max_agents=1, physics_ticks=1)
+    berm_mask = np.zeros((4, 4), dtype=bool)
+    berm_mask[2, 2] = True
+    terrace_mask = np.zeros((4, 4), dtype=bool)
+    terrace_mask[1, 1] = True
+    states_list = []
+    for dug in (True, False):
+        base = initial_cells(TINY_GRID, chem)
+        material = np.array(base.material)
+        material[2, 2, 2] = chem.names.index("rock")
+        material[1, 2, 1] = chem.names.index("rock")
+        material[2, 3, 2] = chem.names.index("air" if dug else "clay")
+        if dug:
+            material[1, 3, 1] = chem.names.index("water")
+        temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
+        cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+        spawn = np.asarray([[2, 2, 1]], dtype=np.int32)
+        states_list.append(init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells))
+    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
+    masks = tuple(jnp.stack([mask, mask]) for mask in (berm_mask, terrace_mask))
+    return cfg, states, *masks
+
+
 def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
     """Synthetic dug/flooded cells set the flags; intact cells keep them false.
 
     The false case replaces the deleted noop-rollout test (the
-    all-sides layout test covers orientation). One tiny uncompiled
-    2-step rollout checks the production flag wiring on a dug world
-    and an intact second batch entry.
+    all-sides layout test covers orientation). One jitted 2-step
+    rollout on a shared tiny grid checks the production flag wiring
+    on a dug world and an intact second batch entry; the eager
+    12-grid rollout cost 528 compiles.
     """
-    cells, spawn, meta = build_stage3_cells(GRID, chem, seed=30000, side=0)
+    cells, _spawn, meta = build_stage3_cells(GRID, chem, seed=30000, side=0)
     berm_mask = np.asarray(meta["berm_mask"])
     terrace_mask = np.asarray(meta["terrace_mask"])
     intact = np.array(cells.material)
@@ -130,20 +162,13 @@ def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
     grown[plant_at[0], 3, plant_at[1]] = chem.names.index("plant")
     dug, wet, growth, chain, _edible = stage3_flags(grown, chem, berm_mask, terrace_mask, False, False, False, edible0)
     assert bool(dug) and bool(wet) and bool(growth) and bool(chain)
-    cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
     brain = _NoopBrain()
-    temp = chem.start_temp[jnp.asarray(dug_flooded, jnp.uint8)].astype(jnp.bfloat16)
-    rollout_cells = cells.replace(material=jnp.asarray(dug_flooded, jnp.uint8), temp=temp)
-    dug_state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=rollout_cells)
-    intact_state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
-    states = jax.tree.map(lambda *xs: jnp.stack(xs), dug_state, intact_state)
-    berm_b = jnp.broadcast_to(jnp.asarray(berm_mask), (2,) + berm_mask.shape)
-    terrace_b = jnp.broadcast_to(jnp.asarray(terrace_mask), (2,) + terrace_mask.shape)
+    cfg, states, berm_b, terrace_b = _tiny_flag_states(chem, brain)
     rollout = make_stage3_rollout(chem, brain, cfg, steps=2)
-    with jax.disable_jit():
-        out = rollout(states, jnp.zeros((2, 1)), berm_b, terrace_b)
+    out = rollout(states, jnp.zeros((2, 1)), berm_b, terrace_b)
     assert bool(np.asarray(out[2])[0]) and bool(np.asarray(out[3])[0])
-    assert float(np.asarray(out[0])[1]) == 0.0
+    # out[0] is food with shape (worlds, agents): index world 1, agent 0.
+    assert float(np.asarray(out[0])[1, 0]) == 0.0
     for flags in out[2:]:
         assert not bool(np.asarray(flags)[1])
 
@@ -177,18 +202,21 @@ def test_stage_common_helpers() -> None:
     """Grouping, capacity metrics, and warm-start population behave as documented."""
     brain_cfg = matter_brain_config()
     brain = GrowingBrain(brain_cfg)
-    with jax.disable_jit():
-        pop = random_population(brain, 2, seed=5)
-        metrics = capacity_metrics(pop, int(brain_cfg["GROW_HIDDEN_MAX"]))
-        assert set(metrics) == {"hidden_mean", "hidden_max", "hidden_near_cap_frac", "synapses_mean", "synapses_max"}
-        assert all(np.isfinite(v) for v in metrics.values())
-        assert metrics["hidden_max"] >= metrics["hidden_mean"]
-        toy = {"w": jnp.arange(24, dtype=jnp.float32)}
-        assert grouped(toy, 3, 8)["w"].shape == (3, 8)
-        assert single_grouped({"w": jnp.ones((6,))}, agents=2, groups=3)["w"].shape == (3, 2, 6)
-        single = random_population(brain, 1, seed=9)
-        single = jax.tree.map(lambda x: x[0], single)
-        warmed = init_population_from_genome(single, 3, jax.random.PRNGKey(1), growing_mutator(brain_cfg), 0.05)
+    # random_population jits internally and the warm start is jitted
+    # once here: 3 compiles total instead of the 111-compile eager storm
+    # that disable_jit used to force.
+    pop = random_population(brain, 2, seed=5)
+    metrics = capacity_metrics(pop, int(brain_cfg["GROW_HIDDEN_MAX"]))
+    assert set(metrics) == {"hidden_mean", "hidden_max", "hidden_near_cap_frac", "synapses_mean", "synapses_max"}
+    assert all(np.isfinite(v) for v in metrics.values())
+    assert metrics["hidden_max"] >= metrics["hidden_mean"]
+    toy = {"w": jnp.arange(24, dtype=jnp.float32)}
+    assert grouped(toy, 3, 8)["w"].shape == (3, 8)
+    assert single_grouped({"w": jnp.ones((6,))}, agents=2, groups=3)["w"].shape == (3, 2, 6)
+    single = random_population(brain, 1, seed=9)
+    single = jax.tree.map(lambda x: x[0], single)
+    mutate = growing_mutator(brain_cfg)
+    warmed = jax.jit(lambda g: init_population_from_genome(g, 3, jax.random.PRNGKey(1), mutate, 0.05))(single)
     for leaf, slot_zero in zip(jax.tree.leaves(warmed), jax.tree.leaves(single), strict=True):
         assert leaf.shape[0] == 3
         np.testing.assert_array_equal(np.asarray(leaf[0]), np.asarray(slot_zero))
