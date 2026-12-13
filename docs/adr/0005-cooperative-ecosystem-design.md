@@ -2,7 +2,7 @@
 type: ADR
 title: "0005: biologically grounded cooperative ecosystem"
 description: "Records the draft design for a multi-agent food world where limited vision, sound signals, physical predator combat, ephemeral super-patches, and sexual crossover test cooperation."
-status: draft
+status: superseded
 tags:
   - architecture
   - cooperation
@@ -18,7 +18,7 @@ stale_after: "2027-06-02"
 
 # ADR 0005: biologically grounded cooperative ecosystem
 
-- **Status:** Draft. Captures the biological principles, evaluation controls, and open options before implementation.
+- **Status:** Superseded by [ADR 0015](0015-retire-legacy-2d-jaxlife-stack.md)
 - **Date:** 2026-12-02
 
 ## Context
