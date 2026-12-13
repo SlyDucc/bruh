@@ -111,32 +111,55 @@ def test_draw_shift_schedule_deterministic_balanced_in_range() -> None:
 
 
 def test_rollout_flips_valence_at_traced_shift(chem: Chemistry) -> None:
-    """Eating fruit pays 60 before the shift and 0 after it, reversed by polarity."""
+    """Eating fruit pays 60 before the shift and 0 after it, reversed by polarity.
+
+    Mail 386 round-3 row: 8.9 s / 14 compiles (warm 2.2 s), execution
+    over 4 steps x 2 worlds plus eager setup ops on the concrete
+    grid. Three steps are the minimum that still exercises both
+    sides of the shift at step 2 (offsets 0-1 pre, offset 2 post;
+    the old fourth step only repeated a forward move and the alive
+    count). The material is built in numpy (the same shell/air base
+    `initial_cells` produces) and cells plus `init_world` build
+    under one jit, so setup is one compile, not an eager storm.
+    """
     chem_a, chem_b = stage2_chems(chem)
     # Smallest even cube keeping spawn (2, 3, 3) and fruit (3..4, 3, 3)
     # in the interior, off the bedrock shell (cells.Config needs even >= 4).
     grid = Config(6, 6, 6)
     cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
-    base = initial_cells(grid, chem)
-    material = np.array(base.material)
+    material = np.full((6, 6, 6), chem.names.index("air"), dtype=np.uint8)
+    bedrock = chem.names.index("bedrock")
+    material[0, :, :] = bedrock
+    material[-1, :, :] = bedrock
+    material[:, 0, :] = bedrock
+    material[:, -1, :] = bedrock
+    material[:, :, 0] = bedrock
+    material[:, :, -1] = bedrock
     material[1:-1, 1:3, 1:-1] = chem.names.index("soil")
     fruit = chem.names.index("fruit")
     material[3, 3, 3] = fruit
     material[4, 3, 3] = fruit
-    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-    cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
     brain = _EatStepBrain()
-    state = init_world(cfg, chem_a, brain, jax.random.PRNGKey(0), spawn_pos=np.asarray([[2, 3, 3]]), cells=cells)
+
+    @jax.jit
+    def make_state(mat):
+        base = initial_cells(grid, chem)
+        temp = chem.start_temp[mat].astype(jnp.bfloat16)
+        cells = base.replace(material=mat, temp=temp)
+        spawn = jnp.asarray([[2, 3, 3]], dtype=jnp.int32)
+        return init_world(cfg, chem_a, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+
+    state = make_state(jnp.asarray(material, jnp.uint8))
     states = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), state)
-    rollout = make_stage2_rollout(chem_a, chem_b, brain, cfg, steps=4)
+    rollout = make_stage2_rollout(chem_a, chem_b, brain, cfg, steps=3)
     # The rollout is internally jitted: one compile on the tiny grid beats
-    # an eager primitive storm over 4 steps x 2 worlds.
+    # an eager primitive storm over 3 steps x 2 worlds.
     pre, post, alive = rollout(states, jnp.zeros((2, 1)), jnp.asarray([0, 1]), jnp.asarray([2, 2], jnp.int32))
     assert float(pre[0, 0]) == pytest.approx(60.0, abs=0.1)
     assert float(post[0, 0]) == pytest.approx(0.0, abs=0.01)
     assert float(pre[1, 0]) == pytest.approx(0.0, abs=0.01)
     assert float(post[1, 0]) == pytest.approx(60.0, abs=0.1)
-    assert float(alive[0, 0]) == 4.0
+    assert float(alive[0, 0]) == 3.0
 
 
 def test_init_population_from_genome_keeps_slot_zero_exact() -> None:
@@ -145,16 +168,19 @@ def test_init_population_from_genome_keeps_slot_zero_exact() -> None:
     Shrunk per brief 372 section 4 to a tiny jitted brain
     (`GROW_HIDDEN_MAX=4`, `GROW_INIT_CONNS=4`, `GROW_HORMONES=0`); the
     slot-0 exactness check lives here only (the duplicate in
-    `test_stage3.py` was dropped).
+    `test_stage3.py` was dropped). Mail 386 round-3 row: 2.4 s /
+    18 compiles (warm 0.6 s); the observation is numpy-built and
+    the per-leaf finite check below is numpy, so the only compile
+    left is the one jitted init-plus-mutate graph.
     """
     cfg = matter_brain_config(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=4, GROW_HORMONES=0)
     brain = GrowingBrain(cfg)
     obs = BrainObs(
-        spatial=jnp.zeros((54, 10)),
-        scalar=jnp.zeros((16,)),
-        aim_features=jnp.zeros((10,)),
-        reward_delta=jnp.zeros(()),
-        born=jnp.zeros((), jnp.bool_),
+        spatial=jnp.asarray(np.zeros((54, 10), dtype=np.float32)),
+        scalar=jnp.asarray(np.zeros((16,), dtype=np.float32)),
+        aim_features=jnp.asarray(np.zeros((10,), dtype=np.float32)),
+        reward_delta=jnp.asarray(np.zeros((), dtype=np.float32)),
+        born=jnp.asarray(np.zeros((), dtype=np.bool_)),
     )
 
     # One jitted init+mutate body (both are jit-clean by design) replaces
@@ -171,7 +197,7 @@ def test_init_population_from_genome_keeps_slot_zero_exact() -> None:
     for (path, leaf), (_path2, slot_zero) in zip(pop_leaves, genome_leaves, strict=True):
         assert leaf.shape[0] == 3
         np.testing.assert_array_equal(np.asarray(leaf[0]), np.asarray(slot_zero))
-        assert bool(jnp.all(jnp.isfinite(leaf.astype(jnp.float32))))
+        assert bool(np.all(np.isfinite(np.asarray(leaf).astype(np.float32))))
         name = "/".join(str(getattr(part, "key", part)) for part in path)
         if "mask" in name:
             assert set(np.unique(np.asarray(leaf)).tolist()) <= {0.0, 1.0}

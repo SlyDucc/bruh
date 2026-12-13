@@ -11,6 +11,7 @@ from comm_helpers import (
     GRID_MIN,
     _apply_jit,
     _fruit_rgb,
+    _init_world_jit,
     _logits,
     _make_chem,
     _make_chem_c,
@@ -23,7 +24,7 @@ from comm_helpers import (
 
 from evolutionary_neural_networks.matter.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.comm import (
     _rot_facing,
     build_comm_cells,
@@ -42,9 +43,16 @@ def chem_c(chem: Chemistry) -> Chemistry:
 
 
 def _comm_bodies(chem_c, cells, spawn, meta):
-    """Return comm bodies at spawn with meta facing through `init_world`."""
+    """Return comm bodies at spawn with meta facing through `init_world`.
+
+    Mail 386 item 6: the init runs under the cached
+    `comm_helpers._init_world_jit` (one compile per shape) instead
+    of eager `init_world` ops on the 14 by 8 by 14 grid.
+    """
     wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
-    state = init_world(wcfg, chem_c, _StubBrain(), jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+    state = _init_world_jit(chem_c, wcfg, _StubBrain())(
+        cells, jnp.asarray(spawn, dtype=jnp.int32), jax.random.PRNGKey(0)
+    )
     bodies = state.bodies.replace(facing=jnp.asarray(meta["init_facing"], dtype=jnp.int32))
     return wcfg, bodies
 
@@ -193,7 +201,11 @@ def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: 
     2.0 s / 19 compiles on the builder-minimum grid; the serving
     shrinks by reusing one `init_world` bodies build for the dig
     check and by 4 (not 12) climb steps, keeping the glass-front
-    assert in `_assert_builder_layout`. Fast siblings: the
+    assert in `_assert_builder_layout`. Mail 386 round-3 row:
+    1.6 s / 4 compiles; the eager `partial(is_passable, ...)` fn
+    (now the cached `_passable_jit`, as in the slow sibling) and
+    the jitted bodies init in `_comm_bodies` remove its remaining
+    eager setup compiles. Fast siblings: the
     builder-layout test above (all rotations, layout only) and
     the slow all-rotations test below.
     """
@@ -208,7 +220,7 @@ def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: 
         0,
         _sense_jit(chem_c, cfg2),
         _apply_jit(chem_c, cfg2),
-        partial(is_passable, chem=chem_c),
+        _passable_jit(chem_c),
     )
 
 

@@ -220,19 +220,22 @@ def test_listener_brain_carry_evolves_across_applies() -> None:
 def test_comm_rollout_listener_carry_counter_persists(chem_c: Chemistry) -> None:
     """Default tier: listener carry persists across trials (one compile).
 
-    A single `trials=2, steps_per_trial=2` rollout with the
-    1-field `_CounterListener` (`carry["n"] + 1` per apply): the
-    final count is 4 only if the carry survives the trial reset
-    (a per-trial reset would leave 2). All 9 outputs are pinned by
-    `_assert_rollout_outputs` (mail 353), the food sequence pins
-    the production draw wiring, and a rerun reproduces every
-    output leaf for leaf. The `GrowingBrain` trials=1/trials=2
-    integration check stays slow below.
+    A single `trials=2, steps_per_trial=2` rollout on one world (the
+    builder-minimum 14 by 8 by 14 grid; mail 386 round-3 row: 9.0 s,
+    12 compiles, at 2 worlds) with the 1-field `_CounterListener`
+    (`carry["n"] + 1` per apply): the final count is 4 only if the
+    carry survives the trial reset (a per-trial reset would leave
+    2). One world keeps the same `n == 4` proof; trials and steps
+    are already the minimum that count applies across a reset. All
+    9 outputs are pinned by `_assert_rollout_outputs` (mail 353),
+    the food sequence pins the production draw wiring, and a rerun
+    reproduces every output leaf for leaf. The `GrowingBrain`
+    trials=1/trials=2 integration check at 2 worlds stays slow below.
     """
-    setup = _counter_setup(chem_c, worlds=2)
+    setup = _counter_setup(chem_c, worlds=1)
     out = _run_comm(chem_c, setup, steps_per_trial=2, trials=2)
     assert "n" in out[8]
-    np.testing.assert_array_equal(np.asarray(out[8]["n"]), np.asarray([4, 4], dtype=np.int32))
+    np.testing.assert_array_equal(np.asarray(out[8]["n"]), np.asarray([4], dtype=np.int32))
     _assert_food_seq(setup, out)
     _assert_rollout_outputs(out, worlds=setup["worlds"], steps_per_trial=2, trials=2)
     _assert_rerun_equal(out, _run_comm(chem_c, setup, steps_per_trial=2, trials=2))

@@ -154,6 +154,26 @@ def _passable_jit(chem: Chemistry):
     return _PASSABLE_JIT[id(chem)]
 
 
+_INIT_JIT: dict = {}
+
+
+def _init_world_jit(chem: Chemistry, wcfg: WorldConfig, brain):
+    """Return a cached jitted `init_world` for one (catalog, config, brain type).
+
+    Mail 386 item 6 (round 3 storm rows): eager `init_world` compiles one
+    kernel per op on the concrete grid (the counter rollout setup and
+    the comm pair worlds each paid several). With `cells` and
+    `spawn_pos` given, `init_world` is pure under jit (see
+    `matter.world.reset_bodies`), so one cached compile serves every
+    world of the same shape in a test. Brains used here are stateless
+    stubs, so the cache keys on the brain type, not the instance.
+    """
+    key = (id(chem), wcfg, type(brain))
+    if key not in _INIT_JIT:
+        _INIT_JIT[key] = jax.jit(lambda cells, spawn, k: init_world(wcfg, chem, brain, k, spawn_pos=spawn, cells=cells))
+    return _INIT_JIT[key]
+
+
 _ROLLOUT_JIT: dict = {}
 
 
@@ -194,10 +214,11 @@ def _counter_setup(chem_c, worlds: int):
         return _COUNTER_SETUPS[cache_key]
     brain_listener = _CounterListener()
     wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
+    init_jit = _init_world_jit(chem_c, wcfg, brain_listener)
     states_list, west_list, east_list, food_list = [], [], [], []
     for w in range(worlds):
         cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=9200 + w, side=w % 4, food_side=w % 2)
-        state = init_world(wcfg, chem_c, brain_listener, jax.random.PRNGKey(9300 + w), spawn_pos=spawn, cells=cells)
+        state = init_jit(cells, jnp.asarray(spawn, dtype=jnp.int32), jax.random.PRNGKey(9300 + w))
         state = state.replace(bodies=state.bodies.replace(facing=jnp.asarray(meta["init_facing"], dtype=jnp.int32)))
         states_list.append(state)
         west_list.append(np.asarray(meta["west_mask"]))

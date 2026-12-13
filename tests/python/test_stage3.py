@@ -112,6 +112,14 @@ def _tiny_flag_states(chem: Chemistry, brain: _NoopBrain):
     berm_mask[2, 2] = True
     terrace_mask = np.zeros((4, 4), dtype=bool)
     terrace_mask[1, 1] = True
+
+    @jax.jit
+    def make_state(mat, spawn):
+        base = initial_cells(TINY_GRID, chem)
+        temp = chem.start_temp[mat].astype(jnp.bfloat16)
+        cells = base.replace(material=mat, temp=temp)
+        return init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+
     states_list = []
     for dug in (True, False):
         base = initial_cells(TINY_GRID, chem)
@@ -121,10 +129,8 @@ def _tiny_flag_states(chem: Chemistry, brain: _NoopBrain):
         material[:, 3, :] = rock
         material[2, 3, 2] = chem.names.index("air" if dug else "clay")
         material[1, 3, 1] = chem.names.index("water" if dug else "air")
-        temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-        cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
         spawn = np.asarray([[2, 4, 1]], dtype=np.int32)
-        states_list.append(init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells))
+        states_list.append(make_state(jnp.asarray(material, jnp.uint8), jnp.asarray(spawn, jnp.int32)))
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
     masks = tuple(jnp.stack([mask, mask]) for mask in (berm_mask, terrace_mask))
     return cfg, states, *masks
@@ -135,17 +141,25 @@ def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
 
     The intact layout keeps every flag false here; the real-layout
     noop rollout false case is restored as
-    test_rollout_noop_agent_all_flags_false. One jitted 2-step
+    test_rollout_noop_agent_all_flags_false. One jitted 1-step
     rollout on a shared tiny grid checks the production flag wiring
     on a dug world and an intact second batch entry; the eager
-    12-grid rollout cost 528 compiles.
+    12-grid rollout cost 528 compiles. Mail 386 round-3 row:
+    9.5 s / 3 compiles (warm 2.7 s); one step latches both flags
+    because the rock layers trap the clay and water in place, and
+    the three direct `stage3_flags` checks below run under one jit
+    instead of eager ops on the real layout.
     """
     cells, _spawn, meta = build_stage3_cells(GRID, chem, seed=30000, side=0)
     berm_mask = np.asarray(meta["berm_mask"])
     terrace_mask = np.asarray(meta["terrace_mask"])
     intact = np.array(cells.material)
-    dug0, wet0, growth0, chain0, edible_raw = stage3_flags(
-        intact, chem, berm_mask, terrace_mask, False, False, False, 0
+
+    flags_jit = jax.jit(
+        lambda mat, berm_m, terr_m, prev: stage3_flags(mat, chem, berm_m, terr_m, False, False, False, prev)
+    )
+    dug0, wet0, growth0, chain0, edible_raw = flags_jit(
+        jnp.asarray(intact, jnp.uint8), jnp.asarray(berm_mask), jnp.asarray(terrace_mask), jnp.int32(0)
     )
     edible0 = int(edible_raw)
     assert (bool(dug0), bool(wet0), bool(growth0), bool(chain0)) == (False, False, False, False)
@@ -158,18 +172,20 @@ def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
     terrace_air = np.argwhere(terrace_mask & (dug_flooded[:, 3, :] == air))
     water_at = tuple(int(v) for v in terrace_air[0])
     dug_flooded[water_at[0], 3, water_at[1]] = chem.names.index("water")
-    dug, wet, growth, chain, _edible = stage3_flags(
-        dug_flooded, chem, berm_mask, terrace_mask, False, False, False, edible0
+    dug, wet, growth, chain, _edible = flags_jit(
+        jnp.asarray(dug_flooded, jnp.uint8), jnp.asarray(berm_mask), jnp.asarray(terrace_mask), jnp.int32(edible0)
     )
     assert bool(dug) and bool(wet) and not bool(growth) and not bool(chain)
     grown = dug_flooded.copy()
     plant_at = tuple(int(v) for v in terrace_air[1])
     grown[plant_at[0], 3, plant_at[1]] = chem.names.index("plant")
-    dug, wet, growth, chain, _edible = stage3_flags(grown, chem, berm_mask, terrace_mask, False, False, False, edible0)
+    dug, wet, growth, chain, _edible = flags_jit(
+        jnp.asarray(grown, jnp.uint8), jnp.asarray(berm_mask), jnp.asarray(terrace_mask), jnp.int32(edible0)
+    )
     assert bool(dug) and bool(wet) and bool(growth) and bool(chain)
     brain = _NoopBrain()
     cfg, states, berm_b, terrace_b = _tiny_flag_states(chem, brain)
-    rollout = make_stage3_rollout(chem, brain, cfg, steps=2)
+    rollout = make_stage3_rollout(chem, brain, cfg, steps=1)
     out = rollout(states, jnp.zeros((2, 1)), berm_b, terrace_b)
     assert bool(np.asarray(out[2])[0]) and bool(np.asarray(out[3])[0])
     # out[0] is food with shape (worlds, agents): index world 1, agent 0.
@@ -182,8 +198,36 @@ def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
     """One intact real-layout world verifies nothing under a noop brain.
 
     Restored trimmed from the deleted all-sides noop rollout: a
-    single side-0 world on the real 12 by 8 by 12 layout, six
-    steps, every rollout flag still false.
+    single side-0 world on the real layout at the builder-minimum
+    height (12 by 6 by 12), one step, every rollout flag still
+    false. Mail 386 round-3 row: 10.0 s / 3 compiles (warm 3.1 s,
+    0.6 s compile) at 12 by 8 by 12 over six steps, so the time is
+    execution per step on the large grid; the flags latch per step,
+    so one step on the intact layout keeps the same false asserts.
+    The six-step 12 by 8 by 12 serving stays slow below.
+    """
+    grid = Config(12, 6, 12)
+    cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
+    brain = _NoopBrain()
+    cells, spawn, meta = build_stage3_cells(grid, chem, seed=30000, side=0)
+    state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+    states = jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), state)
+    berm_mask = jnp.broadcast_to(jnp.asarray(meta["berm_mask"]), (1,) + meta["berm_mask"].shape)
+    terrace = jnp.broadcast_to(jnp.asarray(meta["terrace_mask"]), (1,) + meta["terrace_mask"].shape)
+    rollout = make_stage3_rollout(chem, brain, cfg, steps=1)
+    out = rollout(states, jnp.zeros((1, 1)), berm_mask, terrace)
+    assert float(np.asarray(out[0]).max()) == 0.0
+    for flags in out[2:]:
+        assert not bool(np.asarray(flags).any())
+
+
+@pytest.mark.slow
+def test_rollout_noop_agent_all_flags_false_slow(chem: Chemistry) -> None:
+    """Slow tier: six steps on the full 12 by 8 by 12 layout stay false.
+
+    Fast sibling: `test_rollout_noop_agent_all_flags_false` above
+    (one step at the builder-minimum height, same layout and
+    false asserts; mail 386 round-3 row 10.0 s execution-bound).
     """
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
     brain = _NoopBrain()
