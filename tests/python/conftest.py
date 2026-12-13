@@ -1,8 +1,7 @@
 """Pytest setup for the python tests: slow marks, the JAX compile cache, and the duration gate.
 
 Set ENN_TEST_JAX_CACHE=0 to disable the persistent compile cache (cold measurements).
-The cache stays at or below ENN_TEST_JAX_CACHE_MAX_BYTES (default 2 GiB).
-Under pytest-xdist each worker uses its own cache subdirectory and duration report file.
+All xdist workers share one cache directory; JAX locks each entry and evicts by LRU under its cap.
 Tests over ENN_TEST_REPORT_SECS (default 1.0) are written to .cache/test-durations.json
 and printed at the end of the run; the gate is report-only unless --strict-duration
 (or ENN_TEST_DURATION_GATE=1) fails non-slow tests over ENN_TEST_FAIL_SECS (default 3.0).
@@ -32,12 +31,8 @@ def _worker() -> str:
 
 
 def _cache_dir() -> Path:
-    """Return this process's JAX cache dir: a per-worker subdir under xdist.
-
-    JAX writes entries in place with no lock at the default cache size, so workers share nothing.
-    """
-    worker = _worker()
-    return CACHE_DIR / worker if worker else CACHE_DIR
+    """Return the one shared JAX cache dir used by the controller and every xdist worker."""
+    return CACHE_DIR
 
 
 def _report_path() -> Path:
@@ -85,7 +80,9 @@ def cache_cap_bytes() -> int:
 
 
 def _prune_jax_cache(cap: int | None = None) -> None:
-    """Delete the oldest cache files until the cache fits its byte cap, best effort."""
+    """Delete oldest cache files until the cache fits its cap; controller only, workers skip."""
+    if _worker():
+        return
     limit = cache_cap_bytes() if cap is None else cap
     try:
         files = [path for path in _cache_dir().rglob("*") if path.is_file()]
@@ -111,11 +108,7 @@ def _prune_jax_cache(cap: int | None = None) -> None:
 
 
 def _setup_xla_fast_compile() -> None:
-    """Append test-only XLA -O0 flags for fast CPU compiles, unless explicitly disabled.
-
-    Runs only without `--runslow`, with ENN_TEST_XLA_FAST on (default), on CPU, and
-    with no optimization flag in XLA_FLAGS. Must run before `_setup_jax_cache` imports jax.
-    """
+    """Append test-only XLA -O0 flags for fast CPU compiles unless disabled; runs before jax import."""
     if "--runslow" in sys.argv or not _enabled("ENN_TEST_XLA_FAST"):
         return
     if os.environ.get("JAX_PLATFORMS", "cpu").strip().lower() != "cpu":
@@ -128,17 +121,26 @@ def _setup_xla_fast_compile() -> None:
 
 
 def _setup_jax_cache() -> None:
-    """Point JAX at the persistent test compile cache unless it is disabled by env."""
+    """Point JAX at the shared persistent compile cache unless it is disabled by env."""
     if not _enabled("ENN_TEST_JAX_CACHE"):
         return
     try:
         import jax
     except ImportError:
         return
+    try:
+        import filelock  # noqa: F401
+    except ImportError:
+        if _worker():
+            raise RuntimeError("filelock required for shared JAX cache under xdist: pip install -e .[dev]") from None
+        print("warning: filelock missing; compile cache runs unlocked, pip install -e .[dev]")
+        filelock = None
     cache_dir = _cache_dir()
     cache_dir.mkdir(parents=True, exist_ok=True)
     _prune_jax_cache()
     jax.config.update("jax_compilation_cache_dir", str(cache_dir))
+    if filelock is not None:
+        jax.config.update("jax_compilation_cache_max_size", cache_cap_bytes())
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)
     jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
 
@@ -278,11 +280,7 @@ class _GenomeLogitBrain:
 
 
 def _build_pass_jit(name: str, chem):
-    """Return the jitted canonical wrapper for one pass name, closing over the session chem.
-
-    Passes keep `(cells, chem, key, phase)`; `sense_all` keeps `(cells, bodies)` and
-    `apply_actions` keeps `(cells, bodies, logits, key)`. Chem is captured, never traced.
-    """
+    """Return the jitted canonical wrapper for one pass name, closing over the session chem (never traced)."""
     import jax
 
     from evolutionary_neural_networks.matter.actions import apply_actions
