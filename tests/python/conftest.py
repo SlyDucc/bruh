@@ -283,7 +283,8 @@ def _build_pass_jit(name: str, chem):
     """Return the jitted canonical wrapper for one pass name, closing over the session chem (never traced)."""
     import jax
 
-    from evolutionary_neural_networks.matter.actions import apply_actions
+    from evolutionary_neural_networks.matter.agents.actions import apply_actions
+    from evolutionary_neural_networks.matter.agents.senses import sense_all
     from evolutionary_neural_networks.matter.passes.charge import charge_pass
     from evolutionary_neural_networks.matter.passes.fields import fields_pass
     from evolutionary_neural_networks.matter.passes.fire import fire_pass
@@ -292,7 +293,6 @@ def _build_pass_jit(name: str, chem):
     from evolutionary_neural_networks.matter.passes.move import move_pass
     from evolutionary_neural_networks.matter.passes.react import react_pass
     from evolutionary_neural_networks.matter.passes.support import support_pass
-    from evolutionary_neural_networks.matter.senses import sense_all
 
     body_cfg = CANONICAL_WORLD_CFG.body
     if name == "sense_all":

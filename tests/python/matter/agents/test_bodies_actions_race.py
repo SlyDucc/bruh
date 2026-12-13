@@ -26,8 +26,8 @@ from _bodies_helpers import (
     _run_cfg,
 )
 
-from evolutionary_neural_networks.matter.actions import apply_actions
-from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig
+from evolutionary_neural_networks.matter.agents.actions import apply_actions
+from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 

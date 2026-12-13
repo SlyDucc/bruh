@@ -24,7 +24,7 @@ import jax.numpy as jnp
 from .cells import Cells
 from .chemistry import Chemistry
 from .passes.move import move_pass
-from .schema import GAS, LIQUID, SELF
+from .schema.base import GAS, LIQUID, SELF
 from .step import DEFAULT_PASS_RATES, run_tick, run_ticks
 
 __all__ = [

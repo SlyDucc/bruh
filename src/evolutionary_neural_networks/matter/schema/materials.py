@@ -21,9 +21,9 @@ An emit rule is a `[[material.emit]]` table with `product`,
 `direction` (`up`, `down`, `any`, or `self`), `rate_per_s` (alias
 `rate`), `need` (a material name or absent for any), `temp_min`, and
 `temp_max`. This module uses only the standard library plus
-`schema_base` and `schema_reactions` (also layer 1), imported at the
-top. The shared constants and field helpers live in `schema_base`.
-The reaction and emit record types live in `schema_reactions`; this
+`base` and `reactions` (also layer 1), imported at the
+top. The shared constants and field helpers live in `base`.
+The reaction and emit record types live in `reactions`; this
 module re-exports them, so existing imports from `schema` keep
 working.
 """
@@ -36,7 +36,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from .schema_base import (
+from .base import (
     ANY,
     DIRECTION_BY_NAME,
     DOWN,
@@ -61,7 +61,7 @@ from .schema_base import (
     _opt_float,
     _opt_name,
 )
-from .schema_reactions import EmitRule, ReactionRecord, _parse_emit, _parse_reaction
+from .reactions import EmitRule, ReactionRecord, _parse_emit, _parse_reaction
 
 __all__ = [
     "ANY",

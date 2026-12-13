@@ -2,15 +2,15 @@
 
 The emit rule and the contact reaction records and their TOML
 parsing live here. The shared constants and field helpers come from
-`schema_base`. This module is layer 1 and imports no other project
-module. `schema` imports this module and re-exports the record
+`base`. This module is layer 1 and imports no other project
+module. `materials` imports this module and re-exports the record
 types, so imports from `schema` keep working.
 """
 
 from dataclasses import dataclass, field, fields
 from typing import Any
 
-from .schema_base import (
+from .base import (
     ANY,
     DIRECTION_BY_NAME,
     DOWN,

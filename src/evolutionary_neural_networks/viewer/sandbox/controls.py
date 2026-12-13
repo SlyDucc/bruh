@@ -7,7 +7,7 @@ import math
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.bodies import Bodies, compute_grounded
+from evolutionary_neural_networks.matter.agents.bodies import Bodies, compute_grounded
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.viewer.sandbox.state import MAX_STEPS_PER_TICK, _pass_names
 

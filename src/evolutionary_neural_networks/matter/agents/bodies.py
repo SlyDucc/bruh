@@ -22,9 +22,9 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 
-from .cells import Cells
-from .chemistry import Chemistry
-from .schema import GAS, LIQUID
+from ..cells import Cells
+from ..chemistry import Chemistry
+from ..schema.base import GAS, LIQUID
 
 
 @dataclass(frozen=True)

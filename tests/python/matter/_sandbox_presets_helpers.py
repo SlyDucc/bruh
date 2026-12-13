@@ -176,7 +176,7 @@ def check_support_collapse(chem, scene, stepped) -> None:
 
 def check_powder_flow(chem, scene, stepped) -> None:
     """Assert some placed powder centroid strictly decreased in y."""
-    from evolutionary_neural_networks.matter.schema import POWDER
+    from evolutionary_neural_networks.matter.schema.base import POWDER
 
     before = _counts(scene.cells.material, chem)
     powder_ids = [idx for idx in range(len(chem.names)) if int(chem.state[idx]) == POWDER and int(before[idx]) > 0]

@@ -25,11 +25,11 @@ from evolutionary_neural_networks.matter.passes.fields import (
     fields_pass,
 )
 from evolutionary_neural_networks.matter.passes.life import life_pass
-from evolutionary_neural_networks.matter.schema import ANY, DOWN, SELF, UP
+from evolutionary_neural_networks.matter.schema.base import ANY, DOWN, SELF, UP
 
 pytestmark = pytest.mark.xdist_group("passes")
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_GERMINATE = 42
 KEY_SPREAD = 225
 KEY_ANY_TIE = 30

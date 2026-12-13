@@ -13,7 +13,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.bodies import Bodies
+from evolutionary_neural_networks.matter.agents.bodies import Bodies
 from evolutionary_neural_networks.matter.cells import Cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation

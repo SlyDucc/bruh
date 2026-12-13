@@ -47,7 +47,7 @@ import jax.numpy as jnp
 
 from ..cells import Cells
 from ..chemistry import Chemistry
-from ..schema import ANY, DOWN, E_MAX, SELF, UP
+from ..schema.base import ANY, DOWN, E_MAX, SELF, UP
 
 _AGE_CAP = 255
 _OFFSETS_26 = tuple(
