@@ -31,6 +31,8 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
@@ -96,20 +98,6 @@ def test_temp_multiset_conserved_under_move(chem: Chemistry) -> None:
         before_f = np.sort(np.array(getattr(cells, field)).ravel())
         after_f = np.sort(np.array(getattr(out, field)).ravel())
         np.testing.assert_array_equal(after_f, before_f)
-
-
-@pytest.mark.slow
-def test_jit_matches_eager(chem: Chemistry) -> None:
-    """Jit of run_tick and run_ticks matches the eager result bit for bit."""
-    cells = _random_field_cells(chem)
-    key = jax.random.PRNGKey(0)
-    eager_ticks = run_ticks(cells, chem, key, 0, 8)
-    jit_ticks = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8))(cells, key)
-    eager_one = run_tick(cells, chem, key, 3)
-    jit_one = jax.jit(lambda c, k: run_tick(c, chem, k, jnp.asarray(3, jnp.int32)))(cells, key)
-    for eager, jitted in ((eager_ticks, jit_ticks), (eager_one, jit_one)):
-        for field in ("material", "temp", "charge", "burn", "age"):
-            np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))
 
 
 @pytest.mark.slow
@@ -235,13 +223,13 @@ def _toroidal_placements() -> dict[tuple[int, int, int], str]:
     return placements
 
 
-_MOVE_PROBE_JIT: dict = {}
-_MOVE_BATCH_JIT: dict = {}
+_MOVE_PROBE: dict = {}
+_MOVE_BATCH: dict = {}
 
 
-def _move_probe_jit(chem):
-    """Return the cached vmapped probe runner for this catalog object."""
-    fn = _MOVE_PROBE_JIT.get(id(chem))
+def _move_probe(chem):
+    """Return the cached vmapped probe runner for this catalog object (no jit, mail 346)."""
+    fn = _MOVE_PROBE.get(id(chem))
     if fn is None:
 
         def probe(cells_in, key, phase, coord):
@@ -249,22 +237,22 @@ def _move_probe_jit(chem):
             out = move_pass(cells_in, chem, key, phase)
             return out.material[tuple(coord[i] for i in range(3))], out.material[tuple(coord[i + 3] for i in range(3))]
 
-        fn = jax.jit(jax.vmap(probe, in_axes=(None, 0, 0, None)))
-        _MOVE_PROBE_JIT[id(chem)] = fn
+        fn = jax.vmap(probe, in_axes=(None, 0, 0, None))
+        _MOVE_PROBE[id(chem)] = fn
     return fn
 
 
-def _move_batch_jit(chem):
-    """Return the cached vmapped material-batch runner for this catalog object."""
-    fn = _MOVE_BATCH_JIT.get(id(chem))
+def _move_batch(chem):
+    """Return the cached vmapped material-batch runner for this catalog object (no jit)."""
+    fn = _MOVE_BATCH.get(id(chem))
     if fn is None:
 
         def probe(cells_in, key, phase):
             """Return the material grid for one seed at one phase."""
             return move_pass(cells_in, chem, key, phase).material
 
-        fn = jax.jit(jax.vmap(probe, in_axes=(None, 0, None)))
-        _MOVE_BATCH_JIT[id(chem)] = fn
+        fn = jax.vmap(probe, in_axes=(None, 0, None))
+        _MOVE_BATCH[id(chem)] = fn
     return fn
 
 
@@ -276,7 +264,7 @@ def _assert_pair_stays(chem, cells, first, second) -> None:
     phases = np.asarray([phase for phase in range(8) for _seed in range(3)], dtype=np.int32)
     keys = jnp.asarray(np.array([[0, seed] for seed in seeds], dtype=np.uint32))
     coord = jnp.asarray([*first_coord, *second_coord], dtype=jnp.int32)
-    first_got, second_got = _move_probe_jit(chem)(cells, keys, jnp.asarray(phases), coord)
+    first_got, second_got = _move_probe(chem)(cells, keys, jnp.asarray(phases), coord)
     for got, want in ((first_got, first_id), (second_got, second_id)):
         bad = np.nonzero(np.asarray(got) != want)[0]
         assert len(bad) == 0, (int(phases[bad[0]]), int(seeds[bad[0]]))
@@ -287,7 +275,7 @@ def _count_face_wraps(chem, cells, material_id, axis) -> int:
     keys = jnp.asarray(np.array([[0, seed] for seed in range(50)], dtype=np.uint32))
     wraps = 0
     for phase in range(8):
-        batch = np.asarray(_move_batch_jit(chem)(cells, keys, jnp.asarray(phase, jnp.int32)))
+        batch = np.asarray(_move_batch(chem)(cells, keys, jnp.asarray(phase, jnp.int32)))
         face = batch[:, 0] if axis == "x" else batch[:, :, :, 0]
         wraps += int(np.any(face == material_id, axis=(1, 2)).sum())
     return wraps

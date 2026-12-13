@@ -11,6 +11,8 @@ from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cel
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.passes.support import support_pass
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
@@ -30,16 +32,9 @@ def _cells(chem: Chemistry, placements: dict, size: tuple[int, int, int] = (12, 
     return cells.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
 
 
-_SUPPORT_JIT: dict = {}
-
-
 def _support(cells: Cells, chem: Chemistry) -> Cells:
-    """Run one support pass through the cached jitted function for this catalog."""
-    fn = _SUPPORT_JIT.get(id(chem))
-    if fn is None:
-        fn = jax.jit(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))
-        _SUPPORT_JIT[id(chem)] = fn
-    return fn(cells)
+    """Run one eager support pass (uncompiled under the module marker)."""
+    return support_pass(cells, chem, jax.random.PRNGKey(0), 0)
 
 
 def _mat(cells: Cells, chem: Chemistry, coord) -> str:
@@ -159,20 +154,36 @@ def test_rock_plant_and_powder_never_break(chem: Chemistry) -> None:
 
 
 def test_ecosystem_wood_survives_support_pass(chem: Chemistry) -> None:
-    """The generator grounds the fire overhang; support breaks no wood on seeds 0..3."""
+    """Seed 0 on a tiny grid: support breaks no wood (shrunk per mail 344).
+
+    The seeds 0..3 plus rollout version is the slow sibling below.
+    """
+    from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
+
+    wood_id = chem.names.index("wood")
+    cells = build_ecosystem_cells(Config(12, 10, 12), chem, 0)
+    before = int((np.asarray(cells.material) == wood_id).sum())
+    supported = _support(cells, chem)
+    after = int((np.asarray(supported.material) == wood_id).sum())
+    assert after == before
+
+
+@pytest.mark.slow
+def test_ecosystem_wood_survives_support_pass_all_seeds(chem: Chemistry) -> None:
+    """Seeds 0..3 on the full grid stay wood-safe, and the fire pocket burns."""
     from evolutionary_neural_networks.matter.step import run_ticks
     from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
 
     wood_id = chem.names.index("wood")
     for seed in range(4):
-        cells = build_ecosystem_cells(Config(12, 10, 12), chem, seed)
+        cells = build_ecosystem_cells(Config(16, 12, 16), chem, seed)
         before = int((np.asarray(cells.material) == wood_id).sum())
         supported = _support(cells, chem)
         after = int((np.asarray(supported.material) == wood_id).sum())
         assert after == before, seed
     # The fire pocket next to the wood still burns in a short rollout.
-    cells = build_ecosystem_cells(Config(12, 10, 12), chem, 0)
-    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 6))(cells, jax.random.PRNGKey(0))
+    cells = build_ecosystem_cells(Config(16, 12, 16), chem, 0)
+    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(cells, jax.random.PRNGKey(0))
     fire_or_ash = int(
         (
             (np.asarray(rolled.material) == chem.names.index("fire"))
@@ -248,6 +259,7 @@ def test_unsupported_solid_breaks_at_span(chem: Chemistry) -> None:
     assert _mat(cells, chem, (6, 1, 4)) == "rock" and _mat(cells, chem, (6, 3, 4)) == "air"
 
 
+@pytest.mark.slow
 def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
     """A PC-off body beside a falling slab never changes the descent.
 
@@ -258,6 +270,8 @@ def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
     facing. Pass rates are disabled here (one support run per tick)
     because the shipped support rate is chosen by the mail 245
     ladder; this pins descent per support run, invariant to facing.
+    Slow tier per mail 344; the fast sibling is
+    test_wide_slab_falls_as_rigid_sequence in this file.
     """
     from evolutionary_neural_networks.brains.growing import GrowingBrain, pc_off
     from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
@@ -387,7 +401,11 @@ def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry) -> None:
     placements[(5, 5, 5)] = "rock"
     cells = _cells(chem, placements, size=(8, 8, 8))
     assert _mat(cells, chem, (5, 5, 5)) == "rock"
-    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 12, rates=DEFAULT_PASS_RATES))(cells, jax.random.PRNGKey(7))
+    # Eager ticks on the tiny grid (mail 346): no compile at all. The
+    # production traced path is a scan with unroll=1 (step.py), so the
+    # old 30 s compile was the eight pass bodies plus rate conds in
+    # one tick graph, not a tick unroll in the test or in production.
+    rolled = run_ticks(cells, chem, jax.random.PRNGKey(7), 0, 12, rates=DEFAULT_PASS_RATES)
     assert _mat(rolled, chem, (5, 3, 5)) == "rock"
     assert _mat(rolled, chem, (5, 4, 5)) == "air" and _mat(rolled, chem, (5, 5, 5)) == "air"
     assert len(_coords_of(rolled, chem, "sand")) == 2
