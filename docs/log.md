@@ -262,3 +262,11 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   The setup sets `jax_compilation_cache_max_size`, so JAX locks each entry and evicts by least recently used order.
   The dev extras now include `filelock`.
   The controller prunes before the workers start, and the per-worker duration report files stay as they are.
+- Removed the group mark from every test file that requests no canonical session fixture (mail 404).
+  The documented test command is now `-n 3 --dist loadgroup`.
+  See [How to run tests and checks](how-to/run-tests-and-checks.md) and `AGENTS.md`.
+  A file with a canonical fixture keeps its group mark.
+  That fixture still compiles on one worker only.
+  A warm run stays under 60 s.
+  A cold run takes about 4 min or less.
+  Peak memory stays at about 6 GB or less.
