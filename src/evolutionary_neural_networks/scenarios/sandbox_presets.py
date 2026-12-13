@@ -178,9 +178,12 @@ def build_water_cycle_cells(grid: Config, chem: Chemistry, seed: int = 42) -> Ce
     top = grid.size_y - 3
     # Keep the vapor bank strictly above the water pool (rows 3-4):
     # on short grids `top - 1` would overlap the pool and overwrite
-    # half of it, so clamp the bank's bottom row to row 5.
+    # half of it, so clamp the bank's bottom row to row 5. On a grid
+    # too short for that row to fit below `top`, skip the bank rather
+    # than let `box` swap and clip it into the pool rows.
     vapor_lo = max(top - 1, 5)
-    editor.box(cx - 2, vapor_lo, cz - 2, cx + 2, top, cz + 2, "vapor", temp=10.0)
+    if vapor_lo <= top:
+        editor.box(cx - 2, vapor_lo, cz - 2, cx + 2, top, cz + 2, "vapor", temp=10.0)
     return editor.cells()
 
 
