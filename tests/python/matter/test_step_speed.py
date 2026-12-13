@@ -1,18 +1,16 @@
 """Contract tests for the static rate schedule (brief 276, sections 1.1 and 3.1).
 
-`run_steps` with a Python-int `rate_start_tick` and `run_ticks` with a static start must trace
-with zero runtime `cond` primitives in the main loop and must match a runtime-cond reference
-(`step_world` / `run_tick` with a traced schedule) bit for bit on every `Cells` field, every
-and every metric.
-
-Default tier (mails 369, 372): the k=2 `make_jaxpr` checks (no compile), the zero-step
-edges, the `run_ticks` zero-cond trace at n_ticks=1, bit-exact `[2-2-0]` and `[2-1-3]`
-(rate_start 3), the traced-count k=1 n_steps=1 case (`_run_steps_static_traced`), and the
-traced `run_ticks` fori case at n_ticks=1 (`_run_ticks_fori`). Every other bit-exact case
-measured 4.2-46.1 s cold, so it is slow below, each naming its fast sibling.
+Static `run_steps` and `run_ticks` must trace with zero runtime `cond`s in the
+main loop and match a runtime-cond reference bit for bit. Default tier (brief
+372 section 3D, mails 369/372): `make_jaxpr` checks at k in (1, 2, 4) only
+(static n_steps=2), zero-step edges, `run_ticks` trace at n_ticks=1, matrix
+[2-1-3], traced k=1 n=1, fori n=1, plus executions (a) canonical one-step vs
+`canonical_step_logit` and (b) 3-pass `run_ticks` n=2 vs `_reference_run_ticks`.
+All else is slow below, each naming its fast sibling. Flags (amendment 7):
+comparisons are jit-vs-jit in one process under one flag set (test-only XLA
+-O0 default runs; default optimization under `--runslow`). No hard-coded
+float constants are asserted in this file.
 """
-
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -21,13 +19,14 @@ import pytest
 
 from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_tick, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, init_world, run_steps, step_world
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 SMALL_GRID = Config(4, 4, 4)
 AGENTS = 2
+# Mirrors CANONICAL_WORLD_CFG in tests/python/conftest.py (8x8x8, 2 agents, 1 tick, pass rates on).
+CANONICAL_CFG = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True)
+_FAST_K = (1, 2, 4)
 
 
 class _StubBrain:
@@ -42,12 +41,6 @@ class _StubBrain:
 
 
 @pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
-
-
-@pytest.fixture(scope="module")
 def brain() -> _StubBrain:
     """Return the stub brain used by the fast schedule tests."""
     return _StubBrain()
@@ -59,7 +52,7 @@ def _cfg(physics_ticks: int) -> WorldConfig:
 
 
 @pytest.fixture(scope="module")
-def init_state(chem: Chemistry, brain: _StubBrain) -> WorldState:
+def init_state(chem, brain: _StubBrain):
     """Return one starting world state with two agents on the 4 cube grid."""
     return init_world(_cfg(1), chem, brain, jax.random.PRNGKey(0))
 
@@ -76,15 +69,12 @@ def _raw(arr) -> np.ndarray:
 
 def _assert_same_tree(first, second, label: str) -> None:
     """Assert two pytrees match bit for bit leaf by leaf, with shape checks."""
-    first_leaves = jax.tree.leaves(first)
-    second_leaves = jax.tree.leaves(second)
+    first_leaves, second_leaves = jax.tree.leaves(first), jax.tree.leaves(second)
     assert len(first_leaves) == len(second_leaves), f"{label}: leaf count differs"
     for index, (leaf_first, leaf_second) in enumerate(zip(first_leaves, second_leaves, strict=True)):
-        first_raw = _raw(leaf_first)
-        second_raw = _raw(leaf_second)
-        assert first_raw.shape == second_raw.shape, (
-            f"{label}: leaf {index} shape {first_raw.shape} != {second_raw.shape}"
-        )
+        first_raw, second_raw = _raw(leaf_first), _raw(leaf_second)
+        msg = f"{label}: leaf {index} shape {first_raw.shape} != {second_raw.shape}"
+        assert first_raw.shape == second_raw.shape, msg
         np.testing.assert_array_equal(first_raw, second_raw, err_msg=f"{label}: leaf {index}")
 
 
@@ -115,7 +105,7 @@ def _reference_traced_steps(state, genomes, chem, brain, cfg, n_steps, rate_star
 
 
 @pytest.fixture(scope="module")
-def reference_fn(chem: Chemistry, brain: _StubBrain):
+def reference_fn(chem, brain: _StubBrain):
     """Return a getter for the traced-count reference, compiled once per k and shared (mail 365)."""
     cache: dict = {}
 
@@ -130,19 +120,16 @@ def reference_fn(chem: Chemistry, brain: _StubBrain):
 
 
 def _assert_static_matches_reference(
-    chem, brain, cfg, init_state, genomes, reference_fn, n_steps: int, rate_start: int
+    chem, brain, cfg, state, genomes, reference_fn, n_steps: int, rate_start: int
 ) -> None:
     """Assert one static-count rollout matches the reference at every prefix step, bit for bit."""
     label = f"k={cfg.physics_ticks} rate_start_tick={rate_start} n_steps={n_steps}"
-    static_state, static_metrics = jax.jit(
-        lambda s, g: run_steps(s, g, chem, brain, cfg, n_steps, rate_start_tick=rate_start)
-    )(init_state, genomes)
-    ref_fn = reference_fn(cfg)
-    ref_state = None
+    fn = jax.jit(lambda s, g: run_steps(s, g, chem, brain, cfg, n_steps, rate_start_tick=rate_start))
+    static_state, static_metrics = fn(state, genomes)
+    ref_fn, ref_state = reference_fn(cfg), None
     for j in range(n_steps):
-        ref_state, ref_metrics = ref_fn(
-            init_state, genomes, jnp.asarray(j + 1, jnp.int32), jnp.asarray(rate_start, jnp.int32)
-        )
+        args = (state, genomes, jnp.asarray(j + 1, jnp.int32), jnp.asarray(rate_start, jnp.int32))
+        ref_state, ref_metrics = ref_fn(*args)
         sliced = {key: value[j] for key, value in static_metrics.items()}
         _assert_same_tree(sliced, ref_metrics, f"{label} metrics[{j}]")
     if ref_state is not None:
@@ -165,30 +152,46 @@ def _count_primitives(jaxpr, counts: dict) -> dict:
     return counts
 
 
-# k=2 stays default (mail 369): the k=2 rows are the fast siblings of the slow k values below.
-_K_PARAMS = [k if k == 2 else pytest.param(k, marks=pytest.mark.slow) for k in range(1, 9)]
+# Default k in (1, 2, 4) only (brief 372 section 3D); other k stay slow, these are their fast siblings.
+_K_PARAMS = [k if k in _FAST_K else pytest.param(k, marks=pytest.mark.slow) for k in range(1, 9)]
 
 
 @pytest.mark.parametrize("physics_ticks", _K_PARAMS)
 def test_run_steps_static_schedule_has_zero_runtime_conds(chem, brain, init_state, physics_ticks) -> None:
-    """Static `run_steps` traces with zero conds, n_steps 4 and 5 (make_jaxpr, no compile; slow except k=2)."""
+    """Static `run_steps` zero conds (no compile): default k in (1,2,4) at n=2; other k slow at n=4,5."""
     cfg = _cfg(physics_ticks)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
-    for n_steps in (4, 5):
-        traced = jax.make_jaxpr(
-            lambda s, g, cfg=cfg, n=n_steps: run_steps(s, g, chem, brain, cfg, n, rate_start_tick=0)
-        )(init_state, genomes)
+    for n_steps in (2,) if physics_ticks in _FAST_K else (4, 5):
+
+        def fn(s, g, cfg=cfg, n=n_steps):
+            return run_steps(s, g, chem, brain, cfg, n, rate_start_tick=0)
+
+        traced = jax.make_jaxpr(fn)(init_state, genomes)
         counts = _count_primitives(traced.jaxpr, {})
         conds = counts.get("cond", 0)
-        assert conds == 0, (
-            f"k={physics_ticks} n_steps={n_steps}: {conds} cond primitives in static run_steps jaxpr "
-            f"(counts: {dict(sorted(counts.items()))})"
-        )
+        msg = f"k={physics_ticks} n_steps={n_steps}: {conds} conds (counts: {dict(sorted(counts.items()))})"
+        assert conds == 0, msg
+
+
+@pytest.mark.slow
+def test_run_steps_static_schedule_zero_conds_full_slow(chem, brain, init_state) -> None:
+    """Full zero-cond sweep k=1..8 at n_steps 4,5 (slow). Fast siblings: the k in (1,2,4) params above."""
+    genomes = jnp.zeros((AGENTS,), jnp.float32)
+    for physics_ticks in range(1, 9):
+        cfg = _cfg(physics_ticks)
+        for n_steps in (4, 5):
+
+            def fn(s, g, cfg=cfg, n=n_steps):
+                return run_steps(s, g, chem, brain, cfg, n, rate_start_tick=0)
+
+            traced = jax.make_jaxpr(fn)(init_state, genomes)
+            conds = _count_primitives(traced.jaxpr, {}).get("cond", 0)
+            assert conds == 0, f"k={physics_ticks} n_steps={n_steps}: {conds} conds in static jaxpr"
 
 
 @pytest.mark.parametrize("physics_ticks", _K_PARAMS)
 def test_run_steps_traced_schedule_conds_only_in_tail(chem, brain, init_state, physics_ticks) -> None:
-    """Traced `run_steps`: conds only in the tail, matching one reference step body (slow except k=2)."""
+    """Traced `run_steps`: conds only in tail vs reference body (default k in (1,2,4); others slow)."""
     cfg = _cfg(physics_ticks)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     args = (init_state, genomes, jnp.asarray(3, jnp.int32))
@@ -210,9 +213,9 @@ def test_run_steps_zero_steps_returns_init_state(chem, brain, init_state) -> Non
             assert value.shape[0] == 0, f"k={physics_ticks} n_steps=0: metrics[{key}] shape {value.shape}"
 
 
-# Default (mails 369, 372): only [2-2-0] and [2-1-3] (rate_start=3); other 10 cases measured 4.9-28.3 s cold.
+# Default param is [2-1-3] only (mail 372 rate_start=3 coverage retained); [2-2-0] and all others are slow.
 _MATRIX_PARAMS = [
-    pytest.param(k, n, r, marks=pytest.mark.slow) if (k, n, r) not in {(2, 2, 0), (2, 1, 3)} else (k, n, r)
+    pytest.param(k, n, r, marks=pytest.mark.slow) if (k, n, r) != (2, 1, 3) else (k, n, r)
     for k in (1, 2, 3)
     for n in (1, 2)
     for r in (0, 3)
@@ -223,23 +226,30 @@ _MATRIX_PARAMS = [
 def test_run_steps_bit_exact_small_matrix(
     chem, brain, init_state, reference_fn, physics_ticks, n_steps, rate_start
 ) -> None:
-    """Static `run_steps` bit-exact vs runtime-cond reference. Default params: [2-2-0] and [2-1-3].
+    """Static `run_steps` bit-exact vs reference; default [2-1-3] only (mail 372).
 
-    One static compile per case, reference shared per k (module fixture), checked at every
-    prefix. Each default param is the fast sibling of the slow params of this test.
+    [2-2-0] is slow here and in the full slow matrix; default execution coverage
+    comes from the canonical one-step and 3-pass two-tick tests below.
     """
     cfg = _cfg(physics_ticks)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     _assert_static_matches_reference(chem, brain, cfg, init_state, genomes, reference_fn, n_steps, rate_start)
 
 
+def test_run_steps_canonical_one_step_matches_step_world(chem, canonical_logit_brain, canonical_step_logit) -> None:
+    """Bit-exact (372 section 3D case a): static `run_steps` n=1 rate 0 k=1 canonical vs `canonical_step_logit`."""
+    state = init_world(CANONICAL_CFG, chem, canonical_logit_brain, jax.random.PRNGKey(0))
+    genomes = jnp.zeros((2, 13), jnp.float32)
+    static_fn = jax.jit(lambda s, g: run_steps(s, g, chem, canonical_logit_brain, CANONICAL_CFG, 1, rate_start_tick=0))
+    static_state, static_metrics = static_fn(state, genomes)
+    ref_state, ref_metrics = canonical_step_logit(state, genomes)
+    _assert_same_tree(static_state, ref_state, "canonical n=1 state")
+    _assert_same_tree({key: value[0] for key, value in static_metrics.items()}, ref_metrics, "canonical n=1 metrics")
+
+
 @pytest.mark.parametrize("n_steps", [1, pytest.param(2, marks=pytest.mark.slow)])
 def test_run_steps_traced_n_steps_bit_exact_small(chem, brain, init_state, n_steps) -> None:
-    """Traced-count `run_steps` (`_run_steps_static_traced`) at k=1 matches the fori reference.
-
-    Default param n_steps=1; n_steps=2 slow (46.1 s / 2 compiles cold for the pair).
-    Fast sibling: the n_steps=1 param of this test.
-    """
+    """Traced-count `run_steps` k=1 vs fori reference. Default n=1 (mail 372); n=2 slow."""
     cfg = _cfg(1)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     new_fn = jax.jit(lambda s, g, n: run_steps(s, g, chem, brain, cfg, n, rate_start_tick=0))
@@ -248,7 +258,7 @@ def test_run_steps_traced_n_steps_bit_exact_small(chem, brain, init_state, n_ste
     _assert_same_tree(new_fn(init_state, genomes, traced_n), ref_fn(init_state, genomes, traced_n), f"n={n_steps}")
 
 
-def _demo_cells(chem: Chemistry):
+def _demo_cells(chem):
     """Return 4-cube cells with a few placed materials, for physics-level schedule tests."""
     cells = initial_cells(SMALL_GRID, chem)
     material = np.array(cells.material)
@@ -269,21 +279,25 @@ def _reference_run_ticks(cells, chem, key, start_tick, n_ticks, passes, rates, t
         return run_tick(carry, chem, key, start + offset, passes, rates, rate_tick=start + offset)
 
     if traced_count:
-        return jax.lax.fori_loop(
-            jnp.zeros((), jnp.int32), jnp.asarray(n_ticks, jnp.int32), lambda i, c: tick(c, i), cells
-        )
+        zero = jnp.zeros((), jnp.int32)
+        return jax.lax.fori_loop(zero, jnp.asarray(n_ticks, jnp.int32), lambda i, c: tick(c, i), cells)
     out, _ = jax.lax.scan(lambda c, o: (tick(c, o), None), cells, jnp.arange(n_ticks, dtype=jnp.int32), unroll=1)
     return out
 
 
+def test_run_ticks_static_three_pass_two_ticks_bit_exact(chem) -> None:
+    """Bit-exact (372 section 3D case b): static 3-pass `run_ticks` n=2 rate 0 vs scan reference."""
+    cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
+    sub_passes, sub_rates = DEFAULT_PASSES[:3], DEFAULT_PASS_RATES[:3]
+    new_fn = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 2, passes=sub_passes, rates=sub_rates, rate_tick=0))
+    ref_fn = jax.jit(lambda c, k: _reference_run_ticks(c, chem, k, 0, 2, sub_passes, sub_rates, False))
+    _assert_same_tree(new_fn(cells, key), ref_fn(cells, key), "3-pass static run_ticks n_ticks=2")
+
+
 @pytest.mark.slow
 def test_run_ticks_static_one_tick_bit_exact(chem) -> None:
-    """Static `run_ticks` at n_ticks=1 matches the runtime-cond reference. Slow: 10.4 s / 2 compiles cold.
-
-    Fast siblings: `test_run_steps_bit_exact_small_matrix[2-2-0]` and the n_ticks=1 trace below.
-    """
-    cells = _demo_cells(chem)
-    key = jax.random.PRNGKey(11)
+    """Static 8-pass `run_ticks` n=1 vs reference (slow). Fast siblings: 3-pass and canonical tests."""
+    cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
     new_fn = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 1, rates=DEFAULT_PASS_RATES, rate_tick=0))
     ref_fn = jax.jit(lambda c, k: _reference_run_ticks(c, chem, k, 0, 1, DEFAULT_PASSES, DEFAULT_PASS_RATES, False))
     _assert_same_tree(new_fn(cells, key), ref_fn(cells, key), "static run_ticks n_ticks=1")
@@ -291,54 +305,42 @@ def test_run_ticks_static_one_tick_bit_exact(chem) -> None:
 
 @pytest.mark.parametrize("n_ticks", [1, pytest.param(19, marks=pytest.mark.slow)])
 def test_run_ticks_static_schedule_has_zero_runtime_conds(chem, n_ticks) -> None:
-    """Static `run_ticks` traces with zero conds (n_ticks=1 default, 0.1 s; 19 slow, 1.7 s cold)."""
-    cells = _demo_cells(chem)
-    key = jax.random.PRNGKey(11)
-    traced = jax.make_jaxpr(lambda c, k, n=n_ticks: run_ticks(c, chem, k, 0, n, rates=DEFAULT_PASS_RATES, rate_tick=0))(
-        cells, key
-    )
-    counts = _count_primitives(traced.jaxpr, {})
-    conds = counts.get("cond", 0)
+    """Static `run_ticks` traces with zero conds (n_ticks=1 default, 19 slow)."""
+    cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
+
+    def fn(c, k, n=n_ticks):
+        return run_ticks(c, chem, k, 0, n, rates=DEFAULT_PASS_RATES, rate_tick=0)
+
+    traced = jax.make_jaxpr(fn)(cells, key)
+    conds = _count_primitives(traced.jaxpr, {}).get("cond", 0)
     assert conds == 0, f"static run_ticks n_ticks={n_ticks}: {conds} cond primitives in jaxpr"
 
 
 @pytest.mark.slow
 def test_run_ticks_sandbox_traced_bit_exact(chem) -> None:
-    """Sandbox pattern (traced start, 3 passes, 1 tick) matches the scan reference. Slow: 8.1 s / 2 compiles.
-
-    Fast sibling: `test_run_steps_bit_exact_small_matrix[2-2-0]`.
-    """
-    cells = _demo_cells(chem)
-    key = jax.random.PRNGKey(11)
+    """Sandbox traced start, 3 passes, 1 tick vs scan reference (slow). Fast sibling: 3-pass test."""
+    cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
     sub_passes, sub_rates = DEFAULT_PASSES[:3], DEFAULT_PASS_RATES[:3]
     sandbox_new = jax.jit(lambda c, k, t: run_ticks(c, chem, k, t, 1, passes=sub_passes, rates=sub_rates))
     sandbox_ref = jax.jit(lambda c, k, t: _reference_run_ticks(c, chem, k, t, 1, sub_passes, sub_rates, False))
     start = jnp.asarray(3, jnp.int32)
-    _assert_same_tree(sandbox_new(cells, key, start), sandbox_ref(cells, key, start), "sandbox traced start")
+    _assert_same_tree(sandbox_new(cells, key, start), sandbox_ref(cells, key, start), "sandbox traced")
 
 
 @pytest.mark.parametrize("n_ticks", [1, pytest.param(2, marks=pytest.mark.slow)])
 def test_run_ticks_traced_fori_bit_exact(chem, n_ticks) -> None:
-    """Traced count/start `run_ticks` (`_run_ticks_fori`, 3 passes) matches the fori reference.
-
-    Default param n_ticks=1; n_ticks=2 slow (21.4 s / 2 compiles cold for the pair).
-    Fast sibling: the n_ticks=1 param of this test.
-    """
-    cells = _demo_cells(chem)
-    key = jax.random.PRNGKey(11)
+    """Traced 3-pass `run_ticks` vs fori reference. Default n=1 (mail 372); n=2 slow."""
+    cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
     sub_passes, sub_rates = DEFAULT_PASSES[:3], DEFAULT_PASS_RATES[:3]
-    traced_new = jax.jit(
-        lambda c, k, t, m: run_ticks(c, chem, k, t, m, passes=sub_passes, rates=sub_rates, rate_tick=t)
-    )
-    traced_ref = jax.jit(lambda c, k, t, m: _reference_run_ticks(c, chem, k, t, m, sub_passes, sub_rates, True))
-    count = jnp.asarray(n_ticks, jnp.int32)
-    start = jnp.asarray(2, jnp.int32)
-    _assert_same_tree(traced_new(cells, key, start, count), traced_ref(cells, key, start, count), "traced ticks")
+    new_fn = jax.jit(lambda c, k, t, m: run_ticks(c, chem, k, t, m, passes=sub_passes, rates=sub_rates, rate_tick=t))
+    ref_fn = jax.jit(lambda c, k, t, m: _reference_run_ticks(c, chem, k, t, m, sub_passes, sub_rates, True))
+    count, start = jnp.asarray(n_ticks, jnp.int32), jnp.asarray(2, jnp.int32)
+    _assert_same_tree(new_fn(cells, key, start, count), ref_fn(cells, key, start, count), "traced ticks")
 
 
 @pytest.mark.slow
 def test_run_steps_bit_exact_full_matrix_slow(chem, brain, init_state, reference_fn) -> None:
-    """Full static matrix: k 1..8, rate_start {0, 3}, n_steps {1, 2, 3, 5, 8, 9}. Fast sibling: `[2-2-0]`."""
+    """Full static matrix k=1..8, rate {0,3}, n {1,2,3,5,8,9} (slow). Fast siblings: canonical, [2-1-3]."""
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     for physics_ticks in range(1, 9):
         cfg = _cfg(physics_ticks)
@@ -352,7 +354,7 @@ def test_run_steps_bit_exact_full_matrix_slow(chem, brain, init_state, reference
 
 @pytest.mark.slow
 def test_run_steps_traced_n_steps_bit_exact_slow(chem, brain, init_state) -> None:
-    """Traced-count execution at k=4, n_steps {1, 2, 5, 9}. Fast siblings: `[2-2-0]`, traced k=1 n=1 param."""
+    """Traced-count k=4, n {1,2,5,9} (slow). Fast siblings: traced k=1 n=1 param, canonical test."""
     cfg = _cfg(4)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     new_fn = jax.jit(lambda s, g, n: run_steps(s, g, chem, brain, cfg, n, rate_start_tick=0))
@@ -364,18 +366,18 @@ def test_run_steps_traced_n_steps_bit_exact_slow(chem, brain, init_state) -> Non
 
 @pytest.mark.slow
 def test_run_ticks_bit_exact_full_slow(chem) -> None:
-    """Static `run_ticks` sweep n_ticks {1, 4, 8, 12, 19}. Fast sibling: zero-cond trace at n_ticks=1."""
-    cells = _demo_cells(chem)
-    key = jax.random.PRNGKey(11)
+    """Static 8-pass `run_ticks` n {1,4,8,12,19} + traces (slow). Fast siblings: 3-pass test, n=1 trace."""
+    cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
+    passes, rates = DEFAULT_PASSES, DEFAULT_PASS_RATES
     for n_ticks in (1, 4, 8, 12, 19):
-        new_fn = jax.jit(lambda c, k, n=n_ticks: run_ticks(c, chem, k, 0, n, rates=DEFAULT_PASS_RATES, rate_tick=0))
-        ref_fn = jax.jit(
-            lambda c, k, n=n_ticks: _reference_run_ticks(c, chem, k, 0, n, DEFAULT_PASSES, DEFAULT_PASS_RATES, False)
-        )
+        new_fn = jax.jit(lambda c, k, n=n_ticks: run_ticks(c, chem, k, 0, n, rates=rates, rate_tick=0))
+        ref_fn = jax.jit(lambda c, k, n=n_ticks: _reference_run_ticks(c, chem, k, 0, n, passes, rates, False))
         _assert_same_tree(new_fn(cells, key), ref_fn(cells, key), f"static run_ticks n_ticks={n_ticks}")
-        traced = jax.make_jaxpr(
-            lambda c, k, n=n_ticks: run_ticks(c, chem, k, 0, n, rates=DEFAULT_PASS_RATES, rate_tick=0)
-        )(cells, key)
+
+        def fn(c, k, n=n_ticks):
+            return run_ticks(c, chem, k, 0, n, rates=rates, rate_tick=0)
+
+        traced = jax.make_jaxpr(fn)(cells, key)
         conds = _count_primitives(traced.jaxpr, {}).get("cond", 0)
         assert conds == 0, f"static run_ticks n_ticks={n_ticks}: {conds} cond primitives in jaxpr"
         jax.clear_caches()
@@ -383,18 +385,14 @@ def test_run_ticks_bit_exact_full_slow(chem) -> None:
 
 @pytest.mark.slow
 def test_run_ticks_traced_patterns_full_slow(chem) -> None:
-    """Full-passes traced patterns (sandbox 12 ticks, fori 7 ticks). Fast sibling: n_ticks=1 zero-cond trace."""
-    cells = _demo_cells(chem)
-    key = jax.random.PRNGKey(11)
-    sandbox_new = jax.jit(lambda c, k, t: run_ticks(c, chem, k, t, 12, passes=DEFAULT_PASSES, rates=DEFAULT_PASS_RATES))
-    sandbox_ref = jax.jit(
-        lambda c, k, t: _reference_run_ticks(c, chem, k, t, 12, DEFAULT_PASSES, DEFAULT_PASS_RATES, False)
-    )
+    """Traced patterns: 12-tick sandbox + 7-tick fori (slow). Fast siblings: fori n=1 param, 3-pass test."""
+    cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
+    passes, rates = DEFAULT_PASSES, DEFAULT_PASS_RATES
+    sandbox_new = jax.jit(lambda c, k, t: run_ticks(c, chem, k, t, 12, passes=passes, rates=rates))
+    sandbox_ref = jax.jit(lambda c, k, t: _reference_run_ticks(c, chem, k, t, 12, passes, rates, False))
     start = jnp.asarray(3, jnp.int32)
     _assert_same_tree(sandbox_new(cells, key, start), sandbox_ref(cells, key, start), "sandbox traced start")
-    traced_new = jax.jit(lambda c, k, t, m: run_ticks(c, chem, k, t, m, rates=DEFAULT_PASS_RATES, rate_tick=t))
-    traced_ref = jax.jit(
-        lambda c, k, t, m: _reference_run_ticks(c, chem, k, t, m, DEFAULT_PASSES, DEFAULT_PASS_RATES, True)
-    )
+    traced_new = jax.jit(lambda c, k, t, m: run_ticks(c, chem, k, t, m, rates=rates, rate_tick=t))
+    traced_ref = jax.jit(lambda c, k, t, m: _reference_run_ticks(c, chem, k, t, m, passes, rates, True))
     start2, count = jnp.asarray(2, jnp.int32), jnp.asarray(7, jnp.int32)
     _assert_same_tree(traced_new(cells, key, start2, count), traced_ref(cells, key, start2, count), "traced ticks")
