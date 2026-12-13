@@ -258,15 +258,15 @@ def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     one tick, so tick counts do not multiply compiles.
 
     Round-4 E (round3-over1s row 15.5 s / 7 compiles, 5.4 s warm):
-    the cost is rollout execution, not compiles. Scenes shrink from
-    6 cubed to 5 cubed (all placements still fit; edible cells stay
-    interior) and window ticks drop 4 to 1, which keeps every
-    asserted shape and the edible counts while cutting ticks per
-    scene from eight to two.
+    the cost is rollout execution, not compiles. Window ticks drop
+    4 to 1, which keeps every asserted shape and the edible counts
+    while cutting ticks per scene from eight to two. Scenes stay
+    6 cubed: cell grid sizes must be even (cells.py), and every
+    placement (sand (1, 3, 1) included) is interior on 6 cubed.
     """
     scenes = (
-        _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"}, size=5),
-        _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 3, 1): "sand"}, size=5),
+        _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"}, size=6),
+        _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 3, 1): "sand"}, size=6),
     )
     fields = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
     batched = Cells(*[jnp.stack([getattr(scene, field) for scene in scenes]) for field in fields])
@@ -276,7 +276,7 @@ def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     assert np.asarray(health.activity_per_window).shape == (2, 2)
     assert np.asarray(health.edible_per_window).shape == (2, 2)
     assert np.asarray(health.final_counts).shape == (2, len(chem.names))
-    assert np.asarray(health.final_cells.material).shape == (2, 5, 5, 5)
+    assert np.asarray(health.final_cells.material).shape == (2, 6, 6, 6)
     assert np.asarray(health.cycles.evap).shape == (2,)
     activity = np.asarray(health.activity_per_window)
     assert bool(np.all(np.isfinite(activity))) and bool(np.all(activity >= 0.0)) and bool(np.all(activity <= 1.0))
