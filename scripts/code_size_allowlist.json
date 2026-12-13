@@ -58,15 +58,8 @@
     "tests/python/matter/test_sandbox_core.py": 1045,
     "tests/python/matter/test_sandbox_presets.py": 455,
     "tests/python/matter/test_support.py": 569,
-    "tests/python/test_comm_stage.py": 745,
-    "tests/python/test_dashboard.py": 866,
-    "tests/python/test_edits.py": 1252,
-    "tests/python/test_es.py": 537,
     "tests/python/test_growing.py": 2577,
-    "tests/python/test_hebbian.py": 405,
-    "tests/python/test_replay.py": 497,
-    "tests/python/test_sandbox_server.py": 494,
-    "tests/python/test_world.py": 655
+    "tests/python/test_sandbox_server.py": 494
   },
   "functions": {
     "experiments/matter_evolve_comm.py::main": 162,
@@ -175,11 +168,6 @@
     "tests/python/matter/test_sandbox_core.py::test_scene_save_load_bit_identical_and_replay_identical": 62,
     "tests/python/matter/test_sandbox_presets.py::test_plant_on_soil_and_fruit_on_plant_do_not_fall": 70,
     "tests/python/matter/test_sandbox_presets.py::test_starter_cycle_scenes_exhibit_expected_physics": 81,
-    "tests/python/test_brains_io.py::test_matter_learning_off_invariant_to_reward": 66,
-    "tests/python/test_comm_stage.py::test_comm_world_information_asymmetry_all_rotations": 62,
-    "tests/python/test_dashboard.py::test_dashboard_visual_tokens": 91,
-    "tests/python/test_dashboard.py::test_es_start_stop_resume": 66,
-    "tests/python/test_edits.py::branch_server": 63,
     "tests/python/test_growing.py::test_adr4_predictive_coding_loop_alignment_and_knockout": 149,
     "tests/python/test_growing.py::test_adr5_step1_social_io_shapes_mutation_and_message_delivery": 84,
     "tests/python/test_growing.py::test_adr5_step4_es_crossover_cli_and_zero_rate_parity": 64,
@@ -193,8 +181,6 @@
     "tests/python/test_growing.py::test_information_asymmetry_scout_and_signal_cue": 159,
     "tests/python/test_growing.py::test_learning_off_disables_hormones_and_reward_dependence": 132,
     "tests/python/test_growing.py::test_observational_plastic_retina_imitation": 69,
-    "tests/python/test_replay.py::test_recording_matches_real_run_config_bench_score": 61,
-    "tests/python/test_replay.py::test_replay_jobs_one_at_a_time_and_http_routes": 113,
     "tests/python/test_sandbox_server.py::test_sandbox_http_api_roundtrip": 137,
     "tests/python/test_sandbox_web.py::test_sandbox_web_structure_line_limits_safety_and_3d_only": 106
   },
@@ -204,8 +190,6 @@
     "max_func_lines": 60
   },
   "missing_headers": [
-    "src/evolutionary_neural_networks/es/__init__.py",
-    "tests/python/test_smoke.py",
-    "tests/python/test_viewer.py"
+    "src/evolutionary_neural_networks/es/__init__.py"
   ]
 }
