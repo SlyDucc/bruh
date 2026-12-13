@@ -88,6 +88,33 @@ def _run(brain, genome, obs, rewards, seed: int = 0):
     return logits, carry, hormones
 
 
+def _run_jit(brain, genome, obs, rewards, seed: int = 0):
+    """Jitted-scan twin of `_run` with the same traces and final carry (one compile per brain shape)."""
+    carry0 = brain.initialize_carry(jax.random.PRNGKey(seed), None)
+    has_hormones = "hormones" in carry0
+
+    @jax.jit
+    def run(genome_, obs_, carry_, rewards_):
+        def step(carry, reward):
+            step_obs = BrainObs(
+                spatial=obs_.spatial,
+                scalar=obs_.scalar,
+                aim_features=obs_.aim_features,
+                reward_delta=reward,
+                born=obs_.born,
+            )
+            action, carry = brain.apply(genome_, carry, step_obs)
+            row = carry["hormones"] if has_hormones else jnp.zeros((), jnp.float32)
+            return carry, (action.logits, row)
+
+        return jax.lax.scan(step, carry_, rewards_)
+
+    carry, (logits, hormone_rows) = run(genome, obs, carry0, jnp.asarray(rewards, jnp.float32))
+    logits_list = [np.asarray(row) for row in logits]
+    hormones_list = [np.asarray(row) for row in hormone_rows] if has_hormones else []
+    return logits_list, carry, hormones_list
+
+
 def _any_differ(logits_a, logits_b) -> bool:
     """Whether two same-length logit traces differ at any step."""
     return any(not np.allclose(a, b) for a, b in zip(logits_a, logits_b, strict=True))
@@ -100,14 +127,21 @@ def test_structural_mutation_keeps_all_outputs_active(n_out: int) -> None:
     mutate = growing_mutator(cfg)
     n_nodes = genome["node_mask"].shape[0]
     h_max = n_nodes - n_out
-    for seed in range(SEEDS):
-        child = mutate(jax.random.PRNGKey(seed), genome, 0.01)
-        np.testing.assert_array_equal(np.asarray(child["node_mask"][h_max:]), np.ones(n_out))
-        enforced = enforce_masks(child, n_out=n_out)
-        np.testing.assert_array_equal(np.asarray(enforced["node_mask"][h_max:]), np.ones(n_out))
-        _, hidden = network_size(child, n_out=n_out)
-        expected_hidden = float(np.asarray(child["node_mask"][:h_max]).sum())
-        assert float(hidden) == expected_hidden
+    keys = jax.vmap(jax.random.PRNGKey)(jnp.arange(SEEDS))
+
+    @jax.jit
+    def check(keys_, genome_):
+        children = jax.vmap(lambda k: mutate(k, genome_, 0.01))(keys_)
+        enforced = enforce_masks(children, n_out=n_out)
+        _conns, hidden = network_size(children, n_out=n_out)
+        expected = children["node_mask"][:, :h_max].sum(axis=-1)
+        return children["node_mask"], enforced["node_mask"], hidden, expected
+
+    child_nodes, enforced_nodes, hidden, expected = check(keys, genome)
+    outputs = np.ones((SEEDS, n_out), dtype=np.float32)
+    np.testing.assert_array_equal(np.asarray(child_nodes[:, h_max:]), outputs)
+    np.testing.assert_array_equal(np.asarray(enforced_nodes[:, h_max:]), outputs)
+    np.testing.assert_array_equal(np.asarray(hidden), np.asarray(expected))
 
 
 @pytest.mark.parametrize("n_out", [13, 14])
@@ -129,8 +163,9 @@ def test_crosser_preserves_all_outputs(n_out: int) -> None:
     _cfg, _brain2, g2, _obs1 = _make(n_out, seed=4)
     cross = growing_crosser(cfg)
     h_max = g1["node_mask"].shape[0] - n_out
+    cross_jit = jax.jit(lambda k: cross(k, g1, g2))
     for seed in range(20):
-        child = cross(jax.random.PRNGKey(seed), g1, g2)
+        child = cross_jit(jax.random.PRNGKey(seed))
         np.testing.assert_array_equal(np.asarray(child["node_mask"][h_max:]), np.ones(n_out))
 
 
@@ -172,23 +207,23 @@ def test_tonic_and_phasic_hormones_and_knockouts() -> None:
     _cfg, brain, genome, obs = _make(GROW_HORMONES=2, GROW_HORMONES_PHASIC=True, GROW_RETINA=False)
     genome = _hormone_genome(genome)
     rewards = [8.0, -8.0, 8.0, -8.0]
-    logits, _carry, hormones = _run(brain, genome, obs, rewards)
+    logits, _carry, hormones = _run_jit(brain, genome, obs, rewards)
     assert any(float(np.abs(h).max()) > 0.0 for h in hormones)
 
     off = hormones_off(genome)
     for key in ("hormone_emit", "hormone_m_emit", "hormone_rec_gain", "hormone_rec_phasic_bias"):
         assert float(np.abs(np.asarray(off[key])).max()) == 0.0
-    off_logits, _c, off_hormones = _run(brain, off, obs, rewards)
+    off_logits, _c, off_hormones = _run_jit(brain, off, obs, rewards)
     assert all(float(np.abs(h).max()) == 0.0 for h in off_hormones)
     assert _any_differ(logits, off_logits)
 
     phasic_only = {**genome, "hormone_rec_plast": jnp.zeros_like(genome["hormone_rec_plast"])}
     phasic_only["hormone_rec_phasic_plast"] = jnp.full_like(genome["hormone_rec_phasic_plast"], 2.0)
-    phasic_logits, _c, _h = _run(brain, phasic_only, obs, rewards)
+    phasic_logits, _c, _h = _run_jit(brain, phasic_only, obs, rewards)
     poff = phasic_off(phasic_only)
     assert float(np.abs(np.asarray(poff["hormone_rec_phasic_plast"])).max()) == 0.0
     assert float(np.abs(np.asarray(poff["hormone_rec_phasic_bias"])).max()) == 0.0
-    poff_logits, _c, _h = _run(brain, poff, obs, rewards)
+    poff_logits, _c, _h = _run_jit(brain, poff, obs, rewards)
     assert _any_differ(phasic_logits, poff_logits)
 
 
@@ -223,12 +258,12 @@ def test_predictive_coding_learns_and_pc_off_freezes_it() -> None:
         reward_delta=jnp.zeros((), jnp.float32),
         born=jnp.zeros((), jnp.bool_),
     )
-    _logits, carry, _h = _run(brain, genome, obs, [4.0] * 6)
+    _logits, carry, _h = _run_jit(brain, genome, obs, [4.0] * 6)
     assert float(np.abs(np.asarray(carry["pc_P"])).max()) > 0.0
     assert bool(np.isfinite(float(carry["pc_err_mse"])))
     off = pc_off(genome)
     assert bool(jnp.isneginf(off["pc_log_eta_p"]))
-    _logits_off, carry_off, _h = _run(brain, off, obs, [4.0] * 6)
+    _logits_off, carry_off, _h = _run_jit(brain, off, obs, [4.0] * 6)
     np.testing.assert_array_equal(np.asarray(carry_off["pc_P"]), 0.0)
 
 
@@ -311,8 +346,8 @@ def test_synapse_levels_slots_and_list_parity() -> None:
     assert bool(np.all(np.abs(np.asarray(syn["level0"])) <= 3))
     assert bool(np.all(np.asarray(syn["level0"])[np.asarray(syn["on"])] != 0))
 
-    _logits_d, carry_dense, _h = _run(brain_dense, genome_dense, obs, [4.0] * 3)
-    _logits_l, carry_list, _h = _run(brain_list, brain_list.prepare(genome_list), obs, [4.0] * 3)
+    _logits_d, carry_dense, _h = _run_jit(brain_dense, genome_dense, obs, [4.0] * 3)
+    _logits_l, carry_list, _h = _run_jit(brain_list, brain_list.prepare(genome_list), obs, [4.0] * 3)
     dense_levels = np.asarray(carry_dense["level"], dtype=np.float32)
     list_levels = np.zeros_like(dense_levels)
     dst, src = np.asarray(carry_list["syn_dst"]), np.asarray(carry_list["syn_src"])

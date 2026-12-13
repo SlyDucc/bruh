@@ -17,7 +17,6 @@ from _cells_move_helpers import (
     _name_id,
     _random_field_cells,
     _run_move,
-    _shell_less,
 )
 
 from evolutionary_neural_networks.matter.cells import (
@@ -212,94 +211,83 @@ def test_move_pass_matches_perf3_golden(chem: Chemistry) -> None:
             np.testing.assert_array_equal(got, want)
 
 
-def _toroidal_placements() -> dict[tuple[int, int, int], str]:
-    """Return steam-over-water placements ringed by rock on both wrap rows."""
-    placements = {(3, 7, 3): "steam", (3, 0, 3): "water"}
+def _toroidal_placements4() -> dict[tuple[int, int, int], str]:
+    """Return steam-over-water placements ringed by rock on both wrap rows of a 4-cube."""
+    placements = {(1, 3, 1): "steam", (1, 0, 1): "water"}
     for dx in (-1, 0, 1):
         for dz in (-1, 0, 1):
             if dx or dz:
-                placements[(3 + dx, 7, 3 + dz)] = "rock"
-                placements[(3 + dx, 0, 3 + dz)] = "rock"
+                placements[(1 + dx, 3, 1 + dz)] = "rock"
+                placements[(1 + dx, 0, 1 + dz)] = "rock"
     return placements
 
 
-_MOVE_PROBE: dict = {}
-_MOVE_BATCH: dict = {}
+def _shell_less4(chem: Chemistry, placements: dict[tuple[int, int, int], str]):
+    """Return shell-less 4x4x4 cells: air everywhere plus the placements."""
+    cells = initial_cells(Config(4, 4, 4), chem)
+    material = np.full((4, 4, 4), _name_id(chem, "air"), dtype=np.uint8)
+    for coord, name in placements.items():
+        material[coord] = _name_id(chem, name)
+    return cells.replace(material=jnp.asarray(material, dtype=jnp.uint8))
 
 
-def _move_probe(chem):
-    """Return the cached vmapped probe runner for this catalog object (no jit, mail 346)."""
-    fn = _MOVE_PROBE.get(id(chem))
+_WRAP_RUNNER: dict = {}
+
+
+def _wrap_runner(chem):
+    """Return the cached jitted vmapped move runner for this catalog (one compile, mail 369)."""
+    fn = _WRAP_RUNNER.get(id(chem))
     if fn is None:
 
-        def probe(cells_in, key, phase, coord):
-            """Return both probed materials for one phase and seed."""
-            out = move_pass(cells_in, chem, key, phase)
-            return out.material[tuple(coord[i] for i in range(3))], out.material[tuple(coord[i + 3] for i in range(3))]
-
-        fn = jax.vmap(probe, in_axes=(None, 0, 0, None))
-        _MOVE_PROBE[id(chem)] = fn
-    return fn
-
-
-def _move_batch(chem):
-    """Return the cached vmapped material-batch runner for this catalog object (no jit)."""
-    fn = _MOVE_BATCH.get(id(chem))
-    if fn is None:
-
-        def probe(cells_in, key, phase):
-            """Return the material grid for one seed at one phase."""
+        def run(cells_in, key, phase):
+            """Return the material grid for one seed at one traced phase."""
             return move_pass(cells_in, chem, key, phase).material
 
-        fn = jax.vmap(probe, in_axes=(None, 0, None))
-        _MOVE_BATCH[id(chem)] = fn
+        fn = jax.jit(jax.vmap(run, in_axes=(None, 0, 0)))
+        _WRAP_RUNNER[id(chem)] = fn
     return fn
 
 
-def _assert_pair_stays(chem, cells, first, second) -> None:
-    """Assert both wanted materials stay put across all phases and seeds."""
-    first_coord, first_id = first
-    second_coord, second_id = second
-    seeds = np.asarray([seed for _phase in range(8) for seed in range(3)], dtype=np.uint32)
-    phases = np.asarray([phase for phase in range(8) for _seed in range(3)], dtype=np.int32)
-    keys = jnp.asarray(np.array([[0, seed] for seed in seeds], dtype=np.uint32))
-    coord = jnp.asarray([*first_coord, *second_coord], dtype=jnp.int32)
-    first_got, second_got = _move_probe(chem)(cells, keys, jnp.asarray(phases), coord)
-    for got, want in ((first_got, first_id), (second_got, second_id)):
-        bad = np.nonzero(np.asarray(got) != want)[0]
-        assert len(bad) == 0, (int(phases[bad[0]]), int(seeds[bad[0]]))
+def _wrap_batch(chem, cells) -> np.ndarray:
+    """Return materials for 400 lanes: phases 0..7 by seeds 0..49, same keys as before."""
+    keys = jnp.asarray(np.array([[0, seed] for _phase in range(8) for seed in range(50)], dtype=np.uint32))
+    phases = jnp.asarray([phase for phase in range(8) for _seed in range(50)], dtype=jnp.int32)
+    return np.asarray(_wrap_runner(chem)(cells, keys, phases))
 
 
-def _count_face_wraps(chem, cells, material_id, axis) -> int:
-    """Count wrap crossings of one material onto the zero face over all phases and seeds."""
-    keys = jnp.asarray(np.array([[0, seed] for seed in range(50)], dtype=np.uint32))
-    wraps = 0
-    for phase in range(8):
-        batch = np.asarray(_move_batch(chem)(cells, keys, jnp.asarray(phase, jnp.int32)))
-        face = batch[:, 0] if axis == "x" else batch[:, :, :, 0]
-        wraps += int(np.any(face == material_id, axis=(1, 2)).sum())
-    return wraps
+def _assert_wrap_pair_stays(chem, cells, first_coord, first_id, second_coord, second_id) -> None:
+    """Assert both materials stay put at seeds 0..2 of every phase (the old probe lanes)."""
+    batch = _wrap_batch(chem, cells).reshape(8, 50, 4, 4, 4)[:, :3]
+    assert np.all(batch[:, :, first_coord[0], first_coord[1], first_coord[2]] == first_id)
+    assert np.all(batch[:, :, second_coord[0], second_coord[1], second_coord[2]] == second_id)
 
 
+def _assert_no_face_wrap(chem, cells, material_id, axis) -> None:
+    """Assert no lane puts the material on the zero face (400 lanes, all phases)."""
+    batch = _wrap_batch(chem, cells)
+    face = batch[:, 0] if axis == "x" else batch[:, :, :, 0]
+    assert not np.any(face == material_id)
+
+
+@pytest.mark.compiled
 def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
-    """No move crosses a wrap edge (0 <-> 7) on a shell-less grid.
+    """No move crosses a wrap edge (0 <-> 3) on a shell-less 4-cube.
 
     Across all phases 0..7: sand at y=0 stays at y=0 (never wraps
-    to y=7), steam at y=7 and water at y=0 never swap across the
-    y wrap, and water at x=7 (steam at z=7) never reaches the
-    x=0 (z=0) face.
+    to y=3), steam at y=3 and water at y=0 never swap across the
+    y wrap, and water at x=3 (steam at z=3) never reaches the
+    x=0 (z=0) face. Jitted once over one 400-lane batch on the
+    4-cube instead of 321 eager compiles on the 8-cube (mail 369
+    row: 16.0 s, 321 compiles); phases, seeds, and asserts stay.
     """
     sand_id = _name_id(chem, "sand")
     air_id = _name_id(chem, "air")
     steam_id = _name_id(chem, "steam")
     water_id = _name_id(chem, "water")
-    cells = _shell_less(chem, {(3, 0, 3): "sand"})
-    _assert_pair_stays(chem, cells, ((3, 0, 3), sand_id), ((3, 7, 3), air_id))
-    cells = _shell_less(chem, _toroidal_placements())
-    _assert_pair_stays(chem, cells, ((3, 7, 3), steam_id), ((3, 0, 3), water_id))
-    cells = _shell_less(chem, {(7, 3, 3): "water"})
-    assert _count_face_wraps(chem, cells, water_id, "x") == 0
-    cells = _shell_less(chem, {(3, 3, 7): "water"})
-    assert _count_face_wraps(chem, cells, water_id, "z") == 0
-    cells = _shell_less(chem, {(3, 3, 7): "steam"})
-    assert _count_face_wraps(chem, cells, steam_id, "z") == 0
+    cells = _shell_less4(chem, {(1, 0, 1): "sand"})
+    _assert_wrap_pair_stays(chem, cells, (1, 0, 1), sand_id, (1, 3, 1), air_id)
+    cells = _shell_less4(chem, _toroidal_placements4())
+    _assert_wrap_pair_stays(chem, cells, (1, 3, 1), steam_id, (1, 0, 1), water_id)
+    _assert_no_face_wrap(chem, _shell_less4(chem, {(3, 1, 1): "water"}), water_id, "x")
+    _assert_no_face_wrap(chem, _shell_less4(chem, {(1, 1, 3): "water"}), water_id, "z")
+    _assert_no_face_wrap(chem, _shell_less4(chem, {(1, 1, 3): "steam"}), steam_id, "z")

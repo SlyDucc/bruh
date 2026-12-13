@@ -79,10 +79,22 @@ def test_flammable_catalog_values(chem: Chemistry) -> None:
         assert int(chem.burn_into[material]) == ash
 
 
-def test_wood_ignites_in_one_step_with_probed_key(chem: Chemistry) -> None:
+@pytest.fixture(scope="module")
+def fire_step(chem: Chemistry):
+    """Return `fire_pass` jitted once for the 4-cube scenes, warmed in setup.
+
+    Mail 369 round 2: the eager single step paid 55 first-touch
+    compiles; one jit compile replaces them.
+    """
+    step = jax.jit(lambda c, k: fire_pass(c, chem, k, 0))
+    step(_cells(chem, "wood"), jax.random.PRNGKey(0))
+    return step
+
+
+def test_wood_ignites_in_one_step_with_probed_key(chem: Chemistry, fire_step) -> None:
     """Wood next to fire ignites in one step at the probed key and keeps its full burn count."""
     cells = _cells(chem, "wood")
-    out = fire_pass(cells, chem, jax.random.PRNGKey(KEY_IGNITES_WOOD_IN_ONE_STEP), 0)
+    out = fire_step(cells, jax.random.PRNGKey(KEY_IGNITES_WOOD_IN_ONE_STEP))
     assert np.array(out.material)[TARGET] == _id(chem, "wood")
     assert int(out.burn[TARGET]) == 200
 

@@ -154,7 +154,7 @@ def _check_one_rotation(chem_c, fruit, glass, fruit_rgb, side, food_side, sense_
     assert not np.array_equal(np.asarray(spatial[0]), np.asarray(control_spatial[0]))
     np.testing.assert_array_equal(np.asarray(spatial[1]), np.asarray(control_spatial[1]))
     assert _min_fruit_dist(spatial[1], fruit_rgb) > 0.15
-    _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass, apply_fn, passable_fn)
+    _assert_glass_blocks_dig(chem_c, cells, spawn, meta, bodies, glass, apply_fn, passable_fn)
     _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies, apply_fn, passable_fn)
 
 
@@ -198,7 +198,11 @@ def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: 
     holds for pooled far cells too. Glass digging is pinned by
     hardness and a real dig attempt, and climb-back by repeated
     jump-plus-forward actions from a chamber floor cell next to
-    the baffle wall (y must never regain 3). Fast siblings: the
+    the baffle wall (y must never regain 3). Mail 369 row:
+    2.0 s / 19 compiles on the builder-minimum grid; the serving
+    shrinks by reusing one `init_world` bodies build for the dig
+    check and by 4 (not 12) climb steps, keeping the glass-front
+    assert in `_assert_builder_layout`. Fast siblings: the
     builder-layout test above (all rotations, layout only) and
     the slow all-rotations test below.
     """
@@ -236,7 +240,7 @@ def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c:
             _check_one_rotation(chem_c, fruit, glass, fruit_rgb, side, food_side, sense_fn, apply_fn, passable_fn)
 
 
-def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass, apply_fn, passable_fn) -> None:
+def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, bodies0, glass, apply_fn, passable_fn) -> None:
     """Digging at any accessible glass face leaves the glass in place."""
     material = np.asarray(cells.material)
     passable = np.asarray(passable_fn(cells.material))
@@ -257,7 +261,6 @@ def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass, apply_fn, passab
             break
     assert found is not None, "comm world has no accessible glass face to dig"
     glass_cell, stand, facing = found
-    _wcfg, bodies0 = _comm_bodies(chem_c, cells, spawn, meta)
     pos = np.array(bodies0.pos)
     pos[0] = stand
     facing_arr = np.array(bodies0.facing)
@@ -278,9 +281,13 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, appl
 
     The listener is placed on a food-chamber floor cell (standing
     row y = 1) beside a non-passable wall toward the walkway spawn,
-    then driven with jump and forward for 12 action steps. Direct
+    then driven with jump and forward for 4 action steps. Direct
     `apply_actions` steps are used instead of a brain rollout so the
     attempt is maximal and honest; y may bounce to 2 but never 3.
+    Four steps cover two full jump attempts: climb and jump resolve
+    in a single discrete +1y step (`matter/actions.py`), so the
+    former 12 steps only repeated the same attempts (mail 369 row:
+    2.0 s / 19 compiles for this serving of eager applies).
     """
     material = np.asarray(cells.material)
     passable = np.asarray(passable_fn(cells.material))
@@ -318,7 +325,7 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, appl
     )
     drive = _logits([{}, {1: 0.9, 3: 0.9}], width=14)
     cur_cells, cur_bodies = cells, bodies
-    for _step in range(12):
+    for _step in range(4):
         cur_cells, cur_bodies, _exp = apply_fn(cur_cells, cur_bodies, drive, jax.random.PRNGKey(6))
         assert int(cur_bodies.pos[1, 1]) <= 2
     assert int(cur_bodies.pos[1, 1]) in (1, 2)

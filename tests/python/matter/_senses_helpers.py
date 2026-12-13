@@ -225,6 +225,9 @@ def _reference_sense_one(body, padded, cells, chem, cfg, tables):
     return spatial, scalar, aim
 
 
+_REF_TABLES_CACHE: dict = {}  # exact rational LOS tables are constants; build once
+
+
 def _reference_sense_all(cells, bodies, chem, cfg):
     """Frozen pre-perf-2 sense_all: property grid, slice, rotate, pool."""
     from evolutionary_neural_networks.matter.senses import build_property_grid
@@ -242,7 +245,10 @@ def _reference_sense_all(cells, bodies, chem, cfg):
         bodies.inv_has,
         bodies.alive,
     )
-    tables = _reference_los_tables()
+    tables = _REF_TABLES_CACHE.get("tables")
+    if tables is None:
+        tables = _reference_los_tables()
+        _REF_TABLES_CACHE["tables"] = tables
     return jax.vmap(lambda body: _reference_sense_one(body, padded, cells, chem, cfg, tables))(agent)
 
 
@@ -265,8 +271,10 @@ def _lv_sense(chem, edits, bodies=None, chem_override=None):
 
 
 _LOS_BASE: dict = {}
-# Origin (4, 6, 6): the farthest sampled delta (6, -4, 0) then lands at
-# (10, 2, 6), an interior air cell, instead of the bedrock shell at x=11.
+# Origin (4, 6, 6) on a 12 cube: the long rays (6, -4, 0) and (5, 4, 4)
+# land at (10, 2, 6) and (9, 10, 10), interior air cells clear of the
+# bedrock shell, and every shorter sampled delta stays interior too
+# (mail 372 item 9: restore the 12 cube the long rays need).
 _LOS_ORIGIN = (4, 6, 6)
 _LOS_SIZE = 12
 
