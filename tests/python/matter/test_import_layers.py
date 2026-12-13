@@ -33,6 +33,10 @@ LAYER_BY_STEM = {
     "scripted": 7,
     "scripted_build": 7,
     "sandbox": 7,
+    "sandbox_edits": 7,
+    "sandbox_ray": 7,
+    "sandbox_inspect": 7,
+    "sandbox_scene": 7,
     "scripted_comm": 7,
 }
 

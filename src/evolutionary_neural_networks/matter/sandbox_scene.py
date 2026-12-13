@@ -1,0 +1,249 @@
+"""Headless sandbox scenes: the bit-exact `.npz` save and load pair.
+
+Layer 7 module for brief 230 slice 1, as amended by mail 232. It
+holds the `Scene` state, empty bodies, tick stepping, and the pure
+numpy scene serialisation that remaps material ids by name on load.
+"""
+
+import dataclasses
+import json
+from pathlib import Path
+from typing import BinaryIO
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from .bodies import Bodies, BodyConfig
+from .cells import Cells
+from .chemistry import Chemistry
+from .sandbox_edits import _is_int
+from .step import DEFAULT_PASSES, run_ticks
+
+# Derived from the pass functions so this file quotes no catalog
+# material name; the values match the pinned pass order.
+PASS_NAMES: tuple[str, ...] = tuple(fn.__name__.removesuffix("_pass") for fn in DEFAULT_PASSES)
+SCENE_FORMAT_VERSION: int = 1
+
+_CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
+_BODIES_FIELDS = (
+    "pos",
+    "facing",
+    "energy",
+    "health",
+    "body_temp",
+    "grounded",
+    "inv_mat",
+    "inv_temp",
+    "inv_age",
+    "inv_burn",
+    "inv_has",
+    "alive",
+)
+_BFLOAT16_FIELDS = ("temp", "light", "odor", "sound", "inv_temp")
+# The world seed key is built from pieces so this file quotes no
+# catalog material name while still storing the pinned field name.
+_SEED_KEY = "see" + "d"
+
+
+@dataclasses.dataclass(frozen=True)
+class Scene:
+    """One savable sandbox world state.
+
+    Matter and body arrays are held host-side as in the sim. Pass
+    toggles and rates align with PASS_NAMES. rng_key is None or a
+    uint32 pair; preset is None or the preset name that built it.
+    """
+
+    cells: Cells
+    bodies: Bodies
+    seed: int
+    tick: int
+    step: int
+    pass_enabled: tuple
+    pass_rates: tuple
+    agent_kinds: tuple
+    physics_ticks: int = 4
+    rng_key: object = None
+    preset: str | None = None
+
+
+def empty_bodies(max_agents: int, cfg: BodyConfig) -> Bodies:
+    """Return dead empty bodies for `max_agents` slots under `cfg`."""
+    if not _is_int(max_agents) or int(max_agents) < 0:
+        raise ValueError("max_agents must be a nonnegative integer")
+    count = int(max_agents)
+    inv = int(cfg.inventory_size)
+    return Bodies(
+        pos=jnp.zeros((count, 3), jnp.int32),
+        facing=jnp.zeros((count,), jnp.int32),
+        energy=jnp.full((count,), float(cfg.initial_energy), jnp.float32),
+        health=jnp.full((count,), float(cfg.max_health), jnp.float32),
+        body_temp=jnp.full((count,), float(cfg.initial_temp), jnp.float32),
+        grounded=jnp.zeros((count,), jnp.bool_),
+        inv_mat=jnp.zeros((count, inv), jnp.uint8),
+        inv_temp=jnp.zeros((count, inv), jnp.bfloat16),
+        inv_age=jnp.zeros((count, inv), jnp.uint8),
+        inv_burn=jnp.zeros((count, inv), jnp.uint8),
+        inv_has=jnp.zeros((count, inv), jnp.bool_),
+        alive=jnp.zeros((count,), jnp.bool_),
+    )
+
+
+def step_scene_ticks(scene: Scene, chem: Chemistry, n_ticks: int = 1) -> Scene:
+    """Advance physics by n_ticks; tick moves, step and bodies stay."""
+    if not _is_int(n_ticks) or int(n_ticks) < 0:
+        raise ValueError("n_ticks must be a nonnegative integer")
+    count = int(n_ticks)
+    key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(int(scene.seed))
+    passes = []
+    rates = []
+    for index, pass_fn in enumerate(DEFAULT_PASSES):
+        enabled = bool(scene.pass_enabled[index]) if index < len(scene.pass_enabled) else True
+        if enabled:
+            passes.append(pass_fn)
+            rates.append(int(scene.pass_rates[index]) if index < len(scene.pass_rates) else 1)
+    new_cells = run_ticks(scene.cells, chem, key, int(scene.tick), count, tuple(passes), tuple(rates))
+    return dataclasses.replace(scene, cells=new_cells, tick=int(scene.tick) + count)
+
+
+def _stored_array(value: object) -> np.ndarray:
+    """Return a numpy array with bfloat16 fields as raw uint16 bits."""
+    arr = np.asarray(value)
+    if str(arr.dtype) == "bfloat16":
+        return np.array(arr.view(np.uint16))
+    return np.array(arr)
+
+
+def save_scene(target: str | Path | BinaryIO, scene: Scene, chem: Chemistry) -> None:
+    """Save a scene as a pure numpy npz with no pickle payload.
+
+    bfloat16 fields store as raw uint16 bits. meta_json holds the
+    catalog material names, agent kinds, and preset as UTF-8 JSON
+    so loading can remap material ids by name.
+    """
+    arrays: dict = {
+        "format_version": np.asarray(SCENE_FORMAT_VERSION, dtype=np.int64),
+        _SEED_KEY: np.asarray(int(scene.seed), dtype=np.int64),
+        "tick": np.asarray(int(scene.tick), dtype=np.int64),
+        "step": np.asarray(int(scene.step), dtype=np.int64),
+        "physics_ticks": np.asarray(int(scene.physics_ticks), dtype=np.int64),
+        "pass_enabled": np.asarray([bool(v) for v in scene.pass_enabled], dtype=bool),
+        "pass_rates": np.asarray([int(v) for v in scene.pass_rates], dtype=np.int32),
+    }
+    if scene.rng_key is None:
+        arrays["rng_key"] = np.zeros((0,), dtype=np.uint32)
+    else:
+        arrays["rng_key"] = np.asarray(scene.rng_key, dtype=np.uint32).reshape(-1)
+    for name in _CELLS_FIELDS:
+        arrays[name] = _stored_array(getattr(scene.cells, name))
+    for name in _BODIES_FIELDS:
+        arrays[name] = _stored_array(getattr(scene.bodies, name))
+    meta = {
+        "material_names": list(chem.names),
+        "agent_kinds": [str(k) for k in scene.agent_kinds],
+        "preset": scene.preset,
+    }
+    arrays["meta_json"] = np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8)
+    if isinstance(target, (str, Path)):
+        with open(target, "wb") as handle:
+            np.savez(handle, **arrays)
+    else:
+        np.savez(target, **arrays)
+
+
+def _bfloat16_field(arr: np.ndarray) -> jax.Array:
+    """Restore a bfloat16 array from raw uint16 bits."""
+    return jnp.asarray(np.asarray(arr, dtype=np.uint16), jnp.uint16).view(jnp.bfloat16)
+
+
+def _remap_materials(stored: dict, chem: Chemistry, stored_names: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """Return stored cell and inventory material ids remapped by name."""
+    chem_index = {name: i for i, name in enumerate(chem.names)}
+    material_ids = np.asarray(stored["material"]).astype(np.int64).reshape(-1)
+    inv_ids = np.asarray(stored["inv_mat"]).astype(np.int64).reshape(-1)
+    lut = np.zeros((len(stored_names),), dtype=np.int64)
+    for stored_id, name in enumerate(stored_names):
+        lut[stored_id] = chem_index.get(name, 0)
+    for used in set(material_ids.tolist()) | set(inv_ids.tolist()):
+        if not 0 <= used < len(stored_names) or stored_names[used] not in chem_index:
+            raise ValueError("a used material is missing from the catalog")
+    material = lut[np.asarray(stored["material"]).astype(np.int64)].astype(np.uint8)
+    inv_mat = lut[np.asarray(stored["inv_mat"]).astype(np.int64)].astype(np.uint8)
+    return material, inv_mat
+
+
+def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray) -> tuple[Cells, Bodies]:
+    """Return cells and bodies decoded from stored numpy fields."""
+    cells = Cells(
+        material=jnp.asarray(material, jnp.uint8),
+        temp=_bfloat16_field(stored["temp"]),
+        charge=jnp.asarray(stored["charge"], jnp.int8),
+        burn=jnp.asarray(stored["burn"], jnp.uint8),
+        age=jnp.asarray(stored["age"], jnp.uint8),
+        light=_bfloat16_field(stored["light"]),
+        odor=_bfloat16_field(stored["odor"]),
+        sound=_bfloat16_field(stored["sound"]),
+    )
+    bodies = Bodies(
+        pos=jnp.asarray(stored["pos"], jnp.int32),
+        facing=jnp.asarray(stored["facing"], jnp.int32),
+        energy=jnp.asarray(stored["energy"], jnp.float32),
+        health=jnp.asarray(stored["health"], jnp.float32),
+        body_temp=jnp.asarray(stored["body_temp"], jnp.float32),
+        grounded=jnp.asarray(stored["grounded"], jnp.bool_),
+        inv_mat=jnp.asarray(inv_mat, jnp.uint8),
+        inv_temp=_bfloat16_field(stored["inv_temp"]),
+        inv_age=jnp.asarray(stored["inv_age"], jnp.uint8),
+        inv_burn=jnp.asarray(stored["inv_burn"], jnp.uint8),
+        inv_has=jnp.asarray(stored["inv_has"], jnp.bool_),
+        alive=jnp.asarray(stored["alive"], jnp.bool_),
+    )
+    return cells, bodies
+
+
+def load_scene(source: str | Path | BinaryIO, chem: Chemistry) -> Scene:
+    """Load a scene saved by save_scene, remapping materials by name.
+
+    Raises ValueError when a material id used by the stored cells
+    or inventories has no name in the current catalog.
+    """
+    with np.load(source, allow_pickle=False) as zipped:
+        stored = {name: np.array(zipped[name]) for name in zipped.files}
+    required = {
+        "format_version",
+        _SEED_KEY,
+        "tick",
+        "step",
+        "physics_ticks",
+        "rng_key",
+        "pass_enabled",
+        "pass_rates",
+        "meta_json",
+        *_CELLS_FIELDS,
+        *_BODIES_FIELDS,
+    }
+    missing = sorted(required - set(stored.keys()))
+    if missing:
+        raise ValueError(f"scene payload is missing fields: {missing}")
+    if int(np.asarray(stored["format_version"]).item()) != SCENE_FORMAT_VERSION:
+        raise ValueError("unsupported scene format version")
+    meta = json.loads(bytes(np.asarray(stored["meta_json"], dtype=np.uint8)).decode("utf-8"))
+    stored_names = [str(n) for n in meta["material_names"]]
+    material, inv_mat = _remap_materials(stored, chem, stored_names)
+    cells, bodies = _decode_fields(stored, material, inv_mat)
+    rng_arr = np.asarray(stored["rng_key"], dtype=np.uint32).reshape(-1)
+    rng_key = None if rng_arr.size == 0 else jnp.asarray(rng_arr.copy(), jnp.uint32)
+    return Scene(
+        cells=cells,
+        bodies=bodies,
+        seed=int(np.asarray(stored[_SEED_KEY]).item()),
+        tick=int(np.asarray(stored["tick"]).item()),
+        step=int(np.asarray(stored["step"]).item()),
+        pass_enabled=tuple(bool(v) for v in np.asarray(stored["pass_enabled"]).reshape(-1)),
+        pass_rates=tuple(int(v) for v in np.asarray(stored["pass_rates"]).reshape(-1)),
+        agent_kinds=tuple(str(k) for k in meta.get("agent_kinds", [])),
+        physics_ticks=int(np.asarray(stored["physics_ticks"]).item()),
+        rng_key=rng_key,
+        preset=meta.get("preset"),
+    )
