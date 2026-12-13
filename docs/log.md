@@ -227,3 +227,10 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added generated project references (brief 299 PR D4a, mail 300).
   The generator writes the CLI reference and the package map from help output and module summaries.
   A drift test compares each committed file with a fresh render.
+- Added how-to guides for matter evolution stages, tests and checks, step-speed profiling, and agent work (brief 299 PR D2, mail 300).
+  Marked the JaxLife viewer, evolution, and performance guides as Legacy JaxLife 2D with material-world links.
+- Added the one-heavy-job rule (`flock /tmp/enn-tests.lock`) to the test and agent how-to guides (PR D2 review).
+- Added configuration, HTTP API, and glossary references (brief 299 PR D4b, mail 300).
+  The [configuration and presets reference](reference/config-and-presets.md) lists GrowingBrain keys, matter constants, and sandbox presets.
+  The [HTTP APIs reference](reference/http-apis.md) lists viewer, sandbox, legacy viewer, and dashboard routes.
+  The [glossary](reference/glossary.md) defines project terms in alphabetical order.

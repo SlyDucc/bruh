@@ -15,6 +15,10 @@ stale_after: "2027-05-30"
 
 # How to measure agent performance
 
+**Scope:** Legacy JaxLife 2D world.
+New work uses the 3D material world.
+See [How to run matter evolution stages](run-matter-evolution-stages.md) for the material-world results files.
+
 Use two kinds of measurement:
 
 - **Run metrics** show what happens in the evolving world. The world changes as the population changes, so these values are not a fixed score.
