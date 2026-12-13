@@ -95,7 +95,11 @@ _PASSABLE_JIT: dict = {}
 
 
 def _sense_jit(chem: Chemistry, cfg: BodyConfig):
-    """Return a cached jitted `sense_all` for one (catalog, config) pair."""
+    """Return a cached jitted `sense_all` for one (catalog, config) pair.
+
+    Slow-tier only (mail 346): fast tests call the raw pass under
+    `jax.disable_jit()` instead of paying a compile per shape.
+    """
     key = (id(chem), cfg)
     if key not in _SENSE_JIT:
         _SENSE_JIT[key] = jax.jit(lambda cells, bodies: sense_all(cells, bodies, chem, cfg))
@@ -103,17 +107,21 @@ def _sense_jit(chem: Chemistry, cfg: BodyConfig):
 
 
 def _apply_jit(chem: Chemistry, cfg: BodyConfig):
-    """Return a cached jitted `apply_actions` for one (catalog, config) pair."""
+    """Return a cached jitted `apply_actions` for one (catalog, config) pair.
+
+    Slow-tier only (mail 346), like `_sense_jit`.
+    """
     key = (id(chem), cfg)
     if key not in _APPLY_JIT:
-        _APPLY_JIT[key] = jax.jit(
-            lambda cells, bodies, logits, k: apply_actions(cells, bodies, logits, chem, cfg, k)
-        )
+        _APPLY_JIT[key] = jax.jit(lambda cells, bodies, logits, k: apply_actions(cells, bodies, logits, chem, cfg, k))
     return _APPLY_JIT[key]
 
 
 def _passable_jit(chem: Chemistry):
-    """Return a cached jitted `is_passable` for one catalog."""
+    """Return a cached jitted `is_passable` for one catalog.
+
+    Slow-tier only (mail 346), like `_sense_jit`.
+    """
     if id(chem) not in _PASSABLE_JIT:
         _PASSABLE_JIT[id(chem)] = jax.jit(lambda material: is_passable(material, chem))
     return _PASSABLE_JIT[id(chem)]

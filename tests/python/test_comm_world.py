@@ -1,5 +1,7 @@
 """Communication-stage world tests for visibility asymmetry and glass digging."""
 
+from functools import partial
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -19,8 +21,10 @@ from comm_helpers import (
     _StubBrain,
 )
 
-from evolutionary_neural_networks.matter.bodies import BodyConfig
+from evolutionary_neural_networks.matter.actions import apply_actions
+from evolutionary_neural_networks.matter.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.comm import (
     build_comm_cells,
@@ -37,6 +41,13 @@ def chem_c(chem: Chemistry) -> Chemistry:
     return _make_chem_c(chem)
 
 
+@pytest.fixture
+def uncompiled():
+    """Run the test with jit compilation disabled (mail 346)."""
+    with jax.disable_jit():
+        yield
+
+
 def _comm_bodies(chem_c, cells, spawn, meta):
     """Return comm bodies at spawn with meta facing through `init_world`."""
     wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
@@ -45,7 +56,15 @@ def _comm_bodies(chem_c, cells, spawn, meta):
     return wcfg, bodies
 
 
-def _check_one_rotation(chem_c, fruit, glass, fruit_rgb, cfg2, side, food_side) -> None:
+def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
+    """Build one rotation twice and pin its layout; return `(cells, spawn, meta)`.
+
+    Pure builder checks (no bodies, senses, or actions): seeded
+    rebuild is identical, meta echoes the requested rotation, masks
+    are disjoint and nonempty, every fruit column sits in the food
+    chamber, and both spawns are passable. Rotation symmetry is a
+    builder property (mail 344), so this runs for all rotations.
+    """
     seed = 9100 + side * 10 + food_side
     cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=side, food_side=food_side)
     again, again_spawn, again_meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=side, food_side=food_side)
@@ -70,33 +89,32 @@ def _check_one_rotation(chem_c, fruit, glass, fruit_rgb, cfg2, side, food_side) 
     # even with perfect placement (11 cols vs 35 cells at 16x10x16).
     assert int((fruit_cols & food_mask).sum()) == int(fruit_cols.sum()) >= 8
     assert int((fruit_cols & other_mask).sum()) == 0
-    passable = np.asarray(_passable_jit(chem_c)(cells.material))
+    passable = np.asarray(passable_fn(cells.material))
     assert all(bool(passable[tuple(pos)]) for pos in spawn)
+    return cells, spawn, meta
+
+
+def _check_one_rotation(chem_c, fruit, glass, fruit_rgb, side, food_side, sense_fn, apply_fn, passable_fn) -> None:
+    """Pin one rotation: layout plus scout/listener sense asymmetry, dig, climb."""
+    cells, spawn, meta = _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn)
+    material = np.asarray(cells.material)
     _wcfg, bodies = _comm_bodies(chem_c, cells, spawn, meta)
-    spatial, _scalar, _aim = _sense_jit(chem_c, cfg2)(cells, bodies)
+    spatial, _scalar, _aim = sense_fn(cells, bodies)
     control_mat = material.copy()
     control_mat[control_mat == fruit] = _mid(chem_c, "air")
     control_cells = cells.replace(material=jnp.asarray(control_mat, jnp.uint8))
-    control_spatial, _cs, _ca = _sense_jit(chem_c, cfg2)(control_cells, bodies)
+    control_spatial, _cs, _ca = sense_fn(control_cells, bodies)
     scout_gain = _min_fruit_dist(control_spatial[0], fruit_rgb) - _min_fruit_dist(spatial[0], fruit_rgb)
     assert scout_gain > 0.01
     assert not np.array_equal(np.asarray(spatial[0]), np.asarray(control_spatial[0]))
     np.testing.assert_array_equal(np.asarray(spatial[1]), np.asarray(control_spatial[1]))
     assert _min_fruit_dist(spatial[1], fruit_rgb) > 0.15
-    _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass)
-    _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies, cfg2)
+    _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass, apply_fn, passable_fn)
+    _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies, apply_fn, passable_fn)
 
 
-def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c: Chemistry) -> None:
-    """Scout sees fruit through glass; listener sees none and cannot climb.
-
-    Visibility is pinned relative to a raw fruit-to-air control: the
-    scout sense must move toward fruit colour while the listener
-    sense stays bit-identical, which holds for pooled far cells too.
-    Glass digging is pinned by hardness and a real dig attempt, and
-    climb-back by repeated jump-plus-forward actions from a chamber
-    floor cell next to the baffle wall (y must never regain 3).
-    """
+def _chem_pins(chem: Chemistry, chem_c: Chemistry):
+    """Return `(fruit, glass)` after pinning comm chemistry constants."""
     fruit = _mid(chem_c, "fruit")
     glass = _mid(chem_c, "glass")
     assert int(chem_c.max_age[fruit]) == 0
@@ -104,17 +122,76 @@ def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c:
     assert float(chem_c.hardness[glass]) > BodyConfig().dig_strength
     assert float(chem.hardness[glass]) == pytest.approx(30.0)
     assert int(chem.max_age[fruit]) == 40
-    fruit_rgb = _fruit_rgb(chem_c)
-    cfg2 = BodyConfig(signal_channels=2)
+    return fruit, glass
+
+
+def test_comm_builder_layout_all_rotations(chem_c: Chemistry, uncompiled) -> None:
+    """Builder layout holds in every rotation, with no rollout (mail 344).
+
+    Fast sibling of the slow all-rotations test below: rotation
+    symmetry is a property of `build_comm_cells`, so all eight
+    (side, food_side) layouts are pinned here without senses,
+    actions, or compiles.
+    """
+    fruit = _mid(chem_c, "fruit")
+    passable_fn = partial(is_passable, chem=chem_c)
     for side in range(4):
         for food_side in (0, 1):
-            _check_one_rotation(chem_c, fruit, glass, fruit_rgb, cfg2, side, food_side)
+            _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn)
 
 
-def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass) -> None:
+def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: Chemistry, uncompiled) -> None:
+    """Scout sees fruit through glass; listener sees none and cannot climb.
+
+    One rotation on the smallest grid, run uncompiled (mail 344
+    SHRINK, mail 346). Visibility is pinned relative to a raw
+    fruit-to-air control: the scout sense must move toward fruit
+    colour while the listener sense stays bit-identical, which
+    holds for pooled far cells too. Glass digging is pinned by
+    hardness and a real dig attempt, and climb-back by repeated
+    jump-plus-forward actions from a chamber floor cell next to
+    the baffle wall (y must never regain 3). Fast siblings: the
+    builder-layout test above (all rotations, layout only) and
+    the slow all-rotations test below.
+    """
+    fruit, glass = _chem_pins(chem, chem_c)
+    cfg2 = BodyConfig(signal_channels=2)
+    _check_one_rotation(
+        chem_c,
+        fruit,
+        glass,
+        _fruit_rgb(chem_c),
+        0,
+        0,
+        partial(sense_all, chem=chem_c, cfg=cfg2),
+        partial(apply_actions, chem=chem_c, cfg=cfg2),
+        partial(is_passable, chem=chem_c),
+    )
+
+
+@pytest.mark.slow
+def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c: Chemistry) -> None:
+    """Slow tier: every rotation through the cached jitted passes (mail 344).
+
+    Fast siblings: `test_comm_world_information_asymmetry_one_rotation`
+    (one rotation, uncompiled) and `test_comm_builder_layout_all_rotations`
+    (all rotations, builder layout only).
+    """
+    fruit, glass = _chem_pins(chem, chem_c)
+    fruit_rgb = _fruit_rgb(chem_c)
+    cfg2 = BodyConfig(signal_channels=2)
+    sense_fn = _sense_jit(chem_c, cfg2)
+    apply_fn = _apply_jit(chem_c, cfg2)
+    passable_fn = _passable_jit(chem_c)
+    for side in range(4):
+        for food_side in (0, 1):
+            _check_one_rotation(chem_c, fruit, glass, fruit_rgb, side, food_side, sense_fn, apply_fn, passable_fn)
+
+
+def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass, apply_fn, passable_fn) -> None:
     """Digging at any accessible glass face leaves the glass in place."""
     material = np.asarray(cells.material)
-    passable = np.asarray(_passable_jit(chem_c)(cells.material))
+    passable = np.asarray(passable_fn(cells.material))
     shape = material.shape
     listener_col = tuple(int(v) for v in spawn[1])
     found = None
@@ -143,14 +220,12 @@ def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass) -> None:
         grounded=jnp.ones((2,), dtype=jnp.bool_),
     )
     dig = _logits([{11: 0.9}, {}], width=14)
-    cells2, _bodies2, expected = _apply_jit(chem_c, BodyConfig(signal_channels=2))(
-        cells, bodies, dig, jax.random.PRNGKey(5)
-    )
+    cells2, _bodies2, expected = apply_fn(cells, bodies, dig, jax.random.PRNGKey(5))
     assert int(cells2.material[glass_cell]) == glass
     assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
 
 
-def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, cfg2) -> None:
+def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, apply_fn, passable_fn) -> None:
     """Jump-plus-forward from a chamber floor never regains walkway height.
 
     The listener is placed on a food-chamber floor cell (standing
@@ -160,7 +235,7 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, cfg2
     attempt is maximal and honest; y may bounce to 2 but never 3.
     """
     material = np.asarray(cells.material)
-    passable = np.asarray(_passable_jit(chem_c)(cells.material))
+    passable = np.asarray(passable_fn(cells.material))
     food_mask = np.asarray(meta["west_mask"] if int(meta["food_side"]) == 0 else meta["east_mask"])
     walk_x, walk_z = int(spawn[1][0]), int(spawn[1][2])
     shape = material.shape
@@ -196,6 +271,6 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, cfg2
     drive = _logits([{}, {1: 0.9, 3: 0.9}], width=14)
     cur_cells, cur_bodies = cells, bodies
     for _step in range(12):
-        cur_cells, cur_bodies, _exp = _apply_jit(chem_c, cfg2)(cur_cells, cur_bodies, drive, jax.random.PRNGKey(6))
+        cur_cells, cur_bodies, _exp = apply_fn(cur_cells, cur_bodies, drive, jax.random.PRNGKey(6))
         assert int(cur_bodies.pos[1, 1]) <= 2
     assert int(cur_bodies.pos[1, 1]) in (1, 2)
