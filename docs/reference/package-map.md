@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 165 files in 11 folders.
+This file lists 160 files in 11 folders.
 
 ## Summary
 
@@ -25,7 +25,7 @@ This file lists 165 files in 11 folders.
 | `experiments` | 15 |
 | `scripts` | 8 |
 | `src/evolutionary_neural_networks` | 1 |
-| `src/evolutionary_neural_networks/brains` | 10 |
+| `src/evolutionary_neural_networks/brains` | 5 |
 | `src/evolutionary_neural_networks/matter` | 17 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/scenarios` | 13 |
@@ -77,16 +77,11 @@ This file lists 165 files in 11 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `__init__.py` | Agent brains for JaxLife, and a wrapper that lets one population mix brain types. |
-| `actions.py` | Helpers for JaxLife's Action struct. |
-| `growing.py` | Growing Hebbian brain (ADR 0003, stages 2-3): fixed max size, active masks, CTRNN recurrence, and RigL growth. |
-| `hebbian.py` | Hebbian brain, stage 1 (ADR 0003): weights that start at zero and change during life, with memory. |
-| `io.py` | World-agnostic brain I/O for the matter world (step 7a). |
-| `mixed.py` | One population with several brain types, as JaxLife needs one genome shape for all agents. |
-| `mlp.py` | A small evolved MLP brain: a second fixed-weight baseline next to JaxLife's LSTM. |
+| `__init__.py` | Matter-mode brains: the growing Hebbian brain and its matter I/O. |
+| `growing.py` | Growing Hebbian brain in matter mode: fixed max size, active masks, CTRNN recurrence, and RigL growth. |
+| `io.py` | Matter brain I/O: `GrowingBrain` reads a `BrainObs` and returns a `BrainAction`. |
 | `mutate.py` | Matter-mode mutation and crossover hooks for `GrowingBrain` genomes. |
-| `plasticity.py` | Shared plasticity constants and helpers for the Hebbian brains. |
-| `reference.py` | Hand-written reference brains with no parameters, for benchmarks and as viewer opponents. |
+| `plasticity.py` | Shared plasticity constants and helpers for the matter-mode growing brain. |
 
 ## `src/evolutionary_neural_networks/matter`
 
@@ -181,7 +176,7 @@ This file lists 165 files in 11 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `brains_io_helpers.py` | Shared matter-brain configs, observations, and golden data for the brain I/O tests. |
+| `brains_io_helpers.py` | Shared matter-brain configs and observations for the brain I/O tests. |
 | `comm_helpers.py` | Shared catalog builders and constants for the communication-stage test modules. |
 | `conftest.py` | pytest setup for the Python tests: slow marks, the JAX compile cache, and the duration gate. |
 | `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
@@ -193,7 +188,7 @@ This file lists 165 files in 11 folders.
 | `test_comm_world.py` | Communication-stage world tests for visibility asymmetry and glass digging. |
 | `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
-| `test_growing_brain.py` | Matter-mode `GrowingBrain` structural mutation keeps every output neuron active. |
+| `test_growing_brain.py` | Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015, slice R3). |
 | `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
 | `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
