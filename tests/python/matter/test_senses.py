@@ -2,9 +2,9 @@
 
 Grids are 8 by 8 by 8 unless a test needs room to rotate. Interior
 coordinates run from 1 to 6 on the small grid. The facing test uses
-one 14 cube call with four stacked bodies and a rotationally
-symmetric fruit set, so every rotated patch stays inside the
-interior and holds the same cells (mail 369 round 2).
+a 16 by 16 by 16 grid with one fruit per call, so every rotated
+patch stays inside the interior and a facing-blind encoder fails
+(mail 372 item 2; a symmetric four-sided scene passed blind).
 """
 
 import time
@@ -71,18 +71,23 @@ def test_shapes_bounds_and_dead_zero(chem: Chemistry) -> None:
 def test_facing_rotation_invariance(chem: Chemistry) -> None:
     """One object two cells ahead reads the same in every facing frame.
 
-    One call with four bodies stacked at (5, 5, 5) on a 14 cube and
-    fruit two cells ahead in all four directions: the scene is
-    invariant under quarter turns about the stack, and every patch
-    stays in the interior (mail 369 round 2; was four 16-cube calls).
+    One fruit per call, two cells ahead in the facing direction
+    only (mail 372 item 2): a facing-blind sense_all would put the
+    fruit in different patch cells per facing and fail here.
     """
-    fruits = {(3, 5, 5): "fruit", (7, 5, 5): "fruit", (5, 5, 3): "fruit", (5, 5, 7): "fruit"}
-    cells = _cells(chem, fruits, size=14)
-    bodies = _bodies([(5, 5, 5)] * 4, facing=[0, 1, 2, 3])
-    spatial, _, aim = sense_all(cells, bodies, chem, CFG)
+    forward = ((1, 0), (0, 1), (-1, 0), (0, -1))
+    spatials = []
+    aims = []
+    for facing in range(4):
+        obj = (7 + 2 * forward[facing][0], 7, 7 + 2 * forward[facing][1])
+        cells = _cells(chem, {obj: "fruit"}, size=16)
+        bodies = _bodies([(7, 7, 7)], facing=[facing])
+        spatial, _, aim = sense_all(cells, bodies, chem, CFG)
+        spatials.append(np.array(spatial[0]))
+        aims.append(np.array(aim[0]))
     for facing in range(1, 4):
-        assert np.array_equal(np.array(spatial[0]), np.array(spatial[facing]))
-        assert np.array_equal(np.array(aim[0]), np.array(aim[facing]))
+        assert np.array_equal(spatials[0], spatials[facing])
+        assert np.array_equal(aims[0], aims[facing])
 
 
 def test_near_and_far_pooling(chem: Chemistry) -> None:

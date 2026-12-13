@@ -271,11 +271,12 @@ def _lv_sense(chem, edits, bodies=None, chem_override=None):
 
 
 _LOS_BASE: dict = {}
-# Origin (3, 4, 4) on a 10 cube: the farthest sampled deltas (3, 2, -2) and
-# (-2, -2, -2) land at (6, 6, 2) and (1, 2, 2), interior air cells clear of
-# the bedrock shell (mail 369 round 2: shrink deltas and grid from 12 cube).
-_LOS_ORIGIN = (3, 4, 4)
-_LOS_SIZE = 10
+# Origin (4, 6, 6) on a 12 cube: the long rays (6, -4, 0) and (5, 4, 4)
+# land at (10, 2, 6) and (9, 10, 10), interior air cells clear of the
+# bedrock shell, and every shorter sampled delta stays interior too
+# (mail 372 item 9: restore the 12 cube the long rays need).
+_LOS_ORIGIN = (4, 6, 6)
+_LOS_SIZE = 12
 
 
 def _los_probe_scenes(chem: Chemistry, delta, blocker):

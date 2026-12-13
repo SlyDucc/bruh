@@ -67,7 +67,7 @@ def test_race_same_move_target(chem: Chemistry) -> None:
 
 def test_race_same_fruit_pickup_and_eat(chem: Chemistry) -> None:
     """Two bodies taking one fruit: exactly one wins, nothing duplicates."""
-    for seed in range(6):  # mail 369 round 2: was 10 seeds; no fairness assert here
+    for seed in range(10):  # mail 372 item 13: restore all 10 seeds
         cells = _race_cells6(chem, "fruit", target_y=3)
         bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
         cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [PICK_UP] * 2), chem, seed=seed)
