@@ -1,7 +1,7 @@
 """HTTP server for the viewer: the page, JSON endpoints, and a control endpoint. Standard library only.
 
 Endpoints:
-    GET  /                      the page (web/viewer.html)
+    GET  /                      the page (web/matter_viewer.html)
     GET  /api/info              fixed facts about the world (map size, layer and action names)
     GET  /api/status            simulation status (running, paused, step, speed, error)
     GET  /api/state?v=N         latest snapshot; 204 if the caller already has version N
@@ -42,7 +42,7 @@ class ViewerServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], sim, page: str = "viewer.html"):
+    def __init__(self, address: tuple[str, int], sim, page: str = "matter_viewer.html"):
         super().__init__(address, _Handler)
         self.sim = sim
         self.page = page
