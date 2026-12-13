@@ -11,7 +11,9 @@ primitive at `Y <= 32`.
 
 Execution tests are marked `uncompiled` (mail 346): the matter conftest
 runs them under `jax.disable_jit()` on tiny grids, so they trigger no
-compile. The jaxpr test uses `jax.make_jaxpr` only.
+compile. The jaxpr test uses `jax.make_jaxpr` only. Default tier keeps
+the 20-grid random subset (mail 369); the full 40-grid sweep (20.3 s,
+558 compiles) and the edge cases (12.5 s, 469 compiles) are slow.
 """
 
 from pathlib import Path
@@ -114,15 +116,18 @@ def _run_both(chem: Chemistry, cells: Cells, passes: int, label: str) -> Cells:
     return new_cells
 
 
-@pytest.mark.uncompiled
-def test_bitpacked_matches_reference_random_grids_all_spans(chem: Chemistry) -> None:
-    """Random all-material grids at Y in (8, 16, 24, 32) match the reference for 3 passes each."""
+# Default subset (mail 369): 20 of the 40 grids, every Y and span kept (full row: 20.3 s, 558 compiles).
+_DEFAULT_SEEDS = {8: (0, 1, 2), 16: (0, 1, 2, 3, 4), 24: (0, 1, 2, 3, 4), 32: (0, 1, 2, 3, 4, 5, 6)}
+
+
+def _check_random_grids(chem: Chemistry, seeds_by_y: dict) -> None:
+    """Check seeded random grids at each Y in `seeds_by_y` against the reference for 3 passes each."""
     reference = _reference()
     assert {0, 1, 2, 3, 100} <= {int(v) for v in np.asarray(chem.span)}, "catalog spans changed; update this test"
     key = jax.random.PRNGKey(0)
-    for size_y in (8, 16, 24, 32):
+    for size_y, seeds in seeds_by_y.items():
         shape = (8, size_y, 8)
-        for seed in range(10):
+        for seed in seeds:
             rng = np.random.default_rng(1000 * size_y + seed)
             new_cells = _random_cells(chem, shape, rng)
             ref_cells = new_cells
@@ -135,8 +140,37 @@ def test_bitpacked_matches_reference_random_grids_all_spans(chem: Chemistry) -> 
 
 
 @pytest.mark.uncompiled
+def test_bitpacked_matches_reference_random_grids_all_spans(chem: Chemistry) -> None:
+    """Random all-material grids (20-grid seeded subset of the 40; slow sibling runs all) for 3 passes."""
+    _check_random_grids(chem, _DEFAULT_SEEDS)
+
+
+@pytest.mark.slow
+@pytest.mark.uncompiled
+def test_bitpacked_matches_reference_random_grids_full_sweep_slow(chem: Chemistry) -> None:
+    """Full 40-grid sweep, Y in (8, 16, 24, 32), seeds 0..9, 3 passes each. Fast sibling: the subset test.
+
+    Explicit `disable_jit` keeps the mail 346 rule (the slow mark re-enables jit in conftest).
+    """
+    with jax.disable_jit():
+        _check_random_grids(chem, {size_y: tuple(range(10)) for size_y in (8, 16, 24, 32)})
+
+
+@pytest.mark.slow
+@pytest.mark.uncompiled
 def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistry) -> None:
-    """Top row, side walls, powder grounding, bit 31 at Y=32, and the Y=34 fallback."""
+    """Top row, side walls, powder, bit 31 at Y=32, Y=34 fallback. Slow: 12.5 s / 469 compiles cold.
+
+    Scenarios are pinned to Y=16/32/34 coordinates, so grids cannot shrink without changing
+    the asserted placements. Fast siblings: the 20-grid random test and the jaxpr test below.
+    Explicit `disable_jit` keeps the mail 346 rule (the slow mark re-enables jit in conftest).
+    """
+    with jax.disable_jit():
+        _check_edge_cases(chem)
+
+
+def _check_edge_cases(chem: Chemistry) -> None:
+    """Run the top-row, side-wall, powder, bit-31, and fallback scenarios against the reference."""
     _reference()
 
     # Top row: the reference exempts every border cell (its unsupported
