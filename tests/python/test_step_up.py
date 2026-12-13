@@ -8,9 +8,8 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.matter.actions import apply_actions
-from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
+from evolutionary_neural_networks.matter.bodies import BodyConfig
+from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
@@ -142,54 +141,3 @@ def test_cannot_climb_two_high_rock_without_place(chem: Chemistry) -> None:
         )
         assert not bool(np.asarray(reached).any())
         assert float(np.asarray(food).max()) < 1.0
-
-
-def _one_body(positions) -> Bodies:
-    """Return bodies at fixed positions with empty single-slot inventories."""
-    count = len(positions)
-    return Bodies(
-        pos=jnp.asarray(positions, dtype=jnp.int32),
-        facing=jnp.zeros((count,), dtype=jnp.int32),
-        energy=jnp.full((count,), 100.0, jnp.float32),
-        health=jnp.full((count,), 100.0, jnp.float32),
-        body_temp=jnp.full((count,), 20.0, jnp.float32),
-        grounded=jnp.zeros((count,), dtype=jnp.bool_),
-        inv_mat=jnp.zeros((count, 1), dtype=jnp.uint8),
-        inv_temp=jnp.zeros((count, 1), dtype=jnp.bfloat16),
-        inv_age=jnp.zeros((count, 1), dtype=jnp.uint8),
-        inv_burn=jnp.zeros((count, 1), dtype=jnp.uint8),
-        inv_has=jnp.zeros((count, 1), dtype=jnp.bool_),
-        alive=jnp.ones((count,), dtype=jnp.bool_),
-    )
-
-
-def test_two_high_wall_not_climbable_in_one_step(chem: Chemistry) -> None:
-    """Fast sibling of the slow curriculum gate: one uncompiled action step.
-
-    A one-high ledge climbs with jump plus forward; adding a second
-    rock cell to the wall keeps the body out of the wall column.
-    """
-    rock = chem.names.index("rock")
-    logits = np.zeros((1, 13), dtype=np.float32)
-    logits[0, 1] = 1.0
-    logits[0, 3] = 1.0
-    logits[0, 7:13] = -1.0
-    logits[0, 7] = 1.0
-    with jax.disable_jit():
-        for wall_top, climbs in ((2, True), (3, False)):
-            cells = initial_cells(Config(8, 8, 8), chem)
-            material = np.array(cells.material)
-            material[2, 1, 3] = rock
-            material[3, 2, 3] = rock
-            if wall_top == 3:
-                material[3, 3, 3] = rock
-            cells = cells.replace(material=jnp.asarray(material, jnp.uint8))
-            bodies = _one_body([(2, 2, 3)])
-            _cells, bodies, _cost = apply_actions(
-                cells, bodies, jnp.asarray(logits), chem, BodyConfig(), jax.random.PRNGKey(0)
-            )
-            pos = tuple(int(v) for v in np.array(bodies.pos[0]))
-            if climbs:
-                assert pos == (3, 3, 3)
-            else:
-                assert pos == (2, 3, 3)

@@ -64,7 +64,8 @@ def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
     Pure builder checks (no bodies, senses, or actions): seeded
     rebuild is identical, meta echoes the requested rotation, masks
     are disjoint and nonempty, every fruit column sits in the food
-    chamber, and both spawns are passable. Rotation symmetry is a
+    chamber, both spawns are passable, and the cell in front of the
+    scout spawn along its init facing is glass. Rotation symmetry is a
     builder property (mail 344), so this runs for all rotations.
     """
     seed = 9100 + side * 10 + food_side
@@ -93,6 +94,10 @@ def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
     assert int((fruit_cols & other_mask).sum()) == 0
     passable = np.asarray(passable_fn(cells.material))
     assert all(bool(passable[tuple(pos)]) for pos in spawn)
+    glass = _mid(chem_c, "glass")
+    scout_dx, scout_dz = _FWD_XZ[int(np.asarray(meta["init_facing"])[0])]
+    scout_x, scout_y, scout_z = (int(v) for v in spawn[0])
+    assert int(material[scout_x + scout_dx, scout_y, scout_z + scout_dz]) == glass
     return cells, spawn, meta
 
 
