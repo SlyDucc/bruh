@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 171 files in 13 folders.
+This file lists 173 files in 13 folders.
 
 ## Summary
 
@@ -32,7 +32,7 @@ This file lists 171 files in 13 folders.
 | `src/evolutionary_neural_networks/scenarios` | 12 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
-| `src/evolutionary_neural_networks/web/matter` | 17 |
+| `src/evolutionary_neural_networks/web/matter` | 19 |
 | `tests/python` | 35 |
 | `tests/python/matter` | 34 |
 
@@ -191,7 +191,9 @@ This file lists 171 files in 13 folders.
 | `sandbox_live.js` | Live pending-edit preview wiring. |
 | `sandbox_live_preview.js` | Packs queued sandbox edits into ghost instances for the live preview. |
 | `sandbox_ui.js` | Sandbox dock UI, built with createElement/textContent only. |
+| `sandbox_ui_cards.js` | Sandbox dock cards: tool, plane, material, visibility, simulation, inspector, and help builders shared by sandbox_ui.js through one state object. |
 | `view3d.js` | WebGL2 instanced voxel renderer. |
+| `view3d_gl.js` | WebGL2 program and buffer setup for view3d: shader compile and link, static cube buffers, and the dynamic instanced buffers. |
 
 ## `tests/python`
 
