@@ -29,6 +29,8 @@ from _heat_fire_helpers import _expected_diffusion, _id, _interior_energy
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.passes.heat import heat_pass
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 

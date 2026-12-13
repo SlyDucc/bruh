@@ -19,6 +19,8 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.step import run_ticks
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 KEY_FIRE = 13
 # Single-draw react (brief 221 slice 4): key 4's first draw exceeds p and
 # only fired via the removed second draw. Key 13's first draw is below p

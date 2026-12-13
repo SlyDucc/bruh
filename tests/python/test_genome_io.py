@@ -13,6 +13,8 @@ from evolutionary_neural_networks.scenarios.genome_io import load_genome, save_g
 from evolutionary_neural_networks.viewer.matter import parse_args
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 def _obs() -> BrainObs:
     """Return the zero matter observation used to initialise genomes."""

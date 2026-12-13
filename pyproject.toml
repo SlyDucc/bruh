@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "pytest-xdist", "ruff", "filelock"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -28,6 +28,7 @@ testpaths = ["tests/python"]
 markers = [
     "slow: marks tests that take over 10 seconds (skip unless --runslow is given)",
     "compiled: world-level jit/vmap test allowed to compile (mail 346)",
+    "xdist_group: keep the marked tests on one pytest-xdist worker (mail 395)",
 ]
 
 # PEP 8 with a 120-column limit (docs/adr/0002-source-layout-and-code-style.md).

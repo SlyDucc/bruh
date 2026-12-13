@@ -30,6 +30,8 @@ from evolutionary_neural_networks.matter.cells import (
 )
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 def test_config_rejects_odd_and_small_dims() -> None:
     """Config asserts every size is even and at least 4."""

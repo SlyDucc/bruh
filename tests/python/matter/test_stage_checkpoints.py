@@ -32,6 +32,10 @@ Scripts are loaded by file path so a missing helper raises ``AttributeError``.
 import importlib.util
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.xdist_group("passes")
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_FILES = {
     "stage1": REPO_ROOT / "experiments" / "matter_evolve_stage1.py",

@@ -24,6 +24,8 @@ from sandbox_perf_helpers import (
 
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 
+pytestmark = pytest.mark.xdist_group("world")
+
 
 def _measure_steps(sim, count: int) -> list[float]:
     samples: list[float] = []

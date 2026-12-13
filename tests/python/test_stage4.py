@@ -16,6 +16,8 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.genome_io import load_genome, tile_genome
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 STAGE3_GENOME = Path(__file__).resolve().parents[2] / "experiments/results/stage3-run1/best_genome.npz"
 GRID = Config(14, 8, 14)

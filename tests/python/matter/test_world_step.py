@@ -23,6 +23,8 @@ from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps, step_world
 
+pytestmark = pytest.mark.xdist_group("world")
+
 # Mirrors CANONICAL_WORLD_CFG in tests/python/conftest.py (8x8x8, 2 agents, 1 tick, pass rates on).
 CFG = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True)
 # Tiny grid only for the slow raw-eager parity sibling below.

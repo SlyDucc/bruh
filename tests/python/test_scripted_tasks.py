@@ -28,6 +28,8 @@ from evolutionary_neural_networks.scenarios.scripted_tasks import (
     phase_chems,
 )
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 

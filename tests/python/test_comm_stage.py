@@ -78,6 +78,8 @@ from evolutionary_neural_networks.matter.senses import SCALAR_INPUTS, scalar_inp
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.genome_io import upgrade_genome_io
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:

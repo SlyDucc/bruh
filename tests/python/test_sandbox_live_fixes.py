@@ -18,6 +18,8 @@ from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, Matt
 from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
+pytestmark = pytest.mark.xdist_group("world")
+
 SMALL = (8, 8, 8)
 
 # Loopback test servers must never go through an ambient http_proxy.

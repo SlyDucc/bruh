@@ -27,6 +27,8 @@ from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cel
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.support import _support_pass_reference, support_pass
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 
 

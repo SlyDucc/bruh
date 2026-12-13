@@ -13,6 +13,8 @@ from evolutionary_neural_networks.matter.chemistry import (
 )
 from evolutionary_neural_networks.matter.schema import UNSUPPORTED_BREAK, UNSUPPORTED_FALL, CatalogError
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 def write_catalog(tmp_path: Path, files: dict[str, str]) -> Path:
     """Write TOML text files into a temp catalog directory."""

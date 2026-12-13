@@ -15,6 +15,8 @@ from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cel
 from evolutionary_neural_networks.scenarios.sandbox_presets import matter_brain_config
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 @pytest.fixture(scope="module")
 def support_jit(chem: Chemistry):
@@ -72,8 +74,7 @@ def test_wood_cantilever_holds_three_breaks_at_fourth(chem: Chemistry, support_j
 def test_wood_roof_spans_six_and_breaks_at_seven(chem: Chemistry, support_jit) -> None:
     """A two-pillar wood roof holds a six-cell gap and breaks mid-gap at seven.
 
-    Round 3 S1 keeps the 12-wide grid (module jit): a seven-cell
-    gap fits no canonical 8-cube interior.
+    Round 3 S1 keeps the 12-wide grid (module jit): a seven-cell gap fits no canonical 8-cube interior.
     """
     placements = {**_pillar(2, 9, "wood"), **_pillar(9, 9, "wood")}
     for x in range(3, 9):

@@ -253,3 +253,12 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   The updated guides and references cover the tutorial, the explanations, the HTTP APIs, configuration, and the glossary.
 - Regenerated the CLI reference and the package map.
 - Regenerated the CLI reference and the package map after merging main into the step-speed branch (PR 86).
+- Added `pytest-xdist` to the dev extras and a `world` or `passes` group mark to each test file (mail 395).
+  The groups balance the round 4 warm times at 57.5 s and 58.3 s, so each canonical fixture compiles on one worker.
+  The test setup gives each xdist worker its own compile cache subdirectory and duration report file.
+- Documented the `-n 2 --dist loadgroup` test command with warm and cold targets in [How to run tests and checks](how-to/run-tests-and-checks.md).
+  A plain `pytest` run with no `-n` flag works as before, and `addopts` stays unset.
+- Shared one JAX compile cache directory across all xdist workers (mail 398).
+  The setup sets `jax_compilation_cache_max_size`, so JAX locks each entry and evicts by least recently used order.
+  The dev extras now include `filelock`.
+  The controller prunes before the workers start, and the per-worker duration report files stay as they are.

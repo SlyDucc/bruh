@@ -35,6 +35,8 @@ from evolutionary_neural_networks.scenarios.comm import (
 )
 from evolutionary_neural_networks.scenarios.genome_io import tile_genome
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:

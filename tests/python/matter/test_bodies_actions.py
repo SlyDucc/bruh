@@ -22,6 +22,8 @@ from evolutionary_neural_networks.matter.bodies import (
 )
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 def _effects_jit(chem: Chemistry, cfg: BodyConfig):
     """Return body effects jitted once (round-4 E, mail 386 item 6).

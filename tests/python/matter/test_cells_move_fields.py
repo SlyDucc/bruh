@@ -30,6 +30,8 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.step import run_tick
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 def test_hot_water_falls_keeps_temp(chem: Chemistry, canonical_pass_jits) -> None:
     """Hot water over air falls and keeps temp 90 at its new cell."""

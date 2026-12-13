@@ -1,13 +1,12 @@
 """Pytest setup for the python tests: slow marks, the JAX compile cache, and the duration gate.
 
 Set ENN_TEST_JAX_CACHE=0 to disable the persistent compile cache (cold measurements).
-The cache stays at or below ENN_TEST_JAX_CACHE_MAX_BYTES (default 2 GiB).
+All xdist workers share one cache directory; JAX locks each entry and evicts by LRU under its cap.
 Tests over ENN_TEST_REPORT_SECS (default 1.0) are written to .cache/test-durations.json
 and printed at the end of the run; the gate is report-only unless --strict-duration
 (or ENN_TEST_DURATION_GATE=1) fails non-slow tests over ENN_TEST_FAIL_SECS (default 3.0).
-On CPU without --runslow, XLA_FLAGS gains test-only -O0 compile flags (opt out with
-ENN_TEST_XLA_FAST=0). The session fixtures at the end compile canonical 8x8x8 passes
-and worlds lazily on first use, never at collection.
+On CPU without --runslow, XLA_FLAGS gains test-only -O0 flags (opt out: ENN_TEST_XLA_FAST=0).
+The session fixtures at the end compile canonical 8x8x8 passes and worlds lazily, never at collection.
 """
 
 import json
@@ -24,6 +23,22 @@ DEFAULT_CACHE_CAP_BYTES = 2 * 1024**3
 
 _durations: dict[str, dict[str, object]] = {}
 _violations: list[str] = []
+
+
+def _worker() -> str:
+    """Return the pytest-xdist worker id (``gw0``, ``gw1``, ...), or empty outside xdist."""
+    return os.environ.get("PYTEST_XDIST_WORKER", "")
+
+
+def _cache_dir() -> Path:
+    """Return the one shared JAX cache dir used by the controller and every xdist worker."""
+    return CACHE_DIR
+
+
+def _report_path() -> Path:
+    """Return this process's duration report path (per-worker under xdist)."""
+    worker = _worker()
+    return REPORT_PATH.with_name(f"test-durations-{worker}.json") if worker else REPORT_PATH
 
 
 def _env_seconds(name: str, default: float) -> float:
@@ -65,21 +80,22 @@ def cache_cap_bytes() -> int:
 
 
 def _prune_jax_cache(cap: int | None = None) -> None:
-    """Delete the oldest cache files until the cache fits its byte cap, best effort."""
+    """Delete oldest cache files until the cache fits its cap; controller only, workers skip."""
+    if _worker():
+        return
     limit = cache_cap_bytes() if cap is None else cap
     try:
-        files = [path for path in CACHE_DIR.rglob("*") if path.is_file()]
+        files = [path for path in _cache_dir().rglob("*") if path.is_file()]
     except OSError:
         return
     entries: list[tuple[float, int, Path]] = []
-    total = 0
     for path in files:
         try:
             stat = path.stat()
         except OSError:
             continue
         entries.append((stat.st_mtime, stat.st_size, path))
-        total += stat.st_size
+    total = sum(size for _, size, _ in entries)
     excess = total - limit
     for _, size, path in sorted(entries):
         if excess <= 0:
@@ -92,12 +108,7 @@ def _prune_jax_cache(cap: int | None = None) -> None:
 
 
 def _setup_xla_fast_compile() -> None:
-    """Append test-only XLA -O0 flags for fast CPU compiles, unless explicitly disabled.
-
-    Enabled only when `--runslow` is absent, ENN_TEST_XLA_FAST is on (default), and
-    JAX_PLATFORMS is cpu (the default when unset). Skipped when an optimization level
-    flag is already present in XLA_FLAGS. Must run before `_setup_jax_cache` imports jax.
-    """
+    """Append test-only XLA -O0 flags for fast CPU compiles unless disabled; runs before jax import."""
     if "--runslow" in sys.argv or not _enabled("ENN_TEST_XLA_FAST"):
         return
     if os.environ.get("JAX_PLATFORMS", "cpu").strip().lower() != "cpu":
@@ -110,16 +121,26 @@ def _setup_xla_fast_compile() -> None:
 
 
 def _setup_jax_cache() -> None:
-    """Point JAX at the persistent test compile cache unless it is disabled by env."""
+    """Point JAX at the shared persistent compile cache unless it is disabled by env."""
     if not _enabled("ENN_TEST_JAX_CACHE"):
         return
     try:
         import jax
     except ImportError:
         return
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        import filelock  # noqa: F401
+    except ImportError:
+        if _worker():
+            raise RuntimeError("filelock required for shared JAX cache under xdist: pip install -e .[dev]") from None
+        print("warning: filelock missing; compile cache runs unlocked, pip install -e .[dev]")
+        filelock = None
+    cache_dir = _cache_dir()
+    cache_dir.mkdir(parents=True, exist_ok=True)
     _prune_jax_cache()
-    jax.config.update("jax_compilation_cache_dir", str(CACHE_DIR))
+    jax.config.update("jax_compilation_cache_dir", str(cache_dir))
+    if filelock is not None:
+        jax.config.update("jax_compilation_cache_max_size", cache_cap_bytes())
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)
     jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
 
@@ -148,17 +169,18 @@ def report_rows(durations: dict[str, dict[str, object]] | None = None, limit: fl
     rows = durations if durations is not None else _durations
     threshold = report_secs() if limit is None else limit
     selected = [
-        {"id": nodeid, "seconds": round(float(row["seconds"]), 3), "slow": bool(row["slow"])}
-        for nodeid, row in rows.items()
-        if float(row["seconds"]) > threshold
+        {"id": n, "seconds": round(float(r["seconds"]), 3), "slow": bool(r["slow"])}
+        for n, r in rows.items()
+        if float(r["seconds"]) > threshold
     ]
     return sorted(selected, key=lambda row: row["seconds"], reverse=True)
 
 
 def _write_report() -> None:
     """Write the over-threshold duration rows as JSON under the repository cache folder."""
-    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(json.dumps(report_rows(), indent=2) + "\n", encoding="utf-8")
+    path = _report_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report_rows(), indent=2) + "\n", encoding="utf-8")
 
 
 def _strict_duration(config: pytest.Config) -> bool:
@@ -174,11 +196,7 @@ def _strict_duration(config: pytest.Config) -> bool:
 def pytest_addoption(parser: pytest.Parser) -> None:
     """Add the --runslow and --strict-duration options for the python tests."""
     parser.addoption("--runslow", action="store_true", help="run tests marked slow")
-    parser.addoption(
-        "--strict-duration",
-        action="store_true",
-        help="fail non-slow tests over the duration fail limit (default is report-only)",
-    )
+    parser.addoption("--strict-duration", action="store_true", help="fail non-slow tests over the fail limit")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -262,12 +280,7 @@ class _GenomeLogitBrain:
 
 
 def _build_pass_jit(name: str, chem):
-    """Return the jitted canonical wrapper for one pass name, closing over the session chem.
-
-    Passes keep their `(cells, chem, key, phase)` shape; `sense_all` keeps
-    `(cells, bodies)` and `apply_actions` keeps `(cells, bodies, logits, key)`, with
-    chem and the canonical body config captured here, never traced.
-    """
+    """Return the jitted canonical wrapper for one pass name, closing over the session chem (never traced)."""
     import jax
 
     from evolutionary_neural_networks.matter.actions import apply_actions
@@ -286,17 +299,9 @@ def _build_pass_jit(name: str, chem):
         return jax.jit(lambda cells, bodies: sense_all(cells, bodies, chem, body_cfg))
     if name == "apply_actions":
         return jax.jit(lambda cells, bodies, logits, key: apply_actions(cells, bodies, logits, chem, body_cfg, key))
-    passes = {
-        "move": move_pass,
-        "support": support_pass,
-        "react": react_pass,
-        "heat": heat_pass,
-        "fire": fire_pass,
-        "charge": charge_pass,
-        "life": life_pass,
-        "fields": fields_pass,
-    }
-    pass_fn = passes[name]
+    names = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
+    fns = (move_pass, support_pass, react_pass, heat_pass, fire_pass, charge_pass, life_pass, fields_pass)
+    pass_fn = dict(zip(names, fns, strict=True))[name]
     return jax.jit(lambda cells, key, phase, fn=pass_fn: fn(cells, chem, key, phase))
 
 
@@ -325,10 +330,9 @@ def chem():
 
 @pytest.fixture(scope="session")
 def canonical_brain():
-    """Return the small GrowingBrain: 8 hidden slots, 6 init conns, no hormones.
+    """Return the small GrowingBrain (8 hidden slots, 6 init conns, no hormones).
 
-    Spatial defaults (54 cells, 10 channels, 16 scalars, 13 outputs) are kept:
-    `sense_all` always emits `(A, 54, 10)`, whatever the grid size.
+    Spatial defaults stay: `sense_all` always emits `(A, 54, 10)` for any grid size.
     """
     from evolutionary_neural_networks.brains.growing import GrowingBrain
     from evolutionary_neural_networks.brains.io import matter_brain_config
@@ -385,8 +389,7 @@ def canonical_run_tick(chem):
 def canonical_sandbox_sim(chem):
     """Return one paused 8x8x8 SandboxSimulation (8 agents, empty preset, no warmup).
 
-    The real constructor takes a `SandboxSimConfig`; reset it with `reset_state`
-    between tests (wiring is the sandbox slice's job, not this fixture's).
+    Reset it with `reset_state` between tests.
     """
     from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
 
