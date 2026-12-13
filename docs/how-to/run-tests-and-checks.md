@@ -37,6 +37,10 @@ Set `ENN_TEST_JAX_CACHE_MAX_BYTES` to a byte count to change the cap.
 Set `ENN_TEST_JAX_CACHE=0` to disable the cache.
 Delete `.cache/jax-tests/` to clear the cache.
 
+With `pytest-xdist`, each worker uses its own subdirectory, such as `.cache/jax-tests/gw0/`.
+JAX writes cache entries in place with no file lock, so two workers must not share one directory.
+A plain run with no `-n` flag uses `.cache/jax-tests/` as before.
+
 ## Run one heavy job at a time
 
 Parallel test runs can crash the machine.
@@ -52,11 +56,18 @@ The lint gates and the size check are light, so they do not need the lock.
 
 ## Run the default CPU suite
 
-1. Run the full default suite:
+1. Run the full default suite with two workers:
 
    ```bash
-   JAX_PLATFORMS=cpu .venv/bin/python -m pytest
+   JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 2 --dist loadgroup
    ```
+
+   The warm target stays under 60 s with the compile cache kept.
+   The cold target stays under 180 s with an empty cache.
+   Each test file carries a `world` or `passes` group mark.
+   Each group runs on one worker, so each session fixture compiles on one worker only.
+   A plain run with no `-n` flag works exactly as before, but takes longer.
+   The duration report then lists each worker in its own file, such as `.cache/test-durations-gw0.json`.
 
 2. Run one file during development:
 
@@ -156,3 +167,5 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/test_docs_okf.py tests
 - **Vale reports a warning:** Fix each warning in your files.
 - **The size checker flags a file:** Split the file or shorten the function.
 - **A GPU test run needs a claim:** Add one line to `.mailbox/CLAIMS.md` first.
+- **The `-n` flag stays unknown:** Install the dev extras to get `pytest-xdist`.
+  A plain run with no `-n` flag needs no extra package.
