@@ -192,7 +192,7 @@ def _run_breakdown(sim, args: argparse.Namespace, rng: random.Random) -> None:
 
 def _build_sim(args: argparse.Namespace):
     """Build the SandboxSimulation for bench args (imports deferred so --help stays clean)."""
-    from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
+    from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
     config_kwargs: dict = {}
     if "warmup" in SandboxSimConfig.__dataclass_fields__:
