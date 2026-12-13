@@ -5,15 +5,15 @@ with a fixed scout; coev: one clone genome for both roles. Selection on validati
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, tile_genome
+from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -24,7 +24,14 @@ from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios import comm
 from evolutionary_neural_networks.scenarios import stage_common as sc
-from evolutionary_neural_networks.scenarios.evolve import evolve_population
+from evolutionary_neural_networks.scenarios.stage_runner import (
+    CheckpointOutcome,
+    add_common_stage_args,
+    initial_population,
+    resolve_out_dir,
+    run_stage_loop,
+    write_summary,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -104,45 +111,6 @@ class _Evaluator:
         return res
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse the Stage C1 evolution command line."""
-    p = argparse.ArgumentParser(description="Stage C1 communication evolution (brief 216).")
-    p.add_argument("--mode", choices=("listener", "coev"), default="listener")
-    p.add_argument("--pop", type=int, default=64)
-    p.add_argument("--elites", type=int, default=8)
-    p.add_argument("--mut-std", type=float, default=0.06)
-    p.add_argument("--seeds", type=int, default=4)
-    p.add_argument("--val-seeds", type=int, default=8)
-    p.add_argument("--eval-seeds", type=int, default=8)
-    p.add_argument("--eval-every", type=int, default=10)
-    p.add_argument("--steps", type=int, default=60, help="steps per trial")
-    p.add_argument("--trials", type=int, default=6)
-    p.add_argument("--survival-weight", type=float, default=0.005)
-    p.add_argument("--physics-ticks", type=int, default=1)
-    p.add_argument("--mix-fresh-frac", type=float, default=0.5)
-    p.add_argument("--grid", nargs=3, type=int, default=[16, 10, 16], metavar=("X", "Y", "Z"))
-    p.add_argument("--gens", type=int, default=200)
-    p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--init-genome", type=Path, default=None)
-    p.add_argument("--out-dir", type=Path, default=None)
-    p.add_argument("--no-write", action="store_true")
-    p.add_argument("--smoke", action="store_true", help="tiny CPU check")
-    args = p.parse_args(argv)
-    if args.out_dir is None:
-        name = "comm-c1a-listener" if args.mode == "listener" else "comm-c1b-coev"
-        args.out_dir = Path("experiments/results") / name
-    if args.smoke:
-        args.pop, args.elites, args.seeds, args.val_seeds, args.eval_seeds, args.eval_every = 4, 2, 2, 2, 2, 1
-        args.steps, args.trials, args.gens, args.grid = 20, 2, 2, [14, 10, 14]
-        args.out_dir = args.out_dir.with_name(args.out_dir.name + "-smoke")
-    counts_ok = min(args.seeds, args.val_seeds, args.eval_seeds, args.eval_every, args.gens, args.steps, args.trials)
-    if args.pop < 1 or not 1 <= args.elites <= args.pop or counts_ok < 1 or not 0.0 <= args.mix_fresh_frac <= 1.0:
-        p.error("--pop/--elites/counts/--mix-fresh-frac out of range")
-    if args.seeds * args.pop > MAX_WORLDS or max(args.val_seeds, args.eval_seeds) > MAX_WORLDS:
-        p.error("--seeds * --pop and eval seeds must fit the 256-world launch cap")
-    return args
-
-
 def _ratio(num: float, den: float) -> float:
     """Return the causal ratio, infinite when only the numerator is positive."""
     return num / den if den > 0 else (float("inf") if num > 0 else 0.0)
@@ -171,13 +139,45 @@ def _schedules(base: int, count: int, key_seed: int):
     return [(base + i, (i // 2) % 4, i % 2, keys[i]) for i in range(count)]
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run Stage C1 evolution and return 0."""
-    args = parse_args(argv)
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the Stage C1 evolution command line."""
+    p = argparse.ArgumentParser(description="Stage C1 communication evolution (brief 216).")
+    add_common_stage_args(
+        p,
+        agents_per_world=None,
+        steps=60,
+        steps_help="steps per trial",
+        physics_ticks=1,
+        mut_std=0.06,
+        survival_weight=0.005,
+        out_dir=None,
+        smoke_help="tiny CPU check",
+        before_pop=(lambda parser: parser.add_argument("--mode", choices=("listener", "coev"), default="listener"),),
+        before_eval_seeds=(lambda parser: parser.add_argument("--val-seeds", type=int, default=8),),
+        after_steps=(lambda parser: parser.add_argument("--trials", type=int, default=6),),
+        after_physics=(lambda parser: parser.add_argument("--mix-fresh-frac", type=float, default=0.5),),
+    )
+    args = p.parse_args(argv)
+    if args.out_dir is None:
+        name = "comm-c1a-listener" if args.mode == "listener" else "comm-c1b-coev"
+        args.out_dir = Path("experiments/results") / name
+    if args.smoke:
+        args.pop, args.elites, args.seeds, args.val_seeds, args.eval_seeds, args.eval_every = 4, 2, 2, 2, 2, 1
+        args.steps, args.trials, args.gens, args.grid = 20, 2, 2, [14, 10, 14]
+        args.out_dir = args.out_dir.with_name(args.out_dir.name + "-smoke")
+    counts_ok = min(args.seeds, args.val_seeds, args.eval_seeds, args.eval_every, args.gens, args.steps, args.trials)
+    if args.pop < 1 or not 1 <= args.elites <= args.pop or counts_ok < 1 or not 0.0 <= args.mix_fresh_frac <= 1.0:
+        p.error("--pop/--elites/counts/--mix-fresh-frac out of range")
+    if args.seeds * args.pop > MAX_WORLDS or max(args.val_seeds, args.eval_seeds) > MAX_WORLDS:
+        p.error("--seeds * --pop and eval seeds must fit the 256-world launch cap")
+    return args
+
+
+def _setup(args: argparse.Namespace):
+    """Build Stage C1 brain/evaluator/schedules and the starting population."""
     if args.mode == "listener":
         from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout  # noqa: PLC0415
 
-    started = time.perf_counter()
     brain_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14)
     init_genome = None
     if args.init_genome is not None:
@@ -189,129 +189,135 @@ def main(argv: list[str] | None = None) -> int:
     scout_brain = ScriptedScout() if args.mode == "listener" else brain
     val_schedules = _schedules(comm.VAL_SEED_BASE, args.val_seeds, args.seed + 999_983)
     eval_schedules = _schedules(comm.EVAL_SEED_BASE, args.eval_seeds, args.seed + 888_887)
-
-    def eval_single(genome, schedules, with_random: bool = False, flip: bool = False) -> dict:
-        """Evaluate one listener genome under active/muted/deaf/knockout arms."""
-        w = len(schedules)
-        scout = ScriptedScout(flip=True) if flip else scout_brain
-        s_gen = tile_genome(scout.default_params(), w) if args.mode == "listener" or flip else tile_genome(genome, w)
-        l_gen = tile_genome(genome, w)
-        ko_gen = tile_genome(learning_off(genome), w)
-        arms = {}
-        for name, lg, s_flag, h_flag in (
-            ("active", l_gen, True, True),
-            ("muted", l_gen, False, True),
-            ("deaf", l_gen, True, False),
-            ("knockout", ko_gen, True, True),
-        ):
-            arms[name] = evaluator.episode(schedules, 1, brain, brain, lg, scout, s_gen, s_flag, h_flag)
-        if with_random:
-            rand = RandomAgent()
-            arms["random"] = evaluator.episode(schedules, 1, rand, rand, {}, scout, s_gen, True, True)
-        return arms
-
-    out_dir = None if args.no_write else Path(args.out_dir)
-    if out_dir is not None:
-        out_dir.mkdir(parents=True, exist_ok=True)
     mutate = growing_mutator(brain_cfg)
-    n_fresh = int(args.pop * args.mix_fresh_frac) if init_genome is not None else 0
-    warm = None
-    if init_genome is not None and n_fresh < args.pop:
-        key_w = jax.random.PRNGKey(args.seed + 777)
-        warm = sc.init_population_from_genome(init_genome, args.pop - n_fresh, key_w, mutate, args.mut_std)
-    if init_genome is None or n_fresh:
-        fresh_n = n_fresh if init_genome is not None else args.pop
-        fresh_seed = args.seed + (4242 if init_genome is not None else 0)
-        fresh = sc.random_population(brain, fresh_n, fresh_seed)
-        genomes = fresh if warm is None else jax.tree.map(lambda w_, f_: jnp.concatenate([w_, f_], axis=0), warm, fresh)
-    else:
-        genomes = warm
+    genomes = initial_population(
+        brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac=args.mix_fresh_frac
+    )
+    return SimpleNamespace(
+        args=args,
+        brain_cfg=brain_cfg,
+        brain=brain,
+        evaluator=evaluator,
+        scout_brain=scout_brain,
+        val_schedules=val_schedules,
+        eval_schedules=eval_schedules,
+        out_dir=resolve_out_dir(args),
+        mutate=mutate,
+        genomes=genomes,
+        h_max=int(brain_cfg["GROW_HIDDEN_MAX"]),
+    )
 
-    @jax.jit
-    def evolve_step(g_, f_, k_):
-        return evolve_population(g_, f_, k_, args.elites, args.mut_std, mutate_fn=mutate)
 
-    h_max = int(brain_cfg["GROW_HIDDEN_MAX"])
-    best_key = best_gen = best_single = best_val = None
-    for gen in range(args.gens):
-        train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
-        schedules = [
-            ((args.seed + gen * args.seeds + s) % comm.TRAIN_SEED_MOD, s % 4, (s + gen) % 2, train_keys[s])
-            for s in range(args.seeds)
-        ]
-        tiled = jax.tree.map(lambda x: jnp.broadcast_to(x, (args.seeds,) + x.shape), genomes)
-        l_flat = jax.tree.map(lambda x: x.reshape((args.seeds * args.pop,) + x.shape[2:]), tiled)
-        s_flat = tile_genome(scout_brain.default_params(), args.seeds * args.pop) if args.mode == "listener" else l_flat
-        train_out = evaluator.episode(schedules, args.pop, brain, brain, l_flat, scout_brain, s_flat, True, True)
-        food_per = train_out["group_food"].reshape(args.seeds, args.pop).mean(axis=0)
-        alive_per = train_out["alive"].sum(axis=1).reshape(args.seeds, args.pop).mean(axis=0)
-        fitness = food_per + args.survival_weight * alive_per
-        row = {
-            "gen": gen,
-            "elapsed_s": round(time.perf_counter() - started, 1),
-            "food_mean": float(food_per.mean()),
-            "food_best": float(food_per.max()),
-            "fitness_mean": float(fitness.mean()),
-        }
-        row.update(sc.capacity_metrics(genomes, h_max, n_out=14))
-        if gen % args.eval_every == 0 or gen == args.gens - 1:
-            best_idx = int(np.argmax(fitness))
-            best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
-            arms = eval_single(best_single, val_schedules)
-            act, mut, deaf, ko = arms["active"], arms["muted"], arms["deaf"], arms["knockout"]
-            row.update(
-                {
-                    "val_food_active": act["food"],
-                    "val_food_muted": mut["food"],
-                    "val_food_deaf": deaf["food"],
-                    "val_food_knockout": ko["food"],
-                    "val_choice_accuracy": act["choice_accuracy"],
-                    "val_signal_mi_bits": act["signal_mi_bits"],
-                }
-            )
-            key = _checkpoint_key(act, mut, deaf, ko)
-            if best_key is None or key > best_key:
-                best_key, best_gen, best_val = key, gen, arms
-                if out_dir is not None:
-                    meta = {"gen": gen, "val_food_active": act["food"], "seed": args.seed, "mode": args.mode}
-                    save_genome(out_dir / "best_genome.npz", best_single, brain_cfg, meta)
-        val_bit = (
-            f" val={row['val_food_active']:.2f}/{row['val_food_knockout']:.2f}" if "val_food_active" in row else ""
-        )
-        print(
-            f"gen {gen} t={row['elapsed_s']:.1f}s food={row['food_mean']:.2f} best={row['food_best']:.2f} "
-            f"fit={row['fitness_mean']:.2f}{val_bit}",
-            flush=True,
-        )
-        if out_dir is not None:
-            with (out_dir / "history.jsonl").open("a") as fh:
-                fh.write(json.dumps(row) + "\n")
-        if gen < args.gens - 1:
-            genomes = evolve_step(
-                genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
-            )
+def _eval_single(ctx, genome, schedules, with_random: bool = False, flip: bool = False) -> dict:
+    """Evaluate one listener genome under active/muted/deaf/knockout arms."""
+    args = ctx.args
+    w = len(schedules)
+    scout = ctx.scout_brain
+    if flip:
+        from evolutionary_neural_networks.matter.scripted_comm import ScriptedScout  # noqa: PLC0415
 
-    if best_single is None or best_val is None:
+        scout = ScriptedScout(flip=True)
+    s_gen = tile_genome(scout.default_params(), w) if args.mode == "listener" or flip else tile_genome(genome, w)
+    l_gen = tile_genome(genome, w)
+    ko_gen = tile_genome(learning_off(genome), w)
+    arms = {}
+    for name, lg, s_flag, h_flag in (
+        ("active", l_gen, True, True),
+        ("muted", l_gen, False, True),
+        ("deaf", l_gen, True, False),
+        ("knockout", ko_gen, True, True),
+    ):
+        arms[name] = ctx.evaluator.episode(schedules, 1, ctx.brain, ctx.brain, lg, scout, s_gen, s_flag, h_flag)
+    if with_random:
+        rand = RandomAgent()
+        arms["random"] = ctx.evaluator.episode(schedules, 1, rand, rand, {}, scout, s_gen, True, True)
+    return arms
+
+
+def _train_step(ctx, gen: int, genomes):
+    """Run one Stage C1 generation; return `(fitness, history row metrics)`."""
+    args = ctx.args
+    train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
+    schedules = [
+        ((args.seed + gen * args.seeds + s) % comm.TRAIN_SEED_MOD, s % 4, (s + gen) % 2, train_keys[s])
+        for s in range(args.seeds)
+    ]
+    tiled = jax.tree.map(lambda x: jnp.broadcast_to(x, (args.seeds,) + x.shape), genomes)
+    l_flat = jax.tree.map(lambda x: x.reshape((args.seeds * args.pop,) + x.shape[2:]), tiled)
+    s_flat = tile_genome(ctx.scout_brain.default_params(), args.seeds * args.pop) if args.mode == "listener" else l_flat
+    train_out = ctx.evaluator.episode(
+        schedules, args.pop, ctx.brain, ctx.brain, l_flat, ctx.scout_brain, s_flat, True, True
+    )
+    food_per = train_out["group_food"].reshape(args.seeds, args.pop).mean(axis=0)
+    alive_per = train_out["alive"].sum(axis=1).reshape(args.seeds, args.pop).mean(axis=0)
+    fitness = food_per + args.survival_weight * alive_per
+    row = {
+        "food_mean": float(food_per.mean()),
+        "food_best": float(food_per.max()),
+        "fitness_mean": float(fitness.mean()),
+    }
+    return fitness, row
+
+
+def _evaluate_best(ctx, gen: int, best_single, genomes):
+    """Score the generation's best genome on validation arms."""
+    args = ctx.args
+    arms = _eval_single(ctx, best_single, ctx.val_schedules)
+    act, mut, deaf, ko = arms["active"], arms["muted"], arms["deaf"], arms["knockout"]
+    meta = {"gen": gen, "val_food_active": act["food"], "seed": args.seed, "mode": args.mode}
+    return CheckpointOutcome(
+        row_updates={
+            "val_food_active": act["food"],
+            "val_food_muted": mut["food"],
+            "val_food_deaf": deaf["food"],
+            "val_food_knockout": ko["food"],
+            "val_choice_accuracy": act["choice_accuracy"],
+            "val_signal_mi_bits": act["signal_mi_bits"],
+        },
+        key=_checkpoint_key(act, mut, deaf, ko),
+        payload=arms,
+        checkpoint_meta=meta,
+    )
+
+
+def _format_row(row: dict) -> str:
+    """Render one Stage C1 history row as its per-generation print line."""
+    val_bit = f" val={row['val_food_active']:.2f}/{row['val_food_knockout']:.2f}" if "val_food_active" in row else ""
+    return (
+        f"gen {row['gen']} t={row['elapsed_s']:.1f}s food={row['food_mean']:.2f} best={row['food_best']:.2f} "
+        f"fit={row['fitness_mean']:.2f}{val_bit}"
+    )
+
+
+def _arm_fields(prefix: str, arms: dict) -> dict:
+    """Return one arm set's summary fields under `prefix_`."""
+    fields = {f"{prefix}_food_{n}": arms[n]["food"] for n in arms}
+    fields.update({f"{prefix}_alive_{n}": arms[n]["alive_steps"] for n in arms})
+    fields[f"{prefix}_choice_accuracy_active"] = arms["active"]["choice_accuracy"]
+    fields[f"{prefix}_signal_mi_bits"] = arms["active"]["signal_mi_bits"]
+    return fields
+
+
+def _build_summary(ctx, result, started: float):
+    """Return the Stage C1 summary dict and its final print line."""
+    args = ctx.args
+    if result.last_best_single is None or result.best_payload is None:
         raise RuntimeError("no evaluation ran")
-    final_arms = eval_single(best_single, eval_schedules, with_random=True)
+    best_val = result.best_payload
+    final_arms = _eval_single(ctx, result.last_best_single, ctx.eval_schedules, with_random=True)
     flip_fields: dict = {}
     if args.mode == "listener":
-        for label, genome_f in (("plastic", best_single), ("knockout", learning_off(best_single))):
-            acc = eval_single(genome_f, eval_schedules, flip=True)["active"]["trial_correct"].mean(axis=0)
+        for label, genome_f in (
+            ("plastic", result.last_best_single),
+            ("knockout", learning_off(result.last_best_single)),
+        ):
+            acc = _eval_single(ctx, genome_f, ctx.eval_schedules, flip=True)["active"]["trial_correct"].mean(axis=0)
             flip_fields[f"flip_trial_accuracy_{label}"] = [float(v) for v in acc]
-
-    def arm_fields(prefix: str, arms: dict) -> dict:
-        fields = {f"{prefix}_food_{n}": arms[n]["food"] for n in arms}
-        fields.update({f"{prefix}_alive_{n}": arms[n]["alive_steps"] for n in arms})
-        fields[f"{prefix}_choice_accuracy_active"] = arms["active"]["choice_accuracy"]
-        fields[f"{prefix}_signal_mi_bits"] = arms["active"]["signal_mi_bits"]
-        return fields
-
     fa = final_arms["active"]
     summary = {
         "mode": args.mode,
         "judged_checkpoint": "best",
-        "best_gen": int(best_gen),
+        "best_gen": int(result.best_gen),
         "seed": args.seed,
         "pop": args.pop,
         "gens": args.gens,
@@ -324,14 +330,35 @@ def main(argv: list[str] | None = None) -> int:
         comm_pass=_judge_pass(fa, final_arms["muted"], final_arms["deaf"], final_arms["knockout"]),
         val_pass=_judge_pass(best_val["active"], best_val["muted"], best_val["deaf"], best_val["knockout"]),
     )
-    summary.update({**arm_fields("best_eval", best_val), **arm_fields("final_eval", final_arms), **flip_fields})
-    print(
-        f"comm_pass={summary['comm_pass']} best_gen={best_gen} food={fa['food']:.2f} "
-        f"choice={fa['choice_accuracy']:.2f} mi={fa['signal_mi_bits']:.2f}",
-        flush=True,
+    summary.update({**_arm_fields("best_eval", best_val), **_arm_fields("final_eval", final_arms), **flip_fields})
+    line = (
+        f"comm_pass={summary['comm_pass']} best_gen={result.best_gen} food={fa['food']:.2f} "
+        f"choice={fa['choice_accuracy']:.2f} mi={fa['signal_mi_bits']:.2f}"
     )
-    if out_dir is not None:
-        (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return summary, line
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run Stage C1 evolution and return 0."""
+    args = parse_args(argv)
+    started = time.perf_counter()
+    ctx = _setup(args)
+    result = run_stage_loop(
+        args=args,
+        brain_cfg=ctx.brain_cfg,
+        mutate_fn=ctx.mutate,
+        genomes=ctx.genomes,
+        out_dir=ctx.out_dir,
+        started=started,
+        train_step=lambda gen, g: _train_step(ctx, gen, g),
+        evaluate_best=lambda gen, best, g: _evaluate_best(ctx, gen, best, g),
+        format_row=_format_row,
+        h_max=ctx.h_max,
+        n_out=14,
+    )
+    summary, line = _build_summary(ctx, result, started)
+    print(line, flush=True)
+    write_summary(ctx.out_dir, summary)
     return 0
 
 

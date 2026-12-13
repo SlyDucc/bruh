@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 181 files in 15 folders.
+This file lists 182 files in 15 folders.
 
 ## Summary
 
@@ -31,7 +31,7 @@ This file lists 181 files in 15 folders.
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/matter/sandbox` | 5 |
 | `src/evolutionary_neural_networks/matter/scripted` | 5 |
-| `src/evolutionary_neural_networks/scenarios` | 12 |
+| `src/evolutionary_neural_networks/scenarios` | 13 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
 | `src/evolutionary_neural_networks/web/matter` | 19 |
@@ -164,6 +164,7 @@ This file lists 181 files in 15 folders.
 | `stage2.py` | Stage 2 forage-under-change builders and rollout (ADR 0013, Stage 2). |
 | `stage3.py` | Stage 3 tool/terrain-use task family and verified chain rollout (ADR 0013). |
 | `stage_common.py` | Shared helpers for the ADR 0013 evolution stages. |
+| `stage_runner.py` | Shared runner for the ADR 0013 stage evolution experiment scripts. |
 | `step_up.py` | Step-up ledge building task family (ADR 0013 Stage 4 redesign, brief 199). |
 | `sweep_params.py` | Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012). |
 

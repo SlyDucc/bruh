@@ -10,25 +10,35 @@ every genome sees the same seed set, cells, and spawns per seed.
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.genome_io import save_genome, tile_genome
-from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, network_size
-from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainAction, BrainObs, matter_brain_config
+from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
+from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainAction, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
 from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
-from evolutionary_neural_networks.scenarios.evolve import evolve_population
-from evolutionary_neural_networks.scenarios.stage_common import build_batched_states
+from evolutionary_neural_networks.scenarios.stage_common import (
+    build_batched_states,
+    grouped,
+    single_grouped,
+)
+from evolutionary_neural_networks.scenarios.stage_runner import (
+    CheckpointOutcome,
+    add_common_stage_args,
+    initial_population,
+    resolve_out_dir,
+    run_stage_loop,
+    write_summary,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -159,33 +169,10 @@ class _Evaluator:
         return float(food[:half].mean()), float(food[half:].mean())
 
 
-def _grouped(genomes, groups: int, agents: int):
-    return jax.tree.map(lambda x: x.reshape((groups, agents) + x.shape[1:]), genomes)
-
-
-def _single_grouped(single_genome, agents: int, groups: int):
-    tiled = tile_genome(single_genome, groups * agents)
-    return jax.tree.map(lambda x: x.reshape((groups, agents) + x.shape[1:]), tiled)
-
-
 def _eval_mean_food(evaluator: _Evaluator, brain, grouped_genomes, seed_keys) -> float:
     """Mean per-agent episode food over seeds and agents for grouped genomes."""
     food, _alive = evaluator.episode(brain, grouped_genomes, seed_keys)
     return float(food.mean())
-
-
-def _random_population(brain, count: int, seed: int):
-    """Return `count` fresh random genomes for `brain` from `seed`."""
-    obs = BrainObs(
-        spatial=jnp.zeros((54, 10)),
-        scalar=jnp.zeros((16,)),
-        aim_features=jnp.zeros((10,)),
-        reward_delta=jnp.zeros(()),
-        born=jnp.zeros((), jnp.bool_),
-    )
-    keys = jax.random.split(jax.random.PRNGKey(seed), count)
-    make = jax.jit(lambda ks: jax.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(ks))
-    return make(keys)
 
 
 def _baseline_brains():
@@ -201,22 +188,20 @@ def _baseline_brains():
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the Stage 1 evolution command line."""
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--pop", type=int, default=64)
-    p.add_argument("--agents-per-world", type=int, default=8)
-    p.add_argument("--elites", type=int, default=8)
-    p.add_argument("--mut-std", type=float, default=0.05)
-    p.add_argument("--seeds", type=int, default=4)
-    p.add_argument("--eval-seeds", type=int, default=4)
-    p.add_argument("--eval-every", type=int, default=10)
-    p.add_argument("--steps", type=int, default=400)
-    p.add_argument("--physics-ticks", type=int, default=4)
-    p.add_argument("--grid", nargs=3, type=int, default=[32, 16, 32], metavar=("X", "Y", "Z"))
-    p.add_argument("--gens", type=int, default=60)
-    p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--survival-weight", type=float, default=0.05)
-    p.add_argument("--out-dir", type=Path, default=Path("experiments/results/stage1"))
-    p.add_argument("--no-write", action="store_true")
-    p.add_argument("--smoke", action="store_true", help="tiny CPU check in under 60 seconds")
+    add_common_stage_args(
+        p,
+        pop=64,
+        agents_per_world=8,
+        eval_seeds=4,
+        steps=400,
+        physics_ticks=4,
+        survival_weight=0.05,
+        survival_position="after_seed",
+        grid=[32, 16, 32],
+        gens=60,
+        init_genome=False,
+        out_dir=Path("experiments/results/stage1"),
+    )
     args = p.parse_args(argv)
     if args.smoke:
         args.pop, args.agents_per_world, args.elites = 8, 4, 2
@@ -232,25 +217,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run Stage 1 evolution and return 0."""
-    args = parse_args(argv)
-    started = time.perf_counter()
-    chem = compile_catalog(CATALOG_DIR)
-    brain_cfg = matter_brain_config()
-    brain = GrowingBrain(brain_cfg)
-    world_cfg = WorldConfig(
-        grid=Config(args.grid[0], args.grid[1], args.grid[2]),
-        max_agents=args.agents_per_world,
-        physics_ticks=args.physics_ticks,
-    )
-    evaluator = _Evaluator(chem, world_cfg, args.steps)
-    groups = args.pop // args.agents_per_world
-    eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
-    eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], eval_keys, strict=True))
-
+def _stage1_baselines(evaluator, agents_per_world: int, eval_pairs):
+    """Return `(random_food, random_name, reactive_food)` on the eval seeds."""
     random_brain, random_name, reactive_brain = _baseline_brains()
-    random_grouped = jnp.zeros((1, args.agents_per_world), jnp.float32)
+    random_grouped = jnp.zeros((1, agents_per_world), jnp.float32)
     try:
         random_food = _eval_mean_food(evaluator, random_brain, random_grouped, eval_pairs)
     except Exception as exc:  # scripted agent interface mismatch: fall back locally
@@ -263,116 +233,124 @@ def main(argv: list[str] | None = None) -> int:
             reactive_food = _eval_mean_food(evaluator, reactive_brain, random_grouped, eval_pairs)
         except Exception as exc:
             print(f"ReactiveForager unusable ({exc}); skipping reactive baseline")
+    return random_food, random_name, reactive_food
 
-    out_dir = None if args.no_write else Path(args.out_dir)
-    if out_dir is not None:
-        out_dir.mkdir(parents=True, exist_ok=True)
-    history_path = out_dir / "history.jsonl" if out_dir is not None else None
 
-    genomes = _random_population(brain, args.pop, args.seed)
+def _setup(args: argparse.Namespace):
+    """Build the Stage 1 brain, evaluator, baselines, and starting population."""
+    chem = compile_catalog(CATALOG_DIR)
+    brain_cfg = matter_brain_config()
+    brain = GrowingBrain(brain_cfg)
+    world_cfg = WorldConfig(
+        grid=Config(args.grid[0], args.grid[1], args.grid[2]),
+        max_agents=args.agents_per_world,
+        physics_ticks=args.physics_ticks,
+    )
+    evaluator = _Evaluator(chem, world_cfg, args.steps)
+    groups = args.pop // args.agents_per_world
+    eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
+    eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], eval_keys, strict=True))
+    random_food, random_name, reactive_food = _stage1_baselines(evaluator, args.agents_per_world, eval_pairs)
     mutate = growing_mutator(brain_cfg)
+    genomes = initial_population(brain, None, args.pop, args.seed, mutate, args.mut_std)
+    return SimpleNamespace(
+        args=args,
+        brain_cfg=brain_cfg,
+        brain=brain,
+        evaluator=evaluator,
+        groups=groups,
+        eval_pairs=eval_pairs,
+        random_food=random_food,
+        random_name=random_name,
+        reactive_food=reactive_food,
+        out_dir=resolve_out_dir(args),
+        mutate=mutate,
+        genomes=genomes,
+        h_max=int(brain_cfg["GROW_HIDDEN_MAX"]),
+    )
 
-    @jax.jit
-    def evolve_step(genomes_, fitness_, key_):
-        return evolve_population(genomes_, fitness_, key_, args.elites, args.mut_std, mutate_fn=mutate)
 
-    capacity = jax.jit(lambda g: network_size(g, n_out=N_ACTIONS))
-    h_max = int(brain_cfg["GROW_HIDDEN_MAX"])
-    best_key = None
-    best_gen = None
-    saved_eval_plastic = saved_eval_knockout = None
-    last_eval_plastic = last_eval_knockout = None
+def _train_step(ctx, gen: int, genomes):
+    """Run one Stage 1 generation; return `(fitness, history row metrics)`."""
+    args = ctx.args
+    train_seeds = [(args.seed + gen * args.seeds + s) % TRAIN_SEED_MOD for s in range(args.seeds)]
+    train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
+    train_pairs = list(zip(train_seeds, train_keys, strict=True))
+    food, alive = ctx.evaluator.episode(ctx.brain, grouped(genomes, ctx.groups, args.agents_per_world), train_pairs)
+    food_per = food.mean(axis=0).reshape(-1)
+    alive_per = alive.mean(axis=0).reshape(-1)
+    fitness = food_per + args.survival_weight * alive_per
+    row = {
+        "food_mean": float(food_per.mean()),
+        "food_best": float(food_per.max()),
+        "fitness_mean": float(fitness.mean()),
+        "fitness_best": float(fitness.max()),
+        "alive_frac": float((alive_per / args.steps).mean()),
+    }
+    return fitness, row
 
-    for gen in range(args.gens):
-        train_seeds = [(args.seed + gen * args.seeds + s) % TRAIN_SEED_MOD for s in range(args.seeds)]
-        train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
-        train_pairs = list(zip(train_seeds, train_keys, strict=True))
-        food, alive = evaluator.episode(brain, _grouped(genomes, groups, args.agents_per_world), train_pairs)
-        food_per = food.mean(axis=0).reshape(-1)
-        alive_per = alive.mean(axis=0).reshape(-1)
-        fitness = food_per + args.survival_weight * alive_per
-        conns, hidden = capacity(genomes)
-        row = {
-            "gen": gen,
-            "elapsed_s": round(time.perf_counter() - started, 1),
-            "food_mean": float(food_per.mean()),
-            "food_best": float(food_per.max()),
-            "fitness_mean": float(fitness.mean()),
-            "fitness_best": float(fitness.max()),
-            "alive_frac": float((alive_per / args.steps).mean()),
-            "hidden_mean": float(np.asarray(hidden).mean()),
-            "hidden_max": float(np.asarray(hidden).max()),
-            "hidden_near_cap_frac": float((np.asarray(hidden) >= 0.9 * h_max).mean()),
-            "synapses_mean": float(np.asarray(conns).mean()),
-            "synapses_max": float(np.asarray(conns).max()),
-        }
-        if gen % args.eval_every == 0 or gen == args.gens - 1:
-            best_idx = int(np.argmax(fitness))
-            best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
-            plastic_single = _single_grouped(best_single, args.agents_per_world, groups)
-            knockout_single = _single_grouped(learning_off(best_single), args.agents_per_world, groups)
-            eval_plastic, eval_knockout = evaluator.episode_pair_mean(
-                brain, plastic_single, knockout_single, eval_pairs
-            )
-            row["eval_food_plastic"] = eval_plastic
-            row["eval_food_knockout"] = eval_knockout
-            last_eval_plastic, last_eval_knockout = eval_plastic, eval_knockout
-            key = _checkpoint_key(eval_plastic)
-            if best_key is None or key > best_key:
-                best_key = key
-                best_gen = gen
-                saved_eval_plastic, saved_eval_knockout = eval_plastic, eval_knockout
-                if out_dir is not None:
-                    save_genome(
-                        out_dir / "best_genome.npz",
-                        best_single,
-                        brain_cfg,
-                        {
-                            "gen": gen,
-                            "eval_food_plastic": eval_plastic,
-                            "eval_food_knockout": eval_knockout,
-                            "random_food": random_food,
-                            "seed": args.seed,
-                        },
-                    )
-        print(
-            f"gen {gen} elapsed={row['elapsed_s']:.1f}s food_mean={row['food_mean']:.3f} "
-            f"food_best={row['food_best']:.3f} fitness_mean={row['fitness_mean']:.3f} "
-            f"alive_frac={row['alive_frac']:.3f} hidden_mean={row['hidden_mean']:.1f} "
-            f"hidden_max={row['hidden_max']:.0f} near_cap={row['hidden_near_cap_frac']:.2f} "
-            f"syn_mean={row['synapses_mean']:.1f} syn_max={row['synapses_max']:.0f}"
-            + (
-                f" eval_plastic={row['eval_food_plastic']:.3f} eval_knockout={row['eval_food_knockout']:.3f}"
-                if "eval_food_plastic" in row
-                else ""
-            ),
-            flush=True,
+
+def _evaluate_best(ctx, gen: int, best_single, genomes):
+    """Score the generation's best genome plastic vs knockout on eval seeds."""
+    args = ctx.args
+    plastic_single = single_grouped(best_single, args.agents_per_world, ctx.groups)
+    knockout_single = single_grouped(learning_off(best_single), args.agents_per_world, ctx.groups)
+    eval_plastic, eval_knockout = ctx.evaluator.episode_pair_mean(
+        ctx.brain, plastic_single, knockout_single, ctx.eval_pairs
+    )
+    meta = {
+        "gen": gen,
+        "eval_food_plastic": eval_plastic,
+        "eval_food_knockout": eval_knockout,
+        "random_food": ctx.random_food,
+        "seed": args.seed,
+    }
+    return CheckpointOutcome(
+        row_updates={"eval_food_plastic": eval_plastic, "eval_food_knockout": eval_knockout},
+        key=_checkpoint_key(eval_plastic),
+        payload=(eval_plastic, eval_knockout),
+        checkpoint_meta=meta,
+    )
+
+
+def _format_row(row: dict) -> str:
+    """Render one Stage 1 history row as its per-generation print line."""
+    return (
+        f"gen {row['gen']} elapsed={row['elapsed_s']:.1f}s food_mean={row['food_mean']:.3f} "
+        f"food_best={row['food_best']:.3f} fitness_mean={row['fitness_mean']:.3f} "
+        f"alive_frac={row['alive_frac']:.3f} hidden_mean={row['hidden_mean']:.1f} "
+        f"hidden_max={row['hidden_max']:.0f} near_cap={row['hidden_near_cap_frac']:.2f} "
+        f"syn_mean={row['synapses_mean']:.1f} syn_max={row['synapses_max']:.0f}"
+        + (
+            f" eval_plastic={row['eval_food_plastic']:.3f} eval_knockout={row['eval_food_knockout']:.3f}"
+            if "eval_food_plastic" in row
+            else ""
         )
-        if history_path is not None:
-            with history_path.open("a") as fh:
-                fh.write(json.dumps(row) + "\n")
-        if gen < args.gens - 1:
-            genomes = evolve_step(
-                genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
-            )
+    )
 
-    if last_eval_plastic is None or saved_eval_plastic is None:  # unreachable: final gen always evaluates
+
+def _build_summary(ctx, result, started: float):
+    """Return the Stage 1 summary dict and its final print line."""
+    args = ctx.args
+    if result.last_payload is None or result.best_payload is None:  # unreachable: final gen always evaluates
         raise RuntimeError("no evaluation ran")
-    ratio = saved_eval_plastic / random_food if random_food > 0 else float("inf")
-    stage1_pass = _judge_pass(saved_eval_plastic, saved_eval_knockout, random_food)
+    saved_eval_plastic, saved_eval_knockout = result.best_payload
+    last_eval_plastic, last_eval_knockout = result.last_payload
+    ratio = saved_eval_plastic / ctx.random_food if ctx.random_food > 0 else float("inf")
+    stage1_pass = _judge_pass(saved_eval_plastic, saved_eval_knockout, ctx.random_food)
     summary = {
         "stage1_pass": stage1_pass,
         "judged_checkpoint": "best",
-        "best_gen": int(best_gen),
+        "best_gen": int(result.best_gen),
         "eval_food_plastic": saved_eval_plastic,
         "eval_food_knockout": saved_eval_knockout,
         "best_eval_food_plastic": saved_eval_plastic,
         "best_eval_food_knockout": saved_eval_knockout,
         "final_eval_food_plastic": last_eval_plastic,
         "final_eval_food_knockout": last_eval_knockout,
-        "random_food": random_food,
-        "random_baseline": random_name,
-        "reactive_food": reactive_food,
+        "random_food": ctx.random_food,
+        "random_baseline": ctx.random_name,
+        "reactive_food": ctx.reactive_food,
         "ratio_vs_random": ratio if np.isfinite(ratio) else "inf",
         "knockout_ratio": saved_eval_knockout / saved_eval_plastic if saved_eval_plastic > 0 else None,
         "seed": args.seed,
@@ -382,13 +360,34 @@ def main(argv: list[str] | None = None) -> int:
         "steps": args.steps,
         "elapsed_s": round(time.perf_counter() - started, 1),
     }
-    print(
+    line = (
         f"stage1_pass={stage1_pass} eval_plastic={saved_eval_plastic:.3f} "
-        f"eval_knockout={saved_eval_knockout:.3f} random={random_food:.3f} "
+        f"eval_knockout={saved_eval_knockout:.3f} random={ctx.random_food:.3f} "
         f"ratio_vs_random={summary['ratio_vs_random']}"
     )
-    if out_dir is not None:
-        (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return summary, line
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run Stage 1 evolution and return 0."""
+    args = parse_args(argv)
+    started = time.perf_counter()
+    ctx = _setup(args)
+    result = run_stage_loop(
+        args=args,
+        brain_cfg=ctx.brain_cfg,
+        mutate_fn=ctx.mutate,
+        genomes=ctx.genomes,
+        out_dir=ctx.out_dir,
+        started=started,
+        train_step=lambda gen, g: _train_step(ctx, gen, g),
+        evaluate_best=lambda gen, best, g: _evaluate_best(ctx, gen, best, g),
+        format_row=_format_row,
+        h_max=ctx.h_max,
+    )
+    summary, line = _build_summary(ctx, result, started)
+    print(line)
+    write_summary(ctx.out_dir, summary)
     return 0
 
 

@@ -1,29 +1,14 @@
 {
   "c901": {
-    "experiments/matter_evolve_comm.py::main": 21,
-    "experiments/matter_evolve_stage1.py::main": 14,
-    "experiments/matter_evolve_stage2.py::main": 16,
-    "experiments/matter_evolve_stage3.py::main": 16,
-    "experiments/matter_evolve_stage4.py::main": 16,
-    "experiments/matter_evolve_stage4_stepup.py::main": 16,
     "tests/python/test_sandbox_web.py::test_sandbox_web_structure_line_limits_safety_and_3d_only": 15
   },
   "files": {
-    "experiments/matter_evolve_stage4.py": 436,
-    "experiments/matter_evolve_stage4_stepup.py": 446,
     "scripts/gen_matter_reference.py": 458,
     "tests/python/matter/test_sandbox_core.py": 1045,
     "tests/python/matter/test_support.py": 569,
     "tests/python/test_sandbox_server.py": 494
   },
   "functions": {
-    "experiments/matter_evolve_comm.py::main": 162,
-    "experiments/matter_evolve_stage1.py::main": 158,
-    "experiments/matter_evolve_stage2.py::main": 209,
-    "experiments/matter_evolve_stage3.py::main": 185,
-    "experiments/matter_evolve_stage4.py::main": 213,
-    "experiments/matter_evolve_stage4_stepup.py::main": 214,
-    "experiments/matter_gate5_speed.py::main": 103,
     "scripts/gen_matter_reference.py::_transform_rows": 61,
     "scripts/gen_matter_reference.py::render": 100,
     "tests/python/matter/test_sandbox_core.py::test_agent_vision_mask_and_action_decode": 68,
