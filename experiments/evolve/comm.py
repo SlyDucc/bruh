@@ -12,17 +12,17 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.scenarios.tasks import comm
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios import comm
 from evolutionary_neural_networks.scenarios import stage_common as sc
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
@@ -33,7 +33,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     write_summary,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 MAX_WORLDS = 256
 

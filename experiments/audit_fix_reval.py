@@ -53,7 +53,7 @@ def _old_summary(result_dir: str) -> dict:
 
 def reval_stage1(smoke: bool) -> dict:
     """Stage 1 (and limited-vision rerun): mean food over held-out seeds."""
-    s1 = _load_stage_module("enn_reval_stage1", "matter_evolve_stage1.py")
+    s1 = _load_stage_module("enn_reval_stage1", "evolve/stage1.py")
     chem = compile_catalog(s1.CATALOG_DIR)
     out = {}
     for label, result_dir in (("stage1-run1", "stage1-run1"), ("stage1-limited-vision", "stage1-limited-vision")):
@@ -86,7 +86,7 @@ def reval_stage1(smoke: bool) -> dict:
 
 def reval_stage2(smoke: bool) -> dict:
     """Stage 2: pre/post-shift food; the pass bar uses post-shift means."""
-    s2 = _load_stage_module("enn_reval_stage2", "matter_evolve_stage2.py")
+    s2 = _load_stage_module("enn_reval_stage2", "evolve/stage2.py")
     chem = compile_catalog(s2.CATALOG_DIR)
     chem_a, chem_b = s2.stage2_chems(chem)
     old = _old_summary("stage2-run1")
@@ -125,7 +125,7 @@ def reval_stage2(smoke: bool) -> dict:
 
 def reval_stage3(smoke: bool) -> dict:
     """Stage 3: food and verified-chain fraction on held-out seeds."""
-    s3 = _load_stage_module("enn_reval_stage3", "matter_evolve_stage3.py")
+    s3 = _load_stage_module("enn_reval_stage3", "evolve/stage3.py")
     chem = compile_catalog(s3.CATALOG_DIR)
     old = _old_summary("stage3-run1")
     genome_path = RESULTS / "stage3-run1" / "best_genome.npz"

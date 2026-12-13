@@ -11,7 +11,7 @@ after the mid-life chemistry flip.
 
 Use `--smoke` for a tiny CPU check. Run with the package on
 `PYTHONPATH`, for example `PYTHONPATH=src python
-experiments/matter_scripted_gates.py --smoke`. The script prints a
+experiments/gates/scripted_gates.py --smoke`. The script prints a
 gate table and writes strict JSON to
 `experiments/results/matter_scripted_gates.json`.
 """
@@ -26,6 +26,21 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
+from evolutionary_neural_networks.matter.agents.senses import sense_all
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
+    batched_params,
+    build_adaptation_task,
+    build_depth_task,
+    build_reachable_task,
+    chain_parts,
+    init_state,
+    interaction_detectors,
+    make_trace_fn,
+    mean_food,
+    phase_chems,
+    post_shift_food,
+)
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.cells import Config
@@ -41,27 +56,12 @@ from evolutionary_neural_networks.matter.scripted import (
     _liquid_mask,
     _place_scores,
 )
-from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
-from evolutionary_neural_networks.scenarios.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.scripted_tasks import (
-    batched_params,
-    build_adaptation_task,
-    build_depth_task,
-    build_reachable_task,
-    chain_parts,
-    init_state,
-    interaction_detectors,
-    make_trace_fn,
-    mean_food,
-    phase_chems,
-    post_shift_food,
-)
 
 CATALOG_DIR = (
-    pathlib.Path(__file__).resolve().parents[1] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+    pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 )
-DEFAULT_OUT = pathlib.Path(__file__).resolve().parent / "results" / "matter_scripted_gates.json"
+DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_scripted_gates.json"
 REACH_GRID = Config(12, 10, 12)
 
 

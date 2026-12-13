@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 DOCS = REPO / "docs"
 SECTION_DIRS = ("tutorials", "how-to", "reference", "explanation", "adr", "reports", "audit", "templates")
 ALLOWED_TYPES = {"ADR", "Template", "Tutorial", "How-To", "Reference", "Explanation"}

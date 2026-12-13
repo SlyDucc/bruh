@@ -15,6 +15,13 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.tasks.stage2 import (
+    build_stage2_cells,
+    draw_shift_schedule,
+    make_stage2_rollout,
+    stage2_chems,
+)
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
@@ -24,13 +31,6 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
-from evolutionary_neural_networks.scenarios.stage2 import (
-    build_stage2_cells,
-    draw_shift_schedule,
-    make_stage2_rollout,
-    stage2_chems,
-)
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
@@ -42,7 +42,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     write_summary,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE, TRAIN_SEED_MOD = 20_000, 10_000
 MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant

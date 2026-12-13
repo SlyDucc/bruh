@@ -97,7 +97,7 @@ PYTHONPATH=src JAX_PLATFORMS=cpu .venv/bin/python scripts/bench_sandbox.py --bre
 1. Run the Gate 5 smoke check:
 
    ```bash
-   JAX_PLATFORMS=cpu .venv/bin/python experiments/matter_gate5_speed.py --smoke --no-write
+   JAX_PLATFORMS=cpu .venv/bin/python experiments/gates/gate5_speed.py --smoke --no-write
    ```
 
 2. Read `mean_eval_s` and `mean_gen_s` in the report.

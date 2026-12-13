@@ -16,13 +16,15 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 189 files in 18 folders.
+This file lists 189 files in 21 folders.
 
 ## Summary
 
 | Folder | Files |
 | :--- | ---: |
-| `experiments` | 15 |
+| `experiments` | 2 |
+| `experiments/evolve` | 6 |
+| `experiments/gates` | 7 |
 | `scripts` | 10 |
 | `src/evolutionary_neural_networks` | 1 |
 | `src/evolutionary_neural_networks/brains` | 5 |
@@ -35,10 +37,11 @@ This file lists 189 files in 18 folders.
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
 | `src/evolutionary_neural_networks/web/matter` | 19 |
-| `tests/python` | 36 |
-| `tests/python/matter` | 32 |
+| `tests/python` | 33 |
+| `tests/python/matter` | 31 |
 | `tests/python/matter/sandbox` | 4 |
 | `tests/python/matter/support` | 3 |
+| `tests/python/repo` | 4 |
 | `tests/python/viewer/sandbox` | 2 |
 
 ## `experiments`
@@ -47,19 +50,29 @@ This file lists 189 files in 18 folders.
 | :--- | :--- |
 | `audit_fix_reval.py` | Re-evaluate committed stage best genomes under the audit-fix code (mail 223 slice 6). |
 | `limited_vision_reval.py` | Zero-shot re-evaluation of Stage 1-3 genomes under limited vision (brief 194). |
-| `matter_building_gate.py` | Run the ADR 0012 Slice 9b building gate (water-retention dam). |
-| `matter_comm_gate.py` | Run the communication Gate-First check (brief 216, mail 218). |
-| `matter_evolve_comm.py` | Stage C1 communication evolution (brief 216, mail 218). |
-| `matter_evolve_stage1.py` | Stage 1 foraging evolution in the material world (ADR 0013). |
-| `matter_evolve_stage2.py` | Stage 2 forage-under-change evolution in the material world (ADR 0013). |
-| `matter_evolve_stage3.py` | Stage 3 tool/terrain-use evolution in the material world (ADR 0013). |
-| `matter_evolve_stage4.py` | Stage 4 building evolution in the material world (ADR 0013). |
-| `matter_evolve_stage4_stepup.py` | Stage 4 step-up building evolution in the material world (ADR 0013). |
-| `matter_gate5_speed.py` | Measure a full matter evolution generation for ADR 0012 Gate 5. This script times one generation of the Gate 5. |
-| `matter_gates.py` | Run ADR 0012 Gates 1 to 4 over seeded ecosystem worlds. |
-| `matter_scripted_gates.py` | Run the ADR 0012 Slice 8 scripted-agent gates (Reachable, Depth, Adaptation). |
-| `matter_step_up_gate.py` | Run the Stage 4 step-up gate-first check (brief 199, mail 201). |
-| `matter_sweep.py` | Sweep catalog parameters for ADR 0012 Gates 2 to 4, one compile. |
+
+## `experiments/evolve`
+
+| File | Summary |
+| :--- | :--- |
+| `comm.py` | Stage C1 communication evolution (brief 216, mail 218). |
+| `stage1.py` | Stage 1 foraging evolution in the material world (ADR 0013). |
+| `stage2.py` | Stage 2 forage-under-change evolution in the material world (ADR 0013). |
+| `stage3.py` | Stage 3 tool/terrain-use evolution in the material world (ADR 0013). |
+| `stage4.py` | Stage 4 building evolution in the material world (ADR 0013). |
+| `stage4_stepup.py` | Stage 4 step-up building evolution in the material world (ADR 0013). |
+
+## `experiments/gates`
+
+| File | Summary |
+| :--- | :--- |
+| `building_gate.py` | Run the ADR 0012 Slice 9b building gate (water-retention dam). |
+| `comm_gate.py` | Run the communication Gate-First check (brief 216, mail 218). |
+| `gate5_speed.py` | Measure a full matter evolution generation for ADR 0012 Gate 5. This script times one generation of the Gate 5. |
+| `gates.py` | Run ADR 0012 Gates 1 to 4 over seeded ecosystem worlds. |
+| `scripted_gates.py` | Run the ADR 0012 Slice 8 scripted-agent gates (Reachable, Depth, Adaptation). |
+| `step_up_gate.py` | Run the Stage 4 step-up gate-first check (brief 199, mail 201). |
+| `sweep.py` | Sweep catalog parameters for ADR 0012 Gates 2 to 4, one compile. |
 
 ## `scripts`
 
@@ -228,11 +241,9 @@ This file lists 189 files in 18 folders.
 | `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
 | `test_brains_io.py` | Tests for the world-agnostic brain I/O adapter and GrowingBrain matter mode (step 7a). |
 | `test_building.py` | Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder. |
-| `test_code_size.py` | Contract tests for the one-job code-size checker and its allowlist rules. |
 | `test_comm_rollout.py` | Communication-stage rollout, seed-set, and scripted-agent tests. |
 | `test_comm_stage.py` | Contract tests for communication stage C1 (brief 216, mail 218 amendments). |
 | `test_comm_world.py` | Communication-stage world tests for visibility asymmetry and glass digging. |
-| `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
 | `test_ecosystem_golden.py` | Golden test for `build_ecosystem_cells` (R5, brief 412 §3, mail 413 item 1). |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
 | `test_growing_brain.py` | Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015, slice R3). |
@@ -240,7 +251,6 @@ This file lists 189 files in 18 folders.
 | `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
 | `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
-| `test_project_reference.py` | Contract tests for the generated CLI reference and package map documents. |
 | `test_sandbox_device.py` | Contract tests for viewer device auto-choose, JAX cache, and CLI flags (273 section 3.1). |
 | `test_sandbox_live_fixes.py` | Contract tests for the PR 73 live-sandbox review fixes. |
 | `test_sandbox_live_web.py` | Static markup, line-cap, and safety-token contract checks for the live sandbox playbar. |
@@ -281,7 +291,6 @@ This file lists 189 files in 18 folders.
 | `test_import_layers.py` | Import-layer test for the matter package (ADR 0012, section 9). |
 | `test_life_fields.py` | Tests for the life, charge, and fields passes (ADR 0012, slice 5). |
 | `test_react.py` | Tests for the react pass (ADR 0012, slice 3). |
-| `test_reference_doc.py` | Tests for the generated matter reference document (mail 225, slice a). |
 | `test_render.py` | Tests for the matter viewer payload encoder (ADR 0012, layer 7). |
 | `test_sandbox_presets.py` | Contract tests for slice 2 sandbox presets (brief 230, sections 1.2 and 3). |
 | `test_schema.py` | Schema validation and conversion tests for the matter catalog. |
@@ -312,6 +321,15 @@ This file lists 189 files in 18 folders.
 | `_support_helpers.py` | Shared builders for the support pass test modules. |
 | `test_support_bodies.py` | Tests for support-pass falling bodies and whole-world support behavior (ADR 0012, slice 9a). |
 | `test_support_spans.py` | Tests for support-pass spans and breaks (ADR 0012, slice 9a). |
+
+## `tests/python/repo`
+
+| File | Summary |
+| :--- | :--- |
+| `test_code_size.py` | Contract tests for the one-job code-size checker and its allowlist rules. |
+| `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
+| `test_project_reference.py` | Contract tests for the generated CLI reference and package map documents. |
+| `test_reference_doc.py` | Tests for the generated matter reference document (mail 225, slice a). |
 
 ## `tests/python/viewer/sandbox`
 

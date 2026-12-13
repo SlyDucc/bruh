@@ -52,7 +52,7 @@ Run only one heavy job at a time: a pytest run, a bench script, a parity check s
 Wrap each heavy command in `flock` with the shared lock file:
 
 ```bash
-flock /tmp/enn-tests.lock env JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/test_docs_okf.py
+flock /tmp/enn-tests.lock env JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py
 ```
 
 The command waits until the previous heavy job releases the lock.
@@ -79,13 +79,13 @@ The lint gates and the size check are light, so they do not need the lock.
 2. Run one file during development:
 
    ```bash
-   JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/test_docs_okf.py
+   JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py
    ```
 
 3. List tests without a run:
 
    ```bash
-   JAX_PLATFORMS=cpu .venv/bin/python -m pytest --collect-only -q tests/python/test_docs_okf.py
+   JAX_PLATFORMS=cpu .venv/bin/python -m pytest --collect-only -q tests/python/repo/test_docs_okf.py
    ```
 
 The test paths live in `pyproject.toml`.
@@ -157,14 +157,14 @@ Complexity stays at 12 or less.
 ## Run the drift checks
 
 Three contract tests guard generated and linked docs.
-`tests/python/test_docs_okf.py` checks frontmatter and links.
-`tests/python/matter/test_reference_doc.py` checks the matter reference.
-`tests/python/test_project_reference.py` joins the suite with PR D4a.
+`tests/python/repo/test_docs_okf.py` checks frontmatter and links.
+`tests/python/repo/test_reference_doc.py` checks the matter reference.
+`tests/python/repo/test_project_reference.py` joins the suite with PR D4a.
 No such test exists at this base.
 Run the first two tests today:
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/test_docs_okf.py tests/python/matter/test_reference_doc.py
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py tests/python/repo/test_reference_doc.py
 ```
 
 ## Troubleshooting

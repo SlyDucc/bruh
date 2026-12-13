@@ -28,7 +28,7 @@ The pack script puts the committed code in one file. The box does not need acces
 1. Pack the code. To continue a run on the box, add its run folder:
 
    ```bash
-   scripts/pack_remote.sh experiments/results/stage1-run1
+   scripts/remote/pack.sh experiments/results/stage1-run1
    ```
 
 2. On vast.ai, rent a box with an image that has CUDA 12, for example the PyTorch or CUDA template.
@@ -45,7 +45,7 @@ The pack script puts the committed code in one file. The box does not need acces
    ```bash
    ssh -p <port> root@<address>
    tar xzf repo-<commit>.tar.gz && cd repo
-   scripts/setup_remote.sh
+   scripts/remote/setup.sh
    ```
 
 6. Make sure that the last line of the setup shows a `CudaDevice`, not only a `CpuDevice`.
@@ -53,7 +53,7 @@ The pack script puts the committed code in one file. The box does not need acces
 
    ```bash
    tmux new -s run
-   .venv/bin/python experiments/matter_evolve_stage1.py --out-dir runs/<name>
+   .venv/bin/python experiments/evolve/stage1.py --out-dir runs/<name>
    ```
 
    To leave the run, push Ctrl+B, then D. To go back to it, run `tmux attach -t run`.
@@ -67,26 +67,26 @@ The pack script puts the committed code in one file. The box does not need acces
 
 ## Run a batch with one command
 
-`scripts/vast_batch.sh` does all the steps for a batch of runs, and destroys the box at the end.
+`scripts/remote/vast_batch.sh` does all the steps for a batch of runs, and destroys the box at the end.
 
 1. Commit the code that you want to run.
 2. Write a batch file with one command for each line. Each command runs in `~/repo` on the box, at the same time as the other commands. Write the outputs under `runs/`:
 
    ```text
-   .venv/bin/python experiments/matter_evolve_stage1.py --seed 0 --out-dir runs/<name>-s0
-   .venv/bin/python experiments/matter_evolve_stage1.py --seed 1 --out-dir runs/<name>-s1
+   .venv/bin/python experiments/evolve/stage1.py --seed 0 --out-dir runs/<name>-s0
+   .venv/bin/python experiments/evolve/stage1.py --seed 1 --out-dir runs/<name>-s1
    ```
 
 3. Check the price and the budget without renting a box:
 
    ```bash
-   scripts/vast_batch.sh <batch file> --max-hours 2 --dry-run
+   scripts/remote/vast_batch.sh <batch file> --max-hours 2 --dry-run
    ```
 
 4. Run the batch:
 
    ```bash
-   scripts/vast_batch.sh <batch file> --max-hours 2
+   scripts/remote/vast_batch.sh <batch file> --max-hours 2
    ```
 
 The script does these steps:

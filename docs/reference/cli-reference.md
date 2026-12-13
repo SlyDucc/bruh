@@ -212,6 +212,6 @@ start with a dash pair if needed, for example -- --help for pytest help.
 
 | Script | Summary |
 | :--- | :--- |
-| `scripts/pack_remote.sh` | Pack the committed code (HEAD) into a tarball for a remote GPU box. Uncommitted changes are not included. |
-| `scripts/setup_remote.sh` | Set up the packed code on a remote GPU box: uv, a Python 3.12 venv, and pinned GPU dependencies. |
-| `scripts/vast_batch.sh` | Run a batch of commands on the cheapest rented RTX 5080 on vast.ai, then destroy the box. |
+| `scripts/remote/pack.sh` | Pack the committed code (HEAD) into a tarball for a remote GPU box. Uncommitted changes are not included. |
+| `scripts/remote/setup.sh` | Set up the packed code on a remote GPU box: uv, a Python 3.12 venv, and pinned GPU dependencies. |
+| `scripts/remote/vast_batch.sh` | Run a batch of commands on the cheapest rented RTX 5080 on vast.ai, then destroy the box. |

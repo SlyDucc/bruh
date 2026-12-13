@@ -34,11 +34,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_FILES = {
-    "stage1": REPO_ROOT / "experiments" / "matter_evolve_stage1.py",
-    "stage2": REPO_ROOT / "experiments" / "matter_evolve_stage2.py",
-    "stage3": REPO_ROOT / "experiments" / "matter_evolve_stage3.py",
-    "stage4": REPO_ROOT / "experiments" / "matter_evolve_stage4.py",
-    "stage4_stepup": REPO_ROOT / "experiments" / "matter_evolve_stage4_stepup.py",
+    "stage1": REPO_ROOT / "experiments" / "evolve" / "stage1.py",
+    "stage2": REPO_ROOT / "experiments" / "evolve" / "stage2.py",
+    "stage3": REPO_ROOT / "experiments" / "evolve" / "stage3.py",
+    "stage4": REPO_ROOT / "experiments" / "evolve" / "stage4.py",
+    "stage4_stepup": REPO_ROOT / "experiments" / "evolve" / "stage4_stepup.py",
 }
 
 

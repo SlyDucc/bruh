@@ -14,17 +14,17 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
-from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
@@ -37,7 +37,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     write_summary,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE, SEED_MOD = 40_000, 10_000
 FLAG_NAMES = ("placed", "dam_standing", "water_retained", "building_verified")

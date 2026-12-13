@@ -106,8 +106,9 @@ def _shell_summary(path: Path) -> str:
 def _shell_table(root: Path) -> list[str]:
     """Return the summary table lines for the tracked shell scripts."""
     lines = ["| Script | Summary |", "| :--- | :--- |"]
-    for rel in _tracked(root, "scripts/*.sh"):
-        lines.append(f"| `{rel}` | {_shell_summary(root / rel)} |")
+    for rel in _tracked(root, "scripts/"):
+        if rel.endswith(".sh"):
+            lines.append(f"| `{rel}` | {_shell_summary(root / rel)} |")
     return lines
 
 

@@ -35,7 +35,7 @@ Read [How to use the physics sandbox](use-the-physics-sandbox.md) to inspect a w
 1. Run the Stage 1 smoke check:
 
    ```bash
-   JAX_PLATFORMS=cpu .venv/bin/python experiments/matter_evolve_stage1.py --smoke --no-write
+   JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --smoke --no-write
    ```
 
 2. Read the final `stage1_pass` line.
@@ -54,11 +54,11 @@ Omit `--no-write` to write the result files.
 3. Read `summary.json` when the run ends.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/matter_evolve_stage1.py --out-dir experiments/results/stage1-run2
+JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --out-dir experiments/results/stage1-run2
 ```
 
 ```bash
-XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 .venv/bin/python experiments/matter_evolve_stage1.py --out-dir experiments/results/stage1-gpu1
+XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 .venv/bin/python experiments/evolve/stage1.py --out-dir experiments/results/stage1-gpu1
 ```
 
 The GPU example sets only the memory cap.
@@ -69,12 +69,12 @@ Add a claim line to `.mailbox/CLAIMS.md` before you start the GPU example.
 
 | Stage | Script | Task | Extra flags |
 | :--- | :--- | :--- | :--- |
-| Stage 1 | `experiments/matter_evolve_stage1.py` | Forage in a seeded ecosystem world | None |
-| Stage 2 | `experiments/matter_evolve_stage2.py` | Forage after a mid-episode change | `--pre-weight`, `--init-genome` |
-| Stage 3 | `experiments/matter_evolve_stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
-| Stage 4 | `experiments/matter_evolve_stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
-| Step-Up | `experiments/matter_evolve_stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
-| Comm | `experiments/matter_evolve_comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--val-seeds`, `--init-genome` |
+| Stage 1 | `experiments/evolve/stage1.py` | Forage in a seeded ecosystem world | None |
+| Stage 2 | `experiments/evolve/stage2.py` | Forage after a mid-episode change | `--pre-weight`, `--init-genome` |
+| Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
+| Stage 4 | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
+| Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
+| Comm | `experiments/evolve/comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--val-seeds`, `--init-genome` |
 
 Stage 2, Stage 3, Stage 4, Step-Up, and Comm accept `--init-genome FILE`.
 Pass the `best_genome.npz` file from the prior stage.
@@ -82,7 +82,7 @@ Slot 0 then starts from that genome.
 The script fills the rest of the population with mutated children.
 
 ```bash
-.venv/bin/python experiments/matter_evolve_stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir experiments/results/stage2-run2
+.venv/bin/python experiments/evolve/stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir experiments/results/stage2-run2
 ```
 
 Comm accepts `--mode listener` or `--mode coev`.
@@ -159,7 +159,7 @@ The default target is 600 generations.
 The default bar is 20.0 minutes.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/matter_gate5_speed.py --smoke --no-write
+JAX_PLATFORMS=cpu .venv/bin/python experiments/gates/gate5_speed.py --smoke --no-write
 ```
 
 The smoke check uses pop 16 on an `8 8 8` grid.
@@ -169,13 +169,13 @@ Pass `--out FILE` to choose the report path.
 Pass `--no-write` to print the report and skip the file.
 
 The ADR 0012 gate scripts check world health and scripted skills.
-Run `matter_gates.py` with `--smoke` for a tiny CPU check.
-Run `matter_scripted_gates.py` with `--smoke` for a tiny CPU check.
+Run `experiments/gates/gates.py` with `--smoke` for a tiny CPU check.
+Run `experiments/gates/scripted_gates.py` with `--smoke` for a tiny CPU check.
 Both scripts accept `--out FILE` and `--no-write`.
-`matter_gates.py` writes `experiments/results/matter_gates.json` by default.
-`matter_scripted_gates.py` writes `experiments/results/matter_scripted_gates.json` by default.
+`experiments/gates/gates.py` writes `experiments/results/matter_gates.json` by default.
+`experiments/gates/scripted_gates.py` writes `experiments/results/matter_scripted_gates.json` by default.
 
-Pass `--full-adr` to `matter_gates.py` for 32 seeds and 10000 ticks.
+Pass `--full-adr` to `experiments/gates/gates.py` for 32 seeds and 10000 ticks.
 
 ## Troubleshooting
 

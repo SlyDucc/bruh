@@ -7,7 +7,7 @@ and the limited-vision Stage 1 best genome zero-shot under the
 current senses. The bar applies at ledge height 2; height 3 is
 reported only. Exits 1 when the bar fails so no evolution starts.
 
-Run with `PYTHONPATH=src python experiments/matter_step_up_gate.py`.
+Run with `PYTHONPATH=src python experiments/gates/step_up_gate.py`.
 Prints a table and writes JSON to `experiments/results/matter_step_up_gate.json`.
 """
 
@@ -21,19 +21,19 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent, StepBuilder
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
-from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
-from evolutionary_neural_networks.scenarios.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 DEFAULT_OUT = ROOT / "experiments" / "results" / "matter_step_up_gate.json"
 SEED_BASE = 40_000

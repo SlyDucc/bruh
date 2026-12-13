@@ -43,7 +43,7 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world, r
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
 from evolutionary_neural_networks.viewer.matter_sim import CATALOG_DIR, build_demo_cells, make_random_genomes
 
-DEFAULT_OUT = pathlib.Path(__file__).resolve().parent / "results" / "matter_gate5.json"
+DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gate5.json"
 
 
 def parse_args(argv=None):

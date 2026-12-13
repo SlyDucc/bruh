@@ -17,15 +17,15 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
+from evolutionary_neural_networks.matter.agents.bodies import is_passable
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainAction, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
-from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     grouped,
@@ -40,7 +40,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     write_summary,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000

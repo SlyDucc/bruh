@@ -13,7 +13,7 @@ strict JSON. It never modifies `matter/catalog/*.toml`.
 run in progress finishes and the script still prints and saves.
 Use `--smoke` for a tiny CPU check (3 runs, 2 seeds, 100 ticks, a
 50 tick window, and an 8 by 8 by 8 grid, the smallest ecosystem grid). Run with the package on
-`PYTHONPATH`, for example `PYTHONPATH=src python experiments/matter_sweep.py --smoke`.
+`PYTHONPATH`, for example `PYTHONPATH=src python experiments/gates/sweep.py --smoke`.
 """
 
 from __future__ import annotations
@@ -27,17 +27,17 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.health import cycles_complete, measure_health, measure_recovery
-from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.sweep_params import SweepParams, apply_sweep_params
 
 CATALOG_DIR = (
-    pathlib.Path(__file__).resolve().parents[1] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+    pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 )
-DEFAULT_OUT = pathlib.Path(__file__).resolve().parent / "results" / "matter_sweep.json"
+DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_sweep.json"
 PARAM_FIELDS = (
     "heat_speedup",
     "evap_rate",

@@ -65,7 +65,7 @@ Stop the sandbox server.
 Then run the stage 1 smoke check:
 
 ```bash
-.venv/bin/python experiments/matter_evolve_stage1.py --smoke
+.venv/bin/python experiments/evolve/stage1.py --smoke
 ```
 
 The `--smoke` flag runs a tiny CPU check in under 60 seconds.

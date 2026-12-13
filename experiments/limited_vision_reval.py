@@ -18,6 +18,7 @@ import time
 
 import jax
 import jax.numpy as jnp
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
@@ -26,7 +27,6 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import ChainAgent, ReactiveForager, WaitNearWater
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -35,7 +35,7 @@ CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalo
 
 def _load_stage(number: int):
     """Import one stage evolve script as a module without running its main."""
-    path = ROOT / "experiments" / f"matter_evolve_stage{number}.py"
+    path = ROOT / "experiments" / "evolve" / f"stage{number}.py"
     spec = importlib.util.spec_from_file_location(f"stage{number}_script", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -73,8 +73,9 @@ def _stage1(chem) -> dict:
 
 
 def _stage2(chem) -> dict:
+    from evolutionary_neural_networks.scenarios.tasks.stage2 import draw_shift_schedule, stage2_chems
+
     from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
-    from evolutionary_neural_networks.scenarios.stage2 import draw_shift_schedule, stage2_chems
 
     mod = _load_stage(2)
     chem_a, chem_b = stage2_chems(chem)

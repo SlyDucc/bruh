@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Set up the packed code on a remote GPU box: uv, a Python 3.12 venv, and pinned GPU dependencies.
-# Usage (inside the unpacked repo/ folder): scripts/setup_remote.sh
+# Usage (inside the unpacked repo/ folder): scripts/remote/setup.sh
 # Needs internet access (PyPI, github.com) and an NVIDIA driver that supports CUDA 12.
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 
 if ! command -v uv >/dev/null; then

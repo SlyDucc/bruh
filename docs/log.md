@@ -276,3 +276,13 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Extracted the shared stage runner for the six evolution experiment scripts (refactor R7, brief 412).
   The new `scenarios/stage_runner.py` owns the common CLI flags, population init, generation loop, and summary writer.
   Regenerated the package map.
+
+## 2026-12-13
+
+- Moved the experiment scripts into `experiments/evolve/` and `experiments/gates/` (M4, mail 422).
+  The two revalidation scripts stay at the `experiments/` root.
+- Moved the remote shell scripts into `scripts/remote/`.
+  The generator now lists shell scripts in subfolders too.
+- Moved the four repository tests into `tests/python/repo/`.
+- Updated paths, imports, and parent indexes for the new folders.
+  Regenerated the CLI reference and the package map.
