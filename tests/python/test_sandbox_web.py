@@ -58,18 +58,12 @@ def _read(name: str) -> str:
 
 def test_sandbox_web_structure_line_limits_safety_and_3d_only() -> None:
     # New sandbox files exist (fails first, before the slice lands).
+    # Line-count caps are checked by scripts/check_code_size.py (mail 344).
     for name in SANDBOX_FILES:
         assert (WEB / name).is_file(), name
 
-    # Existing FRONTEND_FILES stay strictly under 400 lines, as today.
     for name in FRONTEND_FILES:
-        path = WEB / name
-        assert path.is_file(), name
-        assert len(path.read_text().splitlines()) < 400, name
-
-    # New files stay under their stricter brief caps.
-    for name, cap in SANDBOX_FILES.items():
-        assert len(_read(name).splitlines()) < cap, name
+        assert (WEB / name).is_file(), name
 
     sandbox_texts = {name: _read(name) for name in SANDBOX_FILES}
     sandbox_js_texts = {name: sandbox_texts[name] for name in SANDBOX_JS}

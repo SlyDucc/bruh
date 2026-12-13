@@ -8,14 +8,17 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
+from evolutionary_neural_networks.matter.actions import apply_actions
+from evolutionary_neural_networks.matter.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.scenarios.comm import (
     comm_chem,
 )
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-GRID_MIN = Config(14, 10, 14)
+GRID_MIN = Config(14, 8, 14)
 NEAR_AHEAD = 22
 _FWD_XZ = ((1, 0), (0, 1), (-1, 0), (0, -1))
 
@@ -57,12 +60,22 @@ def _logits(specs, width):
     return jnp.asarray(arr)
 
 
+_GENOMES: dict = {}
+
+
 def _fresh_genome(brain_cfg: dict, seed: int):
-    """Return one `GrowingBrain` genome built the way `test_genome_io` does."""
-    brain = GrowingBrain(brain_cfg)
-    obs = _matter_obs(int(brain_cfg["BRAIN_SCALAR_INPUTS"]), seed=21)
-    genome = brain.init(jax.random.PRNGKey(seed), brain.initialize_carry(jax.random.PRNGKey(seed), None), obs)
-    return brain, genome
+    """Return one `GrowingBrain` genome built the way `test_genome_io` does.
+
+    Cached per (config, seed): the build is deterministic and callers
+    never mutate the genome arrays in place.
+    """
+    key = (repr(sorted(brain_cfg.items())), seed)
+    if key not in _GENOMES:
+        brain = GrowingBrain(brain_cfg)
+        obs = _matter_obs(int(brain_cfg["BRAIN_SCALAR_INPUTS"]), seed=21)
+        genome = brain.init(jax.random.PRNGKey(seed), brain.initialize_carry(jax.random.PRNGKey(seed), None), obs)
+        _GENOMES[key] = (brain, genome)
+    return _GENOMES[key]
 
 
 def _fruit_rgb(chem: Chemistry) -> np.ndarray:
@@ -74,6 +87,44 @@ def _min_fruit_dist(spatial_agent, fruit_rgb: np.ndarray) -> float:
     """Return the least RGB distance to fruit over sensed cells."""
     rgb = np.asarray(spatial_agent)[..., 0:3].reshape(-1, 3)
     return float(np.linalg.norm(rgb - fruit_rgb[None, :], axis=1).min())
+
+
+_SENSE_JIT: dict = {}
+_APPLY_JIT: dict = {}
+_PASSABLE_JIT: dict = {}
+
+
+def _sense_jit(chem: Chemistry, cfg: BodyConfig):
+    """Return a cached jitted `sense_all` for one (catalog, config) pair.
+
+    Slow-tier only (mail 346): fast tests call the raw pass under
+    `jax.disable_jit()` instead of paying a compile per shape.
+    """
+    key = (id(chem), cfg)
+    if key not in _SENSE_JIT:
+        _SENSE_JIT[key] = jax.jit(lambda cells, bodies: sense_all(cells, bodies, chem, cfg))
+    return _SENSE_JIT[key]
+
+
+def _apply_jit(chem: Chemistry, cfg: BodyConfig):
+    """Return a cached jitted `apply_actions` for one (catalog, config) pair.
+
+    Slow-tier only (mail 346), like `_sense_jit`.
+    """
+    key = (id(chem), cfg)
+    if key not in _APPLY_JIT:
+        _APPLY_JIT[key] = jax.jit(lambda cells, bodies, logits, k: apply_actions(cells, bodies, logits, chem, cfg, k))
+    return _APPLY_JIT[key]
+
+
+def _passable_jit(chem: Chemistry):
+    """Return a cached jitted `is_passable` for one catalog.
+
+    Slow-tier only (mail 346), like `_sense_jit`.
+    """
+    if id(chem) not in _PASSABLE_JIT:
+        _PASSABLE_JIT[id(chem)] = jax.jit(lambda material: is_passable(material, chem))
+    return _PASSABLE_JIT[id(chem)]
 
 
 def _matter_obs(scalar_len: int, seed: int) -> BrainObs:

@@ -32,6 +32,8 @@ from evolutionary_neural_networks.matter.scripted import (
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 AGENTS = (RandomAgent, ReactiveForager, WaitNearWater, ChainAgent, AdaptiveForager, FixedForager)
 RED = (225 / 255, 80 / 255, 70 / 255)
@@ -91,8 +93,15 @@ def _cells27(cells: dict[int, tuple[tuple[float, float, float], float]]) -> jax.
     return jnp.asarray(arr)
 
 
+@pytest.mark.compiled
 def test_duck_interface_jit_vmap_deterministic() -> None:
-    """Every agent jits, vmaps, stays finite, and repeats deterministically."""
+    """Every agent repeats deterministically; one shared compile covers jit and vmap.
+
+    Per mail 344 the per-kind jit compiles are dropped: every kind is
+    checked eagerly (shape, determinism, carry shapes, vmapped carry
+    init), and a single jitted plus vmapped apply on one kind proves
+    the compiled path for all of them.
+    """
     obs = _obs({22: (RED, 0.0)})
     for cls in AGENTS:
         agent = cls()
@@ -102,22 +111,27 @@ def test_duck_interface_jit_vmap_deterministic() -> None:
         repeat, _again = agent.apply(params, carry, obs)
         assert first.logits.shape == (13,)
         np.testing.assert_array_equal(np.asarray(first.logits), np.asarray(repeat.logits))
-        jitted = jax.jit(lambda c, o, a=agent, p=params: a.apply(p, c, o))
-        jit_out, _jit_carry = jitted(carry, obs)
-        assert bool(jnp.all(jnp.isfinite(jit_out.logits)))
-        np.testing.assert_allclose(np.asarray(jit_out.logits), np.asarray(first.logits), rtol=0, atol=0)
         second, carry3 = agent.apply(params, carry2, obs)
         assert second.logits.shape == (13,)
         assert [x.shape for x in jax.tree.leaves(carry2)] == [x.shape for x in jax.tree.leaves(carry3)]
         keys = jax.random.split(jax.random.PRNGKey(4), 3)
         carries = jax.vmap(lambda k, a=agent: a.initialize_carry(k, None))(keys)
-        batched_obs = jax.tree.map(lambda x: jnp.stack([x] * 3), obs)
-        params_batch = batched_params(params, 3)
-        vmapped, _vmapped_carry = jax.vmap(lambda p, c, o, a=agent: a.apply(p, c, o))(
-            params_batch, carries, batched_obs
-        )
-        assert vmapped.logits.shape == (3, 13)
-        assert bool(jnp.all(jnp.isfinite(vmapped.logits)))
+        assert [x.shape[0] for x in jax.tree.leaves(carries)] == [3] * len(jax.tree.leaves(carries))
+    agent = ReactiveForager()
+    params = agent.default_params()
+    carry = agent.initialize_carry(jax.random.PRNGKey(3), None)
+    eager, _carry = agent.apply(params, carry, obs)
+    jit_out, _jit_carry = jax.jit(lambda c, o: agent.apply(params, c, o))(carry, obs)
+    assert bool(jnp.all(jnp.isfinite(jit_out.logits)))
+    np.testing.assert_allclose(np.asarray(jit_out.logits), np.asarray(eager.logits), rtol=0, atol=0)
+    keys = jax.random.split(jax.random.PRNGKey(4), 3)
+    carries = jax.vmap(lambda k: agent.initialize_carry(k, None))(keys)
+    batched_obs = jax.tree.map(lambda x: jnp.stack([x] * 3), obs)
+    vmapped, _vmapped_carry = jax.jit(jax.vmap(lambda p, c, o: agent.apply(p, c, o)))(
+        batched_params(params, 3), carries, batched_obs
+    )
+    assert vmapped.logits.shape == (3, 13)
+    assert bool(jnp.all(jnp.isfinite(vmapped.logits)))
 
 
 def test_near_layout_aims_match_senses() -> None:

@@ -11,19 +11,18 @@ import evolutionary_neural_networks
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
 
 
-def test_owned_modules_stay_under_line_caps() -> None:
-    caps = {
-        "matter/playbar.js": 220,
-        "matter/playbar_controller.js": 400,
-        "matter/sandbox_edits.js": 100,
-        "matter/sandbox_live.js": 200,
-        "matter/sandbox_live_preview.js": 400,
-        "matter/sandbox_ui.js": 380,
-    }
-    for name, cap in caps.items():
-        path = WEB / name
-        assert path.is_file(), name
-        assert len(path.read_text().splitlines()) < cap, name
+def test_owned_modules_exist_and_carry_headers() -> None:
+    """Owned modules exist and carry header comments; caps live in check_code_size.py."""
+    names = (
+        "matter/playbar.js",
+        "matter/playbar_controller.js",
+        "matter/sandbox_edits.js",
+        "matter/sandbox_live.js",
+        "matter/sandbox_live_preview.js",
+        "matter/sandbox_ui.js",
+    )
+    for name in names:
+        assert (WEB / name).is_file(), name
     for name in ("matter/playbar_controller.js", "matter/sandbox_live_preview.js"):
         first = next(line for line in (WEB / name).read_text().splitlines() if line.strip())
         assert first.lstrip().startswith("//"), name

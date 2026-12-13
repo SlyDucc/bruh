@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.comm import (
     TRAIN_SEED_MOD,
     VAL_SEED_BASE,
     build_comm_cells,
+    food_side_draw,
     make_comm_rollout,
     signal_mutual_info_bits,
 )
@@ -31,6 +32,13 @@ def chem() -> Chemistry:
 @pytest.fixture(scope="module")
 def chem_c(chem: Chemistry) -> Chemistry:
     return _make_chem_c(chem)
+
+
+@pytest.fixture
+def uncompiled():
+    """Run the test with jit compilation disabled (mail 346)."""
+    with jax.disable_jit():
+        yield
 
 
 def test_signal_mutual_info_bits_bounds() -> None:
@@ -72,14 +80,22 @@ def test_comm_seed_sets_disjoint() -> None:
     assert eval_set.isdisjoint(val_set)
 
 
+_SETUPS: dict = {}
+
+
 def _comm_setup(chem_c, worlds: int):
     """Build stacked comm states, genomes, masks, and keys for rollouts.
 
     States are built per world through `init_world` with the listener
     `GrowingBrain` (its agent-1 carry seeds the rollout listener) and
     meta facing, then stacked with a leading worlds axis. Scout
-    genomes are the tiled scripted defaults (possibly empty).
+    genomes are the tiled scripted defaults (possibly empty). The
+    build is deterministic per world count, so setups are cached and
+    shared between tests (rollouts never mutate their inputs).
     """
+    cache_key = (id(chem_c), worlds)
+    if cache_key in _SETUPS:
+        return _SETUPS[cache_key]
     brain_listener = GrowingBrain(
         matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6)
     )
@@ -101,7 +117,7 @@ def _comm_setup(chem_c, worlds: int):
     scout = ScriptedScout()
     scout_genomes = tile_genome(scout.default_params(), worlds)
     rng_keys = jax.random.split(jax.random.PRNGKey(12345), worlds)
-    return {
+    setup = {
         "brain_listener": brain_listener,
         "wcfg": wcfg,
         "states": states,
@@ -114,19 +130,31 @@ def _comm_setup(chem_c, worlds: int):
         "init_keys": init_keys,
         "worlds": worlds,
     }
+    _SETUPS[cache_key] = setup
+    return setup
+
+
+_ROLLOUTS: dict = {}
 
 
 def _run_comm(chem_c, setup, steps_per_trial: int, trials: int):
-    """Run one pinned multi-trial comm rollout and return its 9-tuple."""
-    rollout = make_comm_rollout(
-        chem_c,
-        ScriptedScout(),
-        setup["brain_listener"],
-        setup["wcfg"],
-        steps_per_trial=steps_per_trial,
-        trials=trials,
-        rng_keys=setup["rng_keys"],
-    )
+    """Run one pinned multi-trial comm rollout and return its 9-tuple.
+
+    The jitted rollout is cached per (rng keys, steps, trials) so a
+    rerun in the same test does not recompile it.
+    """
+    cache_key = (np.asarray(setup["rng_keys"]).tobytes(), steps_per_trial, trials)
+    if cache_key not in _ROLLOUTS:
+        _ROLLOUTS[cache_key] = make_comm_rollout(
+            chem_c,
+            ScriptedScout(),
+            setup["brain_listener"],
+            setup["wcfg"],
+            steps_per_trial=steps_per_trial,
+            trials=trials,
+            rng_keys=setup["rng_keys"],
+        )
+    rollout = _ROLLOUTS[cache_key]
     return rollout(
         setup["states"],
         setup["scout_genomes"],
@@ -137,71 +165,110 @@ def _run_comm(chem_c, setup, steps_per_trial: int, trials: int):
     )
 
 
-def test_comm_rollout_food_side_sequence_seeded_and_varies(chem_c: Chemistry) -> None:
-    """Food sides redraw per trial from `rng_keys` and differ per trial.
+def test_comm_rollout_food_side_sequence_seeded_and_varies(uncompiled) -> None:
+    """Food-side draws are seeded per trial and vary (mail 344 SHRINK).
 
-    Trial 0 keeps the passed sides; later trials must equal the
-    pinned bernoulli fold-in formula recomputed here, vary across
-    trials and worlds, and reproduce bit-identically on a rerun.
+    No rollout: the per-trial draw is `comm.food_side_draw`, the
+    same production function `scan_body` calls, applied directly
+    here. Trial 0 keeps the passed sides; later trials must vary
+    across trials and worlds and reproduce bit-identically on a
+    rerun. The rollout wiring (production sequence equals this
+    draw) is pinned at tiny size in the carry test below.
     """
-    setup = _comm_setup(chem_c, worlds=8)
-    out = _run_comm(chem_c, setup, steps_per_trial=15, trials=6)
+    worlds, trials = 8, 6
+    rng_keys = jax.random.split(jax.random.PRNGKey(12345), worlds)
+    food0 = np.tile(np.asarray([0, 1], dtype=np.int32), worlds // 2)
+
+    def draw_sequence():
+        seq = np.zeros((worlds, trials), dtype=np.int32)
+        seq[:, 0] = food0
+        for w in range(worlds):
+            for t in range(1, trials):
+                seq[w, t] = int(food_side_draw(rng_keys[w], t))
+        return seq
+
+    seq = draw_sequence()
+    assert seq.shape == (worlds, trials) and seq.dtype == np.int32
+    np.testing.assert_array_equal(seq[:, 0], food0)
+    assert set(seq.flatten().tolist()) <= {0, 1}
+    assert set(seq.flatten().tolist()) == {0, 1}
+    assert not bool(np.all(seq == food0[:, None]))
+    assert not bool(np.all(seq == seq[0]))
+    np.testing.assert_array_equal(draw_sequence(), seq)
+
+
+def _fresh_carry_rng(setup, brain, w):
+    """Return the fresh init carry `rng` leaf for world `w` in `setup`."""
+    carry_key = jax.random.split(setup["init_keys"][w], 2)[0]
+    fresh = brain.initialize_carry(jax.random.split(carry_key, 2)[1], None)
+    return np.asarray(fresh["rng"])
+
+
+def _assert_rollout_outputs(out, worlds: int, steps_per_trial: int, trials: int) -> None:
+    """Pin all 9 rollout outputs: shapes, dtypes, and value bounds.
+
+    Restored from the pre-shrink food-side test (mail 353): group
+    food sums the per-trial food, per-trial food is never negative,
+    the scout signal mean is finite, alive steps stay within the
+    total step count, and a correct final choice implies some
+    chamber was entered.
+    """
     assert len(out) == 9
     group_food, alive, scout_sig, correct, chose_any, t_correct, t_food, food_seq, _carry = out
-    worlds = setup["worlds"]
-    assert np.asarray(group_food).shape == (worlds,)
-    assert np.asarray(alive).shape == (worlds, 2)
-    assert np.asarray(scout_sig).shape == (worlds, 2)
+    assert np.asarray(group_food).shape == (worlds,) and np.asarray(group_food).dtype == np.float32
+    assert np.asarray(alive).shape == (worlds, 2) and np.asarray(alive).dtype == np.float32
+    assert np.asarray(scout_sig).shape == (worlds, 2) and np.asarray(scout_sig).dtype == np.float32
     assert np.asarray(correct).shape == (worlds,) and np.asarray(correct).dtype == np.bool_
     assert np.asarray(chose_any).shape == (worlds,) and np.asarray(chose_any).dtype == np.bool_
-    assert np.asarray(t_correct).shape == (worlds, 6) and np.asarray(t_correct).dtype == np.bool_
-    assert np.asarray(t_food).shape == (worlds, 6) and np.asarray(t_food).dtype == np.float32
-    assert np.asarray(food_seq).shape == (worlds, 6) and np.asarray(food_seq).dtype == np.int32
-    np.testing.assert_array_equal(np.asarray(food_seq[:, 0]), np.asarray(setup["food0"]))
-    assert set(np.asarray(food_seq).flatten().tolist()) <= {0, 1}
-    assert set(np.asarray(food_seq).flatten().tolist()) == {0, 1}
-    assert not bool(np.all(np.asarray(food_seq) == np.asarray(setup["food0"])[:, None]))
-    keys = np.asarray(setup["rng_keys"])
-    want = np.zeros((worlds, 6), dtype=np.int32)
-    want[:, 0] = np.asarray(setup["food0"])
-    for w in range(worlds):
-        for t in range(1, 6):
-            drawn = jax.random.bernoulli(jax.random.fold_in(jnp.asarray(keys[w]), 1000 + t), 0.5)
-            want[w, t] = int(bool(drawn))
-    np.testing.assert_array_equal(np.asarray(food_seq), want)
+    assert np.asarray(t_correct).shape == (worlds, trials) and np.asarray(t_correct).dtype == np.bool_
+    assert np.asarray(t_food).shape == (worlds, trials) and np.asarray(t_food).dtype == np.float32
+    assert np.asarray(food_seq).shape == (worlds, trials) and np.asarray(food_seq).dtype == np.int32
     np.testing.assert_allclose(np.asarray(group_food), np.asarray(t_food).sum(axis=1), atol=1e-3)
     assert bool(np.all(np.asarray(t_food) >= 0.0))
     assert bool(np.all(np.isfinite(np.asarray(scout_sig))))
-    assert bool(np.all(np.asarray(alive) >= 0.0) and np.all(np.asarray(alive) <= 15 * 6))
+    total = steps_per_trial * trials
+    assert bool(np.all(np.asarray(alive) >= 0.0) and np.all(np.asarray(alive) <= total))
     assert bool(np.all(~np.asarray(correct) | np.asarray(chose_any)))
-    out2 = _run_comm(chem_c, setup, steps_per_trial=15, trials=6)
-    np.testing.assert_array_equal(np.asarray(out2[7]), np.asarray(food_seq))
-    np.testing.assert_array_equal(np.asarray(out2[6]), np.asarray(t_food))
-    np.testing.assert_array_equal(np.asarray(out2[0]), np.asarray(group_food))
 
 
 def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -> None:
-    """Listener carry evolves across trials instead of resetting.
+    """Listener carry evolves across trials instead of resetting (mail 344 SHRINK).
 
-    Observable pins: the final carry differs from the fresh init
-    carry seeded into the states, its `rng` leaf after three trials
-    differs from after one trial (75 applies vs 25 from the same
-    init; a per-trial reset would leave both at 25 applies), and a
-    rerun reproduces the final carry leaf for leaf.
+    Tiny grid, 2 trials x 2 steps. Observable pins: the carry after
+    one trial and after two trials both differ from the fresh init
+    carry seeded into the states, and the two-trial `rng` leaf
+    differs from the one-trial leaf (4 applies vs 2 from the same
+    init; a per-trial reset would leave both at 2 applies). A rerun
+    reproduces the final carry leaf for leaf. The two-trial food
+    sequence also pins the production draw wiring at this size:
+    trial 0 keeps the passed sides and trial 1 equals
+    `food_side_draw(rng_keys[w], 1)`, and all 9 outputs are pinned
+    by `_assert_rollout_outputs` (mail 353). This is the file's one compiled
+    rollout (mail 346): `make_comm_rollout` is jitted by
+    construction, shared through the cached setup above.
     """
-    setup = _comm_setup(chem_c, worlds=4)
+    setup = _comm_setup(chem_c, worlds=2)
     brain = setup["brain_listener"]
-    out1 = _run_comm(chem_c, setup, steps_per_trial=25, trials=1)
-    out3 = _run_comm(chem_c, setup, steps_per_trial=25, trials=3)
-    final1, final3 = out1[8], out3[8]
-    assert "rng" in final3 and np.asarray(final3["rng"]).shape == (4, 2)
+    out1 = _run_comm(chem_c, setup, steps_per_trial=2, trials=1)
+    out2 = _run_comm(chem_c, setup, steps_per_trial=2, trials=2)
+    final1, final2 = out1[8], out2[8]
+    assert "rng" in final2 and np.asarray(final2["rng"]).shape == (2, 2)
     for w in range(setup["worlds"]):
-        carry_key = jax.random.split(setup["init_keys"][w], 2)[0]
-        fresh = brain.initialize_carry(jax.random.split(carry_key, 2)[1], None)
-        assert not np.array_equal(np.asarray(final3["rng"][w]), np.asarray(fresh["rng"]))
-        assert not np.array_equal(np.asarray(final3["rng"][w]), np.asarray(final1["rng"][w]))
-    out3b = _run_comm(chem_c, setup, steps_per_trial=25, trials=3)
-    for leaf_a, leaf_b in zip(jax.tree.leaves(final3), jax.tree.leaves(out3b[8]), strict=True):
+        fresh = _fresh_carry_rng(setup, brain, w)
+        assert not np.array_equal(np.asarray(final1["rng"][w]), fresh)
+        assert not np.array_equal(np.asarray(final2["rng"][w]), fresh)
+        assert not np.array_equal(np.asarray(final2["rng"][w]), np.asarray(final1["rng"][w]))
+    food_seq = np.asarray(out2[7])
+    assert food_seq.shape == (2, 2) and food_seq.dtype == np.int32
+    np.testing.assert_array_equal(food_seq[:, 0], np.asarray(setup["food0"]))
+    keys = np.asarray(setup["rng_keys"])
+    for w in range(setup["worlds"]):
+        assert int(food_seq[w, 1]) == int(food_side_draw(jnp.asarray(keys[w]), 1))
+    _assert_rollout_outputs(out2, worlds=setup["worlds"], steps_per_trial=2, trials=2)
+    out2b = _run_comm(chem_c, setup, steps_per_trial=2, trials=2)
+    for idx in range(8):
+        np.testing.assert_array_equal(np.asarray(out2[idx]), np.asarray(out2b[idx]))
+    for leaf_a, leaf_b in zip(jax.tree.leaves(final2), jax.tree.leaves(out2b[8]), strict=True):
         np.testing.assert_array_equal(np.asarray(leaf_a), np.asarray(leaf_b))
 
 

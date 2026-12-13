@@ -37,7 +37,7 @@ Pinned API (brief section 1 as amended by mail 218):
   `east_masks, food_sides)` (mail 218.1 multi-trial life). Genomes
   carry a leading worlds axis per role. Trial 0 uses the passed
   `food_sides`; trial `t >= 1` redraws per world as
-  `bernoulli(fold_in(rng_keys[w], 1000 + t), 0.5)`. After each trial
+  `comm.food_side_draw(rng_keys[w], t)`. After each trial
   the listener resets to walkway spawn, chamber food refills for the
   new side, and the listener brain carry is NOT reset (it starts
   from `states.brain_carry` agent 1). The run returns the 9-tuple
@@ -53,7 +53,16 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from comm_helpers import NEAR_AHEAD, _fresh_genome, _logits, _make_chem, _make_chem_c, _matter_obs, _mid, _StubBrain
+from comm_helpers import (
+    NEAR_AHEAD,
+    _fresh_genome,
+    _logits,
+    _make_chem,
+    _make_chem_c,
+    _matter_obs,
+    _mid,
+    _StubBrain,
+)
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
@@ -74,6 +83,13 @@ def chem() -> Chemistry:
 @pytest.fixture(scope="module")
 def chem_c(chem: Chemistry) -> Chemistry:
     return _make_chem_c(chem)
+
+
+@pytest.fixture
+def uncompiled():
+    """Run the test with jit compilation disabled (mail 346)."""
+    with jax.disable_jit():
+        yield
 
 
 def _small_world(chem, cfg_body, placements, spawns, facing):
@@ -104,7 +120,7 @@ def _pair_world(chem, cfg_body):
     return _small_world(chem, cfg_body, placements, spawns, facing=[2, 0])[1:]
 
 
-def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry) -> None:
+def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry, uncompiled) -> None:
     """Legacy mode keeps 16/13, hand-computed scalars, sound, and costs.
 
     Expected scalars, the fruit-ahead RGB, sound cells, and step
@@ -154,7 +170,7 @@ def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry) -> None:
     assert float(bodies3.signal[0, 0]) == 0.0
 
 
-def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry) -> None:
+def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry, uncompiled) -> None:
     """A two-channel vocal is heard attenuated, directional, never by self.
 
     Footsteps write `cells.sound` but must not leak into the ear
@@ -187,12 +203,13 @@ def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry)
     np.testing.assert_allclose(np.asarray(scalar2[0, 16:20]), 0.0, atol=1e-6)
 
 
-def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry) -> None:
+def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry, uncompiled) -> None:
     """Mute stores and charges nothing; deaf stores but hears nothing.
 
     Also pins the 0.2 deadband per channel: fully sub-threshold
     vocals store zero and pay only the life cost, and a mixed vocal
-    stores and charges only its above-threshold channel.
+    stores and charges only its above-threshold channel. Runs
+    uncompiled on the 8-cube pair world (mail 344 SHRINK, mail 346).
     """
     loud = _logits([{6: 0.9, 13: -0.5}, {}], width=14)
     mute_cfg = BodyConfig(signal_channels=2, allow_signal=False)
