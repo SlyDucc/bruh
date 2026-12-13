@@ -1,4 +1,4 @@
-"""Shared helpers for the sandbox presets tests: scene asserts and a jitted subset stepper."""
+"""Shared helpers for the sandbox presets tests: scene asserts and an uncompiled subset stepper."""
 
 import dataclasses
 
@@ -24,7 +24,6 @@ BODIES_FIELDS = (
 )
 
 _SHELL_MASKS: dict[tuple[int, int, int], np.ndarray] = {}
-_SUBSET_JITS: dict = {}
 
 
 def _mid(chem, name: str) -> int:
@@ -110,22 +109,16 @@ def assert_scene_roundtrip(scene, loaded, name: str) -> None:
         _assert_bits_equal(scene.rng_key, loaded.rng_key, f"{name}: rng_key")
 
 
-def _subset_jit(chem, idxs: tuple[int, ...]):
-    """Return the cached jitted tick runner for pass indexes `idxs` at the shipped rates."""
-    cache_key = (id(chem), idxs)
-    if cache_key not in _SUBSET_JITS:
-        passes = tuple(DEFAULT_PASSES[i] for i in idxs)
-        rates = tuple(DEFAULT_PASS_RATES[i] for i in idxs)
-        _SUBSET_JITS[cache_key] = jax.jit(
-            lambda cells, key, start, n, c=chem, p=passes, r=rates: run_ticks(cells, c, key, start, n, p, r)
-        )
-    return _SUBSET_JITS[cache_key]
-
-
 def stepped_subset(scene, chem, n_ticks: int, idxs: tuple[int, ...]):
-    """Step `scene` with passes `idxs` at the shipped rates, via the shared jitted runner."""
+    """Step `scene` with passes `idxs` at the shipped rates, calling `run_ticks` directly.
+
+    Callers run under `jax.disable_jit()` (mail 346), so this loops
+    eagerly in Python and triggers no compile.
+    """
+    passes = tuple(DEFAULT_PASSES[i] for i in idxs)
+    rates = tuple(DEFAULT_PASS_RATES[i] for i in idxs)
     key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(int(scene.seed))
-    new_cells = _subset_jit(chem, idxs)(scene.cells, key, int(scene.tick), n_ticks)
+    new_cells = run_ticks(scene.cells, chem, key, int(scene.tick), n_ticks, passes, rates)
     return dataclasses.replace(scene, cells=new_cells, tick=int(scene.tick) + n_ticks)
 
 
@@ -246,6 +239,12 @@ def run_plant_guard(chem, grid, seed: int, max_agents: int, step_fn) -> None:
     scene = dataclasses.replace(scene, cells=scene.cells.replace(material=jnp.asarray(new_material, jnp.uint8)))
 
     stepped = step_fn(scene)
+    _assert_plant_guard_endstate(stepped, chem, material, fruit_coords, attached, on_soil)
+
+
+def _assert_plant_guard_endstate(stepped, chem, material, fruit_coords, attached, on_soil) -> None:
+    """Assert every plant column stayed rooted and no fruit fell in `stepped`."""
+    plant_id, fruit_id, soil_id = _mid(chem, "plant"), _mid(chem, "fruit"), _mid(chem, "soil")
     after = np.asarray(stepped.cells.material)
     assert int((after == plant_id).sum()) == int((material == plant_id).sum()), "ecosystem: plant count changed"
     lowest: dict[tuple[int, int], int] = {}

@@ -56,7 +56,6 @@
     "src/evolutionary_neural_networks/world/cli.py": 432,
     "src/evolutionary_neural_networks/world/setup.py": 1267,
     "tests/python/matter/test_sandbox_core.py": 1045,
-    "tests/python/matter/test_sandbox_presets.py": 455,
     "tests/python/matter/test_support.py": 569,
     "tests/python/test_growing.py": 2577,
     "tests/python/test_sandbox_server.py": 494
@@ -166,8 +165,6 @@
     "tests/python/matter/test_sandbox_core.py::test_apply_edit_3d_paint_erase_box_heat_charge_batch_pure_and_shell_safe": 259,
     "tests/python/matter/test_sandbox_core.py::test_inspect_cell_fields_and_neighbor_reactions": 88,
     "tests/python/matter/test_sandbox_core.py::test_scene_save_load_bit_identical_and_replay_identical": 62,
-    "tests/python/matter/test_sandbox_presets.py::test_plant_on_soil_and_fruit_on_plant_do_not_fall": 70,
-    "tests/python/matter/test_sandbox_presets.py::test_starter_cycle_scenes_exhibit_expected_physics": 81,
     "tests/python/test_growing.py::test_adr4_predictive_coding_loop_alignment_and_knockout": 149,
     "tests/python/test_growing.py::test_adr5_step1_social_io_shapes_mutation_and_message_delivery": 84,
     "tests/python/test_growing.py::test_adr5_step4_es_crossover_cli_and_zero_rate_parity": 64,

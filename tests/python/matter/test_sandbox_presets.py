@@ -17,13 +17,17 @@ starter cycle must contain its ingredients up front and must move
 material counts in the expected direction after 16 seeded physics
 ticks on a small grid.
 
-Fast-tests slice (brief 319): each starter cycle also has a fast
-sibling that steps one small grid with only the passes its
-phenomenon needs, through the shared jitted subset runner in
-`_sandbox_presets_helpers` (same seeds, ticks, and assertions).
-The original all-passes versions stay as slow tests.
+Fast-tests slice (brief 319, mails 344/346): each starter cycle
+also has a fast sibling that steps one small grid with only the
+passes its phenomenon needs, calling `run_ticks` directly under
+`jax.disable_jit()` so it triggers no compile (same seeds, ticks,
+and assertions). The original all-passes versions stay as slow
+tests. The plant guard shrinks to one `support_pass` tick on a
+three-cell column, and the registry test builds each kind and
+initialises it once on tiny inputs.
 """
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import jax
@@ -46,6 +50,7 @@ from _sandbox_presets_helpers import (
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.passes.support import support_pass
 from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene, step_scene_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.sandbox_presets import (
@@ -145,6 +150,13 @@ def chem() -> Chemistry:
     return compile_catalog(CATALOG_DIR)
 
 
+@pytest.fixture
+def uncompiled() -> Iterator[None]:
+    """Run the test with jitted code disabled, so it triggers no compile (mail 346)."""
+    with jax.disable_jit():
+        yield
+
+
 def _grid_for(name: str) -> Config:
     """Return the small test grid for preset `name`."""
     return GRID_BY_PRESET.get(name, DEFAULT_GRID)
@@ -183,31 +195,31 @@ def _stepped_fast_cycle(name: str, chem: Chemistry):
     return scene, stepped
 
 
-def test_water_cycle_scene_exhibits_expected_physics(chem: Chemistry) -> None:
+def test_water_cycle_scene_exhibits_expected_physics(chem: Chemistry, uncompiled: None) -> None:
     """Fast sibling: the water cycle turns within 16 seeded heat-pass ticks on an 8-cubed grid."""
     scene, stepped = _stepped_fast_cycle("water_cycle", chem)
     check_water_cycle(chem, scene, stepped)
 
 
-def test_fire_cycle_scene_exhibits_expected_physics(chem: Chemistry) -> None:
+def test_fire_cycle_scene_exhibits_expected_physics(chem: Chemistry, uncompiled: None) -> None:
     """Fast sibling: the fire cycle runs within 16 seeded fire-pass ticks on an 8-cubed grid."""
     scene, stepped = _stepped_fast_cycle("fire_cycle", chem)
     check_fire_cycle(chem, scene, stepped)
 
 
-def test_plant_cycle_scene_exhibits_expected_physics(chem: Chemistry) -> None:
+def test_plant_cycle_scene_exhibits_expected_physics(chem: Chemistry, uncompiled: None) -> None:
     """Fast sibling: the plant cycle turns within 16 seeded life-pass ticks on an 8-cubed grid."""
     scene, stepped = _stepped_fast_cycle("plant_cycle", chem)
     check_plant_cycle(chem, scene, stepped)
 
 
-def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry) -> None:
+def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry, uncompiled: None) -> None:
     """Fast sibling: the cantilever breaks within 16 seeded support-pass ticks on a 12-cubed grid."""
     scene, stepped = _stepped_fast_cycle("support_collapse", chem)
     check_support_collapse(chem, scene, stepped)
 
 
-def test_powder_flow_scene_exhibits_expected_physics(chem: Chemistry) -> None:
+def test_powder_flow_scene_exhibits_expected_physics(chem: Chemistry, uncompiled: None) -> None:
     """Fast sibling: powder falls within 16 seeded move-pass ticks on an 8-cubed grid."""
     scene, stepped = _stepped_fast_cycle("powder_flow", chem)
     check_powder_flow(chem, scene, stepped)
@@ -254,8 +266,8 @@ def _step_world_all_kinds(chem: Chemistry, physics_ticks: int) -> None:
         assert bool(np.all(np.isfinite(energy))), f"{kind}: energy not finite"
 
 
-def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
-    """Every scripted kind builds a usable (brain, params) pair; genome needs a genome."""
+def test_agent_registry_builds_all_kinds(chem: Chemistry, uncompiled: None) -> None:
+    """Shrunk registry check: build each kind, initialise and apply it once on tiny inputs."""
     for kind in REQUIRED_AGENT_KINDS:
         assert kind in AGENT_KINDS, f"required agent kind missing from AGENT_KINDS: {kind}"
     assert len(set(AGENT_KINDS)) == len(AGENT_KINDS), "AGENT_KINDS has duplicates"
@@ -278,7 +290,7 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
         make_sandbox_agent("not-a-kind")
 
 
-def test_agent_registry_steps_all_kinds_without_physics(chem: Chemistry) -> None:
+def test_agent_registry_steps_all_kinds_without_physics(chem: Chemistry, uncompiled: None) -> None:
     """World integration (fast): every scripted kind steps `step_world` once with zero physics ticks."""
     _step_world_all_kinds(chem, physics_ticks=0)
 
@@ -289,15 +301,18 @@ def test_agent_registry_step_world_with_physics_all_kinds(chem: Chemistry) -> No
     _step_world_all_kinds(chem, physics_ticks=1)
 
 
-def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry) -> None:
-    """Ecosystem preset over 32 ticks: rooted plants and attached fruit never fall (fall passes, 12-cubed)."""
-    run_plant_guard(
-        chem,
-        Config(12, 12, 12),
-        seed=SEED,
-        max_agents=MAX_AGENTS,
-        step_fn=lambda scene: stepped_subset(scene, chem, 32, (0, 1)),
-    )
+def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry, uncompiled: None) -> None:
+    """Shrunk guard: one `support_pass` tick leaves a soil/plant/fruit column unmoved."""
+    cells = initial_cells(Config(4, 6, 4), chem)
+    material = np.array(cells.material)
+    column = {(2, 1, 2): "soil", (2, 2, 2): "plant", (2, 3, 2): "fruit"}
+    for coord, name in column.items():
+        material[coord] = chem.names.index(name)
+    placed = cells.replace(material=jnp.asarray(material, jnp.uint8))
+    stepped = support_pass(placed, chem, jax.random.PRNGKey(SEED), 0)
+    after = np.asarray(stepped.material)
+    for coord, name in column.items():
+        assert name == chem.names[int(after[coord])], f"column cell {coord} fell or changed from {name}"
 
 
 @pytest.mark.slow
