@@ -1,8 +1,4 @@
-"""World-agnostic brain I/O for the matter world (step 7a).
-
-`GrowingBrain` in matter mode reads a `BrainObs` and returns a `BrainAction`, with no
-`vendor/jaxlife` dependency. The legacy JaxLife path keeps its own observation and action types.
-"""
+"""Matter brain I/O: `GrowingBrain` reads a `BrainObs` and returns a `BrainAction`."""
 
 from __future__ import annotations
 
@@ -38,10 +34,7 @@ def matter_brain_config(
     retina_out_channels: int = 2,
     **overrides,
 ) -> dict:
-    """Clean `GrowingBrain` config for matter mode: `BRAIN_IO="matter"` plus the `GROW_*` defaults.
-
-    No `food_world_config` call and no JaxLife keys, so a matter brain needs no `vendor/jaxlife`.
-    """
+    """Clean `GrowingBrain` config for matter mode: `BRAIN_IO="matter"` plus the `GROW_*` defaults."""
     config = {
         "BRAIN_IO": "matter",
         "BRAIN_SPATIAL_CELLS": int(spatial_cells),
@@ -63,9 +56,6 @@ def matter_brain_config(
         "GROW_CANDIDATES": 32,
         "GROW_RETINA": True,
         "GROW_PREDICTIVE": False,
-        "GROW_SOCIAL": False,
-        "GROW_IMITATION": False,
-        "GROW_CROP_VISION": False,
     }
     config.update(overrides)
     return config

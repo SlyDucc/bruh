@@ -1,1 +1,1 @@
-"""Agent brains for JaxLife, and a wrapper that lets one population mix brain types."""
+"""Matter-mode brains: the growing Hebbian brain and its matter I/O."""
