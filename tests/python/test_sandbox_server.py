@@ -39,7 +39,7 @@ import pytest
 from evolutionary_neural_networks.viewer import matter as matter_cli
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
-GRID = (6, 6, 6)  # smallest grid keeping a soil floor (y<=2), air above it, and interior spawn (mail 369)
+GRID = (6, 6, 6)  # smallest with soil floor (y<=2) + interior spawn (mail 369); shape pinned, started sims unshared
 PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
 CELL_KEYS = {
     "x",
@@ -114,7 +114,7 @@ def _make_sim(grid=GRID, seed: int = 42, preset: str = "empty"):
 
 def _start_server(sim):
     srv = ViewerServer(("127.0.0.1", 0), sim, page="matter_viewer.html")
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.01), daemon=True)
     thread.start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 

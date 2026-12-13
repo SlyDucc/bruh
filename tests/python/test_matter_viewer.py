@@ -17,21 +17,14 @@ import pytest
 from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter import render
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.viewer import matter as matter_cli
 from evolutionary_neural_networks.viewer.matter_sim import (
-    CATALOG_DIR,
     MAX_SEED,
     MatterSimConfig,
     MatterSimulation,
     build_demo_cells,
 )
 from evolutionary_neural_networks.viewer.server import ViewerServer
-
-
-@pytest.fixture(scope="module")
-def chem():
-    return compile_catalog(CATALOG_DIR)
 
 
 class FakeSim:
@@ -51,10 +44,11 @@ class FakeSim:
         return {"status": "ok"}
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def server():
+    # FakeSim is stateless, so one module-scoped server serves every test.
     srv = ViewerServer(("127.0.0.1", 0), FakeSim(), page="matter_viewer.html")
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.01), daemon=True)
     thread.start()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()

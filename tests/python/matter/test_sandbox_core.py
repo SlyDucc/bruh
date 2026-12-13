@@ -1,31 +1,19 @@
 """Contract tests for the headless sandbox core (brief 230 slice 1).
 
-Pinned API (brief 230 section 1.1 AS AMENDED by mail 232 amendments
-2, 3, and 6, which override the brief):
+Pinned API (brief 230 section 1.1 AS AMENDED by mail 232 amendments 2, 3, and 6):
 
-- ``apply_edit(cells, edit, chem) -> Cells`` is pure (input never
-  mutated), shell-safe by default, and raises ``ValueError`` on bad
-  op, types, coordinates, material, or brush. Ops: paint, erase,
-  box, heat, charge, batch (1..512 sub-edits, no nesting).
-- ``ray_pick_voxel(origin, direction, material, empty_mask, *,
-  show_shell=False, cut=None, hidden_mask=None, plane=None)``
-  walks exact Amanatides and Woo DDA. Amendment 2 adds ``plane``
-  (axis, index): a ray reaching the plane cell before any pickable
-  voxel returns that cell with ``kind="plane"`` (attach places
-  into it); nearer voxel hits still win; out-of-grid and shell
-  cells are never returned. Amendment 3: a ray entering the cut
-  boundary before any hit returns the first cell past the cut
-  with ``kind="cut"``. Normal voxel hits carry ``kind="voxel"``.
-  Every hit dict has keys x, y, z, normal, adjacent, kind.
-- ``inspect_cell``, ``agent_vision_mask`` (uses
-  ``senses._LOS_IDX`` on this base, where ``los_visible`` does not
-  exist yet), ``decode_action_logits`` (actions.py order: 0 turn,
-  1 move_forward, 2 move_side, 3 jump_climb, 4 aim_pitch,
-  5 aim_yaw, 6 signal, 7..12 interact over none/eat/pick_up/
-  place/dig/push), ``Scene``/``save_scene``/``load_scene``
-  (allow_pickle=False npz, uint16 bits for bfloat16 fields,
-  material remap by name), ``empty_bodies``, ``step_scene_ticks``
-  (advances tick by n_ticks, step unchanged, bodies untouched).
+- ``apply_edit(cells, edit, chem) -> Cells`` is pure, shell-safe by default, and raises ``ValueError`` on bad op,
+  types, coordinates, material, or brush. Ops: paint, erase, box, heat, charge, batch (1..512 sub-edits, no nesting).
+- ``ray_pick_voxel(origin, direction, material, empty_mask, *, show_shell=False, cut=None, hidden_mask=None,
+  plane=None)`` walks exact Amanatides and Woo DDA. Amendment 2 adds ``plane`` (axis, index): a ray reaching the
+  plane cell before any pickable voxel returns that cell with ``kind="plane"`` (attach places into it); nearer
+  voxel hits still win; out-of-grid and shell cells are never returned. Amendment 3: a ray entering the cut
+  boundary before any hit returns the first cell past the cut with ``kind="cut"``. Normal voxel hits carry
+  ``kind="voxel"``. Every hit dict has keys x, y, z, normal, adjacent, kind.
+- ``inspect_cell``, ``agent_vision_mask`` (via ``senses._LOS_IDX`` on this base), ``decode_action_logits``
+  (actions.py order: 0 turn, 1 move_forward, 2 move_side, 3 jump_climb, 4 aim_pitch, 5 aim_yaw, 6 signal,
+  7..12 interact over none/eat/pick_up/place/dig/push), ``Scene``/``save_scene``/``load_scene`` (npz remap by name,
+  bfloat16 bits), ``empty_bodies``, ``step_scene_ticks`` (see `_step_scene_canonical`).
 """
 
 import dataclasses
@@ -56,7 +44,6 @@ from evolutionary_neural_networks.matter.sandbox import (
     load_scene,
     ray_pick_voxel,
     save_scene,
-    step_scene_ticks,
 )
 from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
@@ -81,13 +68,30 @@ BODIES_FIELDS = (
 
 
 @pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Compiled catalog; setup warms the scene-replay and vision eager paths once (mail 369)."""
+def chem(canonical_pass_jits) -> Chemistry:
+    """Compiled catalog; setup warms replay (canonical pass jits) and vision paths (mail 369)."""
     catalog = compile_catalog(CATALOG_DIR)
-    step_scene_ticks(_mixed_scene(catalog), catalog, 2)
-    warm_cells = _modified(catalog, size=10)
-    agent_vision_mask(warm_cells, empty_bodies(2, BodyConfig()), catalog, BodyConfig(), 0)
+    _step_scene_canonical(_mixed_scene(catalog), canonical_pass_jits, 2)
+    agent_vision_mask(_modified(catalog, size=10), empty_bodies(2, BodyConfig()), catalog, BodyConfig(), 0)
     return catalog
+
+
+PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
+
+
+def _step_scene_canonical(scene, canonical_pass_jits, n_ticks: int):
+    """Step `scene` via canonical pass jits, replicating `step_scene_ticks` filtering and `run_tick` rules."""
+    key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(int(scene.seed))
+    rates = [int(r) for r in scene.pass_rates] + [1] * len(PASS_NAMES)
+    on = scene.pass_enabled
+    enabled = [(n, rates[i]) for i, n in enumerate(PASS_NAMES) if i >= len(on) or on[i]]
+    cells, start = scene.cells, int(scene.tick)
+    for tick in range(start, start + n_ticks):
+        for idx, (name, rate) in enumerate(enabled):
+            if tick % rate == 0:
+                key_i = jax.random.fold_in(key, jnp.asarray(tick * 16 + idx, jnp.int32))
+                cells = canonical_pass_jits[name](cells, key_i, jnp.asarray((tick // rate) % 8, jnp.int32))
+    return dataclasses.replace(scene, cells=cells, tick=start + n_ticks)
 
 
 def _id(chem: Chemistry, name: str) -> int:
@@ -804,15 +808,11 @@ def _meta_of(arrays: dict) -> dict:
     return json.loads(bytes(np.asarray(arrays["meta_json"], dtype=np.uint8)).decode("utf-8"))
 
 
-def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp_path) -> None:
+def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, canonical_pass_jits, tmp_path) -> None:
     """Save/load is bit-identical and 2-tick replay is deterministic.
 
-    Every Cells and Bodies field (bfloat16 compared as uint16 bits),
-    plus seed, tick, step, physics_ticks, rng_key, pass arrays,
-    agent_kinds, and preset survive the npz round trip (BytesIO and file).
-    Stepping the original and the loaded scene for 2 ticks gives identical
-    scenes, tick advances by 2, step is unchanged,
-    and bodies are untouched by the physics step.
+    Every Cells and Bodies field (bfloat16 as uint16 bits), seed, tick, step, physics_ticks, rng_key, pass arrays,
+    agent_kinds, and preset survive the npz round trip. Replay steps both 2 ticks via `_step_scene_canonical`.
     """
     assert sandbox.SCENE_FORMAT_VERSION == 1
     scene = _mixed_scene(chem)
@@ -855,8 +855,8 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp
     assert loaded_bare.rng_key is None and loaded_bare.preset is None
     _assert_scene_equal(bare, loaded_bare)
 
-    stepped = step_scene_ticks(scene, chem, 2)
-    replayed = step_scene_ticks(loaded, chem, 2)
+    stepped = _step_scene_canonical(scene, canonical_pass_jits, 2)
+    replayed = _step_scene_canonical(loaded, canonical_pass_jits, 2)
     _assert_scene_equal(stepped, replayed)
     assert int(stepped.tick) == int(scene.tick) + 2
     assert int(stepped.step) == int(scene.step)

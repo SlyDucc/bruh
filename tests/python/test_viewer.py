@@ -33,14 +33,20 @@ class FakeSim:
         return {"status": "paused"}
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def server():
     srv = ViewerServer(("127.0.0.1", 0), FakeSim())
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.01), daemon=True)
     thread.start()
     yield srv, f"http://127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()
     srv.server_close()
+
+
+@pytest.fixture(autouse=True)
+def _clear_commands(server):
+    """Reset the shared FakeSim's command log so tests stay order-independent."""
+    server[0].sim.commands.clear()
 
 
 def _get(url: str):
