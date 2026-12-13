@@ -25,7 +25,6 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks import snapshot
-from evolutionary_neural_networks.viewer import encode
 from evolutionary_neural_networks.world import stepper
 from evolutionary_neural_networks.world.cli import WorldSetup
 
@@ -51,6 +50,15 @@ class TrainOptions:
 def _write_json(path: pathlib.Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=1, default=str))
+
+
+def _metrics_row(step: int, metrics: dict) -> dict:
+    """One metrics row: the chunk mean of each metric, with NaN turned into None."""
+    row = {"step": int(step)}
+    for key, value in metrics.items():
+        number = float(np.asarray(value))
+        row[key] = number if math.isfinite(number) else None
+    return row
 
 
 def _curve_row(step: int, results: dict) -> dict:
@@ -153,7 +161,7 @@ def train(setup: WorldSetup, log_dir, opts: TrainOptions, out: Callable[[str], N
             means = jax.device_get(means)
             state, step = new_state, step + n
             steps_since += n
-            write({**encode.metrics_row(step, means), "time": round(time.time(), 1)})
+            write({**_metrics_row(step, means), "time": round(time.time(), 1)})
             now = time.perf_counter()
             if now - t_last >= 30 or step == end or step % opts.snapshot_every == 0:
                 sps = steps_since / max(now - t_last, 1e-6)

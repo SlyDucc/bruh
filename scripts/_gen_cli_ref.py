@@ -9,13 +9,11 @@ import sys
 from pathlib import Path
 
 MODULES = (
-    "evolutionary_neural_networks.viewer",
     "evolutionary_neural_networks.viewer.matter",
     "evolutionary_neural_networks.train",
     "evolutionary_neural_networks.bench",
     "evolutionary_neural_networks.bench.replay",
     "evolutionary_neural_networks.es",
-    "evolutionary_neural_networks.dashboard",
 )
 HEADER = (
     "---",
