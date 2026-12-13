@@ -10,10 +10,50 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.actions import apply_actions
-from evolutionary_neural_networks.matter.bodies import apply_body_effects, resolve_burial
+from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig, apply_body_effects, resolve_burial
 from evolutionary_neural_networks.matter.cells import Cells
 from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_tick
+
+
+def _empty_bodies(count: int, cfg: BodyConfig) -> Bodies:
+    """Return `count` dead body slots at the origin (mirror of slice 1 `empty_bodies`)."""
+    return Bodies(
+        pos=jnp.zeros((count, 3), jnp.int32),
+        facing=jnp.zeros((count,), jnp.int32),
+        energy=jnp.full((count,), cfg.initial_energy, jnp.float32),
+        health=jnp.full((count,), cfg.max_health, jnp.float32),
+        body_temp=jnp.full((count,), cfg.initial_temp, jnp.float32),
+        grounded=jnp.zeros((count,), jnp.bool_),
+        inv_mat=jnp.zeros((count, cfg.inventory_size), jnp.uint8),
+        inv_temp=jnp.zeros((count, cfg.inventory_size), jnp.bfloat16),
+        inv_age=jnp.zeros((count, cfg.inventory_size), jnp.uint8),
+        inv_burn=jnp.zeros((count, cfg.inventory_size), jnp.uint8),
+        inv_has=jnp.zeros((count, cfg.inventory_size), jnp.bool_),
+        alive=jnp.zeros((count,), jnp.bool_),
+    )
+
+
+def _resize_bodies(bodies: Bodies, count: int) -> Bodies:
+    """Pad with dead slots or truncate `bodies` to exactly `count` slots."""
+    current = int(np.asarray(bodies.pos).shape[0])
+    if current == count:
+        return bodies
+
+    def fix(arr):
+        values = np.asarray(arr)
+        if current < count:
+            pad = [(0, count - current)] + [(0, 0)] * (values.ndim - 1)
+            values = np.pad(values, pad)
+        else:
+            values = values[:count]
+        return jnp.asarray(values, dtype=values.dtype)
+
+    fields = {
+        name: None if getattr(bodies, name) is None else fix(getattr(bodies, name))
+        for name in Bodies.__dataclass_fields__
+    }
+    return Bodies(**fields)
 
 
 class SandboxRunnerMixin:
