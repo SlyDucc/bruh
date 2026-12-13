@@ -53,17 +53,24 @@ def test_passable_and_occupancy(chem: Chemistry) -> None:
     assert mask[2, 2, 2] and not mask[4, 4, 4] and not mask[0, 0, 0]
 
 
+@pytest.mark.compiled
 def test_gravity_fall_land_and_blocked_move(chem: Chemistry) -> None:
-    """A body falls onto rock, grounds, and cannot enter rock."""
-    cells = _cells(chem, {(3, 1, 3): "rock"})
-    bodies = _bodies([(3, 5, 3)])
+    """A body falls onto rock, grounds, and cannot enter rock.
+
+    Compiled tier with a 6 cube and a two-step fall (mail 369 round 2;
+    was three eager steps on an 8 cube, 175 first-touch compiles).
+    The cached jitted wrapper in `_run` compiles this shape once and
+    the blocked-move step below reuses it.
+    """
+    cells = _cells(chem, {(3, 1, 3): "rock"}, size=6)
+    bodies = _bodies([(3, 4, 3)])
     logits = _logits([{}], choices=[NONE])
-    for want_y in (4, 3, 2):
+    for want_y in (3, 2):
         cells, bodies, _ = _run(cells, bodies, logits, chem)
         assert _pos(bodies, 0) == (3, want_y, 3)
     assert bool(bodies.grounded[0])
     assert bool(compute_grounded(bodies, cells, chem)[0])
-    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock"})
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock"}, size=6)
     bodies = _bodies([(2, 2, 3)])
     _, bodies, expected = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
     assert _pos(bodies, 0) == (2, 2, 3)

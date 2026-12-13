@@ -21,7 +21,6 @@ from _bodies_helpers import (
     _mid,
     _pos,
     _race_bodies,
-    _race_cells,
     _run,
     _run_cfg,
 )
@@ -42,11 +41,20 @@ def chem() -> Chemistry:
     return compile_catalog(CATALOG_DIR)
 
 
+def _race_cells6(chem: Chemistry, target_name: str, target_y: int = 2):
+    """_race_cells placements on a 6 cube (mail 369 round 2; was 8 cube)."""
+    placements = {(2, 1, 3): "rock", (3, 1, 3): "rock", (4, 1, 3): "rock"}
+    placements[(3, target_y, 3)] = target_name
+    if target_y == 3:
+        placements.update({(2, 2, 3): "rock", (4, 2, 3): "rock"})
+    return _cells(chem, placements, size=6)
+
+
 def test_race_same_move_target(chem: Chemistry) -> None:
     """Two bodies moving into one cell: exactly one enters, fairly."""
     winners = set()
     for seed in range(10):
-        cells = _race_cells(chem, "air")
+        cells = _race_cells6(chem, "air")
         bodies = _race_bodies()
         logits = _logits([{"move_forward": 1.0}] * 2, [NONE, NONE])
         _, bodies, _ = _run(cells, bodies, logits, chem, seed=seed)
@@ -59,13 +67,13 @@ def test_race_same_move_target(chem: Chemistry) -> None:
 
 def test_race_same_fruit_pickup_and_eat(chem: Chemistry) -> None:
     """Two bodies taking one fruit: exactly one wins, nothing duplicates."""
-    for seed in range(10):
-        cells = _race_cells(chem, "fruit", target_y=3)
+    for seed in range(10):  # mail 372 item 13: restore all 10 seeds
+        cells = _race_cells6(chem, "fruit", target_y=3)
         bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
         cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [PICK_UP] * 2), chem, seed=seed)
         held = sum(bool(bodies.inv_has[i, 0]) for i in range(2))
         assert held == 1 and _count(cells, chem, "fruit") == 0
-        cells = _race_cells(chem, "fruit", target_y=3)
+        cells = _race_cells6(chem, "fruit", target_y=3)
         bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
         cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [EAT] * 2), chem, seed=seed)
         fed = sum(float(bodies.energy[i]) > 150.0 for i in range(2))
@@ -215,8 +223,14 @@ def _assert_perf3_step(cells, bodies, expected, t, golden) -> None:
         assert int(np.asarray(bodies.inv_has)[0:4].sum()) == 1
 
 
+@pytest.mark.compiled
 def test_apply_actions_matches_perf3_golden_and_conflict_order(chem: Chemistry) -> None:
-    """Collapsed scatters match the git-pinned snapshot, conflict winner included."""
+    """Collapsed scatters match the git-pinned snapshot, conflict winner included.
+
+    Compiled tier (mail 369 round 2): the module `uncompiled` mark
+    defeated the local `jax.jit`, so three steps ran eagerly over
+    81 recompiles. Scene and golden stay pinned; jit compiles once.
+    """
     cfg, cells, bodies, logits = _perf3_scene(chem)
     apply = jax.jit(lambda c, b, k: apply_actions(c, b, jnp.asarray(logits), chem, cfg, k))
     golden = np.load(Path(__file__).parent / "golden_perf3_actions.npz")

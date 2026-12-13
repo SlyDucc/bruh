@@ -38,14 +38,14 @@ def chem() -> Chemistry:
 def test_reward_walk_zero_and_eat_positive(chem: Chemistry) -> None:
     """Walking gives a zero signal; eating fruit gives a positive one."""
     cfg = BodyConfig()
-    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock"})
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock"}, size=6)  # mail 369 round 2
     bodies = _bodies([(2, 2, 3)], health=[100.0])
     cells, bodies, expected = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
     assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_move_sound, abs=0.01)
     bodies, reward = _effects(bodies, cells, chem, [100.0], [100.0], expected, cfg)
     assert float(reward[0]) == pytest.approx(0.0, abs=1e-4)
     assert float(bodies.energy[0]) == pytest.approx(100.0 - cfg.life_cost - cfg.move_cost)
-    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit"})
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit"}, size=6)
     bodies = _bodies([(2, 2, 3)], energy=[50.0])
     cells, bodies, expected = _run(cells, bodies, _logits([{}], [EAT]), chem)
     bodies, reward = _effects(bodies, cells, chem, [50.0], [100.0], expected, cfg)
@@ -97,21 +97,39 @@ def test_pickup_and_place_conservation(chem: Chemistry) -> None:
 
 
 def test_dig_success_and_blocked(chem: Chemistry) -> None:
-    """Dig breaks wood, soil, and brick; hardness blocks rock."""
+    """Dig breaks wood, soil, and brick; hardness blocks rock.
+
+    One four-body step merges the two former two-body scenes (mail
+    369 round 2): placements and per-body asserts are unchanged.
+    """
     cfg = BodyConfig()
-    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "wood", (2, 1, 5): "rock", (3, 2, 5): "rock"})
-    bodies = _bodies([(2, 2, 3), (2, 2, 5)])
-    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [DIG] * 2), chem)
-    # Wood now breaks into ash (catalog break_into, brief 175).
+    cells = _cells(
+        chem,
+        {
+            (2, 1, 3): "rock",
+            (3, 2, 3): "wood",
+            (2, 1, 5): "rock",
+            (3, 2, 5): "rock",
+            (5, 1, 2): "rock",
+            (6, 2, 2): "soil",
+            (5, 1, 5): "rock",
+            (6, 2, 5): "brick",
+        },
+    )
+    bodies = _bodies([(2, 2, 3), (2, 2, 5), (5, 2, 2), (5, 2, 5)])
+    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 4, [DIG] * 4), chem)
+    # Wood breaks into ash and brick into clay (catalog break_into, brief 175).
     assert _mat(cells, chem, (3, 2, 3)) == "ash" and _mat(cells, chem, (3, 2, 5)) == "rock"
-    assert [float(v) for v in expected] == pytest.approx([cfg.life_cost + cfg.action_cost, cfg.life_cost])
-    assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_dig_sound, abs=0.01)
-    cells = _cells(chem, {(5, 1, 2): "rock", (6, 2, 2): "soil", (5, 1, 5): "rock", (6, 2, 5): "brick"})
-    bodies = _bodies([(5, 2, 2), (5, 2, 5)])
-    cells, bodies, expected = _run(cells, bodies, _logits([{}] * 2, [DIG] * 2), chem)
-    # Brick now breaks into clay (catalog break_into, brief 175).
     assert _mat(cells, chem, (6, 2, 2)) == "air" and _mat(cells, chem, (6, 2, 5)) == "clay"
-    assert [float(v) for v in expected] == pytest.approx([cfg.life_cost + cfg.action_cost] * 2)
+    assert [float(v) for v in expected] == pytest.approx(
+        [
+            cfg.life_cost + cfg.action_cost,
+            cfg.life_cost,
+            cfg.life_cost + cfg.action_cost,
+            cfg.life_cost + cfg.action_cost,
+        ]
+    )
+    assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_dig_sound, abs=0.01)
 
 
 def test_push_success_and_blocked(chem: Chemistry) -> None:

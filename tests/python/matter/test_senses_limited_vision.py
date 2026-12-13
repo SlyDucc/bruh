@@ -108,6 +108,9 @@ def test_los_blocks_corner_seam_leak(chem: Chemistry) -> None:
     np.testing.assert_array_equal(wall_fruit, wall_only)
 
 
+# 16 deltas: the shrunk set (every axis, sign, near and far cell, and
+# diagonal class) plus the restored long rays (6, -4, 0) and (5, 4, 4)
+# on the 12 cube that contains them (mail 372 item 9).
 _DELTAS = (
     (1, 0, 0),
     (2, 0, 0),
@@ -117,21 +120,14 @@ _DELTAS = (
     (0, 1, 0),
     (0, -1, 0),
     (0, 3, 0),
-    (0, -3, 0),
     (0, 0, 1),
     (0, 0, -1),
-    (0, 0, 3),
-    (0, 0, -2),
     (2, 1, 0),
     (2, -1, 1),
     (3, 2, -2),
     (-2, -2, -2),
-    (4, 0, 2),
-    (5, 4, 4),
     (6, -4, 0),
-    (1, 4, -4),
-    (-2, 3, 3),
-    (4, -3, -1),
+    (5, 4, 4),
 )
 
 

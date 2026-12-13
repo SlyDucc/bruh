@@ -2,8 +2,9 @@
 
 Grids are 8 by 8 by 8 unless a test needs room to rotate. Interior
 coordinates run from 1 to 6 on the small grid. The facing test uses
-a 16 by 16 by 16 grid, so every rotated patch stays inside the
-interior and holds the same cells.
+a 16 by 16 by 16 grid with one fruit per call, so every rotated
+patch stays inside the interior and a facing-blind encoder fails
+(mail 372 item 2; a symmetric four-sided scene passed blind).
 """
 
 import time
@@ -48,8 +49,8 @@ def test_compile_time(chem: Chemistry) -> None:
 
 def test_shapes_bounds_and_dead_zero(chem: Chemistry) -> None:
     """Outputs have the set shapes, stay finite, and read zero when dead."""
-    cells = _cells(chem)
-    bodies = _bodies([(3, 4, 4), (4, 4, 4)], alive=[True, False])
+    cells = _cells(chem, size=4)
+    bodies = _bodies([(1, 2, 2), (2, 2, 2)], alive=[True, False])
     spatial, scalar, aim = sense_all(cells, bodies, chem, CFG)
     assert spatial.shape == (2, 54, 10)
     assert scalar.shape == (2, 16)
@@ -68,7 +69,12 @@ def test_shapes_bounds_and_dead_zero(chem: Chemistry) -> None:
 
 
 def test_facing_rotation_invariance(chem: Chemistry) -> None:
-    """One object two cells ahead reads the same in every facing frame."""
+    """One object two cells ahead reads the same in every facing frame.
+
+    One fruit per call, two cells ahead in the facing direction
+    only (mail 372 item 2): a facing-blind sense_all would put the
+    fruit in different patch cells per facing and fail here.
+    """
     forward = ((1, 0), (0, 1), (-1, 0), (0, -1))
     spatials = []
     aims = []
@@ -156,7 +162,7 @@ def test_scalar_fill_frac_and_top_slot_carried(chem: Chemistry) -> None:
 def test_slice_first_matches_reference(chem: Chemistry) -> None:
     """Slice-first sense_all matches the frozen grid reference within 1e-5."""
     rng = np.random.default_rng(1234)
-    grid = Config(16, 12, 16)
+    grid = Config(8, 8, 8)  # mail 369 round 2: was 16x12x16; parity is self-consistent
     cells = initial_cells(grid, chem)
     material = rng.integers(0, len(chem.names), size=cells.material.shape).astype(np.uint8)
     half = cells.odor.shape
@@ -167,7 +173,7 @@ def test_slice_first_matches_reference(chem: Chemistry) -> None:
         odor=jnp.asarray(rng.normal(0.0, 2.0, half), jnp.bfloat16),
         sound=jnp.asarray(rng.normal(0.0, 2.0, half), jnp.bfloat16),
     )
-    positions = [(1, 1, 1), (14, 10, 14), (1, 10, 8), (14, 1, 3), (8, 6, 8), (2, 2, 13), (13, 9, 2), (7, 3, 7)]
+    positions = [(1, 1, 1), (6, 6, 6), (1, 6, 3), (6, 1, 2), (3, 3, 3), (2, 2, 6), (6, 5, 1), (4, 2, 4)]
     bodies = _bodies(
         positions,
         facing=[0, 1, 2, 3, 0, 2, 1, 3],
