@@ -26,8 +26,7 @@ stale_after: "2027-06-12"
 
 This reference lists defaults from source code at the base commit.
 Each table names the file that holds the default.
-Two brain modes exist.
-The JaxLife food world reads `world/config.py` defaults.
+One brain mode exists.
 The matter world reads `brains/io.py` defaults from `matter_brain_config`.
 
 ## Growing brain keys
@@ -35,37 +34,31 @@ The matter world reads `brains/io.py` defaults from `matter_brain_config`.
 `GrowingBrain` in `brains/growing.py` reads `GROW_*` keys from a config dict.
 A missing key uses the brain code default.
 
-| Key | JaxLife food world | Matter mode | Brain code default | Meaning |
+| Key | Matter mode | Brain code default | Meaning |
 | :--- | :--- | :--- | :--- | :--- |
-| `GROW_HIDDEN_MAX` | 64 | 64 | 64 | Fixed hidden neuron slots for JAX batching |
-| `GROW_INIT_CONNS` | 8 | 16 | 8 | Active input to output connections at birth |
-| `GROW_COST_SYNAPSE` | 0.0 | 0.0 | 0.0 | Energy cost per step per active synapse |
-| `GROW_COST_NEURON` | 0.0 | 0.0 | 0.0 | Energy cost per step per active hidden neuron |
-| `GROW_COST_HORMONE` | 0.0 | 0.0 | 0.0 | Energy cost per step per active hormone weight |
-| `GROW_MUT_ADD_CONN` | 0.25 | not set | 0.25 | Chance per child to add one connection |
-| `GROW_MUT_DEL_CONN` | 0.15 | not set | 0.15 | Chance per child to delete one connection |
-| `GROW_MUT_ADD_NEURON` | 0.08 | not set | 0.08 | Chance per child to split a connection |
-| `GROW_MUT_DEL_NEURON` | 0.04 | not set | 0.04 | Chance per child to delete one hidden neuron |
-| `GROW_HORMONES` | 0 | 4 | 0 | Slow hormone channels; 0 uses scalar signal only |
-| `GROW_HORMONES_PHASIC` | `False` | `True` | `False` | Phasic surprise receptors on hormone channels |
-| `GROW_STDP` | `False` | `False` | `False` | Local differential Hebbian trace term |
-| `GROW_LIFETIME_RIGL` | `True` | `False` | `True` | Synapse growth and pruning during life |
-| `GROW_SYNAPSE_LEVELS` | 0 | 0 | 0 | Whole level weights; 0 uses float weights |
-| `GROW_SYNAPSE_SLOTS` | 0 | 0 | 0 | Synapse list size; 0 uses full matrices |
-| `GROW_CANDIDATES` | 32 | 32 | 32 | Candidate connections scored at a time |
-| `GROW_RETINA` | `False` | `True` | `False` | Plastic retinal filter over the sensory grid |
-| `GROW_PREDICTIVE` | `False` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
-| `GROW_SOCIAL` | `False` | `False` | `False` | Neighbour and message inputs and outputs |
-| `GROW_IMITATION` | `False` | `False` | `False` | Neighbour actions and imitation signal term |
-| `GROW_VIEW_AGENTS` | 2 | not set | 2 | Nearest neighbours read when social is on |
-| `GROW_MSG_CHANNELS` | 2 | not set | 2 | Message channels used when social is on |
-| `GROW_CROP_VISION` | `False` | `False` | `False` | Crop the grid input to the vision patch |
+| `GROW_HIDDEN_MAX` | 64 | 64 | Fixed hidden neuron slots for JAX batching |
+| `GROW_INIT_CONNS` | 16 | 8 | Active input to output connections at birth |
+| `GROW_COST_SYNAPSE` | 0.0 | 0.0 | Energy cost per step per active synapse |
+| `GROW_COST_NEURON` | 0.0 | 0.0 | Energy cost per step per active hidden neuron |
+| `GROW_COST_HORMONE` | 0.0 | 0.0 | Energy cost per step per active hormone weight |
+| `GROW_MUT_ADD_CONN` | not set | 0.25 | Chance per child to add one connection |
+| `GROW_MUT_DEL_CONN` | not set | 0.15 | Chance per child to delete one connection |
+| `GROW_MUT_ADD_NEURON` | not set | 0.08 | Chance per child to split a connection |
+| `GROW_MUT_DEL_NEURON` | not set | 0.04 | Chance per child to delete one hidden neuron |
+| `GROW_HORMONES` | 4 | 0 | Slow hormone channels; 0 uses scalar signal only |
+| `GROW_HORMONES_PHASIC` | `True` | `False` | Phasic surprise receptors on hormone channels |
+| `GROW_STDP` | `False` | `False` | Local differential Hebbian trace term |
+| `GROW_LIFETIME_RIGL` | `False` | `True` | Synapse growth and pruning during life |
+| `GROW_SYNAPSE_LEVELS` | 0 | 0 | Whole level weights; 0 uses float weights |
+| `GROW_SYNAPSE_SLOTS` | 0 | 0 | Synapse list size; 0 uses full matrices |
+| `GROW_CANDIDATES` | 32 | 32 | Candidate connections scored at a time |
+| `GROW_RETINA` | `True` | `False` | Plastic retinal filter over the sensory grid |
+| `GROW_PREDICTIVE` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
 
-The JaxLife defaults live in `FOOD_DEFAULTS` in `world/config.py`.
 The matter defaults live in `matter_brain_config` in `brains/io.py`.
 The brain code defaults live in `brains/growing.py`.
 
-Mutation chances also appear as `mutate_growing` argument defaults.
+Mutation chances also appear as `growing_mutator` config defaults in `brains/mutate.py`.
 `GROW_HIDDEN_MAX` must be 0 or more.
 `GROW_INIT_CONNS` must be at least 1.
 Cost keys must be 0 or more.
@@ -78,32 +71,17 @@ Cost keys must be 0 or more.
 
 `GrowingBrain` also reads world keys for inputs and outputs.
 
-| Key | Default in food world | Use |
+| Key | Matter config default | Use |
 | :--- | :--- | :--- |
-| `BRAIN_IO` | `jaxlife` (brain code) | `matter` chooses the matter observation path |
-| `BRAIN_SPATIAL_CELLS` | 54 (matter config) | Sensed cells per body in matter mode |
-| `BRAIN_SPATIAL_CHANNELS` | 10 (matter config) | Property channels per sensed cell |
-| `BRAIN_SCALAR_INPUTS` | 16 (matter config) | Scalar sense values per body |
-| `BRAIN_N_OUTPUTS` | 13 (matter config) | Action logits per body in matter mode |
-| `BRAIN_RETINA_OUT_CHANNELS` | 2 (matter config) | Retina output channels in matter mode |
-| `VISION_RANGE` | 0 | 0 uses the full view; greater than 0 limits the grid |
-| `SCOUT_VISION_RANGE` | 0 | Wider vision radius for slot 0 only |
-| `HEAR_RANGE` | 0.0 | 0 uses unlimited message range |
-| `ALLOW_CARRY` | `False` | One storage slot with pickup and drop |
-| `CARRY_CAPACITY` | 32.0 | Maximum food energy in the storage slot |
-| `CARRY_MOVE_COST` | 0.1 | Extra move cost per axis while carrying |
-| `ASYM_CUE_POLARITY` | `False` | Private cue polarity sense for slot 0 |
-| `PREDATORS` | 0 | Physical predator count; 0 adds no predator input |
-| `PRED_INITIAL_ENERGY` | 24.0 | Starting predator health for input scaling |
-| `FOOD_MAX_PER_CELL` | 64.0 | Maximum food energy in one terrain cell |
-| `MESSAGE_SIZE` | 16 | JaxLife message width in the food world |
-| `AGENT_NUM_VIEW_AGENTS` | agents divided by 8 | Cap on neighbours read when social is on |
+| `BRAIN_IO` | `matter` | The matter observation path |
+| `BRAIN_SPATIAL_CELLS` | 54 | Sensed cells per body in matter mode |
+| `BRAIN_SPATIAL_CHANNELS` | 10 | Property channels per sensed cell |
+| `BRAIN_SCALAR_INPUTS` | 16 | Scalar sense values per body |
+| `BRAIN_N_OUTPUTS` | 13 | Action logits per body in matter mode |
+| `BRAIN_RETINA_OUT_CHANNELS` | 2 | Retina output channels in matter mode |
 
-Matter mode sets `BRAIN_IO` to `matter` and needs no JaxLife config.
-Legacy mode outputs four logits by default.
-Social mode appends message logits.
-Predator mode appends the hit logit.
-Carry mode appends the carry logit (symbol `push` in JaxLife).
+Matter mode sets `BRAIN_IO` to `matter`.
+Each vocal channel past the first adds one output logit.
 
 ### Shared plasticity constants
 
@@ -111,15 +89,12 @@ Carry mode appends the carry logit (symbol `push` in JaxLife).
 
 | Constant | Value | Meaning |
 | :--- | :--- | :--- |
-| `OUTPUT_LOGITS` | `(0, 1, 3, 4)` | Move x, move y, eat, reproduce logit indexes |
 | `M_SCALE` | 8.0 | Energy change that gives signal value near 1 |
 | `W_MAX` | 4.0 | Weight clip bound in magnitude |
-| `ENERGY_SCALE` | 5.0 | Log energy divisor for the energy input |
 | `REPRODUCE_SIGNAL` | 1.0 | Signal value after a birth |
 | `INIT_WEIGHT_STD` | 0.1 | Spread of starting weights in fresh genomes |
 | `RETAIN_MAX` | 0.95 | Maximum retained share of the last output |
 | `OJA_START` | 0.1 | Oja strength in fresh genomes |
-| `TERRAIN_FIELDS` | 7 | Fields in one terrain observation cell |
 
 `brains/growing.py` adds `NEW_CONN_STD` 0.05, `GROW_SAMPLE_FLOOR` 0.05, and `UNIT_START` 0.25.
 `DEFAULT_HIDDEN_MAX` is 64 and `DEFAULT_INIT_CONNS` is 8 in brain code.
@@ -251,7 +226,7 @@ Each body reads one forward shifted 9 by 9 by 9 patch.
 | :--- | :--- | :--- |
 | `SPATIAL_CELLS` | 54 | Near cells (27) plus far cells (27) |
 | `SPATIAL_CHANNELS` | 10 | Normalized property channels per cell |
-| `SCALAR_INPUTS` | 16 | Scalar values per body in legacy mode |
+| `SCALAR_INPUTS` | 16 | Scalar values per body with no vocal channels |
 | `PATCH_SIZE` | 9 | Edge length of the sensed patch |
 | `HALO` | 6 | Zero pad cells on each spatial face |
 | `OPAQUE_THRESHOLD` | 0.25 | Transparency greater than this value reads as see through |

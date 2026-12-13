@@ -90,12 +90,6 @@ Run the tests and the linters:
 vale README.md AGENTS.md docs
 ```
 
-## Appendix: the legacy JaxLife 2D world
-
-The project also contains a legacy 2D world from JaxLife.
-Read [How to run the JaxLife viewer](../how-to/run-the-jaxlife-viewer.md) to run it.
-New work targets the 3D material world.
-
 ## Related documents
 
 - Read [Architecture overview](../explanation/architecture-overview.md) to learn how the parts connect.

@@ -1,4 +1,4 @@
-/* Visual tokens (ADR 0008, section 2). Every color, type size, space, and radius in dashboard.css comes from here.
+/* Visual tokens (ADR 0008, section 2). Every color, type size, space, and radius in the viewer comes from here.
    Chart surfaces are #ffffff (light) and #191919 (dark). Change series or status values only after running the
    dataviz palette validator (scripts/validate_palette.js, needs Node.js).
    Series slots --s0 to --s7 keep a fixed order. A run keeps its slot while it is on the page. */
