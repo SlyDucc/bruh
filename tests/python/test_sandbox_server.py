@@ -39,7 +39,7 @@ import pytest
 from evolutionary_neural_networks.viewer import matter as matter_cli
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
-GRID = (8, 8, 8)  # smallest grid the HTTP tests use (mail 344)
+GRID = (6, 6, 6)  # smallest grid keeping a soil floor (y<=2), air above it, and interior spawn (mail 369)
 PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
 CELL_KEYS = {
     "x",
@@ -230,7 +230,7 @@ def _assert_same_cells(first_sim, second_sim, first_base: str, second_base: str)
             )
         return
     # Fall back to the public inspector over shell, floor, painted, and air cells.
-    for x, y, z in ((0, 0, 0), (2, 2, 2), (3, 2, 2), (1, 1, 1), (6, 6, 6)):
+    for x, y, z in ((0, 0, 0), (2, 2, 2), (3, 2, 2), (1, 1, 1), (4, 4, 4)):
         before, after = _cell(first_base, x, y, z), _cell(second_base, x, y, z)
         for key in CELL_KEYS - {"reactions"}:
             assert after[key] == before[key], f"cell ({x},{y},{z}) field {key}"
@@ -274,25 +274,25 @@ def test_sandbox_http_api_roundtrip(sandbox_server) -> None:
     assert _wait_status(base, "redo_depth", 0)["has_snapshot"] is False
 
     # Paint through the control edit gate, then undo and redo it. Cells sit
-    # at y=5: the empty preset floor is soil up to y=2, so undo there would
+    # at y=4: the empty preset floor is soil up to y=2, so undo there would
     # correctly restore soil, not air.
     status, _ = _post_control(
         base,
-        {"action": "edit", "edit": {"op": "paint", "x": 2, "y": 5, "z": 2, "material": soil_id}},
+        {"action": "edit", "edit": {"op": "paint", "x": 2, "y": 4, "z": 2, "material": soil_id}},
     )
     assert status == 200
-    painted = _wait_material(base, 2, 5, 2, soil_id)
+    painted = _wait_material(base, 2, 4, 2, soil_id)
     assert painted["material_name"] == "soil"
     _wait_status(base, "undo_depth", 1)
 
     status, _ = _post_control(base, {"action": "undo"})
     assert status == 200
-    _wait_material(base, 2, 5, 2, air_id)
+    _wait_material(base, 2, 4, 2, air_id)
     _wait_status(base, "redo_depth", 1)
 
     status, _ = _post_control(base, {"action": "redo"})
     assert status == 200
-    _wait_material(base, 2, 5, 2, soil_id)
+    _wait_material(base, 2, 4, 2, soil_id)
     _wait_status(base, "undo_depth", 1)
 
     # Snapshot, edit again, then restore must bring back the snapshot exactly.
@@ -302,15 +302,15 @@ def test_sandbox_http_api_roundtrip(sandbox_server) -> None:
 
     status, _ = _post_control(
         base,
-        {"action": "edit", "edit": {"op": "paint", "x": 3, "y": 5, "z": 2, "material": sand_id}},
+        {"action": "edit", "edit": {"op": "paint", "x": 3, "y": 4, "z": 2, "material": sand_id}},
     )
     assert status == 200
-    _wait_material(base, 3, 5, 2, sand_id)
+    _wait_material(base, 3, 4, 2, sand_id)
 
     status, _ = _post_control(base, {"action": "restore"})
     assert status == 200
-    _wait_material(base, 2, 5, 2, soil_id)
-    _wait_material(base, 3, 5, 2, air_id)
+    _wait_material(base, 2, 4, 2, soil_id)
+    _wait_material(base, 3, 4, 2, air_id)
 
     # Pass toggles and rates are positional lists aligned with pass_names.
     enabled = [True] * len(PASS_NAMES)
@@ -430,22 +430,22 @@ def test_paused_undo_publishes_new_state_version(sandbox_server) -> None:
 
     status, _ = _post_control(
         base,
-        {"action": "edit", "edit": {"op": "paint", "x": 2, "y": 5, "z": 2, "material": soil_id}},
+        {"action": "edit", "edit": {"op": "paint", "x": 2, "y": 4, "z": 2, "material": soil_id}},
     )
     assert status == 200
-    _wait_material(base, 2, 5, 2, soil_id)
+    _wait_material(base, 2, 4, 2, soil_id)
     v1 = _published_version(base, v0)
     assert v1 > v0
 
     status, _ = _post_control(base, {"action": "undo"})
     assert status == 200
-    _wait_material(base, 2, 5, 2, air_id)
+    _wait_material(base, 2, 4, 2, air_id)
     v2 = _published_version(base, v1)
     assert v2 > v1
     status, header = _state(base, v1)
     assert status == 200, "undo while paused must publish a fresh snapshot, not 204"
     assert header is not None and int(header) > v1
-    assert _cell(base, 2, 5, 2)["material"] == air_id
+    assert _cell(base, 2, 4, 2)["material"] == air_id
 
     status, _ = _post_control(base, {"action": "snapshot"})
     assert status == 200
