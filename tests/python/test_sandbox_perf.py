@@ -31,37 +31,47 @@ def _mixed_kinds() -> list[str]:
 
 
 @pytest.fixture(scope="module")
-def sim8(canonical_sandbox_sim, canonical_run_tick):
+def sim8(canonical_sandbox_sim):
     """The session canonical sim, warmed with mixed kinds; each test resets it first.
 
-    Setup pays the mixed-kind brain, physics, and canonical-reference
-    compiles once in the fixture setup phase; per-sim fn caches survive
-    each test's `reset_state`. The sim is never started, so `step_once`
-    and `control` run synchronously on the test thread.
+    Setup pays the mixed-kind brain and physics compiles once in the
+    fixture setup phase; per-sim fn caches survive each test's
+    `reset_state`. The sim is never started, so `step_once` and
+    `control` run synchronously on the test thread.
+
+    Round-6 B (sim8 SETUP 2.94 s on gw1): the discarded fixture
+    `_manual_reference` warm is gone. Its result was never read;
+    the only parity user of `sim8` (`test_single_tick_loop...`)
+    computes its own reference in the test body before capturing
+    the compile count, and the canonical tick is a separate jit
+    from the per-sim fns counted by `_compile_count`, so the
+    zero-recompile asserts are unaffected by reading. The two
+    warm `step_once` calls stay: they are what fills the per-sim
+    fn caches that survive `reset_state`.
     """
     sim = canonical_sandbox_sim
     _reset(sim)
     _spawn(sim, _mixed_kinds(), SMALL, random.Random(202))
     sim.step_once()
     sim.step_once()
-    _manual_reference(sim, steps=1, canonical_run_tick=canonical_run_tick)
     yield sim
 
 
 @pytest.fixture(scope="module")
-def sim_zero(canonical_sandbox_sim, canonical_run_tick):
+def sim_zero(canonical_sandbox_sim):
     """The session canonical sim reset to zero agents at one tick, for parity.
 
-    Setup pays the physics and canonical-reference compiles once, so the
-    test call measures parity only. Parity is computed from the warmed
-    state; the shared sim is reset here because other tests in this file
-    (and session) may have dirtied it since.
+    Setup pays the physics compile once, so the test call measures
+    parity only. Parity is computed from the warmed state; the shared
+    sim is reset here because other tests in this file (and session)
+    may have dirtied it since. Round-6 B: the discarded fixture
+    `_manual_reference` warm is gone for the same reason as in
+    `sim8`; its only user computes its own reference in the test body.
     """
     sim = canonical_sandbox_sim
     _reset(sim)
     sim.control({"action": "set", "physics_ticks": 1})
     sim.step_once()
-    _manual_reference(sim, steps=1, canonical_run_tick=canonical_run_tick)
     yield sim
 
 
