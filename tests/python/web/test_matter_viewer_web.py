@@ -18,8 +18,8 @@ FRONTEND_FILES = [
     "matter/decode.js",
     "matter/canvas.js",
     "matter/main.js",
-    "matter/geom3d.js",
-    "matter/view3d.js",
+    "matter/view3d/geom.js",
+    "matter/view3d/view3d.js",
 ]
 
 
@@ -34,11 +34,13 @@ def test_frontend_files_exist() -> None:
 
 
 def test_matter_frontend_is_in_package_data() -> None:
-    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"
     data = tomllib.loads(pyproject.read_text())
     patterns = data["tool"]["setuptools"]["package-data"]["evolutionary_neural_networks"]
     assert "web/matter/*.js" in patterns
     assert "web/matter/*.css" in patterns
+    assert "web/matter/*/*.js" in patterns
+    assert "web/matter/*/*.css" in patterns
 
 
 def test_state_fetch_orders_by_request_not_server_version() -> None:
@@ -59,7 +61,7 @@ def test_html_links_tokens_and_module_without_inline_script() -> None:
 
 
 def test_js_has_no_forbidden_constructs() -> None:
-    for path in sorted((WEB / "matter").glob("*.js")):
+    for path in sorted((WEB / "matter").rglob("*.js")):
         src = path.read_text()
         for forbidden in ("innerHTML", "outerHTML", "eval(", "http://", "https://"):
             assert forbidden not in src, f"{path.name}: {forbidden}"
@@ -92,8 +94,8 @@ def test_canvas_size_selection_and_overlay_scale_mail135() -> None:
 
 
 def test_geom3d_exports_and_packing_rules() -> None:
-    geom = _read("matter/geom3d.js")
-    assert "export function packMarkers" in _read("matter/markers3d.js")
+    geom = _read("matter/view3d/geom.js")
+    assert "export function packMarkers" in _read("matter/view3d/markers.js")
     for name in (
         "packInstances",
         "isCellDrawn",
@@ -108,7 +110,7 @@ def test_geom3d_exports_and_packing_rules() -> None:
     assert "Float32Array(108)" in geom  # 36 vertices x 3 components
     assert "info.palette.empty[matId]" in geom
     assert "info.palette.states" in geom
-    assert 'from "./color3d.js"' in geom
+    assert 'from "./color.js"' in geom
     assert 'from "./canvas.js"' not in geom  # pure 3D geometry must not depend on the 2D canvas renderer
     assert "dequantize" in geom
     # Translucency by state, and the shared 10-float instance stride.
@@ -119,7 +121,7 @@ def test_geom3d_exports_and_packing_rules() -> None:
 
 
 def test_view3d_webgl2_renderer_and_fallback() -> None:
-    view = _read("matter/view3d.js")
+    view = _read("matter/view3d/view3d.js")
     assert "export function createView3D" in view
     assert '"webgl2"' in view
     assert "drawArraysInstanced" in view
@@ -172,7 +174,7 @@ def test_main_wires_shared_selection_into_3d() -> None:
 
 
 def test_view3d_reads_clear_color_from_theme_token() -> None:
-    view = _read("matter/view3d.js")
+    view = _read("matter/view3d/view3d.js")
     assert '"--surface-subtle"' in view
     assert '"--s0"' not in view  # slot colors are read as --s0..--s7 below
     assert "`--s${i}`" in view
@@ -182,7 +184,7 @@ def test_view3d_reads_clear_color_from_theme_token() -> None:
 
 
 def test_view3d_instance_layout_from_geom3d() -> None:
-    geom = _read("matter/geom3d.js")
+    geom = _read("matter/view3d/geom.js")
     assert "export const INSTANCE_STRIDE = 10" in geom
     offsets = re.search(
         r"INSTANCE_OFFSETS\s*=\s*\{\s*pos:\s*(\d+),\s*scale:\s*(\d+),\s*color:\s*(\d+)\s*\}",
@@ -192,7 +194,7 @@ def test_view3d_instance_layout_from_geom3d() -> None:
     assert tuple(int(group) for group in offsets.groups()) == (0, 3, 6)
     assert "INSTANCE_OFFSETS_BYTES" in geom
     assert "INSTANCE_STRIDE_BYTES" in geom
-    view = _read("matter/view3d.js")
+    view = _read("matter/view3d/view3d.js")
     for name in (
         "INSTANCE_OFFSETS",
         "INSTANCE_OFFSETS_BYTES",
@@ -216,7 +218,7 @@ def test_view3d_framing_mail135() -> None:
     assert block is not None
     assert "aspect-ratio" in block.group(1)
     assert "70vh" in block.group(1)
-    geom = _read("matter/geom3d.js")
+    geom = _read("matter/view3d/geom.js")
     cam = re.search(r"export function defaultCamera\(.*\n\}", geom, flags=re.DOTALL)
     assert cam is not None
     body = cam.group(0)

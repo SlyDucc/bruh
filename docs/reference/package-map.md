@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 189 files in 18 folders.
+This file lists 189 files in 22 folders.
 
 ## Summary
 
@@ -34,12 +34,16 @@ This file lists 189 files in 18 folders.
 | `src/evolutionary_neural_networks/scenarios` | 13 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
-| `src/evolutionary_neural_networks/web/matter` | 19 |
-| `tests/python` | 36 |
-| `tests/python/matter` | 32 |
+| `src/evolutionary_neural_networks/web/matter` | 5 |
+| `src/evolutionary_neural_networks/web/matter/sandbox` | 8 |
+| `src/evolutionary_neural_networks/web/matter/view3d` | 6 |
+| `tests/python` | 23 |
+| `tests/python/matter` | 30 |
 | `tests/python/matter/sandbox` | 4 |
 | `tests/python/matter/support` | 3 |
-| `tests/python/viewer/sandbox` | 2 |
+| `tests/python/viewer` | 3 |
+| `tests/python/viewer/sandbox` | 10 |
+| `tests/python/web` | 4 |
 
 ## `experiments`
 
@@ -199,24 +203,34 @@ This file lists 189 files in 18 folders.
 | File | Summary |
 | :--- | :--- |
 | `canvas.js` | Pure canvas rendering for the side and top views. |
-| `color3d.js` | Resolves palette arrays and CSS token colors to [r, g, b] in 0..1. |
 | `decode.js` | Pure decoding helpers for the matter viewer snapshot payload. |
-| `geom3d.js` | Pure 3D geometry for the matter viewer: unit cube, visibility rules, neighbor face culling, instance packing, camera math. |
 | `main.js` | Matter viewer entry point: polling, control posts, DOM updates, keyboard shortcuts, and pointer mapping. |
-| `markers3d.js` | Agent body, facing-nose, and selection instance packing for the 3D view. |
-| `math3d.js` | Small allocation-light vector helpers shared by the camera and renderer. |
 | `playbar.js` | Bottom playbar pure helpers: optimistic control state, poll staleness, and the in-page performance monitor. |
 | `playbar_controller.js` | Wires the playbar elements to the optimistic control state and status polling. |
-| `sandbox_edits.js` | Serializes sandbox edits and coalesces bursts into server batch ops. |
-| `sandbox_geom3d.js` | Sandbox 3D geometry: exact DDA ray pick with face normals, work-plane and cut-surface targets, ghost instance packing. |
-| `sandbox_input3d.js` | Sandbox 3D input for the view3d canvas only: camera, LMB tools, fast modifiers, ghost preview, work plane, box drag-height flow. |
-| `sandbox_inspect.js` | Sandbox inspector: cell fields with neighbor reactions, and agent senses with the limited-vision overlay pushed into the 3D ghost. |
-| `sandbox_live.js` | Live pending-edit preview wiring. |
-| `sandbox_live_preview.js` | Packs queued sandbox edits into ghost instances for the live preview. |
-| `sandbox_ui.js` | Sandbox dock UI, built with createElement/textContent only. |
-| `sandbox_ui_cards.js` | Sandbox dock cards: tool, plane, material, visibility, simulation, inspector, and help builders shared by sandbox_ui.js through one state object. |
+
+## `src/evolutionary_neural_networks/web/matter/sandbox`
+
+| File | Summary |
+| :--- | :--- |
+| `cards.js` | Sandbox dock cards: tool, plane, material, visibility, simulation, inspector, and help builders shared by ui.js through one state object. |
+| `edits.js` | Serializes sandbox edits and coalesces bursts into server batch ops. |
+| `geom3d.js` | Sandbox 3D geometry: exact DDA ray pick with face normals, work-plane and cut-surface targets, ghost instance packing. |
+| `input3d.js` | Sandbox 3D input for the view3d canvas only: camera, LMB tools, fast modifiers, ghost preview, work plane, box drag-height flow. |
+| `inspect.js` | Sandbox inspector: cell fields with neighbor reactions, and agent senses with the limited-vision overlay pushed into the 3D ghost. |
+| `live.js` | Live pending-edit preview wiring. |
+| `live_preview.js` | Packs queued sandbox edits into ghost instances for the live preview. |
+| `ui.js` | Sandbox dock UI, built with createElement/textContent only. |
+
+## `src/evolutionary_neural_networks/web/matter/view3d`
+
+| File | Summary |
+| :--- | :--- |
+| `color.js` | Resolves palette arrays and CSS token colors to [r, g, b] in 0..1. |
+| `geom.js` | Pure 3D geometry for the matter viewer: unit cube, visibility rules, neighbor face culling, instance packing, camera math. |
+| `gl.js` | WebGL2 program and buffer setup for view3d: shader compile and link, static cube buffers, and the dynamic instanced buffers. |
+| `markers.js` | Agent body, facing-nose, and selection instance packing for the 3D view. |
+| `math.js` | Small allocation-light vector helpers shared by the camera and renderer. |
 | `view3d.js` | WebGL2 instanced voxel renderer. |
-| `view3d_gl.js` | WebGL2 program and buffer setup for view3d: shader compile and link, static cube buffers, and the dynamic instanced buffers. |
 
 ## `tests/python`
 
@@ -225,7 +239,6 @@ This file lists 189 files in 18 folders.
 | `brains_io_helpers.py` | Shared matter-brain configs and observations for the brain I/O tests. |
 | `comm_helpers.py` | Shared catalog builders and constants for the communication-stage test modules. |
 | `conftest.py` | pytest setup for the Python tests: slow marks, the JAX compile cache, and the duration gate. |
-| `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
 | `test_brains_io.py` | Tests for the world-agnostic brain I/O adapter and GrowingBrain matter mode (step 7a). |
 | `test_building.py` | Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder. |
 | `test_code_size.py` | Contract tests for the one-job code-size checker and its allowlist rules. |
@@ -237,19 +250,8 @@ This file lists 189 files in 18 folders.
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
 | `test_growing_brain.py` | Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015, slice R3). |
 | `test_growing_brain_golden.py` | Golden equivalence capture for `GrowingBrain` (refactor slice R2 step 0). |
-| `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
-| `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
 | `test_project_reference.py` | Contract tests for the generated CLI reference and package map documents. |
-| `test_sandbox_device.py` | Contract tests for viewer device auto-choose, JAX cache, and CLI flags (273 section 3.1). |
-| `test_sandbox_live_fixes.py` | Contract tests for the PR 73 live-sandbox review fixes. |
-| `test_sandbox_live_web.py` | Static markup, line-cap, and safety-token contract checks for the live sandbox playbar. |
-| `test_sandbox_live_web_fixes.py` | Line-cap checks for the PR 73 live-sandbox web modules. |
-| `test_sandbox_perf.py` | Zero-recompile, bit-for-bit parity, and control-validation tests for the live sandbox. |
-| `test_sandbox_perf_bars.py` | Slow GPU/CPU step and HTTP latency bars for the live sandbox (brief 273 section 3.2). |
-| `test_sandbox_perf_controls.py` | HTTP control-contract and edit/control latency tests for the live sandbox. |
-| `test_sandbox_perf_warmup.py` | Background-warmup contract tests for the live sandbox (brief 273 section 3.2). |
-| `test_sandbox_web.py` | Static contract checks for the 3D physics sandbox frontend (brief 230 slice 4). |
 | `test_scenarios.py` | Fast CPU tests for the seeded ecosystem generator and sweep parameters. |
 | `test_scenarios_evolve.py` | Tests for the scenarios package: population evolution on tiny pytrees. |
 | `test_scripted_tasks.py` | Tests for the Slice 8 task builders and evaluators. |
@@ -257,7 +259,6 @@ This file lists 189 files in 18 folders.
 | `test_stage3.py` | Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers. |
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013, brief 176). |
 | `test_step_up.py` | Tests for the Stage 4 step-up ledge task (brief 199, mail 201 amendment 1). |
-| `test_viewer.py` | Viewer server HTTP route and control tests. |
 
 ## `tests/python/matter`
 
@@ -266,7 +267,6 @@ This file lists 189 files in 18 folders.
 | `_bodies_helpers.py` | Shared builders for the rigid-body and action test modules. |
 | `_cells_move_helpers.py` | Shared builders for the cells and move-pass test modules. |
 | `_heat_fire_helpers.py` | Shared builders for the heat and fire test modules. |
-| `_sandbox_presets_helpers.py` | Shared helpers for the sandbox presets tests: scene asserts. |
 | `_senses_helpers.py` | Shared builders and frozen reference helpers for the senses test modules. |
 | `test_bodies_actions.py` | Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7). |
 | `test_bodies_actions_interact.py` | Tests for body interact actions: eat, dig, push, pickup, and place. |
@@ -283,7 +283,6 @@ This file lists 189 files in 18 folders.
 | `test_react.py` | Tests for the react pass (ADR 0012, slice 3). |
 | `test_reference_doc.py` | Tests for the generated matter reference document (mail 225, slice a). |
 | `test_render.py` | Tests for the matter viewer payload encoder (ADR 0012, layer 7). |
-| `test_sandbox_presets.py` | Contract tests for slice 2 sandbox presets (brief 230, sections 1.2 and 3). |
 | `test_schema.py` | Schema validation and conversion tests for the matter catalog. |
 | `test_scripted.py` | Tests for the scripted baseline agents (ADR 0012, slice 8). |
 | `test_senses.py` | Tests for the compact facing patch encoder (ADR 0012, slice 7). |
@@ -313,9 +312,34 @@ This file lists 189 files in 18 folders.
 | `test_support_bodies.py` | Tests for support-pass falling bodies and whole-world support behavior (ADR 0012, slice 9a). |
 | `test_support_spans.py` | Tests for support-pass spans and breaks (ADR 0012, slice 9a). |
 
+## `tests/python/viewer`
+
+| File | Summary |
+| :--- | :--- |
+| `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
+| `test_sandbox_device.py` | Contract tests for viewer device auto-choose, JAX cache, and CLI flags (273 section 3.1). |
+| `test_viewer.py` | Viewer server HTTP route and control tests. |
+
 ## `tests/python/viewer/sandbox`
 
 | File | Summary |
 | :--- | :--- |
+| `_sandbox_presets_helpers.py` | Shared helpers for the sandbox presets tests: scene asserts. |
+| `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
+| `test_sandbox_live_fixes.py` | Contract tests for the PR 73 live-sandbox review fixes. |
+| `test_sandbox_perf.py` | Zero-recompile, bit-for-bit parity, and control-validation tests for the live sandbox. |
+| `test_sandbox_perf_bars.py` | Slow GPU/CPU step and HTTP latency bars for the live sandbox (brief 273 section 3.2). |
+| `test_sandbox_perf_controls.py` | HTTP control-contract and edit/control latency tests for the live sandbox. |
+| `test_sandbox_perf_warmup.py` | Background-warmup contract tests for the live sandbox (brief 273 section 3.2). |
+| `test_sandbox_presets.py` | Contract tests for slice 2 sandbox presets (brief 230, sections 1.2 and 3). |
 | `test_sandbox_server.py` | Contract tests for the sandbox HTTP server, simulation, and CLI (brief 230, slice 3). |
 | `test_sandbox_server_api.py` | Contract tests for the sandbox HTTP physics roundtrip, scene reload, and state publishing. |
+
+## `tests/python/web`
+
+| File | Summary |
+| :--- | :--- |
+| `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
+| `test_sandbox_live_web.py` | Static markup, line-cap, and safety-token contract checks for the live sandbox playbar. |
+| `test_sandbox_live_web_fixes.py` | Line-cap checks for the PR 73 live-sandbox web modules. |
+| `test_sandbox_web.py` | Static contract checks for the 3D physics sandbox frontend (brief 230 slice 4). |

@@ -6,33 +6,33 @@ from pathlib import Path
 import evolutionary_neural_networks
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
 PACKAGE = Path(evolutionary_neural_networks.__file__).parent
 
 # Strict (< cap) line caps: existing frontend/sandbox caps plus the new
-# brief 273 caps for matter_viewer.html, playbar.js, and sandbox_live.js.
+# brief 273 caps for matter_viewer.html, playbar.js, and sandbox/live.js.
 LINE_CAPS = {
     "matter_viewer.html": 150,
     "matter/viewer.css": 360,
-    "matter/sandbox.css": 200,
+    "matter/sandbox/sandbox.css": 200,
     "matter/decode.js": 400,
     "matter/canvas.js": 400,
     "matter/main.js": 400,
-    "matter/geom3d.js": 400,
-    "matter/view3d.js": 375,
-    "matter/color3d.js": 100,
-    "matter/markers3d.js": 100,
-    "matter/math3d.js": 80,
-    "matter/sandbox_edits.js": 100,
-    "matter/sandbox_geom3d.js": 280,
-    "matter/sandbox_input3d.js": 280,
-    "matter/sandbox_ui.js": 380,
-    "matter/sandbox_inspect.js": 250,
+    "matter/view3d/geom.js": 400,
+    "matter/view3d/view3d.js": 375,
+    "matter/view3d/color.js": 100,
+    "matter/view3d/markers.js": 100,
+    "matter/view3d/math.js": 80,
+    "matter/sandbox/edits.js": 100,
+    "matter/sandbox/geom3d.js": 280,
+    "matter/sandbox/input3d.js": 280,
+    "matter/sandbox/ui.js": 380,
+    "matter/sandbox/inspect.js": 250,
     "matter/playbar.js": 220,
     "matter/playbar_controller.js": 220,
-    "matter/sandbox_live.js": 200,
-    "matter/sandbox_live_preview.js": 200,
+    "matter/sandbox/live.js": 200,
+    "matter/sandbox/live_preview.js": 200,
 }
 
 # 120-column scope mirrors test_sandbox_web.py: the sandbox files and the
@@ -41,19 +41,19 @@ LINE_CAPS = {
 COLUMN_FILES = [
     "matter_viewer.html",
     "matter/viewer.css",
-    "matter/sandbox.css",
-    "matter/sandbox_edits.js",
-    "matter/sandbox_geom3d.js",
-    "matter/sandbox_input3d.js",
-    "matter/sandbox_ui.js",
-    "matter/sandbox_inspect.js",
-    "matter/color3d.js",
-    "matter/markers3d.js",
-    "matter/math3d.js",
+    "matter/sandbox/sandbox.css",
+    "matter/sandbox/edits.js",
+    "matter/sandbox/geom3d.js",
+    "matter/sandbox/input3d.js",
+    "matter/sandbox/ui.js",
+    "matter/sandbox/inspect.js",
+    "matter/view3d/color.js",
+    "matter/view3d/markers.js",
+    "matter/view3d/math.js",
     "matter/playbar.js",
     "matter/playbar_controller.js",
-    "matter/sandbox_live.js",
-    "matter/sandbox_live_preview.js",
+    "matter/sandbox/live.js",
+    "matter/sandbox/live_preview.js",
 ]
 
 FORBIDDEN_TOKENS = ("innerHTML", "outerHTML", "eval(", "http://", "https://")
@@ -77,8 +77,8 @@ def _assert_playbar_markup(html: str) -> None:
     for name in (
         "matter/playbar.js",
         "matter/playbar_controller.js",
-        "matter/sandbox_live.js",
-        "matter/sandbox_live_preview.js",
+        "matter/sandbox/live.js",
+        "matter/sandbox/live_preview.js",
     ):
         assert (WEB / name).is_file(), name
     panel_start = html.index('id="panel3d"')
@@ -122,7 +122,7 @@ def _assert_column_limit() -> None:
 
 def _assert_forbidden_tokens(html: str) -> None:
     """Zero safety-forbidden tokens in every matter JS module and the page."""
-    for path in sorted((WEB / "matter").glob("*.js")):
+    for path in sorted((WEB / "matter").rglob("*.js")):
         text = path.read_text()
         for forbidden in FORBIDDEN_TOKENS:
             assert forbidden not in text, f"{path.name}: {forbidden}"
@@ -133,9 +133,9 @@ def _assert_no_hex_colors() -> None:
     """CSS tokens only: no hex colors in the CSS files or the new JS modules."""
     for name in (
         "matter/viewer.css",
-        "matter/sandbox.css",
+        "matter/sandbox/sandbox.css",
         "matter/playbar_controller.js",
-        "matter/sandbox_live_preview.js",
+        "matter/sandbox/live_preview.js",
     ):
         without_comments = re.sub(r"/\*.*?\*/", "", _read(name), flags=re.DOTALL)
         assert not re.search(r"#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z])", without_comments), name
@@ -149,8 +149,8 @@ def _assert_no_catalog_material_names() -> None:
         for n in (
             "matter/playbar.js",
             "matter/playbar_controller.js",
-            "matter/sandbox_live.js",
-            "matter/sandbox_live_preview.js",
+            "matter/sandbox/live.js",
+            "matter/sandbox/live_preview.js",
         )
     ]
     device = PACKAGE / "viewer" / "device.py"

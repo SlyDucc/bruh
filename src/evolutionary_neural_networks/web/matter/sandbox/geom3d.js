@@ -3,8 +3,8 @@
 // with cut and hidden-material filtering. Pure functions, no DOM.
 // Results carry kind "voxel", "plane", or "cut". For plane and cut
 // hits, adjacent is the target cell itself: attach paints into it.
-import { materialAt } from "./decode.js";
-import { INSTANCE_STRIDE, isHiddenMaterial, packInstances } from "./geom3d.js";
+import { materialAt } from "../decode.js";
+import { INSTANCE_STRIDE, isHiddenMaterial, packInstances } from "../view3d/geom.js";
 
 function isEmptyMat(info, matId) {
   const empty = info && info.palette && info.palette.empty;

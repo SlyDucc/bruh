@@ -4,9 +4,9 @@
 // outline, agent facing ticks) stay sub-cell instead of filling a cell.
 // Colors come from the server palette and from the --s0..--s7 design tokens.
 import { materialAt, overlaySnapshotT, topAt } from "./decode.js";
-import { overlayColor } from "./color3d.js";
+import { overlayColor } from "./view3d/color.js";
 
-export { overlayColor } from "./color3d.js";
+export { overlayColor } from "./view3d/color.js";
 export const FACING_LABELS = ["+x", "+z", "-x", "-z"];
 
 function blend(base, tint) {

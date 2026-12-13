@@ -1,7 +1,7 @@
 // Sandbox dock cards: tool, plane, material, visibility, simulation,
-// inspector, and help builders shared by sandbox_ui.js through one
+// inspector, and help builders shared by ui.js through one
 // state object. All dynamic text uses createElement and textContent.
-import { createInspector } from "./sandbox_inspect.js";
+import { createInspector } from "./inspect.js";
 
 function makeEl(tag, className, text) {
   const node = document.createElement(tag);

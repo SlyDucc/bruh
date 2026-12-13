@@ -1,13 +1,13 @@
 // Sandbox dock UI, built with createElement/textContent only. Active
 // when info.sandbox is true. Owns the shared sandbox state consumed by
-// sandbox_input3d.js and sandbox_inspect.js.
-import { attachSandboxInput } from "./sandbox_input3d.js";
-import { packSandboxVoxels } from "./sandbox_geom3d.js";
-import { createEditQueue } from "./sandbox_edits.js";
-import { createSandboxLive } from "./sandbox_live.js";
+// input3d.js and inspect.js.
+import { attachSandboxInput } from "./input3d.js";
+import { packSandboxVoxels } from "./geom3d.js";
+import { createEditQueue } from "./edits.js";
+import { createSandboxLive } from "./live.js";
 import { applyMaterial, buildHelpCard, buildInspectorCard, buildPaletteCard, buildPlaneCard,
   buildSimulationCard, buildToolsCard, buildVisibilityCard, setTool, syncBrush, syncEyes,
-  syncPlane, syncTools } from "./sandbox_ui_cards.js";
+  syncPlane, syncTools } from "./cards.js";
 
 function _initialState(info, shellEl) {
   const palette = info.palette || { names: [], colors: [], states: [], empty: [] };
