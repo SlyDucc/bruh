@@ -245,82 +245,39 @@ def sandbox_server(chem):
 
 
 def test_sandbox_http_roundtrip_fast(sandbox_server) -> None:
-    """Fast real HTTP paint/undo sibling of the slow roundtrip (round3 row 9.6 s/235)."""
+    """Fast non-physics HTTP checks (round3 row 9.6 s/235); physics stays slow below."""
     _, base = sandbox_server
     assert _post_control(base, {"action": "pause"})[0] == 200
     info = _get_json(base, "/api/info")
     assert info["sandbox"] is True and info["shape"] == list(GRID)
-    names = info["palette"]["names"]
-    soil_id = names.index("soil")
-    air_id = names.index("air") if "air" in names else int(np.argmax(info["palette"]["empty"]))
-    paint = {"action": "edit", "edit": {"op": "paint", "x": 2, "y": 4, "z": 2, "material": soil_id}}
-    assert _post_control(base, paint)[0] == 200
-    assert _wait_material(base, 2, 4, 2, soil_id)["material_name"] == "soil"
-    assert _post_control(base, {"action": "undo"})[0] == 200
-    _wait_material(base, 2, 4, 2, air_id)
-
-
-@pytest.mark.slow
-def test_sandbox_http_api_roundtrip(sandbox_server, chem) -> None:
-    """Full HTTP scenario (round3 row 9.6 s/235); slow tier, fast sibling above."""
-    sim, base = sandbox_server
-
-    status, _ = _post_control(base, {"action": "pause"})
-    assert status == 200
-
-    info = _get_json(base, "/api/info")
-    assert info["sandbox"] is True
     assert set(info["palette"]) >= {"names", "colors", "states", "empty"}
     assert info["pass_names"] == list(PASS_NAMES)
-    assert "empty" in info["presets"]
-    assert "random" in info["agent_kinds"]
-    assert "has_genome" in info
-    assert info["shape"] == list(GRID)
-
+    assert "empty" in info["presets"] and "random" in info["agent_kinds"] and "has_genome" in info
     names = info["palette"]["names"]
     soil_id = names.index("soil")
     sand_id = names.index("sand") if "sand" in names else names.index("stone")
     air_id = names.index("air") if "air" in names else int(np.argmax(info["palette"]["empty"]))
-
     _wait_status(base, "undo_depth", 0)
     assert _wait_status(base, "redo_depth", 0)["has_snapshot"] is False
-
-    # Paint through the control edit gate, then undo and redo it. Cells sit
-    # at y=4: the empty preset floor is soil up to y=2, so undo there would
-    # correctly restore soil, not air.
+    # Paint at y=4: the empty-preset floor is soil to y=2, so undo restores air, not soil.
     paint = {"action": "edit", "edit": {"op": "paint", "x": 2, "y": 4, "z": 2, "material": soil_id}}
-    status, _ = _post_control(base, paint)
-    assert status == 200
-    painted = _wait_material(base, 2, 4, 2, soil_id)
-    assert painted["material_name"] == "soil"
+    assert _post_control(base, paint)[0] == 200
+    assert _wait_material(base, 2, 4, 2, soil_id)["material_name"] == "soil"
     _wait_status(base, "undo_depth", 1)
-
-    status, _ = _post_control(base, {"action": "undo"})
-    assert status == 200
+    assert _post_control(base, {"action": "undo"})[0] == 200
     _wait_material(base, 2, 4, 2, air_id)
     _wait_status(base, "redo_depth", 1)
-
-    status, _ = _post_control(base, {"action": "redo"})
-    assert status == 200
+    assert _post_control(base, {"action": "redo"})[0] == 200
     _wait_material(base, 2, 4, 2, soil_id)
     _wait_status(base, "undo_depth", 1)
-
-    # Snapshot, edit again, then restore must bring back the snapshot exactly.
-    status, _ = _post_control(base, {"action": "snapshot"})
-    assert status == 200
+    assert _post_control(base, {"action": "snapshot"})[0] == 200
     _wait_status(base, "has_snapshot", True)
-
     paint2 = {"action": "edit", "edit": {"op": "paint", "x": 3, "y": 4, "z": 2, "material": sand_id}}
-    status, _ = _post_control(base, paint2)
-    assert status == 200
+    assert _post_control(base, paint2)[0] == 200
     _wait_material(base, 3, 4, 2, sand_id)
-
-    status, _ = _post_control(base, {"action": "restore"})
-    assert status == 200
+    assert _post_control(base, {"action": "restore"})[0] == 200
     _wait_material(base, 2, 4, 2, soil_id)
     _wait_material(base, 3, 4, 2, air_id)
-
-    # Pass toggles and rates are positional lists aligned with pass_names.
     enabled = [True] * len(PASS_NAMES)
     enabled[0] = False
     rates = [1] * len(PASS_NAMES)
@@ -331,6 +288,32 @@ def test_sandbox_http_api_roundtrip(sandbox_server, chem) -> None:
     assert pass_status["pass_enabled"] == enabled
     assert pass_status["pass_rates"] == rates
     assert pass_status["agent_kinds"] == info["agent_kinds"]
+    cell = _cell(base, 2, 2, 2)
+    assert set(cell) >= CELL_KEYS
+    assert (cell["x"], cell["y"], cell["z"]) == (2, 2, 2)
+    assert cell["material"] == soil_id and cell["material_name"] == "soil"
+    assert isinstance(cell["reactions"], list)
+    for reaction in cell["reactions"]:
+        assert set(reaction) >= REACTION_KEYS
+    status, content_type, scene_bytes = _get(base + "/api/scene")
+    assert status == 200 and content_type == "application/octet-stream" and scene_bytes
+    from evolutionary_neural_networks.viewer.server import MAX_SCENE_BODY
+
+    assert _post_scene(base, b"\x00" * (MAX_SCENE_BODY + 1)) >= 400
+    assert _post_control(base, {"action": "preset", "name": "empty", "seed": 7})[0] == 200
+    _wait_status(base, "preset", "empty")
+    assert _get_json(base, "/api/info")["shape"] == list(GRID)
+
+
+@pytest.mark.slow
+def test_sandbox_http_api_roundtrip(sandbox_server, chem) -> None:
+    """Physics HTTP scenario (round3 row 9.6 s/235); slow tier, fast sibling above."""
+    sim, base = sandbox_server
+
+    status, _ = _post_control(base, {"action": "pause"})
+    assert status == 200
+
+    info = _get_json(base, "/api/info")
 
     # Manual ticks and steps advance the counters while paused.
     tick_before = _get_json(base, "/api/status")["tick"]
@@ -351,15 +334,6 @@ def test_sandbox_http_api_roundtrip(sandbox_server, chem) -> None:
     assert status == 200
     _wait_until(lambda: _get_json(base, "/api/status")["step"] >= step_before + 1, 30.0, "step +1")
 
-    # Inspector: every cell field plus the neighbor reaction list.
-    cell = _cell(base, 2, 2, 2)
-    assert set(cell) >= CELL_KEYS
-    assert (cell["x"], cell["y"], cell["z"]) == (2, 2, 2)
-    assert cell["material"] == soil_id and cell["material_name"] == "soil"
-    assert isinstance(cell["reactions"], list)
-    for reaction in cell["reactions"]:
-        assert set(reaction) >= REACTION_KEYS
-
     # Scene bytes reload bit-for-bit into a fresh simulation.
     status, content_type, scene_bytes = _get(base + "/api/scene")
     assert status == 200 and content_type == "application/octet-stream" and scene_bytes
@@ -376,17 +350,6 @@ def test_sandbox_http_api_roundtrip(sandbox_server, chem) -> None:
         _assert_same_cells(sim, fresh_sim, base, fresh_base)
     finally:
         _stop_server(fresh_srv, fresh_sim, fresh_started)
-
-    # Oversize scene bodies are rejected by the server cap.
-    from evolutionary_neural_networks.viewer.server import MAX_SCENE_BODY
-
-    assert _post_scene(base, b"\x00" * (MAX_SCENE_BODY + 1)) >= 400
-
-    # Preset loads go through control and are reflected in status.
-    status, _ = _post_control(base, {"action": "preset", "name": "empty", "seed": 7})
-    assert status == 200
-    _wait_status(base, "preset", "empty")
-    assert _get_json(base, "/api/info")["shape"] == list(GRID)
 
 
 def _state(base: str, version: int) -> tuple[int, str | None]:
