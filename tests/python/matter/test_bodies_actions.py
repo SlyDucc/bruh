@@ -6,8 +6,6 @@ choice sets logits 7..12 to -1 with 1 at the chosen index. Leaving
 the choice out keeps all six at zero, which ties to none.
 """
 
-from pathlib import Path
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -21,17 +19,7 @@ from evolutionary_neural_networks.matter.bodies import (
     occupancy_mask,
     resolve_burial,
 )
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-
-pytestmark = pytest.mark.uncompiled
-
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 
 
 def test_config_defaults() -> None:
@@ -53,31 +41,31 @@ def test_passable_and_occupancy(chem: Chemistry) -> None:
     assert mask[2, 2, 2] and not mask[4, 4, 4] and not mask[0, 0, 0]
 
 
-@pytest.mark.compiled
-def test_gravity_fall_land_and_blocked_move(chem: Chemistry) -> None:
+def test_gravity_fall_land_and_blocked_move(chem: Chemistry, canonical_pass_jits) -> None:
     """A body falls onto rock, grounds, and cannot enter rock.
 
-    Compiled tier with a 6 cube and a two-step fall (mail 369 round 2;
-    was three eager steps on an 8 cube, 175 first-touch compiles).
-    The cached jitted wrapper in `_run` compiles this shape once and
-    the blocked-move step below reuses it.
+    Two-step fall on the canonical 8 cube (round 3 S1): the session
+    canonical apply-actions jit compiles this shape once and the
+    blocked-move step below reuses it.
     """
-    cells = _cells(chem, {(3, 1, 3): "rock"}, size=6)
+    cells = _cells(chem, {(3, 1, 3): "rock"}, size=8)
     bodies = _bodies([(3, 4, 3)])
     logits = _logits([{}], choices=[NONE])
     for want_y in (3, 2):
-        cells, bodies, _ = _run(cells, bodies, logits, chem)
+        cells, bodies, _ = _run(cells, bodies, logits, chem, runner=canonical_pass_jits["apply_actions"])
         assert _pos(bodies, 0) == (3, want_y, 3)
     assert bool(bodies.grounded[0])
     assert bool(compute_grounded(bodies, cells, chem)[0])
-    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock"}, size=6)
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock"}, size=8)
     bodies = _bodies([(2, 2, 3)])
-    _, bodies, expected = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
+    _, bodies, expected = _run(
+        cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
+    )
     assert _pos(bodies, 0) == (2, 2, 3)
     assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
 
 
-def test_climb_ledge_and_jump_in_place(chem: Chemistry) -> None:
+def test_climb_ledge_and_jump_in_place(chem: Chemistry, canonical_pass_jits) -> None:
     """Jump plus forward climbs a ledge; jump alone rises one cell.
 
     Un-slowed at the tiny size (mail 344, mail 346): one eager action
@@ -87,28 +75,36 @@ def test_climb_ledge_and_jump_in_place(chem: Chemistry) -> None:
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock", (5, 1, 5): "rock"})
     bodies = _bodies([(2, 2, 3), (5, 2, 5)])
     logits = _logits([{"move_forward": 1.0, "jump_climb": 1.0}, {"jump_climb": 1.0}], [NONE, NONE])
-    _, bodies, _ = _run(cells, bodies, logits, chem)
+    _, bodies, _ = _run(cells, bodies, logits, chem, runner=canonical_pass_jits["apply_actions"])
     assert _pos(bodies, 0) == (3, 3, 3)
     assert _pos(bodies, 1) == (5, 3, 5)
     # A two-high wall is not climbable in one jump: the forward cell at
     # jump height is rock, so the body stays on its own column.
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock", (3, 3, 3): "rock"})
     bodies = _bodies([(2, 2, 3)])
-    _, bodies, _ = _run(cells, bodies, _logits([{"move_forward": 1.0, "jump_climb": 1.0}], [NONE]), chem)
+    _, bodies, _ = _run(
+        cells,
+        bodies,
+        _logits([{"move_forward": 1.0, "jump_climb": 1.0}], [NONE]),
+        chem,
+        runner=canonical_pass_jits["apply_actions"],
+    )
     assert _pos(bodies, 0)[0] == 2
 
 
-def test_wade_in_liquid(chem: Chemistry) -> None:
+def test_wade_in_liquid(chem: Chemistry, canonical_pass_jits) -> None:
     """A body in water is grounded and moves through water cells."""
     cells = _cells(chem, {(3, 1, 3): "water", (3, 2, 3): "water", (4, 2, 3): "water"})
     bodies = _bodies([(3, 2, 3)])
     assert bool(compute_grounded(bodies, cells, chem)[0])
-    _, bodies, _ = _run(cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem)
+    _, bodies, _ = _run(
+        cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
+    )
     assert _pos(bodies, 0) == (4, 2, 3)
     assert bool(bodies.grounded[0])
 
 
-def test_turn_and_side_move(chem: Chemistry) -> None:
+def test_turn_and_side_move(chem: Chemistry, canonical_pass_jits) -> None:
     """Turn applies before moving; side intent follows the right basis.
 
     Un-slowed (mail 344): also asserts the turn-only step cost on one
@@ -118,13 +114,15 @@ def test_turn_and_side_move(chem: Chemistry) -> None:
     cells = _cells(chem, {(2, 1, 2): "rock", (4, 1, 4): "rock"})
     bodies = _bodies([(2, 2, 2), (4, 2, 4)], facing=[0, 1])
     logits = _logits([{"turn": 1.0, "move_forward": 1.0}, {"move_side": 1.0}], [NONE, NONE])
-    _, bodies, _ = _run(cells, bodies, logits, chem)
+    _, bodies, _ = _run(cells, bodies, logits, chem, runner=canonical_pass_jits["apply_actions"])
     assert int(bodies.facing[0]) == 1 and _pos(bodies, 0) == (2, 2, 3)
     assert _pos(bodies, 1) == (3, 2, 4)
     # Turn-only: position holds and the expected step cost is life cost alone.
     cells = _cells(chem, {(2, 1, 2): "rock"})
     bodies = _bodies([(2, 2, 2)], facing=[0])
-    _, bodies, expected = _run(cells, bodies, _logits([{"turn": 1.0}], [NONE]), chem)
+    _, bodies, expected = _run(
+        cells, bodies, _logits([{"turn": 1.0}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
+    )
     assert int(bodies.facing[0]) == 1 and _pos(bodies, 0) == (2, 2, 2)
     assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
 

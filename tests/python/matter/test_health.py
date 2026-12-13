@@ -9,15 +9,13 @@ body once over two shared scenes (mail 369). Slow tests run only with
 test names none: every mask comes from catalog fields alone.
 """
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.health import (
     CycleCounts,
     build_health_masks,
@@ -31,16 +29,7 @@ from evolutionary_neural_networks.matter.health import (
     measure_recovery,
 )
 
-pytestmark = pytest.mark.uncompiled
-
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 _FIELDS = ("evap", "condense", "ignitions", "burnouts", "post_fire_growth", "sprouts", "seed_emits", "maturations")
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
 
 
 def _id(chem: Chemistry, name: str) -> int:
@@ -121,11 +110,12 @@ def test_health_masks_match_shipped_catalog(chem: Chemistry) -> None:
 def test_move_conservation_on_tiny_grid(chem: Chemistry) -> None:
     """Twenty move-only ticks conserve every material count exactly.
 
-    Marked slow for the first 6 by 6 by 6 move compile, about 4
-    seconds on this CPU host (mail 119 convention).
+    Slow for its own jitted 6-cube compile. Fast sibling:
+    test_cells_move.py::test_conservation_over_eight_ticks (default).
     """
     cells = _cells_with(chem, {(2, 4, 2): "sand", (3, 2, 3): "water", (2, 3, 3): "water", (4, 4, 4): "sand"})
-    conserved, before, after = check_move_conservation(cells, chem, jax.random.PRNGKey(0), 20)
+    run_check = jax.jit(lambda c: check_move_conservation(c, chem, jax.random.PRNGKey(0), 20))
+    conserved, before, after = run_check(cells)
     assert bool(np.asarray(conserved))
     np.testing.assert_array_equal(np.asarray(before), np.asarray(material_counts(cells.material, len(chem.names))))
     np.testing.assert_array_equal(np.asarray(after), np.asarray(before))
@@ -226,7 +216,6 @@ def test_cycle_detectors_water_fire_plant(chem: Chemistry) -> None:
     assert bool(np.asarray(cycles_complete(counts)["plant"]))
 
 
-@pytest.mark.compiled
 def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     """Vmapped health and recovery rollouts keep shapes and edible counts.
 

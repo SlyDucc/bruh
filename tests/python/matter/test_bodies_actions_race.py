@@ -28,36 +28,26 @@ from _bodies_helpers import (
 from evolutionary_neural_networks.matter.actions import apply_actions
 from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-
-pytestmark = pytest.mark.uncompiled
-
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 
 
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
-
-
-def _race_cells6(chem: Chemistry, target_name: str, target_y: int = 2):
-    """_race_cells placements on a 6 cube (mail 369 round 2; was 8 cube)."""
+def _race_cells8(chem: Chemistry, target_name: str, target_y: int = 2):
+    """_race_cells placements on the canonical 8 cube (round 3 S1)."""
     placements = {(2, 1, 3): "rock", (3, 1, 3): "rock", (4, 1, 3): "rock"}
     placements[(3, target_y, 3)] = target_name
     if target_y == 3:
         placements.update({(2, 2, 3): "rock", (4, 2, 3): "rock"})
-    return _cells(chem, placements, size=6)
+    return _cells(chem, placements, size=8)
 
 
-def test_race_same_move_target(chem: Chemistry) -> None:
+def test_race_same_move_target(chem: Chemistry, canonical_pass_jits) -> None:
     """Two bodies moving into one cell: exactly one enters, fairly."""
     winners = set()
     for seed in range(10):
-        cells = _race_cells6(chem, "air")
+        cells = _race_cells8(chem, "air")
         bodies = _race_bodies()
         logits = _logits([{"move_forward": 1.0}] * 2, [NONE, NONE])
-        _, bodies, _ = _run(cells, bodies, logits, chem, seed=seed)
+        _, bodies, _ = _run(cells, bodies, logits, chem, seed=seed, runner=canonical_pass_jits["apply_actions"])
         spots = [_pos(bodies, 0), _pos(bodies, 1)]
         assert spots[0] != spots[1]
         assert sum(spot == (3, 2, 3) for spot in spots) == 1
@@ -65,17 +55,26 @@ def test_race_same_move_target(chem: Chemistry) -> None:
     assert winners == {0, 1}
 
 
-def test_race_same_fruit_pickup_and_eat(chem: Chemistry) -> None:
+def test_race_same_fruit_pickup_and_eat(chem: Chemistry, canonical_pass_jits) -> None:
     """Two bodies taking one fruit: exactly one wins, nothing duplicates."""
     for seed in range(10):  # mail 372 item 13: restore all 10 seeds
-        cells = _race_cells6(chem, "fruit", target_y=3)
+        cells = _race_cells8(chem, "fruit", target_y=3)
         bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
-        cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [PICK_UP] * 2), chem, seed=seed)
+        cells, bodies, _ = _run(
+            cells,
+            bodies,
+            _logits([{}] * 2, [PICK_UP] * 2),
+            chem,
+            seed=seed,
+            runner=canonical_pass_jits["apply_actions"],
+        )
         held = sum(bool(bodies.inv_has[i, 0]) for i in range(2))
         assert held == 1 and _count(cells, chem, "fruit") == 0
-        cells = _race_cells6(chem, "fruit", target_y=3)
+        cells = _race_cells8(chem, "fruit", target_y=3)
         bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
-        cells, bodies, _ = _run(cells, bodies, _logits([{}] * 2, [EAT] * 2), chem, seed=seed)
+        cells, bodies, _ = _run(
+            cells, bodies, _logits([{}] * 2, [EAT] * 2), chem, seed=seed, runner=canonical_pass_jits["apply_actions"]
+        )
         fed = sum(float(bodies.energy[i]) > 150.0 for i in range(2))
         assert fed == 1 and _count(cells, chem, "fruit") == 0
 
@@ -90,6 +89,8 @@ def test_actions_compile_time(chem: Chemistry) -> None:
     no other test compiles, so both compiles are fresh: the 16 body
     compile must stay within 1.5 times the 2 body compile, because
     the loop body compiles once.
+
+    Fast sibling: `test_race_same_move_target` (default canonical actions).
     """
     cfg = BodyConfig()
     cells8 = initial_cells(Config(8, 8, 8), chem)
@@ -223,13 +224,12 @@ def _assert_perf3_step(cells, bodies, expected, t, golden) -> None:
         assert int(np.asarray(bodies.inv_has)[0:4].sum()) == 1
 
 
-@pytest.mark.compiled
 def test_apply_actions_matches_perf3_golden_and_conflict_order(chem: Chemistry) -> None:
     """Collapsed scatters match the git-pinned snapshot, conflict winner included.
 
-    Compiled tier (mail 369 round 2): the module `uncompiled` mark
-    defeated the local `jax.jit`, so three steps ran eagerly over
-    81 recompiles. Scene and golden stay pinned; jit compiles once.
+    The 16 by 10 by 16 scene and golden stay pinned (round 3 S1:
+    non-canonical grid and inventory, so a local jit compiles once
+    instead of the canonical apply-actions jit).
     """
     cfg, cells, bodies, logits = _perf3_scene(chem)
     apply = jax.jit(lambda c, b, k: apply_actions(c, b, jnp.asarray(logits), chem, cfg, k))

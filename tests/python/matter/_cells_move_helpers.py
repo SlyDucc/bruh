@@ -46,11 +46,14 @@ def _shell_mask(size: int) -> np.ndarray:
 
 
 def _run_move(
-    chem: Chemistry, size: int, placements: dict[tuple[int, int, int], str], seed: int
+    chem: Chemistry, size: int, placements: dict[tuple[int, int, int], str], seed: int, runner=None
 ) -> tuple[Cells, Cells]:
-    """Run one move pass at phase 0 with a fixed key seed."""
+    """Run one move pass at phase 0 with a fixed key seed, via `runner` when given."""
     cells = _cells_with(chem, size, placements)
-    return cells, move_pass(cells, chem, jax.random.PRNGKey(seed), 0)
+    key = jax.random.PRNGKey(seed)
+    if runner is None:
+        return cells, move_pass(cells, chem, key, 0)
+    return cells, runner(cells, key, jnp.asarray(0, jnp.int32))
 
 
 def _random_cells(chem: Chemistry) -> Cells:
@@ -100,23 +103,23 @@ def _random_field_cells(chem: Chemistry) -> Cells:
 
 
 def _distinct_field_cells(chem: Chemistry) -> Cells:
-    """Return a 4x4x4 grid with random materials and distinct field values.
+    """Return an 8x8x8 grid with random materials and distinct field values.
 
     Every cell holds a different temp, charge, burn, and age value,
     so each field multiset identifies its cells exactly.
     """
-    cells = initial_cells(Config(4, 4, 4), chem)
+    cells = initial_cells(Config(8, 8, 8), chem)
     rng = np.random.default_rng(3)
     names = ("air", "sand", "water", "steam", "rock", "oil", "soil")
     ids = np.array([_name_id(chem, name) for name in names], dtype=np.uint8)
-    material = rng.choice(ids, size=(4, 4, 4)).astype(np.uint8)
-    index = np.arange(64, dtype=np.int32).reshape(4, 4, 4)
+    material = rng.choice(ids, size=(8, 8, 8)).astype(np.uint8)
+    index = np.arange(512, dtype=np.int32).reshape(8, 8, 8)
     return cells.replace(
         material=jnp.asarray(material, dtype=jnp.uint8),
         temp=jnp.asarray(index, dtype=jnp.bfloat16),
-        charge=jnp.asarray(index - 32, dtype=jnp.int8),
-        burn=jnp.asarray(index, dtype=jnp.uint8),
-        age=jnp.asarray(index, dtype=jnp.uint8),
+        charge=jnp.asarray(index % 128 - 64, dtype=jnp.int8),
+        burn=jnp.asarray(index % 256, dtype=jnp.uint8),
+        age=jnp.asarray(index % 256, dtype=jnp.uint8),
     )
 
 

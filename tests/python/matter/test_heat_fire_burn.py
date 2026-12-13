@@ -15,8 +15,6 @@ from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
-pytestmark = pytest.mark.uncompiled
-
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
@@ -26,28 +24,34 @@ KEY_BLOCKS_OIL = 0
 
 
 @pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+def fire_jit(chem: Chemistry):
+    """Return fire_pass jitted once on the 6-cube (probed keys pin this grid, round 3 S1)."""
+    return jax.jit(lambda c, k, ph: fire_pass(c, chem, k, ph))
 
 
-def test_fire_burns_down_to_burn_into(chem: Chemistry) -> None:
+@pytest.fixture(scope="module")
+def heat_fire_tick(chem: Chemistry):
+    """Return one jitted heat+fire tick on the 6-cube (probed keys pin this grid)."""
+    return jax.jit(lambda c, k, tick: run_tick(c, chem, k, tick, passes=(heat_pass, fire_pass)))
+
+
+def test_fire_burns_down_to_burn_into(chem: Chemistry, fire_jit) -> None:
     """A fire cell counts down and becomes its burn product at zero."""
     fire = (2, 2, 2)
     # Burn count 2 (mail 369 round 2; was 20): two passes still prove the
     # countdown and the burn-out transition with identical asserts.
     cells = _cells(chem, placements={fire: "fire"}, temps={fire: 100.0}, burns={fire: 2})
     key = jax.random.PRNGKey(0)
-    out = fire_pass(cells, chem, key, 0)
+    out = fire_jit(cells, key, jnp.asarray(0, jnp.int32))
     assert np.array(out.material)[fire] == _id(chem, "fire")
     assert int(out.burn[fire]) == 1
     for _ in range(1):
-        out = fire_pass(out, chem, key, 0)
+        out = fire_jit(out, key, jnp.asarray(0, jnp.int32))
     assert np.array(out.material)[fire] == _id(chem, "smoke")
     assert int(out.burn[fire]) == 0
 
 
-def test_fire_heats_neighbor_by_exact_amount(chem: Chemistry) -> None:
+def test_fire_heats_neighbor_by_exact_amount(chem: Chemistry, fire_jit) -> None:
     """A rock neighbor gains one burning fire cell of heat.
 
     The fire cell heats itself by the same amount, floored at the
@@ -56,7 +60,7 @@ def test_fire_heats_neighbor_by_exact_amount(chem: Chemistry) -> None:
     """
     fire, rock = (2, 2, 2), (3, 2, 2)
     cells = _cells(chem, placements={fire: "fire", rock: "rock"}, temps={fire: 100.0, rock: 20.0}, burns={fire: 20})
-    out = fire_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    out = fire_jit(cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     temp = np.array(out.temp, dtype=np.float32)
     gain = np.float32(float(chem.burn_heat[_id(chem, "fire")]) * float(chem.tick_s))
     assert temp[rock] == np.float32(20.0) + gain
@@ -65,11 +69,11 @@ def test_fire_heats_neighbor_by_exact_amount(chem: Chemistry) -> None:
     assert int(out.burn[rock]) == 0
 
 
-def test_oil_ignites_with_probed_key_and_keeps_full_burn(chem: Chemistry) -> None:
+def test_oil_ignites_with_probed_key_and_keeps_full_burn(chem: Chemistry, fire_jit) -> None:
     """Oil next to fire ignites at the probed key and keeps its full burn count that tick."""
     fire, oil = (2, 2, 2), (3, 2, 2)
     cells = _cells(chem, placements={fire: "fire", oil: "oil"}, temps={fire: 100.0, oil: 20.0}, burns={fire: 5})
-    out = fire_pass(cells, chem, jax.random.PRNGKey(KEY_IGNITES_OIL), 0)
+    out = fire_jit(cells, jax.random.PRNGKey(KEY_IGNITES_OIL), jnp.asarray(0, jnp.int32))
     assert np.array(out.material)[oil] == _id(chem, "oil")
     assert int(out.burn[oil]) == int(chem.burn_ticks[_id(chem, "oil")])
     assert int(out.burn[fire]) == 4
@@ -77,37 +81,37 @@ def test_oil_ignites_with_probed_key_and_keeps_full_burn(chem: Chemistry) -> Non
     assert np.array(out.temp, dtype=np.float32)[oil] == expected_oil
 
 
-def test_oil_stays_unlit_with_blocking_key(chem: Chemistry) -> None:
+def test_oil_stays_unlit_with_blocking_key(chem: Chemistry, fire_jit) -> None:
     """Oil next to fire stays unlit when the draw is above its flammability chance."""
     fire, oil = (2, 2, 2), (3, 2, 2)
     cells = _cells(chem, placements={fire: "fire", oil: "oil"}, temps={fire: 100.0, oil: 20.0}, burns={fire: 5})
-    out = fire_pass(cells, chem, jax.random.PRNGKey(KEY_BLOCKS_OIL), 0)
+    out = fire_jit(cells, jax.random.PRNGKey(KEY_BLOCKS_OIL), jnp.asarray(0, jnp.int32))
     assert np.array(out.material)[oil] == _id(chem, "oil")
     assert int(out.burn[oil]) == 0
 
 
-def test_rock_never_ignites_next_to_fire(chem: Chemistry) -> None:
+def test_rock_never_ignites_next_to_fire(chem: Chemistry, fire_jit) -> None:
     """A rock cell with no burn ticks never ignites, over repeated ticks."""
     fire, rock = (2, 2, 2), (3, 2, 2)
     cells = _cells(chem, placements={fire: "fire", rock: "rock"}, temps={fire: 100.0, rock: 20.0}, burns={fire: 20})
     out = cells
     for seed in range(10):
-        out = fire_pass(out, chem, jax.random.PRNGKey(seed), 0)
+        out = fire_jit(out, jax.random.PRNGKey(seed), jnp.asarray(0, jnp.int32))
     assert np.array(out.material)[rock] == _id(chem, "rock")
     assert int(out.burn[rock]) == 0
 
 
-def test_run_tick_with_heat_and_fire_passes(chem: Chemistry) -> None:
+def test_run_tick_with_heat_and_fire_passes(chem: Chemistry, heat_fire_tick) -> None:
     """The step runner accepts the heat and fire passes in sequence."""
     fire = (2, 2, 2)
     cells = _cells(chem, placements={fire: "fire"}, temps={fire: 100.0}, burns={fire: 20})
-    out = run_tick(cells, chem, jax.random.PRNGKey(0), 0, passes=(heat_pass, fire_pass))
+    out = heat_fire_tick(cells, jax.random.PRNGKey(0), 0)
     assert int(out.burn[fire]) == 19
     assert out.material.shape == cells.material.shape
     assert out.temp.dtype == jnp.bfloat16
 
 
-def test_fire_stays_hot_while_burning_and_cools_after_burnout(chem: Chemistry) -> None:
+def test_fire_stays_hot_while_burning_and_cools_after_burnout(chem: Chemistry, heat_fire_tick) -> None:
     """A fire cell in air stays above 500 degrees while burning, then cools as smoke.
 
     Each tick runs heat then fire. The fire cell must stay at or
@@ -119,19 +123,19 @@ def test_fire_stays_hot_while_burning_and_cools_after_burnout(chem: Chemistry) -
     cells = _cells(chem, placements={fire: "fire"}, temps={fire: 800.0}, burns={fire: 10}, fill="air")
     out = cells
     for tick in range(8):
-        out = run_tick(out, chem, jax.random.PRNGKey(tick), 0, passes=(heat_pass, fire_pass))
+        out = heat_fire_tick(out, jax.random.PRNGKey(tick), 0)
         assert float(out.temp[fire]) >= 600.0
         assert float(out.temp[fire]) > 500.0
     assert float(out.temp[2, 3, 3]) > 35.0
     for tick in range(8, 10):
-        out = run_tick(out, chem, jax.random.PRNGKey(tick), 0, passes=(heat_pass, fire_pass))
+        out = heat_fire_tick(out, jax.random.PRNGKey(tick), 0)
     assert np.array(out.material)[fire] == _id(chem, "smoke")
     for tick in range(10, 25):
-        out = run_tick(out, chem, jax.random.PRNGKey(tick), 0, passes=(heat_pass, fire_pass))
+        out = heat_fire_tick(out, jax.random.PRNGKey(tick), 0)
     assert float(out.temp[fire]) < 200.0
 
 
-def test_burning_wood_heats_neighbors(chem: Chemistry) -> None:
+def test_burning_wood_heats_neighbors(chem: Chemistry, heat_fire_tick) -> None:
     """Burning wood warms itself and an adjacent water cell over 10 ticks."""
     wood, water = (3, 3, 3), (2, 3, 3)
     cells = _cells(
@@ -143,7 +147,7 @@ def test_burning_wood_heats_neighbors(chem: Chemistry) -> None:
     )
     out = cells
     for tick in range(10):
-        out = run_tick(out, chem, jax.random.PRNGKey(tick), 0, passes=(heat_pass, fire_pass))
+        out = heat_fire_tick(out, jax.random.PRNGKey(tick), 0)
     assert np.array(out.material)[wood] == _id(chem, "wood")
     assert float(out.temp[wood]) > 20.0
     assert float(out.temp[water]) > 20.0
@@ -158,6 +162,7 @@ def test_fire_bakes_clay_into_brick(chem: Chemistry) -> None:
     20 degrees per tick builds up instead of spreading into clay
     neighbors. Keys 100 and up were probed offline: brick appears
     on tick 32, inside the 40 tick budget.
+    Fast sibling: test_oil_ignites_with_probed_key_and_keeps_full_burn (default).
     """
     clay, fire = (2, 3, 3), (3, 3, 3)
     cells = _cells(
@@ -168,10 +173,11 @@ def test_fire_bakes_clay_into_brick(chem: Chemistry) -> None:
         fill="air",
     )
     out = cells
+    bake_tick = jax.jit(lambda c, k, tick: run_tick(c, chem, k, tick, passes=(react_pass, heat_pass, fire_pass)))
     max_clay_temp = 20.0
     brick_tick = None
     for tick in range(40):
-        out = run_tick(out, chem, jax.random.PRNGKey(100 + tick), 0, passes=(react_pass, heat_pass, fire_pass))
+        out = bake_tick(out, jax.random.PRNGKey(100 + tick), 0)
         max_clay_temp = max(max_clay_temp, float(out.temp[clay]))
         if brick_tick is None and int(out.material[clay]) == _id(chem, "brick"):
             brick_tick = tick + 1
@@ -180,7 +186,7 @@ def test_fire_bakes_clay_into_brick(chem: Chemistry) -> None:
     assert np.array(out.material)[clay] == _id(chem, "brick")
 
 
-def test_fire_pass_thermal_autoignition(chem: Chemistry) -> None:
+def test_fire_pass_thermal_autoignition(chem: Chemistry, fire_jit) -> None:
     """A hot combustible cell with no burning neighbor ignites at AUTO_IGNITE_TEMP.
 
     Key 9 was probed offline: its draw at the wood cell falls below
@@ -190,10 +196,10 @@ def test_fire_pass_thermal_autoignition(chem: Chemistry) -> None:
     wood = (3, 3, 3)
     assert AUTO_IGNITE_TEMP == 300.0
     hot = _cells(chem, placements={wood: "wood"}, temps={wood: 350.0})
-    out = fire_pass(hot, chem, jax.random.PRNGKey(KEY_THERMAL_IGNITES), 0)
+    out = fire_jit(hot, jax.random.PRNGKey(KEY_THERMAL_IGNITES), jnp.asarray(0, jnp.int32))
     assert int(out.burn[wood]) == int(chem.burn_ticks[_id(chem, "wood")])
     cool = _cells(chem, placements={wood: "wood"}, temps={wood: 200.0})
-    out_cool = fire_pass(cool, chem, jax.random.PRNGKey(KEY_THERMAL_IGNITES), 0)
+    out_cool = fire_jit(cool, jax.random.PRNGKey(KEY_THERMAL_IGNITES), jnp.asarray(0, jnp.int32))
     assert int(out_cool.burn[wood]) == 0
     assert np.array(out_cool.material)[wood] == _id(chem, "wood")
 
@@ -208,13 +214,14 @@ def test_water_evaporation_rises_and_condenses() -> None:
     minimum, and the vapor condensation threshold are the shipped
     catalog values. Key seed 1 was probed offline on this 8 cubed
     grid: vapor first appears by tick 20 sampled every 5 ticks.
+    Fast sibling: test_heat_fire.py::test_phase_changes_at_thresholds (default).
     """
     chem = compile_catalog(CATALOG_DIR, geo_temp=40.0, sky_temp=20.0)
     water_id, vapor_id = _id(chem, "water"), _id(chem, "vapor")
     cells = _pool_cells(chem, 8, 32.0)
     pool_count = int((np.array(cells.material) == water_id).sum())
-    # Eager only (mail 353): under disable_jit the old jit wrapper was eager anyway.
-    run_5_ticks = lambda c, k, t: run_ticks(c, chem, k, t, 5, passes=(move_pass, react_pass, heat_pass))  # noqa: E731
+    # Jitted once (round 3 S1): chunk keys/ticks traced, semantics unchanged.
+    run_5_ticks = jax.jit(lambda c, k, tick: run_ticks(c, chem, k, tick, 5, passes=(move_pass, react_pass, heat_pass)))
     key = jax.random.PRNGKey(1)
     tick = 0
     vapor_seen = False
@@ -240,12 +247,17 @@ def test_water_evaporation_rises_and_condenses() -> None:
 
 @pytest.mark.slow
 def test_no_evaporation_at_20_degrees() -> None:
-    """Water and air held at 20 degrees never evaporate, below the 25 degree minimum."""
+    """Water and air held at 20 degrees never evaporate, below the 25 degree minimum.
+
+    Fast sibling: test_heat_fire.py::test_phase_changes_at_thresholds (default).
+    """
     chem = compile_catalog(CATALOG_DIR, geo_temp=20.0, sky_temp=20.0)
     vapor_id = _id(chem, "vapor")
     cells = _pool_cells(chem, 6, 20.0)
-    # Eager only (mail 353): behavioural test, not a jit test; drop the jit wrapper.
-    run_25_ticks = lambda c, k, t: run_ticks(c, chem, k, t, 25, passes=(move_pass, react_pass, heat_pass))  # noqa: E731
+    # Jitted once (round 3 S1): chunk keys/ticks traced, semantics unchanged.
+    run_25_ticks = jax.jit(
+        lambda c, k, tick: run_ticks(c, chem, k, tick, 25, passes=(move_pass, react_pass, heat_pass))
+    )
     key = jax.random.PRNGKey(0)
     for chunk in range(8):
         cells = run_25_ticks(cells, key, chunk * 25)

@@ -9,8 +9,6 @@ was picked by an offline probe for a draw below the water spread
 chance. Random cases use a fixed numpy seed and few ticks.
 """
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -30,25 +28,7 @@ from evolutionary_neural_networks.matter.cells import (
     block_offset,
     initial_cells,
 )
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.move import move_pass
-from evolutionary_neural_networks.matter.step import run_ticks
-
-pytestmark = pytest.mark.uncompiled
-
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
-
-
-@pytest.fixture(scope="module")
-def jitted_move(chem: Chemistry):
-    """Return move_pass jitted once at a traced phase, for the compiled tests (mail 369)."""
-    return jax.jit(lambda cells, key, phase: move_pass(cells, chem, key, phase))
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 
 
 def test_config_rejects_odd_and_small_dims() -> None:
@@ -97,14 +77,13 @@ def test_initial_cells_shell_shapes_and_dtypes(chem: Chemistry) -> None:
         assert np.all(np.array(field) == 0)
 
 
-@pytest.mark.slow
-def test_sand_falls_over_air(chem: Chemistry) -> None:
+def test_sand_falls_over_air(chem: Chemistry, canonical_pass_jits) -> None:
     """Sand over air exchanges downward, and its temp moves with it."""
     cells = _cells_with(chem, 8, {(3, 3, 3): "sand"})
     temp = np.array(cells.temp)
     temp[3, 3, 3] = np.float32(99.0)
     cells = cells.replace(temp=jnp.asarray(temp, dtype=jnp.bfloat16))
-    out = move_pass(cells, chem, jax.random.PRNGKey(KEY_VERTICAL), 0)
+    out = canonical_pass_jits["move"](cells, jax.random.PRNGKey(KEY_VERTICAL), jnp.asarray(0, jnp.int32))
     assert out is not cells
     np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(3, 2, 3): "sand"}))
     expected_temp = np.array(cells.temp)
@@ -113,66 +92,70 @@ def test_sand_falls_over_air(chem: Chemistry) -> None:
     np.testing.assert_array_equal(np.array(out.temp), expected_temp)
 
 
-@pytest.mark.slow
-def test_water_falls_over_air(chem: Chemistry) -> None:
+def test_water_falls_over_air(chem: Chemistry, canonical_pass_jits) -> None:
     """Water over air exchanges downward in one phase 0 move pass."""
-    _, out = _run_move(chem, 8, {(3, 3, 3): "water"}, KEY_VERTICAL)
+    _, out = _run_move(chem, 8, {(3, 3, 3): "water"}, KEY_VERTICAL, runner=canonical_pass_jits["move"])
     np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(3, 2, 3): "water"}))
 
 
-@pytest.mark.slow
-def test_steam_rises_under_water(chem: Chemistry) -> None:
+def test_steam_rises_under_water(chem: Chemistry, canonical_pass_jits) -> None:
     """Steam under water exchanges upward because water is denser."""
-    _, out = _run_move(chem, 8, {(3, 2, 3): "steam", (3, 3, 3): "water"}, KEY_VERTICAL)
+    _, out = _run_move(
+        chem, 8, {(3, 2, 3): "steam", (3, 3, 3): "water"}, KEY_VERTICAL, runner=canonical_pass_jits["move"]
+    )
     expected = _expected_material(chem, 8, {(3, 3, 3): "steam", (3, 2, 3): "water"})
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-@pytest.mark.compiled
-def test_rock_stays_over_air(chem: Chemistry, jitted_move) -> None:
-    """A solid rock at (1, 2, 1) over interior air (1, 1, 1) does not move, on a jitted 4-cube."""
-    cells = _cells_with(chem, 4, {(1, 2, 1): "rock"})
-    out = jitted_move(cells, jax.random.PRNGKey(KEY_VERTICAL), jnp.asarray(0, jnp.int32))
-    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 4, {(1, 2, 1): "rock"}))
+def test_rock_stays_over_air(chem: Chemistry, canonical_pass_jits) -> None:
+    """A solid rock at (3, 3, 3) over interior air (3, 2, 3) does not move on the canonical 8-cube."""
+    cells = _cells_with(chem, 8, {(3, 3, 3): "rock"})
+    out = canonical_pass_jits["move"](cells, jax.random.PRNGKey(KEY_VERTICAL), jnp.asarray(0, jnp.int32))
+    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(3, 3, 3): "rock"}))
 
 
-def test_powder_diagonal_slide_when_supported(chem: Chemistry) -> None:
+def test_powder_diagonal_slide_when_supported(chem: Chemistry, canonical_pass_jits) -> None:
     """Supported sand slides diagonally down into the first open target."""
-    _, out = _run_move(chem, 8, {(3, 3, 3): "sand", (3, 2, 3): "rock"}, KEY_VERTICAL)
+    _, out = _run_move(
+        chem, 8, {(3, 3, 3): "sand", (3, 2, 3): "rock"}, KEY_VERTICAL, runner=canonical_pass_jits["move"]
+    )
     expected = _expected_material(chem, 8, {(2, 2, 3): "sand", (3, 2, 3): "rock"})
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-def test_liquid_sideways_spread(chem: Chemistry) -> None:
+def test_liquid_sideways_spread(chem: Chemistry, canonical_pass_jits) -> None:
     """Water beside air spreads sideways into its x partner with the fixed key."""
-    _, out = _run_move(chem, 8, {(3, 2, 3): "water"}, KEY_SIDEWAYS)
+    _, out = _run_move(chem, 8, {(3, 2, 3): "water"}, KEY_SIDEWAYS, runner=canonical_pass_jits["move"])
     np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(2, 2, 3): "water"}))
 
 
-@pytest.mark.compiled
-def test_conservation_over_eight_ticks(chem: Chemistry) -> None:
+def test_conservation_over_eight_ticks(chem: Chemistry, canonical_pass_jits, canonical_run_tick) -> None:
     """Eight move ticks keep each material count exact; all passes keep the shell.
 
     The move pass alone runs for the counts, because the other
     default passes change materials by design (phase changes,
     reactions, fire). A second run with every default pass
     restores the deleted determinism test's shell check (mail 353):
-    after 8 ticks the bedrock shell is intact. Both runs are
-    jitted once on a seeded random 4-cube instead of 323 eager
-    compiles on the 8-cube (mail 369 row: 9.8 s, 323 compiles).
+    after 8 ticks the bedrock shell is intact. Both runs use the
+    session canonical jits on a seeded random 8-cube (round 3 S1);
+    per-tick keys fold in exactly as `run_tick` folds them.
     """
-    cells = initial_cells(Config(4, 4, 4), chem)
+    cells = initial_cells(Config(8, 8, 8), chem)
     material = np.array(cells.material)
     names = ("air", "sand", "water", "steam", "rock", "oil", "soil")
     ids = np.array([_name_id(chem, name) for name in names], dtype=np.uint8)
     rng = np.random.default_rng(7)
-    material[1:-1, 1:-1, 1:-1] = rng.choice(ids, size=(2, 2, 2))
+    material[1:-1, 1:-1, 1:-1] = rng.choice(ids, size=(6, 6, 6))
     cells = cells.replace(material=jnp.asarray(material, dtype=jnp.uint8))
     before = np.bincount(np.array(cells.material).ravel(), minlength=len(chem.names))
-    move_only = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8, passes=(move_pass,)))
-    out = move_only(cells, jax.random.PRNGKey(0))
+    key = jax.random.PRNGKey(0)
+    out = cells
+    for tick in range(8):
+        out = canonical_pass_jits["move"](out, jax.random.fold_in(key, tick * 16), jnp.asarray(tick, jnp.int32))
     after = np.bincount(np.array(out.material).ravel(), minlength=len(chem.names))
     np.testing.assert_array_equal(after, before)
-    all_passes = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8))(cells, jax.random.PRNGKey(0))
-    shell = _shell_mask(4)
+    all_passes = cells
+    for tick in range(8):
+        all_passes = canonical_run_tick(all_passes, key, tick)
+    shell = _shell_mask(8)
     assert np.all(np.array(all_passes.material)[shell] == _name_id(chem, "bedrock"))

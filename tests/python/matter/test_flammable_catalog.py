@@ -1,6 +1,7 @@
 """Tests for flammable wood, plant, and fruit in the shipped catalog (mail 137).
 
-The grid is the smallest one, 4 by 4 by 4. One burning fire cell sits
+The grid is the smallest one, 4 by 4 by 4. Round 3 S1 keeps this
+grid: the probed keys below draw at 4-cube flat indices. One burning fire cell sits
 next to one target cell in the interior. The fire cell starts with a
 burn count of 255, the largest value the uint8 burn field can hold.
 That setup value lets the fire source outlast the ignition window.
@@ -25,7 +26,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.fire import fire_pass
 from evolutionary_neural_networks.matter.step import run_ticks
 
@@ -35,12 +36,6 @@ TARGET = (2, 1, 1)
 SEED_IGNITES_WITHIN_400_TICKS = 0
 KEY_IGNITES_WOOD_IN_ONE_STEP = 204
 TICKS = 400
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
 
 
 def _id(chem: Chemistry, name: str) -> int:
