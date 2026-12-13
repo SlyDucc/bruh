@@ -261,7 +261,7 @@ def test_repo_code_size_and_complexity_gate():
     `test_pyproject_c901_per_file_ignores_match_allowlist_exactly`, and
     `test_live_gate_shrink_rejects_raised_cap`.
     """
-    assert CHECK.main(["--root", str(REPO)]) == 0
+    assert CHECK.main(["--root", str(REPO), "--require-empty"]) == 0
     base = _merge_base_allowlist()
     if base is not None:
         current = json.loads((REPO / "scripts" / "code_size_allowlist.json").read_text())

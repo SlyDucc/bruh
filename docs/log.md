@@ -286,3 +286,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Moved the four repository tests into `tests/python/repo/`.
 - Updated paths, imports, and parent indexes for the new folders.
   Regenerated the CLI reference and the package map.
+- Locked the code-size allowlist at zero entries (R10, brief 412 and mail 435).
+  The repository gate test now passes `--require-empty` to `scripts/check_code_size.py`, and `pyproject.toml` has no C901 per-file ignores.
+- Amended ADR 0009 with the mail 418 file organization rules and the post-ADR 0015 package layout.
+  Families of 3 or more modules become subpackages, test folders mirror the source packages, and folders hold at most 10 files.
