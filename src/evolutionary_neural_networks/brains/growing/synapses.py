@@ -5,7 +5,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.brains.growing_config import (
+from evolutionary_neural_networks.brains.growing.config import (
     GROW_SAMPLE_FLOOR,
     hash_uniform,
     hormone_weight_count,

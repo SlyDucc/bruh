@@ -5,7 +5,7 @@ Fixed shapes for JAX `vmap`/`jit`: `N_in` inputs (spatial channels through the p
 always-active outputs. All computational nodes read the full node vector through one weight matrix and
 update once per step; `node_mask`/`conn_mask` gate activity, updates, and noise. Each connection uses
 three-factor Hebbian plasticity with eligibility traces, decay, and Oja shrinkage (see `brains/plasticity.py`
-and the stage helpers in `growing_step.py`/`growing_synapses.py`). Hebbian RigL growth/pruning during life
+and the stage helpers in `step.py`/`synapses.py`). Hebbian RigL growth/pruning during life
 sprouts inactive synapses whose causal score `pre * post * M(t)` exceeds `exp(log_theta_grow)` and prunes
 weak synapses held under threshold. The world supplies `reward_delta` and `born`, so
 `M(t) = tanh(reward_delta / M_SCALE)`, or `REPRODUCE_SIGNAL` on a birth step.
@@ -16,43 +16,21 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.brains.growing_config import (
-    _HORMONE_CHAN_KEYS,
-    _HORMONE_NODE_KEYS,
-    _HORMONE_ZERO_KEYS,
+from evolutionary_neural_networks.brains.growing.config import (
     DEFAULT_HIDDEN_MAX,
     DEFAULT_INIT_CONNS,
-    GROW_SAMPLE_FLOOR,
-    HORMONE_WEIGHT_THRESH,
-    NEW_CONN_STD,
     UNIT_START,
-    _fmix32,
-    _valid_pair_mask,
-    enforce_masks,
     grow_candidates,
     growing_n_hormones,
-    growing_n_outputs,
-    hash_uniform,
-    hormone_weight_count,
-    hormones_off,
     hormones_phasic_enabled,
-    learning_off,
     lifetime_rigl_enabled,
-    network_size,
-    pc_off,
-    phasic_off,
     predictive_enabled,
     retina_enabled,
-    retina_off,
     stdp_enabled,
-    stdp_off,
-    stochastic_round,
-    synapse_count,
     synapse_levels,
     synapse_slots,
-    upgrade_genome,
 )
-from evolutionary_neural_networks.brains.growing_step import (
+from evolutionary_neural_networks.brains.growing.step import (
     _modulator_signal,
     _next_carry,
     _node_masks,
@@ -64,61 +42,16 @@ from evolutionary_neural_networks.brains.growing_step import (
     _update_retina,
     _update_traces,
 )
-from evolutionary_neural_networks.brains.growing_synapses import (
+from evolutionary_neural_networks.brains.growing.synapses import (
     _apply_oja_homeostasis,
     _prune_synapses,
     _setup_synapses,
     _update_synapses,
 )
-from evolutionary_neural_networks.brains.growing_synapses import (
-    size_cost as _size_cost,
-)
-from evolutionary_neural_networks.brains.growing_synapses import (
-    synapse_list as _synapse_list,
-)
+from evolutionary_neural_networks.brains.growing.synapses import size_cost as _size_cost
+from evolutionary_neural_networks.brains.growing.synapses import synapse_list as _synapse_list
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.brains.mutate import crossover_growing, mutate_growing
 from evolutionary_neural_networks.brains.plasticity import INIT_WEIGHT_STD, OJA_START, RETAIN_MAX, W_MAX
-
-__all__ = [
-    "DEFAULT_HIDDEN_MAX",
-    "DEFAULT_INIT_CONNS",
-    "GROW_SAMPLE_FLOOR",
-    "HORMONE_WEIGHT_THRESH",
-    "NEW_CONN_STD",
-    "UNIT_START",
-    "GrowingBrain",
-    "_HORMONE_CHAN_KEYS",
-    "_HORMONE_NODE_KEYS",
-    "_HORMONE_ZERO_KEYS",
-    "_fmix32",
-    "_valid_pair_mask",
-    "crossover_growing",
-    "enforce_masks",
-    "grow_candidates",
-    "growing_n_hormones",
-    "growing_n_outputs",
-    "hash_uniform",
-    "hormone_weight_count",
-    "hormones_off",
-    "hormones_phasic_enabled",
-    "learning_off",
-    "lifetime_rigl_enabled",
-    "mutate_growing",
-    "network_size",
-    "pc_off",
-    "phasic_off",
-    "predictive_enabled",
-    "retina_enabled",
-    "retina_off",
-    "stdp_enabled",
-    "stdp_off",
-    "stochastic_round",
-    "synapse_count",
-    "synapse_levels",
-    "synapse_slots",
-    "upgrade_genome",
-]
 
 
 class GrowingBrain:
@@ -337,7 +270,7 @@ class GrowingBrain:
         return jnp.sign(genome["w0"]) * mag * conn_mask
 
     def synapse_list(self, genome: dict) -> dict:
-        """The genome's active connections as a list of `slots` entries (see `growing_synapses.synapse_list`)."""
+        """The genome's active connections as a list of `slots` entries (see `synapses.synapse_list`)."""
         return _synapse_list(self, genome)
 
     def prepare(self, genome: dict) -> dict:
@@ -347,7 +280,7 @@ class GrowingBrain:
         return {**genome, "syn": self.synapse_list(genome)}
 
     def _size_cost(self, conn_mask, node_mask, genome=None, synapses=None):
-        """Metabolic size cost of the active wiring (see `growing_synapses.size_cost`)."""
+        """Metabolic size cost of the active wiring (see `synapses.size_cost`)."""
         return _size_cost(self, conn_mask, node_mask, genome, synapses)
 
     def apply(self, genome, carry, obs):

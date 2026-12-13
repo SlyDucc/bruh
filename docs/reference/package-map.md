@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 168 files in 11 folders.
+This file lists 169 files in 12 folders.
 
 ## Summary
 
@@ -25,7 +25,8 @@ This file lists 168 files in 11 folders.
 | `experiments` | 15 |
 | `scripts` | 9 |
 | `src/evolutionary_neural_networks` | 1 |
-| `src/evolutionary_neural_networks/brains` | 9 |
+| `src/evolutionary_neural_networks/brains` | 5 |
+| `src/evolutionary_neural_networks/brains/growing` | 5 |
 | `src/evolutionary_neural_networks/matter` | 17 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/scenarios` | 12 |
@@ -80,13 +81,19 @@ This file lists 168 files in 11 folders.
 | :--- | :--- |
 | `__init__.py` | Matter-mode brains: the growing Hebbian brain and its matter I/O. |
 | `genome_io.py` | Save and load evolved genomes as single `.npz` files (ADR 0013 replay). |
-| `growing.py` | Growing Hebbian brain in matter mode: fixed max size, active masks, CTRNN recurrence, and RigL growth. |
-| `growing_config.py` | Growing-brain config predicates, seeded hash helpers, knockouts, and genome size/mask utilities. |
-| `growing_step.py` | Signal and recurrence stage helpers for `GrowingBrain.apply`: plain calls, no extra `jit` boundaries. |
-| `growing_synapses.py` | Synapse setup, weight update, Oja shrinkage, and pruning stages for `GrowingBrain.apply`. |
 | `io.py` | Matter brain I/O: `GrowingBrain` reads a `BrainObs` and returns a `BrainAction`. |
 | `mutate.py` | Structural mutation and crossover for `GrowingBrain` genomes, plus matter-mode hooks. |
 | `plasticity.py` | Shared plasticity constants and helpers for the matter-mode growing brain. |
+
+## `src/evolutionary_neural_networks/brains/growing`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Growing Hebbian brain package: config predicates, the brain class, and its step and synapse stages. |
+| `brain.py` | Growing Hebbian brain in matter mode: fixed max size, active masks, CTRNN recurrence, and RigL growth. |
+| `config.py` | Growing-brain config predicates, seeded hash helpers, knockouts, and genome size/mask utilities. |
+| `step.py` | Signal and recurrence stage helpers for `GrowingBrain.apply`: plain calls, no extra `jit` boundaries. |
+| `synapses.py` | Synapse setup, weight update, Oja shrinkage, and pruning stages for `GrowingBrain.apply`. |
 
 ## `src/evolutionary_neural_networks/matter`
 

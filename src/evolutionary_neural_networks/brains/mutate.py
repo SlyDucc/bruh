@@ -10,7 +10,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.brains.growing_config import (
+from evolutionary_neural_networks.brains.growing.config import (
     _HORMONE_CHAN_KEYS,
     _HORMONE_NODE_KEYS,
     NEW_CONN_STD,
