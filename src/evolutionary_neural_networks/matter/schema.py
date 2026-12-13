@@ -194,6 +194,8 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
         _fail(file, name, "transparency", f"transparency must be from 0 to 1, got {transparency}")
     floats = {k: _as_float(raw.get(k, 0.0), file, name, k) for k in _FLOAT_FIELDS}
     ints = {k: _as_int(raw.get(k, 0), file, name, k) for k in _INT_FIELDS}
+    if ints["span"] < 0:
+        _fail(file, name, "span", f"span must not be negative, got {ints['span']}")
     bools = {k: _as_bool(raw.get(k, False), file, name, k) for k in _BOOL_FIELDS}
     names = {k: _opt_name(raw, k, file, name) for k in _INTO_FIELDS}
     phases = {k: _opt_float(raw, k, file, name) for k in ("temp_high", "temp_low")}
