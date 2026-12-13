@@ -13,13 +13,13 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
-from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent, StepBuilder

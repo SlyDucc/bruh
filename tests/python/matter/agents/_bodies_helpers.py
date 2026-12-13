@@ -4,8 +4,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.actions import N_ACTIONS, apply_actions
-from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig, apply_body_effects
+from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS, apply_actions
+from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, apply_body_effects
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 

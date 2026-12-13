@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 from _bodies_helpers import NONE, _bodies, _cells, _logits, _mid, _pos, _run
 
-from evolutionary_neural_networks.matter.actions import N_ACTIONS
-from evolutionary_neural_networks.matter.bodies import (
+from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS
+from evolutionary_neural_networks.matter.agents.bodies import (
     BodyConfig,
     apply_body_effects,
     is_passable,

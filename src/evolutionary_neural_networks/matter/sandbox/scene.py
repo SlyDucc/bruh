@@ -14,7 +14,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..bodies import Bodies, BodyConfig
+from ..agents.bodies import Bodies, BodyConfig
 from ..cells import Cells
 from ..chemistry import Chemistry
 from ..step import DEFAULT_PASSES, run_ticks

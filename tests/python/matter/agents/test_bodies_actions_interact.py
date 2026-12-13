@@ -23,7 +23,7 @@ from _bodies_helpers import (
     _with_charge,
 )
 
-from evolutionary_neural_networks.matter.bodies import BodyConfig, apply_body_effects
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, apply_body_effects
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 
 pytestmark = pytest.mark.xdist_group("passes")

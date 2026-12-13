@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 189 files in 21 folders.
+This file lists 191 files in 26 folders.
 
 ## Summary
 
@@ -29,18 +29,23 @@ This file lists 189 files in 21 folders.
 | `src/evolutionary_neural_networks` | 1 |
 | `src/evolutionary_neural_networks/brains` | 5 |
 | `src/evolutionary_neural_networks/brains/growing` | 5 |
-| `src/evolutionary_neural_networks/matter` | 13 |
+| `src/evolutionary_neural_networks/matter` | 7 |
+| `src/evolutionary_neural_networks/matter/agents` | 4 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/matter/sandbox` | 5 |
+| `src/evolutionary_neural_networks/matter/schema` | 4 |
 | `src/evolutionary_neural_networks/matter/scripted` | 5 |
 | `src/evolutionary_neural_networks/scenarios` | 13 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
 | `src/evolutionary_neural_networks/web/matter` | 19 |
 | `tests/python` | 33 |
-| `tests/python/matter` | 31 |
+| `tests/python/matter` | 11 |
+| `tests/python/matter/agents` | 7 |
+| `tests/python/matter/passes` | 8 |
 | `tests/python/matter/sandbox` | 4 |
-| `tests/python/matter/support` | 3 |
+| `tests/python/matter/support` | 4 |
+| `tests/python/matter/world` | 4 |
 | `tests/python/repo` | 4 |
 | `tests/python/viewer/sandbox` | 2 |
 
@@ -120,18 +125,21 @@ This file lists 189 files in 21 folders.
 | File | Summary |
 | :--- | :--- |
 | `__init__.py` | Material world package (ADR 0012). |
-| `actions.py` | Conflict-free body actions from 13 logits (ADR 0012, slice 7); layer 5, never names a material. |
-| `bodies.py` | Rigid bodies that live in the material world (ADR 0012, slice 7). |
 | `cells.py` | Cell state and grid patterns for the material world (ADR 0012, sections 1, 5, and 9). |
 | `chemistry.py` | Chemistry compiler: catalog records to JAX arrays (ADR 0012, section 2). |
 | `health.py` | Pure health metrics and cycle detectors for the material world (ADR 0012, section 11). |
 | `render.py` | Viewer payload encoding for the material world (ADR 0012, layer 7). |
-| `schema.py` | Catalog schema for the material world (ADR 0012, section 2). |
-| `schema_base.py` | Shared constants and field helpers for the catalog schema (ADR 0012). |
-| `schema_reactions.py` | Reaction and emit records for the material catalog (ADR 0012, section 2). |
-| `senses.py` | Compact facing patch encoder for bodies (ADR 0012, slice 7). |
 | `step.py` | Physics step: run the configured passes in order (ADR 0012, sections 3 and 9). |
 | `world.py` | Agent step and rollout for the material world (ADR 0012, slice 7). |
+
+## `src/evolutionary_neural_networks/matter/agents`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Agent subpackage: bodies, actions, and senses for the material world. |
+| `actions.py` | Conflict-free body actions from 13 logits (ADR 0012, slice 7); layer 5, never names a material. |
+| `bodies.py` | Rigid bodies that live in the material world (ADR 0012, slice 7). |
+| `senses.py` | Compact facing patch encoder for bodies (ADR 0012, slice 7). |
 
 ## `src/evolutionary_neural_networks/matter/passes`
 
@@ -156,6 +164,15 @@ This file lists 189 files in 21 folders.
 | `inspect.py` | Headless sandbox inspection: cell reports, vision masks, action decode. |
 | `ray.py` | Headless sandbox ray picking: the exact 3D DDA voxel picker. |
 | `scene.py` | Headless sandbox scenes: the bit-exact `.npz` save and load pair. |
+
+## `src/evolutionary_neural_networks/matter/schema`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Catalog schema subpackage: shared constants, reactions, and materials. |
+| `base.py` | Shared constants and field helpers for the catalog schema (ADR 0012). |
+| `materials.py` | Catalog schema for the material world (ADR 0012, section 2). |
+| `reactions.py` | Reaction and emit records for the material catalog (ADR 0012, section 2). |
 
 ## `src/evolutionary_neural_networks/matter/scripted`
 
@@ -273,37 +290,42 @@ This file lists 189 files in 21 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `_bodies_helpers.py` | Shared builders for the rigid-body and action test modules. |
-| `_cells_move_helpers.py` | Shared builders for the cells and move-pass test modules. |
-| `_heat_fire_helpers.py` | Shared builders for the heat and fire test modules. |
 | `_sandbox_presets_helpers.py` | Shared helpers for the sandbox presets tests: scene asserts. |
-| `_senses_helpers.py` | Shared builders and frozen reference helpers for the senses test modules. |
-| `test_bodies_actions.py` | Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7). |
-| `test_bodies_actions_interact.py` | Tests for body interact actions: eat, dig, push, pickup, and place. |
-| `test_bodies_actions_race.py` | Tests for contested body actions, inventory stacks, and the perf3 golden. |
 | `test_catalog.py` | Tests for the shipped matter catalog (ADR 0012, slice 1). |
-| `test_cells_move.py` | Tests for cells, the move pass, and the step runner (ADR 0012, slice 2). |
-| `test_cells_move_fields.py` | Tests for move-pass field conservation, golden parity, and wrap edges. |
 | `test_flammable_catalog.py` | Tests for flammable wood, plant, and fruit in the shipped catalog (mail 137). |
 | `test_health.py` | Tests for the health metrics and cycle detectors (ADR 0012, slice 6b). |
-| `test_heat_fire.py` | Tests for the heat and fire passes (ADR 0012, slice 4). |
-| `test_heat_fire_burn.py` | Tests for fire burning, ignition, and water evaporation. |
 | `test_import_layers.py` | Import-layer test for the matter package (ADR 0012, section 9). |
-| `test_life_fields.py` | Tests for the life, charge, and fields passes (ADR 0012, slice 5). |
-| `test_react.py` | Tests for the react pass (ADR 0012, slice 3). |
 | `test_render.py` | Tests for the matter viewer payload encoder (ADR 0012, layer 7). |
 | `test_sandbox_presets.py` | Contract tests for slice 2 sandbox presets (brief 230, sections 1.2 and 3). |
 | `test_schema.py` | Schema validation and conversion tests for the matter catalog. |
 | `test_scripted.py` | Tests for the scripted baseline agents (ADR 0012, slice 8). |
+| `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule (brief 221, slice 5). |
+| `test_wire.py` | Tests for the wired default passes (ADR 0012, slice 6). |
+
+## `tests/python/matter/agents`
+
+| File | Summary |
+| :--- | :--- |
+| `_bodies_helpers.py` | Shared builders for the rigid-body and action test modules. |
+| `_senses_helpers.py` | Shared builders and frozen reference helpers for the senses test modules. |
+| `test_bodies_actions.py` | Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7). |
+| `test_bodies_actions_interact.py` | Tests for body interact actions: eat, dig, push, pickup, and place. |
+| `test_bodies_actions_race.py` | Tests for contested body actions, inventory stacks, and the perf3 golden. |
 | `test_senses.py` | Tests for the compact facing patch encoder (ADR 0012, slice 7). |
 | `test_senses_limited_vision.py` | Tests for limited vision occlusion, line of sight, and turning reveal. |
-| `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule (brief 221, slice 5). |
-| `test_step_speed.py` | Contract tests for the static rate schedule (brief 276, sections 1.1 and 3.1). |
-| `test_step_speed_gpu.py` | Slow GPU bar tests for the exact step-speed changes (brief 276, section 3.3). |
-| `test_support_bitpacked.py` | Contract tests for the bit-packed support pass (brief 276, section 1.2). |
-| `test_wire.py` | Tests for the wired default passes (ADR 0012, slice 6). |
-| `test_world_food_metric.py` | Tests for the unclipped food metric in `matter/world.py` (ADR 0013). |
-| `test_world_step.py` | Tests for the layer 6 world step and rollout (ADR 0012, slice 7). |
+
+## `tests/python/matter/passes`
+
+| File | Summary |
+| :--- | :--- |
+| `_cells_move_helpers.py` | Shared builders for the cells and move-pass test modules. |
+| `_heat_fire_helpers.py` | Shared builders for the heat and fire test modules. |
+| `test_cells_move.py` | Tests for cells, the move pass, and the step runner (ADR 0012, slice 2). |
+| `test_cells_move_fields.py` | Tests for move-pass field conservation, golden parity, and wrap edges. |
+| `test_heat_fire.py` | Tests for the heat and fire passes (ADR 0012, slice 4). |
+| `test_heat_fire_burn.py` | Tests for fire burning, ignition, and water evaporation. |
+| `test_life_fields.py` | Tests for the life, charge, and fields passes (ADR 0012, slice 5). |
+| `test_react.py` | Tests for the react pass (ADR 0012, slice 3). |
 
 ## `tests/python/matter/sandbox`
 
@@ -319,8 +341,18 @@ This file lists 189 files in 21 folders.
 | File | Summary |
 | :--- | :--- |
 | `_support_helpers.py` | Shared builders for the support pass test modules. |
+| `test_support_bitpacked.py` | Contract tests for the bit-packed support pass (brief 276, section 1.2). |
 | `test_support_bodies.py` | Tests for support-pass falling bodies and whole-world support behavior (ADR 0012, slice 9a). |
 | `test_support_spans.py` | Tests for support-pass spans and breaks (ADR 0012, slice 9a). |
+
+## `tests/python/matter/world`
+
+| File | Summary |
+| :--- | :--- |
+| `test_step_speed.py` | Contract tests for the static rate schedule (brief 276, sections 1.1 and 3.1). |
+| `test_step_speed_gpu.py` | Slow GPU bar tests for the exact step-speed changes (brief 276, section 3.3). |
+| `test_world_food_metric.py` | Tests for the unclipped food metric in `matter/world.py` (ADR 0013). |
+| `test_world_step.py` | Tests for the layer 6 world step and rollout (ADR 0012, slice 7). |
 
 ## `tests/python/repo`
 

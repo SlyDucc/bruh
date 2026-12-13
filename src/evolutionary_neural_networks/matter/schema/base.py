@@ -1,7 +1,7 @@
 """Shared constants and field helpers for the catalog schema (ADR 0012).
 
 The caps, the state and direction values, `CatalogError`, and the
-small field helpers live here. Both `schema` and `schema_reactions`
+small field helpers live here. Both `materials` and `reactions`
 import them from this module, so neither module imports the other
 for shared names. This module is layer 1 and imports no project
 module.

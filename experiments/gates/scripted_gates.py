@@ -43,6 +43,7 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
 )
 
 from evolutionary_neural_networks.brains.io import BrainObs
+from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import (

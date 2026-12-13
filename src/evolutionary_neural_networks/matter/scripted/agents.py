@@ -1,10 +1,10 @@
 """Scripted baseline agents for the Slice 8 gates (ADR 0012, section 9). Layer 7: imports layers 1-6 and
 `brains.io` only, names no material. Agents obey the `GrowingBrain` duck interface `initialize_carry(key, obs)` /
 `apply(params, carry, obs) -> (BrainAction, new_carry)` and plug into `matter.world` under `jax.jit`/`jax.vmap`.
-Layout (`senses.py`): `spatial[:27]` reshapes to `(3, 3, 3, 10)` in `(forward, up, right)` order; near index
+Layout (`agents/senses.py`): `spatial[:27]` reshapes to `(3, 3, 3, 10)` in `(forward, up, right)` order; near index
 `f * 9 + u * 3 + r`, body 13, aim-ahead 22; `spatial[27:]` is pooled 3x3x3 blocks. Channels: RGB, state (solid 0,
 powder 1/3, liquid 2/3, gas 1), log density, tanh temperature, light, odor, sound, presence; `scalar[8]` inventory.
-Logits (`actions.py`): 0 turn, 1 forward, 2 side, 3 jump, 4 pitch, 5 yaw, 6 signal, 7-12 interact over [none,
+Logits (`agents/actions.py`): 0 turn, 1 forward, 2 side, 3 jump, 4 pitch, 5 yaw, 6 signal, 7-12 interact over [none,
 eat, pick up, place, dig, push]; positive turn, side, and yaw mean right."""
 
 from __future__ import annotations

@@ -22,7 +22,7 @@ from comm_helpers import (
     _StubBrain,
 )
 
-from evolutionary_neural_networks.matter.bodies import BodyConfig, is_passable
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.comm import (
@@ -284,7 +284,7 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, appl
     `apply_actions` steps are used instead of a brain rollout so the
     attempt is maximal and honest; y may bounce to 2 but never 3.
     Four steps cover two full jump attempts: climb and jump resolve
-    in a single discrete +1y step (`matter/actions.py`), so the
+    in a single discrete +1y step (`matter/agents/actions.py`), so the
     former 12 steps only repeated the same attempts (mail 369 row:
     2.0 s / 19 compiles for this serving of eager applies).
     """
