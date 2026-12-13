@@ -15,6 +15,10 @@ stale_after: "2027-05-30"
 
 # How to run an evolution
 
+**Scope:** Legacy JaxLife 2D world.
+New work uses the 3D material world.
+See [How to run matter evolution stages](run-matter-evolution-stages.md) for the material-world counterpart.
+
 The agents learn by evolution. Agents that find food live longer and have more children, and each child gets a mutated copy of the genome of its parent. The trainer runs this process without the viewer. It saves the population at fixed steps and scores each saved population on the food-v1 benchmark.
 
 ## Prerequisites

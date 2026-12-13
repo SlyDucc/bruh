@@ -15,6 +15,10 @@ stale_after: "2027-05-30"
 
 # How to run the JaxLife viewer
 
+**Scope:** Legacy JaxLife 2D world.
+New work uses the 3D material world.
+See [How to use the physics sandbox](use-the-physics-sandbox.md) for the material-world counterpart.
+
 To see the world of a training run, use the **World** panel of the experiment dashboard. See [How to use the experiment dashboard](use-the-experiment-dashboard.md). Use the viewer directly only to watch a new world without a training run.
 
 The viewer runs a JaxLife world on the GPU and shows it in a browser.
@@ -34,7 +38,7 @@ The server and the page are in `src/evolutionary_neural_networks/viewer/`.
    XLA_PYTHON_CLIENT_MEM_FRACTION=0.5 .venv/bin/python -m evolutionary_neural_networks.viewer --num-agents 64 --map-size 64
    ```
 
-2. Open `http://localhost:8080` in a browser. WSL2 forwards the port to Windows.
+2. Open `http://localhost:8080` in a browser. WSL2 forwards the port to Windows. Port 8080 stays reserved for the owner live viewer. Pass `--port 8091` or a higher value when that viewer runs.
 3. Wait for the status to change from `compiling` to `running`. The first compile takes about 45 seconds.
 4. Scroll on the map to zoom, and drag to pan. Double-click the map or click **Reset view** to see the full map.
 5. Choose a terrain layer in the **Layer** menu. Move the pointer over the map to read the value of a cell.
