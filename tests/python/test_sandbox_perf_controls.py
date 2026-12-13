@@ -21,9 +21,9 @@ from sandbox_perf_helpers import (
 )
 
 
-def _start_running_medium_sim():
-    """Fresh MEDIUM sim under HTTP, started and resumed; caller stops it via _stop_server."""
-    sim = _make_sim(MEDIUM, num_agents=0, max_tps=30.0)
+def _start_running_sim(size=SMALL):
+    """Fresh sim of `size` under HTTP, started and resumed; caller stops it via _stop_server."""
+    sim = _make_sim(size, num_agents=0, max_tps=30.0)
     srv, base = _start_server(sim)
     sim.start()
     code, body, _ = _post_control(base, {"action": "resume"})
@@ -34,22 +34,22 @@ def _start_running_medium_sim():
     return sim, srv, base
 
 
-def _exercise_edits_and_controls(base: str, soil: int):
-    """20 live edits then 10 pause/resume pairs; returns (edit_ms, control_ms)."""
+def _exercise_edits_and_controls(base: str, soil: int, size=MEDIUM, edits: int = 20, actions: int = 10):
+    """`edits` live edits then `actions` pause/resume controls; returns (edit_ms, control_ms)."""
     rng = random.Random(404)
     undo_before = int(_get_json(base, "/api/status")[1]["undo_depth"])
     edit_ms: list[float] = []
-    for _ in range(20):
-        x = rng.randrange(1, MEDIUM[0] - 1)
-        z = rng.randrange(1, MEDIUM[2] - 1)
-        edit = {"op": "paint", "x": x, "y": MEDIUM[1] - 2, "z": z, "material": soil}
+    for _ in range(edits):
+        x = rng.randrange(1, size[0] - 1)
+        z = rng.randrange(1, size[2] - 1)
+        edit = {"op": "paint", "x": x, "y": size[1] - 2, "z": z, "material": soil}
         code, body, elapsed = _post_control(base, {"action": "edit", "edit": edit})
         assert code == 200, body
         edit_ms.append(elapsed)
     undo_after = int(_get_json(base, "/api/status")[1]["undo_depth"])
-    assert undo_after - undo_before == 20, f"dropped edits: undo_depth delta {undo_after - undo_before} != 20"
+    assert undo_after - undo_before == edits, f"dropped edits: undo_depth delta {undo_after - undo_before} != {edits}"
     control_ms: list[float] = []
-    for index in range(10):
+    for index in range(actions):
         action = "pause" if index % 2 == 0 else "resume"
         code, body, elapsed = _post_control(base, {"action": action})
         assert code == 200, body
@@ -124,10 +124,15 @@ def test_control_responses_return_consistent_status_and_sync_reset() -> None:
 
 
 def test_edit_and_control_latency_while_running_cpu_small() -> None:
-    """Deterministic checks only (mail 291): edits land, nothing drops, order holds."""
-    sim, srv, base = _start_running_medium_sim()
+    """Deterministic checks only (mail 291): edits land, nothing drops, order holds.
+
+    Shrunk per mail 369: the SMALL grid with 5 edits and 4 controls (two
+    pause/resume pairs) proves landing, undo depth, and order; the MEDIUM
+    20-edit/10-control run stays in the slow twin below.
+    """
+    sim, srv, base = _start_running_sim(SMALL)
     try:
-        _exercise_edits_and_controls(base, _soil_id(sim))
+        _exercise_edits_and_controls(base, _soil_id(sim), size=SMALL, edits=5, actions=4)
     finally:
         _stop_server(srv, sim, True)
 
@@ -135,7 +140,7 @@ def test_edit_and_control_latency_while_running_cpu_small() -> None:
 @pytest.mark.slow
 def test_edit_and_control_latency_while_running_cpu_small_slow_bars() -> None:
     """Slow twin (mail 291): edit p95 < 100 ms, pause/resume p95 < 20 ms (273 3.2)."""
-    sim, srv, base = _start_running_medium_sim()
+    sim, srv, base = _start_running_sim(MEDIUM)
     try:
         edit_ms, control_ms = _exercise_edits_and_controls(base, _soil_id(sim))
         assert _p95_ms(edit_ms) < 100.0, f"edit p95 {_p95_ms(edit_ms):.1f} ms >= 100 ms"
