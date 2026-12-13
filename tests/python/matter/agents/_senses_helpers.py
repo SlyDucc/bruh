@@ -9,10 +9,10 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainAction
-from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig
+from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
+from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 
 CFG = BodyConfig()
@@ -181,13 +181,8 @@ def _reference_los_tables():
 
 def _reference_sense_one(body, padded, cells, chem, cfg, tables):
     """Sense one body with the frozen pre-perf-2 reference implementation."""
-    from evolutionary_neural_networks.matter.actions import FWD
-    from evolutionary_neural_networks.matter.senses import (
-        HALO,
-        PATCH_SIZE,
-        SPATIAL_CHANNELS,
-        _scalar_vector,
-    )
+    from evolutionary_neural_networks.matter.agents.actions import FWD
+    from evolutionary_neural_networks.matter.agents.senses import HALO, PATCH_SIZE, SPATIAL_CHANNELS, _scalar_vector
 
     interior_idx, edge_idx, vtx_idx, fov_mask, touch_mask = tables
     pos, facing = body[0], body[1]
@@ -230,7 +225,7 @@ _REF_TABLES_CACHE: dict = {}  # exact rational LOS tables are constants; build o
 
 def _reference_sense_all(cells, bodies, chem, cfg):
     """Frozen pre-perf-2 sense_all: property grid, slice, rotate, pool."""
-    from evolutionary_neural_networks.matter.senses import build_property_grid
+    from evolutionary_neural_networks.matter.agents.senses import build_property_grid
 
     padded = build_property_grid(cells, bodies, chem)
     agent = (

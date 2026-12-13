@@ -14,7 +14,7 @@ from test_step_speed import _count_primitives
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter import world as world_module
-from evolutionary_neural_networks.matter.bodies import is_passable
+from evolutionary_neural_networks.matter.agents.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps, step_world

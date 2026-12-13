@@ -35,7 +35,7 @@ import jax.numpy as jnp
 
 from ..cells import Cells, block_offset, block_valid_axes, from_corners, to_corners
 from ..chemistry import Chemistry
-from ..schema import GAS, LIQUID, POWDER, SOLID
+from ..schema.base import GAS, LIQUID, POWDER, SOLID
 
 _REF_TEMP_K = 293.15
 _VERTICAL = ((2, 0), (3, 1), (6, 4), (7, 5))

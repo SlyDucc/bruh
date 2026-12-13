@@ -14,7 +14,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog, rate_to_chance
 from evolutionary_neural_networks.matter.health import measure_health
 from evolutionary_neural_networks.matter.passes.heat import heat_pass
-from evolutionary_neural_networks.matter.schema_base import LIQUID
+from evolutionary_neural_networks.matter.schema.base import LIQUID
 from evolutionary_neural_networks.matter.step import run_ticks
 from evolutionary_neural_networks.scenarios.sweep_params import SweepParams, apply_sweep_params
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells, material_id

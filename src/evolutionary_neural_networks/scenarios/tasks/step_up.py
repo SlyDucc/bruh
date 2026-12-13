@@ -17,7 +17,7 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.schema import SOLID
+from evolutionary_neural_networks.matter.schema.base import SOLID
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.grid_ops import (
     cells_from_material,

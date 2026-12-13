@@ -9,12 +9,12 @@ import numpy as np
 import pytest
 from _senses_helpers import CFG, NEAR_AHEAD, _bodies, _los_probe_scenes, _lv_sense, _lv_world, _mid
 
+from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.senses import sense_all
 
 pytestmark = pytest.mark.xdist_group("passes")
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
 @pytest.fixture(scope="module")
@@ -213,8 +213,9 @@ def test_limited_vision_aim_always_visible(chem: Chemistry, canonical_pass_jits)
 
 
 def test_senses_names_no_material(chem: Chemistry) -> None:
-    """senses.py contains no quoted catalog material name."""
-    source = (Path(__file__).resolve().parents[3] / "src/evolutionary_neural_networks/matter/senses.py").read_text()
+    """agents/senses.py contains no quoted catalog material name."""
+    repo_root = Path(__file__).resolve().parents[4]
+    source = (repo_root / "src/evolutionary_neural_networks/matter/agents/senses.py").read_text()
     for name in chem.names:
         assert f'"{name}"' not in source
         assert f"'{name}'" not in source

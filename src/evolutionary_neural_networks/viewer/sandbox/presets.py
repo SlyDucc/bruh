@@ -317,7 +317,7 @@ def build_preset_scene(
     at the shipped `DEFAULT_PASS_RATES`, no living agents, and a
     seeded rng key, so a built preset replays deterministically.
     """
-    from evolutionary_neural_networks.matter.bodies import BodyConfig
+    from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
     from evolutionary_neural_networks.matter.sandbox import Scene, empty_bodies
 
     builder = _CELL_BUILDERS.get(name)

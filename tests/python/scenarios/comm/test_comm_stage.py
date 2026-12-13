@@ -9,12 +9,12 @@ the legacy test here also checks hand-computed values from raw cells.
 Pinned API (brief section 1 as amended by mail 218):
 
 - `BodyConfig(signal_channels=0, allow_signal=True, allow_hear=True,`
-  `hearing_radius=12.0)` in `matter/bodies.py`; `Bodies.signal` has
+  `hearing_radius=12.0)` in `matter/agents/bodies.py`; `Bodies.signal` has
   shape `(A, max(1, K))` float32 and is zero-initialised by
   `matter.world.init_world`. Vocal deadband is `abs(v) > 0.2` per
   channel; sub-threshold channels store 0 and charge nothing.
-- `n_actions_for(cfg)` in `matter/actions.py` returns
-  `13 + max(0, K - 1)`; `scalar_inputs_for(cfg)` in `matter/senses.py`
+- `n_actions_for(cfg)` in `matter/agents/actions.py` returns
+  `13 + max(0, K - 1)`; `scalar_inputs_for(cfg)` in `matter/agents/senses.py`
   returns `16` when `K == 0`, else `16 + K + 2`. Ear scalars are
   `[heard_sig(K), heard_dir_fwd, heard_dir_right]` from other living
   bodies with attenuation `1 / (1 + d / R)` cut off beyond `2 * R`,
@@ -71,11 +71,11 @@ from comm_helpers import (
 from evolutionary_neural_networks.brains.genome_io import upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.actions import N_ACTIONS, n_actions_for
-from evolutionary_neural_networks.matter.bodies import BodyConfig
+from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS, n_actions_for
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.matter.agents.senses import SCALAR_INPUTS, scalar_inputs_for
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.senses import SCALAR_INPUTS, scalar_inputs_for
 from evolutionary_neural_networks.matter.world import WorldConfig
 
 

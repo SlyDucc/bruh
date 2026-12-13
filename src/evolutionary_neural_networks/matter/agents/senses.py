@@ -17,10 +17,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from ..cells import Cells
+from ..chemistry import Chemistry
 from .actions import _basis_jax
 from .bodies import Bodies, BodyConfig, occupancy_mask, signal_array
-from .cells import Cells
-from .chemistry import Chemistry
 
 SPATIAL_CELLS = 54
 SPATIAL_CHANNELS = 10
