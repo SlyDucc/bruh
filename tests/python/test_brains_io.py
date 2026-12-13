@@ -12,7 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from brains_io_helpers import _matter_cfg, _obs, _run_steps
+from brains_io_helpers import _init_genome, _matter_cfg, _obs, _run_steps
 
 from evolutionary_neural_networks.brains.growing import (
     GrowingBrain,
@@ -88,7 +88,7 @@ def test_matter_plasticity_reward_updates_w_and_ret_w() -> None:
     brain = GrowingBrain(_matter_cfg())
     obs = _obs(3, reward_delta=4.0)
     carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    genome = brain.init(jax.random.PRNGKey(1), carry, obs)
+    genome = _init_genome(brain, 1, carry, obs)
 
     def run6(carry_in):
         def step(_i, c):
@@ -108,16 +108,16 @@ def test_matter_learning_off_freezes_w_and_ret_w_but_retina_off_only_ret_w() -> 
     brain = GrowingBrain(_matter_cfg())
     obs = _obs(3, reward_delta=4.0, born=True)
     carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    genome = brain.init(jax.random.PRNGKey(1), carry, obs)
+    genome = _init_genome(brain, 1, carry, obs)
 
     c_off = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    _a, c_off = _run_steps(brain, learning_off(genome), c_off, obs, 6)
+    c_off = _run_steps(brain, learning_off(genome), c_off, obs, 6)
     w_frozen = np.clip(np.asarray(genome["w0"]), -4.0, 4.0) * np.asarray(genome["conn_mask"])
     np.testing.assert_allclose(np.asarray(c_off["w"]), w_frozen, rtol=0, atol=0)
     np.testing.assert_allclose(np.asarray(c_off["ret_w"]), np.asarray(genome["ret_w0"]), rtol=0, atol=0)
 
     c_ret = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    _a, c_ret = _run_steps(brain, retina_off(genome), c_ret, obs, 6)
+    c_ret = _run_steps(brain, retina_off(genome), c_ret, obs, 6)
     np.testing.assert_allclose(np.asarray(c_ret["ret_w"]), np.asarray(genome["ret_w0"]), rtol=0, atol=0)
     w_start = np.clip(np.asarray(genome["w0"]), -4.0, 4.0) * np.asarray(genome["conn_mask"])
     assert not np.allclose(np.asarray(c_ret["w"]), w_start)
@@ -147,7 +147,7 @@ def test_matter_without_retina_uses_raw_spatial_inputs() -> None:
     obs = _obs(3)
     carry = brain.initialize_carry(jax.random.PRNGKey(0), (556,))
     assert "ret_w" not in carry
-    genome = brain.init(jax.random.PRNGKey(1), carry, obs)
+    genome = _init_genome(brain, 1, carry, obs)
     action, _carry = jax.jit(lambda c: brain.apply(genome, c, obs))(carry)
     assert action.logits.shape == (13,)
 
@@ -157,7 +157,7 @@ def test_matter_compile_fori_loop_under_3_seconds() -> None:
     brain = GrowingBrain(matter_brain_config())  # full defaults: hidden 64, hormones 4
     obs = _obs(3)
     carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    genome = brain.init(jax.random.PRNGKey(1), carry, obs)
+    genome = _init_genome(brain, 1, carry, obs)
 
     def run10(carry_in):
         def step(_i, c):
@@ -207,28 +207,33 @@ def test_matter_import_and_step_with_agent_brains_blocked() -> None:
     assert "OK" in result.stdout
 
 
+def _fill_like(array, value: float):
+    """A filled copy of `array` built in numpy, so no eager kernel compiles per key."""
+    return jnp.asarray(np.full(np.asarray(array).shape, value, dtype=np.asarray(array).dtype))
+
+
 def _reward_sensitive_genome(brain):
     from evolutionary_neural_networks.brains.growing import _HORMONE_ZERO_KEYS
 
     carry0 = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-    genome = brain.init(jax.random.PRNGKey(1), carry0, _obs(3, reward_delta=0.0))
+    genome = _init_genome(brain, 1, carry0, _obs(3, reward_delta=0.0))
     genome = {
         **genome,
-        "hormone_emit": jnp.full_like(genome["hormone_emit"], 0.5),
-        "hormone_m_emit": jnp.full_like(genome["hormone_m_emit"], 0.8),
-        "hormone_rec_gain": jnp.full_like(genome["hormone_rec_gain"], 0.6),
-        "hormone_rec_bias": jnp.full_like(genome["hormone_rec_bias"], 0.5),
-        "hormone_rec_plast": jnp.full_like(genome["hormone_rec_plast"], 0.7),
-        "hormone_rec_eta": jnp.full_like(genome["hormone_rec_eta"], 0.3),
-        "hormone_rec_noise": jnp.full_like(genome["hormone_rec_noise"], -0.2),
-        "hormone_rec_phasic_plast": jnp.full_like(genome["hormone_rec_phasic_plast"], 0.8),
-        "hormone_rec_phasic_bias": jnp.full_like(genome["hormone_rec_phasic_bias"], 0.6),
-        "stdp_f": jnp.full_like(genome["stdp_f"], 1.5),
-        "log_noise": jnp.asarray(jnp.log(0.5), jnp.float32),
+        "hormone_emit": _fill_like(genome["hormone_emit"], 0.5),
+        "hormone_m_emit": _fill_like(genome["hormone_m_emit"], 0.8),
+        "hormone_rec_gain": _fill_like(genome["hormone_rec_gain"], 0.6),
+        "hormone_rec_bias": _fill_like(genome["hormone_rec_bias"], 0.5),
+        "hormone_rec_plast": _fill_like(genome["hormone_rec_plast"], 0.7),
+        "hormone_rec_eta": _fill_like(genome["hormone_rec_eta"], 0.3),
+        "hormone_rec_noise": _fill_like(genome["hormone_rec_noise"], -0.2),
+        "hormone_rec_phasic_plast": _fill_like(genome["hormone_rec_phasic_plast"], 0.8),
+        "hormone_rec_phasic_bias": _fill_like(genome["hormone_rec_phasic_bias"], 0.6),
+        "stdp_f": _fill_like(genome["stdp_f"], 1.5),
+        "log_noise": jnp.asarray(np.float32(np.log(0.5))),
     }
     for k in _HORMONE_ZERO_KEYS:
-        assert k in genome and float(jnp.abs(genome[k]).max()) > 0.0
-    assert float(jnp.abs(genome["stdp_f"]).max()) > 0.0
+        assert k in genome and float(np.abs(np.asarray(genome[k])).max()) > 0.0
+    assert float(np.abs(np.asarray(genome["stdp_f"])).max()) > 0.0
     g_off = learning_off(genome)
     for k in _HORMONE_ZERO_KEYS:
         if k in g_off:

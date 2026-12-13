@@ -43,7 +43,7 @@ def seed_inputs(chem: Chemistry):
         cells, spawn, _meta = build_stage3_cells(GRID, chem, seed=11 + i, side=i % 4)
         cells_list.append(cells)
         spawns.append(spawn)
-    cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list)
+    cells_batch = _numpy_stack(*cells_list)
     spawn_batch = jnp.asarray(np.concatenate(spawns, axis=0), jnp.int32).reshape(2, 1, 3)
     return keys, cells_list, spawns, cells_batch, spawn_batch
 
@@ -61,17 +61,32 @@ class _StubBrain:
         return BrainAction(logits=jnp.zeros((13,), jnp.float32)), carry
 
 
-def _legacy_build(cfg, chem, brain, cells, spawn_tuple, key, groups: int):
-    """Frozen copy of the pre-perf per-seed builder logic."""
-    base = init_world(cfg, chem, brain, key, spawn_pos=np.asarray(spawn_tuple), cells=cells)
-    agents = int(cfg.max_agents)
-    if groups == 1:
-        return jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), base)
-    key_a, key_b = jax.random.split(key)
-    carry_keys = jax.random.split(key_a, groups * agents).reshape(groups, agents, 2)
-    carries = jax.vmap(lambda kk: jax.vmap(lambda k: brain.initialize_carry(k, None))(kk))(carry_keys)
-    states = jax.tree.map(lambda x: jnp.broadcast_to(x, (groups,) + x.shape), base)
-    return states.replace(brain_carry=carries, key=jax.random.split(key_b, groups))
+def _numpy_stack(*trees):
+    """Stack same-shaped pytrees leaf-wise in numpy, then transfer each leaf to jax once."""
+    return jax.tree.map(lambda *xs: jnp.asarray(np.stack([np.asarray(x) for x in xs])), *trees)
+
+
+def _legacy_builder(cfg, chem, brain, groups: int):
+    """One jit implementing the frozen pre-perf per-seed builder for one group count.
+
+    The logic is the legacy builder verbatim (per-seed `init_world`, broadcast
+    or vmap stub carries); running it under a single jit replaces one eager
+    kernel compile per leaf and op with one compile per builder.
+    """
+
+    @jax.jit
+    def build(cells_, spawn_, key_):
+        base = init_world(cfg, chem, brain, key_, spawn_pos=spawn_, cells=cells_)
+        agents = int(cfg.max_agents)
+        if groups == 1:
+            return jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), base)
+        key_a, key_b = jax.random.split(key_)
+        carry_keys = jax.random.split(key_a, groups * agents).reshape(groups, agents, 2)
+        carries = jax.vmap(lambda kk: jax.vmap(lambda k: brain.initialize_carry(k, None))(kk))(carry_keys)
+        states = jax.tree.map(lambda x: jnp.broadcast_to(x, (groups,) + x.shape), base)
+        return states.replace(brain_carry=carries, key=jax.random.split(key_b, groups))
+
+    return build
 
 
 def _assert_same(a, b) -> None:
@@ -113,11 +128,11 @@ def test_build_batched_states_matches_sequential_reference(chem: Chemistry, grou
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
     brain = _StubBrain()
     keys, cells_list, spawns, cells_batch, spawn_batch = seed_inputs
-    legacy = [
-        _legacy_build(cfg, chem, brain, cells_list[i], tuple(map(tuple, spawns[i].tolist())), keys[i], groups)
-        for i in range(2)
-    ]
-    expected = jax.tree.map(lambda *xs: jnp.stack(xs), *legacy)
-    expected_flat = jax.tree.map(lambda x: x.reshape((2 * groups,) + x.shape[2:]), expected)
+    build_legacy = _legacy_builder(cfg, chem, brain, groups)
+    legacy = [build_legacy(cells_list[i], jnp.asarray(spawns[i], jnp.int32), keys[i]) for i in range(2)]
+    expected = _numpy_stack(*legacy)
+    expected_flat = jax.tree.map(
+        lambda x: jnp.asarray(np.asarray(x).reshape((2 * groups,) + np.asarray(x).shape[2:])), expected
+    )
     batched = build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, groups)
     _assert_same(batched, expected_flat)
