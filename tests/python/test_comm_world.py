@@ -7,19 +7,20 @@ import pytest
 from comm_helpers import (
     _FWD_XZ,
     GRID_MIN,
+    _apply_jit,
     _fruit_rgb,
     _logits,
     _make_chem,
     _make_chem_c,
     _mid,
     _min_fruit_dist,
+    _passable_jit,
+    _sense_jit,
     _StubBrain,
 )
 
-from evolutionary_neural_networks.matter.actions import apply_actions
-from evolutionary_neural_networks.matter.bodies import BodyConfig, is_passable
+from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.comm import (
     build_comm_cells,
@@ -69,14 +70,14 @@ def _check_one_rotation(chem_c, fruit, glass, fruit_rgb, cfg2, side, food_side) 
     # even with perfect placement (11 cols vs 35 cells at 16x10x16).
     assert int((fruit_cols & food_mask).sum()) == int(fruit_cols.sum()) >= 8
     assert int((fruit_cols & other_mask).sum()) == 0
-    passable = np.asarray(is_passable(cells.material, chem_c))
+    passable = np.asarray(_passable_jit(chem_c)(cells.material))
     assert all(bool(passable[tuple(pos)]) for pos in spawn)
     _wcfg, bodies = _comm_bodies(chem_c, cells, spawn, meta)
-    spatial, _scalar, _aim = sense_all(cells, bodies, chem_c, cfg2)
+    spatial, _scalar, _aim = _sense_jit(chem_c, cfg2)(cells, bodies)
     control_mat = material.copy()
     control_mat[control_mat == fruit] = _mid(chem_c, "air")
     control_cells = cells.replace(material=jnp.asarray(control_mat, jnp.uint8))
-    control_spatial, _cs, _ca = sense_all(control_cells, bodies, chem_c, cfg2)
+    control_spatial, _cs, _ca = _sense_jit(chem_c, cfg2)(control_cells, bodies)
     scout_gain = _min_fruit_dist(control_spatial[0], fruit_rgb) - _min_fruit_dist(spatial[0], fruit_rgb)
     assert scout_gain > 0.01
     assert not np.array_equal(np.asarray(spatial[0]), np.asarray(control_spatial[0]))
@@ -113,7 +114,7 @@ def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c:
 def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass) -> None:
     """Digging at any accessible glass face leaves the glass in place."""
     material = np.asarray(cells.material)
-    passable = np.asarray(is_passable(cells.material, chem_c))
+    passable = np.asarray(_passable_jit(chem_c)(cells.material))
     shape = material.shape
     listener_col = tuple(int(v) for v in spawn[1])
     found = None
@@ -142,8 +143,8 @@ def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, glass) -> None:
         grounded=jnp.ones((2,), dtype=jnp.bool_),
     )
     dig = _logits([{11: 0.9}, {}], width=14)
-    cells2, _bodies2, expected = apply_actions(
-        cells, bodies, dig, chem_c, BodyConfig(signal_channels=2), jax.random.PRNGKey(5)
+    cells2, _bodies2, expected = _apply_jit(chem_c, BodyConfig(signal_channels=2))(
+        cells, bodies, dig, jax.random.PRNGKey(5)
     )
     assert int(cells2.material[glass_cell]) == glass
     assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
@@ -159,7 +160,7 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, cfg2
     attempt is maximal and honest; y may bounce to 2 but never 3.
     """
     material = np.asarray(cells.material)
-    passable = np.asarray(is_passable(cells.material, chem_c))
+    passable = np.asarray(_passable_jit(chem_c)(cells.material))
     food_mask = np.asarray(meta["west_mask"] if int(meta["food_side"]) == 0 else meta["east_mask"])
     walk_x, walk_z = int(spawn[1][0]), int(spawn[1][2])
     shape = material.shape
@@ -195,6 +196,6 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, cfg2
     drive = _logits([{}, {1: 0.9, 3: 0.9}], width=14)
     cur_cells, cur_bodies = cells, bodies
     for _step in range(12):
-        cur_cells, cur_bodies, _exp = apply_actions(cur_cells, cur_bodies, drive, chem_c, cfg2, jax.random.PRNGKey(6))
+        cur_cells, cur_bodies, _exp = _apply_jit(chem_c, cfg2)(cur_cells, cur_bodies, drive, jax.random.PRNGKey(6))
         assert int(cur_bodies.pos[1, 1]) <= 2
     assert int(cur_bodies.pos[1, 1]) in (1, 2)
