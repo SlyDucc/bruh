@@ -30,7 +30,7 @@ from evolutionary_neural_networks.matter.scripted import (
     ReactiveForager,
     WaitNearWater,
 )
-from evolutionary_neural_networks.matter.scripted_build import DamBuilder, StepBuilder
+from evolutionary_neural_networks.matter.scripted.build import DamBuilder, StepBuilder
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.scenarios.building import build_building_cells
 from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells, material_id

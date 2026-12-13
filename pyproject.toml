@@ -44,7 +44,4 @@ select = ["E", "F", "W", "I", "B", "UP", "C901"]
 max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
-"src/evolutionary_neural_networks/brains/growing.py" = ["C901"]
-"src/evolutionary_neural_networks/matter/schema.py" = ["C901"]
-"src/evolutionary_neural_networks/matter/senses.py" = ["C901"]
 "tests/python/test_sandbox_web.py" = ["C901"]

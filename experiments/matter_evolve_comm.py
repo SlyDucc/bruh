@@ -176,7 +176,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def _setup(args: argparse.Namespace):
     """Build Stage C1 brain/evaluator/schedules and the starting population."""
     if args.mode == "listener":
-        from evolutionary_neural_networks.matter.scripted_comm import ScriptedScout  # noqa: PLC0415
+        from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout  # noqa: PLC0415
 
     brain_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14)
     init_genome = None

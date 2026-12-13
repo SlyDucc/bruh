@@ -1,12 +1,6 @@
-"""Conflict-free body actions from 13 logits (ADR 0012, slice 7).
-
-This module is layer 5. It imports layers 1 to 4 and `bodies`, and it never names a material. Cells cleared by an
-action take the first material id with the `empty` tag in the compiled chemistry.
-
-Logit layout: 0 turn, 1 move_forward, 2 move_side, 3 jump_climb, 4 aim_pitch, 5 aim_yaw, 6 signal, and 7..12 an
-interact choice over [none, eat, pick_up, place, dig, push]. The interact sub-action is the argmax of logits 7..12;
-ties go to the lowest index, so none wins ties. Actions resolve one body at a time in a drawn order, so two bodies
-cannot enter one cell, take one cell payload, or overlap.
+"""Conflict-free body actions from 13 logits (ADR 0012, slice 7); layer 5, never names a material.
+Logits: 0 turn, 1 forward, 2 side, 3 jump, 4 pitch, 5 yaw, 6 signal, 7..12 interact [none, eat, pick_up, place,
+dig, push] (argmax, ties to none). Bodies resolve one at a time in drawn order, so targets never contend.
 """
 
 from functools import cache
@@ -23,11 +17,7 @@ N_ACTIONS = 13
 
 
 def n_actions_for(cfg: BodyConfig) -> int:
-    """Return the logit width for one body config.
-
-    Legacy configs read 13 logits. Each vocal channel past the
-    first adds one logit, so two channels read 14 logits.
-    """
+    """Return the logit width for one body config (13 legacy; +1 per extra vocal channel)."""
     return N_ACTIONS + max(0, int(cfg.signal_channels) - 1)
 
 
@@ -102,7 +92,7 @@ def _free_at(
     return (
         _inside(x, y, z, cells.material.shape)
         & is_passable(_mat_at(cells, x, y, z), chem)
-        & ~_occupied_by_other(bodies, x, y, z, self_i)
+        & (~_occupied_by_other(bodies, x, y, z, self_i))
     )
 
 
@@ -173,10 +163,8 @@ def _apply_move(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig, 
     nx, ny, nz = _candidate(cells, bodies, chem, i, x, y, z, dx, dz, has_intent, logits_i[3], grounded_start)
     alive_i = bodies.alive[i]
     moved = ((nx != x) | (ny != y) | (nz != z)) & alive_i
-    eff_x = jnp.where(alive_i, nx, x)
-    eff_y = jnp.where(alive_i, ny, y)
-    eff_z = jnp.where(alive_i, nz, z)
-    new_pos = jnp.stack([eff_x, eff_y, eff_z])
+    new_pos = jnp.where(alive_i, jnp.stack([nx, ny, nz]), pos_i)
+    eff_x, eff_y, eff_z = new_pos[0], new_pos[1], new_pos[2]
     bodies = bodies.replace(
         pos=bodies.pos.at[i].set(new_pos),
         facing=bodies.facing.at[i].set(jnp.where(alive_i, facing_new, bodies.facing[i])),
@@ -210,53 +198,37 @@ def _last_filled(has_row) -> tuple[jax.Array, jax.Array]:
     return jnp.any(has_row), (has_row.shape[0] - 1) - jnp.argmax(has_row[::-1])
 
 
-def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, empty_u8):
-    """Run the chosen interact sub-action with one scatter set per field.
-
-    Choices are exclusive, so per field at most one sub-action ever writes a given cell. Payloads are gathered once,
-    scalar outcomes are selected with `where` chains in the legacy order (eat, pickup, place, dig, push), and each
-    field takes a single scatter at the target (plus one at the push destination). The dig sound keeps its legacy
-    position between the interact and signal adds, so sound accumulation order is unchanged. Bodies are still
-    resolved one at a time in the drawn order, so an earlier body still wins a contested target cell.
-    """
-    tcx, tcy, tcz = _clip3(cells, tx, ty, tz)
-    bx, by, bz = tx + ax, ty + ay, tz + az
-    bcx, bcy, bcz = _clip3(cells, bx, by, bz)
-    tmat, ttemp, tage, tburn = (
-        cells.material[tcx, tcy, tcz],
-        cells.temp[tcx, tcy, tcz],
-        cells.age[tcx, tcy, tcz],
-        cells.burn[tcx, tcy, tcz],
-    )
-    bmat = cells.material[bcx, bcy, bcz]
-    is_empty = chem.empty[tmat]
-    choice = jnp.asarray(choice)
-    has_any, slot_last = _last_filled(bodies.inv_has[i])
-    has_space, slot_first = _first_empty(bodies.inv_has[i])
-    target_free = ~_occupied_by_other(bodies, tx, ty, tz, i)
-    tcharge = cells.charge[tcx, tcy, tcz]
-    bcharge = cells.charge[bcx, bcy, bcz]
+def _interact_eat(alive_i, valid, is_empty, chem, cfg, bodies, i, choice, tmat, target_free, has_any, slot_last):
+    """Return `(eat_active, gain, tox, eat_clear, eat_inv)` for the eat choice."""
     can_cell = alive_i & valid & ~is_empty & (chem.hardness[tmat] <= cfg.eat_max_hardness) & target_free
     eat_inv = alive_i & ~can_cell & ((~valid) | is_empty) & has_any
     eat_active = (choice == _CHOICE_EAT) & (can_cell | eat_inv)
-    gain = jnp.where(
-        can_cell, chem.energy[tmat], jnp.where(eat_inv, chem.energy[bodies.inv_mat[i, slot_last]], jnp.float32(0.0))
-    )
-    tox = jnp.where(
-        can_cell, chem.toxicity[tmat], jnp.where(eat_inv, chem.toxicity[bodies.inv_mat[i, slot_last]], jnp.float32(0.0))
-    )
-    eat_clear = can_cell & (choice == _CHOICE_EAT)
-    pickup_cond = (
-        alive_i & valid & (choice == _CHOICE_PICK_UP) & has_space & ~is_empty & chem.carryable[tmat] & target_free
-    )
-    place_cond = (
-        alive_i & valid & (choice == _CHOICE_PLACE) & has_any & jnp.bool_(cfg.allow_place) & is_empty & target_free
-    )
-    dig_cond = (
-        alive_i & valid & (choice == _CHOICE_DIG) & ~is_empty & (chem.hardness[tmat] <= cfg.dig_strength) & target_free
-    )
+    inv_mat = bodies.inv_mat[i, slot_last]
+    gain = jnp.where(can_cell, chem.energy[tmat], jnp.where(eat_inv, chem.energy[inv_mat], jnp.float32(0.0)))
+    tox = jnp.where(can_cell, chem.toxicity[tmat], jnp.where(eat_inv, chem.toxicity[inv_mat], jnp.float32(0.0)))
+    return eat_active, gain, tox, can_cell & (choice == _CHOICE_EAT), eat_inv
+
+
+def _interact_pick_up(alive_i, valid, choice, has_space, is_empty, chem, tmat, target_free):
+    return alive_i & valid & (choice == _CHOICE_PICK_UP) & has_space & ~is_empty & chem.carryable[tmat] & target_free
+
+
+def _interact_place(alive_i, valid, choice, has_any, cfg, is_empty, target_free):
+    """Return where the place choice writes the top inventory item into the target."""
+    return alive_i & valid & (choice == _CHOICE_PLACE) & has_any & jnp.bool_(cfg.allow_place) & is_empty & target_free
+
+
+def _interact_dig(alive_i, valid, choice, is_empty, chem, cfg, tmat, target_free, empty_id):
+    """Return `(dig_cond, broken)` for the dig choice."""
+    dig_cond = alive_i & valid & (choice == _CHOICE_DIG) & ~is_empty & (chem.hardness[tmat] <= cfg.dig_strength)
+    dig_cond = dig_cond & target_free
     broken = jnp.where(chem.break_into[tmat] >= 0, chem.break_into[tmat], empty_id)
-    push_cond = (
+    return dig_cond, broken
+
+
+def _interact_push(alive_i, valid, choice, cells, chem, cfg, bodies, i, bx, by, bz, bmat, is_empty, tmat, target_free):
+    """Return where the push choice moves the target material one step beyond."""
+    return (
         alive_i
         & valid
         & (choice == _CHOICE_PUSH)
@@ -267,21 +239,12 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
         & ~_occupied_by_other(bodies, bx, by, bz, i)
         & (chem.mass[tmat] <= cfg.push_strength)
     )
-    zeroed = dig_cond | eat_clear | pickup_cond | push_cond
-    new_tmat = jnp.where(eat_clear, empty_u8, tmat)
-    new_tmat = jnp.where(pickup_cond, empty_u8, new_tmat)
-    new_tmat = jnp.where(place_cond, bodies.inv_mat[i, slot_last], new_tmat)
-    new_tmat = jnp.where(dig_cond, broken.astype(jnp.uint8), new_tmat)
-    new_tmat = jnp.where(push_cond, empty_u8, new_tmat)
-    new_tage = jnp.where(place_cond, bodies.inv_age[i, slot_last], jnp.where(zeroed, jnp.uint8(0), tage))
-    new_tburn = jnp.where(place_cond, bodies.inv_burn[i, slot_last], jnp.where(zeroed, jnp.uint8(0), tburn))
-    new_ttemp = jnp.where(place_cond, bodies.inv_temp[i, slot_last], ttemp)
-    new_bmat = jnp.where(push_cond, tmat, bmat)
-    new_btemp = jnp.where(push_cond, ttemp, cells.temp[bcx, bcy, bcz])
-    new_tcharge = jnp.where(zeroed | place_cond, jnp.zeros((), dtype=cells.charge.dtype), tcharge)
-    new_bcharge = jnp.where(push_cond, tcharge, bcharge)
-    new_bburn = jnp.where(push_cond, tburn, cells.burn[bcx, bcy, bcz])
-    new_bage = jnp.where(push_cond, tage, cells.age[bcx, bcy, bcz])
+
+
+def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals):
+    """Scatter target and beyond-cell fields, then add the dig sound."""
+    tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge = tvals
+    bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge = bvals
     cells = cells.replace(
         material=cells.material.at[tcx, tcy, tcz].set(new_tmat),
         temp=cells.temp.at[tcx, tcy, tcz].set(new_ttemp),
@@ -296,7 +259,12 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
         age=cells.age.at[bcx, bcy, bcz].set(new_bage),
         charge=cells.charge.at[bcx, bcy, bcz].set(new_bcharge),
     )
-    cells = _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond)
+    return _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond)
+
+
+def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last):
+    """Apply energy, health, and inventory outcomes; return `(bodies, action_cost)`."""
+    pickup_cond, place_cond, dig_cond, push_cond, eat_active, eat_inv = conds
     slot_chosen = jnp.where(pickup_cond, slot_first, slot_last)
     new_has = jnp.where(
         pickup_cond,
@@ -314,18 +282,62 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     )
     dig_cost = jnp.where(dig_cond, jnp.float32(cfg.action_cost), jnp.float32(0.0))
     push_cost = jnp.where(push_cond, jnp.float32(cfg.action_cost), jnp.float32(0.0))
-    return cells, bodies, dig_cost + push_cost
+    return bodies, dig_cost + push_cost
+
+
+def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, empty_u8):
+    """Run the chosen interact sub-action with one scatter set per field (legacy where order kept)."""
+    tcx, tcy, tcz = _clip3(cells, tx, ty, tz)
+    bx, by, bz = tx + ax, ty + ay, tz + az
+    bcx, bcy, bcz = _clip3(cells, bx, by, bz)
+    tmat, ttemp, tage, tburn = (
+        cells.material[tcx, tcy, tcz],
+        cells.temp[tcx, tcy, tcz],
+        cells.age[tcx, tcy, tcz],
+        cells.burn[tcx, tcy, tcz],
+    )
+    bmat = cells.material[bcx, bcy, bcz]
+    is_empty = chem.empty[tmat]
+    choice = jnp.asarray(choice)
+    has_any, slot_last = _last_filled(bodies.inv_has[i])
+    has_space, slot_first = _first_empty(bodies.inv_has[i])
+    target_free = ~_occupied_by_other(bodies, tx, ty, tz, i)
+    tcharge = cells.charge[tcx, tcy, tcz]
+    bcharge = cells.charge[bcx, bcy, bcz]
+    eat_active, gain, tox, eat_clear, eat_inv = _interact_eat(
+        alive_i, valid, is_empty, chem, cfg, bodies, i, choice, tmat, target_free, has_any, slot_last
+    )
+    pickup_cond = _interact_pick_up(alive_i, valid, choice, has_space, is_empty, chem, tmat, target_free)
+    place_cond = _interact_place(alive_i, valid, choice, has_any, cfg, is_empty, target_free)
+    dig_cond, broken = _interact_dig(alive_i, valid, choice, is_empty, chem, cfg, tmat, target_free, empty_id)
+    push_cond = _interact_push(
+        alive_i, valid, choice, cells, chem, cfg, bodies, i, bx, by, bz, bmat, is_empty, tmat, target_free
+    )
+    zeroed = dig_cond | eat_clear | pickup_cond | push_cond
+    new_tmat = jnp.where(eat_clear, empty_u8, tmat)
+    new_tmat = jnp.where(pickup_cond, empty_u8, new_tmat)
+    new_tmat = jnp.where(place_cond, bodies.inv_mat[i, slot_last], new_tmat)
+    new_tmat = jnp.where(dig_cond, broken.astype(jnp.uint8), new_tmat)
+    new_tmat = jnp.where(push_cond, empty_u8, new_tmat)
+    new_tage = jnp.where(place_cond, bodies.inv_age[i, slot_last], jnp.where(zeroed, jnp.uint8(0), tage))
+    new_tburn = jnp.where(place_cond, bodies.inv_burn[i, slot_last], jnp.where(zeroed, jnp.uint8(0), tburn))
+    new_ttemp = jnp.where(place_cond, bodies.inv_temp[i, slot_last], ttemp)
+    new_bmat = jnp.where(push_cond, tmat, bmat)
+    new_btemp = jnp.where(push_cond, ttemp, cells.temp[bcx, bcy, bcz])
+    new_tcharge = jnp.where(zeroed | place_cond, jnp.zeros((), dtype=cells.charge.dtype), tcharge)
+    new_bcharge = jnp.where(push_cond, tcharge, bcharge)
+    new_bburn = jnp.where(push_cond, tburn, cells.burn[bcx, bcy, bcz])
+    new_bage = jnp.where(push_cond, tage, cells.age[bcx, bcy, bcz])
+    tvals = (tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge)
+    bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge)
+    cells = _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals)
+    conds = (pickup_cond, place_cond, dig_cond, push_cond, eat_active, eat_inv)
+    bodies, cost = _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last)
+    return cells, bodies, cost
 
 
 def _apply_signal(cells, bodies, cfg, i, x, y, z, logits_i, alive_i):
-    """Emit one vocal signal for body `i`; return cells, bodies, cost.
-
-    With no vocal channels the legacy path holds: logit 6 adds sound at the body cell when the sender may signal,
-    and the stored vector stays zero. With channels present the vocal vector reads logit 6 plus the extra logits
-    past the legacy width. Each channel needs magnitude past the 0.2 deadband, a living sender, and permission to
-    signal. Live channels store their signed value, dead channels store zero, and the charge covers only the stored
-    magnitudes. Vocal calls never write the passive sound field, so movement noise stays separate from calls.
-    """
+    """Emit one vocal signal for body `i` (logit 6 legacy path, or vocal channels past the 0.2 deadband)."""
     channels = int(cfg.signal_channels)
     if channels >= 1:
         vocal = jnp.concatenate([logits_i[6:7], logits_i[13 : 13 + channels - 1]]).astype(jnp.float32)
@@ -370,25 +382,14 @@ def _step_one(idx, carry, cfg):
 
 
 def apply_actions(cells: Cells, bodies: Bodies, logits: jax.Array, chem: Chemistry, cfg: BodyConfig, key: jax.Array):
-    """Resolve all body actions in a drawn order without conflicts.
-
-    Returns `(new_cells, new_bodies, expected_step_cost)`. The loop
-    runs once per body in an order drawn from `key`, so the first
-    body to take a target cell wins and later bodies see it taken.
-    """
+    """Resolve all body actions in a drawn order without conflicts; first body to a target wins."""
     count = int(bodies.pos.shape[0])
     bodies = bodies.replace(signal=signal_array(bodies, cfg))
     order = jax.random.permutation(key, count)
     empty_id = jnp.argmax(chem.empty).astype(jnp.int32)
-    chem_arrays = (
-        chem.state,
-        chem.empty,
-        chem.hardness,
-        chem.energy,
-        chem.toxicity,
-        chem.carryable,
-        chem.break_into,
-        chem.mass,
+    chem_arrays = tuple(
+        getattr(chem, k)
+        for k in ("state", "empty", "hardness", "energy", "toxicity", "carryable", "break_into", "mass")
     )
     init = (cells, bodies, jnp.zeros((count,), dtype=jnp.float32), logits, order, empty_id, chem_arrays)
     if count == 1:

@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 175 files in 13 folders.
+This file lists 182 files in 15 folders.
 
 ## Summary
 
@@ -25,15 +25,17 @@ This file lists 175 files in 13 folders.
 | `experiments` | 15 |
 | `scripts` | 9 |
 | `src/evolutionary_neural_networks` | 1 |
-| `src/evolutionary_neural_networks/brains` | 6 |
-| `src/evolutionary_neural_networks/matter` | 16 |
+| `src/evolutionary_neural_networks/brains` | 5 |
+| `src/evolutionary_neural_networks/brains/growing` | 5 |
+| `src/evolutionary_neural_networks/matter` | 13 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/matter/sandbox` | 5 |
+| `src/evolutionary_neural_networks/matter/scripted` | 5 |
 | `src/evolutionary_neural_networks/scenarios` | 13 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
 | `src/evolutionary_neural_networks/web/matter` | 19 |
-| `tests/python` | 36 |
+| `tests/python` | 37 |
 | `tests/python/matter` | 34 |
 
 ## `experiments`
@@ -82,17 +84,26 @@ This file lists 175 files in 13 folders.
 | :--- | :--- |
 | `__init__.py` | Matter-mode brains: the growing Hebbian brain and its matter I/O. |
 | `genome_io.py` | Save and load evolved genomes as single `.npz` files (ADR 0013 replay). |
-| `growing.py` | Growing Hebbian brain in matter mode: fixed max size, active masks, CTRNN recurrence, and RigL growth. |
 | `io.py` | Matter brain I/O: `GrowingBrain` reads a `BrainObs` and returns a `BrainAction`. |
-| `mutate.py` | Matter-mode mutation and crossover hooks for `GrowingBrain` genomes. |
+| `mutate.py` | Structural mutation and crossover for `GrowingBrain` genomes, plus matter-mode hooks. |
 | `plasticity.py` | Shared plasticity constants and helpers for the matter-mode growing brain. |
+
+## `src/evolutionary_neural_networks/brains/growing`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Growing Hebbian brain package: config predicates, the brain class, and its step and synapse stages. |
+| `brain.py` | Growing Hebbian brain in matter mode: fixed max size, active masks, CTRNN recurrence, and RigL growth. |
+| `config.py` | Growing-brain config predicates, seeded hash helpers, knockouts, and genome size/mask utilities. |
+| `step.py` | Signal and recurrence stage helpers for `GrowingBrain.apply`: plain calls, no extra `jit` boundaries. |
+| `synapses.py` | Synapse setup, weight update, Oja shrinkage, and pruning stages for `GrowingBrain.apply`. |
 
 ## `src/evolutionary_neural_networks/matter`
 
 | File | Summary |
 | :--- | :--- |
 | `__init__.py` | Material world package (ADR 0012). |
-| `actions.py` | Conflict-free body actions from 13 logits (ADR 0012, slice 7). |
+| `actions.py` | Conflict-free body actions from 13 logits (ADR 0012, slice 7); layer 5, never names a material. |
 | `bodies.py` | Rigid bodies that live in the material world (ADR 0012, slice 7). |
 | `cells.py` | Cell state and grid patterns for the material world (ADR 0012, sections 1, 5, and 9). |
 | `chemistry.py` | Chemistry compiler: catalog records to JAX arrays (ADR 0012, section 2). |
@@ -101,9 +112,6 @@ This file lists 175 files in 13 folders.
 | `schema.py` | Catalog schema for the material world (ADR 0012, section 2). |
 | `schema_base.py` | Shared constants and field helpers for the catalog schema (ADR 0012). |
 | `schema_reactions.py` | Reaction and emit records for the material catalog (ADR 0012, section 2). |
-| `scripted.py` | Scripted baseline agents for the Slice 8 gates (ADR 0012, section 9). |
-| `scripted_build.py` | Scripted building agents: the dam builder and the step builder. |
-| `scripted_comm.py` | Scripted scout and listener for the communication task (brief 216 slice C). |
 | `senses.py` | Compact facing patch encoder for bodies (ADR 0012, slice 7). |
 | `step.py` | Physics step: run the configured passes in order (ADR 0012, sections 3 and 9). |
 | `world.py` | Agent step and rollout for the material world (ADR 0012, slice 7). |
@@ -131,6 +139,16 @@ This file lists 175 files in 13 folders.
 | `inspect.py` | Headless sandbox inspection: cell reports, vision masks, action decode. |
 | `ray.py` | Headless sandbox ray picking: the exact 3D DDA voxel picker. |
 | `scene.py` | Headless sandbox scenes: the bit-exact `.npz` save and load pair. |
+
+## `src/evolutionary_neural_networks/matter/scripted`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Scripted baseline agents for the material world (ADR 0012, section 9). |
+| `agents.py` | Scripted baseline agents for the Slice 8 gates (ADR 0012, section 9). |
+| `build.py` | Scripted building agents: the dam builder and the step builder. |
+| `comm.py` | Scripted scout and listener for the communication task (brief 216 slice C). |
+| `ops.py` | Observation scoring and steering primitives for scripted agents (ADR 0012, section 9). |
 
 ## `src/evolutionary_neural_networks/scenarios`
 
@@ -214,6 +232,7 @@ This file lists 175 files in 13 folders.
 | `test_ecosystem_golden.py` | Golden test for `build_ecosystem_cells` (R5, brief 412 §3, mail 413 item 1). |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
 | `test_growing_brain.py` | Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015, slice R3). |
+| `test_growing_brain_golden.py` | Golden equivalence capture for `GrowingBrain` (refactor slice R2 step 0). |
 | `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
 | `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |

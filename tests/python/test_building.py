@@ -11,7 +11,7 @@ from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
-from evolutionary_neural_networks.matter.scripted_build import DamBuilder, _breach_scores, _brick_scores
+from evolutionary_neural_networks.matter.scripted.build import DamBuilder, _breach_scores, _brick_scores
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.building import build_building_cells, dam_standing, make_building_rollout
 

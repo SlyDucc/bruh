@@ -182,26 +182,12 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
     for required in ("name", "color", "state", "density"):
         if raw.get(required) is None:
             _fail(file, label, required, "missing required field")
-    name, state_raw, tags_raw = raw["name"], raw["state"], raw.get("tags", [])
-    if not isinstance(name, str) or not name:
-        _fail(file, label, "name", f"expected a non-empty name, got {name!r}")
-    if not isinstance(state_raw, str) or state_raw not in STATE_BY_NAME:
-        _fail(file, label, "state", f"expected one of {sorted(STATE_BY_NAME)}, got {state_raw!r}")
-    if not isinstance(tags_raw, list) or any(not isinstance(t, str) for t in tags_raw):
-        _fail(file, label, "tags", f"expected a list of strings, got {tags_raw!r}")
+    name, state_raw, tags_raw = _parse_material_head(raw, file, label)
     density = _as_float(raw["density"], file, name, "density")
     if density < 0.0:
         _fail(file, name, "density", f"density must not be negative, got {density}")
-    heat_capacity = _as_float(raw.get("heat_capacity", 1000.0), file, name, "heat_capacity")
-    if heat_capacity < 0.0:
-        _fail(file, name, "heat_capacity", f"heat_capacity must not be negative, got {heat_capacity}")
-    transparency = _as_float(raw.get("transparency", 0.0), file, name, "transparency")
-    if not 0.0 <= transparency <= 1.0:
-        _fail(file, name, "transparency", f"transparency must be from 0 to 1, got {transparency}")
-    floats = {k: _as_float(raw.get(k, 0.0), file, name, k) for k in _FLOAT_FIELDS}
-    ints = {k: _as_int(raw.get(k, 0), file, name, k) for k in _INT_FIELDS}
-    _check_span(file, name, ints["span"])
-    bools = {k: _as_bool(raw.get(k, False), file, name, k) for k in _BOOL_FIELDS}
+    heat_capacity, transparency = _parse_thermal_fields(raw, file, name)
+    floats, ints, bools = _parse_chem_flags(raw, file, name)
     names = {k: _opt_name(raw, k, file, name) for k in _INTO_FIELDS}
     phases = {k: _opt_float(raw, k, file, name) for k in ("temp_high", "temp_low")}
     start_temp = _opt_float(raw, "start_temp", file, name)
@@ -229,6 +215,38 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
     for part in (floats, ints, bools, names, phases):
         data.update(part)
     return MaterialRecord(**data)
+
+
+def _parse_material_head(raw: Any, file: str, label: str) -> tuple[str, str, list]:
+    """Validate the name, state, and tags fields of one material record."""
+    name, state_raw, tags_raw = raw["name"], raw["state"], raw.get("tags", [])
+    if not isinstance(name, str) or not name:
+        _fail(file, label, "name", f"expected a non-empty name, got {name!r}")
+    if not isinstance(state_raw, str) or state_raw not in STATE_BY_NAME:
+        _fail(file, label, "state", f"expected one of {sorted(STATE_BY_NAME)}, got {state_raw!r}")
+    if not isinstance(tags_raw, list) or any(not isinstance(t, str) for t in tags_raw):
+        _fail(file, label, "tags", f"expected a list of strings, got {tags_raw!r}")
+    return name, state_raw, tags_raw
+
+
+def _parse_thermal_fields(raw: Any, file: str, name: str) -> tuple[float, float]:
+    """Parse and validate `heat_capacity` and `transparency` for one material."""
+    heat_capacity = _as_float(raw.get("heat_capacity", 1000.0), file, name, "heat_capacity")
+    if heat_capacity < 0.0:
+        _fail(file, name, "heat_capacity", f"heat_capacity must not be negative, got {heat_capacity}")
+    transparency = _as_float(raw.get("transparency", 0.0), file, name, "transparency")
+    if not 0.0 <= transparency <= 1.0:
+        _fail(file, name, "transparency", f"transparency must be from 0 to 1, got {transparency}")
+    return heat_capacity, transparency
+
+
+def _parse_chem_flags(raw: Any, file: str, name: str) -> tuple[dict, dict, dict]:
+    """Parse and validate the float, int, and bool flag fields for one material."""
+    floats = {k: _as_float(raw.get(k, 0.0), file, name, k) for k in _FLOAT_FIELDS}
+    ints = {k: _as_int(raw.get(k, 0), file, name, k) for k in _INT_FIELDS}
+    _check_span(file, name, ints["span"])
+    bools = {k: _as_bool(raw.get(k, False), file, name, k) for k in _BOOL_FIELDS}
+    return floats, ints, bools
 
 
 def _check_names(catalog: Catalog) -> None:
