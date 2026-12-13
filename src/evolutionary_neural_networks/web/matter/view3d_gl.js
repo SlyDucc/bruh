@@ -1,0 +1,53 @@
+// WebGL2 program and buffer setup for view3d: shader compile and link,
+// static cube buffers, and the dynamic instanced buffers. Pure GL calls
+// through the passed context; imported by view3d.js.
+
+export function createProgram(gl, vertSrc, fragSrc) {
+  function compile(type, src) {
+    const shader = gl.createShader(type);
+    if (!shader) return null;
+    gl.shaderSource(shader, src); gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) { gl.deleteShader(shader); return null; }
+    return shader;
+  }
+  const vs = compile(gl.VERTEX_SHADER, vertSrc);
+  const fs = compile(gl.FRAGMENT_SHADER, fragSrc);
+  let prog = null;
+  if (vs && fs) {
+    prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      prog = null;
+    }
+  }
+  if (vs) gl.deleteShader(vs);
+  if (fs) gl.deleteShader(fs);
+  return prog;
+}
+
+export function makeStaticBuffer(gl, data) {
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  return buf;
+}
+
+export function createDynamicBuffers(gl, staticBufs, bindInstances) {
+  const dyn = {};
+  for (const name of ["opaque", "translucent", "mOpaque", "mTrans", "ghost"]) {
+    const buf = gl.createBuffer(), vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    for (let loc = 0; loc < 2; loc++) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, staticBufs[loc]);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
+    }
+    bindInstances(buf);
+    dyn[name] = { buf, vao };
+  }
+  gl.bindVertexArray(null);
+  return dyn;
+}

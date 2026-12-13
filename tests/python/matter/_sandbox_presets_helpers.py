@@ -207,7 +207,7 @@ def run_plant_guard(chem, grid, seed: int, max_agents: int, step_fn) -> None:
     """
     import jax.numpy as jnp
 
-    from evolutionary_neural_networks.viewer.sandbox_presets import build_preset_scene
+    from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
 
     scene = build_preset_scene("ecosystem", grid, chem, seed=seed, max_agents=max_agents)
     material = np.asarray(scene.cells.material)

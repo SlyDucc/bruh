@@ -39,6 +39,7 @@ from evolutionary_neural_networks.matter.sandbox import (
     agent_vision_mask,
     apply_edit,
     decode_action_logits,
+    edits,
     empty_bodies,
     inspect_cell,
     load_scene,
@@ -487,7 +488,7 @@ def test_edit_workspace_uploads_once_and_preserves_sequential_bfloat16(chem: Che
         finishes.append(set(arrays))
         return original_finish(cells, arrays)
 
-    monkeypatch.setattr(sandbox, "_finish_cells", record_finish)
+    monkeypatch.setattr(edits, "_finish_cells", record_finish)
     actual = apply_edit(base, {"op": "batch", "edits": subs}, chem)
     _assert_cells_bit_equal(actual, expected)
     assert finishes == [{"temp"}]
