@@ -95,13 +95,16 @@ def _release_yielded_edit(sim, fired: list) -> None:
 
 
 @pytest.fixture(scope="module")
-def sim_warmed():
-    """One 8-cubed sim with physics and brain compiles paid in setup (mail 369 item 3).
+def sim_warmed(canonical_sandbox_sim):
+    """The session canonical sim with physics and brain compiles paid in setup.
 
     Setup spawns the random agent, steps once, and resets to seed 42, so
-    the yield test's control and yielded steps run on cached fns.
+    the yield test's control and yielded steps run on cached fns. The
+    shared sim is reset here because earlier session tests may have
+    dirtied it; the yield test resets again before measuring.
     """
-    sim = _make_sim()
+    sim = canonical_sandbox_sim
+    sim.reset_state(42)
     _spawn_random(sim)
     sim.step_once()
     sim.reset_state(42)
@@ -118,6 +121,7 @@ def test_bodies_match_control_when_edit_yields_mid_physics(sim_warmed) -> None:
     count, and bit-equality asserts are unchanged.
     """
     sim = sim_warmed
+    sim.reset_state(42)
     # build_preset_scene/_apply_scene_locked reset physics_ticks to 4 in init.
     sim.control({"action": "set", "physics_ticks": 2})
     _spawn_random(sim)
@@ -133,11 +137,16 @@ def test_bodies_match_control_when_edit_yields_mid_physics(sim_warmed) -> None:
     assert sim.status()["physics_ticks"] == 2
     _spawn_random(sim)
     fired: list = []
+    original_getter = sim._get_phys_tick_fn
     _install_physics_yield_hook(sim, fired)
     releaser = threading.Thread(target=_release_yielded_edit, args=(sim, fired), daemon=True)
-    releaser.start()
-    sim.step_once()
-    releaser.join(timeout=30)
+    try:
+        releaser.start()
+        sim.step_once()
+        releaser.join(timeout=30)
+    finally:
+        # The session sim is shared: never leak the yield hook to later tests.
+        sim._get_phys_tick_fn = original_getter
     assert fired and not releaser.is_alive()
     assert bool(np.asarray(sim._bodies.alive)[0]) and bool(np.asarray(control_bodies.alive)[0])
     _assert_fields_bit_equal(control_bodies, sim._bodies)
@@ -161,11 +170,16 @@ def _paint(sim, x: int, y: int, z: int, material: int, **extra) -> dict:
     return {"action": "edit", **extra, "edit": {"op": "paint", "x": x, "y": y, "z": z, "material": material}}
 
 
-def test_epoch_tagged_edit_rejected_after_reset_over_http() -> None:
-    """A stale-epoch edit replayed after a reset is rejected and leaves the world unchanged."""
-    sim = _make_sim()
+def test_epoch_tagged_edit_rejected_after_reset_over_http(canonical_sandbox_sim) -> None:
+    """A stale-epoch edit replayed after a reset is rejected and leaves the world unchanged.
+
+    Uses the shared session sim, reset first; the sim is never started
+    here, so serving it for one test cannot poison later tests.
+    """
+    sim = canonical_sandbox_sim
+    sim.reset_state(42)
     srv = ViewerServer(("127.0.0.1", 0), sim, page="matter_viewer.html")
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.01), daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     try:
@@ -244,9 +258,10 @@ def test_probe_gpu_status_honours_cuda_visible_devices(monkeypatch) -> None:
     assert is_gpu_free(status) is False
 
 
-def test_history_row_survives_stale_snapshot_publish() -> None:
+def test_history_row_survives_stale_snapshot_publish(canonical_sandbox_sim) -> None:
     """A step publish superseded by an edit publish still contributes its history row."""
-    sim = _make_sim()
+    sim = canonical_sandbox_sim
+    sim.reset_state(42)
     soil = _soil_id(sim)
     with sim._step_lock:
         metrics = sim._agent_step_locked()

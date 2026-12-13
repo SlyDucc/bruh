@@ -22,7 +22,13 @@ from sandbox_perf_helpers import (
 
 
 def _start_running_sim(size=SMALL):
-    """Fresh sim of `size` under HTTP, started and resumed; caller stops it via _stop_server."""
+    """Fresh sim of `size` under HTTP, started and resumed; caller stops it via _stop_server.
+
+    Fresh on purpose: `SandboxSimulation.start()` starts its loop thread
+    exactly once and `stop()` is permanent, so a started sim cannot be
+    the shared session sim (mail 380 config/lifecycle rule). Size is the
+    canonical SMALL here; only the slow twin below uses MEDIUM.
+    """
     sim = _make_sim(size, num_agents=0, max_tps=30.0)
     srv, base = _start_server(sim)
     sim.start()
@@ -34,7 +40,7 @@ def _start_running_sim(size=SMALL):
     return sim, srv, base
 
 
-def _exercise_edits_and_controls(base: str, soil: int, size=MEDIUM, edits: int = 20, actions: int = 10):
+def _exercise_edits_and_controls(base: str, soil: int, size=SMALL, edits: int = 20, actions: int = 10):
     """`edits` live edits then `actions` pause/resume controls; returns (edit_ms, control_ms)."""
     rng = random.Random(404)
     undo_before = int(_get_json(base, "/api/status")[1]["undo_depth"])
@@ -126,9 +132,9 @@ def test_control_responses_return_consistent_status_and_sync_reset() -> None:
 def test_edit_and_control_latency_while_running_cpu_small() -> None:
     """Deterministic checks only (mail 291): edits land, nothing drops, order holds.
 
-    Shrunk per mail 369: the SMALL grid with 5 edits and 4 controls (two
-    pause/resume pairs) proves landing, undo depth, and order; the MEDIUM
-    20-edit/10-control run stays in the slow twin below.
+    Shrunk per mail 369: the SMALL (canonical 8-cubed) grid with 5 edits
+    and 4 controls (two pause/resume pairs) proves landing, undo depth,
+    and order; the MEDIUM 20-edit/10-control run stays in the slow twin.
     """
     sim, srv, base = _start_running_sim(SMALL)
     try:

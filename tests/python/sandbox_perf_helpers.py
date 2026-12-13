@@ -10,11 +10,12 @@ import urllib.error
 import urllib.request
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter.bodies import Bodies
 from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_ticks
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
@@ -161,31 +162,37 @@ def _assert_bodies_equal(first: Bodies, second: Bodies) -> None:
         np.testing.assert_array_equal(_bits(first_value), _bits(second_value), err_msg=field.name)
 
 
-def _manual_reference(sim, steps: int):
-    """Cells/key/tick after `steps` zero-agent steps, computed with `run_ticks` only.
+def _manual_reference(sim, steps: int, canonical_run_tick):
+    """Cells/key/tick after `steps` steps, computed with the session `canonical_run_tick`.
 
     Mirrors the contract rng discipline: each step splits ``rng`` into 3 and
     physics consumes the third key for ``physics_ticks`` ticks from the
-    current tick, with the sim's enabled passes and rates taken from its
-    public ``status()``. Returns ``(cells, rng_key, tick)``; the caller must
-    not step the sim between capturing this reference's inputs and calling.
+    current tick. The canonical fixture captures `DEFAULT_PASSES` and
+    `DEFAULT_PASS_RATES`, so this reference is valid only when the sim runs
+    every pass at those rates (asserted from its public ``status()``).
+    Returns ``(cells, rng_key, tick)``; the caller must not step the sim
+    between capturing this reference's inputs and calling.
     """
     status = sim.status()
-    passes = tuple(p for p, on in zip(DEFAULT_PASSES, status["pass_enabled"], strict=False) if on)
-    enabled_rates = tuple(r for r, on in zip(status["pass_rates"], status["pass_enabled"], strict=False) if on)
-    rates = None if all(r == 1 for r in enabled_rates) else enabled_rates
+    assert [bool(v) for v in status["pass_enabled"]] == [True] * len(DEFAULT_PASS_RATES), (
+        "canonical reference needs every pass enabled"
+    )
+    assert tuple(int(r) for r in status["pass_rates"]) == tuple(DEFAULT_PASS_RATES), (
+        "canonical reference needs DEFAULT_PASS_RATES"
+    )
     cells, key, tick = sim._cells, sim._rng_key, int(status["tick"])
     n_ticks = int(status["physics_ticks"])
     for _ in range(steps):
         key, _, phys_key = jax.random.split(key, 3)
-        cells = run_ticks(cells, sim._chem, phys_key, tick, n_ticks, passes=passes, rates=rates)
+        for offset in range(n_ticks):
+            cells = canonical_run_tick(cells, phys_key, jnp.asarray(tick + offset, jnp.int32))
         tick += n_ticks
     return cells, key, tick
 
 
 def _start_server(sim):
     srv = ViewerServer(("127.0.0.1", 0), sim, page="matter_viewer.html")
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.01), daemon=True)
     thread.start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
