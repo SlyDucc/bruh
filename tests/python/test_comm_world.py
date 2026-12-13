@@ -29,7 +29,7 @@ from evolutionary_neural_networks.scenarios.comm import (
     _rot_facing,
     build_comm_cells,
 )
-from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_grid, _rotate_mask
+from evolutionary_neural_networks.scenarios.grid_ops import rot_point, rotate_grid, rotate_mask
 
 
 @pytest.fixture(scope="module")
@@ -105,11 +105,11 @@ def _assert_rotation_matches_side0(chem_c, food_side) -> None:
 
     Same seed and `food_side` keep the canonical (pre-rotation)
     layout identical, so the full material grid of side `k` must
-    equal the builder's own `_rotate_grid` of side 0. That single
+    equal the builder's own `rotate_grid` of side 0. That single
     equality covers the glass row, the baffle, and the shaft step
     (mail 353). Masks, spawn, and `init_facing` rotate by the same
-    quarter turns through the builder's `_rotate_mask`,
-    `_rot_point`, and `_rot_facing` helpers.
+    quarter turns through the builder's `rotate_mask`,
+    `rot_point`, and `_rot_facing` helpers.
     """
     seed = 9100 + food_side
     base_cells, base_spawn, base_meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=0, food_side=food_side)
@@ -118,16 +118,12 @@ def _assert_rotation_matches_side0(chem_c, food_side) -> None:
     for k in (1, 2, 3):
         cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=k, food_side=food_side)
         assert meta["side"] == k and meta["food_side"] == food_side
-        np.testing.assert_array_equal(np.asarray(cells.material), _rotate_grid(base_mat, k))
-        np.testing.assert_array_equal(
-            np.asarray(meta["west_mask"]), _rotate_mask(np.asarray(base_meta["west_mask"]), k)
-        )
-        np.testing.assert_array_equal(
-            np.asarray(meta["east_mask"]), _rotate_mask(np.asarray(base_meta["east_mask"]), k)
-        )
+        np.testing.assert_array_equal(np.asarray(cells.material), rotate_grid(base_mat, k))
+        np.testing.assert_array_equal(np.asarray(meta["west_mask"]), rotate_mask(np.asarray(base_meta["west_mask"]), k))
+        np.testing.assert_array_equal(np.asarray(meta["east_mask"]), rotate_mask(np.asarray(base_meta["east_mask"]), k))
         want_rows = []
         for pos in base_spawn:
-            rx, rz = _rot_point(int(pos[0]), int(pos[2]), k, n)
+            rx, rz = rot_point(int(pos[0]), int(pos[2]), k, n)
             want_rows.append([rx, int(pos[1]), rz])
         want_spawn = np.asarray(want_rows, dtype=np.int32)
         np.testing.assert_array_equal(spawn, want_spawn)

@@ -19,54 +19,15 @@ from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cel
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.grid_ops import (
+    cells_from_material,
+    rot_point,
+    rotate_grid,
+    rotate_mask,
+    validate_square_side,
+)
 
 __all__ = ["build_stage3_cells", "make_stage3_rollout", "stage3_flags"]
-
-
-def _rot_point(x: int, z: int, side: int, n: int) -> tuple[int, int]:
-    """Rotate `(x, z)` in an `n` by `n` square by `side` quarter turns."""
-    if side == 0:
-        return x, z
-    if side == 1:
-        return n - 1 - x, n - 1 - z
-    if side == 2:
-        return n - 1 - z, x
-    return z, n - 1 - x
-
-
-def _rot_xz(side: int, n: int) -> tuple[np.ndarray, np.ndarray]:
-    """Return rotated coordinates for every canonical `(x, z)` cell."""
-    xs, zs = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
-    if side == 0:
-        xp, zp = xs, zs
-    elif side == 1:
-        xp, zp = n - 1 - xs, n - 1 - zs
-    elif side == 2:
-        xp, zp = n - 1 - zs, xs
-    else:
-        xp, zp = zs, n - 1 - xs
-    return xp.astype(np.intp), zp.astype(np.intp)
-
-
-def _rotate_grid(material: np.ndarray, side: int) -> np.ndarray:
-    """Rotate an `(X, Y, Z)` material array in the `(x, z)` plane by `side`."""
-    if side == 0:
-        return material.copy()
-    xp, zp = _rot_xz(side, material.shape[0])
-    y_index = np.arange(material.shape[1])[None, :, None]
-    rotated = np.empty_like(material)
-    rotated[xp[:, None, :], y_index, zp[:, None, :]] = material
-    return rotated
-
-
-def _rotate_mask(mask: np.ndarray, side: int) -> np.ndarray:
-    """Rotate an `(X, Z)` boolean mask by `side` quarter turns."""
-    if side == 0:
-        return mask.copy()
-    xp, zp = _rot_xz(side, mask.shape[0])
-    rotated = np.zeros_like(mask)
-    rotated[xp, zp] = mask
-    return rotated
 
 
 def build_stage3_cells(
@@ -80,10 +41,7 @@ def build_stage3_cells(
     seed. The berm column jitters by one cell from `seed`. Returns
     `(cells, spawn_pos, meta)` with `y = 3` berm and terrace masks.
     """
-    if grid.size_x != grid.size_z:
-        raise ValueError(f"stage3 rotation needs a square grid, got {grid.size_x} by {grid.size_z}")
-    if grid.size_x < 12 or grid.size_y < 6:
-        raise ValueError(f"stage3 needs a grid of at least 12 by 6 by 12, got {grid}")
+    validate_square_side(grid, "stage3", 12, 6)
     rng = np.random.default_rng(int(seed))
     if side is None:
         side = int(rng.integers(0, 4))
@@ -118,17 +76,16 @@ def build_stage3_cells(
     terrace_mask = np.zeros_like(berm_mask)
     terrace_mask[berm_x + 1 : grid.size_x - 1, 1 : grid.size_z - 1] = True
     berm_coords = np.asarray([[berm_x, 3, z] for z in range(zb0, zb1 + 1)], dtype=np.int32)
-    material = _rotate_grid(material, side)
-    berm_mask = _rotate_mask(berm_mask, side)
-    terrace_mask = _rotate_mask(terrace_mask, side)
+    material = rotate_grid(material, side)
+    berm_mask = rotate_mask(berm_mask, side)
+    terrace_mask = rotate_mask(terrace_mask, side)
     n = grid.size_x
     berm_coords = np.asarray(
-        [[rx, y, rz] for x, y, z in berm_coords for rx, rz in [_rot_point(int(x), int(z), side, n)]],
+        [[rx, y, rz] for x, y, z in berm_coords for rx, rz in [rot_point(int(x), int(z), side, n)]],
         dtype=np.int32,
     )
-    spawn_rx, spawn_rz = _rot_point(spawn_x, spawn_z, side, n)
-    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-    cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+    spawn_rx, spawn_rz = rot_point(spawn_x, spawn_z, side, n)
+    cells = cells_from_material(base, chem, material)
     spawn = np.asarray([[spawn_rx, 3, spawn_rz]], dtype=np.int32)
     meta = {"berm_mask": berm_mask, "terrace_mask": terrace_mask, "side": side, "berm": berm_coords}
     return cells, spawn, meta
