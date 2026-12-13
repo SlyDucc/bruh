@@ -220,7 +220,7 @@ This file lists 163 files in 11 folders.
 | `_bodies_helpers.py` | Shared builders for the rigid-body and action test modules. |
 | `_cells_move_helpers.py` | Shared builders for the cells and move-pass test modules. |
 | `_heat_fire_helpers.py` | Shared builders for the heat and fire test modules. |
-| `_sandbox_presets_helpers.py` | Shared helpers for the sandbox presets tests: scene asserts and a canonical subset stepper. |
+| `_sandbox_presets_helpers.py` | Shared helpers for the sandbox presets tests: scene asserts. |
 | `_senses_helpers.py` | Shared builders and frozen reference helpers for the senses test modules. |
 | `test_bodies_actions.py` | Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7). |
 | `test_bodies_actions_interact.py` | Tests for body interact actions: eat, dig, push, pickup, and place. |

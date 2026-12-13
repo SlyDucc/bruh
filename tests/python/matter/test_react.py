@@ -230,8 +230,9 @@ def _assert_vmap_matches_canonical(
     axis switch), covered here beside the canonical jitted loop on
     the canonical 8-cube; phases, keys, asserts unchanged (round 3
     S1). Mail 386 item 6 (2.4 s/139 compiles): the eager vmap storms,
-    so the default jits the vmap over phases 0..2 (every traced-axis
-    branch) and the slow sibling keeps the eager vmap over 0..7.
+    so the default jits the vmap; the slow sibling keeps the eager
+    vmap over 0..7. Mail 389: the jitted vmap covers all 8 phases
+    0..7, z offset bit included; the extra lanes are cheap.
     """
     cells = _cells_with(
         chem,
@@ -251,8 +252,8 @@ def _assert_vmap_matches_canonical(
 
 
 def test_vmap_matches_eager_traced_phases(chem: Chemistry, canonical_pass_jits) -> None:
-    """Vmapped react over phases 0..2 matches canonical jit (c552a0b). Fast sibling of slow all-phases test."""
-    _assert_vmap_matches_canonical(chem, canonical_pass_jits, (0, 1, 2), jit_vmap=True)
+    """Vmapped react over phases 0..7 matches canonical jit (c552a0b). Fast sibling of slow eager all-phases test."""
+    _assert_vmap_matches_canonical(chem, canonical_pass_jits, tuple(range(8)), jit_vmap=True)
 
 
 @pytest.mark.slow

@@ -266,7 +266,7 @@ def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     """
     scenes = (
         _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"}, size=5),
-        _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 4, 1): "sand"}, size=5),
+        _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 3, 1): "sand"}, size=5),
     )
     fields = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
     batched = Cells(*[jnp.stack([getattr(scene, field) for scene in scenes]) for field in fields])

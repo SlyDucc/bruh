@@ -103,8 +103,10 @@ def test_duck_interface_jitted_deterministic() -> None:
     canonical fixture fits: `canonical_step_logit` and
     `canonical_pass_jits` compile world and pass steps, not a
     scripted `BrainObs` apply, and the kinds carry heterogeneous
-    params and carries, so each kind gets one jitted
-    init-plus-two-applies (six compiles). Every assert and seed
+    params and carries, so each kind gets one jitted apply called
+    twice (six compiles; mail 389: two applies inside one jit could
+    be merged by XLA, which would hide a nondeterministic apply).
+    Every assert and seed
     from the eager sibling is kept: seed 3, logits shape (13,),
     exact repeat determinism, and carry-shape stability
     (initial carry versus carry after one apply). Real eager
@@ -118,14 +120,14 @@ def test_duck_interface_jitted_deterministic() -> None:
         agent = cls()
         params = agent.default_params()
 
-        def run(key, o, agent=agent, params=params):
-            """Init the carry, apply twice from it, and return both rounds."""
-            carry = agent.initialize_carry(key, None)
-            first, carry2 = agent.apply(params, carry, o)
-            repeat, _again = agent.apply(params, carry, o)
-            return first, repeat, carry, carry2
+        def run(c, o, agent=agent, params=params):
+            """Apply once from the given carry."""
+            return agent.apply(params, c, o)
 
-        first, repeat, carry, carry2 = jax.jit(run)(jax.random.PRNGKey(3), obs)
+        carry = agent.initialize_carry(jax.random.PRNGKey(3), None)
+        run_jitted = jax.jit(run)
+        first, carry2 = run_jitted(carry, obs)
+        repeat, _again = run_jitted(carry, obs)
         assert first.logits.shape == (13,)
         np.testing.assert_array_equal(np.asarray(first.logits), np.asarray(repeat.logits))
         assert [x.shape for x in jax.tree.leaves(carry)] == [x.shape for x in jax.tree.leaves(carry2)]
@@ -309,7 +311,7 @@ def test_adaptive_flips_after_negative_reward_fixed_does_not() -> None:
 
 
 def test_random_agent_deterministic_for_fixed_seed() -> None:
-    """The random carry sequence repeats exactly for one seed."""
+    """The random carry sequence repeats exactly for one seed, and differs for another seed."""
     agent = RandomAgent()
     obs = _obs()
     _a1, carry_a = agent.apply({}, agent.initialize_carry(jax.random.PRNGKey(7), None), obs)
@@ -323,6 +325,12 @@ def test_random_agent_deterministic_for_fixed_seed() -> None:
         seq_b.append(np.asarray(out_b.logits))
     for left, right in zip(seq_a, seq_b, strict=True):
         np.testing.assert_array_equal(left, right)
+    _a3, carry_c = agent.apply({}, agent.initialize_carry(jax.random.PRNGKey(8), None), obs)
+    seq_c = []
+    for _step in range(3):
+        out_c, carry_c = agent.apply({}, carry_c, obs)
+        seq_c.append(np.asarray(out_c.logits))
+    assert any(not np.array_equal(left, right) for left, right in zip(seq_a, seq_c, strict=True))
 
 
 @pytest.mark.slow
