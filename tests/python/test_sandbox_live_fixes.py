@@ -101,14 +101,19 @@ def test_bodies_match_control_when_edit_yields_mid_physics() -> None:
     and one sim reused for the control run.
     """
     sim = _make_sim(physics_ticks=2)
+    # build_preset_scene/_apply_scene_locked reset physics_ticks to 4 in init.
+    sim.control({"action": "set", "physics_ticks": 2})
     _spawn_random(sim)
-    assert sim.status()["physics_ticks"] >= 2
+    assert sim.status()["physics_ticks"] == 2
     spawn_pos = np.asarray(sim._bodies.pos)[0].copy()
     sim.step_once()
     # The control run must actually act, or the comparison below would be vacuous.
     assert not np.array_equal(np.asarray(sim._bodies.pos)[0], spawn_pos)
     control_bodies, control_cells = sim._bodies, sim._cells
     sim.reset_state(42)
+    # reset_state rebuilds the preset scene, which again resets physics_ticks to 4.
+    sim.control({"action": "set", "physics_ticks": 2})
+    assert sim.status()["physics_ticks"] == 2
     _spawn_random(sim)
     fired: list = []
     _install_physics_yield_hook(sim, fired)

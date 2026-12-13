@@ -143,13 +143,19 @@ def test_liquid_sideways_spread(chem: Chemistry) -> None:
 
 
 def test_conservation_over_eight_ticks(chem: Chemistry) -> None:
-    """Eight move ticks through the step loop keep each material count exact.
+    """Eight move ticks keep each material count exact; all passes keep the shell.
 
-    The move pass alone runs here, because the other default passes
-    change materials by design (phase changes, reactions, fire).
+    The move pass alone runs for the counts, because the other
+    default passes change materials by design (phase changes,
+    reactions, fire). A second eager run with every default pass
+    restores the deleted determinism test's shell check (mail 353):
+    after 8 ticks the bedrock shell is intact.
     """
     cells = _random_cells(chem)
     before = np.bincount(np.array(cells.material).ravel(), minlength=len(chem.names))
     out = run_ticks(cells, chem, jax.random.PRNGKey(0), 0, 8, passes=(move_pass,))
     after = np.bincount(np.array(out.material).ravel(), minlength=len(chem.names))
     np.testing.assert_array_equal(after, before)
+    all_passes = run_ticks(cells, chem, jax.random.PRNGKey(0), 0, 8)
+    shell = _shell_mask(8)
+    assert np.all(np.array(all_passes.material)[shell] == _name_id(chem, "bedrock"))

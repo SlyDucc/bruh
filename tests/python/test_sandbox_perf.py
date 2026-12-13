@@ -56,12 +56,16 @@ def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
     """Mixed agents, interleaved edits, and two tick counts never recompile.
 
     Merged per mail 344 from the five 50-step tests: one warm-up, then
-    about ten measured steps total across both tick counts.
+    about ten measured steps total across both tick counts. Two
+    reactive agents keep the vmapped-brain path in sandbox_runner
+    (a kind with at least 2 agents) exercised beside six other kinds.
     """
     _reset(sim8)
     assert _compile_count(sim8) >= 0
     rng = random.Random(202)
-    _spawn(sim8, list(MIXED_KINDS), SMALL, rng)
+    kinds = ["reactive"] * 2 + [kind for kind in MIXED_KINDS if kind != "reactive"][:6]
+    assert len(kinds) == 8
+    _spawn(sim8, kinds, SMALL, rng)
     soil = _soil_id(sim8)
     sim8.control({"action": "set", "physics_ticks": 1})
     before = _warm_and_count(sim8)

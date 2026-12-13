@@ -37,6 +37,8 @@ from evolutionary_neural_networks.matter.world import (
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 CFG = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=4)
 SMALL = WorldConfig(grid=Config(4, 4, 4), max_agents=2, physics_ticks=1)
+# The kept compiled rollout (mail 353): same 4-cube grid, 2 physics ticks.
+ROLLOUT = WorldConfig(grid=Config(4, 4, 4), max_agents=2, physics_ticks=2)
 
 
 @pytest.fixture(scope="module")
@@ -109,14 +111,16 @@ def test_init_world_defaults(chem: Chemistry, brain: GrowingBrain) -> None:
 
 @pytest.fixture(scope="module")
 def compiled_rollout(chem: Chemistry, brain: GrowingBrain):
-    """Return the one shared compiled tiny rollout (2 steps on SMALL), warmed once.
+    """Return the one shared compiled tiny rollout (2 steps on ROLLOUT), warmed once.
 
     This is the single compiled world step the mail 346 allowance
     permits the default suite: the jit-matches-eager test and the
     determinism repeat share this fixture instead of compiling ad hoc.
+    ROLLOUT is the 4-cube grid with physics_ticks=2 (mail 353), so the
+    kept test is not the too-short 1-tick rollout.
     """
-    fn = jax.jit(lambda s, g: run_steps(s, g, chem, brain, SMALL, 2))
-    state = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
+    fn = jax.jit(lambda s, g: run_steps(s, g, chem, brain, ROLLOUT, 2))
+    state = init_world(ROLLOUT, chem, brain, jax.random.PRNGKey(0))
     warmed, _metrics = fn(state, _genomes(brain, 2))
     jax.block_until_ready(warmed.bodies.energy)
     return fn
@@ -129,18 +133,18 @@ def test_rollout_jit_matches_eager_loop_and_is_deterministic(
     """Jitted `run_steps` matches a test-side eager loop to float rounding.
 
     The one kept world-level jit-eager and determinism test (mail
-    344 section B, mail 346): tiny grid, 2 steps, through the shared
-    compiled_rollout fixture.
+    344 section B, mail 346): 4-cube grid with physics_ticks=2,
+    2 steps, through the shared compiled_rollout fixture.
     """
-    state = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
+    state = init_world(ROLLOUT, chem, brain, jax.random.PRNGKey(0))
     genomes = _genomes(brain, 2)
     eager_state = state
     eager_metrics = None
     for _ in range(2):
-        eager_state, eager_metrics = step_world(eager_state, genomes, chem, brain, SMALL)
+        eager_state, eager_metrics = step_world(eager_state, genomes, chem, brain, ROLLOUT)
     jit_state, jit_metrics = compiled_rollout(state, genomes)
     _assert_close_state(jit_state, eager_state)
-    assert float(jit_state.tick) == 2.0 and float(jit_state.step) == 2.0
+    assert float(jit_state.tick) == 4.0 and float(jit_state.step) == 2.0
     for name in ("energy_mean", "health_mean"):
         assert float(jit_metrics[name][-1]) == float(eager_metrics[name])
     np.testing.assert_array_equal(
@@ -200,6 +204,7 @@ def test_dead_agent_is_isolated(chem: Chemistry, brain: GrowingBrain) -> None:
         for leaf, dead_leaf in zip(jax.tree.leaves(current.brain_carry), dead_leaves, strict=True):
             np.testing.assert_array_equal(np.asarray(leaf[1]), dead_leaf)
     assert bool(jnp.all(jnp.isfinite(current.bodies.energy[0])))
+    assert bool(jnp.all(jnp.isfinite(current.bodies.health[0])))
 
 
 def _compile_seconds(fn, *args) -> tuple[float, float]:
@@ -295,16 +300,14 @@ def test_reset_bodies_persists_cells_and_tick(chem: Chemistry, brain: GrowingBra
     )
     state2 = state.replace(cells=cells, bodies=dead, tick=jnp.int32(7), step=jnp.int32(3))
     spawn = np.asarray(state.bodies.pos)
-    reset = jax.jit(lambda s, k: reset_bodies(s, CFG, chem, brain, k, spawn_pos=spawn))(state2, jax.random.PRNGKey(1))
-    eager = reset_bodies(state2, CFG, chem, brain, jax.random.PRNGKey(1), spawn_pos=spawn)
+    # Eager only (mail 353): under disable_jit the old jit half compared eager with eager.
+    reset = reset_bodies(state2, CFG, chem, brain, jax.random.PRNGKey(1), spawn_pos=spawn)
     assert chem.names[int(reset.cells.material[4, 4, 4])] == "wood"
     np.testing.assert_array_equal(np.asarray(reset.cells.material), np.asarray(cells.material))
-    np.testing.assert_array_equal(np.asarray(eager.cells.material), np.asarray(reset.cells.material))
     assert bool(np.asarray(reset.bodies.alive).all())
     assert float(reset.bodies.energy[0]) == pytest.approx(CFG.body.initial_energy)
     assert not bool(np.asarray(reset.bodies.inv_has).any())
     np.testing.assert_array_equal(np.asarray(reset.bodies.pos), spawn)
-    np.testing.assert_array_equal(np.asarray(eager.bodies.pos), spawn)
     assert int(reset.tick) == 7 and int(reset.step) == 0
 
 

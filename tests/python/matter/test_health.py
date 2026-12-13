@@ -227,35 +227,34 @@ def test_cycle_detectors_water_fire_plant(chem: Chemistry) -> None:
 
 
 def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
-    """Eager health and recovery rollouts keep their shapes and edible counts.
+    """Eager vmapped health and recovery rollouts keep shapes and edible counts.
 
-    Replaces the deleted jit-vmap twin (mail 344 section B): the
-    per-window shapes and the recovery edible asserts were unique to
-    that test, so they stay here uncompiled (mail 346). Bit-for-bit
-    repeat coverage lives in the world-level determinism test.
+    The experiments run `jit(vmap(measure_health/recovery))`, so an
+    eager `jax.vmap` over the two scenes pins the batched shapes
+    (mail 353): per-window (2, 2), counts (2, len(names)), and
+    edible_start [1, 2]. Runs uncompiled under mail 346.
     """
     scenes = (
         _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"}),
         _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 4, 1): "sand"}),
     )
-    starts = []
-    for index, cells in enumerate(scenes):
-        key = jax.random.fold_in(jax.random.PRNGKey(3), index)
-        health = measure_health(cells, chem, key, 2, 4, rates=None)
-        assert np.asarray(health.activity_per_window).shape == (2,)
-        assert np.asarray(health.edible_per_window).shape == (2,)
-        assert np.asarray(health.final_counts).shape == (len(chem.names),)
-        assert np.asarray(health.final_cells.material).shape == (6, 6, 6)
-        assert np.asarray(health.cycles.evap).shape == ()
-        activity = np.asarray(health.activity_per_window)
-        assert bool(np.all(np.isfinite(activity))) and bool(np.all(activity >= 0.0)) and bool(np.all(activity <= 1.0))
-        recovery = measure_recovery(cells, chem, key, 2, 4, rates=None)
-        starts.append(int(np.asarray(recovery.edible_start)))
-        assert int(np.asarray(recovery.edible_after_delete)) == 0
-        assert np.asarray(recovery.edible_per_window).shape == (2,)
-        assert bool(np.all(np.isfinite(np.asarray(recovery.recovery_ratio))))
-        np.testing.assert_array_equal(np.asarray(recovery.edible_final), np.asarray(recovery.edible_per_window)[-1])
-    assert starts == [1, 2]
+    fields = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
+    batched = Cells(*[jnp.stack([getattr(scene, field) for scene in scenes]) for field in fields])
+    keys = jnp.stack([jax.random.fold_in(jax.random.PRNGKey(3), index) for index in range(2)])
+    health = jax.vmap(lambda c, k: measure_health(c, chem, k, 2, 4, rates=None), in_axes=(0, 0))(batched, keys)
+    assert np.asarray(health.activity_per_window).shape == (2, 2)
+    assert np.asarray(health.edible_per_window).shape == (2, 2)
+    assert np.asarray(health.final_counts).shape == (2, len(chem.names))
+    assert np.asarray(health.final_cells.material).shape == (2, 6, 6, 6)
+    assert np.asarray(health.cycles.evap).shape == (2,)
+    activity = np.asarray(health.activity_per_window)
+    assert bool(np.all(np.isfinite(activity))) and bool(np.all(activity >= 0.0)) and bool(np.all(activity <= 1.0))
+    recovery = jax.vmap(lambda c, k: measure_recovery(c, chem, k, 2, 4, rates=None), in_axes=(0, 0))(batched, keys)
+    np.testing.assert_array_equal(np.asarray(recovery.edible_start), np.asarray([1, 2], dtype=np.int32))
+    np.testing.assert_array_equal(np.asarray(recovery.edible_after_delete), np.asarray([0, 0], dtype=np.int32))
+    assert np.asarray(recovery.edible_per_window).shape == (2, 2)
+    assert bool(np.all(np.isfinite(np.asarray(recovery.recovery_ratio))))
+    np.testing.assert_array_equal(np.asarray(recovery.edible_final), np.asarray(recovery.edible_per_window)[:, -1])
 
 
 def test_motion_safe_ignitions_and_burnouts(chem: Chemistry) -> None:

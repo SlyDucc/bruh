@@ -265,7 +265,9 @@ def _lv_sense(chem, edits, bodies=None, chem_override=None):
 
 
 _LOS_BASE: dict = {}
-_LOS_ORIGIN = (5, 6, 6)
+# Origin (4, 6, 6): the farthest sampled delta (6, -4, 0) then lands at
+# (10, 2, 6), an interior air cell, instead of the bedrock shell at x=11.
+_LOS_ORIGIN = (4, 6, 6)
 _LOS_SIZE = 12
 
 

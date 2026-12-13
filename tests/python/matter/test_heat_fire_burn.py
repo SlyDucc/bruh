@@ -211,7 +211,8 @@ def test_water_evaporation_rises_and_condenses() -> None:
     water_id, vapor_id = _id(chem, "water"), _id(chem, "vapor")
     cells = _pool_cells(chem, 8, 32.0)
     pool_count = int((np.array(cells.material) == water_id).sum())
-    run_5_ticks = jax.jit(lambda c, k, t: run_ticks(c, chem, k, t, 5, passes=(move_pass, react_pass, heat_pass)))
+    # Eager only (mail 353): under disable_jit the old jit wrapper was eager anyway.
+    run_5_ticks = lambda c, k, t: run_ticks(c, chem, k, t, 5, passes=(move_pass, react_pass, heat_pass))  # noqa: E731
     key = jax.random.PRNGKey(1)
     tick = 0
     vapor_seen = False
@@ -241,7 +242,8 @@ def test_no_evaporation_at_20_degrees() -> None:
     chem = compile_catalog(CATALOG_DIR, geo_temp=20.0, sky_temp=20.0)
     vapor_id = _id(chem, "vapor")
     cells = _pool_cells(chem, 6, 20.0)
-    run_25_ticks = jax.jit(lambda c, k, t: run_ticks(c, chem, k, t, 25, passes=(move_pass, react_pass, heat_pass)))
+    # Eager only (mail 353): behavioural test, not a jit test; drop the jit wrapper.
+    run_25_ticks = lambda c, k, t: run_ticks(c, chem, k, t, 25, passes=(move_pass, react_pass, heat_pass))  # noqa: E731
     key = jax.random.PRNGKey(0)
     for chunk in range(8):
         cells = run_25_ticks(cells, key, chunk * 25)

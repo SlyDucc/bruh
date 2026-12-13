@@ -162,7 +162,8 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry) -> None:
 
     The corner helpers round-trip at traced block offsets first.
     Eight ticks through the step loop then keep every field
-    multiset exact, and jit matches the eager result bit for bit.
+    multiset exact. Eager only (mail 353): the old jit half ran
+    under disable_jit, so it compared eager with eager.
     """
     probe = jnp.asarray(np.arange(512, dtype=np.int32).reshape(8, 8, 8))
     for phase in (0, 7):
@@ -171,13 +172,11 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry) -> None:
     cells = _distinct_field_cells(chem)
     key = jax.random.PRNGKey(5)
     eager = run_ticks(cells, chem, key, 0, 8, passes=(move_pass,))
-    jitted = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8, passes=(move_pass,)))(cells, key)
     assert np.any(np.array(eager.material) != np.array(cells.material))
     for field in ("material", "temp", "charge", "burn", "age"):
         before = np.sort(np.array(getattr(cells, field), dtype=np.float32).ravel())
         after = np.sort(np.array(getattr(eager, field), dtype=np.float32).ravel())
         np.testing.assert_array_equal(after, before)
-        np.testing.assert_array_equal(np.array(getattr(jitted, field)), np.array(getattr(eager, field)))
 
 
 def test_move_pass_matches_perf3_golden(chem: Chemistry) -> None:
@@ -199,7 +198,8 @@ def test_move_pass_matches_perf3_golden(chem: Chemistry) -> None:
         age=jnp.asarray(rng.integers(0, 9, (8, 8, 8)), jnp.uint8),
     )
     golden = np.load(Path(__file__).parent / "golden_perf3_move.npz")
-    run = jax.jit(lambda c, k, ph: move_pass(c, chem, k, ph))
+    # Eager only (mail 353): under disable_jit the old jit wrapper was eager anyway.
+    run = lambda c, k, ph: move_pass(c, chem, k, ph)  # noqa: E731
     keys = jax.random.split(jax.random.PRNGKey(123), 16)
     for t in range(16):
         cells = run(cells, keys[t], t)
