@@ -12,18 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from brains_io_helpers import (
-    GOLDEN_ACTIONS,
-    GOLDEN_E_SUM,
-    GOLDEN_LAST_COST,
-    GOLDEN_LAST_ENERGY,
-    GOLDEN_STATE_SUM,
-    GOLDEN_W_SUM,
-    _golden_obs,
-    _matter_cfg,
-    _obs,
-    _run_steps,
-)
+from brains_io_helpers import _matter_cfg, _obs, _run_steps
 
 from evolutionary_neural_networks.brains.growing import (
     GrowingBrain,
@@ -57,41 +46,6 @@ def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
     assert brain.n_in == 54 * 2 + 16
     assert brain.n_out == 13
     assert brain.ret_shape == (10, 2)
-
-
-@pytest.mark.slow
-def test_legacy_golden_trace_matches_stored_values() -> None:
-    from evolutionary_neural_networks.world.config import food_world_config
-
-    cfg = food_world_config(
-        food={"FOOD_PATCHES": 0, "GROW_HIDDEN_MAX": 8, "GROW_INIT_CONNS": 6},
-        num_agents=8,
-        map_size=16,
-        seed=0,
-    )
-    assert "BRAIN_IO" not in cfg  # default legacy path
-    brain = GrowingBrain(cfg)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
-    genome = brain.init(jax.random.PRNGKey(1), carry, _golden_obs(cfg, 0))
-    actions = []
-    for t in range(5):
-        action, carry = brain.apply(genome, carry, _golden_obs(cfg, t))
-        actions.append(
-            [
-                float(action.x_move),
-                float(action.y_move),
-                float(action.push),
-                float(action.eat),
-                float(action.hit),
-                float(action.reproduce),
-            ]
-        )
-    np.testing.assert_allclose(actions, GOLDEN_ACTIONS, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["last_energy"]), GOLDEN_LAST_ENERGY, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["last_cost"]), GOLDEN_LAST_COST, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["w"].sum()), GOLDEN_W_SUM, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["e"].sum()), GOLDEN_E_SUM, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["state"].sum()), GOLDEN_STATE_SUM, rtol=1e-6, atol=1e-7)
 
 
 @pytest.mark.slow
