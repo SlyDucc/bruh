@@ -299,8 +299,6 @@ function brainPositions(svg, shownCols, layout) {
 function drawBrainEdges(svg, edges, posOf, allNodes, accent, bad) {
   const maxW = edges.reduce((m, e) => Math.max(m, Math.abs(e.w)), 0) || 1;
   const lineColor = cssVar("--line-strong");
-  const accent = cssVar("--accent");
-  const bad = cssVar("--status-critical");
   for (const e of edges) {
     const a = posOf.get(e.from);
     const b = posOf.get(e.to);
