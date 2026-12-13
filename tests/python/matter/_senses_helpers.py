@@ -290,6 +290,7 @@ def _los_probe_scenes(chem: Chemistry, delta, blocker):
         bcoord = tuple(origin[c] + blocker[c] for c in range(3))
         rock_id = jnp.asarray(chem.names.index("rock"), dtype=jnp.uint8)
         base = base.replace(material=base.material.at[bcoord].set(rock_id))
+
     def visible(lit, patch_cell, bodies):
         cells = base.replace(light=base.light.at[lit].set(jnp.bfloat16(1.0)))
         spatial = np.asarray(sense_all(cells, bodies, chem, CFG)[0][0])

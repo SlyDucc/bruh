@@ -8,18 +8,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _bodies_helpers import (
-    DIG,
     EAT,
     NONE,
     PICK_UP,
     PLACE,
-    _assert_bodies_equal,
-    _assert_cells_equal,
     _bodies,
     _bodies_c3,
     _cells,
     _count,
-    _effects,
     _logits,
     _mat,
     _mid,

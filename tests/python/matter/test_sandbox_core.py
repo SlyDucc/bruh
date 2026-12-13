@@ -808,8 +808,7 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp
     arrays, agent_kinds, and preset survive the npz round trip
     through both a BytesIO and a file path. Stepping the original
     and the loaded scene for 2 ticks gives identical scenes,
-    tick advances by 2, step is unchanged, and bodies are
-    untouched by the physics step. Shrunk per mail 344.
+    tick advances by 2, step is unchanged, and bodies are untouched by the physics step.
     """
     assert sandbox.SCENE_FORMAT_VERSION == 1
     scene = _mixed_scene(chem)

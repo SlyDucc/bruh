@@ -7,12 +7,17 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.growing import GrowingBrain, pc_off
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.passes.support import support_pass
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.sandbox_presets import matter_brain_config
+from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 
 pytestmark = pytest.mark.uncompiled
-
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
@@ -153,44 +158,28 @@ def test_rock_plant_and_powder_never_break(chem: Chemistry) -> None:
     assert len(_coords_of(cells, chem, "rock")) == 1 and len(_coords_of(cells, chem, "plant")) == 1
 
 
+def _wood_before_after(chem: Chemistry, seed: int, grid: Config):
+    """Return wood counts before/after one support pass, plus the seeded cells."""
+    cells = build_ecosystem_cells(grid, chem, seed)
+    count = lambda c: int((np.asarray(c.material) == chem.names.index("wood")).sum())  # noqa: E731
+    return count(cells), count(_support(cells, chem)), cells
+
+
 def test_ecosystem_wood_survives_support_pass(chem: Chemistry) -> None:
-    """Seed 0 on a tiny grid: support breaks no wood (shrunk per mail 344).
-
-    The seeds 0..3 plus rollout version is the slow sibling below.
-    """
-    from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
-
-    wood_id = chem.names.index("wood")
-    cells = build_ecosystem_cells(Config(12, 10, 12), chem, 0)
-    before = int((np.asarray(cells.material) == wood_id).sum())
-    supported = _support(cells, chem)
-    after = int((np.asarray(supported.material) == wood_id).sum())
+    """Seed 0 tiny grid: support breaks no wood (shrunk, mail 344)."""
+    before, after, _cells = _wood_before_after(chem, 0, Config(12, 10, 12))
     assert after == before
 
 
 @pytest.mark.slow
 def test_ecosystem_wood_survives_support_pass_all_seeds(chem: Chemistry) -> None:
-    """Seeds 0..3 on the full grid stay wood-safe, and the fire pocket burns."""
-    from evolutionary_neural_networks.matter.step import run_ticks
-    from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
-
-    wood_id = chem.names.index("wood")
+    """Seeds 0..3 full grid stay wood-safe, and the fire pocket still burns."""
     for seed in range(4):
-        cells = build_ecosystem_cells(Config(16, 12, 16), chem, seed)
-        before = int((np.asarray(cells.material) == wood_id).sum())
-        supported = _support(cells, chem)
-        after = int((np.asarray(supported.material) == wood_id).sum())
+        before, after, _cells = _wood_before_after(chem, seed, Config(16, 12, 16))
         assert after == before, seed
-    # The fire pocket next to the wood still burns in a short rollout.
-    cells = build_ecosystem_cells(Config(16, 12, 16), chem, 0)
-    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(cells, jax.random.PRNGKey(0))
-    fire_or_ash = int(
-        (
-            (np.asarray(rolled.material) == chem.names.index("fire"))
-            | (np.asarray(rolled.material) == chem.names.index("ash"))
-        ).sum()
-    )
-    assert fire_or_ash > 0
+    seed0 = _wood_before_after(chem, 0, Config(16, 12, 16))[2]
+    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(seed0, jax.random.PRNGKey(0))
+    assert len(_coords_of(rolled, chem, "fire")) + len(_coords_of(rolled, chem, "ash")) > 0
 
 
 def _centroid_y(cells: Cells, chem: Chemistry, name: str) -> float:
@@ -269,29 +258,21 @@ def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
     slab must descend exactly 1 cell per physics tick for every
     facing. Pass rates are disabled here (one support run per tick)
     because the shipped support rate is chosen by the mail 245
-    ladder; this pins descent per support run, invariant to facing.
-    Slow tier per mail 344; the fast sibling is
-    test_wide_slab_falls_as_rigid_sequence in this file.
+    ladder; this pins descent per support run, invariant to facing (slow, mail 344).
     """
-    from evolutionary_neural_networks.brains.growing import GrowingBrain, pc_off
-    from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
-    from evolutionary_neural_networks.scenarios.sandbox_presets import matter_brain_config
-    from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
-
     placements = {(x, y, 5): "rock" for x in range(3, 9) for y in (6, 7)}
     cells = _cells(chem, placements)
     brain = GrowingBrain(matter_brain_config())
     carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
     genomes = batched_params(pc_off(brain.init(jax.random.PRNGKey(1), carry, None)), 1)
     cfg = WorldConfig(grid=Config(12, 10, 12), max_agents=1, physics_ticks=1, use_pass_rates=False)
-    step = jax.jit(lambda s, g: step_world(s, g, chem, brain, cfg))
     sequences = []
     for facing in range(4):
         state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[2, 1, 5]]), cells=cells)
         state = state.replace(bodies=state.bodies.replace(facing=jnp.asarray([facing], jnp.int32)))
         centroids = []
         for _step in range(3):
-            state, _metrics = step(state, genomes)
+            state, _metrics = step_world(state, genomes, chem, brain, cfg)
             centroids.append(_centroid_y(state.cells, chem, "rock"))
         sequences.append(centroids)
     assert sequences[0] == [5.5, 4.5, 3.5]
@@ -393,19 +374,13 @@ def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry) -> None:
     `(5, 3, 5)`, directly below its start, with both sand cells
     gone from the column.
     """
-    from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
-
     placements = {(x, y, 5): "rock" for x in range(2, 6) for y in (1, 2)}
     placements[(5, 3, 5)] = "sand"
     placements[(5, 4, 5)] = "sand"
     placements[(5, 5, 5)] = "rock"
     cells = _cells(chem, placements, size=(8, 8, 8))
     assert _mat(cells, chem, (5, 5, 5)) == "rock"
-    # Eager ticks on the tiny grid (mail 346): no compile at all. The
-    # production traced path is a scan with unroll=1 (step.py), so the
-    # old 30 s compile was the eight pass bodies plus rate conds in
-    # one tick graph, not a tick unroll in the test or in production.
-    rolled = run_ticks(cells, chem, jax.random.PRNGKey(7), 0, 12, rates=DEFAULT_PASS_RATES)
+    rolled = run_ticks(cells, chem, jax.random.PRNGKey(7), 0, 12, rates=DEFAULT_PASS_RATES)  # eager (346)
     assert _mat(rolled, chem, (5, 3, 5)) == "rock"
     assert _mat(rolled, chem, (5, 4, 5)) == "air" and _mat(rolled, chem, (5, 5, 5)) == "air"
     assert len(_coords_of(rolled, chem, "sand")) == 2
@@ -526,16 +501,15 @@ def test_falling_rock_landing_on_body_nudges_or_crushes(chem: Chemistry) -> None
     carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
     genomes = batched_params(pc_off(brain.init(jax.random.PRNGKey(1), carry, None)), 1)
     cfg = WorldConfig(grid=Config(12, 10, 12), max_agents=1, physics_ticks=1, use_pass_rates=False)
-    step = jax.jit(lambda s, g: step_world(s, g, chem, brain, cfg))
 
     def run_two_steps(placements: dict):
         """Run one body under falling rock for two world steps."""
         cells = _cells(chem, placements)
         state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[5, 1, 5]]), cells=cells)
         health_before = float(np.asarray(state.bodies.health)[0])
-        state, _metrics = step(state, genomes)
+        state, _metrics = step_world(state, genomes, chem, brain, cfg)
         mid = (np.asarray(state.bodies.pos).tolist(), _coords_of(state.cells, chem, "rock"))
-        state, _metrics = step(state, genomes)
+        state, _metrics = step_world(state, genomes, chem, brain, cfg)
         return state, health_before, mid
 
     state, health_before, mid = run_two_steps({(5, 3, 5): "rock"})

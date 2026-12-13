@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 273 files in 22 folders.
+This file lists 274 files in 22 folders.
 
 ## Summary
 
@@ -43,7 +43,7 @@ This file lists 273 files in 22 folders.
 | `src/evolutionary_neural_networks/web/replay/editor` | 7 |
 | `src/evolutionary_neural_networks/world` | 6 |
 | `tests/python` | 71 |
-| `tests/python/matter` | 30 |
+| `tests/python/matter` | 31 |
 
 ## `experiments`
 
@@ -401,6 +401,7 @@ This file lists 273 files in 22 folders.
 | `_cells_move_helpers.py` | Shared builders for the cells and move-pass test modules. |
 | `_heat_fire_helpers.py` | Shared builders for the heat and fire test modules. |
 | `_senses_helpers.py` | Shared builders and frozen reference helpers for the senses test modules. |
+| `conftest.py` | Run marked matter physics unit tests uncompiled (mail 346). |
 | `test_bodies_actions.py` | Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7). |
 | `test_bodies_actions_interact.py` | Tests for body interact actions: eat, dig, push, pickup, and place. |
 | `test_bodies_actions_race.py` | Tests for contested body actions, inventory stacks, and the perf3 golden. |
