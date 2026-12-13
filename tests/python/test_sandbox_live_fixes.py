@@ -19,6 +19,9 @@ from evolutionary_neural_networks.viewer.server import ViewerServer
 
 SMALL = (8, 8, 8)
 
+# Loopback test servers must never go through an ambient http_proxy.
+_LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 
 def _make_sim(*, num_agents: int = 0, physics_ticks: int = 4, warmup: bool = False) -> SandboxSimulation:
     """Build a small empty-preset sandbox simulation on CPU rules (no thread started)."""
@@ -91,25 +94,37 @@ def _release_yielded_edit(sim, fired: list) -> None:
 
 
 def test_bodies_match_control_when_edit_yields_mid_physics() -> None:
-    """An edit forcing a mid-physics yield must not lose the step's agent actions."""
-    control, yielded = _make_sim(), _make_sim()
-    _spawn_random(control)
-    _spawn_random(yielded)
-    assert control.status()["physics_ticks"] >= 2
-    spawn_pos = np.asarray(control._bodies.pos)[0].copy()
-    control.step_once()
+    """An edit forcing a mid-physics yield must not lose the step's agent actions.
+
+    Shrunk per mail 344: the smallest grid that still yields (8 cubed,
+    centre spawn) with the fewest physics ticks that can yield (2),
+    and one sim reused for the control run.
+    """
+    sim = _make_sim(physics_ticks=2)
+    # build_preset_scene/_apply_scene_locked reset physics_ticks to 4 in init.
+    sim.control({"action": "set", "physics_ticks": 2})
+    _spawn_random(sim)
+    assert sim.status()["physics_ticks"] == 2
+    spawn_pos = np.asarray(sim._bodies.pos)[0].copy()
+    sim.step_once()
     # The control run must actually act, or the comparison below would be vacuous.
-    assert not np.array_equal(np.asarray(control._bodies.pos)[0], spawn_pos)
+    assert not np.array_equal(np.asarray(sim._bodies.pos)[0], spawn_pos)
+    control_bodies, control_cells = sim._bodies, sim._cells
+    sim.reset_state(42)
+    # reset_state rebuilds the preset scene, which again resets physics_ticks to 4.
+    sim.control({"action": "set", "physics_ticks": 2})
+    assert sim.status()["physics_ticks"] == 2
+    _spawn_random(sim)
     fired: list = []
-    _install_physics_yield_hook(yielded, fired)
-    releaser = threading.Thread(target=_release_yielded_edit, args=(yielded, fired), daemon=True)
+    _install_physics_yield_hook(sim, fired)
+    releaser = threading.Thread(target=_release_yielded_edit, args=(sim, fired), daemon=True)
     releaser.start()
-    yielded.step_once()
+    sim.step_once()
     releaser.join(timeout=30)
     assert fired and not releaser.is_alive()
-    assert bool(np.asarray(yielded._bodies.alive)[0]) and bool(np.asarray(control._bodies.alive)[0])
-    _assert_fields_bit_equal(control._bodies, yielded._bodies)
-    _assert_fields_bit_equal(control._cells, yielded._cells)
+    assert bool(np.asarray(sim._bodies.alive)[0]) and bool(np.asarray(control_bodies.alive)[0])
+    _assert_fields_bit_equal(control_bodies, sim._bodies)
+    _assert_fields_bit_equal(control_cells, sim._cells)
 
 
 def _post_control(base: str, cmd: dict) -> tuple[int, dict]:
@@ -118,7 +133,7 @@ def _post_control(base: str, cmd: dict) -> tuple[int, dict]:
         base + "/api/control", data=json.dumps(cmd).encode(), headers={"Content-Type": "application/json"}
     )
     try:
-        with urllib.request.urlopen(req) as response:
+        with _LOOPBACK_OPENER.open(req) as response:
             return response.status, json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as error:
         return error.code, json.loads(error.read() or b"{}")

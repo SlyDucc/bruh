@@ -2,21 +2,12 @@
 
 from __future__ import annotations
 
-import argparse
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-MODULES = (
-    "evolutionary_neural_networks.viewer",
-    "evolutionary_neural_networks.viewer.matter",
-    "evolutionary_neural_networks.train",
-    "evolutionary_neural_networks.bench",
-    "evolutionary_neural_networks.bench.replay",
-    "evolutionary_neural_networks.es",
-    "evolutionary_neural_networks.dashboard",
-)
+MODULES = ("evolutionary_neural_networks.viewer.matter",)
 HEADER = (
     "---",
     "type: Reference",
@@ -65,19 +56,6 @@ def run_help(root: Path, argv: list[str]) -> str:
 def _module_help(root: Path, module: str) -> str:
     """Return the help output for one package module."""
     return run_help(root, [sys.executable, "-m", module, "--help"])
-
-
-def _world_flags_help() -> str:
-    """Return the help text for the shared world flags."""
-    from evolutionary_neural_networks.world.cli import add_world_args
-
-    def formatter(prog: str) -> argparse.HelpFormatter:
-        """Return a help formatter with the standard fixed width."""
-        return argparse.HelpFormatter(prog, width=100, max_help_position=24)
-
-    parser = argparse.ArgumentParser(prog="world flags", formatter_class=formatter)
-    add_world_args(parser)
-    return "\n".join(line.rstrip() for line in parser.format_help().splitlines()).strip("\n")
 
 
 def _tracked(root: Path, pattern: str) -> list[str]:
@@ -156,9 +134,6 @@ def render_cli_reference(root: Path) -> str:
     for module in MODULES:
         heading = f"### `{module}`"
         lines.extend(_fenced(heading, f"python -m {module} --help", _module_help(root, module)))
-    lines.extend(["## Shared world flags", ""])
-    source = "add_world_args in evolutionary_neural_networks.world.cli"
-    lines.extend(_fenced("### `world flags`", source, _world_flags_help()))
     scripts = _python_scripts(root)
     lines.extend(["## Python scripts", "", f"This section lists {len(scripts)} scripts.", ""])
     for rel, text in scripts:

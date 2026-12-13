@@ -1,4 +1,7 @@
-"""Contract tests for the generated CLI reference and package map documents."""
+"""Contract tests for the generated CLI reference and package map documents.
+
+One test lists tracked source packages with `git ls-files`, so this file needs a git checkout.
+"""
 
 import importlib.util
 import os
@@ -10,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GENERATOR_PATH = ROOT / "scripts" / "gen_project_reference.py"
 CLI_REFERENCE_PATH = ROOT / "docs" / "reference" / "cli-reference.md"
 PACKAGE_MAP_PATH = ROOT / "docs" / "reference" / "package-map.md"
-PACKAGE_ROOT = ROOT / "src" / "evolutionary_neural_networks"
+PACKAGE_PREFIX = "src/evolutionary_neural_networks"
 
 
 def _load_generator():
@@ -27,16 +30,25 @@ def test_generated_cli_reference_is_current() -> None:
     generator = _load_generator()
     rendered = generator.render_cli_reference()
     assert CLI_REFERENCE_PATH.read_bytes() == rendered.encode("utf-8")
-    for module in (
-        "evolutionary_neural_networks.viewer",
-        "evolutionary_neural_networks.viewer.matter",
-        "evolutionary_neural_networks.train",
-        "evolutionary_neural_networks.bench",
-        "evolutionary_neural_networks.bench.replay",
-        "evolutionary_neural_networks.es",
-        "evolutionary_neural_networks.dashboard",
-    ):
+    for module in ("evolutionary_neural_networks.viewer.matter",):
         assert module in rendered, module
+
+
+def _tracked_top_level_packages() -> list[str]:
+    """Return the top-level package names under the source package from tracked files."""
+    proc = subprocess.run(
+        ["git", "ls-files", "--", PACKAGE_PREFIX],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    packages = set()
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split("/")
+        if len(parts) > 3:
+            packages.add(parts[2])
+    return sorted(packages)
 
 
 def test_generated_package_map_is_current_and_complete() -> None:
@@ -44,9 +56,8 @@ def test_generated_package_map_is_current_and_complete() -> None:
     generator = _load_generator()
     rendered = generator.render_package_map()
     assert PACKAGE_MAP_PATH.read_bytes() == rendered.encode("utf-8")
-    packages = sorted(path.name for path in PACKAGE_ROOT.iterdir() if path.is_dir())
-    for name in packages:
-        assert f"src/evolutionary_neural_networks/{name}" in rendered, name
+    for name in _tracked_top_level_packages():
+        assert f"{PACKAGE_PREFIX}/{name}" in rendered, name
 
 
 def test_generator_cli_check_mode_exits_zero() -> None:

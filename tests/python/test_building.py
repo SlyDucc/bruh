@@ -13,7 +13,7 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
 from evolutionary_neural_networks.matter.scripted_build import DamBuilder, _breach_scores, _brick_scores
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
-from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
+from evolutionary_neural_networks.scenarios.building import build_building_cells, dam_standing, make_building_rollout
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(16, 10, 16)
@@ -113,12 +113,17 @@ def test_build_building_cells_deterministic_and_min_grid(chem: Chemistry) -> Non
 
 
 def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
-    """A brick-plugged breach stands; an open breach does not (noop brain)."""
-    cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=4)
+    """A brick-plugged breach stands; an open breach does not (noop brain).
+
+    The dam predicate runs on synthetic plugged/open breach cells,
+    then one tiny uncompiled rollout step checks the wiring.
+    """
+    cfg = WorldConfig(grid=SMOKE_GRID, max_agents=1, physics_ticks=1)
     brain = _NoopBrain()
     states_list = []
+    breach_mask = garden_mask = None
     for plugged in (True, False):
-        cells, spawn, meta = build_building_cells(GRID, chem, seed=9200, side=0)
+        cells, spawn, meta = build_building_cells(SMOKE_GRID, chem, seed=9200, side=0)
         material = np.array(cells.material)
         if plugged:
             brick = chem.names.index("brick")
@@ -129,10 +134,12 @@ def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
         states_list.append(state)
         breach_mask = np.asarray(meta["breach_mask"])
         garden_mask = np.asarray(meta["garden_soil_mask"])
+        assert bool(dam_standing(material, chem, breach_mask)) == plugged
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
-    rollout = make_building_rollout(chem, brain, cfg, steps=6)
+    rollout = make_building_rollout(chem, brain, cfg, steps=1)
     masks = (jnp.stack([breach_mask, breach_mask]), jnp.stack([garden_mask, garden_mask]))
-    food, _alive, placed, dam, _retained, verified = rollout(states, jnp.zeros((2, 1)), *masks)
+    with jax.disable_jit():
+        food, _alive, placed, dam, _retained, verified = rollout(states, jnp.zeros((2, 1)), *masks)
     assert [bool(v) for v in np.asarray(dam)] == [True, False]
     assert not bool(np.asarray(verified)[1])
     assert float(np.asarray(food).max()) == 0.0
@@ -186,6 +193,7 @@ def test_breach_width_and_brick_count(chem: Chemistry) -> None:
         build_building_cells(GRID, chem, seed=9300, side=0, n_bricks=0)
 
 
+@pytest.mark.slow
 def test_single_breach_plug_keeps_water_out_of_pit(chem: Chemistry) -> None:
     """One plugged width-1 breach cell stops all drainage over 500 ticks."""
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=4)

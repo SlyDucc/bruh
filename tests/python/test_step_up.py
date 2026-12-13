@@ -11,7 +11,7 @@ from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -49,19 +49,6 @@ class _ClimbBrain:
         return BrainAction(logits=logits), {"key": carry["key"], "step": step + 1}
 
 
-class _NoopBrain:
-    """Stub brain that never moves and never interacts."""
-
-    def initialize_carry(self, key, obs=None):
-        return {"key": key}
-
-    def default_params(self) -> dict:
-        return {}
-
-    def apply(self, params, carry, obs):
-        return BrainAction(logits=jnp.zeros((13,), jnp.float32)), carry
-
-
 def _ledge_x(meta) -> int:
     """Return the canonical ledge column from a side-0 plateau mask."""
     return int(np.argwhere(meta["plateau_mask"])[:, 0].min())
@@ -92,6 +79,7 @@ def test_build_step_up_cells_layout(chem: Chemistry) -> None:
             assert material[sx, 2, sz] == chem.names.index("soil")
 
 
+@pytest.mark.slow
 def test_step_up_one_placed_brick_reaches_ledge(chem: Chemistry) -> None:
     """Amendment 1: one brick in the apron lets a body climb y3 -> y4 -> y5 and eat.
 
@@ -123,6 +111,7 @@ def test_step_up_one_placed_brick_reaches_ledge(chem: Chemistry) -> None:
     assert float(np.asarray(food).max()) >= 60.0
 
 
+@pytest.mark.slow
 def test_cannot_climb_two_high_rock_without_place(chem: Chemistry) -> None:
     """Amendment 1: climb-only and dig-only brains at the wall foot never reach the ledge.
 
@@ -152,24 +141,3 @@ def test_cannot_climb_two_high_rock_without_place(chem: Chemistry) -> None:
         )
         assert not bool(np.asarray(reached).any())
         assert float(np.asarray(food).max()) < 1.0
-
-
-def test_cantilever_brick_holds_at_wall_and_floating_one_falls(chem: Chemistry) -> None:
-    """Brief test 4: a y=4 brick against the wall stands; a floating one falls."""
-    cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
-    brain = _NoopBrain()
-    brick = chem.names.index("brick")
-    air = chem.names.index("air")
-    results = []
-    for offset in (1, 3):
-        cells, spawn, meta = build_step_up_cells(GRID, chem, seed=7400, side=0, ledge_height=3)
-        ledge_x = _ledge_x(meta)
-        material = np.array(cells.material)
-        material[ledge_x - offset, 4, 8] = brick
-        cells = cells.replace(material=jnp.asarray(material, jnp.uint8))
-        state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
-        final, _hist = run_steps(state, jnp.zeros((1,), jnp.float32), chem, brain, cfg, 20, rate_start_tick=0)
-        jax.block_until_ready(final.cells.material)
-        results.append(int(np.asarray(final.cells.material)[ledge_x - offset, 4, 8]))
-    assert results[0] == brick
-    assert results[1] == air

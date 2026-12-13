@@ -1,0 +1,189 @@
+---
+type: How-To
+title: "How to run matter evolution stages"
+description: "Shows how to smoke-test, run, and read the matter evolution stages and the Gate 5 speed check."
+status: active
+tags:
+  - matter
+  - evolution
+  - stages
+  - gate-5
+generated:
+  by: human+agent
+  at: "2026-12-12T00:00:00Z"
+stale_after: "2027-06-12"
+---
+
+# How to run matter evolution stages
+
+Each stage evolves plastic `GrowingBrain` genomes in the 3D material world.
+Stage 1 teaches foraging.
+Later stages add change, tool use, building, step-up building, and communication.
+Read [How to use the physics sandbox](use-the-physics-sandbox.md) to inspect a world in a browser.
+
+## Prerequisites
+
+- Set up the venv as the `README.md` file shows.
+- Start each command from the repository root.
+- Keep `JAX_PLATFORMS=cpu` for smoke runs and tests.
+- Add one claim line to `.mailbox/CLAIMS.md` before each GPU job.
+- Cap GPU memory with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.20` or less.
+- Delete the claim line when the GPU job ends.
+
+## Smoke-test a stage on the CPU
+
+1. Run the Stage 1 smoke check:
+
+   ```bash
+   JAX_PLATFORMS=cpu .venv/bin/python experiments/matter_evolve_stage1.py --smoke --no-write
+   ```
+
+2. Read the final `stage1_pass` line.
+3. Treat smoke as a pipeline check only.
+4. Expect `stage1_pass=False` at smoke scale.
+
+The smoke check ends in under 60 seconds.
+Stage 2, Stage 3, Stage 4, Step-Up, and Comm each accept `--smoke` and `--no-write` too.
+Pass `--no-write` to print results without files.
+Omit `--no-write` to write the result files.
+
+## Run a stage
+
+1. Pick the stage file from the stage table.
+2. Run the file with a new `--out-dir` for each run.
+3. Read `summary.json` when the run ends.
+
+```bash
+JAX_PLATFORMS=cpu .venv/bin/python experiments/matter_evolve_stage1.py --out-dir experiments/results/stage1-run2
+```
+
+```bash
+XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 .venv/bin/python experiments/matter_evolve_stage1.py --out-dir experiments/results/stage1-gpu1
+```
+
+The GPU example sets only the memory cap.
+The script uses the default JAX platform.
+Add a claim line to `.mailbox/CLAIMS.md` before you start the GPU example.
+
+## Stage progression
+
+| Stage | Script | Task | Extra flags |
+| :--- | :--- | :--- | :--- |
+| Stage 1 | `experiments/matter_evolve_stage1.py` | Forage in a seeded ecosystem world | None |
+| Stage 2 | `experiments/matter_evolve_stage2.py` | Forage after a mid-episode change | `--pre-weight`, `--init-genome` |
+| Stage 3 | `experiments/matter_evolve_stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
+| Stage 4 | `experiments/matter_evolve_stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
+| Step-Up | `experiments/matter_evolve_stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
+| Comm | `experiments/matter_evolve_comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--val-seeds`, `--init-genome` |
+
+Stage 2, Stage 3, Stage 4, Step-Up, and Comm accept `--init-genome FILE`.
+Pass the `best_genome.npz` file from the prior stage.
+Slot 0 then starts from that genome.
+The script fills the rest of the population with mutated children.
+
+```bash
+.venv/bin/python experiments/matter_evolve_stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir experiments/results/stage2-run2
+```
+
+Comm accepts `--mode listener` or `--mode coev`.
+The default mode is `listener`.
+Comm defaults differ from the other stages.
+Comm uses `--steps 60`, `--trials 6`, `--physics-ticks 1`, and `--grid 16 10 16`.
+Comm writes to `experiments/results/comm-c1a-listener` in listener mode.
+Comm writes to `experiments/results/comm-c1b-coev` in coev mode.
+
+Pass `--out-dir` to choose a different folder.
+
+## Common flags
+
+All stages share the core flags.
+The table shows Stage 1 defaults.
+Stage 3 and Stage 4 change some defaults.
+Run `--help` on the stage file for the full list.
+
+| Flag | Stage 1 default | Meaning |
+| :--- | :--- | :--- |
+| `--pop` | `64` | Genomes in each generation |
+| `--agents-per-world` | `8` | Genomes that share one world per seed |
+| `--elites` | `8` | Unchanged genomes kept per generation |
+| `--mut-std` | `0.05` | Mutation noise size |
+| `--seeds` | `4` | Training seeds for each genome |
+| `--eval-seeds` | `4` | Held-out seeds for each eval |
+| `--eval-every` | `10` | Generations between evals |
+| `--steps` | `400` | Agent steps per episode |
+| `--physics-ticks` | `4` | Physics ticks per agent step |
+| `--grid X Y Z` | `32 16 32` | Grid size |
+| `--gens` | `60` | Generations to run |
+| `--seed` | `0` | Master seed |
+| `--survival-weight` | `0.05` | Weight of the survival term in fitness |
+| `--out-dir` | `experiments/results/stage1` | Result folder |
+| `--smoke` | off | Tiny CPU check in under 60 seconds |
+| `--no-write` | off | Print results and write no files |
+
+Stage 2 adds `--pre-weight` with default `0.25`.
+Stage 2 scores post-shift food plus weighted pre-shift food.
+Stage 4 adds `--inventory-size` with default `4`.
+Stage 4 adds `--breach-width` with choices `1` and `2` and default `2`.
+Stage 4 adds `--bricks` with default `4`.
+Step-Up adds `--ledge-height` with choices `2` and `3` and default `2`.
+
+Every `--grid` size must stay even and at least 4.
+
+## Read the result files
+
+Each stage writes one folder under `experiments/results/`.
+The folder holds three files.
+
+| File | Contents |
+| :--- | :--- |
+| `summary.json` | Final pass flags, eval scores, ratios, seed, and elapsed seconds |
+| `history.jsonl` | One JSON row per generation with food, fitness, and brain size stats |
+| `best_genome.npz` | The best genome of the run for `--init-genome` warm starts |
+
+Read `summary.json` first.
+The Stage 1 summary carries `stage1_pass`, `eval_food_plastic`, and `eval_food_knockout`.
+The Stage 1 summary also carries `random_food` and `ratio_vs_random`.
+Read `history.jsonl` to see progress per generation.
+Each row carries `gen`, `elapsed_s`, `food_mean`, and `food_best`.
+
+Compare `eval_food_plastic` across runs only on the same seeds and grid.
+
+## Run Gate 5 and the matter gates
+
+Gate 5 times full evolution generations.
+The speed script runs one warmup generation.
+The script then times each later generation.
+The script projects the time for `--target-gens` generations.
+
+The default target is 600 generations.
+The default bar is 20.0 minutes.
+
+```bash
+JAX_PLATFORMS=cpu .venv/bin/python experiments/matter_gate5_speed.py --smoke --no-write
+```
+
+The smoke check uses pop 16 on an `8 8 8` grid.
+The full Gate 5 check defaults to `--pop 256` and `--agents-per-world 16`.
+Gate 5 writes `experiments/results/matter_gate5.json` by default.
+Pass `--out FILE` to choose the report path.
+Pass `--no-write` to print the report and skip the file.
+
+The ADR 0012 gate scripts check world health and scripted skills.
+Run `matter_gates.py` with `--smoke` for a tiny CPU check.
+Run `matter_scripted_gates.py` with `--smoke` for a tiny CPU check.
+Both scripts accept `--out FILE` and `--no-write`.
+`matter_gates.py` writes `experiments/results/matter_gates.json` by default.
+`matter_scripted_gates.py` writes `experiments/results/matter_scripted_gates.json` by default.
+
+Pass `--full-adr` to `matter_gates.py` for 32 seeds and 10000 ticks.
+
+## Troubleshooting
+
+- **The smoke check prints `stage1_pass=False`:** Smoke scale stays too small for a pass.
+  Run a full stage to judge pass or fail.
+- **The run uses no GPU:** Check `JAX_PLATFORMS` in the shell.
+  Delete `JAX_PLATFORMS=cpu` for a GPU run.
+- **The GPU job stops for memory:** Lower values stay under the cap.
+  Lower `XLA_PYTHON_CLIENT_MEM_FRACTION` or free the card.
+- **A later stage starts from scratch:** Pass `--init-genome` with the prior `best_genome.npz` file.
+- **Grid sizes fail validation:** Choose even sizes of 4 or more for each axis.

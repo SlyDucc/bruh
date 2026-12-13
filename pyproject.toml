@@ -17,17 +17,9 @@ where = ["src"]
 [tool.setuptools.package-data]
 "evolutionary_neural_networks" = [
     "web/*.html",
-    "web/*.js",
-    "web/kinds/*.js",
-    "web/chart/*.js",
-    "web/chart/*.css",
-    "web/replay/*.js",
-    "web/replay/editor/*.js",
     "web/css/*.css",
     "web/matter/*.js",
     "web/matter/*.css",
-    "bench/maps/*.json",
-    "bench/maps/*.npz",
     "matter/catalog/*.toml",
 ]
 
@@ -35,6 +27,8 @@ where = ["src"]
 testpaths = ["tests/python"]
 markers = [
     "slow: marks tests that take over 10 seconds (skip unless --runslow is given)",
+    "compiled: world-level jit/vmap test allowed to compile (mail 346)",
+    "uncompiled: tiny-grid physics unit test run under jax.disable_jit (mail 346)",
 ]
 
 # PEP 8 with a 120-column limit (docs/adr/0002-source-layout-and-code-style.md).
@@ -56,17 +50,11 @@ max-complexity = 12
 "experiments/matter_evolve_stage3.py" = ["C901"]
 "experiments/matter_evolve_stage4.py" = ["C901"]
 "experiments/matter_evolve_stage4_stepup.py" = ["C901"]
-"src/evolutionary_neural_networks/bench/edits.py" = ["C901"]
-"src/evolutionary_neural_networks/bench/replay.py" = ["C901"]
 "src/evolutionary_neural_networks/brains/growing.py" = ["C901"]
-"src/evolutionary_neural_networks/dashboard/replays.py" = ["C901"]
-"src/evolutionary_neural_networks/es/__main__.py" = ["C901"]
 "src/evolutionary_neural_networks/matter/sandbox.py" = ["C901"]
 "src/evolutionary_neural_networks/matter/schema.py" = ["C901"]
 "src/evolutionary_neural_networks/matter/senses.py" = ["C901"]
 "src/evolutionary_neural_networks/scenarios/ecosystem.py" = ["C901"]
 "src/evolutionary_neural_networks/scenarios/genome_io.py" = ["C901"]
-"src/evolutionary_neural_networks/train/loop.py" = ["C901"]
 "src/evolutionary_neural_networks/viewer/sandbox_sim.py" = ["C901"]
-"src/evolutionary_neural_networks/world/setup.py" = ["C901"]
 "tests/python/test_sandbox_web.py" = ["C901"]

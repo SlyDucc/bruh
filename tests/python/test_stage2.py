@@ -9,7 +9,7 @@ import pytest
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs, matter_brain_config
-from evolutionary_neural_networks.es.search import mutator
+from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
@@ -113,21 +113,22 @@ def test_draw_shift_schedule_deterministic_balanced_in_range() -> None:
 def test_rollout_flips_valence_at_traced_shift(chem: Chemistry) -> None:
     """Eating fruit pays 60 before the shift and 0 after it, reversed by polarity."""
     chem_a, chem_b = stage2_chems(chem)
-    grid = Config(10, 6, 10)
+    grid = Config(7, 5, 7)
     cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
     base = initial_cells(grid, chem)
     material = np.array(base.material)
     material[1:-1, 1:3, 1:-1] = chem.names.index("soil")
     fruit = chem.names.index("fruit")
-    material[5, 3, 5] = fruit
-    material[6, 3, 5] = fruit
+    material[3, 3, 3] = fruit
+    material[4, 3, 3] = fruit
     temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
     cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
     brain = _EatStepBrain()
-    state = init_world(cfg, chem_a, brain, jax.random.PRNGKey(0), spawn_pos=np.asarray([[4, 3, 5]]), cells=cells)
+    state = init_world(cfg, chem_a, brain, jax.random.PRNGKey(0), spawn_pos=np.asarray([[2, 3, 3]]), cells=cells)
     states = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), state)
     rollout = make_stage2_rollout(chem_a, chem_b, brain, cfg, steps=4)
-    pre, post, alive = rollout(states, jnp.zeros((2, 1)), jnp.asarray([0, 1]), jnp.asarray([2, 2], jnp.int32))
+    with jax.disable_jit():
+        pre, post, alive = rollout(states, jnp.zeros((2, 1)), jnp.asarray([0, 1]), jnp.asarray([2, 2], jnp.int32))
     assert float(pre[0, 0]) == pytest.approx(60.0, abs=0.1)
     assert float(post[0, 0]) == pytest.approx(0.0, abs=0.01)
     assert float(pre[1, 0]) == pytest.approx(0.0, abs=0.01)
@@ -147,12 +148,13 @@ def test_init_population_from_genome_keeps_slot_zero_exact() -> None:
         born=jnp.zeros((), jnp.bool_),
     )
     key = jax.random.PRNGKey(3)
-    genome = brain.init(key, brain.initialize_carry(key, None), obs)
-    pop = init_population_from_genome(genome, 6, jax.random.PRNGKey(4), mutator("growing", cfg), 0.05)
+    with jax.disable_jit():
+        genome = brain.init(key, brain.initialize_carry(key, None), obs)
+        pop = init_population_from_genome(genome, 3, jax.random.PRNGKey(4), growing_mutator(cfg), 0.05)
     pop_leaves = jax.tree_util.tree_leaves_with_path(pop)
     genome_leaves = jax.tree_util.tree_leaves_with_path(genome)
     for (path, leaf), (_path2, slot_zero) in zip(pop_leaves, genome_leaves, strict=True):
-        assert leaf.shape[0] == 6
+        assert leaf.shape[0] == 3
         np.testing.assert_array_equal(np.asarray(leaf[0]), np.asarray(slot_zero))
         assert bool(jnp.all(jnp.isfinite(leaf.astype(jnp.float32))))
         name = "/".join(str(getattr(part, "key", part)) for part in path)

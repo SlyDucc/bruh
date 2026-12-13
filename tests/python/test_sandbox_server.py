@@ -39,7 +39,7 @@ import pytest
 from evolutionary_neural_networks.viewer import matter as matter_cli
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
-GRID = (12, 12, 12)
+GRID = (8, 8, 8)  # smallest grid the HTTP tests use (mail 344)
 PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
 CELL_KEYS = {
     "x",

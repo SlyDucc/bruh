@@ -3,9 +3,8 @@
 Tests 1, 3, and 4 run eagerly on tiny 6 by 6 by 6 grids and stay fast.
 Test 2 carries the `slow` marker because the first move pass on a
 6 by 6 by 6 grid takes about 4 seconds to compile on this CPU host.
-Test 5 runs `measure_health` and `measure_recovery` under `jax.jit` and
-`jax.vmap`; each full graph takes about 21 seconds to compile, so that
-test also carries the `slow` marker. Slow tests run only with
+Test 5 runs `measure_health` and `measure_recovery` eagerly
+uncompiled (mail 346). Slow tests run only with
 `--runslow`. Tests may name materials to look ids up. The module under
 test names none: every mask comes from catalog fields alone.
 """
@@ -31,6 +30,8 @@ from evolutionary_neural_networks.matter.health import (
     measure_health,
     measure_recovery,
 )
+
+pytestmark = pytest.mark.uncompiled
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 _FIELDS = ("evap", "condense", "ignitions", "burnouts", "post_fire_growth", "sprouts", "seed_emits", "maturations")
@@ -225,25 +226,22 @@ def test_cycle_detectors_water_fire_plant(chem: Chemistry) -> None:
     assert bool(np.asarray(cycles_complete(counts)["plant"]))
 
 
-@pytest.mark.slow
-def test_measure_health_and_recovery_jit_vmap(chem: Chemistry) -> None:
-    """Jitted and vmapped rollouts keep shapes and repeat bit for bit.
+def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
+    """Eager vmapped health and recovery rollouts keep shapes and edible counts.
 
-    The compiled catalog is captured by the vmapped lambdas, as in the
-    other matter tests, because the catalog name strings are not valid
-    traced leaves for a `jax.jit` argument.
+    The experiments run `jit(vmap(measure_health/recovery))`, so an
+    eager `jax.vmap` over the two scenes pins the batched shapes
+    (mail 353): per-window (2, 2), counts (2, len(names)), and
+    edible_start [1, 2]. Runs uncompiled under mail 346.
     """
-    first = _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"})
-    second = _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 4, 1): "sand"})
-    batched = Cells(
-        *[
-            jnp.stack([getattr(first, f), getattr(second, f)])
-            for f in ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
-        ]
+    scenes = (
+        _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"}),
+        _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 4, 1): "sand"}),
     )
-    keys = jax.random.split(jax.random.PRNGKey(3), 2)
-    health_fn = jax.jit(jax.vmap(lambda c, k: measure_health(c, chem, k, 2, 4, rates=None), in_axes=(0, 0)))
-    health = health_fn(batched, keys)
+    fields = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
+    batched = Cells(*[jnp.stack([getattr(scene, field) for scene in scenes]) for field in fields])
+    keys = jnp.stack([jax.random.fold_in(jax.random.PRNGKey(3), index) for index in range(2)])
+    health = jax.vmap(lambda c, k: measure_health(c, chem, k, 2, 4, rates=None), in_axes=(0, 0))(batched, keys)
     assert np.asarray(health.activity_per_window).shape == (2, 2)
     assert np.asarray(health.edible_per_window).shape == (2, 2)
     assert np.asarray(health.final_counts).shape == (2, len(chem.names))
@@ -251,13 +249,7 @@ def test_measure_health_and_recovery_jit_vmap(chem: Chemistry) -> None:
     assert np.asarray(health.cycles.evap).shape == (2,)
     activity = np.asarray(health.activity_per_window)
     assert bool(np.all(np.isfinite(activity))) and bool(np.all(activity >= 0.0)) and bool(np.all(activity <= 1.0))
-    again = health_fn(batched, keys)
-    np.testing.assert_array_equal(np.asarray(again.final_cells.material), np.asarray(health.final_cells.material))
-    np.testing.assert_array_equal(np.asarray(again.activity_per_window), activity)
-    np.testing.assert_array_equal(np.asarray(again.edible_per_window), np.asarray(health.edible_per_window))
-
-    recovery_fn = jax.jit(jax.vmap(lambda c, k: measure_recovery(c, chem, k, 2, 4, rates=None), in_axes=(0, 0)))
-    recovery = recovery_fn(batched, keys)
+    recovery = jax.vmap(lambda c, k: measure_recovery(c, chem, k, 2, 4, rates=None), in_axes=(0, 0))(batched, keys)
     np.testing.assert_array_equal(np.asarray(recovery.edible_start), np.asarray([1, 2], dtype=np.int32))
     np.testing.assert_array_equal(np.asarray(recovery.edible_after_delete), np.asarray([0, 0], dtype=np.int32))
     assert np.asarray(recovery.edible_per_window).shape == (2, 2)

@@ -28,7 +28,7 @@ The pack script puts the committed code in one file. The box does not need acces
 1. Pack the code. To continue a run on the box, add its run folder:
 
    ```bash
-   scripts/pack_remote.sh runs/es-grow-recruit-v1-dense-s0
+   scripts/pack_remote.sh experiments/results/stage1-run1
    ```
 
 2. On vast.ai, rent a box with an image that has CUDA 12, for example the PyTorch or CUDA template.
@@ -53,7 +53,7 @@ The pack script puts the committed code in one file. The box does not need acces
 
    ```bash
    tmux new -s run
-   .venv/bin/python -m evolutionary_neural_networks.es --brain growing --benchmark recruit-v1 --out runs/<name>
+   .venv/bin/python experiments/matter_evolve_stage1.py --out-dir runs/<name>
    ```
 
    To leave the run, push Ctrl+B, then D. To go back to it, run `tmux attach -t run`.
@@ -65,12 +65,6 @@ The pack script puts the committed code in one file. The box does not need acces
 
 9. Destroy the box on the vast.ai **Instances** page. A stopped box continues to cost money for its disk.
 
-To see the experiment dashboard of the box in your browser, forward its port, then open http://localhost:8090:
-
-```bash
-ssh -p <port> -L 8090:localhost:8090 root@<address>
-```
-
 ## Run a batch with one command
 
 `scripts/vast_batch.sh` does all the steps for a batch of runs, and destroys the box at the end.
@@ -79,8 +73,8 @@ ssh -p <port> -L 8090:localhost:8090 root@<address>
 2. Write a batch file with one command for each line. Each command runs in `~/repo` on the box, at the same time as the other commands. Write the outputs under `runs/`:
 
    ```text
-   .venv/bin/python -m evolutionary_neural_networks.es --benchmark patch-v3 --seed 0 --out runs/<name>-s0
-   .venv/bin/python -m evolutionary_neural_networks.es --benchmark patch-v3 --seed 1 --out runs/<name>-s1
+   .venv/bin/python experiments/matter_evolve_stage1.py --seed 0 --out-dir runs/<name>-s0
+   .venv/bin/python experiments/matter_evolve_stage1.py --seed 1 --out-dir runs/<name>-s1
    ```
 
 3. Check the price and the budget without renting a box:
@@ -109,5 +103,5 @@ To add a file or a folder to the upload, for example a run folder to score, use 
 ## Troubleshooting
 
 - **The setup shows only `CpuDevice`:** the NVIDIA driver of the box is too old for CUDA 12. Rent a box with a newer driver.
-- **The setup cannot clone JaxLife:** the box has no internet access to `github.com`. Rent a different box.
+- **The setup cannot reach the internet:** the box cannot install `uv` or the Python packages. Rent a different box.
 - **The pack script shows a warning about uncommitted changes:** commit the changes and pack again.

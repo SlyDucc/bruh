@@ -23,7 +23,7 @@ from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_grid, _rotate_mask
 
-__all__ = ["build_building_cells", "make_building_rollout"]
+__all__ = ["build_building_cells", "dam_standing", "make_building_rollout"]
 
 
 def _layout(grid: Config, rng: np.random.Generator, n_bricks: int = 4) -> dict:
@@ -144,6 +144,12 @@ def build_building_cells(
     return cells, spawn, meta
 
 
+def dam_standing(material, chem: Chemistry, breach_mask):
+    """Return whether any breach cell at `y = 3` holds a solid material."""
+    solid_mat = chem.state == SOLID
+    return jnp.any(breach_mask & solid_mat[material[:, 3, :]])
+
+
 def make_building_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
     """Return one jitted rollout verifying the dam chain per world.
 
@@ -159,15 +165,11 @@ def make_building_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
     steps = int(steps)
     brick_id = material_id(chem, "brick")
     water_id = material_id(chem, "water")
-    solid_mat = chem.state == SOLID
     threshold = jnp.asarray(min(150, max(steps - 1, 0)), jnp.int32)
 
     def one_world(state, genomes, breach_mask, garden_mask):
         def breach_bricks(material):
             return ((material[:, 3, :] == brick_id) & breach_mask).sum()
-
-        def dam_of(material):
-            return jnp.any(breach_mask & solid_mat[material[:, 3, :]])
 
         false = jnp.zeros((), jnp.bool_)
 
@@ -178,7 +180,7 @@ def make_building_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
             bricks_now = breach_bricks(next_state.cells.material)
             inv_now = next_state.bodies.inv_has[0].sum()
             placed_new = placed | ((inv_now < prev_inv) & (bricks_now > prev_bricks))
-            dam_now = jnp.any(breach_mask & solid_mat[row])
+            dam_now = dam_standing(next_state.cells.material, chem, breach_mask)
             wet = jnp.any(garden_mask & (row == water_id))
             retained_new = retained | ((offset >= threshold) & dam_now & wet)
             new_carry = (
@@ -206,7 +208,7 @@ def make_building_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
         (final, food, alive, placed, retained, _b, _i), _ = jax.lax.scan(
             scan_body, init_carry, jnp.arange(steps, dtype=jnp.int32), unroll=1
         )
-        dam = dam_of(final.cells.material)
+        dam = dam_standing(final.cells.material, chem, breach_mask)
         water_retained = retained & dam
         return food, alive, placed, dam, water_retained, dam & water_retained
 

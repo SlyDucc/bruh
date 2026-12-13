@@ -98,10 +98,9 @@ _JIT_CACHE: dict = {}
 def _run(cells, bodies, logits, chem, seed=0):
     """Run one action step through a cached jitted wrapper.
 
-    Eager loop dispatch recompiles the loop body on every call, so
-    repeated steps go through `jax.jit`, which compiles once per
-    body count and grid shape. One eager call in the equality test
-    covers the eager path.
+    Tests marked uncompiled (matter/conftest.py, mail 346) run the
+    wrapper eagerly under `jax.disable_jit()`; slow tests compile it
+    once per body count and grid shape.
     """
     key = (id(chem), int(bodies.pos.shape[0]), cells.material.shape)
     wrapper = _JIT_CACHE.get(key)

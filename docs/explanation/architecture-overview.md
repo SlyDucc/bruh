@@ -1,7 +1,7 @@
 ---
 type: Explanation
 title: "Architecture overview"
-description: "Describes the 3D material world system map, data flow, import layers, and the legacy JaxLife 2D stack."
+description: "Describes the 3D material world system map, data flow, and import layers."
 status: active
 tags:
   - architecture
@@ -15,8 +15,7 @@ stale_after: "2027-06-12"
 
 This document maps the current system.
 The 3D material world holds the center.
-Legacy JaxLife parts stay for comparison runs.
-One brain type serves both worlds in matter mode.
+One brain type serves the material world in matter mode.
 
 ```text
 catalog TOML -> Chemistry -> cells -> passes -> senses -> brain
@@ -24,7 +23,7 @@ catalog TOML -> Chemistry -> cells -> passes -> senses -> brain
      |                                                    v
 evolution <- fitness <- bodies <- actions <- logits <- growing brain
      |
-     +--> viewer and dashboard pages in web/
+     +--> viewer pages in web/
 ```
 
 ## System map
@@ -32,12 +31,10 @@ evolution <- fitness <- bodies <- actions <- logits <- growing brain
 | Part | Folder | Responsibility |
 | :--- | :--- | :--- |
 | Material world | `src/evolutionary_neural_networks/matter/` | Cells, catalog, passes, bodies, senses, and actions |
-| Brains | `src/evolutionary_neural_networks/brains/` | `GrowingBrain`, baselines, and the matter brain interface |
+| Brains | `src/evolutionary_neural_networks/brains/` | `GrowingBrain`, plasticity, mutation, and the matter brain interface |
 | Scenarios | `src/evolutionary_neural_networks/scenarios/` | Seeded ecosystems, stage tasks, and population steps |
-| Evolution search | `src/evolutionary_neural_networks/es/` | Direct selection for legacy arenas |
 | Matter viewer | `src/evolutionary_neural_networks/viewer/` | Material world and sandbox HTTP servers |
-| Dashboard | `src/evolutionary_neural_networks/dashboard/` | Experiment editor, run control, and replay jobs |
-| Web frontend | `src/evolutionary_neural_networks/web/` | Dashboard pages, viewer pages, and CSS and JavaScript |
+| Web frontend | `src/evolutionary_neural_networks/web/` | Viewer page, and CSS and JavaScript |
 
 Code groups by use, next to the code that uses it.
 [ADR 0009](../adr/0009-group-code-by-use.md) records the layout rule.
@@ -72,7 +69,7 @@ Evolution closes the outer loop.
 Scripts score genomes over rolled-out lives.
 Fitness keeps elite genomes unchanged.
 Mutation builds children for free slots.
-Crossover mixes structure-aware genomes in legacy search.
+Crossover mixes structure-aware genomes.
 New genomes enter the next generation.
 
 Scenario scripts hold stage tasks and fitness rules.
@@ -83,11 +80,6 @@ Browsers sit outside the step loop.
 `viewer/` servers encode snapshots to JSON.
 `web/` pages render snapshots and send edits.
 Sandbox edits return through `matter/sandbox.py` pure functions.
-The dashboard starts experiment processes.
-
-The dashboard never imports JAX in its server.
-
-Run pages read result files from disk.
 
 ## Import layers
 
@@ -115,41 +107,9 @@ The full graph holds no import cycle.
 The `brains/` package counts as layer 5.
 Layer 6 `world.py` may import `brains/io.py`.
 Matter mode reads `BrainObs` and writes logits.
-Matter mode imports no `vendor/jaxlife` code.
-
-`GrowingBrain` imports JaxLife conversion lazily.
-The lazy import stays inside the legacy path only.
 
 Pass code names no material.
 World construction finds materials by name.
-
-## Legacy stack
-
-Legacy parts run the 2D JaxLife world.
-The upstream simulator lives in `vendor/jaxlife`.
-That folder holds a local checkout outside version control.
-Local fixes live as patches in `patches/`.
-Four patches cover tree mapping, reproduction, metrics, wrapped view, and arena speed.
-New work centers on the material world.
-
-Legacy entry points stay for old results and replays.
-
-| Part | Folder | Responsibility |
-| :--- | :--- | :--- |
-| World setup | `src/evolutionary_neural_networks/world/` | JaxLife config, food rules, and step wiring |
-| Trainer | `src/evolutionary_neural_networks/train/` | Open-world runs with snapshots and bench scores |
-| Benchmark | `src/evolutionary_neural_networks/bench/` | Arenas, held-out seeds, scores, and replays |
-| Upstream simulator | `vendor/jaxlife` | JaxLife agents, terrain, and birth rules |
-
-Open-world training chooses agents inside the world.
-Children copy parent genomes at reproduction.
-The trainer saves snapshots at fixed steps.
-Each snapshot scores on a held-out benchmark.
-Direct selection scores each genome in an arena.
-Arenas hold one agent under test and no births.
-
-Fresh training seeds rotate per generation.
-Held-out seeds `0` to `31` score final genomes only.
 
 ## Related decisions
 

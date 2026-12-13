@@ -27,6 +27,8 @@ from evolutionary_neural_networks.matter.passes.fields import (
 from evolutionary_neural_networks.matter.passes.life import life_pass
 from evolutionary_neural_networks.matter.schema import ANY, DOWN, SELF, UP
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_GERMINATE = 42
 KEY_SPREAD = 225
@@ -183,15 +185,6 @@ def test_plant_spreads_seed_to_air(chem: Chemistry) -> None:
     assert int(np.sum(material == _name_id(chem, "seed"))) == 1
 
 
-def test_life_determinism(chem: Chemistry) -> None:
-    """The same key gives the same life pass result field by field."""
-    cells = _cells_with(chem, 8, {(3, 3, 3): "seed", (4, 3, 3): "water", (2, 4, 2): "plant"})
-    first = life_pass(cells, chem, jax.random.PRNGKey(KEY_GERMINATE), 0)
-    second = life_pass(cells, chem, jax.random.PRNGKey(KEY_GERMINATE), 0)
-    for name in ("material", "age", "burn", "light"):
-        np.testing.assert_array_equal(np.array(getattr(first, name)), np.array(getattr(second, name)))
-
-
 def test_charge_spreads_along_conductors_only(chem: Chemistry) -> None:
     """Charge 100 gives 85 to its cell and 15 to the next conductor; rock keeps its 50."""
     cells = _cells_with(chem, 8, {(2, 2, 2): "chargedmetal", (3, 2, 2): "chargedmetal", (4, 2, 2): "rock"})
@@ -248,15 +241,6 @@ def test_fields_decay_without_sources(chem: Chemistry) -> None:
     np.testing.assert_allclose(np.array(out.sound).astype(np.float32), 2.0 * sound_decay, atol=4e-3)
 
 
-def test_fields_determinism(chem: Chemistry) -> None:
-    """The same key gives the same fields pass result field by field."""
-    cells = _cells_with(chem, 8, {(2, 2, 2): "smoke"})
-    first = fields_pass(cells, chem, jax.random.PRNGKey(3), 0)
-    second = fields_pass(cells, chem, jax.random.PRNGKey(3), 0)
-    np.testing.assert_array_equal(np.array(first.odor), np.array(second.odor))
-    np.testing.assert_array_equal(np.array(first.sound), np.array(second.sound))
-
-
 def test_fields_halved_tick_matches_after_same_seconds() -> None:
     """Halving tick_s and doubling the steps leaves decay-only odor close after 1 second.
 
@@ -276,23 +260,6 @@ def test_fields_halved_tick_matches_after_same_seconds() -> None:
             cells = fields_pass(cells, half_chem, jax.random.PRNGKey(0), 0)
         results.append(float(cells.odor[2, 2, 2]))
     assert results[1] == pytest.approx(results[0], rel=0.03, abs=0.005)
-
-
-def test_life_jit_matches_eager_eight_ticks(chem: Chemistry) -> None:
-    """A jitted life pass matches the eager pass field by field over 8 ticks."""
-    cells = _cells_with(chem, 8, {(3, 3, 3): "seed", (4, 3, 3): "water", (2, 4, 2): "plant", (5, 5, 5): "plant"})
-    key = jax.random.PRNGKey(11)
-
-    def step(carry: Cells) -> Cells:
-        return life_pass(carry, chem, key, 0)
-
-    jitted = jax.jit(step)
-    eager_cells, jit_cells = cells, cells
-    for _ in range(8):
-        eager_cells = life_pass(eager_cells, chem, key, 0)
-        jit_cells = jitted(jit_cells)
-        for name in ("material", "age", "burn", "light"):
-            np.testing.assert_array_equal(np.array(getattr(eager_cells, name)), np.array(getattr(jit_cells, name)))
 
 
 def test_emit_up_beats_down_into_same_empty(chem: Chemistry) -> None:

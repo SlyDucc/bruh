@@ -11,17 +11,17 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added neuroplasticity and neurogenesis papers to the same reference list.
 - Added draft ADR `0003`: first ideas and open options for Hebbian agents. The agents grow, pay energy for their size, and live in a JaxLife world that gets harder.
 - Added papers on energy cost of network size, environments that get harder, growing networks, Hebbian rules, and JAX tools to the reference list.
-- Added the JaxLife web viewer (`evolutionary_neural_networks.viewer`) and [How to run the JaxLife viewer](how-to/run-the-jaxlife-viewer.md).
+- Added the JaxLife web viewer (`evolutionary_neural_networks.viewer`) and `how-to/run-the-jaxlife-viewer.md` (retired in ADR 0015).
 - Added JaxLife patch `0002`: children now copy the genome of the agent that reproduced, and each parameter array gets its own mutation noise. Added map zoom and pan to the viewer.
 - Added papers on connection growth (NEAT, SET, Deep Rewiring, RigL) and credit assignment without backpropagation (GHL, feedback alignment, DFA, e-prop) to the reference list. Added the masked-connection idea, the current leaning for the first experiment, and GHL-based options to draft ADR `0003`.
 - Recorded the baseline in draft ADR `0003`. Evolved JaxLife LSTM agents share one population with the Hebbian agents. They compete for the same slots and pay no size cost.
 - Added the food-only world (random food that stays in place) and reference brains (random, still, greedy). Added a population that mixes brain types (JaxLife's LSTM and a placeholder MLP).
 - Added JaxLife patch `0003`: per-agent food and death data in the step metrics, and a terrain view that wraps around the map edges.
 - Set the food world's movement to 4 times JaxLife's speed at the same cost per step. Set food items to 32 energy, so that foraging can pay.
-- Added run metrics for each brain type, run logs, population snapshots, and the food-v1 benchmark. See [How to measure agent performance](how-to/measure-agent-performance.md).
-- Added the headless trainer (`evolutionary_neural_networks.train`). It saves snapshots at fixed steps and scores each one on food-v1. See [How to run an evolution](how-to/run-an-evolution.md).
+- Added run metrics for each brain type, run logs, population snapshots, and the food-v1 benchmark. See `how-to/measure-agent-performance.md` (retired in ADR 0015).
+- Added the headless trainer (`evolutionary_neural_networks.train`). It saves snapshots at fixed steps and scores each one on food-v1. See `how-to/run-an-evolution.md` (retired in ADR 0015).
 - Made world steps about 25 times faster without a change to JaxLife. `build_world` wraps the agent's `reproduce`, so it makes random genomes only on steps that add random agents. JaxLife made them for every agent slot on every step, which used about 95% of the step time. The world states stay the same.
-- Added the experiment dashboard (`evolutionary_neural_networks.dashboard`). It edits experiments in `experiments/`, starts and stops trainer runs, and shows and compares their learning curves. See [How to use the experiment dashboard](how-to/use-the-experiment-dashboard.md).
+- Added the experiment dashboard (`evolutionary_neural_networks.dashboard`). It edits experiments in `experiments/`, starts and stops trainer runs, and shows and compares their learning curves. See `how-to/use-the-experiment-dashboard.md` (retired in ADR 0015).
 - Added the stage 1 Hebbian brain (`hebbian`). Weights start at zero in each life. They change with a three-factor rule, with the energy change as the global signal. The genome holds only the rule. See the stage 1 section in ADR `0003`.
 - Added the **World** panel to the dashboard run page. It starts the world viewer on a saved step of the run and shows it in the page. Added `--start-paused` to the viewer.
 - Added the first stage 1 results to ADR `0003`. Learning during life gives 4 times more food than a zero learning rate. But the world does not choose good foragers. The mixed population favours the Hebbian agents because they reproduce more often.
@@ -35,32 +35,32 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added the curriculum plan (one new difficulty at a time, up to farming and predators) and the memory options to ADR `0003`. Added a short version to the handoff of 2026-11-30.
 - Added food decay to the food world: each step, each cell loses a part of its food (`FOOD_DECAY`, option `--food-decay`). The food-v1 benchmark does not change.
 - Tested food decay and the food input in ADR `0003` ("Results with food decay"). The new food world defaults are 4 food items for each step and 0.1% decay. With these, the population stays at 30 to 40 agents and does not die out.
-- Added `--save-genomes N` to the benchmark: it saves the genomes of the N scored agents that eat the most food to `genomes.npz`, with the world config. The results now also give the food and skill of each agent. See [How to measure agent performance](how-to/measure-agent-performance.md).
+- Added `--save-genomes N` to the benchmark: it saves the genomes of the N scored agents that eat the most food to `genomes.npz`, with the world config. The results now also give the food and skill of each agent. See `how-to/measure-agent-performance.md` (retired in ADR 0015).
 - Added leaky hidden neurons and plastic recurrent connections to the Hebbian brain. Snapshots and genome files from before this change load with the memory off, and these agents act as before. See ADR `0003`, "Leaky neurons and recurrent connections".
-- Added `--mut-std` to the trainer. With `--load`, the food and reproduction options now change the config of the snapshot. See [How to run an evolution](how-to/run-an-evolution.md).
+- Added `--mut-std` to the trainer. With `--load`, the food and reproduction options now change the config of the snapshot. See `how-to/run-an-evolution.md` (retired in ADR 0015).
 - After an extinction, the food world now adds children of the agents that lived longest, not random agents (`--reseed`). Recorded the food density results in ADR `0003`.
 - Added inherited starting weights to the Hebbian genome. Older genomes get zero starting weights and act as before. See ADR `0003`, "Inherited starting weights".
 - Added proposed ADR `0004`: predictive coding as a dense, local learning signal for the Hebbian brain, after the runs with inherited starting weights.
 - Recorded lessons from studies of evolved plasticity (scime atlas) in ADR `0003`. The plan: a frozen-plasticity score, direct selection in the arena, an Oja term, and worlds that change during a life. Added homeostasis to ADR `0004`. Added 8 papers to the reference list.
 - Fixed two faults in the restarts after an extinction. The ranking kept agents from long ago, so evolution stopped. Then all agents of a generation were parents, so there was no selection. Now the 4 agents that lived longest since the last refill are the parents (`--reseed-parents`).
 - Recorded the results of restarts with 4 parents in ADR `0003`. The skill rose a little, but age at death still fell. Selection inside the world is too noisy, so the next step is direct selection in the arena.
-- Added direct selection in the food-v1 arena (`python -m evolutionary_neural_networks.es`). See [How to run an evolution](how-to/run-an-evolution.md).
+- Added direct selection in the food-v1 arena (`python -m evolutionary_neural_networks.es`). See `how-to/run-an-evolution.md` (retired in ADR 0015).
 - Added JaxLife patch `0004`. In the arena, only the living agent acts, and the world does not copy genomes for births. The food-v1 results do not change, and the arena is about 15 times faster. Apply it as the `README.md` file shows.
 - Recorded the results of direct selection in the arena in ADR `0003`. Fresh genomes reached a food-v1 skill of 1.5, but learning adds nothing to them.
 - Added food in patches (`--food-patches`, `--food-patch-radius`, `--food-patch-move-every`) and the `patch-v1` benchmark with patches that move. Arena selection now also scores the best genomes with learning off. See ADR `0003`, "Food in patches".
 - Added lakes that agents cannot enter (`--water-bodies`, `--water-radius`) and the `water-v1` benchmark. See ADR `0003`, "Lakes".
-- Fixed the review 001 issues in arena selection, restarts, and patch `0004`. Arena selection now uses separate validation seeds during the search and scores the benchmark seeds `0` to `31` only at the end. It also saves `next_train_seed`, shifts training seeds by `--seed`, logs `skill_rank0`, breaks ties at random, and checks all options. Evolved restarts now reject partial refills, and patch `0004` documents its preconditions. See [How to run an evolution](how-to/run-an-evolution.md).
+- Fixed the review 001 issues in arena selection, restarts, and patch `0004`. Arena selection now uses separate validation seeds during the search and scores the benchmark seeds `0` to `31` only at the end. It also saves `next_train_seed`, shifts training seeds by `--seed`, logs `skill_rank0`, breaks ties at random, and checks all options. Evolved restarts now reject partial refills, and patch `0004` documents its preconditions. See `how-to/run-an-evolution.md` (retired in ADR 0015).
 - New worlds now have 8 moving food patches, with a minimum distance between patch centers (`--food-patch-min-distance`). Added the `patch-v2` and `water-v2` benchmarks, and recorded the first `patch-v1` runs in ADR `0003`.
 - Added the plasticity ablation suite (`experiments/ablate_plasticity.py`) and recorded the results in ADR `0003`. In `es-patch-fresh`, about a third of the gain is cross-seed self-assembly and two thirds is contingent online `M(t)` adaptation (`l2` and `lr`, strong with noise off). `es-patch-from-food` is a static solver (106.8 food with learning and noise off), and `best-es-fresh-810` relies heavily on `retain`.
-- Replaced greedy-normalized skill with `food` and `food_share` (`food / food_spawned`) as primary scores, added the scripted `forager` reference, and marked `skill` deprecated. Added the `cue-v1` (food against poison reversal) and `flip-v1` (movement-axis flip) benchmarks and their open-world options (`--food-cues`, `--motor-flip`). Recorded all baseline results in ADR `0003` and updated [How to measure agent performance](how-to/measure-agent-performance.md).
+- Replaced greedy-normalized skill with `food` and `food_share` (`food / food_spawned`) as primary scores, added the scripted `forager` reference, and marked `skill` deprecated. Added the `cue-v1` (food against poison reversal) and `flip-v1` (movement-axis flip) benchmarks and their open-world options (`--food-cues`, `--motor-flip`). Recorded all baseline results in ADR `0003` and updated `how-to/measure-agent-performance.md` (retired in ADR 0015).
 - Recorded the `patch-v2` arena runs in ADR `0003`.
 - Added arenas on a 64 by 64 map (`food-64`, `patch-64`, `water-64`, `cue-64`, `flip-64`) and made the patch arenas faster. See ADR `0003`, "Arenas on a 64 by 64 map".
 - Added an Oja term to the Hebbian rule (off for older genomes) and the mild-poison arenas `cue-mild-v1` and `cue-mild-64`. See ADR `0003`, "Oja term and mild poison".
 - Recorded the six `cue-v1`, `flip-v1`, `cue-64`, and `flip-64` arena runs and ablations in ADR `0003`. None evolved online rule adaptation; all fell back to static one-polarity, one-axis, or decay-driven tactics. Updated `experiments/ablate_plasticity.py` to include the Oja term and an `oja_off` arm.
-- Added random-appearance cue arenas (`cue-rand-v1`, `cue-rand-64`, and `--food-cue-random`) with per-episode random colours in `[-1, -0.25] U [0.25, 1]` (`|c_A - c_B| >= 0.5`), mild poison (`0.25`), and adaptive `ForagerBrain` colour discovery. Recorded baselines in ADR `0003` and updated [How to measure agent performance](how-to/measure-agent-performance.md).
+- Added random-appearance cue arenas (`cue-rand-v1`, `cue-rand-64`, and `--food-cue-random`) with per-episode random colours in `[-1, -0.25] U [0.25, 1]` (`|c_A - c_B| >= 0.5`), mild poison (`0.25`), and adaptive `ForagerBrain` colour discovery. Recorded baselines in ADR `0003` and updated `how-to/measure-agent-performance.md` (retired in ADR 0015).
 - Recorded the two 600-generation `cue-rand-v1` arena runs in ADR `0003`. Fresh with Oja reached 24.5 food (21.8 off), and from `best-patch-fresh-600` reached 26.8 (13.4 off). Both stayed far under `greedy` (132.3) and `forager` (1,318.9).
 - Added the one-bite cue-learning diagnostics (`experiments/diagnose_one_bite.py`, `experiments/diagnose_arena_cue.py`) and recorded the findings in ADR `0003`. Unmodified `HebbianBrain` and arena ES solve 1-bite association in isolation (0.911 to 0.998 accuracy). In 2D arenas, spatial non-sharing across 81 pixels, negative travel `M(t)` erosion, and the static single-polarity trap stop learning. A 6-weight shared plastic cell-valence receptor jumped unmodified `best-es-fresh-810` to 452.8 on `cue-mild-v1` and 558.5 on `cue-rand-v1` (vs 63.9 and 71.1 off).
-- Added the `growing` brain (`brains/growing.py`, leaving `brains/hebbian.py` unchanged) for ADR `0003` stages 2 to 4. It adds a masked CTRNN (`H_max = 64`), gene-free walking-cost `M(t)`, size energy cost, and lifetime Hebbian RigL growth and pruning. It also adds neuron split/delete mutations, light NEAT speciation, mixed-arena ES, and `--held-out` scoring. Recorded verification runs (`es-grow-patch2` gen 320, `es-grow-mixed` gen 130) and `growing` against `hebbian` comparisons in ADR `0003`, and updated [How to run an evolution](how-to/run-an-evolution.md).
+- Added the `growing` brain (`brains/growing.py`, leaving `brains/hebbian.py` unchanged) for ADR `0003` stages 2 to 4. It adds a masked CTRNN (`H_max = 64`), gene-free walking-cost `M(t)`, size energy cost, and lifetime Hebbian RigL growth and pruning. It also adds neuron split/delete mutations, light NEAT speciation, mixed-arena ES, and `--held-out` scoring. Recorded verification runs (`es-grow-patch2` gen 320, `es-grow-mixed` gen 130) and `growing` against `hebbian` comparisons in ADR `0003`, and updated `how-to/run-an-evolution.md` (retired in ADR 0015).
 
 ## 2026-12-02
 
@@ -91,9 +91,9 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 ## 2026-12-04
 
-- Added evolution search runs (`log.jsonl`) to the experiment dashboard, and a section about them to [How to use the experiment dashboard](how-to/use-the-experiment-dashboard.md).
+- Added evolution search runs (`log.jsonl`) to the experiment dashboard, and a section about them to `how-to/use-the-experiment-dashboard.md` (retired in ADR 0015).
 - Added the arena replay. It shows one benchmark episode of the genomes of an evolution search run. Use the viewer option `--arena` or the **Arena** panel of the dashboard.
-- Added the `scout-pred-v2` benchmark (`1` predator) and the death measurements to ADR `0005`. The viewer now shows the scout. Updated [How to use the experiment dashboard](how-to/use-the-experiment-dashboard.md).
+- Added the `scout-pred-v2` benchmark (`1` predator) and the death measurements to ADR `0005`. The viewer now shows the scout. Updated `how-to/use-the-experiment-dashboard.md` (retired in ADR 0015).
 
 ## 2026-12-05
 
@@ -227,3 +227,28 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added generated project references (brief 299 PR D4a, mail 300).
   The generator writes the CLI reference and the package map from help output and module summaries.
   A drift test compares each committed file with a fresh render.
+- Added how-to guides for matter evolution stages, tests and checks, step-speed profiling, and agent work (brief 299 PR D2, mail 300).
+  Marked the JaxLife viewer, evolution, and performance guides as Legacy JaxLife 2D with material-world links.
+- Added the one-heavy-job rule (`flock /tmp/enn-tests.lock`) to the test and agent how-to guides (PR D2 review).
+- Added configuration, HTTP API, and glossary references (brief 299 PR D4b, mail 300).
+  The [configuration and presets reference](reference/config-and-presets.md) lists GrowingBrain keys, matter constants, and sandbox presets.
+  The [HTTP APIs reference](reference/http-apis.md) lists viewer, sandbox, legacy viewer, and dashboard routes.
+  The [glossary](reference/glossary.md) defines project terms in alphabetical order.
+
+## 2026-12-12
+
+- Added [ADR 0015: retire the legacy 2D JaxLife stack](adr/0015-retire-legacy-2d-jaxlife-stack.md) and marked ADR `0005`, ADR `0007`, and ADR `0008` as superseded by ADR `0015`.
+- Added `brains/mutate.py` with `growing_mutator` and `growing_crosser` that read `BRAIN_N_OUTPUTS`, and pointed the seven matter evolution scripts at the new mutator.
+- Added `tests/python/test_growing_brain.py` to prove structural mutation keeps all 13 and 14 matter output neurons active.
+- Documented the capped JAX test compile cache in [How to run tests and checks](how-to/run-tests-and-checks.md).
+  The setup deletes the oldest entries over the 2 GiB cap at the start of a run.
+
+## 2026-12-13
+
+- Retired the four legacy how-to guides under ADR 0015 slice R4.
+  Deleted `how-to/run-an-evolution.md`, `how-to/measure-agent-performance.md`, `how-to/run-the-jaxlife-viewer.md`, and `how-to/use-the-experiment-dashboard.md` (all retired in ADR 0015).
+  This log names the deleted guides in backticks with the retired marker. The log keeps every entry.
+- Removed legacy 2D simulator, trainer, benchmark, search, and dashboard references from the living documentation.
+  The updated files include `README.md` and `AGENTS.md`.
+  The updated guides and references cover the tutorial, the explanations, the HTTP APIs, configuration, and the glossary.
+- Regenerated the CLI reference and the package map.

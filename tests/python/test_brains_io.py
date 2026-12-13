@@ -12,6 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from brains_io_helpers import _matter_cfg, _obs, _run_steps
 
 from evolutionary_neural_networks.brains.growing import (
     GrowingBrain,
@@ -20,66 +21,7 @@ from evolutionary_neural_networks.brains.growing import (
     mutate_growing,
     retina_off,
 )
-from evolutionary_neural_networks.brains.io import BrainAction, BrainObs, matter_brain_config
-
-# Captured on clean main (706bb20) BEFORE the step 7a edits: legacy GrowingBrain, fixed
-# seed/config, 5 steps through apply with the fixed obs sequence in `_golden_obs`.
-# Action columns: x_move, y_move, push, eat, hit, reproduce.
-GOLDEN_ACTIONS = [
-    [-0.2563115060329437, 0.4021003544330597, 0.0, 0.0, 0.0, 1.0],
-    [-0.23348192870616913, 0.014747481793165207, 0.0, 0.0, 0.0, 0.0],
-    [-0.19493789970874786, 0.0525183342397213, 0.0, 0.0, 0.0, 0.0],
-    [-0.28376874327659607, -0.1525520533323288, 0.0, 0.0, 0.0, 0.0],
-    [0.0009739747038111091, -0.1967347264289856, 0.0, 1.0, 0.0, 1.0],
-]
-GOLDEN_LAST_ENERGY = 13.999900817871094
-GOLDEN_LAST_COST = 0.26570165157318115
-GOLDEN_W_SUM = -0.38124603033065796
-GOLDEN_E_SUM = -5.552391529083252
-GOLDEN_STATE_SUM = -0.07091064006090164
-
-
-def _matter_cfg(**overrides):
-    cfg = {"GROW_HIDDEN_MAX": 8, "GROW_INIT_CONNS": 6, "GROW_HORMONES": 0}
-    cfg.update(overrides)
-    return matter_brain_config(**cfg)
-
-
-def _obs(key_int: int, reward_delta: float = 4.0, born: bool = False) -> BrainObs:
-    k_spatial, k_scalar, k_aim = jax.random.split(jax.random.PRNGKey(key_int), 3)
-    scalar = jnp.concatenate(
-        [
-            0.5 * jax.random.normal(k_scalar, (15,), dtype=jnp.float32),
-            jnp.ones((1,), jnp.float32),
-        ]
-    )
-    return BrainObs(
-        spatial=0.5 * jax.random.normal(k_spatial, (54, 10), dtype=jnp.float32),
-        scalar=scalar,
-        aim_features=0.5 * jax.random.normal(k_aim, (10,), dtype=jnp.float32),
-        reward_delta=jnp.asarray(reward_delta, jnp.float32),
-        born=jnp.asarray(born, jnp.bool_),
-    )
-
-
-def _run_steps(brain, genome, carry, obs, steps: int):
-    action = None
-    for _ in range(steps):
-        action, carry = brain.apply(genome, carry, obs)
-    return action, carry
-
-
-def _golden_obs(cfg, t: int):
-    from world.structs import AgentObservation  # JaxLife
-
-    base = AgentObservation.dummy_obs(cfg)
-    key = jax.random.PRNGKey(123 + t)
-    k_grid, _k_self = jax.random.split(key)
-    grid = 0.1 * jax.random.normal(k_grid, base.grid.shape, dtype=jnp.float32)
-    self_vec = base.self.at[0].set(jnp.log(10.0 + t))
-    self_vec = self_vec.at[1].set(jnp.log(1.0 + t))
-    self_vec = self_vec.at[-1].set(1.0)
-    return AgentObservation(grid, base.agents, base.bots, self_vec)
+from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
 
 
 def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
@@ -104,41 +46,6 @@ def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
     assert brain.n_in == 54 * 2 + 16
     assert brain.n_out == 13
     assert brain.ret_shape == (10, 2)
-
-
-@pytest.mark.slow
-def test_legacy_golden_trace_matches_stored_values() -> None:
-    from evolutionary_neural_networks.world.config import food_world_config
-
-    cfg = food_world_config(
-        food={"FOOD_PATCHES": 0, "GROW_HIDDEN_MAX": 8, "GROW_INIT_CONNS": 6},
-        num_agents=8,
-        map_size=16,
-        seed=0,
-    )
-    assert "BRAIN_IO" not in cfg  # default legacy path
-    brain = GrowingBrain(cfg)
-    carry = brain.initialize_carry(jax.random.PRNGKey(0), (64,))
-    genome = brain.init(jax.random.PRNGKey(1), carry, _golden_obs(cfg, 0))
-    actions = []
-    for t in range(5):
-        action, carry = brain.apply(genome, carry, _golden_obs(cfg, t))
-        actions.append(
-            [
-                float(action.x_move),
-                float(action.y_move),
-                float(action.push),
-                float(action.eat),
-                float(action.hit),
-                float(action.reproduce),
-            ]
-        )
-    np.testing.assert_allclose(actions, GOLDEN_ACTIONS, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["last_energy"]), GOLDEN_LAST_ENERGY, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["last_cost"]), GOLDEN_LAST_COST, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["w"].sum()), GOLDEN_W_SUM, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["e"].sum()), GOLDEN_E_SUM, rtol=1e-6, atol=1e-7)
-    np.testing.assert_allclose(float(carry["state"].sum()), GOLDEN_STATE_SUM, rtol=1e-6, atol=1e-7)
 
 
 @pytest.mark.slow
@@ -315,15 +222,9 @@ def test_matter_import_and_step_with_agent_brains_blocked() -> None:
     assert "OK" in result.stdout
 
 
-def test_matter_learning_off_invariant_to_reward() -> None:
-    """learning_off through matter_brain_config()+BrainObs: same-key reward invariance (mail 223).
-
-    Hormones and STDP zero, log_noise inherited untouched, w/ret_w/conn_mask frozen at step 0.
-    With the same per-step RNG key sequence, reward_delta must not change actions/state.
-    """
+def _reward_sensitive_genome(brain):
     from evolutionary_neural_networks.brains.growing import _HORMONE_ZERO_KEYS
 
-    brain = GrowingBrain(matter_brain_config(GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6, GROW_HORMONES=4, GROW_STDP=True))
     carry0 = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
     genome = brain.init(jax.random.PRNGKey(1), carry0, _obs(3, reward_delta=0.0))
     genome = {
@@ -350,30 +251,43 @@ def test_matter_learning_off_invariant_to_reward() -> None:
     np.testing.assert_array_equal(np.asarray(g_off["stdp_f"]), 0.0)
     # Exploration noise is inherited untouched (mail 223 amendment 1).
     np.testing.assert_array_equal(np.asarray(g_off["log_noise"]), np.asarray(genome["log_noise"]))
+    return g_off
 
-    runs = {}
-    for reward_delta in (0.0, 50.0, -50.0):
-        # Same spatial/scalar/aim senses and the same carry RNG key on every run.
-        obs = _obs(3, reward_delta=reward_delta)
-        carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
-        logits, states = [], []
-        frozen = None
-        for _ in range(6):
-            action, carry = brain.apply(g_off, carry, obs)
-            np.testing.assert_array_equal(np.asarray(carry["hormones"]), 0.0)
-            logits.append(np.asarray(action.logits))
-            states.append(np.asarray(carry["state"]))
-            if frozen is None:
-                frozen = {
-                    "w": np.asarray(carry["w"]),
-                    "ret_w": np.asarray(carry["ret_w"]),
-                    "conn_mask": np.asarray(carry["conn_mask"]),
-                }
-            else:
-                np.testing.assert_array_equal(np.asarray(carry["w"]), frozen["w"])
-                np.testing.assert_array_equal(np.asarray(carry["ret_w"]), frozen["ret_w"])
-                np.testing.assert_array_equal(np.asarray(carry["conn_mask"]), frozen["conn_mask"])
-        runs[reward_delta] = (logits, states)
+
+def _run_learning_off_case(brain, g_off, reward_delta):
+    # Same spatial/scalar/aim senses and the same carry RNG key on every run.
+    obs = _obs(3, reward_delta=reward_delta)
+    carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
+    logits, states = [], []
+    frozen = None
+    for _ in range(6):
+        action, carry = brain.apply(g_off, carry, obs)
+        np.testing.assert_array_equal(np.asarray(carry["hormones"]), 0.0)
+        logits.append(np.asarray(action.logits))
+        states.append(np.asarray(carry["state"]))
+        if frozen is None:
+            frozen = {
+                "w": np.asarray(carry["w"]),
+                "ret_w": np.asarray(carry["ret_w"]),
+                "conn_mask": np.asarray(carry["conn_mask"]),
+            }
+        else:
+            np.testing.assert_array_equal(np.asarray(carry["w"]), frozen["w"])
+            np.testing.assert_array_equal(np.asarray(carry["ret_w"]), frozen["ret_w"])
+            np.testing.assert_array_equal(np.asarray(carry["conn_mask"]), frozen["conn_mask"])
+    return logits, states
+
+
+def test_matter_learning_off_invariant_to_reward() -> None:
+    """learning_off through matter_brain_config()+BrainObs: same-key reward invariance (mail 223).
+
+    Hormones and STDP zero, log_noise inherited untouched, w/ret_w/conn_mask frozen at step 0.
+    With the same per-step RNG key sequence, reward_delta must not change actions/state.
+    """
+    brain = GrowingBrain(matter_brain_config(GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6, GROW_HORMONES=4, GROW_STDP=True))
+    g_off = _reward_sensitive_genome(brain)
+
+    runs = {reward_delta: _run_learning_off_case(brain, g_off, reward_delta) for reward_delta in (0.0, 50.0, -50.0)}
     base_logits, base_states = runs[0.0]
     for reward_delta in (50.0, -50.0):
         logits, states = runs[reward_delta]

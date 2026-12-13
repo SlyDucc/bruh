@@ -264,6 +264,13 @@ def _lv_sense(chem, edits, bodies=None, chem_override=None):
     return sense_all(cells, bodies, chem_override or chem, CFG)
 
 
+_LOS_BASE: dict = {}
+# Origin (4, 6, 6): the farthest sampled delta (6, -4, 0) then lands at
+# (10, 2, 6), an interior air cell, instead of the bedrock shell at x=11.
+_LOS_ORIGIN = (4, 6, 6)
+_LOS_SIZE = 12
+
+
 def _los_probe_scenes(chem: Chemistry, delta, blocker):
     """Probe one patch cell's LOS in forward and reversed scenes via light.
 
@@ -275,24 +282,28 @@ def _los_probe_scenes(chem: Chemistry, delta, blocker):
     directly; far cells read the pooled block, which is nonzero only
     when the one lit cell is visible).
     """
-    origin = (7, 7, 7)
+    origin = _LOS_ORIGIN
     target = tuple(origin[c] + delta[c] for c in range(3))
-    edits = {}
+    base = _LOS_BASE.get(id(chem))
+    if base is None:
+        base = _cells(chem, {}, size=_LOS_SIZE)
+        _LOS_BASE[id(chem)] = base
     if blocker is not None:
-        edits[tuple(origin[c] + blocker[c] for c in range(3))] = "rock"
-    base = _cells(chem, edits, size=16)
+        bcoord = tuple(origin[c] + blocker[c] for c in range(3))
+        rock_id = jnp.asarray(chem.names.index("rock"), dtype=jnp.uint8)
+        base = base.replace(material=base.material.at[bcoord].set(rock_id))
 
-    def visible(observer, facing, lit, patch_cell):
+    def visible(lit, patch_cell, bodies):
         cells = base.replace(light=base.light.at[lit].set(jnp.bfloat16(1.0)))
-        spatial = np.asarray(sense_all(cells, _bodies([observer], facing=[facing]), chem, CFG)[0][0])
+        spatial = np.asarray(sense_all(cells, bodies, chem, CFG)[0][0])
         f, u, r = patch_cell
         if 1 <= f <= 3 and 3 <= u <= 5 and 3 <= r <= 5:
             return float(spatial[(f - 1) * 9 + (u - 3) * 3 + (r - 3), 6]) != 0.0
         block = 27 + (f // 3) * 9 + (u // 3) * 3 + (r // 3)
         return float(spatial[block, 6]) != 0.0
 
-    forward = visible(origin, 0, target, (2 + delta[0], 4 + delta[1], 4 + delta[2]))
-    reversed_seen = visible(target, 2, origin, (2 + delta[0], 4 - delta[1], 4 + delta[2]))
+    forward = visible(target, (2 + delta[0], 4 + delta[1], 4 + delta[2]), _bodies([origin], facing=[0]))
+    reversed_seen = visible(origin, (2 + delta[0], 4 - delta[1], 4 + delta[2]), _bodies([target], facing=[2]))
     return forward, reversed_seen
 
 
