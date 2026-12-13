@@ -15,7 +15,7 @@ import pytest
 from evolutionary_neural_networks.viewer import device as device_mod
 from evolutionary_neural_networks.viewer.device import is_gpu_free, probe_gpu_status, select_viewer_device
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
-from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
+from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
 pytestmark = pytest.mark.xdist_group("world")

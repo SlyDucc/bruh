@@ -1,7 +1,7 @@
 """Contract tests for the sandbox HTTP server, simulation, and CLI (brief 230, slice 3).
 Pinned shapes for the implementer (brief sections 1.3 and 3, slice 3):
 
-- ``viewer.sandbox_sim.SandboxSimulation`` boots a small CPU grid, serves through
+- ``viewer.sandbox.sim.SandboxSimulation`` boots a small CPU grid, serves through
   ``ViewerServer`` untouched, and exposes ``info()``, ``status()``, ``control(cmd)``,
   ``start()``/``stop()`` like ``MatterSimulation``.
 - ``GET /api/info``: standard matter keys plus ``"sandbox": True``, ``"palette"``
@@ -76,10 +76,10 @@ def _make_sim(grid=GRID, seed: int = 42, preset: str = "empty", chem=None):
     signature moves to the next attempt, any other error propagates.
     """
     from evolutionary_neural_networks.matter.cells import Config
-    from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimulation
+    from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimulation
 
     try:
-        from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig
+        from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig
     except ImportError:
         SandboxSimConfig = None
     cfg = Config(*grid)

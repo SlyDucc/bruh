@@ -35,7 +35,7 @@ function addRow(parent, label, value) {
   parent.appendChild(makeEl("b", "", value));
 }
 
-export function createInspector(root, ctx) {
+function _inspectorDom(root, ctx) {
   const cellBox = makeEl("div", "stats");
   const reactionHost = makeEl("div", "");
   const agentBox = makeEl("div", "stats");
@@ -53,86 +53,93 @@ export function createInspector(root, ctx) {
   slotRow.appendChild(sensesBtn);
   root.appendChild(slotRow);
   root.appendChild(agentBox);
+  return { cellBox, reactionHost, agentBox, slotInput, sensesBtn, ctx };
+}
 
-  async function inspectCell(x, y, z) {
-    cellBox.replaceChildren();
-    try {
-      const res = await fetch(`/api/cell?x=${x}&y=${y}&z=${z}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "cell request failed");
-      addRow(cellBox, "Coordinates", `(${data.x}, ${data.y}, ${data.z})`);
-      addRow(cellBox, "Material", `${data.material_name} (id ${data.material})`);
-      addRow(cellBox, "State", String(data.state));
-      addRow(cellBox, "Temp", `${fmt(data.temp)} °C`);
-      addRow(cellBox, "Charge", String(data.charge));
-      addRow(cellBox, "Burn", fmt(data.burn));
-      addRow(cellBox, "Age", fmt(data.age));
-      addRow(cellBox, "Light", fmt(data.light, 3));
-      addRow(cellBox, "Odor", fmt(data.odor, 3));
-      addRow(cellBox, "Sound", fmt(data.sound, 3));
-      renderReactions(Array.isArray(data.reactions) ? data.reactions : []);
-    } catch (e) {
-      cellBox.appendChild(makeEl("span", "err", `inspect failed: ${e}`));
-    }
+function _renderReactions(reactionHost, reactions) {
+  reactionHost.replaceChildren();
+  if (!reactions.length) return;
+  const table = document.createElement("table");
+  const head = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  for (const text of ["Dir", "Neighbor", "Prod self", "Prod neighbor", "Chance", "Temp range", "Now"]) {
+    headRow.appendChild(makeEl("th", "", text));
   }
-
-  function renderReactions(reactions) {
-    reactionHost.replaceChildren();
-    if (!reactions.length) return;
-    const table = document.createElement("table");
-    const head = document.createElement("thead");
-    const headRow = document.createElement("tr");
-    for (const text of ["Dir", "Neighbor", "Prod self", "Prod neighbor", "Chance", "Temp range", "Now"]) {
-      headRow.appendChild(makeEl("th", "", text));
-    }
-    head.appendChild(headRow);
-    table.appendChild(head);
-    const body = document.createElement("tbody");
-    for (const r of reactions) {
-      const row = document.createElement("tr");
-      const dir = Array.isArray(r.dir) ? `(${r.dir.join(", ")})` : String(r.dir);
-      const cells = [dir, String(r.neighbor_name), String(r.prod_self), String(r.prod_neighbor),
-        fmt(r.chance, 2), `${fmt(r.temp_lo, 0)}..${fmt(r.temp_hi, 0)}`, r.eligible_now ? "yes" : "no"];
-      for (const text of cells) row.appendChild(makeEl("td", "", text));
-      body.appendChild(row);
-    }
-    table.appendChild(body);
-    reactionHost.appendChild(table);
+  head.appendChild(headRow);
+  table.appendChild(head);
+  const body = document.createElement("tbody");
+  for (const r of reactions) {
+    const row = document.createElement("tr");
+    const dir = Array.isArray(r.dir) ? `(${r.dir.join(", ")})` : String(r.dir);
+    const cells = [dir, String(r.neighbor_name), String(r.prod_self), String(r.prod_neighbor),
+      fmt(r.chance, 2), `${fmt(r.temp_lo, 0)}..${fmt(r.temp_hi, 0)}`, r.eligible_now ? "yes" : "no"];
+    for (const text of cells) row.appendChild(makeEl("td", "", text));
+    body.appendChild(row);
   }
+  table.appendChild(body);
+  reactionHost.appendChild(table);
+}
 
-  async function inspectAgent(slot) {
-    agentBox.replaceChildren();
-    try {
-      const res = await fetch(`/api/agent_senses?slot=${slot}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "senses request failed");
-      addRow(agentBox, "Slot", String(data.slot));
-      addRow(agentBox, "Alive", data.alive ? "yes" : "no");
-      const pos = asCell(data.pos);
-      addRow(agentBox, "Pos", pos ? `(${pos.join(", ")})` : "–");
-      addRow(agentBox, "Facing", String(data.facing));
-      const aim = asCell(data.aim_pos);
-      addRow(agentBox, "Aim", aim ? `(${aim.join(", ")})` : "–");
-      const scalar = data.scalar && typeof data.scalar === "object"
-        ? Object.entries(data.scalar).map(([k, v]) => `${k}=${fmt(v, 2)}`).join(" · ") : "–";
-      addRow(agentBox, "Scalar", scalar);
-      const touch = normalizeVision(data.touch_cells);
-      addRow(agentBox, "Touch cells", `${touch.length}`);
-      if (data.last_action && typeof data.last_action === "object") {
-        const acts = Object.entries(data.last_action).map(([k, v]) => `${k}=${String(v)}`).join(" · ");
-        addRow(agentBox, "Last action", acts || "–");
-      }
-      const vision = normalizeVision(data.visible_cells);
-      if (ctx && typeof ctx.onVision === "function") ctx.onVision(vision, aim);
-    } catch (e) {
-      agentBox.appendChild(makeEl("span", "err", `senses failed: ${e}`));
-    }
+async function _inspectCell(s, x, y, z) {
+  const cellBox = s.cellBox;
+  cellBox.replaceChildren();
+  try {
+    const res = await fetch(`/api/cell?x=${x}&y=${y}&z=${z}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "cell request failed");
+    addRow(cellBox, "Coordinates", `(${data.x}, ${data.y}, ${data.z})`);
+    addRow(cellBox, "Material", `${data.material_name} (id ${data.material})`);
+    addRow(cellBox, "State", String(data.state));
+    addRow(cellBox, "Temp", `${fmt(data.temp)} °C`);
+    addRow(cellBox, "Charge", String(data.charge));
+    addRow(cellBox, "Burn", fmt(data.burn));
+    addRow(cellBox, "Age", fmt(data.age));
+    addRow(cellBox, "Light", fmt(data.light, 3));
+    addRow(cellBox, "Odor", fmt(data.odor, 3));
+    addRow(cellBox, "Sound", fmt(data.sound, 3));
+    _renderReactions(s.reactionHost, Array.isArray(data.reactions) ? data.reactions : []);
+  } catch (e) {
+    cellBox.appendChild(makeEl("span", "err", `inspect failed: ${e}`));
   }
+}
 
-  sensesBtn.addEventListener("click", () => {
-    const slot = Number(slotInput.value);
-    if (Number.isInteger(slot) && slot >= 0) inspectAgent(slot);
-  });
+async function _inspectAgent(s, slot) {
+  const agentBox = s.agentBox;
+  agentBox.replaceChildren();
+  try {
+    const res = await fetch(`/api/agent_senses?slot=${slot}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "senses request failed");
+    addRow(agentBox, "Slot", String(data.slot));
+    addRow(agentBox, "Alive", data.alive ? "yes" : "no");
+    const pos = asCell(data.pos);
+    addRow(agentBox, "Pos", pos ? `(${pos.join(", ")})` : "–");
+    addRow(agentBox, "Facing", String(data.facing));
+    const aim = asCell(data.aim_pos);
+    addRow(agentBox, "Aim", aim ? `(${aim.join(", ")})` : "–");
+    const scalar = data.scalar && typeof data.scalar === "object"
+      ? Object.entries(data.scalar).map(([k, v]) => `${k}=${fmt(v, 2)}`).join(" · ") : "–";
+    addRow(agentBox, "Scalar", scalar);
+    const touch = normalizeVision(data.touch_cells);
+    addRow(agentBox, "Touch cells", `${touch.length}`);
+    if (data.last_action && typeof data.last_action === "object") {
+      const acts = Object.entries(data.last_action).map(([k, v]) => `${k}=${String(v)}`).join(" · ");
+      addRow(agentBox, "Last action", acts || "–");
+    }
+    const vision = normalizeVision(data.visible_cells);
+    if (s.ctx && typeof s.ctx.onVision === "function") s.ctx.onVision(vision, aim);
+  } catch (e) {
+    agentBox.appendChild(makeEl("span", "err", `senses failed: ${e}`));
+  }
+}
 
-  return { inspectCell, inspectAgent };
+function _onSensesClick(s) {
+  const slot = Number(s.slotInput.value);
+  if (Number.isInteger(slot) && slot >= 0) _inspectAgent(s, slot);
+}
+
+export function createInspector(root, ctx) {
+  const s = _inspectorDom(root, ctx);
+  s.sensesBtn.addEventListener("click", () => _onSensesClick(s));
+  return { inspectCell: (x, y, z) => _inspectCell(s, x, y, z), inspectAgent: (slot) => _inspectAgent(s, slot) };
 }
