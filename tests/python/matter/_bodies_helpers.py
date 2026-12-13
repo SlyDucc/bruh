@@ -95,13 +95,14 @@ def _logits(specs, choices=None):
 _JIT_CACHE: dict = {}
 
 
-def _run(cells, bodies, logits, chem, seed=0):
-    """Run one action step through a cached jitted wrapper.
+def _run(cells, bodies, logits, chem, seed=0, runner=None):
+    """Run one action step through `runner`, or a cached jitted wrapper when none is given.
 
-    Tests marked uncompiled (matter/conftest.py, mail 346) run the
-    wrapper eagerly under `jax.disable_jit()`; slow tests compile it
-    once per body count and grid shape.
+    Callers pass the session canonical apply-actions jit for default-config
+    scenes; the cache compiles once per body count and grid shape otherwise.
     """
+    if runner is not None:
+        return runner(cells, bodies, logits, jax.random.PRNGKey(seed))
     key = (id(chem), int(bodies.pos.shape[0]), cells.material.shape)
     wrapper = _JIT_CACHE.get(key)
     if wrapper is None:
@@ -196,7 +197,14 @@ def _bodies_c3(positions) -> Bodies:
     )
 
 
+_CFG_CACHE: dict = {}
+
+
 def _run_cfg(cells, bodies, logits, chem, cfg):
-    """Run one action step with an explicit BodyConfig through jit."""
-    fn = jax.jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k))
+    """Run one action step with an explicit BodyConfig through a cached jit."""
+    key = (id(chem), repr(cfg), int(bodies.pos.shape[0]), cells.material.shape)
+    fn = _CFG_CACHE.get(key)
+    if fn is None:
+        fn = jax.jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k))
+        _CFG_CACHE[key] = fn
     return fn(cells, bodies, logits, jax.random.PRNGKey(0))

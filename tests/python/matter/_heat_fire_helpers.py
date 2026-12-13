@@ -21,9 +21,10 @@ def _cells(
     burns: dict[tuple[int, int, int], int] | None = None,
     ages: dict[tuple[int, int, int], int] | None = None,
     fill: str | None = None,
+    size: int = SIZE,
 ) -> Cells:
     """Return initial cells with named materials, temperatures, and counters placed."""
-    cells = initial_cells(Config(SIZE, SIZE, SIZE), chem)
+    cells = initial_cells(Config(size, size, size), chem)
     material = np.array(cells.material)
     if fill is not None:
         material[:] = _id(chem, fill)
@@ -32,14 +33,14 @@ def _cells(
     temp = np.array(cells.temp, dtype=np.float32)
     for coord, value in (temps or {}).items():
         temp[coord] = value
-    burn = np.zeros((SIZE, SIZE, SIZE), dtype=np.uint8)
+    burn = np.zeros((size, size, size), dtype=np.uint8)
     for coord, value in (burns or {}).items():
         burn[coord] = value
     cells = cells.replace(material=jnp.asarray(material, dtype=jnp.uint8))
     cells = cells.replace(temp=jnp.asarray(temp, dtype=jnp.bfloat16))
     cells = cells.replace(burn=jnp.asarray(burn, dtype=jnp.uint8))
     if ages:
-        age = np.zeros((SIZE, SIZE, SIZE), dtype=np.uint8)
+        age = np.zeros((size, size, size), dtype=np.uint8)
         for coord, value in ages.items():
             age[coord] = value
         cells = cells.replace(age=jnp.asarray(age, dtype=jnp.uint8))

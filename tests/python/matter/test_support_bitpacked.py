@@ -9,14 +9,13 @@ must handle bit 31 at `Y = 32` without overflow, must fall back to
 the reference at `Y = 34`, and must trace without any scan or while
 primitive at `Y <= 32`.
 
-Execution tests are marked `uncompiled` (mail 346): the matter conftest
-runs them under `jax.disable_jit()` on tiny grids, so they trigger no
-compile. The jaxpr test uses `jax.make_jaxpr` only. Default tier keeps
-the 20-grid random subset (mail 369) and the Y=34 fallback check
-(mail 372); the full 40-grid sweep and other edge cases are slow.
+Execution tests run through module-scoped jits, one compile per
+grid shape (round 3 S1): Y spans 8..34, so no single canonical shape
+fits. The slow tests keep explicit `disable_jit` parity guards
+(brief 372 section 3B). The jaxpr test uses `jax.make_jaxpr` only.
+Default tier keeps the 20-grid random subset (mail 369) and the
+Y=34 fallback check (mail 372); the full sweep and edges are slow.
 """
-
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -24,17 +23,18 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.support import support_pass
+from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.passes.support import _support_pass_reference, support_pass
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 
 
 @pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+def support_runners(chem: Chemistry):
+    """Return (new, reference) support passes jitted once per grid shape."""
+    new = jax.jit(lambda c, k, ph: support_pass(c, chem, k, ph))
+    ref = jax.jit(lambda c, k, ph: _support_pass_reference(c, chem, k, ph))
+    return new, ref
 
 
 def _reference():
@@ -104,14 +104,29 @@ def _mat(cells: Cells, chem: Chemistry, coord) -> str:
     return chem.names[int(cells.material[coord])]
 
 
-def _run_both(chem: Chemistry, cells: Cells, passes: int, label: str) -> Cells:
-    """Run `passes` new and reference passes uncompiled, asserting equality after each."""
-    reference = _reference()
+def _run_both(chem: Chemistry, cells: Cells, passes: int, label: str, runners=None) -> Cells:
+    """Run `passes` new and reference passes, asserting equality after each.
+
+    With `runners` the passes are the jitted pair; without, the slow
+    parity guards call the passes directly.
+    """
+    if runners is None:
+
+        def new_run(c, k, ph):
+            """Run the new support pass directly (slow parity guard)."""
+            return support_pass(c, chem, k, ph)
+
+        def ref_run(c, k, ph):
+            """Run the reference support pass directly (slow parity guard)."""
+            return _reference()(c, chem, k, ph)
+    else:
+        new_run, ref_run = runners
     key = jax.random.PRNGKey(0)
+    phase = jnp.asarray(0, jnp.int32)
     new_cells, ref_cells = cells, cells
     for step in range(passes):
-        new_cells = support_pass(new_cells, chem, key, 0)
-        ref_cells = reference(ref_cells, chem, key, 0)
+        new_cells = new_run(new_cells, key, phase)
+        ref_cells = ref_run(ref_cells, key, phase)
         _assert_cells_bit_exact(new_cells, ref_cells, f"{label} pass {step + 1}")
     return new_cells
 
@@ -120,9 +135,11 @@ def _run_both(chem: Chemistry, cells: Cells, passes: int, label: str) -> Cells:
 _DEFAULT_SEEDS = {8: (0, 1, 2), 16: (0, 1, 2, 3, 4), 24: (0, 1, 2, 3, 4), 32: (0, 1, 2, 3, 4, 5, 6)}
 
 
-def _check_random_grids(chem: Chemistry, seeds_by_y: dict) -> None:
+def _check_random_grids(chem: Chemistry, seeds_by_y: dict, runners=None) -> None:
     """Check seeded random grids at each Y in `seeds_by_y` against the reference for 3 passes each."""
     reference = _reference()
+    new_run = runners[0] if runners is not None else None
+    ref_run = runners[1] if runners is not None else None
     assert {0, 1, 2, 3, 100} <= {int(v) for v in np.asarray(chem.span)}, "catalog spans changed; update this test"
     key = jax.random.PRNGKey(0)
     for size_y, seeds in seeds_by_y.items():
@@ -134,51 +151,51 @@ def _check_random_grids(chem: Chemistry, seeds_by_y: dict) -> None:
             # Every catalog material occurs at least once in the starting grid.
             assert {int(v) for v in np.asarray(new_cells.material).ravel()} == set(range(len(chem.names)))
             for step in range(3):
-                new_cells = support_pass(new_cells, chem, key, 0)
-                ref_cells = reference(ref_cells, chem, key, 0)
+                if new_run is not None:
+                    new_cells = new_run(new_cells, key, jnp.asarray(0, jnp.int32))
+                    ref_cells = ref_run(ref_cells, key, jnp.asarray(0, jnp.int32))
+                else:
+                    new_cells = support_pass(new_cells, chem, key, 0)
+                    ref_cells = reference(ref_cells, chem, key, 0)
                 _assert_cells_bit_exact(new_cells, ref_cells, f"Y={size_y} seed={seed} pass={step + 1}")
 
 
-@pytest.mark.uncompiled
-def test_bitpacked_matches_reference_random_grids_all_spans(chem: Chemistry) -> None:
+def test_bitpacked_matches_reference_random_grids_all_spans(chem: Chemistry, support_runners) -> None:
     """Random all-material grids (20-grid seeded subset of the 40; slow sibling runs all) for 3 passes."""
-    _check_random_grids(chem, _DEFAULT_SEEDS)
+    _check_random_grids(chem, _DEFAULT_SEEDS, support_runners)
 
 
 @pytest.mark.slow
-@pytest.mark.uncompiled
 def test_bitpacked_matches_reference_random_grids_full_sweep_slow(chem: Chemistry) -> None:
     """Full 40-grid sweep, Y in (8, 16, 24, 32), seeds 0..9, 3 passes each. Fast sibling: the subset test.
 
-    Explicit `disable_jit` keeps the mail 346 rule (the slow mark re-enables jit in conftest).
+    Explicit `disable_jit`: slow parity guard (brief 372 section 3B rule 4b).
     """
     with jax.disable_jit():
         _check_random_grids(chem, {size_y: tuple(range(10)) for size_y in (8, 16, 24, 32)})
 
 
 @pytest.mark.slow
-@pytest.mark.uncompiled
 def test_bitpacked_edge_cases_sky_ungrounded_y32(chem: Chemistry) -> None:
     """Top row, side walls, powder, bit 31 at Y=32. Slow: 12.5 s / 469 compiles cold.
 
     Scenarios are pinned to Y=16/32 coordinates, so grids cannot shrink without changing the
     asserted placements. Fast siblings: the 20-grid random test, the jaxpr test, and the
     default Y=34 fallback test in this file.
-    Explicit `disable_jit` keeps the mail 346 rule (the slow mark re-enables jit in conftest).
+    Explicit `disable_jit`: slow parity guard (brief 372 section 3B rule 4b).
     """
     with jax.disable_jit():
         _check_edge_cases(chem)
 
 
-@pytest.mark.uncompiled
-def test_bitpacked_y34_fallback_matches_reference(chem: Chemistry) -> None:
+def test_bitpacked_y34_fallback_matches_reference(chem: Chemistry, support_runners) -> None:
     """Y=34 exceeds the bit-packed width: `support_pass` falls back to the reference and matches it.
 
     Default sibling of the slow edge-case test (mail 372); random grids stop at Y=32.
     """
     rng = np.random.default_rng(7)
     cells = _random_cells(chem, (8, 34, 8), rng)
-    _run_both(chem, cells, 2, "Y=34 fallback")
+    _run_both(chem, cells, 2, "Y=34 fallback", support_runners)
 
 
 def _check_edge_cases(chem: Chemistry) -> None:

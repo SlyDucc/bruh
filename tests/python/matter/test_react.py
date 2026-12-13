@@ -11,7 +11,6 @@ comes in a later slice.
 """
 
 import time
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -19,26 +18,16 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.move import move_pass
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.react import react_pass
-from evolutionary_neural_networks.matter.step import run_tick, run_ticks
+from evolutionary_neural_networks.matter.step import run_ticks
 
-pytestmark = pytest.mark.uncompiled
-
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_FIRE = 13
 # Single-draw react (brief 221 slice 4): key 4's first draw exceeds p and
 # only fired via the removed second draw. Key 13's first draw is below p
 # in both orientations (probed against react_pass).
 KEY_LISTED_OIL = 13
 KEY_TICK = 2
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
 
 
 def _name_id(chem: Chemistry, name: str) -> int:
@@ -98,7 +87,7 @@ def _pair_temps(temp: float = 800.0) -> dict[tuple[int, int, int], float]:
     return {(2, 3, 3): temp, (3, 3, 3): temp}
 
 
-def test_clay_and_fire_make_brick(chem: Chemistry) -> None:
+def test_clay_and_fire_make_brick(chem: Chemistry, canonical_pass_jits) -> None:
     """Clay with fire at 800 degrees becomes brick, and fire stays fire.
 
     Only the clay cell changes material, so only its age and burn
@@ -111,7 +100,7 @@ def test_clay_and_fire_make_brick(chem: Chemistry) -> None:
         _pair_temps(),
         ages={(2, 3, 3): (7, 5), (3, 3, 3): (9, 3), (5, 5, 5): (11, 2)},
     )
-    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    out = canonical_pass_jits["react"](cells, jax.random.PRNGKey(KEY_FIRE), jnp.asarray(0, jnp.int32))
     expected = _expected_material(chem, _pair_cells("brick", "fire"))
     np.testing.assert_array_equal(np.array(out.material), expected)
     assert int(out.age[2, 3, 3]) == 0 and int(out.burn[2, 3, 3]) == 0
@@ -121,15 +110,15 @@ def test_clay_and_fire_make_brick(chem: Chemistry) -> None:
     np.testing.assert_array_equal(np.array(out.charge), np.array(cells.charge))
 
 
-def test_sand_and_fire_make_glass(chem: Chemistry) -> None:
+def test_sand_and_fire_make_glass(chem: Chemistry, canonical_pass_jits) -> None:
     """Sand with fire at 800 degrees becomes glass, and fire stays fire."""
     cells = _cells_with(chem, _pair_cells("sand", "fire"), _pair_temps())
-    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    out = canonical_pass_jits["react"](cells, jax.random.PRNGKey(KEY_FIRE), jnp.asarray(0, jnp.int32))
     expected = _expected_material(chem, _pair_cells("glass", "fire"))
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-def test_clay_below_temp_min_stays_clay(chem: Chemistry) -> None:
+def test_clay_below_temp_min_stays_clay(chem: Chemistry, canonical_pass_jits) -> None:
     """Clay below the minimum temperature does not react, even with hot fire.
 
     Both cells must be in the temperature range. The clay cell at
@@ -141,25 +130,25 @@ def test_clay_below_temp_min_stays_clay(chem: Chemistry) -> None:
         temps={(2, 3, 3): 100.0, (3, 3, 3): 800.0},
         ages={(2, 3, 3): (7, 5)},
     )
-    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    out = canonical_pass_jits["react"](cells, jax.random.PRNGKey(KEY_FIRE), jnp.asarray(0, jnp.int32))
     expected = _expected_material(chem, _pair_cells("clay", "fire"))
     np.testing.assert_array_equal(np.array(out.material), expected)
     assert int(out.age[2, 3, 3]) == 7 and int(out.burn[2, 3, 3]) == 5
 
 
-def test_one_way_reaction_does_not_fire_in_reverse(chem: Chemistry) -> None:
+def test_one_way_reaction_does_not_fire_in_reverse(chem: Chemistry, canonical_pass_jits) -> None:
     """Fire before clay in the pair does not make brick.
 
     The clay and fire reaction is one-way, so the reversed pair
     keeps both materials at the same temperatures and key.
     """
     cells = _cells_with(chem, _pair_cells("fire", "clay"), _pair_temps())
-    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    out = canonical_pass_jits["react"](cells, jax.random.PRNGKey(KEY_FIRE), jnp.asarray(0, jnp.int32))
     expected = _expected_material(chem, _pair_cells("fire", "clay"))
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-def test_two_way_reaction_fires_in_reverse(chem: Chemistry) -> None:
+def test_two_way_reaction_fires_in_reverse(chem: Chemistry, canonical_pass_jits) -> None:
     """Oil before fire reacts as the mirror of the listed fire and oil pair.
 
     The listed pair is fire and oil, with products smoke and ash.
@@ -167,20 +156,20 @@ def test_two_way_reaction_fires_in_reverse(chem: Chemistry) -> None:
     fire cell, through the mirrored slot the compiler fills.
     """
     cells = _cells_with(chem, _pair_cells("oil", "fire"))
-    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_FIRE), 0)
+    out = canonical_pass_jits["react"](cells, jax.random.PRNGKey(KEY_FIRE), jnp.asarray(0, jnp.int32))
     expected = _expected_material(chem, _pair_cells("ash", "smoke"))
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-def test_two_way_reaction_fires_as_listed(chem: Chemistry) -> None:
+def test_two_way_reaction_fires_as_listed(chem: Chemistry, canonical_pass_jits) -> None:
     """Fire before oil gives smoke and ash, as the catalog lists."""
     cells = _cells_with(chem, _pair_cells("fire", "oil"))
-    out = react_pass(cells, chem, jax.random.PRNGKey(KEY_LISTED_OIL), 0)
+    out = canonical_pass_jits["react"](cells, jax.random.PRNGKey(KEY_LISTED_OIL), jnp.asarray(0, jnp.int32))
     expected = _expected_material(chem, _pair_cells("smoke", "ash"))
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-def test_move_then_react_in_one_tick(chem: Chemistry) -> None:
+def test_move_then_react_in_one_tick(chem: Chemistry, canonical_pass_jits) -> None:
     """One tick through the step loop moves the fire, then reacts clay with fire.
 
     The clay solid at (2, 2, 3) stays in place. The hot fire gas at
@@ -194,7 +183,10 @@ def test_move_then_react_in_one_tick(chem: Chemistry) -> None:
         {(2, 2, 3): "clay", (3, 3, 3): "fire"},
         temps={(2, 2, 3): 800.0, (3, 3, 3): 800.0},
     )
-    out = run_tick(cells, chem, jax.random.PRNGKey(KEY_TICK), 4, passes=(move_pass, react_pass))
+    tick_key = jax.random.PRNGKey(KEY_TICK)
+    phase4 = jnp.asarray(4, jnp.int32)  # run_tick folds: move idx0 -> 64, react idx1 -> 65
+    moved = canonical_pass_jits["move"](cells, jax.random.fold_in(tick_key, 64), phase4)
+    out = canonical_pass_jits["react"](moved, jax.random.fold_in(tick_key, 65), phase4)
     expected = _expected_material(chem, {(2, 2, 3): "brick", (2, 3, 3): "fire"})
     np.testing.assert_array_equal(np.array(out.material), expected)
 
@@ -210,7 +202,7 @@ def _shell_mask(size: int) -> np.ndarray:
     return mask
 
 
-def test_bedrock_shell_survives_random_react_ticks(chem: Chemistry) -> None:
+def test_bedrock_shell_survives_random_react_ticks(chem: Chemistry, canonical_pass_jits) -> None:
     """Eight phases on a random grid keep the shell and valid material ids.
 
     The interior holds a seeded random mix of reacting and plain
@@ -231,35 +223,34 @@ def test_bedrock_shell_survives_random_react_ticks(chem: Chemistry) -> None:
     )
     key = jax.random.PRNGKey(0)
     for phase in range(8):
-        cells = react_pass(cells, chem, jax.random.fold_in(key, phase), phase)
+        cells = canonical_pass_jits["react"](cells, jax.random.fold_in(key, phase), jnp.asarray(phase, jnp.int32))
     result = np.array(cells.material)
     shell = _shell_mask(8)
     assert np.all(result[shell] == _name_id(chem, "bedrock"))
     assert int(result.min()) >= 0 and int(result.max()) < len(chem.names)
 
 
-def test_vmap_matches_eager_all_phases(chem: Chemistry) -> None:
+def test_vmap_matches_eager_all_phases(chem: Chemistry, canonical_pass_jits) -> None:
     """Vmapped react matches eager react bit for bit at every phase 0 to 7.
 
-    Restored per mail 353 in uncompiled form: commit c552a0b fixed
-    react on a traced phase (the switch on the pairing axis), and
-    this vmap over phases 0..7 keeps that path covered beside a
-    Python-int eager loop, now that the jitted twin is deleted.
-    The grid is a 4-cube (mail 369: 5.0 s, 194 compiles); phases, keys, asserts unchanged.
+    Restored per mail 353: commit c552a0b fixed react on a traced
+    phase (the switch on the pairing axis), and this vmap over
+    phases 0..7 keeps that path covered beside the canonical
+    jitted loop. The grid is the canonical 8-cube; phases, keys,
+    asserts unchanged (round 3 S1).
     """
     cells = _cells_with(
         chem,
         _pair_cells("clay", "fire"),
         _pair_temps(),
         ages={(2, 3, 3): (7, 5), (3, 3, 3): (9, 3)},
-        size=4,
     )
     keys = jnp.stack([jax.random.fold_in(jax.random.PRNGKey(3), phase) for phase in range(8)])
     phases = jnp.arange(8, dtype=jnp.int32)
     batched = jax.tree.map(lambda leaf: jnp.broadcast_to(leaf, (8,) + leaf.shape), cells)
     vmapped = jax.vmap(lambda c, k, p: react_pass(c, chem, k, p), in_axes=(0, 0, 0))(batched, keys, phases)
     for phase in range(8):
-        eager = react_pass(cells, chem, keys[phase], phase)
+        eager = canonical_pass_jits["react"](cells, keys[phase], jnp.asarray(phase, jnp.int32))
         for field in ("material", "temp", "charge", "burn", "age"):
             np.testing.assert_array_equal(np.array(getattr(vmapped, field)[phase]), np.array(getattr(eager, field)))
 
@@ -272,6 +263,7 @@ def test_react_fori_compile_time(chem: Chemistry) -> None:
     compile. Lowering the 2 tick graph must stay under 3 seconds,
     and the full compile of the 16 tick graph must stay within
     1.5 times the full compile of the 2 tick graph.
+    Fast sibling: test_vmap_matches_eager_all_phases (traced phases, default).
     """
     cells = initial_cells(Config(8, 8, 8), chem)
     key = jax.random.PRNGKey(0)
@@ -301,7 +293,6 @@ def test_react_fori_compile_time(chem: Chemistry) -> None:
     assert total_sixteen <= 1.5 * total_two
 
 
-@pytest.mark.compiled
 def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
     """Fire+oil in both orders fires at the compiled p, with one draw.
 
@@ -309,7 +300,7 @@ def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
     reversed pair (oil, fire) must each match the compiled slot
     chance within 0.025 and match each other within 0.025. A
     second mirrored draw would roughly double the listed rate.
-    Jitted once on a 4-cube (mail 369: 6.2 s, 79 compiles); more keys keep tolerance safe.
+    Jitted once on the canonical 8-cube (round 3 S1); more keys keep tolerance safe.
     """
     fire_id = _name_id(chem, "fire")
     oil_id = _name_id(chem, "oil")
@@ -318,7 +309,7 @@ def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
     batched = jax.jit(jax.vmap(lambda k, c: react_pass(c, chem, k, 0), in_axes=(0, None)))
     freqs = {}
     for first, second, product in (("fire", "oil", "smoke"), ("oil", "fire", "ash")):
-        cells = _cells_with(chem, _pair_cells(first, second), size=4)
+        cells = _cells_with(chem, _pair_cells(first, second))
         out = batched(keys, cells)
         freqs[(first, second)] = float(jnp.mean(out.material[:, 2, 3, 3] == _name_id(chem, product)))
     for pair, freq in freqs.items():
@@ -326,19 +317,18 @@ def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
     assert abs(freqs[("fire", "oil")] - freqs[("oil", "fire")]) <= 0.025
 
 
-@pytest.mark.compiled
 def test_react_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
-    """Fire and water never react across a wrap edge on a shell-less 4-cube.
+    """Fire and water never react across a wrap edge on a shell-less 8-cube.
 
     With fire at the high face and water at the low face on each
     axis, no seed and no phase 0..7 may turn either cell to steam.
-    Jitted once on a 4-cube (mail 369 row: 5.1 s, 193 compiles).
+    Jitted once over one 400-lane batch (round 3 S1: shell-less grid).
     """
     steam_id = _name_id(chem, "steam")
     cases = (
-        ((3, 1, 1), (0, 1, 1)),
-        ((1, 3, 1), (1, 0, 1)),
-        ((1, 1, 3), (1, 1, 0)),
+        ((7, 1, 1), (0, 1, 1)),
+        ((1, 7, 1), (1, 0, 1)),
+        ((1, 1, 7), (1, 1, 0)),
     )
     # Vectorised per mail 353: one 400-lane batch axis instead of 1,200 eager calls.
     keys = jnp.tile(jnp.stack([jax.random.PRNGKey(seed) for seed in range(50)]), (8, 1))
@@ -346,7 +336,7 @@ def test_react_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
     run = jax.jit(jax.vmap(lambda c, k, p: react_pass(c, chem, k, p), in_axes=(0, 0, 0)))
     reactions = 0
     for fire_coord, water_coord in cases:
-        cells = _shell_less_cells(chem, {fire_coord: "fire", water_coord: "water"}, size=4)
+        cells = _shell_less_cells(chem, {fire_coord: "fire", water_coord: "water"})
         batched = jax.tree.map(lambda leaf: jnp.broadcast_to(leaf, (400,) + leaf.shape), cells)
         out = run(batched, keys, phases)
         reactions += int((out.material[(slice(None),) + fire_coord] == steam_id).sum())
@@ -354,7 +344,6 @@ def test_react_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
     assert reactions == 0
 
 
-@pytest.mark.compiled
 def test_rate_two_react_pairs_odd_and_even_x_boundaries(chem: Chemistry) -> None:
     """Rate-2 react reaches odd and even x boundaries alike over 16 ticks.
 

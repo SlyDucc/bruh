@@ -17,7 +17,7 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.charge import CHARGE_RATE_PER_S, charge_pass
+from evolutionary_neural_networks.matter.passes.charge import CHARGE_RATE_PER_S
 from evolutionary_neural_networks.matter.passes.fields import (
     DIFFUSE_RATE_PER_S,
     ODOR_HALF_LIFE_S,
@@ -27,18 +27,10 @@ from evolutionary_neural_networks.matter.passes.fields import (
 from evolutionary_neural_networks.matter.passes.life import life_pass
 from evolutionary_neural_networks.matter.schema import ANY, DOWN, SELF, UP
 
-pytestmark = pytest.mark.uncompiled
-
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_GERMINATE = 42
 KEY_SPREAD = 225
 KEY_ANY_TIE = 30
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
 
 
 def _name_id(chem: Chemistry, name: str) -> int:
@@ -103,24 +95,30 @@ def _emit_chem(chem: Chemistry, rules: dict[str, tuple[str, int]]) -> Chemistry:
     )
 
 
-def test_seed_germinates_with_water_neighbor(chem: Chemistry) -> None:
+@pytest.fixture(scope="module")
+def life_jit4(chem: Chemistry):
+    """Return life_pass jitted on the 4-cube (the spread key is probed at 4-cube indices)."""
+    return jax.jit(lambda c, k, ph: life_pass(c, chem, k, ph))
+
+
+def test_seed_germinates_with_water_neighbor(chem: Chemistry, canonical_pass_jits) -> None:
     """A seed beside water becomes a plant under the probed key, with age reset."""
     cells = _cells_with(chem, 8, {(3, 3, 3): "seed", (4, 3, 3): "water"})
     cells = _with_age(cells, {(3, 3, 3): 7})
-    out = life_pass(cells, chem, jax.random.PRNGKey(KEY_GERMINATE), 0)
+    out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(KEY_GERMINATE), jnp.asarray(0, jnp.int32))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "plant")
     assert int(out.age[3, 3, 3]) == 0
 
 
-def test_seed_without_water_neighbor_stays_seed(chem: Chemistry) -> None:
+def test_seed_without_water_neighbor_stays_seed(chem: Chemistry, canonical_pass_jits) -> None:
     """The same probed key leaves a seed with no water neighbor unchanged."""
     cells = _cells_with(chem, 8, {(3, 3, 3): "seed"})
-    out = life_pass(cells, chem, jax.random.PRNGKey(KEY_GERMINATE), 0)
+    out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(KEY_GERMINATE), jnp.asarray(0, jnp.int32))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "seed")
     assert int(out.age[3, 3, 3]) == 1
 
 
-def test_age_chain_and_cap(chem: Chemistry) -> None:
+def test_age_chain_and_cap(chem: Chemistry, canonical_pass_jits) -> None:
     """Plant at max age becomes fruit, fruit becomes rot, and age caps at 255."""
     plant_cap = int(chem.max_age[_name_id(chem, "plant")])
     fruit_cap = int(chem.max_age[_name_id(chem, "fruit")])
@@ -128,68 +126,70 @@ def test_age_chain_and_cap(chem: Chemistry) -> None:
     cells = _with_age(
         cells, {(2, 2, 2): plant_cap - 2, (3, 2, 2): plant_cap - 1, (4, 2, 2): fruit_cap - 1, (5, 2, 2): 255}
     )
-    out = life_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     assert int(out.material[2, 2, 2]) == _name_id(chem, "plant") and int(out.age[2, 2, 2]) == plant_cap - 1
     assert int(out.material[3, 2, 2]) == _name_id(chem, "fruit") and int(out.age[3, 2, 2]) == 0
     assert int(out.material[4, 2, 2]) == _name_id(chem, "rot") and int(out.age[4, 2, 2]) == 0
     assert int(out.material[5, 2, 2]) == _name_id(chem, "rock") and int(out.age[5, 2, 2]) == 255
 
 
-def test_rot_decomposes_into_soil_at_max_age(chem: Chemistry) -> None:
+def test_rot_decomposes_into_soil_at_max_age(chem: Chemistry, canonical_pass_jits) -> None:
     """Rot one tick below its cap stays rot; rot at the cap becomes soil with age 0."""
     rot_cap = int(chem.max_age[_name_id(chem, "rot")])
     cells = _cells_with(chem, 8, {(2, 2, 2): "rot", (3, 2, 2): "rot"})
     cells = _with_age(cells, {(2, 2, 2): rot_cap - 2, (3, 2, 2): rot_cap - 1})
-    out = life_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     assert int(out.material[2, 2, 2]) == _name_id(chem, "rot") and int(out.age[2, 2, 2]) == rot_cap - 1
     assert int(out.material[3, 2, 2]) == _name_id(chem, "soil") and int(out.age[3, 2, 2]) == 0
 
 
-def test_light_column_shadow(chem: Chemistry) -> None:
+def test_light_column_shadow(chem: Chemistry, canonical_pass_jits) -> None:
     """A solid at the top interior row gives 0.0 below it; a clear column is 1.0 throughout."""
     cells = _cells_with(chem, 8, {(3, 6, 3): "rock"})
-    out = life_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     column = np.array(out.light[3, :, 3]).astype(np.float32)
     expected = np.array([0.0] * 6 + [1.0, 1.0], dtype=np.float32)
     np.testing.assert_array_equal(column, expected)
-    plain = life_pass(initial_cells(Config(8, 8, 8), chem), chem, jax.random.PRNGKey(0), 0)
+    plain = canonical_pass_jits["life"](
+        initial_cells(Config(8, 8, 8), chem), jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32)
+    )
     np.testing.assert_array_equal(np.array(plain.light[3, :, 3]).astype(np.float32), np.ones(8, dtype=np.float32))
     assert float(plain.light[3, 5, 3]) > float(out.light[3, 5, 3])
 
 
-def test_light_water_attenuation(chem: Chemistry) -> None:
+def test_light_water_attenuation(chem: Chemistry, canonical_pass_jits) -> None:
     """Each water cell multiplies the light below it by its 0.8 transparency."""
     cells = _cells_with(chem, 8, {(3, 5, 3): "water", (3, 4, 3): "water"})
-    out = life_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     column = np.array(out.light[3, :, 3]).astype(np.float32)
     expected = np.array([0.64] * 4 + [0.8, 1.0, 1.0, 1.0], dtype=np.float32)
     np.testing.assert_allclose(column, expected, atol=2e-3)
 
 
-def test_emit_any_never_overwrites_rock(chem: Chemistry) -> None:
+def test_emit_any_never_overwrites_rock(chem: Chemistry, canonical_pass_jits) -> None:
     """A plant ringed by rock seeds nothing, whatever neighbor the draw picks."""
     plant = (3, 3, 3)
     faces = [(4, 3, 3), (2, 3, 3), (3, 4, 3), (3, 2, 3), (3, 3, 4), (3, 3, 2)]
     cells = _cells_with(chem, 8, {plant: "plant", **{face: "rock" for face in faces}})
     for seed in range(5):
-        out = life_pass(cells, chem, jax.random.PRNGKey(seed), 0)
+        out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(seed), jnp.asarray(0, jnp.int32))
         np.testing.assert_array_equal(np.array(out.material), np.array(cells.material))
 
 
-def test_plant_spreads_seed_to_air(chem: Chemistry) -> None:
+def test_plant_spreads_seed_to_air(chem: Chemistry, life_jit4) -> None:
     """Under the probed key a plant emits a seed into one air face neighbor."""
     cells = _cells_with(chem, 4, {(1, 1, 1): "plant"})
-    out = life_pass(cells, chem, jax.random.PRNGKey(KEY_SPREAD), 0)
+    out = life_jit4(cells, jax.random.PRNGKey(KEY_SPREAD), jnp.asarray(0, jnp.int32))
     material = np.array(out.material)
     assert int(material[1, 1, 1]) == _name_id(chem, "plant")
     assert int(np.sum(material == _name_id(chem, "seed"))) == 1
 
 
-def test_charge_spreads_along_conductors_only(chem: Chemistry) -> None:
+def test_charge_spreads_along_conductors_only(chem: Chemistry, canonical_pass_jits) -> None:
     """Charge 100 gives 85 to its cell and 15 to the next conductor; rock keeps its 50."""
     cells = _cells_with(chem, 8, {(2, 2, 2): "chargedmetal", (3, 2, 2): "chargedmetal", (4, 2, 2): "rock"})
     cells = _with_charge(cells, {(2, 2, 2): 100, (4, 2, 2): 50})
-    out = charge_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    out = canonical_pass_jits["charge"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     coeff = min(CHARGE_RATE_PER_S * float(chem.tick_s), 0.5)
     source_expected = round(100 + coeff * (0 - 100))
     neighbor_expected = round(coeff * 100)
@@ -199,24 +199,24 @@ def test_charge_spreads_along_conductors_only(chem: Chemistry) -> None:
     assert int(out.material[4, 2, 2]) == _name_id(chem, "rock")
 
 
-def test_charged_metal_transforms_when_charge_nonzero(chem: Chemistry) -> None:
+def test_charged_metal_transforms_when_charge_nonzero(chem: Chemistry, canonical_pass_jits) -> None:
     """A metal cell with stored charge becomes chargedmetal and discharges to zero."""
     cells = _cells_with(chem, 8, {(3, 3, 3): "metal", (5, 3, 3): "metal"})
     cells = _with_charge(cells, {(3, 3, 3): 10})
-    out = charge_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    out = canonical_pass_jits["charge"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "chargedmetal")
     assert int(out.charge[3, 3, 3]) == 0
     assert int(out.material[5, 3, 3]) == _name_id(chem, "metal")
 
 
-def test_fields_single_source_exact_then_diffuses(chem: Chemistry) -> None:
+def test_fields_single_source_exact_then_diffuses(chem: Chemistry, canonical_pass_jits) -> None:
     """One smoke cell pools odor 0.5/8 in tick one, then diffusion reaches neighbors."""
     cells = _cells_with(chem, 8, {(2, 2, 2): "smoke"})
     pooled = float(chem.odor[_name_id(chem, "smoke")]) / 8.0
-    first = fields_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    first = canonical_pass_jits["fields"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     assert float(first.odor[1, 1, 1]) == pytest.approx(pooled, abs=1e-6)
     assert float(first.odor[2, 1, 1]) == 0.0
-    second = fields_pass(first, chem, jax.random.PRNGKey(0), 0)
+    second = canonical_pass_jits["fields"](first, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     tick_s = float(chem.tick_s)
     decay = 0.5 ** (tick_s / ODOR_HALF_LIFE_S)
     coeff = min(DIFFUSE_RATE_PER_S * tick_s, 0.5)
@@ -226,14 +226,14 @@ def test_fields_single_source_exact_then_diffuses(chem: Chemistry) -> None:
     assert float(second.odor[2, 1, 1]) == pytest.approx(neighbor_expected, abs=1e-3)
 
 
-def test_fields_decay_without_sources(chem: Chemistry) -> None:
+def test_fields_decay_without_sources(chem: Chemistry, canonical_pass_jits) -> None:
     """A uniform coarse field decays by the half-life factor when no material adds odor."""
     cells = initial_cells(Config(8, 8, 8), chem)
     cells = cells.replace(
         odor=jnp.full(cells.odor.shape, 1.0, dtype=jnp.bfloat16),
         sound=jnp.full(cells.sound.shape, 2.0, dtype=jnp.bfloat16),
     )
-    out = fields_pass(cells, chem, jax.random.PRNGKey(0), 0)
+    out = canonical_pass_jits["fields"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     tick_s = float(chem.tick_s)
     odor_decay = 0.5 ** (tick_s / ODOR_HALF_LIFE_S)
     sound_decay = 0.5 ** (tick_s / SOUND_HALF_LIFE_S)
@@ -256,8 +256,9 @@ def test_fields_halved_tick_matches_after_same_seconds() -> None:
         half_chem = compile_catalog(CATALOG_DIR, tick_s=tick_s)
         cells = initial_cells(Config(8, 8, 8), half_chem)
         cells = cells.replace(odor=jnp.full(cells.odor.shape, 1.0, dtype=jnp.bfloat16))
+        fields_jit = jax.jit(lambda c, k, ph, chem=half_chem: fields_pass(c, chem, k, ph))
         for _ in range(steps):
-            cells = fields_pass(cells, half_chem, jax.random.PRNGKey(0), 0)
+            cells = fields_jit(cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
         results.append(float(cells.odor[2, 2, 2]))
     assert results[1] == pytest.approx(results[0], rel=0.03, abs=0.005)
 
@@ -266,7 +267,7 @@ def test_emit_up_beats_down_into_same_empty(chem: Chemistry) -> None:
     """Rock below emitting up beats wood above emitting down into one air cell."""
     tied = _emit_chem(chem, {"rock": ("seed", UP), "wood": ("plant", DOWN)})
     cells = _cells_with(tied, 8, {(3, 2, 3): "rock", (3, 4, 3): "wood"})
-    out = life_pass(cells, tied, jax.random.PRNGKey(0), 0)
+    out = jax.jit(lambda c, k: life_pass(c, tied, k, jnp.asarray(0, jnp.int32)))(cells, jax.random.PRNGKey(0))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "seed")
     assert int(out.age[3, 3, 3]) == 0
 
@@ -275,7 +276,7 @@ def test_emit_any_plus_x_beats_minus_x(chem: Chemistry) -> None:
     """Under key 30 the +x any batch wins over -x into one shared air cell."""
     tied = _emit_chem(chem, {"rock": ("seed", ANY), "wood": ("plant", ANY)})
     cells = _cells_with(tied, 8, {(2, 3, 3): "rock", (4, 3, 3): "wood"})
-    out = life_pass(cells, tied, jax.random.PRNGKey(KEY_ANY_TIE), 0)
+    out = jax.jit(lambda c, k: life_pass(c, tied, k, jnp.asarray(0, jnp.int32)))(cells, jax.random.PRNGKey(KEY_ANY_TIE))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "seed")
 
 
@@ -283,7 +284,7 @@ def test_emit_self_runs_after_incoming_up(chem: Chemistry) -> None:
     """An air cell with a self rule takes the incoming up write from below first."""
     tied = _emit_chem(chem, {"air": ("seed", SELF), "rock": ("plant", UP)})
     cells = _cells_with(tied, 8, {(3, 2, 3): "rock"})
-    out = life_pass(cells, tied, jax.random.PRNGKey(0), 0)
+    out = jax.jit(lambda c, k: life_pass(c, tied, k, jnp.asarray(0, jnp.int32)))(cells, jax.random.PRNGKey(0))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "plant")
     assert int(out.material[3, 2, 3]) == _name_id(chem, "rock")
 
@@ -295,6 +296,7 @@ def test_life_fori_loop_compile_time_flat(chem: Chemistry) -> None:
     The tick count is a traced argument, so the compiled graph is
     the same for 2 and 16 ticks. The 16 tick time must stay under
     3.0 seconds and within 1.0 second of the 2 tick time.
+    Fast sibling: test_seed_germinates_with_water_neighbor (default life behavior).
     """
     cells = initial_cells(Config(8, 8, 8), chem)
     key = jax.random.PRNGKey(0)

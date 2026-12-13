@@ -262,11 +262,13 @@ def _lv_world(chem, edits):
     return cells.replace(material=jnp.asarray(mat, jnp.uint8))
 
 
-def _lv_sense(chem, edits, bodies=None, chem_override=None):
-    """Sense one agent at (8,3,8) facing +x in an edited world."""
+def _lv_sense(chem, edits, bodies=None, chem_override=None, runner=None):
+    """Sense one agent at (8,3,8) facing +x in an edited world, via `runner` when given."""
     cells = _lv_world(chem, edits)
     if bodies is None:
         bodies = _bodies([(8, 3, 8)], facing=[0])
+    if runner is not None:
+        return runner(cells, bodies)
     return sense_all(cells, bodies, chem_override or chem, CFG)
 
 
@@ -279,7 +281,7 @@ _LOS_ORIGIN = (4, 6, 6)
 _LOS_SIZE = 12
 
 
-def _los_probe_scenes(chem: Chemistry, delta, blocker):
+def _los_probe_scenes(chem: Chemistry, delta, blocker, runner=None):
     """Probe one patch cell's LOS in forward and reversed scenes via light.
 
     Forward scene: observer at the origin facing +x, light only at the
@@ -303,7 +305,8 @@ def _los_probe_scenes(chem: Chemistry, delta, blocker):
 
     def visible(lit, patch_cell, bodies):
         cells = base.replace(light=base.light.at[lit].set(jnp.bfloat16(1.0)))
-        spatial = np.asarray(sense_all(cells, bodies, chem, CFG)[0][0])
+        sensed = runner(cells, bodies) if runner is not None else sense_all(cells, bodies, chem, CFG)
+        spatial = np.asarray(sensed[0][0])
         f, u, r = patch_cell
         if 1 <= f <= 3 and 3 <= u <= 5 and 3 <= r <= 5:
             return float(spatial[(f - 1) * 9 + (u - 3) * 3 + (r - 3), 6]) != 0.0
