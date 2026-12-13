@@ -23,7 +23,7 @@ Pinned API (brief section 1 as amended by mail 218):
   `brains/genome_io.py`, where both cfgs are `matter_brain_config`
   dicts. It raises `ValueError` on shrink or `h_max` change.
 - `ScriptedScout(flip=False)` and `ScriptedListener()` in
-  `matter/scripted_comm.py` (layer 7), duck-typed like `scripted.py`
+  `matter/scripted/comm.py` (layer 7), duck-typed like `scripted/agents.py`
   agents with `default_params()`. `flip=True` negates the scout's
   emitted vocal logits (mail 218.2 code-flip probe knob).
 - `comm_chem(chem)`, `build_comm_cells(grid, chem, seed, side=None,`

@@ -8,7 +8,7 @@ The tests pin only the brief signatures:
   returning a `(brain, params)` pair whose brain obeys the
   `GrowingBrain` duck interface (`initialize_carry` / `apply` /
   `default_params`) that `matter.world.step_world` consumes, the
-  same interface the scripted agents in `matter/scripted.py` and `matter/scripted_build.py` implement.
+  same interface the scripted agents in `matter/scripted/agents.py` and `matter/scripted/build.py` implement.
 
 The physics assertions stay tolerant in form (any catalog path that
 shows the named phenomenon counts) but real in substance: each

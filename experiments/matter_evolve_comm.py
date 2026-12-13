@@ -175,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run Stage C1 evolution and return 0."""
     args = parse_args(argv)
     if args.mode == "listener":
-        from evolutionary_neural_networks.matter.scripted_comm import ScriptedScout  # noqa: PLC0415
+        from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout  # noqa: PLC0415
 
     started = time.perf_counter()
     brain_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14)

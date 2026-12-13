@@ -13,7 +13,7 @@ from evolutionary_neural_networks.matter.actions import apply_actions
 from evolutionary_neural_networks.matter.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.scripted_comm import ScriptedScout
+from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.comm import (

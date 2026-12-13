@@ -18,7 +18,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from ..brains.io import BrainAction
+from ...brains.io import BrainAction
 
 __all__ = ["ScriptedListener", "ScriptedScout"]
 

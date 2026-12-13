@@ -227,6 +227,12 @@ def detect_tick_cycles(
     nxt = _interior(next_cells.material)
     prev_burn = _interior(prev_cells.burn)
     next_burn = _interior(next_cells.burn)
+    deltas, seen = _count_transition(prev, nxt, prev_burn, next_burn, masks, chem, burnout_seen)
+    return counts.add(deltas), seen.astype(jnp.bool_)
+
+
+def _count_transition(prev, nxt, prev_burn, next_burn, masks, chem, burnout_seen):
+    """Return `(deltas, burnout_seen_out)` for one interior material transition."""
     vapor_before = _sum(masks.condense_vapor[prev])
     vapor_after = _sum(masks.condense_vapor[nxt])
     liquid_before = _sum(masks.evap_liquid[prev])
@@ -268,7 +274,7 @@ def detect_tick_cycles(
         ),
         maturations=_sum(masks.aging_edible[prev] & (nxt == chem.age_into[prev])),
     )
-    return counts.add(deltas), seen.astype(jnp.bool_)
+    return deltas, seen
 
 
 def cycles_complete(counts: CycleCounts) -> dict[str, jax.Array]:

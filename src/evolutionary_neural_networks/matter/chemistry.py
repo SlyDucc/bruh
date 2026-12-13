@@ -290,11 +290,9 @@ def _scalar(value: float) -> jax.Array:
     return jnp.asarray(float(value), dtype=jnp.float32)
 
 
-def _compile_catalog(
-    catalog: Catalog, tick_s: float, cell_size_m: float, heat_speedup: float, geo_temp: float, sky_temp: float
-) -> Chemistry:
+def _compile_material_tables(catalog: Catalog, index: dict, tick_s: float) -> dict:
+    """Return the per-material Chemistry kwargs for one catalog."""
     materials = catalog.materials
-    index = {material.name: i for i, material in enumerate(materials)}
 
     def into(name: str | None) -> int:
         return -1 if name is None else index[name]
@@ -302,9 +300,7 @@ def _compile_catalog(
     def floats(getter: Any) -> jax.Array:
         return jnp.asarray([getter(m) for m in materials], dtype=jnp.float32)
 
-    reactions = _fill_reactions(catalog, index, tick_s)
-    emits = _fill_emits(catalog, index, tick_s)
-    return Chemistry(
+    return dict(
         names=tuple(material.name for material in materials),
         color=jnp.asarray([list(m.color) for m in materials], dtype=jnp.uint8),
         state=jnp.asarray([m.state for m in materials], dtype=jnp.int8),
@@ -339,6 +335,22 @@ def _compile_catalog(
         carryable=jnp.asarray([m.carryable for m in materials], dtype=jnp.bool_),
         empty=jnp.asarray(["empty" in m.tags for m in materials], dtype=jnp.bool_),
         spread_chance=jnp.asarray([spread_chance(m.viscosity, tick_s) for m in materials], dtype=jnp.float32),
+    )
+
+
+def _compile_reaction_tables(catalog: Catalog, index: dict, tick_s: float) -> tuple[tuple, tuple]:
+    """Return the `(reactions, emits)` table tuples for one catalog."""
+    return _fill_reactions(catalog, index, tick_s), _fill_emits(catalog, index, tick_s)
+
+
+def _compile_catalog(
+    catalog: Catalog, tick_s: float, cell_size_m: float, heat_speedup: float, geo_temp: float, sky_temp: float
+) -> Chemistry:
+    materials = catalog.materials
+    index = {material.name: i for i, material in enumerate(materials)}
+    reactions, emits = _compile_reaction_tables(catalog, index, tick_s)
+    return Chemistry(
+        **_compile_material_tables(catalog, index, tick_s),
         prod_a=reactions[0],
         prod_b=reactions[1],
         chance=reactions[2],

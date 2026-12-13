@@ -106,7 +106,7 @@ def _run_arm(
 def main(argv: list[str] | None = None) -> int:
     """Run every gate arm, print the bar, and write JSON."""
     args = parse_args(argv)
-    from evolutionary_neural_networks.matter.scripted_comm import ScriptedListener, ScriptedScout  # noqa: PLC0415
+    from evolutionary_neural_networks.matter.scripted.comm import ScriptedListener, ScriptedScout  # noqa: PLC0415
 
     started = time.perf_counter()
     chem_c = comm_chem(compile_catalog(CATALOG_DIR))

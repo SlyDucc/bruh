@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 179 files in 14 folders.
+This file lists 181 files in 15 folders.
 
 ## Summary
 
@@ -27,9 +27,10 @@ This file lists 179 files in 14 folders.
 | `src/evolutionary_neural_networks` | 1 |
 | `src/evolutionary_neural_networks/brains` | 5 |
 | `src/evolutionary_neural_networks/brains/growing` | 5 |
-| `src/evolutionary_neural_networks/matter` | 16 |
+| `src/evolutionary_neural_networks/matter` | 13 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/matter/sandbox` | 5 |
+| `src/evolutionary_neural_networks/matter/scripted` | 5 |
 | `src/evolutionary_neural_networks/scenarios` | 12 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
@@ -102,7 +103,7 @@ This file lists 179 files in 14 folders.
 | File | Summary |
 | :--- | :--- |
 | `__init__.py` | Material world package (ADR 0012). |
-| `actions.py` | Conflict-free body actions from 13 logits (ADR 0012, slice 7). |
+| `actions.py` | Conflict-free body actions from 13 logits (ADR 0012, slice 7); layer 5, never names a material. |
 | `bodies.py` | Rigid bodies that live in the material world (ADR 0012, slice 7). |
 | `cells.py` | Cell state and grid patterns for the material world (ADR 0012, sections 1, 5, and 9). |
 | `chemistry.py` | Chemistry compiler: catalog records to JAX arrays (ADR 0012, section 2). |
@@ -111,9 +112,6 @@ This file lists 179 files in 14 folders.
 | `schema.py` | Catalog schema for the material world (ADR 0012, section 2). |
 | `schema_base.py` | Shared constants and field helpers for the catalog schema (ADR 0012). |
 | `schema_reactions.py` | Reaction and emit records for the material catalog (ADR 0012, section 2). |
-| `scripted.py` | Scripted baseline agents for the Slice 8 gates (ADR 0012, section 9). |
-| `scripted_build.py` | Scripted building agents: the dam builder and the step builder. |
-| `scripted_comm.py` | Scripted scout and listener for the communication task (brief 216 slice C). |
 | `senses.py` | Compact facing patch encoder for bodies (ADR 0012, slice 7). |
 | `step.py` | Physics step: run the configured passes in order (ADR 0012, sections 3 and 9). |
 | `world.py` | Agent step and rollout for the material world (ADR 0012, slice 7). |
@@ -141,6 +139,16 @@ This file lists 179 files in 14 folders.
 | `inspect.py` | Headless sandbox inspection: cell reports, vision masks, action decode. |
 | `ray.py` | Headless sandbox ray picking: the exact 3D DDA voxel picker. |
 | `scene.py` | Headless sandbox scenes: the bit-exact `.npz` save and load pair. |
+
+## `src/evolutionary_neural_networks/matter/scripted`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Scripted baseline agents for the material world (ADR 0012, section 9). |
+| `agents.py` | Scripted baseline agents for the Slice 8 gates (ADR 0012, section 9). |
+| `build.py` | Scripted building agents: the dam builder and the step builder. |
+| `comm.py` | Scripted scout and listener for the communication task (brief 216 slice C). |
+| `ops.py` | Observation scoring and steering primitives for scripted agents (ADR 0012, section 9). |
 
 ## `src/evolutionary_neural_networks/scenarios`
 
