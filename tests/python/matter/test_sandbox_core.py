@@ -82,8 +82,12 @@ BODIES_FIELDS = (
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    """Compiled catalog; setup warms the scene-replay and vision eager paths once (mail 369)."""
+    catalog = compile_catalog(CATALOG_DIR)
+    step_scene_ticks(_mixed_scene(catalog), catalog, 2)
+    warm_cells = _modified(catalog, size=10)
+    agent_vision_mask(warm_cells, empty_bodies(2, BodyConfig()), catalog, BodyConfig(), 0)
+    return catalog
 
 
 def _id(chem: Chemistry, name: str) -> int:
@@ -803,12 +807,12 @@ def _meta_of(arrays: dict) -> dict:
 def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp_path) -> None:
     """Save/load is bit-identical and 2-tick replay is deterministic.
 
-    Every Cells and Bodies field (bfloat16 compared as uint16
-    bits), plus seed, tick, step, physics_ticks, rng_key, pass
-    arrays, agent_kinds, and preset survive the npz round trip
-    through both a BytesIO and a file path. Stepping the original
-    and the loaded scene for 2 ticks gives identical scenes,
-    tick advances by 2, step is unchanged, and bodies are untouched by the physics step.
+    Every Cells and Bodies field (bfloat16 compared as uint16 bits),
+    plus seed, tick, step, physics_ticks, rng_key, pass arrays,
+    agent_kinds, and preset survive the npz round trip (BytesIO and file).
+    Stepping the original and the loaded scene for 2 ticks gives identical
+    scenes, tick advances by 2, step is unchanged,
+    and bodies are untouched by the physics step.
     """
     assert sandbox.SCENE_FORMAT_VERSION == 1
     scene = _mixed_scene(chem)
@@ -920,20 +924,16 @@ def test_scene_load_remaps_reordered_catalog_and_rejects_missing(chem: Chemistry
 def test_agent_vision_mask_and_action_decode(chem: Chemistry) -> None:
     """Vision mask shape and occlusion, plus the 13-logit action decode.
 
-    The mask returns slot, alive, pos, facing, aim_pos (one cell
-    ahead along facing), visible_cells and touch_cells as
-    (9, 9, 9) bool facing-frame patches matching senses, and the
-    16-value scalar vector exactly as sense_all computes it. A
-    rock wall two cells ahead occludes the cell behind it.
-    Decode order follows actions.py: turn, move_forward,
-    move_side, jump_climb, aim_pitch, aim_yaw, signal, then the
-    interact argmax over choose 7..12.
+    The mask returns slot, alive, pos, facing, aim_pos (one cell ahead along facing), visible_cells and
+    touch_cells as (9, 9, 9) bool facing-frame patches matching senses, and the 16-value scalar exactly
+    as sense_all computes it. A rock wall two cells ahead occludes the cell behind it. Decode order follows
+    actions.py: turn, move_forward, move_side, jump_climb, aim_pitch, aim_yaw, signal, then interact over 7..12.
     """
     assert sandbox.PASS_NAMES == ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
     assert [name + "_pass" for name in sandbox.PASS_NAMES] == [p.__name__ for p in DEFAULT_PASSES]
     assert sandbox.INTERACT_NAMES == ("none", "eat", "pick_up", "place", "dig", "push")
 
-    size = 12
+    size = 10  # mail 369: fewer cells; every asserted coordinate below is unchanged
     wall = {(8, y, z): "rock" for y in range(4, 9) for z in range(4, 9)}
     cells = _modified(chem, size=size, materials=wall)
     cfg = BodyConfig()
