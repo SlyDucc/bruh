@@ -20,11 +20,15 @@ ticks on a small grid.
 Fast-tests slice (brief 319, mails 344/346): each starter cycle
 also has a fast sibling that steps one small grid with only the
 passes its phenomenon needs, calling `run_ticks` directly under
-`jax.disable_jit()` so it triggers no compile (same seeds, ticks,
-and assertions). The original all-passes versions stay as slow
-tests. The plant guard shrinks to one `support_pass` tick on a
-three-cell column, and the registry test builds each kind and
-initialises it once on tiny inputs.
+`jax.disable_jit()` so it triggers no compile. The fast siblings
+use the same seed (42), the same tick count, and the same
+assertions as the slow versions, but a smaller grid (8 cubed
+instead of 12) and a subset of passes, so their RNG stream and
+trajectory differ from the slow siblings. The original
+all-passes versions stay as slow tests. The plant guard shrinks
+to a few `support_pass` ticks on a three-cell column plus a
+fall-capable fruit-over-air control, and the registry fast
+sibling builds each kind and initialises it once on tiny inputs.
 """
 
 from collections.abc import Iterator
@@ -290,8 +294,15 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry, uncompiled: None) -> N
         make_sandbox_agent("not-a-kind")
 
 
+@pytest.mark.slow
 def test_agent_registry_steps_all_kinds_without_physics(chem: Chemistry, uncompiled: None) -> None:
-    """World integration (fast): every scripted kind steps `step_world` once with zero physics ticks."""
+    """Slow world integration: every scripted kind steps `step_world` once with zero physics ticks.
+
+    Even under `uncompiled`, `step_world` compiles every primitive
+    it touches, so this stays slow. Its fast sibling is
+    `test_agent_registry_builds_all_kinds`, which builds and applies
+    each kind once on tiny inputs without stepping a world.
+    """
     _step_world_all_kinds(chem, physics_ticks=0)
 
 
@@ -302,17 +313,32 @@ def test_agent_registry_step_world_with_physics_all_kinds(chem: Chemistry) -> No
 
 
 def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry, uncompiled: None) -> None:
-    """Shrunk guard: one `support_pass` tick leaves a soil/plant/fruit column unmoved."""
+    """Shrunk guard with a fall-capable control, under `support_pass`.
+
+    The soil/plant/fruit column is rooted, so it must not move.
+    A lone fruit over air in a diagonal column is unsupported
+    (span 0) with lighter gas below, so the same ticks must drop
+    it; without that control the guard could never fail, because
+    plants and fruit only fall when fluid lies below them.
+    """
     cells = initial_cells(Config(4, 6, 4), chem)
     material = np.array(cells.material)
     column = {(2, 1, 2): "soil", (2, 2, 2): "plant", (2, 3, 2): "fruit"}
+    control = (1, 4, 1)
     for coord, name in column.items():
         material[coord] = chem.names.index(name)
+    material[control] = chem.names.index("fruit")
     placed = cells.replace(material=jnp.asarray(material, jnp.uint8))
     stepped = support_pass(placed, chem, jax.random.PRNGKey(SEED), 0)
+    stepped = support_pass(stepped, chem, jax.random.PRNGKey(SEED), 1)
     after = np.asarray(stepped.material)
+    fruit_id = chem.names.index("fruit")
+    air_id = chem.names.index("air")
     for coord, name in column.items():
         assert name == chem.names[int(after[coord])], f"column cell {coord} fell or changed from {name}"
+    assert int(after[control]) == air_id, "control: fruit over air did not fall out of its start cell"
+    assert int(after[control[0], control[1] - 2, control[2]]) == fruit_id, "control: fruit over air never fell"
+    assert int((after == fruit_id).sum()) == 2, "control: fruit count changed"
 
 
 @pytest.mark.slow
