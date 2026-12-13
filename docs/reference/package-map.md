@@ -141,7 +141,7 @@ This file lists 160 files in 11 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `__init__.py` | Localhost web viewer for a running JaxLife world. |
+| `__init__.py` | Localhost web viewer for a running matter world. |
 | `device.py` | Choose the JAX device for the viewer and configure its compile cache. |
 | `matter.py` | Serve a material world in the viewer: Python -m evolutionary_neural_networks.viewer.matter --port 8080. |
 | `matter_sim.py` | Runs a material world for the viewer (ADR 0012, build step 3b). |
