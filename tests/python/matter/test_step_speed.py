@@ -1,14 +1,14 @@
 """Contract tests for the static rate schedule (brief 276, sections 1.1 and 3.1).
 
 `run_steps` with a Python-int `rate_start_tick` and `run_ticks` with a static start must trace
-with zero runtime `cond` primitives and must match a runtime-cond reference loop (traced schedule
-passed to `step_world` / `run_tick`) bit for bit on every `Cells` field, every `Bodies` field,
+with zero runtime `cond` primitives in the main loop and must match a runtime-cond reference
+(`step_world` / `run_tick` with a traced schedule) bit for bit on every `Cells` field, every
 and every metric.
 
 Fast tests (default suite, mail 365): bit-exact execution at k in {1, 2, 3} (rate_start {0, 3},
 n_steps {1, 2}) on a 4 cube grid, sharing one compiled reference per k through a module-scoped
-fixture (also used by the slow full matrix); zero-cond jaxpr inspection via `jax.make_jaxpr`
-(no compile) for every k in 1..8, static and traced count; a small traced-count execution check
+fixture (also used by the slow full matrix); jaxpr inspection via `jax.make_jaxpr` (no compile)
+for every k in 1..8 (static count zero-cond, traced count conds only in tail); a small traced-count
 at k=1; zero-step edges; `run_ticks` checks on the 4 cube grid at fewest steps (3 passes where
 noted). The full execution matrix (k 1..8), traced execution at k=4, and the full `run_ticks`
 sweep are slow tests below, each naming its fast sibling (stub brain throughout).
@@ -185,16 +185,16 @@ def test_run_steps_static_schedule_has_zero_runtime_conds(chem, brain, init_stat
 
 
 @pytest.mark.parametrize("physics_ticks", list(range(1, 9)))
-def test_run_steps_traced_schedule_has_zero_runtime_conds(chem, brain, init_state, physics_ticks) -> None:
-    """Traced-count `run_steps` traces with zero conds at every k in 1..8 (make_jaxpr, no compile)."""
+def test_run_steps_traced_schedule_conds_only_in_tail(chem, brain, init_state, physics_ticks) -> None:
+    """Traced `run_steps`: conds only in the tail, matching one reference step body, at every k (mail 367)."""
     cfg = _cfg(physics_ticks)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
-    traced = jax.make_jaxpr(lambda s, g, n: run_steps(s, g, chem, brain, cfg, n, rate_start_tick=0))(
-        init_state, genomes, jnp.asarray(3, jnp.int32)
-    )
-    counts = _count_primitives(traced.jaxpr, {})
-    conds = counts.get("cond", 0)
-    assert conds == 0, f"k={physics_ticks}: {conds} cond primitives in traced run_steps jaxpr"
+    args = (init_state, genomes, jnp.asarray(3, jnp.int32))
+    new_jaxpr = jax.make_jaxpr(lambda s, g, n: run_steps(s, g, chem, brain, cfg, n, rate_start_tick=0))
+    ref_jaxpr = jax.make_jaxpr(lambda s, g, n: _reference_traced_steps(s, g, chem, brain, cfg, n, 0))
+    conds = _count_primitives(new_jaxpr(*args).jaxpr, {}).get("cond", 0)
+    ref_conds = _count_primitives(ref_jaxpr(*args).jaxpr, {}).get("cond", 0)
+    assert conds == ref_conds > 0, f"k={physics_ticks}: {conds} conds, tail-only reference has {ref_conds}"
 
 
 def test_run_steps_zero_steps_returns_init_state(chem, brain, init_state) -> None:
@@ -346,7 +346,7 @@ def test_run_steps_bit_exact_full_matrix_slow(chem, brain, init_state, reference
 def test_run_steps_traced_n_steps_bit_exact_slow(chem, brain, init_state) -> None:
     """Traced-count execution at k=4 matches the fori reference for n_steps {1, 2, 5, 9}.
 
-    Fast siblings: traced zero-cond test + small matrix. One compile serves all counts.
+    Fast siblings: traced tail-cond test + small matrix. One compile serves all counts.
     """
     cfg = _cfg(4)
     genomes = jnp.zeros((AGENTS,), jnp.float32)

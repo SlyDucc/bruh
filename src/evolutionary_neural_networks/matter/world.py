@@ -328,16 +328,11 @@ def _run_steps_static_traced(
         return cur_state, last_metrics
 
     def tail_body(index: jax.Array, carry: tuple[WorldState, dict]) -> tuple[WorldState, dict]:
-        # Traced tail position: unroll each position with its static residue
-        # and select the matching one, which keeps the jaxpr cond-free.
-        cur_state, last_metrics = carry
-        for position in range(super_steps):
-            sched = rate_start_arr + (whole_blocks_t * super_steps + position) * ticks_arr
-            next_state, next_metrics = static_step(cur_state, sched, position)
-            commit = position == index
-            cur_state = jax.tree.map(lambda new, old, c=commit: jnp.where(c, new, old), next_state, cur_state)
-            last_metrics = jax.tree.map(lambda new, old, c=commit: jnp.where(c, new, old), next_metrics, last_metrics)
-        return cur_state, last_metrics
+        # Plain cond path for the tail (at most S - 1 steps): one traced step
+        # per iteration, so no S static copies are traced or run here.
+        cur_state, _metrics = carry
+        sched = rate_start_arr + (whole_blocks_t * super_steps + index) * ticks_arr
+        return step_world(cur_state, genomes, chem, brain, config, rate_tick=sched)
 
     init = (state, _zero_metrics(count))
     after_blocks = jax.lax.fori_loop(jnp.zeros((), jnp.int32), whole_blocks_t, super_body, init)
@@ -378,10 +373,10 @@ def run_steps(
     steps; a traced count returns the metrics of the last step. With
     pass rates on and a Python-int `rate_start_tick`, steps group
     into super-steps of `S = period // gcd(period, k)` steps and
-    each step forwards its residue as `static_rate_mod`, so no step
-    emits a runtime `cond` (see `_run_steps_static_int` and
-    `_run_steps_static_traced`). All other cases keep the plain
-    scan / `fori_loop` behavior of `_run_steps_fallback`.
+    each main-loop step forwards its residue as `static_rate_mod`,
+    so no main-loop step emits a runtime `cond`; the traced tail
+    (at most `S - 1` steps) uses the plain cond path instead. All
+    other cases keep the plain scan / `fori_loop` fallback behavior.
     """
     count = int(state.bodies.pos.shape[0])
     if config.use_pass_rates and isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool):

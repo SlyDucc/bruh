@@ -385,7 +385,9 @@ def test_vmapped_static_schedule_no_conds_and_skips_rated_passes(chem: Chemistry
             cur, metrics = step_world(cur, g, chem, brain, cfg_all)
         return cur, metrics
 
-    comparable = lambda s, g: jax.vmap(unrolled)(s, g)
+    def comparable(s, g):
+        return jax.vmap(unrolled)(s, g)
+
     counts_with = _count_primitives(jax.make_jaxpr(fns[0])(stacked_s, stacked_g).jaxpr, {})
     counts_all = _count_primitives(jax.make_jaxpr(comparable)(stacked_s, stacked_g).jaxpr, {})
     assert counts_with.get("clz", 0) == counts_all.get("clz", 0) > 0
