@@ -1,12 +1,9 @@
 """Tests for the layer 6 world step and rollout (ADR 0012, slice 7).
-
-World steps use the session `canonical_step_world` (8x8x8, 2 agents, 1 tick,
-pass rates on, small GrowingBrain) per brief 372 section 3C item 2. The
-rollout test below is the default GrowingBrain-in-step_world coverage
-(amendment 5 in mail 377) and the fast sibling of the slow raw
-`disable_jit` parity test. Jit-vs-jit comparisons run under one flag set
-(amendment 7): test-only XLA -O0 for default CPU runs, default optimization
-under `--runslow`. See also `test_step_speed.py` for schedule parity.
+World steps use the session `canonical_step_world` (8x8x8, 2 agents, 1 tick, pass rates on, small
+GrowingBrain) per brief 372 3C item 2. The rollout test below is the default GrowingBrain coverage
+(amendment 5, mail 377) and fast sibling of the slow raw `disable_jit` parity test. Jit-vs-jit runs
+under one flag set (amendment 7; XLA -O0 default, `--runslow` default optimization) here and in
+`test_step_speed.py` (schedule parity).
 """
 
 import time
@@ -23,7 +20,7 @@ from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps, step_world
 
-pytestmark = pytest.mark.xdist_group("world")
+pytestmark = pytest.mark.xdist_group("worldstep")  # own group: no fixtures shared with "world" (round 6)
 
 # Mirrors CANONICAL_WORLD_CFG in tests/python/conftest.py (8x8x8, 2 agents, 1 tick, pass rates on).
 CFG = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True)
@@ -31,6 +28,8 @@ CFG = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_
 SMALL = WorldConfig(grid=Config(4, 4, 4), max_agents=2, physics_ticks=1)
 # Default floor-row spawns for CFG (8x8x8 air interior, 2 agents): indices 0 and 35 of the 36 floor cells.
 SPAWN = np.array([[1, 1, 1], [6, 1, 6]], dtype=np.int32)
+# Trace-once cache for _static_pass_counts variants (round 6: tracing, not compiling).
+_PASS_COUNTS: dict = {}
 
 
 def _np_stack(first, second):
@@ -48,10 +47,9 @@ def _np_bcast(tree, shape_prefix):
 
 
 def _jitted_setup(chem, brain, cfg):
-    """Return canonical state and genome arrays built under jit with numpy stacking (mail 386 item 5).
+    """Return canonical state and genomes built under jit with numpy stacking (mail 386 item 5).
 
-    Eager `init_world`, `brain.init`, and per-leaf `jnp.stack` cost one compile per op and
-    leaf (the 41/63-compile rows); one jitted init and one jitted genome init compile once.
+    Eager builds cost one compile per op and leaf (41/63-compile rows); jitted init compiles once.
     """
     init_fn = jax.jit(lambda key: init_world(cfg, chem, brain, key, spawn_pos=SPAWN))
     state0 = init_fn(jax.random.PRNGKey(0))
@@ -339,6 +337,9 @@ def test_vmapped_run_steps_matches_single_world(chem, canonical_brain, canonical
 
 def _static_pass_counts(chem, brain, cfg, steps: int, rate_start: int = 0, setup=None):
     """Return vmapped primitive counts: with-rate, fallback (no rate_start), all-passes."""
+    key = (cfg.physics_ticks, cfg.use_pass_rates, steps, rate_start)
+    if key in _PASS_COUNTS:
+        return _PASS_COUNTS[key]
     if setup is None:
         setup = _jitted_setup(chem, brain, cfg)
     stacked_s, stacked_g = setup["stacked_bcast"], setup["stacked_g"]
@@ -355,7 +356,9 @@ def _static_pass_counts(chem, brain, cfg, steps: int, rate_start: int = 0, setup
     counts_with = _count_primitives(jax.make_jaxpr(with_rate)(stacked_s, stacked_g).jaxpr, {})
     counts_fallback = _count_primitives(jax.make_jaxpr(plain)(stacked_s, stacked_g).jaxpr, {})
     counts_all = _count_primitives(jax.make_jaxpr(jax.vmap(unrolled))(stacked_s, stacked_g).jaxpr, {})
-    return counts_with, counts_fallback, counts_all
+    result = (counts_with, counts_fallback, counts_all)
+    _PASS_COUNTS[key] = result
+    return result
 
 
 def test_vmapped_static_schedule_pass_counts(chem, canonical_brain, canonical_setup) -> None:
