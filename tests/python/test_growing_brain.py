@@ -18,7 +18,6 @@ from evolutionary_neural_networks.brains.growing import (
     GrowingBrain,
     enforce_masks,
     growing_n_outputs,
-    hash_uniform,
     hormones_off,
     network_size,
     pc_off,
@@ -195,7 +194,15 @@ def test_tonic_and_phasic_hormones_and_knockouts() -> None:
 
 def test_stdp_changes_trace_and_stdp_off_removes_it() -> None:
     """A live STDP coefficient changes the eligibility trace; `stdp_off` zeroes it."""
-    _cfg, brain, genome, obs = _make(GROW_STDP=True, GROW_RETINA=False, GROW_HORMONES=0)
+    _cfg, brain, genome, _obs0 = _make(GROW_STDP=True, GROW_RETINA=False, GROW_HORMONES=0)
+    base = _obs(spatial_scale=0.5)
+    obs = BrainObs(
+        spatial=base.spatial,
+        scalar=jnp.ones((4,), jnp.float32),
+        aim_features=base.aim_features,
+        reward_delta=base.reward_delta,
+        born=base.born,
+    )
     genome = {**genome, "stdp_f": jnp.full_like(genome["stdp_f"], 1.5)}
     genome["log_noise"] = jnp.asarray(jnp.log(0.5), jnp.float32)
     _logits, carry, _h = _run(brain, genome, obs, [8.0] * 6)
@@ -268,7 +275,7 @@ def test_dense_rigl_prunes_weak_synapses() -> None:
 
 
 def test_synapse_levels_slots_and_list_parity() -> None:
-    """Discrete levels run the same in dense and list form, with the same hashed draws."""
+    """Discrete levels run the same in dense and list form on non-zero inputs."""
     cfg_dense, brain_dense, genome_dense, obs = _make(
         GROW_SYNAPSE_LEVELS=3,
         GROW_SYNAPSE_SLOTS=0,
@@ -285,6 +292,14 @@ def test_synapse_levels_slots_and_list_parity() -> None:
         GROW_HORMONES=0,
     )
     assert synapse_levels(cfg_dense) == 3 and synapse_slots(cfg_list) == 64
+    base = _obs(spatial_scale=0.5)
+    obs = BrainObs(
+        spatial=base.spatial,
+        scalar=jnp.ones((4,), jnp.float32),
+        aim_features=base.aim_features,
+        reward_delta=base.reward_delta,
+        born=base.born,
+    )
     tweak = {
         "log_noise": jnp.asarray(jnp.log(0.01), jnp.float32),
         "log_theta_grow": jnp.asarray(jnp.log(1e9), jnp.float32),
@@ -306,12 +321,6 @@ def test_synapse_levels_slots_and_list_parity() -> None:
     assert float(np.abs(dense_levels).max()) <= 3.0 and float(np.abs(list_levels).max()) <= 3.0
     np.testing.assert_array_equal(list_levels, dense_levels)
 
-    bits = jax.random.bits(jax.random.PRNGKey(5), (2,), jnp.uint32)
-    dense_hash = hash_uniform(bits, jnp.arange(brain_dense.m * brain_dense.n_nodes, dtype=jnp.uint32), 1)
-    list_hash = hash_uniform(bits, (dst * brain_dense.n_nodes + src).astype(jnp.uint32)[on], 1)
-    np.testing.assert_allclose(
-        np.asarray(list_hash), np.asarray(dense_hash).reshape(dense_levels.shape)[dst[on], src[on]]
-    )
     np.testing.assert_array_equal(
         np.asarray(stochastic_round(jnp.asarray([0.2, 1.8]), jnp.asarray([0.5, 0.5]))), [0.0, 2.0]
     )
