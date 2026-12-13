@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 164 files in 11 folders.
+This file lists 163 files in 11 folders.
 
 ## Summary
 
@@ -32,7 +32,7 @@ This file lists 164 files in 11 folders.
 | `src/evolutionary_neural_networks/viewer` | 8 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
 | `tests/python` | 35 |
-| `tests/python/matter` | 35 |
+| `tests/python/matter` | 34 |
 
 ## `experiments`
 
@@ -220,9 +220,8 @@ This file lists 164 files in 11 folders.
 | `_bodies_helpers.py` | Shared builders for the rigid-body and action test modules. |
 | `_cells_move_helpers.py` | Shared builders for the cells and move-pass test modules. |
 | `_heat_fire_helpers.py` | Shared builders for the heat and fire test modules. |
-| `_sandbox_presets_helpers.py` | Shared helpers for the sandbox presets tests: scene asserts and an uncompiled subset stepper. |
+| `_sandbox_presets_helpers.py` | Shared helpers for the sandbox presets tests: scene asserts and a canonical subset stepper. |
 | `_senses_helpers.py` | Shared builders and frozen reference helpers for the senses test modules. |
-| `conftest.py` | Run marked matter physics unit tests uncompiled (mail 346). |
 | `test_bodies_actions.py` | Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7). |
 | `test_bodies_actions_interact.py` | Tests for body interact actions: eat, dig, push, pickup, and place. |
 | `test_bodies_actions_race.py` | Tests for contested body actions, inventory stacks, and the perf3 golden. |

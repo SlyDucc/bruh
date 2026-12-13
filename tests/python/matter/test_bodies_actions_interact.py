@@ -1,5 +1,8 @@
 """Tests for body interact actions: eat, dig, push, pickup, and place."""
 
+import jax
+import jax.numpy as jnp
+import ml_dtypes
 import numpy as np
 import pytest
 from _bodies_helpers import (
@@ -12,7 +15,6 @@ from _bodies_helpers import (
     _bodies,
     _cells,
     _count,
-    _effects,
     _logits,
     _mat,
     _mid,
@@ -21,8 +23,48 @@ from _bodies_helpers import (
     _with_charge,
 )
 
-from evolutionary_neural_networks.matter.bodies import BodyConfig
+from evolutionary_neural_networks.matter.bodies import BodyConfig, apply_body_effects
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+
+
+def _effects_jit(chem: Chemistry, cfg: BodyConfig):
+    """Return body effects jitted once (round-4 E, mail 386 item 6).
+
+    The shared `_effects` helper calls `apply_body_effects` eagerly,
+    so every op in its graph compiles per call. Zero extra damage
+    stays the test premise, as in the helper.
+    """
+    return jax.jit(lambda b, c, eb, hb, ex: apply_body_effects(b, c, chem, cfg, eb, hb, ex, jnp.zeros_like(hb)))
+
+
+def _with_inv(bodies, entries):
+    """Return `bodies` with slot-0 inventory from `entries`, built in numpy.
+
+    Round-4 E: one transfer per inventory field replaces the helper's
+    five eager `.at.set` scatters per filled entry (mail 386 item 6).
+    Entries are `(mat_id, temp, age, burn, has)` tuples or `None`.
+    """
+    count = len(entries)
+    inv_mat = np.zeros((count, 1), dtype=np.uint8)
+    inv_temp = np.zeros((count, 1), dtype=ml_dtypes.bfloat16)
+    inv_age = np.zeros((count, 1), dtype=np.uint8)
+    inv_burn = np.zeros((count, 1), dtype=np.uint8)
+    inv_has = np.zeros((count, 1), dtype=bool)
+    for i, entry in enumerate(entries):
+        if entry is not None:
+            inv_mat[i, 0], inv_temp[i, 0], inv_age[i, 0], inv_burn[i, 0], inv_has[i, 0] = entry
+    return bodies.replace(
+        inv_mat=jnp.asarray(inv_mat),
+        inv_temp=jnp.asarray(inv_temp),
+        inv_age=jnp.asarray(inv_age),
+        inv_burn=jnp.asarray(inv_burn),
+        inv_has=jnp.asarray(inv_has),
+    )
+
+
+def _f32(values) -> jax.Array:
+    """Return one float32 array built in numpy and transferred once."""
+    return jnp.asarray(np.array(values, dtype=np.float32))
 
 
 def test_reward_walk_zero_and_eat_positive(chem: Chemistry, canonical_pass_jits) -> None:
@@ -34,7 +76,8 @@ def test_reward_walk_zero_and_eat_positive(chem: Chemistry, canonical_pass_jits)
         cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
     )
     assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_move_sound, abs=0.01)
-    bodies, reward = _effects(bodies, cells, chem, [100.0], [100.0], expected, cfg)
+    effects = _effects_jit(chem, cfg)
+    bodies, reward = effects(bodies, cells, _f32([100.0]), _f32([100.0]), expected)
     assert float(reward[0]) == pytest.approx(0.0, abs=1e-4)
     assert float(bodies.energy[0]) == pytest.approx(100.0 - cfg.life_cost - cfg.move_cost)
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit"}, size=8)
@@ -42,7 +85,7 @@ def test_reward_walk_zero_and_eat_positive(chem: Chemistry, canonical_pass_jits)
     cells, bodies, expected = _run(
         cells, bodies, _logits([{}], [EAT]), chem, runner=canonical_pass_jits["apply_actions"]
     )
-    bodies, reward = _effects(bodies, cells, chem, [50.0], [100.0], expected, cfg)
+    bodies, reward = effects(bodies, cells, _f32([50.0]), _f32([100.0]), expected)
     assert float(reward[0]) == pytest.approx(60.0, abs=1e-3)
 
 
@@ -61,8 +104,7 @@ def test_eat_variants(chem: Chemistry, canonical_pass_jits) -> None:
     assert [float(v) for v in bodies.health] == pytest.approx([100.0, 95.0])
     cells = _cells(chem, {(5, 1, 2): "rock", (5, 1, 5): "rock", (6, 2, 5): "rock"})
     fruit = _mid(chem, "fruit")
-    inv = [(fruit, 20.0, 0, 0, True)] * 2
-    bodies = _bodies([(5, 2, 2), (5, 2, 5)], energy=[50.0, 50.0], inv=inv)
+    bodies = _with_inv(_bodies([(5, 2, 2), (5, 2, 5)], energy=[50.0, 50.0]), [(fruit, 20.0, 0, 0, True)] * 2)
     cells, bodies, _ = _run(
         cells, bodies, _logits([{}] * 2, [EAT] * 2), chem, runner=canonical_pass_jits["apply_actions"]
     )
@@ -98,6 +140,11 @@ def test_dig_success_and_blocked(chem: Chemistry, canonical_pass_jits) -> None:
 
     One four-body step merges the two former two-body scenes (mail
     369 round 2): placements and per-body asserts are unchanged.
+
+    Round-4 E (row 1.3 s / 2 compiles, 0.2 s warm): the step already
+    runs on the session canonical jit; the cold excess is that
+    jit first-use compile for the 4-body shape, shared
+    session-wide. No eager subject call remains to cut here.
     """
     cfg = BodyConfig()
     cells = _cells(
@@ -226,7 +273,7 @@ def test_interact_blocked_when_target_occupied_by_other(chem: Chemistry, canonic
     assert _pos(bodies, 1) == (3, 2, 3) and float(bodies.health[1]) == pytest.approx(100.0)
     # Place: sand is not placed into the air cell held by body B.
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock"})
-    bodies = _bodies([(2, 2, 3), (3, 2, 3)], inv=[(_mid(chem, "sand"), 20.0, 0, 0, True), None])
+    bodies = _with_inv(_bodies([(2, 2, 3), (3, 2, 3)]), [(_mid(chem, "sand"), 20.0, 0, 0, True), None])
     cells, bodies, _ = _run(
         cells, bodies, _logits([{}, {}], [PLACE, NONE]), chem, runner=canonical_pass_jits["apply_actions"]
     )
@@ -239,7 +286,7 @@ def test_charge_cleared_on_place_eat_dig_pickup_and_moved_on_push(chem: Chemistr
     """Place, eat, dig, and pickup clear charge; push moves it without doubling."""
     # Place onto a charged empty cell yields a placed cell with no charge.
     cells = _with_charge(_cells(chem, {(2, 1, 3): "rock"}), {(3, 2, 3): 5})
-    bodies = _bodies([(2, 2, 3)], inv=[(_mid(chem, "sand"), 20.0, 0, 0, True)])
+    bodies = _with_inv(_bodies([(2, 2, 3)]), [(_mid(chem, "sand"), 20.0, 0, 0, True)])
     cells, bodies, _ = _run(cells, bodies, _logits([{}], [PLACE]), chem, runner=canonical_pass_jits["apply_actions"])
     assert _mat(cells, chem, (3, 2, 3)) == "sand" and int(cells.charge[3, 2, 3]) == 0
     # Eat clears the charge of the eaten cell.
