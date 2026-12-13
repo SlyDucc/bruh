@@ -12,8 +12,8 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from ..brains.io import BrainAction
-from .scripted_ops import (
+from ...brains.io import BrainAction
+from .ops import (
     _MOVE,
     _NONE,
     _aim_choice,
@@ -31,7 +31,6 @@ from .scripted_ops import (
 )
 
 __all__ = ["AdaptiveForager", "ChainAgent", "FixedForager", "RandomAgent", "ReactiveForager", "WaitNearWater"]
-__all__ += ["DamBuilder", "StepBuilder"]  # noqa: F822 (lazy, via __getattr__ below)
 
 _EAT, _PICK_UP, _PLACE, _DIG = 1, 2, 3, 4
 _DEFAULT_RGB = jnp.asarray([[225.0, 80.0, 70.0], [70.0, 175.0, 80.0], [200.0, 170.0, 80.0]], dtype=jnp.float32) / 255.0
@@ -236,13 +235,3 @@ class AdaptiveForager(_CueForager):
 
     def _next_carry(self, next_key, val_a, val_b, ate_a, ate_b):
         return {"key": next_key, "val_a": val_a, "val_b": val_b, "pending_a": ate_a, "pending_b": ate_b}
-
-
-def __getattr__(name):
-    if name in ("DamBuilder", "StepBuilder"):
-        # Lazy importlib load: the static layer test counts an ast import
-        # here as a cycle (scripted_build imports this module's helpers).
-        import importlib
-
-        return getattr(importlib.import_module(".scripted_build", __package__), name)
-    raise AttributeError(name)

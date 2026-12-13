@@ -1,7 +1,7 @@
 """Observation scoring and steering primitives for scripted agents (ADR 0012, section 9).
 
-Layer 7, beside `scripted.py`: pure JAX scoring, aiming, and movement helpers over the sense patch layout that
-`scripted.py` and `scripted_build.py` compose into agents. Names no material and imports no project module.
+Layer 7, inside the `scripted` package: pure JAX scoring, aiming, and movement helpers over the sense patch
+layout that `agents.py` and `build.py` compose into agents. Names no material and imports no project module.
 """
 
 from __future__ import annotations

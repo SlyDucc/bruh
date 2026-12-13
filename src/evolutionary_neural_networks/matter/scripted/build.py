@@ -1,6 +1,6 @@
 """Scripted building agents: the dam builder and the step builder.
 
-Layer 7, beside `scripted.py`: imports that module and `brains.io`
+Layer 7, inside the `scripted` package: imports `agents` and `ops`
 only, names no material, and obeys the `GrowingBrain` duck interface
 `initialize_carry(key, obs)` / `apply(params, carry, obs)`. The dam
 agent collects terracotta bricks, seals the breach in the garden
@@ -16,9 +16,9 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from ..brains.io import BrainAction
-from .scripted import _DEFAULT_RGB, _EAT, _PICK_UP, _PLACE, _params_or_default
-from .scripted_ops import _NONE, _dilate26, _edible_scores, _make_logits, _patches, _steer
+from ...brains.io import BrainAction
+from .agents import _DEFAULT_RGB, _EAT, _PICK_UP, _PLACE, _params_or_default
+from .ops import _NONE, _dilate26, _edible_scores, _make_logits, _patches, _steer
 
 __all__ = ["DamBuilder", "StepBuilder"]
 

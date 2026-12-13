@@ -31,10 +31,7 @@ LAYER_BY_STEM = {
     "render": 7,
     "health": 7,
     "scripted": 7,
-    "scripted_ops": 7,
-    "scripted_build": 7,
     "sandbox": 7,
-    "scripted_comm": 7,
 }
 
 
@@ -45,6 +42,8 @@ def layer_of(path: Path) -> int:
         return 3
     if rel.parts[0] == "catalog":
         return 1
+    if rel.parts[0] == "scripted":
+        return 7
     if path.name == "__init__.py":
         if len(rel.parts) == 1:
             return 1
@@ -64,6 +63,8 @@ def layer_of_import(module: str) -> int | None:
             return 3
         if first == "catalog":
             return 1
+        if first == "scripted":
+            return 7
         return LAYER_BY_STEM.get(first, 99)
     if module == "evolutionary_neural_networks.brains" or module.startswith("evolutionary_neural_networks.brains."):
         return 5
