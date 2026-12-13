@@ -63,7 +63,7 @@ __all__ = [
 def __getattr__(name: str):
     """Return the lazy `FWD` or `RIGHT` basis table from `actions`."""
     if name in ("FWD", "RIGHT"):
-        from .agents import actions
+        from . import actions
 
         return getattr(actions, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
