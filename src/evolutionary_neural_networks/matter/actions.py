@@ -33,9 +33,10 @@ def n_actions_for(cfg: BodyConfig) -> int:
 
 @cache
 def _basis_jax(name: str) -> jax.Array:
-    """Return the cached JAX basis table named by `name` (`FWD` or `RIGHT`), built on first use."""
+    """Return cached JAX basis table named `name`, built under compile-time eval (no tracer cached)."""
     table = ((1, 0), (0, 1), (-1, 0), (0, -1)) if name == "FWD" else ((0, 1), (-1, 0), (0, -1), (1, 0))
-    return jnp.asarray(table, dtype=jnp.int32)
+    with jax.ensure_compile_time_eval():
+        return jnp.asarray(table, dtype=jnp.int32)
 
 
 def __getattr__(name: str) -> jax.Array:

@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 203 files in 15 folders.
+This file lists 202 files in 15 folders.
 
 ## Summary
 
@@ -35,7 +35,7 @@ This file lists 203 files in 15 folders.
 | `src/evolutionary_neural_networks/viewer` | 8 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
 | `src/evolutionary_neural_networks/world` | 6 |
-| `tests/python` | 51 |
+| `tests/python` | 50 |
 | `tests/python/matter` | 30 |
 
 ## `experiments`
@@ -268,7 +268,6 @@ This file lists 203 files in 15 folders.
 | `test_scenarios.py` | Fast CPU tests for the seeded ecosystem generator and sweep parameters. |
 | `test_scenarios_evolve.py` | Tests for the scenarios package: population evolution on tiny pytrees. |
 | `test_scripted_tasks.py` | Tests for the Slice 8 task builders and evaluators. |
-| `test_smoke.py` | Smoke tests for the package import. |
 | `test_stage2.py` | Tests for the ADR 0013 Stage 2 forage-under-change builders and rollout. |
 | `test_stage3.py` | Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers. |
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013, brief 176). |

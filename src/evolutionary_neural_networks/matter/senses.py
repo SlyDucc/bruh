@@ -135,12 +135,12 @@ _TOUCH_MASK_NP[(2, 3, 1, 2, 2, 2, 2), (4, 4, 4, 5, 3, 4, 4), (4, 4, 4, 4, 4, 5, 
 
 @cache
 def _lazy_jax(name: str) -> jax.Array:
-    """Return the cached JAX LOS table or mask named by `name`, converted on first use."""
-    if name == "_FOV_MASK":
-        return jnp.asarray(_FOV_MASK_NP)
-    if name == "_TOUCH_MASK":
-        return jnp.asarray(_TOUCH_MASK_NP)
-    return jnp.asarray(_build_los_tables()[_LOS_NAMES.index(name)])
+    """Return cached JAX LOS table or mask named `name`, converted under compile-time eval (no tracer cached)."""
+    source = _FOV_MASK_NP if name == "_FOV_MASK" else _TOUCH_MASK_NP
+    if name not in {"_FOV_MASK", "_TOUCH_MASK"}:
+        source = _build_los_tables()[_LOS_NAMES.index(name)]
+    with jax.ensure_compile_time_eval():
+        return jnp.asarray(source)
 
 
 def __getattr__(name: str) -> jax.Array:

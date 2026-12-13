@@ -1,6 +1,8 @@
 """Pytest setup for the python tests: slow marks, the JAX compile cache, and the duration gate.
 
 Set ENN_TEST_JAX_CACHE=0 to disable the persistent compile cache (cold measurements).
+The cache stays at or below ENN_TEST_JAX_CACHE_MAX_BYTES (default 2 GiB); the oldest
+entries are pruned when this module loads.
 Tests over ENN_TEST_REPORT_SECS (default 10) are written to .cache/test-durations.json
 and printed at the end of the run. The gate is report-only by default; set
 ENN_TEST_DURATION_GATE=1 or pass --strict-duration to fail non-slow tests over
@@ -16,6 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 CACHE_DIR = ROOT / ".cache" / "jax-tests"
 REPORT_PATH = ROOT / ".cache" / "test-durations.json"
+DEFAULT_CACHE_CAP_BYTES = 2 * 1024**3
 
 _durations: dict[str, dict[str, object]] = {}
 _violations: list[str] = []
@@ -50,6 +53,42 @@ def fail_secs() -> float:
     return _env_seconds("ENN_TEST_FAIL_SECS", 30.0)
 
 
+def cache_cap_bytes() -> int:
+    """Return the byte cap for the persistent test compile cache."""
+    try:
+        value = int(os.environ.get("ENN_TEST_JAX_CACHE_MAX_BYTES", ""))
+    except ValueError:
+        return DEFAULT_CACHE_CAP_BYTES
+    return value if value > 0 else DEFAULT_CACHE_CAP_BYTES
+
+
+def _prune_jax_cache(cap: int | None = None) -> None:
+    """Delete the oldest cache files until the cache fits its byte cap, best effort."""
+    limit = cache_cap_bytes() if cap is None else cap
+    try:
+        files = [path for path in CACHE_DIR.rglob("*") if path.is_file()]
+    except OSError:
+        return
+    entries: list[tuple[float, int, Path]] = []
+    total = 0
+    for path in files:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        entries.append((stat.st_mtime, stat.st_size, path))
+        total += stat.st_size
+    excess = total - limit
+    for _, size, path in sorted(entries):
+        if excess <= 0:
+            break
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        excess -= size
+
+
 def _setup_jax_cache() -> None:
     """Point JAX at the persistent test compile cache unless it is disabled by env."""
     if not _enabled("ENN_TEST_JAX_CACHE"):
@@ -59,6 +98,7 @@ def _setup_jax_cache() -> None:
     except ImportError:
         return
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    _prune_jax_cache()
     jax.config.update("jax_compilation_cache_dir", str(CACHE_DIR))
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)
     jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)

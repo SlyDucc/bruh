@@ -1,4 +1,7 @@
-"""Contract tests for the generated CLI reference and package map documents."""
+"""Contract tests for the generated CLI reference and package map documents.
+
+One test lists tracked source packages with `git ls-files`, so this file needs a git checkout.
+"""
 
 import importlib.util
 import os
