@@ -48,8 +48,14 @@ def _make_sim(
     physics_ticks: int = 4,
     max_tps: float = 10.0,
     warmup: bool | None = None,
+    chem=None,
 ) -> SandboxSimulation:
-    """Build a SandboxSimulation; `warmup=None` leaves the contract default in place."""
+    """Build a SandboxSimulation; `warmup=None` leaves the contract default in place.
+
+    Pass the session `chem` fixture where available (round3-over1s rows for
+    the sandbox perf tests): the default rebuilds the catalog with ~40
+    eager jnp ops per fresh sim, which dominated cold compile counts.
+    """
     kwargs: dict = {}
     if warmup is not None:
         kwargs["warmup"] = warmup
@@ -64,7 +70,8 @@ def _make_sim(
             max_tps=max_tps,
             preset=preset,
             **kwargs,
-        )
+        ),
+        chem=chem,
     )
 
 

@@ -98,16 +98,17 @@ def _release_yielded_edit(sim, fired: list) -> None:
 def sim_warmed(canonical_sandbox_sim):
     """The session canonical sim with physics and brain compiles paid in setup.
 
-    Setup spawns the random agent, steps once, and resets to seed 42, so
-    the yield test's control and yielded steps run on cached fns. The
-    shared sim is reset here because earlier session tests may have
-    dirtied it; the yield test resets again before measuring.
+    Setup spawns the random agent and steps once, so the yield test's
+    control and yielded steps run on cached fns. The shared sim is reset
+    here because earlier session tests may have dirtied it; the yield
+    test resets again before measuring (round3-over1s row for that test:
+    6.5 s cold, 41 compiles, 1.9 s warm — each extra reset rebuilds the
+    preset scene with eager jnp ops, so setup pays exactly one).
     """
     sim = canonical_sandbox_sim
     sim.reset_state(42)
     _spawn_random(sim)
     sim.step_once()
-    sim.reset_state(42)
     yield sim
 
 
@@ -118,7 +119,9 @@ def test_bodies_match_control_when_edit_yields_mid_physics(sim_warmed) -> None:
     centre spawn) with the fewest physics ticks that can yield (2),
     and one sim reused for the control run. Per mail 369 the warmed
     module fixture pays the compiles in setup; the grid, spawn, tick
-    count, and bit-equality asserts are unchanged.
+    count, and bit-equality asserts are unchanged. Round3-over1s row:
+    6.5 s cold, 41 compiles, 1.9 s warm — under the 3 s default cap once
+    the fixture's redundant final reset is gone.
     """
     sim = sim_warmed
     sim.reset_state(42)
