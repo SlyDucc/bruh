@@ -32,14 +32,18 @@ Run lint, docs, and size checks after the tests.
 
 The test setup keeps a persistent JAX compile cache in `.cache/jax-tests/`.
 The cache size cap is 2 GiB by default.
-The setup deletes the oldest entries at the start of a run until the cache fits the cap.
 Set `ENN_TEST_JAX_CACHE_MAX_BYTES` to a byte count to change the cap.
 Set `ENN_TEST_JAX_CACHE=0` to disable the cache.
 Delete `.cache/jax-tests/` to clear the cache.
 
-With `pytest-xdist`, each worker uses its own subdirectory, such as `.cache/jax-tests/gw0/`.
-JAX writes cache entries in place with no file lock, so two workers must not share one directory.
-A plain run with no `-n` flag uses `.cache/jax-tests/` as before.
+All `pytest-xdist` workers share the one cache directory, as a plain run does.
+The setup passes the cap as `jax_compilation_cache_max_size`, so JAX takes a file lock on each cache read and write.
+JAX then evicts the least recently used entries itself to stay under the cap.
+
+The dev extras include `filelock`, which JAX needs for that locking.
+An xdist run without `filelock` fails at setup; install the dev extras to fix it.
+The controller also prunes the oldest entries before the workers start.
+Workers never prune while they write entries.
 
 ## Run one heavy job at a time
 

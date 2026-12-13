@@ -258,3 +258,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   The test setup gives each xdist worker its own compile cache subdirectory and duration report file.
 - Documented the `-n 2 --dist loadgroup` test command with warm and cold targets in [How to run tests and checks](how-to/run-tests-and-checks.md).
   A plain `pytest` run with no `-n` flag works as before, and `addopts` stays unset.
+- Shared one JAX compile cache directory across all xdist workers (mail 398).
+  The setup sets `jax_compilation_cache_max_size`, so JAX locks each entry and evicts by least recently used order.
+  The dev extras now include `filelock`.
+  The controller prunes before the workers start, and the per-worker duration report files stay as they are.
