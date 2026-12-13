@@ -110,7 +110,11 @@ def _stage3_flags(material, chem: Chemistry, berm_mask, terrace_mask, prev_edibl
     wet = dug and bool(np.any(terrace_mask & (row == chem.names.index("water"))))
     edible = int(
         (
-            ((row == chem.names.index("seed")) | (row == chem.names.index("plant")) | (row == chem.names.index("fruit")))
+            (
+                (row == chem.names.index("seed"))
+                | (row == chem.names.index("plant"))
+                | (row == chem.names.index("fruit"))
+            )
             & terrace_mask
         ).sum()
     )
