@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from .sandbox_edits import _is_shell
+from .edits import _is_shell
 
 
 def _vec3(value: object, name: str) -> tuple[float, float, float]:

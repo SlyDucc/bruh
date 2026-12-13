@@ -1,17 +1,17 @@
 """Headless physics sandbox core: edits, ray picking, inspection, scenes.
 
 Layer 7 module for brief 230 slice 1, as amended by mail 232. The
-implementations live in `sandbox_edits`, `sandbox_ray`,
-`sandbox_inspect`, and `sandbox_scene`; this module only re-exports
-their public surface. This file quotes no catalog material name;
-materials travel as integer ids only.
+implementations live in the `edits`, `ray`, `inspect`, and `scene`
+submodules of this package; this module only re-exports their public
+surface. This file quotes no catalog material name; materials travel
+as integer ids only.
 """
 
-from .sandbox_edits import MAX_BRUSH_RADIUS, TEMP_MAX, TEMP_MIN, apply_edit
-from .sandbox_edits import _finish_cells as _finish_cells
-from .sandbox_inspect import INTERACT_NAMES, agent_vision_mask, decode_action_logits, inspect_cell
-from .sandbox_ray import ray_pick_voxel
-from .sandbox_scene import (
+from .edits import MAX_BRUSH_RADIUS, TEMP_MAX, TEMP_MIN, apply_edit
+from .edits import _finish_cells as _finish_cells
+from .inspect import INTERACT_NAMES, agent_vision_mask, decode_action_logits, inspect_cell
+from .ray import ray_pick_voxel
+from .scene import (
     PASS_NAMES,
     SCENE_FORMAT_VERSION,
     Scene,

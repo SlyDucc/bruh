@@ -33,10 +33,6 @@ LAYER_BY_STEM = {
     "scripted": 7,
     "scripted_build": 7,
     "sandbox": 7,
-    "sandbox_edits": 7,
-    "sandbox_ray": 7,
-    "sandbox_inspect": 7,
-    "sandbox_scene": 7,
     "scripted_comm": 7,
 }
 
@@ -48,6 +44,8 @@ def layer_of(path: Path) -> int:
         return 3
     if rel.parts[0] == "catalog":
         return 1
+    if rel.parts[0] == "sandbox":
+        return 7
     if path.name == "__init__.py":
         if len(rel.parts) == 1:
             return 1
@@ -67,6 +65,8 @@ def layer_of_import(module: str) -> int | None:
             return 3
         if first == "catalog":
             return 1
+        if first == "sandbox":
+            return 7
         return LAYER_BY_STEM.get(first, 99)
     if module == "evolutionary_neural_networks.brains" or module.startswith("evolutionary_neural_networks.brains."):
         return 5
@@ -133,7 +133,7 @@ def test_layer_one_modules_exist() -> None:
     assert (MATTER_DIR / "chemistry.py").is_file()
     assert (MATTER_DIR / "catalog").is_dir()
     assert LAYER_BY_STEM["sandbox"] == 7
-    assert (MATTER_DIR / "sandbox.py").is_file()
+    assert (MATTER_DIR / "sandbox" / "__init__.py").is_file()
 
 
 def test_no_import_cycle_in_matter() -> None:

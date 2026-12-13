@@ -14,11 +14,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .bodies import Bodies, BodyConfig
-from .cells import Cells
-from .chemistry import Chemistry
-from .sandbox_edits import _is_int
-from .step import DEFAULT_PASSES, run_ticks
+from ..bodies import Bodies, BodyConfig
+from ..cells import Cells
+from ..chemistry import Chemistry
+from ..step import DEFAULT_PASSES, run_ticks
+from .edits import _is_int
 
 # Derived from the pass functions so this file quotes no catalog
 # material name; the values match the pinned pass order.
