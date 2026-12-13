@@ -26,7 +26,7 @@ from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedListener, ScriptedScout
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
-from evolutionary_neural_networks.scenarios.comm import (
+from evolutionary_neural_networks.scenarios.tasks.comm import (
     EVAL_SEED_BASE,
     TRAIN_SEED_MOD,
     VAL_SEED_BASE,

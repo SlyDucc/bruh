@@ -22,7 +22,6 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios import comm
 from evolutionary_neural_networks.scenarios import stage_common as sc
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
@@ -32,6 +31,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     run_stage_loop,
     write_summary,
 )
+from evolutionary_neural_networks.scenarios.tasks import comm
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"

@@ -16,14 +16,14 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
-from evolutionary_neural_networks.scenarios.comm import (
+from evolutionary_neural_networks.scenarios.tasks.comm import (
     build_comm_cells,
     comm_chem,
     food_side_draw,
     make_comm_rollout,
 )
 
-CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID_MIN = Config(14, 8, 14)
 NEAR_AHEAD = 22
 _FWD_XZ = ((1, 0), (0, 1), (-1, 0), (0, -1))

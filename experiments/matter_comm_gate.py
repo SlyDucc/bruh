@@ -24,7 +24,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
-from evolutionary_neural_networks.scenarios.comm import (
+from evolutionary_neural_networks.scenarios.tasks.comm import (
     EVAL_SEED_BASE,
     build_comm_cells,
     comm_chem,

@@ -31,7 +31,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps
-from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
+from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 
 CATALOG_DIR = (
     pathlib.Path(__file__).resolve().parents[1] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"

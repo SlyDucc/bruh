@@ -25,11 +25,11 @@ from comm_helpers import (
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.comm import (
+from evolutionary_neural_networks.scenarios.grid_ops import rot_point, rotate_grid, rotate_mask
+from evolutionary_neural_networks.scenarios.tasks.comm import (
     _rot_facing,
     build_comm_cells,
 )
-from evolutionary_neural_networks.scenarios.grid_ops import rot_point, rotate_grid, rotate_mask
 
 
 @pytest.fixture(scope="module")

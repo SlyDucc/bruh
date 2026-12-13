@@ -24,13 +24,6 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
-from evolutionary_neural_networks.scenarios.stage2 import (
-    build_stage2_cells,
-    draw_shift_schedule,
-    make_stage2_rollout,
-    stage2_chems,
-)
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
@@ -40,6 +33,13 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     resolve_out_dir,
     run_stage_loop,
     write_summary,
+)
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.tasks.stage2 import (
+    build_stage2_cells,
+    draw_shift_schedule,
+    make_stage2_rollout,
+    stage2_chems,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
