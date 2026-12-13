@@ -5,6 +5,7 @@ from pathlib import Path
 
 import jax
 import jax.numpy as jnp
+import ml_dtypes
 import numpy as np
 import pytest
 from _bodies_helpers import (
@@ -41,14 +42,20 @@ def _race_cells8(chem: Chemistry, target_name: str, target_y: int = 2):
 
 
 def test_race_same_move_target(chem: Chemistry, canonical_pass_jits) -> None:
-    """Two bodies moving into one cell: exactly one enters, fairly."""
+    """Two bodies moving into one cell: exactly one enters, fairly.
+
+    Round-4 E (mail 386 item 6): the seed-invariant cells, bodies,
+    and logits build once outside the loop; only the key varies.
+    Jitted calls never mutate their inputs, so all 10 seeds and
+    asserts stay identical.
+    """
     winners = set()
+    cells = _race_cells8(chem, "air")
+    bodies = _race_bodies()
+    logits = _logits([{"move_forward": 1.0}] * 2, [NONE, NONE])
     for seed in range(10):
-        cells = _race_cells8(chem, "air")
-        bodies = _race_bodies()
-        logits = _logits([{"move_forward": 1.0}] * 2, [NONE, NONE])
-        _, bodies, _ = _run(cells, bodies, logits, chem, seed=seed, runner=canonical_pass_jits["apply_actions"])
-        spots = [_pos(bodies, 0), _pos(bodies, 1)]
+        _, moved, _ = _run(cells, bodies, logits, chem, seed=seed, runner=canonical_pass_jits["apply_actions"])
+        spots = [_pos(moved, 0), _pos(moved, 1)]
         assert spots[0] != spots[1]
         assert sum(spot == (3, 2, 3) for spot in spots) == 1
         winners.add(0 if spots[0] == (3, 2, 3) else 1)
@@ -56,27 +63,31 @@ def test_race_same_move_target(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_race_same_fruit_pickup_and_eat(chem: Chemistry, canonical_pass_jits) -> None:
-    """Two bodies taking one fruit: exactly one wins, nothing duplicates."""
+    """Two bodies taking one fruit: exactly one wins, nothing duplicates.
+
+    Round-4 E: both scenes and logit sets build once outside the
+    seed loop (mail 386 item 6); all 10 seeds stay (mail 372).
+    """
+    cells = _race_cells8(chem, "fruit", target_y=3)
+    bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
+    pickup_logits = _logits([{}] * 2, [PICK_UP] * 2)
+    eat_logits = _logits([{}] * 2, [EAT] * 2)
     for seed in range(10):  # mail 372 item 13: restore all 10 seeds
-        cells = _race_cells8(chem, "fruit", target_y=3)
-        bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
-        cells, bodies, _ = _run(
+        cells_out, bodies_out, _ = _run(
             cells,
             bodies,
-            _logits([{}] * 2, [PICK_UP] * 2),
+            pickup_logits,
             chem,
             seed=seed,
             runner=canonical_pass_jits["apply_actions"],
         )
-        held = sum(bool(bodies.inv_has[i, 0]) for i in range(2))
-        assert held == 1 and _count(cells, chem, "fruit") == 0
-        cells = _race_cells8(chem, "fruit", target_y=3)
-        bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
-        cells, bodies, _ = _run(
-            cells, bodies, _logits([{}] * 2, [EAT] * 2), chem, seed=seed, runner=canonical_pass_jits["apply_actions"]
+        held = sum(bool(bodies_out.inv_has[i, 0]) for i in range(2))
+        assert held == 1 and _count(cells_out, chem, "fruit") == 0
+        cells_out, bodies_out, _ = _run(
+            cells, bodies, eat_logits, chem, seed=seed, runner=canonical_pass_jits["apply_actions"]
         )
-        fed = sum(float(bodies.energy[i]) > 150.0 for i in range(2))
-        assert fed == 1 and _count(cells, chem, "fruit") == 0
+        fed = sum(float(bodies_out.energy[i]) > 150.0 for i in range(2))
+        assert fed == 1 and _count(cells_out, chem, "fruit") == 0
 
 
 @pytest.mark.slow
@@ -116,9 +127,15 @@ def test_actions_compile_time(chem: Chemistry) -> None:
 
 
 def test_inventory_lifo_pickup_place_eat(chem: Chemistry) -> None:
-    """Three slots: pickup fills lowest empty; place and eat take the top filled."""
+    """Three slots: pickup fills lowest empty; place and eat take the top filled.
+
+    Round-4 E (row 1.4 s / 9 compiles): the grid shrinks 8 cubed to
+    6 cubed (every placement still fits, facing unchanged), which
+    cuts the eager `_cells` setup and the `_run_cfg` graph size.
+    The one compile left is the cached inv-3 jit, built once.
+    """
     cfg = BodyConfig(inventory_size=3)
-    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "sand", (2, 2, 4): "seed"})
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "sand", (2, 2, 4): "seed"}, size=6)
     bodies = _bodies_c3([(2, 2, 3)])
     cells, bodies, _ = _run_cfg(cells, bodies, _logits([{}], [PICK_UP]), chem, cfg)
     assert np.asarray(bodies.inv_has[0]).tolist() == [True, False, False]
@@ -136,13 +153,18 @@ def test_inventory_lifo_pickup_place_eat(chem: Chemistry) -> None:
 
 
 def test_allow_place_false_blocks_placement(chem: Chemistry) -> None:
-    """With allow_place off, place is a no-op and the item stays carried."""
+    """With allow_place off, place is a no-op and the item stays carried.
+
+    Round-4 E: the carried sand is built in numpy and transferred
+    once each, instead of two eager `.at.set` scatters (item 6).
+    """
     cfg = BodyConfig(allow_place=False)
     cells = _cells(chem, {(2, 1, 3): "rock"})
-    bodies = _bodies_c3([(2, 2, 3)]).replace(
-        inv_mat=jnp.zeros((1, 3), dtype=jnp.uint8).at[0, 0].set(jnp.uint8(_mid(chem, "sand"))),
-        inv_has=jnp.zeros((1, 3), dtype=jnp.bool_).at[0, 0].set(True),
-    )
+    inv_mat = np.zeros((1, 3), dtype=np.uint8)
+    inv_has = np.zeros((1, 3), dtype=bool)
+    inv_mat[0, 0] = _mid(chem, "sand")
+    inv_has[0, 0] = True
+    bodies = _bodies_c3([(2, 2, 3)]).replace(inv_mat=jnp.asarray(inv_mat), inv_has=jnp.asarray(inv_has))
     cells, bodies, _ = _run_cfg(cells, bodies, _logits([{}], [PLACE]), chem, cfg)
     assert _mat(cells, chem, (3, 2, 3)) == "air"
     assert bool(bodies.inv_has[0, 0])
@@ -167,19 +189,21 @@ def _perf3_scene(chem):
     inv_has = np.zeros((count, 4), bool)
     inv_mat[5, 3] = names.index("brick")
     inv_has[5, 3] = True
+    # Round-4 E: scalar fields are built in numpy and transferred
+    # once each, instead of eager `jnp.full`/`ones`/`zeros` kernels.
     bodies = Bodies(
-        pos=jnp.asarray(pos, jnp.int32),
-        facing=jnp.asarray(facing, jnp.int32),
-        energy=jnp.full((count,), 100.0, jnp.float32),
-        health=jnp.full((count,), 100.0, jnp.float32),
-        body_temp=jnp.full((count,), 20.0, jnp.float32),
-        grounded=jnp.ones((count,), jnp.bool_),
+        pos=jnp.asarray(np.array(pos, dtype=np.int32)),
+        facing=jnp.asarray(np.array(facing, dtype=np.int32)),
+        energy=jnp.asarray(np.full((count,), 100.0, dtype=np.float32)),
+        health=jnp.asarray(np.full((count,), 100.0, dtype=np.float32)),
+        body_temp=jnp.asarray(np.full((count,), 20.0, dtype=np.float32)),
+        grounded=jnp.asarray(np.ones((count,), dtype=bool)),
         inv_mat=jnp.asarray(inv_mat),
-        inv_temp=jnp.zeros((count, 4), jnp.bfloat16),
-        inv_age=jnp.zeros((count, 4), jnp.uint8),
-        inv_burn=jnp.zeros((count, 4), jnp.uint8),
+        inv_temp=jnp.asarray(np.zeros((count, 4), dtype=ml_dtypes.bfloat16)),
+        inv_age=jnp.asarray(np.zeros((count, 4), dtype=np.uint8)),
+        inv_burn=jnp.asarray(np.zeros((count, 4), dtype=np.uint8)),
         inv_has=jnp.asarray(inv_has),
-        alive=jnp.ones((count,), jnp.bool_),
+        alive=jnp.asarray(np.ones((count,), dtype=bool)),
     )
     logits = np.zeros((count, 13), np.float32)
     logits[0:4, 9] = 0.9
@@ -224,12 +248,20 @@ def _assert_perf3_step(cells, bodies, expected, t, golden) -> None:
         assert int(np.asarray(bodies.inv_has)[0:4].sum()) == 1
 
 
+@pytest.mark.slow
 def test_apply_actions_matches_perf3_golden_and_conflict_order(chem: Chemistry) -> None:
     """Collapsed scatters match the git-pinned snapshot, conflict winner included.
 
     The 16 by 10 by 16 scene and golden stay pinned (round 3 S1:
     non-canonical grid and inventory, so a local jit compiles once
     instead of the canonical apply-actions jit).
+
+    Round-4 E (row 3.2 s / 38 compiles): the pinned scene and golden
+    shapes cannot shrink, so this goes slow with its full 3-step
+    bit-exact asserts intact. Fast siblings:
+    `test_race_same_move_target` and
+    `test_race_same_fruit_pickup_and_eat` (default) cover conflict
+    order and fairness on the canonical cube.
     """
     cfg, cells, bodies, logits = _perf3_scene(chem)
     apply = jax.jit(lambda c, b, k: apply_actions(c, b, jnp.asarray(logits), chem, cfg, k))
