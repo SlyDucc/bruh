@@ -24,11 +24,11 @@ from evolutionary_neural_networks.brains.genome_io import load_genome, tile_geno
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.matter import render
-from evolutionary_neural_networks.matter.bodies import is_passable
+from evolutionary_neural_networks.matter.agents.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
-from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_AGENTS = 4
@@ -91,7 +91,7 @@ def build_demo_cells(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, n
     """Build a seeded demo terrain and spawn candidates (None if none qualify).
 
     Terrain comes from the shared ecosystem generator in
-    `scenarios.ecosystem`. Spawn candidates stay viewer logic: they
+    `scenarios.tasks.ecosystem`. Spawn candidates stay viewer logic: they
     are the passable interior cells above a safe solid floor.
     """
     cells = build_ecosystem_cells(grid, chem, seed)

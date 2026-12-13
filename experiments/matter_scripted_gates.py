@@ -28,6 +28,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
+from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import (
@@ -41,10 +42,9 @@ from evolutionary_neural_networks.matter.scripted import (
     _liquid_mask,
     _place_scores,
 )
-from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
-from evolutionary_neural_networks.scenarios.ecosystem import material_id
-from evolutionary_neural_networks.scenarios.scripted_tasks import (
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     batched_params,
     build_adaptation_task,
     build_depth_task,

@@ -21,7 +21,7 @@ import jax.numpy as jnp
 
 from ..cells import Cells
 from ..chemistry import Chemistry
-from ..schema import GAS, LIQUID, POWDER, SOLID, UNSUPPORTED_BREAK, UNSUPPORTED_FALL
+from ..schema.base import GAS, LIQUID, POWDER, SOLID, UNSUPPORTED_BREAK, UNSUPPORTED_FALL
 
 _INF = 1000
 _REF_TEMP_K = 293.15

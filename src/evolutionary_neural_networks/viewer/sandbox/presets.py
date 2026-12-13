@@ -32,8 +32,8 @@ from evolutionary_neural_networks.matter.scripted import (
 )
 from evolutionary_neural_networks.matter.scripted.build import DamBuilder, StepBuilder
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
-from evolutionary_neural_networks.scenarios.building import build_building_cells
-from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells, material_id
+from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells, material_id
 
 PRESET_NAMES: tuple[str, ...] = (
     "empty",
@@ -274,7 +274,7 @@ def build_building_preset_cells(grid: Config, chem: Chemistry, seed: int = 42) -
 
 def build_step_up_preset_cells(grid: Config, chem: Chemistry, seed: int = 42) -> Cells:
     """Build the step-up preset cells with the seeded step-up builder."""
-    from evolutionary_neural_networks.scenarios.step_up import build_step_up_cells
+    from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells
 
     cells, _spawn, _meta = build_step_up_cells(grid, chem, seed)
     return cells
@@ -282,7 +282,7 @@ def build_step_up_preset_cells(grid: Config, chem: Chemistry, seed: int = 42) ->
 
 def build_comm_preset_cells(grid: Config, chem: Chemistry, seed: int = 42) -> Cells:
     """Build the comm preset cells with the seeded comm builder."""
-    from evolutionary_neural_networks.scenarios.comm import build_comm_cells
+    from evolutionary_neural_networks.scenarios.tasks.comm import build_comm_cells
 
     cells, _spawn, _meta = build_comm_cells(grid, chem, seed)
     return cells
@@ -317,7 +317,7 @@ def build_preset_scene(
     at the shipped `DEFAULT_PASS_RATES`, no living agents, and a
     seeded rng key, so a built preset replays deterministically.
     """
-    from evolutionary_neural_networks.matter.bodies import BodyConfig
+    from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
     from evolutionary_neural_networks.matter.sandbox import Scene, empty_bodies
 
     builder = _CELL_BUILDERS.get(name)

@@ -19,7 +19,7 @@ import math
 import jax
 import numpy as np
 
-from .bodies import Bodies
+from .agents.bodies import Bodies
 from .cells import Cells
 from .chemistry import Chemistry
 from .world import WorldState

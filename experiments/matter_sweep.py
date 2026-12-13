@@ -31,8 +31,8 @@ import numpy as np
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.health import cycles_complete, measure_health, measure_recovery
-from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.sweep_params import SweepParams, apply_sweep_params
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 CATALOG_DIR = (
     pathlib.Path(__file__).resolve().parents[1] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"

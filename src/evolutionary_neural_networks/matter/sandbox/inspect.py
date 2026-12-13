@@ -9,9 +9,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .. import senses
-from ..actions import FWD
-from ..bodies import Bodies, BodyConfig
+from ..agents import senses
+from ..agents.actions import FWD
+from ..agents.bodies import Bodies, BodyConfig
 from ..cells import Cells
 from ..chemistry import Chemistry
 from .edits import _is_int

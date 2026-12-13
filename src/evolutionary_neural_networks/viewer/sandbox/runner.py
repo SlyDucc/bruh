@@ -9,10 +9,10 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.actions import apply_actions
-from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig, apply_body_effects, resolve_burial
+from evolutionary_neural_networks.matter.agents.actions import apply_actions
+from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, apply_body_effects, resolve_burial
+from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_tick
 
 

@@ -1,6 +1,6 @@
 """Tests for the scripted baseline agents (ADR 0012, slice 8).
 
-Synthetic observations use the layout verified against `senses.py`:
+Synthetic observations use the layout verified against `agents/senses.py`:
 near index `f * 9 + u * 3 + r` in `(forward, up, right)` order, so
 22 is one step ahead, 14 is right, 12 is left, 16 is above, and 10
 is below the body. The world rollout test is marked slow because
@@ -39,7 +39,7 @@ from evolutionary_neural_networks.matter.scripted.ops import (
     _place_scores,
 )
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
-from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 
 AGENTS = (RandomAgent, ReactiveForager, WaitNearWater, ChainAgent, AdaptiveForager, FixedForager)
 RED = (225 / 255, 80 / 255, 70 / 255)
