@@ -287,6 +287,8 @@ def build_comm_preset_cells(grid: Config, chem: Chemistry, seed: int = 42) -> Ce
         builder = getattr(comm, attr, None)
         if callable(builder):
             result = builder(grid, chem, seed)
+            if isinstance(result, tuple):
+                return result[0]
             return result.cells if hasattr(result, "cells") else result
     raise ValueError("scenarios.comm exposes no cell builder (build_comm_cells)")
 
