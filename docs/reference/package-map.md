@@ -16,14 +16,14 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 164 files in 11 folders.
+This file lists 171 files in 11 folders.
 
 ## Summary
 
 | Folder | Files |
 | :--- | ---: |
 | `experiments` | 15 |
-| `scripts` | 9 |
+| `scripts` | 10 |
 | `src/evolutionary_neural_networks` | 1 |
 | `src/evolutionary_neural_networks/brains` | 6 |
 | `src/evolutionary_neural_networks/matter` | 17 |
@@ -31,8 +31,8 @@ This file lists 164 files in 11 folders.
 | `src/evolutionary_neural_networks/scenarios` | 12 |
 | `src/evolutionary_neural_networks/viewer` | 9 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
-| `tests/python` | 35 |
-| `tests/python/matter` | 34 |
+| `tests/python` | 36 |
+| `tests/python/matter` | 39 |
 
 ## `experiments`
 
@@ -61,6 +61,7 @@ This file lists 164 files in 11 folders.
 | `_gen_cli_ref.py` | Render the CLI reference from the help output of each command. |
 | `_gen_pkg_map.py` | Render the package map from tracked Python and JavaScript files. |
 | `_js_size_scan.py` | Scan JavaScript text for function spans and module-purpose headers. |
+| `_matter_ref_tables.py` | Markdown table formatters and compiled-catalog row builders for the matter reference. |
 | `bench_sandbox.py` | Benchmark the live sandbox simulation (brief 273 sections 3.2 and 3.5). |
 | `bench_step_speed.py` | In-loop before/after benchmark for the exact step-speed changes (brief 276). |
 | `check_code_size.py` | Check tracked Python and JavaScript files against the one-job size limits. |
@@ -204,6 +205,7 @@ This file lists 164 files in 11 folders.
 | `test_sandbox_perf_controls.py` | HTTP control-contract and edit/control latency tests for the live sandbox. |
 | `test_sandbox_perf_warmup.py` | Background-warmup contract tests for the live sandbox (brief 273 section 3.2). |
 | `test_sandbox_server.py` | Contract tests for the sandbox HTTP server, simulation, and CLI (brief 230, slice 3). |
+| `test_sandbox_server_api.py` | Contract tests for the sandbox HTTP physics roundtrip, scene reload, and state publishing. |
 | `test_sandbox_web.py` | Static contract checks for the 3D physics sandbox frontend (brief 230 slice 4). |
 | `test_scenarios.py` | Fast CPU tests for the seeded ecosystem generator and sweep parameters. |
 | `test_scenarios_evolve.py` | Tests for the scenarios package: population evolution on tiny pytrees. |
@@ -221,8 +223,10 @@ This file lists 164 files in 11 folders.
 | `_bodies_helpers.py` | Shared builders for the rigid-body and action test modules. |
 | `_cells_move_helpers.py` | Shared builders for the cells and move-pass test modules. |
 | `_heat_fire_helpers.py` | Shared builders for the heat and fire test modules. |
+| `_sandbox_core_helpers.py` | Shared builders and assertions for the headless sandbox core test modules. |
 | `_sandbox_presets_helpers.py` | Shared helpers for the sandbox presets tests: scene asserts. |
 | `_senses_helpers.py` | Shared builders and frozen reference helpers for the senses test modules. |
+| `_support_helpers.py` | Shared builders for the support pass test modules. |
 | `test_bodies_actions.py` | Tests for rigid bodies and conflict-free actions (ADR 0012, slice 7). |
 | `test_bodies_actions_interact.py` | Tests for body interact actions: eat, dig, push, pickup, and place. |
 | `test_bodies_actions_race.py` | Tests for contested body actions, inventory stacks, and the perf3 golden. |
@@ -238,8 +242,10 @@ This file lists 164 files in 11 folders.
 | `test_react.py` | Tests for the react pass (ADR 0012, slice 3). |
 | `test_reference_doc.py` | Tests for the generated matter reference document (mail 225, slice a). |
 | `test_render.py` | Tests for the matter viewer payload encoder (ADR 0012, layer 7). |
-| `test_sandbox_core.py` | Contract tests for the headless sandbox core (brief 230 slice 1). |
+| `test_sandbox_edits.py` | Contract tests for headless sandbox edits: paint, erase, box, heat, charge, batch, shell safety. |
 | `test_sandbox_presets.py` | Contract tests for slice 2 sandbox presets (brief 230, sections 1.2 and 3). |
+| `test_sandbox_ray_inspect.py` | Contract tests for headless sandbox ray picking, inspection, and agent vision. |
+| `test_sandbox_scene.py` | Contract tests for headless sandbox scene save, load, replay, and catalog remapping. |
 | `test_schema.py` | Schema validation and conversion tests for the matter catalog. |
 | `test_scripted.py` | Tests for the scripted baseline agents (ADR 0012, slice 8). |
 | `test_senses.py` | Tests for the compact facing patch encoder (ADR 0012, slice 7). |
@@ -247,8 +253,9 @@ This file lists 164 files in 11 folders.
 | `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule (brief 221, slice 5). |
 | `test_step_speed.py` | Contract tests for the static rate schedule (brief 276, sections 1.1 and 3.1). |
 | `test_step_speed_gpu.py` | Slow GPU bar tests for the exact step-speed changes (brief 276, section 3.3). |
-| `test_support.py` | Tests for the support pass (ADR 0012, slice 9a): spans, breaks, and intact solids. |
 | `test_support_bitpacked.py` | Contract tests for the bit-packed support pass (brief 276, section 1.2). |
+| `test_support_bodies.py` | Tests for support-pass falling bodies and whole-world support behavior (ADR 0012, slice 9a). |
+| `test_support_spans.py` | Tests for support-pass spans and breaks (ADR 0012, slice 9a). |
 | `test_wire.py` | Tests for the wired default passes (ADR 0012, slice 6). |
 | `test_world_food_metric.py` | Tests for the unclipped food metric in `matter/world.py` (ADR 0013). |
 | `test_world_step.py` | Tests for the layer 6 world step and rollout (ADR 0012, slice 7). |

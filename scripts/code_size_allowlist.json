@@ -14,20 +14,15 @@
     "src/evolutionary_neural_networks/scenarios/ecosystem.py::build_ecosystem_cells": 54,
     "src/evolutionary_neural_networks/viewer/sandbox_sim.py::_control_mutation": 14,
     "src/evolutionary_neural_networks/viewer/sandbox_sim.py::_loop": 13,
-    "src/evolutionary_neural_networks/viewer/sandbox_sim.py::control": 15,
-    "tests/python/test_sandbox_web.py::test_sandbox_web_structure_line_limits_safety_and_3d_only": 15
+    "src/evolutionary_neural_networks/viewer/sandbox_sim.py::control": 15
   },
   "files": {
     "experiments/matter_evolve_stage4.py": 436,
     "experiments/matter_evolve_stage4_stepup.py": 446,
-    "scripts/gen_matter_reference.py": 458,
     "src/evolutionary_neural_networks/brains/growing.py": 1142,
     "src/evolutionary_neural_networks/matter/sandbox.py": 799,
     "src/evolutionary_neural_networks/matter/scripted.py": 408,
-    "src/evolutionary_neural_networks/viewer/sandbox_sim.py": 812,
-    "tests/python/matter/test_sandbox_core.py": 1045,
-    "tests/python/matter/test_support.py": 569,
-    "tests/python/test_sandbox_server.py": 494
+    "src/evolutionary_neural_networks/viewer/sandbox_sim.py": 812
   },
   "functions": {
     "experiments/matter_evolve_comm.py::main": 162,
@@ -37,8 +32,6 @@
     "experiments/matter_evolve_stage4.py::main": 213,
     "experiments/matter_evolve_stage4_stepup.py::main": 214,
     "experiments/matter_gate5_speed.py::main": 103,
-    "scripts/gen_matter_reference.py::_transform_rows": 61,
-    "scripts/gen_matter_reference.py::render": 100,
     "src/evolutionary_neural_networks/brains/growing.py::GrowingBrain.apply": 323,
     "src/evolutionary_neural_networks/brains/growing.py::GrowingBrain.init": 83,
     "src/evolutionary_neural_networks/brains/growing.py::crossover_growing": 84,
@@ -65,11 +58,7 @@
     "src/evolutionary_neural_networks/web/matter/sandbox_input3d.js::attachSandboxInput": 269,
     "src/evolutionary_neural_networks/web/matter/sandbox_inspect.js::createInspector": 101,
     "src/evolutionary_neural_networks/web/matter/sandbox_ui.js::initSandbox": 354,
-    "src/evolutionary_neural_networks/web/matter/view3d.js::createView3D": 321,
-    "tests/python/matter/test_sandbox_core.py::test_agent_vision_mask_and_action_decode": 68,
-    "tests/python/matter/test_sandbox_core.py::test_apply_edit_3d_paint_erase_box_heat_charge_batch_pure_and_shell_safe": 259,
-    "tests/python/matter/test_sandbox_core.py::test_inspect_cell_fields_and_neighbor_reactions": 88,
-    "tests/python/test_sandbox_web.py::test_sandbox_web_structure_line_limits_safety_and_3d_only": 106
+    "src/evolutionary_neural_networks/web/matter/view3d.js::createView3D": 321
   },
   "limits": {
     "max_complexity": 12,

@@ -16,24 +16,31 @@ bounds stay as `inf` or `-inf`.
 from __future__ import annotations
 
 import argparse
-import math
+import importlib.util
+import sys
 from pathlib import Path
-from typing import Any
 
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.schema import (
-    DIRECTION_BY_NAME,
-    STATE_BY_NAME,
-    UNSUPPORTED_BY_NAME,
-)
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 DEFAULT_OUT = ROOT / "docs" / "reference" / "matter-materials.md"
 
-STATE_BY_CODE = {code: name for name, code in STATE_BY_NAME.items()}
-DIRECTION_BY_CODE = {code: name for name, code in DIRECTION_BY_NAME.items()}
-UNSUPPORTED_BY_CODE = {code: name for name, code in UNSUPPORTED_BY_NAME.items()}
+
+def _load_helper(name: str):
+    """Load one helper module from the scripts folder beside this file."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+try:
+    import _matter_ref_tables as _tables
+except ImportError:
+    _tables = _load_helper("_matter_ref_tables")
 
 # (field, units or type, meaning) for the glossary table.
 GLOSSARY: tuple[tuple[str, str, str], ...] = (
@@ -118,242 +125,9 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
     ("sky_temp", "degrees Celsius", "Sky source temperature for the heat pass."),
 )
 
-MATERIAL_FIELDS: tuple[str, ...] = (
-    "density",
-    "mass",
-    "viscosity",
-    "hardness",
-    "span",
-    "start_temp",
-    "conductivity",
-    "heat_capacity",
-    "transparency",
-    "diffusivity",
-    "temp_high",
-    "temp_low",
-    "flammability",
-    "burn_ticks",
-    "burn_heat",
-    "max_age",
-    "odor",
-    "energy",
-    "toxicity",
-    "damage",
-)
 
-INTO_FIELDS: tuple[str, ...] = ("break_into", "high_into", "low_into", "burn_into", "charged_into", "age_into")
-
-BOOL_FIELDS: tuple[str, ...] = ("conducts", "carryable", "empty")
-
-
-def _float(value: Any) -> str:
-    number = float(value)
-    if math.isinf(number):
-        return "inf" if number > 0 else "-inf"
-    if number == 0.0:
-        return "0"
-    return format(number, ".6g")
-
-
-def _bool(value: Any) -> str:
-    return "true" if bool(value) else "false"
-
-
-def _name(names: tuple[str, ...], material_id: Any) -> str:
-    index = int(material_id)
-    return "none (-1)" if index < 0 else names[index]
-
-
-def _req(value: Any) -> str:
-    code = int(value)
-    return {-1: "any", 0: "false", 1: "true"}[code]
-
-
-def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
-    lines = ["| " + " | ".join(header) + " |", "|" + " :--- |" * len(header)]
-    lines.extend("| " + " | ".join(row) + " |" for row in rows)
-    return lines
-
-
-def _per_material(chem: Chemistry) -> dict[str, list[Any]]:
-    data: dict[str, list[Any]] = {field: getattr(chem, field).tolist() for field in MATERIAL_FIELDS}
-    data.update({field: getattr(chem, field).tolist() for field in INTO_FIELDS + BOOL_FIELDS})
-    return data
-
-
-def _materials_table(chem: Chemistry) -> list[str]:
-    data = _per_material(chem)
-    header = (
-        ("id", "name", "state", "color")
-        + ("density", "mass", "viscosity", "hardness", "span", "break_into", "unsupported")
-        + ("start_temp", "conductivity", "heat_capacity", "transparency", "diffusivity")
-        + ("temp_high", "high_into", "temp_low", "low_into")
-        + ("flammability", "burn_ticks", "burn_into", "burn_heat")
-        + ("conducts", "charged_into", "max_age", "age_into")
-        + ("odor", "energy", "toxicity", "damage", "carryable", "empty", "spread_chance")
-    )
-    colors = chem.color.tolist()
-    states = chem.state.tolist()
-    spread = chem.spread_chance.tolist()
-    unsupported = chem.unsupported.tolist()
-    int_fields = ("span", "burn_ticks", "max_age")
-    rows: list[tuple[str, ...]] = []
-    for i, name in enumerate(chem.names):
-        cells: dict[str, str] = {
-            "id": str(i),
-            "name": name,
-            "state": f"{STATE_BY_CODE[int(states[i])]} ({int(states[i])})",
-            "color": ", ".join(str(int(part)) for part in colors[i]),
-            "spread_chance": _float(spread[i]),
-            "unsupported": UNSUPPORTED_BY_CODE[int(unsupported[i])],
-        }
-        for field in MATERIAL_FIELDS:
-            cells[field] = str(int(data[field][i])) if field in int_fields else _float(data[field][i])
-        for field in INTO_FIELDS:
-            cells[field] = _name(chem.names, data[field][i])
-        for field in BOOL_FIELDS:
-            cells[field] = _bool(data[field][i])
-        rows.append(tuple(cells[field] for field in header))
-    return _table(header, rows)
-
-
-def _reaction_rows(chem: Chemistry) -> list[tuple[str, ...]]:
-    chance = chem.chance.tolist()
-    prod_a = chem.prod_a.tolist()
-    prod_b = chem.prod_b.tolist()
-    temp_lo = chem.temp_lo.tolist()
-    temp_hi = chem.temp_hi.tolist()
-    charged_req = chem.charged_req.tolist()
-    burning_req = chem.burning_req.tolist()
-    one_way = chem.one_way.tolist()
-    mirror_ok = chem.mirror_ok.tolist()
-    rows: list[tuple[str, ...]] = []
-    for a, name_a in enumerate(chem.names):
-        for b, name_b in enumerate(chem.names):
-            for slot in range(len(chance[a][b])):
-                if float(chance[a][b][slot]) <= 0.0 or (a != b and bool(mirror_ok[a][b][slot])):
-                    continue
-                rows.append(
-                    (
-                        name_a,
-                        name_b,
-                        str(slot),
-                        _name(chem.names, prod_a[a][b][slot]),
-                        _name(chem.names, prod_b[a][b][slot]),
-                        _float(chance[a][b][slot]),
-                        _float(temp_lo[a][b][slot]),
-                        _float(temp_hi[a][b][slot]),
-                        _req(charged_req[a][b][slot]),
-                        _req(burning_req[a][b][slot]),
-                        _bool(one_way[a][b][slot]),
-                    )
-                )
-    return rows
-
-
-def _emit_rows(chem: Chemistry) -> list[tuple[str, ...]]:
-    product = chem.emit_product.tolist()
-    direction = chem.emit_dir.tolist()
-    chance = chem.emit_chance.tolist()
-    need = chem.emit_need.tolist()
-    temp_lo = chem.emit_temp_lo.tolist()
-    temp_hi = chem.emit_temp_hi.tolist()
-    rows: list[tuple[str, ...]] = []
-    for i, name in enumerate(chem.names):
-        for slot in range(len(product[i])):
-            if int(product[i][slot]) < 0:
-                continue
-            rows.append(
-                (
-                    name,
-                    str(slot),
-                    _name(chem.names, product[i][slot]),
-                    DIRECTION_BY_CODE[int(direction[i][slot])],
-                    _float(chance[i][slot]),
-                    _name(chem.names, need[i][slot]),
-                    _float(temp_lo[i][slot]),
-                    _float(temp_hi[i][slot]),
-                )
-            )
-    return rows
-
-
-def _transform_rows(chem: Chemistry) -> list[tuple[str, ...]]:
-    data = _per_material(chem)
-    rows: list[tuple[str, ...]] = []
-    for i, name in enumerate(chem.names):
-        if int(data["high_into"][i]) >= 0:
-            rows.append(
-                (
-                    name,
-                    "temp_high",
-                    f"temp > {_float(data['temp_high'][i])}",
-                    _name(chem.names, data["high_into"][i]),
-                    "-",
-                )
-            )
-        if int(data["low_into"][i]) >= 0:
-            rows.append(
-                (name, "temp_low", f"temp < {_float(data['temp_low'][i])}", _name(chem.names, data["low_into"][i]), "-")
-            )
-        if int(data["charged_into"][i]) >= 0:
-            rows.append(
-                (
-                    name,
-                    "charged",
-                    "charge != 0",
-                    _name(chem.names, data["charged_into"][i]),
-                    f"conducts {_bool(data['conducts'][i])}",
-                )
-            )
-        if int(data["burn_into"][i]) >= 0:
-            rows.append(
-                (
-                    name,
-                    "burn",
-                    "burn counter reaches 0",
-                    _name(chem.names, data["burn_into"][i]),
-                    f"flammability {_float(data['flammability'][i])} per tick; "
-                    f"burn_ticks {int(data['burn_ticks'][i])}; "
-                    f"burn_heat {_float(data['burn_heat'][i])} degrees per second",
-                )
-            )
-        if int(data["break_into"][i]) >= 0:
-            rows.append(
-                (
-                    name,
-                    "break",
-                    f"support distance > span {int(data['span'][i])}",
-                    _name(chem.names, data["break_into"][i]),
-                    f"span {int(data['span'][i])}",
-                )
-            )
-        if int(data["age_into"][i]) >= 0:
-            rows.append(
-                (
-                    name,
-                    "age",
-                    f"age >= max_age {int(data['max_age'][i])}",
-                    _name(chem.names, data["age_into"][i]),
-                    f"max_age {int(data['max_age'][i])}",
-                )
-            )
-    return rows
-
-
-def render() -> str:
-    """Return the matter reference text for the shipped catalog."""
-    chem = compile_catalog(CATALOG_DIR)
-    reactions = _reaction_rows(chem)
-    emits = _emit_rows(chem)
-    transforms = _transform_rows(chem)
-    scalars = (
-        ("tick_s", _float(chem.tick_s.tolist())),
-        ("cell_size_m", _float(chem.cell_size_m.tolist())),
-        ("heat_speedup", _float(chem.heat_speedup.tolist())),
-        ("geo_temp", _float(chem.geo_temp.tolist())),
-        ("sky_temp", _float(chem.sky_temp.tolist())),
-    )
+def _front_matter(chem, reactions, emits, transforms) -> list[str]:
+    """Return the header lines up to the materials table."""
     lines: list[str] = [
         "---",
         "type: Reference",
@@ -388,30 +162,37 @@ def render() -> str:
         "Infinite bounds show as `inf` or `-inf`.",
         "",
     ]
-    lines.extend(_materials_table(chem))
-    lines.extend(["", "## Field glossary", ""])
+    return lines
+
+
+def _glossary_lines() -> list[str]:
+    """Return the field glossary section lines."""
+    lines: list[str] = ["", "## Field glossary", ""]
     lines.extend(
-        _table(
+        _tables._table(
             ("field", "units or type", "meaning"),
             [(f"`{field}`", units, meaning) for field, units, meaning in GLOSSARY],
         )
     )
+    return lines
+
+
+def _reactions_lines(reactions: list[tuple[str, ...]]) -> list[str]:
+    """Return the reactions section lines."""
+    lines: list[str] = [
+        "",
+        "## Reactions",
+        "",
+        "Each row lists one compiled slot with chance greater than zero.",
+        "The table omits mirror slots for two-way reactions.",
+        "A slot with `mirror_ok` true is a mirror copy.",
+        "`one_way` false marks a two-way listed reaction.",
+        "Reaction slots carry no emit amounts.",
+        "Emit rules live in the emit rules table.",
+        "",
+    ]
     lines.extend(
-        [
-            "",
-            "## Reactions",
-            "",
-            "Each row lists one compiled slot with chance greater than zero.",
-            "The table omits mirror slots for two-way reactions.",
-            "A slot with `mirror_ok` true is a mirror copy.",
-            "`one_way` false marks a two-way listed reaction.",
-            "Reaction slots carry no emit amounts.",
-            "Emit rules live in the emit rules table.",
-            "",
-        ]
-    )
-    lines.extend(
-        _table(
+        _tables._table(
             (
                 "a",
                 "b",
@@ -428,17 +209,51 @@ def render() -> str:
             reactions,
         )
     )
-    lines.extend(["", "## Emit rules", "", "Each row lists one emit slot with a product material.", ""])
+    return lines
+
+
+def _emits_lines(emits: list[tuple[str, ...]]) -> list[str]:
+    """Return the emit rules section lines."""
+    lines: list[str] = ["", "## Emit rules", "", "Each row lists one emit slot with a product material.", ""]
     lines.extend(
-        _table(
-            ("material", "slot", "product", "direction", "chance", "need", "temp_lo", "temp_hi"),
-            emits,
-        )
+        _tables._table(("material", "slot", "product", "direction", "chance", "need", "temp_lo", "temp_hi"), emits)
     )
-    lines.extend(["", "## Transforms", "", "Each row lists one transform with a product material.", ""])
-    lines.extend(_table(("material", "transform", "trigger", "into", "extra values"), transforms))
+    return lines
+
+
+def _transforms_lines(transforms: list[tuple[str, ...]]) -> list[str]:
+    """Return the transforms section lines."""
+    lines: list[str] = ["", "## Transforms", "", "Each row lists one transform with a product material.", ""]
+    lines.extend(_tables._table(("material", "transform", "trigger", "into", "extra values"), transforms))
+    return lines
+
+
+def _scalars_table(chem) -> list[str]:
+    """Return the compile parameters table lines."""
+    scalars = (
+        ("tick_s", _tables._float(chem.tick_s.tolist())),
+        ("cell_size_m", _tables._float(chem.cell_size_m.tolist())),
+        ("heat_speedup", _tables._float(chem.heat_speedup.tolist())),
+        ("geo_temp", _tables._float(chem.geo_temp.tolist())),
+        ("sky_temp", _tables._float(chem.sky_temp.tolist())),
+    )
+    return _tables._table(("parameter", "value"), scalars)
+
+
+def render() -> str:
+    """Return the matter reference text for the shipped catalog."""
+    chem = compile_catalog(CATALOG_DIR)
+    reactions = _tables._reaction_rows(chem)
+    emits = _tables._emit_rows(chem)
+    transforms = _tables._transform_rows(chem)
+    lines = _front_matter(chem, reactions, emits, transforms)
+    lines.extend(_tables._materials_table(chem))
+    lines.extend(_glossary_lines())
+    lines.extend(_reactions_lines(reactions))
+    lines.extend(_emits_lines(emits))
+    lines.extend(_transforms_lines(transforms))
     lines.extend(["", "## Compile parameters", ""])
-    lines.extend(_table(("parameter", "value"), scalars))
+    lines.extend(_scalars_table(chem))
     lines.append("")
     return "\n".join(lines)
 
