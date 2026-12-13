@@ -469,17 +469,17 @@ def test_support_fall_conserves_material_and_payload_multisets_and_matches_jit(c
 
 
 def test_step_world_lone_rock_lands_and_nudges(chem: Chemistry) -> None:
-    """One `step_world` on a 4-cube: physics drops the rock, then burial nudges the body up unharmed."""
+    """One `step_world` on a 6-cube: physics drops the rock, then burial nudges the body up unharmed."""
     brain = GrowingBrain(matter_brain_config())
     carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
     genomes = batched_params(pc_off(brain.init(jax.random.PRNGKey(1), carry, None)), 1)
-    cfg = WorldConfig(grid=Config(4, 4, 4), max_agents=1, physics_ticks=1, use_pass_rates=False)
-    cells = _cells(chem, {(1, 2, 1): "rock"}, size=(4, 4, 4))
-    state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[1, 1, 1]]), cells=cells)
+    cfg = WorldConfig(grid=Config(6, 6, 6), max_agents=1, physics_ticks=1, use_pass_rates=False)
+    cells = _cells(chem, {(2, 2, 2): "rock"}, size=(6, 6, 6))
+    state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[2, 1, 2]]), cells=cells)
     health_before = float(np.asarray(state.bodies.health)[0])
     state, _metrics = step_world(state, genomes, chem, brain, cfg)
-    assert _coords_of(state.cells, chem, "rock") == {(1, 1, 1)}
-    assert np.asarray(state.bodies.pos).tolist() == [[1, 2, 1]]
+    assert _coords_of(state.cells, chem, "rock") == {(2, 1, 2)}
+    assert np.asarray(state.bodies.pos).tolist() == [[2, 2, 2]]
     assert float(np.asarray(state.bodies.health)[0]) == health_before
 
 
@@ -487,7 +487,7 @@ def test_step_world_lone_rock_lands_and_nudges(chem: Chemistry) -> None:
 def test_falling_rock_landing_on_body_nudges_or_crushes(chem: Chemistry) -> None:
     """Via `step_world`: a lone landed rock nudges up; a cube crushes.
 
-    Slow (mail 369): eager `step_world` costs 21.1 s. The fast 4-cube sibling above pins the nudge case through
+    Slow (mail 369): eager `step_world` costs 21.1 s. The fast 6-cube sibling above pins the nudge case through
     `step_world`, and `test_burial_nudge_and_crush` pins burial directly. `step_world` runs `resolve_burial` after
     physics: the lone rock leaves air above, so the body nudges to `y=2` unharmed; the 2x2x2 cube fills that cell
     too, so the body stays trapped and takes `crush_damage` (15) once. Pass rates off, so landing is per tick.
