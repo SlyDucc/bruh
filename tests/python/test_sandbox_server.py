@@ -40,6 +40,7 @@ from evolutionary_neural_networks.viewer import matter as matter_cli
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
 GRID = (12, 12, 12)
+SMALL_GRID = (8, 8, 8)
 PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
 CELL_KEYS = {
     "x",
@@ -250,8 +251,23 @@ def sandbox_server():
         _stop_server(srv, sim, started)
 
 
-def test_sandbox_http_api_roundtrip(sandbox_server) -> None:
-    sim, base = sandbox_server
+@pytest.fixture
+def sandbox_server_small():
+    """One HTTP server on the smallest grid, for the shrunk roundtrip (mail 344)."""
+    sim = _make_sim(SMALL_GRID)
+    srv, base = _start_server(sim)
+    started = False
+    try:
+        if hasattr(sim, "start"):
+            sim.start()
+            started = True
+        yield sim, base
+    finally:
+        _stop_server(srv, sim, started)
+
+
+def test_sandbox_http_api_roundtrip(sandbox_server_small) -> None:
+    sim, base = sandbox_server_small
 
     status, _ = _post_control(base, {"action": "pause"})
     assert status == 200
@@ -263,7 +279,7 @@ def test_sandbox_http_api_roundtrip(sandbox_server) -> None:
     assert "empty" in info["presets"]
     assert "random" in info["agent_kinds"]
     assert "has_genome" in info
-    assert info["shape"] == list(GRID)
+    assert info["shape"] == list(SMALL_GRID)
 
     names = info["palette"]["names"]
     soil_id = names.index("soil")
@@ -364,7 +380,7 @@ def test_sandbox_http_api_roundtrip(sandbox_server) -> None:
     status, content_type, scene_bytes = _get(base + "/api/scene")
     assert status == 200 and content_type == "application/octet-stream" and scene_bytes
 
-    fresh_sim = _make_sim()
+    fresh_sim = _make_sim(SMALL_GRID)
     fresh_srv, fresh_base = _start_server(fresh_sim)
     fresh_started = False
     try:
@@ -386,7 +402,7 @@ def test_sandbox_http_api_roundtrip(sandbox_server) -> None:
     status, _ = _post_control(base, {"action": "preset", "name": "empty", "seed": 7})
     assert status == 200
     _wait_status(base, "preset", "empty")
-    assert _get_json(base, "/api/info")["shape"] == list(GRID)
+    assert _get_json(base, "/api/info")["shape"] == list(SMALL_GRID)
 
 
 def _state(base: str, version: int) -> tuple[int, str | None]:

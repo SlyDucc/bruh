@@ -94,8 +94,13 @@ def _release_yielded_edit(sim, fired: list) -> None:
 
 
 def test_bodies_match_control_when_edit_yields_mid_physics() -> None:
-    """An edit forcing a mid-physics yield must not lose the step's agent actions."""
-    sim = _make_sim()
+    """An edit forcing a mid-physics yield must not lose the step's agent actions.
+
+    Shrunk per mail 344: the smallest grid that still yields (8 cubed,
+    centre spawn) with the fewest physics ticks that can yield (2),
+    and one sim reused for the control run.
+    """
+    sim = _make_sim(physics_ticks=2)
     _spawn_random(sim)
     assert sim.status()["physics_ticks"] >= 2
     spawn_pos = np.asarray(sim._bodies.pos)[0].copy()

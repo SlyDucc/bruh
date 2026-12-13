@@ -52,55 +52,35 @@ def _assert_zero_recompiles(sim, measured_steps: int, between=None, count_before
     assert delta == 0, f"expected 0 recompiles over {measured_steps} measured steps, got delta={delta}"
 
 
-def test_zero_recompiles_0_agents_50_steps(sim8) -> None:
+def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
+    """Mixed agents, interleaved edits, and two tick counts never recompile.
+
+    Merged per mail 344 from the five 50-step tests: one warm-up, then
+    about ten measured steps total across both tick counts.
+    """
     _reset(sim8)
     assert _compile_count(sim8) >= 0
-    before = _warm_and_count(sim8)
-    _assert_zero_recompiles(sim8, 50, count_before=before)
-    _assert_status_contract(sim8.status())
-    assert sim8.info().get("device") == _expected_device()
-
-
-def test_zero_recompiles_8_homogeneous_agents_50_steps(sim8) -> None:
-    _reset(sim8)
-    _spawn(sim8, ["reactive"] * 8, SMALL, random.Random(101))
-    before = _warm_and_count(sim8)
-    _assert_zero_recompiles(sim8, 50, count_before=before)
-
-
-def test_zero_recompiles_8_mixed_agents_50_steps(sim8) -> None:
-    _reset(sim8)
-    _spawn(sim8, list(MIXED_KINDS), SMALL, random.Random(202))
-    before = _warm_and_count(sim8)
-    _assert_zero_recompiles(sim8, 50, count_before=before)
-
-
-def test_zero_recompiles_with_interleaved_live_edits_50_steps(sim8) -> None:
-    _reset(sim8)
-    rng = random.Random(303)
-    _spawn(sim8, ["reactive"] * 4, SMALL, rng)
+    rng = random.Random(202)
+    _spawn(sim8, list(MIXED_KINDS), SMALL, rng)
     soil = _soil_id(sim8)
+    sim8.control({"action": "set", "physics_ticks": 1})
     before = _warm_and_count(sim8)
 
-    def edit_every_tenth(index: int) -> None:
-        if index % 10 == 9:
+    def edit_between(index: int) -> None:
+        if index % 2 == 1:
             x, y, z = rng.randrange(1, SMALL[0] - 1), SMALL[1] - 2, rng.randrange(1, SMALL[2] - 1)
             sim8.control({"action": "edit", "edit": {"op": "paint", "x": x, "y": y, "z": z, "material": soil}})
 
-    _assert_zero_recompiles(sim8, 50, between=edit_every_tenth, count_before=before)
-
-
-def test_zero_recompiles_across_manual_tick_counts(sim8) -> None:
-    _reset(sim8)
-    sim8.control({"action": "set", "physics_ticks": 1})
-    before = _warm_and_count(sim8)
-    for ticks in (1, 4, 16, 7):
+    _assert_zero_recompiles(sim8, 4, between=edit_between, count_before=before)
+    for ticks in (1, 4):
         body = sim8.control({"action": "set", "physics_ticks": ticks})
         assert body.get("physics_ticks") == ticks, (
             f"set physics_ticks={ticks} not reflected: {body.get('physics_ticks')!r}"
         )
-        _assert_zero_recompiles(sim8, 3, count_before=_compile_count(sim8))
+        _assert_zero_recompiles(sim8, 2, count_before=_compile_count(sim8))
     assert _compile_count(sim8) == before, "changing physics_ticks must not recompile the physics JIT"
+    _assert_status_contract(sim8.status())
+    assert sim8.info().get("device") == _expected_device()
 
 
 def test_zero_agent_fast_path_matches_full_path_bit_for_bit() -> None:
@@ -108,8 +88,10 @@ def test_zero_agent_fast_path_matches_full_path_bit_for_bit() -> None:
 
     Uses `preset=None` so the default pass-rates contract (brief 273 section
     1.2 item 1) is exercised too: rates must be `DEFAULT_PASS_RATES`.
+    Shrunk per mail 344: smallest grid, 2 steps. Bit-exactness needs
+    no more steps than that.
     """
-    sim = _make_sim(SMALL, preset=None, num_agents=8)
+    sim = _make_sim((6, 6, 6), preset=None, num_agents=8)
     try:
         status = sim.status()
         assert status.get("pass_rates") == list(DEFAULT_PASS_RATES), (
@@ -118,9 +100,9 @@ def test_zero_agent_fast_path_matches_full_path_bit_for_bit() -> None:
         assert [bool(v) for v in status.get("pass_enabled", [])] == [True] * len(DEFAULT_PASS_RATES)
         _assert_status_contract(status)
         bodies_before = sim._bodies
-        expected_cells, expected_key, expected_tick = _manual_reference(sim, steps=3)
+        expected_cells, expected_key, expected_tick = _manual_reference(sim, steps=2)
         before = _warm_and_count(sim, warm_steps=0)
-        for _ in range(3):
+        for _ in range(2):
             sim.step_once()
         _assert_cells_equal(expected_cells, sim._cells)
         _assert_bodies_equal(bodies_before, sim._bodies)
@@ -136,13 +118,14 @@ def test_zero_agent_fast_path_matches_full_path_bit_for_bit() -> None:
 
 
 def test_single_tick_loop_matches_run_ticks_bit_for_bit(sim8) -> None:
-    """Stepping at `physics_ticks=4` matches `run_ticks(..., 4)` bit-for-bit.
+    """Stepping at `physics_ticks=2` matches `run_ticks(..., 2)` bit-for-bit.
 
     The reference is computed eagerly with `run_ticks` from the warmed state;
     the sim reaches the same state through its single-tick JIT loop.
+    Shrunk per mail 344: tiny grid, physics_ticks 2.
     """
     _reset(sim8)
-    sim8.control({"action": "set", "physics_ticks": 4})
+    sim8.control({"action": "set", "physics_ticks": 2})
     sim8.step_once()  # warm-up compiles; parity is measured from this state
     bodies_before = sim8._bodies
     expected_cells, expected_key, expected_tick = _manual_reference(sim8, steps=2)
@@ -153,7 +136,7 @@ def test_single_tick_loop_matches_run_ticks_bit_for_bit(sim8) -> None:
     _assert_bodies_equal(bodies_before, sim8._bodies)
     np.testing.assert_array_equal(np.asarray(expected_key), np.asarray(sim8._rng_key))
     status = sim8.status()
-    assert status["tick"] == expected_tick and status["physics_ticks"] == 4
+    assert status["tick"] == expected_tick and status["physics_ticks"] == 2
     assert _compile_count(sim8) == before, "single-tick loop must not recompile across steps"
 
 

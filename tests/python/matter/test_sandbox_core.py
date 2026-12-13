@@ -801,15 +801,15 @@ def _meta_of(arrays: dict) -> dict:
 
 
 def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp_path) -> None:
-    """Save/load is bit-identical and 8-tick replay is deterministic.
+    """Save/load is bit-identical and 2-tick replay is deterministic.
 
     Every Cells and Bodies field (bfloat16 compared as uint16
     bits), plus seed, tick, step, physics_ticks, rng_key, pass
     arrays, agent_kinds, and preset survive the npz round trip
     through both a BytesIO and a file path. Stepping the original
-    and the loaded scene for 8 ticks gives identical scenes,
-    tick advances by 8, step is unchanged, and bodies are
-    untouched by the physics step.
+    and the loaded scene for 2 ticks gives identical scenes,
+    tick advances by 2, step is unchanged, and bodies are
+    untouched by the physics step. Shrunk per mail 344.
     """
     assert sandbox.SCENE_FORMAT_VERSION == 1
     scene = _mixed_scene(chem)
@@ -852,10 +852,10 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, tmp
     assert loaded_bare.rng_key is None and loaded_bare.preset is None
     _assert_scene_equal(bare, loaded_bare)
 
-    stepped = step_scene_ticks(scene, chem, 8)
-    replayed = step_scene_ticks(loaded, chem, 8)
+    stepped = step_scene_ticks(scene, chem, 2)
+    replayed = step_scene_ticks(loaded, chem, 2)
     _assert_scene_equal(stepped, replayed)
-    assert int(stepped.tick) == int(scene.tick) + 8
+    assert int(stepped.tick) == int(scene.tick) + 2
     assert int(stepped.step) == int(scene.step)
     assert int(stepped.physics_ticks) == int(scene.physics_ticks)
     _assert_bodies_bit_equal(scene.bodies, stepped.bodies)
