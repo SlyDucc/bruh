@@ -3,10 +3,6 @@
 import re
 from pathlib import Path
 
-import pytest
-
-pytestmark = pytest.mark.xdist_group("passes")
-
 REPO = Path(__file__).resolve().parents[2]
 DOCS = REPO / "docs"
 SECTION_DIRS = ("tutorials", "how-to", "reference", "explanation", "adr", "reports", "audit", "templates")

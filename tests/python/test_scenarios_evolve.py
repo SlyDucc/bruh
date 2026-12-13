@@ -7,8 +7,6 @@ import pytest
 
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
 
-pytestmark = pytest.mark.xdist_group("passes")
-
 
 def _tiny_pop():
     """An (8, 4) population with a bias leaf, and fitness with a known top two."""

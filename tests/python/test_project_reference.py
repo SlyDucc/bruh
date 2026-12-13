@@ -7,10 +7,6 @@ import importlib.util
 import subprocess
 from pathlib import Path
 
-import pytest
-
-pytestmark = pytest.mark.xdist_group("passes")
-
 ROOT = Path(__file__).resolve().parents[2]
 GENERATOR_PATH = ROOT / "scripts" / "gen_project_reference.py"
 CLI_REFERENCE_PATH = ROOT / "docs" / "reference" / "cli-reference.md"

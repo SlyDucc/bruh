@@ -9,11 +9,7 @@ import re
 import tomllib
 from pathlib import Path
 
-import pytest
-
 import evolutionary_neural_networks
-
-pytestmark = pytest.mark.xdist_group("passes")
 
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
 FRONTEND_FILES = [

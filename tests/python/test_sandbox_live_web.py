@@ -3,12 +3,8 @@
 import re
 from pathlib import Path
 
-import pytest
-
 import evolutionary_neural_networks
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-
-pytestmark = pytest.mark.xdist_group("world")
 
 REPO = Path(__file__).resolve().parents[2]
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"

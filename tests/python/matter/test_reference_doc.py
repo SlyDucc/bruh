@@ -3,11 +3,7 @@
 import importlib.util
 from pathlib import Path
 
-import pytest
-
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-
-pytestmark = pytest.mark.xdist_group("passes")
 
 ROOT = Path(__file__).resolve().parents[3]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"

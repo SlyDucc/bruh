@@ -34,8 +34,6 @@ from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.passes.support import support_pass
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 
-pytestmark = pytest.mark.xdist_group("passes")
-
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 _FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 

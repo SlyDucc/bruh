@@ -26,8 +26,6 @@ from evolutionary_neural_networks.viewer.matter_sim import (
 )
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
-pytestmark = pytest.mark.xdist_group("passes")
-
 
 class FakeSim:
     def info(self) -> dict:

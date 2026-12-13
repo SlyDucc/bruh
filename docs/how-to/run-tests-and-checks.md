@@ -60,16 +60,19 @@ The lint gates and the size check are light, so they do not need the lock.
 
 ## Run the default CPU suite
 
-1. Run the full default suite with two workers:
+1. Run the full default suite with three workers:
 
    ```bash
-   JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 2 --dist loadgroup
+   JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
    ```
 
    The warm target stays under 60 s with the compile cache kept.
-   The cold target stays under 180 s with an empty cache.
-   Each test file carries a `world` or `passes` group mark.
-   Each group runs on one worker, so each session fixture compiles on one worker only.
+   The cold target stays at about 4 min or less with an empty cache.
+   Peak memory stays at about 6 GB or less, under the 12 GB cap of the heavy runner.
+
+   Only a test file that requests a `canonical_*` session fixture carries a group mark (`passes`, `world`, or `worldstep`).
+   Each group runs on one worker, so each canonical fixture compiles on one worker only.
+   A file with no canonical fixture carries no mark, and loadgroup spreads it over the workers.
    A plain run with no `-n` flag works exactly as before, but takes longer.
    The duration report then lists each worker in its own file, such as `.cache/test-durations-gw0.json`.
 

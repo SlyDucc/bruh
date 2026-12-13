@@ -14,8 +14,6 @@ from sandbox_perf_helpers import (
 
 from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig
 
-pytestmark = pytest.mark.xdist_group("world")
-
 
 def _exercise_background_warmup(chem=None) -> float:
     """Start warmup via start(), edit during it, then check the zero-mutation contract.

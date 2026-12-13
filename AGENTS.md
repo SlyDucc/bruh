@@ -44,5 +44,5 @@ Each language keeps its tooling in its own section. Delete a section when you de
 - Environment: `python -m venv .venv`, then `.venv/bin/pip install -e '.[dev]'`.
 - Run programs as `python -m evolutionary_neural_networks.<module>`. Use absolute imports and do not change `sys.path`.
 - Style: PEP 8, 120 columns. Check with `ruff format --check . && ruff check .`.
-- Test: `.venv/bin/python -m pytest -n 2 --dist loadgroup` (warm target under 60 s, cold target under 180 s).
+- Test: `.venv/bin/python -m pytest -n 3 --dist loadgroup` (warm target under 60 s, cold target about 4 min or less, peak about 6 GB or less).
   A plain `.venv/bin/python -m pytest` with no `-n` flag works exactly as before.

@@ -23,8 +23,6 @@ from evolutionary_neural_networks.brains.growing import (
 )
 from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
 
-pytestmark = pytest.mark.xdist_group("passes")
-
 
 def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
     cfg = matter_brain_config()

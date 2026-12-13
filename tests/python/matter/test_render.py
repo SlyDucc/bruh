@@ -25,8 +25,6 @@ from evolutionary_neural_networks.matter.render import (
 from evolutionary_neural_networks.matter.schema import GAS, LIQUID, POWDER, SOLID
 from evolutionary_neural_networks.matter.world import WorldState
 
-pytestmark = pytest.mark.xdist_group("passes")
-
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
