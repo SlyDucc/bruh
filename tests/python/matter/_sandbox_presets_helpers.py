@@ -26,6 +26,17 @@ BODIES_FIELDS = (
 _SHELL_MASKS: dict[tuple[int, int, int], np.ndarray] = {}
 
 
+def apply_once_jitted(brain, params, carry, obs):
+    """Apply `brain` once under a single jit and return its action.
+
+    Mail 386 item 6: eager ``apply`` calls compile one kernel per op
+    (the two builder kinds cost 99 compiles in round 3); one jit per
+    brain folds the whole apply into a single compile.
+    """
+    action, _carry = jax.jit(brain.apply)(params, carry, obs)
+    return action
+
+
 def _mid(chem, name: str) -> int:
     """Return the catalog id for `name`."""
     return chem.names.index(name)
