@@ -1,9 +1,6 @@
 """Tests for the layer 6 world step and rollout (ADR 0012, slice 7).
-World steps use the session `canonical_step_world` (8x8x8, 2 agents, 1 tick, pass rates on, small
-GrowingBrain) per brief 372 3C item 2. The rollout test below is the default GrowingBrain coverage
-(amendment 5, mail 377) and fast sibling of the slow raw `disable_jit` parity test. Jit-vs-jit runs
-under one flag set (amendment 7; XLA -O0 default, `--runslow` default optimization) here and in
-`test_step_speed.py` (schedule parity).
+World steps use the session `canonical_step_world` per brief 372 3C item 2. The rollout test is the
+default GrowingBrain coverage (mail 377). Jit-vs-jit runs under one flag set here and in `test_step_speed.py`.
 """
 
 import time
@@ -16,8 +13,10 @@ import pytest
 from test_step_speed import _count_primitives
 
 from evolutionary_neural_networks.brains.io import BrainObs
+from evolutionary_neural_networks.matter import world as world_module
 from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps, step_world
 
 pytestmark = pytest.mark.xdist_group("worldstep")  # own group: no fixtures shared with "world" (round 6)
@@ -47,10 +46,7 @@ def _np_bcast(tree, shape_prefix):
 
 
 def _jitted_setup(chem, brain, cfg):
-    """Return canonical state and genomes built under jit with numpy stacking (mail 386 item 5).
-
-    Eager builds cost one compile per op and leaf (41/63-compile rows); jitted init compiles once.
-    """
+    """Return canonical state and genomes built under jit with numpy stacking (mail 386 item 5)."""
     init_fn = jax.jit(lambda key: init_world(cfg, chem, brain, key, spawn_pos=SPAWN))
     state0 = init_fn(jax.random.PRNGKey(0))
     stacked_s = _np_stack(state0, init_fn(jax.random.PRNGKey(1)))
@@ -130,9 +126,7 @@ def test_rollout_jit_matches_loop_and_is_deterministic(
 ) -> None:
     """Jitted `run_steps` (2 steps, canonical) matches the canonical single-step loop; rerun is identical.
 
-    Default GrowingBrain coverage (mail 377 amendment 5); fast sibling of the slow raw-eager test below.
-    State floats match to fusion tolerance, last-step metrics match exactly, as before. Setup comes from
-    the session `canonical_setup` fixture (mail 386 item 5: eager init/genome builds were ~38 compiles).
+    Default GrowingBrain coverage (mail 377); setup from the session `canonical_setup` fixture.
     """
     rollout_fn = jax.jit(lambda s, g: run_steps(s, g, chem, canonical_brain, CFG, 2))
     state, genomes = canonical_setup["state0"], canonical_setup["genomes"]
@@ -344,6 +338,8 @@ def _static_pass_counts(chem, brain, cfg, steps: int, rate_start: int = 0, setup
         setup = _jitted_setup(chem, brain, cfg)
     stacked_s, stacked_g = setup["stacked_bcast"], setup["stacked_g"]
     cfg_all = replace(cfg, use_pass_rates=False)
+    period = rate_cycle_period(DEFAULT_PASS_RATES)
+    super_steps = period // int(np.gcd(period, cfg.physics_ticks))
 
     def unrolled(s, g):
         cur = s
@@ -351,7 +347,13 @@ def _static_pass_counts(chem, brain, cfg, steps: int, rate_start: int = 0, setup
             cur, metrics = step_world(cur, g, chem, brain, cfg_all)
         return cur, metrics
 
-    with_rate = jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, cfg, steps, rate_start_tick=rate_start))
+    def static_one(s, g):
+        # Direct static call: `run_steps` gates S > 2 to the fallback (mail 410).
+        count = int(s.bodies.pos.shape[0])
+        args = (s, g, chem, brain, cfg, steps, count, super_steps, period, cfg.physics_ticks, rate_start)
+        return world_module._run_steps_static_int(*args)
+
+    with_rate = jax.vmap(static_one)
     plain = jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, cfg, steps))
     counts_with = _count_primitives(jax.make_jaxpr(with_rate)(stacked_s, stacked_g).jaxpr, {})
     counts_fallback = _count_primitives(jax.make_jaxpr(plain)(stacked_s, stacked_g).jaxpr, {})
@@ -368,7 +370,7 @@ def test_vmapped_static_schedule_pass_counts(chem, canonical_brain, canonical_se
     the all-passes program while the equation total is smaller, and the plain
     fallback path still traces with zero conds at this size (round-2 restored).
     Smallest trace (mail 386 items 4-5): n=1 at residue 1 (odd) skips every rate-2+
-    pass, so the total still bites; residue 0 would run all passes (every rate divides 0).
+    pass (direct static call; `run_steps` gates S>2 to fallback, mail 410).
     """
     counts_with, counts_fallback, counts_all = _static_pass_counts(
         chem, canonical_brain, CFG, 1, rate_start=1, setup=canonical_setup
@@ -384,9 +386,9 @@ def test_vmapped_static_schedule_no_conds_and_skips_rated_passes(chem, canonical
     """Static schedule under vmap at 2 steps x 2 physics ticks: no conds, rated passes skipped (#86).
 
     Slow full-size version (brief 372 section 3D: 2 steps at ticks=2 instead of
-    4 unrolled steps at ticks=1); fast sibling above covers the same asserts at
-    ticks=1. Support (rate 1) runs on every tick in both programs, so `clz`
-    counts match while totals differ, and the fallback cond assert is kept.
+    4 unrolled steps at ticks=1, via the direct static call per mail 410); fast
+    sibling above covers the same asserts at ticks=1. Support (rate 1) runs on
+    every tick in both programs, so `clz` counts match while totals differ.
     """
     counts_with, counts_fallback, counts_all = _static_pass_counts(
         chem, canonical_brain, replace(CFG, physics_ticks=2), 2

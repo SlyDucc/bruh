@@ -124,12 +124,13 @@ for `--episode-steps` steps (Gate 5 default: 64 worlds = 256 agents / 16 per wor
 steps) and counts evaluation rollout time only, excluding selection, mutation, compilation, and
 host overhead, on this device. The reference paths pass traced schedules, so they keep the runtime
 `cond` behavior both before and after the static-schedule change; the new paths pass Python-int
-schedules, which take the static path after the change and the old path before it. On a tree
-without the change, new and reference therefore measure the same implementation. `--help` works
-without JAX (imports are lazy). `--smoke` shrinks every size for a quick CPU check. No server is
-started; port 8080 is never touched. GPU runs should claim CLAIMS.md and cap
-XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20 (brief 277 amendment 3); this script does not do that
-bookkeeping itself.
+schedules, which take the static path when the super-step size S is at most 2
+(`MAX_STATIC_SUPER_STEPS`, mail 410) and the runtime-cond path for larger S. Before the static-
+schedule change, the new paths took the old path. On a tree without the change, new and reference
+therefore measure the same implementation. `--help` works without JAX (imports are lazy).
+`--smoke` shrinks every size for a quick CPU check. No server is started; port 8080 is never
+touched. GPU runs should claim CLAIMS.md and cap XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20 (brief 277
+amendment 3); this script does not do that bookkeeping itself.
 
 options:
   -h, --help            show this help message and exit

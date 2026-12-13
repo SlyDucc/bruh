@@ -240,6 +240,11 @@ def step_world(
     return new_state, _metrics(bodies_3, reward_delta, food_eaten, bodies_3.alive)
 
 
+# Static schedule only for small super-steps: k=1 (S=8) traces 8 step copies
+# (30.2 s, 2.23 GB) against 7.4 s on the runtime-cond path (agy 372 section 7).
+MAX_STATIC_SUPER_STEPS = 2
+
+
 def _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period):
     """Return one static-schedule step function with a per-step barrier."""
 
@@ -369,14 +374,13 @@ def run_steps(
 ) -> tuple[WorldState, dict]:
     """Run `n_steps` agent steps and return the final state and metrics.
 
-    A static Python int step count returns metrics stacked over
-    steps; a traced count returns the metrics of the last step. With
-    pass rates on and a Python-int `rate_start_tick`, steps group
-    into super-steps of `S = period // gcd(period, k)` steps and
-    each main-loop step forwards its residue as `static_rate_mod`,
-    so no main-loop step emits a runtime `cond`; the traced tail
-    (at most `S - 1` steps) uses the plain cond path instead. All
-    other cases keep the plain scan / `fori_loop` fallback behavior.
+    A static Python int step count returns metrics stacked over steps; a traced count returns the
+    metrics of the last step. With pass rates on, a Python-int `rate_start_tick`, and a super-step
+    size `S = period // gcd(period, k)` at most `MAX_STATIC_SUPER_STEPS`, steps group into
+    super-steps and each main-loop step forwards its residue as `static_rate_mod`, so no main-loop
+    step emits a runtime `cond`; the traced tail (at most `S - 1` steps) uses the plain cond path.
+    Larger `S` and all other cases keep the plain scan / `fori_loop` fallback. Results are identical
+    on both paths (proven by the step-speed tests); the gate only bounds compile cost.
     """
     count = int(state.bodies.pos.shape[0])
     if config.use_pass_rates and isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool):
@@ -384,11 +388,12 @@ def run_steps(
         ticks_per_step = int(config.physics_ticks)
         super_steps = period // math.gcd(period, ticks_per_step)
         rate_start = int(rate_start_tick)
-        if isinstance(n_steps, int) and not isinstance(n_steps, bool):
-            return _run_steps_static_int(
+        if super_steps <= MAX_STATIC_SUPER_STEPS:
+            if isinstance(n_steps, int) and not isinstance(n_steps, bool):
+                return _run_steps_static_int(
+                    state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
+                )
+            return _run_steps_static_traced(
                 state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
             )
-        return _run_steps_static_traced(
-            state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
-        )
     return _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count)
