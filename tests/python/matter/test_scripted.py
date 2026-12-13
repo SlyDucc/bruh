@@ -4,7 +4,9 @@ Synthetic observations use the layout verified against `senses.py`:
 near index `f * 9 + u * 3 + r` in `(forward, up, right)` order, so
 22 is one step ahead, 14 is right, 12 is left, 16 is above, and 10
 is below the body. The world rollout test is marked slow because
-one `run_steps` compile on CPU takes over ten seconds.
+one `run_steps` compile on CPU takes over ten seconds, as is the
+jit and vmap duck-interface test, whose eager fast sibling runs
+by default (round 2, mail 369).
 """
 
 from pathlib import Path
@@ -93,6 +95,30 @@ def _cells27(cells: dict[int, tuple[tuple[float, float, float], float]]) -> jax.
     return jnp.asarray(arr)
 
 
+def test_duck_interface_eager_deterministic() -> None:
+    """Fast sibling: every agent repeats deterministically eager and keeps its carry shape.
+
+    The slow sibling `test_duck_interface_jit_vmap_deterministic`
+    keeps the second-apply carry check, the per-kind vmapped carry
+    init, and the one shared jit plus vmap compile. This default
+    sibling keeps the per-kind init, apply, determinism, logits
+    shape, and carry-shape stability (initial carry versus carry
+    after one apply), with no jit or vmap compile. The after-profile
+    row for the combined test was 2.7 s with 146 backend compiles.
+    """
+    obs = _obs({22: (RED, 0.0)})
+    for cls in AGENTS:
+        agent = cls()
+        params = agent.default_params()
+        carry = agent.initialize_carry(jax.random.PRNGKey(3), None)
+        first, carry2 = agent.apply(params, carry, obs)
+        repeat, _again = agent.apply(params, carry, obs)
+        assert first.logits.shape == (13,)
+        np.testing.assert_array_equal(np.asarray(first.logits), np.asarray(repeat.logits))
+        assert [x.shape for x in jax.tree.leaves(carry)] == [x.shape for x in jax.tree.leaves(carry2)]
+
+
+@pytest.mark.slow
 @pytest.mark.compiled
 def test_duck_interface_jit_vmap_deterministic() -> None:
     """Every agent repeats deterministically; one shared compile covers jit and vmap.
@@ -100,7 +126,10 @@ def test_duck_interface_jit_vmap_deterministic() -> None:
     Per mail 344 the per-kind jit compiles are dropped: every kind is
     checked eagerly (shape, determinism, carry shapes, vmapped carry
     init), and a single jitted plus vmapped apply on one kind proves
-    the compiled path for all of them.
+    the compiled path for all of them. Slow in round 2 (mail 369)
+    because the shared jit and vmap compiles dominate its row (2.7 s,
+    146 compiles); its fast sibling is
+    `test_duck_interface_eager_deterministic` above.
     """
     obs = _obs({22: (RED, 0.0)})
     for cls in AGENTS:
