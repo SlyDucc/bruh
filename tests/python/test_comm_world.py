@@ -31,8 +31,6 @@ from evolutionary_neural_networks.scenarios.comm import (
 )
 from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_grid, _rotate_mask
 
-pytestmark = pytest.mark.xdist_group("passes")
-
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:

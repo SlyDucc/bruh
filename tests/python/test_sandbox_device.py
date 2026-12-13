@@ -21,8 +21,6 @@ from evolutionary_neural_networks.viewer.device import (
     select_viewer_device,
 )
 
-pytestmark = pytest.mark.xdist_group("world")
-
 
 def _free_status(**overrides):
     status = {"name": "FakeGPU", "memory_used_mb": 100, "memory_total_mb": 16000, "utilization": 0}

@@ -29,8 +29,6 @@ from evolutionary_neural_networks.matter.health import (
     measure_recovery,
 )
 
-pytestmark = pytest.mark.xdist_group("passes")
-
 _FIELDS = ("evap", "condense", "ignitions", "burnouts", "post_fire_growth", "sprouts", "seed_emits", "maturations")
 
 

@@ -14,10 +14,6 @@ the mapping below already covers every module named in the ADR.
 import ast
 from pathlib import Path
 
-import pytest
-
-pytestmark = pytest.mark.xdist_group("passes")
-
 ROOT = Path(__file__).resolve().parents[3]
 MATTER_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter"
 PACKAGE = "evolutionary_neural_networks.matter"

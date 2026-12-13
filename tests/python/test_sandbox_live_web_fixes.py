@@ -6,11 +6,7 @@ without node and gave no protection here. The non-node line-cap test below remai
 
 from pathlib import Path
 
-import pytest
-
 import evolutionary_neural_networks
-
-pytestmark = pytest.mark.xdist_group("world")
 
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
 

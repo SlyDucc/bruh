@@ -39,8 +39,6 @@ from evolutionary_neural_networks.matter.scripted import (
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 
-pytestmark = pytest.mark.xdist_group("world")
-
 AGENTS = (RandomAgent, ReactiveForager, WaitNearWater, ChainAgent, AdaptiveForager, FixedForager)
 RED = (225 / 255, 80 / 255, 70 / 255)
 GOLD = (200 / 255, 170 / 255, 80 / 255)

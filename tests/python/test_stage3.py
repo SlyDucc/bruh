@@ -20,8 +20,6 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     single_grouped,
 )
 
-pytestmark = pytest.mark.xdist_group("passes")
-
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(12, 8, 12)
 # Height 6 puts the y=3 scenario row in the interior, below the top shell.

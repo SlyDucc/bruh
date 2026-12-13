@@ -20,8 +20,6 @@ from sandbox_perf_helpers import (
     _wait_until,
 )
 
-pytestmark = pytest.mark.xdist_group("world")
-
 
 def _start_running_sim(size=SMALL, chem=None):
     """Fresh sim of `size` under HTTP, started and resumed; caller stops it via _stop_server.

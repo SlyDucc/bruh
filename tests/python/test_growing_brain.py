@@ -30,8 +30,6 @@ from evolutionary_neural_networks.brains.growing import (
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_crosser, growing_mutator
 
-pytestmark = pytest.mark.xdist_group("passes")
-
 SEEDS = 50
 
 
