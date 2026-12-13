@@ -20,7 +20,7 @@ from sandbox_perf_helpers import (
 )
 
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
-from evolutionary_neural_networks.viewer import sandbox_sim as sandbox_sim_module
+from evolutionary_neural_networks.viewer.sandbox import sim as sandbox_sim_module
 
 pytestmark = pytest.mark.xdist_group("world")
 
@@ -102,7 +102,7 @@ def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
     an edit, and one at `physics_ticks=4` (mail 369: one measured step per
     tick count still triggers any recompile, which happens on the first
     step after a change). Two reactive agents keep the vmapped-brain path
-    in sandbox_runner (a kind with at least 2 agents) exercised beside
+    in sandbox/runner.py (a kind with at least 2 agents) exercised beside
     six other kinds.
     """
     _reset(sim8)
@@ -130,7 +130,7 @@ def test_preset_none_constructor_defaults_pass_rates(chem) -> None:
     """`preset=None` constructor defaults `pass_rates` to `DEFAULT_PASS_RATES` (mail 383 item 2).
 
     The 4-cubed sim is built with `warmup=False` and never stepped, so no physics compiles: `status()`
-    right after construction must already report the sandbox_sim constructor defaults, every pass enabled.
+    right after construction must already report the sandbox/sim.py constructor defaults, every pass enabled.
     """
     sim = _make_sim((4, 4, 4), preset=None, warmup=False, chem=chem)
     status = sim.status()
