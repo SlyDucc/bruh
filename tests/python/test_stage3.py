@@ -13,7 +13,7 @@ from evolutionary_neural_networks.es.search import mutator
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
-from evolutionary_neural_networks.scenarios.stage3 import build_stage3_cells, make_stage3_rollout
+from evolutionary_neural_networks.scenarios.stage3 import build_stage3_cells, make_stage3_rollout, stage3_flags
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
     grouped,
@@ -95,46 +95,23 @@ def test_build_stage3_cells_all_sides_sealed_and_deterministic(chem: Chemistry) 
     assert len(set(counts)) == 1
 
 
-def _stage3_flags(material, chem: Chemistry, berm_mask, terrace_mask, prev_edible: int):
-    """Return `(dug, water, growth, chain, edible)` for one `y = 3` row.
-
-    Mirrors the flag predicates in `make_stage3_rollout`: a berm
-    cell that is neither clay nor soil counts as dug, terrace water
-    after digging counts as flooded, and an edible gain on the
-    terrace after flooding counts as growth.
-    """
-    row = material[:, 3, :]
-    clay = chem.names.index("clay")
-    soil = chem.names.index("soil")
-    dug = bool(np.any(berm_mask & (row != clay) & (row != soil)))
-    wet = dug and bool(np.any(terrace_mask & (row == chem.names.index("water"))))
-    edible = int(
-        (
-            (
-                (row == chem.names.index("seed"))
-                | (row == chem.names.index("plant"))
-                | (row == chem.names.index("fruit"))
-            )
-            & terrace_mask
-        ).sum()
-    )
-    growth = wet and edible > prev_edible
-    return dug, wet, growth, dug and wet and growth, edible
-
-
 def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
     """Synthetic dug/flooded cells set the flags; intact cells keep them false.
 
     The false case replaces the deleted noop-rollout test (the
     all-sides layout test covers orientation). One tiny uncompiled
-    rollout of two steps checks the production flag wiring.
+    2-step rollout checks the production flag wiring on a dug world
+    and an intact second batch entry.
     """
     cells, spawn, meta = build_stage3_cells(GRID, chem, seed=30000, side=0)
     berm_mask = np.asarray(meta["berm_mask"])
     terrace_mask = np.asarray(meta["terrace_mask"])
     intact = np.array(cells.material)
-    _dug, _wet, _growth, _chain, edible0 = _stage3_flags(intact, chem, berm_mask, terrace_mask, 0)
-    assert _stage3_flags(intact, chem, berm_mask, terrace_mask, edible0)[:4] == (False, False, False, False)
+    dug0, wet0, growth0, chain0, edible_raw = stage3_flags(
+        intact, chem, berm_mask, terrace_mask, False, False, False, 0
+    )
+    edible0 = int(edible_raw)
+    assert (bool(dug0), bool(wet0), bool(growth0), bool(chain0)) == (False, False, False, False)
     assert edible0 == 1
     air = chem.names.index("air")
     dug_flooded = intact.copy()
@@ -144,25 +121,56 @@ def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
     terrace_air = np.argwhere(terrace_mask & (dug_flooded[:, 3, :] == air))
     water_at = tuple(int(v) for v in terrace_air[0])
     dug_flooded[water_at[0], 3, water_at[1]] = chem.names.index("water")
-    dug, wet, growth, chain, _edible = _stage3_flags(dug_flooded, chem, berm_mask, terrace_mask, edible0)
-    assert dug and wet and not growth and not chain
+    dug, wet, growth, chain, _edible = stage3_flags(
+        dug_flooded, chem, berm_mask, terrace_mask, False, False, False, edible0
+    )
+    assert bool(dug) and bool(wet) and not bool(growth) and not bool(chain)
     grown = dug_flooded.copy()
     plant_at = tuple(int(v) for v in terrace_air[1])
     grown[plant_at[0], 3, plant_at[1]] = chem.names.index("plant")
-    dug, wet, growth, chain, _edible = _stage3_flags(grown, chem, berm_mask, terrace_mask, edible0)
-    assert dug and wet and growth and chain
+    dug, wet, growth, chain, _edible = stage3_flags(grown, chem, berm_mask, terrace_mask, False, False, False, edible0)
+    assert bool(dug) and bool(wet) and bool(growth) and bool(chain)
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
     brain = _NoopBrain()
     temp = chem.start_temp[jnp.asarray(dug_flooded, jnp.uint8)].astype(jnp.bfloat16)
     rollout_cells = cells.replace(material=jnp.asarray(dug_flooded, jnp.uint8), temp=temp)
-    state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=rollout_cells)
-    states = jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), state)
-    berm_b = jnp.broadcast_to(jnp.asarray(berm_mask), (1,) + berm_mask.shape)
-    terrace_b = jnp.broadcast_to(jnp.asarray(terrace_mask), (1,) + terrace_mask.shape)
+    dug_state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=rollout_cells)
+    intact_state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+    states = jax.tree.map(lambda *xs: jnp.stack(xs), dug_state, intact_state)
+    berm_b = jnp.broadcast_to(jnp.asarray(berm_mask), (2,) + berm_mask.shape)
+    terrace_b = jnp.broadcast_to(jnp.asarray(terrace_mask), (2,) + terrace_mask.shape)
     rollout = make_stage3_rollout(chem, brain, cfg, steps=2)
     with jax.disable_jit():
-        out = rollout(states, jnp.zeros((1, 1)), berm_b, terrace_b)
+        out = rollout(states, jnp.zeros((2, 1)), berm_b, terrace_b)
     assert bool(np.asarray(out[2])[0]) and bool(np.asarray(out[3])[0])
+    assert float(np.asarray(out[0])[1]) == 0.0
+    for flags in out[2:]:
+        assert not bool(np.asarray(flags)[1])
+
+
+@pytest.mark.slow
+def test_rollout_flags_turn_true_when_dug_and_flooded_slow(chem: Chemistry) -> None:
+    """With one berm cell dug and a plant on the terrace, dug/water/growth verify."""
+    cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=4)
+    brain = _NoopBrain()
+    cells, spawn, meta = build_stage3_cells(GRID, chem, seed=30000, side=0)
+    material = np.array(cells.material)
+    berm = meta["berm"]
+    mid = berm[len(berm) // 2]
+    material[mid[0], mid[1], mid[2]] = chem.names.index("air")
+    seed_cells = np.argwhere(material == chem.names.index("seed"))
+    assert len(seed_cells) == 1
+    material[tuple(seed_cells[0])] = chem.names.index("plant")
+    temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
+    cells = cells.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
+    state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+    states = jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), state)
+    berm_mask = jnp.broadcast_to(jnp.asarray(meta["berm_mask"]), (1,) + meta["berm_mask"].shape)
+    terrace = jnp.broadcast_to(jnp.asarray(meta["terrace_mask"]), (1,) + meta["terrace_mask"].shape)
+    rollout = make_stage3_rollout(chem, brain, cfg, steps=40)
+    out = rollout(states, jnp.zeros((1, 1)), berm_mask, terrace)
+    dug, water, growth, chain = (bool(np.asarray(out[i])[0]) for i in (2, 3, 4, 7))
+    assert dug and water and growth and chain
 
 
 def test_stage_common_helpers() -> None:

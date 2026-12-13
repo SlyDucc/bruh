@@ -192,4 +192,4 @@ def test_two_high_wall_not_climbable_in_one_step(chem: Chemistry) -> None:
             if climbs:
                 assert pos == (3, 3, 3)
             else:
-                assert pos[0] == 2 and pos[1] < 4
+                assert pos == (2, 3, 3)

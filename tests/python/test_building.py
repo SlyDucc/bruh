@@ -10,11 +10,10 @@ import pytest
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.schema import SOLID
 from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
 from evolutionary_neural_networks.matter.scripted_build import DamBuilder, _breach_scores, _brick_scores
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
-from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
+from evolutionary_neural_networks.scenarios.building import build_building_cells, dam_standing, make_building_rollout
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(16, 10, 16)
@@ -113,15 +112,6 @@ def test_build_building_cells_deterministic_and_min_grid(chem: Chemistry) -> Non
         build_building_cells(SMOKE_GRID, chem, seed=1, side=4)
 
 
-def _dam_standing(material, chem: Chemistry, breach_mask) -> bool:
-    """Return whether any breach cell at `y = 3` holds a solid material.
-
-    Mirrors the `dam_of` predicate in `make_building_rollout`.
-    """
-    solid = (np.asarray(chem.state) == SOLID)[material[:, 3, :]]
-    return bool(np.any(breach_mask & solid))
-
-
 def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
     """A brick-plugged breach stands; an open breach does not (noop brain).
 
@@ -144,7 +134,7 @@ def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
         states_list.append(state)
         breach_mask = np.asarray(meta["breach_mask"])
         garden_mask = np.asarray(meta["garden_soil_mask"])
-        assert _dam_standing(material, chem, breach_mask) == plugged
+        assert bool(dam_standing(material, chem, breach_mask)) == plugged
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
     rollout = make_building_rollout(chem, brain, cfg, steps=1)
     masks = (jnp.stack([breach_mask, breach_mask]), jnp.stack([garden_mask, garden_mask]))

@@ -20,7 +20,7 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.ecosystem import material_id
 
-__all__ = ["build_stage3_cells", "make_stage3_rollout"]
+__all__ = ["build_stage3_cells", "make_stage3_rollout", "stage3_flags"]
 
 
 def _rot_point(x: int, z: int, side: int, n: int) -> tuple[int, int]:
@@ -134,6 +134,26 @@ def build_stage3_cells(
     return cells, spawn, meta
 
 
+def stage3_flags(material, chem: Chemistry, berm_mask, terrace_mask, dug, water, growth, prev_edible):
+    """Return cumulative `(dug, water, growth, chain, edible)` for one state.
+
+    A berm cell that is neither clay nor soil counts as dug (passive
+    powder flow turns berm clay to soil next to water within ticks),
+    terrace water after digging counts as flooded, and an edible
+    gain on the terrace after flooding counts as growth. `chain` is
+    all three cumulative flags together.
+    """
+    row = material[:, 3, :]
+    dug_new = dug | jnp.any(berm_mask & (row != material_id(chem, "clay")) & (row != material_id(chem, "soil")))
+    water_new = water | (dug_new & jnp.any(terrace_mask & (row == material_id(chem, "water"))))
+    edible = (
+        ((row == material_id(chem, "seed")) | (row == material_id(chem, "plant")) | (row == material_id(chem, "fruit")))
+        & terrace_mask
+    ).sum()
+    growth_new = growth | (water_new & (edible > prev_edible))
+    return dug_new, water_new, growth_new, dug_new & water_new & growth_new, edible
+
+
 def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
     """Return one jitted rollout verifying the irrigation chain per world.
 
@@ -144,9 +164,6 @@ def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
     agents)`; the chain flags have shape `(worlds,)`.
     """
     steps = int(steps)
-    clay_id = material_id(chem, "clay")
-    soil_id = material_id(chem, "soil")
-    water_id = material_id(chem, "water")
     seed_id = material_id(chem, "seed")
     plant_id = material_id(chem, "plant")
     fruit_id = material_id(chem, "fruit")
@@ -163,15 +180,12 @@ def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
         false = jnp.zeros((), jnp.bool_)
 
         def scan_body(carry, offset):
-            cur, food, alive, dug, water, growth, placed, sprouted, prev_ed, prev_sp, prev_pl, prev_inv = carry
+            cur, food, alive, dug, water, growth, placed, sprouted, prev_ed, prev_sp, prev_pl, prev_inv, _chain = carry
             next_state, metrics = step_world(cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks)
-            row = next_state.cells.material[:, 3, :]
-            # Passive powder flow turns berm clay to soil next to water within
-            # ticks; only a non-clay, non-soil berm cell counts as dug out.
-            dug_new = dug | jnp.any(berm_mask & (row != clay_id) & (row != soil_id))
-            water_new = water | (dug_new & jnp.any(terrace_mask & (row == water_id)))
+            dug_new, water_new, growth_new, chain_new, _flag_edible = stage3_flags(
+                next_state.cells.material, chem, berm_mask, terrace_mask, dug, water, growth, prev_ed
+            )
             edible, seedplant, plant_any = counts(next_state.cells.material)
-            growth_new = growth | (water_new & (edible > prev_ed))
             inv0 = next_state.bodies.inv_has[0, 0]
             placed_new = placed | (prev_inv & ~inv0 & (seedplant > prev_sp))
             sprouted_new = sprouted | (plant_any & ~prev_pl)
@@ -188,6 +202,7 @@ def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
                 seedplant,
                 plant_any,
                 inv0,
+                chain_new,
             )
             return new_carry, None
 
@@ -206,11 +221,12 @@ def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
             seedplant0,
             plant0,
             state.bodies.inv_has[0, 0],
+            false,
         )
-        (final, food, alive, dug, water, growth, placed, sprouted, _e, _s, _p, _i), _ = jax.lax.scan(
+        (final, food, alive, dug, water, growth, placed, sprouted, _e, _s, _p, _i, chain), _ = jax.lax.scan(
             scan_body, init_carry, jnp.arange(steps, dtype=jnp.int32), unroll=1
         )
-        return food, alive, dug, water, growth, placed, sprouted, dug & water & growth
+        return food, alive, dug, water, growth, placed, sprouted, chain
 
     @jax.jit
     def run(states, genomes, berm_masks, terrace_masks):
