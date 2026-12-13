@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 164 files in 11 folders.
+This file lists 165 files in 11 folders.
 
 ## Summary
 
@@ -26,7 +26,7 @@ This file lists 164 files in 11 folders.
 | `scripts` | 9 |
 | `src/evolutionary_neural_networks` | 1 |
 | `src/evolutionary_neural_networks/brains` | 6 |
-| `src/evolutionary_neural_networks/matter` | 17 |
+| `src/evolutionary_neural_networks/matter` | 18 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/scenarios` | 12 |
 | `src/evolutionary_neural_networks/viewer` | 9 |
@@ -90,7 +90,7 @@ This file lists 164 files in 11 folders.
 | File | Summary |
 | :--- | :--- |
 | `__init__.py` | Material world package (ADR 0012). |
-| `actions.py` | Conflict-free body actions from 13 logits (ADR 0012, slice 7). |
+| `actions.py` | Conflict-free body actions from 13 logits (ADR 0012, slice 7); layer 5, never names a material. |
 | `bodies.py` | Rigid bodies that live in the material world (ADR 0012, slice 7). |
 | `cells.py` | Cell state and grid patterns for the material world (ADR 0012, sections 1, 5, and 9). |
 | `chemistry.py` | Chemistry compiler: catalog records to JAX arrays (ADR 0012, section 2). |
@@ -103,6 +103,7 @@ This file lists 164 files in 11 folders.
 | `scripted.py` | Scripted baseline agents for the Slice 8 gates (ADR 0012, section 9). |
 | `scripted_build.py` | Scripted building agents: the dam builder and the step builder. |
 | `scripted_comm.py` | Scripted scout and listener for the communication task (brief 216 slice C). |
+| `scripted_ops.py` | Observation scoring and steering primitives for scripted agents (ADR 0012, section 9). |
 | `senses.py` | Compact facing patch encoder for bodies (ADR 0012, slice 7). |
 | `step.py` | Physics step: run the configured passes in order (ADR 0012, sections 3 and 9). |
 | `world.py` | Agent step and rollout for the material world (ADR 0012, slice 7). |

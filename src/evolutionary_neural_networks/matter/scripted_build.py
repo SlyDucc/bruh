@@ -17,19 +17,8 @@ import jax
 import jax.numpy as jnp
 
 from ..brains.io import BrainAction
-from .scripted import (
-    _DEFAULT_RGB,
-    _EAT,
-    _NONE,
-    _PICK_UP,
-    _PLACE,
-    _dilate26,
-    _edible_scores,
-    _make_logits,
-    _params_or_default,
-    _patches,
-    _steer,
-)
+from .scripted import _DEFAULT_RGB, _EAT, _PICK_UP, _PLACE, _params_or_default
+from .scripted_ops import _NONE, _dilate26, _edible_scores, _make_logits, _patches, _steer
 
 __all__ = ["DamBuilder", "StepBuilder"]
 
@@ -125,6 +114,34 @@ def _airlike(cells: jax.Array) -> jax.Array:
     return (cells[:, 3] > 0.9) & (cells[:, 5] <= 0.4)
 
 
+def _phase_action(near_cells, far_cells, params, key, brick_n, brick_f, air, ahead_wall, has_brick, second_done):
+    """Return the climb-phase logits and the second-brick trigger for one step."""
+    zero = jnp.float32(0.0)
+    # Terracotta is close to the red prototype; never target it as food.
+    edible_n = jnp.where(brick_n > 0.15, jnp.float32(-1.0), _edible_scores(near_cells, params["target_rgb"]))
+    edible_f = jnp.where(brick_f > 0.15, jnp.float32(-1.0), _edible_scores(far_cells, params["target_rgb"], far=True))
+    edible_logits, k3, _i3, hit_e = _steer(edible_n, edible_f, near_cells, key, _EAT, 0.65, 0.65)
+    near_edible = edible_n[jnp.argmax(edible_n)] > 0.65
+    # Explicit step-up geometry: climb a brick or wall directly ahead when
+    # the cell above it is clear, else a brick beside the body likewise.
+    step = jnp.float32(0.9)
+    fwd_step = _make_logits(zero, step, zero, step, zero, zero, zero, _NONE)
+    right_step = _make_logits(zero, zero, step, step, zero, zero, zero, _NONE)
+    left_step = _make_logits(zero, zero, -step, step, zero, zero, zero, _NONE)
+    climb_fwd = ((brick_n[22] > 0.15) | ahead_wall) & air[25]
+    climb_right = (brick_n[14] > 0.15) & air[17]
+    climb_left = (brick_n[12] > 0.15) & air[15]
+    climb_move = jnp.where(
+        climb_fwd, fwd_step, jnp.where(climb_right, right_step, jnp.where(climb_left, left_step, edible_logits))
+    )
+    climb_phase = jnp.where(hit_e | near_edible, edible_logits, climb_move)
+    second_trig = has_brick & (brick_n[10] > 0.15) & ahead_wall & (air[14] | air[12]) & ~second_done
+    second_yaw = jnp.where(air[14], jnp.float32(0.9), jnp.float32(-0.9))
+    second_logits = _make_logits(zero, zero, zero, zero, zero, second_yaw, zero, _PLACE)
+    climb_phase = jnp.where(second_trig, second_logits, climb_phase)
+    return climb_phase, second_trig, k3
+
+
 class StepBuilder:
     """Three-phase step builder: collect, place a step, climb and eat.
 
@@ -172,30 +189,9 @@ class StepBuilder:
         place_yaw = jnp.where(trig_right, jnp.float32(0.9), jnp.where(trig_left, jnp.float32(-0.9), zero))
         place_logits = _make_logits(zero, zero, zero, zero, zero, place_yaw, zero, _PLACE)
         place_phase = jnp.where(trig, place_logits, nav)
-        # Terracotta is close to the red prototype; never target it as food.
-        edible_n = jnp.where(brick_n > 0.15, jnp.float32(-1.0), _edible_scores(near_cells, params["target_rgb"]))
-        edible_f = jnp.where(
-            brick_f > 0.15, jnp.float32(-1.0), _edible_scores(far_cells, params["target_rgb"], far=True)
+        climb_phase, second_trig, k3 = _phase_action(
+            near_cells, far_cells, params, key, brick_n, brick_f, air, ahead_wall, has_brick, carry["second"]
         )
-        edible_logits, k3, _i3, hit_e = _steer(edible_n, edible_f, near_cells, key, _EAT, 0.65, 0.65)
-        near_edible = edible_n[jnp.argmax(edible_n)] > 0.65
-        # Explicit step-up geometry: climb a brick or wall directly ahead when
-        # the cell above it is clear, else a brick beside the body likewise.
-        step = jnp.float32(0.9)
-        fwd_step = _make_logits(zero, step, zero, step, zero, zero, zero, _NONE)
-        right_step = _make_logits(zero, zero, step, step, zero, zero, zero, _NONE)
-        left_step = _make_logits(zero, zero, -step, step, zero, zero, zero, _NONE)
-        climb_fwd = ((brick_n[22] > 0.15) | ahead_wall) & air[25]
-        climb_right = (brick_n[14] > 0.15) & air[17]
-        climb_left = (brick_n[12] > 0.15) & air[15]
-        climb_move = jnp.where(
-            climb_fwd, fwd_step, jnp.where(climb_right, right_step, jnp.where(climb_left, left_step, edible_logits))
-        )
-        climb_phase = jnp.where(hit_e | near_edible, edible_logits, climb_move)
-        second_trig = has_brick & (brick_n[10] > 0.15) & ahead_wall & (air[14] | air[12]) & ~carry["second"]
-        second_yaw = jnp.where(air[14], jnp.float32(0.9), jnp.float32(-0.9))
-        second_logits = _make_logits(zero, zero, zero, zero, zero, second_yaw, zero, _PLACE)
-        climb_phase = jnp.where(second_trig, second_logits, climb_phase)
         logits = jnp.where(phase == _COLLECT, collect, jnp.where(phase == _STEP_PLACE, place_phase, climb_phase))
         next_key = jnp.where(phase == _COLLECT, k1, jnp.where(phase == _STEP_PLACE, k2, k3))
         emitted = carry["emitted"] | (trig & (phase == _STEP_PLACE))

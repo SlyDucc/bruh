@@ -139,6 +139,12 @@ def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     """
     light = _light(cells.material, chem)
     snapshot, age = _age(cells.material, cells.age, chem)
+    cur_material, cur_age, cur_burn = _apply_emits(cells, chem, key, snapshot, age)
+    return cells.replace(material=cur_material.astype(jnp.uint8), age=cur_age, burn=cur_burn, light=light)
+
+
+def _apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age):
+    """Run every emit slot in order; return `(material, age, burn)` after all writes."""
     snapshot_i = snapshot.astype(jnp.int32)
     padded_snap = jnp.pad(snapshot_i, 1, constant_values=-1)
     temp_f = cells.temp.astype(jnp.float32)
@@ -182,4 +188,4 @@ def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
         cur_age = jnp.where(slot_taken, jnp.uint8(0), cur_age)
         cur_burn = jnp.where(slot_taken, jnp.uint8(0), cur_burn)
         written = written | slot_taken
-    return cells.replace(material=cur_material.astype(jnp.uint8), age=cur_age, burn=cur_burn, light=light)
+    return cur_material, cur_age, cur_burn
