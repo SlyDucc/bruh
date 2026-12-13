@@ -313,7 +313,9 @@ class GrowingBrain:
         rec = _recurrent_step(self, retina["x"], state_prev, pc["w"], horm, node_mask, retain, syn, k_n)
 
         # 4. Oja shrinkage and homeostasis, 5. eligibility traces, 6. Stage 3 pruning.
-        syn = _apply_oja_homeostasis(self, genome, carry, started, syn, pc, rec["state"], horm["eta_eff"], jump_bits)
+        syn = _apply_oja_homeostasis(
+            self, genome, carry, started, {**syn, "w": pc["w"]}, pc, rec["state"], horm["eta_eff"], jump_bits
+        )
         syn = {**syn, "e": _update_traces(self, genome, started, rec["state"], state_prev, rec, syn, trace)}
         syn = _prune_synapses(self, carry, started, syn, rigl, horm["eta_eff"])
 
