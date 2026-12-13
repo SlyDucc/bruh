@@ -5,13 +5,15 @@ near index `f * 9 + u * 3 + r` in `(forward, up, right)` order, so
 22 is one step ahead, 14 is right, 12 is left, 16 is above, and 10
 is below the body. The world rollout test is marked slow because
 one `run_steps` compile on CPU takes over ten seconds, as is the
-jit and vmap duck-interface test, whose eager fast sibling runs
-by default (round 2, mail 369). Migrated off the removed shim
+jit and vmap duck-interface test, whose fast sibling runs by
+default (round 2, mail 369). Migrated off the removed shim
 (mail 385) per brief 372 section 3B: the score sweeps below run as
 one jitted vmap, the world rollout keeps its own slow jitted
 `run_steps` on the session `chem` (scripted brain, 2 ticks: a
-non-canonical config), and the stepwise duck tests stay eager by
-design, with the compiled path proven by the slow sibling.
+non-canonical config), the default duck sibling runs one jitted
+init-plus-applies per kind (round 3, mail 386 item 7), the
+stepwise behaviour tests below stay eager, and the compiled
+jit plus vmap path is proven by the slow sibling.
 """
 
 import jax
@@ -89,24 +91,41 @@ def _cells27(cells: dict[int, tuple[tuple[float, float, float], float]]) -> jax.
     return jnp.asarray(arr)
 
 
-def test_duck_interface_eager_deterministic() -> None:
-    """Fast sibling: every agent repeats deterministically eager and keeps its carry shape.
+def test_duck_interface_jitted_deterministic() -> None:
+    """Fast sibling: every agent repeats deterministically under one jit per kind.
 
-    The slow sibling `test_duck_interface_jit_vmap_deterministic`
-    keeps the second-apply carry check, the per-kind vmapped carry
-    init, and the one shared jit plus vmap compile. This default
-    sibling keeps the per-kind init, apply, determinism, logits
-    shape, and carry-shape stability (initial carry versus carry
-    after one apply), with no jit or vmap compile. The after-profile
-    row for the combined test was 2.7 s with 146 backend compiles.
+    Round 3 row (mail 386 item 7): the former eager sibling took
+    2.8 s cold with 179 compiles, one kernel per eager op across
+    six kinds. Brief 372 section 3B.2 applies: each `apply` is at
+    least 15 primitives and runs more than once, so it must call
+    `jax.jit`; section 3B.4 allows default eager only for trivial
+    under-10-op once helpers, which this is not. No conftest
+    canonical fixture fits: `canonical_step_logit` and
+    `canonical_pass_jits` compile world and pass steps, not a
+    scripted `BrainObs` apply, and the kinds carry heterogeneous
+    params and carries, so each kind gets one jitted
+    init-plus-two-applies (six compiles). Every assert and seed
+    from the eager sibling is kept: seed 3, logits shape (13,),
+    exact repeat determinism, and carry-shape stability
+    (initial carry versus carry after one apply). Real eager
+    semantics stay covered by default in the stepwise tests
+    below (near layout, chain phases, adaptive flip, random
+    determinism) and for every kind in the slow sibling's eager
+    loop, a section 3B.4(b) slow parity guard.
     """
     obs = _obs({22: (RED, 0.0)})
     for cls in AGENTS:
         agent = cls()
         params = agent.default_params()
-        carry = agent.initialize_carry(jax.random.PRNGKey(3), None)
-        first, carry2 = agent.apply(params, carry, obs)
-        repeat, _again = agent.apply(params, carry, obs)
+
+        def run(key, o, agent=agent, params=params):
+            """Init the carry, apply twice from it, and return both rounds."""
+            carry = agent.initialize_carry(key, None)
+            first, carry2 = agent.apply(params, carry, o)
+            repeat, _again = agent.apply(params, carry, o)
+            return first, repeat, carry, carry2
+
+        first, repeat, carry, carry2 = jax.jit(run)(jax.random.PRNGKey(3), obs)
         assert first.logits.shape == (13,)
         np.testing.assert_array_equal(np.asarray(first.logits), np.asarray(repeat.logits))
         assert [x.shape for x in jax.tree.leaves(carry)] == [x.shape for x in jax.tree.leaves(carry2)]
@@ -123,7 +142,7 @@ def test_duck_interface_jit_vmap_deterministic() -> None:
     the compiled path for all of them. Slow in round 2 (mail 369)
     because the shared jit and vmap compiles dominate its row (2.7 s,
     146 compiles); its fast sibling is
-    `test_duck_interface_eager_deterministic` above.
+    `test_duck_interface_jitted_deterministic` above.
     """
     obs = _obs({22: (RED, 0.0)})
     for cls in AGENTS:
