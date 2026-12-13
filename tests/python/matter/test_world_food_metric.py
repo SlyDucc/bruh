@@ -1,10 +1,12 @@
 """Tests for the unclipped food metric in `matter/world.py` (ADR 0013).
 
 A stub brain emits the genome rows as its logits, so one jitted
-`step_world` graph serves every case on an 8 by 8 by 8 grid with one
-physics tick, which keeps the steps fast; the metric is read in the
-action phase. Eating fruit at full energy still reports the full 60
-energy. Eating rot reports zero.
+`step_world` graph serves every case on a 4 by 4 by 4 grid with
+zero physics ticks. The metric is read in the action phase, before
+any physics tick runs, and rot's health hit lands there too, so
+zero ticks keep both readings while dropping every cell pass from
+the compiled graph. Eating fruit at full energy still reports the
+full 60 energy. Eating rot reports zero.
 """
 
 from pathlib import Path
@@ -50,7 +52,7 @@ def _eat_logits() -> np.ndarray:
 
 def _cells(chem: Chemistry, placements: dict) -> object:
     """Return initial cells with named materials placed at coordinates."""
-    cells = initial_cells(Config(8, 8, 8), chem)
+    cells = initial_cells(Config(4, 4, 4), chem)
     material = np.array(cells.material)
     for coord, name in placements.items():
         material[coord] = chem.names.index(name)
@@ -58,10 +60,16 @@ def _cells(chem: Chemistry, placements: dict) -> object:
 
 
 def _run_one(chem, placements, positions, logits, energy, health, alive=None):
-    """Run one jitted world step and return state, genomes, and metrics."""
+    """Run one jitted world step and return state, genomes, and metrics.
+
+    Zero physics ticks and the 4-cubed grid shrink the compiled
+    graph (the giant-graph row was 6.6 s on the 8-cubed one-tick
+    version): `food_eaten` and the eat toxicity hit are both fixed
+    in the action phase, before `run_ticks` runs.
+    """
     brain = _GenomeLogitBrain()
     count = len(positions)
-    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=count, physics_ticks=1)
+    cfg = WorldConfig(grid=Config(4, 4, 4), max_agents=count, physics_ticks=0)
     state = init_world(
         cfg,
         chem,
@@ -88,8 +96,8 @@ def test_fruit_at_max_energy_reports_full_food(chem: Chemistry) -> None:
     """Fruit eaten at max energy reports 60 even though energy stays clipped."""
     _, _, _, _, new_state, metrics = _run_one(
         chem,
-        {(2, 1, 3): "rock", (3, 2, 3): "fruit"},
-        [(2, 2, 3)],
+        {(1, 1, 2): "rock", (2, 2, 2): "fruit"},
+        [(1, 2, 2)],
         _eat_logits(),
         [150.0],
         [100.0],
@@ -103,8 +111,8 @@ def test_rot_reports_zero_food(chem: Chemistry) -> None:
     """Toxic rot lowers health during eating, so the food metric stays zero."""
     _, _, _, _, new_state, metrics = _run_one(
         chem,
-        {(2, 1, 5): "rock", (3, 2, 5): "rot"},
-        [(2, 2, 5)],
+        {(1, 1, 2): "rock", (2, 2, 2): "rot"},
+        [(1, 2, 2)],
         _eat_logits(),
         [50.0],
         [100.0],
@@ -119,8 +127,8 @@ def test_no_eat_zero_and_alive_matches(chem: Chemistry) -> None:
     zero_logits = np.zeros(13, dtype=np.float32)
     cfg, brain, state, genomes, new_state, metrics = _run_one(
         chem,
-        {(2, 1, 3): "rock", (5, 1, 6): "rock"},
-        [(2, 2, 3), (5, 2, 6)],
+        {(1, 1, 2): "rock", (2, 1, 1): "rock"},
+        [(1, 2, 2), (2, 2, 1)],
         zero_logits,
         [100.0, 100.0],
         [100.0, 100.0],
