@@ -1,15 +1,11 @@
 """Tests for the layer 6 world step and rollout (ADR 0012, slice 7).
 
-The end-to-end tests run a `GrowingBrain` in matter mode on an
-8 by 8 by 8 grid with 2 agents and 4 physics ticks per step. The
-eager reference is a Python loop over `step_world` written here in
-the test. The jitted path is `run_steps` with a static step count.
-A full compile of the rollout takes about 19 seconds on this CPU
-host, past the brief bar of 10 seconds. The compile test therefore
-asserts the lowering bar and a flat total compile time in the step
-count, and records the measured totals. Lowering takes about
-1 second for the traced-count graph and about 0.6 seconds for each
-static-count graph.
+End-to-end tests run a `GrowingBrain` in matter mode on an 8 cube
+grid, 2 agents, 4 physics ticks per step; the eager reference is a
+Python loop over `step_world` here, the jitted path `run_steps` with
+a static count. A full compile takes about 19 s on this host, past
+the 10 s bar, so the compile test asserts the lowering bar (about
+1 s traced, 0.6 s static) and flat total compile time in step count.
 """
 
 import time
@@ -75,10 +71,9 @@ def _assert_same_state(first: WorldState, second: WorldState) -> None:
 def _assert_close_state(first: WorldState, second: WorldState) -> None:
     """Assert states match leaf by leaf, with float fusion tolerance.
 
-    Eager calls run the brain one primitive at a time and a jitted
-    call fuses the brain body, so brain trace leaves differ by
-    rounding only. The measured gap over 4 steps is under 2e-6.
-    Non-float leaves must match bit for bit.
+    Eager calls run the brain unfused, a jitted call fuses it, so brain
+    trace leaves differ by rounding only (measured gap over 4 steps
+    under 2e-6). Non-float leaves must match bit for bit.
     """
     for leaf_first, leaf_second in zip(jax.tree.leaves(first), jax.tree.leaves(second), strict=True):
         first_arr = np.asarray(leaf_first)
@@ -189,30 +184,18 @@ def _compile_seconds(fn, *args) -> tuple[float, float]:
 def test_compile_lowering_stays_flat(chem: Chemistry, brain: GrowingBrain) -> None:
     """Lowering stays flat in the step count for the scan and fori paths.
 
-    The brief sets a full-compile bar of under 10 seconds. On this
-    CPU host a full compile takes about 19 seconds for the traced
-    count graph and about 18.5 seconds for each static graph. So
-    this test asserts the lowering bar and the flat full-compile
-    time in the step count, as the slice 6 wire test does. It
-    records the totals here and in the pull request.
+    The brief sets a full-compile bar of under 10 s; a full compile
+    takes about 19 s here, so this asserts the lowering bar and flat
+    full-compile time in the step count, as the slice 6 wire test does.
     """
     state = init_world(CFG, chem, brain, jax.random.PRNGKey(0))
     genomes = _genomes(brain, 2)
 
-    def fori_fn(s, g, n):
-        return run_steps(s, g, chem, brain, CFG, n)
-
-    def make_scan(n_steps: int):
-        """Return a jitted static rollout for one step count."""
-
-        def scan_fn(s, g):
-            return run_steps(s, g, chem, brain, CFG, n_steps)
-
-        return scan_fn
-
-    lower_fori, _total_fori = _compile_seconds(fori_fn, state, genomes, jnp.asarray(4, jnp.int32))
-    lower_two, total_two = _compile_seconds(make_scan(2), state, genomes)
-    lower_eight, total_eight = _compile_seconds(make_scan(8), state, genomes)
+    lower_fori, _total_fori = _compile_seconds(
+        lambda s, g, n: run_steps(s, g, chem, brain, CFG, n), state, genomes, jnp.asarray(4, jnp.int32)
+    )
+    lower_two, total_two = _compile_seconds(lambda s, g: run_steps(s, g, chem, brain, CFG, 2), state, genomes)
+    lower_eight, total_eight = _compile_seconds(lambda s, g: run_steps(s, g, chem, brain, CFG, 8), state, genomes)
     assert lower_fori < 3.0
     assert lower_two < 3.0
     assert lower_eight < 3.0
@@ -241,8 +224,12 @@ def test_small_grid_one_step_finite_and_advances(chem: Chemistry, brain: Growing
             assert bool(np.all(np.isfinite(arr)))
 
 
-def test_dead_agent_eager_step_keeps_dead_body_and_carry(chem: Chemistry, brain: GrowingBrain) -> None:
-    """One eager step leaves a dead agent carry, position, energy, and health unchanged."""
+def test_dead_agent_step_keeps_dead_body_and_carry(chem: Chemistry, brain: GrowingBrain, small_jit) -> None:
+    """One step leaves a dead agent carry, position, energy, and health unchanged.
+
+    Uses the shared one-step jit (an eager step takes over 10 s cold);
+    the eager multi-step version is `test_dead_agent_is_isolated` (slow).
+    """
     state = init_world(SMALL, chem, brain, jax.random.PRNGKey(3))
     bodies = state.bodies.replace(
         alive=jnp.asarray([False, True]),
@@ -252,7 +239,7 @@ def test_dead_agent_eager_step_keeps_dead_body_and_carry(chem: Chemistry, brain:
     state = state.replace(bodies=bodies)
     dead_leaves = [np.array(leaf[0]) for leaf in jax.tree.leaves(state.brain_carry)]
     dead_pos = np.asarray(state.bodies.pos[0])
-    out, metrics = step_world(state, _genomes(brain, 2), chem, brain, SMALL)
+    out, metrics = small_jit(state, _genomes(brain, 2))
     assert float(metrics["alive_count"]) == 1.0
     np.testing.assert_array_equal(np.asarray(out.bodies.pos[0]), dead_pos)
     assert float(out.bodies.energy[0]) == 42.0
@@ -338,13 +325,14 @@ def _jaxpr_primitives(jaxpr, found: set) -> set:
     return found
 
 
-def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingBrain) -> None:
-    """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps.
+def _assert_vmapped_matches_single(chem, brain, small_jit, n_steps: int, via_loop: bool) -> None:
+    """Assert vmapped `run_steps` matches the single world (state and metrics).
 
-    Discrete leaves (materials, positions, inventory) match exactly. Float
-    leaves match to 1e-5: XLA reassociates batched reductions across the
-    vmap boundary, which moved brain-carry floats by about 7e-8 here. Any
-    schedule misalignment would show up as discrete divergence instead.
+    Discrete leaves match exactly; float leaves match to 1e-5 (XLA
+    reassociates batched reductions across the vmap boundary, about
+    7e-8 here; schedule misalignment would diverge discretely). With
+    `via_loop` the single side loops the shared one-step jit and only
+    last-step metrics compare; otherwise both sides are `run_steps`.
     """
     state0 = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
     state1 = init_world(SMALL, chem, brain, jax.random.PRNGKey(1))
@@ -352,14 +340,23 @@ def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingB
     genome = _small_genome(brain)
     single_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), genome)
     stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
-    single_final, single_metrics = jax.jit(lambda s, g: run_steps(s, g, chem, brain, SMALL, 16))(state0, single_g)
     vmapped_final, vmapped_metrics = jax.jit(
-        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 16, rate_start_tick=0))(s, g)
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, n_steps, rate_start_tick=0))(s, g)
     )(stacked_s, stacked_g)
+    if via_loop:
+        single_final, single_metrics = state0, None
+        for _ in range(n_steps):
+            single_final, single_metrics = small_jit(single_final, single_g)
+        sliced_metrics = jax.tree.map(lambda x: x[0][-1], vmapped_metrics)
+    else:
+        single_final, single_metrics = jax.jit(lambda s, g: run_steps(s, g, chem, brain, SMALL, n_steps))(
+            state0, single_g
+        )
+        sliced_metrics = jax.tree.map(lambda x: x[0], vmapped_metrics)
     slice0_final = jax.tree.map(lambda x: x[0], vmapped_final)
     for one, two in zip(
         jax.tree.leaves(single_final) + [single_metrics],
-        jax.tree.leaves(slice0_final) + [jax.tree.map(lambda x: x[0], vmapped_metrics)],
+        jax.tree.leaves(slice0_final) + [sliced_metrics],
         strict=True,
     ):
         for a_leaf, b_leaf in zip(jax.tree.leaves(one), jax.tree.leaves(two), strict=True):
@@ -370,17 +367,33 @@ def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingB
                 np.testing.assert_array_equal(a_arr, b_arr)
 
 
+def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingBrain, small_jit) -> None:
+    """Vmapped run_steps (2 steps) matches the single world via the shared one-step jit.
+
+    Fast sibling of `test_vmapped_run_steps_matches_single_world_slow` (16 steps).
+    """
+    _assert_vmapped_matches_single(chem, brain, small_jit, 2, via_loop=True)
+
+
+@pytest.mark.slow
+def test_vmapped_run_steps_matches_single_world_slow(chem: Chemistry, brain: GrowingBrain, small_jit) -> None:
+    """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps over 16 steps.
+
+    Fast sibling: `test_vmapped_run_steps_matches_single_world`.
+    """
+    _assert_vmapped_matches_single(chem, brain, small_jit, 16, via_loop=False)
+
+
 def test_vmapped_cond_preserved_with_unbatched_rate_tick(chem: Chemistry, brain: GrowingBrain) -> None:
     """Brief 276 static schedule: no cond under vmap, with or without rate_start_tick."""
     state0 = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
     stacked_s = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), state0)
     genome = _small_genome(brain)
     stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
-    with_rate = jax.make_jaxpr(
-        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4, rate_start_tick=0))(s, g)
-    )(stacked_s, stacked_g)
-    assert "cond" not in _jaxpr_primitives(with_rate.jaxpr, set())
-    without_rate = jax.make_jaxpr(lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4))(s, g))(
-        stacked_s, stacked_g
-    )
-    assert "cond" not in _jaxpr_primitives(without_rate.jaxpr, set())
+    fns = [
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4, rate_start_tick=0))(s, g),
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4))(s, g),
+    ]
+    for fn in fns:
+        traced = jax.make_jaxpr(fn)(stacked_s, stacked_g)
+        assert "cond" not in _jaxpr_primitives(traced.jaxpr, set())
