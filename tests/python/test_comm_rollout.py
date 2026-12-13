@@ -250,30 +250,35 @@ def test_listener_brain_carry_evolves_across_applies(uncompiled) -> None:
 def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -> None:
     """Slow tier: listener carry persists across trials in the compiled rollout.
 
-    Mail 369 row: 18.9 s / 50 compiles for two rollout graphs
-    (trials=1 and trials=2 at 2 steps each on the smallest grid).
-    This tier compiles one rollout graph (2 trials x 2 steps on
-    `GRID_MIN`, the builder minimum) through the cached
-    `comm_helpers` wrapper and reruns it (`out2b`) without
-    recompiling. Pins: the final carry `rng` leaf differs from the
-    fresh init carry seeded into the states for every world, the
-    food sequence pins the production draw wiring (trial 0 keeps
-    the passed sides, trial 1 equals `food_side_draw(rng_keys[w], 1)`),
-    all 9 outputs are pinned by `_assert_rollout_outputs` (mail 353
-    restored asserts on `out2`/`out2b`), and a rerun reproduces
-    every output leaf for leaf. Fast siblings:
+    Two rollout graphs on `GRID_MIN` (the builder minimum) through
+    the cached `comm_helpers` wrapper: `trials=1` (`out1`) and
+    `trials=2` (`out2`), each at 2 steps per trial, plus a rerun
+    (`out2b`) that reuses the compiled graph. Pins: the one-trial
+    and two-trial carry `rng` leaves both differ from the fresh
+    init carry seeded into the states, and the two-trial leaf
+    differs from the one-trial leaf (4 applies vs 2 from the same
+    init; a per-trial reset would leave both at 2 applies, mail
+    372 item 1), for every world. The food sequence pins the
+    production draw wiring (trial 0 keeps the passed sides,
+    trial 1 equals `food_side_draw(rng_keys[w], 1)`), all 9 outputs
+    are pinned by `_assert_rollout_outputs` (mail 353 restored
+    asserts on `out2`/`out2b`), and a rerun reproduces every output
+    leaf for leaf. Fast siblings:
     `test_listener_brain_carry_evolves_across_applies` (brain-level
     carry evolution) and `test_comm_rollout_food_side_sequence_seeded_and_varies`
     (draw sequence, no rollout).
     """
     setup = _comm_setup(chem_c, worlds=2)
     brain = setup["brain_listener"]
+    out1 = _run_comm(chem_c, setup, steps_per_trial=2, trials=1)
     out2 = _run_comm(chem_c, setup, steps_per_trial=2, trials=2)
-    final2 = out2[8]
+    final1, final2 = out1[8], out2[8]
     assert "rng" in final2 and np.asarray(final2["rng"]).shape == (2, 2)
     for w in range(setup["worlds"]):
         fresh = _fresh_carry_rng(setup, brain, w)
+        assert not np.array_equal(np.asarray(final1["rng"][w]), fresh)
         assert not np.array_equal(np.asarray(final2["rng"][w]), fresh)
+        assert not np.array_equal(np.asarray(final2["rng"][w]), np.asarray(final1["rng"][w]))
     food_seq = np.asarray(out2[7])
     assert food_seq.shape == (2, 2) and food_seq.dtype == np.int32
     np.testing.assert_array_equal(food_seq[:, 0], np.asarray(setup["food0"]))

@@ -249,23 +249,35 @@ def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry, uncompiled) -> 
 
 
 def test_upgrade_genome_io_structure_and_errors(chem: Chemistry) -> None:
-    """Fast sibling of the slow output-preservation test: structure and errors.
+    """Fast sibling of the slow output-preservation test: structure, errors, one apply.
 
     Mail 369 row: 1.5 s / 69 compiles, most of them eager brain
-    applies in the slow sibling. This serving pins only the upgraded
-    `node_mask` shape and values plus the shrink and `h_max` errors,
-    with no brain applies. The genome build is the cached
-    `_fresh_genome` one the slow sibling reuses (hidden max shrunk
-    8 to 4 for both servings; seeds unchanged).
+    applies in the slow sibling. This serving pins the upgraded
+    `node_mask` shape and values plus the shrink and `h_max`
+    errors, and one apply comparison on the cached `_fresh_genome`
+    build (hidden max shrunk 8 to 4 for both servings; seeds
+    unchanged): with the four new scalar inputs zeroed the first
+    13 logits match the old genome, and driving the new inputs
+    leaves every output unchanged (mail 372 item 7).
     """
     del chem
     old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
     new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
-    _old_brain, genome = _fresh_genome(old_cfg, seed=0)
+    old_brain, genome = _fresh_genome(old_cfg, seed=0)
+    new_brain = GrowingBrain(new_cfg)
     upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(7))
     h_max = int(old_cfg["GROW_HIDDEN_MAX"])
     assert np.asarray(upgraded["node_mask"]).shape == (h_max + 14,)
     assert bool(jnp.all(np.asarray(upgraded["node_mask"])[h_max:] > 0.5))
+    obs_old = _matter_obs(16, seed=21)
+    act_old, _carry_old = old_brain.apply(genome, old_brain.initialize_carry(jax.random.PRNGKey(11), None), obs_old)
+    obs_new = _matter_obs(20, seed=22).replace(scalar=jnp.concatenate([obs_old.scalar, jnp.zeros((4,))]))
+    obs_new = obs_new.replace(spatial=obs_old.spatial)
+    act_new, _carry_new = new_brain.apply(upgraded, new_brain.initialize_carry(jax.random.PRNGKey(11), None), obs_new)
+    np.testing.assert_allclose(np.asarray(act_new.logits[:13]), np.asarray(act_old.logits), atol=1e-5)
+    driven = obs_new.replace(scalar=obs_new.scalar.at[16:20].set(jnp.asarray([1.0, -1.0, 0.5, -0.5])))
+    act_driven, _carry_d = new_brain.apply(upgraded, new_brain.initialize_carry(jax.random.PRNGKey(11), None), driven)
+    np.testing.assert_allclose(np.asarray(act_driven.logits), np.asarray(act_new.logits), atol=1e-5)
     with pytest.raises(ValueError):
         upgrade_genome_io(upgraded, new_cfg, old_cfg, jax.random.PRNGKey(7))
     bad_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=16, GROW_INIT_CONNS=6)
@@ -281,7 +293,7 @@ def test_upgrade_genome_io_preserves_existing_outputs(chem: Chemistry) -> None:
     the old genome, driving the new inputs must not change any
     output (zero hand-wiring), and shrink or `h_max` change raises.
     Fast sibling: `test_upgrade_genome_io_structure_and_errors`
-    (structure and errors, no applies).
+    (structure, errors, and the same apply comparison).
     """
     del chem
     old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
