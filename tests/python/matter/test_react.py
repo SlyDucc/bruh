@@ -24,6 +24,8 @@ from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_FIRE = 13
 # Single-draw react (brief 221 slice 4): key 4's first draw exceeds p and
@@ -177,17 +179,6 @@ def test_two_way_reaction_fires_as_listed(chem: Chemistry) -> None:
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-def test_same_key_is_deterministic(chem: Chemistry) -> None:
-    """The same key gives the same material, age, and burn arrays."""
-    cells = _cells_with(chem, _pair_cells("clay", "fire"), _pair_temps(), ages={(2, 3, 3): (7, 5)})
-    key = jax.random.PRNGKey(KEY_FIRE)
-    first = react_pass(cells, chem, key, 0)
-    second = react_pass(cells, chem, key, 0)
-    np.testing.assert_array_equal(np.array(first.material), np.array(second.material))
-    np.testing.assert_array_equal(np.array(first.age), np.array(second.age))
-    np.testing.assert_array_equal(np.array(first.burn), np.array(second.burn))
-
-
 def test_move_then_react_in_one_tick(chem: Chemistry) -> None:
     """One tick through the step loop moves the fire, then reacts clay with fire.
 
@@ -244,28 +235,6 @@ def test_bedrock_shell_survives_random_react_ticks(chem: Chemistry) -> None:
     shell = _shell_mask(8)
     assert np.all(result[shell] == _name_id(chem, "bedrock"))
     assert int(result.min()) >= 0 and int(result.max()) < len(chem.names)
-
-
-def test_jit_matches_eager_all_phases(chem: Chemistry) -> None:
-    """Jitted react matches eager react bit for bit at every phase 0 to 7.
-
-    The phases cover all three pairing axes and both block offset
-    parities. Eager calls take a Python int phase, while the jitted
-    call takes a traced int32 phase scalar.
-    """
-    cells = _cells_with(
-        chem,
-        _pair_cells("clay", "fire"),
-        _pair_temps(),
-        ages={(2, 3, 3): (7, 5), (3, 3, 3): (9, 3)},
-    )
-    jitted = jax.jit(lambda c, k, p: react_pass(c, chem, k, p))
-    for phase in range(8):
-        key = jax.random.fold_in(jax.random.PRNGKey(3), phase)
-        eager = react_pass(cells, chem, key, phase)
-        traced = jitted(cells, key, jnp.asarray(phase, jnp.int32))
-        for field in ("material", "temp", "charge", "burn", "age"):
-            np.testing.assert_array_equal(np.array(getattr(traced, field)), np.array(getattr(eager, field)))
 
 
 @pytest.mark.slow

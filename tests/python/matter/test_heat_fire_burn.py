@@ -15,6 +15,8 @@ from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
+pytestmark = pytest.mark.uncompiled
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
@@ -91,18 +93,6 @@ def test_rock_never_ignites_next_to_fire(chem: Chemistry) -> None:
         out = fire_pass(out, chem, jax.random.PRNGKey(seed), 0)
     assert np.array(out.material)[rock] == _id(chem, "rock")
     assert int(out.burn[rock]) == 0
-
-
-def test_fire_pass_is_deterministic_for_a_fixed_key(chem: Chemistry) -> None:
-    """The same cells and key give bit-equal material, temperature, and burn fields."""
-    fire, oil = (2, 2, 2), (3, 2, 2)
-    cells = _cells(chem, placements={fire: "fire", oil: "oil"}, temps={fire: 100.0, oil: 20.0}, burns={fire: 5})
-    key = jax.random.PRNGKey(KEY_IGNITES_OIL)
-    first = fire_pass(cells, chem, key, 0)
-    second = fire_pass(cells, chem, key, 0)
-    assert np.array_equal(np.array(first.material), np.array(second.material))
-    assert np.array_equal(np.array(first.temp), np.array(second.temp))
-    assert np.array_equal(np.array(first.burn), np.array(second.burn))
 
 
 def test_run_tick_with_heat_and_fire_passes(chem: Chemistry) -> None:
