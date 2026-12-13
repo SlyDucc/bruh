@@ -4,9 +4,7 @@ One test lists tracked source packages with `git ls-files`, so this file needs a
 """
 
 import importlib.util
-import os
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -61,18 +59,13 @@ def test_generated_package_map_is_current_and_complete() -> None:
 
 
 def test_generator_cli_check_mode_exits_zero() -> None:
-    """The generator `--check` mode exits with code zero for the committed references."""
-    env = dict(os.environ)
-    env["JAX_PLATFORMS"] = "cpu"
-    env["COLUMNS"] = "100"
-    env["PYTHONPATH"] = (
-        str(ROOT / "src") + os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else str(ROOT / "src")
-    )
-    proc = subprocess.run(
-        [sys.executable, str(GENERATOR_PATH), "--check"],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    """The generator `--check` mode returns exit code zero in-process (brief 372 section 4).
+
+    Runs `generator.main(["--check"])` instead of a subprocess: the two
+    byte-compare tests above already render both documents in-process.
+    Tradeoff: a subprocess also proves a fresh interpreter with a clean
+    environment can run the script; that path stays covered by the PR
+    gate `scripts/gen_project_reference.py --check` itself.
+    """
+    generator = _load_generator()
+    assert generator.main(["--check"]) == 0

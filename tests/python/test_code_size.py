@@ -7,6 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -243,7 +245,22 @@ def test_live_gate_shrink_rejects_raised_cap():
     assert _gate_shrink_problems(base, base) == []
 
 
+@pytest.mark.slow
 def test_repo_code_size_and_complexity_gate():
+    """Slow tier (brief 372 section 4): full-repo gate duplicates the PR gate.
+
+    The mandatory PR check `scripts/check_code_size.py` runs this same
+    scan, so the live-repo test is slow-tier only. Fast siblings in
+    this file (default suite): `test_py_limits_count_nested_functions_inside_parent`,
+    `test_js_limits_count_nested_closures_and_ignore_braces_in_strings_and_comments`,
+    `test_missing_module_header_rejected_for_py_and_js`,
+    `test_c901_violation_rejected_even_inside_allowlisted_file`,
+    `test_allowlist_rejects_new_entries_raised_caps_and_stale_entries`,
+    `test_check_base_shrink_only_allows_equal_and_smaller_allowlists`,
+    `test_check_base_shrink_only_rejects_new_entries_and_raised_caps`,
+    `test_pyproject_c901_per_file_ignores_match_allowlist_exactly`, and
+    `test_live_gate_shrink_rejects_raised_cap`.
+    """
     assert CHECK.main(["--root", str(REPO)]) == 0
     base = _merge_base_allowlist()
     if base is not None:

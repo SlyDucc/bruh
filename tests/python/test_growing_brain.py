@@ -69,27 +69,8 @@ def _tiny_genome(n_out: int):
     return cfg, genome
 
 
-def _run(brain, genome, obs, rewards, seed: int = 0):
-    """Runs `apply` over one reward per step; returns logits, final carry, and hormone traces."""
-    carry = brain.initialize_carry(jax.random.PRNGKey(seed), None)
-    logits, hormones = [], []
-    for reward in rewards:
-        step_obs = BrainObs(
-            spatial=obs.spatial,
-            scalar=obs.scalar,
-            aim_features=obs.aim_features,
-            reward_delta=jnp.asarray(reward, jnp.float32),
-            born=obs.born,
-        )
-        action, carry = brain.apply(genome, carry, step_obs)
-        logits.append(np.asarray(action.logits))
-        if "hormones" in carry:
-            hormones.append(np.asarray(carry["hormones"]))
-    return logits, carry, hormones
-
-
 def _run_jit(brain, genome, obs, rewards, seed: int = 0):
-    """Jitted-scan twin of `_run` with the same traces and final carry (one compile per brain shape)."""
+    """Runs `apply` over rewards in one jitted scan; returns logits, final carry, and hormone traces."""
     carry0 = brain.initialize_carry(jax.random.PRNGKey(seed), None)
     has_hormones = "hormones" in carry0
 
@@ -177,7 +158,8 @@ def test_crossover_overlap_gate_falls_back_to_p1() -> None:
     dst_rel, src = np.argwhere(sub < 0.5)[0]
     conn[brain.h_max + int(dst_rel), int(src)] = 1.0
     g2 = {**g1, "conn_mask": jnp.asarray(conn), "w0": jnp.zeros_like(g1["w0"])}
-    child = growing_crosser(cfg)(jax.random.PRNGKey(0), g1, g2)
+    cross = growing_crosser(cfg)
+    child = jax.jit(lambda k: cross(k, g1, g2))(jax.random.PRNGKey(0))
     expected = enforce_masks(g1, n_out=13)
     np.testing.assert_array_equal(np.asarray(child["conn_mask"]), np.asarray(expected["conn_mask"]))
     np.testing.assert_allclose(np.asarray(child["w0"]), np.asarray(expected["w0"]) * np.asarray(expected["conn_mask"]))
@@ -240,11 +222,11 @@ def test_stdp_changes_trace_and_stdp_off_removes_it() -> None:
     )
     genome = {**genome, "stdp_f": jnp.full_like(genome["stdp_f"], 1.5)}
     genome["log_noise"] = jnp.asarray(jnp.log(0.5), jnp.float32)
-    _logits, carry, _h = _run(brain, genome, obs, [8.0] * 6)
+    _logits, carry, _h = _run_jit(brain, genome, obs, [8.0] * 6)
     assert float(np.abs(np.asarray(carry["e"])).max()) > 0.0
     off = stdp_off(genome)
     np.testing.assert_array_equal(np.asarray(off["stdp_f"]), 0.0)
-    _logits_off, carry_off, _h = _run(brain, off, obs, [8.0] * 6)
+    _logits_off, carry_off, _h = _run_jit(brain, off, obs, [8.0] * 6)
     assert not np.allclose(np.asarray(carry["e"]), np.asarray(carry_off["e"]))
 
 
@@ -289,7 +271,8 @@ def test_dense_rigl_sprouts_new_synapses() -> None:
     }
     carry = _started_carry(brain, genome)
     before = float(np.asarray(carry["conn_mask"]).sum())
-    _action, new_carry = brain.apply(genome, carry, _obs(reward_delta=8.0))
+    obs = _obs(reward_delta=8.0)
+    _action, new_carry = jax.jit(lambda c: brain.apply(genome, c, obs))(carry)
     assert float(np.asarray(new_carry["conn_mask"]).sum()) > before
 
 
@@ -305,7 +288,8 @@ def test_dense_rigl_prunes_weak_synapses() -> None:
     carry = _started_carry(brain, genome)
     before = float(np.asarray(carry["conn_mask"]).sum())
     assert before > 0.0
-    _action, new_carry = brain.apply(genome, carry, _obs(reward_delta=0.0))
+    obs = _obs(reward_delta=0.0)
+    _action, new_carry = jax.jit(lambda c: brain.apply(genome, c, obs))(carry)
     assert float(np.asarray(new_carry["conn_mask"]).sum()) < before
 
 

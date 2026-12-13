@@ -1,45 +1,26 @@
 """Tests for the unclipped food metric in `matter/world.py` (ADR 0013).
 
-A stub brain emits the genome rows as its logits, so one jitted
-`step_world` graph serves every case on a 4 by 4 by 4 grid with
-zero physics ticks. The metric is read in the action phase, before
-any physics tick runs, and rot's health hit lands there too, so
-zero ticks keep both readings while dropping every cell pass from
-the compiled graph. Eating fruit at full energy still reports the
-full 60 energy. Eating rot reports zero.
+All cases run one `canonical_step_logit` step (session fixture: 8x8x8, 2 agents,
+1 physics tick, genome rows emitted as logits). The metric is read in the action
+phase, before the physics tick runs, so one tick keeps both readings. Agent 0 is
+the subject and agent 1 is a dead idle bystander. Eating fruit at full energy
+still reports the full 60 (the catalog fruit energy, flag independent). Eating
+rot reports zero. Brief 372 section 3C item 3 un-slows the two slow cases here.
 """
-
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EAT = 8  # interact index 1 inside logits 7..12
-_STEP_JIT: dict = {}
-
-
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
-
-
-class _GenomeLogitBrain:
-    """A stub brain whose genome rows are the logits it emits."""
-
-    def initialize_carry(self, key, obs):
-        return jnp.zeros((), jnp.int32)
-
-    def apply(self, genome, carry, obs):
-        return BrainAction(logits=genome), carry
+CFG = WorldConfig(
+    grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True
+)  # CANONICAL_WORLD_CFG mirror
+POSITIONS = [(1, 2, 2), (2, 2, 1)]
 
 
 def _eat_logits() -> np.ndarray:
@@ -50,93 +31,89 @@ def _eat_logits() -> np.ndarray:
     return logits
 
 
-def _cells(chem: Chemistry, placements: dict) -> object:
-    """Return initial cells with named materials placed at coordinates."""
-    cells = initial_cells(Config(4, 4, 4), chem)
+def _cells(chem, placements: dict):
+    """Return canonical-grid initial cells with named materials placed at coordinates."""
+    cells = initial_cells(CFG.grid, chem)
     material = np.array(cells.material)
     for coord, name in placements.items():
         material[coord] = chem.names.index(name)
     return cells.replace(material=jnp.asarray(material, dtype=jnp.uint8))
 
 
-def _run_one(chem, placements, positions, logits, energy, health, alive=None):
-    """Run one jitted world step and return state, genomes, and metrics.
-
-    Zero physics ticks and the 4-cubed grid shrink the compiled
-    graph (the giant-graph row was 6.6 s on the 8-cubed one-tick
-    version): `food_eaten` and the eat toxicity hit are both fixed
-    in the action phase, before `run_ticks` runs.
-    """
-    brain = _GenomeLogitBrain()
-    count = len(positions)
-    cfg = WorldConfig(grid=Config(4, 4, 4), max_agents=count, physics_ticks=0)
+def _run_one(step_fn, chem, brain, placements, logits_pair, energy, health, alive):
+    """Run one canonical logit step for the subject pair and return state, genomes, result."""
     state = init_world(
-        cfg,
+        CFG,
         chem,
         brain,
         jax.random.PRNGKey(0),
-        spawn_pos=np.asarray(positions, dtype=np.int32),
+        spawn_pos=np.asarray(POSITIONS, dtype=np.int32),
         cells=_cells(chem, placements),
     )
     bodies = state.bodies.replace(
         energy=jnp.asarray(energy, jnp.float32),
         health=jnp.asarray(health, jnp.float32),
-        alive=jnp.asarray(alive or [True] * count, jnp.bool_),
+        alive=jnp.asarray(alive, jnp.bool_),
     )
     state = state.replace(bodies=bodies)
-    genomes = jnp.asarray(np.stack([logits] * count))
-    if count not in _STEP_JIT:
-        _STEP_JIT[count] = jax.jit(lambda s, g: step_world(s, g, chem, brain, cfg))
-    new_state, metrics = _STEP_JIT[count](state, genomes)
-    return cfg, brain, state, genomes, new_state, metrics
+    genomes = jnp.asarray(np.stack(logits_pair))
+    new_state, metrics = step_fn(state, genomes)
+    return state, genomes, new_state, metrics
 
 
-@pytest.mark.slow
-def test_fruit_at_max_energy_reports_full_food(chem: Chemistry) -> None:
-    """Fruit eaten at max energy reports 60 even though energy stays clipped."""
-    _, _, _, _, new_state, metrics = _run_one(
+def test_fruit_at_max_energy_reports_full_food(chem, canonical_logit_brain, canonical_step_logit) -> None:
+    """Fruit eaten at max energy reports 60 even though energy stays clipped (un-slowed, brief 372 section 4)."""
+    zero = np.zeros(13, dtype=np.float32)
+    _state, _genomes, new_state, metrics = _run_one(
+        canonical_step_logit,
         chem,
+        canonical_logit_brain,
         {(1, 1, 2): "rock", (2, 2, 2): "fruit"},
-        [(1, 2, 2)],
-        _eat_logits(),
-        [150.0],
-        [100.0],
+        [_eat_logits(), zero],
+        [150.0, 100.0],
+        [100.0, 100.0],
+        [True, False],
     )
-    assert metrics["food_eaten"].shape == (1,)
+    assert metrics["food_eaten"].shape == (2,)
     assert float(metrics["food_eaten"][0]) == pytest.approx(60.0, abs=1e-4)
     assert float(new_state.bodies.energy[0]) <= 150.0
 
 
-def test_rot_reports_zero_food(chem: Chemistry) -> None:
+def test_rot_reports_zero_food(chem, canonical_logit_brain, canonical_step_logit) -> None:
     """Toxic rot lowers health during eating, so the food metric stays zero."""
-    _, _, _, _, new_state, metrics = _run_one(
+    zero = np.zeros(13, dtype=np.float32)
+    _state, _genomes, new_state, metrics = _run_one(
+        canonical_step_logit,
         chem,
+        canonical_logit_brain,
         {(1, 1, 2): "rock", (2, 2, 2): "rot"},
-        [(1, 2, 2)],
-        _eat_logits(),
-        [50.0],
-        [100.0],
+        [_eat_logits(), zero],
+        [50.0, 100.0],
+        [100.0, 100.0],
+        [True, False],
     )
     assert float(metrics["food_eaten"][0]) == pytest.approx(0.0, abs=1e-6)
     assert float(new_state.bodies.health[0]) < 100.0
 
 
-@pytest.mark.slow
-def test_no_eat_zero_and_alive_matches(chem: Chemistry) -> None:
-    """Idle and dead agents eat nothing, and `alive` matches the final bodies."""
-    zero_logits = np.zeros(13, dtype=np.float32)
-    cfg, brain, state, genomes, new_state, metrics = _run_one(
+def test_no_eat_zero_and_alive_matches(chem, canonical_logit_brain, canonical_step_logit) -> None:
+    """Idle and dead agents eat nothing, and `alive` matches the final bodies (un-slowed, brief 372 section 4)."""
+    zero = np.zeros(13, dtype=np.float32)
+    state, genomes, new_state, metrics = _run_one(
+        canonical_step_logit,
         chem,
+        canonical_logit_brain,
         {(1, 1, 2): "rock", (2, 1, 1): "rock"},
-        [(1, 2, 2), (2, 2, 1)],
-        zero_logits,
+        [zero, zero],
         [100.0, 100.0],
         [100.0, 100.0],
-        alive=[True, False],
+        [True, False],
     )
     assert [float(v) for v in metrics["food_eaten"]] == pytest.approx([0.0, 0.0], abs=1e-6)
     np.testing.assert_array_equal(np.asarray(metrics["alive"]), np.asarray(new_state.bodies.alive))
-    _, last = run_steps(state, genomes, chem, brain, cfg, jnp.asarray(2, jnp.int32))
+    current, last = state, None
+    for _ in range(2):
+        current, last = canonical_step_logit(current, genomes)
     assert last["food_eaten"].shape == (2,)
     assert float(last["food_eaten"].sum()) == pytest.approx(0.0, abs=1e-6)
     assert last["alive"].shape == (2,)

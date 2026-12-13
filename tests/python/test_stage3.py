@@ -9,7 +9,6 @@ import pytest
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
-from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
@@ -17,7 +16,6 @@ from evolutionary_neural_networks.scenarios.stage3 import build_stage3_cells, ma
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
     grouped,
-    init_population_from_genome,
     random_population,
     single_grouped,
 )
@@ -227,12 +225,16 @@ def test_rollout_flags_turn_true_when_dug_and_flooded_slow(chem: Chemistry) -> N
 
 
 def test_stage_common_helpers() -> None:
-    """Grouping, capacity metrics, and warm-start population behave as documented."""
-    brain_cfg = matter_brain_config()
+    """Grouping and capacity metrics behave as documented.
+
+    The warm-start slot-0 exactness check that used to live here was
+    a duplicate of `test_stage2.py::test_init_population_from_genome_keeps_slot_zero_exact`
+    (brief 372 section 4) and is dropped; tiny jitted brain below.
+    """
+    brain_cfg = matter_brain_config(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=4, GROW_HORMONES=0)
     brain = GrowingBrain(brain_cfg)
-    # random_population jits internally and the warm start is jitted
-    # once here: 3 compiles total instead of the 111-compile eager storm
-    # that disable_jit used to force.
+    # random_population jits internally: one compile instead of the
+    # eager compile storm the full 64-hidden brain used to force.
     pop = random_population(brain, 2, seed=5)
     metrics = capacity_metrics(pop, int(brain_cfg["GROW_HIDDEN_MAX"]))
     assert set(metrics) == {"hidden_mean", "hidden_max", "hidden_near_cap_frac", "synapses_mean", "synapses_max"}
@@ -241,10 +243,3 @@ def test_stage_common_helpers() -> None:
     toy = {"w": jnp.arange(24, dtype=jnp.float32)}
     assert grouped(toy, 3, 8)["w"].shape == (3, 8)
     assert single_grouped({"w": jnp.ones((6,))}, agents=2, groups=3)["w"].shape == (3, 2, 6)
-    single = random_population(brain, 1, seed=9)
-    single = jax.tree.map(lambda x: x[0], single)
-    mutate = growing_mutator(brain_cfg)
-    warmed = jax.jit(lambda g: init_population_from_genome(g, 3, jax.random.PRNGKey(1), mutate, 0.05))(single)
-    for leaf, slot_zero in zip(jax.tree.leaves(warmed), jax.tree.leaves(single), strict=True):
-        assert leaf.shape[0] == 3
-        np.testing.assert_array_equal(np.asarray(leaf[0]), np.asarray(slot_zero))

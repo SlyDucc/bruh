@@ -1,12 +1,16 @@
 """Tests for the layer 6 world step and rollout (ADR 0012, slice 7).
 
-A test-side loop over `step_world` is the reference and `run_steps` with a static count is the jitted path.
-Cold compiles take seconds here, so one tiny compiled rollout is shared module-wide.
+World steps use the session `canonical_step_world` (8x8x8, 2 agents, 1 tick,
+pass rates on, small GrowingBrain) per brief 372 section 3C item 2. The
+rollout test below is the default GrowingBrain-in-step_world coverage
+(amendment 5 in mail 377) and the fast sibling of the slow raw
+`disable_jit` parity test. Jit-vs-jit comparisons run under one flag set
+(amendment 7): test-only XLA -O0 for default CPU runs, default optimization
+under `--runslow`. See also `test_step_speed.py` for schedule parity.
 """
 
 import time
 from dataclasses import replace
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -14,40 +18,18 @@ import numpy as np
 import pytest
 from test_step_speed import _count_primitives
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
+from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.world import (
-    WorldConfig,
-    WorldState,
-    init_world,
-    reset_bodies,
-    run_steps,
-    step_world,
-)
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps, step_world
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-CFG = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=4)
+# Mirrors CANONICAL_WORLD_CFG in tests/python/conftest.py (8x8x8, 2 agents, 1 tick, pass rates on).
+CFG = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True)
+# Tiny grid only for the slow raw-eager parity sibling below.
 SMALL = WorldConfig(grid=Config(4, 4, 4), max_agents=2, physics_ticks=1)
-# The kept compiled rollout (mail 353): same 4-cube grid, 2 physics ticks.
-ROLLOUT = WorldConfig(grid=Config(4, 4, 4), max_agents=2, physics_ticks=2)
 
 
-@pytest.fixture(scope="module")
-def chem() -> Chemistry:
-    """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
-
-
-@pytest.fixture(scope="module")
-def brain() -> GrowingBrain:
-    """Return a small matter-mode brain with the default 13 outputs."""
-    return GrowingBrain(matter_brain_config(GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6, GROW_HORMONES=0))
-
-
-def _genomes(brain: GrowingBrain, count: int, worlds: int = 1):
+def _genomes(brain, count: int, worlds: int = 1):
     """Return one genome broadcast over agents and worlds."""
     obs = BrainObs(
         spatial=jnp.zeros((54, 10)),
@@ -62,31 +44,39 @@ def _genomes(brain: GrowingBrain, count: int, worlds: int = 1):
     return jax.tree.map(lambda x: jnp.broadcast_to(x, shape_prefix + x.shape), genome)
 
 
-def _assert_same_state(first: WorldState, second: WorldState) -> None:
+def _small_genome(brain):
+    """Return one unbatched genome for the small brain."""
+    obs = BrainObs(
+        spatial=jnp.zeros((54, 10)),
+        scalar=jnp.zeros((16,)),
+        aim_features=jnp.zeros((10,)),
+        reward_delta=jnp.zeros(()),
+        born=jnp.zeros((), jnp.bool_),
+    )
+    key = jax.random.PRNGKey(0)
+    return brain.init(key, brain.initialize_carry(key, None), obs)
+
+
+def _assert_same_state(first, second) -> None:
     """Assert two world states are bit-identical leaf by leaf."""
     for leaf_first, leaf_second in zip(jax.tree.leaves(first), jax.tree.leaves(second), strict=True):
         np.testing.assert_array_equal(np.asarray(leaf_first), np.asarray(leaf_second))
 
 
-def _assert_close_state(first: WorldState, second: WorldState) -> None:
-    """Assert states match leaf by leaf, with float fusion tolerance.
-
-    Non-floats match bit for bit; floats differ by rounding only (gap under 2e-6 over 4 steps).
-    """
+def _assert_close_state(first, second) -> None:
+    """Assert states match leaf by leaf, with float fusion tolerance (non-floats bit-exact)."""
     for leaf_first, leaf_second in zip(jax.tree.leaves(first), jax.tree.leaves(second), strict=True):
-        first_arr = np.asarray(leaf_first)
-        second_arr = np.asarray(leaf_second)
+        first_arr, second_arr = np.asarray(leaf_first), np.asarray(leaf_second)
         if first_arr.dtype.kind == "f":
             np.testing.assert_allclose(first_arr, second_arr, rtol=1e-6, atol=1e-5)
         else:
             np.testing.assert_array_equal(first_arr, second_arr)
 
 
-@pytest.mark.uncompiled
-def test_init_world_defaults(chem: Chemistry, brain: GrowingBrain) -> None:
+def test_init_world_defaults(chem, canonical_brain) -> None:
     """Init places bodies on passable floor cells and zeroes the counters."""
-    assert brain.n_out == 13
-    state = init_world(CFG, chem, brain, jax.random.PRNGKey(0))
+    assert canonical_brain.n_out == 13
+    state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0))
     pos = np.asarray(state.bodies.pos)
     assert pos.shape == (2, 3)
     assert bool(np.all(pos[:, 1] == 1))
@@ -97,44 +87,24 @@ def test_init_world_defaults(chem: Chemistry, brain: GrowingBrain) -> None:
     assert float(state.tick) == 0.0 and float(state.step) == 0.0
     assert state.last_reward_delta.shape == (2,)
     assert bool(jnp.all(state.last_reward_delta == 0.0))
-    assert state.brain_carry["state"].shape == (2, brain.m)
+    assert state.brain_carry["state"].shape == (2, canonical_brain.m)
 
 
-@pytest.fixture(scope="module")
-def compiled_rollout(chem: Chemistry, brain: GrowingBrain):
-    """Return the shared compiled tiny rollout and single step, warmed once.
+def test_rollout_jit_matches_loop_and_is_deterministic(chem, canonical_brain, canonical_step_world) -> None:
+    """Jitted `run_steps` (2 steps, canonical) matches the canonical single-step loop; rerun is identical.
 
-    The mail 346 allowance's one compiled world step (mail 353): `run_steps` for 2 steps
-    and one `step_world` on ROLLOUT, shared by the rollout, dead-agent, and vmapped tests.
+    Default GrowingBrain coverage (mail 377 amendment 5); fast sibling of the slow raw-eager test below.
+    State floats match to fusion tolerance, last-step metrics match exactly, as before.
     """
-    rollout_fn = jax.jit(lambda s, g: run_steps(s, g, chem, brain, ROLLOUT, 2))
-    step_fn = jax.jit(lambda s, g: step_world(s, g, chem, brain, ROLLOUT))
-    state = init_world(ROLLOUT, chem, brain, jax.random.PRNGKey(0))
-    genomes = _genomes(brain, 2)
-    warmed, _metrics = rollout_fn(state, genomes)
-    stepped, _step_metrics = step_fn(state, genomes)
-    jax.block_until_ready(warmed.bodies.energy)
-    jax.block_until_ready(stepped.bodies.energy)
-    return rollout_fn, step_fn
-
-
-@pytest.mark.compiled
-def test_rollout_jit_matches_loop_and_is_deterministic(chem: Chemistry, brain: GrowingBrain, compiled_rollout) -> None:
-    """Jitted `run_steps` matches a jitted single-step loop to float rounding.
-
-    The one kept jit-vs-loop and determinism test (mails 344, 346): 2 steps on ROLLOUT
-    via the shared fixture; an eager loop compiled 371 primitives (mail 369 row).
-    """
-    rollout_fn, step_fn = compiled_rollout
-    state = init_world(ROLLOUT, chem, brain, jax.random.PRNGKey(0))
-    genomes = _genomes(brain, 2)
-    loop_state = state
-    loop_metrics = None
+    rollout_fn = jax.jit(lambda s, g: run_steps(s, g, chem, canonical_brain, CFG, 2))
+    state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0))
+    genomes = _genomes(canonical_brain, 2)
+    loop_state, loop_metrics = state, None
     for _ in range(2):
-        loop_state, loop_metrics = step_fn(loop_state, genomes)
+        loop_state, loop_metrics = canonical_step_world(loop_state, genomes)
     jit_state, jit_metrics = rollout_fn(state, genomes)
     _assert_close_state(jit_state, loop_state)
-    assert float(jit_state.tick) == 4.0 and float(jit_state.step) == 2.0
+    assert float(jit_state.tick) == 2.0 and float(jit_state.step) == 2.0
     for name in ("energy_mean", "health_mean"):
         assert float(jit_metrics[name][-1]) == float(loop_metrics[name])
     np.testing.assert_array_equal(np.asarray(jit_metrics["reward_delta"][-1]), np.asarray(loop_metrics["reward_delta"]))
@@ -145,14 +115,33 @@ def test_rollout_jit_matches_loop_and_is_deterministic(chem: Chemistry, brain: G
 
 
 @pytest.mark.slow
-def test_vmap_over_worlds_is_distinct_and_deterministic(chem: Chemistry, brain: GrowingBrain) -> None:
+def test_single_step_disable_jit_matches_jit_slow(chem, canonical_brain) -> None:
+    """Raw eager `step_world` under `disable_jit` matches the jitted step on the tiny grid (slow).
+
+    Fast sibling: `test_rollout_jit_matches_loop_and_is_deterministic`. Eager-vs-jit
+    under one flag set (default optimization under `--runslow`); eager compiles
+    per primitive, which is why this stays slow (brief 372 sections 3B item 4b, 3D).
+    """
+    step_fn = jax.jit(lambda s, g: step_world(s, g, chem, canonical_brain, SMALL))
+    state = init_world(SMALL, chem, canonical_brain, jax.random.PRNGKey(0))
+    genomes = _genomes(canonical_brain, 2)
+    with jax.disable_jit():
+        eager_state, eager_metrics = step_world(state, genomes, chem, canonical_brain, SMALL)
+    jit_state, jit_metrics = step_fn(state, genomes)
+    _assert_close_state(eager_state, jit_state)
+    assert float(eager_state.step) == 1.0 and float(eager_state.tick) == 1.0
+    assert float(eager_metrics["alive_count"]) == float(jit_metrics["alive_count"])
+
+
+@pytest.mark.slow
+def test_vmap_over_worlds_is_distinct_and_deterministic(chem, canonical_brain) -> None:
     """A vmap over 4 worlds with distinct keys stays distinct and repeats exactly."""
-    states = [init_world(CFG, chem, brain, jax.random.PRNGKey(100 + i)) for i in range(4)]
+    states = [init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(100 + i)) for i in range(4)]
     batched = jax.tree.map(lambda *xs: jnp.stack(xs), *states)
-    genomes = _genomes(brain, 2, worlds=4)
+    genomes = _genomes(canonical_brain, 2, worlds=4)
 
     def one_world(one_state, one_genomes):
-        final_state, _metrics = run_steps(one_state, one_genomes, chem, brain, CFG, 2)
+        final_state, _metrics = run_steps(one_state, one_genomes, chem, canonical_brain, CFG, 2)
         return final_state
 
     batched_fn = jax.jit(jax.vmap(one_world))
@@ -165,27 +154,19 @@ def test_vmap_over_worlds_is_distinct_and_deterministic(chem: Chemistry, brain: 
     assert bool(jnp.all(jnp.isfinite(first.bodies.health)))
 
 
-@pytest.mark.compiled
-def test_dead_agent_is_isolated(chem: Chemistry, brain: GrowingBrain, compiled_rollout) -> None:
-    """A dead agent keeps its carry, position, energy, and health across steps.
-
-    Covers every assert of the deleted eager twin (mail 344) via the shared jitted
-    single step; an eager loop compiled 539 primitives (mail 369 row).
-    """
-    _rollout_fn, step_fn = compiled_rollout
-    state = init_world(ROLLOUT, chem, brain, jax.random.PRNGKey(3))
+def test_dead_agent_is_isolated(chem, canonical_brain, canonical_step_world) -> None:
+    """A dead agent keeps its carry, position, energy, and health across canonical steps."""
+    state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(3))
     bodies = state.bodies.replace(
-        alive=jnp.asarray([True, False]),
-        energy=jnp.asarray([100.0, 42.0]),
-        health=jnp.asarray([100.0, 33.0]),
+        alive=jnp.asarray([True, False]), energy=jnp.asarray([100.0, 42.0]), health=jnp.asarray([100.0, 33.0])
     )
     state = state.replace(bodies=bodies)
-    genomes = _genomes(brain, 2)
+    genomes = _genomes(canonical_brain, 2)
     dead_leaves = [np.array(leaf[1]) for leaf in jax.tree.leaves(state.brain_carry)]
     dead_pos = np.asarray(state.bodies.pos[1])
     current = state
     for _ in range(3):
-        current, metrics = step_fn(current, genomes)
+        current, metrics = canonical_step_world(current, genomes)
         assert float(metrics["alive_count"]) == 1.0
         np.testing.assert_array_equal(np.asarray(current.bodies.pos[1]), dead_pos)
         assert float(current.bodies.energy[1]) == 42.0
@@ -206,23 +187,20 @@ def _compile_seconds(fn, *args) -> tuple[float, float]:
 
 
 @pytest.mark.slow
-def test_compile_lowering_stays_flat(chem: Chemistry, brain: GrowingBrain) -> None:
-    """Lowering stays flat in the step count for the scan and fori paths.
-
-    A full compile takes about 19 seconds on this CPU host, past the brief's 10-second
-    bar, so this asserts the lowering bar and flat total compile time in the step count instead.
-    """
-    state = init_world(CFG, chem, brain, jax.random.PRNGKey(0))
-    genomes = _genomes(brain, 2)
+def test_compile_lowering_stays_flat(chem, canonical_brain) -> None:
+    """Lowering stays flat in the step count for the scan and fori paths (slow; ticks=4 as calibrated)."""
+    cfg = replace(CFG, physics_ticks=4)  # original CFG ticks; S=2 keeps scan graph size flat in n_steps
+    state = init_world(cfg, chem, canonical_brain, jax.random.PRNGKey(0))
+    genomes = _genomes(canonical_brain, 2)
 
     def fori_fn(s, g, n):
-        return run_steps(s, g, chem, brain, CFG, n)
+        return run_steps(s, g, chem, canonical_brain, cfg, n)
 
     def make_scan(n_steps: int):
         """Return a jitted static rollout for one step count."""
 
         def scan_fn(s, g):
-            return run_steps(s, g, chem, brain, CFG, n_steps)
+            return run_steps(s, g, chem, canonical_brain, cfg, n_steps)
 
         return scan_fn
 
@@ -235,11 +213,10 @@ def test_compile_lowering_stays_flat(chem: Chemistry, brain: GrowingBrain) -> No
     assert total_eight <= max(1.5 * total_two, total_two + 1.5)
 
 
-@pytest.mark.uncompiled
-def test_small_grid_one_step_finite_and_advances(chem: Chemistry, brain: GrowingBrain) -> None:
-    """One eager step on the smallest grid advances step and tick and stays finite (mail 346 smoke)."""
-    state = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
-    out, metrics = step_world(state, _genomes(brain, 2), chem, brain, SMALL)
+def test_small_grid_one_step_finite_and_advances(chem, canonical_brain, canonical_step_world) -> None:
+    """One canonical step advances step and tick and stays finite (the shared tiny grid is now 8x8x8)."""
+    state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0))
+    out, metrics = canonical_step_world(state, _genomes(canonical_brain, 2))
     assert float(out.step) == 1.0 and float(out.tick) == 1.0
     assert float(metrics["alive_count"]) == 2.0
     for leaf in jax.tree.leaves(out):
@@ -248,33 +225,30 @@ def test_small_grid_one_step_finite_and_advances(chem: Chemistry, brain: Growing
             assert bool(np.all(np.isfinite(arr)))
 
 
-@pytest.mark.uncompiled
-def test_small_step_conserves_air_rock_water_counts(chem: Chemistry, brain: GrowingBrain) -> None:
-    """One small step preserves each material count in an air, rock, and water grid."""
-    cells = initial_cells(Config(4, 4, 4), chem)
+def test_small_step_conserves_air_rock_water_counts(chem, canonical_brain, canonical_step_world) -> None:
+    """One canonical step preserves each material count in an air, rock, and water grid."""
+    cells = initial_cells(CFG.grid, chem)
     material = np.array(cells.material)
     names = list(chem.names)
-    rock = names.index("rock")
-    water = names.index("water")
+    rock, water = names.index("rock"), names.index("water")
     material[1, 2, 1] = rock
     material[2, 2, 2] = rock
     material[1, 3, 2] = water
     material[2, 3, 1] = water
     cells = cells.replace(material=jnp.asarray(material))
-    state = init_world(SMALL, chem, brain, jax.random.PRNGKey(0), cells=cells)
+    state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0), cells=cells)
     state = state.replace(bodies=state.bodies.replace(alive=jnp.zeros((2,), dtype=jnp.bool_)))
     before = {name: int((material == idx).sum()) for idx, name in enumerate(names)}
     assert {name for name, count in before.items() if count} == {"air", "bedrock", "rock", "water"}
-    out, _metrics = step_world(state, _genomes(brain, 2), chem, brain, SMALL)
+    out, _metrics = canonical_step_world(state, _genomes(canonical_brain, 2))
     after_material = np.asarray(out.cells.material)
     after = {name: int((after_material == idx).sum()) for idx, name in enumerate(names)}
     assert after == before
 
 
-@pytest.mark.uncompiled
-def test_reset_bodies_persists_cells_and_tick(chem: Chemistry, brain: GrowingBrain) -> None:
-    """Reset keeps placed matter and tick and restores fresh bodies."""
-    state = init_world(CFG, chem, brain, jax.random.PRNGKey(0))
+def test_reset_bodies_persists_cells_and_tick(chem, canonical_brain) -> None:
+    """Reset keeps placed matter and tick and restores fresh bodies (`reset_bodies` is a once helper, brief 3B.4a)."""
+    state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0))
     material = np.array(state.cells.material)
     material[4, 4, 4] = chem.names.index("wood")
     cells = state.cells.replace(material=jnp.asarray(material, dtype=jnp.uint8))
@@ -285,8 +259,7 @@ def test_reset_bodies_persists_cells_and_tick(chem: Chemistry, brain: GrowingBra
     )
     state2 = state.replace(cells=cells, bodies=dead, tick=jnp.int32(7), step=jnp.int32(3))
     spawn = np.asarray(state.bodies.pos)
-    # Eager only (mail 353): under disable_jit the old jit half compared eager with eager.
-    reset = reset_bodies(state2, CFG, chem, brain, jax.random.PRNGKey(1), spawn_pos=spawn)
+    reset = reset_bodies(state2, CFG, chem, canonical_brain, jax.random.PRNGKey(1), spawn_pos=spawn)
     assert chem.names[int(reset.cells.material[4, 4, 4])] == "wood"
     np.testing.assert_array_equal(np.asarray(reset.cells.material), np.asarray(cells.material))
     assert bool(np.asarray(reset.bodies.alive).all())
@@ -296,43 +269,29 @@ def test_reset_bodies_persists_cells_and_tick(chem: Chemistry, brain: GrowingBra
     assert int(reset.tick) == 7 and int(reset.step) == 0
 
 
-def _small_genome(brain: GrowingBrain):
-    """Return one unbatched genome for the small brain."""
-    obs = BrainObs(
-        spatial=jnp.zeros((54, 10)),
-        scalar=jnp.zeros((16,)),
-        aim_features=jnp.zeros((10,)),
-        reward_delta=jnp.zeros(()),
-        born=jnp.zeros((), jnp.bool_),
-    )
-    key = jax.random.PRNGKey(0)
-    return brain.init(key, brain.initialize_carry(key, None), obs)
-
-
-@pytest.mark.compiled
-def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingBrain, compiled_rollout) -> None:
-    """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps.
-
-    Two worlds by two steps on ROLLOUT (mail 369); the single side reuses the shared fixture.
-    Discrete leaves match exactly and floats to 1e-5 (batched reassociation moved carries by 7e-8).
-    """
-    rollout_fn, _step_fn = compiled_rollout
-    state0 = init_world(ROLLOUT, chem, brain, jax.random.PRNGKey(0))
-    state1 = init_world(ROLLOUT, chem, brain, jax.random.PRNGKey(1))
+def test_vmapped_run_steps_matches_single_world(chem, canonical_brain) -> None:
+    """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps (floats to 1e-5, rest exact)."""
+    single_fn = jax.jit(lambda s, g: run_steps(s, g, chem, canonical_brain, CFG, 2))
+    state0 = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0))
+    state1 = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(1))
     stacked_s = jax.tree.map(lambda a, b: jnp.stack([a, b]), state0, state1)
-    genome = _small_genome(brain)
+    genome = _small_genome(canonical_brain)
     single_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), genome)
     stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
-    single_final, single_metrics = rollout_fn(state0, single_g)
-    vmapped_final, vmapped_metrics = jax.jit(
-        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, ROLLOUT, 2, rate_start_tick=0))(s, g)
-    )(stacked_s, stacked_g)
+    single_final, single_metrics = single_fn(state0, single_g)
+    vmapped_fn = jax.jit(
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, canonical_brain, CFG, 2, rate_start_tick=0))(s, g)
+    )
+    vmapped_final, vmapped_metrics = vmapped_fn(stacked_s, stacked_g)
     slice0_final = jax.tree.map(lambda x: x[0], vmapped_final)
-    for one, two in zip(
-        jax.tree.leaves(single_final) + [single_metrics],
-        jax.tree.leaves(slice0_final) + [jax.tree.map(lambda x: x[0], vmapped_metrics)],
-        strict=True,
-    ):
+    pairs = list(
+        zip(
+            jax.tree.leaves(single_final) + [single_metrics],
+            jax.tree.leaves(slice0_final) + [jax.tree.map(lambda x: x[0], vmapped_metrics)],
+            strict=True,
+        )
+    )
+    for one, two in pairs:
         for a_leaf, b_leaf in zip(jax.tree.leaves(one), jax.tree.leaves(two), strict=True):
             a_arr, b_arr = np.asarray(a_leaf), np.asarray(b_leaf)
             if np.issubdtype(a_arr.dtype, np.floating):
@@ -341,13 +300,13 @@ def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingB
                 np.testing.assert_array_equal(a_arr, b_arr)
 
 
-def _static_pass_counts(chem: Chemistry, brain: GrowingBrain, steps: int, fallback: bool):
-    """Return vmapped primitive counts: with-rate, fallback or None, all-passes."""
-    state0 = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
+def _static_pass_counts(chem, brain, cfg, steps: int):
+    """Return vmapped primitive counts: with-rate, fallback (no rate_start), all-passes."""
+    state0 = init_world(cfg, chem, brain, jax.random.PRNGKey(0))
     stacked_s = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), state0)
     genome = _small_genome(brain)
     stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
-    cfg_all = replace(SMALL, use_pass_rates=False)
+    cfg_all = replace(cfg, use_pass_rates=False)
 
     def unrolled(s, g):
         cur = s
@@ -355,29 +314,22 @@ def _static_pass_counts(chem: Chemistry, brain: GrowingBrain, steps: int, fallba
             cur, metrics = step_world(cur, g, chem, brain, cfg_all)
         return cur, metrics
 
-    def comparable(s, g):
-        return jax.vmap(unrolled)(s, g)
-
-    def with_rate(s, g):
-        return jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, steps, rate_start_tick=0))(s, g)
-
+    with_rate = jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, cfg, steps, rate_start_tick=0))
+    plain = jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, cfg, steps))
     counts_with = _count_primitives(jax.make_jaxpr(with_rate)(stacked_s, stacked_g).jaxpr, {})
-    counts_fallback = None
-    if fallback:
-        plain = jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, steps))
-        counts_fallback = _count_primitives(jax.make_jaxpr(plain)(stacked_s, stacked_g).jaxpr, {})
-    counts_all = _count_primitives(jax.make_jaxpr(comparable)(stacked_s, stacked_g).jaxpr, {})
+    counts_fallback = _count_primitives(jax.make_jaxpr(plain)(stacked_s, stacked_g).jaxpr, {})
+    counts_all = _count_primitives(jax.make_jaxpr(jax.vmap(unrolled))(stacked_s, stacked_g).jaxpr, {})
     return counts_with, counts_fallback, counts_all
 
 
-@pytest.mark.compiled
-def test_vmapped_static_schedule_pass_counts(chem: Chemistry, brain: GrowingBrain) -> None:
+def test_vmapped_static_schedule_pass_counts(chem, canonical_brain) -> None:
     """Two vmapped static steps: no conds, and rated passes are skipped (#86).
 
-    Fast sibling of the slow four-step test below (mail 367 fix 3): support (`clz`) bodies match
-    the all-passes program while the equation total is smaller, so rated passes are truly skipped.
+    Default sibling of the slow two-tick test below: support (`clz`) bodies match
+    the all-passes program while the equation total is smaller, and the plain
+    fallback path still traces with zero conds at this size (round-2 restored).
     """
-    counts_with, counts_fallback, counts_all = _static_pass_counts(chem, brain, 2, fallback=True)
+    counts_with, counts_fallback, counts_all = _static_pass_counts(chem, canonical_brain, CFG, 2)
     assert counts_with.get("cond", 0) == 0
     assert counts_fallback.get("cond", 0) == 0
     assert counts_with.get("clz", 0) == counts_all.get("clz", 0) > 0
@@ -385,13 +337,17 @@ def test_vmapped_static_schedule_pass_counts(chem: Chemistry, brain: GrowingBrai
 
 
 @pytest.mark.slow
-def test_vmapped_static_schedule_no_conds_and_skips_rated_passes(chem: Chemistry, brain: GrowingBrain) -> None:
-    """Static schedule under vmap at four steps: no conds, rated passes skipped (#86).
+def test_vmapped_static_schedule_no_conds_and_skips_rated_passes(chem, canonical_brain) -> None:
+    """Static schedule under vmap at 2 steps x 2 physics ticks: no conds, rated passes skipped (#86).
 
-    Slow full-size version; the fast sibling above covers the same asserts at two steps.
-    Support (rate 1) runs on every tick in both programs, so `clz` counts match while totals differ.
+    Slow full-size version (brief 372 section 3D: 2 steps at ticks=2 instead of
+    4 unrolled steps at ticks=1); fast sibling above covers the same asserts at
+    ticks=1. Support (rate 1) runs on every tick in both programs, so `clz`
+    counts match while totals differ, and the fallback cond assert is kept.
     """
-    counts_with, counts_fallback, counts_all = _static_pass_counts(chem, brain, 4, fallback=True)
+    counts_with, counts_fallback, counts_all = _static_pass_counts(
+        chem, canonical_brain, replace(CFG, physics_ticks=2), 2
+    )
     assert counts_with.get("cond", 0) == 0
     assert counts_fallback.get("cond", 0) == 0
     assert counts_with.get("clz", 0) == counts_all.get("clz", 0) > 0
