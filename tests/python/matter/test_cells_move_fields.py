@@ -171,8 +171,8 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry, canonical_pass
         np.testing.assert_array_equal(after, before)
 
 
-def test_move_pass_matches_perf3_golden(chem: Chemistry, canonical_pass_jits) -> None:
-    """Packed-payload move matches the git-pinned pre-perf-3 snapshot exactly."""
+def _run_golden_ticks(chem: Chemistry, canonical_pass_jits, n_ticks: int) -> None:
+    """Run `n_ticks` move passes and compare every tick with the pinned golden snapshot."""
     rng = np.random.default_rng(42)
     cells = initial_cells(Config(8, 8, 8), chem)
     pick = [
@@ -192,7 +192,7 @@ def test_move_pass_matches_perf3_golden(chem: Chemistry, canonical_pass_jits) ->
     golden = np.load(Path(__file__).parent / "golden_perf3_move.npz")
     run = canonical_pass_jits["move"]
     keys = jax.random.split(jax.random.PRNGKey(123), 16)
-    for t in range(16):
+    for t in range(n_ticks):
         cells = run(cells, keys[t], jnp.asarray(t, jnp.int32))
         jax.block_until_ready(cells.material)
         for field in ("material", "temp", "charge", "burn", "age"):
@@ -201,6 +201,28 @@ def test_move_pass_matches_perf3_golden(chem: Chemistry, canonical_pass_jits) ->
             if want.dtype.kind == "V":
                 got, want = got.view(np.uint16), want.view(np.uint16)
             np.testing.assert_array_equal(got, want)
+
+
+def test_move_pass_matches_perf3_golden(chem: Chemistry, canonical_pass_jits) -> None:
+    """Packed-payload move matches the pinned snapshot for ticks 0..7 (every phase once).
+
+    Round 3 row: the full 16-tick golden took 1.3 s cold / 1.4 s warm
+    with 0.0 s warm compile, so the cost is 16 pass executions, not
+    compiles. Eight ticks still cover phases 0..7 (tick index is the
+    phase) and keep every per-tick field assert. The remaining ticks
+    8..15 run in the slow sibling.
+    Slow sibling: test_move_pass_matches_perf3_golden_full_slow (full 16 ticks).
+    """
+    _run_golden_ticks(chem, canonical_pass_jits, 8)
+
+
+@pytest.mark.slow
+def test_move_pass_matches_perf3_golden_full_slow(chem: Chemistry, canonical_pass_jits) -> None:
+    """The full 16-tick golden sweep, byte for byte as before (round 3: 1.3 s cold / 1.4 s warm).
+
+    Fast sibling: test_move_pass_matches_perf3_golden (default, ticks 0..7).
+    """
+    _run_golden_ticks(chem, canonical_pass_jits, 16)
 
 
 def _toroidal_placements8() -> dict[tuple[int, int, int], str]:
@@ -240,45 +262,93 @@ def _wrap_runner(chem):
     return fn
 
 
-def _wrap_batch(chem, cells) -> np.ndarray:
-    """Return materials for 400 lanes: phases 0..7 by seeds 0..49, same keys as before."""
-    keys = jnp.asarray(np.array([[0, seed] for _phase in range(8) for seed in range(50)], dtype=np.uint32))
-    phases = jnp.asarray([phase for phase in range(8) for _seed in range(50)], dtype=jnp.int32)
-    return np.asarray(_wrap_runner(chem)(cells, keys, phases))
+_ALL_PHASES = tuple(range(8))
+_ALL_SEEDS = tuple(range(50))
 
 
-def _assert_wrap_pair_stays(chem, cells, first_coord, first_id, second_coord, second_id) -> None:
-    """Assert both materials stay put at seeds 0..2 of every phase (the old probe lanes)."""
-    batch = _wrap_batch(chem, cells).reshape(8, 50, 8, 8, 8)[:, :3]
+def _wrap_batch(chem, cells, phases=_ALL_PHASES, seeds=_ALL_SEEDS) -> np.ndarray:
+    """Return materials shaped (len(phases), len(seeds), 8, 8, 8); default is the full 400-lane sweep."""
+    keys = jnp.asarray(np.array([[0, seed] for _phase in phases for seed in seeds], dtype=np.uint32))
+    phase_arr = jnp.asarray([phase for phase in phases for _seed in seeds], dtype=jnp.int32)
+    return np.asarray(_wrap_runner(chem)(cells, keys, phase_arr)).reshape(len(phases), len(seeds), 8, 8, 8)
+
+
+def _assert_wrap_pair_stays(chem, cells, first_coord, first_id, second_coord, second_id, phases, seeds) -> None:
+    """Assert both materials stay put at every given (phase, seed) lane."""
+    batch = _wrap_batch(chem, cells, phases, seeds)
     assert np.all(batch[:, :, first_coord[0], first_coord[1], first_coord[2]] == first_id)
     assert np.all(batch[:, :, second_coord[0], second_coord[1], second_coord[2]] == second_id)
 
 
-def _assert_no_face_wrap(chem, cells, material_id, axis) -> None:
-    """Assert no lane puts the material on the zero face (400 lanes, all phases)."""
-    batch = _wrap_batch(chem, cells)
-    face = batch[:, 0] if axis == "x" else batch[:, :, :, 0]
+def _assert_no_face_wrap(chem, cells, material_id, axis, phases, seeds) -> None:
+    """Assert no given lane puts the material on the zero face of `axis`."""
+    batch = _wrap_batch(chem, cells, phases, seeds)
+    face = batch[:, :, 0] if axis == "x" else batch[:, :, :, :, 0]
     assert not np.any(face == material_id)
 
 
-def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
-    """No move crosses a wrap edge (0 <-> 7) on a shell-less 8-cube.
-
-    Across all phases 0..7: sand at y=0 stays at y=0 (never wraps
-    to y=7), steam at y=7 and water at y=0 never swap across the
-    y wrap, and water at x=7 (steam at z=7) never reaches the
-    x=0 (z=0) face. Jitted once over one 400-lane batch (round 3
-    S1: shell-less grid, so a local vmap jit, not the canonical
-    shell grid); phases, seeds, and asserts stay.
-    """
+def _check_no_wrap(chem: Chemistry, y_lanes, x_lanes, water_z_lanes, steam_z_lanes) -> None:
+    """Assert no move crosses a wrap edge on a shell-less 8-cube at the given lanes."""
     sand_id = _name_id(chem, "sand")
     air_id = _name_id(chem, "air")
     steam_id = _name_id(chem, "steam")
     water_id = _name_id(chem, "water")
     cells = _shell_less8(chem, {(1, 0, 1): "sand"})
-    _assert_wrap_pair_stays(chem, cells, (1, 0, 1), sand_id, (1, 7, 1), air_id)
+    _assert_wrap_pair_stays(chem, cells, (1, 0, 1), sand_id, (1, 7, 1), air_id, *y_lanes)
     cells = _shell_less8(chem, _toroidal_placements8())
-    _assert_wrap_pair_stays(chem, cells, (1, 7, 1), steam_id, (1, 0, 1), water_id)
-    _assert_no_face_wrap(chem, _shell_less8(chem, {(7, 1, 1): "water"}), water_id, "x")
-    _assert_no_face_wrap(chem, _shell_less8(chem, {(1, 1, 7): "water"}), water_id, "z")
-    _assert_no_face_wrap(chem, _shell_less8(chem, {(1, 1, 7): "steam"}), steam_id, "z")
+    _assert_wrap_pair_stays(chem, cells, (1, 7, 1), steam_id, (1, 0, 1), water_id, *y_lanes)
+    _assert_no_face_wrap(chem, _shell_less8(chem, {(7, 1, 1): "water"}), water_id, "x", *x_lanes)
+    z_rocks = {(0, 1, 7): "rock", (2, 1, 7): "rock"}
+    _assert_no_face_wrap(chem, _shell_less8(chem, {**z_rocks, (1, 1, 7): "water"}), water_id, "z", *water_z_lanes)
+    _assert_no_face_wrap(chem, _shell_less8(chem, {**z_rocks, (1, 1, 7): "steam"}), steam_id, "z", *steam_z_lanes)
+
+
+def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
+    """No move crosses a wrap edge (0 <-> 7) on a shell-less 8-cube, at discriminating lanes only.
+
+    Round 3 row: 56.3 s cold / 60.8 s warm with 0.1 s warm compile,
+    i.e. pure execution of the 400-lane vmap at -O0. A wrap pair on
+    an axis exists only at phases whose offset bit for that axis is
+    set (`block_valid_axes` gates the last block exactly then), so
+    lanes at other phases cannot bite. Lane choice per edge:
+
+    - y edges (sand fall, steam/water swap): phases (2, 7) have
+      oy=1; the vertical rule is seed-independent (density order
+      only; the mirror preserves dy), so seeds (0, 1) bite at every
+      lane. Phase 7 also covers all-offset rolls.
+    - water x=7 -> x=0: phase 3 (ox=1, oy=1). oy=1 keeps water the
+      lower vertical corner, so no vertical fall marks it moved
+      before the sideways try. Sideways needs the spread draw
+      (< 0.63 chance); seeds 0..7 make a no-bite lane set a
+      0.37**8 event.
+    - water z=7 -> z=0: phase 6 (oz=1, oy=1), same reasoning, plus
+      rock at (0, 1, 7) and (2, 1, 7). Sideways tries x swaps before
+      z swaps with one shared draw per corner, so an x swap into air
+      would mark the cell moved and pre-empt the z try; the solid
+      rock neighbours block the x swaps, leaving the z swap as the
+      first viable try. Only the water end can source it (a liquid
+      into lighter air), so it fires with the spread chance, about
+      63% per seed; seeds 0..7 make a no-bite set 0.37**8 (0.04%).
+    - steam z=7 -> z=0: phase 4 (oz=1, oy=0), with the same rock
+      neighbours. oy=0 keeps steam the upper corner over denser
+      air, so no vertical rise pre-empts the sideways try; either
+      gas end's draw (< 0.63) can fire the gas-gas swap, so about
+      86% per seed (1 - 0.37**2). Seeds 0..3 make a no-bite set
+      0.37**8 again (0.04%, two draws per seed).
+
+    The full 400-lane sweep (all phases, seeds 0..49, original
+    asserts) stays in the slow sibling.
+    """
+    y_lanes = ((2, 7), (0, 1))
+    _check_no_wrap(chem, y_lanes, ((3,), tuple(range(8))), ((6,), tuple(range(8))), ((4,), (0, 1, 2, 3)))
+
+
+@pytest.mark.slow
+def test_move_no_toroidal_wrap_without_shell_full_sweep(chem: Chemistry) -> None:
+    """The original 400-lane sweep: all phases 0..7 by seeds 0..49, same asserts (round 3: 56.3 s cold).
+
+    Fast sibling: test_move_no_toroidal_wrap_without_shell (default,
+    discriminating lanes only; see its docstring for the selection).
+    """
+    full = (_ALL_PHASES, _ALL_SEEDS)
+    _check_no_wrap(chem, full, full, full, full)
