@@ -8,6 +8,10 @@ top row only through real support (side walls and powder included),
 must handle bit 31 at `Y = 32` without overflow, must fall back to
 the reference at `Y = 34`, and must trace without any scan or while
 primitive at `Y <= 32`.
+
+Execution tests are marked `uncompiled` (mail 346): the matter conftest
+runs them under `jax.disable_jit()` on tiny grids, so they trigger no
+compile. The jaxpr test uses `jax.make_jaxpr` only.
 """
 
 from pathlib import Path
@@ -99,26 +103,25 @@ def _mat(cells: Cells, chem: Chemistry, coord) -> str:
 
 
 def _run_both(chem: Chemistry, cells: Cells, passes: int, label: str) -> Cells:
-    """Run `passes` new and reference passes, asserting equality after each, and return the new cells."""
+    """Run `passes` new and reference passes uncompiled, asserting equality after each."""
     reference = _reference()
-    new_fn = jax.jit(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))
-    ref_fn = jax.jit(lambda c: reference(c, chem, jax.random.PRNGKey(0), 0))
+    key = jax.random.PRNGKey(0)
     new_cells, ref_cells = cells, cells
     for step in range(passes):
-        new_cells = new_fn(new_cells)
-        ref_cells = ref_fn(ref_cells)
+        new_cells = support_pass(new_cells, chem, key, 0)
+        ref_cells = reference(ref_cells, chem, key, 0)
         _assert_cells_bit_exact(new_cells, ref_cells, f"{label} pass {step + 1}")
     return new_cells
 
 
+@pytest.mark.uncompiled
 def test_bitpacked_matches_reference_random_grids_all_spans(chem: Chemistry) -> None:
     """Random all-material grids at Y in (8, 16, 24, 32) match the reference for 3 passes each."""
     reference = _reference()
     assert {0, 1, 2, 3, 100} <= {int(v) for v in np.asarray(chem.span)}, "catalog spans changed; update this test"
+    key = jax.random.PRNGKey(0)
     for size_y in (8, 16, 24, 32):
-        shape = (12, size_y, 12)
-        new_fn = jax.jit(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))
-        ref_fn = jax.jit(lambda c: reference(c, chem, jax.random.PRNGKey(0), 0))
+        shape = (8, size_y, 8)
         for seed in range(10):
             rng = np.random.default_rng(1000 * size_y + seed)
             new_cells = _random_cells(chem, shape, rng)
@@ -126,11 +129,12 @@ def test_bitpacked_matches_reference_random_grids_all_spans(chem: Chemistry) -> 
             # Every catalog material occurs at least once in the starting grid.
             assert {int(v) for v in np.asarray(new_cells.material).ravel()} == set(range(len(chem.names)))
             for step in range(3):
-                new_cells = new_fn(new_cells)
-                ref_cells = ref_fn(ref_cells)
+                new_cells = support_pass(new_cells, chem, key, 0)
+                ref_cells = reference(ref_cells, chem, key, 0)
                 _assert_cells_bit_exact(new_cells, ref_cells, f"Y={size_y} seed={seed} pass={step + 1}")
 
 
+@pytest.mark.uncompiled
 def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistry) -> None:
     """Top row, side walls, powder grounding, bit 31 at Y=32, and the Y=34 fallback."""
     _reference()
@@ -140,12 +144,12 @@ def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistr
     # cells never break whatever their support. Bit-exactness with the
     # reference is the contract here (276 invariant 1); the bitpacked
     # shell mask must likewise keep border columns grounded.
-    cells = _run_both(chem, _cells_with(chem, (12, 16, 12), {(5, 15, 5): "glass"}), 1, "top glass")
+    cells = _run_both(chem, _cells_with(chem, (10, 16, 10), {(5, 15, 5): "glass"}), 1, "top glass")
     assert _mat(cells, chem, (5, 15, 5)) == "glass"
     placements = {(3, y, 4): "wood" for y in range(1, 16)}
     for x in (4, 5, 6, 7):
         placements[(x, 15, 4)] = "wood"
-    cells = _run_both(chem, _cells_with(chem, (12, 16, 12), placements), 1, "top cantilever")
+    cells = _run_both(chem, _cells_with(chem, (10, 16, 10), placements), 1, "top cantilever")
     for x in (4, 5, 6, 7):
         assert _mat(cells, chem, (x, 15, 4)) == "wood", x
 
@@ -158,7 +162,7 @@ def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistr
     placements[(1, 15, 5)] = "glass"
     placements[(5, 15, 1)] = "glass"
     placements[(3, 15, 5)] = "glass"
-    cells = _run_both(chem, _cells_with(chem, (12, 16, 12), placements), 1, "side walls")
+    cells = _run_both(chem, _cells_with(chem, (10, 16, 10), placements), 1, "side walls")
     assert _mat(cells, chem, (1, 15, 5)) == "glass"
     assert _mat(cells, chem, (5, 15, 1)) == "glass"
     assert _mat(cells, chem, (3, 15, 5)) == "glass"
@@ -167,7 +171,7 @@ def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistr
     # holds, while glass beside the powder, hanging below it, or above a
     # one-cell air gap breaks to sand.
     placements = {(5, 3, 5): "clay", (5, 2, 5): "glass", (5, 4, 5): "glass", (5, 6, 5): "glass", (6, 3, 5): "glass"}
-    cells = _run_both(chem, _cells_with(chem, (12, 16, 12), placements), 1, "powder grounding")
+    cells = _run_both(chem, _cells_with(chem, (10, 16, 10), placements), 1, "powder grounding")
     assert _mat(cells, chem, (5, 4, 5)) == "glass"
     assert _mat(cells, chem, (5, 2, 5)) == "sand"
     assert _mat(cells, chem, (5, 6, 5)) == "sand"
@@ -181,14 +185,14 @@ def test_bitpacked_edge_cases_sky_ungrounded_y32_and_fallback_y34(chem: Chemistr
     for x in (4, 5, 6, 7):
         placements[(x, 31, 4)] = "wood"
     placements[(8, 31, 8)] = "glass"
-    cells = _run_both(chem, _cells_with(chem, (12, 32, 12), placements), 1, "Y=32 bit 31")
+    cells = _run_both(chem, _cells_with(chem, (10, 32, 10), placements), 1, "Y=32 bit 31")
     for x in (4, 5, 6, 7):
         assert _mat(cells, chem, (x, 31, 4)) == "wood", x
     assert _mat(cells, chem, (8, 31, 8)) == "glass"
 
     # Y=34 falls back to the reference implementation and matches it.
     rng = np.random.default_rng(7)
-    cells = _random_cells(chem, (12, 34, 12), rng)
+    cells = _random_cells(chem, (10, 34, 10), rng)
     _run_both(chem, cells, 2, "Y=34 fallback")
 
 

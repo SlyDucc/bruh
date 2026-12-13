@@ -252,3 +252,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   The updated files include `README.md` and `AGENTS.md`.
   The updated guides and references cover the tutorial, the explanations, the HTTP APIs, configuration, and the glossary.
 - Regenerated the CLI reference and the package map.
+- Regenerated the CLI reference and the package map after merging main into the step-speed branch (PR 86).
