@@ -177,10 +177,7 @@ def test_matter_without_retina_uses_raw_spatial_inputs() -> None:
 
 
 def test_matter_compile_fori_loop_under_3_seconds() -> None:
-    """Full-defaults compile-time guard (mail 344): slow tier.
-
-    Fast sibling `test_matter_plasticity_reward_updates_w_and_ret_w` covers the same apply path by default.
-    """
+    """Full-defaults compile-time guard (mail 344) in the default suite, under 3 s."""
     brain = GrowingBrain(matter_brain_config())  # full defaults: hidden 64, hormones 4
     obs = _obs(3)
     carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))

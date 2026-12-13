@@ -53,10 +53,10 @@ def _pillar(x: int, z: int, name: str, top: int = 3) -> dict:
 
 
 def test_vertical_wood_pillar_holds(chem: Chemistry) -> None:
-    """A wood pillar standing on the floor is fully supported."""
-    cells = _support(_cells(chem, _pillar(3, 4, "wood")), chem)
+    """A wood pillar at `(3, y, 3)` holds via the interior floor alone (6 by 6 by 6 grid, mail 372)."""
+    cells = _support(_cells(chem, _pillar(3, 3, "wood"), size=(6, 6, 6)), chem)
     for y in (1, 2, 3):
-        assert _mat(cells, chem, (3, y, 4)) == "wood"
+        assert _mat(cells, chem, (3, y, 3)) == "wood"
 
 
 def test_wood_cantilever_holds_three_breaks_at_fourth(chem: Chemistry) -> None:
@@ -252,13 +252,8 @@ def test_unsupported_solid_breaks_at_span(chem: Chemistry) -> None:
 def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
     """A PC-off body beside a falling slab never changes the descent.
 
-    The body runs a GrowingBrain genome with predictive coding
-    ablated off (`pc_off`) and is rotated through all four facings.
-    support_pass is Layer 3 and never reads bodies or brains, so the
-    slab must descend exactly 1 cell per physics tick for every
-    facing. Pass rates are disabled here (one support run per tick)
-    because the shipped support rate is chosen by the mail 245
-    ladder; this pins descent per support run, invariant to facing (slow, mail 344).
+    The body runs a `pc_off` GrowingBrain genome rotated through all four facings; `support_pass` never reads
+    bodies, so the slab descends exactly 1 cell per tick for every facing. Pass rates disabled (slow, mail 344).
     """
     placements = {(x, y, 5): "rock" for x in range(3, 9) for y in (6, 7)}
     cells = _cells(chem, placements)
@@ -369,8 +364,8 @@ def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry) -> None:
     `x=2..5`) with the rock on top at `(5, 5, 5)`. Powder under
     the rock grounds it, so it holds until the move pass slides
     the sand off the ledge edge; then each support run drops the
-    rock one cell after the sand. After 12 scheduled ticks
-    (`DEFAULT_PASS_RATES`) the rock rests on the ledge top at
+    rock one cell after the sand. After 8 scheduled ticks
+    (`DEFAULT_PASS_RATES`, shrunk from 12, mail 369) the rock rests on the ledge top at
     `(5, 3, 5)`, directly below its start, with both sand cells
     gone from the column.
     """
@@ -380,7 +375,7 @@ def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry) -> None:
     placements[(5, 5, 5)] = "rock"
     cells = _cells(chem, placements, size=(8, 8, 8))
     assert _mat(cells, chem, (5, 5, 5)) == "rock"
-    rolled = run_ticks(cells, chem, jax.random.PRNGKey(7), 0, 12, rates=DEFAULT_PASS_RATES)  # eager (346)
+    rolled = run_ticks(cells, chem, jax.random.PRNGKey(7), 0, 8, rates=DEFAULT_PASS_RATES)  # eager (346)
     assert _mat(rolled, chem, (5, 3, 5)) == "rock"
     assert _mat(rolled, chem, (5, 4, 5)) == "air" and _mat(rolled, chem, (5, 5, 5)) == "air"
     assert len(_coords_of(rolled, chem, "sand")) == 2
@@ -390,12 +385,8 @@ def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry) -> None:
 def test_rock_sinks_in_water_while_ice_floats(chem: Chemistry) -> None:
     """Rock (2700) sinks through water (1000); ice (917) floats on it.
 
-    The rock starts just above a five-cell water column and
-    displaces one water cell above itself per support run until
-    it rests on the floor shell. The ice starts in air above a
-    three-cell water column, falls through the air, and stops on
-    top of the water because water is denser than ice. Material
-    counts stay exact throughout.
+    The rock displaces one water cell per support run until it rests on the floor shell; the ice falls through
+    air and stops on top of its water column. Material counts stay exact throughout.
     """
     placements = {(5, y, 5): "water" for y in range(1, 6)}
     placements[(5, 6, 5)] = "rock"
@@ -477,19 +468,29 @@ def test_support_fall_conserves_material_and_payload_multisets_and_matches_jit(c
         np.testing.assert_array_equal(np.asarray(getattr(jitted, field)), np.asarray(getattr(eager, field)))
 
 
+def test_step_world_lone_rock_lands_and_nudges(chem: Chemistry) -> None:
+    """One `step_world` on a 6-cube: physics drops the rock, then burial nudges the body up unharmed."""
+    brain = GrowingBrain(matter_brain_config())
+    carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
+    genomes = batched_params(pc_off(brain.init(jax.random.PRNGKey(1), carry, None)), 1)
+    cfg = WorldConfig(grid=Config(6, 6, 6), max_agents=1, physics_ticks=1, use_pass_rates=False)
+    cells = _cells(chem, {(2, 2, 2): "rock"}, size=(6, 6, 6))
+    state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[2, 1, 2]]), cells=cells)
+    health_before = float(np.asarray(state.bodies.health)[0])
+    state, _metrics = step_world(state, genomes, chem, brain, cfg)
+    assert _coords_of(state.cells, chem, "rock") == {(2, 1, 2)}
+    assert np.asarray(state.bodies.pos).tolist() == [[2, 2, 2]]
+    assert float(np.asarray(state.bodies.health)[0]) == health_before
+
+
+@pytest.mark.slow
 def test_falling_rock_landing_on_body_nudges_or_crushes(chem: Chemistry) -> None:
     """Via `step_world`: a lone landed rock nudges up; a cube crushes.
 
-    `support_pass` is layer 3 and never reads bodies; `step_world`
-    runs `resolve_burial` after physics. A lone rock falling into
-    the body cell at `(5, 1, 5)` leaves air above, so the body
-    nudges up onto it at `y=2` with health unchanged. A falling
-    2x2x2 cube fills the cell above the body too, so the body
-    stays trapped and takes exactly `crush_damage` (15) once.
-    Pass rates are disabled (one support run per physics tick) so
-    the landing tick is pinned independent of the scheduled rate,
-    as in the PC-off test above. Assertions stop at the landing
-    step, before the brain walks the nudged body onward.
+    Slow (mail 369): eager `step_world` costs 21.1 s. The fast 6-cube sibling above pins the nudge case through
+    `step_world`, and `test_burial_nudge_and_crush` pins burial directly. `step_world` runs `resolve_burial` after
+    physics: the lone rock leaves air above, so the body nudges to `y=2` unharmed; the 2x2x2 cube fills that cell
+    too, so the body stays trapped and takes `crush_damage` (15) once. Pass rates off, so landing is per tick.
     """
     from evolutionary_neural_networks.brains.growing import GrowingBrain, pc_off
     from evolutionary_neural_networks.matter.bodies import BodyConfig
@@ -530,12 +531,9 @@ def test_falling_rock_landing_on_body_nudges_or_crushes(chem: Chemistry) -> None
 def test_building_and_stepup_placed_bricks_stay_supported(chem: Chemistry) -> None:
     """Scenario bricks stay brick under `support_pass`: step-up floor and breach.
 
-    Every brick the `build_step_up_cells` and `build_building_cells`
-    builders place keeps its exact coordinates through repeated
-    support runs. A brick placed on the step-up apron floor (`y=3`
-    over soil) and a brick placed in the building breach (`y=3`
-    over the rock sill, flanked by the east wall) likewise stay
-    intact, so placed-brick scenarios neither break nor fall.
+    Bricks from both builders keep their coordinates through repeated support runs, as do bricks placed on the
+    step-up apron (`y=3` over soil) and in the building breach (`y=3` over rock). Grids (mail 369): step-up builder
+    minimum 12 by 10 by 12; building builder minimum 14 by 8 by 14.
     """
     from evolutionary_neural_networks.scenarios.building import build_building_cells
     from evolutionary_neural_networks.scenarios.step_up import build_step_up_cells
@@ -554,7 +552,7 @@ def test_building_and_stepup_placed_bricks_stay_supported(chem: Chemistry) -> No
     assert _mat(placed, chem, (apron_x, 3, apron_z)) == "brick"
     assert len(_coords_of(placed, chem, "brick")) == len(bricks_before) + 1
 
-    cells, _spawn, meta = build_building_cells(Config(16, 10, 16), chem, 42, side=0)
+    cells, _spawn, meta = build_building_cells(Config(14, 8, 14), chem, 42, side=0)
     bricks_before = _coords_of(cells, chem, "brick")
     assert bricks_before
     supported = _support(_support(cells, chem), chem)

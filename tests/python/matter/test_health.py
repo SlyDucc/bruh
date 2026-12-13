@@ -3,8 +3,8 @@
 Tests 1, 3, and 4 run eagerly on tiny 6 by 6 by 6 grids and stay fast.
 Test 2 carries the `slow` marker because the first move pass on a
 6 by 6 by 6 grid takes about 4 seconds to compile on this CPU host.
-Test 5 runs `measure_health` and `measure_recovery` eagerly
-uncompiled (mail 346). Slow tests run only with
+Test 5 jits each vmapped `measure_health` and `measure_recovery`
+body once over two shared scenes (mail 369). Slow tests run only with
 `--runslow`. Tests may name materials to look ids up. The module under
 test names none: every mask comes from catalog fields alone.
 """
@@ -226,13 +226,17 @@ def test_cycle_detectors_water_fire_plant(chem: Chemistry) -> None:
     assert bool(np.asarray(cycles_complete(counts)["plant"]))
 
 
+@pytest.mark.compiled
 def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
-    """Eager vmapped health and recovery rollouts keep shapes and edible counts.
+    """Vmapped health and recovery rollouts keep shapes and edible counts.
 
-    The experiments run `jit(vmap(measure_health/recovery))`, so an
-    eager `jax.vmap` over the two scenes pins the batched shapes
-    (mail 353): per-window (2, 2), counts (2, len(names)), and
-    edible_start [1, 2]. Runs uncompiled under mail 346.
+    The experiments run `jit(vmap(measure_health/recovery))`, so
+    this test jits each vmap body once over the two shared scenes:
+    the batched shapes pinned by mail 353 stay asserted verbatim
+    (per-window (2, 2), counts (2, len(names)), edible_start
+    [1, 2]), but no eager `disable_jit` op storm runs (21.3 s and
+    584 compiles on main 5bebc5a, mail 369). The scan bodies unroll
+    one tick, so tick counts do not multiply compiles.
     """
     scenes = (
         _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"}),
@@ -241,7 +245,8 @@ def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     fields = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
     batched = Cells(*[jnp.stack([getattr(scene, field) for scene in scenes]) for field in fields])
     keys = jnp.stack([jax.random.fold_in(jax.random.PRNGKey(3), index) for index in range(2)])
-    health = jax.vmap(lambda c, k: measure_health(c, chem, k, 2, 4, rates=None), in_axes=(0, 0))(batched, keys)
+    health_fn = jax.jit(jax.vmap(lambda c, k: measure_health(c, chem, k, 2, 4, rates=None), in_axes=(0, 0)))
+    health = health_fn(batched, keys)
     assert np.asarray(health.activity_per_window).shape == (2, 2)
     assert np.asarray(health.edible_per_window).shape == (2, 2)
     assert np.asarray(health.final_counts).shape == (2, len(chem.names))
@@ -249,7 +254,8 @@ def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     assert np.asarray(health.cycles.evap).shape == (2,)
     activity = np.asarray(health.activity_per_window)
     assert bool(np.all(np.isfinite(activity))) and bool(np.all(activity >= 0.0)) and bool(np.all(activity <= 1.0))
-    recovery = jax.vmap(lambda c, k: measure_recovery(c, chem, k, 2, 4, rates=None), in_axes=(0, 0))(batched, keys)
+    recovery_fn = jax.jit(jax.vmap(lambda c, k: measure_recovery(c, chem, k, 2, 4, rates=None), in_axes=(0, 0)))
+    recovery = recovery_fn(batched, keys)
     np.testing.assert_array_equal(np.asarray(recovery.edible_start), np.asarray([1, 2], dtype=np.int32))
     np.testing.assert_array_equal(np.asarray(recovery.edible_after_delete), np.asarray([0, 0], dtype=np.int32))
     assert np.asarray(recovery.edible_per_window).shape == (2, 2)
