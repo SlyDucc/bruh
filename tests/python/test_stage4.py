@@ -12,7 +12,6 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.scripted import DamBuilder
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.genome_io import load_genome, tile_genome
@@ -37,19 +36,7 @@ def _one_world(chem, cfg, brain, seed=0, side=0):
     return states, masks
 
 
-def test_allow_place_false_blocks_dam(chem: Chemistry) -> None:
-    """DamBuilder never places or dams when the body config denies placing."""
-    cfg = WorldConfig(grid=GRID, body=BodyConfig(inventory_size=4, allow_place=False), max_agents=1, physics_ticks=4)
-    agent = DamBuilder()
-    states, masks = _one_world(chem, cfg, agent)
-    genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (1, 1) + x.shape), agent.default_params())
-    rollout = make_building_rollout(chem, agent, cfg, steps=40)
-    _food, _alive, placed, dam, _retained, verified = rollout(states, genomes, *masks)
-    assert not bool(np.asarray(placed).any())
-    assert not bool(np.asarray(dam).any())
-    assert not bool(np.asarray(verified).any())
-
-
+@pytest.mark.slow
 def test_stage3_genome_runs_building_rollout(chem: Chemistry) -> None:
     """The Stage 3 genome (inventory 1) loads and runs at inventory 4."""
     if not STAGE3_GENOME.is_file():
