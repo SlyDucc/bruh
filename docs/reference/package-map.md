@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 164 files in 11 folders.
+This file lists 168 files in 11 folders.
 
 ## Summary
 
@@ -26,7 +26,7 @@ This file lists 164 files in 11 folders.
 | `scripts` | 9 |
 | `src/evolutionary_neural_networks` | 1 |
 | `src/evolutionary_neural_networks/brains` | 6 |
-| `src/evolutionary_neural_networks/matter` | 17 |
+| `src/evolutionary_neural_networks/matter` | 21 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/scenarios` | 12 |
 | `src/evolutionary_neural_networks/viewer` | 9 |
@@ -97,6 +97,10 @@ This file lists 164 files in 11 folders.
 | `health.py` | Pure health metrics and cycle detectors for the material world (ADR 0012, section 11). |
 | `render.py` | Viewer payload encoding for the material world (ADR 0012, layer 7). |
 | `sandbox.py` | Headless physics sandbox core: edits, ray picking, inspection, scenes. |
+| `sandbox_edits.py` | Headless sandbox edits: the single pure edit gate over painted cells. |
+| `sandbox_inspect.py` | Headless sandbox inspection: cell reports, vision masks, action decode. |
+| `sandbox_ray.py` | Headless sandbox ray picking: the exact 3D DDA voxel picker. |
+| `sandbox_scene.py` | Headless sandbox scenes: the bit-exact `.npz` save and load pair. |
 | `schema.py` | Catalog schema for the material world (ADR 0012, section 2). |
 | `schema_base.py` | Shared constants and field helpers for the catalog schema (ADR 0012). |
 | `schema_reactions.py` | Reaction and emit records for the material catalog (ADR 0012, section 2). |
