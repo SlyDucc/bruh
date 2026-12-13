@@ -21,7 +21,8 @@ SMOKE_GRID = Config(14, 8, 14)
 BRICK = (165 / 255, 80 / 255, 60 / 255)
 ROCK = (0.45, 0.45, 0.45)
 AIR = (170 / 255, 200 / 255, 235 / 255)
-TINY_GRID = Config(4, 4, 4)
+# Height 6 puts the y=3 scenario row in the interior, below the top shell.
+TINY_GRID = Config(4, 6, 4)
 
 
 @pytest.fixture(scope="module")
@@ -114,10 +115,12 @@ def test_build_building_cells_deterministic_and_min_grid(chem: Chemistry) -> Non
 
 
 def _tiny_dam_states(chem: Chemistry, brain: _NoopBrain):
-    """Return plugged/open 4-cube worlds plus breach and garden masks.
+    """Return plugged/open tiny worlds plus breach and garden masks.
 
-    The breach cell (2, 3, 2) sits on rock at (2, 2, 2) inside the
-    shell, so a brick plug stays put for the one rollout step.
+    The grid is 4 by 6 by 4, so the breach cell (2, 3, 2) is an
+    interior cell (the top shell is y = 5), not a shell cell. It
+    sits on rock at (2, 2, 2), so a brick plug is supported for
+    the one rollout step.
     """
     cfg = WorldConfig(grid=TINY_GRID, max_agents=1, physics_ticks=1)
     breach_mask = np.zeros((4, 4), dtype=bool)

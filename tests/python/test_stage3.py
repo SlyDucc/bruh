@@ -24,7 +24,8 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(12, 8, 12)
-TINY_GRID = Config(4, 4, 4)
+# Height 6 puts the y=3 scenario row in the interior, below the top shell.
+TINY_GRID = Config(4, 6, 4)
 
 
 @pytest.fixture(scope="module")
@@ -97,11 +98,13 @@ def test_build_stage3_cells_all_sides_sealed_and_deterministic(chem: Chemistry) 
 
 
 def _tiny_flag_states(chem: Chemistry, brain: _NoopBrain):
-    """Return dug/intact 4-cube worlds plus batched berm and terrace masks.
+    """Return dug/intact tiny worlds plus batched berm and terrace masks.
 
-    The berm cell (2, 3, 2) sits on rock at (2, 2, 2); the flooded
-    terrace cell (1, 3, 1) sits on rock at (1, 2, 1), both inside the
-    shell, so neither cell moves during the two rollout steps.
+    The grid is 4 by 6 by 4, so the berm cell (2, 3, 2) and the
+    terrace cell (1, 3, 1) are interior cells (the top shell is
+    y = 5), not shell cells. Each sits on rock below, at (2, 2, 2)
+    and (1, 2, 1), so both are supported for the first rollout
+    step, which latches the flags.
     """
     cfg = WorldConfig(grid=TINY_GRID, max_agents=1, physics_ticks=1)
     berm_mask = np.zeros((4, 4), dtype=bool)
@@ -129,8 +132,9 @@ def _tiny_flag_states(chem: Chemistry, brain: _NoopBrain):
 def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
     """Synthetic dug/flooded cells set the flags; intact cells keep them false.
 
-    The false case replaces the deleted noop-rollout test (the
-    all-sides layout test covers orientation). One jitted 2-step
+    The intact layout keeps every flag false here; the real-layout
+    noop rollout false case is restored as
+    test_rollout_noop_agent_all_flags_false. One jitted 2-step
     rollout on a shared tiny grid checks the production flag wiring
     on a dug world and an intact second batch entry; the eager
     12-grid rollout cost 528 compiles.
@@ -171,6 +175,27 @@ def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
     assert float(np.asarray(out[0])[1, 0]) == 0.0
     for flags in out[2:]:
         assert not bool(np.asarray(flags)[1])
+
+
+def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
+    """One intact real-layout world verifies nothing under a noop brain.
+
+    Restored trimmed from the deleted all-sides noop rollout: a
+    single side-0 world on the real 12 by 8 by 12 layout, six
+    steps, every rollout flag still false.
+    """
+    cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
+    brain = _NoopBrain()
+    cells, spawn, meta = build_stage3_cells(GRID, chem, seed=30000, side=0)
+    state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+    states = jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), state)
+    berm_mask = jnp.broadcast_to(jnp.asarray(meta["berm_mask"]), (1,) + meta["berm_mask"].shape)
+    terrace = jnp.broadcast_to(jnp.asarray(meta["terrace_mask"]), (1,) + meta["terrace_mask"].shape)
+    rollout = make_stage3_rollout(chem, brain, cfg, steps=6)
+    out = rollout(states, jnp.zeros((1, 1)), berm_mask, terrace)
+    assert float(np.asarray(out[0]).max()) == 0.0
+    for flags in out[2:]:
+        assert not bool(np.asarray(flags).any())
 
 
 @pytest.mark.slow
