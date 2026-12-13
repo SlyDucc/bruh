@@ -14,10 +14,14 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted_comm import ScriptedScout
 from evolutionary_neural_networks.matter.senses import sense_all
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.comm import (
+    build_comm_cells,
     comm_chem,
+    food_side_draw,
     make_comm_rollout,
 )
+from evolutionary_neural_networks.scenarios.genome_io import tile_genome
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID_MIN = Config(14, 8, 14)
@@ -51,6 +55,26 @@ class _StubBrain:
 
     def apply(self, params, carry, obs):
         return BrainAction(logits=jnp.zeros((13,), jnp.float32)), carry
+
+
+class _CounterListener:
+    """Noop listener whose carry counts applies (`carry["n"] + 1` per step).
+
+    One-field carry for the single-compile listener-carry test in
+    `test_comm_rollout.py`: after `trials=2, steps_per_trial=2` the
+    final count is 4 only if the rollout keeps the listener carry
+    across trials (a per-trial reset would leave 2). Logits are
+    zeros of width 14, matching the scout's channel count.
+    """
+
+    def initialize_carry(self, key, obs=None):
+        return {"n": jnp.zeros((), jnp.int32)}
+
+    def default_params(self) -> dict:
+        return {}
+
+    def apply(self, params, carry, obs):
+        return BrainAction(logits=jnp.zeros((14,), jnp.float32)), {"n": carry["n"] + 1}
 
 
 def _logits(specs, width):
@@ -99,8 +123,9 @@ _PASSABLE_JIT: dict = {}
 def _sense_jit(chem: Chemistry, cfg: BodyConfig):
     """Return a cached jitted `sense_all` for one (catalog, config) pair.
 
-    Slow-tier only (mail 346): fast tests call the raw pass under
-    `jax.disable_jit()` instead of paying a compile per shape.
+    Shared by the default comm tests and the slow tier (brief 372
+    section 3B): one cached compile per shape instead of an eager
+    primitive storm.
     """
     key = (id(chem), cfg)
     if key not in _SENSE_JIT:
@@ -111,7 +136,7 @@ def _sense_jit(chem: Chemistry, cfg: BodyConfig):
 def _apply_jit(chem: Chemistry, cfg: BodyConfig):
     """Return a cached jitted `apply_actions` for one (catalog, config) pair.
 
-    Slow-tier only (mail 346), like `_sense_jit`.
+    Shared by the default comm tests and the slow tier, like `_sense_jit`.
     """
     key = (id(chem), cfg)
     if key not in _APPLY_JIT:
@@ -122,7 +147,7 @@ def _apply_jit(chem: Chemistry, cfg: BodyConfig):
 def _passable_jit(chem: Chemistry):
     """Return a cached jitted `is_passable` for one catalog.
 
-    Slow-tier only (mail 346), like `_sense_jit`.
+    Shared by the slow tier, like `_sense_jit`.
     """
     if id(chem) not in _PASSABLE_JIT:
         _PASSABLE_JIT[id(chem)] = jax.jit(lambda material: is_passable(material, chem))
@@ -151,6 +176,93 @@ def _comm_rollout_jit(chem_c, brain_listener, wcfg, steps_per_trial: int, trials
             rng_keys=rng_keys,
         )
     return _ROLLOUT_JIT[key]
+
+
+_COUNTER_SETUPS: dict = {}
+
+
+def _counter_setup(chem_c, worlds: int):
+    """Build stacked comm states for the counter-listener rollout.
+
+    Same layout, facing, and keys as the `GrowingBrain` setup in
+    `test_comm_rollout.py`, but states are seeded with the
+    `_CounterListener` brain (its agent-1 carry is the rollout
+    listener carry) and listener genomes are unused zeros.
+    """
+    cache_key = (id(chem_c), worlds)
+    if cache_key in _COUNTER_SETUPS:
+        return _COUNTER_SETUPS[cache_key]
+    brain_listener = _CounterListener()
+    wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
+    states_list, west_list, east_list, food_list = [], [], [], []
+    for w in range(worlds):
+        cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=9200 + w, side=w % 4, food_side=w % 2)
+        state = init_world(wcfg, chem_c, brain_listener, jax.random.PRNGKey(9300 + w), spawn_pos=spawn, cells=cells)
+        state = state.replace(bodies=state.bodies.replace(facing=jnp.asarray(meta["init_facing"], dtype=jnp.int32)))
+        states_list.append(state)
+        west_list.append(np.asarray(meta["west_mask"]))
+        east_list.append(np.asarray(meta["east_mask"]))
+        food_list.append(int(meta["food_side"]))
+    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
+    setup = {
+        "brain_listener": brain_listener,
+        "wcfg": wcfg,
+        "states": states,
+        "scout_genomes": tile_genome(ScriptedScout().default_params(), worlds),
+        "listener_genomes": jnp.zeros((worlds, 1), jnp.float32),
+        "west": jnp.asarray(np.stack(west_list)),
+        "east": jnp.asarray(np.stack(east_list)),
+        "food0": jnp.asarray(food_list, dtype=jnp.int32),
+        "rng_keys": jax.random.split(jax.random.PRNGKey(12345), worlds),
+        "worlds": worlds,
+    }
+    _COUNTER_SETUPS[cache_key] = setup
+    return setup
+
+
+def _assert_rollout_outputs(out, worlds: int, steps_per_trial: int, trials: int) -> None:
+    """Pin all 9 rollout outputs: shapes, dtypes, and value bounds.
+
+    Restored from the pre-shrink food-side test (mail 353): group
+    food sums the per-trial food, per-trial food is never negative,
+    the scout signal mean is finite, alive steps stay within the
+    total step count, and a correct final choice implies some
+    chamber was entered.
+    """
+    assert len(out) == 9
+    group_food, alive, scout_sig, correct, chose_any, t_correct, t_food, food_seq, _carry = out
+    assert np.asarray(group_food).shape == (worlds,) and np.asarray(group_food).dtype == np.float32
+    assert np.asarray(alive).shape == (worlds, 2) and np.asarray(alive).dtype == np.float32
+    assert np.asarray(scout_sig).shape == (worlds, 2) and np.asarray(scout_sig).dtype == np.float32
+    assert np.asarray(correct).shape == (worlds,) and np.asarray(correct).dtype == np.bool_
+    assert np.asarray(chose_any).shape == (worlds,) and np.asarray(chose_any).dtype == np.bool_
+    assert np.asarray(t_correct).shape == (worlds, trials) and np.asarray(t_correct).dtype == np.bool_
+    assert np.asarray(t_food).shape == (worlds, trials) and np.asarray(t_food).dtype == np.float32
+    assert np.asarray(food_seq).shape == (worlds, trials) and np.asarray(food_seq).dtype == np.int32
+    np.testing.assert_allclose(np.asarray(group_food), np.asarray(t_food).sum(axis=1), atol=1e-3)
+    assert bool(np.all(np.asarray(t_food) >= 0.0))
+    assert bool(np.all(np.isfinite(np.asarray(scout_sig))))
+    total = steps_per_trial * trials
+    assert bool(np.all(np.asarray(alive) >= 0.0) and np.all(np.asarray(alive) <= total))
+    assert bool(np.all(~np.asarray(correct) | np.asarray(chose_any)))
+
+
+def _assert_food_seq(setup, out) -> None:
+    """Pin the 2-trial food sequence: trial 0 passed sides, trial 1 the draw."""
+    food_seq = np.asarray(out[7])
+    assert food_seq.shape == (setup["worlds"], 2) and food_seq.dtype == np.int32
+    np.testing.assert_array_equal(food_seq[:, 0], np.asarray(setup["food0"]))
+    keys = np.asarray(setup["rng_keys"])
+    for w in range(setup["worlds"]):
+        assert int(food_seq[w, 1]) == int(food_side_draw(jnp.asarray(keys[w]), 1))
+
+
+def _assert_rerun_equal(out, out_b) -> None:
+    """Pin a rerun: the first 8 outputs and every final-carry leaf match."""
+    for idx in range(8):
+        np.testing.assert_array_equal(np.asarray(out[idx]), np.asarray(out_b[idx]))
+    for leaf_a, leaf_b in zip(jax.tree.leaves(out[8]), jax.tree.leaves(out_b[8]), strict=True):
+        np.testing.assert_array_equal(np.asarray(leaf_a), np.asarray(leaf_b))
 
 
 def _matter_obs(scalar_len: int, seed: int) -> BrainObs:

@@ -55,22 +55,24 @@ import numpy as np
 import pytest
 from comm_helpers import (
     NEAR_AHEAD,
+    _apply_jit,
     _fresh_genome,
     _logits,
     _make_chem,
     _make_chem_c,
     _matter_obs,
     _mid,
+    _sense_jit,
     _StubBrain,
 )
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.actions import N_ACTIONS, apply_actions, n_actions_for
+from evolutionary_neural_networks.matter.actions import N_ACTIONS, n_actions_for
 from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.senses import SCALAR_INPUTS, scalar_inputs_for, sense_all
+from evolutionary_neural_networks.matter.senses import SCALAR_INPUTS, scalar_inputs_for
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.genome_io import upgrade_genome_io
 
@@ -83,13 +85,6 @@ def chem() -> Chemistry:
 @pytest.fixture(scope="module")
 def chem_c(chem: Chemistry) -> Chemistry:
     return _make_chem_c(chem)
-
-
-@pytest.fixture
-def uncompiled():
-    """Run the test with jit compilation disabled (mail 346)."""
-    with jax.disable_jit():
-        yield
 
 
 def _small_world(chem, cfg_body, placements, spawns, facing, size=8):
@@ -124,7 +119,7 @@ def _pair_world(chem, cfg_body, size=8):
     return _small_world(chem, cfg_body, placements, spawns, facing=[2, 0], size=size)[1:]
 
 
-def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry, uncompiled) -> None:
+def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry) -> None:
     """Legacy mode keeps 16/13, hand-computed scalars, sound, and costs.
 
     Expected scalars, the fruit-ahead RGB, sound cells, and step
@@ -146,7 +141,7 @@ def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry, uncompiled) -
     _wcfg, cells, bodies = _small_world(chem, cfg, placements, [(2, 2, 2), (5, 2, 5)], facing=[0, 1])
     assert bodies.signal.shape == (2, 1) and bodies.signal.dtype == jnp.float32
     assert bool(jnp.all(bodies.signal == 0.0))
-    spatial, scalar, aim = sense_all(cells, bodies, chem, cfg)
+    spatial, scalar, aim = _sense_jit(chem, cfg)(cells, bodies)
     assert spatial.shape == (2, 54, 10) and scalar.shape == (2, 16) and aim.shape == (2, 10)
     for row, facing in enumerate((0, 1)):
         want = np.zeros(16, dtype=np.float32)
@@ -160,7 +155,7 @@ def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry, uncompiled) -
     fruit_rgb = np.asarray(chem.color[fruit], dtype=np.float32) / 255.0
     np.testing.assert_allclose(np.asarray(spatial[0, NEAR_AHEAD, 0:3]), fruit_rgb, atol=1e-6)
     logits = _logits([{6: 1.0}, {6: 0.1}], width=13)
-    cells2, bodies2, expected = apply_actions(cells, bodies, logits, chem, cfg, jax.random.PRNGKey(1))
+    cells2, bodies2, expected = _apply_jit(chem, cfg)(cells, bodies, logits, jax.random.PRNGKey(1))
     assert float(cells2.sound[1, 1, 1]) == pytest.approx(cfg.signal_amp, abs=0.01)
     assert float(cells2.sound[2, 1, 2]) == 0.0
     assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost)
@@ -168,13 +163,13 @@ def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry, uncompiled) -
     assert bool(jnp.all(bodies2.signal == 0.0))
     np.testing.assert_allclose(np.asarray(bodies2.energy), 100.0 - np.asarray(expected), atol=1e-4)
     muted = BodyConfig(allow_signal=False)
-    cells3, bodies3, expected3 = apply_actions(cells, bodies, logits, chem, muted, jax.random.PRNGKey(1))
+    cells3, bodies3, expected3 = _apply_jit(chem, muted)(cells, bodies, logits, jax.random.PRNGKey(1))
     assert float(cells3.sound[1, 1, 1]) == 0.0
     assert float(expected3[0]) == pytest.approx(cfg.life_cost)
     assert float(bodies3.signal[0, 0]) == 0.0
 
 
-def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry, uncompiled) -> None:
+def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry) -> None:
     """A two-channel vocal is heard attenuated, directional, never by self.
 
     Footsteps write `cells.sound` but must not leak into the ear
@@ -187,19 +182,19 @@ def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry,
     cells, bodies = _pair_world(chem, cfg, size=6)
     assert bodies.signal.shape == (2, 2) and bool(jnp.all(bodies.signal == 0.0))
     move_only = _logits([{1: 0.9}, {}], width=14)
-    cells1, bodies1, _exp1 = apply_actions(cells, bodies, move_only, chem, cfg, jax.random.PRNGKey(2))
+    cells1, bodies1, _exp1 = _apply_jit(chem, cfg)(cells, bodies, move_only, jax.random.PRNGKey(2))
     assert float(cells1.sound.max()) > 0.2
     assert bool(jnp.all(bodies1.signal == 0.0))
-    _sp, scalar1, _aim1 = sense_all(cells1, bodies1, chem, cfg)
+    _sp, scalar1, _aim1 = _sense_jit(chem, cfg)(cells1, bodies1)
     assert scalar1.shape == (2, 20)
     np.testing.assert_allclose(np.asarray(scalar1[:, 16:20]), 0.0, atol=1e-6)
     vocal = _logits([{6: 0.9, 13: -0.5}, {}], width=14)
-    cells2, bodies2, expected2 = apply_actions(cells, bodies, vocal, chem, cfg, jax.random.PRNGKey(2))
+    cells2, bodies2, expected2 = _apply_jit(chem, cfg)(cells, bodies, vocal, jax.random.PRNGKey(2))
     np.testing.assert_allclose(np.asarray(bodies2.signal[0]), [0.9, -0.5], atol=1e-6)
     np.testing.assert_allclose(np.asarray(bodies2.signal[1]), [0.0, 0.0], atol=1e-6)
     assert float(expected2[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost * 1.4)
     assert float(cells2.sound[2, 1, 2]) == 0.0
-    _sp2, scalar2, _aim2 = sense_all(cells2, bodies2, chem, cfg)
+    _sp2, scalar2, _aim2 = _sense_jit(chem, cfg)(cells2, bodies2)
     att = 1.0 / (1.0 + float(np.sqrt(2.0)) / cfg.hearing_radius)
     want_heard = np.tanh(att * np.asarray([0.9, -0.5], dtype=np.float32))
     np.testing.assert_allclose(np.asarray(scalar2[1, 16:18]), want_heard, atol=2e-3)
@@ -210,40 +205,40 @@ def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry,
     np.testing.assert_allclose(np.asarray(scalar2[0, 16:20]), 0.0, atol=1e-6)
 
 
-def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry, uncompiled) -> None:
+def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry) -> None:
     """Mute stores and charges nothing; deaf stores but hears nothing.
 
     Also pins the 0.2 deadband per channel: fully sub-threshold
     vocals store zero and pay only the life cost, and a mixed vocal
     stores and charges only its above-threshold channel. Runs
-    uncompiled on the 8-cube pair world (mail 344 SHRINK, mail 346).
+    through the cached jitted passes on the 8-cube pair world (mail 344 SHRINK).
     """
     loud = _logits([{6: 0.9, 13: -0.5}, {}], width=14)
     mute_cfg = BodyConfig(signal_channels=2, allow_signal=False)
     cells, bodies = _pair_world(chem, mute_cfg)
-    cells_m, bodies_m, expected_m = apply_actions(cells, bodies, loud, chem, mute_cfg, jax.random.PRNGKey(3))
+    cells_m, bodies_m, expected_m = _apply_jit(chem, mute_cfg)(cells, bodies, loud, jax.random.PRNGKey(3))
     np.testing.assert_allclose(np.asarray(bodies_m.signal), 0.0, atol=1e-6)
     assert float(expected_m[0]) == pytest.approx(mute_cfg.life_cost)
     assert float(cells_m.sound.max()) == 0.0
-    _sp_m, scalar_m, _aim_m = sense_all(cells_m, bodies_m, chem, mute_cfg)
+    _sp_m, scalar_m, _aim_m = _sense_jit(chem, mute_cfg)(cells_m, bodies_m)
     np.testing.assert_allclose(np.asarray(scalar_m[:, 16:20]), 0.0, atol=1e-6)
     deaf_cfg = BodyConfig(signal_channels=2, allow_hear=False)
     cells_d, bodies_d = _pair_world(chem, deaf_cfg)
-    _cells_d2, bodies_d2, expected_d = apply_actions(cells_d, bodies_d, loud, chem, deaf_cfg, jax.random.PRNGKey(3))
+    _cells_d2, bodies_d2, expected_d = _apply_jit(chem, deaf_cfg)(cells_d, bodies_d, loud, jax.random.PRNGKey(3))
     np.testing.assert_allclose(np.asarray(bodies_d2.signal[0]), [0.9, -0.5], atol=1e-6)
     assert float(expected_d[0]) == pytest.approx(deaf_cfg.life_cost + deaf_cfg.signal_cost * 1.4)
-    _sp_d, scalar_d, _aim_d = sense_all(cells_d, bodies_d2, chem, deaf_cfg)
+    _sp_d, scalar_d, _aim_d = _sense_jit(chem, deaf_cfg)(cells_d, bodies_d2)
     np.testing.assert_allclose(np.asarray(scalar_d[:, 16:20]), 0.0, atol=1e-6)
     cfg = BodyConfig(signal_channels=2)
     cells_b, bodies_b = _pair_world(chem, cfg)
     quiet = _logits([{6: 0.19, 13: -0.19}, {}], width=14)
-    _cells_b2, bodies_b2, expected_b = apply_actions(cells_b, bodies_b, quiet, chem, cfg, jax.random.PRNGKey(3))
+    _cells_b2, bodies_b2, expected_b = _apply_jit(chem, cfg)(cells_b, bodies_b, quiet, jax.random.PRNGKey(3))
     np.testing.assert_allclose(np.asarray(bodies_b2.signal[0]), [0.0, 0.0], atol=1e-6)
     assert float(expected_b[0]) == pytest.approx(cfg.life_cost)
-    _sp_b, scalar_b, _aim_b = sense_all(cells_b, bodies_b2, chem, cfg)
+    _sp_b, scalar_b, _aim_b = _sense_jit(chem, cfg)(cells_b, bodies_b2)
     np.testing.assert_allclose(np.asarray(scalar_b[1, 16:20]), 0.0, atol=1e-6)
     mixed = _logits([{6: 0.9, 13: 0.1}, {}], width=14)
-    _cells_b3, bodies_b3, expected_b3 = apply_actions(cells_b, bodies_b, mixed, chem, cfg, jax.random.PRNGKey(3))
+    _cells_b3, bodies_b3, expected_b3 = _apply_jit(chem, cfg)(cells_b, bodies_b, mixed, jax.random.PRNGKey(3))
     np.testing.assert_allclose(np.asarray(bodies_b3.signal[0]), [0.9, 0.0], atol=1e-6)
     assert float(expected_b3[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost * 0.9)
 

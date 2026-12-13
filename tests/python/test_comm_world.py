@@ -21,10 +21,8 @@ from comm_helpers import (
     _StubBrain,
 )
 
-from evolutionary_neural_networks.matter.actions import apply_actions
 from evolutionary_neural_networks.matter.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.comm import (
     _rot_facing,
@@ -41,13 +39,6 @@ def chem() -> Chemistry:
 @pytest.fixture(scope="module")
 def chem_c(chem: Chemistry) -> Chemistry:
     return _make_chem_c(chem)
-
-
-@pytest.fixture
-def uncompiled():
-    """Run the test with jit compilation disabled (mail 346)."""
-    with jax.disable_jit():
-        yield
 
 
 def _comm_bodies(chem_c, cells, spawn, meta):
@@ -170,7 +161,7 @@ def _chem_pins(chem: Chemistry, chem_c: Chemistry):
     return fruit, glass
 
 
-def test_comm_builder_layout_all_rotations(chem_c: Chemistry, uncompiled) -> None:
+def test_comm_builder_layout_all_rotations(chem_c: Chemistry) -> None:
     """Builder layout holds in every rotation, with no rollout (mail 344).
 
     Fast sibling of the slow all-rotations test below: rotation
@@ -188,11 +179,11 @@ def test_comm_builder_layout_all_rotations(chem_c: Chemistry, uncompiled) -> Non
         _assert_rotation_matches_side0(chem_c, food_side)
 
 
-def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: Chemistry, uncompiled) -> None:
+def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: Chemistry) -> None:
     """Scout sees fruit through glass; listener sees none and cannot climb.
 
-    One rotation on the smallest grid, run uncompiled (mail 344
-    SHRINK, mail 346). Visibility is pinned relative to a raw
+    One rotation on the smallest grid through the cached jitted
+    passes (mail 344 SHRINK). Visibility is pinned relative to a raw
     fruit-to-air control: the scout sense must move toward fruit
     colour while the listener sense stays bit-identical, which
     holds for pooled far cells too. Glass digging is pinned by
@@ -215,8 +206,8 @@ def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: 
         _fruit_rgb(chem_c),
         0,
         0,
-        partial(sense_all, chem=chem_c, cfg=cfg2),
-        lambda c, b, lg, k: apply_actions(c, b, lg, chem_c, cfg2, k),
+        _sense_jit(chem_c, cfg2),
+        _apply_jit(chem_c, cfg2),
         partial(is_passable, chem=chem_c),
     )
 
@@ -226,7 +217,7 @@ def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c:
     """Slow tier: every rotation through the cached jitted passes (mail 344).
 
     Fast siblings: `test_comm_world_information_asymmetry_one_rotation`
-    (one rotation, uncompiled) and `test_comm_builder_layout_all_rotations`
+    (one rotation) and `test_comm_builder_layout_all_rotations`
     (all rotations, builder layout only).
     """
     fruit, glass = _chem_pins(chem, chem_c)
