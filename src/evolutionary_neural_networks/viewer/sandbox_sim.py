@@ -8,7 +8,7 @@ undo/redo stacks, a scene snapshot bookmark, pass toggles and rates,
 preset loads, agent spawn/remove, cell inspection, agent vision senses,
 and `.npz` scene export/import.
 
-Slice 1 (`matter.sandbox`) and slice 2 (`scenarios.sandbox_presets`) are
+Slice 1 (`matter.sandbox`) and slice 2 (`viewer.sandbox_presets`) are
 imported lazily inside methods, so this module imports and the CLI parse
 test passes before those slices merge. Construction starts paused with
 no brain work: brains are created lazily per agent slot on first spawn
@@ -169,7 +169,7 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
         self._loaded_genome = None
         self._loaded_cfg: dict | None = None
         if config.genome_path is not None:
-            from evolutionary_neural_networks.scenarios.genome_io import load_genome
+            from evolutionary_neural_networks.brains.genome_io import load_genome
 
             self._loaded_genome, self._loaded_cfg, _meta = load_genome(config.genome_path)
         self._grid = Config(config.size_x, config.size_y, config.size_z)
@@ -233,7 +233,7 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
     def _build_initial_scene(self) -> None:
         """Build the preset or empty initial scene and the sim thread handle (called from `__init__`)."""
         if self._config.preset is not None:
-            from evolutionary_neural_networks.scenarios.sandbox_presets import build_preset_scene
+            from evolutionary_neural_networks.viewer.sandbox_presets import build_preset_scene
 
             scene = build_preset_scene(
                 self._config.preset, self._grid, self._chem, seed=self._seed, max_agents=self._capacity
@@ -479,7 +479,7 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
             if not isinstance(raw, (list, tuple)) or len(raw) != 3:
                 raise ValueError("grid must be [X, Y, Z]")
             grid = Config(*[_check_int(v, 4, 2**31 - 1, "grid size") for v in raw])
-        from evolutionary_neural_networks.scenarios.sandbox_presets import build_preset_scene
+        from evolutionary_neural_networks.viewer.sandbox_presets import build_preset_scene
 
         scene = build_preset_scene(name, grid, self._chem, seed=seed, max_agents=self._capacity)
         self._apply_scene_locked(scene, preset=name)
@@ -655,7 +655,7 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin):
     def _reset_locked(self, seed: int):
         """Reset the world under the step lock and capture its host publish. Returns the capture."""
         if self._preset is not None:
-            from evolutionary_neural_networks.scenarios.sandbox_presets import build_preset_scene
+            from evolutionary_neural_networks.viewer.sandbox_presets import build_preset_scene
 
             grid = Config(*[int(s) for s in np.asarray(self._cells.material).shape])
             scene = build_preset_scene(self._preset, grid, self._chem, seed=seed, max_agents=self._capacity)

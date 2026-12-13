@@ -20,7 +20,7 @@ Pinned API (brief section 1 as amended by mail 218):
   bodies with attenuation `1 / (1 + d / R)` cut off beyond `2 * R`,
   multiplied by `allow_hear` (signal still stored when deaf).
 - `upgrade_genome_io(genome, old_cfg, new_cfg, key)` in
-  `scenarios/genome_io.py`, where both cfgs are `matter_brain_config`
+  `brains/genome_io.py`, where both cfgs are `matter_brain_config`
   dicts. It raises `ValueError` on shrink or `h_max` change.
 - `ScriptedScout(flip=False)` and `ScriptedListener()` in
   `matter/scripted_comm.py` (layer 7), duck-typed like `scripted.py`
@@ -68,6 +68,7 @@ from comm_helpers import (
     _StubBrain,
 )
 
+from evolutionary_neural_networks.brains.genome_io import upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.actions import N_ACTIONS, n_actions_for
@@ -76,7 +77,6 @@ from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.senses import SCALAR_INPUTS, scalar_inputs_for
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.genome_io import upgrade_genome_io
 
 
 @pytest.fixture(scope="module")

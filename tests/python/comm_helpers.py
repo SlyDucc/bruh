@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
 from evolutionary_neural_networks.matter.actions import apply_actions
@@ -21,7 +22,6 @@ from evolutionary_neural_networks.scenarios.comm import (
     food_side_draw,
     make_comm_rollout,
 )
-from evolutionary_neural_networks.scenarios.genome_io import tile_genome
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID_MIN = Config(14, 8, 14)

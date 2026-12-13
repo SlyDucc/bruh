@@ -13,6 +13,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -24,7 +25,6 @@ from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios import comm
 from evolutionary_neural_networks.scenarios import stage_common as sc
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
-from evolutionary_neural_networks.scenarios.genome_io import load_genome, save_genome, tile_genome
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -38,7 +38,7 @@ def _maybe_upgrade(genome: dict, loaded_cfg: dict, key):
     new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=hidden, GROW_INIT_CONNS=conns)
     if (old_n, old_out) == (20, 14):
         return genome, new_cfg
-    from evolutionary_neural_networks.scenarios.genome_io import upgrade_genome_io  # noqa: PLC0415
+    from evolutionary_neural_networks.brains.genome_io import upgrade_genome_io  # noqa: PLC0415
 
     old_cfg = matter_brain_config(scalar_inputs=old_n, n_outputs=old_out, GROW_HIDDEN_MAX=hidden, GROW_INIT_CONNS=conns)
     return upgrade_genome_io(genome, old_cfg, new_cfg, key), new_cfg

@@ -1,19 +1,17 @@
 """Sandbox preset scenes, starter cycles, and the scripted agent registry.
 
-This module is the scenarios-layer companion of brief 230 section 1.2.
+This module is the viewer-layer companion of brief 230 section 1.2.
 It owns every material-name literal for sandbox content: named presets
 are built here from catalog names, then handed to the headless
 `matter.sandbox` scene surface as plain `Cells` plus dead `Bodies`.
 
-The `matter.sandbox` import is lazy (inside `build_preset_scene`) so
-this module imports cleanly before slice 1 lands. The cell builders
-take only `(grid, chem, seed)` and need no `Scene`, so preset physics
-probes can run them directly against `matter.step.run_ticks`.
+The cell builders take only `(grid, chem, seed)` and need no `Scene`,
+so preset physics probes can run them directly against
+`matter.step.run_ticks`.
 """
 
 from __future__ import annotations
 
-import importlib.util
 from typing import Any
 
 import jax
@@ -37,20 +35,17 @@ from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.scenarios.building import build_building_cells
 from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells, material_id
 
-
-def _module_exists(name: str) -> bool:
-    """Return whether package module `name` can be found."""
-    return importlib.util.find_spec(name) is not None
-
-
-_HAS_STEP_UP = _module_exists("evolutionary_neural_networks.scenarios.step_up")
-_HAS_COMM = _module_exists("evolutionary_neural_networks.scenarios.comm")
-
 PRESET_NAMES: tuple[str, ...] = (
-    ("empty", "ecosystem", "building")
-    + (("step_up",) if _HAS_STEP_UP else ())
-    + ("water_cycle", "fire_cycle", "plant_cycle", "support_collapse", "powder_flow")
-    + (("comm",) if _HAS_COMM else ())
+    "empty",
+    "ecosystem",
+    "building",
+    "step_up",
+    "water_cycle",
+    "fire_cycle",
+    "plant_cycle",
+    "support_collapse",
+    "powder_flow",
+    "comm",
 )
 
 AGENT_KINDS: tuple[str, ...] = (
@@ -286,18 +281,11 @@ def build_step_up_preset_cells(grid: Config, chem: Chemistry, seed: int = 42) ->
 
 
 def build_comm_preset_cells(grid: Config, chem: Chemistry, seed: int = 42) -> Cells:
-    """Build the comm preset cells from `scenarios.comm` when present."""
-    import importlib
+    """Build the comm preset cells with the seeded comm builder."""
+    from evolutionary_neural_networks.scenarios.comm import build_comm_cells
 
-    comm = importlib.import_module("evolutionary_neural_networks.scenarios.comm")
-    for attr in ("build_comm_cells", "build_cells", "build_comm_scene"):
-        builder = getattr(comm, attr, None)
-        if callable(builder):
-            result = builder(grid, chem, seed)
-            if isinstance(result, tuple):
-                return result[0]
-            return result.cells if hasattr(result, "cells") else result
-    raise ValueError("scenarios.comm exposes no cell builder (build_comm_cells)")
+    cells, _spawn, _meta = build_comm_cells(grid, chem, seed)
+    return cells
 
 
 CellBuilder = Any
@@ -306,16 +294,14 @@ _CELL_BUILDERS: dict[str, CellBuilder] = {
     "empty": build_empty_cells,
     "ecosystem": build_ecosystem_preset_cells,
     "building": build_building_preset_cells,
+    "step_up": build_step_up_preset_cells,
     "water_cycle": build_water_cycle_cells,
     "fire_cycle": build_fire_cycle_cells,
     "plant_cycle": build_plant_cycle_cells,
     "support_collapse": build_support_collapse_cells,
     "powder_flow": build_powder_flow_cells,
+    "comm": build_comm_preset_cells,
 }
-if _HAS_STEP_UP:
-    _CELL_BUILDERS["step_up"] = build_step_up_preset_cells
-if _HAS_COMM:
-    _CELL_BUILDERS["comm"] = build_comm_preset_cells
 
 
 def build_preset_scene(
