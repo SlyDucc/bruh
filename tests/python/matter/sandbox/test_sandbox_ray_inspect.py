@@ -329,11 +329,12 @@ def test_decode_action_logits_order_and_ties(chem: Chemistry) -> None:
 
 
 def test_sandbox_names_no_material(chem: Chemistry) -> None:
-    """sandbox.py contains zero quoted catalog material names."""
-    text = Path(sandbox.__file__).read_text()
-    for name in chem.names:
-        assert f'"{name}"' not in text
-        assert f"'{name}'" not in text
+    """Every matter/sandbox package module contains zero quoted catalog material names."""
+    for module_path in sorted(Path(sandbox.__file__).parent.glob("*.py")):
+        text = module_path.read_text()
+        for name in chem.names:
+            assert f'"{name}"' not in text, module_path.name
+            assert f"'{name}'" not in text, module_path.name
 
 
 def test_box_from_plane_corners_and_height_volume(chem: Chemistry) -> None:

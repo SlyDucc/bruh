@@ -15,13 +15,13 @@ from _sandbox_core_helpers import (
     _snap,
 )
 
-from evolutionary_neural_networks.matter import sandbox
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.sandbox import (
     MAX_BRUSH_RADIUS,
     TEMP_MAX,
     TEMP_MIN,
     apply_edit,
+    edits,
 )
 
 pytestmark = pytest.mark.xdist_group("passes")
@@ -322,13 +322,13 @@ def test_edit_workspace_uploads_once_and_preserves_sequential_bfloat16(chem: Che
         expected = apply_edit(expected, sub, chem)
 
     finishes = []
-    original_finish = sandbox._finish_cells
+    original_finish = edits._finish_cells
 
     def record_finish(cells, arrays):
         finishes.append(set(arrays))
         return original_finish(cells, arrays)
 
-    monkeypatch.setattr(sandbox, "_finish_cells", record_finish)
+    monkeypatch.setattr(edits, "_finish_cells", record_finish)
     actual = apply_edit(base, {"op": "batch", "edits": subs}, chem)
     _assert_cells_bit_equal(actual, expected)
     assert finishes == [{"temp"}]
