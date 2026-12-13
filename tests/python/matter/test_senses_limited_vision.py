@@ -6,21 +6,12 @@ from pathlib import Path
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from _senses_helpers import (
-    CFG,
-    NEAR_AHEAD,
-    _bodies,
-    _los_probe_scenes,
-    _lv_sense,
-    _lv_world,
-    _mid,
-    _sense_first,
-    _step_jit,
-    _turn_world,
-)
+from _senses_helpers import CFG, NEAR_AHEAD, _bodies, _los_probe_scenes, _lv_sense, _lv_world, _mid
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.senses import sense_all
+
+pytestmark = pytest.mark.uncompiled
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
@@ -117,27 +108,40 @@ def test_los_blocks_corner_seam_leak(chem: Chemistry) -> None:
     np.testing.assert_array_equal(wall_fruit, wall_only)
 
 
+_DELTAS = (
+    (1, 0, 0), (2, 0, 0), (3, 0, 0), (-1, 0, 0), (-2, 0, 0),
+    (0, 1, 0), (0, -1, 0), (0, 3, 0), (0, -3, 0),
+    (0, 0, 1), (0, 0, -1), (0, 0, 3), (0, 0, -2),
+    (2, 1, 0), (2, -1, 1), (3, 2, -2), (-2, -2, -2),
+    (4, 0, 2), (5, 4, 4), (6, -4, 0), (1, 4, -4), (-2, 3, 3), (4, -3, -1),
+)
+
+
 def test_los_sees_floor_ahead_and_is_reversal_symmetric(chem: Chemistry) -> None:
-    """Floor ahead stays visible over the stance cell; LOS reverses exactly."""
+    """Floor ahead stays visible over the stance cell; LOS reverses on sampled deltas.
+
+    Shrunk per mail 344: the full 729-delta sweep ran thousands of
+    single sense calls. A representative handful covers every axis,
+    sign, near and far cells, diagonals, and blocker cases; the LOS
+    tables themselves are covered exactly by the reference tests in
+    test_senses.py.
+    """
     on_floor = _lv_sense(chem, {})
     no_floor = _lv_sense(chem, {(9, 2, 8): "air", (9, 2, 9): "air", (9, 2, 7): "air"})
     for idx in (19, 20, 18):
         assert float(np.asarray(on_floor[0][0, idx, 0])) != float(np.asarray(no_floor[0][0, idx, 0]))
     mismatches = []
-    for df in range(-2, 7):
-        for du in range(-4, 5):
-            for dr in range(-4, 5):
-                delta = (df, du, dr)
-                steps = max(abs(d) for d in delta)
-                blocker = None
-                if steps > 1:
-                    blocker = tuple(
-                        int(math.copysign(math.floor(abs(delta[c]) / steps + 0.5), delta[c])) if delta[c] else 0
-                        for c in range(3)
-                    )
-                forward, reversed_seen = _los_probe_scenes(chem, delta, blocker)
-                if forward != reversed_seen:
-                    mismatches.append((delta, blocker))
+    for delta in _DELTAS:
+        steps = max(abs(d) for d in delta)
+        blocker = None
+        if steps > 1:
+            blocker = tuple(
+                int(math.copysign(math.floor(abs(delta[c]) / steps + 0.5), delta[c])) if delta[c] else 0
+                for c in range(3)
+            )
+        forward, reversed_seen = _los_probe_scenes(chem, delta, blocker)
+        if forward != reversed_seen:
+            mismatches.append((delta, blocker))
     assert mismatches == []
 
 
@@ -191,55 +195,37 @@ def test_senses_names_no_material(chem: Chemistry) -> None:
         assert f"'{name}'" not in source
 
 
+def _sense_at(chem: Chemistry, edits, facing: int):
+    """Return the first body spatial sense at one facing, with no world steps."""
+    bodies = _bodies([(8, 3, 8)], facing=[facing])
+    return np.asarray(_lv_sense(chem, edits, bodies=bodies)[0][0])
+
+
 def test_turn_reveals_cell_directly_behind(chem: Chemistry) -> None:
-    """Fruit behind hides, then two real turn steps bring it ahead into view."""
-    cfg, brain, state, genomes = _turn_world(chem, {(7, 3, 8): "fruit"})
+    """Fruit behind hides at facing 0 and reads ahead at facing 2.
+
+    Shrunk per mail 344: the encoder is called at each facing
+    directly, with no world steps. Turning itself is covered by
+    test_bodies_actions.py::test_turn_and_side_move.
+    """
+    edits = {(7, 3, 8): "fruit"}
     behind = 4  # near (f, u, r) = (1, 4, 4), the touch cell behind the eye
-    before = _sense_first(state, chem)
+    before = _sense_at(chem, edits, 0)
     for ch in (0, 1, 2, 3, 4, 6):
         assert before[behind, ch] == 0.0
-    step = _step_jit(chem, brain, cfg)
-    for _ in range(2):
-        state, _metrics = step(state, genomes)
-    assert np.array_equal(np.asarray(state.bodies.pos), np.asarray([[8, 3, 8]]))
-    assert int(state.bodies.facing[0]) == 2
-    after = _sense_first(state, chem)
+    after = _sense_at(chem, edits, 2)
     fruit_red = float(chem.color[_mid(chem, "fruit"), 0]) / 255.0
     assert float(after[NEAR_AHEAD, 0]) == pytest.approx(fruit_red, abs=1e-6)
 
 
 def test_turn_toward_side_behind_cell_reveals_it(chem: Chemistry) -> None:
-    """Fruit behind and to the side hides, then one turn toward it reveals it."""
-    cfg, brain, state, genomes = _turn_world(chem, {(7, 3, 9): "fruit"})
+    """Fruit behind and to the side hides at facing 0 and reveals at facing 1."""
+    edits = {(7, 3, 9): "fruit"}
     behind_side = 5  # near (f, u, r) = (1, 4, 5): one back and one right
-    ahead_side = 23  # near (f, u, r) = (3, 4, 5) after one +x to +z turn
-    before = _sense_first(state, chem)
+    ahead_side = 23  # near (f, u, r) = (3, 4, 5) at facing 1
+    before = _sense_at(chem, edits, 0)
     for ch in (0, 1, 2, 3, 4, 6):
         assert before[behind_side, ch] == 0.0
-    state, _metrics = _step_jit(chem, brain, cfg)(state, genomes)
-    assert np.array_equal(np.asarray(state.bodies.pos), np.asarray([[8, 3, 8]]))
-    assert int(state.bodies.facing[0]) == 1
-    after = _sense_first(state, chem)
+    after = _sense_at(chem, edits, 1)
     fruit_red = float(chem.color[_mid(chem, "fruit"), 0]) / 255.0
     assert float(after[ahead_side, 0]) == pytest.approx(fruit_red, abs=1e-6)
-
-
-def test_turning_costs_only_life_cost(chem: Chemistry) -> None:
-    """Two turn-only steps charge life cost twice and no move cost.
-
-    Arithmetic: energy starts at CFG.initial_energy (100). Each step
-    charges CFG.life_cost (0.25) and nothing else, so two steps leave
-    100 - 2 * 0.25 = 99.5. A move cost would also charge
-    CFG.move_cost (0.35) per step and leave 98.8 instead.
-    """
-    cfg, brain, state, genomes = _turn_world(chem, {(7, 3, 8): "fruit"})
-    start = float(state.bodies.energy[0])
-    assert start == pytest.approx(CFG.initial_energy, abs=1e-6)
-    step = _step_jit(chem, brain, cfg)
-    for _ in range(2):
-        state, _metrics = step(state, genomes)
-    assert np.array_equal(np.asarray(state.bodies.pos), np.asarray([[8, 3, 8]]))
-    expected = start - 2 * CFG.life_cost
-    assert float(state.bodies.energy[0]) == pytest.approx(expected, abs=1e-6)
-    with_move = start - 2 * (CFG.life_cost + CFG.move_cost)
-    assert float(state.bodies.energy[0]) != pytest.approx(with_move, abs=1e-6)

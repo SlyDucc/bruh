@@ -13,7 +13,7 @@ from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.senses import sense_all
-from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 
 CFG = BodyConfig()
 NEAR_CENTER = 13
@@ -264,31 +264,9 @@ def _lv_sense(chem, edits, bodies=None, chem_override=None):
     return sense_all(cells, bodies, chem_override or chem, CFG)
 
 
-_SENSE_JIT: dict = {}
-_STEP_JIT: dict = {}
 _LOS_BASE: dict = {}
 _LOS_ORIGIN = (5, 6, 6)
 _LOS_SIZE = 12
-_LOS_FORWARD_BODIES: dict = {}
-
-
-def _sense_jit(chem: Chemistry):
-    """Return one cached jitted spatial sense for this catalog object."""
-    fn = _SENSE_JIT.get(id(chem))
-    if fn is None:
-        fn = jax.jit(lambda c, b: sense_all(c, b, chem, CFG)[0][0])
-        _SENSE_JIT[id(chem)] = fn
-    return fn
-
-
-def _step_jit(chem: Chemistry, brain, cfg: WorldConfig):
-    """Return one cached jitted world step for this catalog, brain type, and config."""
-    key = (id(chem), repr(cfg), type(brain).__name__)
-    fn = _STEP_JIT.get(key)
-    if fn is None:
-        fn = jax.jit(lambda s, g: step_world(s, g, chem, brain, cfg))
-        _STEP_JIT[key] = fn
-    return fn
 
 
 def _los_probe_scenes(chem: Chemistry, delta, blocker):
@@ -312,22 +290,16 @@ def _los_probe_scenes(chem: Chemistry, delta, blocker):
         bcoord = tuple(origin[c] + blocker[c] for c in range(3))
         rock_id = jnp.asarray(chem.names.index("rock"), dtype=jnp.uint8)
         base = base.replace(material=base.material.at[bcoord].set(rock_id))
-    sense = _sense_jit(chem)
-    forward_bodies = _LOS_FORWARD_BODIES.get(id(chem))
-    if forward_bodies is None:
-        forward_bodies = _bodies([origin], facing=[0])
-        _LOS_FORWARD_BODIES[id(chem)] = forward_bodies
-
     def visible(lit, patch_cell, bodies):
         cells = base.replace(light=base.light.at[lit].set(jnp.bfloat16(1.0)))
-        spatial = np.asarray(sense(cells, bodies))
+        spatial = np.asarray(sense_all(cells, bodies, chem, CFG)[0][0])
         f, u, r = patch_cell
         if 1 <= f <= 3 and 3 <= u <= 5 and 3 <= r <= 5:
             return float(spatial[(f - 1) * 9 + (u - 3) * 3 + (r - 3), 6]) != 0.0
         block = 27 + (f // 3) * 9 + (u // 3) * 3 + (r // 3)
         return float(spatial[block, 6]) != 0.0
 
-    forward = visible(target, (2 + delta[0], 4 + delta[1], 4 + delta[2]), forward_bodies)
+    forward = visible(target, (2 + delta[0], 4 + delta[1], 4 + delta[2]), _bodies([origin], facing=[0]))
     reversed_seen = visible(origin, (2 + delta[0], 4 - delta[1], 4 + delta[2]), _bodies([target], facing=[2]))
     return forward, reversed_seen
 
@@ -362,4 +334,4 @@ def _turn_world(chem, edits):
 
 def _sense_first(state, chem):
     """Return the first body spatial sense as a numpy array."""
-    return np.asarray(_sense_jit(chem)(state.cells, state.bodies))
+    return np.asarray(sense_all(state.cells, state.bodies, chem, CFG)[0][0])
