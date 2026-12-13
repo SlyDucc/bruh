@@ -20,7 +20,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, network_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainAction, BrainObs, matter_brain_config
-from evolutionary_neural_networks.es.search import mutator
+from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -270,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     history_path = out_dir / "history.jsonl" if out_dir is not None else None
 
     genomes = _random_population(brain, args.pop, args.seed)
-    mutate = mutator("growing", brain_cfg)
+    mutate = growing_mutator(brain_cfg)
 
     @jax.jit
     def evolve_step(genomes_, fitness_, key_):

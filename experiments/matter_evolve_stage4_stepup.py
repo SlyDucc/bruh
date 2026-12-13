@@ -19,7 +19,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.es.search import mutator
+from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -275,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir.mkdir(parents=True, exist_ok=True)
     history_path = out_dir / "history.jsonl" if out_dir is not None else None
 
-    mutate = mutator("growing", brain_cfg)
+    mutate = growing_mutator(brain_cfg)
     n_fresh = int(args.pop * args.mix_fresh_frac) if init_genome is not None else 0
     if init_genome is not None and n_fresh < args.pop:
         warm = init_population_from_genome(
