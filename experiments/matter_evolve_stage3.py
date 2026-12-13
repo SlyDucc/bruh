@@ -8,15 +8,15 @@ chain (dug berm, flooded terrace, irrigated growth) on every seed.
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, tile_genome
+from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -24,15 +24,17 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import ChainAgent, RandomAgent, ReactiveForager, WaitNearWater
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.stage3 import build_stage3_cells, make_stage3_rollout
-from evolutionary_neural_networks.scenarios.stage_common import (
-    build_batched_states,
-    capacity_metrics,
-    grouped,
-    init_population_from_genome,
-    random_population,
+from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped
+from evolutionary_neural_networks.scenarios.stage_runner import (
+    CheckpointOutcome,
+    add_common_stage_args,
+    initial_population,
+    load_init_genome,
+    resolve_out_dir,
+    run_stage_loop,
+    write_summary,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,23 +146,18 @@ def _checkpoint_key(ev: dict, ko: dict, baselines: dict) -> tuple[bool, float]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the Stage 3 evolution command line."""
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--pop", type=int, default=64)
-    p.add_argument("--agents-per-world", type=int, default=1)
-    p.add_argument("--elites", type=int, default=8)
-    p.add_argument("--mut-std", type=float, default=0.05)
-    p.add_argument("--seeds", type=int, default=4)
-    p.add_argument("--eval-seeds", type=int, default=8)
-    p.add_argument("--eval-every", type=int, default=10)
-    p.add_argument("--steps", type=int, default=500)
-    p.add_argument("--survival-weight", type=float, default=0.005)
-    p.add_argument("--physics-ticks", type=int, default=4)
-    p.add_argument("--grid", nargs=3, type=int, default=[16, 10, 16], metavar=("X", "Y", "Z"))
-    p.add_argument("--gens", type=int, default=200)
-    p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--init-genome", type=Path, default=None)
-    p.add_argument("--out-dir", type=Path, default=Path("experiments/results/stage3"))
-    p.add_argument("--no-write", action="store_true")
-    p.add_argument("--smoke", action="store_true", help="tiny CPU check in under 60 seconds")
+    add_common_stage_args(
+        p,
+        pop=64,
+        agents_per_world=1,
+        eval_seeds=8,
+        steps=500,
+        physics_ticks=4,
+        survival_weight=0.005,
+        grid=[16, 10, 16],
+        gens=200,
+        out_dir=Path("experiments/results/stage3"),
+    )
     args = p.parse_args(argv)
     if args.smoke:
         args.pop, args.agents_per_world, args.elites = 4, 1, 2
@@ -178,16 +175,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run Stage 3 evolution and return 0."""
-    args = parse_args(argv)
-    started = time.perf_counter()
+def _stage3_baselines(args: argparse.Namespace, evaluator, agents: int, eval_schedules) -> dict:
+    """Return scripted-baseline foods/chains; all zero under `--smoke`."""
+    baselines = {}
+    if args.smoke:  # scripted rollout compiles cost 25-44 s each on CPU; the real run evaluates baselines
+        for name in ("random", "reactive", "wait", "chain_agent"):
+            baselines[f"{name}_food"] = 0.0
+            baselines[f"{name}_chain_frac"] = 0.0
+        return baselines
+    random_out = evaluator.episode_worlds(
+        RandomAgent(), jnp.zeros((args.eval_seeds, agents), jnp.float32), eval_schedules
+    )
+    baselines.update(random_food=random_out["food"], random_chain_frac=random_out["chain_verified"])
+    for name, agent in (("reactive", ReactiveForager()), ("wait", WaitNearWater()), ("chain_agent", ChainAgent())):
+        params = batched_params(agent.default_params(), agents)
+        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (args.eval_seeds,) + x.shape), params)
+        out = evaluator.episode_worlds(agent, genomes, eval_schedules)
+        baselines.update({f"{name}_food": out["food"], f"{name}_chain_frac": out["chain_verified"]})
+    return baselines
+
+
+def _setup(args: argparse.Namespace):
+    """Build Stage 3 brain/evaluator/baselines and the starting population."""
     chem = compile_catalog(CATALOG_DIR)
-    brain_cfg = matter_brain_config()
-    init_genome = None
-    if args.init_genome is not None:
-        init_genome, loaded_cfg, _meta = load_genome(args.init_genome)
-        brain_cfg = {**brain_cfg, **(loaded_cfg or {})}
+    init_genome, brain_cfg = load_init_genome(args.init_genome, matter_brain_config())
     brain = GrowingBrain(brain_cfg)
     world_cfg = WorldConfig(
         grid=Config(args.grid[0], args.grid[1], args.grid[2]),
@@ -197,133 +208,110 @@ def main(argv: list[str] | None = None) -> int:
     evaluator = _Evaluator(chem, world_cfg, args.steps)
     groups = args.pop // args.agents_per_world
     agents = args.agents_per_world
-
     eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
     eval_schedules = [(EVAL_SEED_BASE + i, i % 4, eval_keys[i]) for i in range(args.eval_seeds)]
-
-    baselines = {}
-    if args.smoke:  # scripted rollout compiles cost 25-44 s each on CPU; the real run evaluates baselines
-        for name in ("random", "reactive", "wait", "chain_agent"):
-            baselines[f"{name}_food"] = 0.0
-            baselines[f"{name}_chain_frac"] = 0.0
-    else:
-        random_out = evaluator.episode_worlds(
-            RandomAgent(), jnp.zeros((args.eval_seeds, agents), jnp.float32), eval_schedules
-        )
-        baselines.update(random_food=random_out["food"], random_chain_frac=random_out["chain_verified"])
-        for name, agent in (("reactive", ReactiveForager()), ("wait", WaitNearWater()), ("chain_agent", ChainAgent())):
-            params = batched_params(agent.default_params(), agents)
-            genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (args.eval_seeds,) + x.shape), params)
-            out = evaluator.episode_worlds(agent, genomes, eval_schedules)
-            baselines.update({f"{name}_food": out["food"], f"{name}_chain_frac": out["chain_verified"]})
-
-    out_dir = None if args.no_write else Path(args.out_dir)
-    if out_dir is not None:
-        out_dir.mkdir(parents=True, exist_ok=True)
-    history_path = out_dir / "history.jsonl" if out_dir is not None else None
-
+    baselines = _stage3_baselines(args, evaluator, agents, eval_schedules)
     mutate = growing_mutator(brain_cfg)
-    if init_genome is not None:
-        genomes = init_population_from_genome(
-            init_genome, args.pop, jax.random.PRNGKey(args.seed + 777), mutate, args.mut_std
-        )
-    else:
-        genomes = random_population(brain, args.pop, args.seed)
+    genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std)
+    return SimpleNamespace(
+        args=args,
+        brain_cfg=brain_cfg,
+        brain=brain,
+        evaluator=evaluator,
+        groups=groups,
+        agents=agents,
+        eval_schedules=eval_schedules,
+        baselines=baselines,
+        out_dir=resolve_out_dir(args),
+        mutate=mutate,
+        genomes=genomes,
+        h_max=int(brain_cfg["GROW_HIDDEN_MAX"]),
+    )
 
-    @jax.jit
-    def evolve_step(genomes_, fitness_, key_):
-        return evolve_population(genomes_, fitness_, key_, args.elites, args.mut_std, mutate_fn=mutate)
 
-    h_max = int(brain_cfg["GROW_HIDDEN_MAX"])
-    best_key = None
-    best_gen = None
-    best_eval = None
-    last_eval = None
+def _train_step(ctx, gen: int, genomes):
+    """Run one Stage 3 generation; return `(fitness, history row metrics)`."""
+    args = ctx.args
+    train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
+    schedules = [((args.seed + gen * args.seeds + s) % TRAIN_SEED_MOD, s % 4, train_keys[s]) for s in range(args.seeds)]
+    food, alive, flags = ctx.evaluator.episode_grouped(ctx.brain, grouped(genomes, ctx.groups, ctx.agents), schedules)
+    food_per = food.mean(axis=0).reshape(-1)
+    alive_per = alive.mean(axis=0).reshape(-1)
+    fitness = food_per + args.survival_weight * alive_per
+    flag_means = flags.mean(axis=(0, 1))
+    row = {
+        "food_mean": float(food_per.mean()),
+        "food_best": float(food_per.max()),
+        "fitness_mean": float(fitness.mean()),
+        "alive_frac": float((alive_per / args.steps).mean()),
+        "train_berm_dug_frac": float(flag_means[0]),
+        "train_water_frac": float(flag_means[1]),
+        "train_chain_frac": float(flag_means[5]),
+    }
+    return fitness, row
 
-    for gen in range(args.gens):
-        train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
-        schedules = [
-            ((args.seed + gen * args.seeds + s) % TRAIN_SEED_MOD, s % 4, train_keys[s]) for s in range(args.seeds)
-        ]
-        food, alive, flags = evaluator.episode_grouped(brain, grouped(genomes, groups, agents), schedules)
-        food_per = food.mean(axis=0).reshape(-1)
-        alive_per = alive.mean(axis=0).reshape(-1)
-        fitness = food_per + args.survival_weight * alive_per
-        flag_means = flags.mean(axis=(0, 1))
-        row = {
-            "gen": gen,
-            "elapsed_s": round(time.perf_counter() - started, 1),
-            "food_mean": float(food_per.mean()),
-            "food_best": float(food_per.max()),
-            "fitness_mean": float(fitness.mean()),
-            "alive_frac": float((alive_per / args.steps).mean()),
-            "train_berm_dug_frac": float(flag_means[0]),
-            "train_water_frac": float(flag_means[1]),
-            "train_chain_frac": float(flag_means[5]),
-            **capacity_metrics(genomes, h_max),
-        }
-        if gen % args.eval_every == 0 or gen == args.gens - 1:
-            best_idx = int(np.argmax(fitness))
-            best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
-            tiled = tile_genome(best_single, args.eval_seeds * agents)
-            worlds = jax.tree.map(lambda x: x.reshape((args.eval_seeds, agents) + x.shape[1:]), tiled)
-            ko_tiled = tile_genome(learning_off(best_single), args.eval_seeds * agents)
-            ko_worlds = jax.tree.map(lambda x: x.reshape((args.eval_seeds, agents) + x.shape[1:]), ko_tiled)
-            ev, ko = evaluator.episode_worlds_pair(brain, worlds, ko_worlds, eval_schedules)
-            row["eval_food_plastic"] = ev["food"]
-            row["eval_chain_frac"] = ev["chain_verified"]
-            row["eval_berm_dug_frac"] = ev["berm_dug"]
-            row["eval_water_frac"] = ev["water_in_terrace"]
-            row["eval_growth_frac"] = ev["irrigated_growth"]
-            row["eval_food_knockout"] = ko["food"]
-            row["eval_knockout_chain_frac"] = ko["chain_verified"]
-            last_eval = (ev, ko)
-            key = _checkpoint_key(ev, ko, baselines)
-            if best_key is None or key > best_key:
-                best_key = key
-                best_gen = gen
-                best_eval = (ev, ko)
-                if out_dir is not None:
-                    meta = {
-                        "gen": gen,
-                        "eval_food_plastic": ev["food"],
-                        "eval_chain_frac": ev["chain_verified"],
-                        "eval_food_knockout": ko["food"],
-                        "seed": args.seed,
-                    }
-                    save_genome(out_dir / "best_genome.npz", best_single, brain_cfg, meta)
-        eval_bit = (
-            f" eval={row['eval_food_plastic']:.2f}/{row['eval_chain_frac']:.2f}/{row['eval_food_knockout']:.2f}"
-            if "eval_food_plastic" in row
-            else ""
-        )
-        print(
-            f"gen {gen} t={row['elapsed_s']:.1f}s food={row['food_mean']:.2f} best={row['food_best']:.2f} "
-            f"fit={row['fitness_mean']:.2f} alive={row['alive_frac']:.3f} berm={row['train_berm_dug_frac']:.2f} "
-            f"water={row['train_water_frac']:.2f} chain={row['train_chain_frac']:.2f} "
-            f"hid={row['hidden_mean']:.1f}/{row['hidden_max']:.0f} "
-            f"syn={row['synapses_mean']:.1f}/{row['synapses_max']:.0f}{eval_bit}",
-            flush=True,
-        )
-        if history_path is not None:
-            with history_path.open("a") as fh:
-                fh.write(json.dumps(row) + "\n")
-        if gen < args.gens - 1:
-            genomes = evolve_step(
-                genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
-            )
 
-    if last_eval is None or best_eval is None:
+def _evaluate_best(ctx, gen: int, best_single, genomes):
+    """Score the generation's best genome plastic vs knockout on eval seeds."""
+    args = ctx.args
+    tiled = tile_genome(best_single, args.eval_seeds * ctx.agents)
+    worlds = jax.tree.map(lambda x: x.reshape((args.eval_seeds, ctx.agents) + x.shape[1:]), tiled)
+    ko_tiled = tile_genome(learning_off(best_single), args.eval_seeds * ctx.agents)
+    ko_worlds = jax.tree.map(lambda x: x.reshape((args.eval_seeds, ctx.agents) + x.shape[1:]), ko_tiled)
+    ev, ko = ctx.evaluator.episode_worlds_pair(ctx.brain, worlds, ko_worlds, ctx.eval_schedules)
+    meta = {
+        "gen": gen,
+        "eval_food_plastic": ev["food"],
+        "eval_chain_frac": ev["chain_verified"],
+        "eval_food_knockout": ko["food"],
+        "seed": args.seed,
+    }
+    return CheckpointOutcome(
+        row_updates={
+            "eval_food_plastic": ev["food"],
+            "eval_chain_frac": ev["chain_verified"],
+            "eval_berm_dug_frac": ev["berm_dug"],
+            "eval_water_frac": ev["water_in_terrace"],
+            "eval_growth_frac": ev["irrigated_growth"],
+            "eval_food_knockout": ko["food"],
+            "eval_knockout_chain_frac": ko["chain_verified"],
+        },
+        key=_checkpoint_key(ev, ko, ctx.baselines),
+        payload=(ev, ko),
+        checkpoint_meta=meta,
+    )
+
+
+def _format_row(row: dict) -> str:
+    """Render one Stage 3 history row as its per-generation print line."""
+    eval_bit = (
+        f" eval={row['eval_food_plastic']:.2f}/{row['eval_chain_frac']:.2f}/{row['eval_food_knockout']:.2f}"
+        if "eval_food_plastic" in row
+        else ""
+    )
+    return (
+        f"gen {row['gen']} t={row['elapsed_s']:.1f}s food={row['food_mean']:.2f} best={row['food_best']:.2f} "
+        f"fit={row['fitness_mean']:.2f} alive={row['alive_frac']:.3f} berm={row['train_berm_dug_frac']:.2f} "
+        f"water={row['train_water_frac']:.2f} chain={row['train_chain_frac']:.2f} "
+        f"hid={row['hidden_mean']:.1f}/{row['hidden_max']:.0f} "
+        f"syn={row['synapses_mean']:.1f}/{row['synapses_max']:.0f}{eval_bit}"
+    )
+
+
+def _build_summary(ctx, result, started: float):
+    """Return the Stage 3 summary dict and its final print line."""
+    args = ctx.args
+    if result.last_payload is None or result.best_payload is None:
         raise RuntimeError("no evaluation ran")
-    final_ev, final_ko = last_eval
-    best_ev, best_ko = best_eval
-    reactive_food = baselines["reactive_food"]
-    wait_food = baselines["wait_food"]
-    stage3_pass = _judge_pass(best_ev, best_ko, baselines)
+    final_ev, final_ko = result.last_payload
+    best_ev, best_ko = result.best_payload
+    reactive_food = ctx.baselines["reactive_food"]
+    wait_food = ctx.baselines["wait_food"]
+    stage3_pass = _judge_pass(best_ev, best_ko, ctx.baselines)
     summary = {
         "stage3_pass": stage3_pass,
         "judged_checkpoint": "best",
-        "best_gen": int(best_gen),
+        "best_gen": int(result.best_gen),
         "final_eval_food_plastic": final_ev["food"],
         "final_eval_food_knockout": final_ko["food"],
         "final_eval_chain_frac": final_ev["chain_verified"],
@@ -344,24 +332,45 @@ def main(argv: list[str] | None = None) -> int:
         "best_sprouted_frac": best_ev["plant_sprouted"],
         "ratio_vs_reactive": best_ev["food"] / reactive_food if reactive_food > 0 else None,
         "ratio_vs_wait": best_ev["food"] / wait_food if wait_food > 0 else None,
-        **baselines,
+        **ctx.baselines,
         "seed": args.seed,
         "pop": args.pop,
-        "agents_per_world": agents,
+        "agents_per_world": ctx.agents,
         "gens": args.gens,
         "steps": args.steps,
         "survival_weight": args.survival_weight,
         "init_genome": str(args.init_genome) if args.init_genome else None,
         "elapsed_s": round(time.perf_counter() - started, 1),
     }
-    print(
+    line = (
         f"stage3_pass={stage3_pass} best_food={best_ev['food']:.3f} best_ko={best_ko['food']:.3f} "
         f"final_food={final_ev['food']:.3f} final_ko={final_ko['food']:.3f} "
         f"chain={best_ev['chain_verified']:.3f} reactive={reactive_food:.3f} wait={wait_food:.3f} "
-        f"random={baselines['random_food']:.3f} chain_agent={baselines['chain_agent_food']:.3f}"
+        f"random={ctx.baselines['random_food']:.3f} chain_agent={ctx.baselines['chain_agent_food']:.3f}"
     )
-    if out_dir is not None:
-        (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return summary, line
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run Stage 3 evolution and return 0."""
+    args = parse_args(argv)
+    started = time.perf_counter()
+    ctx = _setup(args)
+    result = run_stage_loop(
+        args=args,
+        brain_cfg=ctx.brain_cfg,
+        mutate_fn=ctx.mutate,
+        genomes=ctx.genomes,
+        out_dir=ctx.out_dir,
+        started=started,
+        train_step=lambda gen, g: _train_step(ctx, gen, g),
+        evaluate_best=lambda gen, best, g: _evaluate_best(ctx, gen, best, g),
+        format_row=_format_row,
+        h_max=ctx.h_max,
+    )
+    summary, line = _build_summary(ctx, result, started)
+    print(line)
+    write_summary(ctx.out_dir, summary)
     return 0
 
 

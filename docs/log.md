@@ -273,3 +273,6 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Gated the static rate schedule to super-step sizes S of 2 or less (`MAX_STATIC_SUPER_STEPS`, mail 410).
   Larger S uses the runtime-cond fallback with identical results.
   Updated the step-speed benchmark description and regenerated the CLI reference.
+- Extracted the shared stage runner for the six evolution experiment scripts (refactor R7, brief 412).
+  The new `scenarios/stage_runner.py` owns the common CLI flags, population init, generation loop, and summary writer.
+  Regenerated the package map.

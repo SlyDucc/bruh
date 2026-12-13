@@ -47,6 +47,70 @@ _EYE = (2, 4, 4)  # body cell in the facing frame; eye for line of sight
 _EYE_FLAT = _EYE[0] * 81 + _EYE[1] * 9 + _EYE[2]
 
 
+def _flat(cell) -> int:
+    """Return the flat patch index of one `(f, u, r)` cell."""
+    return cell[0] * 81 + cell[1] * 9 + cell[2]
+
+
+def _trace_ray_voxels(delta):
+    """Return `(events, crossings, voxels)` for one eye-to-cell segment.
+
+    Crossing times group by exact Fraction value; each sub-interval
+    midpoint maps to the interior voxel the segment passes through.
+    """
+    center = (Fraction(5, 2), Fraction(9, 2), Fraction(9, 2))
+    crossings = {}
+    for axis in range(3):
+        if delta[axis] == 0:
+            continue
+        lo = min(center[axis], center[axis] + delta[axis])
+        hi = max(center[axis], center[axis] + delta[axis])
+        plane = math.floor(lo) + 1
+        while plane < hi:
+            t = (Fraction(plane) - center[axis]) / delta[axis]
+            crossings.setdefault(t, set()).add(axis)
+            plane += 1
+    events = sorted(crossings)
+    bounds = [Fraction(0), *events, Fraction(1)]
+    voxels = []
+    for i in range(len(bounds) - 1):
+        mid = (bounds[i] + bounds[i + 1]) / 2
+        voxels.append(tuple(math.floor(center[c] + delta[c] * mid) for c in range(3)))
+    return events, crossings, voxels
+
+
+def _classify_crossings(idx, events, crossings, voxels, edge_gates, vtx_gates):
+    """Write the edge and vertex gate rows for one cell from its crossings."""
+    edge_idx = 0
+    vtx_idx = 0
+    for i, t in enumerate(events):
+        pre, post = voxels[i], voxels[i + 1]
+        axes = sorted(crossings[t])
+        if len(axes) == 2:
+            flanks = []
+            for a_val in (pre[axes[0]], post[axes[0]]):
+                for b_val in (pre[axes[1]], post[axes[1]]):
+                    cell = list(pre)
+                    cell[axes[0]] = a_val
+                    cell[axes[1]] = b_val
+                    cell = tuple(cell)
+                    if cell not in (pre, post):
+                        flanks.append(cell)
+            assert len(flanks) == 2 and edge_idx < 4
+            edge_gates[idx, edge_idx] = [_flat(flanks[0]), _flat(flanks[1])]
+            edge_idx += 1
+        elif len(axes) == 3:
+            assert vtx_idx < 4
+            for j, perm in enumerate(permutations(range(3))):
+                p1 = list(pre)
+                p1[perm[0]] = post[perm[0]]
+                p2 = list(p1)
+                p2[perm[1]] = post[perm[1]]
+                vtx_gates[idx, vtx_idx, j] = [_flat(tuple(p1)), _flat(tuple(p2))]
+            vtx_idx += 1
+    return edge_idx, vtx_idx
+
+
 @cache
 def _build_los_tables() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return exact rational segment-plane LOS tables.
@@ -58,72 +122,25 @@ def _build_los_tables() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     with six two-step paths. Unused slots pad with the eye flat index,
     which always reads see-through.
     """
-    center = (Fraction(5, 2), Fraction(9, 2), Fraction(9, 2))
     interior = np.full((PATCH_SIZE**3, 12), _EYE_FLAT, dtype=np.int32)
     edge_gates = np.full((PATCH_SIZE**3, 4, 2), _EYE_FLAT, dtype=np.int32)
     vtx_gates = np.full((PATCH_SIZE**3, 4, 6, 2), _EYE_FLAT, dtype=np.int32)
-
-    def flat(cell):
-        return cell[0] * 81 + cell[1] * 9 + cell[2]
-
     for f in range(PATCH_SIZE):
         for u in range(PATCH_SIZE):
             for r in range(PATCH_SIZE):
                 delta = (f - _EYE[0], u - _EYE[1], r - _EYE[2])
                 if delta == (0, 0, 0):
                     continue
-                crossings = {}
-                for axis in range(3):
-                    if delta[axis] == 0:
-                        continue
-                    lo = min(center[axis], center[axis] + delta[axis])
-                    hi = max(center[axis], center[axis] + delta[axis])
-                    plane = math.floor(lo) + 1
-                    while plane < hi:
-                        t = (Fraction(plane) - center[axis]) / delta[axis]
-                        crossings.setdefault(t, set()).add(axis)
-                        plane += 1
-                events = sorted(crossings)
-                bounds = [Fraction(0), *events, Fraction(1)]
-                voxels = []
-                for i in range(len(bounds) - 1):
-                    mid = (bounds[i] + bounds[i + 1]) / 2
-                    voxels.append(tuple(math.floor(center[c] + delta[c] * mid) for c in range(3)))
-                idx = flat((f, u, r))
+                events, crossings, voxels = _trace_ray_voxels(delta)
+                idx = _flat((f, u, r))
                 mids = []
                 for voxel in voxels[1:-1]:
                     if voxel not in mids:
                         mids.append(voxel)
                 assert len(mids) <= 12
                 for j, voxel in enumerate(mids):
-                    interior[idx, j] = flat(voxel)
-                edge_idx = 0
-                vtx_idx = 0
-                for i, t in enumerate(events):
-                    pre, post = voxels[i], voxels[i + 1]
-                    axes = sorted(crossings[t])
-                    if len(axes) == 2:
-                        flanks = []
-                        for a_val in (pre[axes[0]], post[axes[0]]):
-                            for b_val in (pre[axes[1]], post[axes[1]]):
-                                cell = list(pre)
-                                cell[axes[0]] = a_val
-                                cell[axes[1]] = b_val
-                                cell = tuple(cell)
-                                if cell not in (pre, post):
-                                    flanks.append(cell)
-                        assert len(flanks) == 2 and edge_idx < 4
-                        edge_gates[idx, edge_idx] = [flat(flanks[0]), flat(flanks[1])]
-                        edge_idx += 1
-                    elif len(axes) == 3:
-                        assert vtx_idx < 4
-                        for j, perm in enumerate(permutations(range(3))):
-                            p1 = list(pre)
-                            p1[perm[0]] = post[perm[0]]
-                            p2 = list(p1)
-                            p2[perm[1]] = post[perm[1]]
-                            vtx_gates[idx, vtx_idx, j] = [flat(tuple(p1)), flat(tuple(p2))]
-                        vtx_idx += 1
+                    interior[idx, j] = _flat(voxel)
+                _classify_crossings(idx, events, crossings, voxels, edge_gates, vtx_gates)
     return interior, edge_gates, vtx_gates
 
 
@@ -166,11 +183,8 @@ def los_visible(see_flat: jax.Array) -> jax.Array:
 def build_property_grid(cells: Cells, bodies: Bodies, chem: Chemistry) -> jax.Array:
     """Build the normalized `(X, Y, Z, 10)` grid with one constant pad.
 
-    Channels are color, state, log density, temperature, light,
-    odor, sound, and body presence. The coarse odor and sound fields
-    repeat each value into its 2 by 2 by 2 block. The pad adds
-    `HALO` zero cells on every spatial face, so each interior patch
-    slice stays in bounds with no clamp artifact.
+    Channels: color, state, log density, temperature, light, odor, sound, presence. Coarse odor/sound repeat
+    into 2 by 2 by 2 blocks; the `HALO` pad keeps every interior patch slice in bounds.
     """
     mat = cells.material
     color = chem.color[mat].astype(jnp.float32) * jnp.float32(1.0 / 255.0)
@@ -190,12 +204,8 @@ def build_property_grid(cells: Cells, bodies: Bodies, chem: Chemistry) -> jax.Ar
 def _rotate_patch(patch: jax.Array, facing: jax.Array) -> jax.Array:
     """Rotate one world-axis patch into the facing frame.
 
-    Facing 0 keeps the patch. Facing 1 transposes x and z, then
-    reverses the new right axis. Facing 2 reverses forward and
-    right. Facing 3 transposes x and z, then reverses the new
-    forward axis. Nested `where` picks one orientation. The own
-    body cell at (2, 4, 4) then clears its presence channel, so
-    presence marks other bodies only.
+    Facing 0 keeps the patch; 1 transposes x/z and reverses right; 2 reverses forward and right; 3 transposes
+    x/z and reverses forward. The own body cell (2, 4, 4) clears its presence channel, so presence marks others.
     """
     rot1 = patch.transpose(2, 1, 0, 3)[:, :, ::-1, :]
     rot2 = patch[::-1, :, ::-1, :]
@@ -209,11 +219,8 @@ def _rotate_patch(patch: jax.Array, facing: jax.Array) -> jax.Array:
 def _scalar_vector(body, chem: Chemistry, cfg: BodyConfig) -> jax.Array:
     """Build the 16-value scalar vector for one body.
 
-    `body` holds position, facing, energy, health, temperature,
-    grounded flag, inventory material, inventory temperature,
-    has-item flag, and alive flag for this one body. Carried
-    properties read zero when the inventory slot is empty. The
-    last value is a constant bias of 1.
+    `body` holds position, facing, energy, health, temperature, grounded, inventory fields, has-item, alive.
+    Carried properties read zero when the slot is empty; the last value is a constant bias of 1.
     """
     _, facing, energy, health, body_temp, grounded, inv_mats, inv_temps, inv_has_row, _ = body
     has_any = jnp.any(inv_has_row)
@@ -246,10 +253,7 @@ def _scalar_vector(body, chem: Chemistry, cfg: BodyConfig) -> jax.Array:
 
 
 def _mat_table(chem: Chemistry) -> jax.Array:
-    """Return the per-material `(N, 5)` table: color, state/3, log density.
-
-    Matches the first five channels of `build_property_grid` exactly.
-    """
+    """Return the per-material `(N, 5)` table: color, state/3, log density."""
     color = chem.color.astype(jnp.float32) * jnp.float32(1.0 / 255.0)
     state = (chem.state.astype(jnp.float32) * jnp.float32(1.0 / 3.0))[:, None]
     density = (jnp.log1p(jnp.maximum(chem.density.astype(jnp.float32), 0.0)) * jnp.float32(0.1))[:, None]
@@ -316,14 +320,9 @@ def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
 def _ear_scalars(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
     """Return `(A, K + 2)` heard vocal values for every body.
 
-    Each listener reads only other living bodies. A source at
-    distance `d` contributes with weight `1 / (1 + d / R)` inside
-    twice the hearing radius and no weight past it. Heard channels
-    are the hyperbolic tangent of the weighted signal sum. Direction is the
-    energy-weighted mean horizontal unit vector to sources, read
-    in the listener facing frame. A deaf config zeroes every ear
-    value after the heard sum, and a dead listener reads zero.
-    Passive sound cells play no part here.
+    Each listener reads only other living bodies; a source at distance `d` adds weight `1 / (1 + d / R)` inside
+    twice the hearing radius. Heard channels are tanh of the weighted sum; direction is the energy-weighted mean
+    unit vector to sources in the listener facing frame. Deaf configs and dead listeners read zero.
     """
     channels = int(cfg.signal_channels)
     signal = signal_array(bodies, cfg)[:, :channels]

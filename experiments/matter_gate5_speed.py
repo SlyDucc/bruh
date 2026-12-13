@@ -28,6 +28,7 @@ import argparse
 import json
 import pathlib
 import time
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -118,9 +119,16 @@ def _world_genomes(genomes, groups: int, seeds: int, agents: int):
     return jax.tree.map(expand, genomes)
 
 
-def main(argv=None) -> dict:
-    """Run one warmup generation, time the rest, and print the JSON report."""
-    args = parse_args(argv)
+def _timed(fn, *fn_args):
+    """Run `fn`, block until ready, and return `(result, elapsed seconds)`."""
+    start = time.perf_counter()
+    out = fn(*fn_args)
+    jax.block_until_ready(out)
+    return out, time.perf_counter() - start
+
+
+def _setup_run(args):
+    """Build the Gate 5 chem/brain/worlds and the jitted generation pieces."""
     groups = args.pop // args.agents_per_world
     worlds = groups * args.seeds
     chem = compile_catalog(CATALOG_DIR)
@@ -136,45 +144,56 @@ def main(argv=None) -> dict:
     genomes = make_random_genomes(brain, args.pop, 0)
 
     @jax.jit
-    def eval_gen(states, world_genomes):
+    def eval_gen(states_, world_genomes):
         final, stacked = jax.vmap(lambda s, g: run_steps(s, g, chem, brain, world_cfg, args.steps, rate_start_tick=0))(
-            states, world_genomes
+            states_, world_genomes
         )
         reward_sum = stacked["reward_delta"].sum(axis=1)
         return reward_sum + final.bodies.energy
 
     @jax.jit
-    def evolve_gen(genomes, fitness, key):
-        return evolve_population(genomes, fitness, key, args.elites, args.mut_std, mutate_fn=mutate_fn)
+    def evolve_gen(genomes_, fitness, key):
+        return evolve_population(genomes_, fitness, key, args.elites, args.mut_std, mutate_fn=mutate_fn)
 
     def reduce_fitness(fitness_world):
         shaped = fitness_world.reshape(groups, args.seeds, args.agents_per_world)
         return shaped.mean(axis=1).reshape(args.pop)
 
-    def timed(fn, *fn_args):
-        start = time.perf_counter()
-        out = fn(*fn_args)
-        jax.block_until_ready(out)
-        return out, time.perf_counter() - start
+    return SimpleNamespace(
+        groups=groups,
+        worlds=worlds,
+        states=states,
+        genomes=genomes,
+        eval_gen=eval_gen,
+        evolve_gen=evolve_gen,
+        reduce_fitness=reduce_fitness,
+    )
 
+
+def _time_generation(ctx, args):
+    """Run one warmup generation, then time `args.gens` more generations."""
     master = jax.random.PRNGKey(12345)
     master, warm_key = jax.random.split(master)
-    fitness_world, compile_eval_s = timed(
-        eval_gen, states, _world_genomes(genomes, groups, args.seeds, args.agents_per_world)
+    genomes = ctx.genomes
+    fitness_world, compile_eval_s = _timed(
+        ctx.eval_gen, ctx.states, _world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
     )
-    genomes, compile_evolve_s = timed(evolve_gen, genomes, reduce_fitness(fitness_world), warm_key)
-
+    genomes, compile_evolve_s = _timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(fitness_world), warm_key)
     eval_times = []
     evolve_times = []
     for _gen in range(args.gens):
         master, gen_key = jax.random.split(master)
-        fitness_world, eval_s = timed(
-            eval_gen, states, _world_genomes(genomes, groups, args.seeds, args.agents_per_world)
+        fitness_world, eval_s = _timed(
+            ctx.eval_gen, ctx.states, _world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
         )
-        genomes, evolve_s = timed(evolve_gen, genomes, reduce_fitness(fitness_world), gen_key)
+        genomes, evolve_s = _timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(fitness_world), gen_key)
         eval_times.append(eval_s)
         evolve_times.append(evolve_s)
+    return compile_eval_s, compile_evolve_s, eval_times, evolve_times
 
+
+def _write_report(args, worlds: int, compile_eval_s: float, compile_evolve_s: float, eval_times, evolve_times) -> dict:
+    """Build the Gate 5 report dict, print it, and write the JSON file."""
     mean_eval_s = float(np.mean(eval_times))
     mean_evolve_s = float(np.mean(evolve_times))
     mean_gen_s = mean_eval_s + mean_evolve_s
@@ -206,7 +225,6 @@ def main(argv=None) -> dict:
         "smoke": bool(args.smoke),
         "note": "measures matter.world.run_steps + elite selection + growing mutation; plasticity on",
     }
-
     print(f"device: {report['device']}")
     print(f"worlds: {worlds}  world_steps_per_gen: {world_steps_per_gen}")
     print(f"compile_eval_s: {report['compile_eval_s']:.3f}  compile_evolve_s: {report['compile_evolve_s']:.3f}")
@@ -221,6 +239,14 @@ def main(argv=None) -> dict:
         args.out.write_text(text + "\n", encoding="utf-8")
         print(f"wrote {args.out}")
     return report
+
+
+def main(argv=None) -> dict:
+    """Run one warmup generation, time the rest, and print the JSON report."""
+    args = parse_args(argv)
+    ctx = _setup_run(args)
+    compile_eval_s, compile_evolve_s, eval_times, evolve_times = _time_generation(ctx, args)
+    return _write_report(args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times)
 
 
 if __name__ == "__main__":
