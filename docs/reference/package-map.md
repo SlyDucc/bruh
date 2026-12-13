@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 271 files in 22 folders.
+This file lists 286 files in 22 folders.
 
 ## Summary
 
@@ -36,11 +36,11 @@ This file lists 271 files in 22 folders.
 | `src/evolutionary_neural_networks/train` | 3 |
 | `src/evolutionary_neural_networks/viewer` | 11 |
 | `src/evolutionary_neural_networks/web` | 14 |
-| `src/evolutionary_neural_networks/web/chart` | 2 |
-| `src/evolutionary_neural_networks/web/kinds` | 3 |
+| `src/evolutionary_neural_networks/web/chart` | 5 |
+| `src/evolutionary_neural_networks/web/kinds` | 4 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
-| `src/evolutionary_neural_networks/web/replay` | 6 |
-| `src/evolutionary_neural_networks/web/replay/editor` | 7 |
+| `src/evolutionary_neural_networks/web/replay` | 10 |
+| `src/evolutionary_neural_networks/web/replay/editor` | 14 |
 | `src/evolutionary_neural_networks/world` | 6 |
 | `tests/python` | 70 |
 | `tests/python/matter` | 30 |
@@ -250,6 +250,9 @@ This file lists 271 files in 22 folders.
 | File | Summary |
 | :--- | :--- |
 | `chart.js` | SVG line chart module (ADR 0008, section 4). |
+| `chart_crosshair.js` | Chart crosshair and interaction for the SVG chart module: hover snapping and tooltip, linked-range broadcast, pointer drag-to-zoom, keyboard navigation. |
+| `chart_render.js` | Chart rendering for the SVG chart module: builds the chart DOM and draws the axes, bands, series lines, markers. |
+| `chart_scales.js` | Chart scales and series normalization for the SVG chart module: pure helpers that turn series/options into domains, ticks. |
 | `index.js` | SVG chart module entry point (ADR 0008, section 4). |
 
 ## `src/evolutionary_neural_networks/web/kinds`
@@ -257,6 +260,7 @@ This file lists 271 files in 22 folders.
 | File | Summary |
 | :--- | :--- |
 | `es.js` | The evolution search run kind: one row per generation, validation scores, and the arena viewer. |
+| `es_tiles.js` | Summary tiles for evolution search runs: the generation, validation, fitness, network-size, seed-racing, and social-effect tiles derived from one update's rows. |
 | `index.js` | Registry of run kinds. |
 | `train.js` | The trainer run kind: world-step metrics, food-v1 skill charts, and run controls. |
 
@@ -289,21 +293,32 @@ This file lists 271 files in 22 folders.
 | `compare-branch.js` | Branch compare view (ADR 0008 section 6, step 7): the branch and its parent side by side. |
 | `map.js` | The replay map: a canvas with the food grid (one hue, alpha by amount), agent trails and bodies. |
 | `normalize.js` | Replay payload reader: turns the replay JSON ({meta, arrays}) into the canonical shapes the replay view draws. |
-| `panels.js` | Panels beside the map: the selected agent's numbers and action bars, and its brain graph. |
+| `panel_brain.js` | The brain graph panel: node columns and synapses from replay meta.brain, drawn as an SVG. |
+| `panels.js` | Panels beside the map: the selected agent's numbers and action bars. |
 | `raster.js` | The message raster: one row per agent and channel, one column per step. |
 | `replay.js` | The arena replay section of an evolution search run (ADR 0008 section 5). |
+| `replay_dom.js` | Replay DOM for an evolution search run: the replay section markup, element and state collection for bindReplay, replay-list parsing. |
+| `replay_load.js` | Replay loading for an evolution search run: the replay list and recording poll, loading one replay's data. |
+| `replay_playback.js` | Replay playback for an evolution search run: drawing the current step, play/pause transport, map and raster picking. |
 
 ## `src/evolutionary_neural_networks/web/replay/editor`
 
 | File | Summary |
 | :--- | :--- |
 | `editor.js` | The world editor toolbar for the arena replay (ADR 0008 section 6, slice 1): food and erase brushes. |
+| `editor_apply.js` | Editor apply for the slice-1 world editor: sends the queued edits to the branch API (create a branch. |
+| `editor_overlay.js` | Editor overlay for the slice-1 world editor: the brush/agent preview canvas, pointer and keyboard handling on that overlay. |
+| `editor_panel.js` | Editor panel for the slice-1 world editor: the tool rail, option sections, edit list, and parent-vs-branch compare stats. |
+| `editor_state.js` | Editor state for the slice-1 world editor: the shared tool state, the edit queue helpers. |
 | `edits.js` | Pure edit builders, validation, and the undoable edit queue for the world editor (ADR 0008 section 6, slice 1). |
 | `edits2.js` | Pure edit builders, validation, and meta readers for the terrain editor (ADR 0008 section 6, step 7): poison, water, land. |
 | `index.js` | The world editor for arena replays (ADR 0008 section 6, slice 1). |
 | `index2.js` | Terrain editor tools (ADR 0008 section 6, step 7): poison/water/land brushes, patch and predator tools, rules panel, new-arena starter. |
 | `mount.js` | Wiring for the replay view (ADR 0008 section 6): builds the editor host adapter from the replay view's internals. |
 | `tools2.js` | World-editor terrain tools (ADR 0008 section 6, step 7): poison, water, and land brushes, the patch and predator tools. |
+| `tools2_dialogs.js` | Terrain dialogs for the world editor: the rules panel queue, the new-arena starter, the save-map dialog. |
+| `tools2_pointer.js` | Terrain pointer tools for the world editor: tool switching and visibility, the shared edit queue, the brush/patch/predator sections. |
+| `tools2_preview.js` | Terrain preview for the world editor: paints pending poison/water/land brush strokes, patch rings. |
 
 ## `src/evolutionary_neural_networks/world`
 
