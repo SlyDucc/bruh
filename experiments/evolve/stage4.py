@@ -37,7 +37,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE, SEED_MOD = 40_000, 10_000
 FLAG_NAMES = ("placed", "dam_standing", "water_retained", "building_verified")

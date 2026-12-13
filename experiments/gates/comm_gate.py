@@ -32,7 +32,7 @@ from evolutionary_neural_networks.scenarios.tasks.comm import (
     signal_mutual_info_bits,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 DEFAULT_OUT = ROOT / "experiments" / "results" / "matter_comm_gate.json"
 

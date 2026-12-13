@@ -40,7 +40,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
 )
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000

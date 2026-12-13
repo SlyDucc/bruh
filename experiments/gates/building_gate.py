@@ -11,7 +11,7 @@ forager that cannot place, eats more than a forager starting in a
 fresh undammed world.
 
 Use `--smoke` for a tiny CPU check (2 seeds, 60 steps, small grid).
-Run with `PYTHONPATH=src python experiments/matter_building_gate.py --smoke`.
+Run with `PYTHONPATH=src python experiments/gates/building_gate.py --smoke`.
 Prints a table and writes JSON to `experiments/results/matter_building_gate.json`.
 """
 
@@ -34,9 +34,9 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world, r
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 
 CATALOG_DIR = (
-    pathlib.Path(__file__).resolve().parents[1] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+    pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 )
-DEFAULT_OUT = pathlib.Path(__file__).resolve().parent / "results" / "matter_building_gate.json"
+DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_building_gate.json"
 FULL_GRID = Config(16, 10, 16)
 SMOKE_GRID = Config(14, 8, 14)
 

@@ -36,7 +36,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE, SEED_MOD = 40_000, 10_000
 FLAG_NAMES = ("placed_in_apron", "step_standing", "reached_ledge", "building_verified")

@@ -39,17 +39,17 @@ See [Getting started](docs/tutorials/getting-started.md) for a guided first run.
 Run a short CPU smoke check of stage 1 evolution:
 
 ```bash
-.venv/bin/python experiments/matter_evolve_stage1.py --smoke
+.venv/bin/python experiments/evolve/stage1.py --smoke
 ```
 
-The stage runners are `experiments/matter_evolve_stage1.py`, `experiments/matter_evolve_stage2.py`, `experiments/matter_evolve_stage3.py`, `experiments/matter_evolve_stage4.py`, `experiments/matter_evolve_stage4_stepup.py`, and `experiments/matter_evolve_comm.py`.
+The stage runners are `experiments/evolve/stage1.py`, `experiments/evolve/stage2.py`, `experiments/evolve/stage3.py`, `experiments/evolve/stage4.py`, `experiments/evolve/stage4_stepup.py`, and `experiments/evolve/comm.py`.
 Each runner writes `summary.json`, `history.jsonl`, and `best_genome.npz` into its output directory.
 The default output directory for stage 1 is `experiments/results/stage1/`.
 
 Run the gate 5 speed benchmark over full evolution generations:
 
 ```bash
-.venv/bin/python experiments/matter_gate5_speed.py
+.venv/bin/python experiments/gates/gate5_speed.py
 ```
 
 ## Run the checks

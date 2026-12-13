@@ -7,7 +7,7 @@ import importlib.util
 import subprocess
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 GENERATOR_PATH = ROOT / "scripts" / "gen_project_reference.py"
 CLI_REFERENCE_PATH = ROOT / "docs" / "reference" / "cli-reference.md"
 PACKAGE_MAP_PATH = ROOT / "docs" / "reference" / "package-map.md"

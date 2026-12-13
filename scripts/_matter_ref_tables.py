@@ -6,7 +6,11 @@ import math
 from typing import Any
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.schema.base import DIRECTION_BY_NAME, STATE_BY_NAME, UNSUPPORTED_BY_NAME
+from evolutionary_neural_networks.matter.schema.base import (
+    DIRECTION_BY_NAME,
+    STATE_BY_NAME,
+    UNSUPPORTED_BY_NAME,
+)
 
 STATE_BY_CODE = {code: name for name, code in STATE_BY_NAME.items()}
 DIRECTION_BY_CODE = {code: name for name, code in DIRECTION_BY_NAME.items()}

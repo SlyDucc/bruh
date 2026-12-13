@@ -35,7 +35,7 @@ CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalo
 
 def _load_stage(number: int):
     """Import one stage evolve script as a module without running its main."""
-    path = ROOT / "experiments" / f"matter_evolve_stage{number}.py"
+    path = ROOT / "experiments" / "evolve" / f"stage{number}.py"
     spec = importlib.util.spec_from_file_location(f"stage{number}_script", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

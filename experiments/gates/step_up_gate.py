@@ -7,7 +7,7 @@ and the limited-vision Stage 1 best genome zero-shot under the
 current senses. The bar applies at ledge height 2; height 3 is
 reported only. Exits 1 when the bar fails so no evolution starts.
 
-Run with `PYTHONPATH=src python experiments/matter_step_up_gate.py`.
+Run with `PYTHONPATH=src python experiments/gates/step_up_gate.py`.
 Prints a table and writes JSON to `experiments/results/matter_step_up_gate.json`.
 """
 
@@ -33,7 +33,7 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 DEFAULT_OUT = ROOT / "experiments" / "results" / "matter_step_up_gate.json"
 SEED_BASE = 40_000

@@ -33,7 +33,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
 )
 from evolutionary_neural_networks.scenarios.tasks import comm
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 MAX_WORLDS = 256
 

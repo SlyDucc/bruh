@@ -1,6 +1,6 @@
 """Shared runner for the ADR 0013 stage evolution experiment scripts.
 
-The six ``experiments/matter_evolve_*.py`` scripts differ only in their
+The six ``experiments/evolve/*.py`` scripts differ only in their
 evaluator, train/eval schedules, checkpoint key, and summary fields.
 This module owns the pieces they all share: the common CLI flags, the
 fresh/warm/mixed population init, and the generation loop with

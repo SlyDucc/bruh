@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a batch of commands on the cheapest rented RTX 5080 on vast.ai, then destroy the box.
 #
-# Usage: scripts/vast_batch.sh BATCH_FILE [--max-dph 0.25] [--max-hours 2] [--budget 5] [--disk 25]
+# Usage: scripts/remote/vast_batch.sh BATCH_FILE [--max-dph 0.25] [--max-hours 2] [--budget 5] [--disk 25]
 #                              [--ledger .mailbox/BUDGET.md] [--with PATH]... [--dry-run]
 #
 # BATCH_FILE: one shell command per line (blank lines and lines starting with # are skipped). Each command runs
@@ -17,10 +17,10 @@
 #   Ctrl+C). Copies runs/ back every poll, so a lost box loses at most one poll interval of results.
 # - Adds a row with the real hours and cost to the ledger.
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 
-batch="${1:?usage: scripts/vast_batch.sh BATCH_FILE [options]}"
+batch="${1:?usage: scripts/remote/vast_batch.sh BATCH_FILE [options]}"
 shift
 max_dph=0.25 max_hours=2 budget=5 disk=25 ledger=".mailbox/BUDGET.md" dry_run=0 poll=120
 extra=()
@@ -78,7 +78,7 @@ for c in "${cmds[@]}"; do echo "  run: $c"; done
 for x in "${extra[@]}"; do [[ -e "$x" ]] || { echo "missing --with path: $x" >&2; exit 2; }; echo "  with: $x"; done
 [[ $dry_run -eq 1 ]] && { echo "dry run: nothing rented"; exit 0; }
 
-tarball=$(scripts/pack_remote.sh "${extra[@]}" | sed -n 's/^wrote \(\S*\) .*/\1/p')
+tarball=$(scripts/remote/pack.sh "${extra[@]}" | sed -n 's/^wrote \(\S*\) .*/\1/p')
 [[ -f "$tarball" ]] || { echo "packing failed" >&2; exit 1; }
 
 instance=""
@@ -165,7 +165,7 @@ done
 echo "box ready at $host:$port"
 
 scp -P "$port" -o StrictHostKeyChecking=accept-new "$tarball" "root@$host:~/"
-remote "tar xzf ~/$(basename "$tarball") && cd ~/repo && scripts/setup_remote.sh" | tail -3
+remote "tar xzf ~/$(basename "$tarball") && cd ~/repo && scripts/remote/setup.sh" | tail -3
 
 for i in "${!cmds[@]}"; do
     q=$(printf '%q' "${cmds[$i]}")

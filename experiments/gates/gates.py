@@ -16,7 +16,7 @@ half of the seeds.
 Use `--smoke` for a tiny CPU check (2 seeds, 100 ticks, a 50 tick
 window, and an 8 by 8 by 8 grid, the smallest ecosystem grid). Use `--full-adr` for 32 seeds,
 10000 ticks, and the default grid. Run with the package on
-`PYTHONPATH`, for example `PYTHONPATH=src python experiments/matter_gates.py --smoke`.
+`PYTHONPATH`, for example `PYTHONPATH=src python experiments/gates/gates.py --smoke`.
 """
 
 from __future__ import annotations
@@ -41,9 +41,9 @@ from evolutionary_neural_networks.matter.health import (
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 CATALOG_DIR = (
-    pathlib.Path(__file__).resolve().parents[1] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+    pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 )
-DEFAULT_OUT = pathlib.Path(__file__).resolve().parent / "results" / "matter_gates.json"
+DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gates.json"
 CYCLE_EVENT_FIELDS = (
     "evap",
     "condense",

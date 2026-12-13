@@ -11,7 +11,7 @@ after the mid-life chemistry flip.
 
 Use `--smoke` for a tiny CPU check. Run with the package on
 `PYTHONPATH`, for example `PYTHONPATH=src python
-experiments/matter_scripted_gates.py --smoke`. The script prints a
+experiments/gates/scripted_gates.py --smoke`. The script prints a
 gate table and writes strict JSON to
 `experiments/results/matter_scripted_gates.json`.
 """
@@ -38,10 +38,8 @@ from evolutionary_neural_networks.matter.scripted import (
     RandomAgent,
     ReactiveForager,
     WaitNearWater,
-    _aim_choice,
-    _liquid_mask,
-    _place_scores,
 )
+from evolutionary_neural_networks.matter.scripted.ops import _aim_choice, _liquid_mask, _place_scores
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
@@ -59,9 +57,9 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
 )
 
 CATALOG_DIR = (
-    pathlib.Path(__file__).resolve().parents[1] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+    pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 )
-DEFAULT_OUT = pathlib.Path(__file__).resolve().parent / "results" / "matter_scripted_gates.json"
+DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_scripted_gates.json"
 REACH_GRID = Config(12, 10, 12)
 
 
