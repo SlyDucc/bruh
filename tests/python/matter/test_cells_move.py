@@ -21,7 +21,6 @@ from _cells_move_helpers import (
     _cells_with,
     _expected_material,
     _name_id,
-    _random_cells,
     _run_move,
     _shell_mask,
 )
@@ -44,6 +43,12 @@ CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
     return compile_catalog(CATALOG_DIR)
+
+
+@pytest.fixture(scope="module")
+def jitted_move(chem: Chemistry):
+    """Return move_pass jitted once at a traced phase, for the compiled tests (mail 369)."""
+    return jax.jit(lambda cells, key, phase: move_pass(cells, chem, key, phase))
 
 
 def test_config_rejects_odd_and_small_dims() -> None:
@@ -123,10 +128,12 @@ def test_steam_rises_under_water(chem: Chemistry) -> None:
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-def test_rock_stays_over_air(chem: Chemistry) -> None:
-    """A solid rock over air does not move."""
-    _, out = _run_move(chem, 8, {(3, 3, 3): "rock"}, KEY_VERTICAL)
-    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(3, 3, 3): "rock"}))
+@pytest.mark.compiled
+def test_rock_stays_over_air(chem: Chemistry, jitted_move) -> None:
+    """A solid rock over air does not move, on a jitted 4-cube (mail 369 row: 4.4 s, 172 compiles)."""
+    cells = _cells_with(chem, 4, {(1, 1, 1): "rock"})
+    out = jitted_move(cells, jax.random.PRNGKey(KEY_VERTICAL), jnp.asarray(0, jnp.int32))
+    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 4, {(1, 1, 1): "rock"}))
 
 
 def test_powder_diagonal_slide_when_supported(chem: Chemistry) -> None:
@@ -142,20 +149,30 @@ def test_liquid_sideways_spread(chem: Chemistry) -> None:
     np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(2, 2, 3): "water"}))
 
 
+@pytest.mark.compiled
 def test_conservation_over_eight_ticks(chem: Chemistry) -> None:
     """Eight move ticks keep each material count exact; all passes keep the shell.
 
     The move pass alone runs for the counts, because the other
     default passes change materials by design (phase changes,
-    reactions, fire). A second eager run with every default pass
+    reactions, fire). A second run with every default pass
     restores the deleted determinism test's shell check (mail 353):
-    after 8 ticks the bedrock shell is intact.
+    after 8 ticks the bedrock shell is intact. Both runs are
+    jitted once on a seeded random 4-cube instead of 323 eager
+    compiles on the 8-cube (mail 369 row: 9.8 s, 323 compiles).
     """
-    cells = _random_cells(chem)
+    cells = initial_cells(Config(4, 4, 4), chem)
+    material = np.array(cells.material)
+    names = ("air", "sand", "water", "steam", "rock", "oil", "soil")
+    ids = np.array([_name_id(chem, name) for name in names], dtype=np.uint8)
+    rng = np.random.default_rng(7)
+    material[1:-1, 1:-1, 1:-1] = rng.choice(ids, size=(2, 2, 2))
+    cells = cells.replace(material=jnp.asarray(material, dtype=jnp.uint8))
     before = np.bincount(np.array(cells.material).ravel(), minlength=len(chem.names))
-    out = run_ticks(cells, chem, jax.random.PRNGKey(0), 0, 8, passes=(move_pass,))
+    move_only = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8, passes=(move_pass,)))
+    out = move_only(cells, jax.random.PRNGKey(0))
     after = np.bincount(np.array(out.material).ravel(), minlength=len(chem.names))
     np.testing.assert_array_equal(after, before)
-    all_passes = run_ticks(cells, chem, jax.random.PRNGKey(0), 0, 8)
-    shell = _shell_mask(8)
+    all_passes = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 8))(cells, jax.random.PRNGKey(0))
+    shell = _shell_mask(4)
     assert np.all(np.array(all_passes.material)[shell] == _name_id(chem, "bedrock"))

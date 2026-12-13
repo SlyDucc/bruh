@@ -51,9 +51,10 @@ def _cells_with(
     placements: dict[tuple[int, int, int], str],
     temps: dict[tuple[int, int, int], float] | None = None,
     ages: dict[tuple[int, int, int], tuple[int, int]] | None = None,
+    size: int = 8,
 ) -> Cells:
-    """Return initial 8x8x8 cells with named materials, temps, and age and burn set."""
-    cells = initial_cells(Config(8, 8, 8), chem)
+    """Return initial cubic cells of one size with materials, temps, and age and burn set."""
+    cells = initial_cells(Config(size, size, size), chem)
     material = np.array(cells.material)
     temp = np.array(cells.temp, dtype=np.float32)
     age = np.zeros(material.shape, dtype=np.uint8)
@@ -73,9 +74,9 @@ def _cells_with(
     )
 
 
-def _shell_less_cells(chem: Chemistry, placements: dict[tuple[int, int, int], str]) -> Cells:
-    """Return shell-less 8x8x8 cells: air everywhere plus the placements."""
-    cells = initial_cells(Config(8, 8, 8), chem)
+def _shell_less_cells(chem: Chemistry, placements: dict[tuple[int, int, int], str], size: int = 8) -> Cells:
+    """Return shell-less cubic cells of one size: air everywhere plus the placements."""
+    cells = initial_cells(Config(size, size, size), chem)
     material = np.full(cells.material.shape, _name_id(chem, "air"), dtype=np.uint8)
     for coord, name in placements.items():
         material[coord] = _name_id(chem, name)
@@ -244,12 +245,14 @@ def test_vmap_matches_eager_all_phases(chem: Chemistry) -> None:
     react on a traced phase (the switch on the pairing axis), and
     this vmap over phases 0..7 keeps that path covered beside a
     Python-int eager loop, now that the jitted twin is deleted.
+    The grid is a 4-cube (mail 369: 5.0 s, 194 compiles); phases, keys, asserts unchanged.
     """
     cells = _cells_with(
         chem,
         _pair_cells("clay", "fire"),
         _pair_temps(),
         ages={(2, 3, 3): (7, 5), (3, 3, 3): (9, 3)},
+        size=4,
     )
     keys = jnp.stack([jax.random.fold_in(jax.random.PRNGKey(3), phase) for phase in range(8)])
     phases = jnp.arange(8, dtype=jnp.int32)
@@ -298,22 +301,24 @@ def test_react_fori_compile_time(chem: Chemistry) -> None:
     assert total_sixteen <= 1.5 * total_two
 
 
+@pytest.mark.compiled
 def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
     """Fire+oil in both orders fires at the compiled p, with one draw.
 
-    Over 2000 seeded keys, the listed pair (fire, oil) and the
+    Over 8000 seeded keys, the listed pair (fire, oil) and the
     reversed pair (oil, fire) must each match the compiled slot
     chance within 0.025 and match each other within 0.025. A
     second mirrored draw would roughly double the listed rate.
+    Jitted once on a 4-cube (mail 369: 6.2 s, 79 compiles); more keys keep tolerance safe.
     """
     fire_id = _name_id(chem, "fire")
     oil_id = _name_id(chem, "oil")
     chance = float(chem.chance[fire_id, oil_id, 0])
-    keys = jnp.stack([jax.random.PRNGKey(seed) for seed in range(2000)])
-    batched = jax.vmap(lambda k, c: react_pass(c, chem, k, 0), in_axes=(0, None))
+    keys = jnp.stack([jax.random.PRNGKey(seed) for seed in range(8000)])
+    batched = jax.jit(jax.vmap(lambda k, c: react_pass(c, chem, k, 0), in_axes=(0, None)))
     freqs = {}
     for first, second, product in (("fire", "oil", "smoke"), ("oil", "fire", "ash")):
-        cells = _cells_with(chem, _pair_cells(first, second))
+        cells = _cells_with(chem, _pair_cells(first, second), size=4)
         out = batched(keys, cells)
         freqs[(first, second)] = float(jnp.mean(out.material[:, 2, 3, 3] == _name_id(chem, product)))
     for pair, freq in freqs.items():
@@ -321,26 +326,27 @@ def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
     assert abs(freqs[("fire", "oil")] - freqs[("oil", "fire")]) <= 0.025
 
 
+@pytest.mark.compiled
 def test_react_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
-    """Fire and water never react across a wrap edge on a shell-less grid.
+    """Fire and water never react across a wrap edge on a shell-less 4-cube.
 
     With fire at the high face and water at the low face on each
     axis, no seed and no phase 0..7 may turn either cell to steam.
+    Jitted once on a 4-cube (mail 369 row: 5.1 s, 193 compiles).
     """
     steam_id = _name_id(chem, "steam")
     cases = (
-        ((7, 3, 3), (0, 3, 3)),
-        ((3, 7, 3), (3, 0, 3)),
-        ((3, 3, 7), (3, 3, 0)),
+        ((3, 1, 1), (0, 1, 1)),
+        ((1, 3, 1), (1, 0, 1)),
+        ((1, 1, 3), (1, 1, 0)),
     )
-    # Vectorised per mail 353: phases and seeds form one batch axis of
-    # 400 lanes instead of 1,200 eager react calls, same seeds/phases.
+    # Vectorised per mail 353: one 400-lane batch axis instead of 1,200 eager calls.
     keys = jnp.tile(jnp.stack([jax.random.PRNGKey(seed) for seed in range(50)]), (8, 1))
     phases = jnp.repeat(jnp.arange(8, dtype=jnp.int32), 50)
-    run = jax.vmap(lambda c, k, p: react_pass(c, chem, k, p), in_axes=(0, 0, 0))
+    run = jax.jit(jax.vmap(lambda c, k, p: react_pass(c, chem, k, p), in_axes=(0, 0, 0)))
     reactions = 0
     for fire_coord, water_coord in cases:
-        cells = _shell_less_cells(chem, {fire_coord: "fire", water_coord: "water"})
+        cells = _shell_less_cells(chem, {fire_coord: "fire", water_coord: "water"}, size=4)
         batched = jax.tree.map(lambda leaf: jnp.broadcast_to(leaf, (400,) + leaf.shape), cells)
         out = run(batched, keys, phases)
         reactions += int((out.material[(slice(None),) + fire_coord] == steam_id).sum())
@@ -348,6 +354,7 @@ def test_react_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
     assert reactions == 0
 
 
+@pytest.mark.compiled
 def test_rate_two_react_pairs_odd_and_even_x_boundaries(chem: Chemistry) -> None:
     """Rate-2 react reaches odd and even x boundaries alike over 16 ticks.
 
@@ -358,7 +365,7 @@ def test_rate_two_react_pairs_odd_and_even_x_boundaries(chem: Chemistry) -> None
     the pairs; run_tick must still advance the react phase on
     every run tick so the odd boundaries get their x-pairing
     phase. Neither boundary may starve: before the fix the odd
-    count is exactly zero.
+    count is exactly zero. Jitted scan once (mail 369: 1.6 s, 0 compiles).
     """
     cells = initial_cells(Config(8, 8, 8), chem)
     material = np.array(cells.material)
@@ -379,7 +386,7 @@ def test_rate_two_react_pairs_odd_and_even_x_boundaries(chem: Chemistry) -> None
         material=jnp.asarray(material, dtype=jnp.uint8),
         temp=jnp.asarray(temp, dtype=jnp.bfloat16),
     )
-    run = lambda c, k: run_ticks(c, chem, k, 0, 16, passes=(react_pass,), rates=(2,))  # noqa: E731
+    run = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 16, passes=(react_pass,), rates=(2,)))
     brick_id = _name_id(chem, "brick")
     odd_total = 0
     even_total = 0
