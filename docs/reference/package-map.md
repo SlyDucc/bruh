@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 166 files in 11 folders.
+This file lists 164 files in 11 folders.
 
 ## Summary
 
@@ -32,7 +32,7 @@ This file lists 166 files in 11 folders.
 | `src/evolutionary_neural_networks/viewer` | 8 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
 | `tests/python` | 35 |
-| `tests/python/matter` | 37 |
+| `tests/python/matter` | 35 |
 
 ## `experiments`
 
@@ -251,6 +251,4 @@ This file lists 166 files in 11 folders.
 | `test_support_bitpacked.py` | Contract tests for the bit-packed support pass (brief 276, section 1.2). |
 | `test_wire.py` | Tests for the wired default passes (ADR 0012, slice 6). |
 | `test_world_food_metric.py` | Tests for the unclipped food metric in `matter/world.py` (ADR 0013). |
-| `test_world_step.py` | Tests for the layer 6 world step and rollout (ADR 0012, slice 7). |
-| `test_world_step.py` | Tests for the layer 6 world step and rollout (ADR 0012, slice 7). |
 | `test_world_step.py` | Tests for the layer 6 world step and rollout (ADR 0012, slice 7). |
