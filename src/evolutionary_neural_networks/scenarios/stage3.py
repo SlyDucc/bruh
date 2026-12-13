@@ -111,6 +111,44 @@ def stage3_flags(material, chem: Chemistry, berm_mask, terrace_mask, dug, water,
     return dug_new, water_new, growth_new, dug_new & water_new & growth_new, edible
 
 
+def _stage3_counts(material, terrace_mask, seed_id, plant_id, fruit_id):
+    """Return `(edible, seedplant, plant_any)` counts on the terrace row."""
+    row = material[:, 3, :]
+    edible = ((row == seed_id) | (row == plant_id) | (row == fruit_id)) & terrace_mask
+    seedplant = ((row == seed_id) | (row == plant_id)) & terrace_mask
+    plant_any = jnp.any(terrace_mask & (row == plant_id))
+    return edible.sum(), seedplant.sum(), plant_any
+
+
+def _step_update(carry, offset, genomes, chem, brain, cfg, berm_mask, terrace_mask, ids):
+    """Advance one scan step of the stage3 rollout and update chain flags."""
+    cur, food, alive, dug, water, growth, placed, sprouted, prev_ed, prev_sp, prev_pl, prev_inv, _chain = carry
+    next_state, metrics = step_world(cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks)
+    dug_new, water_new, growth_new, chain_new, _flag_edible = stage3_flags(
+        next_state.cells.material, chem, berm_mask, terrace_mask, dug, water, growth, prev_ed
+    )
+    edible, seedplant, plant_any = _stage3_counts(next_state.cells.material, terrace_mask, *ids)
+    inv0 = next_state.bodies.inv_has[0, 0]
+    placed_new = placed | (prev_inv & ~inv0 & (seedplant > prev_sp))
+    sprouted_new = sprouted | (plant_any & ~prev_pl)
+    new_carry = (
+        next_state,
+        food + metrics["food_eaten"],
+        alive + metrics["alive"].astype(jnp.float32),
+        dug_new,
+        water_new,
+        growth_new,
+        placed_new,
+        sprouted_new,
+        edible,
+        seedplant,
+        plant_any,
+        inv0,
+        chain_new,
+    )
+    return new_carry, None
+
+
 def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
     """Return one jitted rollout verifying the irrigation chain per world.
 
@@ -126,42 +164,13 @@ def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
     fruit_id = material_id(chem, "fruit")
 
     def one_world(state, genomes, berm_mask, terrace_mask):
-        def counts(material):
-            row = material[:, 3, :]
-            edible = ((row == seed_id) | (row == plant_id) | (row == fruit_id)) & terrace_mask
-            seedplant = ((row == seed_id) | (row == plant_id)) & terrace_mask
-            plant_any = jnp.any(terrace_mask & (row == plant_id))
-            return edible.sum(), seedplant.sum(), plant_any
-
-        edible0, seedplant0, plant0 = counts(state.cells.material)
+        edible0, seedplant0, plant0 = _stage3_counts(state.cells.material, terrace_mask, seed_id, plant_id, fruit_id)
         false = jnp.zeros((), jnp.bool_)
 
         def scan_body(carry, offset):
-            cur, food, alive, dug, water, growth, placed, sprouted, prev_ed, prev_sp, prev_pl, prev_inv, _chain = carry
-            next_state, metrics = step_world(cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks)
-            dug_new, water_new, growth_new, chain_new, _flag_edible = stage3_flags(
-                next_state.cells.material, chem, berm_mask, terrace_mask, dug, water, growth, prev_ed
+            return _step_update(
+                carry, offset, genomes, chem, brain, cfg, berm_mask, terrace_mask, (seed_id, plant_id, fruit_id)
             )
-            edible, seedplant, plant_any = counts(next_state.cells.material)
-            inv0 = next_state.bodies.inv_has[0, 0]
-            placed_new = placed | (prev_inv & ~inv0 & (seedplant > prev_sp))
-            sprouted_new = sprouted | (plant_any & ~prev_pl)
-            new_carry = (
-                next_state,
-                food + metrics["food_eaten"],
-                alive + metrics["alive"].astype(jnp.float32),
-                dug_new,
-                water_new,
-                growth_new,
-                placed_new,
-                sprouted_new,
-                edible,
-                seedplant,
-                plant_any,
-                inv0,
-                chain_new,
-            )
-            return new_carry, None
 
         count = int(state.bodies.pos.shape[0])
         zero = jnp.zeros((count,), jnp.float32)
