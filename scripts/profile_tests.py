@@ -38,10 +38,17 @@ def _on_duration(event, duration, **_kwargs):
             _compile["n"] += 1
 
 
+def _out_path() -> Path:
+    """Return the profile output path (one file per pytest-xdist worker)."""
+    path = Path(os.environ.get("TESTPROF_OUT", "testprof.jsonl"))
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "")
+    return path.with_name(f"{path.stem}-{worker}{path.suffix}") if worker else path
+
+
 def pytest_configure(config) -> None:
     """Open the profile output file and register the JAX compile listener."""
     global _out
-    _out = open(os.environ.get("TESTPROF_OUT", "testprof.jsonl"), "a", encoding="utf-8")
+    _out = open(_out_path(), "a", encoding="utf-8")
     try:
         import jax.monitoring
 
