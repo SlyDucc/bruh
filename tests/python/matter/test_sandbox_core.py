@@ -30,7 +30,7 @@ import pytest
 from evolutionary_neural_networks.matter import sandbox
 from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.sandbox import (
     MAX_BRUSH_RADIUS,
     TEMP_MAX,
@@ -49,7 +49,6 @@ from evolutionary_neural_networks.matter.sandbox import (
 from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 SIZE = 8
 CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 BODIES_FIELDS = (
@@ -66,15 +65,6 @@ BODIES_FIELDS = (
     "inv_has",
     "alive",
 )
-
-
-@pytest.fixture(scope="module")
-def chem(canonical_pass_jits) -> Chemistry:
-    """Compiled catalog; setup warms replay (canonical pass jits) and vision paths (mail 369)."""
-    catalog = compile_catalog(CATALOG_DIR)
-    _step_scene_canonical(_mixed_scene(catalog), canonical_pass_jits, 2)
-    agent_vision_mask(_modified(catalog, size=10), empty_bodies(2, BodyConfig()), catalog, BodyConfig(), 0)
-    return catalog
 
 
 PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")

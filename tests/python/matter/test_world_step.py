@@ -27,6 +27,54 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world, r
 CFG = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True)
 # Tiny grid only for the slow raw-eager parity sibling below.
 SMALL = WorldConfig(grid=Config(4, 4, 4), max_agents=2, physics_ticks=1)
+# Default floor-row spawns for CFG (8x8x8 air interior, 2 agents): indices 0 and 35 of the 36 floor cells.
+SPAWN = np.array([[1, 1, 1], [6, 1, 6]], dtype=np.int32)
+
+
+def _np_stack(first, second):
+    """Stack two trees leaf-wise on the host, then transfer once: zero eager compiles."""
+    return jax.tree.map(lambda a, b: jnp.asarray(np.stack([np.asarray(a), np.asarray(b)])), first, second)
+
+
+def _np_bcast(tree, shape_prefix):
+    """Broadcast a tree to `shape_prefix` on the host, then transfer once: zero eager compiles."""
+
+    def one(x):
+        return jnp.asarray(np.array(np.broadcast_to(np.asarray(x), shape_prefix + x.shape)))
+
+    return jax.tree.map(one, tree)
+
+
+def _jitted_setup(chem, brain, cfg):
+    """Return canonical state and genome arrays built under jit with numpy stacking (mail 386 item 5).
+
+    Eager `init_world`, `brain.init`, and per-leaf `jnp.stack` cost one compile per op and
+    leaf (the 41/63-compile rows); one jitted init and one jitted genome init compile once.
+    """
+    init_fn = jax.jit(lambda key: init_world(cfg, chem, brain, key, spawn_pos=SPAWN))
+    state0 = init_fn(jax.random.PRNGKey(0))
+    stacked_s = _np_stack(state0, init_fn(jax.random.PRNGKey(1)))
+    obs = BrainObs(
+        spatial=jnp.zeros((54, 10)),
+        scalar=jnp.ones((16,)),
+        aim_features=jnp.zeros((10,)),
+        reward_delta=jnp.zeros(()),
+        born=jnp.zeros((), dtype=jnp.bool_),
+    )
+    genome = jax.jit(lambda rng: brain.init(rng, brain.initialize_carry(rng, None), obs))(jax.random.PRNGKey(2))
+    return {
+        "state0": state0,
+        "stacked_s": stacked_s,
+        "stacked_bcast": _np_bcast(state0, (2,)),
+        "genomes": _np_bcast(genome, (2,)),
+        "stacked_g": _np_bcast(genome, (2, 2)),
+    }
+
+
+@pytest.fixture(scope="session")
+def canonical_setup(chem, canonical_brain):
+    """Return the shared jitted canonical setup for the rollout, vmap, and pass-count tests."""
+    return _jitted_setup(chem, canonical_brain, CFG)
 
 
 def _genomes(brain, count: int, worlds: int = 1):
@@ -42,19 +90,6 @@ def _genomes(brain, count: int, worlds: int = 1):
     genome = brain.init(jax.random.PRNGKey(2), carry, obs)
     shape_prefix = (worlds, count) if worlds > 1 else (count,)
     return jax.tree.map(lambda x: jnp.broadcast_to(x, shape_prefix + x.shape), genome)
-
-
-def _small_genome(brain):
-    """Return one unbatched genome for the small brain."""
-    obs = BrainObs(
-        spatial=jnp.zeros((54, 10)),
-        scalar=jnp.zeros((16,)),
-        aim_features=jnp.zeros((10,)),
-        reward_delta=jnp.zeros(()),
-        born=jnp.zeros((), jnp.bool_),
-    )
-    key = jax.random.PRNGKey(0)
-    return brain.init(key, brain.initialize_carry(key, None), obs)
 
 
 def _assert_same_state(first, second) -> None:
@@ -90,15 +125,17 @@ def test_init_world_defaults(chem, canonical_brain) -> None:
     assert state.brain_carry["state"].shape == (2, canonical_brain.m)
 
 
-def test_rollout_jit_matches_loop_and_is_deterministic(chem, canonical_brain, canonical_step_world) -> None:
+def test_rollout_jit_matches_loop_and_is_deterministic(
+    chem, canonical_brain, canonical_step_world, canonical_setup
+) -> None:
     """Jitted `run_steps` (2 steps, canonical) matches the canonical single-step loop; rerun is identical.
 
     Default GrowingBrain coverage (mail 377 amendment 5); fast sibling of the slow raw-eager test below.
-    State floats match to fusion tolerance, last-step metrics match exactly, as before.
+    State floats match to fusion tolerance, last-step metrics match exactly, as before. Setup comes from
+    the session `canonical_setup` fixture (mail 386 item 5: eager init/genome builds were ~38 compiles).
     """
     rollout_fn = jax.jit(lambda s, g: run_steps(s, g, chem, canonical_brain, CFG, 2))
-    state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0))
-    genomes = _genomes(canonical_brain, 2)
+    state, genomes = canonical_setup["state0"], canonical_setup["genomes"]
     loop_state, loop_metrics = state, None
     for _ in range(2):
         loop_state, loop_metrics = canonical_step_world(loop_state, genomes)
@@ -269,20 +306,18 @@ def test_reset_bodies_persists_cells_and_tick(chem, canonical_brain) -> None:
     assert int(reset.tick) == 7 and int(reset.step) == 0
 
 
-def test_vmapped_run_steps_matches_single_world(chem, canonical_brain) -> None:
-    """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps (floats to 1e-5, rest exact)."""
-    single_fn = jax.jit(lambda s, g: run_steps(s, g, chem, canonical_brain, CFG, 2))
-    state0 = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0))
-    state1 = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(1))
-    stacked_s = jax.tree.map(lambda a, b: jnp.stack([a, b]), state0, state1)
-    genome = _small_genome(canonical_brain)
-    single_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), genome)
-    stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
-    single_final, single_metrics = single_fn(state0, single_g)
+def test_vmapped_run_steps_matches_single_world(chem, canonical_brain, canonical_setup) -> None:
+    """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps (floats to 1e-5, rest exact).
+
+    One step (mail 386 item 5): the 63 compiles were two eager `init_world` builds, eager
+    `brain.init`, and per-leaf `jnp.stack` over ~40 leaves, now in the session fixture.
+    """
+    single_fn = jax.jit(lambda s, g: run_steps(s, g, chem, canonical_brain, CFG, 1))
+    single_final, single_metrics = single_fn(canonical_setup["state0"], canonical_setup["genomes"])
     vmapped_fn = jax.jit(
-        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, canonical_brain, CFG, 2, rate_start_tick=0))(s, g)
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, canonical_brain, CFG, 1, rate_start_tick=0))(s, g)
     )
-    vmapped_final, vmapped_metrics = vmapped_fn(stacked_s, stacked_g)
+    vmapped_final, vmapped_metrics = vmapped_fn(canonical_setup["stacked_s"], canonical_setup["stacked_g"])
     slice0_final = jax.tree.map(lambda x: x[0], vmapped_final)
     pairs = list(
         zip(
@@ -300,12 +335,11 @@ def test_vmapped_run_steps_matches_single_world(chem, canonical_brain) -> None:
                 np.testing.assert_array_equal(a_arr, b_arr)
 
 
-def _static_pass_counts(chem, brain, cfg, steps: int):
+def _static_pass_counts(chem, brain, cfg, steps: int, rate_start: int = 0, setup=None):
     """Return vmapped primitive counts: with-rate, fallback (no rate_start), all-passes."""
-    state0 = init_world(cfg, chem, brain, jax.random.PRNGKey(0))
-    stacked_s = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), state0)
-    genome = _small_genome(brain)
-    stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
+    if setup is None:
+        setup = _jitted_setup(chem, brain, cfg)
+    stacked_s, stacked_g = setup["stacked_bcast"], setup["stacked_g"]
     cfg_all = replace(cfg, use_pass_rates=False)
 
     def unrolled(s, g):
@@ -314,7 +348,7 @@ def _static_pass_counts(chem, brain, cfg, steps: int):
             cur, metrics = step_world(cur, g, chem, brain, cfg_all)
         return cur, metrics
 
-    with_rate = jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, cfg, steps, rate_start_tick=0))
+    with_rate = jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, cfg, steps, rate_start_tick=rate_start))
     plain = jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, cfg, steps))
     counts_with = _count_primitives(jax.make_jaxpr(with_rate)(stacked_s, stacked_g).jaxpr, {})
     counts_fallback = _count_primitives(jax.make_jaxpr(plain)(stacked_s, stacked_g).jaxpr, {})
@@ -322,14 +356,18 @@ def _static_pass_counts(chem, brain, cfg, steps: int):
     return counts_with, counts_fallback, counts_all
 
 
-def test_vmapped_static_schedule_pass_counts(chem, canonical_brain) -> None:
-    """Two vmapped static steps: no conds, and rated passes are skipped (#86).
+def test_vmapped_static_schedule_pass_counts(chem, canonical_brain, canonical_setup) -> None:
+    """One vmapped static step at rate_start_tick=1: no conds, and rated passes are skipped (#86).
 
     Default sibling of the slow two-tick test below: support (`clz`) bodies match
     the all-passes program while the equation total is smaller, and the plain
     fallback path still traces with zero conds at this size (round-2 restored).
+    Smallest trace (mail 386 items 4-5): n=1 at residue 1 (odd) skips every rate-2+
+    pass, so the total still bites; residue 0 would run all passes (every rate divides 0).
     """
-    counts_with, counts_fallback, counts_all = _static_pass_counts(chem, canonical_brain, CFG, 2)
+    counts_with, counts_fallback, counts_all = _static_pass_counts(
+        chem, canonical_brain, CFG, 1, rate_start=1, setup=canonical_setup
+    )
     assert counts_with.get("cond", 0) == 0
     assert counts_fallback.get("cond", 0) == 0
     assert counts_with.get("clz", 0) == counts_all.get("clz", 0) > 0

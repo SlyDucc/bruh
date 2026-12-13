@@ -34,14 +34,18 @@ SEEDS = 50
 
 
 def _obs(reward_delta: float = 0.0, *, key: int = 7, spatial_scale: float = 0.0) -> BrainObs:
-    """A tiny matter observation: 4 cells by 4 channels, 4 scalars, zero aim features."""
-    spatial = spatial_scale * jax.random.normal(jax.random.PRNGKey(key), (4, 4), dtype=jnp.float32)
+    """A tiny matter observation: 4 cells by 4 channels, 4 scalars, zero aim features.
+
+    Built in numpy from the seeded generator, then transferred once per leaf,
+    so no eager jax kernel compiles per observation shape.
+    """
+    spatial = (spatial_scale * np.random.default_rng(key).standard_normal((4, 4))).astype(np.float32)
     return BrainObs(
-        spatial=spatial,
-        scalar=jnp.zeros((4,), jnp.float32),
-        aim_features=jnp.zeros((4,), jnp.float32),
-        reward_delta=jnp.asarray(reward_delta, jnp.float32),
-        born=jnp.zeros((), jnp.bool_),
+        spatial=jnp.asarray(spatial),
+        scalar=jnp.asarray(np.zeros((4,), np.float32)),
+        aim_features=jnp.asarray(np.zeros((4,), np.float32)),
+        reward_delta=jnp.asarray(np.float32(reward_delta)),
+        born=jnp.asarray(np.zeros((), bool)),
     )
 
 
@@ -58,9 +62,12 @@ def _make(n_out: int = 13, seed: int = 3, **overrides):
     )
     brain = GrowingBrain(cfg)
     key = jax.random.PRNGKey(seed)
-    genome = brain.init(key, brain.initialize_carry(key, None), _obs())
-    params = genome["params"] if "params" in genome else genome
-    return cfg, brain, flax.core.unfreeze(params), _obs()
+    obs0 = _obs()
+    # One jit for carry plus init: parameter creation compiles once per config
+    # shape instead of once per eager op inside `init` (mail 386 item 6).
+    params = jax.jit(lambda k, o: brain.init(k, brain.initialize_carry(k, None), o))(key, obs0)
+    params = params["params"] if "params" in params else params
+    return cfg, brain, flax.core.unfreeze(params), obs0
 
 
 def _tiny_genome(n_out: int):
@@ -69,27 +76,41 @@ def _tiny_genome(n_out: int):
     return cfg, genome
 
 
+_RUNNERS: dict = {}
+
+
+def _runner(brain, has_hormones: bool):
+    """Return the cached scan jit for one brain, so repeated knockout runs compile once."""
+    cache_key = (id(brain), has_hormones)
+    run = _RUNNERS.get(cache_key)
+    if run is None:
+
+        @jax.jit
+        def run(genome_, obs_, carry_, rewards_):
+            def step(carry, reward):
+                step_obs = BrainObs(
+                    spatial=obs_.spatial,
+                    scalar=obs_.scalar,
+                    aim_features=obs_.aim_features,
+                    reward_delta=reward,
+                    born=obs_.born,
+                )
+                action, carry = brain.apply(genome_, carry, step_obs)
+                row = carry["hormones"] if has_hormones else jnp.zeros((), jnp.float32)
+                return carry, (action.logits, row)
+
+            return jax.lax.scan(step, carry_, rewards_)
+
+        # The cache holds `brain` alive through this closure, so its id stays unique.
+        _RUNNERS[cache_key] = run
+    return run
+
+
 def _run_jit(brain, genome, obs, rewards, seed: int = 0):
     """Runs `apply` over rewards in one jitted scan; returns logits, final carry, and hormone traces."""
     carry0 = brain.initialize_carry(jax.random.PRNGKey(seed), None)
     has_hormones = "hormones" in carry0
-
-    @jax.jit
-    def run(genome_, obs_, carry_, rewards_):
-        def step(carry, reward):
-            step_obs = BrainObs(
-                spatial=obs_.spatial,
-                scalar=obs_.scalar,
-                aim_features=obs_.aim_features,
-                reward_delta=reward,
-                born=obs_.born,
-            )
-            action, carry = brain.apply(genome_, carry, step_obs)
-            row = carry["hormones"] if has_hormones else jnp.zeros((), jnp.float32)
-            return carry, (action.logits, row)
-
-        return jax.lax.scan(step, carry_, rewards_)
-
+    run = _runner(brain, has_hormones)
     carry, (logits, hormone_rows) = run(genome, obs, carry0, jnp.asarray(rewards, jnp.float32))
     logits_list = [np.asarray(row) for row in logits]
     hormones_list = [np.asarray(row) for row in hormone_rows] if has_hormones else []
@@ -108,7 +129,7 @@ def test_structural_mutation_keeps_all_outputs_active(n_out: int) -> None:
     mutate = growing_mutator(cfg)
     n_nodes = genome["node_mask"].shape[0]
     h_max = n_nodes - n_out
-    keys = jax.vmap(jax.random.PRNGKey)(jnp.arange(SEEDS))
+    keys = jnp.asarray(np.stack([np.asarray(jax.random.PRNGKey(i)) for i in range(SEEDS)]))
 
     @jax.jit
     def check(keys_, genome_):
@@ -129,11 +150,17 @@ def test_structural_mutation_keeps_all_outputs_active(n_out: int) -> None:
 def test_network_size_counts_only_hidden_slots(n_out: int) -> None:
     """`network_size` with the matter output count reports hidden neurons only."""
     _, genome = _tiny_genome(n_out)
-    enforced = enforce_masks(genome, n_out=n_out)
-    n_nodes = enforced["node_mask"].shape[0]
+    n_nodes = genome["node_mask"].shape[0]
     h_max = n_nodes - n_out
-    _, hidden = network_size(enforced, n_out=n_out)
-    assert float(hidden) == float(np.asarray(enforced["node_mask"][:h_max]).sum())
+
+    @jax.jit
+    def sizes(genome_):
+        enforced = enforce_masks(genome_, n_out=n_out)
+        _conns, hidden = network_size(enforced, n_out=n_out)
+        return enforced["node_mask"], hidden
+
+    enforced_nodes, hidden = sizes(genome)
+    assert float(hidden) == float(np.asarray(enforced_nodes[:h_max]).sum())
     assert float(hidden) <= h_max
 
 
@@ -165,6 +192,11 @@ def test_crossover_overlap_gate_falls_back_to_p1() -> None:
     np.testing.assert_allclose(np.asarray(child["w0"]), np.asarray(expected["w0"]) * np.asarray(expected["conn_mask"]))
 
 
+def _fill_like(array, value: float):
+    """A filled copy of `array` built in numpy, so no eager kernel compiles per key."""
+    return jnp.asarray(np.full(np.asarray(array).shape, value, dtype=np.asarray(array).dtype))
+
+
 def _hormone_genome(genome) -> dict:
     """A hormone genome with every emission and receptor weight switched on."""
     out = dict(genome)
@@ -180,7 +212,7 @@ def _hormone_genome(genome) -> dict:
         "hormone_rec_phasic_bias": 0.6,
     }
     for key, value in fills.items():
-        out[key] = jnp.full_like(out[key], value)
+        out[key] = _fill_like(out[key], value)
     return out
 
 
@@ -199,8 +231,8 @@ def test_tonic_and_phasic_hormones_and_knockouts() -> None:
     assert all(float(np.abs(h).max()) == 0.0 for h in off_hormones)
     assert _any_differ(logits, off_logits)
 
-    phasic_only = {**genome, "hormone_rec_plast": jnp.zeros_like(genome["hormone_rec_plast"])}
-    phasic_only["hormone_rec_phasic_plast"] = jnp.full_like(genome["hormone_rec_phasic_plast"], 2.0)
+    phasic_only = {**genome, "hormone_rec_plast": _fill_like(genome["hormone_rec_plast"], 0.0)}
+    phasic_only["hormone_rec_phasic_plast"] = _fill_like(genome["hormone_rec_phasic_plast"], 2.0)
     phasic_logits, _c, _h = _run_jit(brain, phasic_only, obs, rewards)
     poff = phasic_off(phasic_only)
     assert float(np.abs(np.asarray(poff["hormone_rec_phasic_plast"])).max()) == 0.0
@@ -215,13 +247,13 @@ def test_stdp_changes_trace_and_stdp_off_removes_it() -> None:
     base = _obs(spatial_scale=0.5)
     obs = BrainObs(
         spatial=base.spatial,
-        scalar=jnp.ones((4,), jnp.float32),
+        scalar=jnp.asarray(np.ones((4,), np.float32)),
         aim_features=base.aim_features,
         reward_delta=base.reward_delta,
         born=base.born,
     )
-    genome = {**genome, "stdp_f": jnp.full_like(genome["stdp_f"], 1.5)}
-    genome["log_noise"] = jnp.asarray(jnp.log(0.5), jnp.float32)
+    genome = {**genome, "stdp_f": _fill_like(genome["stdp_f"], 1.5)}
+    genome["log_noise"] = jnp.asarray(np.float32(np.log(0.5)))
     _logits, carry, _h = _run_jit(brain, genome, obs, [8.0] * 6)
     assert float(np.abs(np.asarray(carry["e"])).max()) > 0.0
     off = stdp_off(genome)
@@ -233,18 +265,19 @@ def test_stdp_changes_trace_and_stdp_off_removes_it() -> None:
 def test_predictive_coding_learns_and_pc_off_freezes_it() -> None:
     """Predictive coding moves `pc_P`; `pc_off` leaves it at its zero start."""
     _cfg, brain, genome, _obs0 = _make(GROW_PREDICTIVE=True, GROW_RETINA=False, GROW_HORMONES=0)
+    base = _obs(spatial_scale=0.5)
     obs = BrainObs(
-        spatial=0.5 * jax.random.normal(jax.random.PRNGKey(7), (4, 4), dtype=jnp.float32),
-        scalar=jnp.full((4,), 0.5, jnp.float32),
-        aim_features=jnp.zeros((4,), jnp.float32),
-        reward_delta=jnp.zeros((), jnp.float32),
-        born=jnp.zeros((), jnp.bool_),
+        spatial=base.spatial,
+        scalar=jnp.asarray(np.full((4,), 0.5, np.float32)),
+        aim_features=base.aim_features,
+        reward_delta=base.reward_delta,
+        born=base.born,
     )
     _logits, carry, _h = _run_jit(brain, genome, obs, [4.0] * 6)
     assert float(np.abs(np.asarray(carry["pc_P"])).max()) > 0.0
     assert bool(np.isfinite(float(carry["pc_err_mse"])))
     off = pc_off(genome)
-    assert bool(jnp.isneginf(off["pc_log_eta_p"]))
+    assert bool(np.isneginf(np.asarray(off["pc_log_eta_p"])))
     _logits_off, carry_off, _h = _run_jit(brain, off, obs, [4.0] * 6)
     np.testing.assert_array_equal(np.asarray(carry_off["pc_P"]), 0.0)
 
@@ -253,11 +286,11 @@ def _started_carry(brain, genome):
     """A born carry at full activity, so one `apply` step sees sprout and prune scores."""
     carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
     carry = dict(carry)
-    carry["started"] = jnp.asarray(True, jnp.bool_)
-    carry["node_mask"] = jnp.asarray(genome["node_mask"] > 0.5)
-    carry["conn_mask"] = jnp.asarray(genome["conn_mask"] > 0.5)
-    carry["state"] = jnp.ones((brain.m,), jnp.float32)
-    carry["last_pre"] = jnp.ones((brain.n_nodes,), jnp.float32)
+    carry["started"] = jnp.asarray(np.bool_(True))
+    carry["node_mask"] = jnp.asarray(np.asarray(genome["node_mask"]) > 0.5)
+    carry["conn_mask"] = jnp.asarray(np.asarray(genome["conn_mask"]) > 0.5)
+    carry["state"] = jnp.asarray(np.ones((brain.m,), np.float32))
+    carry["last_pre"] = jnp.asarray(np.ones((brain.n_nodes,), np.float32))
     return carry
 
 
@@ -266,8 +299,8 @@ def test_dense_rigl_sprouts_new_synapses() -> None:
     _cfg, brain, genome, _obs0 = _make(GROW_LIFETIME_RIGL=True, GROW_RETINA=False, GROW_HORMONES=0)
     genome = {
         **genome,
-        "log_theta_grow": jnp.asarray(jnp.log(0.01), jnp.float32),
-        "logit_grow_decay": jnp.asarray(0.0, jnp.float32),
+        "log_theta_grow": jnp.asarray(np.float32(np.log(0.01))),
+        "logit_grow_decay": jnp.asarray(np.float32(0.0)),
     }
     carry = _started_carry(brain, genome)
     before = float(np.asarray(carry["conn_mask"]).sum())
@@ -281,9 +314,9 @@ def test_dense_rigl_prunes_weak_synapses() -> None:
     _cfg, brain, genome, _obs0 = _make(GROW_LIFETIME_RIGL=True, GROW_RETINA=False, GROW_HORMONES=0)
     genome = {
         **genome,
-        "log_theta_grow": jnp.asarray(jnp.log(1e9), jnp.float32),
-        "log_prune_thresh": jnp.asarray(jnp.log(0.1), jnp.float32),
-        "log_prune_steps": jnp.asarray(jnp.log(1.0), jnp.float32),
+        "log_theta_grow": jnp.asarray(np.float32(np.log(1e9))),
+        "log_prune_thresh": jnp.asarray(np.float32(np.log(0.1))),
+        "log_prune_steps": jnp.asarray(np.float32(np.log(1.0))),
     }
     carry = _started_carry(brain, genome)
     before = float(np.asarray(carry["conn_mask"]).sum())
@@ -314,24 +347,27 @@ def test_synapse_levels_slots_and_list_parity() -> None:
     base = _obs(spatial_scale=0.5)
     obs = BrainObs(
         spatial=base.spatial,
-        scalar=jnp.ones((4,), jnp.float32),
+        scalar=jnp.asarray(np.ones((4,), np.float32)),
         aim_features=base.aim_features,
         reward_delta=base.reward_delta,
         born=base.born,
     )
     tweak = {
-        "log_noise": jnp.asarray(jnp.log(0.01), jnp.float32),
-        "log_theta_grow": jnp.asarray(jnp.log(1e9), jnp.float32),
+        "log_noise": jnp.asarray(np.float32(np.log(0.01))),
+        "log_theta_grow": jnp.asarray(np.float32(np.log(1e9))),
     }
     genome_dense, genome_list = {**genome_dense, **tweak}, {**genome_list, **tweak}
-    syn = brain_list.prepare(genome_list)["syn"]
+    # One jit for the list preparation, reused as the run genome below instead
+    # of recompiling the eager synapse-list ops a second time.
+    prepared_list = jax.jit(lambda g: brain_list.prepare(g))(genome_list)
+    syn = prepared_list["syn"]
     active = int(np.asarray(genome_list["conn_mask"]).sum())
     assert int(np.asarray(syn["on"]).sum()) == active
     assert bool(np.all(np.abs(np.asarray(syn["level0"])) <= 3))
     assert bool(np.all(np.asarray(syn["level0"])[np.asarray(syn["on"])] != 0))
 
     _logits_d, carry_dense, _h = _run_jit(brain_dense, genome_dense, obs, [4.0] * 3)
-    _logits_l, carry_list, _h = _run_jit(brain_list, brain_list.prepare(genome_list), obs, [4.0] * 3)
+    _logits_l, carry_list, _h = _run_jit(brain_list, prepared_list, obs, [4.0] * 3)
     dense_levels = np.asarray(carry_dense["level"], dtype=np.float32)
     list_levels = np.zeros_like(dense_levels)
     dst, src = np.asarray(carry_list["syn_dst"]), np.asarray(carry_list["syn_src"])
@@ -340,9 +376,8 @@ def test_synapse_levels_slots_and_list_parity() -> None:
     assert float(np.abs(dense_levels).max()) <= 3.0 and float(np.abs(list_levels).max()) <= 3.0
     np.testing.assert_array_equal(list_levels, dense_levels)
 
-    np.testing.assert_array_equal(
-        np.asarray(stochastic_round(jnp.asarray([0.2, 1.8]), jnp.asarray([0.5, 0.5]))), [0.0, 2.0]
-    )
+    rounded = jax.jit(stochastic_round)(jnp.asarray([0.2, 1.8], jnp.float32), jnp.asarray([0.5, 0.5], jnp.float32))
+    np.testing.assert_array_equal(np.asarray(rounded), [0.0, 2.0])
 
 
 def test_brain_io_validation_and_legacy_key_tolerance() -> None:
