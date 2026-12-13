@@ -5,13 +5,11 @@ with zero runtime `cond` primitives in the main loop and must match a runtime-co
 (`step_world` / `run_tick` with a traced schedule) bit for bit on every `Cells` field, every
 and every metric.
 
-Fast tests (default suite, mail 365): bit-exact execution at k in {1, 2, 3} (rate_start {0, 3},
-n_steps {1, 2}) on a 4 cube grid, sharing one compiled reference per k through a module-scoped
-fixture (also used by the slow full matrix); jaxpr inspection via `jax.make_jaxpr` (no compile)
-for every k in 1..8 (static count zero-cond, traced count conds only in tail); a small traced-count
-at k=1; zero-step edges; `run_ticks` checks on the 4 cube grid at fewest steps (3 passes where
-noted). The full execution matrix (k 1..8), traced execution at k=4, and the full `run_ticks`
-sweep are slow tests below, each naming its fast sibling (stub brain throughout).
+Default tier (mails 369, 372): the k=2 `make_jaxpr` checks (no compile), the zero-step
+edges, the `run_ticks` zero-cond trace at n_ticks=1, bit-exact `[2-2-0]` and `[2-1-3]`
+(rate_start 3), the traced-count k=1 n_steps=1 case (`_run_steps_static_traced`), and the
+traced `run_ticks` fori case at n_ticks=1 (`_run_ticks_fori`). Every other bit-exact case
+measured 4.2-46.1 s cold, so it is slow below, each naming its fast sibling.
 """
 
 from pathlib import Path
@@ -167,9 +165,13 @@ def _count_primitives(jaxpr, counts: dict) -> dict:
     return counts
 
 
-@pytest.mark.parametrize("physics_ticks", list(range(1, 9)))
+# k=2 stays default (mail 369): the k=2 rows are the fast siblings of the slow k values below.
+_K_PARAMS = [k if k == 2 else pytest.param(k, marks=pytest.mark.slow) for k in range(1, 9)]
+
+
+@pytest.mark.parametrize("physics_ticks", _K_PARAMS)
 def test_run_steps_static_schedule_has_zero_runtime_conds(chem, brain, init_state, physics_ticks) -> None:
-    """Static `run_steps` traces with zero conds at every k in 1..8, n_steps 4 and 5 (make_jaxpr, no compile)."""
+    """Static `run_steps` traces with zero conds, n_steps 4 and 5 (make_jaxpr, no compile; slow except k=2)."""
     cfg = _cfg(physics_ticks)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     for n_steps in (4, 5):
@@ -184,9 +186,9 @@ def test_run_steps_static_schedule_has_zero_runtime_conds(chem, brain, init_stat
         )
 
 
-@pytest.mark.parametrize("physics_ticks", list(range(1, 9)))
+@pytest.mark.parametrize("physics_ticks", _K_PARAMS)
 def test_run_steps_traced_schedule_conds_only_in_tail(chem, brain, init_state, physics_ticks) -> None:
-    """Traced `run_steps`: conds only in the tail, matching one reference step body, at every k (mail 367)."""
+    """Traced `run_steps`: conds only in the tail, matching one reference step body (slow except k=2)."""
     cfg = _cfg(physics_ticks)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     args = (init_state, genomes, jnp.asarray(3, jnp.int32))
@@ -208,36 +210,42 @@ def test_run_steps_zero_steps_returns_init_state(chem, brain, init_state) -> Non
             assert value.shape[0] == 0, f"k={physics_ticks} n_steps=0: metrics[{key}] shape {value.shape}"
 
 
-@pytest.mark.parametrize(
-    ("physics_ticks", "n_steps", "rate_start"),
-    [(k, n, r) for k in (1, 2, 3) for n in (1, 2) for r in (0, 3)],
-)
+# Default (mails 369, 372): only [2-2-0] and [2-1-3] (rate_start=3); other 10 cases measured 4.9-28.3 s cold.
+_MATRIX_PARAMS = [
+    pytest.param(k, n, r, marks=pytest.mark.slow) if (k, n, r) not in {(2, 2, 0), (2, 1, 3)} else (k, n, r)
+    for k in (1, 2, 3)
+    for n in (1, 2)
+    for r in (0, 3)
+]
+
+
+@pytest.mark.parametrize(("physics_ticks", "n_steps", "rate_start"), _MATRIX_PARAMS)
 def test_run_steps_bit_exact_small_matrix(
     chem, brain, init_state, reference_fn, physics_ticks, n_steps, rate_start
 ) -> None:
-    """Static `run_steps` is bit-exact vs the runtime-cond reference on the fast matrix (mail 365).
+    """Static `run_steps` bit-exact vs runtime-cond reference. Default params: [2-2-0] and [2-1-3].
 
-    k in {1, 2, 3} (odd 3 and even 2 past 1), one static compile per case, reference compile
-    shared per k through the module fixture, compared at every prefix. Fast sibling of the
-    slow full matrix (k 1..8).
+    One static compile per case, reference shared per k (module fixture), checked at every
+    prefix. Each default param is the fast sibling of the slow params of this test.
     """
     cfg = _cfg(physics_ticks)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     _assert_static_matches_reference(chem, brain, cfg, init_state, genomes, reference_fn, n_steps, rate_start)
 
 
-def test_run_steps_traced_n_steps_bit_exact_small(chem, brain, init_state) -> None:
-    """Traced-count execution at k=1 (smallest grid, n_steps {1, 2}) matches the fori reference.
+@pytest.mark.parametrize("n_steps", [1, pytest.param(2, marks=pytest.mark.slow)])
+def test_run_steps_traced_n_steps_bit_exact_small(chem, brain, init_state, n_steps) -> None:
+    """Traced-count `run_steps` (`_run_steps_static_traced`) at k=1 matches the fori reference.
 
-    One compile serves both counts. Fast sibling of the slow traced execution test at k=4.
+    Default param n_steps=1; n_steps=2 slow (46.1 s / 2 compiles cold for the pair).
+    Fast sibling: the n_steps=1 param of this test.
     """
     cfg = _cfg(1)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     new_fn = jax.jit(lambda s, g, n: run_steps(s, g, chem, brain, cfg, n, rate_start_tick=0))
     ref_fn = jax.jit(lambda s, g, n: _reference_traced_steps(s, g, chem, brain, cfg, n, 0))
-    for n_steps in (1, 2):
-        traced_n = jnp.asarray(n_steps, jnp.int32)
-        _assert_same_tree(new_fn(init_state, genomes, traced_n), ref_fn(init_state, genomes, traced_n), f"n={n_steps}")
+    traced_n = jnp.asarray(n_steps, jnp.int32)
+    _assert_same_tree(new_fn(init_state, genomes, traced_n), ref_fn(init_state, genomes, traced_n), f"n={n_steps}")
 
 
 def _demo_cells(chem: Chemistry):
@@ -268,10 +276,11 @@ def _reference_run_ticks(cells, chem, key, start_tick, n_ticks, passes, rates, t
     return out
 
 
+@pytest.mark.slow
 def test_run_ticks_static_one_tick_bit_exact(chem) -> None:
-    """Static `run_ticks` at n_ticks=1 matches the runtime-cond reference bit for bit.
+    """Static `run_ticks` at n_ticks=1 matches the runtime-cond reference. Slow: 10.4 s / 2 compiles cold.
 
-    Fast sibling of the slow full sweep (n_ticks {1, 4, 8, 12, 19}).
+    Fast siblings: `test_run_steps_bit_exact_small_matrix[2-2-0]` and the n_ticks=1 trace below.
     """
     cells = _demo_cells(chem)
     key = jax.random.PRNGKey(11)
@@ -280,9 +289,9 @@ def test_run_ticks_static_one_tick_bit_exact(chem) -> None:
     _assert_same_tree(new_fn(cells, key), ref_fn(cells, key), "static run_ticks n_ticks=1")
 
 
-@pytest.mark.parametrize("n_ticks", [1, 19])
+@pytest.mark.parametrize("n_ticks", [1, pytest.param(19, marks=pytest.mark.slow)])
 def test_run_ticks_static_schedule_has_zero_runtime_conds(chem, n_ticks) -> None:
-    """Static `run_ticks` traces with zero conds at n_ticks 1 and 19 (scan plus tail)."""
+    """Static `run_ticks` traces with zero conds (n_ticks=1 default, 0.1 s; 19 slow, 1.7 s cold)."""
     cells = _demo_cells(chem)
     key = jax.random.PRNGKey(11)
     traced = jax.make_jaxpr(lambda c, k, n=n_ticks: run_ticks(c, chem, k, 0, n, rates=DEFAULT_PASS_RATES, rate_tick=0))(
@@ -293,11 +302,11 @@ def test_run_ticks_static_schedule_has_zero_runtime_conds(chem, n_ticks) -> None
     assert conds == 0, f"static run_ticks n_ticks={n_ticks}: {conds} cond primitives in jaxpr"
 
 
+@pytest.mark.slow
 def test_run_ticks_sandbox_traced_bit_exact(chem) -> None:
-    """Sandbox pattern (traced start, no rate_tick) on 3 passes, 1 tick: matches the scan reference.
+    """Sandbox pattern (traced start, 3 passes, 1 tick) matches the scan reference. Slow: 8.1 s / 2 compiles.
 
-    Small fast sibling of the full 12-tick pattern in the slow
-    traced-patterns test (runtime-cond compiles take ~17 s cold).
+    Fast sibling: `test_run_steps_bit_exact_small_matrix[2-2-0]`.
     """
     cells = _demo_cells(chem)
     key = jax.random.PRNGKey(11)
@@ -308,10 +317,12 @@ def test_run_ticks_sandbox_traced_bit_exact(chem) -> None:
     _assert_same_tree(sandbox_new(cells, key, start), sandbox_ref(cells, key, start), "sandbox traced start")
 
 
-def test_run_ticks_traced_fori_bit_exact(chem) -> None:
-    """Traced count and start `run_ticks` (3 passes) matches the fori reference bit for bit.
+@pytest.mark.parametrize("n_ticks", [1, pytest.param(2, marks=pytest.mark.slow)])
+def test_run_ticks_traced_fori_bit_exact(chem, n_ticks) -> None:
+    """Traced count/start `run_ticks` (`_run_ticks_fori`, 3 passes) matches the fori reference.
 
-    Fast sibling of the slow traced-patterns test.
+    Default param n_ticks=1; n_ticks=2 slow (21.4 s / 2 compiles cold for the pair).
+    Fast sibling: the n_ticks=1 param of this test.
     """
     cells = _demo_cells(chem)
     key = jax.random.PRNGKey(11)
@@ -320,17 +331,14 @@ def test_run_ticks_traced_fori_bit_exact(chem) -> None:
         lambda c, k, t, m: run_ticks(c, chem, k, t, m, passes=sub_passes, rates=sub_rates, rate_tick=t)
     )
     traced_ref = jax.jit(lambda c, k, t, m: _reference_run_ticks(c, chem, k, t, m, sub_passes, sub_rates, True))
-    count = jnp.asarray(2, jnp.int32)
+    count = jnp.asarray(n_ticks, jnp.int32)
     start = jnp.asarray(2, jnp.int32)
     _assert_same_tree(traced_new(cells, key, start, count), traced_ref(cells, key, start, count), "traced ticks")
 
 
 @pytest.mark.slow
 def test_run_steps_bit_exact_full_matrix_slow(chem, brain, init_state, reference_fn) -> None:
-    """Full static matrix: k 1..8, rate_start {0, 3}, n_steps {1, 2, 3, 5, 8, 9} (0 steps: fast zero test).
-
-    Fast sibling: the small matrix. Caches cleared per k (peak bound).
-    """
+    """Full static matrix: k 1..8, rate_start {0, 3}, n_steps {1, 2, 3, 5, 8, 9}. Fast sibling: `[2-2-0]`."""
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     for physics_ticks in range(1, 9):
         cfg = _cfg(physics_ticks)
@@ -344,10 +352,7 @@ def test_run_steps_bit_exact_full_matrix_slow(chem, brain, init_state, reference
 
 @pytest.mark.slow
 def test_run_steps_traced_n_steps_bit_exact_slow(chem, brain, init_state) -> None:
-    """Traced-count execution at k=4 matches the fori reference for n_steps {1, 2, 5, 9}.
-
-    Fast siblings: traced tail-cond test + small matrix. One compile serves all counts.
-    """
+    """Traced-count execution at k=4, n_steps {1, 2, 5, 9}. Fast siblings: `[2-2-0]`, traced k=1 n=1 param."""
     cfg = _cfg(4)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
     new_fn = jax.jit(lambda s, g, n: run_steps(s, g, chem, brain, cfg, n, rate_start_tick=0))
@@ -359,9 +364,7 @@ def test_run_steps_traced_n_steps_bit_exact_slow(chem, brain, init_state) -> Non
 
 @pytest.mark.slow
 def test_run_ticks_bit_exact_full_slow(chem) -> None:
-    """Static `run_ticks` sweep n_ticks {1, 4, 8, 12, 19}, one jit per case, plus zero-cond traces.
-    Fast siblings: the one-tick, zero-cond, sandbox, and fori tests.
-    """
+    """Static `run_ticks` sweep n_ticks {1, 4, 8, 12, 19}. Fast sibling: zero-cond trace at n_ticks=1."""
     cells = _demo_cells(chem)
     key = jax.random.PRNGKey(11)
     for n_ticks in (1, 4, 8, 12, 19):
@@ -380,10 +383,7 @@ def test_run_ticks_bit_exact_full_slow(chem) -> None:
 
 @pytest.mark.slow
 def test_run_ticks_traced_patterns_full_slow(chem) -> None:
-    """Full-passes traced patterns: sandbox scan (12 ticks) and traced fori (7 ticks), bit-exact.
-
-    Fast siblings: the sandbox and fori tests above (3 passes each).
-    """
+    """Full-passes traced patterns (sandbox 12 ticks, fori 7 ticks). Fast sibling: n_ticks=1 zero-cond trace."""
     cells = _demo_cells(chem)
     key = jax.random.PRNGKey(11)
     sandbox_new = jax.jit(lambda c, k, t: run_ticks(c, chem, k, t, 12, passes=DEFAULT_PASSES, rates=DEFAULT_PASS_RATES))

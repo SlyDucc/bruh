@@ -12,9 +12,11 @@ from evolutionary_neural_networks.matter.actions import apply_actions
 from evolutionary_neural_networks.matter.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.scripted_comm import ScriptedScout
 from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.scenarios.comm import (
     comm_chem,
+    make_comm_rollout,
 )
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
@@ -125,6 +127,30 @@ def _passable_jit(chem: Chemistry):
     if id(chem) not in _PASSABLE_JIT:
         _PASSABLE_JIT[id(chem)] = jax.jit(lambda material: is_passable(material, chem))
     return _PASSABLE_JIT[id(chem)]
+
+
+_ROLLOUT_JIT: dict = {}
+
+
+def _comm_rollout_jit(chem_c, brain_listener, wcfg, steps_per_trial: int, trials: int, rng_keys):
+    """Return the cached jitted comm rollout for one pinned configuration.
+
+    One `make_comm_rollout` graph per (catalog, listener brain, world
+    config, steps, trials, rng keys): reruns in a test reuse the same
+    compiled rollout instead of recompiling (mail 369 round 2).
+    """
+    key = (id(chem_c), id(brain_listener), id(wcfg), steps_per_trial, trials, np.asarray(rng_keys).tobytes())
+    if key not in _ROLLOUT_JIT:
+        _ROLLOUT_JIT[key] = make_comm_rollout(
+            chem_c,
+            ScriptedScout(),
+            brain_listener,
+            wcfg,
+            steps_per_trial=steps_per_trial,
+            trials=trials,
+            rng_keys=rng_keys,
+        )
+    return _ROLLOUT_JIT[key]
 
 
 def _matter_obs(scalar_len: int, seed: int) -> BrainObs:
