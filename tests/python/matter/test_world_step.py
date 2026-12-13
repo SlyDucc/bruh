@@ -13,12 +13,14 @@ static-count graph.
 """
 
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from test_step_speed import _count_primitives
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
@@ -324,20 +326,6 @@ def _small_genome(brain: GrowingBrain):
     return brain.init(key, brain.initialize_carry(key, None), obs)
 
 
-def _jaxpr_primitives(jaxpr, found: set) -> set:
-    """Collect every primitive name in a jaxpr, recursing into sub-jaxprs."""
-    for eqn in jaxpr.eqns:
-        found.add(eqn.primitive.name)
-        stack = list(eqn.params.values())
-        while stack:
-            value = stack.pop()
-            if hasattr(value, "eqns"):
-                _jaxpr_primitives(value, found)
-            elif isinstance(value, (list, tuple)):
-                stack.extend(value)
-    return found
-
-
 @pytest.mark.compiled
 def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingBrain) -> None:
     """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps.
@@ -372,17 +360,35 @@ def test_vmapped_run_steps_matches_single_world(chem: Chemistry, brain: GrowingB
 
 
 @pytest.mark.compiled
-def test_vmapped_cond_preserved_with_unbatched_rate_tick(chem: Chemistry, brain: GrowingBrain) -> None:
-    """Rate gating lowers to cond under vmap only with an unbatched rate_start_tick."""
+def test_vmapped_static_schedule_no_conds_and_skips_rated_passes(chem: Chemistry, brain: GrowingBrain) -> None:
+    """Static schedule under vmap: no conds, and rated passes are skipped, not run through select (#86).
+
+    The comparable all-passes program unrolls the same 4 steps with every pass on every tick, so its
+    structure matches the with-rate program; support (rate 1) traces the same number of `clz` bodies in
+    both, while skipped rated passes must make the with-rate equation total smaller.
+    """
     state0 = init_world(SMALL, chem, brain, jax.random.PRNGKey(0))
     stacked_s = jax.tree.map(lambda x: jnp.broadcast_to(x, (2,) + x.shape), state0)
     genome = _small_genome(brain)
     stacked_g = jax.tree.map(lambda x: jnp.broadcast_to(x, (2, 2) + x.shape), genome)
-    with_rate = jax.make_jaxpr(
-        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4, rate_start_tick=0))(s, g)
-    )(stacked_s, stacked_g)
-    assert "cond" in _jaxpr_primitives(with_rate.jaxpr, set())
-    without_rate = jax.make_jaxpr(lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4))(s, g))(
-        stacked_s, stacked_g
-    )
-    assert "cond" not in _jaxpr_primitives(without_rate.jaxpr, set())
+    fns = [
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4, rate_start_tick=0))(s, g),
+        lambda s, g: jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, SMALL, 4))(s, g),
+    ]
+    for fn in fns:
+        assert _count_primitives(jax.make_jaxpr(fn)(stacked_s, stacked_g).jaxpr, {}).get("cond", 0) == 0
+    cfg_all = replace(SMALL, use_pass_rates=False)
+
+    def unrolled(s, g):
+        cur = s
+        for _ in range(4):
+            cur, metrics = step_world(cur, g, chem, brain, cfg_all)
+        return cur, metrics
+
+    def comparable(s, g):
+        return jax.vmap(unrolled)(s, g)
+
+    counts_with = _count_primitives(jax.make_jaxpr(fns[0])(stacked_s, stacked_g).jaxpr, {})
+    counts_all = _count_primitives(jax.make_jaxpr(comparable)(stacked_s, stacked_g).jaxpr, {})
+    assert counts_with.get("clz", 0) == counts_all.get("clz", 0) > 0
+    assert sum(counts_with.values()) < sum(counts_all.values())

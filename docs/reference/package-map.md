@@ -16,14 +16,14 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 160 files in 11 folders.
+This file lists 164 files in 11 folders.
 
 ## Summary
 
 | Folder | Files |
 | :--- | ---: |
 | `experiments` | 15 |
-| `scripts` | 8 |
+| `scripts` | 9 |
 | `src/evolutionary_neural_networks` | 1 |
 | `src/evolutionary_neural_networks/brains` | 5 |
 | `src/evolutionary_neural_networks/matter` | 17 |
@@ -32,7 +32,7 @@ This file lists 160 files in 11 folders.
 | `src/evolutionary_neural_networks/viewer` | 8 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
 | `tests/python` | 35 |
-| `tests/python/matter` | 32 |
+| `tests/python/matter` | 35 |
 
 ## `experiments`
 
@@ -62,6 +62,7 @@ This file lists 160 files in 11 folders.
 | `_gen_pkg_map.py` | Render the package map from tracked Python and JavaScript files. |
 | `_js_size_scan.py` | Scan JavaScript text for function spans and module-purpose headers. |
 | `bench_sandbox.py` | Benchmark the live sandbox simulation (brief 273 sections 3.2 and 3.5). |
+| `bench_step_speed.py` | In-loop before/after benchmark for the exact step-speed changes (brief 276). |
 | `check_code_size.py` | Check tracked Python and JavaScript files against the one-job size limits. |
 | `gen_matter_reference.py` | Generate the compiled matter reference from the catalog. |
 | `gen_project_reference.py` | Generate the CLI reference and the package map from the tracked sources. |
@@ -244,7 +245,10 @@ This file lists 160 files in 11 folders.
 | `test_senses.py` | Tests for the compact facing patch encoder (ADR 0012, slice 7). |
 | `test_senses_limited_vision.py` | Tests for limited vision occlusion, line of sight, and turning reveal. |
 | `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule (brief 221, slice 5). |
+| `test_step_speed.py` | Contract tests for the static rate schedule (brief 276, sections 1.1 and 3.1). |
+| `test_step_speed_gpu.py` | Slow GPU bar tests for the exact step-speed changes (brief 276, section 3.3). |
 | `test_support.py` | Tests for the support pass (ADR 0012, slice 9a): spans, breaks, and intact solids. |
+| `test_support_bitpacked.py` | Contract tests for the bit-packed support pass (brief 276, section 1.2). |
 | `test_wire.py` | Tests for the wired default passes (ADR 0012, slice 6). |
 | `test_world_food_metric.py` | Tests for the unclipped food metric in `matter/world.py` (ADR 0013). |
 | `test_world_step.py` | Tests for the layer 6 world step and rollout (ADR 0012, slice 7). |

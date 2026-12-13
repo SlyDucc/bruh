@@ -56,7 +56,7 @@ options:
 
 ## Python scripts
 
-This section lists 5 scripts.
+This section lists 6 scripts.
 
 ### `scripts/bench_sandbox.py`
 
@@ -96,6 +96,57 @@ options:
   --edits EDITS         live edits measured with --breakdown
   --controls CONTROLS   pause/resume pairs measured with --breakdown
   --breakdown           also measure HTTP edit/control latencies
+```
+
+### `scripts/bench_step_speed.py`
+
+Command: `.venv/bin/python scripts/bench_step_speed.py --help`.
+
+```text
+usage: bench_step_speed.py [-h] [--worlds WORLDS] [--agents AGENTS] [--grid X Y Z]
+                           [--physics-ticks PHYSICS_TICKS] [--steps STEPS]
+                           [--loop-calls LOOP_CALLS] [--reps REPS] [--episode-steps EPISODE_STEPS]
+                           [--target-gens TARGET_GENS] [--smoke]
+
+In-loop before/after benchmark for the exact step-speed changes (brief 276). Reports, at Gate-5
+size by default (64 worlds x 16 agents, 32x16x32, k=4 physics ticks), all timed inside one jit
+with a `fori_loop` over at least 40 calls and a median over reps: - `support_pass` ms/tick, new
+bit-packed path vs `_support_pass_reference` when that reference exists in the support module. -
+4-tick physics ms/step, static schedule vs a runtime-cond reference (the reference passes a traced
+schedule to `run_tick`). - Full Gate-5 `run_steps` ms/step over `--steps` steps in one jit, new
+static schedule vs the runtime-cond reference `step_world` scan, measured in the same process. -
+Compile seconds (`lower().compile()`) for the Gate-5 functions before (reference) and after (new),
+with a FLAG line when growth exceeds 50%. Compile growth is a reported flag, not a failure. -
+Projected generation minutes for `--target-gens` generations. Projection formula and assumptions:
+minutes = ms/step / 1000 * episode_steps * target_gens / 60, where ms/step is the full batched
+Gate-5 step time for `--worlds` worlds. This assumes one generation evaluates `--worlds` worlds
+for `--episode-steps` steps (Gate 5 default: 64 worlds = 256 agents / 16 per world x 4 seeds, 400
+steps) and counts evaluation rollout time only, excluding selection, mutation, compilation, and
+host overhead, on this device. The reference paths pass traced schedules, so they keep the runtime
+`cond` behavior both before and after the static-schedule change; the new paths pass Python-int
+schedules, which take the static path after the change and the old path before it. On a tree
+without the change, new and reference therefore measure the same implementation. `--help` works
+without JAX (imports are lazy). `--smoke` shrinks every size for a quick CPU check. No server is
+started; port 8080 is never touched. GPU runs should claim CLAIMS.md and cap
+XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20 (brief 277 amendment 3); this script does not do that
+bookkeeping itself.
+
+options:
+  -h, --help            show this help message and exit
+  --worlds WORLDS       batched worlds (Gate-5 default 64)
+  --agents AGENTS       agents per world (Gate-5 default 16)
+  --grid X Y Z
+  --physics-ticks PHYSICS_TICKS
+                        physics ticks per step (k)
+  --steps STEPS         steps in the full Gate-5 run_steps timing
+  --loop-calls LOOP_CALLS
+                        fori_loop iterations per in-loop timing (>= 40)
+  --reps REPS           timed reps per measurement; median is reported
+  --episode-steps EPISODE_STEPS
+                        steps per episode gen projection
+  --target-gens TARGET_GENS
+                        generations in the projection
+  --smoke               tiny CPU check: 4 worlds x 4 agents, 8x8x8 grid, 5 steps, 2 reps
 ```
 
 ### `scripts/check_code_size.py`
