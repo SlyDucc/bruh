@@ -102,9 +102,12 @@ def _tiny_flag_states(chem: Chemistry, brain: _NoopBrain):
 
     The grid is 4 by 6 by 4, so the berm cell (2, 3, 2) and the
     terrace cell (1, 3, 1) are interior cells (the top shell is
-    y = 5), not shell cells. Each sits on rock below, at (2, 2, 2)
-    and (1, 2, 1), so both are supported for the first rollout
-    step, which latches the flags.
+    y = 5), not shell cells. The whole y = 2 layer and every other
+    y = 3 cell are rock, so the intact berm clay (powder) has no
+    air diagonally below to slide into and the terrace water has
+    no rock-free neighbour to spread into; both stay put for the
+    rollout steps, which latch the flags. The body spawns at
+    y = 4 on the rock at y = 3 below it.
     """
     cfg = WorldConfig(grid=TINY_GRID, max_agents=1, physics_ticks=1)
     berm_mask = np.zeros((4, 4), dtype=bool)
@@ -115,14 +118,14 @@ def _tiny_flag_states(chem: Chemistry, brain: _NoopBrain):
     for dug in (True, False):
         base = initial_cells(TINY_GRID, chem)
         material = np.array(base.material)
-        material[2, 2, 2] = chem.names.index("rock")
-        material[1, 2, 1] = chem.names.index("rock")
+        rock = chem.names.index("rock")
+        material[:, 2, :] = rock
+        material[:, 3, :] = rock
         material[2, 3, 2] = chem.names.index("air" if dug else "clay")
-        if dug:
-            material[1, 3, 1] = chem.names.index("water")
+        material[1, 3, 1] = chem.names.index("water" if dug else "air")
         temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
         cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
-        spawn = np.asarray([[2, 2, 1]], dtype=np.int32)
+        spawn = np.asarray([[2, 4, 1]], dtype=np.int32)
         states_list.append(init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells))
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
     masks = tuple(jnp.stack([mask, mask]) for mask in (berm_mask, terrace_mask))
