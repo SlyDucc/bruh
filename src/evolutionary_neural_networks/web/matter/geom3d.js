@@ -147,64 +147,80 @@ export function packInstances(snap, info, opts, overlayName, scratch) {
     hidden = new Uint8Array(256);
     for (let id = 0; id < 256; id++) hidden[id] = isHiddenMaterial(o.hiddenMaterials, id) ? 1 : 0;
   }
-  for (let z = z0; z <= z1; z++) {
-    for (let y = y0; y <= y1; y++) {
-      let index = (z * sizeY + y) * sizeX + x0;
-      for (let x = x0; x <= x1; x++, index++) {
-        const id = material[index];
-        if (id < 0 || id > 255 || table.empty[id] || (hidden && hidden[id])) continue;
-        classes[index] = table.opaque[id];
-      }
-    }
-  }
-
+  const ctx = { sizeX, sizeY, sizeZ, x0, y0, z0, x1, y1, z1, material, classes, table, box,
+    hidden, opaqueCount: 0, translucentCount: 0, matId: 0, opaque: false, overlayName };
+  _fillCellClasses(ctx);
   const layer = overlayName && overlayName !== "none" && snap.overlays ? snap.overlays[overlayName] : null;
   const layerShape = layer && layer.shape ? layer.shape : snap.shape;
-  const shiftX = layerShape[0] === sizeX ? 0 : 1, shiftY = layerShape[1] === sizeY ? 0 : 1;
-  const shiftZ = layerShape[2] === sizeZ ? 0 : 1, layerX = layerShape[0], layerY = layerShape[1];
-  const tintReady = layer ? new Uint8Array(256) : null;
-  const tintLut = layer ? new Float64Array(256 * 4) : null;
-  let matId = 0, opaque = false;
-  function exposed(nx, ny, nz) {
-    if (nx < x0 || nx > x1 || ny < y0 || ny > y1 || nz < z0 || nz > z1) {
-      if (opaque || nx < 0 || ny < 0 || nz < 0 || nx >= sizeX || ny >= sizeY || nz >= sizeZ) return true;
-      return material[(nz * sizeY + ny) * sizeX + nx] !== matId;
-    }
-    const index = (nz * sizeY + ny) * sizeX + nx;
-    return opaque ? classes[index] !== 1 : classes[index] !== 1 && material[index] !== matId;
-  }
+  ctx.layer = layer;
+  ctx.shiftX = layerShape[0] === sizeX ? 0 : 1; ctx.shiftY = layerShape[1] === sizeY ? 0 : 1;
+  ctx.shiftZ = layerShape[2] === sizeZ ? 0 : 1; ctx.layerX = layerShape[0]; ctx.layerY = layerShape[1];
+  ctx.tintReady = layer ? new Uint8Array(256) : null;
+  ctx.tintLut = layer ? new Float64Array(256 * 4) : null;
   for (let z = z0; z <= z1; z++) {
     for (let y = y0; y <= y1; y++) {
       let index = (z * sizeY + y) * sizeX + x0;
-      for (let x = x0; x <= x1; x++, index++) {
-        const kind = classes[index];
-        if (kind < 0) continue;
-        matId = material[index]; opaque = kind === 1;
-        if (!exposed(x + 1, y, z) && !exposed(x - 1, y, z) && !exposed(x, y + 1, z)
-            && !exposed(x, y - 1, z) && !exposed(x, y, z + 1) && !exposed(x, y, z - 1)) continue;
-        const colorAt = matId * 3;
-        let r = table.colors[colorAt], g = table.colors[colorAt + 1], b = table.colors[colorAt + 2];
-        if (layer) {
-          const q = layer.data[((z >> shiftZ) * layerY + (y >> shiftY)) * layerX + (x >> shiftX)];
-          if (!tintReady[q]) {
-            const range = layer.range || layer;
-            const span = range.hi - range.lo || 1;
-            const t = (dequantize(layer, x, y, z) - range.lo) / span;
-            tintLut.set(overlayColor(overlayName, t), q * 4);
-            tintReady[q] = 1;
-          }
-          const at = q * 4, a = tintLut[at + 3];
-          r = r * (1 - a) + tintLut[at] * a;
-          g = g * (1 - a) + tintLut[at + 1] * a;
-          b = b * (1 - a) + tintLut[at + 2] * a;
-        }
-        const target = opaque ? box.opaque : box.translucent, count = opaque ? opaqueCount : translucentCount;
-        putInstance(target, count, x, y, z, 1, 1, 1, r / 255, g / 255, b / 255, table.alpha[matId]);
-        if (opaque) opaqueCount += 1; else translucentCount += 1;
+      for (let x = x0; x <= x1; x++, index++) _packVisibleCell(ctx, index, x, y, z);
+    }
+  }
+  return { opaque: box.opaque, opaqueCount: ctx.opaqueCount,
+    translucent: box.translucent, translucentCount: ctx.translucentCount };
+}
+
+function _fillCellClasses(ctx) {
+  for (let z = ctx.z0; z <= ctx.z1; z++) {
+    for (let y = ctx.y0; y <= ctx.y1; y++) {
+      let index = (z * ctx.sizeY + y) * ctx.sizeX + ctx.x0;
+      for (let x = ctx.x0; x <= ctx.x1; x++, index++) {
+        const id = ctx.material[index];
+        if (id < 0 || id > 255 || ctx.table.empty[id] || (ctx.hidden && ctx.hidden[id])) continue;
+        ctx.classes[index] = ctx.table.opaque[id];
       }
     }
   }
-  return { opaque: box.opaque, opaqueCount, translucent: box.translucent, translucentCount };
+}
+
+function _isExposed(ctx, nx, ny, nz) {
+  if (nx < ctx.x0 || nx > ctx.x1 || ny < ctx.y0 || ny > ctx.y1 || nz < ctx.z0 || nz > ctx.z1) {
+    if (ctx.opaque || nx < 0 || ny < 0 || nz < 0 || nx >= ctx.sizeX || ny >= ctx.sizeY || nz >= ctx.sizeZ) return true;
+    return ctx.material[(nz * ctx.sizeY + ny) * ctx.sizeX + nx] !== ctx.matId;
+  }
+  const index = (nz * ctx.sizeY + ny) * ctx.sizeX + nx;
+  return ctx.opaque ? ctx.classes[index] !== 1 : ctx.classes[index] !== 1 && ctx.material[index] !== ctx.matId;
+}
+
+function _packCellColor(ctx, x, y, z) {
+  const colorAt = ctx.matId * 3;
+  let r = ctx.table.colors[colorAt], g = ctx.table.colors[colorAt + 1], b = ctx.table.colors[colorAt + 2];
+  const layer = ctx.layer;
+  if (layer) {
+    const q = layer.data[((z >> ctx.shiftZ) * ctx.layerY + (y >> ctx.shiftY)) * ctx.layerX + (x >> ctx.shiftX)];
+    if (!ctx.tintReady[q]) {
+      const range = layer.range || layer;
+      const span = range.hi - range.lo || 1;
+      const t = (dequantize(layer, x, y, z) - range.lo) / span;
+      ctx.tintLut.set(overlayColor(ctx.overlayName, t), q * 4);
+      ctx.tintReady[q] = 1;
+    }
+    const at = q * 4, a = ctx.tintLut[at + 3];
+    r = r * (1 - a) + ctx.tintLut[at] * a;
+    g = g * (1 - a) + ctx.tintLut[at + 1] * a;
+    b = b * (1 - a) + ctx.tintLut[at + 2] * a;
+  }
+  return [r, g, b];
+}
+
+function _packVisibleCell(ctx, index, x, y, z) {
+  const kind = ctx.classes[index];
+  if (kind < 0) return;
+  ctx.matId = ctx.material[index]; ctx.opaque = kind === 1;
+  if (!_isExposed(ctx, x + 1, y, z) && !_isExposed(ctx, x - 1, y, z) && !_isExposed(ctx, x, y + 1, z)
+      && !_isExposed(ctx, x, y - 1, z) && !_isExposed(ctx, x, y, z + 1) && !_isExposed(ctx, x, y, z - 1)) return;
+  const [r, g, b] = _packCellColor(ctx, x, y, z);
+  const target = ctx.opaque ? ctx.box.opaque : ctx.box.translucent;
+  const count = ctx.opaque ? ctx.opaqueCount : ctx.translucentCount;
+  putInstance(target, count, x, y, z, 1, 1, 1, r / 255, g / 255, b / 255, ctx.table.alpha[ctx.matId]);
+  if (ctx.opaque) ctx.opaqueCount += 1; else ctx.translucentCount += 1;
 }
 
 // Vertical field of view (45 degrees), shared by the projection in

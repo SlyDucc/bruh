@@ -54,34 +54,43 @@ export function pickVoxelWithFace(origin, dir, snap, info, opts) {
     return Infinity;
   });
   let enteredAxis = -1;
+  const ctx = { shape, snap, info, o, cutX, cutY, cutZ, plane, cell, step };
   const maxSteps = shape[0] + shape[1] + shape[2] + 5;
   for (let i = 0; i < maxSteps; i++) {
     if (!inBounds(shape, cell)) return null;
-    const normal = [0, 0, 0];
-    if (enteredAxis >= 0) normal[enteredAxis] = -step[enteredAxis];
-    const matId = materialAt(snap, cell[0], cell[1], cell[2]);
-    const pastCut = cell[0] > cutX || cell[1] > cutY || cell[2] > cutZ;
-    const shell = isShell(shape, cell, o.showShell);
-    const pickable = !pastCut && !shell && matId >= 0 && !isEmptyMat(info, matId)
-      && !isHiddenMaterial(o.hiddenMaterials, matId);
-    if (pickable) {
-      const adj = [cell[0] + normal[0], cell[1] + normal[1], cell[2] + normal[2]];
-      const hasNormal = normal[0] !== 0 || normal[1] !== 0 || normal[2] !== 0;
-      const adjacent = hasNormal && inBounds(shape, adj) ? adj : null;
-      return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "voxel", adjacent };
-    }
-    if (plane && !pastCut && !shell && cell[plane.axis] === plane.index) {
-      return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "plane", adjacent: cell.slice() };
-    }
-    if (enteredAxis >= 0 && pastCut && !shell) {
-      return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "cut", adjacent: cell.slice() };
-    }
+    ctx.enteredAxis = enteredAxis;
+    const hit = _hitFromStep(ctx);
+    if (hit) return hit;
     let axis = 0;
     if (tMax[1] < tMax[axis]) axis = 1;
     if (tMax[2] < tMax[axis]) axis = 2;
     cell[axis] += step[axis];
     tMax[axis] += tDelta[axis];
     enteredAxis = axis;
+  }
+  return null;
+}
+
+function _hitFromStep(ctx) {
+  const { shape, snap, info, o, cutX, cutY, cutZ, plane, cell, step, enteredAxis } = ctx;
+  const normal = [0, 0, 0];
+  if (enteredAxis >= 0) normal[enteredAxis] = -step[enteredAxis];
+  const matId = materialAt(snap, cell[0], cell[1], cell[2]);
+  const pastCut = cell[0] > cutX || cell[1] > cutY || cell[2] > cutZ;
+  const shell = isShell(shape, cell, o.showShell);
+  const pickable = !pastCut && !shell && matId >= 0 && !isEmptyMat(info, matId)
+    && !isHiddenMaterial(o.hiddenMaterials, matId);
+  if (pickable) {
+    const adj = [cell[0] + normal[0], cell[1] + normal[1], cell[2] + normal[2]];
+    const hasNormal = normal[0] !== 0 || normal[1] !== 0 || normal[2] !== 0;
+    const adjacent = hasNormal && inBounds(shape, adj) ? adj : null;
+    return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "voxel", adjacent };
+  }
+  if (plane && !pastCut && !shell && cell[plane.axis] === plane.index) {
+    return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "plane", adjacent: cell.slice() };
+  }
+  if (enteredAxis >= 0 && pastCut && !shell) {
+    return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "cut", adjacent: cell.slice() };
   }
   return null;
 }

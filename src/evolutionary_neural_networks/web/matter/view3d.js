@@ -17,6 +17,7 @@ import {
 } from "./geom3d.js";
 import { parseColor } from "./color3d.js";
 import { packMarkers } from "./markers3d.js";
+import { createDynamicBuffers, createProgram, makeStaticBuffer } from "./view3d_gl.js";
 
 const VERT = `#version 300 es
 layout(location = 0) in vec3 aPos;
@@ -46,6 +47,258 @@ void main() {
   fragColor = vec4(vColor.rgb * lit, vColor.a);
 }`;
 
+function bindInstances(s, buf) {
+  const gl = s.gl;
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  const layout = [
+    [2, INSTANCE_OFFSETS.scale - INSTANCE_OFFSETS.pos, INSTANCE_OFFSETS_BYTES.pos],
+    [3, INSTANCE_OFFSETS.color - INSTANCE_OFFSETS.scale, INSTANCE_OFFSETS_BYTES.scale],
+    [4, INSTANCE_STRIDE - INSTANCE_OFFSETS.color, INSTANCE_OFFSETS_BYTES.color],
+  ];
+  for (const [loc, size, offset] of layout) {
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, INSTANCE_STRIDE_BYTES, offset);
+    gl.vertexAttribDivisor(loc, 1);
+  }
+}
+
+function upload(s, entry, packed, count) {
+  if (!count) return; // a zero draw count already ignores any stale buffer contents
+  const gl = s.gl;
+  gl.bindBuffer(gl.ARRAY_BUFFER, entry.buf);
+  gl.bufferData(gl.ARRAY_BUFFER, packed.subarray(0, count * INSTANCE_STRIDE), gl.DYNAMIC_DRAW);
+}
+
+function _shapeNow(s) { return (s.info && s.info.shape) || (s.snap && s.snap.shape) || null; }
+
+function _clampCam(s) {
+  if (!s.cam) return; s.cam.pitch = Math.min(1.48, Math.max(-1.48, s.cam.pitch));
+  const shape = _shapeNow(s), maxDim = shape ? Math.max(shape[0], shape[1], shape[2], 1) : 1;
+  s.cam.dist = Math.min(maxDim * 6 + 10, Math.max(2, s.cam.dist));
+}
+
+function _ensureSize(s) {
+  const canvas = s.canvas, gl = s.gl;
+  const rect = canvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round((rect.width || 640) * dpr)), h = Math.max(1, Math.round((rect.height || 480) * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h); return w / h;
+}
+
+function _drawInstanced(s, entry, count) {
+  if (!count) return;
+  const gl = s.gl;
+  gl.bindVertexArray(entry.vao);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
+}
+
+function _render(s) {
+  if (s.frameId || s.lost) return;
+  s.frameId = window.requestAnimationFrame(() => { s.frameId = 0; _drawFrame(s); });
+}
+
+function _drawFrame(s) {
+  if (s.lost || !s.snap || !s.cam) return;
+  const gl = s.gl;
+  const frameStart = performance.now();
+  const aspect = _ensureSize(s);
+  const { vp } = cameraViewProj(s.cam, aspect, false);
+  gl.useProgram(s.prog);
+  gl.uniformMatrix4fv(s.uViewProj, false, vp);
+  // Clear color tracks the theme token, read fresh on every render so a
+  // theme toggle is picked up by the next draw.
+  const clear = parseColor(getComputedStyle(document.documentElement).getPropertyValue("--surface-subtle"), [0.96, 0.96, 0.96]);
+  gl.clearColor(clear[0], clear[1], clear[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.BACK);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  _drawInstanced(s, s.dyn.opaque, s.counts.opaque);
+  _drawInstanced(s, s.dyn.mOpaque, s.counts.mOpaque);
+  gl.depthMask(false);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  _drawInstanced(s, s.dyn.translucent, s.counts.translucent); _drawInstanced(s, s.dyn.mTrans, s.counts.mTrans);
+  _drawInstanced(s, s.dyn.ghost, s.ghostCount);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  gl.bindVertexArray(null);
+  const frameEnd = performance.now();
+  const intervalMs = s.lastFrameTs ? frameEnd - s.lastFrameTs : frameEnd - frameStart;
+  s.lastFrameTs = frameEnd;
+  if (s.callbacks && s.callbacks.onFrame) s.callbacks.onFrame(frameEnd - frameStart, intervalMs);
+}
+
+function _resetCamera(s) {
+  const shape = _shapeNow(s); if (shape) s.cam = defaultCamera(shape, _ensureSize(s));
+  _clampCam(s); _render(s);
+}
+
+function _slotColors() {
+  const styles = getComputedStyle(document.documentElement), out = [];
+  for (let i = 0; i < 8; i++) out.push(styles.getPropertyValue(`--s${i}`).trim());
+  return out;
+}
+
+function _setInfo(s, nextInfo) {
+  s.info = nextInfo || null; s.lastSnap = null; s.lastMarkerSnap = null;
+  if (s.info && s.info.shape && (!s.cam || s.cam.shapeKey !== s.info.shape.join(","))) {
+    s.cam = defaultCamera(s.info.shape, _ensureSize(s)); s.cam.shapeKey = s.info.shape.join(","); _clampCam(s);
+  }
+  _render(s);
+}
+
+function _update(s, nextSnap, nextOpts, nextOverlay, nextSelected) {
+  if (!nextSnap) return;
+  const shapeChanged = s.snap && s.snap.shape.join(",") !== nextSnap.shape.join(",");
+  s.snap = nextSnap; s.opts = nextOpts || {};
+  s.overlay = nextOverlay || "none"; s.selected = nextSelected || null;
+  if (!s.cam || shapeChanged) {
+    s.cam = defaultCamera(s.snap.shape, _ensureSize(s));
+    s.cam.shapeKey = s.snap.shape.join(",");
+    _clampCam(s);
+  }
+  if (!s.info) return;
+  const opts = s.opts;
+  const hiddenKey = opts.hiddenMaterials ? [...opts.hiddenMaterials].sort((a, b) => a - b).join(",") : "";
+  const voxelKey = [s.overlay, opts.showShell ? 1 : 0, opts.cutX, opts.cutY, opts.cutZ, hiddenKey].join("|");
+  if (s.snap !== s.lastSnap || voxelKey !== s.lastVoxelKey) {
+    const packed = (s.sandboxPacker || packInstances)(s.snap, s.info, opts, s.overlay, s.voxelScratch);
+    s.counts.opaque = packed.opaqueCount; s.counts.translucent = packed.translucentCount;
+    upload(s, s.dyn.opaque, packed.opaque, packed.opaqueCount); upload(s, s.dyn.translucent, packed.translucent, packed.translucentCount);
+    s.lastSnap = s.snap;
+    s.lastVoxelKey = voxelKey;
+  }
+  const colors = _slotColors();
+  const selKey = s.selected ? `${s.selected.x},${s.selected.y},${s.selected.z}` : "";
+  const markerKey = [selKey, opts.cutX, opts.cutY, opts.cutZ, colors.join(",")].join("|");
+  if (s.snap !== s.lastMarkerSnap || markerKey !== s.lastMarkerKey) {
+    const packed = packMarkers(s.snap, opts, s.selected, colors, s.markerScratch);
+    s.counts.mOpaque = packed.opaqueCount; s.counts.mTrans = packed.translucentCount;
+    upload(s, s.dyn.mOpaque, packed.opaque, packed.opaqueCount); upload(s, s.dyn.mTrans, packed.translucent, packed.translucentCount);
+    s.lastMarkerSnap = s.snap;
+    s.lastMarkerKey = markerKey;
+  }
+  _render(s);
+}
+
+function _pan(s, dx, dy) {
+  if (!s.cam) return;
+  const { right, up } = cameraBasis(s.cam), scale = s.cam.dist * 0.0016;
+  s.cam.tx += -dx * scale * right[0] + dy * scale * up[0];
+  s.cam.ty += -dx * scale * right[1] + dy * scale * up[1];
+  s.cam.tz += -dx * scale * right[2] + dy * scale * up[2];
+}
+
+function _rayAt(s, clientX, clientY) {
+  if (!s.cam) return null;
+  const rect = s.canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+  const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
+  const aspect = s.canvas.width / Math.max(1, s.canvas.height);
+  return cameraRay(s.cam, aspect, ndcX, ndcY);
+}
+
+function _pickAt(s, clientX, clientY) {
+  if (!s.snap || !s.info) return;
+  const ray = _rayAt(s, clientX, clientY);
+  if (!ray) return;
+  const hit = pickVoxel(ray.origin, ray.dir, s.snap, s.info, { showShell: s.opts.showShell, cutY: s.opts.cutY, cutZ: s.opts.cutZ });
+  if (hit && s.callbacks && s.callbacks.onPick) s.callbacks.onPick(hit.x, hit.y, hit.z);
+}
+
+function _setGhost(s, packed) {
+  s.ghostCount = packed && packed.length ? Math.floor(packed.length / INSTANCE_STRIDE) : 0;
+  if (s.ghostCount) upload(s, s.dyn.ghost, packed, s.ghostCount);
+  _render(s);
+}
+function _setSandbox(s, packer) {
+  s.sandboxOn = Boolean(packer); s.sandboxPacker = packer || null;
+  s.lastSnap = null; s.lastMarkerSnap = null; _render(s);
+}
+function _orbitBy(s, dx, dy) { if (!s.cam) return; s.cam.yaw -= dx * 0.005; s.cam.pitch += dy * 0.005; _clampCam(s); _render(s); }
+function _zoomBy(s, factor) { if (!s.cam || !(factor > 0)) return; s.cam.dist *= factor; _clampCam(s); _render(s); }
+function _focusAt(s, x, y, z) { if (!s.cam) return; s.cam.tx = x + 0.5; s.cam.ty = y + 0.5; s.cam.tz = z + 0.5; _render(s); }
+function _moveTarget(s, dx, dy, dz) { if (!s.cam) return; s.cam.tx += dx; s.cam.ty += dy; s.cam.tz += dz; _render(s); }
+function _cameraAxes(s) {
+  if (!s.cam) return null;
+  const { right, fwd, up } = cameraBasis(s.cam), len = Math.hypot(fwd[0], fwd[2]) || 1;
+  return { right, fwdH: [fwd[0] / len, 0, fwd[2] / len], up };
+}
+
+function _onContextLost(s, ev) {
+  ev.preventDefault();
+  s.lost = true;
+  if (s.frameId) window.cancelAnimationFrame(s.frameId);
+  s.frameId = 0;
+}
+function _onContextRestored(s) {
+  s.lost = false;
+  s.lastSnap = null;
+  s.lastMarkerSnap = null;
+  if (s.snap && s.info) _update(s, s.snap, s.opts, s.overlay, s.selected);
+  else _render(s);
+}
+function _onWheel(s, ev) {
+  ev.preventDefault();
+  if (s.sandboxOn) return;
+  if (!s.cam) return;
+  s.cam.dist *= Math.exp(ev.deltaY * 0.001);
+  _clampCam(s);
+  _render(s);
+}
+function _onPointerDown(s, ev) {
+  if (s.sandboxOn) return;
+  try { s.canvas.setPointerCapture(ev.pointerId); } catch (e) { /* capture is best effort */ }
+  s.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  if (s.pointers.size === 1) {
+    s.lastX = ev.clientX;
+    s.lastY = ev.clientY;
+    s.traveled = 0;
+    s.dragMode = ev.button === 2 || ev.shiftKey ? "pan" : "orbit";
+  } else if (s.pointers.size === 2) {
+    const pts = [...s.pointers.values()];
+    s.pinch = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+      cx: (pts[0].x + pts[1].x) / 2, cy: (pts[0].y + pts[1].y) / 2 };
+    s.traveled = 99;
+  }
+}
+function _onPointerMove(s, ev) {
+  if (s.sandboxOn) return;
+  if (!s.pointers.has(ev.pointerId) || !s.cam) return;
+  s.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  if (s.pointers.size === 2 && s.pinch) {
+    const pts = [...s.pointers.values()];
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), cx = (pts[0].x + pts[1].x) / 2, cy = (pts[0].y + pts[1].y) / 2;
+    if (s.pinch.dist > 0 && dist > 0) s.cam.dist *= s.pinch.dist / dist;
+    _pan(s, cx - s.pinch.cx, cy - s.pinch.cy); s.pinch = { dist, cx, cy }; _clampCam(s); _render(s); return;
+  }
+  if (s.pointers.size !== 1) return;
+  const dx = ev.clientX - s.lastX;
+  const dy = ev.clientY - s.lastY;
+  s.lastX = ev.clientX;
+  s.lastY = ev.clientY;
+  s.traveled += Math.abs(dx) + Math.abs(dy);
+  if (s.dragMode === "pan") {
+    _pan(s, dx, dy);
+  } else {
+    s.cam.yaw -= dx * 0.005;
+    s.cam.pitch += dy * 0.005;
+    _clampCam(s);
+  }
+  _render(s);
+}
+function _endPointer(s, ev) {
+  if (s.sandboxOn) return;
+  const wasSingle = s.pointers.size === 1 && s.pointers.has(ev.pointerId);
+  s.pointers.delete(ev.pointerId); if (s.pointers.size < 2) s.pinch = null;
+  if (wasSingle && s.traveled < 5) _pickAt(s, ev.clientX, ev.clientY);
+  if (s.pointers.size === 0) s.traveled = 0;
+}
+
 export function createView3D(canvas, callbacks) {
   let gl = null;
   try {
@@ -54,316 +307,33 @@ export function createView3D(canvas, callbacks) {
     gl = null;
   }
   if (!gl) return { supported: false };
-
-  function compile(type, src) {
-    const shader = gl.createShader(type);
-    if (!shader) return null;
-    gl.shaderSource(shader, src); gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) { gl.deleteShader(shader); return null; }
-    return shader;
-  }
-  const vs = compile(gl.VERTEX_SHADER, VERT);
-  const fs = compile(gl.FRAGMENT_SHADER, FRAG);
-  let prog = null;
-  if (vs && fs) {
-    prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      gl.deleteProgram(prog);
-      prog = null;
-    }
-  }
-  if (vs) gl.deleteShader(vs);
-  if (fs) gl.deleteShader(fs);
+  const prog = createProgram(gl, VERT, FRAG);
   if (!prog) return { supported: false };
-  const uViewProj = gl.getUniformLocation(prog, "uViewProj");
-
-  function makeStatic(data) {
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    return buf;
-  }
-  const staticBufs = [makeStatic(CUBE_POS), makeStatic(CUBE_NORM)], dyn = {};
-  for (const name of ["opaque", "translucent", "mOpaque", "mTrans", "ghost"]) {
-    const buf = gl.createBuffer(), vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
-    for (let loc = 0; loc < 2; loc++) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, staticBufs[loc]);
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
-    }
-    bindInstances(buf);
-    dyn[name] = { buf, vao };
-  }
-  gl.bindVertexArray(null);
-
-  let info = null, snap = null, opts = {}, overlay = "none", selected = null;
-  let cam = null, lost = false;
-  let lastSnap = null, lastVoxelKey = "", lastMarkerSnap = null, lastMarkerKey = "";
-  const counts = { opaque: 0, translucent: 0, mOpaque: 0, mTrans: 0 };
-  const voxelScratch = makeScratch();
-  const markerScratch = makeScratch();
-  const pointers = new Map();
-  let dragMode = "orbit", lastX = 0, lastY = 0, traveled = 0;
-  let pinch = null;
-  let sandboxPacker = null, sandboxOn = false, ghostCount = 0;
-
-
-  function bindInstances(buf) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    const layout = [
-      [2, INSTANCE_OFFSETS.scale - INSTANCE_OFFSETS.pos, INSTANCE_OFFSETS_BYTES.pos],
-      [3, INSTANCE_OFFSETS.color - INSTANCE_OFFSETS.scale, INSTANCE_OFFSETS_BYTES.scale],
-      [4, INSTANCE_STRIDE - INSTANCE_OFFSETS.color, INSTANCE_OFFSETS_BYTES.color],
-    ];
-    for (const [loc, size, offset] of layout) {
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, INSTANCE_STRIDE_BYTES, offset);
-      gl.vertexAttribDivisor(loc, 1);
-    }
-  }
-
-  function upload(entry, packed, count) {
-    if (!count) return; // a zero draw count already ignores any stale buffer contents
-    gl.bindBuffer(gl.ARRAY_BUFFER, entry.buf);
-    gl.bufferData(gl.ARRAY_BUFFER, packed.subarray(0, count * INSTANCE_STRIDE), gl.DYNAMIC_DRAW);
-  }
-
-  function shapeNow() { return (info && info.shape) || (snap && snap.shape) || null; }
-
-  function clampCam() {
-    if (!cam) return; cam.pitch = Math.min(1.48, Math.max(-1.48, cam.pitch));
-    const shape = shapeNow(), maxDim = shape ? Math.max(shape[0], shape[1], shape[2], 1) : 1;
-    cam.dist = Math.min(maxDim * 6 + 10, Math.max(2, cam.dist));
-  }
-
-  function ensureSize() {
-    const rect = canvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round((rect.width || 640) * dpr)), h = Math.max(1, Math.round((rect.height || 480) * dpr));
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    gl.viewport(0, 0, w, h); return w / h;
-  }
-
-  function drawInstanced(entry, count) {
-    if (!count) return;
-    gl.bindVertexArray(entry.vao);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
-  }
-
-  let frameId = 0, lastFrameTs = 0;
-  function render() {
-    if (frameId || lost) return;
-    frameId = window.requestAnimationFrame(() => { frameId = 0; drawFrame(); });
-  }
-
-  function drawFrame() {
-    if (lost || !snap || !cam) return;
-    const frameStart = performance.now();
-    const aspect = ensureSize();
-    const { vp } = cameraViewProj(cam, aspect, false);
-    gl.useProgram(prog);
-    gl.uniformMatrix4fv(uViewProj, false, vp);
-    // Clear color tracks the theme token, read fresh on every render so a
-    // theme toggle is picked up by the next draw.
-    const clear = parseColor(getComputedStyle(document.documentElement).getPropertyValue("--surface-subtle"), [0.96, 0.96, 0.96]);
-    gl.clearColor(clear[0], clear[1], clear[2], 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST);
-    gl.enable(gl.CULL_FACE);
-    gl.cullFace(gl.BACK);
-    gl.depthMask(true);
-    gl.disable(gl.BLEND);
-    drawInstanced(dyn.opaque, counts.opaque);
-    drawInstanced(dyn.mOpaque, counts.mOpaque);
-    gl.depthMask(false);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    drawInstanced(dyn.translucent, counts.translucent); drawInstanced(dyn.mTrans, counts.mTrans);
-    drawInstanced(dyn.ghost, ghostCount);
-    gl.depthMask(true);
-    gl.disable(gl.BLEND);
-    gl.bindVertexArray(null);
-    const frameEnd = performance.now();
-    const intervalMs = lastFrameTs ? frameEnd - lastFrameTs : frameEnd - frameStart;
-    lastFrameTs = frameEnd;
-    if (callbacks && callbacks.onFrame) callbacks.onFrame(frameEnd - frameStart, intervalMs);
-  }
-
-  function resetCamera() {
-    const shape = shapeNow(); if (shape) cam = defaultCamera(shape, ensureSize());
-    clampCam(); render();
-  }
-
-  function slotColors() {
-    const styles = getComputedStyle(document.documentElement), out = [];
-    for (let i = 0; i < 8; i++) out.push(styles.getPropertyValue(`--s${i}`).trim());
-    return out;
-  }
-
-  function setInfo(nextInfo) {
-    info = nextInfo || null; lastSnap = null; lastMarkerSnap = null;
-    if (info && info.shape && (!cam || cam.shapeKey !== info.shape.join(","))) {
-      cam = defaultCamera(info.shape, ensureSize()); cam.shapeKey = info.shape.join(","); clampCam();
-    }
-    render();
-  }
-
-  function update(nextSnap, nextOpts, nextOverlay, nextSelected) {
-    if (!nextSnap) return;
-    const shapeChanged = snap && snap.shape.join(",") !== nextSnap.shape.join(",");
-    snap = nextSnap; opts = nextOpts || {};
-    overlay = nextOverlay || "none"; selected = nextSelected || null;
-    if (!cam || shapeChanged) {
-      cam = defaultCamera(snap.shape, ensureSize());
-      cam.shapeKey = snap.shape.join(",");
-      clampCam();
-    }
-    if (!info) return;
-    const hiddenKey = opts.hiddenMaterials ? [...opts.hiddenMaterials].sort((a, b) => a - b).join(",") : "";
-    const voxelKey = [overlay, opts.showShell ? 1 : 0, opts.cutX, opts.cutY, opts.cutZ, hiddenKey].join("|");
-    if (snap !== lastSnap || voxelKey !== lastVoxelKey) {
-      const packed = (sandboxPacker || packInstances)(snap, info, opts, overlay, voxelScratch);
-      counts.opaque = packed.opaqueCount; counts.translucent = packed.translucentCount;
-      upload(dyn.opaque, packed.opaque, packed.opaqueCount); upload(dyn.translucent, packed.translucent, packed.translucentCount);
-      lastSnap = snap;
-      lastVoxelKey = voxelKey;
-    }
-    const colors = slotColors();
-    const selKey = selected ? `${selected.x},${selected.y},${selected.z}` : "";
-    const markerKey = [selKey, opts.cutX, opts.cutY, opts.cutZ, colors.join(",")].join("|");
-    if (snap !== lastMarkerSnap || markerKey !== lastMarkerKey) {
-      const packed = packMarkers(snap, opts, selected, colors, markerScratch);
-      counts.mOpaque = packed.opaqueCount; counts.mTrans = packed.translucentCount;
-      upload(dyn.mOpaque, packed.opaque, packed.opaqueCount); upload(dyn.mTrans, packed.translucent, packed.translucentCount);
-      lastMarkerSnap = snap;
-      lastMarkerKey = markerKey;
-    }
-    render();
-  }
-
-  function pan(dx, dy) {
-    if (!cam) return;
-    const { right, up } = cameraBasis(cam), scale = cam.dist * 0.0016;
-    cam.tx += -dx * scale * right[0] + dy * scale * up[0];
-    cam.ty += -dx * scale * right[1] + dy * scale * up[1];
-    cam.tz += -dx * scale * right[2] + dy * scale * up[2];
-  }
-
-  function rayAt(clientX, clientY) {
-    if (!cam) return null;
-    const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
-    const aspect = canvas.width / Math.max(1, canvas.height);
-    return cameraRay(cam, aspect, ndcX, ndcY);
-  }
-
-  function pickAt(clientX, clientY) {
-    if (!snap || !info) return;
-    const ray = rayAt(clientX, clientY);
-    if (!ray) return;
-    const hit = pickVoxel(ray.origin, ray.dir, snap, info, { showShell: opts.showShell, cutY: opts.cutY, cutZ: opts.cutZ });
-    if (hit && callbacks && callbacks.onPick) callbacks.onPick(hit.x, hit.y, hit.z);
-  }
-
-  function setGhost(packed) {
-    ghostCount = packed && packed.length ? Math.floor(packed.length / INSTANCE_STRIDE) : 0;
-    if (ghostCount) upload(dyn.ghost, packed, ghostCount);
-    render();
-  }
-  function setSandbox(packer) {
-    sandboxOn = Boolean(packer); sandboxPacker = packer || null;
-    lastSnap = null; lastMarkerSnap = null; render();
-  }
-  function orbitBy(dx, dy) { if (!cam) return; cam.yaw -= dx * 0.005; cam.pitch += dy * 0.005; clampCam(); render(); }
-  function zoomBy(factor) { if (!cam || !(factor > 0)) return; cam.dist *= factor; clampCam(); render(); }
-  function focusAt(x, y, z) { if (!cam) return; cam.tx = x + 0.5; cam.ty = y + 0.5; cam.tz = z + 0.5; render(); }
-  function moveTarget(dx, dy, dz) { if (!cam) return; cam.tx += dx; cam.ty += dy; cam.tz += dz; render(); }
-  function cameraAxes() {
-    if (!cam) return null;
-    const { right, fwd, up } = cameraBasis(cam), len = Math.hypot(fwd[0], fwd[2]) || 1;
-    return { right, fwdH: [fwd[0] / len, 0, fwd[2] / len], up };
-  }
-
+  const s = { canvas, callbacks, gl, prog, uViewProj: gl.getUniformLocation(prog, "uViewProj"),
+    info: null, snap: null, opts: {}, overlay: "none", selected: null, cam: null, lost: false,
+    lastSnap: null, lastVoxelKey: "", lastMarkerSnap: null, lastMarkerKey: "",
+    counts: { opaque: 0, translucent: 0, mOpaque: 0, mTrans: 0 },
+    voxelScratch: makeScratch(), markerScratch: makeScratch(), pointers: new Map(),
+    dragMode: "orbit", lastX: 0, lastY: 0, traveled: 0, pinch: null,
+    sandboxPacker: null, sandboxOn: false, ghostCount: 0, frameId: 0, lastFrameTs: 0, dyn: null };
+  const staticBufs = [makeStaticBuffer(gl, CUBE_POS), makeStaticBuffer(gl, CUBE_NORM)];
+  s.dyn = createDynamicBuffers(gl, staticBufs, (buf) => bindInstances(s, buf));
   canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
-  canvas.addEventListener("webglcontextlost", (ev) => {
-    ev.preventDefault();
-    lost = true;
-    if (frameId) window.cancelAnimationFrame(frameId);
-    frameId = 0;
-  });
-  canvas.addEventListener("webglcontextrestored", () => {
-    lost = false;
-    lastSnap = null;
-    lastMarkerSnap = null;
-    if (snap && info) update(snap, opts, overlay, selected);
-    else render();
-  });
-  canvas.addEventListener("wheel", (ev) => {
-    ev.preventDefault();
-    if (sandboxOn) return;
-    if (!cam) return;
-    cam.dist *= Math.exp(ev.deltaY * 0.001);
-    clampCam();
-    render();
-  }, { passive: false });
-  canvas.addEventListener("dblclick", () => resetCamera());
-  canvas.addEventListener("pointerdown", (ev) => {
-    if (sandboxOn) return;
-    try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* capture is best effort */ }
-    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (pointers.size === 1) {
-      lastX = ev.clientX;
-      lastY = ev.clientY;
-      traveled = 0;
-      dragMode = ev.button === 2 || ev.shiftKey ? "pan" : "orbit";
-    } else if (pointers.size === 2) {
-      const pts = [...pointers.values()];
-      pinch = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
-        cx: (pts[0].x + pts[1].x) / 2, cy: (pts[0].y + pts[1].y) / 2 };
-      traveled = 99;
-    }
-  });
-  canvas.addEventListener("pointermove", (ev) => {
-    if (sandboxOn) return;
-    if (!pointers.has(ev.pointerId) || !cam) return;
-    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (pointers.size === 2 && pinch) {
-      const pts = [...pointers.values()];
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), cx = (pts[0].x + pts[1].x) / 2, cy = (pts[0].y + pts[1].y) / 2;
-      if (pinch.dist > 0 && dist > 0) cam.dist *= pinch.dist / dist;
-      pan(cx - pinch.cx, cy - pinch.cy); pinch = { dist, cx, cy }; clampCam(); render(); return;
-    }
-    if (pointers.size !== 1) return;
-    const dx = ev.clientX - lastX;
-    const dy = ev.clientY - lastY;
-    lastX = ev.clientX;
-    lastY = ev.clientY;
-    traveled += Math.abs(dx) + Math.abs(dy);
-    if (dragMode === "pan") {
-      pan(dx, dy);
-    } else {
-      cam.yaw -= dx * 0.005;
-      cam.pitch += dy * 0.005;
-      clampCam();
-    }
-    render();
-  });
-  function endPointer(ev) {
-    if (sandboxOn) return;
-    const wasSingle = pointers.size === 1 && pointers.has(ev.pointerId);
-    pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null;
-    if (wasSingle && traveled < 5) pickAt(ev.clientX, ev.clientY);
-    if (pointers.size === 0) traveled = 0;
-  }
-  canvas.addEventListener("pointerup", endPointer);
-  canvas.addEventListener("pointercancel", endPointer);
-  window.addEventListener("resize", () => render());
-
-  return { supported: true, setInfo, update, render, resetCamera, resize: render,
-    setGhost, setSandbox, orbitBy, panBy: pan, zoomBy, focusAt, moveTarget, rayAt, cameraAxes };
+  canvas.addEventListener("webglcontextlost", (ev) => _onContextLost(s, ev));
+  canvas.addEventListener("webglcontextrestored", () => _onContextRestored(s));
+  canvas.addEventListener("wheel", (ev) => _onWheel(s, ev), { passive: false });
+  canvas.addEventListener("dblclick", () => _resetCamera(s));
+  canvas.addEventListener("pointerdown", (ev) => _onPointerDown(s, ev));
+  canvas.addEventListener("pointermove", (ev) => _onPointerMove(s, ev));
+  canvas.addEventListener("pointerup", (ev) => _endPointer(s, ev));
+  canvas.addEventListener("pointercancel", (ev) => _endPointer(s, ev));
+  window.addEventListener("resize", () => _render(s));
+  return { supported: true, setInfo: (nextInfo) => _setInfo(s, nextInfo),
+    update: (snap, opts, overlay, selected) => _update(s, snap, opts, overlay, selected),
+    render: () => _render(s), resetCamera: () => _resetCamera(s), resize: () => _render(s),
+    setGhost: (packed) => _setGhost(s, packed), setSandbox: (packer) => _setSandbox(s, packer),
+    orbitBy: (dx, dy) => _orbitBy(s, dx, dy), panBy: (dx, dy) => _pan(s, dx, dy),
+    zoomBy: (factor) => _zoomBy(s, factor), focusAt: (x, y, z) => _focusAt(s, x, y, z),
+    moveTarget: (dx, dy, dz) => _moveTarget(s, dx, dy, dz), rayAt: (x, y) => _rayAt(s, x, y),
+    cameraAxes: () => _cameraAxes(s) };
 }
