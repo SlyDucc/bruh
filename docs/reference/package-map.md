@@ -16,37 +16,29 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 204 files in 15 folders.
+This file lists 165 files in 11 folders.
 
 ## Summary
 
 | Folder | Files |
 | :--- | ---: |
-| `experiments` | 19 |
+| `experiments` | 15 |
 | `scripts` | 8 |
-| `src/evolutionary_neural_networks` | 3 |
-| `src/evolutionary_neural_networks/bench` | 6 |
+| `src/evolutionary_neural_networks` | 1 |
 | `src/evolutionary_neural_networks/brains` | 10 |
-| `src/evolutionary_neural_networks/es` | 3 |
 | `src/evolutionary_neural_networks/matter` | 17 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/scenarios` | 13 |
-| `src/evolutionary_neural_networks/train` | 3 |
 | `src/evolutionary_neural_networks/viewer` | 8 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
-| `src/evolutionary_neural_networks/world` | 6 |
-| `tests/python` | 50 |
+| `tests/python` | 35 |
 | `tests/python/matter` | 32 |
 
 ## `experiments`
 
 | File | Summary |
 | :--- | :--- |
-| `_ablate_social_eval.py` | Trace recording and social ablation evaluation for `ablate_social.py`. |
-| `ablate_social.py` | Social complexity metrics and message ablations for ADR 0005 (`coop-v1`, `pred-v1`). |
 | `audit_fix_reval.py` | Re-evaluate committed stage best genomes under the audit-fix code (mail 223 slice 6). |
-| `check_static_solver.py` | Score the 8 best genomes of a genome file on food-v1 with the full arena (no patch 0004 switches). |
-| `hunt_reference.py` | Reference gate for the hunt and nut arenas (ADR 0011). |
 | `limited_vision_reval.py` | Zero-shot re-evaluation of Stage 1-3 genomes under limited vision (brief 194). |
 | `matter_building_gate.py` | Run the ADR 0012 Slice 9b building gate (water-retention dam). |
 | `matter_comm_gate.py` | Run the communication Gate-First check (brief 216, mail 218). |
@@ -80,19 +72,6 @@ This file lists 204 files in 15 folders.
 | File | Summary |
 | :--- | :--- |
 | `__init__.py` | Evolutionary Neural Networks. |
-| `metrics.py` | Per-step population metrics, overall and for each brain type. |
-| `snapshot.py` | Save and load a whole JaxLife world state (all agents, genomes, terrain) with its config, or only some genomes. |
-
-## `src/evolutionary_neural_networks/bench`
-
-| File | Summary |
-| :--- | :--- |
-| `__init__.py` | Fixed-seed benchmarks for agent brains, separate from the evolving world. |
-| `__main__.py` | Run the food-v1 benchmark. |
-| `arena.py` | The arena benchmarks (food-v1, patch-v1/v2, water-v1/v2, cue-v1, flip-v1): one agent alone, no births. |
-| `edits.py` | Pure edit functions for arena branches (ADR 0008 section 6, slices 1-2). |
-| `replay.py` | One benchmark arena episode with evolved genomes, for the world viewer. |
-| `score.py` | Scores a population in an arena benchmark, for the benchmark command and the trainer. |
 
 ## `src/evolutionary_neural_networks/brains`
 
@@ -108,14 +87,6 @@ This file lists 204 files in 15 folders.
 | `mutate.py` | Matter-mode mutation and crossover hooks for `GrowingBrain` genomes. |
 | `plasticity.py` | Shared plasticity constants and helpers for the Hebbian brains. |
 | `reference.py` | Hand-written reference brains with no parameters, for benchmarks and as viewer opponents. |
-
-## `src/evolutionary_neural_networks/es`
-
-| File | Summary |
-| :--- | :--- |
-| `__init__.py` | - |
-| `__main__.py` | Evolve genomes by direct selection in an arena benchmark (es/search.py). |
-| `search.py` | Direct selection in the food-v1 arena: each genome gets its own fitness, the food it eats alone. |
 
 ## `src/evolutionary_neural_networks/matter`
 
@@ -171,14 +142,6 @@ This file lists 204 files in 15 folders.
 | `step_up.py` | Step-up ledge building task family (ADR 0013 Stage 4 redesign, brief 199). |
 | `sweep_params.py` | Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012). |
 
-## `src/evolutionary_neural_networks/train`
-
-| File | Summary |
-| :--- | :--- |
-| `__init__.py` | Headless evolution runs: Python -m evolutionary_neural_networks.train. |
-| `__main__.py` | Run evolution without the viewer. |
-| `loop.py` | Headless evolution run: step the world, log metrics, save snapshots, and score each snapshot on food-v1. |
-
 ## `src/evolutionary_neural_networks/viewer`
 
 | File | Summary |
@@ -214,17 +177,6 @@ This file lists 204 files in 15 folders.
 | `sandbox_ui.js` | Sandbox dock UI, built with createElement/textContent only. |
 | `view3d.js` | WebGL2 instanced voxel renderer. |
 
-## `src/evolutionary_neural_networks/world`
-
-| File | Summary |
-| :--- | :--- |
-| `__init__.py` | Worlds built on JaxLife: a food-only map and a population that mixes brain types. |
-| `cli.py` | Command-line options for building a world, shared by the viewer and the trainer. |
-| `config.py` | Config dicts for JaxLife worlds, built the same way as vendor/jaxlife/src/main.py. |
-| `food.py` | A JaxLife map where food appears at random cells, or in patches. |
-| `setup.py` | Builds a JaxLife World with this project's map and brains swapped in. |
-| `stepper.py` | Compiled world stepping, shared by the viewer and the trainer. |
-
 ## `tests/python`
 
 | File | Summary |
@@ -232,9 +184,7 @@ This file lists 204 files in 15 folders.
 | `brains_io_helpers.py` | Shared matter-brain configs, observations, and golden data for the brain I/O tests. |
 | `comm_helpers.py` | Shared catalog builders and constants for the communication-stage test modules. |
 | `conftest.py` | pytest setup for the Python tests: slow marks, the JAX compile cache, and the duration gate. |
-| `es_helpers.py` | Shared search builder for the evolution-search test modules. |
 | `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
-| `test_bench.py` | Metrics, reference brains, snapshots, and the food-v1 arena, on CPU with tiny worlds. |
 | `test_brains_io.py` | Tests for the world-agnostic brain I/O adapter and GrowingBrain matter mode (step 7a). |
 | `test_building.py` | Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder. |
 | `test_code_size.py` | Contract tests for the one-job code-size checker and its allowlist rules. |
@@ -242,15 +192,8 @@ This file lists 204 files in 15 folders.
 | `test_comm_stage.py` | Contract tests for communication stage C1 (brief 216, mail 218 amendments). |
 | `test_comm_world.py` | Communication-stage world tests for visibility asymmetry and glass digging. |
 | `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
-| `test_es.py` | Direct selection in the arena (es/), on CPU with a short arena. |
-| `test_es_cli.py` | Evolution-search CLI, checkpoint resume, and arena-replay tests. |
-| `test_es_race.py` | Evolution-search race seeding and staged scoring tests. |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
-| `test_growing.py` | Tests for the growing Hebbian brain (ADR 0003, stages 2-4). |
 | `test_growing_brain.py` | Matter-mode `GrowingBrain` structural mutation keeps every output neuron active. |
-| `test_hebbian.py` | Hebbian brain unit tests for the learning rule at birth and during life. |
-| `test_hebbian_world.py` | Hebbian brain tests inside built worlds and the arena. |
-| `test_hunt.py` | PRED_BEHAVIOR (flee prey and static tough food) and the hunt-v1 and nut-v1 arenas (ADR 0010). |
 | `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
 | `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
@@ -272,13 +215,7 @@ This file lists 204 files in 15 folders.
 | `test_stage3.py` | Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers. |
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013, brief 176). |
 | `test_step_up.py` | Tests for the Stage 4 step-up ledge task (brief 199, mail 201 amendment 1). |
-| `test_train.py` | The headless trainer on CPU with a tiny food world. |
 | `test_viewer.py` | Viewer server HTTP route and control tests. |
-| `test_world.py` | Food-only world tests for random food, patch food, and patch centres. |
-| `test_world_cues.py` | World tests for food cues, poison schedules, and motor-flip rules. |
-| `test_world_population.py` | World tests for mixed populations, reproduction, and extinction reseeding. |
-| `test_world_water.py` | World tests for lakes, water movement, action masks, and population shares. |
-| `world_helpers.py` | Shared config and snapshot-state builders for the world test modules. |
 
 ## `tests/python/matter`
 

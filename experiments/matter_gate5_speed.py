@@ -9,8 +9,8 @@ per episode. A generation is the rollout through
 selection, and child mutation. It then projects the cost of 600
 generations against the 20 minute RTX 5080 bar.
 
-The outer training loop in `es.search` drives the bench arena, so it
-cannot run matter worlds yet. This script instead composes the same
+The retired legacy outer training loop drove the bench arena, so it
+cannot run matter worlds. This script instead composes the same
 pieces directly: `run_steps` for rollouts, elite selection in
 `scenarios.evolve.evolve_population`, and mutation. Mutation uses the
 growing-aware mutator from `brains.mutate`, because plain Gaussian noise
