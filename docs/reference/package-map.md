@@ -16,14 +16,14 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 247 files in 22 folders.
+This file lists 248 files in 22 folders.
 
 ## Summary
 
 | Folder | Files |
 | :--- | ---: |
 | `experiments` | 19 |
-| `scripts` | 7 |
+| `scripts` | 8 |
 | `src/evolutionary_neural_networks` | 3 |
 | `src/evolutionary_neural_networks/bench` | 6 |
 | `src/evolutionary_neural_networks/brains` | 9 |
@@ -80,6 +80,7 @@ This file lists 247 files in 22 folders.
 | `check_code_size.py` | Check tracked Python and JavaScript files against the one-job size limits. |
 | `gen_matter_reference.py` | Generate the compiled matter reference from the catalog. |
 | `gen_project_reference.py` | Generate the CLI reference and the package map from the tracked sources. |
+| `profile_tests.py` | Profile pytest runs with per-test time, JAX compile time, and peak memory output. |
 
 ## `src/evolutionary_neural_networks`
 
@@ -320,7 +321,7 @@ This file lists 247 files in 22 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `conftest.py` | pytest options for the Python tests: slow tests need --runslow. |
+| `conftest.py` | pytest setup for the Python tests: slow marks, the JAX compile cache, and the duration gate. |
 | `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
 | `test_bench.py` | Metrics, reference brains, snapshots, and the food-v1 arena, on CPU with tiny worlds. |
 | `test_brains_io.py` | Tests for the world-agnostic brain I/O adapter and GrowingBrain matter mode (step 7a). |

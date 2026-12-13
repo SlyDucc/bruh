@@ -759,7 +759,7 @@ options:
 
 ## Python scripts
 
-This section lists 4 scripts.
+This section lists 5 scripts.
 
 ### `scripts/bench_sandbox.py`
 
@@ -846,6 +846,17 @@ Generate the CLI reference and the package map.
 options:
   -h, --help  show this help message and exit
   --check     exit 1 when a committed file differs from a fresh render
+```
+
+### `scripts/profile_tests.py`
+
+Command: `.venv/bin/python scripts/profile_tests.py --help`.
+
+```text
+Usage: python scripts/profile_tests.py [--] [pytest args...]
+Runs pytest with this profiler plugin loaded. Rows are written as JSON lines
+to $TESTPROF_OUT (default testprof.jsonl). Pass -- before pytest flags that
+start with a dash pair if needed, for example -- --help for pytest help.
 ```
 
 ## Shell scripts
