@@ -1,25 +1,23 @@
 """Compact facing patch encoder for bodies (ADR 0012, slice 7).
 
-This module is layer 5. It imports layers 1 to 4 and `bodies` and
-`actions` from its own layer, and it never names a material. Native
-fields pad once per step. Each living body then slices one
-forward-shifted 9 by 9 by 9 patch and builds only that patch. The
-patch rotates into the facing frame (forward, up, right). The body
-cell sits at patch index (2, 4, 4), because the slice center shifts
-two cells forward. The output holds 27 near cells at full detail
-and 27 far cells pooled by 3 by 3 by 3 means, plus a 16-value scalar
-vector. Dead bodies read all zeros. `build_property_grid` stays as reference.
+This module is layer 5. It imports layers 1 to 4 and `bodies` and `actions` from its own layer, and it never names
+a material. Native fields pad once per step. Each living body then slices one forward-shifted 9 by 9 by 9 patch and
+builds only that patch. The patch rotates into the facing frame (forward, up, right). The body cell sits at patch
+index (2, 4, 4), because the slice center shifts two cells forward. The output holds 27 near cells at full detail
+and 27 far cells pooled by 3 by 3 by 3 means, plus a 16-value scalar vector. Dead bodies read all zeros.
+`build_property_grid` stays as reference.
 """
 
 import math
 from fractions import Fraction
+from functools import cache
 from itertools import permutations
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .actions import FWD, RIGHT
+from .actions import _basis_jax
 from .bodies import Bodies, BodyConfig, occupancy_mask, signal_array
 from .cells import Cells
 from .chemistry import Chemistry
@@ -49,7 +47,8 @@ _EYE = (2, 4, 4)  # body cell in the facing frame; eye for line of sight
 _EYE_FLAT = _EYE[0] * 81 + _EYE[1] * 9 + _EYE[2]
 
 
-def _build_los_tables() -> tuple[jax.Array, jax.Array, jax.Array]:
+@cache
+def _build_los_tables() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return exact rational segment-plane LOS tables.
 
     For each patch cell, walk the center-to-center segment from the
@@ -125,30 +124,43 @@ def _build_los_tables() -> tuple[jax.Array, jax.Array, jax.Array]:
                             p2[perm[1]] = post[perm[1]]
                             vtx_gates[idx, vtx_idx, j] = [flat(tuple(p1)), flat(tuple(p2))]
                         vtx_idx += 1
-    return jnp.asarray(interior), jnp.asarray(edge_gates), jnp.asarray(vtx_gates)
+    return interior, edge_gates, vtx_gates
 
 
-_LOS_INTERIOR, _LOS_EDGE_GATES, _LOS_VTX_GATES = _build_los_tables()
-_FOV_MASK = jnp.asarray(np.broadcast_to(np.arange(PATCH_SIZE)[:, None, None] >= 2, (9, 9, 9)))
-_TOUCH_MASK = (
-    jnp.zeros((9, 9, 9), dtype=jnp.bool_)
-    .at[(2, 3, 1, 2, 2, 2, 2), (4, 4, 4, 5, 3, 4, 4), (4, 4, 4, 4, 4, 5, 3)]
-    .set(True)
-)
+_LOS_NAMES = ("_LOS_INTERIOR", "_LOS_EDGE_GATES", "_LOS_VTX_GATES")
+_FOV_MASK_NP = np.broadcast_to(np.arange(PATCH_SIZE)[:, None, None] >= 2, (9, 9, 9))
+_TOUCH_MASK_NP = np.zeros((9, 9, 9), dtype=bool)
+_TOUCH_MASK_NP[(2, 3, 1, 2, 2, 2, 2), (4, 4, 4, 5, 3, 4, 4), (4, 4, 4, 4, 4, 5, 3)] = True
+
+
+@cache
+def _lazy_jax(name: str) -> jax.Array:
+    """Return the cached JAX LOS table or mask named by `name`, converted on first use."""
+    if name == "_FOV_MASK":
+        return jnp.asarray(_FOV_MASK_NP)
+    if name == "_TOUCH_MASK":
+        return jnp.asarray(_TOUCH_MASK_NP)
+    return jnp.asarray(_build_los_tables()[_LOS_NAMES.index(name)])
+
+
+def __getattr__(name: str) -> jax.Array:
+    """Return a LOS table or mask as a JAX array, built on first access so import does no JAX work."""
+    if name not in (*_LOS_NAMES, "_FOV_MASK", "_TOUCH_MASK"):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _lazy_jax(name)
 
 
 def los_visible(see_flat: jax.Array) -> jax.Array:
     """Return `(9, 9, 9)` visibility for one flattened patch.
 
-    Input `see_flat` has shape `(729,)` with the eye cell set True.
-    A target is visible when every interior voxel is see-through,
-    every edge gate has a see-through flank, and every vertex gate
-    has a fully see-through two-step path, all within the field of view.
+    Input `see_flat` has shape `(729,)` with the eye cell set True. A target is visible when every interior voxel
+    is see-through, every edge gate has a see-through flank, and every vertex gate has a fully see-through two-step
+    path, all within the field of view.
     """
-    vis_int = jnp.all(see_flat[_LOS_INTERIOR], axis=-1)
-    vis_edge = jnp.all(jnp.any(see_flat[_LOS_EDGE_GATES], axis=-1), axis=-1)
-    vis_vtx = jnp.all(jnp.any(jnp.all(see_flat[_LOS_VTX_GATES], axis=-1), axis=-1), axis=-1)
-    return (vis_int & vis_edge & vis_vtx).reshape(PATCH_SIZE, PATCH_SIZE, PATCH_SIZE) & _FOV_MASK
+    vis_int = jnp.all(see_flat[_lazy_jax("_LOS_INTERIOR")], axis=-1)
+    vis_edge = jnp.all(jnp.any(see_flat[_lazy_jax("_LOS_EDGE_GATES")], axis=-1), axis=-1)
+    vis_vtx = jnp.all(jnp.any(jnp.all(see_flat[_lazy_jax("_LOS_VTX_GATES")], axis=-1), axis=-1), axis=-1)
+    return (vis_int & vis_edge & vis_vtx).reshape(PATCH_SIZE, PATCH_SIZE, PATCH_SIZE) & _lazy_jax("_FOV_MASK")
 
 
 def build_property_grid(cells: Cells, bodies: Bodies, chem: Chemistry) -> jax.Array:
@@ -261,7 +273,7 @@ def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
     """Sense one body from padded native fields; zeros when not alive."""
     pad_mat, pad_temp, pad_light, pad_pres, pad_valid, pad_odor, pad_sound = pads
     pos, facing = body[0], body[1]
-    forward = FWD[facing]
+    forward = _basis_jax("FWD")[facing]
     cx, cy, cz = pos[0] + 2 * forward[0], pos[1], pos[2] + 2 * forward[1]
     sx, sy, sz = cx + HALO - 4, cy + HALO - 4, cz + HALO - 4
     size = (PATCH_SIZE, PATCH_SIZE, PATCH_SIZE)
@@ -283,7 +295,7 @@ def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
     see_flat = (chem.transparency[rot_mat] > OPAQUE_THRESHOLD).reshape(PATCH_SIZE**3)
     see_flat = see_flat.at[_EYE_FLAT].set(True)
     vis = los_visible(see_flat)
-    touch_or = vis | _TOUCH_MASK
+    touch_or = vis | _lazy_jax("_TOUCH_MASK")
     ones = jnp.ones((9, 9, 9), dtype=jnp.bool_)
     ch_mask = jnp.stack([vis, vis, vis, vis, vis, touch_or, vis, ones, ones, touch_or], axis=-1)
     near = (rot * ch_mask)[1:4, 3:6, 3:6, :].reshape(27, SPATIAL_CHANNELS)
@@ -335,8 +347,8 @@ def _ear_scalars(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
     total = jnp.sum(weight, axis=1)
     mean_x = jnp.sum(weight * unit_x, axis=1)
     mean_z = jnp.sum(weight * unit_z, axis=1)
-    fwd_basis = FWD[bodies.facing].astype(jnp.float32)
-    right_basis = RIGHT[bodies.facing].astype(jnp.float32)
+    fwd_basis = _basis_jax("FWD")[bodies.facing].astype(jnp.float32)
+    right_basis = _basis_jax("RIGHT")[bodies.facing].astype(jnp.float32)
     safe_total = jnp.where(total > 0.0, total, jnp.float32(1.0))
     dir_fwd = jnp.where(total > 0.0, (mean_x * fwd_basis[:, 0] + mean_z * fwd_basis[:, 1]) / safe_total, 0.0)
     dir_right = jnp.where(total > 0.0, (mean_x * right_basis[:, 0] + mean_z * right_basis[:, 1]) / safe_total, 0.0)
