@@ -1,11 +1,9 @@
-"""Shared helpers for the sandbox presets tests: scene asserts and a canonical subset stepper."""
+"""Shared helpers for the sandbox presets tests: scene asserts."""
 
 import dataclasses
 
 import jax
 import numpy as np
-
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 
 CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 BODIES_FIELDS = (
@@ -118,19 +116,6 @@ def assert_scene_roundtrip(scene, loaded, name: str) -> None:
     )
     if scene.rng_key is not None:
         _assert_bits_equal(scene.rng_key, loaded.rng_key, f"{name}: rng_key")
-
-
-def stepped_subset(scene, chem, n_ticks: int, idxs: tuple[int, ...]):
-    """Step `scene` with passes `idxs` at the shipped rates, calling `run_ticks` directly.
-
-    This loops in Python over `run_ticks` with no compile; the presets
-    tests step through `canonical_pass_jits` instead (mail 385).
-    """
-    passes = tuple(DEFAULT_PASSES[i] for i in idxs)
-    rates = tuple(DEFAULT_PASS_RATES[i] for i in idxs)
-    key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(int(scene.seed))
-    new_cells = run_ticks(scene.cells, chem, key, int(scene.tick), n_ticks, passes, rates)
-    return dataclasses.replace(scene, cells=new_cells, tick=int(scene.tick) + n_ticks)
 
 
 def check_water_cycle(chem, scene, stepped) -> None:

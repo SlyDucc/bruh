@@ -307,7 +307,7 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
 
     Applying every kind in this test cost 2.9 s and 123 backend
     compiles (after-profile row). The six scripted kinds are
-    applied in `test_scripted.py::test_duck_interface_eager_deterministic`,
+    applied in `test_scripted.py::test_duck_interface_jitted_deterministic`,
     so here every kind keeps its factory, duck-attribute, and
     carry-init checks, and only `dam_builder` and `step_builder`
     are applied, each under one jit (round 3 row: 1.6 s, 99 eager
