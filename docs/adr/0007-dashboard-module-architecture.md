@@ -2,7 +2,7 @@
 type: ADR
 title: "0007: dashboard module architecture"
 description: "Splits the experiment dashboard into small modules around a run-kind registry, a route table, and native ES modules."
-status: accepted
+status: superseded
 tags:
   - architecture
   - dashboard
@@ -14,7 +14,7 @@ stale_after: "2027-06-08"
 
 # ADR 0007: dashboard module architecture
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR 0015](0015-retire-legacy-2d-jaxlife-stack.md)
 - **Date:** 2026-12-08
 
 ## Context
