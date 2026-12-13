@@ -176,7 +176,6 @@ def test_matter_without_retina_uses_raw_spatial_inputs() -> None:
     assert action.logits.shape == (13,)
 
 
-@pytest.mark.slow
 def test_matter_compile_fori_loop_under_3_seconds() -> None:
     """Full-defaults compile-time guard (mail 344): slow tier.
 
