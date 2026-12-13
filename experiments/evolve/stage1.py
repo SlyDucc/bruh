@@ -17,7 +17,6 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainAction, matter_brain_config
