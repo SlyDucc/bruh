@@ -377,8 +377,9 @@ def test_vmapped_static_schedule_pass_counts(chem: Chemistry, brain: GrowingBrai
     Fast sibling of the slow four-step test below (mail 367 fix 3): support (`clz`) bodies match
     the all-passes program while the equation total is smaller, so rated passes are truly skipped.
     """
-    counts_with, _counts_fallback, counts_all = _static_pass_counts(chem, brain, 2, fallback=False)
+    counts_with, counts_fallback, counts_all = _static_pass_counts(chem, brain, 2, fallback=True)
     assert counts_with.get("cond", 0) == 0
+    assert counts_fallback.get("cond", 0) == 0
     assert counts_with.get("clz", 0) == counts_all.get("clz", 0) > 0
     assert sum(counts_with.values()) < sum(counts_all.values())
 
