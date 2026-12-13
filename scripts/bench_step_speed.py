@@ -27,8 +27,10 @@ mutation, compilation, and host overhead, on this device.
 
 The reference paths pass traced schedules, so they keep the runtime
 `cond` behavior both before and after the static-schedule change; the
-new paths pass Python-int schedules, which take the static path after
-the change and the old path before it. On a tree without the change,
+new paths pass Python-int schedules, which take the static path when
+the super-step size S is at most 2 (`MAX_STATIC_SUPER_STEPS`, mail 410)
+and the runtime-cond path for larger S. Before the static-schedule
+change, the new paths took the old path. On a tree without the change,
 new and reference therefore measure the same implementation.
 
 `--help` works without JAX (imports are lazy). `--smoke` shrinks every

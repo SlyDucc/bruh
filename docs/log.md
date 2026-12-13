@@ -270,3 +270,6 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
   A warm run stays under 60 s.
   A cold run takes about 4 min or less.
   Peak memory stays at about 6 GB or less.
+- Gated the static rate schedule to super-step sizes S of 2 or less (`MAX_STATIC_SUPER_STEPS`, mail 410).
+  Larger S uses the runtime-cond fallback with identical results.
+  Updated the step-speed benchmark description and regenerated the CLI reference.
