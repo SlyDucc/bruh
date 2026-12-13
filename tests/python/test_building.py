@@ -135,12 +135,18 @@ def _tiny_dam_states(chem: Chemistry, brain: _NoopBrain):
         cells = base.replace(material=mat, temp=temp)
         return init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
 
+    # Round-6 B: build the bare tiny world once in numpy (one eager
+    # `initial_cells` instead of two); `initial_cells` is deterministic,
+    # so the per-state copies differ only at the placements below.
+    base_material = np.array(initial_cells(TINY_GRID, chem).material)
+    rock = chem.names.index("rock")
+    brick = chem.names.index("brick")
+    air = chem.names.index("air")
     states_list = []
     for plugged in (True, False):
-        base = initial_cells(TINY_GRID, chem)
-        material = np.array(base.material)
-        material[2, 2, 2] = chem.names.index("rock")
-        material[2, 3, 2] = chem.names.index("brick") if plugged else chem.names.index("air")
+        material = base_material.copy()
+        material[2, 2, 2] = rock
+        material[2, 3, 2] = brick if plugged else air
         spawn = np.asarray([[1, 2, 1]], dtype=np.int32)
         states_list.append(make_state(jnp.asarray(material, jnp.uint8), jnp.asarray(spawn, jnp.int32)))
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
@@ -159,6 +165,11 @@ def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
     was rebuilt identically inside the loop and `dam_standing` ran
     eager, so it now builds once (same seed and side), plugs a copy
     for the true case, and runs the predicate under one jit.
+    Round-6 B (dam DESER, 21 compiles / 1.79 s warm): the tiny
+    setup now builds one bare `initial_cells` in numpy and copies
+    it per state instead of rebuilding eagerly per state; the
+    jitted `make_state`, `standing_jit`, and rollout already share
+    one compile each across both states.
     """
     brain = _NoopBrain()
     _cells, _spawn, meta = build_building_cells(SMOKE_GRID, chem, seed=9200, side=0)

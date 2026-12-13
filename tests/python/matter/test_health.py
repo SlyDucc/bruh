@@ -265,10 +265,21 @@ def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     while cutting ticks per scene from eight to two. Scenes stay
     6 cubed: cell grid sizes must be even (cells.py), and every
     placement (sand (1, 3, 1) included) is interior on 6 cubed.
+
+    Round-6 B (health EXEC-led, 4.4 s warm): scenes shrink to
+    4 cubed, the smallest even cube `Config` allows. The interior
+    of a 4 cube is indices 1 to 2 per axis, so placements remap
+    inside it: water (3, 2, 2) to (1, 2, 2) (x = 3 is shell),
+    fruit (3, 3, 3) to (2, 1, 1), sand (1, 3, 1) to (1, 2, 1)
+    (y = 3 is shell). Every coordinate stays interior and
+    distinct per scene, so the edible counts stay [1, 2] by the
+    same interior read (`edible_count` slices `1:-1`); no assert
+    here pins a post-rollout edible value, only shapes, finiteness,
+    and the recovery identities.
     """
     scenes = (
-        _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"}, size=6),
-        _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 3, 1): "sand"}, size=6),
+        _cells_with(chem, {(2, 2, 2): "seed", (1, 2, 2): "water"}, size=4),
+        _cells_with(chem, {(2, 2, 2): "plant", (2, 1, 1): "fruit", (1, 2, 1): "sand"}, size=4),
     )
     fields = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
     batched = Cells(*[jnp.stack([getattr(scene, field) for scene in scenes]) for field in fields])
@@ -278,7 +289,7 @@ def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     assert np.asarray(health.activity_per_window).shape == (2, 2)
     assert np.asarray(health.edible_per_window).shape == (2, 2)
     assert np.asarray(health.final_counts).shape == (2, len(chem.names))
-    assert np.asarray(health.final_cells.material).shape == (2, 6, 6, 6)
+    assert np.asarray(health.final_cells.material).shape == (2, 4, 4, 4)
     assert np.asarray(health.cycles.evap).shape == (2,)
     activity = np.asarray(health.activity_per_window)
     assert bool(np.all(np.isfinite(activity))) and bool(np.all(activity >= 0.0)) and bool(np.all(activity <= 1.0))

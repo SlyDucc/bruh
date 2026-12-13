@@ -210,6 +210,14 @@ def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
     carry updates into the second step (a one-step serving never
     consumed them, mail 389 item 2). The six-step 12 by 8 by 12
     serving stays slow below.
+
+    Round-6 B (noop EXEC 79%, 3.15 s warm): no further shrink is
+    safe by reading the builder. `build_stage3_cells` raises for
+    `size_y < 6` (and for width under 12), and its layout writes
+    the `y = 3:5` water rows plus the `y = 4` berm cap, so height
+    6 is the minimum even height keeping `y = 3` interior below
+    the top shell; two steps is the minimum that feeds the
+    `prev_*` carry into a second step. Grid and steps stay.
     """
     grid = Config(12, 6, 12)
     cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
