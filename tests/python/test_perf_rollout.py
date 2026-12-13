@@ -19,6 +19,8 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world, r
 from evolutionary_neural_networks.scenarios.stage3 import build_stage3_cells
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states
 
+pytestmark = pytest.mark.xdist_group("world")
+
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(12, 8, 12)
 

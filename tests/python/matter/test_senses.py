@@ -20,6 +20,8 @@ from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.senses import sense_all
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 @pytest.fixture(scope="module")
 def sense_inv3(chem: Chemistry):

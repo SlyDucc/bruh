@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 REPO = Path(__file__).resolve().parents[2]
 
 

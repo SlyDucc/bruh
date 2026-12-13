@@ -31,6 +31,8 @@ from evolutionary_neural_networks.matter.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 def _race_cells8(chem: Chemistry, target_name: str, target_y: int = 2):
     """_race_cells placements on the canonical 8 cube (round 3 S1)."""

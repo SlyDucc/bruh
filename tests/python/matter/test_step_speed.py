@@ -20,6 +20,8 @@ from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_tick, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
 
+pytestmark = pytest.mark.xdist_group("world")
+
 SMALL_GRID = Config(4, 4, 4)
 AGENTS = 2
 # Mirrors CANONICAL_WORLD_CFG in tests/python/conftest.py (8x8x8, 2 agents, 1 tick, pass rates on).

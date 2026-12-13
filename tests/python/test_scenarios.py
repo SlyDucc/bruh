@@ -19,6 +19,8 @@ from evolutionary_neural_networks.matter.step import run_ticks
 from evolutionary_neural_networks.scenarios.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.scenarios.sweep_params import SweepParams, apply_sweep_params
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 TINY_GRID = Config(12, 10, 12)
 

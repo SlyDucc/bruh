@@ -12,6 +12,8 @@ from _senses_helpers import CFG, NEAR_AHEAD, _bodies, _los_probe_scenes, _lv_sen
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.senses import sense_all
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 

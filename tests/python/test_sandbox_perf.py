@@ -22,6 +22,8 @@ from sandbox_perf_helpers import (
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.viewer import sandbox_sim as sandbox_sim_module
 
+pytestmark = pytest.mark.xdist_group("world")
+
 
 def _mixed_kinds() -> list[str]:
     """Return the eight spawn kinds: two reactive (the vmapped-brain path) plus six others."""

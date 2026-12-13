@@ -8,14 +8,12 @@ The tests pin only the brief signatures:
   returning a `(brain, params)` pair whose brain obeys the
   `GrowingBrain` duck interface (`initialize_carry` / `apply` /
   `default_params`) that `matter.world.step_world` consumes, the
-  same interface the scripted agents in `matter/scripted.py` and
-  `matter/scripted_build.py` implement.
+  same interface the scripted agents in `matter/scripted.py` and `matter/scripted_build.py` implement.
 
 The physics assertions stay tolerant in form (any catalog path that
 shows the named phenomenon counts) but real in substance: each
 starter cycle must contain its ingredients up front and must move
-material counts in the expected direction after 16 seeded physics
-ticks on a small grid.
+material counts in the expected direction after 16 seeded physics ticks on a small grid.
 
 Fast-tests slice (brief 319, mails 344/346): each starter cycle
 also has a fast sibling that steps one small grid with only the
@@ -30,8 +28,7 @@ so their RNG stream and trajectory differ from the slow
 siblings. The original all-passes versions stay as slow tests.
 The plant guard shrinks to a few `support_pass` ticks on a
 three-cell column plus a fall-capable fruit-over-air control, and
-the registry fast sibling builds each kind and initialises it
-once on tiny inputs.
+the registry fast sibling builds each kind and initialises it once on tiny inputs.
 
 Round 2 (mail 369): the water sibling steps only the first heat
 tick, and the support siblings run one jitted `support_pass`
@@ -73,6 +70,8 @@ from evolutionary_neural_networks.scenarios.sandbox_presets import (
     make_sandbox_agent,
 )
 from evolutionary_neural_networks.scenarios.scripted_tasks import batched_params
+
+pytestmark = pytest.mark.xdist_group("passes")
 
 SEED = 42
 MAX_AGENTS = 2

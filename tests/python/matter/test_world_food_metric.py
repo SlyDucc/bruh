@@ -16,6 +16,8 @@ import pytest
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 
+pytestmark = pytest.mark.xdist_group("world")
+
 EAT = 8  # interact index 1 inside logits 7..12
 CFG = WorldConfig(
     grid=Config(8, 8, 8), max_agents=2, physics_ticks=1, use_pass_rates=True

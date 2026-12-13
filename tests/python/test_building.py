@@ -15,6 +15,8 @@ from evolutionary_neural_networks.matter.scripted_build import DamBuilder, _brea
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.building import build_building_cells, dam_standing, make_building_rollout
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(16, 10, 16)
 SMOKE_GRID = Config(14, 8, 14)

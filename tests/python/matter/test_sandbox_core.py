@@ -49,6 +49,8 @@ from evolutionary_neural_networks.matter.sandbox import (
 from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 SIZE = 8
 CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 BODIES_FIELDS = (

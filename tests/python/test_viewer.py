@@ -9,6 +9,8 @@ import pytest
 
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
+pytestmark = pytest.mark.xdist_group("passes")
+
 
 class FakeSim:
     def __init__(self) -> None:
