@@ -199,12 +199,15 @@ def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
 
     Restored trimmed from the deleted all-sides noop rollout: a
     single side-0 world on the real layout at the builder-minimum
-    height (12 by 6 by 12), one step, every rollout flag still
+    height (12 by 6 by 12), two steps, every rollout flag still
     false. Mail 386 round-3 row: 10.0 s / 3 compiles (warm 3.1 s,
     0.6 s compile) at 12 by 8 by 12 over six steps, so the time is
     execution per step on the large grid; the flags latch per step,
-    so one step on the intact layout keeps the same false asserts.
-    The six-step 12 by 8 by 12 serving stays slow below.
+    so two steps on the intact layout keep the same false asserts
+    and also run the `prev_ed`/`prev_sp`/`prev_pl`/`prev_inv`
+    carry updates into the second step (a one-step serving never
+    consumed them, mail 389 item 2). The six-step 12 by 8 by 12
+    serving stays slow below.
     """
     grid = Config(12, 6, 12)
     cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
@@ -214,9 +217,14 @@ def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
     states = jax.tree.map(lambda x: jnp.broadcast_to(x, (1,) + x.shape), state)
     berm_mask = jnp.broadcast_to(jnp.asarray(meta["berm_mask"]), (1,) + meta["berm_mask"].shape)
     terrace = jnp.broadcast_to(jnp.asarray(meta["terrace_mask"]), (1,) + meta["terrace_mask"].shape)
-    rollout = make_stage3_rollout(chem, brain, cfg, steps=1)
+    rollout = make_stage3_rollout(chem, brain, cfg, steps=2)
     out = rollout(states, jnp.zeros((1, 1)), berm_mask, terrace)
-    assert float(np.asarray(out[0]).max()) == 0.0
+    # `food` accumulates `metrics["food_eaten"]` = max(energy_after -
+    # energy_before + expected_cost, 0) per step (`matter/world.py`).
+    # The noop brain eats nothing, so a nonzero value is float32
+    # cancellation at energy ~100, not a meal: one fruit nets 60
+    # energy, so 1e-3 still fails on any real meal.
+    assert float(np.asarray(out[0]).max()) < 1e-3
     for flags in out[2:]:
         assert not bool(np.asarray(flags).any())
 
@@ -226,7 +234,7 @@ def test_rollout_noop_agent_all_flags_false_slow(chem: Chemistry) -> None:
     """Slow tier: six steps on the full 12 by 8 by 12 layout stay false.
 
     Fast sibling: `test_rollout_noop_agent_all_flags_false` above
-    (one step at the builder-minimum height, same layout and
+    (two steps at the builder-minimum height, same layout and
     false asserts; mail 386 round-3 row 10.0 s execution-bound).
     """
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)

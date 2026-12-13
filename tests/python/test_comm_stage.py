@@ -51,6 +51,7 @@ Pinned API (brief section 1 as amended by mail 218):
 
 import jax
 import jax.numpy as jnp
+import ml_dtypes
 import numpy as np
 import pytest
 from comm_helpers import (
@@ -100,7 +101,7 @@ def _small_world(chem, cfg_body, placements, spawns, facing, size=8):
     material = np.array(cells.material)
     for coord, name in (placements or {}).items():
         material[coord] = _mid(chem, name)
-    temp = np.asarray(chem.start_temp)[material].astype(np.bfloat16)
+    temp = np.asarray(chem.start_temp)[material].astype(ml_dtypes.bfloat16)
     cells = cells.replace(material=jnp.asarray(material, jnp.uint8), temp=jnp.asarray(temp))
     wcfg = WorldConfig(grid=Config(size, size, size), body=cfg_body, max_agents=len(spawns), physics_ticks=1)
     brain = _StubBrain()
