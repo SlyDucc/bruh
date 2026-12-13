@@ -44,6 +44,7 @@ from evolutionary_neural_networks.matter.sandbox import (
     load_scene,
     ray_pick_voxel,
     save_scene,
+    step_scene_ticks,
 )
 from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
@@ -809,11 +810,9 @@ def _meta_of(arrays: dict) -> dict:
 
 
 def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, canonical_pass_jits, tmp_path) -> None:
-    """Save/load is bit-identical and 2-tick replay is deterministic.
-
-    Every Cells and Bodies field (bfloat16 as uint16 bits), seed, tick, step, physics_ticks, rng_key, pass arrays,
-    agent_kinds, and preset survive the npz round trip. Replay steps both 2 ticks via `_step_scene_canonical`.
-    """
+    """Save/load bit-identical; 2-tick replay deterministic; production 0-tick unchanged (mail 383 item 1).
+    Every Cells/Bodies field (bfloat16 bits), seed, tick, step, physics_ticks, rng_key, pass arrays, agent_kinds, and
+    preset survive. Replay steps both 2 ticks via `_step_scene_canonical`."""
     assert sandbox.SCENE_FORMAT_VERSION == 1
     scene = _mixed_scene(chem)
     buf = io.BytesIO()
@@ -839,32 +838,33 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, can
     assert tuple(meta["material_names"]) == chem.names
     assert tuple(meta["agent_kinds"]) == scene.agent_kinds
     assert meta["preset"] == scene.preset
-
     loaded = load_scene(io.BytesIO(payload), chem)
     _assert_scene_equal(scene, loaded)
-
-    path = tmp_path / "scene.npz"
-    save_scene(path, scene, chem)
-    _assert_scene_equal(scene, load_scene(path, chem))
+    save_scene(tmp_path / "scene.npz", scene, chem)
+    _assert_scene_equal(scene, load_scene(tmp_path / "scene.npz", chem))
 
     bare = dataclasses.replace(scene, rng_key=None, preset=None)
     buf = io.BytesIO()
     save_scene(buf, bare, chem)
-    buf.seek(0)
-    loaded_bare = load_scene(buf, chem)
+    loaded_bare = load_scene(io.BytesIO(buf.getvalue()), chem)
     assert loaded_bare.rng_key is None and loaded_bare.preset is None
     _assert_scene_equal(bare, loaded_bare)
 
     stepped = _step_scene_canonical(scene, canonical_pass_jits, 2)
     replayed = _step_scene_canonical(loaded, canonical_pass_jits, 2)
     _assert_scene_equal(stepped, replayed)
-    assert int(stepped.tick) == int(scene.tick) + 2
-    assert int(stepped.step) == int(scene.step)
-    assert int(stepped.physics_ticks) == int(scene.physics_ticks)
-    _assert_bodies_bit_equal(scene.bodies, stepped.bodies)
+    prod = step_scene_ticks(scene, chem, 0)
+    _assert_scene_equal(scene, prod)  # tick, step, bodies, and cells unchanged at 0 ticks (mail 383 item 1)
     before_temp = np.asarray(scene.cells.temp).view(np.uint16)
     after_temp = np.asarray(stepped.cells.temp).view(np.uint16)
     assert not np.array_equal(before_temp, after_temp)
+
+
+@pytest.mark.slow
+def test_step_scene_ticks_matches_canonical_two_ticks(chem: Chemistry, canonical_pass_jits) -> None:
+    """Production 2-tick `step_scene_ticks` matches `_step_scene_canonical` bit for bit (slow; mail 383 item 1)."""
+    scene = _mixed_scene(chem)
+    _assert_scene_equal(step_scene_ticks(scene, chem, 2), _step_scene_canonical(scene, canonical_pass_jits, 2))
 
 
 def test_scene_load_remaps_reordered_catalog_and_rejects_missing(chem: Chemistry) -> None:

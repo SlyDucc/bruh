@@ -12,6 +12,7 @@ from sandbox_perf_helpers import (
     _assert_status_contract,
     _compile_count,
     _expected_device,
+    _make_sim,
     _manual_reference,
     _reset,
     _soil_id,
@@ -116,6 +117,18 @@ def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
     assert sim8.info().get("device") == _expected_device()
 
 
+def test_preset_none_constructor_defaults_pass_rates() -> None:
+    """`preset=None` constructor defaults `pass_rates` to `DEFAULT_PASS_RATES` (mail 383 item 2).
+
+    The 4-cubed sim is built with `warmup=False` and never stepped, so no physics compiles: `status()`
+    right after construction must already report the sandbox_sim constructor defaults, every pass enabled.
+    """
+    sim = _make_sim((4, 4, 4), preset=None, warmup=False)
+    status = sim.status()
+    assert status["pass_rates"] == list(DEFAULT_PASS_RATES)
+    assert [bool(v) for v in status["pass_enabled"]] == [True] * len(DEFAULT_PASS_RATES)
+
+
 def test_zero_agent_fast_path_matches_full_path_bit_for_bit(sim_zero, canonical_run_tick) -> None:
     """0-agent steps match the canonical `run_tick` reference on cells, bodies, and rng key.
 
@@ -170,19 +183,32 @@ def test_single_tick_loop_matches_run_ticks_bit_for_bit(sim8, canonical_run_tick
 
 
 def test_set_physics_ticks_control_and_validation(sim8) -> None:
-    """`set` accepts physics_ticks 1..16, reflects it in status, and rejects bad values."""
+    """`set` accepts physics_ticks 1..16, reflects it in status, and rejects bad values.
+
+    Restores the `steps_per_tick` and `max_tps` defaults in a `finally` (mail 383 item 3): `reset_state`
+    does not restore them, so they would otherwise leak into later tests on the shared canonical sim.
+    """
     max_ticks = getattr(sandbox_sim_module, "MAX_PHYSICS_TICKS", None)
     assert max_ticks == 16, f"MAX_PHYSICS_TICKS must be 16, got {max_ticks!r}"
     _reset(sim8)
-    for ticks in (1, 4, 16, 7, 16):
-        body = sim8.control({"action": "set", "physics_ticks": ticks})
-        assert body.get("physics_ticks") == ticks, (
-            f"set physics_ticks={ticks} reflected as {body.get('physics_ticks')!r}"
+    try:
+        for ticks in (1, 4, 16, 7, 16):
+            body = sim8.control({"action": "set", "physics_ticks": ticks})
+            assert body.get("physics_ticks") == ticks, (
+                f"set physics_ticks={ticks} reflected as {body.get('physics_ticks')!r}"
+            )
+        body = sim8.control({"action": "set", "physics_ticks": 3, "steps_per_tick": 2, "max_tps": 15.0})
+        assert body.get("physics_ticks") == 3 and body.get("steps_per_tick") == 2
+        assert float(body.get("max_tps")) == 15.0
+        for bad in (0, 17, -1, True, False, 1.5, "4", None):
+            with pytest.raises(ValueError):
+                sim8.control({"action": "set", "physics_ticks": bad})
+        assert sim8.status()["physics_ticks"] == 3, "rejected set must not change physics_ticks"
+    finally:
+        sim8.control(
+            {
+                "action": "set",
+                "steps_per_tick": sandbox_sim_module.DEFAULT_STEPS_PER_TICK,
+                "max_tps": sandbox_sim_module.DEFAULT_MAX_TPS,
+            }
         )
-    body = sim8.control({"action": "set", "physics_ticks": 3, "steps_per_tick": 2, "max_tps": 15.0})
-    assert body.get("physics_ticks") == 3 and body.get("steps_per_tick") == 2
-    assert float(body.get("max_tps")) == 15.0
-    for bad in (0, 17, -1, True, False, 1.5, "4", None):
-        with pytest.raises(ValueError):
-            sim8.control({"action": "set", "physics_ticks": bad})
-    assert sim8.status()["physics_ticks"] == 3, "rejected set must not change physics_ticks"
