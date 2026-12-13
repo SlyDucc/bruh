@@ -89,7 +89,15 @@ def test_matter_plasticity_reward_updates_w_and_ret_w() -> None:
     obs = _obs(3, reward_delta=4.0)
     carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
     genome = brain.init(jax.random.PRNGKey(1), carry, obs)
-    _action, carry = _run_steps(brain, genome, carry, obs, 6)
+
+    def run6(carry_in):
+        def step(_i, c):
+            _a, c_next = brain.apply(genome, c, obs)
+            return c_next
+
+        return jax.lax.fori_loop(0, 6, step, carry_in)
+
+    carry = jax.jit(run6)(carry)
     assert carry["ret_w"].shape == (10, 2)
     assert not np.allclose(np.asarray(carry["ret_w"]), np.clip(np.asarray(genome["ret_w0"]), -4.0, 4.0))
     w_start = np.clip(np.asarray(genome["w0"]), -4.0, 4.0) * np.asarray(genome["conn_mask"])
@@ -164,11 +172,15 @@ def test_matter_without_retina_uses_raw_spatial_inputs() -> None:
     carry = brain.initialize_carry(jax.random.PRNGKey(0), (556,))
     assert "ret_w" not in carry
     genome = brain.init(jax.random.PRNGKey(1), carry, obs)
-    action, _carry = brain.apply(genome, carry, obs)
+    action, _carry = jax.jit(lambda c: brain.apply(genome, c, obs))(carry)
     assert action.logits.shape == (13,)
 
 
 def test_matter_compile_fori_loop_under_3_seconds() -> None:
+    """Full-defaults compile-time guard (mail 344): slow tier.
+
+    Fast sibling `test_matter_plasticity_reward_updates_w_and_ret_w` covers the same apply path by default.
+    """
     brain = GrowingBrain(matter_brain_config())  # full defaults: hidden 64, hormones 4
     obs = _obs(3)
     carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
