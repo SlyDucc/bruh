@@ -15,12 +15,12 @@ from _senses_helpers import (
     _lv_world,
     _mid,
     _sense_first,
+    _step_jit,
     _turn_world,
 )
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.senses import sense_all
-from evolutionary_neural_networks.matter.world import step_world
 
 CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
@@ -198,8 +198,9 @@ def test_turn_reveals_cell_directly_behind(chem: Chemistry) -> None:
     before = _sense_first(state, chem)
     for ch in (0, 1, 2, 3, 4, 6):
         assert before[behind, ch] == 0.0
+    step = _step_jit(chem, brain, cfg)
     for _ in range(2):
-        state, _metrics = step_world(state, genomes, chem, brain, cfg)
+        state, _metrics = step(state, genomes)
     assert np.array_equal(np.asarray(state.bodies.pos), np.asarray([[8, 3, 8]]))
     assert int(state.bodies.facing[0]) == 2
     after = _sense_first(state, chem)
@@ -215,7 +216,7 @@ def test_turn_toward_side_behind_cell_reveals_it(chem: Chemistry) -> None:
     before = _sense_first(state, chem)
     for ch in (0, 1, 2, 3, 4, 6):
         assert before[behind_side, ch] == 0.0
-    state, _metrics = step_world(state, genomes, chem, brain, cfg)
+    state, _metrics = _step_jit(chem, brain, cfg)(state, genomes)
     assert np.array_equal(np.asarray(state.bodies.pos), np.asarray([[8, 3, 8]]))
     assert int(state.bodies.facing[0]) == 1
     after = _sense_first(state, chem)
@@ -234,8 +235,9 @@ def test_turning_costs_only_life_cost(chem: Chemistry) -> None:
     cfg, brain, state, genomes = _turn_world(chem, {(7, 3, 8): "fruit"})
     start = float(state.bodies.energy[0])
     assert start == pytest.approx(CFG.initial_energy, abs=1e-6)
+    step = _step_jit(chem, brain, cfg)
     for _ in range(2):
-        state, _metrics = step_world(state, genomes, chem, brain, cfg)
+        state, _metrics = step(state, genomes)
     assert np.array_equal(np.asarray(state.bodies.pos), np.asarray([[8, 3, 8]]))
     expected = start - 2 * CFG.life_cost
     assert float(state.bodies.energy[0]) == pytest.approx(expected, abs=1e-6)

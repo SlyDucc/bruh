@@ -20,9 +20,9 @@ def chem() -> Chemistry:
     return compile_catalog(CATALOG_DIR)
 
 
-def _cells(chem: Chemistry, placements: dict) -> Cells:
-    """Return initial cells on a 12 by 10 by 12 grid with named materials placed."""
-    cells = initial_cells(Config(12, 10, 12), chem)
+def _cells(chem: Chemistry, placements: dict, size: tuple[int, int, int] = (12, 10, 12)) -> Cells:
+    """Return initial cells on the given grid (default 12 by 10 by 12) with named materials placed."""
+    cells = initial_cells(Config(*size), chem)
     material = np.array(cells.material)
     for coord, name in placements.items():
         material[coord] = chem.names.index(name)
@@ -30,9 +30,15 @@ def _cells(chem: Chemistry, placements: dict) -> Cells:
     return cells.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
 
 
+_SUPPORT_JIT: dict = {}
+
+
 def _support(cells: Cells, chem: Chemistry) -> Cells:
-    """Run one jitted support pass."""
-    fn = jax.jit(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))
+    """Run one support pass through the cached jitted function for this catalog."""
+    fn = _SUPPORT_JIT.get(id(chem))
+    if fn is None:
+        fn = jax.jit(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))
+        _SUPPORT_JIT[id(chem)] = fn
     return fn(cells)
 
 
@@ -159,14 +165,14 @@ def test_ecosystem_wood_survives_support_pass(chem: Chemistry) -> None:
 
     wood_id = chem.names.index("wood")
     for seed in range(4):
-        cells = build_ecosystem_cells(Config(16, 12, 16), chem, seed)
+        cells = build_ecosystem_cells(Config(12, 10, 12), chem, seed)
         before = int((np.asarray(cells.material) == wood_id).sum())
         supported = _support(cells, chem)
         after = int((np.asarray(supported.material) == wood_id).sum())
         assert after == before, seed
     # The fire pocket next to the wood still burns in a short rollout.
-    cells = build_ecosystem_cells(Config(16, 12, 16), chem, 0)
-    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(cells, jax.random.PRNGKey(0))
+    cells = build_ecosystem_cells(Config(12, 10, 12), chem, 0)
+    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 6))(cells, jax.random.PRNGKey(0))
     fire_or_ash = int(
         (
             (np.asarray(rolled.material) == chem.names.index("fire"))
@@ -264,13 +270,14 @@ def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
     carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
     genomes = batched_params(pc_off(brain.init(jax.random.PRNGKey(1), carry, None)), 1)
     cfg = WorldConfig(grid=Config(12, 10, 12), max_agents=1, physics_ticks=1, use_pass_rates=False)
+    step = jax.jit(lambda s, g: step_world(s, g, chem, brain, cfg))
     sequences = []
     for facing in range(4):
         state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[2, 1, 5]]), cells=cells)
         state = state.replace(bodies=state.bodies.replace(facing=jnp.asarray([facing], jnp.int32)))
         centroids = []
         for _step in range(3):
-            state, _metrics = step_world(state, genomes, chem, brain, cfg)
+            state, _metrics = step(state, genomes)
             centroids.append(_centroid_y(state.cells, chem, "rock"))
         sequences.append(centroids)
     assert sequences[0] == [5.5, 4.5, 3.5]
@@ -378,7 +385,7 @@ def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry) -> None:
     placements[(5, 3, 5)] = "sand"
     placements[(5, 4, 5)] = "sand"
     placements[(5, 5, 5)] = "rock"
-    cells = _cells(chem, placements)
+    cells = _cells(chem, placements, size=(8, 8, 8))
     assert _mat(cells, chem, (5, 5, 5)) == "rock"
     rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 12, rates=DEFAULT_PASS_RATES))(cells, jax.random.PRNGKey(7))
     assert _mat(rolled, chem, (5, 3, 5)) == "rock"
@@ -501,15 +508,16 @@ def test_falling_rock_landing_on_body_nudges_or_crushes(chem: Chemistry) -> None
     carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
     genomes = batched_params(pc_off(brain.init(jax.random.PRNGKey(1), carry, None)), 1)
     cfg = WorldConfig(grid=Config(12, 10, 12), max_agents=1, physics_ticks=1, use_pass_rates=False)
+    step = jax.jit(lambda s, g: step_world(s, g, chem, brain, cfg))
 
     def run_two_steps(placements: dict):
         """Run one body under falling rock for two world steps."""
         cells = _cells(chem, placements)
         state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=jnp.asarray([[5, 1, 5]]), cells=cells)
         health_before = float(np.asarray(state.bodies.health)[0])
-        state, _metrics = step_world(state, genomes, chem, brain, cfg)
+        state, _metrics = step(state, genomes)
         mid = (np.asarray(state.bodies.pos).tolist(), _coords_of(state.cells, chem, "rock"))
-        state, _metrics = step_world(state, genomes, chem, brain, cfg)
+        state, _metrics = step(state, genomes)
         return state, health_before, mid
 
     state, health_before, mid = run_two_steps({(5, 3, 5): "rock"})

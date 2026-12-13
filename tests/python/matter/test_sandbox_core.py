@@ -722,6 +722,7 @@ def _mixed_scene(chem: Chemistry) -> Scene:
     """Return a small mixed-field scene built on the empty_bodies helper."""
     cells = _modified(
         chem,
+        size=6,
         materials={(2, 2, 2): "rock", (3, 3, 3): "water", (4, 4, 4): "fire", (5, 5, 5): "clay"},
         temps={(3, 3, 3): 90.0, (4, 4, 4): 800.0, (5, 5, 5): 33.5},
         charges={(2, 2, 2): -7, (5, 5, 5): 19},

@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter.bodies import Bodies
@@ -161,6 +162,23 @@ def _assert_bodies_equal(first: Bodies, second: Bodies) -> None:
         np.testing.assert_array_equal(_bits(first_value), _bits(second_value), err_msg=field.name)
 
 
+_REFERENCE_JIT: dict = {}
+
+
+def _reference_jit(chem, passes, rates, n_ticks: int, cells):
+    """Return one cached jitted ``run_ticks`` for this catalog, passes, rates, and grid shape."""
+    key = (chem.names, tuple(p.__name__ for p in passes), rates, n_ticks, cells.material.shape)
+    fn = _REFERENCE_JIT.get(key)
+    if fn is None:
+
+        def run(cells_in, key_in, tick_in):
+            return run_ticks(cells_in, chem, key_in, tick_in, n_ticks, passes=passes, rates=rates)
+
+        fn = jax.jit(run)
+        _REFERENCE_JIT[key] = fn
+    return fn
+
+
 def _manual_reference(sim, steps: int):
     """Cells/key/tick after `steps` zero-agent steps, computed with `run_ticks` only.
 
@@ -169,6 +187,8 @@ def _manual_reference(sim, steps: int):
     current tick, with the sim's enabled passes and rates taken from its
     public ``status()``. Returns ``(cells, rng_key, tick)``; the caller must
     not step the sim between capturing this reference's inputs and calling.
+    The reference runs through one cached jit, which is bit-identical to the
+    eager ``run_ticks`` path it replaces.
     """
     status = sim.status()
     passes = tuple(p for p, on in zip(DEFAULT_PASSES, status["pass_enabled"], strict=False) if on)
@@ -176,9 +196,10 @@ def _manual_reference(sim, steps: int):
     rates = None if all(r == 1 for r in enabled_rates) else enabled_rates
     cells, key, tick = sim._cells, sim._rng_key, int(status["tick"])
     n_ticks = int(status["physics_ticks"])
+    run = _reference_jit(sim._chem, passes, rates, n_ticks, cells)
     for _ in range(steps):
         key, _, phys_key = jax.random.split(key, 3)
-        cells = run_ticks(cells, sim._chem, phys_key, tick, n_ticks, passes=passes, rates=rates)
+        cells = run(cells, phys_key, jnp.asarray(tick, jnp.int32))
         tick += n_ticks
     return cells, key, tick
 

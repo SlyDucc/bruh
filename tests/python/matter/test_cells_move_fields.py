@@ -235,25 +235,61 @@ def _toroidal_placements() -> dict[tuple[int, int, int], str]:
     return placements
 
 
+_MOVE_PROBE_JIT: dict = {}
+_MOVE_BATCH_JIT: dict = {}
+
+
+def _move_probe_jit(chem):
+    """Return the cached vmapped probe runner for this catalog object."""
+    fn = _MOVE_PROBE_JIT.get(id(chem))
+    if fn is None:
+
+        def probe(cells_in, key, phase, coord):
+            """Return both probed materials for one phase and seed."""
+            out = move_pass(cells_in, chem, key, phase)
+            return out.material[tuple(coord[i] for i in range(3))], out.material[tuple(coord[i + 3] for i in range(3))]
+
+        fn = jax.jit(jax.vmap(probe, in_axes=(None, 0, 0, None)))
+        _MOVE_PROBE_JIT[id(chem)] = fn
+    return fn
+
+
+def _move_batch_jit(chem):
+    """Return the cached vmapped material-batch runner for this catalog object."""
+    fn = _MOVE_BATCH_JIT.get(id(chem))
+    if fn is None:
+
+        def probe(cells_in, key, phase):
+            """Return the material grid for one seed at one phase."""
+            return move_pass(cells_in, chem, key, phase).material
+
+        fn = jax.jit(jax.vmap(probe, in_axes=(None, 0, None)))
+        _MOVE_BATCH_JIT[id(chem)] = fn
+    return fn
+
+
 def _assert_pair_stays(chem, cells, first, second) -> None:
     """Assert both wanted materials stay put across all phases and seeds."""
     first_coord, first_id = first
     second_coord, second_id = second
-    for phase in range(8):
-        for seed in range(3):
-            out = move_pass(cells, chem, jax.random.PRNGKey(seed), phase)
-            assert int(out.material[first_coord]) == first_id, (phase, seed)
-            assert int(out.material[second_coord]) == second_id, (phase, seed)
+    seeds = np.asarray([seed for _phase in range(8) for seed in range(3)], dtype=np.uint32)
+    phases = np.asarray([phase for phase in range(8) for _seed in range(3)], dtype=np.int32)
+    keys = jnp.asarray(np.array([[0, seed] for seed in seeds], dtype=np.uint32))
+    coord = jnp.asarray([*first_coord, *second_coord], dtype=jnp.int32)
+    first_got, second_got = _move_probe_jit(chem)(cells, keys, jnp.asarray(phases), coord)
+    for got, want in ((first_got, first_id), (second_got, second_id)):
+        bad = np.nonzero(np.asarray(got) != want)[0]
+        assert len(bad) == 0, (int(phases[bad[0]]), int(seeds[bad[0]]))
 
 
-def _count_face_wraps(run, cells, material_id, axis) -> int:
+def _count_face_wraps(chem, cells, material_id, axis) -> int:
     """Count wrap crossings of one material onto the zero face over all phases and seeds."""
+    keys = jnp.asarray(np.array([[0, seed] for seed in range(50)], dtype=np.uint32))
     wraps = 0
     for phase in range(8):
-        for seed in range(50):
-            out = run(cells, jax.random.PRNGKey(seed), jnp.asarray(phase, jnp.int32))
-            face = np.array(out.material)[0] if axis == "x" else np.array(out.material)[:, :, 0]
-            wraps += int(np.any(face == material_id))
+        batch = np.asarray(_move_batch_jit(chem)(cells, keys, jnp.asarray(phase, jnp.int32)))
+        face = batch[:, 0] if axis == "x" else batch[:, :, :, 0]
+        wraps += int(np.any(face == material_id, axis=(1, 2)).sum())
     return wraps
 
 
@@ -273,10 +309,9 @@ def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
     _assert_pair_stays(chem, cells, ((3, 0, 3), sand_id), ((3, 7, 3), air_id))
     cells = _shell_less(chem, _toroidal_placements())
     _assert_pair_stays(chem, cells, ((3, 7, 3), steam_id), ((3, 0, 3), water_id))
-    run = jax.jit(lambda c, k, p: move_pass(c, chem, k, p))
     cells = _shell_less(chem, {(7, 3, 3): "water"})
-    assert _count_face_wraps(run, cells, water_id, "x") == 0
+    assert _count_face_wraps(chem, cells, water_id, "x") == 0
     cells = _shell_less(chem, {(3, 3, 7): "water"})
-    assert _count_face_wraps(run, cells, water_id, "z") == 0
+    assert _count_face_wraps(chem, cells, water_id, "z") == 0
     cells = _shell_less(chem, {(3, 3, 7): "steam"})
-    assert _count_face_wraps(run, cells, steam_id, "z") == 0
+    assert _count_face_wraps(chem, cells, steam_id, "z") == 0
