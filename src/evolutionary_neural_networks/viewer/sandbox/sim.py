@@ -4,9 +4,9 @@
 (`info()` / `status()` / `state(v)` / `history(since)` / `control(cmd)` /
 `start()` / `stop()`) and adds the sandbox surface (edits, undo/redo,
 snapshot, passes, presets, agent spawn/remove, inspection, `.npz`
-scene import/export). Control dispatch lives in `sandbox_controls.py`,
-publishing and the step loop in `sandbox_publish.py`, status and reads
-in `sandbox_state.py`, and physics and brains in `sandbox_runner.py`.
+scene import/export). Control dispatch lives in `sandbox/controls.py`,
+publishing and the step loop in `sandbox/publish.py`, status and reads
+in `sandbox/state.py`, and physics and brains in `sandbox/runner.py`.
 """
 
 from __future__ import annotations
@@ -27,23 +27,23 @@ from evolutionary_neural_networks.matter.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
-from evolutionary_neural_networks.viewer.sandbox_controls import (
+from evolutionary_neural_networks.viewer.sandbox.controls import (
     MAX_PHYSICS_TICKS,
     MAX_SEED,
     SandboxControlsMixin,
     _check_int,
     _check_tps,
 )
-from evolutionary_neural_networks.viewer.sandbox_publish import SandboxPublishMixin
-from evolutionary_neural_networks.viewer.sandbox_runner import SandboxRunnerMixin, _empty_bodies, _resize_bodies
-from evolutionary_neural_networks.viewer.sandbox_state import MAX_STEPS_PER_TICK, SandboxStateMixin
+from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublishMixin
+from evolutionary_neural_networks.viewer.sandbox.runner import SandboxRunnerMixin, _empty_bodies, _resize_bodies
+from evolutionary_neural_networks.viewer.sandbox.state import MAX_STEPS_PER_TICK, SandboxStateMixin
 
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_PHYSICS_TICKS = 4
 DEFAULT_STEPS_PER_TICK = 1
 DEFAULT_MAX_TPS = 10.0
 DEFAULT_CAPACITY_FLOOR = 8
-CATALOG_DIR = pathlib.Path(__file__).resolve().parents[1] / "matter" / "catalog"
+CATALOG_DIR = pathlib.Path(__file__).resolve().parents[2] / "matter" / "catalog"
 
 
 @dataclass(frozen=True)
@@ -153,7 +153,7 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin, SandboxControlsMi
     def _build_initial_scene(self) -> None:
         """Build the preset or empty initial scene and the sim thread handle (called from `__init__`)."""
         if self._config.preset is not None:
-            from evolutionary_neural_networks.viewer.sandbox_presets import build_preset_scene
+            from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
 
             scene = build_preset_scene(
                 self._config.preset, self._grid, self._chem, seed=self._seed, max_agents=self._capacity
@@ -305,7 +305,7 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin, SandboxControlsMi
     def _reset_locked(self, seed: int):
         """Reset the world under the step lock and capture its host publish. Returns the capture."""
         if self._preset is not None:
-            from evolutionary_neural_networks.viewer.sandbox_presets import build_preset_scene
+            from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
 
             grid = Config(*[int(s) for s in np.asarray(self._cells.material).shape])
             scene = build_preset_scene(self._preset, grid, self._chem, seed=seed, max_agents=self._capacity)

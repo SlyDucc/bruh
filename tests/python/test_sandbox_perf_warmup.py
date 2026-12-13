@@ -12,7 +12,7 @@ from sandbox_perf_helpers import (
     _wait_until,
 )
 
-from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig
+from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig
 
 
 def _exercise_background_warmup(chem=None) -> float:

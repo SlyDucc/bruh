@@ -60,7 +60,7 @@ class SandboxRunnerMixin:
     """Physics tick loop, brain execution, and step engine for `SandboxSimulation`."""
 
     def _make_agent(self, kind: str):
-        from evolutionary_neural_networks.viewer.sandbox_presets import make_sandbox_agent
+        from evolutionary_neural_networks.viewer.sandbox.presets import make_sandbox_agent
 
         return make_sandbox_agent(kind, self._loaded_genome, self._loaded_cfg)
 

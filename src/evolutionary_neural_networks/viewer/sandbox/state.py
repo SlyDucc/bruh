@@ -48,7 +48,7 @@ def _pass_names() -> list[str]:
 
 def _preset_names() -> list[str]:
     try:
-        from evolutionary_neural_networks.viewer.sandbox_presets import PRESET_NAMES
+        from evolutionary_neural_networks.viewer.sandbox.presets import PRESET_NAMES
 
         return list(PRESET_NAMES)
     except (ImportError, AttributeError):
@@ -57,7 +57,7 @@ def _preset_names() -> list[str]:
 
 def _registry_agent_kinds() -> list[str]:
     try:
-        from evolutionary_neural_networks.viewer.sandbox_presets import AGENT_KINDS
+        from evolutionary_neural_networks.viewer.sandbox.presets import AGENT_KINDS
 
         return list(AGENT_KINDS)
     except (ImportError, AttributeError):
@@ -231,7 +231,7 @@ class SandboxStateMixin:
     def agent_senses(self, slot: int) -> dict:
         """Return the vision mask dict for one agent slot as strict JSON values."""
         from evolutionary_neural_networks.matter.sandbox import agent_vision_mask
-        from evolutionary_neural_networks.viewer.sandbox_controls import _check_int
+        from evolutionary_neural_networks.viewer.sandbox.controls import _check_int
 
         slot = _check_int(slot, 0, self._capacity - 1, "slot")
         with self._lock:

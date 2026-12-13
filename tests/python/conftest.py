@@ -391,7 +391,7 @@ def canonical_sandbox_sim(chem):
 
     Reset it with `reset_state` between tests.
     """
-    from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
+    from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
     config = SandboxSimConfig(size_x=8, size_y=8, size_z=8, num_agents=8, preset="empty", warmup=False)
     return SandboxSimulation(config, chem=chem)

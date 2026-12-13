@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 166 files in 11 folders.
+This file lists 167 files in 12 folders.
 
 ## Summary
 
@@ -29,7 +29,8 @@ This file lists 166 files in 11 folders.
 | `src/evolutionary_neural_networks/matter` | 17 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/scenarios` | 12 |
-| `src/evolutionary_neural_networks/viewer` | 11 |
+| `src/evolutionary_neural_networks/viewer` | 5 |
+| `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
 | `src/evolutionary_neural_networks/web/matter` | 17 |
 | `tests/python` | 35 |
 | `tests/python/matter` | 34 |
@@ -146,13 +147,19 @@ This file lists 166 files in 11 folders.
 | `device.py` | Choose the JAX device for the viewer and configure its compile cache. |
 | `matter.py` | Serve a material world in the viewer: Python -m evolutionary_neural_networks.viewer.matter --port 8080. |
 | `matter_sim.py` | Runs a material world for the viewer (ADR 0012, build step 3b). |
-| `sandbox_controls.py` | Applies viewer control commands to the sandbox simulation. |
-| `sandbox_presets.py` | Sandbox preset scenes, starter cycles, and the scripted agent registry. |
-| `sandbox_publish.py` | Publishes sandbox snapshots and runs the simulation thread loop. |
-| `sandbox_runner.py` | Runs sandbox physics ticks and agent steps for the simulation. |
-| `sandbox_sim.py` | Runs a material sandbox world for the viewer (brief 230, slice 3). |
-| `sandbox_state.py` | Holds sandbox status, info, reads, compile telemetry, and warmup for the simulation. |
 | `server.py` | HTTP server for the viewer: the page, JSON endpoints, and a control endpoint. |
+
+## `src/evolutionary_neural_networks/viewer/sandbox`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Live material sandbox simulation modules for the viewer. |
+| `controls.py` | Applies viewer control commands to the sandbox simulation. |
+| `presets.py` | Sandbox preset scenes, starter cycles, and the scripted agent registry. |
+| `publish.py` | Publishes sandbox snapshots and runs the simulation thread loop. |
+| `runner.py` | Runs sandbox physics ticks and agent steps for the simulation. |
+| `sim.py` | Runs a material sandbox world for the viewer (brief 230, slice 3). |
+| `state.py` | Holds sandbox status, info, reads, compile telemetry, and warmup for the simulation. |
 
 ## `src/evolutionary_neural_networks/web/matter`
 

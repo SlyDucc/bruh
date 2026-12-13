@@ -9,7 +9,7 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.bodies import Bodies, compute_grounded
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.viewer.sandbox_state import MAX_STEPS_PER_TICK, _pass_names
+from evolutionary_neural_networks.viewer.sandbox.state import MAX_STEPS_PER_TICK, _pass_names
 
 MAX_PHYSICS_TICKS = 16
 MAX_TICKS_PER_COMMAND = 64
@@ -182,7 +182,7 @@ class SandboxControlsMixin:
             if not isinstance(raw, (list, tuple)) or len(raw) != 3:
                 raise ValueError("grid must be [X, Y, Z]")
             grid = Config(*[_check_int(v, 4, 2**31 - 1, "grid size") for v in raw])
-        from evolutionary_neural_networks.viewer.sandbox_presets import build_preset_scene
+        from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
 
         scene = build_preset_scene(name, grid, self._chem, seed=seed, max_agents=self._capacity)
         self._apply_scene_locked(scene, preset=name)

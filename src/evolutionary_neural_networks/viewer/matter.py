@@ -70,7 +70,7 @@ def _apply_device(args: argparse.Namespace) -> bool:
 
 def _build_sandbox_sim(args: argparse.Namespace):
     """Build the sandbox simulation for `args`, importing any `--scene` before the caller starts it."""
-    from evolutionary_neural_networks.viewer.sandbox_sim import SandboxSimConfig, SandboxSimulation
+    from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
     sim = SandboxSimulation(
         SandboxSimConfig(
