@@ -35,7 +35,9 @@ once on tiny inputs.
 
 Round 2 (mail 369): the water sibling steps only the first heat
 tick, and the support siblings run one jitted `support_pass`
-instead of 94 and 80 eager backend compiles.
+instead of 94 and 80 eager backend compiles. Round 4 (mail 386):
+the powder sibling steps one full 8-phase move cycle and the two
+builder applies run under one jit each instead of 99 eager compiles.
 """
 
 import dataclasses
@@ -47,6 +49,7 @@ import numpy as np
 import pytest
 from _sandbox_presets_helpers import (
     _as_int,
+    apply_once_jitted,
     assert_scene_roundtrip,
     assert_shell_intact,
     check_fire_cycle,
@@ -75,9 +78,7 @@ SEED = 42
 MAX_AGENTS = 2
 PHYSICS_TICKS = 16
 
-# Presets the brief requires by name. "comm" is registered only when
-# `scenarios.comm` exists (it does), so it joins the build-and-roundtrip
-# loop below on the default grid.
+# Presets the brief requires by name ("comm" joins via the loop below).
 REQUIRED_PRESETS = (
     "empty",
     "ecosystem",
@@ -90,11 +91,8 @@ REQUIRED_PRESETS = (
     "powder_flow",
 )
 
-# Scripted kinds the brief requires. `StepBuilder` exists in
-# `matter/scripted_build.py`, so "step_builder" is required too.
-# "genome" joins the registry only when a genome is loaded, so it is
-# not required in the tuple; its no-genome error path is pinned
-# separately below.
+# Scripted kinds the brief requires ("genome" needs a loaded genome;
+# its no-genome error path is pinned separately below).
 REQUIRED_AGENT_KINDS = (
     "random",
     "reactive",
@@ -106,11 +104,9 @@ REQUIRED_AGENT_KINDS = (
     "step_builder",
 )
 
-# Build-only grids for the roundtrip test (no stepping, so the
-# comfortable sizes cost nothing): `build_ecosystem_cells` degrades
-# gracefully from 8 by 8 by 8 up, `build_building_cells` needs at
-# least 14 by 8 by 14 square, and `build_step_up_cells` needs at
-# least 12 by 10 by 12 square.
+# Build-only grids for the roundtrip test (no stepping): ecosystem
+# degrades gracefully from 8 cubed up; building and step_up need the
+# larger square footprints below.
 GRID_BY_PRESET = {
     "empty": Config(8, 8, 8),
     "ecosystem": Config(16, 12, 16),
@@ -125,11 +121,9 @@ GRID_BY_PRESET = {
 DEFAULT_GRID = Config(16, 12, 16)
 
 # Fast starter-cycle grids: 8 cubed is the smallest cube where the
-# water, fire, plant, and powder dioramas still show their phenomenon
-# in 16 ticks. The support cantilever is not in these dicts: it needs
-# its 12-cubed length (at 8 cubed the clipped beam end touches the
-# shell wall, which grounds it, so nothing breaks) and runs one
-# jitted tick instead (see its test).
+# water, fire, plant, and powder dioramas still show their phenomenon.
+# Support is absent: it needs its 12-cubed length (at 8 cubed the beam
+# touches the shell wall and nothing breaks); see its test.
 FAST_GRID_BY_PRESET = {
     "water_cycle": Config(8, 8, 8),
     "fire_cycle": Config(8, 8, 8),
@@ -256,8 +250,14 @@ def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry, canon
 
 
 def test_powder_flow_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
-    """Fast sibling: powder falls within 16 seeded move-pass ticks on an 8-cubed grid."""
-    scene, stepped = _stepped_fast_cycle("powder_flow", chem, canonical_pass_jits)
+    """Fast sibling: powder falls within one full 8-phase move cycle on an 8-cubed grid.
+
+    Round 3 row: 1.2 s with 0 compiles, pure execution of 16 move
+    ticks. Move rate is 1 and phase cycles 0..7, so 8 ticks pair
+    every pile cell belowward once; the pile bottom (y=4) sits over
+    air (y=3) above the soil top (y=2), so the centroid drops.
+    """
+    scene, stepped = _stepped_fast_cycle("powder_flow", chem, canonical_pass_jits, ticks=8)
     check_powder_flow(chem, scene, stepped)
 
 
@@ -310,8 +310,8 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
     applied in `test_scripted.py::test_duck_interface_eager_deterministic`,
     so here every kind keeps its factory, duck-attribute, and
     carry-init checks, and only `dam_builder` and `step_builder`
-    are applied (a handful of ops, once each). The slow siblings
-    below step every kind.
+    are applied, each under one jit (round 3 row: 1.6 s, 99 eager
+    compiles from those two applies). Slow siblings step every kind.
     """
     for kind in REQUIRED_AGENT_KINDS:
         assert kind in AGENT_KINDS, f"required agent kind missing from AGENT_KINDS: {kind}"
@@ -328,7 +328,7 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
             assert callable(getattr(brain, attr, None)), f"{kind}: brain lacks {attr}"
         carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
         if kind in ("dam_builder", "step_builder"):
-            action, _carry = brain.apply(params, carry, obs)
+            action = apply_once_jitted(brain, params, carry, obs)
             assert np.asarray(action.logits).shape == (13,), f"{kind}: logits shape"
     with pytest.raises(ValueError, match="genome"):
         make_sandbox_agent("genome")

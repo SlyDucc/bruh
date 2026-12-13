@@ -42,14 +42,32 @@ def _has(chem: Chemistry, mask: jax.Array, name: str) -> bool:
     return bool(np.asarray(mask)[_id(chem, name)])
 
 
-def _cells_with(chem: Chemistry, placements: dict) -> Cells:
-    """Return a 6 cubed world with named materials placed in the interior.
+_BASE_CELLS: dict = {}
+
+
+def _base_cells(chem: Chemistry, size: int) -> Cells:
+    """Return the cached bare world of one cube size (round-4 E).
+
+    `initial_cells` runs eager jnp ops per call; the detectors build
+    many worlds per run (mail 386 item 6 storm). Callers copy the
+    fields into numpy before placing, so the cached leaves stay clean.
+    """
+    key = (id(chem), size)
+    cells = _BASE_CELLS.get(key)
+    if cells is None:
+        cells = initial_cells(Config(size, size, size), chem)
+        _BASE_CELLS[key] = cells
+    return cells
+
+
+def _cells_with(chem: Chemistry, placements: dict, size: int = 6) -> Cells:
+    """Return a `size` cubed world with named materials placed in the interior.
 
     Each placement value is a material name, or a `(name, burn, age)`
     tuple. Coordinates are `(x, y, z)` with every index from 1 to 4,
     so every placed cell lies in the interior the detectors read.
     """
-    cells = initial_cells(Config(6, 6, 6), chem)
+    cells = _base_cells(chem, size)
     material = np.array(cells.material)
     burn = np.array(cells.burn)
     age = np.array(cells.age)
@@ -75,9 +93,21 @@ def _counts_dict(counts: CycleCounts) -> dict:
     return {field: int(np.asarray(getattr(counts, field))) for field in _FIELDS}
 
 
+_MASKS: dict = {}
+
+
+def _masks(chem: Chemistry):
+    """Return the health masks for `chem`, built once (mail 386 item 6)."""
+    masks = _MASKS.get(id(chem))
+    if masks is None:
+        masks = build_health_masks(chem)
+        _MASKS[id(chem)] = masks
+    return masks
+
+
 def _detect(prev: Cells, nxt: Cells, chem: Chemistry, counts: CycleCounts, seen: jax.Array):
     """Run one detector step with masks built from the catalog."""
-    return detect_tick_cycles(prev, nxt, chem, build_health_masks(chem), counts, seen)
+    return detect_tick_cycles(prev, nxt, chem, _masks(chem), counts, seen)
 
 
 def test_health_masks_match_shipped_catalog(chem: Chemistry) -> None:
@@ -226,24 +256,31 @@ def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     [1, 2]), but no eager `disable_jit` op storm runs (21.3 s and
     584 compiles on main 5bebc5a, mail 369). The scan bodies unroll
     one tick, so tick counts do not multiply compiles.
+
+    Round-4 E (round3-over1s row 15.5 s / 7 compiles, 5.4 s warm):
+    the cost is rollout execution, not compiles. Scenes shrink from
+    6 cubed to 5 cubed (all placements still fit; edible cells stay
+    interior) and window ticks drop 4 to 1, which keeps every
+    asserted shape and the edible counts while cutting ticks per
+    scene from eight to two.
     """
     scenes = (
-        _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"}),
-        _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 4, 1): "sand"}),
+        _cells_with(chem, {(2, 2, 2): "seed", (3, 2, 2): "water"}, size=5),
+        _cells_with(chem, {(2, 2, 2): "plant", (3, 3, 3): "fruit", (1, 4, 1): "sand"}, size=5),
     )
     fields = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
     batched = Cells(*[jnp.stack([getattr(scene, field) for scene in scenes]) for field in fields])
     keys = jnp.stack([jax.random.fold_in(jax.random.PRNGKey(3), index) for index in range(2)])
-    health_fn = jax.jit(jax.vmap(lambda c, k: measure_health(c, chem, k, 2, 4, rates=None), in_axes=(0, 0)))
+    health_fn = jax.jit(jax.vmap(lambda c, k: measure_health(c, chem, k, 2, 1, rates=None), in_axes=(0, 0)))
     health = health_fn(batched, keys)
     assert np.asarray(health.activity_per_window).shape == (2, 2)
     assert np.asarray(health.edible_per_window).shape == (2, 2)
     assert np.asarray(health.final_counts).shape == (2, len(chem.names))
-    assert np.asarray(health.final_cells.material).shape == (2, 6, 6, 6)
+    assert np.asarray(health.final_cells.material).shape == (2, 5, 5, 5)
     assert np.asarray(health.cycles.evap).shape == (2,)
     activity = np.asarray(health.activity_per_window)
     assert bool(np.all(np.isfinite(activity))) and bool(np.all(activity >= 0.0)) and bool(np.all(activity <= 1.0))
-    recovery_fn = jax.jit(jax.vmap(lambda c, k: measure_recovery(c, chem, k, 2, 4, rates=None), in_axes=(0, 0)))
+    recovery_fn = jax.jit(jax.vmap(lambda c, k: measure_recovery(c, chem, k, 2, 1, rates=None), in_axes=(0, 0)))
     recovery = recovery_fn(batched, keys)
     np.testing.assert_array_equal(np.asarray(recovery.edible_start), np.asarray([1, 2], dtype=np.int32))
     np.testing.assert_array_equal(np.asarray(recovery.edible_after_delete), np.asarray([0, 0], dtype=np.int32))

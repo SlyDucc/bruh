@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 
@@ -15,24 +16,39 @@ def _matter_cfg(**overrides):
 
 
 def _obs(key_int: int, reward_delta: float = 4.0, born: bool = False) -> BrainObs:
-    k_spatial, k_scalar, k_aim = jax.random.split(jax.random.PRNGKey(key_int), 3)
-    scalar = jnp.concatenate(
-        [
-            0.5 * jax.random.normal(k_scalar, (15,), dtype=jnp.float32),
-            jnp.ones((1,), jnp.float32),
-        ]
-    )
+    """A seeded matter observation built in numpy, then transferred to jax once per leaf.
+
+    The seeded draws stay deterministic in `key_int`, so runs that must share
+    senses across reward deltas still see identical spatial, scalar, and aim
+    inputs; only the stream differs from the old eager jax draws.
+    """
+    rng = np.random.default_rng(key_int)
+    spatial = (0.5 * rng.standard_normal((54, 10))).astype(np.float32)
+    scalar = np.concatenate([(0.5 * rng.standard_normal((15,))).astype(np.float32), np.ones((1,), np.float32)])
+    aim = (0.5 * rng.standard_normal((10,))).astype(np.float32)
     return BrainObs(
-        spatial=0.5 * jax.random.normal(k_spatial, (54, 10), dtype=jnp.float32),
-        scalar=scalar,
-        aim_features=0.5 * jax.random.normal(k_aim, (10,), dtype=jnp.float32),
-        reward_delta=jnp.asarray(reward_delta, jnp.float32),
-        born=jnp.asarray(born, jnp.bool_),
+        spatial=jnp.asarray(spatial),
+        scalar=jnp.asarray(scalar),
+        aim_features=jnp.asarray(aim),
+        reward_delta=jnp.asarray(np.float32(reward_delta)),
+        born=jnp.asarray(np.bool_(born)),
     )
+
+
+def _init_genome(brain, key_int: int, carry, obs):
+    """Init a genome under one jit, so parameter creation compiles once instead of per eager op."""
+    return jax.jit(lambda k, c, o: brain.init(k, c, o))(jax.random.PRNGKey(key_int), carry, obs)
 
 
 def _run_steps(brain, genome, carry, obs, steps: int):
-    action = None
-    for _ in range(steps):
-        action, carry = brain.apply(genome, carry, obs)
-    return action, carry
+    """Run `steps` brain applies under one jit (`fori_loop`); return the final carry."""
+
+    @jax.jit
+    def run(carry_in):
+        def step(_i, c):
+            _a, c_next = brain.apply(genome, c, obs)
+            return c_next
+
+        return jax.lax.fori_loop(0, steps, step, carry_in)
+
+    return run(carry)

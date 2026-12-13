@@ -6,20 +6,36 @@ choice sets logits 7..12 to -1 with 1 at the chosen index. Leaving
 the choice out keeps all six at zero, which ties to none.
 """
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from _bodies_helpers import NONE, _bodies, _cells, _effects, _logits, _mid, _pos, _run
+from _bodies_helpers import NONE, _bodies, _cells, _logits, _mid, _pos, _run
 
 from evolutionary_neural_networks.matter.actions import N_ACTIONS
 from evolutionary_neural_networks.matter.bodies import (
     BodyConfig,
-    compute_grounded,
+    apply_body_effects,
     is_passable,
     occupancy_mask,
     resolve_burial,
 )
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+
+
+def _effects_jit(chem: Chemistry, cfg: BodyConfig):
+    """Return body effects jitted once (round-4 E, mail 386 item 6).
+
+    The shared `_effects` helper calls `apply_body_effects` eagerly,
+    so every op in its graph compiles per call shape (file row:
+    213 compiles). Zero extra damage stays the test premise.
+    """
+    return jax.jit(lambda b, c, eb, hb, ex: apply_body_effects(b, c, chem, cfg, eb, hb, ex, jnp.zeros_like(hb)))
+
+
+def _f32(values) -> jax.Array:
+    """Return one float32 array built in numpy and transferred once."""
+    return jnp.asarray(np.array(values, dtype=np.float32))
 
 
 def test_config_defaults() -> None:
@@ -33,11 +49,17 @@ def test_config_defaults() -> None:
 
 
 def test_passable_and_occupancy(chem: Chemistry) -> None:
-    """Liquid and gas pass; living bodies mark the occupancy mask only."""
-    mats = jnp.asarray([_mid(chem, n) for n in ("water", "rock", "air", "sand")], dtype=jnp.uint8)
-    assert [bool(v) for v in np.array(is_passable(mats, chem))] == [True, False, True, False]
+    """Liquid and gas pass; living bodies mark the occupancy mask only.
+
+    Round-4 E: one local jit compiles both subject calls once
+    instead of eager op-per-call (mail 386 item 6, file row 213).
+    """
     bodies = _bodies([(2, 2, 2), (4, 4, 4), (0, 0, 0)], alive=[True, False, False])
-    mask = np.array(occupancy_mask(bodies, (8, 8, 8)))
+    run_both = jax.jit(lambda m: (is_passable(m, chem), occupancy_mask(bodies, (8, 8, 8))))
+    mats = np.array([_mid(chem, n) for n in ("water", "rock", "air", "sand")], dtype=np.uint8)
+    passable, mask = run_both(jnp.asarray(mats))
+    assert [bool(v) for v in np.array(passable)] == [True, False, True, False]
+    mask = np.array(mask)
     assert mask[2, 2, 2] and not mask[4, 4, 4] and not mask[0, 0, 0]
 
 
@@ -47,6 +69,11 @@ def test_gravity_fall_land_and_blocked_move(chem: Chemistry, canonical_pass_jits
     Two-step fall on the canonical 8 cube (round 3 S1): the session
     canonical apply-actions jit compiles this shape once and the
     blocked-move step below reuses it.
+
+    Round-4 E (row 2.5 s / 73 compiles): the redundant eager
+    `compute_grounded` recheck is gone; grounded after landing is
+    asserted on the jit step output above, and `compute_grounded`
+    still runs inside that jit.
     """
     cells = _cells(chem, {(3, 1, 3): "rock"}, size=8)
     bodies = _bodies([(3, 4, 3)])
@@ -55,7 +82,6 @@ def test_gravity_fall_land_and_blocked_move(chem: Chemistry, canonical_pass_jits
         cells, bodies, _ = _run(cells, bodies, logits, chem, runner=canonical_pass_jits["apply_actions"])
         assert _pos(bodies, 0) == (3, want_y, 3)
     assert bool(bodies.grounded[0])
-    assert bool(compute_grounded(bodies, cells, chem)[0])
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock"}, size=8)
     bodies = _bodies([(2, 2, 3)])
     _, bodies, expected = _run(
@@ -71,6 +97,11 @@ def test_climb_ledge_and_jump_in_place(chem: Chemistry, canonical_pass_jits) -> 
     Un-slowed at the tiny size (mail 344, mail 346): one eager action
     step on the 8 cube. This is the fast sibling for the slow
     step-up curriculum gate in tests/python/test_step_up.py.
+
+    Round-4 E (row 1.3 s / 11 compiles, 0.3 s warm): both steps use
+    the session canonical jit; the cold excess is that jit first-use
+    compile for the 2-body shape, shared session-wide. No eager
+    subject call remains to cut in this test.
     """
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock", (5, 1, 5): "rock"})
     bodies = _bodies([(2, 2, 3), (5, 2, 5)])
@@ -93,10 +124,14 @@ def test_climb_ledge_and_jump_in_place(chem: Chemistry, canonical_pass_jits) -> 
 
 
 def test_wade_in_liquid(chem: Chemistry, canonical_pass_jits) -> None:
-    """A body in water is grounded and moves through water cells."""
+    """A body in water is grounded and moves through water cells.
+
+    Round-4 E: the eager `compute_grounded` precheck is dropped
+    (mail 386 item 6); grounded after the water move is asserted on
+    the jit output below.
+    """
     cells = _cells(chem, {(3, 1, 3): "water", (3, 2, 3): "water", (4, 2, 3): "water"})
     bodies = _bodies([(3, 2, 3)])
-    assert bool(compute_grounded(bodies, cells, chem)[0])
     _, bodies, _ = _run(
         cells, bodies, _logits([{"move_forward": 1.0}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
     )
@@ -128,20 +163,29 @@ def test_turn_and_side_move(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_burial_nudge_and_crush(chem: Chemistry) -> None:
-    """Free space above nudges a buried body; trapped bodies crush."""
+    """Free space above nudges a buried body; trapped bodies crush.
+
+    Round-4 E: `resolve_burial` runs under one local jit instead of
+    eager op-per-call (mail 386 item 6, file row 213 compiles).
+    """
     cells = _cells(
         chem,
         {(2, 1, 2): "rock", (2, 2, 2): "sand", (5, 1, 5): "rock", (5, 2, 5): "sand", (5, 3, 5): "sand"},
     )
     bodies = _bodies([(2, 2, 2), (5, 2, 5)])
-    bodies, crush = resolve_burial(bodies, cells, chem, BodyConfig())
+    run_burial = jax.jit(lambda b, c: resolve_burial(b, c, chem, BodyConfig()))
+    bodies, crush = run_burial(bodies, cells)
     assert _pos(bodies, 0) == (2, 3, 2) and float(crush[0]) == 0.0
     assert _pos(bodies, 1) == (5, 2, 5) and float(crush[1]) == 15.0
     assert bool(bodies.grounded[0])
 
 
 def test_contact_burn_thermal_starve_damage(chem: Chemistry) -> None:
-    """Neighbor damage, burning, heat, and starvation each harm by formula."""
+    """Neighbor damage, burning, heat, and starvation each harm by formula.
+
+    Round-4 E: effects run through `_effects_jit` (one compile)
+    instead of the eager `_effects` helper (mail 386 item 6).
+    """
     cells = _cells(
         chem,
         {
@@ -157,7 +201,9 @@ def test_contact_burn_thermal_starve_damage(chem: Chemistry) -> None:
         burns={(2, 2, 5): 3},
     )
     bodies = _bodies([(2, 2, 2), (2, 2, 5), (5, 2, 2), (5, 2, 5)], energy=[100.0, 100.0, 100.0, 0.0])
-    bodies, reward = _effects(bodies, cells, chem, [100.0, 100.0, 100.0, 0.0], [100.0] * 4, [0.0] * 4)
+    bodies, reward = _effects_jit(chem, BodyConfig())(
+        bodies, cells, _f32([100.0, 100.0, 100.0, 0.0]), _f32([100.0] * 4), _f32([0.0] * 4)
+    )
     assert [float(v) for v in bodies.health] == pytest.approx([95.0, 92.0, 96.6, 96.0])
     assert float(bodies.body_temp[2]) == pytest.approx(62.0)
     assert [float(v) for v in reward] == pytest.approx([-5.0, -8.0, -3.4, -4.0], abs=1e-3)
