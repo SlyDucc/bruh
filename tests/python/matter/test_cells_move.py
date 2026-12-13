@@ -130,10 +130,10 @@ def test_steam_rises_under_water(chem: Chemistry) -> None:
 
 @pytest.mark.compiled
 def test_rock_stays_over_air(chem: Chemistry, jitted_move) -> None:
-    """A solid rock over air does not move, on a jitted 4-cube (mail 369 row: 4.4 s, 172 compiles)."""
-    cells = _cells_with(chem, 4, {(1, 1, 1): "rock"})
+    """A solid rock at (1, 2, 1) over interior air (1, 1, 1) does not move, on a jitted 4-cube."""
+    cells = _cells_with(chem, 4, {(1, 2, 1): "rock"})
     out = jitted_move(cells, jax.random.PRNGKey(KEY_VERTICAL), jnp.asarray(0, jnp.int32))
-    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 4, {(1, 1, 1): "rock"}))
+    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 4, {(1, 2, 1): "rock"}))
 
 
 def test_powder_diagonal_slide_when_supported(chem: Chemistry) -> None:
