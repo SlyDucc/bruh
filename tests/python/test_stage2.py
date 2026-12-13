@@ -140,8 +140,14 @@ def test_rollout_flips_valence_at_traced_shift(chem: Chemistry) -> None:
 
 
 def test_init_population_from_genome_keeps_slot_zero_exact() -> None:
-    """Slot 0 copies the genome; mutated slots keep shapes and binary masks binary."""
-    cfg = matter_brain_config()
+    """Slot 0 copies the genome; mutated slots keep shapes and binary masks binary.
+
+    Shrunk per brief 372 section 4 to a tiny jitted brain
+    (`GROW_HIDDEN_MAX=4`, `GROW_INIT_CONNS=4`, `GROW_HORMONES=0`); the
+    slot-0 exactness check lives here only (the duplicate in
+    `test_stage3.py` was dropped).
+    """
+    cfg = matter_brain_config(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=4, GROW_HORMONES=0)
     brain = GrowingBrain(cfg)
     obs = BrainObs(
         spatial=jnp.zeros((54, 10)),
