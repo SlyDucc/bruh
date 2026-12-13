@@ -148,6 +148,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         steps=60,
         steps_help="steps per trial",
         physics_ticks=1,
+        mut_std=0.06,
         survival_weight=0.005,
         out_dir=None,
         smoke_help="tiny CPU check",
