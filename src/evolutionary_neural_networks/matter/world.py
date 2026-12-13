@@ -316,7 +316,7 @@ def _run_steps_static_traced(
     rate_start_arr = jnp.asarray(rate_start, jnp.int32)
     ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
     static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period)
-    n_steps_arr = jnp.asarray(n_steps, jnp.int32)
+    n_steps_arr = jnp.maximum(jnp.asarray(n_steps, jnp.int32), jnp.int32(0))
     whole_blocks_t = n_steps_arr // super_steps
     tail_steps_t = n_steps_arr % super_steps
 
