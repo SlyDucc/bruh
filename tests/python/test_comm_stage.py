@@ -92,15 +92,15 @@ def uncompiled():
         yield
 
 
-def _small_world(chem, cfg_body, placements, spawns, facing):
-    """Build an 8 cube world through `init_world` with chosen bodies."""
-    cells = initial_cells(Config(8, 8, 8), chem)
+def _small_world(chem, cfg_body, placements, spawns, facing, size=8):
+    """Build a `size` cube world through `init_world` with chosen bodies."""
+    cells = initial_cells(Config(size, size, size), chem)
     material = np.array(cells.material)
     for coord, name in (placements or {}).items():
         material[coord] = _mid(chem, name)
     temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
     cells = cells.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
-    wcfg = WorldConfig(grid=Config(8, 8, 8), body=cfg_body, max_agents=len(spawns), physics_ticks=1)
+    wcfg = WorldConfig(grid=Config(size, size, size), body=cfg_body, max_agents=len(spawns), physics_ticks=1)
     state = init_world(
         wcfg, chem, _StubBrain(), jax.random.PRNGKey(0), spawn_pos=np.asarray(spawns, dtype=np.int32), cells=cells
     )
@@ -108,16 +108,20 @@ def _small_world(chem, cfg_body, placements, spawns, facing):
     return wcfg, cells, bodies
 
 
-def _pair_world(chem, cfg_body):
+def _pair_world(chem, cfg_body, size=8):
     """Return speaker/listener cells and bodies on rock floors.
 
-    Agent 0 (speaker) stands at `(6, 2, 6)` facing `-x`; agent 1
-    (listener) stands at `(4, 2, 4)` facing `+x`, so the speaker is
-    diagonally forward-right of the listener at distance `sqrt(8)`.
+    Agent 0 (speaker) stands at `(size-2, 2, size-2)` facing `-x`;
+    agent 1 (listener) stands at `(size-3, 2, size-3)` facing `+x`,
+    so the speaker is diagonally forward-right of the listener.
+    Default size 8 puts them at distance `sqrt(8)`; size 6 at
+    distance `sqrt(2)` on a 216-cell grid instead of 512.
     """
-    placements = {(6, 1, 6): "rock", (4, 1, 4): "rock"}
-    spawns = [(6, 2, 6), (4, 2, 4)]
-    return _small_world(chem, cfg_body, placements, spawns, facing=[2, 0])[1:]
+    speaker = (size - 2, 2, size - 2)
+    listener = (size - 3, 2, size - 3)
+    placements = {(speaker[0], 1, speaker[2]): "rock", (listener[0], 1, listener[2]): "rock"}
+    spawns = [speaker, listener]
+    return _small_world(chem, cfg_body, placements, spawns, facing=[2, 0], size=size)[1:]
 
 
 def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry, uncompiled) -> None:
@@ -175,9 +179,12 @@ def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry,
 
     Footsteps write `cells.sound` but must not leak into the ear
     scalars, which read only other bodies' stored `signal`.
+    Mail 369 row: 1.2 s / 50 compiles on the 8-cube; this serving
+    uses the 6-cube pair world (216 vs 512 cells, speaker-listener
+    distance `sqrt(2)`), keeping every assert below.
     """
     cfg = BodyConfig(signal_channels=2)
-    cells, bodies = _pair_world(chem, cfg)
+    cells, bodies = _pair_world(chem, cfg, size=6)
     assert bodies.signal.shape == (2, 2) and bool(jnp.all(bodies.signal == 0.0))
     move_only = _logits([{1: 0.9}, {}], width=14)
     cells1, bodies1, _exp1 = apply_actions(cells, bodies, move_only, chem, cfg, jax.random.PRNGKey(2))
@@ -191,9 +198,9 @@ def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry,
     np.testing.assert_allclose(np.asarray(bodies2.signal[0]), [0.9, -0.5], atol=1e-6)
     np.testing.assert_allclose(np.asarray(bodies2.signal[1]), [0.0, 0.0], atol=1e-6)
     assert float(expected2[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost * 1.4)
-    assert float(cells2.sound[3, 1, 3]) == 0.0
+    assert float(cells2.sound[2, 1, 2]) == 0.0
     _sp2, scalar2, _aim2 = sense_all(cells2, bodies2, chem, cfg)
-    att = 1.0 / (1.0 + float(np.sqrt(8.0)) / cfg.hearing_radius)
+    att = 1.0 / (1.0 + float(np.sqrt(2.0)) / cfg.hearing_radius)
     want_heard = np.tanh(att * np.asarray([0.9, -0.5], dtype=np.float32))
     np.testing.assert_allclose(np.asarray(scalar2[1, 16:18]), want_heard, atol=2e-3)
     fwd_heard = float(scalar2[1, 18])
@@ -241,16 +248,44 @@ def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry, uncompiled) -> 
     assert float(expected_b3[0]) == pytest.approx(cfg.life_cost + cfg.signal_cost * 0.9)
 
 
+def test_upgrade_genome_io_structure_and_errors(chem: Chemistry) -> None:
+    """Fast sibling of the slow output-preservation test: structure and errors.
+
+    Mail 369 row: 1.5 s / 69 compiles, most of them eager brain
+    applies in the slow sibling. This serving pins only the upgraded
+    `node_mask` shape and values plus the shrink and `h_max` errors,
+    with no brain applies. The genome build is the cached
+    `_fresh_genome` one the slow sibling reuses (hidden max shrunk
+    8 to 4 for both servings; seeds unchanged).
+    """
+    del chem
+    old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    _old_brain, genome = _fresh_genome(old_cfg, seed=0)
+    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(7))
+    h_max = int(old_cfg["GROW_HIDDEN_MAX"])
+    assert np.asarray(upgraded["node_mask"]).shape == (h_max + 14,)
+    assert bool(jnp.all(np.asarray(upgraded["node_mask"])[h_max:] > 0.5))
+    with pytest.raises(ValueError):
+        upgrade_genome_io(upgraded, new_cfg, old_cfg, jax.random.PRNGKey(7))
+    bad_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=16, GROW_INIT_CONNS=6)
+    with pytest.raises(ValueError):
+        upgrade_genome_io(genome, old_cfg, bad_cfg, jax.random.PRNGKey(7))
+
+
+@pytest.mark.slow
 def test_upgrade_genome_io_preserves_existing_outputs(chem: Chemistry) -> None:
-    """Upgrading 16/13 to 20/14 keeps first-step logits on old outputs.
+    """Slow tier: upgrading 16/13 to 20/14 keeps first-step logits on old outputs.
 
     With the four new scalar inputs zeroed the first 13 logits match
     the old genome, driving the new inputs must not change any
     output (zero hand-wiring), and shrink or `h_max` change raises.
+    Fast sibling: `test_upgrade_genome_io_structure_and_errors`
+    (structure and errors, no applies).
     """
     del chem
-    old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6)
-    new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6)
+    old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
+    new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)
     old_brain, genome = _fresh_genome(old_cfg, seed=0)
     new_brain = GrowingBrain(new_cfg)
     upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(7))

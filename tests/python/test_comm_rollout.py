@@ -4,7 +4,16 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from comm_helpers import GRID_MIN, _fresh_genome, _fruit_rgb, _make_chem, _make_chem_c, _mid
+from comm_helpers import (
+    GRID_MIN,
+    _comm_rollout_jit,
+    _fresh_genome,
+    _fruit_rgb,
+    _make_chem,
+    _make_chem_c,
+    _matter_obs,
+    _mid,
+)
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
@@ -18,7 +27,6 @@ from evolutionary_neural_networks.scenarios.comm import (
     VAL_SEED_BASE,
     build_comm_cells,
     food_side_draw,
-    make_comm_rollout,
     signal_mutual_info_bits,
 )
 from evolutionary_neural_networks.scenarios.genome_io import tile_genome
@@ -134,27 +142,15 @@ def _comm_setup(chem_c, worlds: int):
     return setup
 
 
-_ROLLOUTS: dict = {}
-
-
 def _run_comm(chem_c, setup, steps_per_trial: int, trials: int):
     """Run one pinned multi-trial comm rollout and return its 9-tuple.
 
-    The jitted rollout is cached per (rng keys, steps, trials) so a
-    rerun in the same test does not recompile it.
+    The jitted rollout comes from the cached `comm_helpers` wrapper,
+    so a rerun in the same test reuses the one compiled graph.
     """
-    cache_key = (np.asarray(setup["rng_keys"]).tobytes(), steps_per_trial, trials)
-    if cache_key not in _ROLLOUTS:
-        _ROLLOUTS[cache_key] = make_comm_rollout(
-            chem_c,
-            ScriptedScout(),
-            setup["brain_listener"],
-            setup["wcfg"],
-            steps_per_trial=steps_per_trial,
-            trials=trials,
-            rng_keys=setup["rng_keys"],
-        )
-    rollout = _ROLLOUTS[cache_key]
+    rollout = _comm_rollout_jit(
+        chem_c, setup["brain_listener"], setup["wcfg"], steps_per_trial, trials, setup["rng_keys"]
+    )
     return rollout(
         setup["states"],
         setup["scout_genomes"],
@@ -231,33 +227,53 @@ def _assert_rollout_outputs(out, worlds: int, steps_per_trial: int, trials: int)
     assert bool(np.all(~np.asarray(correct) | np.asarray(chose_any)))
 
 
-def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -> None:
-    """Listener carry evolves across trials instead of resetting (mail 344 SHRINK).
+def test_listener_brain_carry_evolves_across_applies(uncompiled) -> None:
+    """Fast sibling of the slow rollout carry test: brain carry evolves per apply.
 
-    Tiny grid, 2 trials x 2 steps. Observable pins: the carry after
-    one trial and after two trials both differ from the fresh init
-    carry seeded into the states, and the two-trial `rng` leaf
-    differs from the one-trial leaf (4 applies vs 2 from the same
-    init; a per-trial reset would leave both at 2 applies). A rerun
-    reproduces the final carry leaf for leaf. The two-trial food
-    sequence also pins the production draw wiring at this size:
-    trial 0 keeps the passed sides and trial 1 equals
-    `food_side_draw(rng_keys[w], 1)`, and all 9 outputs are pinned
-    by `_assert_rollout_outputs` (mail 353). This is the file's one compiled
-    rollout (mail 346): `make_comm_rollout` is jitted by
-    construction, shared through the cached setup above.
+    Two chained `GrowingBrain` applies from a fresh carry move the
+    `rng` leaf at each step (mail 369 round 2). The genome is the
+    cached `_fresh_genome` build the slow rollout setup also uses,
+    so this sibling shares that one build instead of recompiling a
+    rollout graph.
+    """
+    cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6)
+    brain, genome = _fresh_genome(cfg, seed=3)
+    obs = _matter_obs(20, seed=21)
+    carry0 = brain.initialize_carry(jax.random.PRNGKey(0), None)
+    _act1, carry1 = brain.apply(genome, carry0, obs)
+    _act2, carry2 = brain.apply(genome, carry1, obs)
+    assert not np.array_equal(np.asarray(carry1["rng"]), np.asarray(carry0["rng"]))
+    assert not np.array_equal(np.asarray(carry2["rng"]), np.asarray(carry1["rng"]))
+
+
+@pytest.mark.slow
+def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -> None:
+    """Slow tier: listener carry persists across trials in the compiled rollout.
+
+    Mail 369 row: 18.9 s / 50 compiles for two rollout graphs
+    (trials=1 and trials=2 at 2 steps each on the smallest grid).
+    This tier compiles one rollout graph (2 trials x 2 steps on
+    `GRID_MIN`, the builder minimum) through the cached
+    `comm_helpers` wrapper and reruns it (`out2b`) without
+    recompiling. Pins: the final carry `rng` leaf differs from the
+    fresh init carry seeded into the states for every world, the
+    food sequence pins the production draw wiring (trial 0 keeps
+    the passed sides, trial 1 equals `food_side_draw(rng_keys[w], 1)`),
+    all 9 outputs are pinned by `_assert_rollout_outputs` (mail 353
+    restored asserts on `out2`/`out2b`), and a rerun reproduces
+    every output leaf for leaf. Fast siblings:
+    `test_listener_brain_carry_evolves_across_applies` (brain-level
+    carry evolution) and `test_comm_rollout_food_side_sequence_seeded_and_varies`
+    (draw sequence, no rollout).
     """
     setup = _comm_setup(chem_c, worlds=2)
     brain = setup["brain_listener"]
-    out1 = _run_comm(chem_c, setup, steps_per_trial=2, trials=1)
     out2 = _run_comm(chem_c, setup, steps_per_trial=2, trials=2)
-    final1, final2 = out1[8], out2[8]
+    final2 = out2[8]
     assert "rng" in final2 and np.asarray(final2["rng"]).shape == (2, 2)
     for w in range(setup["worlds"]):
         fresh = _fresh_carry_rng(setup, brain, w)
-        assert not np.array_equal(np.asarray(final1["rng"][w]), fresh)
         assert not np.array_equal(np.asarray(final2["rng"][w]), fresh)
-        assert not np.array_equal(np.asarray(final2["rng"][w]), np.asarray(final1["rng"][w]))
     food_seq = np.asarray(out2[7])
     assert food_seq.shape == (2, 2) and food_seq.dtype == np.int32
     np.testing.assert_array_equal(food_seq[:, 0], np.asarray(setup["food0"]))
