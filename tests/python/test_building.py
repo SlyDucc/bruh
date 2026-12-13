@@ -125,16 +125,22 @@ def _tiny_dam_states(chem: Chemistry, brain: _NoopBrain):
     cfg = WorldConfig(grid=TINY_GRID, max_agents=1, physics_ticks=1)
     breach_mask = np.zeros((4, 4), dtype=bool)
     breach_mask[2, 2] = True
+
+    @jax.jit
+    def make_state(mat, spawn):
+        base = initial_cells(TINY_GRID, chem)
+        temp = chem.start_temp[mat].astype(jnp.bfloat16)
+        cells = base.replace(material=mat, temp=temp)
+        return init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+
     states_list = []
     for plugged in (True, False):
         base = initial_cells(TINY_GRID, chem)
         material = np.array(base.material)
         material[2, 2, 2] = chem.names.index("rock")
         material[2, 3, 2] = chem.names.index("brick") if plugged else chem.names.index("air")
-        temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
-        cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
         spawn = np.asarray([[1, 2, 1]], dtype=np.int32)
-        states_list.append(init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells))
+        states_list.append(make_state(jnp.asarray(material, jnp.uint8), jnp.asarray(spawn, jnp.int32)))
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
     garden_mask = np.zeros((4, 4), dtype=bool)
     return cfg, states, breach_mask, garden_mask
@@ -146,17 +152,25 @@ def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
     The dam predicate runs on the real plugged/open layout, then one
     jitted rollout step on a shared tiny grid checks the wiring: the
     eager 14-grid rollout cost 865 compiles, one tiny jit compile
-    exercises the same production predicate and plumbing.
+    exercises the same production predicate and plumbing. Mail 386
+    round-3 row: 7.4 s / 27 compiles (warm 3.2 s); the real layout
+    was rebuilt identically inside the loop and `dam_standing` ran
+    eager, so it now builds once (same seed and side), plugs a copy
+    for the true case, and runs the predicate under one jit.
     """
     brain = _NoopBrain()
+    _cells, _spawn, meta = build_building_cells(SMOKE_GRID, chem, seed=9200, side=0)
+    breach_mask_np = np.asarray(meta["breach_mask"])
+    standing_jit = jax.jit(lambda mat, mask: dam_standing(mat, chem, mask))
+    brick = chem.names.index("brick")
+    open_material = np.array(_cells.material)
     for plugged in (True, False):
-        _cells, _spawn, meta = build_building_cells(SMOKE_GRID, chem, seed=9200, side=0)
-        material = np.array(_cells.material)
+        material = open_material.copy()
         if plugged:
-            brick = chem.names.index("brick")
-            for x, z in np.argwhere(meta["breach_mask"]):
+            for x, z in np.argwhere(breach_mask_np):
                 material[x, 3, z] = brick
-        assert bool(dam_standing(material, chem, np.asarray(meta["breach_mask"]))) == plugged
+        standing = standing_jit(jnp.asarray(material, jnp.uint8), jnp.asarray(breach_mask_np))
+        assert bool(standing) == plugged
     cfg, states, breach_mask, garden_mask = _tiny_dam_states(chem, brain)
     rollout = make_building_rollout(chem, brain, cfg, steps=1)
     masks = (jnp.stack([breach_mask, breach_mask]), jnp.stack([garden_mask, garden_mask]))
