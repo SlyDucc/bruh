@@ -20,7 +20,7 @@ from evolutionary_neural_networks.matter.world import WorldConfig, WorldState
 from evolutionary_neural_networks.scenarios.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_grid, _rotate_mask
 
-__all__ = ["build_comm_cells", "comm_chem", "make_comm_rollout", "signal_mutual_info_bits"]
+__all__ = ["build_comm_cells", "comm_chem", "food_side_draw", "make_comm_rollout", "signal_mutual_info_bits"]
 EVAL_SEED_BASE, VAL_SEED_BASE, TRAIN_SEED_MOD = 50000, 51000, 10000
 _FACING = {(1, 0): 0, (0, 1): 1, (-1, 0): 2, (0, -1): 3}
 
@@ -146,6 +146,11 @@ def signal_mutual_info_bits(scout_sig_mean: np.ndarray, food_sides: np.ndarray) 
     )
 
 
+def food_side_draw(key, t):
+    """Return the seeded food-side draw for trial `t`, as int32 0 or 1."""
+    return jax.random.bernoulli(jax.random.fold_in(key, 1000 + t), 0.5).astype(jnp.int32)
+
+
 def make_comm_rollout(
     chem: Chemistry,
     brain_scout,
@@ -161,7 +166,7 @@ def make_comm_rollout(
     scout carry inits from `state.key`). Choice seals at first chamber entry; the first eat
     (`trial_food >= 1`: one fruit nets 60, while a non-eating step's food is a ~1e-6 residual)
     or timeout ends a trial: bodies reset, fruit refills for the redrawn side
-    (`bernoulli(fold_in(rng_keys[w], 1000+t), 0.5)`), carries persist."""
+    (`food_side_draw(rng_keys[w], t)`), carries persist."""
     steps_per_trial, trials = int(steps_per_trial), int(trials)
     if steps_per_trial < 1 or trials < 1:
         raise ValueError("steps_per_trial and trials must be 1 or more")
@@ -255,7 +260,7 @@ def make_comm_rollout(
             tf = tf.at[idx].set(jnp.where(end, acc, tf[idx]))
             tc = tc.at[idx].set(jnp.where(end, correct, tc[idx]))
             tch = tch.at[idx].set(jnp.where(end, chosen, tch[idx]))
-            drawn = jax.random.bernoulli(jax.random.fold_in(rng_key, 1000 + nidx), 0.5).astype(jnp.int32)
+            drawn = food_side_draw(rng_key, nidx)
             take = end & (nidx < trials)
             nclip = jnp.clip(nidx, 0, trials - 1)
             seq = seq.at[nclip].set(jnp.where(take, drawn, seq[nclip]))

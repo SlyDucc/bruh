@@ -27,8 +27,10 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.comm import (
+    _rot_facing,
     build_comm_cells,
 )
+from evolutionary_neural_networks.scenarios.stage3 import _rot_point, _rotate_grid, _rotate_mask
 
 
 @pytest.fixture(scope="module")
@@ -94,6 +96,44 @@ def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
     return cells, spawn, meta
 
 
+def _assert_rotation_matches_side0(chem_c, food_side) -> None:
+    """Assert side `k` is side 0 rotated, same seed, for k = 1, 2, 3.
+
+    Same seed and `food_side` keep the canonical (pre-rotation)
+    layout identical, so the full material grid of side `k` must
+    equal the builder's own `_rotate_grid` of side 0. That single
+    equality covers the glass row, the baffle, and the shaft step
+    (mail 353). Masks, spawn, and `init_facing` rotate by the same
+    quarter turns through the builder's `_rotate_mask`,
+    `_rot_point`, and `_rot_facing` helpers.
+    """
+    seed = 9100 + food_side
+    base_cells, base_spawn, base_meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=0, food_side=food_side)
+    base_mat = np.asarray(base_cells.material)
+    n = GRID_MIN.size_x
+    for k in (1, 2, 3):
+        cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=k, food_side=food_side)
+        assert meta["side"] == k and meta["food_side"] == food_side
+        np.testing.assert_array_equal(np.asarray(cells.material), _rotate_grid(base_mat, k))
+        np.testing.assert_array_equal(
+            np.asarray(meta["west_mask"]), _rotate_mask(np.asarray(base_meta["west_mask"]), k)
+        )
+        np.testing.assert_array_equal(
+            np.asarray(meta["east_mask"]), _rotate_mask(np.asarray(base_meta["east_mask"]), k)
+        )
+        want_rows = []
+        for pos in base_spawn:
+            rx, rz = _rot_point(int(pos[0]), int(pos[2]), k, n)
+            want_rows.append([rx, int(pos[1]), rz])
+        want_spawn = np.asarray(want_rows, dtype=np.int32)
+        np.testing.assert_array_equal(spawn, want_spawn)
+        want_facing = np.asarray(
+            [_rot_facing(int(dx), int(dz), k) for dx, dz in (_FWD_XZ[int(f)] for f in base_meta["init_facing"])],
+            dtype=np.int32,
+        )
+        np.testing.assert_array_equal(np.asarray(meta["init_facing"]), want_facing)
+
+
 def _check_one_rotation(chem_c, fruit, glass, fruit_rgb, side, food_side, sense_fn, apply_fn, passable_fn) -> None:
     """Pin one rotation: layout plus scout/listener sense asymmetry, dig, climb."""
     cells, spawn, meta = _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn)
@@ -131,13 +171,16 @@ def test_comm_builder_layout_all_rotations(chem_c: Chemistry, uncompiled) -> Non
     Fast sibling of the slow all-rotations test below: rotation
     symmetry is a property of `build_comm_cells`, so all eight
     (side, food_side) layouts are pinned here without senses,
-    actions, or compiles.
+    actions, or compiles, and each side is also pinned as side 0
+    rotated (same seed) for both food sides (mail 353).
     """
     fruit = _mid(chem_c, "fruit")
     passable_fn = partial(is_passable, chem=chem_c)
     for side in range(4):
         for food_side in (0, 1):
             _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn)
+    for food_side in (0, 1):
+        _assert_rotation_matches_side0(chem_c, food_side)
 
 
 def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: Chemistry, uncompiled) -> None:
@@ -164,7 +207,7 @@ def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: 
         0,
         0,
         partial(sense_all, chem=chem_c, cfg=cfg2),
-        partial(apply_actions, chem=chem_c, cfg=cfg2),
+        lambda c, b, lg, k: apply_actions(c, b, lg, chem_c, cfg2, k),
         partial(is_passable, chem=chem_c),
     )
 

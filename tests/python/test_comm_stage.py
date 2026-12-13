@@ -37,7 +37,7 @@ Pinned API (brief section 1 as amended by mail 218):
   `east_masks, food_sides)` (mail 218.1 multi-trial life). Genomes
   carry a leading worlds axis per role. Trial 0 uses the passed
   `food_sides`; trial `t >= 1` redraws per world as
-  `bernoulli(fold_in(rng_keys[w], 1000 + t), 0.5)`. After each trial
+  `comm.food_side_draw(rng_keys[w], t)`. After each trial
   the listener resets to walkway spawn, chamber food refills for the
   new side, and the listener brain carry is NOT reset (it starts
   from `states.brain_carry` agent 1). The run returns the 9-tuple

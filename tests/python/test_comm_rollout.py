@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.comm import (
     TRAIN_SEED_MOD,
     VAL_SEED_BASE,
     build_comm_cells,
+    food_side_draw,
     make_comm_rollout,
     signal_mutual_info_bits,
 )
@@ -167,13 +168,12 @@ def _run_comm(chem_c, setup, steps_per_trial: int, trials: int):
 def test_comm_rollout_food_side_sequence_seeded_and_varies(uncompiled) -> None:
     """Food-side draws are seeded per trial and vary (mail 344 SHRINK).
 
-    No rollout: the per-trial draw is the pinned production formula
-    `bernoulli(fold_in(rng_keys[w], 1000 + t), 0.5)` (see
-    `scenarios/comm.py`), called directly here. Trial 0 keeps the
-    passed sides; later trials must vary across trials and worlds
-    and reproduce bit-identically on a rerun. The rollout wiring
-    (production sequence equals this formula) is pinned at tiny
-    size in the carry test below.
+    No rollout: the per-trial draw is `comm.food_side_draw`, the
+    same production function `scan_body` calls, applied directly
+    here. Trial 0 keeps the passed sides; later trials must vary
+    across trials and worlds and reproduce bit-identically on a
+    rerun. The rollout wiring (production sequence equals this
+    draw) is pinned at tiny size in the carry test below.
     """
     worlds, trials = 8, 6
     rng_keys = jax.random.split(jax.random.PRNGKey(12345), worlds)
@@ -184,8 +184,7 @@ def test_comm_rollout_food_side_sequence_seeded_and_varies(uncompiled) -> None:
         seq[:, 0] = food0
         for w in range(worlds):
             for t in range(1, trials):
-                drawn = jax.random.bernoulli(jax.random.fold_in(rng_keys[w], 1000 + t), 0.5)
-                seq[w, t] = int(bool(drawn))
+                seq[w, t] = int(food_side_draw(rng_keys[w], t))
         return seq
 
     seq = draw_sequence()
@@ -205,6 +204,33 @@ def _fresh_carry_rng(setup, brain, w):
     return np.asarray(fresh["rng"])
 
 
+def _assert_rollout_outputs(out, worlds: int, steps_per_trial: int, trials: int) -> None:
+    """Pin all 9 rollout outputs: shapes, dtypes, and value bounds.
+
+    Restored from the pre-shrink food-side test (mail 353): group
+    food sums the per-trial food, per-trial food is never negative,
+    the scout signal mean is finite, alive steps stay within the
+    total step count, and a correct final choice implies some
+    chamber was entered.
+    """
+    assert len(out) == 9
+    group_food, alive, scout_sig, correct, chose_any, t_correct, t_food, food_seq, _carry = out
+    assert np.asarray(group_food).shape == (worlds,) and np.asarray(group_food).dtype == np.float32
+    assert np.asarray(alive).shape == (worlds, 2) and np.asarray(alive).dtype == np.float32
+    assert np.asarray(scout_sig).shape == (worlds, 2) and np.asarray(scout_sig).dtype == np.float32
+    assert np.asarray(correct).shape == (worlds,) and np.asarray(correct).dtype == np.bool_
+    assert np.asarray(chose_any).shape == (worlds,) and np.asarray(chose_any).dtype == np.bool_
+    assert np.asarray(t_correct).shape == (worlds, trials) and np.asarray(t_correct).dtype == np.bool_
+    assert np.asarray(t_food).shape == (worlds, trials) and np.asarray(t_food).dtype == np.float32
+    assert np.asarray(food_seq).shape == (worlds, trials) and np.asarray(food_seq).dtype == np.int32
+    np.testing.assert_allclose(np.asarray(group_food), np.asarray(t_food).sum(axis=1), atol=1e-3)
+    assert bool(np.all(np.asarray(t_food) >= 0.0))
+    assert bool(np.all(np.isfinite(np.asarray(scout_sig))))
+    total = steps_per_trial * trials
+    assert bool(np.all(np.asarray(alive) >= 0.0) and np.all(np.asarray(alive) <= total))
+    assert bool(np.all(~np.asarray(correct) | np.asarray(chose_any)))
+
+
 def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -> None:
     """Listener carry evolves across trials instead of resetting (mail 344 SHRINK).
 
@@ -215,8 +241,9 @@ def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -
     init; a per-trial reset would leave both at 2 applies). A rerun
     reproduces the final carry leaf for leaf. The two-trial food
     sequence also pins the production draw wiring at this size:
-    trial 0 keeps the passed sides and trial 1 equals the pinned
-    bernoulli fold-in formula. This is the file's one compiled
+    trial 0 keeps the passed sides and trial 1 equals
+    `food_side_draw(rng_keys[w], 1)`, and all 9 outputs are pinned
+    by `_assert_rollout_outputs` (mail 353). This is the file's one compiled
     rollout (mail 346): `make_comm_rollout` is jitted by
     construction, shared through the cached setup above.
     """
@@ -236,9 +263,11 @@ def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -
     np.testing.assert_array_equal(food_seq[:, 0], np.asarray(setup["food0"]))
     keys = np.asarray(setup["rng_keys"])
     for w in range(setup["worlds"]):
-        drawn = jax.random.bernoulli(jax.random.fold_in(jnp.asarray(keys[w]), 1001), 0.5)
-        assert int(food_seq[w, 1]) == int(bool(drawn))
+        assert int(food_seq[w, 1]) == int(food_side_draw(jnp.asarray(keys[w]), 1))
+    _assert_rollout_outputs(out2, worlds=setup["worlds"], steps_per_trial=2, trials=2)
     out2b = _run_comm(chem_c, setup, steps_per_trial=2, trials=2)
+    for idx in range(8):
+        np.testing.assert_array_equal(np.asarray(out2[idx]), np.asarray(out2b[idx]))
     for leaf_a, leaf_b in zip(jax.tree.leaves(final2), jax.tree.leaves(out2b[8]), strict=True):
         np.testing.assert_array_equal(np.asarray(leaf_a), np.asarray(leaf_b))
 
