@@ -298,8 +298,9 @@ def _check_no_wrap(chem: Chemistry, y_lanes, x_lanes, water_z_lanes, steam_z_lan
     cells = _shell_less8(chem, _toroidal_placements8())
     _assert_wrap_pair_stays(chem, cells, (1, 7, 1), steam_id, (1, 0, 1), water_id, *y_lanes)
     _assert_no_face_wrap(chem, _shell_less8(chem, {(7, 1, 1): "water"}), water_id, "x", *x_lanes)
-    _assert_no_face_wrap(chem, _shell_less8(chem, {(1, 1, 7): "water"}), water_id, "z", *water_z_lanes)
-    _assert_no_face_wrap(chem, _shell_less8(chem, {(1, 1, 7): "steam"}), steam_id, "z", *steam_z_lanes)
+    z_rocks = {(0, 1, 7): "rock", (2, 1, 7): "rock"}
+    _assert_no_face_wrap(chem, _shell_less8(chem, {**z_rocks, (1, 1, 7): "water"}), water_id, "z", *water_z_lanes)
+    _assert_no_face_wrap(chem, _shell_less8(chem, {**z_rocks, (1, 1, 7): "steam"}), steam_id, "z", *steam_z_lanes)
 
 
 def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
@@ -320,11 +321,20 @@ def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
       before the sideways try. Sideways needs the spread draw
       (< 0.63 chance); seeds 0..7 make a no-bite lane set a
       0.37**8 event.
-    - water z=7 -> z=0: phase 6 (oz=1, oy=1), same reasoning.
-    - steam z=7 -> z=0: phase 4 (oz=1, oy=0). oy=0 keeps steam the
-      upper corner over denser air, so no vertical rise pre-empts
-      the sideways try; either gas end's draw (< 0.63) can fire it,
-      so seeds 0..3 suffice.
+    - water z=7 -> z=0: phase 6 (oz=1, oy=1), same reasoning, plus
+      rock at (0, 1, 7) and (2, 1, 7). Sideways tries x swaps before
+      z swaps with one shared draw per corner, so an x swap into air
+      would mark the cell moved and pre-empt the z try; the solid
+      rock neighbours block the x swaps, leaving the z swap as the
+      first viable try. Only the water end can source it (a liquid
+      into lighter air), so it fires with the spread chance, about
+      63% per seed; seeds 0..7 make a no-bite set 0.37**8 (0.04%).
+    - steam z=7 -> z=0: phase 4 (oz=1, oy=0), with the same rock
+      neighbours. oy=0 keeps steam the upper corner over denser
+      air, so no vertical rise pre-empts the sideways try; either
+      gas end's draw (< 0.63) can fire the gas-gas swap, so about
+      86% per seed (1 - 0.37**2). Seeds 0..3 make a no-bite set
+      0.37**8 again (0.04%, two draws per seed).
 
     The full 400-lane sweep (all phases, seeds 0..49, original
     asserts) stays in the slow sibling.
