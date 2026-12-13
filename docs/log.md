@@ -247,7 +247,8 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 - Retired the four legacy how-to guides under ADR 0015 slice R4.
   Deleted `how-to/run-an-evolution.md`, `how-to/measure-agent-performance.md`, `how-to/run-the-jaxlife-viewer.md`, and `how-to/use-the-experiment-dashboard.md` (all retired in ADR 0015).
-  This log now names each deleted guide in backticks with the retired marker. No log entry was deleted.
+  This log names the deleted guides in backticks with the retired marker. The log keeps every entry.
 - Removed legacy 2D simulator, trainer, benchmark, search, and dashboard references from the living documentation.
-  The updated files are `README.md`, `AGENTS.md`, the getting-started tutorial, the architecture and agent-loop explanations, the agent and vast.ai how-to guides, and the HTTP, configuration, and glossary references.
+  The updated files include `README.md` and `AGENTS.md`.
+  The updated guides and references cover the tutorial, the explanations, the HTTP APIs, configuration, and the glossary.
 - Regenerated the CLI reference and the package map.
