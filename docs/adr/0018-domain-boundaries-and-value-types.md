@@ -93,7 +93,8 @@ Keep the package import table from [ADR 0016](0016-package-import-layers.md).
   For a brain whose configuration fully sets its initialization, such as `GrowingBrain`, use `(type(brain), brain_config)`.
   For other brains, such as `_StubBrain` in `tests/python/scenarios/test_perf_rollout.py`, keep `id(brain)`.
   Keep the world configuration, the chemistry, and the group count in the key.
-- Test: equal configurations share one cache entry, brains with different carry implementations do not share a builder, every saved checkpoint in the test data loads, and a misspelled keyword argument raises `TypeError`.
+- Test that equal configurations share one cache entry, and that different carry implementations do not share a builder.
+  Test that every saved checkpoint in the test data loads, and that a misspelled keyword argument raises `TypeError`.
 
 ### 2. File I/O at the edges
 
