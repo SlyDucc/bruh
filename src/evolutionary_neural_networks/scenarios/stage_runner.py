@@ -245,7 +245,15 @@ def write_summary(out_dir: Path | None, summary: dict) -> None:
         (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
-def _save_checkpoint(out_dir: Path | None, best_single, brain_cfg: dict, meta: dict) -> None:
+def dead_outputs(genome, n_out: int) -> int:
+    """Count output neurons that are masked off (`node_mask[-n_out:] <= 0.5`) in one genome."""
+    return int(np.sum(np.asarray(genome["node_mask"])[-n_out:] <= 0.5))
+
+
+def _save_checkpoint(out_dir: Path | None, best_single, brain_cfg: dict, meta: dict, n_out: int) -> None:
+    dead = dead_outputs(best_single, n_out)
+    if dead:
+        raise RuntimeError(f"best checkpoint has {dead} of {n_out} output neurons masked off; refusing to save it")
     if out_dir is not None:
         save_genome(out_dir / "best_genome.npz", best_single, brain_cfg, meta)
 
@@ -290,12 +298,13 @@ def run_stage_loop(
             last_best_single = best_single
             outcome = evaluate_best(gen, best_single, genomes)
             row.update(outcome.row_updates)
+            row["dead_outputs"] = dead_outputs(best_single, n_out)
             last_payload = outcome.payload
             if best_key is None or outcome.key > best_key:
                 best_key = outcome.key
                 best_gen = gen
                 best_payload = outcome.payload
-                _save_checkpoint(out_dir, best_single, brain_cfg, outcome.checkpoint_meta)
+                _save_checkpoint(out_dir, best_single, brain_cfg, outcome.checkpoint_meta, n_out)
         print(format_row(row), flush=True)
         if history_path is not None:
             with history_path.open("a") as fh:

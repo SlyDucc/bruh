@@ -214,7 +214,7 @@ def _eval_single(ctx, genome, schedules, with_random: bool = False, flip: bool =
     w = len(schedules)
     scout = ctx.scout_brain
     if flip:
-        from evolutionary_neural_networks.matter.scripted_comm import ScriptedScout  # noqa: PLC0415
+        from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout  # noqa: PLC0415
 
         scout = ScriptedScout(flip=True)
     s_gen = tile_genome(scout.default_params(), w) if args.mode == "listener" or flip else tile_genome(genome, w)

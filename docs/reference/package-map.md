@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 192 files in 34 folders.
+This file lists 193 files in 34 folders.
 
 ## Summary
 
@@ -50,7 +50,7 @@ This file lists 192 files in 34 folders.
 | `tests/python/matter/sandbox` | 4 |
 | `tests/python/matter/support` | 4 |
 | `tests/python/matter/world` | 4 |
-| `tests/python/repo` | 4 |
+| `tests/python/repo` | 5 |
 | `tests/python/scenarios` | 11 |
 | `tests/python/scenarios/comm` | 4 |
 | `tests/python/viewer` | 3 |
@@ -359,6 +359,7 @@ This file lists 192 files in 34 folders.
 | :--- | :--- |
 | `test_code_size.py` | Contract tests for the one-job code-size checker and its allowlist rules. |
 | `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
+| `test_living_doc_paths.py` | Contract test: living docs name only repo paths that exist. |
 | `test_project_reference.py` | Contract tests for the generated CLI reference and package map documents. |
 | `test_reference_doc.py` | Tests for the generated matter reference document. |
 
