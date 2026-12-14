@@ -73,7 +73,6 @@ The `CI summary` check confirms that each selected job passed.
 - Follow the [STE style guide](docs/reference/ste-style-guide.md).
 - Start a new page from a file in `docs/templates/`.
 - Record a design decision as an ADR in `docs/adr/`.
-- Add a dated entry to `docs/log.md` for each documentation change.
 
 ## Cite your sources
 

@@ -1,4 +1,4 @@
-"""Generate the CLI reference and the package map from the tracked sources."""
+"""Generate the CLI reference, and print the package map on request, from the tracked sources."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI_OUT = ROOT / "docs" / "reference" / "cli-reference.md"
-PACKAGE_MAP_OUT = ROOT / "docs" / "reference" / "package-map.md"
 
 
 def _load_helper(name: str):
@@ -44,8 +43,8 @@ def render_package_map() -> str:
 
 
 def _outputs() -> list[tuple[Path, str]]:
-    """Return each generated file path with its fresh rendered text."""
-    return [(CLI_OUT, render_cli_reference()), (PACKAGE_MAP_OUT, render_package_map())]
+    """Return each committed generated file path with its fresh rendered text."""
+    return [(CLI_OUT, render_cli_reference())]
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -79,10 +78,17 @@ def _check_one(path: Path, rendered: str) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Write both generated references, or check them with `--check`, and return the exit code."""
-    parser = argparse.ArgumentParser(description="Generate the CLI reference and the package map.")
+    """Write the CLI reference, check it with `--check`, or print the package map, and return the exit code.
+
+    The package map is not committed (ADR 0021, section 9): `--package-map` prints it to stdout.
+    """
+    parser = argparse.ArgumentParser(description="Generate the CLI reference, or print the package map.")
     parser.add_argument("--check", action="store_true", help="exit 1 when a committed file differs from a fresh render")
+    parser.add_argument("--package-map", action="store_true", help="print the package map to stdout and exit")
     args = parser.parse_args(argv)
+    if args.package_map:
+        print(render_package_map(), end="")
+        return 0
     outputs = _outputs()
     if args.check:
         return 0 if all(_check_one(path, text) for path, text in outputs) else 1

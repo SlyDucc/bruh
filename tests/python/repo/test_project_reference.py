@@ -1,4 +1,4 @@
-"""Contract tests for the generated CLI reference and package map documents.
+"""Contract tests for the generated CLI reference and the on-demand package map.
 
 One test lists tracked source packages with `git ls-files`, so this file needs a git checkout.
 """
@@ -10,7 +10,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 GENERATOR_PATH = ROOT / "scripts" / "gen_project_reference.py"
 CLI_REFERENCE_PATH = ROOT / "docs" / "reference" / "cli-reference.md"
-PACKAGE_MAP_PATH = ROOT / "docs" / "reference" / "package-map.md"
 PACKAGE_PREFIX = "src/evolutionary_neural_networks"
 
 
@@ -49,11 +48,10 @@ def _tracked_top_level_packages() -> list[str]:
     return sorted(packages)
 
 
-def test_generated_package_map_is_current_and_complete() -> None:
-    """The committed package map matches a fresh render and lists each top-level package."""
+def test_package_map_renders_every_package() -> None:
+    """The package map renders and lists each top-level package; it is printed on demand, not committed."""
     generator = _load_generator()
     rendered = generator.render_package_map()
-    assert PACKAGE_MAP_PATH.read_bytes() == rendered.encode("utf-8")
     for name in _tracked_top_level_packages():
         assert f"{PACKAGE_PREFIX}/{name}" in rendered, name
 
@@ -62,7 +60,7 @@ def test_generator_cli_check_mode_exits_zero() -> None:
     """The generator `--check` mode returns exit code zero in-process.
 
     Runs `generator.main(["--check"])` instead of a subprocess: the two
-    byte-compare tests above already render both documents in-process.
+    tests above already render both documents in-process.
     Tradeoff: a subprocess also proves a fresh interpreter with a clean
     environment can run the script; that path stays covered by the PR
     gate `scripts/gen_project_reference.py --check` itself.

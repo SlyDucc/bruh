@@ -126,6 +126,21 @@ Each ADR has a `stale_after` date.
 A rule that cites an ADR gets its review date from that ADR.
 At the review date, the ADR owner confirms the rule, changes it, or retires it.
 
+### 9. Do not make every pull request edit the same file
+
+A rule that makes each pull request edit one shared file costs more than it gives.
+Two open pull requests then conflict in that file, and a generated copy fails the checks after each new file.
+On 2026-12-14, `docs/log.md` changed in 28 of 98 commits since 2026-12-13.
+The generated package map changed in 18 of them.
+Each log entry repeated the pull request title, and git keeps that history already.
+The package map repeated the header sentence of each file.
+
+- `docs/log.md` records milestones only. Git history and merged pull requests record each change.
+- The package map is not committed. `scripts/gen_project_reference.py --package-map` prints it.
+- The CLI reference stays committed and checked, because it changes only when a command changes.
+
+Review condition: a reader needs a change history that git and the pull request list cannot give.
+
 ### Sources of the current rules
 
 | Rule | Source | Reason | Review condition |
@@ -133,6 +148,7 @@ At the review date, the ADR owner confirms the rule, changes it, or retires it.
 | 120-column lines | [ADR 0002](0002-source-layout-and-code-style.md) | Side-by-side review | The formatter changes |
 | One job for each file and function | [ADR 0014](0014-one-job-module-and-function-limits.md), set by the maintainers | Readable files and functions | A split makes code harder to read |
 | Values `400`, `60`, and `12` | Chosen by an agent for ADR 0014, accepted in its pull request | One screen for each function; review fits in one sitting | Reviews find splits that only satisfy the number |
+| No per-change log entry; no committed package map | This ADR, section 9 | Fewer conflicts and fewer failed checks | A reader needs history that git cannot give |
 | Changes to `main` go through pull requests | Maintainer decision; [contributing guide](../../CONTRIBUTING.md) | Reviewed history on `main` | Never; this rule protects the history |
 | Default tests under 60 s warm | Maintainer decision after a 46-minute suite | Fast feedback on each change | The suite design or the test hardware changes |
 | Seeded randomness | Maintainer decision; [ADR 0011](0011-intelligence-roadmap.md) | Runs that repeat exactly | Never; replay depends on it |

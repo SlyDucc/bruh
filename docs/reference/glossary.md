@@ -158,7 +158,7 @@ Each non-reserved file starts with YAML frontmatter.
 
 The spec lives in [OKF bundle specification](okf-bundle-spec.md).
 Section `index.md` files link the documents in a section.
-The file `docs/log.md` records bundle changes.
+The file `docs/log.md` records bundle milestones.
 
 
 ## Playbar
