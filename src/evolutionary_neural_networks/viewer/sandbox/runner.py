@@ -151,6 +151,7 @@ class SandboxRunnerMixin:
                 return current, current_tick, True, yielded
             current = self._cells
             current_tick = int(self._tick)
+            fn = self._get_physics_fn(current.material.shape)  # the edit may have changed the enabled passes
         current = fn(current, key, jnp.asarray(current_tick, jnp.int32), jnp.asarray(int(n_ticks), jnp.int32))
         return current, current_tick + int(n_ticks), False, yielded
 
