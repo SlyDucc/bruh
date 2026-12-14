@@ -331,3 +331,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Updated the [physics explanation](explanation/material-world-physics.md), [matter guide](reference/matter-guide.md), and [catalog](reference/matter-materials.md). Only plants release seeds. Only seeds grow into plants. Updated the [package map](reference/package-map.md).
 - Removed one extra word in the [README](../README.md) disclaimer.
 - Proposed [ADR 0019](adr/0019-physics-work-scheduling.md) for physics work in active regions and [ADR 0020](adr/0020-fluid-flow.md) for pressure and motion in liquids and gases. Added both to the [ADR index](adr/index.md).
+- Added the reference test harness for [ADR 0019](adr/0019-physics-work-scheduling.md) and updated the [package map](reference/package-map.md).
