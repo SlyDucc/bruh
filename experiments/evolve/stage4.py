@@ -6,19 +6,18 @@ Fitness is food plus survival; held-out eval compares placing allowed, denied, a
 from __future__ import annotations
 
 import argparse
-import time
 from pathlib import Path
 
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import building_eval
 from evolutionary_neural_networks.scenarios.building_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.building_eval import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.building_eval import train_step as _train_step
-from evolutionary_neural_networks.scenarios.run_manifest import capture_run_environment, complete_run_manifest
-from evolutionary_neural_networks.scenarios.stage_runner import add_common_stage_args, run_stage_loop, write_summary
-
-ROOT = Path(__file__).resolve().parents[2]
-CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+from evolutionary_neural_networks.scenarios.stage_runner import (
+    StageSpec,
+    add_common_stage_args,
+    compile_stage_catalog,
+    run_stage,
+)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -55,7 +54,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _setup(args):
-    return building_eval.setup(args, compile_catalog(CATALOG_DIR), building_eval.DAM)
+    return building_eval.setup(args, compile_stage_catalog(), building_eval.DAM)
 
 
 def _format_row(row: dict) -> str:
@@ -75,29 +74,19 @@ def _format_row(row: dict) -> str:
     )
 
 
+STAGE = StageSpec(
+    parse_args=parse_args,
+    setup=_setup,
+    train_step=_train_step,
+    evaluate_best=_evaluate_best,
+    format_row=_format_row,
+    build_summary=_build_summary,
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run Stage 4 evolution and return 0."""
-    args = parse_args(argv)
-    started = time.perf_counter()
-    environment = capture_run_environment(argv)
-    ctx = _setup(args)
-    result = run_stage_loop(
-        args=args,
-        brain_cfg=ctx.brain_cfg,
-        mutate_fn=ctx.mutate,
-        genomes=ctx.genomes,
-        out_dir=ctx.out_dir,
-        started=started,
-        train_step=lambda gen, g: _train_step(ctx, gen, g),
-        evaluate_best=lambda gen, best, g: _evaluate_best(ctx, gen, best, g),
-        format_row=_format_row,
-        h_max=ctx.h_max,
-    )
-    summary, line = _build_summary(ctx, result, started)
-    print(line)
-    summary["manifest"] = complete_run_manifest(environment, args, ctx.brain_cfg)
-    write_summary(ctx.out_dir, summary)
-    return 0
+    return run_stage(STAGE, argv)
 
 
 if __name__ == "__main__":

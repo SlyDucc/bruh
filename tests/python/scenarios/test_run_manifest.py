@@ -4,12 +4,14 @@ import argparse
 import importlib.util
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from evolutionary_neural_networks.scenarios import run_manifest
+from evolutionary_neural_networks.brains.io import N_ACTIONS
+from evolutionary_neural_networks.scenarios import run_manifest, stage_runner
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -61,12 +63,21 @@ def test_stage_main_writes_manifest(name, tmp_path, monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     environment = {"commit": "before setup", "command": ["python", str(path), "--smoke"]}
-    monkeypatch.setattr(module, "capture_run_environment", lambda argv: environment)
+    monkeypatch.setattr(stage_runner, "capture_run_environment", lambda argv: environment)
     ctx = SimpleNamespace(brain_cfg={"nodes": 7}, mutate=None, genomes=None, out_dir=tmp_path, h_max=1)
-    monkeypatch.setattr(module, "_setup", lambda args: ctx)
-    monkeypatch.setattr(module, "run_stage_loop", lambda **kwargs: None)
-    monkeypatch.setattr(module, "_build_summary", lambda *args: ({"score": 1}, "done"))
+    seen: dict = {}
+
+    def fake_loop(**kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr(stage_runner, "run_stage_loop", fake_loop)
+    monkeypatch.setattr(
+        module,
+        "STAGE",
+        replace(module.STAGE, setup=lambda args: ctx, build_summary=lambda *args: ({"score": 1}, "done")),
+    )
     assert module.main(["--smoke"]) == 0
+    assert seen["n_out"] == (14 if name == "comm" else N_ACTIONS)
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["score"] == 1
     assert summary["manifest"]["commit"] == "before setup"
