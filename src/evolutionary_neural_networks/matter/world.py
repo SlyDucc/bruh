@@ -1,13 +1,4 @@
-"""Agent step and rollout for the material world (ADR 0012, slice 7).
-
-This module is layer 6. It joins matter layers 1 to 5 with the brain
-adapter in `brains/io.py`. One agent step senses, applies the brains,
-resolves agent actions, runs `physics_ticks` physics ticks, resolves
-burial and body effects, and reports metrics. A static step count runs
-as a scan with `unroll=1`, so compile time stays flat in the step
-count. A traced step count runs as a `fori_loop`. This module names
-no material.
-"""
+"""Resolve brain actions, physics, body effects and batched rollouts for the material world."""
 
 import math
 from dataclasses import dataclass, field
@@ -178,27 +169,16 @@ def _zero_metrics(count: int) -> dict:
     }
 
 
-def step_world(
-    state: WorldState, genomes, chem: Chemistry, brain, config: WorldConfig, rate_tick=None, static_rate_mod=None
-) -> tuple[WorldState, dict]:
-    """Run one agent step and return the new state and step metrics.
-
-    The step senses, applies one brain per agent, resolves agent
-    actions, runs `config.physics_ticks` physics ticks, then burial
-    and body effects. Dead agents keep their carry, emit zero logits,
-    and take no action. The `born` flag reads False on every step
-    here, because this layer does not create bodies.
-    """
-    count = int(state.bodies.pos.shape[0])
+def _brain_actions(state, genomes, chem, brain, config):
+    """Mask dead agents and freeze their carries."""
     alive = state.bodies.alive
-    next_key, act_key, phys_key = jax.random.split(state.key, 3)
     spatial, scalar, aim_feat = sense_all(state.cells, state.bodies, chem, config.body)
     obs = BrainObs(
         spatial=spatial,
         scalar=scalar,
         aim_features=aim_feat,
         reward_delta=state.last_reward_delta,
-        born=jnp.zeros((count,), jnp.bool_),
+        born=jnp.zeros_like(alive),
     )
     actions_out, new_carry_raw = jax.vmap(brain.apply)(genomes, state.brain_carry, obs)
     logits = jnp.where(alive[:, None], actions_out.logits, jnp.zeros_like(actions_out.logits))
@@ -208,9 +188,27 @@ def step_world(
         return jnp.where(cond, new, old)
 
     brain_carry = jax.tree.map(freeze, new_carry_raw, state.brain_carry)
+    return logits, brain_carry
+
+
+def step_world(
+    state: WorldState,
+    genomes,
+    chem: Chemistry,
+    brain,
+    config: WorldConfig,
+    rate_tick=None,
+    static_rate_mod=None,
+    *,
+    record_events=False,
+) -> tuple[WorldState, dict]:
+    """Resolve actions before physics. Only event-aware callers receive action arrays."""
+    next_key, act_key, phys_key = jax.random.split(state.key, 3)
+    logits, brain_carry = _brain_actions(state, genomes, chem, brain, config)
     energy_before = state.bodies.energy
     health_before = state.bodies.health
-    cells_1, bodies_1, expected_cost = apply_actions(state.cells, state.bodies, logits, chem, config.body, act_key)
+    resolved = apply_actions(state.cells, state.bodies, logits, chem, config.body, act_key, record_events=record_events)
+    cells_1, bodies_1, expected_cost = resolved[:3]
     raw_eat = jnp.maximum(bodies_1.energy - energy_before + expected_cost, jnp.float32(0.0))
     food_eaten = jnp.where(bodies_1.health < health_before, jnp.float32(0.0), raw_eat)
     rates = DEFAULT_PASS_RATES if config.use_pass_rates else None
@@ -237,7 +235,10 @@ def step_world(
         step=state.step + jnp.asarray(1, jnp.int32),
         key=next_key,
     )
-    return new_state, _metrics(bodies_3, reward_delta, food_eaten, bodies_3.alive)
+    metrics = _metrics(bodies_3, reward_delta, food_eaten, bodies_3.alive)
+    if record_events:
+        metrics["action_events"] = resolved[3]
+    return new_state, metrics
 
 
 # Static schedule only for small super-steps: k=1 (S=8) traces 8 step copies
