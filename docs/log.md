@@ -326,3 +326,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Moved the communication evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
 - Removed obsolete shared stage runner helpers for [ADR 0017](adr/0017-shared-stage-runner.md) step 5 and updated the [package map](reference/package-map.md).
 - Proposed [ADR 0018](adr/0018-domain-boundaries-and-value-types.md): a frozen brain configuration, file I/O at the edges, one sandbox state owner, and agent action events for Stage 3.
+- Revised [ADR 0018](adr/0018-domain-boundaries-and-value-types.md) after review: legacy key order, the cache key for other brains, separate checkpoint and summary writes, and qualified Stage 3 action events.

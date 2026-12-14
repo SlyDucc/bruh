@@ -81,14 +81,28 @@ Keep the package import table from [ADR 0016](0016-package-import-layers.md).
 - Check ranges in `__post_init__`. For example, `hormones` must be 0 or more, and `n_outputs` must be 1 or more.
 - `BrainConfig.from_dict` reads a saved dictionary. It ignores unknown legacy keys, as `GrowingBrain` does now, so that old checkpoints still load.
   `BrainConfig.to_dict` writes the same key names, so that the `.npz` format does not change.
+- Fill missing keys in the current order. `load_init_genome` in `scenarios/stage_runner.py` puts the saved keys on top of the stage defaults, and only then does the code make a `BrainConfig`.
+  Thus a checkpoint with no `GROW_LIFETIME_RIGL` key gets `False` from `matter_brain_config` in a matter run.
+  The field defaults of `BrainConfig` apply only to keys that are missing from both dictionaries.
+  Do not apply the field defaults before the overlay, because that can silently change learning.
+- Add a legacy checkpoint fixture that has no `GROW_LIFETIME_RIGL` key.
+  Compare the effective settings and a fixed-seed rollout before and after the migration.
 - `GrowingBrain`, `mutate`, and `genome_io` take a `BrainConfig`. The helper functions in `brains/growing/config.py` become fields or properties.
-- Key the builder cache in `scenarios/stage_common.py` with the `BrainConfig` value, not with `id(brain)`.
-- Test: equal configurations share one cache entry, every saved checkpoint in the test data loads, and a misspelled keyword argument raises `TypeError`.
+- Change the brain part of the builder cache key in `scenarios/stage_common.py`.
+  The cached builder calls `brain.initialize_carry`, so an equal configuration alone does not make two builders interchangeable.
+  For a brain whose configuration fully sets its initialization, such as `GrowingBrain`, use `(type(brain), brain_config)`.
+  For other brains, such as `_StubBrain` in `tests/python/scenarios/test_perf_rollout.py`, keep `id(brain)`.
+  Keep the world configuration, the chemistry, and the group count in the key.
+- Test: equal configurations share one cache entry, brains with different carry implementations do not share a builder, every saved checkpoint in the test data loads, and a misspelled keyword argument raises `TypeError`.
 
 ### 2. File I/O at the edges
 
-- Move run storage out of `stage_runner.py` into one result writer in `scenarios/`. The runner calls the writer through a small `Protocol` with three operations: reserve the run, append a history row, and save the best checkpoint with the summary.
-  A test writer that keeps rows in memory replaces the temporary directories in runner tests.
+- Move run storage out of `stage_runner.py` into one result writer in `scenarios/`. The runner calls the writer through a small `Protocol` with four separate operations: `reserve`, `append_row`, `save_checkpoint`, and `write_summary`.
+- Keep `save_checkpoint` apart from `write_summary`.
+  `run_stage_loop` saves the checkpoint at each strict improvement. `build_summary` needs the final evaluation, which can occur many generations later.
+  If one operation did both writes, a run that stops early could lose its best checkpoint.
+- Runner tests can use a test writer that keeps rows in memory.
+  Also keep a file system test that stops a run after an improvement and then reads the saved checkpoint.
 - Move `add_common_stage_args` and option parsing to the entry point. The runner takes a typed run options record, not an `argparse.Namespace`.
 - Keep `genome_io.py` in `brains/`. It is the only reader of its own file format, and a move would not delete a dependency.
 - Keep catalog loading in `matter/schema/`. The catalog is data that defines the domain, and the parse step validates it.
@@ -104,10 +118,15 @@ Keep the package import table from [ADR 0016](0016-package-import-layers.md).
 
 ### 4. Agent action events for Stage 3
 
-- In the Stage 3 rollout, count successful dig, place, and plant actions for each world from the action results in `matter/agents/actions.py`.
-  Carry the counts as arrays in the `lax.scan` carry. Do not use Python objects or callbacks.
-- `stage3_flags` needs a count more than zero for each step that it credits. A material change with no matching action does not set a flag.
-- Test a passive material change and a scripted agent sequence separately.
+- In the Stage 3 rollout, record successful actions for each world from the action results in `matter/agents/actions.py`.
+  Carry the records as arrays in the `lax.scan` carry. Do not use Python objects or callbacks.
+- Qualify each action by its target, its material, and its order before the rollout counts it:
+  - A dig counts only if its target cell is in the berm mask.
+  - A seed placement counts only if its target cell is on the terrace. A later sprout is a separate event that needs an earlier counted placement in the same cell.
+  - A step in the chain counts only after the steps before it.
+- `stage3_flags` credits a step only when a qualified action matches it. A material change with no matching action does not set a flag.
+  For example, a dig at another place followed by a passive berm collapse does not set the dig flag.
+- Test three cases separately: no actions with passive changes, unrelated successful actions with passive changes, and a scripted agent sequence.
 - This rule changes scientific scoring. Review it apart from rules 1 to 3, and compare Stage 3 results before and after.
 
 ### Order
