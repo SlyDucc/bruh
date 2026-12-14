@@ -1,0 +1,11 @@
+name: Static checks
+description: Check Python style, code size and generated references.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        .venv/bin/ruff format --check .
+        .venv/bin/ruff check .
+        .venv/bin/python scripts/check_code_size.py --require-empty
+        .venv/bin/python scripts/gen_project_reference.py --check
