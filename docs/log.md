@@ -314,3 +314,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Raised the viewer speed cap to 60 TPS with a default of 30, and noted that a tick shows only its last step.
 - Added the report `docs/reports/2026-12-14-next-steps.md` with the Phase 1 baseline results, the architecture review state, and the next steps.
 - Regenerated `docs/reference/package-map.md` for the run manifest module and its tests.
+- Marked the run manifest as done in PR #162 in the next-steps report.
