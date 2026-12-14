@@ -126,9 +126,8 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin, SandboxControlsMi
         self._redo: deque[Cells] = deque(maxlen=32)
         self._snapshot = None
         self._brains: dict[int, tuple] = {}
-        self._kinds: list[str | None] = [None] * self._capacity
+        self._reset_slots()
         self._rng_key = jax.random.PRNGKey(self._seed)
-        self._last_reward = jnp.zeros((self._capacity,), jnp.float32)
         self._pass_enabled: tuple[bool, ...] = (True,) * len(DEFAULT_PASS_RATES)
         self._pass_rates: tuple[int, ...] = tuple(DEFAULT_PASS_RATES)
         self._preset: str | None = None
@@ -284,12 +283,16 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin, SandboxControlsMi
         self._scene_gen += 1
         self._rng_key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(self._seed)
         kinds = [kind or None for kind in (scene.agent_kinds or ())]
-        self._kinds = (kinds + [None] * self._capacity)[: self._capacity]
+        self._reset_slots(kinds)
         self._preset = preset if preset is not None else scene.preset
-        self._brains.clear()
-        self._last_reward = jnp.zeros((self._capacity,), jnp.float32)
 
     # ----- stepping -----
+
+    def _reset_slots(self, kinds: list[str | None] | None = None) -> None:
+        """Reset all agent state outside the bodies when clearing or loading a scene."""
+        self._kinds = ((kinds or []) + [None] * self._capacity)[: self._capacity]
+        self._brains.clear()
+        self._last_reward = jnp.zeros((self._capacity,), jnp.float32)
 
     def reset_state(self, seed: int | None = None) -> None:
         """Build a fresh world from `seed` (default: the current seed) and publish it synchronously."""
@@ -316,7 +319,7 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin, SandboxControlsMi
             self._tick = 0
             self._step = 0
             self._rng_key = jax.random.PRNGKey(seed)
-            self._brains.clear()
+            self._reset_slots()
             self._scene_gen += 1
         self._undo.clear()
         self._redo.clear()

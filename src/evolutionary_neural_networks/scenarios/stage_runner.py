@@ -239,6 +239,17 @@ def resolve_out_dir(args: argparse.Namespace) -> Path | None:
     return out_dir
 
 
+def _reserve_history(out_dir: Path) -> Path:
+    """Claim a fresh run before any checkpoint can replace existing results."""
+    history = out_dir / "history.jsonl"
+    for path in (history, out_dir / "best_genome.npz", out_dir / "summary.json"):
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f"Run file already exists: {path}. Choose a different --out-dir.")
+    # Two concurrent runs can both pass the checks. Only one can create history.
+    history.touch(exist_ok=False)
+    return history
+
+
 def write_summary(out_dir: Path | None, summary: dict) -> None:
     """Write `summary.json` into `out_dir` unless writing is disabled."""
     if out_dir is not None:
@@ -282,7 +293,7 @@ def run_stage_loop(
     replaces the saved best, exactly as the stage scripts always have.
     """
     evolve_step = make_evolve_step(args.elites, args.mut_std, mutate_fn)
-    history_path = out_dir / "history.jsonl" if out_dir is not None else None
+    history_path = _reserve_history(out_dir) if out_dir is not None else None
     best_key = None
     best_gen = None
     best_payload = None

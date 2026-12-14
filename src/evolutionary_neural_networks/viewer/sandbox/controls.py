@@ -138,10 +138,12 @@ class SandboxControlsMixin:
 
     def _apply_passes(self, cmd: dict) -> None:
         names = _pass_names()
+        enabled, rates = self._pass_enabled, self._pass_rates
         if "enabled" in cmd and cmd["enabled"] is not None:
-            self._pass_enabled = tuple(self._parse_pass_value(cmd["enabled"], self._pass_enabled, names, "enabled"))
+            enabled = tuple(self._parse_pass_value(cmd["enabled"], enabled, names, "enabled"))
         if "rates" in cmd and cmd["rates"] is not None:
-            self._pass_rates = tuple(self._parse_pass_value(cmd["rates"], self._pass_rates, names, "rates"))
+            rates = tuple(self._parse_pass_value(cmd["rates"], rates, names, "rates"))
+        self._pass_enabled, self._pass_rates = enabled, rates
 
     @staticmethod
     def _parse_pass_value(value, current: tuple, names: list[str], label: str) -> list:
@@ -233,22 +235,28 @@ class SandboxControlsMixin:
             arrays["signal"][slot] = 0
         bodies = self._bodies.replace(**{name: jnp.asarray(v, dtype=v.dtype) for name, v in arrays.items()})
         self._bodies = bodies.replace(grounded=compute_grounded(bodies, self._cells, self._chem))
+        self._set_slot(slot, kind, (brain, params, carry))
+
+    def _set_slot(self, slot: int, kind: str | None, entry: tuple | None) -> None:
+        """Start a fresh reward history whenever a slot changes occupants."""
+        self._last_reward = self._last_reward.at[slot].set(0)
         self._kinds[slot] = kind
-        self._brains[slot] = (brain, params, carry)
+        if entry is None:
+            self._brains.pop(slot, None)
+        else:
+            self._brains[slot] = entry
 
     def _apply_remove(self, cmd: dict) -> None:
         slot = _check_int(cmd.get("slot"), 0, self._capacity - 1, "slot")
         alive = np.array(self._bodies.alive, dtype=bool)
         alive[slot] = False
         self._bodies = self._bodies.replace(alive=jnp.asarray(alive))
-        self._kinds[slot] = None
-        self._brains.pop(slot, None)
+        self._set_slot(slot, None, None)
 
     def _apply_clear_agents(self) -> None:
         alive = np.zeros((self._capacity,), dtype=bool)
         self._bodies = self._bodies.replace(alive=jnp.asarray(alive))
-        self._kinds = [None] * self._capacity
-        self._brains.clear()
+        self._reset_slots()
 
 
 def _mutate_undo(sim, cmd: dict):
