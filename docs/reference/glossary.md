@@ -91,14 +91,14 @@ The senses code also calls one patch cell a voxel.
 
 An epoch is a viewer run counter.
 The counter starts at zero.
-The counter rises on each reset.
+The counter rises on each reset, preset load, and scene import.
 
 The page drops saved history when the epoch changes.
 Sandbox edits carry an epoch value.
 The server rejects an edit with a stale epoch.
 
 Status objects report the current epoch.
-See `viewer/sandbox/sim.py`.
+See `viewer/sandbox/owner.py`.
 
 ## Gate
 
@@ -128,7 +128,8 @@ A newborn starts from a copied parent genome.
 ## Hormone (neuromodulator)
 
 A hormone is a slow evolved modulator signal.
-`GROW_HORMONES` sets the channel count.
+The `hormones` field of `BrainConfig` in `brains/io.py` sets the channel count.
+The saved genome file stores it under a key with the `GROW_` prefix.
 Zero channels use the scalar energy signal only.
 
 Each channel has emission and receptor weights.
@@ -145,7 +146,8 @@ Passes pair cells inside 2 by 2 by 2 blocks.
 The block offset rotates through eight phases.
 
 `run_tick` in `matter/step.py` computes `tick % 8`.
-Each pass in the tick uses the same phase value.
+A pass that runs every tick uses this phase.
+A pass with a lower rate uses its own phase, so it also visits each offset over eight of its runs.
 No two cells move into the same cell in one tick.
 
 The phase visits each offset over eight ticks.

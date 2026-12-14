@@ -32,11 +32,10 @@ Detail responses return a JSON object.
 | Port | Server | Source default |
 | :--- | :--- | :--- |
 | 8080 | Matter viewer | `viewer/matter.py` |
-| 8091 | Matter viewer manual checks | `viewer/matter.py` |
 
 Port 8080 is the viewer default port.
-Tests and review servers never contact port 8080.
-Test servers use port 0 or a port from 8091 upward.
+Tests and benchmarks use port 0 or a port from 8090 upward, so they do not collide with a running viewer.
+`scripts/bench_sandbox.py` rejects port 8080.
 
 ## Viewer server (shared)
 
@@ -108,7 +107,8 @@ The plain matter mode has no cell or scene routes.
 ### Info and status fields
 
 `GET /api/info` returns kind `matter`, shape, and layout fields.
-It returns cell size, tick length, physics ticks, agent count, and seed.
+It returns top layout, cell size, tick length, physics ticks, agent count, and seed.
+It returns max steps per tick and max tps.
 It returns overlays, state names, and the material palette.
 Matter overlays are `temp`, `light`, `odor`, and `sound`.
 Matter state names are `solid`, `powder`, `liquid`, and `gas`.
@@ -155,15 +155,15 @@ It adds undo depth, redo depth, snapshot flag, preset, and agent kinds.
 | :--- | :--- | :--- |
 | `pause`, `resume`, `step` | none | Same as matter mode |
 | `tick` | `n` from 1 to 64 | Queues physics ticks without agent steps |
-| `reset` | `seed` (optional) | Restarts the world with a fresh seed |
-| `set` | `steps_per_tick`, `max_tps`, `physics_ticks` | Changes speed or physics ticks |
+| `reset` | `seed` (optional) | Restarts the world with the given or current seed |
+| `set` | `steps_per_tick`, `max_tps`, `physics_ticks` (at least one) | Changes speed or physics ticks |
 | `edit` | `edit` object, `epoch` optional | Applies one sandbox edit |
 | `undo` | none | Restores the previous cells |
 | `redo` | none | Reapplies the undone cells |
 | `snapshot` | none | Stores the current scene in memory |
 | `restore` | none | Restores the stored snapshot scene |
 | `passes` | `enabled`, `rates` | Sets pass toggles or rates by list or name map |
-| `preset` | `name`, `seed`, `grid` (optional) | Loads a named preset scene |
+| `preset` | `name`; `seed`, `grid` optional | Loads a named preset scene |
 | `spawn_agent` | `kind`, `x`, `y`, `z`; `facing`, `slot` optional | Adds one agent to the world |
 | `remove_agent` | `slot` | Deletes one agent from the world |
 | `clear_agents` | none | Deletes every agent from the world |
