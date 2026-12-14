@@ -83,9 +83,18 @@ Sandbox edits return through `matter/sandbox/edits.py` pure functions.
 
 ## Import layers
 
-The `matter/` package follows seven layers.
-`tests/python/matter/test_import_layers.py` enforces the rules.
-A module imports its own layer and earlier layers only.
+All four Python packages under `src/evolutionary_neural_networks/` follow a strict acyclic dependency order ([ADR 0016](../adr/0016-package-import-layers.md)).
+`tests/python/repo/test_package_layers.py` enforces cross-package direction, intra-package layers for `brains/`, `scenarios/`, and `viewer/`, and a global cycle check.
+`tests/python/matter/test_import_layers.py` enforces the seven internal layers of `matter/`.
+
+| Package | May import | Notes |
+| :--- | :--- | :--- |
+| `brains/` | None | Independent of the world, scenarios, and viewer |
+| `matter/` | `brains.io` only | Only layer 6 (`world.py`) and layer 7 (`scripted/`) import `brains.io` |
+| `scenarios/` | `brains/`, `matter/` | Never imports `viewer/` |
+| `viewer/` | `brains/`, `matter/`, `scenarios/` | Top edge; no other package imports `viewer/` |
+
+Inside `matter/`, a module imports its own layer and earlier layers only.
 No module imports a later layer.
 Passes never import other passes.
 
@@ -96,20 +105,18 @@ The full graph holds no import cycle.
 
 | Layer | Modules | Imports |
 | :--- | :--- | :--- |
-| 1 | `catalog/`, `schema.py`, `chemistry.py` | No project modules |
+| 1 | `catalog/`, `schema/`, `chemistry.py` | No project modules |
 | 2 | `cells.py` | Layer 1 |
 | 3 | `passes/*.py` | Layers 1 and 2 |
 | 4 | `step.py` | Layers 1 to 3 |
-| 5 | `bodies.py`, `actions.py`, `senses.py` | Layers 1 to 4 |
-| 6 | `world.py` | Layers 1 to 5 and `brains/` |
-| 7 | `render.py`, `health.py`, the `scripted/` package, the `sandbox/` package | Layers 1 to 6 |
-
-The `brains/` package counts as layer 5.
-Layer 6 `world.py` may import `brains/io.py`.
-Matter mode reads `BrainObs` and writes logits.
+| 5 | `agents/` (`bodies.py`, `actions.py`, `senses.py`) | Layers 1 to 4 |
+| 6 | `world.py` | Layers 1 to 5 and `brains/io.py` |
+| 7 | `render.py`, `health.py`, the `scripted/` package, the `sandbox/` package | Layers 1 to 6 and `brains/io.py` |
 
 Pass code names no material.
 World construction finds materials by name.
+
+The zero-build frontend under `web/matter/` keeps three informal layers: pure decode and geometry helpers (`decode.js`, `view3d/geom.js`, `view3d/math.js`), the WebGL2 renderer (`view3d/`), and the sandbox dock and editor (`sandbox/`).
 
 ## Related decisions
 
@@ -117,3 +124,4 @@ World construction finds materials by name.
 - [ADR 0011: intelligence roadmap](../adr/0011-intelligence-roadmap.md)
 - [ADR 0012: material world](../adr/0012-material-world.md)
 - [ADR 0013: matter evolution curriculum](../adr/0013-matter-evolution-curriculum.md)
+- [ADR 0016: package import layers](../adr/0016-package-import-layers.md)
