@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 210 files in 35 folders.
+This file lists 212 files in 35 folders.
 
 ## Summary
 
@@ -35,7 +35,7 @@ This file lists 210 files in 35 folders.
 | `src/evolutionary_neural_networks/matter/sandbox` | 5 |
 | `src/evolutionary_neural_networks/matter/schema` | 4 |
 | `src/evolutionary_neural_networks/matter/scripted` | 5 |
-| `src/evolutionary_neural_networks/scenarios` | 9 |
+| `src/evolutionary_neural_networks/scenarios` | 10 |
 | `src/evolutionary_neural_networks/scenarios/tasks` | 8 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
@@ -52,7 +52,7 @@ This file lists 210 files in 35 folders.
 | `tests/python/matter/support` | 4 |
 | `tests/python/matter/world` | 4 |
 | `tests/python/repo` | 7 |
-| `tests/python/scenarios` | 17 |
+| `tests/python/scenarios` | 18 |
 | `tests/python/scenarios/comm` | 4 |
 | `tests/python/viewer` | 3 |
 | `tests/python/viewer/sandbox` | 12 |
@@ -203,6 +203,7 @@ This file lists 210 files in 35 folders.
 | `foraging_eval.py` | Evaluate Stage 1 foraging runs with matched plastic and knockout conditions. |
 | `grid_ops.py` | Shared square-grid rotation, validation, and cell-building helpers for rotated scenario tasks. |
 | `run_manifest.py` | Capture provenance and effective configuration for stage runs. |
+| `stage2_eval.py` | Evaluate Stage 2 forage-under-change runs with matched plastic and knockout conditions. |
 | `stage_common.py` | Shared helpers for the ADR 0013 evolution stages. |
 | `stage_runner.py` | Shared runner for the ADR 0013 stage evolution experiment scripts. |
 | `sweep_params.py` | Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012). |
@@ -393,6 +394,7 @@ This file lists 210 files in 35 folders.
 | `test_scenarios_evolve.py` | Tests for the scenarios package: population evolution on tiny pytrees. |
 | `test_scripted_tasks.py` | Tests for the Slice 8 task builders and evaluators. |
 | `test_stage2.py` | Tests for the ADR 0013 Stage 2 forage-under-change builders and rollout. |
+| `test_stage2_eval.py` | Check Stage 2 world alignment, shift schedules, baselines, and scoring without compiling physics. |
 | `test_stage3.py` | Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers. |
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013). |
 | `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule. |
