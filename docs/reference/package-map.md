@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 203 files in 35 folders.
+This file lists 205 files in 35 folders.
 
 ## Summary
 
@@ -52,10 +52,10 @@ This file lists 203 files in 35 folders.
 | `tests/python/matter/support` | 4 |
 | `tests/python/matter/world` | 4 |
 | `tests/python/repo` | 7 |
-| `tests/python/scenarios` | 13 |
+| `tests/python/scenarios` | 14 |
 | `tests/python/scenarios/comm` | 4 |
 | `tests/python/viewer` | 3 |
-| `tests/python/viewer/sandbox` | 11 |
+| `tests/python/viewer/sandbox` | 12 |
 | `tests/python/web` | 4 |
 
 ## `experiments`
@@ -383,6 +383,7 @@ This file lists 203 files in 35 folders.
 | `test_building.py` | Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder. |
 | `test_ecosystem_golden.py` | Golden test for `build_ecosystem_cells`. |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
+| `test_run_directory.py` | Stage runs keep history, checkpoints, and summaries in separate directories. |
 | `test_run_manifest.py` | Test run provenance, configuration hashing, and stage summary integration. |
 | `test_scenarios.py` | Fast CPU tests for the seeded ecosystem generator and sweep parameters. |
 | `test_scenarios_evolve.py` | Tests for the scenarios package: population evolution on tiny pytrees. |
@@ -426,6 +427,7 @@ This file lists 203 files in 35 folders.
 | `test_sandbox_realtime.py` | Contract tests for real-time sandbox speed: one physics call per step, one snapshot per frame, the speed cap. |
 | `test_sandbox_server.py` | Contract tests for the sandbox HTTP server, simulation, and CLI. |
 | `test_sandbox_server_api.py` | Contract tests for the sandbox HTTP physics roundtrip, scene reload, and state publishing. |
+| `test_slot_controls.py` | Sandbox edits isolate agent rewards and commit pass settings together. |
 
 ## `tests/python/web`
 

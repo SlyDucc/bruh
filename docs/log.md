@@ -317,3 +317,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added the [architecture review](audit/2026-12-14-architecture-review.md) and proposed [ADR 0017](adr/0017-shared-stage-runner.md) for one evolution runner.
 - Regenerated `docs/reference/package-map.md` for the run manifest module and its tests.
 - Marked the run manifest as done in PR #162 in the next-steps report.
+- Updated `docs/reference/package-map.md` for the run directory and sandbox control tests.

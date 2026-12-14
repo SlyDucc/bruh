@@ -5,6 +5,8 @@ stage builder (static spawn tuple, per-seed jit). The batched builder
 must match it leaf-for-leaf exactly.
 """
 
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -14,6 +16,7 @@ from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies
+from evolutionary_neural_networks.scenarios import stage_common
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells
 
@@ -133,3 +136,22 @@ def test_build_batched_states_matches_sequential_reference(chem: Chemistry, grou
     )
     batched = build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, groups)
     _assert_same(batched, expected_flat)
+
+
+def test_batch_cache_reuses_equal_configs_and_separates_placement(chem, seed_inputs, monkeypatch):
+    cache = {}
+    monkeypatch.setattr(stage_common, "_BATCH_BUILDERS", cache)
+    keys, _, _, cells, spawn = seed_inputs
+    brain = _StubBrain()
+    cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
+
+    def build(config):
+        return build_batched_states(config, chem, brain, cells, spawn, keys, 1)
+
+    original = build(cfg)
+    _assert_same(original, build(replace(cfg, body=replace(cfg.body))))
+    assert len(cache) == 1
+    alternate = replace(cfg, body=replace(cfg.body, allow_place=not cfg.body.allow_place))
+    build(alternate)
+    assert len(cache) == 2
+    _assert_same(original, build(cfg))
