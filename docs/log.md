@@ -31,7 +31,7 @@ Entries before 2026-12-15 record changes one at a time.
 - Made food scarce in the food world: 1 new food item per step instead of 4. A sweep of 1, 2, and 3 items showed that with 1 item, the population stays at about 42 of 64 agents. So the share of food that each agent finds decides whether it lives and has children. The food-v1 benchmark does not change.
 - Changed reproduction in the food world. A child needs at least 96 parent energy. The parent pays 48 for a child that starts with 32, so each birth takes energy out of the world. JaxLife's own cost scaled with the number of agents and made energy when there were few agents. A birth now gives the Hebbian brain `M(t) = +1`.
 - Recorded the results with scarce food and with the new reproduction rules in ADR `0003`. With the new rules the populations go up and down in cycles of 2,000 to 3,000 steps and often die out. Each extinction replaces the evolved agents with random agents.
-- Added the [handoff of 2026-11-30](reports/handoff-2026-11-30.md): status, results, the research about population cycles, and the next changes.
+- Added the handoff of 2026-11-30: status, results, the research about population cycles, and the next changes.
 
 ## 2026-12-01
 

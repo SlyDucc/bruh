@@ -2,7 +2,7 @@
 type: Reference
 title: "Scout predator arena report (2026-12-05)"
 description: "Report on the scout and predator arena experiments (v2), with held-out evaluation and causal controls."
-status: active
+status: deprecated
 tags:
   - report
   - arena
@@ -10,6 +10,9 @@ tags:
 ---
 
 # Scout predator arena report (2026-12-05)
+
+> **Historical record.** This report describes the legacy 2D system that [ADR 0015](../adr/0015-retire-legacy-2d-jaxlife-stack.md) retired. Its code paths no longer exist.
+> It stays because ADRs cite it as evidence. Do not act on it without checking the current code.
 
 This report gives the results of 6 evolution runs on the 1-predator `scout-pred-v2` arena (ADR `0005`).
 The runs test whether broad architecture changes or more inputs let referential signaling evolve.
