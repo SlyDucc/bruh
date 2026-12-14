@@ -24,6 +24,7 @@ stale_after: "2027-06-12"
 - **Status:** Accepted
 - **Date:** 2026-12-12
 - **Changes:** Extends [ADR 0002](0002-source-layout-and-code-style.md) with hard limits for file size, function size, and complexity.
+- **Review:** [ADR 0021](0021-rules-with-sources-and-reasons.md) records the source of the limit values and the condition for a new review.
 
 ## Context
 

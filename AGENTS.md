@@ -4,6 +4,17 @@ Agents with neural-network brains live in a simulated 3D world of physical mater
 The goal is agents that evolve a high level of intelligence.
 Read `README.md` and `docs/adr/` for the design.
 
+## Rules about rules
+
+- The code is the reference. When this file, a comment, or a document disagrees with the code, follow the code.
+  Report the conflict and fix the text (`docs/adr/0021-rules-with-sources-and-reasons.md`).
+- Each hard rule cites its source: an ADR or a pull request. ADR 0021 lists the source, the reason, and the review
+  condition of each current rule. A rule with no source is advice.
+- A new rule, a new limit, or a wider rule from an agent is a proposal. It becomes a rule only after a maintainer
+  accepts it in a pull request or an ADR. When you record a request from a person, keep their words and do not
+  widen the scope.
+- Comments tell why, not what. A comment that claims an invariant or a limit points to a test.
+
 ## Layout
 
 | Path | Contents |
@@ -31,7 +42,7 @@ Read `README.md` and `docs/adr/` for the design.
 
 ## Pull requests
 
-- Every change to `main`, code or documentation, goes through a pull request on GitHub and a merge on GitHub.
+- Every change to `main`, code or documentation, goes through a pull request on GitHub and a merge on GitHub (ADR 0021 gives the reason).
 - Make the change on a branch, push the branch, and open a pull request with `gh pr create`.
 - Do not push to `main` and do not commit on `main`.
 
@@ -54,5 +65,5 @@ Each language keeps its tooling in its own section. Delete a section when you de
   macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 - Run programs as `python -m evolutionary_neural_networks.<module>`. Use absolute imports and do not change `sys.path`.
 - Style: PEP 8, 120 columns. Check with `ruff format --check . && ruff check .`.
-- Test: `JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup` (warm target under 60 s, cold target about 4 min or less, peak about 6 GB or less).
+- Test: `JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup` (warm target under 60 s, cold target about 4 min or less, peak about 6 GB or less; reasons in ADR 0021).
   A plain `.venv/bin/python -m pytest` with no `-n` flag works exactly as before.

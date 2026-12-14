@@ -60,6 +60,14 @@ The `CI summary` check confirms that each selected job passed.
   [ADR 0009](docs/adr/0009-group-code-by-use.md) gives the rules.
 - Match the surrounding code.
 
+## Review rules and comments
+
+- Follow the code when a document or a comment disagrees with it. Fix the text in the same change.
+- Report a change that follows a rule where the reason for the rule does not apply. Change the rule, not the code.
+- Keep comments to reasons. A comment that claims an invariant or a limit points to a test.
+- Give each new hard rule a source, a reason, and a review condition.
+  [ADR 0021](docs/adr/0021-rules-with-sources-and-reasons.md) gives the reasons.
+
 ## Write documentation
 
 - Follow the [STE style guide](docs/reference/ste-style-guide.md).

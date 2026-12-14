@@ -331,4 +331,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Updated the [physics explanation](explanation/material-world-physics.md), [matter guide](reference/matter-guide.md), and [catalog](reference/matter-materials.md). Only plants release seeds. Only seeds grow into plants. Updated the [package map](reference/package-map.md).
 - Removed one extra word in the [README](../README.md) disclaimer.
 - Proposed [ADR 0019](adr/0019-physics-work-scheduling.md) for physics work in active regions and [ADR 0020](adr/0020-fluid-flow.md) for pressure and motion in liquids and gases. Added both to the [ADR index](adr/index.md).
+- Accepted [ADR 0021](adr/0021-rules-with-sources-and-reasons.md): the code is the reference, and each hard rule has a source, a reason, and a review condition. Added rules about rules to `AGENTS.md` and a review section to `CONTRIBUTING.md`. Linked [ADR 0014](adr/0014-one-job-module-and-function-limits.md) to its review.
+- Marked [ADR 0018](adr/0018-domain-boundaries-and-value-types.md) as accepted. Its four implementation changes merged.
+- Corrected the pass rate default in the [matter guide](reference/matter-guide.md): world steps use the schedule by default.
 - Added the reference test harness for [ADR 0019](adr/0019-physics-work-scheduling.md) and updated the [package map](reference/package-map.md).
