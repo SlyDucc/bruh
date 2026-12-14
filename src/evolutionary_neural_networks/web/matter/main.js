@@ -193,11 +193,23 @@ function cellFromEvent(ev, canvas, sizeX, sizeY) {
   return { col, row };
 }
 
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+
 function updateThemeButton() {
   els.theme.textContent = effectiveTheme() === "dark" ? "Light mode" : "Dark mode";
 }
 
-function wireControls() {
+function wireTheme() {
+  try {
+    const theme = localStorage.getItem("matter-theme");
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  } catch { /* Use the system theme. */ }
+  updateThemeButton();
+  systemDark.addEventListener("change", () => {
+    if (document.documentElement.dataset.theme) return;
+    updateThemeButton();
+    draw();
+  });
   els.theme.addEventListener("click", () => {
     const effective = effectiveTheme();
     document.documentElement.dataset.theme = effective === "dark" ? "light" : "dark";
@@ -205,6 +217,9 @@ function wireControls() {
     updateThemeButton();
     draw();
   });
+}
+
+function wireControls() {
   els.depth.addEventListener("input", () => setZ(currentZ()));
   els.shell.addEventListener("change", draw);
   els.cutZSlice.addEventListener("change", draw);
@@ -257,7 +272,7 @@ function wireControls() {
 
 function effectiveTheme() {
   const set = document.documentElement.dataset.theme;
-  return set === "light" || set === "dark" ? set : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return set === "light" || set === "dark" ? set : systemDark.matches ? "dark" : "light";
 }
 
 async function fetchState(v) {
@@ -314,11 +329,7 @@ async function init() {
       refreshStateNow: () => refreshStateNow(),
       onBeforeReset: () => { selected = null; renderCell(); },
       onStatusApplied: (st) => { status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
-  try {
-    const theme = localStorage.getItem("matter-theme");
-    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  } catch { /* Use the system theme. */ }
-  updateThemeButton();
+  wireTheme();
   wireControls();
   view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); },
     onFrame: (drawMs, intervalMs) => playbar.perf.recordFrame(drawMs, intervalMs) });

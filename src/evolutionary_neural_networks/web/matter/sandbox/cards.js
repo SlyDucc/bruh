@@ -232,8 +232,8 @@ export function buildPaletteCard(u) {
   });
   searchInput.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
-    const match = u.matRows.find((rec) => !rec.row.hidden);
-    if (match) { match.pickBtn.click(); match.pickBtn.focus(); }
+    const match = paletteCard.querySelector(".sb-mat-row:not([hidden]) .sb-mat-pick");
+    if (match) { match.click(); match.focus(); }
   });
 }
 

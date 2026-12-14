@@ -39,7 +39,6 @@ function _inspectorDom(root, ctx) {
   const cellBox = makeEl("div", "stats");
   const reactionHost = makeEl("div", "");
   const agentBox = makeEl("div", "stats");
-  root.appendChild(makeEl("h2", "", "Inspector"));
   root.appendChild(makeEl("div", "muted", "Use the Inspect tool (I) on a cell."));
   root.appendChild(cellBox);
   root.appendChild(reactionHost);
