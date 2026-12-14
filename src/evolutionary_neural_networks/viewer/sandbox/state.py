@@ -13,6 +13,14 @@ from evolutionary_neural_networks.matter import render
 
 MAX_STEPS_PER_TICK = 64
 
+
+def _check_int(value, lo: int, hi: int, name: str) -> int:
+    """Validate that `value` is a non-boolean integer within `[lo, hi]`."""
+    if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
+        raise ValueError(f"{name} must be an integer from {lo} to {hi}")
+    return int(value)
+
+
 _FALLBACK_PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
 _FALLBACK_PRESETS = (
     "empty",
@@ -231,7 +239,6 @@ class SandboxStateMixin:
     def agent_senses(self, slot: int) -> dict:
         """Return the vision mask dict for one agent slot as strict JSON values."""
         from evolutionary_neural_networks.matter.sandbox import agent_vision_mask
-        from evolutionary_neural_networks.viewer.sandbox.controls import _check_int
 
         slot = _check_int(slot, 0, self._capacity - 1, "slot")
         with self._lock:
