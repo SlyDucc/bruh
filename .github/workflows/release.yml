@@ -79,7 +79,7 @@ jobs:
               sys.exit(1)
           PY
       - name: Cache JAX test compilation artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/jax-tests
           key: jax-tests-${{ runner.os }}-py312-${{ hashFiles('pyproject.toml', 'src/**/*.py', 'src/**/*.toml') }}

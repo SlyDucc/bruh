@@ -112,7 +112,7 @@ jobs:
           uv venv .venv --python 3.12
           uv pip install --python .venv/bin/python -e ".[dev]"
       - name: Cache JAX test compilation artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/jax-tests
           key: jax-tests-${{ runner.os }}-py312-${{ hashFiles('pyproject.toml', 'src/**/*.py', 'src/**/*.toml') }}
