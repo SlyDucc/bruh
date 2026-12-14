@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 221 files in 35 folders.
+This file lists 224 files in 35 folders.
 
 ## Summary
 
@@ -47,7 +47,7 @@ This file lists 221 files in 35 folders.
 | `tests/python/brains` | 5 |
 | `tests/python/matter` | 8 |
 | `tests/python/matter/agents` | 7 |
-| `tests/python/matter/passes` | 8 |
+| `tests/python/matter/passes` | 11 |
 | `tests/python/matter/sandbox` | 4 |
 | `tests/python/matter/support` | 4 |
 | `tests/python/matter/world` | 4 |
@@ -340,12 +340,15 @@ This file lists 221 files in 35 folders.
 | :--- | :--- |
 | `_cells_move_helpers.py` | Shared builders for the cells and move-pass test modules. |
 | `_heat_fire_helpers.py` | Shared builders for the heat and fire test modules. |
+| `_reference_harness_helpers.py` | Reference-comparison harness: run an optimized pass or tick against the full-grid reference (ADR 0019). |
+| `_reference_scenes_helpers.py` | Seeded test scenes for the reference harness: empty, pool, fire, dam, and dense (ADR 0019). |
 | `test_cells_move.py` | Tests for cells, the move pass, and the step runner (ADR 0012, slice 2). |
 | `test_cells_move_fields.py` | Tests for move-pass field conservation, golden parity, and wrap edges. |
 | `test_heat_fire.py` | Tests for the heat and fire passes (ADR 0012, slice 4). |
 | `test_heat_fire_burn.py` | Tests for fire burning, ignition, and water evaporation. |
 | `test_life_fields.py` | Tests for the life, charge, and fields passes (ADR 0012, slice 5). |
 | `test_react.py` | Tests for the react pass (ADR 0012, slice 3). |
+| `test_reference_harness.py` | Tests for the reference-comparison harness: scenes, self-checks, a negative check, and a mixed batch (ADR 0019). |
 
 ## `tests/python/matter/sandbox`
 
