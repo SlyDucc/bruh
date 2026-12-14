@@ -2,7 +2,7 @@
 type: Reference
 title: "Overnight evolution and causal ablation report (2026-12-03)"
 description: "Report on 17 sequential GPU evolution runs and their causal ablations, with held-out seeds and matched controls."
-status: active
+status: deprecated
 tags:
   - report
   - evolution
@@ -10,6 +10,9 @@ tags:
 ---
 
 # Overnight evolution and causal ablation report (2026-12-03)
+
+> **Historical record.** This report describes the legacy 2D system that [ADR 0015](../adr/0015-retire-legacy-2d-jaxlife-stack.md) retired. Its code paths no longer exist.
+> It stays because ADRs cite it as evidence. Do not act on it without checking the current code.
 
 This report summarizes 17 sequential GPU evolution runs (totaling ~7 hours across 600 to 2,000 generations) and their causal ablations.
 Every claim rests on held-out seeds (`0..31`, top 8 elites), matched controls, `freeze_at_200` mid-life knockouts, and behavioral trace audits.

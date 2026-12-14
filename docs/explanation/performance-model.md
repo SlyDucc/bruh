@@ -67,9 +67,7 @@ Each file records `meets_bar_on_this_device` as false.
 Each projection excludes compile time.
 Compile adds about 22 to 24 seconds once per process.
 
-The [code audit](../audit/2026-12-11-code-audit.md) records the same gap.
 Gate 5 records compile cost with no verdict.
-The audit asks for a check against the CPU compile bar.
 
 ## Where generation time goes
 
