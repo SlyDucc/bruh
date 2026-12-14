@@ -38,10 +38,18 @@ function renderStatus(state) {
   const st = control.getStatus();
   if (els.status) {
     els.status.replaceChildren();
-    let text = `${st.status} · step ${st.step} · tick ${st.tick} · ${fmt(st.steps_per_sec, 0)} steps/s`;
-    if (st.device) text += ` · ${st.device}`;
-    if (st.last_step_ms !== null && st.last_step_ms !== undefined) text += ` · step ms ${fmt(st.last_step_ms, 1)}`;
-    els.status.appendChild(document.createTextNode(text));
+    const phase = document.createElement("strong");
+    phase.textContent = st.status;
+    phase.className = st.paused ? "paused" : "active";
+    els.status.appendChild(phase);
+    const fields = [`Step ${st.step}`, `Tick ${st.tick}`, `${fmt(st.steps_per_sec, 0)} steps/s`];
+    if (st.device) fields.push(String(st.device).toUpperCase());
+    if (st.last_step_ms != null) fields.push(`${fmt(st.last_step_ms, 1)} ms/step`);
+    for (const field of fields) {
+      const value = document.createElement("span");
+      value.textContent = field;
+      els.status.appendChild(value);
+    }
     if (st.error !== null && st.error !== undefined) {
       const err = document.createElement("span");
       err.className = "err"; err.textContent = ` · ${String(st.error)}`;

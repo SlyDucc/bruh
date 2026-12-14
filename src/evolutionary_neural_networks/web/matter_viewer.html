@@ -7,11 +7,19 @@
 <link rel="stylesheet" href="css/tokens.css">
 <link rel="stylesheet" href="matter/viewer.css">
 <link rel="stylesheet" href="matter/sandbox/sandbox.css">
+<link rel="stylesheet" href="matter/workspace.css">
 <script type="module" src="matter/main.js"></script>
 </head>
 <body>
 <header>
-  <h1>Matter viewer</h1>
+  <h1>
+    <svg width="28" height="30" viewBox="0 0 28 30" fill="currentColor" aria-hidden="true">
+      <path d="M14 0 27 7 14 14 1 7Z"/>
+      <path opacity=".72" d="M0 9 13 16V30L0 23Z"/>
+      <path opacity=".48" d="M28 9 15 16V30L28 23Z"/>
+    </svg>
+    Matter viewer
+  </h1>
   <div id="status">connecting…</div>
   <div class="controls">
     <button id="theme" type="button">Theme</button>
@@ -22,22 +30,27 @@
   <div class="views">
   <div class="views">
     <section class="card" id="panel3d">
-      <h2>3D view</h2>
+      <div class="view-title">
+        <h2>3D view</h2>
+        <span id="dimensions"></span>
+        <span id="loading" role="status">Loading world…</span>
+        <span class="gesture">Drag to orbit · Scroll to zoom · Click to inspect</span>
+        <button id="reset-3d" type="button" title="Reset 3D camera">Reset camera</button>
+      </div>
       <div id="controls3d" class="view-controls">
         <label><input id="show-shell" type="checkbox"> Show shell</label>
         <label for="cut-y">Cut Y</label>
         <input id="cut-y" type="range" min="0" max="0" step="1" value="0">
         <span id="cut-y-readout" class="nums">y = 0 / 0</span>
         <label><input id="cut-z-slice" type="checkbox"> Cut Z = slice</label>
-        <button id="reset-3d" type="button">Reset 3D</button>
       </div>
-      <canvas id="view3d" width="640" height="480"
+      <canvas id="view3d" aria-busy="true" width="640" height="480"
       aria-label="3D view of the material world. Drag to orbit, scroll to zoom, click a cell to inspect it."></canvas>
       <p id="fallback3d" class="muted" hidden>3D view unavailable: WebGL2 is not supported in this browser.</p>
       <div id="compile-banner" class="compile-banner" role="status" hidden></div>
       <div id="perf-panel" class="perf-panel" role="region" aria-label="Performance metrics" hidden></div>
       <div id="playbar" class="playbar" role="toolbar" aria-label="Playback controls">
-        <button id="pause" class="play-primary" type="button" aria-pressed="false">Pause</button>
+        <button id="pause" title="Space" class="play-primary" type="button" aria-pressed="false">Pause</button>
         <button id="step" type="button" title="Run one step while paused">Step</button>
         <label>Speed
           <select id="speed">
@@ -60,8 +73,8 @@
           </select>
         </label>
         <label>Seed <input id="seed" type="number" min="0" max="4294967295" step="1"></label>
-        <button id="reset" type="button">Reset</button>
-        <button id="perf-toggle" type="button" aria-expanded="false">Perf</button>
+        <button id="reset" type="button" title="Restart the world with this seed">Reset</button>
+        <button id="perf-toggle" type="button" aria-expanded="false">Stats</button>
       </div>
     </section>
     <section class="card">
@@ -103,6 +116,7 @@
     </section>
   </aside>
   <div id="sandbox-dock" hidden></div>
+  </div>
 </main>
 </body>
 </html>

@@ -23,6 +23,46 @@ function _initialState(info, shellEl) {
   };
 }
 
+function buildDock(u, root) {
+  const nav = document.createElement("div");
+  nav.className = "dock-nav";
+  nav.setAttribute("role", "group");
+  nav.setAttribute("aria-label", "Sandbox panels");
+  root.appendChild(nav);
+  const panels = new Map();
+  u.openPanel = (name) => {
+    for (const [key, { button, panel }] of panels) {
+      button.setAttribute("aria-pressed", String(key === name));
+      panel.hidden = key !== name;
+    }
+  };
+  for (const name of ["Edit", "View", "Physics", "Help"]) {
+    const button = document.createElement("button");
+    button.textContent = name;
+    const panel = document.createElement("div");
+    panel.className = "dock-page";
+    panels.set(name, { button, panel });
+    button.addEventListener("click", () => u.openPanel(name));
+    nav.appendChild(button);
+    root.appendChild(panel);
+  }
+  u.root = panels.get("Edit").panel;
+  buildToolsCard(u);
+  buildInspectorCard(u);
+  buildPlaneCard(u);
+  buildPaletteCard(u);
+  u.root = panels.get("View").panel;
+  buildVisibilityCard(u);
+  u.root.appendChild(root.querySelector(".sb-refs"));
+  u.root = panels.get("Physics").panel;
+  const ticks = u.ctx.playbarEl.querySelector(".sb-ticks");
+  if (ticks) u.root.appendChild(ticks);
+  buildSimulationCard(u);
+  u.root = panels.get("Help").panel;
+  buildHelpCard(u);
+  u.openPanel("Edit");
+}
+
 export function initSandbox(ctx) {
   const info = ctx.info, view3d = ctx.view3d;
   const shellEl = document.getElementById("show-shell");
@@ -48,13 +88,12 @@ export function initSandbox(ctx) {
   u.editQueue = editQueue;
   sandboxLive = createSandboxLive({ info, view3d, post: ctx.post, getStatus: ctx.getStatus,
     getSnap: ctx.getSnap, perf: ctx.perf, playbarEl: ctx.playbarEl, editQueue });
-  buildToolsCard(u);
-  buildPlaneCard(u);
-  buildPaletteCard(u);
-  buildVisibilityCard(u);
-  buildSimulationCard(u);
-  buildInspectorCard(u);
-  buildHelpCard(u);
+  buildDock(u, root);
+  const focusSearch = () => {
+    u.openPanel("Edit");
+    u.searchInput.focus();
+    u.searchInput.select();
+  };
   if (view3d && typeof view3d.setSandbox === "function") view3d.setSandbox(packSandboxVoxels);
   u.input = attachSandboxInput(sandboxLive.view3d, {
     state,
@@ -66,15 +105,19 @@ export function initSandbox(ctx) {
     onInspect: (cell) => u.inspector.inspectCell(cell.x, cell.y, cell.z),
     onPickMaterial: (id) => applyMaterial(u, id),
     onSelect: (x, y, z) => ctx.onSelect(x, y, z),
-    onToolChange: () => syncTools(u),
+    onToolChange: () => {
+      u.openPanel("Edit");
+      syncTools(u);
+      u.toolButtons.get(u.state.tool).closest(".dock-page").scrollTop = 0;
+    },
     onPlaneChange: () => syncPlane(u),
     onBrushChange: () => syncBrush(u),
-    focusSearch: () => { u.searchInput.focus(); u.searchInput.select(); },
+    focusSearch,
     togglePause: () => ctx.togglePause(),
   });
   syncTools(u); syncBrush(u); syncPlane(u); syncEyes(u); applyMaterial(u, state.materialId);
   return { state, inspector: u.inspector, setTool: (name) => setTool(u, name),
     setMaterial: (id) => applyMaterial(u, id), refreshGhost: () => refreshGhost(), flushEdits: editQueue.flush,
     dropPendingEdits: editQueue.dropPending, onStatus: sandboxLive.onStatus, onSnapshot: sandboxLive.onSnapshot,
-    focusSearch: () => { u.searchInput.focus(); u.searchInput.select(); } };
+    focusSearch };
 }
