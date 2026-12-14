@@ -33,6 +33,7 @@ Run `vale` only when you edit documentation.
 GitHub Actions runs the repository checks on every pull request and push to `main`:
 
 - `.github/workflows/ci.yml` runs `lint`, `docs`, `test` (CPU pytest), and `package-smoke` (wheel build and stage 1 smoke test).
+- CI does not keep the JAX compile cache between runs. GitHub runners differ in CPU, and a cache from another runner gave last-bit differences and slower tests.
 - `.github/workflows/nightly.yml` runs the slow CPU test suite each week and on manual dispatch.
 - `.github/workflows/release.yml` checks, builds, and publishes wheel and source archives with SHA-256 checksums on `v*` tags.
 
