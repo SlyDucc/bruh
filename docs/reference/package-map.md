@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 205 files in 35 folders.
+This file lists 206 files in 35 folders.
 
 ## Summary
 
@@ -52,7 +52,7 @@ This file lists 205 files in 35 folders.
 | `tests/python/matter/support` | 4 |
 | `tests/python/matter/world` | 4 |
 | `tests/python/repo` | 7 |
-| `tests/python/scenarios` | 14 |
+| `tests/python/scenarios` | 15 |
 | `tests/python/scenarios/comm` | 4 |
 | `tests/python/viewer` | 3 |
 | `tests/python/viewer/sandbox` | 12 |
@@ -393,6 +393,7 @@ This file lists 205 files in 35 folders.
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013). |
 | `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule. |
 | `test_stage_dead_outputs.py` | The stage runner refuses to save a best checkpoint with masked-off output neurons. |
+| `test_stage_entrypoint.py` | Tests for the shared stage runner entry point, catalog lookup, and evolve specs. |
 | `test_step_up.py` | Tests for the Stage 4 step-up ledge task. |
 
 ## `tests/python/scenarios/comm`
