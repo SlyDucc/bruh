@@ -1,0 +1,90 @@
+"""Build stage command lines and translate validated arguments into run options."""
+
+import argparse
+from pathlib import Path
+
+from evolutionary_neural_networks.scenarios.result_writer import FileResultWriter
+from evolutionary_neural_networks.scenarios.stage_runner import RunOptions, StageSpec, run_stage
+
+
+def run_cli(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -> int:
+    values = {key: value for key, value in vars(args).items() if key not in {"out_dir", "no_write"}}
+    if "grid" in values:
+        values["grid"] = tuple(values["grid"])
+    return run_stage(spec, RunOptions(**values), FileResultWriter(args, argv))
+
+
+def add_common_stage_args(
+    parser: argparse.ArgumentParser,
+    *,
+    pop: int = 64,
+    agents_per_world: int | None = 1,
+    elites: int = 8,
+    mut_std: float = 0.05,
+    seeds: int = 4,
+    eval_seeds: int = 8,
+    eval_every: int = 10,
+    steps: int = 400,
+    steps_help: str | None = None,
+    physics_ticks: int = 4,
+    survival_weight: float | None = 0.005,
+    survival_position: str = "pre_physics",
+    grid: list[int] | None = None,
+    gens: int = 200,
+    seed: int = 0,
+    init_genome: bool = True,
+    out_dir: Path | None = Path("runs/stage"),
+    smoke_help: str = "tiny CPU check in under 60 seconds",
+    before_pop: tuple = (),
+    before_eval_seeds: tuple = (),
+    after_steps: tuple = (),
+    after_physics: tuple = (),
+) -> argparse.ArgumentParser:
+    """Add the stage scripts' shared flags to `parser` in help order.
+
+    Each script passes its differing defaults explicitly and shares the
+    rest, so every CLI default stays byte-identical. The `before_*`/`after_*` hooks add a script's
+    own flags (for example `--mode` or `--inventory-size`) at the exact
+    position that script has always shown them in `--help`.
+    """
+    grid_default = [16, 10, 16] if grid is None else grid
+    for add in before_pop:
+        add(parser)
+    parser.add_argument("--pop", type=int, default=pop)
+    if agents_per_world is not None:
+        parser.add_argument("--agents-per-world", type=int, default=agents_per_world)
+    parser.add_argument("--elites", type=int, default=elites)
+    parser.add_argument("--mut-std", type=float, default=mut_std)
+    parser.add_argument("--seeds", type=int, default=seeds)
+    for add in before_eval_seeds:
+        add(parser)
+    parser.add_argument("--eval-seeds", type=int, default=eval_seeds)
+    parser.add_argument("--eval-every", type=int, default=eval_every)
+    parser.add_argument("--steps", type=int, default=steps, help=steps_help)
+    for add in after_steps:
+        add(parser)
+    if survival_weight is not None and survival_position == "pre_physics":
+        parser.add_argument("--survival-weight", type=float, default=survival_weight)
+    parser.add_argument("--physics-ticks", type=int, default=physics_ticks)
+    for add in after_physics:
+        add(parser)
+    _add_tail_args(
+        parser, grid_default, gens, seed, survival_weight, survival_position, init_genome, out_dir, smoke_help
+    )
+    return parser
+
+
+def _add_tail_args(
+    parser, grid_default, gens, seed, survival_weight, survival_position, init_genome, out_dir, smoke_help
+):
+    """Add the trailing stage flags (grid through smoke) to `parser`."""
+    parser.add_argument("--grid", nargs=3, type=int, default=grid_default, metavar=("X", "Y", "Z"))
+    parser.add_argument("--gens", type=int, default=gens)
+    parser.add_argument("--seed", type=int, default=seed)
+    if survival_weight is not None and survival_position == "after_seed":
+        parser.add_argument("--survival-weight", type=float, default=survival_weight)
+    if init_genome:
+        parser.add_argument("--init-genome", type=Path, default=None)
+    parser.add_argument("--out-dir", type=Path, default=out_dir)
+    parser.add_argument("--no-write", action="store_true")
+    parser.add_argument("--smoke", action="store_true", help=smoke_help)

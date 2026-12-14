@@ -15,10 +15,10 @@ from evolutionary_neural_networks.scenarios import stage3_eval
 from evolutionary_neural_networks.scenarios.stage3_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.stage3_eval import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.stage3_eval import train_step as _train_step
+from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
 from evolutionary_neural_networks.scenarios.stage_runner import (
+    RunOptions,
     StageSpec,
-    add_common_stage_args,
-    run_stage,
 )
 
 
@@ -54,7 +54,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def _setup(args: argparse.Namespace):
+def _setup(args: RunOptions):
     """Build Stage 3 brain/evaluator/baselines and the starting population."""
     return stage3_eval.setup(args, compile_catalog())
 
@@ -76,7 +76,6 @@ def _format_row(row: dict) -> str:
 
 
 STAGE = StageSpec(
-    parse_args=parse_args,
     setup=_setup,
     train_step=_train_step,
     evaluate_best=_evaluate_best,
@@ -87,7 +86,7 @@ STAGE = StageSpec(
 
 def main(argv: list[str] | None = None) -> int:
     """Run Stage 3 evolution and return 0."""
-    return run_stage(STAGE, argv)
+    return run_cli(STAGE, parse_args(argv), argv)
 
 
 if __name__ == "__main__":

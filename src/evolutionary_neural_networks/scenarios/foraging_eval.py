@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import time
 from types import SimpleNamespace
 
@@ -23,8 +22,8 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 )
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
+    RunOptions,
     initial_population,
-    resolve_out_dir,
 )
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
@@ -190,7 +189,7 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
     return random_food, random_name, reactive_food
 
 
-def setup(args: argparse.Namespace, chem):
+def setup(args: RunOptions, chem):
     """Build the Stage 1 brain, evaluator, baselines, and starting population."""
     brain_cfg = matter_brain_config()
     brain = GrowingBrain(brain_cfg)
@@ -216,7 +215,6 @@ def setup(args: argparse.Namespace, chem):
         random_food=random_food,
         random_name=random_name,
         reactive_food=reactive_food,
-        out_dir=resolve_out_dir(args),
         mutate=mutate,
         genomes=genomes,
         h_max=brain_cfg.hidden_max,

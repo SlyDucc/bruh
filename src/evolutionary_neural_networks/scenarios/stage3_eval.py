@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import time
 from types import SimpleNamespace
 
@@ -10,6 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -19,9 +19,8 @@ from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
+    RunOptions,
     initial_population,
-    load_init_genome,
-    resolve_out_dir,
 )
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells, make_stage3_rollout
@@ -135,7 +134,7 @@ def checkpoint_key(ev: dict, ko: dict, baselines: dict) -> tuple[bool, float]:
     return (judge_pass(ev, ko, baselines), float(ev["food"]))
 
 
-def _baselines(args: argparse.Namespace, evaluator: Stage3Evaluator, agents: int, eval_schedules) -> dict:
+def _baselines(args: RunOptions, evaluator: Stage3Evaluator, agents: int, eval_schedules) -> dict:
     """Return scripted-baseline foods/chains; all zero under `--smoke`."""
     baselines = {}
     if args.smoke:  # scripted rollout compiles cost 25-44 s each on CPU; the real run evaluates baselines
@@ -155,7 +154,7 @@ def _baselines(args: argparse.Namespace, evaluator: Stage3Evaluator, agents: int
     return baselines
 
 
-def setup(args: argparse.Namespace, chem):
+def setup(args: RunOptions, chem):
     """Build Stage 3 brain/evaluator/baselines and the starting population."""
     init_genome, brain_cfg = load_init_genome(args.init_genome, matter_brain_config())
     brain = GrowingBrain(brain_cfg)
@@ -181,7 +180,6 @@ def setup(args: argparse.Namespace, chem):
         agents=agents,
         eval_schedules=eval_schedules,
         baselines=baselines,
-        out_dir=resolve_out_dir(args),
         mutate=mutate,
         genomes=genomes,
         h_max=brain_cfg.hidden_max,
