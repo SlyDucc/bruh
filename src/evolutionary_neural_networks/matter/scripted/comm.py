@@ -1,4 +1,4 @@
-"""Scripted scout and listener for the communication task (brief 216 slice C).
+"""Scripted scout and listener for the communication task.
 
 Layer 7: imports `brains.io` only and names no material. Both agents obey the
 `GrowingBrain` duck interface `initialize_carry(key, obs)` /
@@ -64,7 +64,7 @@ class ScriptedScout:
 
     Left seen emits `(+0.9, -0.9)` on signal channels `(6, 13)`, right seen
     emits `(-0.9, +0.9)`, neither seen emits `(0, 0)`. `flip=True` negates
-    both channels (the code-flip probe knob, mail 218.2).
+    both channels (the code-flip probe knob).
     """
 
     def __init__(self, flip: bool = False):

@@ -1,4 +1,4 @@
-"""Tests for the Stage 4 step-up ledge task (brief 199, mail 201 amendment 1)."""
+"""Tests for the Stage 4 step-up ledge task."""
 
 from pathlib import Path
 
@@ -81,7 +81,7 @@ def test_build_step_up_cells_layout(chem: Chemistry) -> None:
 
 @pytest.mark.slow
 def test_step_up_one_placed_brick_reaches_ledge(chem: Chemistry) -> None:
-    """Amendment 1: one brick in the apron lets a body climb y3 -> y4 -> y5 and eat.
+    """One brick in the apron lets a body climb y3 -> y4 -> y5 and eat.
 
     The brick is pre-placed here, so no placement event fires and
     the rollout `reached` flag (plateau arrival after an own
@@ -113,7 +113,7 @@ def test_step_up_one_placed_brick_reaches_ledge(chem: Chemistry) -> None:
 
 @pytest.mark.slow
 def test_cannot_climb_two_high_rock_without_place(chem: Chemistry) -> None:
-    """Amendment 1: climb-only and dig-only brains at the wall foot never reach the ledge.
+    """Climb-only and dig-only brains at the wall foot never reach the ledge.
 
     Spawn sits in the clear apron at the wall foot. (Spawning on a
     scattered floor brick would instead let a jump gain the top

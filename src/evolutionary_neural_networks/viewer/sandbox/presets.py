@@ -1,6 +1,5 @@
 """Sandbox preset scenes, starter cycles, and the scripted agent registry.
 
-This module is the viewer-layer companion of brief 230 section 1.2.
 It owns every material-name literal for sandbox content: named presets
 are built here from catalog names, then handed to the headless
 `matter.sandbox` scene surface as plain `Cells` plus dead `Bodies`.

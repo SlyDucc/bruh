@@ -167,8 +167,8 @@ Cache state never changes step results.
 
 ## Status note, 2026-12-12
 
-Exact step-speed tables from brief 276 join later.
-Batched-eval tables from brief 284 join later.
+Exact step-speed tables join later.
+Batched-eval tables join later.
 This document cites Gate 5 generation files until then.
 CPU compile bars stay unchecked in committed files.
 

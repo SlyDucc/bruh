@@ -10,9 +10,9 @@ tags:
 
 # Code audit, 2026-12-11
 
-Mail 209 requests a read-only audit. No source changes accompany this document.
-Sixteen parallel sub-agent slices covered matter physics, brains, scenarios,
-and experiments. Slices covered the web viewer, tests, cross-cutting rules,
+This document is a read-only audit. No source changes accompany this document.
+The audit covered matter physics, brains, scenarios,
+and experiments. It covered the web viewer, tests, cross-cutting rules,
 and ADR claims.
 
 Probes ran
@@ -21,8 +21,7 @@ severity (`bug`, `risk`, or `cleanup`), `file:line`, concrete evidence, and a
 fix size (`S`, `M`, or `L`). Auditors read UNVERIFIED items. Auditors did not execute these items.
 
 `main` at `5af64a1` forms the base. The base includes merged limited-vision PR #60.
-Branch: `audit/2026-12-11`. Auditors checked the step-up branch (#61) only where a
-slice scope touched it (senses, scripted agents, stage scripts).
+Branch: `audit/2026-12-11`. Auditors checked the step-up branch (#61) only where the audit scope touched it (senses, scripted agents, stage scripts).
 
 ## Top 10 findings
 
@@ -775,9 +774,9 @@ randomness found; no JS test runner (43 substring-assert static tests).
 
 ## Method notes
 
-- All sixteen slices ran read-only in parallel sub-agents. Probes ran CPU-only
+- The audit ran read-only in parallel. Probes ran CPU-only
   under `timeout 120`. No GPU job ran for this audit.
 - Line numbers refer to `main` at `5af64a1` in the audit worktree.
 - Duplicate findings across slices carry cross-references. This audit does
   not repeat duplicates with new text. The top-10 list deduplicates duplicates.
-- This audit includes no fixes. Claude turns bug findings into contract briefs.
+- This audit includes no fixes. Each bug finding needs a separate fix change.

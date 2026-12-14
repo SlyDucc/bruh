@@ -1,4 +1,4 @@
-"""Run the Stage 4 step-up gate-first check (brief 199, mail 201).
+"""Run the Stage 4 step-up gate-first check.
 
 Before any step-up evolution, the scripted `StepBuilder` must beat
 its own no-place ablation by at least 2x food and verify building

@@ -58,11 +58,11 @@ Each arena feature (water, cue poison, carry, predator bots) is a separate hand-
 The features do not act on each other, so an agent can learn each rule but has nothing more to discover.
 The arenas also depend on monkey patches of `vendor/jaxlife` and on mutable config dictionaries.
 
-The human owner gave these rules on 2026-12-10:
+The project rules, set on 2026-12-10, are these:
 
 1. Design the environment complexity first, before more agent training.
 2. Make the world complete enough that agents discover niche interactions on their own. Use the Sandboxels model as the reference.
-3. Use a 3D world with gravity. The owner first chose a side view 3 cells deep, then changed to full 3D for social tasks that need cooperation.
+3. Use a 3D world with gravity. The project first considered a side view 3 cells deep, then chose full 3D for social tasks that need cooperation.
 4. Keep the code modular, with good code style and architecture.
 
 ### How Sandboxels gets complex behavior from data
@@ -284,7 +284,7 @@ Then the world must pass these checks with scripted agents from `matter/scripted
 5. **Cooperation pays:** the test uses heavy matter, large animals, and shared building. 2 scripted agents that work together get at least 1.5 times the food of the best solo scripted agent.
 6. **Communication pays:** the test uses the same tasks. A scripted group that can use `signal` gets at least 1.5 times the food of the same group with `signal` off. This is the oracle-against-mute test of [ADR 0011](0011-intelligence-roadmap.md).
 
-Note (slice 9a, brief 175): Gate A2 uses a 300-step truncation. That window cuts off the slowest successful chains. Gate B uses a separate 400-step run and shows chain food well past baseline. Read A2 completion as a truncated-window measure, not a verdict on the agent.
+Note: Gate A2 uses a 300-step truncation. That window cuts off the slowest successful chains. Gate B uses a separate 400-step run and shows chain food well past baseline. Read A2 completion as a truncated-window measure, not a verdict on the agent.
 
 A sweep script in `experiments/` tunes the catalog numbers for gates 2 to 4. The sweep runs on the local GPU for short runs only, under the GPU budget rules.
 
@@ -309,7 +309,7 @@ The intelligence-profile arenas of [ADR 0011](0011-intelligence-roadmap.md) move
 
 - **More hand-coded arena features in `world/setup.py`:** each feature needs its own code, and features do not act on each other. This is the cause of the low task ceiling. Rejected.
 - **Top-down map with 3 height levels:** this keeps the current agents and gives a ground plane. But it limits vertical physics to 3 cells, with no deep water, tall piles, caves, or structures. Rejected for a less complete world.
-- **Side view, 3 cells deep:** full vertical physics, but agents live on a strip of ground about 3 cells wide. There is no room to surround prey, to spread out, or to share work. Rejected by the owner for social tasks.
+- **Side view, 3 cells deep:** full vertical physics, but agents live on a strip of ground about 3 cells wide. There is no room to surround prey, to spread out, or to share work. Rejected for social tasks.
 - **A reaction table generated from the seed:** each world gets new rules, and agents must learn the rules in each life. But random rules are not physically consistent, so lessons do not carry over between materials. Deferred: a later ADR can add small seeded changes to a fixed catalog for transfer tests.
 - **Materials as Python classes with their own update code:** this is the opposite of the Sandboxels model. Each material then needs code and tests, and materials cannot share rules. Rejected.
 - **Continuum solvers (finite elements, lattice Boltzmann, or the material point method):** these give real stress and fluid flow. But they cost too much compute for the GPU budget now. Rejected for now.
@@ -331,5 +331,5 @@ The intelligence-profile arenas of [ADR 0011](0011-intelligence-roadmap.md) move
 - Rich physics can hide the learning signal. An agent can fail because the world is too hard to read. The scripted gates test for this before training.
 - A 3D grid costs more than a 2D grid, and 3D vision is a large input. The performance design, gate 5, and pooled vision limit these costs.
 - Catalog tuning is manual work, and a bad number can make the world freeze or burn. The sweep and gates 2 to 4 find these problems.
-- The pull requests for arenas of the current world (`#16`, `#18`, `#23`, and `#24`) become superseded if the project moves to the new world now. The owner decides which to finish.
+- The pull requests for arenas of the current world (`#16`, `#18`, `#23`, and `#24`) become superseded if the project moves to the new world now. The project decides which to finish.
 - Some search work does not depend on the world, so it carries over to `matter/`. This work is pull requests `#20` (lexicase selection) and `#21` (behavior archive), and the merged seed racing (`#19` and `#22`).

@@ -25,7 +25,7 @@ KEY_BLOCKS_OIL = 0
 
 @pytest.fixture(scope="module")
 def fire_jit(chem: Chemistry):
-    """Return fire_pass jitted once on the 6-cube (probed keys pin this grid, round 3 S1)."""
+    """Return fire_pass jitted once on the 6-cube (probed keys pin this grid)."""
     return jax.jit(lambda c, k, ph: fire_pass(c, chem, k, ph))
 
 
@@ -38,7 +38,7 @@ def heat_fire_tick(chem: Chemistry):
 def test_fire_burns_down_to_burn_into(chem: Chemistry, fire_jit) -> None:
     """A fire cell counts down and becomes its burn product at zero."""
     fire = (2, 2, 2)
-    # Burn count 2 (mail 369 round 2; was 20): two passes still prove the
+    # Burn count 2 (was 20): two passes still prove the
     # countdown and the burn-out transition with identical asserts.
     cells = _cells(chem, placements={fire: "fire"}, temps={fire: 100.0}, burns={fire: 2})
     key = jax.random.PRNGKey(0)
@@ -220,7 +220,7 @@ def test_water_evaporation_rises_and_condenses() -> None:
     water_id, vapor_id = _id(chem, "water"), _id(chem, "vapor")
     cells = _pool_cells(chem, 8, 32.0)
     pool_count = int((np.array(cells.material) == water_id).sum())
-    # Jitted once (round 3 S1): chunk keys/ticks traced, semantics unchanged.
+    # Jitted once: chunk keys/ticks traced, semantics unchanged.
     run_5_ticks = jax.jit(lambda c, k, tick: run_ticks(c, chem, k, tick, 5, passes=(move_pass, react_pass, heat_pass)))
     key = jax.random.PRNGKey(1)
     tick = 0
@@ -254,7 +254,7 @@ def test_no_evaporation_at_20_degrees() -> None:
     chem = compile_catalog(CATALOG_DIR, geo_temp=20.0, sky_temp=20.0)
     vapor_id = _id(chem, "vapor")
     cells = _pool_cells(chem, 6, 20.0)
-    # Jitted once (round 3 S1): chunk keys/ticks traced, semantics unchanged.
+    # Jitted once: chunk keys/ticks traced, semantics unchanged.
     run_25_ticks = jax.jit(
         lambda c, k, tick: run_ticks(c, chem, k, tick, 25, passes=(move_pass, react_pass, heat_pass))
     )

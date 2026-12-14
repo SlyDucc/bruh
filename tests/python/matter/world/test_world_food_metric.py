@@ -5,7 +5,7 @@ All cases run one `canonical_step_logit` step (session fixture: 8x8x8, 2 agents,
 phase, before the physics tick runs, so one tick keeps both readings. Agent 0 is
 the subject and agent 1 is a dead idle bystander. Eating fruit at full energy
 still reports the full 60 (the catalog fruit energy, flag independent). Eating
-rot reports zero. Brief 372 section 3C item 3 un-slows the two slow cases here.
+rot reports zero.
 """
 
 import jax
@@ -64,7 +64,7 @@ def _run_one(step_fn, chem, brain, placements, logits_pair, energy, health, aliv
 
 
 def test_fruit_at_max_energy_reports_full_food(chem, canonical_logit_brain, canonical_step_logit) -> None:
-    """Fruit eaten at max energy reports 60 even though energy stays clipped (un-slowed, brief 372 section 4)."""
+    """Fruit eaten at max energy reports 60 even though energy stays clipped (un-slowed)."""
     zero = np.zeros(13, dtype=np.float32)
     _state, _genomes, new_state, metrics = _run_one(
         canonical_step_logit,
@@ -99,7 +99,7 @@ def test_rot_reports_zero_food(chem, canonical_logit_brain, canonical_step_logit
 
 
 def test_no_eat_zero_and_alive_matches(chem, canonical_logit_brain, canonical_step_logit) -> None:
-    """Idle and dead agents eat nothing, and `alive` matches the final bodies (un-slowed, brief 372 section 4)."""
+    """Idle and dead agents eat nothing, and `alive` matches the final bodies (un-slowed)."""
     zero = np.zeros(13, dtype=np.float32)
     state, genomes, new_state, metrics = _run_one(
         canonical_step_logit,

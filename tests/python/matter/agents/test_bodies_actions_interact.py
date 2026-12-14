@@ -30,7 +30,7 @@ pytestmark = pytest.mark.xdist_group("passes")
 
 
 def _effects_jit(chem: Chemistry, cfg: BodyConfig):
-    """Return body effects jitted once (round-4 E, mail 386 item 6).
+    """Return body effects jitted once.
 
     The shared `_effects` helper calls `apply_body_effects` eagerly,
     so every op in its graph compiles per call. Zero extra damage
@@ -42,8 +42,8 @@ def _effects_jit(chem: Chemistry, cfg: BodyConfig):
 def _with_inv(bodies, entries):
     """Return `bodies` with slot-0 inventory from `entries`, built in numpy.
 
-    Round-4 E: one transfer per inventory field replaces the helper's
-    five eager `.at.set` scatters per filled entry (mail 386 item 6).
+    One transfer per inventory field replaces the helper's
+    five eager `.at.set` scatters per filled entry.
     Entries are `(mat_id, temp, age, burn, has)` tuples or `None`.
     """
     count = len(entries)
@@ -140,13 +140,12 @@ def test_pickup_and_place_conservation(chem: Chemistry, canonical_pass_jits) -> 
 def test_dig_success_and_blocked(chem: Chemistry, canonical_pass_jits) -> None:
     """Dig breaks wood, soil, and brick; hardness blocks rock.
 
-    One four-body step merges the two former two-body scenes (mail
-    369 round 2): placements and per-body asserts are unchanged.
+    One four-body step merges the two former two-body scenes: placements and per-body asserts are unchanged.
 
-    Round-4 E (row 1.3 s / 2 compiles, 0.2 s warm): the step already
-    runs on the session canonical jit; the cold excess is that
-    jit first-use compile for the 4-body shape, shared
-    session-wide. No eager subject call remains to cut here.
+    The step already runs on the session canonical jit; the cold
+    excess is that jit first-use compile for the 4-body shape,
+    shared session-wide (1.3 s / 2 compiles, 0.2 s warm). No eager
+    subject call remains to cut here.
     """
     cfg = BodyConfig()
     cells = _cells(
@@ -166,7 +165,7 @@ def test_dig_success_and_blocked(chem: Chemistry, canonical_pass_jits) -> None:
     cells, bodies, expected = _run(
         cells, bodies, _logits([{}] * 4, [DIG] * 4), chem, runner=canonical_pass_jits["apply_actions"]
     )
-    # Wood breaks into ash and brick into clay (catalog break_into, brief 175).
+    # Wood breaks into ash and brick into clay.
     assert _mat(cells, chem, (3, 2, 3)) == "ash" and _mat(cells, chem, (3, 2, 5)) == "rock"
     assert _mat(cells, chem, (6, 2, 2)) == "air" and _mat(cells, chem, (6, 2, 5)) == "clay"
     assert [float(v) for v in expected] == pytest.approx(

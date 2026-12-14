@@ -247,7 +247,7 @@ def test_live_gate_shrink_rejects_raised_cap():
 
 @pytest.mark.slow
 def test_repo_code_size_and_complexity_gate():
-    """Slow tier (brief 372 section 4): full-repo gate duplicates the PR gate.
+    """Slow tier: full-repo gate duplicates the PR gate.
 
     The mandatory PR check `scripts/check_code_size.py` runs this same
     scan, so the live-repo test is slow-tier only. Fast siblings in

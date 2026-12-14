@@ -1,6 +1,6 @@
-"""Contract tests for the static rate schedule (brief 276, sections 1.1 and 3.1).
+"""Contract tests for the static rate schedule.
 Static `run_steps`/`run_ticks`: zero runtime `cond`s in the main loop, bit-exact vs the runtime-cond
-reference. Default tier k=4 (S=2), k=8 (S=1); `run_steps` static only when S <= 2 (mail 410).
+reference. Default tier k=4 (S=2), k=8 (S=1); `run_steps` static only when S <= 2.
 """
 
 from itertools import product
@@ -54,7 +54,7 @@ def init_state(chem, brain: _StubBrain):
 
 @pytest.fixture(scope="module", autouse=True)
 def _clear_jax_caches():
-    """Clear JAX caches at module teardown (round 6: this file retains several S=2 graphs)."""
+    """Clear JAX caches at module teardown (this file retains several S=2 graphs)."""
     yield
     jax.clear_caches()
 
@@ -107,7 +107,7 @@ def _reference_traced_steps(state, genomes, chem, brain, cfg, n_steps, rate_star
 
 @pytest.fixture(scope="module")
 def reference_fn(chem, brain: _StubBrain):
-    """Return a getter for the traced-count reference, compiled once per k and shared (mail 365)."""
+    """Return a getter for the traced-count reference, compiled once per k and shared."""
     cache: dict = {}
 
     def get_fn(cfg: WorldConfig):
@@ -231,7 +231,7 @@ def _assert_canonical_one_step(chem, brain, cfg, ref_fn, label: str) -> None:
 
 
 def test_run_steps_canonical_grid_k4_one_step_matches_step_world(chem, canonical_logit_brain) -> None:
-    """Bit-exact (372 3D case a, round4): canonical grid and logit brain at k=4 (S=2), n=1, rate 0."""
+    """Bit-exact on the canonical grid and logit brain at k=4 (S=2), n=1, rate 0."""
     ref_fn = jax.jit(lambda s, g: step_world(s, g, chem, canonical_logit_brain, CANONICAL_K4_CFG))
     _assert_canonical_one_step(chem, canonical_logit_brain, CANONICAL_K4_CFG, ref_fn, "canonical k=4 n=1")
 
@@ -283,7 +283,7 @@ def _reference_run_ticks(cells, chem, key, start_tick, n_ticks, passes, rates, t
 
 
 def test_run_ticks_static_three_pass_two_ticks_bit_exact(chem) -> None:
-    """Bit-exact (372 3D case b): static 3-pass `run_ticks` n=2 vs scan reference (6.7 s cold, 1.2 s warm)."""
+    """Bit-exact static 3-pass `run_ticks` n=2 vs scan reference (6.7 s cold, 1.2 s warm)."""
     cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
     sub_passes, sub_rates = DEFAULT_PASSES[:3], DEFAULT_PASS_RATES[:3]
     new_fn = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 2, passes=sub_passes, rates=sub_rates, rate_tick=0))
@@ -293,7 +293,7 @@ def test_run_ticks_static_three_pass_two_ticks_bit_exact(chem) -> None:
 
 @pytest.mark.slow
 def test_run_ticks_static_one_tick_bit_exact(chem) -> None:
-    """Static 8-pass `run_ticks` n=1 vs reference (slow, restored mail 389). Fast sibling: 3-pass test."""
+    """Static 8-pass `run_ticks` n=1 vs reference (slow). Fast sibling: 3-pass test."""
     cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
     new_fn = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 1, rates=DEFAULT_PASS_RATES, rate_tick=0))
     ref_fn = jax.jit(lambda c, k: _reference_run_ticks(c, chem, k, 0, 1, DEFAULT_PASSES, DEFAULT_PASS_RATES, False))
@@ -326,7 +326,7 @@ def test_run_ticks_sandbox_traced_bit_exact(chem) -> None:
 
 @pytest.mark.parametrize("n_ticks", [1, pytest.param(2, marks=pytest.mark.slow)])
 def test_run_ticks_traced_fori_bit_exact(chem, n_ticks) -> None:
-    """Traced 3-pass `run_ticks` vs fori reference. Default n=1 (round3 row 7.2 s cold, 1.2 s warm); n=2 slow."""
+    """Traced 3-pass `run_ticks` vs fori reference. Default n=1 (7.2 s cold, 1.2 s warm); n=2 slow."""
     cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
     sub_passes, sub_rates = DEFAULT_PASSES[:3], DEFAULT_PASS_RATES[:3]
     new_fn = jax.jit(lambda c, k, t, m: run_ticks(c, chem, k, t, m, passes=sub_passes, rates=sub_rates, rate_tick=t))

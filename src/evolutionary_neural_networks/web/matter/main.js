@@ -272,7 +272,7 @@ async function fetchState(v) {
   return true;
 }
 
-// Refresh after world-changing posts (mail 241). Concurrent callers share
+// Refresh after world-changing posts. Concurrent callers share
 // one transfer and request at most one trailing snapshot and ghost rebuild.
 async function refreshStateNow() {
   if (refreshingState) { refreshAgain = true; return; }

@@ -19,7 +19,7 @@ CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural
 
 @pytest.fixture(scope="module")
 def sense_los(chem: Chemistry):
-    """Return sense_all jitted once for the 12-cube LOS scenes (containing grid, round 3 S1)."""
+    """Return sense_all jitted once for the 12-cube LOS scenes (containing grid)."""
     return jax.jit(lambda c, b: sense_all(c, b, chem, CFG))
 
 
@@ -111,7 +111,7 @@ def test_los_blocks_corner_seam_leak(chem: Chemistry, canonical_pass_jits) -> No
 
 # 16 deltas: the shrunk set (every axis, sign, near and far cell, and
 # diagonal class) plus the restored long rays (6, -4, 0) and (5, 4, 4)
-# on the 12 cube that contains them (mail 372 item 9).
+# on the 12 cube that contains them.
 _DELTAS = (
     (1, 0, 0),
     (2, 0, 0),
@@ -135,8 +135,8 @@ _DELTAS = (
 def test_los_sees_floor_ahead_and_is_reversal_symmetric(chem: Chemistry, canonical_pass_jits, sense_los) -> None:
     """Floor ahead stays visible over the stance cell; LOS reverses on sampled deltas.
 
-    Shrunk per mail 344: the full 729-delta sweep ran thousands of
-    single sense calls. A representative handful covers every axis,
+    The full 729-delta sweep ran thousands of single sense calls,
+    so this representative handful covers every axis,
     sign, near and far cells, diagonals, and blocker cases; the LOS
     tables themselves are covered exactly by the reference tests in
     test_senses.py.
@@ -230,7 +230,7 @@ def _sense_at(chem: Chemistry, edits, facing: int, runner):
 def test_turn_reveals_cell_directly_behind(chem: Chemistry, canonical_pass_jits) -> None:
     """Fruit behind hides at facing 0 and reads ahead at facing 2.
 
-    Shrunk per mail 344: the encoder is called at each facing
+    The encoder is called at each facing
     directly, with no world steps. Turning itself is covered by
     test_bodies_actions.py::test_turn_and_side_move.
     """

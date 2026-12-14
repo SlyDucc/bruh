@@ -10,16 +10,16 @@ tags:
 
 # Test audit, 2026-12-11
 
-Mail 250 requests an audit of tests that pass to pass.
+This document audits tests that pass to pass.
 No source changes accompany this document.
-Six parallel sub-agent slices covered matter passes, senses and actions, brains and ES.
-Slices also covered scenarios and stage scripts, viewer and web code, and cross-cutting rules.
+The audit covered matter passes, senses and actions, brains and ES.
+It also covered scenarios and stage scripts, viewer and web code, and cross-cutting rules.
 Probes ran on CPU with `JAX_PLATFORMS=cpu`.
-Auditors used no timeout wrappers, per mail 247 and mail 249.
+Auditors used no timeout wrappers.
 
 `main` at `aa7ae93` forms the base.
 The base includes merged sandbox PR #64 and guide PR #63.
-The base does not include the in-flight audit-fix batch (brief 221).
+The base does not include the in-flight audit-fix batch.
 Some findings name code that batch already changes.
 Each such row says so.
 

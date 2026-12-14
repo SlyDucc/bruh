@@ -1,8 +1,7 @@
-"""Static contract checks for the 3D physics sandbox frontend (brief 230 slice 4).
+"""Static contract checks for the 3D physics sandbox frontend.
 
-Covers brief 230 sections 1.4, 2, 3 slice 4 and 4 slice 4, as amended by
-mail 232 amendments 1 (work plane), 4 (box drag-height) and 5 (ghost
-plane/cut). Written failing-first: the sandbox files do not exist yet.
+Covers the work plane, box drag-height, and ghost plane/cut
+features. Written failing-first: the sandbox files do not exist yet.
 
 Pinned marker substrings the slice-4 implementer must include:
 - sandbox/geom3d.js: "export function pickVoxelWithFace",
@@ -36,7 +35,7 @@ FRONTEND_FILES = [
     "matter/view3d/geom.js",
     "matter/view3d/view3d.js",
 ]
-# New slice-4 files and their strict line caps (brief 230 section 1.4).
+# New slice-4 files and their strict line caps.
 SANDBOX_FILES = {
     "matter/view3d/color.js": 100,
     "matter/view3d/markers.js": 100,
@@ -218,7 +217,7 @@ def _top_level_css_rules(css: str) -> list[tuple[str, str]]:
 
 
 def test_sandbox_outer_views_wraps_so_dock_sits_beside_canvas() -> None:
-    # Mail 239, measured in Chrome: the aside and dock are children of
+    # Measured in Chrome: the aside and dock are children of
     # the OUTER .views (the unclosed div in matter_viewer.html), not
     # of main, so that outer container is the operative flex box.
     # With flex-wrap: nowrap there, the aside's 100% basis cannot wrap

@@ -43,7 +43,7 @@ options:
   --max-tps MAX_TPS
   --start-paused        show the first state and wait for Resume
   --genome GENOME       replay one saved genome in every agent
-  --gpu                 allow JAX to use a GPU (owner opt-in)
+  --gpu                 allow JAX to use a GPU (opt-in)
   --cpu                 force JAX onto the CPU
   --physics-ticks PHYSICS_TICKS
                         physics ticks per sandbox step (1..16, if supported)
@@ -69,16 +69,16 @@ usage: bench_sandbox.py [-h] [--grid X Y Z] [--agents AGENTS] [--agent-kinds AGE
                         [--max-tps MAX_TPS] [--port PORT] [--edits EDITS] [--controls CONTROLS]
                         [--breakdown]
 
-Benchmark the live sandbox simulation (brief 273 sections 3.2 and 3.5). Run from the repository
-root with ``PYTHONPATH=src``: python scripts/bench_sandbox.py python scripts/bench_sandbox.py
---breakdown python scripts/bench_sandbox.py --grid 12 12 12 --agents 8 --steps 50 Defaults are
-CPU-safe and small (8x8x8, 0 agents). ``--breakdown`` also starts the HTTP server on the requested
-port, resumes the world, and reports live-edit and pause/resume/reset control latencies alongside
-the direct step timings, so a missed bar can be attributed to stepping, editing, or control
-handling (brief 273 stop rule 3.5). Port 8080 is the owner's live viewer and is always rejected.
-Use port 0 (ephemeral, the default) or any port >= 8090. Contract fields (``compile_count`` and
-friends) are reported when the simulation provides them; on a pre-contract tree the same timings
-print with ``n/a`` for telemetry that does not exist yet.
+Benchmark the live sandbox simulation. Run from the repository root with ``PYTHONPATH=src``:
+python scripts/bench_sandbox.py python scripts/bench_sandbox.py --breakdown python
+scripts/bench_sandbox.py --grid 12 12 12 --agents 8 --steps 50 Defaults are CPU-safe and small
+(8x8x8, 0 agents). ``--breakdown`` also starts the HTTP server on the requested port, resumes the
+world, and reports live-edit and pause/resume/reset control latencies alongside the direct step
+timings, so a missed bar can be attributed to stepping, editing, or control handling. Port 8080 is
+the viewer's default port and is always rejected, so benchmarks and tests use port 0 (ephemeral,
+the default) or any port >= 8090 to avoid colliding with a running viewer. Contract fields
+(``compile_count`` and friends) are reported when the simulation provides them; on a pre-contract
+tree the same timings print with ``n/a`` for telemetry that does not exist yet.
 
 options:
   -h, --help            show this help message and exit
@@ -108,10 +108,10 @@ usage: bench_step_speed.py [-h] [--worlds WORLDS] [--agents AGENTS] [--grid X Y 
                            [--loop-calls LOOP_CALLS] [--reps REPS] [--episode-steps EPISODE_STEPS]
                            [--target-gens TARGET_GENS] [--smoke]
 
-In-loop before/after benchmark for the exact step-speed changes (brief 276). Reports, at Gate-5
-size by default (64 worlds x 16 agents, 32x16x32, k=4 physics ticks), all timed inside one jit
-with a `fori_loop` over at least 40 calls and a median over reps: - `support_pass` ms/tick, new
-bit-packed path vs `_support_pass_reference` when that reference exists in the support module. -
+In-loop before/after benchmark for the exact step-speed changes. Reports, at Gate-5 size by
+default (64 worlds x 16 agents, 32x16x32, k=4 physics ticks), all timed inside one jit with a
+`fori_loop` over at least 40 calls and a median over reps: - `support_pass` ms/tick, new bit-
+packed path vs `_support_pass_reference` when that reference exists in the support module. -
 4-tick physics ms/step, static schedule vs a runtime-cond reference (the reference passes a traced
 schedule to `run_tick`). - Full Gate-5 `run_steps` ms/step over `--steps` steps in one jit, new
 static schedule vs the runtime-cond reference `step_world` scan, measured in the same process. -
@@ -125,12 +125,11 @@ steps) and counts evaluation rollout time only, excluding selection, mutation, c
 host overhead, on this device. The reference paths pass traced schedules, so they keep the runtime
 `cond` behavior both before and after the static-schedule change; the new paths pass Python-int
 schedules, which take the static path when the super-step size S is at most 2
-(`MAX_STATIC_SUPER_STEPS`, mail 410) and the runtime-cond path for larger S. Before the static-
-schedule change, the new paths took the old path. On a tree without the change, new and reference
-therefore measure the same implementation. `--help` works without JAX (imports are lazy).
-`--smoke` shrinks every size for a quick CPU check. No server is started; port 8080 is never
-touched. GPU runs should claim CLAIMS.md and cap XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20 (brief 277
-amendment 3); this script does not do that bookkeeping itself.
+(`MAX_STATIC_SUPER_STEPS`) and the runtime-cond path for larger S. Before the static-schedule
+change, the new paths took the old path. On a tree without the change, new and reference therefore
+measure the same implementation. `--help` works without JAX (imports are lazy). `--smoke` shrinks
+every size for a quick CPU check. No server is started; port 8080 is never touched. For GPU runs,
+cap XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20; this script does not set that itself.
 
 options:
   -h, --help            show this help message and exit

@@ -1,4 +1,4 @@
-"""Stage C1 communication evolution (brief 216, mail 218). Listener mode: plastic listener
+"""Stage C1 communication evolution. Listener mode: plastic listener
 with a fixed scout; coev: one clone genome for both roles. Selection on validation seeds.
 """
 
@@ -141,7 +141,7 @@ def _schedules(base: int, count: int, key_seed: int):
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the Stage C1 evolution command line."""
-    p = argparse.ArgumentParser(description="Stage C1 communication evolution (brief 216).")
+    p = argparse.ArgumentParser(description="Stage C1 communication evolution.")
     add_common_stage_args(
         p,
         agents_per_world=None,

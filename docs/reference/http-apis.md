@@ -37,7 +37,7 @@ Detail responses return a JSON object.
 | 8080 | Matter viewer | `viewer/matter.py` |
 | 8091 | Matter viewer manual checks | `viewer/matter.py` |
 
-Port 8080 holds the owner live viewer.
+Port 8080 is the viewer default port.
 Tests and review servers never contact port 8080.
 Test servers use port 0 or a port from 8091 upward.
 

@@ -61,14 +61,14 @@ This file lists 192 files in 34 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `audit_fix_reval.py` | Re-evaluate committed stage best genomes under the audit-fix code (mail 223 slice 6). |
-| `limited_vision_reval.py` | Zero-shot re-evaluation of Stage 1-3 genomes under limited vision (brief 194). |
+| `audit_fix_reval.py` | Re-evaluate committed stage best genomes under the audit-fix code. |
+| `limited_vision_reval.py` | Zero-shot re-evaluation of Stage 1-3 genomes under limited vision. |
 
 ## `experiments/evolve`
 
 | File | Summary |
 | :--- | :--- |
-| `comm.py` | Stage C1 communication evolution (brief 216, mail 218). |
+| `comm.py` | Stage C1 communication evolution. |
 | `stage1.py` | Stage 1 foraging evolution in the material world (ADR 0013). |
 | `stage2.py` | Stage 2 forage-under-change evolution in the material world (ADR 0013). |
 | `stage3.py` | Stage 3 tool/terrain-use evolution in the material world (ADR 0013). |
@@ -80,11 +80,11 @@ This file lists 192 files in 34 folders.
 | File | Summary |
 | :--- | :--- |
 | `building_gate.py` | Run the ADR 0012 Slice 9b building gate (water-retention dam). |
-| `comm_gate.py` | Run the communication Gate-First check (brief 216, mail 218). |
+| `comm_gate.py` | Run the communication Gate-First check. |
 | `gate5_speed.py` | Measure a full matter evolution generation for ADR 0012 Gate 5. This script times one generation of the Gate 5. |
 | `gates.py` | Run ADR 0012 Gates 1 to 4 over seeded ecosystem worlds. |
 | `scripted_gates.py` | Run the ADR 0012 Slice 8 scripted-agent gates (Reachable, Depth, Adaptation). |
-| `step_up_gate.py` | Run the Stage 4 step-up gate-first check (brief 199, mail 201). |
+| `step_up_gate.py` | Run the Stage 4 step-up gate-first check. |
 | `sweep.py` | Sweep catalog parameters for ADR 0012 Gates 2 to 4, one compile. |
 
 ## `scripts`
@@ -95,8 +95,8 @@ This file lists 192 files in 34 folders.
 | `_gen_pkg_map.py` | Render the package map from tracked Python and JavaScript files. |
 | `_js_size_scan.py` | Scan JavaScript text for function spans and module-purpose headers. |
 | `_matter_ref_tables.py` | Markdown table formatters and compiled-catalog row builders for the matter reference. |
-| `bench_sandbox.py` | Benchmark the live sandbox simulation (brief 273 sections 3.2 and 3.5). |
-| `bench_step_speed.py` | In-loop before/after benchmark for the exact step-speed changes (brief 276). |
+| `bench_sandbox.py` | Benchmark the live sandbox simulation. |
+| `bench_step_speed.py` | In-loop before/after benchmark for the exact step-speed changes. |
 | `check_code_size.py` | Check tracked Python and JavaScript files against the one-job size limits. |
 | `gen_matter_reference.py` | Generate the compiled matter reference from the catalog. |
 | `gen_project_reference.py` | Generate the CLI reference and the package map from the tracked sources. |
@@ -189,7 +189,7 @@ This file lists 192 files in 34 folders.
 | `__init__.py` | Scripted baseline agents for the material world (ADR 0012, section 9). |
 | `agents.py` | Scripted baseline agents for the Slice 8 gates (ADR 0012, section 9). |
 | `build.py` | Scripted building agents: the dam builder and the step builder. |
-| `comm.py` | Scripted scout and listener for the communication task (brief 216 slice C). |
+| `comm.py` | Scripted scout and listener for the communication task. |
 | `ops.py` | Observation scoring and steering primitives for scripted agents (ADR 0012, section 9). |
 
 ## `src/evolutionary_neural_networks/scenarios`
@@ -209,12 +209,12 @@ This file lists 192 files in 34 folders.
 | :--- | :--- |
 | `__init__.py` | Scenario task families: terrain, gates, stages, comms, and building tasks. |
 | `building.py` | Water-retention dam building task family (ADR 0012 Slice 9b). |
-| `comm.py` | Communication two-room task (ADR 0013 Stage C1, brief 216, mail 218). |
+| `comm.py` | Communication two-room task (ADR 0013 Stage C1). |
 | `ecosystem.py` | Seeded ecosystem terrain for the matter world (ADR 0012, section 11). |
 | `scripted_tasks.py` | Task builders and metric evaluators for the Slice 8 scripted gates. |
 | `stage2.py` | Stage 2 forage-under-change builders and rollout (ADR 0013, Stage 2). |
 | `stage3.py` | Stage 3 tool/terrain-use task family and verified chain rollout (ADR 0013). |
-| `step_up.py` | Step-up ledge building task family (ADR 0013 Stage 4 redesign, brief 199). |
+| `step_up.py` | Step-up ledge building task family (ADR 0013 Stage 4 redesign). |
 
 ## `src/evolutionary_neural_networks/viewer`
 
@@ -235,7 +235,7 @@ This file lists 192 files in 34 folders.
 | `presets.py` | Sandbox preset scenes, starter cycles, and the scripted agent registry. |
 | `publish.py` | Publishes sandbox snapshots and runs the simulation thread loop. |
 | `runner.py` | Runs sandbox physics ticks and agent steps for the simulation. |
-| `sim.py` | Runs a material sandbox world for the viewer (brief 230, slice 3). |
+| `sim.py` | Runs a material sandbox world for the viewer. |
 | `state.py` | Holds sandbox status, info, reads, compile telemetry, and warmup for the simulation. |
 
 ## `src/evolutionary_neural_networks/web/matter`
@@ -293,7 +293,7 @@ This file lists 192 files in 34 folders.
 | File | Summary |
 | :--- | :--- |
 | `test_catalog.py` | Tests for the shipped matter catalog (ADR 0012, slice 1). |
-| `test_flammable_catalog.py` | Tests for flammable wood, plant, and fruit in the shipped catalog (mail 137). |
+| `test_flammable_catalog.py` | Tests for flammable wood, plant, and fruit in the shipped catalog. |
 | `test_health.py` | Tests for the health metrics and cycle detectors (ADR 0012, slice 6b). |
 | `test_import_layers.py` | Import-layer test for the matter package (ADR 0012, section 9). |
 | `test_render.py` | Tests for the matter viewer payload encoder (ADR 0012, layer 7). |
@@ -340,7 +340,7 @@ This file lists 192 files in 34 folders.
 | File | Summary |
 | :--- | :--- |
 | `_support_helpers.py` | Shared builders for the support pass test modules. |
-| `test_support_bitpacked.py` | Contract tests for the bit-packed support pass (brief 276, section 1.2). |
+| `test_support_bitpacked.py` | Contract tests for the bit-packed support pass. |
 | `test_support_bodies.py` | Tests for support-pass falling bodies and whole-world support behavior (ADR 0012, slice 9a). |
 | `test_support_spans.py` | Tests for support-pass spans and breaks (ADR 0012, slice 9a). |
 
@@ -348,8 +348,8 @@ This file lists 192 files in 34 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `test_step_speed.py` | Contract tests for the static rate schedule (brief 276, sections 1.1 and 3.1). |
-| `test_step_speed_gpu.py` | Slow GPU bar tests for the exact step-speed changes (brief 276, section 3.3). |
+| `test_step_speed.py` | Contract tests for the static rate schedule. |
+| `test_step_speed_gpu.py` | Slow GPU bar tests for the exact step-speed changes. |
 | `test_world_food_metric.py` | Tests for the unclipped food metric in `matter/world.py` (ADR 0013). |
 | `test_world_step.py` | Tests for the layer 6 world step and rollout (ADR 0012, slice 7). |
 
@@ -360,23 +360,23 @@ This file lists 192 files in 34 folders.
 | `test_code_size.py` | Contract tests for the one-job code-size checker and its allowlist rules. |
 | `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
 | `test_project_reference.py` | Contract tests for the generated CLI reference and package map documents. |
-| `test_reference_doc.py` | Tests for the generated matter reference document (mail 225, slice a). |
+| `test_reference_doc.py` | Tests for the generated matter reference document. |
 
 ## `tests/python/scenarios`
 
 | File | Summary |
 | :--- | :--- |
 | `test_building.py` | Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder. |
-| `test_ecosystem_golden.py` | Golden test for `build_ecosystem_cells` (R5, brief 412 §3, mail 413 item 1). |
+| `test_ecosystem_golden.py` | Golden test for `build_ecosystem_cells` (R5). |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
 | `test_scenarios.py` | Fast CPU tests for the seeded ecosystem generator and sweep parameters. |
 | `test_scenarios_evolve.py` | Tests for the scenarios package: population evolution on tiny pytrees. |
 | `test_scripted_tasks.py` | Tests for the Slice 8 task builders and evaluators. |
 | `test_stage2.py` | Tests for the ADR 0013 Stage 2 forage-under-change builders and rollout. |
 | `test_stage3.py` | Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers. |
-| `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013, brief 176). |
-| `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule (brief 221, slice 5). |
-| `test_step_up.py` | Tests for the Stage 4 step-up ledge task (brief 199, mail 201 amendment 1). |
+| `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013). |
+| `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule. |
+| `test_step_up.py` | Tests for the Stage 4 step-up ledge task. |
 
 ## `tests/python/scenarios/comm`
 
@@ -384,7 +384,7 @@ This file lists 192 files in 34 folders.
 | :--- | :--- |
 | `comm_helpers.py` | Shared catalog builders and constants for the communication-stage test modules. |
 | `test_comm_rollout.py` | Communication-stage rollout, seed-set, and scripted-agent tests. |
-| `test_comm_stage.py` | Contract tests for communication stage C1 (brief 216, mail 218 amendments). |
+| `test_comm_stage.py` | Contract tests for communication stage C1. |
 | `test_comm_world.py` | Communication-stage world tests for visibility asymmetry and glass digging. |
 
 ## `tests/python/viewer`
@@ -392,7 +392,7 @@ This file lists 192 files in 34 folders.
 | File | Summary |
 | :--- | :--- |
 | `test_matter_viewer.py` | Fast tests for the matter viewer adapter: static routes, demo terrain, control, and one tiny step. |
-| `test_sandbox_device.py` | Contract tests for viewer device auto-choose, JAX cache, and CLI flags (273 section 3.1). |
+| `test_sandbox_device.py` | Contract tests for viewer device auto-choose, JAX cache, and CLI flags. |
 | `test_viewer.py` | Viewer server HTTP route and control tests. |
 
 ## `tests/python/viewer/sandbox`
@@ -403,18 +403,18 @@ This file lists 192 files in 34 folders.
 | `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
 | `test_sandbox_live_fixes.py` | Contract tests for the PR 73 live-sandbox review fixes. |
 | `test_sandbox_perf.py` | Zero-recompile, bit-for-bit parity, and control-validation tests for the live sandbox. |
-| `test_sandbox_perf_bars.py` | Slow GPU/CPU step and HTTP latency bars for the live sandbox (brief 273 section 3.2). |
+| `test_sandbox_perf_bars.py` | Slow GPU/CPU step and HTTP latency bars for the live sandbox. |
 | `test_sandbox_perf_controls.py` | HTTP control-contract and edit/control latency tests for the live sandbox. |
-| `test_sandbox_perf_warmup.py` | Background-warmup contract tests for the live sandbox (brief 273 section 3.2). |
-| `test_sandbox_presets.py` | Contract tests for slice 2 sandbox presets (brief 230, sections 1.2 and 3). |
-| `test_sandbox_server.py` | Contract tests for the sandbox HTTP server, simulation, and CLI (brief 230, slice 3). |
+| `test_sandbox_perf_warmup.py` | Background-warmup contract tests for the live sandbox. |
+| `test_sandbox_presets.py` | Contract tests for slice 2 sandbox presets. |
+| `test_sandbox_server.py` | Contract tests for the sandbox HTTP server, simulation, and CLI. |
 | `test_sandbox_server_api.py` | Contract tests for the sandbox HTTP physics roundtrip, scene reload, and state publishing. |
 
 ## `tests/python/web`
 
 | File | Summary |
 | :--- | :--- |
-| `test_matter_viewer_web.py` | Static checks for the matter viewer frontend (brief 126). |
+| `test_matter_viewer_web.py` | Static checks for the matter viewer frontend. |
 | `test_sandbox_live_web.py` | Static markup, line-cap, and safety-token contract checks for the live sandbox playbar. |
 | `test_sandbox_live_web_fixes.py` | Line-cap checks for the PR 73 live-sandbox web modules. |
-| `test_sandbox_web.py` | Static contract checks for the 3D physics sandbox frontend (brief 230 slice 4). |
+| `test_sandbox_web.py` | Static contract checks for the 3D physics sandbox frontend. |

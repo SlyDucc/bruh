@@ -1,4 +1,4 @@
-"""Contract tests for the stage-script checkpoint/verdict rule (brief 221, slice 5).
+"""Contract tests for the stage-script checkpoint/verdict rule.
 
 Each of the five stage evolution scripts must expose two pure helpers:
 

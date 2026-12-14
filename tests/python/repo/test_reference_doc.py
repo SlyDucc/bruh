@@ -1,4 +1,4 @@
-"""Tests for the generated matter reference document (mail 225, slice a)."""
+"""Tests for the generated matter reference document."""
 
 import importlib.util
 from pathlib import Path

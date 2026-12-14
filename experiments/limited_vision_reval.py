@@ -1,10 +1,10 @@
-"""Zero-shot re-evaluation of Stage 1-3 genomes under limited vision (brief 194).
+"""Zero-shot re-evaluation of Stage 1-3 genomes under limited vision.
 
 Loads each stage script's evaluator and held-out schedule construction,
 then evaluates the saved best genome (plastic and `learning_off`
 knockout) plus scripted/random baselines on the original held-out
 seeds. A drop versus the ADR 0013 held-out numbers is expected under
-limited vision and is not a stop condition (mail 196 amendment 2).
+limited vision and is not a stop condition.
 
 Run with `PYTHONPATH=src python experiments/limited_vision_reval.py`.
 """

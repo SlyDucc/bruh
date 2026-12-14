@@ -76,7 +76,7 @@ def _make_sim(
 
 
 def _assert_status_contract(status: dict, *, device: str | None = None) -> None:
-    """Assert every telemetry field brief 273 section 1.2 adds to `status()`."""
+    """Assert every telemetry field added to `status()`."""
     expected = _expected_device() if device is None else device
     assert status.get("device") == expected, f"status device missing/wrong: {status.get('device')!r}"
     physics_ticks = status.get("physics_ticks")
@@ -97,7 +97,7 @@ def _assert_status_contract(status: dict, *, device: str | None = None) -> None:
 
 def _compile_count(sim) -> int:
     status = sim.status()
-    assert "compile_count" in status, "status() missing compile_count (brief 273 section 1.2)"
+    assert "compile_count" in status, "status() missing compile_count"
     return int(status["compile_count"])
 
 

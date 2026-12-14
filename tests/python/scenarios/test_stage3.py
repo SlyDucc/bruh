@@ -144,7 +144,7 @@ def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
     test_rollout_noop_agent_all_flags_false. One jitted 1-step
     rollout on a shared tiny grid checks the production flag wiring
     on a dug world and an intact second batch entry; the eager
-    12-grid rollout cost 528 compiles. Mail 386 round-3 row:
+    12-grid rollout cost 528 compiles. That version took
     9.5 s / 3 compiles (warm 2.7 s); one step latches both flags
     because the rock layers trap the clay and water in place, and
     the three direct `stage3_flags` checks below run under one jit
@@ -200,13 +200,13 @@ def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
     Restored trimmed from the deleted all-sides noop rollout: a
     single side-0 world on the real layout at the builder-minimum
     height (12 by 6 by 12), two steps, every rollout flag still
-    false. Mail 386 round-3 row: 10.0 s / 3 compiles (warm 3.1 s,
-    0.6 s compile) at 12 by 8 by 12 over six steps, so the time is
+    false. The six-step version at 12 by 8 by 12 took 10.0 s /
+    3 compiles (warm 3.1 s, 0.6 s compile), so the time is
     execution per step on the large grid; the flags latch per step,
     so two steps on the intact layout keep the same false asserts
     and also run the `prev_ed`/`prev_sp`/`prev_pl`/`prev_inv`
     carry updates into the second step (a one-step serving never
-    consumed them, mail 389 item 2). The six-step 12 by 8 by 12
+    consumed them). The six-step 12 by 8 by 12
     serving stays slow below.
 
     Round-6 B (noop EXEC 79%, 3.15 s warm): no further shrink is
@@ -243,7 +243,7 @@ def test_rollout_noop_agent_all_flags_false_slow(chem: Chemistry) -> None:
 
     Fast sibling: `test_rollout_noop_agent_all_flags_false` above
     (two steps at the builder-minimum height, same layout and
-    false asserts; mail 386 round-3 row 10.0 s execution-bound).
+    false asserts; the six-step version took 10.0 s, execution-bound).
     """
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
     brain = _NoopBrain()
@@ -289,7 +289,7 @@ def test_stage_common_helpers() -> None:
 
     The warm-start slot-0 exactness check that used to live here was
     a duplicate of `test_stage2.py::test_init_population_from_genome_keeps_slot_zero_exact`
-    (brief 372 section 4) and is dropped; tiny jitted brain below.
+    and is dropped; tiny jitted brain below.
     """
     brain_cfg = matter_brain_config(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=4, GROW_HORMONES=0)
     brain = GrowingBrain(brain_cfg)

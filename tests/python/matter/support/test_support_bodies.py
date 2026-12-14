@@ -49,7 +49,7 @@ def _centroid_y(cells: Cells, chem: Chemistry, name: str) -> float:
 
 def test_wide_slab_falls_as_rigid_sequence(chem: Chemistry, canonical_pass_jits) -> None:
     """A floating rock slab wider than span falls intact, 1 cell per support tick.
-    Contract (brief 243, mail 245): an unsupported fall-default solid
+    Contract: an unsupported fall-default solid
     (rock, span 2, no break_into) drops straight down as a connected
     shape on every run, keeps every cell, and stops on the floor
     shell. Descent is pinned per support_pass run, not per tick.
@@ -72,7 +72,7 @@ def test_pc_off_rotation_does_not_block_fall(chem: Chemistry) -> None:
     """A PC-off body beside a falling slab never changes the descent.
 
     The body runs a `pc_off` GrowingBrain genome rotated through all four facings; `support_pass` never reads
-    bodies, so the slab descends exactly 1 cell per tick for every facing. Pass rates disabled (slow, mail 344).
+    bodies, so the slab descends exactly 1 cell per tick for every facing. Pass rates disabled (slow).
     Fast siblings: test_wide_slab_falls_as_rigid_sequence, test_step_world_lone_rock_lands_and_nudges.
     """
     placements = {(x, y, 5): "rock" for x in range(3, 9) for y in (6, 7)}
@@ -152,7 +152,7 @@ def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry, canonical_run_
     Two sand cells sit on a rock ledge (`y=1, 2`, `x=2..5`) with
     rock on top at `(5, 5, 5)`. Powder grounds it until the move
     pass slides the sand off; then support drops it one cell after
-    the sand. After 8 ticks (mail 369) it rests at `(5, 3, 5)`.
+    the sand. After 8 ticks it rests at `(5, 3, 5)`.
     """
     placements = {(x, y, 5): "rock" for x in range(2, 6) for y in (1, 2)}
     placements[(5, 3, 5)] = "sand"
@@ -161,7 +161,7 @@ def test_rock_on_sand_pile_sinks_when_sand_flows(chem: Chemistry, canonical_run_
     cells = _cells(chem, placements, size=(8, 8, 8))
     assert _mat(cells, chem, (5, 5, 5)) == "rock"
     rolled = cells
-    for tick in range(8):  # canonical all-pass ticks; same keys as run_ticks (round 3 S1)
+    for tick in range(8):  # canonical all-pass ticks; same keys as run_ticks
         rolled = canonical_run_tick(rolled, jax.random.PRNGKey(7), tick)
     assert _mat(rolled, chem, (5, 3, 5)) == "rock"
     assert _mat(rolled, chem, (5, 4, 5)) == "air" and _mat(rolled, chem, (5, 5, 5)) == "air"
@@ -252,7 +252,7 @@ def test_support_fall_conserves_material_and_payload_multisets_and_matches_jit(
 def test_step_world_lone_rock_lands_and_nudges(chem: Chemistry, canonical_logit_brain, canonical_step_logit) -> None:
     """One canonical logit `step_world` on the 8-cube: physics drops the rock, then burial nudges the body up unharmed.
 
-    Round 3 S1 (mail 383): zero logits are a noop, so positions stay deterministic
+    Zero logits are a noop, so positions stay deterministic
     (a GrowingBrain step could move them); second idle body pins the 2-agent shape.
     """
     genomes = jnp.zeros((2, 13), jnp.float32)
@@ -276,13 +276,13 @@ def test_step_world_lone_rock_lands_and_nudges(chem: Chemistry, canonical_logit_
 def test_falling_rock_landing_on_body_nudges_or_crushes(chem, canonical_logit_brain, canonical_step_logit) -> None:
     """Via `step_world`: a lone landed rock nudges up; a cube crushes.
 
-    Round 3 S1 (brief 372 section 3C): canonical logit step on the
+    Canonical logit step on the
     8-cube replaces the slow eager step. `step_world` runs
     `resolve_burial` after physics: the lone rock leaves air above,
     so the body nudges to `y=2` unharmed; the 2x2x2 cube fills that
     cell too, so the body stays trapped and takes crush_damage.
     Pass rates on: support rate 1 runs every tick, so solids drop one cell
-    per step. The cube spans x,z in (4, 5) (mail 383), clear of the x=7/z=7
+    per step. The cube spans x,z in (4, 5), clear of the x=7/z=7
     shell: it lands on step 2 and crushes on steps 2 and 3.
     """
     from evolutionary_neural_networks.matter.agents.bodies import BodyConfig

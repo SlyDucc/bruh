@@ -1,6 +1,6 @@
 """Line-cap checks for the PR 73 live-sandbox web modules.
 
-The node contract tests that lived here were deleted in T0 (mails 344 and 346): they always skip on machines
+The node contract tests that lived here were deleted: they always skip on machines
 without node and gave no protection here. The non-node line-cap test below remains.
 """
 

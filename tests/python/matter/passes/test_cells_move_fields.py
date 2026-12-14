@@ -155,7 +155,7 @@ def test_deferred_perm_conserves_distinct_fields(chem: Chemistry, canonical_pass
 
     The corner helpers round-trip at traced block offsets first.
     Eight canonical move ticks (keys folded as `run_tick` folds
-    them) then keep every field multiset exact (round 3 S1).
+    them) then keep every field multiset exact.
     """
     probe = jnp.asarray(np.arange(512, dtype=np.int32).reshape(8, 8, 8))
     for phase in (0, 7):
@@ -208,7 +208,7 @@ def _run_golden_ticks(chem: Chemistry, canonical_pass_jits, n_ticks: int) -> Non
 def test_move_pass_matches_perf3_golden(chem: Chemistry, canonical_pass_jits) -> None:
     """Packed-payload move matches the pinned snapshot for ticks 0..7 (every phase once).
 
-    Round 3 row: the full 16-tick golden took 1.3 s cold / 1.4 s warm
+    The full 16-tick golden took 1.3 s cold / 1.4 s warm
     with 0.0 s warm compile, so the cost is 16 pass executions, not
     compiles. Eight ticks still cover phases 0..7 (tick index is the
     phase) and keep every per-tick field assert. The remaining ticks
@@ -220,7 +220,7 @@ def test_move_pass_matches_perf3_golden(chem: Chemistry, canonical_pass_jits) ->
 
 @pytest.mark.slow
 def test_move_pass_matches_perf3_golden_full_slow(chem: Chemistry, canonical_pass_jits) -> None:
-    """The full 16-tick golden sweep, byte for byte as before (round 3: 1.3 s cold / 1.4 s warm).
+    """The full 16-tick golden sweep, byte for byte as before (1.3 s cold / 1.4 s warm).
 
     Fast sibling: test_move_pass_matches_perf3_golden (default, ticks 0..7).
     """
@@ -251,7 +251,7 @@ _WRAP_RUNNER: dict = {}
 
 
 def _wrap_runner(chem):
-    """Return the cached jitted vmapped move runner for this catalog (one compile, mail 369)."""
+    """Return the cached jitted vmapped move runner for this catalog."""
     fn = _WRAP_RUNNER.get(id(chem))
     if fn is None:
 
@@ -308,8 +308,8 @@ def _check_no_wrap(chem: Chemistry, y_lanes, x_lanes, water_z_lanes, steam_z_lan
 def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
     """No move crosses a wrap edge (0 <-> 7) on a shell-less 8-cube, at discriminating lanes only.
 
-    Round 3 row: 56.3 s cold / 60.8 s warm with 0.1 s warm compile,
-    i.e. pure execution of the 400-lane vmap at -O0. A wrap pair on
+    The full sweep took 56.3 s cold / 60.8 s warm with 0.1 s warm
+    compile, i.e. pure execution of the 400-lane vmap at -O0. A wrap pair on
     an axis exists only at phases whose offset bit for that axis is
     set (`block_valid_axes` gates the last block exactly then), so
     lanes at other phases cannot bite. Lane choice per edge:
@@ -347,7 +347,7 @@ def test_move_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
 
 @pytest.mark.slow
 def test_move_no_toroidal_wrap_without_shell_full_sweep(chem: Chemistry) -> None:
-    """The original 400-lane sweep: all phases 0..7 by seeds 0..49, same asserts (round 3: 56.3 s cold).
+    """The original 400-lane sweep: all phases 0..7 by seeds 0..49, same asserts (56.3 s cold).
 
     Fast sibling: test_move_no_toroidal_wrap_without_shell (default,
     discriminating lanes only; see its docstring for the selection).

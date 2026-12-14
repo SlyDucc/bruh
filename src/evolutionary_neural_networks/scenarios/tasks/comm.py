@@ -1,4 +1,4 @@
-"""Communication two-room task (ADR 0013 Stage C1, brief 216, mail 218). Scout sees fruit through
+"""Communication two-room task (ADR 0013 Stage C1). Scout sees fruit through
 glass; listener behind a baffle hears only the signal. Lives are several trials; carries persist.
 Layout rotates by `side` quarter turns. Material names live only here.
 """

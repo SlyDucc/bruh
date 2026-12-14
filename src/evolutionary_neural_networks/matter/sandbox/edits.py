@@ -1,6 +1,6 @@
 """Headless sandbox edits: the single pure edit gate over painted cells.
 
-Layer 7 module for brief 230 slice 1, as amended by mail 232. It
+Layer 7 module. It
 holds `apply_edit` with its per-op handlers for paint, erase, box,
 heat, charge, and batch, sharing one lazily copied host workspace
 per public edit. This file quotes no catalog material name;

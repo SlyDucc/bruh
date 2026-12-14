@@ -110,7 +110,7 @@ def _compile_seconds(fn, *args) -> tuple[float, float]:
 def test_compile_lowering_stays_flat(chem: Chemistry) -> None:
     """Lowering stays flat in the tick count for the scan and fori paths.
 
-    Brief 103 sets a full-compile bar of under 10 seconds. On this
+    The full-compile bar is under 10 seconds. On this
     CPU host the full 7-pass compile takes about 16 seconds. The
     measured totals are 15.8 seconds for the fori path, 16.5
     seconds for a scan with 2 ticks, and 17.2 seconds for a scan

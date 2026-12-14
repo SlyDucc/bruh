@@ -35,7 +35,7 @@ pytestmark = pytest.mark.xdist_group("passes")
 
 
 def _race_cells8(chem: Chemistry, target_name: str, target_y: int = 2):
-    """_race_cells placements on the canonical 8 cube (round 3 S1)."""
+    """_race_cells placements on the canonical 8 cube."""
     placements = {(2, 1, 3): "rock", (3, 1, 3): "rock", (4, 1, 3): "rock"}
     placements[(3, target_y, 3)] = target_name
     if target_y == 3:
@@ -46,7 +46,7 @@ def _race_cells8(chem: Chemistry, target_name: str, target_y: int = 2):
 def test_race_same_move_target(chem: Chemistry, canonical_pass_jits) -> None:
     """Two bodies moving into one cell: exactly one enters, fairly.
 
-    Round-4 E (mail 386 item 6): the seed-invariant cells, bodies,
+    The seed-invariant cells, bodies,
     and logits build once outside the loop; only the key varies.
     Jitted calls never mutate their inputs, so all 10 seeds and
     asserts stay identical.
@@ -67,14 +67,14 @@ def test_race_same_move_target(chem: Chemistry, canonical_pass_jits) -> None:
 def test_race_same_fruit_pickup_and_eat(chem: Chemistry, canonical_pass_jits) -> None:
     """Two bodies taking one fruit: exactly one wins, nothing duplicates.
 
-    Round-4 E: both scenes and logit sets build once outside the
-    seed loop (mail 386 item 6); all 10 seeds stay (mail 372).
+    Both scenes and logit sets build once outside the seed loop;
+    all 10 seeds stay.
     """
     cells = _race_cells8(chem, "fruit", target_y=3)
     bodies = _bodies([(2, 3, 3), (4, 3, 3)], facing=[0, 2])
     pickup_logits = _logits([{}] * 2, [PICK_UP] * 2)
     eat_logits = _logits([{}] * 2, [EAT] * 2)
-    for seed in range(10):  # mail 372 item 13: restore all 10 seeds
+    for seed in range(10):  # all 10 seeds run
         cells_out, bodies_out, _ = _run(
             cells,
             bodies,
@@ -131,9 +131,9 @@ def test_actions_compile_time(chem: Chemistry) -> None:
 def test_inventory_lifo_pickup_place_eat(chem: Chemistry) -> None:
     """Three slots: pickup fills lowest empty; place and eat take the top filled.
 
-    Round-4 E (row 1.4 s / 9 compiles): the grid shrinks 8 cubed to
-    6 cubed (every placement still fits, facing unchanged), which
-    cuts the eager `_cells` setup and the `_run_cfg` graph size.
+    The grid shrinks 8 cubed to 6 cubed (every placement still
+    fits, facing unchanged), which cuts the eager `_cells` setup
+    and the `_run_cfg` graph size (1.4 s / 9 compiles).
     The one compile left is the cached inv-3 jit, built once.
     """
     cfg = BodyConfig(inventory_size=3)
@@ -157,8 +157,8 @@ def test_inventory_lifo_pickup_place_eat(chem: Chemistry) -> None:
 def test_allow_place_false_blocks_placement(chem: Chemistry) -> None:
     """With allow_place off, place is a no-op and the item stays carried.
 
-    Round-4 E: the carried sand is built in numpy and transferred
-    once each, instead of two eager `.at.set` scatters (item 6).
+    The carried sand is built in numpy and transferred once each,
+    instead of two eager `.at.set` scatters.
     """
     cfg = BodyConfig(allow_place=False)
     cells = _cells(chem, {(2, 1, 3): "rock"})
@@ -191,7 +191,7 @@ def _perf3_scene(chem):
     inv_has = np.zeros((count, 4), bool)
     inv_mat[5, 3] = names.index("brick")
     inv_has[5, 3] = True
-    # Round-4 E: scalar fields are built in numpy and transferred
+    # Scalar fields are built in numpy and transferred
     # once each, instead of eager `jnp.full`/`ones`/`zeros` kernels.
     bodies = Bodies(
         pos=jnp.asarray(np.array(pos, dtype=np.int32)),
@@ -254,12 +254,12 @@ def _assert_perf3_step(cells, bodies, expected, t, golden) -> None:
 def test_apply_actions_matches_perf3_golden_and_conflict_order(chem: Chemistry) -> None:
     """Collapsed scatters match the git-pinned snapshot, conflict winner included.
 
-    The 16 by 10 by 16 scene and golden stay pinned (round 3 S1:
-    non-canonical grid and inventory, so a local jit compiles once
-    instead of the canonical apply-actions jit).
+    The 16 by 10 by 16 scene and golden stay pinned (non-canonical
+    grid and inventory, so a local jit compiles once instead of
+    the canonical apply-actions jit).
 
-    Round-4 E (row 3.2 s / 38 compiles): the pinned scene and golden
-    shapes cannot shrink, so this goes slow with its full 3-step
+    The pinned scene and golden shapes cannot shrink (3.2 s /
+    38 compiles), so this goes slow with its full 3-step
     bit-exact asserts intact. Fast siblings:
     `test_race_same_move_target` and
     `test_race_same_fruit_pickup_and_eat` (default) cover conflict

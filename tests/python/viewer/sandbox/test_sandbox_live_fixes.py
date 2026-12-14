@@ -117,9 +117,9 @@ def sim_warmed(canonical_sandbox_sim):
 def test_bodies_match_control_when_edit_yields_mid_physics(sim_warmed) -> None:
     """An edit forcing a mid-physics yield must not lose the step's agent actions.
 
-    Shrunk per mail 344: the smallest grid that still yields (8 cubed,
-    centre spawn) with the fewest physics ticks that can yield (2),
-    and one sim reused for the control run. Per mail 369 the warmed
+    Uses the smallest grid that still yields (8 cubed, centre
+    spawn) with the fewest physics ticks that can yield (2), and
+    one sim reused for the control run. The warmed
     module fixture pays the compiles in setup; the grid, spawn, tick
     count, and bit-equality asserts are unchanged. Round3-over1s row:
     6.5 s cold, 41 compiles, 1.9 s warm — under the 3 s default cap once

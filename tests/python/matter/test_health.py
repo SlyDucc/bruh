@@ -4,7 +4,7 @@ Tests 1, 3, and 4 run eagerly on tiny 6 by 6 by 6 grids and stay fast.
 Test 2 carries the `slow` marker because the first move pass on a
 6 by 6 by 6 grid takes about 4 seconds to compile on this CPU host.
 Test 5 jits each vmapped `measure_health` and `measure_recovery`
-body once over two shared scenes (mail 369). Slow tests run only with
+body once over two shared scenes. Slow tests run only with
 `--runslow`. Tests may name materials to look ids up. The module under
 test names none: every mask comes from catalog fields alone.
 """
@@ -46,10 +46,10 @@ _BASE_CELLS: dict = {}
 
 
 def _base_cells(chem: Chemistry, size: int) -> Cells:
-    """Return the cached bare world of one cube size (round-4 E).
+    """Return the cached bare world of one cube size.
 
     `initial_cells` runs eager jnp ops per call; the detectors build
-    many worlds per run (mail 386 item 6 storm). Callers copy the
+    many worlds per run. Callers copy the
     fields into numpy before placing, so the cached leaves stay clean.
     """
     key = (id(chem), size)
@@ -97,7 +97,7 @@ _MASKS: dict = {}
 
 
 def _masks(chem: Chemistry):
-    """Return the health masks for `chem`, built once (mail 386 item 6)."""
+    """Return the health masks for `chem`, built once."""
     masks = _MASKS.get(id(chem))
     if masks is None:
         masks = build_health_masks(chem)
@@ -251,22 +251,22 @@ def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
 
     The experiments run `jit(vmap(measure_health/recovery))`, so
     this test jits each vmap body once over the two shared scenes:
-    the batched shapes pinned by mail 353 stay asserted verbatim
+    the batched shapes stay asserted verbatim
     (per-window (2, 2), counts (2, len(names)), edible_start
-    [1, 2]), but no eager `disable_jit` op storm runs (21.3 s and
-    584 compiles on main 5bebc5a, mail 369). The scan bodies unroll
+    [1, 2]), but no eager `disable_jit` op storm runs (21.3 s
+    and 584 compiles). The scan bodies unroll
     one tick, so tick counts do not multiply compiles.
 
-    Round-4 E (round3-over1s row 15.5 s / 7 compiles, 5.4 s warm):
-    the cost is rollout execution, not compiles. Window ticks drop
+    The cost is rollout execution, not compiles (15.5 s / 7
+    compiles, 5.4 s warm). Window ticks drop
     4 to 1, which keeps every asserted shape and the edible counts
     while cutting ticks per scene from eight to two. Scenes stay
     6 cubed: cell grid sizes must be even (cells.py), and every
     placement (sand (1, 3, 1) included) is interior on 6 cubed.
 
-    Round-6 B (health EXEC-led, 4.4 s warm): scenes shrink to
-    4 cubed, the smallest even cube `Config` allows. The interior
-    of a 4 cube is indices 1 to 2 per axis, so placements remap
+    Scenes shrink to 4 cubed (4.4 s warm), the smallest even cube
+    `Config` allows. The interior of a 4 cube is indices 1 to 2
+    per axis, so placements remap
     inside it: water (3, 2, 2) to (1, 2, 2) (x = 3 is shell),
     fruit (3, 3, 3) to (2, 1, 1), sand (1, 3, 1) to (1, 2, 1)
     (y = 3 is shell). Every coordinate stays interior and

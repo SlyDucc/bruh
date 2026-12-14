@@ -1,4 +1,4 @@
-"""Background-warmup contract tests for the live sandbox (brief 273 section 3.2)."""
+"""Background-warmup contract tests for the live sandbox."""
 
 import time
 
@@ -55,15 +55,15 @@ def _exercise_background_warmup(chem=None) -> float:
 
 
 def test_background_warmup_nonblocking_and_zero_extra_compiles(chem) -> None:
-    """warmup=True compiles in the background without mutating or blocking edits (273 3.2)."""
+    """warmup=True compiles in the background without mutating or blocking edits."""
     fields = SandboxSimConfig.__dataclass_fields__
-    assert "warmup" in fields, "SandboxSimConfig missing warmup field (brief 273 section 1.2)"
+    assert "warmup" in fields, "SandboxSimConfig missing warmup field"
     edit_ms = _exercise_background_warmup(chem=chem)
-    assert edit_ms >= 0.0  # the <50 ms bar lives in the slow twin below (mail 291)
+    assert edit_ms >= 0.0  # the <50 ms bar lives in the slow twin below
 
 
 @pytest.mark.slow
 def test_background_warmup_nonblocking_and_zero_extra_compiles_slow_bars(chem) -> None:
-    """Slow twin (mail 291): the edit-during-warmup < 50 ms wall-clock bar."""
+    """Slow twin: the edit-during-warmup < 50 ms wall-clock bar."""
     edit_ms = _exercise_background_warmup(chem=chem)
     assert edit_ms < 50.0, f"edit during warmup took {edit_ms:.1f} ms >= 50 ms"

@@ -22,7 +22,7 @@ from evolutionary_neural_networks.matter.step import run_ticks
 pytestmark = pytest.mark.xdist_group("passes")
 
 KEY_FIRE = 13
-# Single-draw react (brief 221 slice 4): key 4's first draw exceeds p and
+# Single-draw react: key 4's first draw exceeds p and
 # only fired via the removed second draw. Key 13's first draw is below p
 # in both orientations (probed against react_pass).
 KEY_LISTED_OIL = 13
@@ -228,13 +228,13 @@ def _assert_vmap_matches_canonical(
 ) -> None:
     """Assert vmapped react matches the canonical jit per phase, bit for bit.
 
-    Mail 353/c552a0b: react must work on a traced phase (the pairing
-    axis switch), covered here beside the canonical jitted loop on
-    the canonical 8-cube; phases, keys, asserts unchanged (round 3
-    S1). Mail 386 item 6 (2.4 s/139 compiles): the eager vmap storms,
-    so the default jits the vmap; the slow sibling keeps the eager
-    vmap over 0..7. Mail 389: the jitted vmap covers all 8 phases
-    0..7, z offset bit included; the extra lanes are cheap.
+    React must work on a traced phase (the pairing axis switch),
+    covered here beside the canonical jitted loop on the canonical
+    8-cube; phases, keys, and asserts are unchanged. The eager vmap
+    storms (2.4 s/139 compiles), so the default jits the vmap; the
+    slow sibling keeps the eager vmap over 0..7. The jitted vmap
+    covers all 8 phases 0..7, z offset bit included; the extra
+    lanes are cheap.
     """
     cells = _cells_with(
         chem,
@@ -254,13 +254,13 @@ def _assert_vmap_matches_canonical(
 
 
 def test_vmap_matches_eager_traced_phases(chem: Chemistry, canonical_pass_jits) -> None:
-    """Vmapped react over phases 0..7 matches canonical jit (c552a0b). Fast sibling of slow eager all-phases test."""
+    """Vmapped react over phases 0..7 matches canonical jit. Fast sibling of slow eager all-phases test."""
     _assert_vmap_matches_canonical(chem, canonical_pass_jits, tuple(range(8)), jit_vmap=True)
 
 
 @pytest.mark.slow
 def test_vmap_matches_eager_all_phases(chem: Chemistry, canonical_pass_jits) -> None:
-    """Vmapped react matches canonical jit at phases 0..7 via eager vmap (c552a0b). Slow sibling of fast traced test."""
+    """Vmapped react matches canonical jit at phases 0..7 via eager vmap. Slow sibling of fast traced test."""
     _assert_vmap_matches_canonical(chem, canonical_pass_jits, tuple(range(8)), jit_vmap=False)
 
 
@@ -313,7 +313,7 @@ def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
     a biased draw still fails. Same keys, same single draw, and a
     mirrored slot with the same chance and limits make both fired
     indicators identical, so the difference assert is exact. Jitted
-    on the canonical 8-cube (round 3 S1; mail 386 item 3, 40.1 s).
+    on the canonical 8-cube (40.1 s).
     """
     fire_id = _name_id(chem, "fire")
     oil_id = _name_id(chem, "oil")
@@ -334,7 +334,7 @@ def test_react_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
     """Fire and water never react across a wrap edge on a shell-less 8-cube.
 
     Fire at the high face, water at the low face: no seed or phase
-    may turn either to steam. Jitted 400-lane batch (round 3 S1).
+    may turn either to steam. Jitted 400-lane batch.
     """
     steam_id = _name_id(chem, "steam")
     cases = (
@@ -342,7 +342,7 @@ def test_react_no_toroidal_wrap_without_shell(chem: Chemistry) -> None:
         ((1, 7, 1), (1, 0, 1)),
         ((1, 1, 7), (1, 1, 0)),
     )
-    # Vectorised per mail 353: one 400-lane batch axis instead of 1,200 eager calls.
+    # Vectorised: one 400-lane batch axis instead of 1,200 eager calls.
     keys = jnp.tile(jnp.stack([jax.random.PRNGKey(seed) for seed in range(50)]), (8, 1))
     phases = jnp.repeat(jnp.arange(8, dtype=jnp.int32), 50)
     run = jax.jit(jax.vmap(lambda c, k, p: react_pass(c, chem, k, p), in_axes=(0, 0, 0)))
@@ -364,7 +364,7 @@ def test_rate_two_react_pairs_odd_and_even_x_boundaries(chem: Chemistry) -> None
     runs alone at rate 2 so move and heat cannot displace the pairs,
     but run_tick must still advance its phase every tick so odd
     boundaries get their x-pairing phase. Neither may starve: before
-    the fix the odd count was zero. Jitted scan once (mail 369).
+    the fix the odd count was zero. Jitted scan once.
     """
     cells = initial_cells(Config(8, 8, 8), chem)
     material = np.array(cells.material)

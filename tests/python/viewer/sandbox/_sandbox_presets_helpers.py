@@ -27,8 +27,8 @@ _SHELL_MASKS: dict[tuple[int, int, int], np.ndarray] = {}
 def apply_once_jitted(brain, params, carry, obs):
     """Apply `brain` once under a single jit and return its action.
 
-    Mail 386 item 6: eager ``apply`` calls compile one kernel per op
-    (the two builder kinds cost 99 compiles in round 3); one jit per
+    Eager ``apply`` calls compile one kernel per op (the two builder
+    kinds cost 99 compiles); one jit per
     brain folds the whole apply into a single compile.
     """
     action, _carry = jax.jit(brain.apply)(params, carry, obs)
@@ -192,11 +192,10 @@ def check_powder_flow(chem, scene, stepped) -> None:
 def run_plant_guard(chem, grid, seed: int, max_agents: int, step_fn) -> None:
     """Assert rooted plants and attached fruit never fall from the ecosystem preset.
 
-    Amendment (mail 245, Gate 4 plant cycle guard): plant (span 0)
+    Plant (span 0)
     directly above soil and fruit directly above a plant are
     supported, so the solids-fall change must not move them while
-    rooted. Amended after slice-2 probing (brief 243 section
-    1.2/2.3): powder soil can slide out from under a plant column
+    rooted. Powder soil can slide out from under a plant column
     in the move pass, after which the column legitimately falls
     intact and re-grounds on the soil below. The guard therefore
     pins end-state rootedness of every plant column and the

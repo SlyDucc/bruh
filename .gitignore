@@ -17,9 +17,6 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Local agent configuration
-.claude/
-
 # Python bytecode, virtual environments, and tool caches
 __pycache__/
 *.py[cod]
@@ -38,9 +35,3 @@ htmlcov/
 # Viewer and benchmark output
 runs/
 
-# Mailbox between the two agents (see .mailbox/PROTOCOL.md)
-.mailbox/
-.review
-
-# Local agent worktrees
-.worktrees/

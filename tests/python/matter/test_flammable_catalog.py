@@ -1,13 +1,13 @@
-"""Tests for flammable wood, plant, and fruit in the shipped catalog (mail 137).
+"""Tests for flammable wood, plant, and fruit in the shipped catalog.
 
-The grid is the smallest one, 4 by 4 by 4. Round 3 S1 keeps this
-grid: the probed keys below draw at 4-cube flat indices. One burning fire cell sits
+The grid is the smallest one, 4 by 4 by 4, because the probed
+keys below draw at 4-cube flat indices. One burning fire cell sits
 next to one target cell in the interior. The fire cell starts with a
 burn count of 255, the largest value the uint8 burn field can hold.
 That setup value lets the fire source outlast the ignition window.
 The fire material burns for only 20 ticks in the catalog. Wood catches
 with a per-tick chance of about 0.164 at the sweep-adopted catalog
-rate of brief 150, so the mean wait is about 6 ticks.
+rate, so the mean wait is about 6 ticks.
 
 The seeds come from an offline probe. Seed 0, the first seed the probe
 tried, ignites the wood cell within 400 ticks under `run_ticks` with
@@ -78,8 +78,8 @@ def test_flammable_catalog_values(chem: Chemistry) -> None:
 def fire_step(chem: Chemistry):
     """Return `fire_pass` jitted once for the 4-cube scenes, warmed in setup.
 
-    Mail 369 round 2: the eager single step paid 55 first-touch
-    compiles; one jit compile replaces them.
+    The eager single step paid 55 first-touch compiles; one jit
+    compile replaces them.
     """
     step = jax.jit(lambda c, k: fire_pass(c, chem, k, 0))
     step(_cells(chem, "wood"), jax.random.PRNGKey(0))

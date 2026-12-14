@@ -104,41 +104,41 @@ Stage 4 therefore moves to a **step-up ledge building** task (`scenarios/step_up
 
 ### Stage 1: forage (`experiments/results/stage1-run1/`)
 
-- **Setup:** `300` generations, `64` agents (`8` per world), `400` steps on a `32 x 16 x 32` ecosystem world, `2,374.5` seconds on one RTX 5070 Ti Laptop GPU.
+- **Setup:** `300` generations, `64` agents (`8` per world), `400` steps on a `32 x 16 x 32` ecosystem world, `2,374.5` seconds on one local GPU.
 - **Held-out scores at generation `299`:** plastic `126.2`, `learning_off` knockout `13.4` (`9.4x` plastic gain), `RandomAgent` `27.5` (`4.59x` random).
 - **Network growth:** active hidden neurons grew from `0` to `9.3` mean (`11` max of `64`, `0%` near cap), and active synapses grew from `16` to `41` mean.
 - **Verdict:** PASS.
 
 ### Stage 1 re-evolution under limited vision (`experiments/results/stage1-limited-vision/`)
 
-- **Setup:** `300` generations, `64` agents (`8` per world), `400` steps on a `32 x 16 x 32` ecosystem world under limited vision. Runtime was `1245.5` seconds on one RTX 5070 Ti Laptop GPU.
+- **Setup:** `300` generations, `64` agents (`8` per world), `400` steps on a `32 x 16 x 32` ecosystem world under limited vision. Runtime was `1245.5` seconds on one local GPU.
 - **Held-out scores at generation `299`:** plastic `186.5`, `learning_off` knockout `6.4` (`29.1x` plastic gain), `RandomAgent` `39.4` (`4.74x` random). Best checkpoint plastic score was `314.0`.
 - **Verdict:** PASS. Re-evolution under limited vision clears the Stage 1 bar. Zero-shot re-evaluation had scored `133.0` for the old Stage 1 genome under limited vision.
 
 ### Stage 2: forage under change (`experiments/results/stage2-run1/`)
 
-- **Setup:** `150` generations warm-started from the Stage 1 best genome, `64` agents (`4` per world), `400` steps on a `20 x 10 x 20` balanced two-cue world. Per-seed polarity and mid-life valence shift stay unpredictable. Runtime was `558.5` seconds on one RTX 5070 Ti Laptop GPU.
+- **Setup:** `150` generations warm-started from the Stage 1 best genome, `64` agents (`4` per world), `400` steps on a `20 x 10 x 20` balanced two-cue world. Per-seed polarity and mid-life valence shift stay unpredictable. Runtime was `558.5` seconds on one local GPU.
 - **Held-out post-shift scores at generation `149`:** plastic `103.1`, `learning_off` knockout `11.3` (`9.2x` plastic gain), `RandomAgent` `18.8` (`5.5x` random), `FixedForager` `15.0`, `AdaptiveForager` `88.1`.
 - **Network growth:** active hidden neurons grew to `13.4` mean (`15` max of `64`, `0%` near cap), and active synapses grew to `44` mean.
 - **Verdict:** PASS.
 
 ### Stage 3: tool and terrain use (`experiments/results/stage3-run1/`)
 
-- **Setup:** `200` generations warm-started from the Stage 2 best genome, `64` solo agents, `500` steps on a `16 x 10 x 16` rotated depth-task world. Runtime was `834.9` seconds on one RTX 5070 Ti Laptop GPU.
+- **Setup:** `200` generations warm-started from the Stage 2 best genome, `64` solo agents, `500` steps on a `16 x 10 x 16` rotated depth-task world. Runtime was `834.9` seconds on one local GPU.
 - **Held-out scores at generation `199`:** plastic `247.5`, `learning_off` knockout `10.0` (`24.8x` plastic gain), `ReactiveForager` `35.0` and `WaitNearWater` `35.0` (`7.1x` each), `ChainAgent` `352.5`, verified chain `1.00`.
 - **Network growth:** active hidden neurons grew to `21.1` mean (`22` max of `64`, `0%` near cap), and active synapses grew to `54.8` mean.
 - **Verdict:** PASS.
 
 ### Stage 4: building (`experiments/results/stage4-run1/`)
 
-- **Setup:** `200` generations warm-started from the Stage 3 best genome, `64` solo agents, `500` steps on a `16 x 10 x 16` rotated dam world with inventory size `4`. Runtime was `2856.3` seconds on one RTX 5070 Ti Laptop GPU.
+- **Setup:** `200` generations warm-started from the Stage 3 best genome, `64` solo agents, `500` steps on a `16 x 10 x 16` rotated dam world with inventory size `4`. Runtime was `2856.3` seconds on one local GPU.
 - **Held-out scores at generation `199`:** plastic `32.5`, no-place ablation `32.5` (`1.00x` food and survival), `learning_off` knockout `5.0`, `DamBuilder` `57.5` with verified building `0.88`, `RandomAgent` `0.0`. Placed count and verified building stayed `0.00` in every generation.
 - **Network growth:** active hidden neurons grew to `30.0` mean (`31` max of `64`, `0%` near cap), and active synapses grew to `68.6` mean.
 - **Verdict:** FAIL. The evolved agents forage directly and never discover the pickup, place, and seal chain. The scripted `DamBuilder` passes the building gate on the same held-out seeds. The task is solvable, but this warm start did not find building in `200` generations.
 
 ### Stage 4 retry: width-1 curriculum (`experiments/results/stage4-run2/`)
 
-- **Setup:** `200` generations warm-started from the Stage 3 best genome. `64` solo agents, `500` steps on a `16 x 10 x 16` dam world with a one-cell breach, six bricks, and inventory size `4`. Runtime was `2762.8` seconds on one RTX 5070 Ti Laptop GPU.
+- **Setup:** `200` generations warm-started from the Stage 3 best genome. `64` solo agents, `500` steps on a `16 x 10 x 16` dam world with a one-cell breach, six bricks, and inventory size `4`. Runtime was `2762.8` seconds on one local GPU.
 - **Held-out scores at generation `199`:** plastic `52.5`, no-place ablation `52.5` (`1.00x`), `learning_off` knockout `5.0`, `DamBuilder` `40.0` with verified building `0.63`, `RandomAgent` `12.5`.
 - Placed count and verified building stayed `0.00` in every generation. The width-2 run did not start, per the stop rule.
 - **Diagnosis:** the best genome has wired `pick_up` and `place` outputs. It attempts pickups but never succeeds. Its inventory stays empty in the probe. The scripted `DamBuilder` also gains no food from placing on width-1 worlds, although sealed worlds keep more garden cells wet.
@@ -155,7 +155,7 @@ Stage 4 therefore moves to a **step-up ledge building** task (`scenarios/step_up
 
 ### Stage 4 step-up evolution, height 2 (`experiments/results/stage4-stepup-h2/`)
 
-- **Setup:** `200` generations, `64` solo agents, `300` steps on a `14 x 10 x 14` step-up world with ledge height `2` and `14` bricks. The population warm-started half from the Stage 1 limited-vision best genome and half fresh. Runtime was `771.5` seconds on one RTX 5070 Ti Laptop GPU.
+- **Setup:** `200` generations, `64` solo agents, `300` steps on a `14 x 10 x 14` step-up world with ledge height `2` and `14` bricks. The population warm-started half from the Stage 1 limited-vision best genome and half fresh. Runtime was `771.5` seconds on one local GPU.
 - **Held-out scores at generation `199`:** plastic `0.0`, no-place ablation `0.0`, `learning_off` knockout `0.0`, verified building `0.00` at every evaluation. The in-run `StepBuilder` baseline scored food `292.5` with verified `0.50` on the same seeds.
 - **Diagnosis:** the best genome never picks up a brick. Its inventory stays empty on all four probe seeds. Its highest body row stays at `y = 3`. Food stayed at zero because the plateau chain never starts.
 - **Network growth:** active hidden neurons fell to about `0.1` mean by generation `199`. Survival-only fitness rewarded staying alive without moving.
@@ -163,7 +163,7 @@ Stage 4 therefore moves to a **step-up ledge building** task (`scenarios/step_up
 
 ### Audit-fix re-evaluation (`experiments/results/audit-fix-reval.json`)
 
-The audit fix batch (brief 221) changed exact line of sight, the `learning_off` knockout, action target rules, and physics passes.
+The audit fix batch changed exact line of sight, the `learning_off` knockout, action target rules, and physics passes.
 Committed stage results therefore use old code.
 `experiments/audit_fix_reval.py` re-evaluates each saved best genome on the new code.
 It uses the same held-out seeds, evaluation keys, and step counts as each stage run.
@@ -179,7 +179,7 @@ The original summary files stay unchanged as historical records.
 
 Plastic scores drop on three stages, as expected.
 The new knockout freezes hormones and STDP as well as synaptic plasticity.
-Exploration noise stays in both arms, per the mail 223 amendment.
+Exploration noise stays in both arms.
 Plastic still beats the new knockout on every re-evaluated stage.
 
 One narrowing needs care.
@@ -193,7 +193,7 @@ GPU gates 1 to 4 pass on the new code (`matter_gates_audit_fix.json`).
 Gate 5 steady generation time improves slightly: `4.27` seconds against `4.57` seconds on pre-fix `main` on the same GPU.
 The relative slowdown bar of plus ten percent therefore holds with margin.
 
-### Communication stage (started, brief 216, mail 218)
+### Communication stage (started)
 
 After Stage 3, a communication stage tests whether agents can use a new vocal channel.
 A scout sees fruit through glass in one of two chambers.

@@ -4,7 +4,7 @@ Grids are 8 by 8 by 8 unless a test needs room to rotate. Interior
 coordinates run from 1 to 6 on the small grid. The facing test uses
 a 16 by 16 by 16 grid with one fruit per call, so every rotated
 patch stays inside the interior and a facing-blind encoder fails
-(mail 372 item 2; a symmetric four-sided scene passed blind).
+(a symmetric four-sided scene passed blind).
 """
 
 import time
@@ -25,7 +25,7 @@ pytestmark = pytest.mark.xdist_group("passes")
 
 @pytest.fixture(scope="module")
 def sense_inv3(chem: Chemistry):
-    """Return sense_all jitted with a 3-slot inventory config (non-canonical, round 3 S1)."""
+    """Return sense_all jitted with a 3-slot inventory config (non-canonical)."""
     return jax.jit(lambda c, b: sense_all(c, b, chem, BodyConfig(inventory_size=3)))
 
 
@@ -33,7 +33,7 @@ def sense_inv3(chem: Chemistry):
 def test_compile_time(chem: Chemistry) -> None:
     """Jit compile plus run on an 8 grid with 4 bodies stays under 3 seconds.
 
-    Compile-time guard in the slow tier (mail 344 section B).
+    Compile-time guard in the slow tier.
     Fast sibling: test_shapes_bounds_and_dead_zero (default senses).
     """
     cells = _cells(chem)
@@ -70,10 +70,10 @@ def test_facing_rotation_invariance(chem: Chemistry, canonical_pass_jits) -> Non
     """One object two cells ahead reads the same in every facing frame.
 
     One fruit per call, two cells ahead in the facing direction
-    only (mail 372 item 2): a facing-blind sense_all would put the
+    only: a facing-blind sense_all would put the
     fruit in different patch cells per facing and fail here.
-    Round 3 S1 keeps the 16-cube: on an 8-cube the 9-wide patch
-    would include the shell asymmetrically per facing.
+    The 16-cube is needed: on an 8-cube the 9-wide patch would
+    include the shell asymmetrically per facing.
     """
     forward = ((1, 0), (0, 1), (-1, 0), (0, -1))
     spatials = []
@@ -162,7 +162,7 @@ def test_scalar_fill_frac_and_top_slot_carried(chem: Chemistry, sense_inv3) -> N
 def test_slice_first_matches_reference(chem: Chemistry, canonical_pass_jits) -> None:
     """Slice-first sense_all matches the frozen grid reference within 1e-5."""
     rng = np.random.default_rng(1234)
-    grid = Config(8, 8, 8)  # mail 369 round 2: was 16x12x16; parity is self-consistent
+    grid = Config(8, 8, 8)  # was 16x12x16; parity is self-consistent
     cells = initial_cells(grid, chem)
     material = rng.integers(0, len(chem.names), size=cells.material.shape).astype(np.uint8)
     half = cells.odor.shape

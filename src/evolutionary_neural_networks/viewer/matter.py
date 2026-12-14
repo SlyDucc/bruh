@@ -25,7 +25,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-tps", type=float, default=10.0)
     p.add_argument("--start-paused", action="store_true", help="show the first state and wait for Resume")
     p.add_argument("--genome", type=pathlib.Path, default=None, help="replay one saved genome in every agent")
-    p.add_argument("--gpu", action="store_true", help="allow JAX to use a GPU (owner opt-in)")
+    p.add_argument("--gpu", action="store_true", help="allow JAX to use a GPU (opt-in)")
     p.add_argument("--cpu", action="store_true", help="force JAX onto the CPU")
     p.add_argument("--physics-ticks", type=int, default=4, help="physics ticks per sandbox step (1..16, if supported)")
     p.add_argument("--no-warmup", action="store_true", help="skip background sandbox warmup")

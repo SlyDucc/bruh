@@ -1,5 +1,5 @@
-"""Contract tests for the sandbox HTTP server, simulation, and CLI (brief 230, slice 3).
-Pinned shapes for the implementer (brief sections 1.3 and 3, slice 3):
+"""Contract tests for the sandbox HTTP server, simulation, and CLI.
+Pinned shapes:
 
 - ``viewer.sandbox.sim.SandboxSimulation`` boots a small CPU grid, serves through
   ``ViewerServer`` untouched, and exposes ``info()``, ``status()``, ``control(cmd)``,
@@ -32,7 +32,7 @@ import pytest
 from evolutionary_neural_networks.viewer import matter as matter_cli
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
-GRID = (6, 6, 6)  # smallest with soil floor (y<=2) + interior spawn (mail 369); shape pinned, started sims unshared
+GRID = (6, 6, 6)  # smallest with soil floor (y<=2) + interior spawn; shape pinned, started sims unshared
 PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
 CELL_KEYS = {
     "x",

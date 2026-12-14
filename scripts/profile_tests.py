@@ -3,8 +3,7 @@
 Run as a script, ``python scripts/profile_tests.py -- <pytest args>``, or load it as a
 pytest plugin with ``scripts/`` on PYTHONPATH and ``-p profile_tests``. Rows are written
 as JSON lines to $TESTPROF_OUT (default ``testprof.jsonl``) with the fields ``id``, ``s``,
-``compile_s``, ``compiles``, ``rss_mb``, ``rss_grow_mb``, and ``peak_mb``. This script
-carries the former mailbox profiler (``.mailbox/prof/testprof.py``) into the repository.
+``compile_s``, ``compiles``, ``rss_mb``, ``rss_grow_mb``, and ``peak_mb``.
 """
 
 import json

@@ -161,7 +161,7 @@ def test_pond_surface_reaches_25c_under_heat_ticks(chem) -> None:
 
     Heat-only ticks isolate the boundary warming. An offline probe
     on this grid reached a pond surface maximum of about 26.4 degrees
-    within 100 ticks (mail 154 correction 2 for brief 150). Marked
+    within 100 ticks. Marked
     slow because the jitted heat graph on a 16 cubed grid takes
     several seconds to compile on CPU.
     """

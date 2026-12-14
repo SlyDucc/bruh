@@ -1,4 +1,4 @@
-"""Runs a material sandbox world for the viewer (brief 230, slice 3).
+"""Runs a material sandbox world for the viewer.
 
 `SandboxSimulation` matches the `viewer/matter_sim.py` duck interface
 (`info()` / `status()` / `state(v)` / `history(since)` / `control(cmd)` /

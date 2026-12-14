@@ -1,4 +1,4 @@
-"""Step-up ledge building task family (ADR 0013 Stage 4 redesign, brief 199).
+"""Step-up ledge building task family (ADR 0013 Stage 4 redesign).
 
 A solo physics-only building task: fruit sits on top of an
 undiggable rock plateau two or three cells high. The plateau top

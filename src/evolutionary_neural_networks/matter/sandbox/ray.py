@@ -1,6 +1,6 @@
 """Headless sandbox ray picking: the exact 3D DDA voxel picker.
 
-Layer 7 module for brief 230 slice 1, as amended by mail 232. It
+Layer 7 module. It
 holds `ray_pick_voxel`, an Amanatides and Woo DDA walk with work
 plane and cut face targets, split into slab intersection, DDA
 initialisation, and single step stages.

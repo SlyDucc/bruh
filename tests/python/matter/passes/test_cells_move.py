@@ -137,14 +137,13 @@ def test_conservation_over_eight_ticks(chem: Chemistry, canonical_pass_jits, can
     The move pass alone runs for the counts, because the other
     default passes change materials by design (phase changes,
     reactions, fire). A second run with every default pass
-    restores the deleted determinism test's shell check (mail 353):
+    restores the deleted determinism test's shell check:
     after 2 ticks the bedrock shell is intact. Both runs use the
-    session canonical jits on a seeded random 8-cube (round 3 S1);
+    session canonical jits on a seeded random 8-cube;
     per-tick keys fold in exactly as `run_tick` folds them.
 
-    Round 3 row: 4.2 s cold / 2.1 s warm with 3 compiles (already
-    jit-once via the canonical session fixtures), so the cost is
-    execution. The count run keeps 8 ticks because tick index is
+    4.2 s cold / 2.1 s warm with 3 compiles (already jit-once via
+    the canonical session fixtures): the cost is execution. The count run keeps 8 ticks because tick index is
     the phase and conservation must hold at every phase. The shell
     run drops from 8 ticks to 2: the shell property is not
     phase-specific, and a pass that breaks the shell shows it in

@@ -28,8 +28,7 @@ Start the physics sandbox viewer in your browser:
 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --port 8091
 ```
 
-Port `8080` belongs to the owner's live viewer.
-Do not use port `8080` for local checks.
+Port `8080` is the viewer default port, so benchmarks and tests use port 0 or at least 8090 to avoid colliding with a running viewer.
 Use `--port 8091` or a higher free port instead.
 Add `--cpu` to force JAX onto the CPU.
 See [Getting started](docs/tutorials/getting-started.md) for a guided first run.
@@ -75,6 +74,3 @@ Start at the [documentation hub](docs/index.md).
 Read the [getting started tutorial](docs/tutorials/getting-started.md) for your first run.
 Architecture decisions are in the [ADR index](docs/adr/index.md).
 
-Agents work in a three-level team.
-`AGENTS.md` states the shared rules.
-The mailbox protocol at `.mailbox/PROTOCOL.md` states the agent roles and the message flow.

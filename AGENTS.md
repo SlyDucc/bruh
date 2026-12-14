@@ -21,6 +21,7 @@ Read `README.md` and `docs/adr/` for the design.
 - Start new documents from `docs/templates/`, and record decisions as ADRs in `docs/adr/`.
 - Add a dated entry to `docs/log.md` for each documentation change.
 - Lint: `vale README.md AGENTS.md docs`. Fix every error and warning.
+- Tracked files cite ADRs, pull requests, and docs pages. Do not cite private notes, local machine details, or personal workflow.
 
 ## Code style
 

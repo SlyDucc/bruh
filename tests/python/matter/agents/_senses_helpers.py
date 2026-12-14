@@ -271,7 +271,7 @@ _LOS_BASE: dict = {}
 # Origin (4, 6, 6) on a 12 cube: the long rays (6, -4, 0) and (5, 4, 4)
 # land at (10, 2, 6) and (9, 10, 10), interior air cells clear of the
 # bedrock shell, and every shorter sampled delta stays interior too
-# (mail 372 item 9: restore the 12 cube the long rays need).
+# (The 12 cube is needed for the long rays.)
 _LOS_ORIGIN = (4, 6, 6)
 _LOS_SIZE = 12
 

@@ -113,7 +113,7 @@ def test_draw_shift_schedule_deterministic_balanced_in_range() -> None:
 def test_rollout_flips_valence_at_traced_shift(chem: Chemistry) -> None:
     """Eating fruit pays 60 before the shift and 0 after it, reversed by polarity.
 
-    Mail 386 round-3 row: 8.9 s / 14 compiles (warm 2.2 s), execution
+    That version took 8.9 s / 14 compiles (warm 2.2 s), execution
     over 4 steps x 2 worlds plus eager setup ops on the concrete
     grid. Three steps are the minimum that still exercises both
     sides of the shift at step 2 (offsets 0-1 pre, offset 2 post;
@@ -165,10 +165,10 @@ def test_rollout_flips_valence_at_traced_shift(chem: Chemistry) -> None:
 def test_init_population_from_genome_keeps_slot_zero_exact() -> None:
     """Slot 0 copies the genome; mutated slots keep shapes and binary masks binary.
 
-    Shrunk per brief 372 section 4 to a tiny jitted brain
+    Uses a tiny jitted brain
     (`GROW_HIDDEN_MAX=4`, `GROW_INIT_CONNS=4`, `GROW_HORMONES=0`); the
     slot-0 exactness check lives here only (the duplicate in
-    `test_stage3.py` was dropped). Mail 386 round-3 row: 2.4 s /
+    `test_stage3.py` was dropped). That version took 2.4 s /
     18 compiles (warm 0.6 s); the observation is numpy-built and
     the per-leaf finite check below is numpy, so the only compile
     left is the one jitted init-plus-mutate graph.

@@ -123,9 +123,8 @@ _PASSABLE_JIT: dict = {}
 def _sense_jit(chem: Chemistry, cfg: BodyConfig):
     """Return a cached jitted `sense_all` for one (catalog, config) pair.
 
-    Shared by the default comm tests and the slow tier (brief 372
-    section 3B): one cached compile per shape instead of an eager
-    primitive storm.
+    Shared by the default comm tests and the slow tier: one cached
+    compile per shape instead of an eager primitive storm.
     """
     key = (id(chem), cfg)
     if key not in _SENSE_JIT:
@@ -160,7 +159,7 @@ _INIT_JIT: dict = {}
 def _init_world_jit(chem: Chemistry, wcfg: WorldConfig, brain):
     """Return a cached jitted `init_world` for one (catalog, config, brain type).
 
-    Mail 386 item 6 (round 3 storm rows): eager `init_world` compiles one
+    Eager `init_world` compiles one
     kernel per op on the concrete grid (the counter rollout setup and
     the comm pair worlds each paid several). With `cells` and
     `spawn_pos` given, `init_world` is pure under jit (see
@@ -182,7 +181,7 @@ def _comm_rollout_jit(chem_c, brain_listener, wcfg, steps_per_trial: int, trials
 
     One `make_comm_rollout` graph per (catalog, listener brain, world
     config, steps, trials, rng keys): reruns in a test reuse the same
-    compiled rollout instead of recompiling (mail 369 round 2).
+    compiled rollout instead of recompiling.
     """
     key = (id(chem_c), id(brain_listener), id(wcfg), steps_per_trial, trials, np.asarray(rng_keys).tobytes())
     if key not in _ROLLOUT_JIT:
@@ -244,8 +243,7 @@ def _counter_setup(chem_c, worlds: int):
 def _assert_rollout_outputs(out, worlds: int, steps_per_trial: int, trials: int) -> None:
     """Pin all 9 rollout outputs: shapes, dtypes, and value bounds.
 
-    Restored from the pre-shrink food-side test (mail 353): group
-    food sums the per-trial food, per-trial food is never negative,
+    Group food sums the per-trial food, per-trial food is never negative,
     the scout signal mean is finite, alive steps stay within the
     total step count, and a correct final choice implies some
     chamber was entered.

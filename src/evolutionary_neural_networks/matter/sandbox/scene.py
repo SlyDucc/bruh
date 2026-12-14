@@ -1,6 +1,6 @@
 """Headless sandbox scenes: the bit-exact `.npz` save and load pair.
 
-Layer 7 module for brief 230 slice 1, as amended by mail 232. It
+Layer 7 module. It
 holds the `Scene` state, empty bodies, tick stepping, and the pure
 numpy scene serialisation that remaps material ids by name on load.
 """

@@ -382,7 +382,7 @@ Healing runs only with zero harm and high energy.
 ## Planned audit fixes
 
 This guide describes `main` at commit `a6e1645` throughout.
-Brief 221 on branch `fix/audit-top10` changes six behaviors.
+The audit-fix batch changes six behaviors.
 The current code and the planned change differ as follows.
 
 Line of sight tables:
@@ -391,7 +391,7 @@ Line of sight tables:
 
 - The table holds `(729, 5)` entries from `_build_los_idx`.
 
-- Brief 221 builds exact segment tables per target cell.
+- The audit-fix batch builds exact segment tables per target cell.
 
 - Interior, edge, and vertex gates then decide visibility.
 
@@ -403,7 +403,7 @@ React draws and pass phases:
 
 - Every pass shares phase `tick % 8` on `main`.
 
-- Brief 221 draws once per reacting pair.
+- The audit-fix batch draws once per reacting pair.
 
 - Mirrored catalog slots cover the reverse direction.
 
@@ -415,7 +415,7 @@ Support distance:
 
 - Sideways steps relax through solids only.
 
-- Brief 221 relaxes exact cost-1 steps in three rounds.
+- The audit-fix batch relaxes exact cost-1 steps in three rounds.
 
 - Upward steps cost zero and side steps cost one.
 
@@ -427,9 +427,9 @@ Charge in actions:
 
 - Now push copies charge onward and leaves source charge.
 
-- Brief 221 clears target charge for those actions.
+- The audit-fix batch clears target charge for those actions.
 
-- Brief 221 moves charge with a pushed payload.
+- The audit-fix batch moves charge with a pushed payload.
 
 Block wrap guard:
 
@@ -437,7 +437,7 @@ Block wrap guard:
 
 - Move and react swaps can wrap at the last block row.
 
-- Brief 221 gates swaps by `block_valid_axes` masks.
+- The audit-fix batch gates swaps by `block_valid_axes` masks.
 
 - The final block row and column then never wrap.
 
@@ -447,6 +447,6 @@ Learning knockout:
 
 - Retina and prediction paths also turn off on `main`.
 
-- Brief 221 adds hormone terms and STDP to the knockout.
+- The audit-fix batch adds hormone terms and STDP to the knockout.
 
-- Exploratory activation noise stays live under brief 221.
+- Exploratory activation noise stays live under the audit-fix batch.

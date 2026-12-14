@@ -88,7 +88,7 @@ def _far_seed_scores(cells: jax.Array) -> jax.Array:
 
 
 def _place_scores(cells: jax.Array) -> jax.Array:
-    """Plant cells: air above powder, diagonally wetted only (brief 170 trace)."""
+    """Plant cells: air above powder, diagonally wetted only."""
     below_powder = (
         jnp.zeros((3, 3, 3), dtype=jnp.bool_).at[:, 1:, :].set(_powder_mask(cells).reshape(3, 3, 3)[:, :-1, :])
     )

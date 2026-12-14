@@ -241,7 +241,7 @@ def step_world(
 
 
 # Static schedule only for small super-steps: k=1 (S=8) traces 8 step copies
-# (30.2 s, 2.23 GB) against 7.4 s on the runtime-cond path (agy 372 section 7).
+# (30.2 s, 2.23 GB) against 7.4 s on the runtime-cond path.
 MAX_STATIC_SUPER_STEPS = 2
 
 

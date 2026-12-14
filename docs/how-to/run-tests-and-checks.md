@@ -52,7 +52,7 @@ Run only one heavy job at a time: a pytest run, a bench script, a parity check s
 Wrap each heavy command in `flock` with the shared lock file:
 
 ```bash
-flock /tmp/enn-tests.lock env JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py
+flock /tmp/evolutionary-neural-networks-tests.lock env JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py
 ```
 
 The command waits until the previous heavy job releases the lock.
@@ -68,7 +68,7 @@ The lint gates and the size check are light, so they do not need the lock.
 
    The warm target stays under 60 s with the compile cache kept.
    The cold target stays at about 4 min or less with an empty cache.
-   Peak memory stays at about 6 GB or less, under the 12 GB cap of the heavy runner.
+   Peak memory stays at about 6 GB or less.
 
    Only a test file that requests a `canonical_*` session fixture carries a group mark (`passes`, `world`, or `worldstep`).
    Each group runs on one worker, so each canonical fixture compiles on one worker only.
@@ -114,10 +114,8 @@ No GPU marker exists at this base.
 The suite chooses no tests by device.
 Each test uses the platform that JAX reports.
 Set `JAX_PLATFORMS=cpu` to force CPU tests.
-Add a claim line to `.mailbox/CLAIMS.md` before each GPU test run.
 Cap GPU memory with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.20` or less.
 
-Delete the claim line when the GPU run ends.
 Combine `--runslow` with a GPU run for slow GPU tests.
 
 ## Run the web tests
@@ -173,6 +171,5 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py 
 - **A JavaScript test skips:** Install Node and rerun the suite.
 - **Vale reports a warning:** Fix each warning in your files.
 - **The size checker flags a file:** Split the file or shorten the function.
-- **A GPU test run needs a claim:** Add one line to `.mailbox/CLAIMS.md` first.
 - **The `-n` flag stays unknown:** Install the dev extras to get `pytest-xdist`.
   A plain run with no `-n` flag needs no extra package.

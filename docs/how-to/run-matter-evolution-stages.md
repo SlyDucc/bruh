@@ -26,9 +26,7 @@ Read [How to use the physics sandbox](use-the-physics-sandbox.md) to inspect a w
 - Set up the venv as the `README.md` file shows.
 - Start each command from the repository root.
 - Keep `JAX_PLATFORMS=cpu` for smoke runs and tests.
-- Add one claim line to `.mailbox/CLAIMS.md` before each GPU job.
 - Cap GPU memory with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.20` or less.
-- Delete the claim line when the GPU job ends.
 
 ## Smoke-test a stage on the CPU
 
@@ -63,7 +61,6 @@ XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 .venv/bin/python experiments/evolve/stage1.p
 
 The GPU example sets only the memory cap.
 The script uses the default JAX platform.
-Add a claim line to `.mailbox/CLAIMS.md` before you start the GPU example.
 
 ## Stage progression
 

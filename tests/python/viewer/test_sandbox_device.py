@@ -1,4 +1,4 @@
-"""Contract tests for viewer device auto-select, JAX cache, and CLI flags (273 section 3.1).
+"""Contract tests for viewer device auto-select, JAX cache, and CLI flags.
 
 Stdlib-only by design: this module must not need jax imported to exercise
 `viewer.device`, so it also asserts that module imports neither jax nor numpy.

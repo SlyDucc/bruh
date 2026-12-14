@@ -27,7 +27,7 @@ stale_after: "2027-06-12"
 
 ## Context
 
-The owner keeps one standing rule for all code in `src/`, `tests/`, `scripts/`, and `experiments/`: every file does one job, and every function does one job.
+The project keeps one standing rule for all code in `src/`, `tests/`, `scripts/`, and `experiments/`: every file does one job, and every function does one job.
 Large files mix several jobs in one place.
 Large functions hide control flow and make review hard.
 Readers cannot tell the purpose of a file from its structure alone.

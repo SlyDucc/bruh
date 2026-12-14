@@ -153,7 +153,7 @@ def test_matter_without_retina_uses_raw_spatial_inputs() -> None:
 
 
 def test_matter_compile_fori_loop_under_3_seconds() -> None:
-    """Full-defaults compile-time guard (mail 344) in the default suite, under 3 s."""
+    """Full-defaults compile-time guard in the default suite, under 3 s."""
     brain = GrowingBrain(matter_brain_config())  # full defaults: hidden 64, hormones 4
     obs = _obs(3)
     carry = brain.initialize_carry(jax.random.PRNGKey(0), (124,))
@@ -177,7 +177,7 @@ def test_matter_compile_fori_loop_under_3_seconds() -> None:
 
 @pytest.mark.slow
 def test_matter_import_and_step_with_agent_brains_blocked() -> None:
-    """Matter mode imports and runs one step with `agent_brains` blocked (mail 117)."""
+    """Matter mode imports and runs one step with `agent_brains` blocked."""
     src = Path(__file__).resolve().parents[3] / "src"
     code = (
         "import sys\n"
@@ -239,7 +239,7 @@ def _reward_sensitive_genome(brain):
         if k in g_off:
             np.testing.assert_array_equal(np.asarray(g_off[k]), 0.0)
     np.testing.assert_array_equal(np.asarray(g_off["stdp_f"]), 0.0)
-    # Exploration noise is inherited untouched (mail 223 amendment 1).
+    # Exploration noise is inherited untouched.
     np.testing.assert_array_equal(np.asarray(g_off["log_noise"]), np.asarray(genome["log_noise"]))
     return g_off
 
@@ -269,7 +269,7 @@ def _run_learning_off_case(brain, g_off, reward_delta):
 
 
 def test_matter_learning_off_invariant_to_reward() -> None:
-    """learning_off through matter_brain_config()+BrainObs: same-key reward invariance (mail 223).
+    """learning_off through matter_brain_config()+BrainObs: same-key reward invariance.
 
     Hormones and STDP zero, log_noise inherited untouched, w/ret_w/conn_mask frozen at step 0.
     With the same per-step RNG key sequence, reward_delta must not change actions/state.

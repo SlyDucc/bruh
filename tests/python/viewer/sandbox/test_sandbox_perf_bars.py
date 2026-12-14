@@ -1,4 +1,4 @@
-"""Slow GPU/CPU step and HTTP latency bars for the live sandbox (brief 273 section 3.2)."""
+"""Slow GPU/CPU step and HTTP latency bars for the live sandbox."""
 
 import random
 import statistics
@@ -97,7 +97,7 @@ def _run_gpu_http_latency_bars(sim, rng) -> None:
 
 @pytest.mark.slow
 def test_gpu_step_and_control_bars_with_8_agents() -> None:
-    """GPU 32x16x32 bars from brief 273 section 3.2; skips unless JAX sees a GPU."""
+    """GPU 32x16x32 bars; skips unless JAX sees a GPU."""
     if jax.default_backend() != "gpu":
         pytest.skip(f"GPU bars need a gpu backend, got {jax.default_backend()!r}")
     rng = random.Random(505)
@@ -124,7 +124,7 @@ def test_gpu_step_and_control_bars_with_8_agents() -> None:
 
 @pytest.mark.slow
 def test_cpu_32x16x32_step_and_edit_latency_bars() -> None:
-    """CPU 32x16x32 bars from brief 273 section 3.2 with DEFAULT_PASS_RATES."""
+    """CPU 32x16x32 bars with DEFAULT_PASS_RATES."""
     sim = _make_sim(LARGE, preset=None, num_agents=0, physics_ticks=1)
     srv = None
     started = False

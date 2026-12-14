@@ -1,6 +1,6 @@
 """Headless sandbox inspection: cell reports, vision masks, action decode.
 
-Layer 7 module for brief 230 slice 1, as amended by mail 232. It
+Layer 7 module. It
 holds the cell inspector with its neighbor reaction listing, the
 agent vision mask helper, and the action logits decoder.
 """

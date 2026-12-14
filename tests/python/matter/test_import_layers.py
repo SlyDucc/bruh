@@ -138,7 +138,7 @@ def test_layer_one_modules_exist() -> None:
 
 
 def test_no_import_cycle_in_matter() -> None:
-    """The matter package import graph has no cycle (mail 110)."""
+    """The matter package import graph has no cycle."""
     modules = sorted(MATTER_DIR.rglob("*.py"))
     names = {dotted_name(path) for path in modules}
     graph: dict[str, set[str]] = {}

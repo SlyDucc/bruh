@@ -22,7 +22,7 @@ def support_jit(chem: Chemistry):
 
 
 def test_vertical_wood_pillar_holds(chem: Chemistry, canonical_pass_jits) -> None:
-    """A wood pillar at `(3, y, 3)` holds via the interior floor alone (canonical 8-cube, round 3 S1)."""
+    """A wood pillar at `(3, y, 3)` holds via the interior floor alone (canonical 8-cube)."""
     cells = _support(_cells(chem, _pillar(3, 3, "wood"), size=(8, 8, 8)), canonical_pass_jits["support"])
     for y in (1, 2, 3):
         assert _mat(cells, chem, (3, y, 3)) == "wood"
@@ -31,7 +31,7 @@ def test_vertical_wood_pillar_holds(chem: Chemistry, canonical_pass_jits) -> Non
 def test_wood_cantilever_holds_three_breaks_at_fourth(chem: Chemistry, support_jit) -> None:
     """Wood span 3: three cantilever cells hold, the fourth breaks to ash.
 
-    Round 3 S1 keeps the 12-wide grid (module jit): on an 8-cube
+    The 12-wide grid is kept (module jit): on an 8-cube
     the break cell would sit beside shell ground and hold.
     """
     placements = _pillar(3, 4, "wood")
@@ -46,7 +46,7 @@ def test_wood_cantilever_holds_three_breaks_at_fourth(chem: Chemistry, support_j
 def test_wood_roof_spans_six_and_breaks_at_seven(chem: Chemistry, support_jit) -> None:
     """A two-pillar wood roof holds a six-cell gap and breaks mid-gap at seven.
 
-    Round 3 S1 keeps the 12-wide grid (module jit): a seven-cell gap fits no canonical 8-cube interior.
+    The 12-wide grid is kept (module jit): a seven-cell gap fits no canonical 8-cube interior.
     """
     placements = {**_pillar(2, 9, "wood"), **_pillar(9, 9, "wood")}
     for x in range(3, 9):
@@ -70,7 +70,7 @@ def test_support_exact_alternating_staircase_and_downward_steps(chem: Chemistry,
     pillar top (2,3,4) reaches distance 3 and holds; one more step
     to (6,6,4) reaches 4 and breaks. The hook (3,6,4)->(4,6,4)->
     (4,5,4) reaches 3 and holds; (4,4,4) reaches 4 and breaks.
-    Round 3 S1 keeps the 12 by 10 by 12 grid (module jit): on an
+    The 12 by 10 by 12 grid is kept (module jit): on an
     8-cube the y=6 hook cells would gain a top-shell shortcut.
     """
     placements = _pillar(2, 4, "wood", top=3)
@@ -100,7 +100,7 @@ def test_support_exact_alternating_staircase_and_downward_steps(chem: Chemistry,
 def test_brick_cantilever_breaks_beyond_span_two_to_clay(chem: Chemistry, canonical_pass_jits) -> None:
     """Brick span 2 holds two cells; the third breaks into clay powder.
 
-    Canonical 8-cube (round 3 S1): pillar at x=2 keeps the x=5 break cell clear of shell ground.
+    Canonical 8-cube: pillar at x=2 keeps the x=5 break cell clear of shell ground.
     """
     placements = _pillar(2, 3, "brick")
     for x in (3, 4, 5):
@@ -124,7 +124,7 @@ def _wood_before_after(chem: Chemistry, seed: int, grid: Config, run):
 
 
 def test_ecosystem_wood_survives_support_pass(chem: Chemistry, support_jit) -> None:
-    """Seed 0 tiny grid: support breaks no wood (shrunk, mail 344; module jit, round 3 S1)."""
+    """Seed 0 tiny grid: support breaks no wood."""
     before, after, _cells = _wood_before_after(chem, 0, Config(12, 10, 12), support_jit)
     assert after == before
 
@@ -176,7 +176,7 @@ def test_rock_bridge_span2_holds_and_span3_middle_falls(chem: Chemistry, support
     Pillars at `x=2` and `x=7` carry bridge `x=3..6` at `y=3` (max
     distance 2, equal to rock span), so nothing moves. Pillars at
     `x=2` and `x=8` stretch it to `x=3..7`; the middle `x=5` drops,
-    `x=3, 4, 6, 7` stay. Round 3 S1 keeps the 12-wide grid (the
+    `x=3, 4, 6, 7` stay. The 12-wide grid is kept (the
     five-cell gap fits no off-shell 8-cube layout).
     """
     placements = {**_pillar(2, 5, "rock"), **_pillar(7, 5, "rock")}
@@ -201,7 +201,7 @@ def test_rock_bridge_span2_holds_and_span3_middle_falls(chem: Chemistry, support
 def test_building_and_stepup_placed_bricks_stay_supported(chem: Chemistry, support_jit) -> None:
     """Scenario bricks stay brick under `support_pass` through repeated runs,
     including bricks on the step-up apron and in the building breach. Builder
-    minimum grids (mail 369): step-up 12x10x12, building 14x8x14.
+    minimum grids: step-up 12x10x12, building 14x8x14.
     """
     from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
     from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells

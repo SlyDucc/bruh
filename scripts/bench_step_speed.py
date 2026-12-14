@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""In-loop before/after benchmark for the exact step-speed changes (brief 276).
+"""In-loop before/after benchmark for the exact step-speed changes.
 
 Reports, at Gate-5 size by default (64 worlds x 16 agents, 32x16x32,
 k=4 physics ticks), all timed inside one jit with a `fori_loop` over at
@@ -28,16 +28,15 @@ mutation, compilation, and host overhead, on this device.
 The reference paths pass traced schedules, so they keep the runtime
 `cond` behavior both before and after the static-schedule change; the
 new paths pass Python-int schedules, which take the static path when
-the super-step size S is at most 2 (`MAX_STATIC_SUPER_STEPS`, mail 410)
+the super-step size S is at most 2 (`MAX_STATIC_SUPER_STEPS`)
 and the runtime-cond path for larger S. Before the static-schedule
 change, the new paths took the old path. On a tree without the change,
 new and reference therefore measure the same implementation.
 
 `--help` works without JAX (imports are lazy). `--smoke` shrinks every
 size for a quick CPU check. No server is started; port 8080 is never
-touched. GPU runs should claim CLAIMS.md and cap
-XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20 (brief 277 amendment 3); this
-script does not do that bookkeeping itself.
+touched. For GPU runs, cap XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20;
+this script does not set that itself.
 """
 
 import argparse

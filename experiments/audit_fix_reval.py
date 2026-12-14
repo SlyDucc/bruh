@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Re-evaluate committed stage best genomes under the audit-fix code (mail 223 slice 6).
+"""Re-evaluate committed stage best genomes under the audit-fix code.
 
 Loads each stage's committed best_genome.npz and re-runs that stage's own
 held-out evaluation (same evaluator classes, seed bases, eval keys, and step

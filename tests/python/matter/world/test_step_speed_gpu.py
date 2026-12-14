@@ -1,4 +1,4 @@
-"""Slow GPU bar tests for the exact step-speed changes (brief 276, section 3.3).
+"""Slow GPU bar tests for the exact step-speed changes.
 
 These tests hold the in-loop GPU latency bars for `support_pass`, the
 4-tick physics step, and the full Gate-5 `run_steps` rollout. They run

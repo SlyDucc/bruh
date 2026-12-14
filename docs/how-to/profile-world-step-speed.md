@@ -43,7 +43,6 @@ Warmup pays the compile cost before timing starts.
 - Start each command from the repository root.
 - Set `PYTHONPATH=src` for each `scripts/` command.
 - Keep `JAX_PLATFORMS=cpu` for CPU timings.
-- Add a claim line to `.mailbox/CLAIMS.md` before each GPU timing.
 - Cap GPU memory with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.20` or less.
 
 ## Time sandbox steps
@@ -85,7 +84,7 @@ Use the breakdown to split stepping, editing, and control costs.
 The default port is 0 for an ephemeral port.
 
 Pass `--port` with 8090 or a higher value for a fixed port.
-Port 8080 stays reserved for the owner live viewer.
+Port 8080 is the viewer default port. Use port 0 or at least 8090 to avoid colliding with a running viewer.
 The bench rejects port 8080 at start.
 
 ```bash
@@ -130,7 +129,7 @@ Record each result and device in the project results log.
 
 ## Future bench scripts
 
-Two bench scripts join this workflow after briefs 276 and 284 merge.
+Two bench scripts join this workflow later.
 `scripts/bench_step_speed.py` adds exact step timing.
 `scripts/bench_exact_batch.py` adds batched-eval timing.
 Neither script exists at this base.
@@ -143,4 +142,3 @@ Use `scripts/bench_sandbox.py` and Gate 5 today.
 - **Steps per second jumps around:** Raise `--steps` for a larger sample.
 - **The bench rejects the port:** Port 8080 stays reserved always.
   Use port 0 or a port of 8090 or more.
-- **GPU timings need a claim:** Add one line to `.mailbox/CLAIMS.md` first.

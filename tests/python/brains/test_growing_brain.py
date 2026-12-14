@@ -64,7 +64,7 @@ def _make(n_out: int = 13, seed: int = 3, **overrides):
     key = jax.random.PRNGKey(seed)
     obs0 = _obs()
     # One jit for carry plus init: parameter creation compiles once per config
-    # shape instead of once per eager op inside `init` (mail 386 item 6).
+    # shape instead of once per eager op inside `init`.
     params = jax.jit(lambda k, o: brain.init(k, brain.initialize_carry(k, None), o))(key, obs0)
     params = params["params"] if "params" in params else params
     return cfg, brain, flax.core.unfreeze(params), obs0

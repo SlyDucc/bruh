@@ -246,7 +246,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         reporter.write_line(f"[duration-gate] non-slow test over {fail_secs():g}s: {nodeid}")
 
 
-# --- Canonical session fixtures (brief 372 section 3C): lazy, compiled on first use ---
+# --- Canonical session fixtures: lazy, compiled on first use ---
 
 CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 

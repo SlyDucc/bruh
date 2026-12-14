@@ -25,7 +25,7 @@ ADR 0002 gives each language its own folder under `src/`.
 The frontend had 2 folders: `dashboard/static/` (HTML, CSS, and 17 JavaScript modules) and `viewer/static/index.html`.
 The dashboard page shows the viewer page in a frame, so the 2 pages are 1 frontend.
 
-The human owner gave this rule: what uses what is more important than large top-level folders.
+The project rule is this: what uses what is more important than large top-level folders.
 A folder for each language puts code far from the code that uses it.
 
 ## Decision

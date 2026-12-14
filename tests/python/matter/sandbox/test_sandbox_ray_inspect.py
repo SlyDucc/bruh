@@ -253,7 +253,7 @@ def test_inspect_cell_neighbor_reactions_and_bounds(chem: Chemistry) -> None:
 
 def test_agent_vision_mask_occlusion_and_scalar(chem: Chemistry) -> None:
     """Vision mask shape, occlusion by a rock wall, and the 16-value scalar matching senses."""
-    size = 10  # mail 369: fewer cells; every asserted coordinate below is unchanged
+    size = 10  # fewer cells; every asserted coordinate below is unchanged
     wall = {(8, y, z): "rock" for y in range(4, 9) for z in range(4, 9)}
     cells = _modified(chem, size=size, materials=wall)
     cfg = BodyConfig()
@@ -288,7 +288,7 @@ def test_agent_vision_mask_occlusion_and_scalar(chem: Chemistry) -> None:
 
 def test_agent_vision_mask_dead_agent(chem: Chemistry) -> None:
     """A dead agent slot reports alive False and an all-zero scalar."""
-    size = 10  # mail 369: fewer cells; every asserted coordinate below is unchanged
+    size = 10  # fewer cells; every asserted coordinate below is unchanged
     wall = {(8, y, z): "rock" for y in range(4, 9) for z in range(4, 9)}
     cells = _modified(chem, size=size, materials=wall)
     cfg = BodyConfig()

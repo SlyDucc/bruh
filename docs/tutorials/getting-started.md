@@ -47,8 +47,7 @@ Start the sandbox on port `8091` and force JAX onto the CPU:
 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --sandbox --port 8091 --cpu
 ```
 
-Port `8080` belongs to the owner's live viewer.
-Do not use port `8080` for local checks.
+Port `8080` is the viewer default port. Tests and benchmarks use port 0 or at least 8090 to avoid colliding with a running viewer.
 Open http://localhost:8091 in your browser.
 
 The sandbox starts paused on the `empty` preset.

@@ -60,19 +60,8 @@ Bodies wade in liquid cells and gas cells.
 
 A branch is a copy of work that grows apart from its start point.
 Git branches hold code changes for pull requests.
-Each slice merges through its own GitHub pull request.
+Each branch merges through its own GitHub pull request.
 A branch starts from the base commit and grows apart.
-
-## Brief
-
-A brief is a task document in `.mailbox/`.
-A brief states the goal, the owned files, and the exit bars.
-A GO mail from the reviewer can amend a brief.
-
-Amendments in the GO mail override the brief text.
-Agents do only the work the brief names.
-Numbers like 299 in mail names identify the brief.
-
 
 ## Carry slot
 
@@ -199,12 +188,8 @@ See [configuration and presets](config-and-presets.md).
 
 ## Slice
 
-A slice is one bounded piece of a larger job.
-Matter build slices added one layer at a time.
-Each slice owns named files and named tests.
-
-A slice merges through its own pull request.
-The senses code also uses slice for a patch.
+A slice is one bounded subset of a patch.
+The senses code uses slice for one part of a cell patch.
 One body slices one 9 by 9 by 9 patch per step.
 
 See `matter/senses.py` for the patch meaning.

@@ -162,8 +162,8 @@ def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
     The dam predicate runs on the real plugged/open layout, then one
     jitted rollout step on a shared tiny grid checks the wiring: the
     eager 14-grid rollout cost 865 compiles, one tiny jit compile
-    exercises the same production predicate and plumbing. Mail 386
-    round-3 row: 7.4 s / 27 compiles (warm 3.2 s); the real layout
+    exercises the same production predicate and plumbing. That
+    version took 7.4 s / 27 compiles (warm 3.2 s); the real layout
     was rebuilt identically inside the loop and `dam_standing` ran
     eager, so it now builds once (same seed and side), plugs a copy
     for the true case, and runs the predicate under one jit.

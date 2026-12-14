@@ -2,7 +2,7 @@
 # Run a batch of commands on the cheapest rented RTX 5080 on vast.ai, then destroy the box.
 #
 # Usage: scripts/remote/vast_batch.sh BATCH_FILE [--max-dph 0.25] [--max-hours 2] [--budget 5] [--disk 25]
-#                              [--ledger .mailbox/BUDGET.md] [--with PATH]... [--dry-run]
+#                              [--ledger runs/vast-ledger.md] [--with PATH]... [--dry-run]
 #
 # BATCH_FILE: one shell command per line (blank lines and lines starting with # are skipped). Each command runs
 # in ~/repo on the box, in its own tmux session, at the same time as the others. Each gets
@@ -22,7 +22,7 @@ cd "$root"
 
 batch="${1:?usage: scripts/remote/vast_batch.sh BATCH_FILE [options]}"
 shift
-max_dph=0.25 max_hours=2 budget=5 disk=25 ledger=".mailbox/BUDGET.md" dry_run=0 poll=120
+max_dph=0.25 max_hours=2 budget=5 disk=25 ledger="runs/vast-ledger.md" dry_run=0 poll=120
 extra=()
 while [[ $# -gt 0 ]]; do
     case "$1" in

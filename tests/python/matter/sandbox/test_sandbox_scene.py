@@ -27,7 +27,7 @@ pytestmark = pytest.mark.xdist_group("passes")
 
 
 def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, canonical_pass_jits, tmp_path) -> None:
-    """Save/load bit-identical; 2-tick replay deterministic; production 0-tick unchanged (mail 383 item 1).
+    """Save/load bit-identical; 2-tick replay deterministic; production 0-tick unchanged.
     Every Cells/Bodies field (bfloat16 bits), seed, tick, step, physics_ticks, rng_key, pass arrays, agent_kinds, and
     preset survive. Replay steps both 2 ticks via `_step_scene_canonical`."""
     assert sandbox.SCENE_FORMAT_VERSION == 1
@@ -71,7 +71,7 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, can
     replayed = _step_scene_canonical(loaded, canonical_pass_jits, 2)
     _assert_scene_equal(stepped, replayed)
     prod = step_scene_ticks(scene, chem, 0)
-    _assert_scene_equal(scene, prod)  # tick, step, bodies, and cells unchanged at 0 ticks (mail 383 item 1)
+    _assert_scene_equal(scene, prod)  # tick, step, bodies, and cells unchanged at 0 ticks
     before_temp = np.asarray(scene.cells.temp).view(np.uint16)
     after_temp = np.asarray(stepped.cells.temp).view(np.uint16)
     assert not np.array_equal(before_temp, after_temp)
@@ -79,7 +79,7 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, can
 
 @pytest.mark.slow
 def test_step_scene_ticks_matches_canonical_two_ticks(chem: Chemistry, canonical_pass_jits) -> None:
-    """Production 2-tick `step_scene_ticks` matches `_step_scene_canonical` bit for bit (slow; mail 383 item 1)."""
+    """Production 2-tick `step_scene_ticks` matches `_step_scene_canonical` bit for bit (slow)."""
     scene = _mixed_scene(chem)
     _assert_scene_equal(step_scene_ticks(scene, chem, 2), _step_scene_canonical(scene, canonical_pass_jits, 2))
 

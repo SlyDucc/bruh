@@ -45,7 +45,7 @@ def chem_c(chem: Chemistry) -> Chemistry:
 def _comm_bodies(chem_c, cells, spawn, meta):
     """Return comm bodies at spawn with meta facing through `init_world`.
 
-    Mail 386 item 6: the init runs under the cached
+    The init runs under the cached
     `comm_helpers._init_world_jit` (one compile per shape) instead
     of eager `init_world` ops on the 14 by 8 by 14 grid.
     """
@@ -65,7 +65,7 @@ def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
     are disjoint and nonempty, every fruit column sits in the food
     chamber, both spawns are passable, and the cell in front of the
     scout spawn along its init facing is glass. Rotation symmetry is a
-    builder property (mail 344), so this runs for all rotations.
+    builder property, so this runs for all rotations.
     """
     seed = 9100 + side * 10 + food_side
     cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=side, food_side=food_side)
@@ -106,8 +106,8 @@ def _assert_rotation_matches_side0(chem_c, food_side) -> None:
     Same seed and `food_side` keep the canonical (pre-rotation)
     layout identical, so the full material grid of side `k` must
     equal the builder's own `rotate_grid` of side 0. That single
-    equality covers the glass row, the baffle, and the shaft step
-    (mail 353). Masks, spawn, and `init_facing` rotate by the same
+    equality covers the glass row, the baffle, and the shaft step.
+    Masks, spawn, and `init_facing` rotate by the same
     quarter turns through the builder's `rotate_mask`,
     `rot_point`, and `_rot_facing` helpers.
     """
@@ -166,13 +166,13 @@ def _chem_pins(chem: Chemistry, chem_c: Chemistry):
 
 
 def test_comm_builder_layout_all_rotations(chem_c: Chemistry) -> None:
-    """Builder layout holds in every rotation, with no rollout (mail 344).
+    """Builder layout holds in every rotation, with no rollout.
 
     Fast sibling of the slow all-rotations test below: rotation
     symmetry is a property of `build_comm_cells`, so all eight
     (side, food_side) layouts are pinned here without senses,
     actions, or compiles, and each side is also pinned as side 0
-    rotated (same seed) for both food sides (mail 353).
+    rotated (same seed) for both food sides.
     """
     fruit = _mid(chem_c, "fruit")
     passable_fn = partial(is_passable, chem=chem_c)
@@ -187,17 +187,17 @@ def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: 
     """Scout sees fruit through glass; listener sees none and cannot climb.
 
     One rotation on the smallest grid through the cached jitted
-    passes (mail 344 SHRINK). Visibility is pinned relative to a raw
+    passes. Visibility is pinned relative to a raw
     fruit-to-air control: the scout sense must move toward fruit
     colour while the listener sense stays bit-identical, which
     holds for pooled far cells too. Glass digging is pinned by
     hardness and a real dig attempt, and climb-back by repeated
     jump-plus-forward actions from a chamber floor cell next to
-    the baffle wall (y must never regain 3). Mail 369 row:
-    2.0 s / 19 compiles on the builder-minimum grid; the serving
+    the baffle wall (y must never regain 3). The builder-minimum
+    grid version took 2.0 s / 19 compiles; the serving
     shrinks by reusing one `init_world` bodies build for the dig
     check and by 4 (not 12) climb steps, keeping the glass-front
-    assert in `_assert_builder_layout`. Mail 386 round-3 row:
+    assert in `_assert_builder_layout`. That version took
     1.6 s / 4 compiles; the eager `partial(is_passable, ...)` fn
     (now the cached `_passable_jit`, as in the slow sibling) and
     the jitted bodies init in `_comm_bodies` remove its remaining
@@ -222,7 +222,7 @@ def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: 
 
 @pytest.mark.slow
 def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c: Chemistry) -> None:
-    """Slow tier: every rotation through the cached jitted passes (mail 344).
+    """Slow tier: every rotation through the cached jitted passes.
 
     Fast siblings: `test_comm_world_information_asymmetry_one_rotation`
     (one rotation) and `test_comm_builder_layout_all_rotations`
@@ -285,8 +285,8 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, appl
     attempt is maximal and honest; y may bounce to 2 but never 3.
     Four steps cover two full jump attempts: climb and jump resolve
     in a single discrete +1y step (`matter/agents/actions.py`), so the
-    former 12 steps only repeated the same attempts (mail 369 row:
-    2.0 s / 19 compiles for this serving of eager applies).
+    former 12 steps only repeated the same attempts (2.0 s /
+    19 compiles for this serving of eager applies).
     """
     material = np.asarray(cells.material)
     passable = np.asarray(passable_fn(cells.material))
@@ -304,7 +304,7 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, appl
                 continue
             toward = (walk_x - x) * dx + (walk_z - z) * dz
             # Rock-ahead only: fruit columns inside the chamber are climbable
-            # furniture (brief 216 pins them y=1..5 near the glass); climbing
+            # furniture (they run y=1..5 near the glass); climbing
             # one stays inside the chamber and proves nothing about the
             # baffle. The claim under test is the rock wall climb.
             if toward > 0 and int(material[nx, 1, nz]) == _mid(chem_c, "rock"):

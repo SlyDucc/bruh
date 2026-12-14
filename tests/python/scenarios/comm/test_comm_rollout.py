@@ -64,7 +64,7 @@ def test_signal_mutual_info_bits_bounds() -> None:
 
 
 def test_comm_seed_sets_disjoint() -> None:
-    """Train, validation, and held-out seed sets never overlap (mail 218.3)."""
+    """Train, validation, and held-out seed sets never overlap."""
     assert EVAL_SEED_BASE == 50000
     assert VAL_SEED_BASE == 51000
     assert TRAIN_SEED_MOD == 10000
@@ -159,7 +159,7 @@ def _run_comm(chem_c, setup, steps_per_trial: int, trials: int):
 
 
 def test_comm_rollout_food_side_sequence_seeded_and_varies() -> None:
-    """Food-side draws are seeded per trial and vary (mail 344 SHRINK).
+    """Food-side draws are seeded per trial and vary.
 
     No rollout: the per-trial draw is `comm.food_side_draw`, the
     same production function `scan_body` calls, applied directly
@@ -201,7 +201,7 @@ def test_listener_brain_carry_evolves_across_applies() -> None:
     """Brain-level sibling of the rollout carry tests: carry evolves per apply.
 
     Two chained jitted `GrowingBrain` applies from a fresh carry move
-    the `rng` leaf at each step (mail 369 round 2). The genome is the
+    the `rng` leaf at each step. The genome is the
     cached `_fresh_genome` build the slow rollout setup also uses,
     so this sibling shares that one build instead of recompiling a
     rollout graph.
@@ -221,13 +221,12 @@ def test_comm_rollout_listener_carry_counter_persists(chem_c: Chemistry) -> None
     """Default tier: listener carry persists across trials (one compile).
 
     A single `trials=2, steps_per_trial=2` rollout on one world (the
-    builder-minimum 14 by 8 by 14 grid; mail 386 round-3 row: 9.0 s,
-    12 compiles, at 2 worlds) with the 1-field `_CounterListener`
+    builder-minimum 14 by 8 by 14 grid) with the 1-field `_CounterListener`
     (`carry["n"] + 1` per apply): the final count is 4 only if the
     carry survives the trial reset (a per-trial reset would leave
     2). One world keeps the same `n == 4` proof; trials and steps
     are already the minimum that count applies across a reset. All
-    9 outputs are pinned by `_assert_rollout_outputs` (mail 353),
+    9 outputs are pinned by `_assert_rollout_outputs`,
     the food sequence pins the production draw wiring, and a rerun
     reproduces every output leaf for leaf. The `GrowingBrain`
     trials=1/trials=2 integration check at 2 worlds stays slow below.
@@ -252,11 +251,10 @@ def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -
     and two-trial carry `rng` leaves both differ from the fresh
     init carry seeded into the states, and the two-trial leaf
     differs from the one-trial leaf (4 applies vs 2 from the same
-    init; a per-trial reset would leave both at 2 applies, mail
-    372 item 1), for every world. The food sequence pins the
+    init; a per-trial reset would leave both at 2 applies), for every world. The food sequence pins the
     production draw wiring (trial 0 keeps the passed sides,
     trial 1 equals `food_side_draw(rng_keys[w], 1)`), all 9 outputs
-    are pinned by `_assert_rollout_outputs` (mail 353 restored
+    are pinned by `_assert_rollout_outputs` (restored
     asserts on `out2`), and a rerun reproduces every output
     leaf for leaf. Fast siblings:
     `test_comm_rollout_listener_carry_counter_persists` (default
@@ -315,7 +313,7 @@ def _scout_obs(chem: Chemistry, side: str) -> BrainObs:
 
 
 def test_scripted_scout_flip_negates_signal(chem: Chemistry) -> None:
-    """Left fruit emits (+0.9, -0.9); flip negates both channels (mail 218.2).
+    """Left fruit emits (+0.9, -0.9); flip negates both channels.
 
     The scout stands in place, so movement logits stay at zero.
     """

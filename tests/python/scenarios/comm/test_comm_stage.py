@@ -1,12 +1,12 @@
-"""Contract tests for communication stage C1 (brief 216, mail 218 amendments).
+"""Contract tests for communication stage C1.
 
 These tests are written first and must fail until slices B, C, and D
 land. They import the future APIs below and pin their exact shapes,
 values, and behaviour. The whole pre-existing suite passing unedited
-is the broader legacy guard for `signal_channels == 0` (mail 218.4);
+is the broader legacy guard for `signal_channels == 0`;
 the legacy test here also checks hand-computed values from raw cells.
 
-Pinned API (brief section 1 as amended by mail 218):
+Pinned API:
 
 - `BodyConfig(signal_channels=0, allow_signal=True, allow_hear=True,`
   `hearing_radius=12.0)` in `matter/agents/bodies.py`; `Bodies.signal` has
@@ -25,16 +25,16 @@ Pinned API (brief section 1 as amended by mail 218):
 - `ScriptedScout(flip=False)` and `ScriptedListener()` in
   `matter/scripted/comm.py` (layer 7), duck-typed like `scripted/agents.py`
   agents with `default_params()`. `flip=True` negates the scout's
-  emitted vocal logits (mail 218.2 code-flip probe knob).
+  emitted vocal logits (the code-flip probe knob).
 - `comm_chem(chem)`, `build_comm_cells(grid, chem, seed, side=None,`
   `food_side=None)`, `make_comm_rollout(...)`, and
   `signal_mutual_info_bits(scout_sig_mean, food_sides)` in
   `scenarios/tasks/comm.py`, plus constants `EVAL_SEED_BASE = 50000`,
-  `VAL_SEED_BASE = 51000`, and `TRAIN_SEED_MOD = 10000` (mail 218.3).
+  `VAL_SEED_BASE = 51000`, and `TRAIN_SEED_MOD = 10000`.
 - `make_comm_rollout(chem, brain_scout, brain_listener, cfg,`
   `steps_per_trial=60, trials=6, rng_keys=...)` returns a jitted
   `run(states, scout_genomes, listener_genomes, west_masks,`
-  `east_masks, food_sides)` (mail 218.1 multi-trial life). Genomes
+  `east_masks, food_sides)` (multi-trial life). Genomes
   carry a leading worlds axis per role. Trial 0 uses the passed
   `food_sides`; trial `t >= 1` redraws per world as
   `comm.food_side_draw(rng_keys[w], t)`. After each trial
@@ -92,7 +92,7 @@ def chem_c(chem: Chemistry) -> Chemistry:
 def _small_world(chem, cfg_body, placements, spawns, facing, size=8):
     """Build a `size` cube world through `init_world` with chosen bodies.
 
-    Mail 386 item 6: the temperature gather is numpy (one host lookup,
+    The temperature gather is numpy (one host lookup,
     no eager kernel per shape) and `init_world` runs under the cached
     `comm_helpers._init_world_jit`, so repeated pair worlds in a test
     share one setup compile instead of an eager op storm.
@@ -132,7 +132,7 @@ def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry) -> None:
     Expected scalars, the fruit-ahead RGB, sound cells, and step
     costs are computed here from raw cells and config constants, not
     by calling the new code paths twice. Existing tests passing
-    unedited remain the broader bit-identical guard (mail 218.4).
+    unedited remain the broader bit-identical guard.
     """
     cfg = BodyConfig()
     assert cfg.signal_channels == 0
@@ -181,7 +181,7 @@ def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry)
 
     Footsteps write `cells.sound` but must not leak into the ear
     scalars, which read only other bodies' stored `signal`.
-    Mail 369 row: 1.2 s / 50 compiles on the 8-cube; this serving
+    The 8-cube version took 1.2 s / 50 compiles; this serving
     uses the 6-cube pair world (216 vs 512 cells, speaker-listener
     distance `sqrt(2)`), keeping every assert below.
     """
@@ -218,8 +218,8 @@ def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry) -> None:
     Also pins the 0.2 deadband per channel: fully sub-threshold
     vocals store zero and pay only the life cost, and a mixed vocal
     stores and charges only its above-threshold channel. Runs
-    through the cached jitted passes on the 6-cube pair world (mail
-    386 round-3 row: 3.9 s / 7 compiles on the 8-cube at 512 cells;
+    through the cached jitted passes on the 6-cube pair world (the
+    8-cube version took 3.9 s / 7 compiles at 512 cells;
     the 216-cell cube keeps the same relative speaker/listener
     geometry and every assert below, as in the vocal test).
     """
@@ -256,16 +256,16 @@ def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry) -> None:
 def test_upgrade_genome_io_structure_and_errors(chem: Chemistry) -> None:
     """Fast sibling of the slow output-preservation test: structure, errors, one apply.
 
-    Mail 369 row: 1.5 s / 69 compiles, most of them eager brain
-    applies in the slow sibling. This serving pins the upgraded
+    The slow sibling took 1.5 s / 69 compiles, most of them eager
+    brain applies. This serving pins the upgraded
     `node_mask` shape and values plus the shrink and `h_max`
     errors, and one apply comparison on the cached `_fresh_genome`
     build (hidden max shrunk 8 to 4 for both servings; seeds
     unchanged): with the four new scalar inputs zeroed the first
     13 logits match the old genome, and driving the new inputs
-    leaves every output unchanged (mail 372 item 7). Mail 386
-    round-3 row: 2.7 s / 140 compiles, an eager setup storm from
-    the three unjitted `GrowingBrain.apply` calls below; one jitted
+    leaves every output unchanged. That serving took 2.7 s / 140
+    compiles from the three unjitted `GrowingBrain.apply` calls
+    below; one jitted
     comparison (old apply, new apply, driven apply in a single
     graph) replaces them with one compile, same seeds and asserts.
     """

@@ -1,7 +1,6 @@
 """Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012).
 
-`SweepParams` holds the eight swept values from brief 144 section 2
-as widened by brief 150 section 2c.
+`SweepParams` holds the eight swept values used by the sweep.
 `apply_sweep_params` folds them into a compiled `Chemistry` with one
 `replace` call, so the base chemistry stays unmodified and the
 sweep script can pass each candidate as a traced pytree argument to

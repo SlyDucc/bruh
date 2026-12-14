@@ -1,6 +1,6 @@
-"""Contract tests for slice 2 sandbox presets (brief 230, sections 1.2 and 3).
+"""Contract tests for slice 2 sandbox presets.
 
-The tests pin only the brief signatures:
+The tests pin only these signatures:
 
 - `build_preset_scene(name, grid, chem, seed=42, max_agents=8)`
 - the `PRESET_NAMES` and `AGENT_KINDS` registry tuples
@@ -15,10 +15,10 @@ shows the named phenomenon counts) but real in substance: each
 starter cycle must contain its ingredients up front and must move
 material counts in the expected direction after 16 seeded physics ticks on a small grid.
 
-Fast-tests slice (brief 319, mails 344/346): each starter cycle
+Fast siblings: each starter cycle
 also has a fast sibling that steps one small grid with only the
-passes its phenomenon needs. Round 3 (brief 372 section 3B/3C):
-the siblings step through the session `canonical_pass_jits` with
+passes its phenomenon needs. The siblings step through the
+session `canonical_pass_jits` with
 the same per-pass key fold, phase, and rate gate `run_ticks`
 applies to a single-pass subset, so trajectories match the old
 eager subset stepper bit for bit. The fast siblings use the
@@ -30,10 +30,10 @@ The plant guard shrinks to a few `support_pass` ticks on a
 three-cell column plus a fall-capable fruit-over-air control, and
 the registry fast sibling builds each kind and initialises it once on tiny inputs.
 
-Round 2 (mail 369): the water sibling steps only the first heat
+The water sibling steps only the first heat
 tick, and the support siblings run one jitted `support_pass`
-instead of 94 and 80 eager backend compiles. Round 4 (mail 386):
-the powder sibling steps one full 8-phase move cycle and the two
+instead of 94 and 80 eager backend compiles. The powder
+sibling steps one full 8-phase move cycle and the two
 builder applies run under one jit each instead of 99 eager compiles.
 """
 
@@ -77,7 +77,7 @@ SEED = 42
 MAX_AGENTS = 2
 PHYSICS_TICKS = 16
 
-# Presets the brief requires by name ("comm" joins via the loop below).
+# Presets required by name ("comm" joins via the loop below).
 REQUIRED_PRESETS = (
     "empty",
     "ecosystem",
@@ -90,7 +90,7 @@ REQUIRED_PRESETS = (
     "powder_flow",
 )
 
-# Scripted kinds the brief requires ("genome" needs a loaded genome;
+# Scripted kinds required ("genome" needs a loaded genome;
 # its no-genome error path is pinned separately below).
 REQUIRED_AGENT_KINDS = (
     "random",
@@ -202,7 +202,7 @@ def _stepped_fast_cycle(name: str, chem: Chemistry, canonical_pass_jits, ticks: 
 def test_water_cycle_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
     """Fast sibling: one seeded heat tick turns the 130-degree pool to steam on an 8-cubed grid.
 
-    Mail 369 failure 3: in 16 ticks the net phase counts return to
+    In 16 ticks the net phase counts return to
     unchanged. Heat (rate 2) runs at tick 0, diffuses once, then
     thresholds apply: the worst-cooled pool cell (bottom corner
     over soil) lands near 126 degrees, above water's 100-degree

@@ -1,4 +1,4 @@
-"""Static checks for the matter viewer frontend (brief 126).
+"""Static checks for the matter viewer frontend.
 
 There is no JS test runner in this repo, so these follow the pattern in
 test_web_compare.py: read the served web sources and assert the required

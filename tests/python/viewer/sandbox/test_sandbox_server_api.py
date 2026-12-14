@@ -143,7 +143,7 @@ def test_sandbox_http_api_roundtrip(sandbox_server, chem) -> None:
 
 
 def test_paused_undo_publishes_new_state_version(sandbox_server) -> None:
-    """Paused edit, then undo: /api/state must publish a new version (mail 241).
+    """Paused edit, then undo: /api/state must publish a new version.
 
     A client holding the post-edit version must get a 200 snapshot with a
     higher X-Version after undo, not a 204, and the cell must be air again.

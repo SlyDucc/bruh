@@ -1,10 +1,10 @@
-"""Run the communication Gate-First check (brief 216, mail 218).
+"""Run the communication Gate-First check.
 
 The scripted scout/listener pair must beat its muted and deaf
 ablations on held-out rotated seeds (50000..50007) before any
-evolution starts. Prints the brief bar and writes JSON to
-`experiments/results/matter_comm_gate.json`. Slice E owns the
-decision; this script only reports PASS or FAIL.
+evolution starts. Prints the gate bar and writes JSON to
+`experiments/results/matter_comm_gate.json`. This script only
+reports PASS or FAIL.
 """
 
 from __future__ import annotations

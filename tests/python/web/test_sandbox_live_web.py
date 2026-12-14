@@ -10,8 +10,8 @@ REPO = Path(__file__).resolve().parents[3]
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
 PACKAGE = Path(evolutionary_neural_networks.__file__).parent
 
-# Strict (< cap) line caps: existing frontend/sandbox caps plus the new
-# brief 273 caps for matter_viewer.html, playbar.js, and sandbox/live.js.
+# Strict (< cap) line caps: existing frontend/sandbox caps plus the
+# caps for matter_viewer.html, playbar.js, and sandbox/live.js.
 LINE_CAPS = {
     "matter_viewer.html": 150,
     "matter/viewer.css": 360,
@@ -73,7 +73,7 @@ def _css_rules(css: str) -> list[tuple[str, str]]:
 
 
 def _assert_playbar_markup(html: str) -> None:
-    """#playbar sits in #panel3d with every control; header keeps none (brief 273 1.3)."""
+    """#playbar sits in #panel3d with every control; header keeps none."""
     for name in (
         "matter/playbar.js",
         "matter/playbar_controller.js",
@@ -99,7 +99,7 @@ def _assert_playbar_markup(html: str) -> None:
 
 
 def _assert_playbar_hit_targets() -> None:
-    """Playbar hit targets are at least 40px tall (brief 273 section 1.3)."""
+    """Playbar hit targets are at least 40px tall."""
     rules = [b for s, b in _css_rules(_read("matter/viewer.css")) if ".playbar" in s]
     assert rules, "no .playbar rule in viewer.css"
     assert any(re.search(r"min-height:\s*40px", b) for b in rules), rules

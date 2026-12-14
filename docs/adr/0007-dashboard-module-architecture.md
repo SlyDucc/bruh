@@ -28,7 +28,6 @@ The code kept two kinds of runs in a few large files:
 - `static/index.html` had 687 lines of style, markup, and script. The script checked `d.kind === "es"` in the sidebar, the run view, the viewer, and the compare view.
 
 To add a third kind of run, or to let the dashboard start evolution search runs, a developer had to change all of these places.
-Review message 044 in `.mailbox/` lists the features that need this change.
 
 ## Decision
 

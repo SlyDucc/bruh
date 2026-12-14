@@ -26,7 +26,7 @@ def _start_running_sim(size=SMALL, chem=None):
 
     Fresh on purpose: `SandboxSimulation.start()` starts its loop thread
     exactly once and `stop()` is permanent, so a started sim cannot be
-    the shared session sim (mail 380 config/lifecycle rule). Size is the
+    the shared session sim. Size is the
     canonical SMALL here; only the slow twin below uses MEDIUM. The
     session catalog is passed in when available (round3-over1s rows:
     control_responses 1.4 s, latency_small 3.2 s cold) so the fresh sim
@@ -71,7 +71,7 @@ def _exercise_edits_and_controls(base: str, soil: int, size=SMALL, edits: int = 
 
 
 def test_control_responses_return_consistent_status_and_sync_reset(chem) -> None:
-    """HTTP pause/resume/reset status contract (273 3.2; round3 row 1.4 s, session chem)."""
+    """HTTP pause/resume/reset status contract (1.4 s with the session chem)."""
     sim = _make_sim(SMALL, num_agents=0, chem=chem)
     srv, base = _start_server(sim)
     started = False
@@ -133,7 +133,7 @@ def test_control_responses_return_consistent_status_and_sync_reset(chem) -> None
 
 
 def test_edit_and_control_latency_while_running_cpu_small(chem) -> None:
-    """Deterministic checks only (mail 291): edits land, nothing drops, order holds.
+    """Deterministic checks only: edits land, nothing drops, order holds.
 
     Round3-over1s row: 3.2 s cold, 2.7 s warm (execution, 1 compile).
     Shrunk further: the SMALL (canonical 8-cubed) grid with 3 edits and
@@ -150,7 +150,7 @@ def test_edit_and_control_latency_while_running_cpu_small(chem) -> None:
 
 @pytest.mark.slow
 def test_edit_and_control_latency_while_running_cpu_small_slow_bars(chem) -> None:
-    """Slow twin (mail 291): edit p95 < 100 ms, pause/resume p95 < 20 ms (273 3.2)."""
+    """Slow twin: edit p95 < 100 ms, pause/resume p95 < 20 ms."""
     sim, srv, base = _start_running_sim(MEDIUM, chem=chem)
     try:
         edit_ms, control_ms = _exercise_edits_and_controls(base, _soil_id(sim))

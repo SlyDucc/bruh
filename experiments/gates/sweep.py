@@ -89,7 +89,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def sample_params(rng: np.random.Generator) -> SweepParams:
-    """Draw one candidate from the brief 150 section 2c ranges."""
+    """Draw one candidate from the sweep ranges."""
 
     def log_uniform(lo: float, hi: float) -> float:
         return float(math.exp(rng.uniform(math.log(lo), math.log(hi))))
@@ -132,7 +132,7 @@ def _block(values) -> None:
 
 
 def _score(activity, ratios, after_delete, complete, args: argparse.Namespace) -> dict:
-    """Score one candidate on Gates 2 to 4 and the brief ranking parts."""
+    """Score one candidate on Gates 2 to 4 and the ranking parts."""
     activity = np.asarray(activity, dtype=np.float64)
     n_windows = activity.shape[1] if activity.ndim == 2 else 0
     settle = min(args.settle_windows, max(0, n_windows - 1)) if n_windows > 1 else 0

@@ -59,7 +59,7 @@ def test_generated_package_map_is_current_and_complete() -> None:
 
 
 def test_generator_cli_check_mode_exits_zero() -> None:
-    """The generator `--check` mode returns exit code zero in-process (brief 372 section 4).
+    """The generator `--check` mode returns exit code zero in-process.
 
     Runs `generator.main(["--check"])` instead of a subprocess: the two
     byte-compare tests above already render both documents in-process.

@@ -1,6 +1,6 @@
 """Headless physics sandbox core: edits, ray picking, inspection, scenes.
 
-Layer 7 module for brief 230 slice 1, as amended by mail 232. The
+Layer 7 module. The
 implementations live in the `edits`, `ray`, `inspect`, and `scene`
 submodules of this package; this module only re-exports their public
 surface. This file quotes no catalog material name; materials travel

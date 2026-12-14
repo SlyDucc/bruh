@@ -368,5 +368,5 @@ The "Evidence" part of each row gives the strength of the result and the limits 
 
 ## Open items
 
-1. Confirm which of these papers match the papers that the project owner found first.
+1. Confirm which of these papers match the papers that the project identified first.
 2. Record the chosen rule and the source of the global signal in a new ADR.

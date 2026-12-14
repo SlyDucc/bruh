@@ -1,4 +1,4 @@
-"""Golden test for `build_ecosystem_cells` (R5, brief 412 §3, mail 413 item 1).
+"""Golden test for `build_ecosystem_cells` (R5).
 
 Captured on unmodified code at `56696ce` for seeds 0..3 on the tiny
 12 by 10 by 12 grid used by `test_scenarios.py`. Asserts every

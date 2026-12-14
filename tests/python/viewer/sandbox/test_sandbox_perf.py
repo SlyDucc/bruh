@@ -99,8 +99,8 @@ def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
     The module fixture already pays the mixed-kind warm-up steps in setup
     and the per-sim fn caches survive `reset_state`, so this test needs no
     warm-up steps of its own: one measured step at `physics_ticks=1` after
-    an edit, and one at `physics_ticks=4` (mail 369: one measured step per
-    tick count still triggers any recompile, which happens on the first
+    an edit, and one at `physics_ticks=4` (one measured step per tick
+    count still triggers any recompile, which happens on the first
     step after a change). Two reactive agents keep the vmapped-brain path
     in sandbox/runner.py (a kind with at least 2 agents) exercised beside
     six other kinds.
@@ -127,7 +127,7 @@ def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
 
 
 def test_preset_none_constructor_defaults_pass_rates(chem) -> None:
-    """`preset=None` constructor defaults `pass_rates` to `DEFAULT_PASS_RATES` (mail 383 item 2).
+    """`preset=None` constructor defaults `pass_rates` to `DEFAULT_PASS_RATES`.
 
     The 4-cubed sim is built with `warmup=False` and never stepped, so no physics compiles: `status()`
     right after construction must already report the sandbox/sim.py constructor defaults, every pass enabled.
@@ -142,7 +142,7 @@ def test_zero_agent_fast_path_matches_full_path_bit_for_bit(sim_zero, canonical_
     """0-agent steps match the canonical `run_tick` reference on cells, bodies, and rng key.
 
     The canonical sim's empty preset defaults rates to `DEFAULT_PASS_RATES`
-    with every pass enabled (brief 273 section 1.2 item 1), exercised here
+    with every pass enabled, exercised here
     on the canonical 8-cubed grid at `physics_ticks=1` with no living
     agents. Dev reference from round 2: the 4-cubed `preset=None` sim;
     the empty preset takes the same default-rates path (`_apply_scene_locked`
@@ -171,7 +171,7 @@ def test_single_tick_loop_matches_run_ticks_bit_for_bit(sim8, canonical_run_tick
 
     The reference is computed with the session canonical tick from the
     warmed state; the sim reaches the same state through its single-tick
-    JIT loop. Shrunk per mail 369: one step (two ticks) at physics_ticks 2
+    JIT loop. Uses one step (two ticks) at physics_ticks 2
     on the shared warmed fixture.
     """
     _reset(sim8)
@@ -194,7 +194,7 @@ def test_single_tick_loop_matches_run_ticks_bit_for_bit(sim8, canonical_run_tick
 def test_set_physics_ticks_control_and_validation(sim8) -> None:
     """`set` accepts physics_ticks 1..16, reflects it in status, and rejects bad values.
 
-    Restores the `steps_per_tick` and `max_tps` defaults in a `finally` (mail 383 item 3): `reset_state`
+    Restores the `steps_per_tick` and `max_tps` defaults in a `finally`: `reset_state`
     does not restore them, so they would otherwise leak into later tests on the shared canonical sim.
     """
     max_ticks = getattr(sandbox_sim_module, "MAX_PHYSICS_TICKS", None)

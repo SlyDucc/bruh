@@ -1,4 +1,4 @@
-"""Benchmark the live sandbox simulation (brief 273 sections 3.2 and 3.5).
+"""Benchmark the live sandbox simulation.
 
 Run from the repository root with ``PYTHONPATH=src``:
 
@@ -10,10 +10,11 @@ Defaults are CPU-safe and small (8x8x8, 0 agents). ``--breakdown`` also
 starts the HTTP server on the requested port, resumes the world, and
 reports live-edit and pause/resume/reset control latencies alongside the
 direct step timings, so a missed bar can be attributed to stepping,
-editing, or control handling (brief 273 stop rule 3.5).
+editing, or control handling.
 
-Port 8080 is the owner's live viewer and is always rejected. Use port 0
-(ephemeral, the default) or any port >= 8090.
+Port 8080 is the viewer's default port and is always rejected, so
+benchmarks and tests use port 0 (ephemeral, the default) or any
+port >= 8090 to avoid colliding with a running viewer.
 
 Contract fields (``compile_count`` and friends) are reported when the
 simulation provides them; on a pre-contract tree the same timings print
@@ -55,9 +56,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--breakdown", action="store_true", help="also measure HTTP edit/control latencies")
     args = parser.parse_args(argv)
     if args.port == SACRED_PORT:
-        parser.error("--port 8080 is the owner's live viewer; use 0 (ephemeral) or >= 8090")
+        parser.error("--port 8080 is the viewer's default port; use 0 (ephemeral) or >= 8090")
     if args.port != 0 and args.port < MIN_MANUAL_PORT:
-        parser.error(f"--port must be 0 (ephemeral) or >= {MIN_MANUAL_PORT} (8080 is the owner's live viewer)")
+        parser.error(f"--port must be 0 (ephemeral) or >= {MIN_MANUAL_PORT} (8080 is the viewer's default port)")
     if args.physics_ticks < 1 or args.physics_ticks > 16:
         parser.error("--physics-ticks must be in 1..16")
     if args.steps < 1 or args.agents < 0 or args.edits < 0 or args.controls < 0:

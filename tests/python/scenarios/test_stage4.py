@@ -1,4 +1,4 @@
-"""Tests for the Stage 4 building rollout wiring (ADR 0013, brief 176)."""
+"""Tests for the Stage 4 building rollout wiring (ADR 0013)."""
 
 from pathlib import Path
 
