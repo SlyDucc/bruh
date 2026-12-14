@@ -193,11 +193,16 @@ function cellFromEvent(ev, canvas, sizeX, sizeY) {
   return { col, row };
 }
 
+function updateThemeButton() {
+  els.theme.textContent = effectiveTheme() === "dark" ? "Light mode" : "Dark mode";
+}
+
 function wireControls() {
   els.theme.addEventListener("click", () => {
     const effective = effectiveTheme();
     document.documentElement.dataset.theme = effective === "dark" ? "light" : "dark";
-    els.theme.textContent = `Theme: ${document.documentElement.dataset.theme}`;
+    try { localStorage.setItem("matter-theme", effectiveTheme()); } catch { /* Storage may be blocked. */ }
+    updateThemeButton();
     draw();
   });
   els.depth.addEventListener("input", () => setZ(currentZ()));
@@ -267,6 +272,10 @@ async function fetchState(v) {
   appliedStateSeq = seq; version = nextVersion;
   snap = decodeSnapshot(raw);
   draw();
+  if (!$("loading").hidden) {
+    $("loading").hidden = true;
+    els.view3dCanvas.removeAttribute("aria-busy");
+  }
   renderPanels();
   if (sandbox && sandbox.onSnapshot) sandbox.onSnapshot();
   return true;
@@ -305,11 +314,15 @@ async function init() {
       refreshStateNow: () => refreshStateNow(),
       onBeforeReset: () => { selected = null; renderCell(); },
       onStatusApplied: (st) => { status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
+  try {
+    const theme = localStorage.getItem("matter-theme");
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  } catch { /* Use the system theme. */ }
+  updateThemeButton();
   wireControls();
   view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); },
     onFrame: (drawMs, intervalMs) => playbar.perf.recordFrame(drawMs, intervalMs) });
   if (!view3d.supported) { els.view3dCanvas.hidden = true; els.controls3d.hidden = true; els.fallback3d.hidden = false; }
-  els.theme.textContent = `Theme: ${effectiveTheme()}`;
   try {
     info = await (await fetch("/api/info")).json();
   } catch (e) {
@@ -318,8 +331,12 @@ async function init() {
   }
   els.cutY.max = String(info.shape[1] - 1); els.cutY.value = els.cutY.max;
   els.cutYReadout.textContent = `y = ${els.cutY.value} / ${els.cutY.max}`;
+  $("dimensions").textContent = info.shape.join(" × ");
+  document.querySelector(".view-title").hidden = !view3d.supported;
   if (view3d.supported) view3d.setInfo(info);
   if (info.sandbox && view3d.supported) {
+    els.controls3d.hidden = true;
+    document.querySelector(".gesture").textContent = "Right-drag to orbit · Scroll to zoom";
     sandbox = initSandbox({ info, view3d, post, getSnap: () => snap, getSelected: () => selected,
       getStatus: () => playbar.getStatus(), isPaused: () => Boolean(playbar.getStatus().paused),
       onSelect: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); },

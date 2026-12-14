@@ -27,6 +27,7 @@ WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
 FRONTEND_FILES = [
     "matter_viewer.html",
     "matter/viewer.css",
+    "matter/workspace.css",
     "matter/decode.js",
     "matter/canvas.js",
     "matter/main.js",
@@ -66,6 +67,7 @@ def test_html_links_tokens_and_module_without_inline_script() -> None:
     html = _read("matter_viewer.html")
     assert 'href="css/tokens.css"' in html
     assert 'href="matter/viewer.css"' in html
+    assert 'href="matter/workspace.css"' in html
     assert '<script type="module" src="matter/main.js">' in html
     assert html.count("<script") == 1  # no inline script body
     assert "http://" not in html
@@ -80,7 +82,7 @@ def test_js_has_no_forbidden_constructs() -> None:
 
 
 def test_css_uses_only_token_colors() -> None:
-    css = _read("matter/viewer.css")
+    css = _read("matter/viewer.css") + _read("matter/workspace.css")
     without_comments = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
     assert not re.search(r"#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z])", without_comments)
     assert "var(--status-critical)" in css

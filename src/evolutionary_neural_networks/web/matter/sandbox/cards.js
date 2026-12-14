@@ -34,6 +34,13 @@ function _refreshGhost(u) { if (u.input) u.input.refreshGhost(); }
 
 export function setTool(u, name) { u.state.tool = name; syncTools(u); _refreshGhost(u); }
 export function syncTools(u) {
+  const tool = u.state.tool;
+  u.heatRow.hidden = tool !== "heat";
+  u.chargeRow.hidden = tool !== "charge";
+  u.agentRow.hidden = tool !== "spawn";
+  u.inspectCard.hidden = tool !== "inspect";
+  u.brushRow.hidden = ["inspect", "spawn", "box"].includes(tool);
+  u.matRow.hidden = !["attach", "box"].includes(tool);
   for (const [name, btn] of u.toolButtons) btn.setAttribute("aria-pressed", String(u.state.tool === name));
 }
 export function syncBrush(u) {
@@ -49,13 +56,26 @@ export function applyMaterial(u, id) {
 }
 
 export function buildToolsCard(u) {
-  const state = u.state, info = u.info;
   const toolsCard = _card(u, "Tools");
   const toolRow = _row(toolsCard);
+  toolRow.classList.add("tool-grid");
+  const keys = { attach: "T", erase: "R", box: "B", heat: "H", charge: "C", inspect: "I", spawn: "G" };
   for (const [name, label] of TOOLS) {
     const b = _button(toolRow, label, () => setTool(u, name), "sb-tool"); u.toolButtons.set(name, b);
+    b.appendChild(makeEl("kbd", "", keys[name]));
+    b.setAttribute("aria-keyshortcuts", keys[name]);
   }
-  const brushRow = _row(toolsCard);
+  buildBrush(u, toolsCard);
+  buildToolOptions(u, toolsCard);
+  const history = makeEl("div", "history");
+  document.getElementById("reset-3d").before(history);
+  _button(history, "Undo", () => u.ctx.post({ action: "undo" })).title = "Undo (Ctrl+Z)";
+  _button(history, "Redo", () => u.ctx.post({ action: "redo" })).title = "Redo (Ctrl+Y)";
+}
+
+function buildBrush(u, toolsCard) {
+  const state = u.state;
+  const brushRow = u.brushRow = _row(toolsCard);
   u.shapeBtn = _button(brushRow, "Brush: cube", () => {
     state.brushShape = state.brushShape === "sphere" ? "cube" : "sphere"; syncBrush(u); _refreshGhost(u);
   });
@@ -70,21 +90,26 @@ export function buildToolsCard(u) {
   radiusInput.addEventListener("input", () => {
     state.brushRadius = Number(radiusInput.value) || 0; syncBrush(u); _refreshGhost(u);
   });
-  const matRow = _row(toolsCard);
+  const matRow = u.matRow = _row(toolsCard);
   u.matSwatch = makeEl("span", "sb-swatch");
   u.matName = makeEl("span", "", "");
   matRow.appendChild(makeEl("label", "", "Material "));
   matRow.appendChild(u.matSwatch); matRow.appendChild(u.matName);
-  const heatRow = _row(toolsCard);
+}
+
+function buildToolOptions(u, toolsCard) {
+  const { state, info } = u;
+  const heatRow = u.heatRow = _row(toolsCard);
   heatRow.appendChild(makeEl("label", "", "Temp °C "));
   const tempInput = _numberInput(heatRow, state.tempValue, -200, 2000, "Temperature (Celsius)");
   tempInput.addEventListener("change", () => { state.tempValue = Number(tempInput.value) || 0; });
   for (const preset of [-20, 20, 850]) _button(heatRow, `${preset}°C`, () => {
     tempInput.value = String(preset); state.tempValue = preset; });
-  heatRow.appendChild(makeEl("label", "", "Charge "));
-  const chargeInput = _numberInput(heatRow, 0, -127, 127, "Charge");
+  u.chargeRow = _row(toolsCard);
+  u.chargeRow.appendChild(makeEl("label", "", "Charge "));
+  const chargeInput = _numberInput(u.chargeRow, 0, -127, 127, "Charge");
   chargeInput.addEventListener("change", () => { state.chargeValue = Number(chargeInput.value) || 0; });
-  const agentRow = _row(toolsCard);
+  const agentRow = u.agentRow = _row(toolsCard);
   agentRow.appendChild(makeEl("label", "", "Agent "));
   const kindSelect = document.createElement("select"); kindSelect.setAttribute("aria-label", "Agent kind");
   for (const kind of info.agent_kinds || []) kindSelect.appendChild(new Option(kind, kind));
@@ -95,16 +120,17 @@ export function buildToolsCard(u) {
     facingSelect.appendChild(new Option(label, value));
   facingSelect.addEventListener("change", () => { state.facing = Number(facingSelect.value) || 0; });
   agentRow.appendChild(makeEl("label", "", "Facing ")); agentRow.appendChild(facingSelect);
+  agentRow.appendChild(makeEl("label", "", "Slot"));
   const slotInput = _numberInput(agentRow, 0, 0, 255, "Agent slot");
   _button(agentRow, "Remove", () => u.ctx.post({ action: "remove_agent", slot: Number(slotInput.value) || 0 }));
-  _button(agentRow, "Clear", () => u.ctx.post({ action: "clear_agents" }));
+  _button(agentRow, "Clear agents", () => u.ctx.post({ action: "clear_agents" }));
 }
 
 export function syncPlane(u) {
   u.planeToggle.checked = u.state.workPlaneOn;
   for (const [axis, btn] of u.axisButtons) btn.setAttribute("aria-pressed", String(u.state.planeAxis === axis));
   u.planeReadout.textContent = u.state.workPlaneOn
-    ? `Plane ${AXIS_NAMES[u.state.planeAxis]} = ${u.state.planeIndex}` : "Plane off";
+    ? `Layer ${AXIS_NAMES[u.state.planeAxis]} = ${u.state.planeIndex}` : "Plane off";
 }
 
 export function buildPlaneCard(u) {
@@ -120,16 +146,17 @@ export function buildPlaneCard(u) {
   u.planeToggle = planeToggle;
   planeRow.appendChild(makeEl("label", "", ""));
   planeRow.firstChild.appendChild(planeToggle);
-  planeRow.firstChild.appendChild(document.createTextNode(" Plane (Shift+P)"));
+  planeRow.firstChild.appendChild(document.createTextNode(" Enabled (Shift+P)"));
   for (let axis = 0; axis < 3; axis++) {
     const b = _button(planeRow, AXIS_NAMES[axis], () => { if (u.input) u.input.setPlaneAxis(axis); }, "sb-tool");
     b.setAttribute("aria-label", `Work plane axis ${AXIS_NAMES[axis]}`);
     u.axisButtons.set(axis, b);
   }
   u.planeReadout = makeEl("span", "sb-plane-readout", "");
-  planeRow.appendChild(u.planeReadout);
-  _button(planeRow, "-", () => { if (u.input) u.input.movePlane(-1); }).setAttribute("aria-label", "Step plane back");
-  _button(planeRow, "+", () => { if (u.input) u.input.movePlane(1); }).setAttribute("aria-label", "Step plane forward");
+  const stepRow = _row(planeCard);
+  stepRow.appendChild(u.planeReadout);
+  _button(stepRow, "−", () => { if (u.input) u.input.movePlane(-1); }).setAttribute("aria-label", "Step plane back");
+  _button(stepRow, "+", () => { if (u.input) u.input.movePlane(1); }).setAttribute("aria-label", "Step plane forward");
 }
 
 function _stateCodeOf(u, matId) {
@@ -162,7 +189,11 @@ function _materialRows(u, groups) {
     const rgb = palette.colors[id] || [0, 0, 0], sw = makeEl("span", "sb-swatch");
     sw.style.backgroundColor = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
     pickBtn.appendChild(sw); pickBtn.appendChild(makeEl("span", "sb-mat-name", palette.names[id]));
-    pickBtn.addEventListener("click", () => applyMaterial(u, id));
+    pickBtn.title = palette.names[id];
+    pickBtn.addEventListener("click", () => {
+      applyMaterial(u, id);
+      if (u.state.tool !== "box") setTool(u, "attach");
+    });
     const eyeBtn = makeEl("button", "sb-eye", "Hide"); eyeBtn.type = "button";
     eyeBtn.setAttribute("aria-label", `Hide material ${palette.names[id]}`);
     eyeBtn.addEventListener("click", () => {
@@ -179,7 +210,7 @@ export function buildPaletteCard(u) {
   const searchRow = _row(paletteCard);
   const searchInput = document.createElement("input");
   searchInput.type = "search";
-  searchInput.placeholder = "Search materials ( / )"; searchInput.setAttribute("aria-label", "Search materials");
+  searchInput.placeholder = "Search materials  /"; searchInput.setAttribute("aria-label", "Search materials");
   searchRow.appendChild(searchInput);
   u.searchInput = searchInput;
   _button(searchRow, "Hide liquids", () => _setHiddenByState(u, 2, true));
@@ -192,8 +223,17 @@ export function buildPaletteCard(u) {
     paletteCard.appendChild(group); groups.set(code, group);
   }
   _materialRows(u, groups);
+  const empty = makeEl("p", "muted", "No materials match your search.");
+  empty.hidden = true;
+  paletteCard.appendChild(empty);
   searchInput.addEventListener("input", () => { const query = searchInput.value.trim().toLowerCase();
     for (const rec of u.matRows) rec.row.hidden = query !== "" && !rec.name.toLowerCase().includes(query);
+    empty.hidden = u.matRows.some((rec) => !rec.row.hidden);
+  });
+  searchInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    const match = u.matRows.find((rec) => !rec.row.hidden);
+    if (match) { match.pickBtn.click(); match.pickBtn.focus(); }
   });
 }
 
@@ -280,20 +320,18 @@ export function buildSimulationCard(u) {
   for (const n of [1, 4, 16]) _button(tickRow, `+${n}t`, () => u.ctx.post({ action: "tick", n }))
     .setAttribute("aria-label", `Advance ${n} ticks`);
   const tickInput = _numberInput(tickRow, 1, 1, 64, "Tick count");
-  _button(tickRow, "Ticks", () => {
+  _button(tickRow, "Advance", () => {
     const n = Math.max(1, Math.min(64, Number(tickInput.value) || 1)); u.ctx.post({ action: "tick", n });
   });
-  _button(tickRow, "Undo", () => u.ctx.post({ action: "undo" }));
-  _button(tickRow, "Redo", () => u.ctx.post({ action: "redo" }));
   _button(tickRow, "Snapshot", () => u.ctx.post({ action: "snapshot" }));
   _button(tickRow, "Restore", () => u.ctx.post({ action: "restore" }));
   const seedRow = _row(simCard);
-  seedRow.appendChild(makeEl("span", "", `Seed: ${info.seed}`));
   const presetSelect = document.createElement("select"); presetSelect.setAttribute("aria-label", "Preset");
   for (const name of info.presets || []) presetSelect.appendChild(new Option(name, name));
   seedRow.appendChild(makeEl("label", "", "Preset ")); seedRow.appendChild(presetSelect);
   _button(seedRow, "Load preset", () => u.ctx.post({ action: "preset", name: presetSelect.value }));
   const statusNow = typeof u.ctx.getStatus === "function" ? u.ctx.getStatus() : null;
+  const passes = _card(u, "Physics passes · rate");
   const passRefs = [];
   for (const [index, passName] of (info.pass_names || []).entries()) {
     const passRowEl = makeEl("div", "sb-pass-row");
@@ -304,19 +342,19 @@ export function buildSimulationCard(u) {
     const rateInit = statusNow && Array.isArray(statusNow.pass_rates) ? statusNow.pass_rates[index] : 1;
     passRowEl.appendChild(check); passRowEl.appendChild(makeEl("span", "", passName));
     const rateInput = _numberInput(passRowEl, rateInit || 1, 1, 64, `${passName} rate`);
-    simCard.appendChild(passRowEl);
+    passes.appendChild(passRowEl);
     passRefs.push({ check, rateInput });
   }
   if (passRefs.length) {
-    _button(simCard, "Apply passes", () => u.ctx.post({
+    _button(passes, "Apply passes", () => u.ctx.post({
       action: "passes", enabled: passRefs.map((r) => r.check.checked),
       rates: passRefs.map((r) => Math.max(1, Number(r.rateInput.value) || 1)) }));
   }
-  _buildSceneRow(u, simCard);
+  _buildSceneRow(u, _card(u, "Scene files"));
 }
 
 export function buildInspectorCard(u) {
-  const inspectCard = _card(u, "Inspector");
+  const inspectCard = u.inspectCard = _card(u, "Inspector");
   inspectCard.classList.add("sb-inspect");
   u.inspector = createInspector(inspectCard, {
     onVision: (cells, aim) => { u.state.visionCells = cells; u.state.visionAim = aim; _refreshGhost(u); },
@@ -336,6 +374,7 @@ export function buildInspectorCard(u) {
 export function buildHelpCard(u) {
   const helpCard = _card(u, "Controls");
   const helpDetails = makeEl("details", "sb-help");
+  helpDetails.open = true;
   helpDetails.appendChild(makeEl("summary", "", "Mouse and keyboard bindings"));
   const helpList = makeEl("ul", "");
   const helpLines = [

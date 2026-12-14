@@ -1,17 +1,19 @@
 /* Visual tokens (ADR 0008, section 2). Every color, type size, space, and radius in the viewer comes from here.
-   Chart surfaces are #ffffff (light) and #191919 (dark). Change series or status values only after running the
+   Change series or status values only after running the
    dataviz palette validator (scripts/validate_palette.js, needs Node.js).
    Series slots --s0 to --s7 keep a fixed order. A run keeps its slot while it is on the page. */
 :root {
   color-scheme: light;
   --surface: #ffffff;
-  --surface-subtle: #f4f4f4;
+  --selection: #e2f3ef;
+  --bench: #edf1f3;
+  --surface-subtle: #e4ebef;
   --surface-input: #ffffff;
-  --line: #dbdbdb;
-  --line-strong: #b5b5b5;
-  --text: #1a1a1a;
-  --muted: #5f5f5f;
-  --accent: #1a1a1a;
+  --line: #d6dfe2;
+  --line-strong: #bccace;
+  --text: #19292f;
+  --muted: #52636c;
+  --accent: #09665e;
   --on-accent: #ffffff;
   --on-critical: #ffffff;
   --status-good: #178a4c;
@@ -65,14 +67,16 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --surface: #191919;
-    --surface-subtle: #242424;
+    --surface: #182024;
+    --selection: #193835;
+    --bench: #101517;
+    --surface-subtle: #202a30;
     --surface-input: #1f1f1f;
-    --line: #3a3a3a;
-    --line-strong: #595959;
-    --text: #e8e8e8;
-    --muted: #a8a8a8;
-    --accent: #e8e8e8;
+    --line: #354045;
+    --line-strong: #526168;
+    --text: #e1e9ec;
+    --muted: #acbbc3;
+    --accent: #7ddbcc;
     --on-accent: #191919;
     --on-critical: #191919;
     --status-good: #4cc38a;
@@ -99,14 +103,16 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface: #191919;
-  --surface-subtle: #242424;
+  --surface: #182024;
+  --selection: #193835;
+  --bench: #101517;
+  --surface-subtle: #202a30;
   --surface-input: #1f1f1f;
-  --line: #3a3a3a;
-  --line-strong: #595959;
-  --text: #e8e8e8;
-  --muted: #a8a8a8;
-  --accent: #e8e8e8;
+  --line: #354045;
+  --line-strong: #526168;
+  --text: #e1e9ec;
+  --muted: #acbbc3;
+  --accent: #7ddbcc;
   --on-accent: #191919;
   --on-critical: #191919;
   --status-good: #4cc38a;
