@@ -19,23 +19,20 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios import stage_common as sc
-from evolutionary_neural_networks.scenarios.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
+    StageSpec,
     add_common_stage_args,
+    compile_stage_catalog,
     initial_population,
     resolve_out_dir,
-    run_stage_loop,
-    write_summary,
+    run_stage,
 )
 from evolutionary_neural_networks.scenarios.tasks import comm
 
-ROOT = Path(__file__).resolve().parents[2]
-CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 MAX_WORLDS = 256
 
 
@@ -186,7 +183,7 @@ def _setup(args: argparse.Namespace):
         init_genome, brain_cfg = _maybe_upgrade(loaded, loaded_cfg or {}, jax.random.PRNGKey(args.seed + 31337))
     brain = GrowingBrain(brain_cfg)
     grid = Config(args.grid[0], args.grid[1], args.grid[2])
-    evaluator = _Evaluator(compile_catalog(CATALOG_DIR), grid, args.steps, args.trials, args.physics_ticks)
+    evaluator = _Evaluator(compile_stage_catalog(), grid, args.steps, args.trials, args.physics_ticks)
     scout_brain = ScriptedScout() if args.mode == "listener" else brain
     val_schedules = _schedules(comm.VAL_SEED_BASE, args.val_seeds, args.seed + 999_983)
     eval_schedules = _schedules(comm.EVAL_SEED_BASE, args.eval_seeds, args.seed + 888_887)
@@ -339,30 +336,20 @@ def _build_summary(ctx, result, started: float):
     return summary, line
 
 
+STAGE = StageSpec(
+    parse_args=parse_args,
+    setup=_setup,
+    train_step=_train_step,
+    evaluate_best=_evaluate_best,
+    format_row=_format_row,
+    build_summary=_build_summary,
+    n_out=14,
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run Stage C1 evolution and return 0."""
-    args = parse_args(argv)
-    started = time.perf_counter()
-    environment = capture_run_environment(argv)
-    ctx = _setup(args)
-    result = run_stage_loop(
-        args=args,
-        brain_cfg=ctx.brain_cfg,
-        mutate_fn=ctx.mutate,
-        genomes=ctx.genomes,
-        out_dir=ctx.out_dir,
-        started=started,
-        train_step=lambda gen, g: _train_step(ctx, gen, g),
-        evaluate_best=lambda gen, best, g: _evaluate_best(ctx, gen, best, g),
-        format_row=_format_row,
-        h_max=ctx.h_max,
-        n_out=14,
-    )
-    summary, line = _build_summary(ctx, result, started)
-    print(line, flush=True)
-    summary["manifest"] = complete_run_manifest(environment, args, ctx.brain_cfg)
-    write_summary(ctx.out_dir, summary)
-    return 0
+    return run_stage(STAGE, argv)
 
 
 if __name__ == "__main__":

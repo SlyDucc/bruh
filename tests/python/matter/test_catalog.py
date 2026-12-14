@@ -231,16 +231,6 @@ def test_shipped_catalog_unsupported_policies() -> None:
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SCAN_ROOTS = ("src", "tests", "scripts", "experiments")
-_EVOLVE_ALLOWLIST = frozenset(
-    {
-        "experiments/evolve/comm.py",
-        "experiments/evolve/stage1.py",
-        "experiments/evolve/stage2.py",
-        "experiments/evolve/stage3.py",
-        "experiments/evolve/stage4.py",
-        "experiments/evolve/stage4_stepup.py",
-    }
-)
 _MANUAL_CATALOG_RE = re.compile(r"""["']matter["']\s*/\s*["']catalog["']""")
 
 
@@ -271,7 +261,7 @@ def test_default_catalog_dir_and_implicit_loaders() -> None:
 
 
 def test_no_duplicated_catalog_dir_paths() -> None:
-    """No Python module outside the frozen evolve allowlist hardcodes the catalog path."""
+    """No Python module hardcodes the catalog path."""
     offenders: list[str] = []
     for root_name in _SCAN_ROOTS:
         root = _REPO_ROOT / root_name
@@ -279,7 +269,7 @@ def test_no_duplicated_catalog_dir_paths() -> None:
             continue
         for path in sorted(root.rglob("*.py")):
             rel = path.relative_to(_REPO_ROOT).as_posix()
-            if rel in _EVOLVE_ALLOWLIST or rel == "tests/python/matter/test_catalog.py":
+            if rel == "tests/python/matter/test_catalog.py":
                 continue
             text = path.read_text(encoding="utf-8")
             if _assigns_catalog_dir(text) or _MANUAL_CATALOG_RE.search(text):

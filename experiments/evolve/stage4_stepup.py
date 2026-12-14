@@ -16,26 +16,23 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent, StepBuilder
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
+    StageSpec,
     add_common_stage_args,
     arm_summary_fields,
+    compile_stage_catalog,
     initial_population,
     load_init_genome,
     resolve_out_dir,
-    run_stage_loop,
-    write_summary,
+    run_stage,
 )
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
 
-ROOT = Path(__file__).resolve().parents[2]
-CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EVAL_SEED_BASE, SEED_MOD = 40_000, 10_000
 FLAG_NAMES = ("placed_in_apron", "step_standing", "reached_ledge", "building_verified")
 _FLAG_FIELDS = (
@@ -241,7 +238,7 @@ def _stepup_baselines(args: argparse.Namespace, evaluator, agents: int, eval_sch
 
 
 def _setup(args: argparse.Namespace):
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_stage_catalog()
     init_genome, brain_cfg = load_init_genome(args.init_genome, matter_brain_config())
     brain = GrowingBrain(brain_cfg)
     grid = Config(args.grid[0], args.grid[1], args.grid[2])
@@ -371,29 +368,19 @@ def _build_summary(ctx, result, started: float):
     return summary, line
 
 
+STAGE = StageSpec(
+    parse_args=parse_args,
+    setup=_setup,
+    train_step=_train_step,
+    evaluate_best=_evaluate_best,
+    format_row=_format_row,
+    build_summary=_build_summary,
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run Stage 4 evolution and return 0."""
-    args = parse_args(argv)
-    started = time.perf_counter()
-    environment = capture_run_environment(argv)
-    ctx = _setup(args)
-    result = run_stage_loop(
-        args=args,
-        brain_cfg=ctx.brain_cfg,
-        mutate_fn=ctx.mutate,
-        genomes=ctx.genomes,
-        out_dir=ctx.out_dir,
-        started=started,
-        train_step=lambda gen, g: _train_step(ctx, gen, g),
-        evaluate_best=lambda gen, best, g: _evaluate_best(ctx, gen, best, g),
-        format_row=_format_row,
-        h_max=ctx.h_max,
-    )
-    summary, line = _build_summary(ctx, result, started)
-    print(line)
-    summary["manifest"] = complete_run_manifest(environment, args, ctx.brain_cfg)
-    write_summary(ctx.out_dir, summary)
-    return 0
+    return run_stage(STAGE, argv)
 
 
 if __name__ == "__main__":

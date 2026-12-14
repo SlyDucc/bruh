@@ -14,9 +14,10 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import jax
 import jax.numpy as jnp
@@ -24,7 +25,9 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.io import N_ACTIONS
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
+from evolutionary_neural_networks.scenarios.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
     init_population_from_genome,
@@ -34,12 +37,15 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 __all__ = [
     "CheckpointOutcome",
     "StageResult",
+    "StageSpec",
     "add_common_stage_args",
     "arm_summary_fields",
+    "compile_stage_catalog",
     "initial_population",
     "load_init_genome",
     "make_evolve_step",
     "resolve_out_dir",
+    "run_stage",
     "run_stage_loop",
     "write_summary",
 ]
@@ -69,6 +75,19 @@ class StageResult:
     last_payload: object
     best_gen: int | None
     last_best_single: object
+
+
+@dataclass(frozen=True)
+class StageSpec:
+    """Immutable stage definition consumed by `run_stage` (ADR 0017)."""
+
+    parse_args: Callable[[list[str] | None], argparse.Namespace]
+    setup: Callable[[argparse.Namespace], Any]
+    train_step: Callable[[Any, int, Any], tuple[np.ndarray, dict]]
+    evaluate_best: Callable[[Any, int, Any, Any], CheckpointOutcome]
+    format_row: _FormatRow
+    build_summary: Callable[[Any, StageResult, float], tuple[dict, str]]
+    n_out: int = N_ACTIONS
 
 
 class _TrainStep(Protocol):
@@ -327,3 +346,34 @@ def run_stage_loop(
     return StageResult(
         best_payload=best_payload, last_payload=last_payload, best_gen=best_gen, last_best_single=last_best_single
     )
+
+
+def compile_stage_catalog() -> Chemistry:
+    """Compile the canonical shipped matter catalog for stage evolution runs."""
+    return compile_catalog()
+
+
+def run_stage(spec: StageSpec, argv: list[str] | None = None) -> int:
+    """Parse arguments, run one stage's evolution loop, and write its manifest summary."""
+    args = spec.parse_args(argv)
+    started = time.perf_counter()
+    environment = capture_run_environment(argv)
+    ctx = spec.setup(args)
+    result = run_stage_loop(
+        args=args,
+        brain_cfg=ctx.brain_cfg,
+        mutate_fn=ctx.mutate,
+        genomes=ctx.genomes,
+        out_dir=ctx.out_dir,
+        started=started,
+        train_step=lambda gen, g: spec.train_step(ctx, gen, g),
+        evaluate_best=lambda gen, best, g: spec.evaluate_best(ctx, gen, best, g),
+        format_row=spec.format_row,
+        h_max=ctx.h_max,
+        n_out=spec.n_out,
+    )
+    summary, line = spec.build_summary(ctx, result, started)
+    print(line, flush=True)
+    summary["manifest"] = complete_run_manifest(environment, args, ctx.brain_cfg)
+    write_summary(ctx.out_dir, summary)
+    return 0

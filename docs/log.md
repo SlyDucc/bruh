@@ -318,3 +318,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Regenerated `docs/reference/package-map.md` for the run manifest module and its tests.
 - Marked the run manifest as done in PR #162 in the next-steps report.
 - Updated `docs/reference/package-map.md` for the run directory and sandbox control tests.
+- Updated `docs/reference/package-map.md` for the shared stage entry point tests.
