@@ -7,7 +7,7 @@ Read the [README](README.md) first for the project goal and the [set up steps](R
 
 1. Branch from `main`.
 2. Make a small, focused change.
-3. Run the checks below.
+3. Run the following checks.
 4. Push your branch and open a pull request.
 
 Every change to `main`, code or documentation, goes through a pull request.
@@ -27,6 +27,14 @@ vale README.md AGENTS.md docs
 The default test suite runs on the CPU only, because bit-exact tests fail on a GPU.
 Run `vale` only when you edit documentation.
 [Vale](https://vale.sh/docs/install) is not a Python package.
+
+## Continuous integration
+
+GitHub Actions runs the repository checks on every pull request and push to `main`:
+
+- `.github/workflows/ci.yml` runs `lint`, `docs`, `test` (CPU pytest), and `package-smoke` (wheel build and stage 1 smoke test).
+- `.github/workflows/nightly.yml` runs the slow CPU test suite each week and on manual dispatch.
+- `.github/workflows/release.yml` checks, builds, and publishes wheel and source archives with SHA-256 checksums on `v*` tags.
 
 ## Follow the code rules
 

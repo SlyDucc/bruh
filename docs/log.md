@@ -300,3 +300,8 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Set the default output of the stage runners to the ignored `runs/` folder.
 - Pointed the living docs at the current source paths, and removed stale notes about PR 74 and missing bench scripts.
 - Added a test that fails when a living doc names a repo path that does not exist.
+
+## 2026-12-14
+
+- Added GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, and `.github/workflows/nightly.yml`) and `.github/dependabot.yml`.
+- Documented continuous integration in `CONTRIBUTING.md`, fixed a Vale warning in that file, and regenerated `docs/reference/package-map.md`.
