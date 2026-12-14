@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  JAX_PLATFORMS: cpu
+  UV_PYTHON: "3.12"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Install dev environment
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python -e ".[dev]"
+      - name: Ruff format check
+        run: .venv/bin/ruff format --check .
+      - name: Ruff lint
+        run: .venv/bin/ruff check .
+      - name: Code size check
+        run: .venv/bin/python scripts/check_code_size.py --require-empty
+      - name: Project reference check
+        run: .venv/bin/python scripts/gen_project_reference.py --check
+
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VALE_VERSION: "3.29.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Vale
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          base="https://github.com/errata-ai/vale/releases/download/v${VALE_VERSION}"
+          tarball="vale_${VALE_VERSION}_Linux_64-bit.tar.gz"
+          checksums="vale_${VALE_VERSION}_checksums.txt"
+          curl -fsSL -o "${tmp}/${tarball}" "${base}/${tarball}"
+          curl -fsSL -o "${tmp}/${checksums}" "${base}/${checksums}"
+          (cd "${tmp}" && sha256sum --ignore-missing -c "${checksums}")
+          mkdir -p "${HOME}/.local/bin"
+          tar -xzf "${tmp}/${tarball}" -C "${HOME}/.local/bin" vale
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Lint documentation with Vale
+        run: |
+          vale --version
+          vale README.md AGENTS.md CONTRIBUTING.md docs
+          python3 - <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          proc = subprocess.run(
+              ["vale", "--output=JSON", "README.md", "AGENTS.md", "CONTRIBUTING.md", "docs"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          data = json.loads(proc.stdout or "{}")
+          bad = []
+          for path, alerts in data.items():
+              for alert in alerts:
+                  sev = alert.get("Severity", "").lower()
+                  if sev in {"error", "warning"}:
+                      line = alert.get("Line", 1)
+                      check = alert.get("Check", "")
+                      msg = alert.get("Message", "")
+                      print(f"::{sev} file={path},line={line}::[{check}] {msg}")
+                      bad.append((path, line, sev, check, msg))
+          if bad or proc.returncode != 0:
+              print(f"Vale found {len(bad)} error/warning alert(s) (exit={proc.returncode}).")
+              sys.exit(1)
+          print("Vale passed with 0 errors and 0 warnings.")
+          PY
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ENN_TEST_JAX_CACHE_MAX_BYTES: "1073741824"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Install dev environment
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python -e ".[dev]"
+      - name: Cache JAX test compilation artifacts
+        uses: actions/cache@v4
+        with:
+          path: .cache/jax-tests
+          key: jax-tests-${{ runner.os }}-py312-${{ hashFiles('pyproject.toml', 'src/**/*.py', 'src/**/*.toml') }}
+          restore-keys: |
+            jax-tests-${{ runner.os }}-py312-
+      - name: Run CPU test suite
+        run: .venv/bin/python -m pytest -n 2 --dist loadgroup
+      - name: Upload test duration reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-durations-${{ github.run_id }}
+          path: .cache/test-durations*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  package-smoke:
+    name: package-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Verify clean wheel install and packaged data
+        run: |
+          uv venv /tmp/wheel-venv --python 3.12
+          uv pip install --python /tmp/wheel-venv/bin/python dist/*.whl
+          cd /tmp
+          /tmp/wheel-venv/bin/python - <<'PY'
+          from pathlib import Path
+          import evolutionary_neural_networks as pkg
+
+          root = Path(pkg.__file__).resolve().parent
+          for rel in ("matter/catalog/land.toml", "matter/catalog/water.toml", "web/matter_viewer.html"):
+              target = root / rel
+              assert target.is_file(), f"Missing packaged data file: {target}"
+          print(f"Verified wheel install and packaged data under {root}")
+          PY
+      - name: Run stage 1 CPU evolution smoke test
+        run: |
+          /tmp/wheel-venv/bin/python experiments/evolve/stage1.py --smoke --out-dir /tmp/stage1-smoke
+          test -f /tmp/stage1-smoke/summary.json
+          test -f /tmp/stage1-smoke/history.jsonl
+          test -f /tmp/stage1-smoke/best_genome.npz
+      - name: Upload distribution artifacts on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ github.sha }}
+          path: dist/
+          retention-days: 14

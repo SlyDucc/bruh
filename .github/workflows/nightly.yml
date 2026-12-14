@@ -1,0 +1,52 @@
+name: Weekly Slow Tests
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  JAX_PLATFORMS: cpu
+  UV_PYTHON: "3.12"
+  ENN_TEST_JAX_CACHE_MAX_BYTES: "1073741824"
+
+jobs:
+  slow-tests-cpu:
+    name: slow-tests-cpu
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Install dev environment
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python -e ".[dev]"
+      - name: Cache JAX test compilation artifacts
+        uses: actions/cache@v4
+        with:
+          path: .cache/jax-tests
+          key: jax-tests-slow-${{ runner.os }}-py312-${{ hashFiles('pyproject.toml', 'src/**/*.py', 'src/**/*.toml') }}
+          restore-keys: |
+            jax-tests-slow-${{ runner.os }}-py312-
+            jax-tests-${{ runner.os }}-py312-
+      - name: Run full CPU test suite including slow tests
+        run: .venv/bin/python -m pytest --runslow -n 2 --dist loadgroup
+      - name: Upload test duration reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slow-test-durations-${{ github.run_id }}
+          path: .cache/test-durations*.json
+          if-no-files-found: ignore
+          retention-days: 14

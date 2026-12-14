@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 193 files in 34 folders.
+This file lists 195 files in 34 folders.
 
 ## Summary
 
@@ -50,8 +50,8 @@ This file lists 193 files in 34 folders.
 | `tests/python/matter/sandbox` | 4 |
 | `tests/python/matter/support` | 4 |
 | `tests/python/matter/world` | 4 |
-| `tests/python/repo` | 5 |
-| `tests/python/scenarios` | 11 |
+| `tests/python/repo` | 6 |
+| `tests/python/scenarios` | 12 |
 | `tests/python/scenarios/comm` | 4 |
 | `tests/python/viewer` | 3 |
 | `tests/python/viewer/sandbox` | 10 |
@@ -359,6 +359,7 @@ This file lists 193 files in 34 folders.
 | :--- | :--- |
 | `test_code_size.py` | Contract tests for the one-job code-size checker and its allowlist rules. |
 | `test_docs_okf.py` | Contract tests for OKF frontmatter, section indexes, and relative link integrity. |
+| `test_experiment_imports.py` | Every package import in experiments/ and scripts/ resolves, including imports inside functions. |
 | `test_living_doc_paths.py` | Contract test: living docs name only repo paths that exist. |
 | `test_project_reference.py` | Contract tests for the generated CLI reference and package map documents. |
 | `test_reference_doc.py` | Tests for the generated matter reference document. |
@@ -377,6 +378,7 @@ This file lists 193 files in 34 folders.
 | `test_stage3.py` | Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers. |
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013). |
 | `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule. |
+| `test_stage_dead_outputs.py` | The stage runner refuses to save a best checkpoint with masked-off output neurons. |
 | `test_step_up.py` | Tests for the Stage 4 step-up ledge task. |
 
 ## `tests/python/scenarios/comm`
