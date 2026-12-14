@@ -18,10 +18,10 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 | `0000` | `MADR` template | Template | [ADR template](0000-adr-template.md) |
 | `0001` | Documentation, OKF, and STE linting | Accepted | [Documentation, OKF, and STE linting](0001-documentation-and-ste-linting.md) |
 | `0002` | Source layout and code style | Accepted | [Source layout and code style](0002-source-layout-and-code-style.md) |
-| `0003` | Growing Hebbian agents in a growing environment | Draft | [Growing Hebbian agents in a growing environment](0003-growing-hebbian-agents-and-environment.md) |
+| `0003` | Growing Hebbian agents in a growing environment | Accepted | [Growing Hebbian agents in a growing environment](0003-growing-hebbian-agents-and-environment.md) |
 | `0004` | Predictive coding as a dense learning signal | Proposed | [Predictive coding as a dense learning signal](0004-predictive-coding-learning-signal.md) |
 | `0005` | Biologically grounded cooperative ecosystem | Superseded by `0015` | [Biologically grounded cooperative ecosystem](0005-cooperative-ecosystem-design.md) |
-| `0006` | Evolved unlabeled artificial hormones | Draft | [Evolved unlabeled artificial hormones](0006-evolved-artificial-hormones.md) |
+| `0006` | Evolved unlabeled artificial hormones | Accepted | [Evolved unlabeled artificial hormones](0006-evolved-artificial-hormones.md) |
 | `0007` | Dashboard module architecture | Superseded by `0015` | [Dashboard module architecture](0007-dashboard-module-architecture.md) |
 | `0008` | Dashboard visual design, run visualization, and manual interaction | Superseded by `0015` | [Dashboard visual design, run visualization, and manual interaction](0008-dashboard-visual-design-and-interaction.md) |
 | `0009` | Group code by use, and one frontend folder | Accepted | [Group code by use, and one frontend folder](0009-group-code-by-use.md) |
