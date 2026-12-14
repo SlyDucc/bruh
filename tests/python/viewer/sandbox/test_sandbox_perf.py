@@ -4,7 +4,7 @@ import random
 
 import numpy as np
 import pytest
-from sandbox_perf_helpers import (
+from _sandbox_perf_helpers import (
     MIXED_KINDS,
     SMALL,
     _assert_bodies_equal,

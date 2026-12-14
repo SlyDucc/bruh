@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from comm_helpers import (
+from _comm_helpers import (
     GRID_MIN,
     _assert_food_seq,
     _assert_rerun_equal,
@@ -142,7 +142,7 @@ def _comm_setup(chem_c, worlds: int):
 def _run_comm(chem_c, setup, steps_per_trial: int, trials: int):
     """Run one pinned multi-trial comm rollout and return its 9-tuple.
 
-    The jitted rollout comes from the cached `comm_helpers` wrapper,
+    The jitted rollout comes from the cached `_comm_helpers` wrapper,
     so a rerun in the same test reuses the one compiled graph.
     """
     rollout = _comm_rollout_jit(

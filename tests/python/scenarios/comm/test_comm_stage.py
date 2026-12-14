@@ -54,7 +54,7 @@ import jax.numpy as jnp
 import ml_dtypes
 import numpy as np
 import pytest
-from comm_helpers import (
+from _comm_helpers import (
     NEAR_AHEAD,
     _apply_jit,
     _fresh_genome,
@@ -94,7 +94,7 @@ def _small_world(chem, cfg_body, placements, spawns, facing, size=8):
 
     The temperature gather is numpy (one host lookup,
     no eager kernel per shape) and `init_world` runs under the cached
-    `comm_helpers._init_world_jit`, so repeated pair worlds in a test
+    `_comm_helpers._init_world_jit`, so repeated pair worlds in a test
     share one setup compile instead of an eager op storm.
     """
     cells = initial_cells(Config(size, size, size), chem)

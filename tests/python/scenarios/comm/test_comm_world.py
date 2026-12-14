@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from comm_helpers import (
+from _comm_helpers import (
     _FWD_XZ,
     GRID_MIN,
     _apply_jit,
@@ -46,7 +46,7 @@ def _comm_bodies(chem_c, cells, spawn, meta):
     """Return comm bodies at spawn with meta facing through `init_world`.
 
     The init runs under the cached
-    `comm_helpers._init_world_jit` (one compile per shape) instead
+    `_comm_helpers._init_world_jit` (one compile per shape) instead
     of eager `init_world` ops on the 14 by 8 by 14 grid.
     """
     wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)

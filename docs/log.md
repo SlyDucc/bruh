@@ -305,6 +305,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 - Added GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, and `.github/workflows/nightly.yml`) and `.github/dependabot.yml`.
 - Documented continuous integration in `CONTRIBUTING.md`, fixed a Vale warning in that file, and regenerated `docs/reference/package-map.md`.
+- Split `tests/python/conftest.py` into focused modules under `tests/python/_pytest_plugins/`, prefixed three test helper modules, and regenerated `docs/reference/package-map.md`.
 - Removed superseded ADR 0008 from `docs/reference/http-apis.md` sources and updated the moved test path in ADR 0014.
 - Marked the 2026-12-11 audit snapshots as `deprecated` with `stale_after`, and added a test blocking superseded ADRs as active living-doc sources.
 - Stopped CI from saving the JAX compile cache between runs, because a cache from another runner made a bit-exact test fail.
