@@ -94,7 +94,7 @@ The plain matter mode has no cell or scene routes.
 | `--agents` | 4 |
 | `--seed` | 42 |
 | `--steps-per-tick` | 1 |
-| `--max-tps` | 10.0 |
+| `--max-tps` | 30.0 |
 | `--physics-ticks` | 4 (range 1 to 16) |
 | `--start-paused` | off |
 | `--genome` | none; replays one genome in every agent |

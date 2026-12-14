@@ -22,7 +22,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--agents", type=int, default=4)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--steps-per-tick", type=int, default=1)
-    p.add_argument("--max-tps", type=float, default=10.0)
+    p.add_argument("--max-tps", type=float, default=30.0)
     p.add_argument("--start-paused", action="store_true", help="show the first state and wait for Resume")
     p.add_argument("--genome", type=pathlib.Path, default=None, help="replay one saved genome in every agent")
     p.add_argument("--gpu", action="store_true", help="allow JAX to use a GPU (opt-in)")

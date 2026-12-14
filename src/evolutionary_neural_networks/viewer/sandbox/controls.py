@@ -15,7 +15,7 @@ MAX_PHYSICS_TICKS = 16
 MAX_TICKS_PER_COMMAND = 64
 MAX_SEED = 2**32 - 1
 MIN_MAX_TPS = 0.5
-MAX_MAX_TPS = 30.0
+MAX_MAX_TPS = 60.0
 
 
 def _check_tps(value) -> float:

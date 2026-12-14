@@ -32,6 +32,16 @@ class SandboxPublishMixin:
         self._history.clear()
         self._history.extend(rows)
 
+    def _record_metrics_captured(self, captured) -> None:
+        """Record only the metrics row of one captured step, for a step that a later one in its frame supersedes."""
+        _seq, step, tick, _cells, _bodies, metrics, _from_host, epoch = captured
+        if any(isinstance(v, jax.Array) for v in metrics.values()):
+            metrics = dict(zip(metrics, jax.device_get(tuple(metrics.values())), strict=True))
+        row = render.metrics_row(step, tick, metrics)
+        with self._lock:
+            if epoch == self._epoch and all(r["step"] != row["step"] for r in self._history):
+                self._append_history_row(row)
+
     def _publish_captured(self, captured) -> None:
         """Encode one captured state outside the step lock and store it unless a newer publish landed.
 
@@ -145,17 +155,23 @@ class SandboxPublishMixin:
             return (seed, gen, ticks, steps)
 
     def _step_iteration(self, gen: int, ticks: int, steps: int) -> None:
-        """Run one queued batch of physics ticks or agent steps, then throttle to `max_tps`."""
+        """Run one queued frame of physics ticks or agent steps, publish its last state, then throttle to `max_tps`."""
         started = time.perf_counter()
         if ticks:
             self._physics_once(ticks)
         else:
-            for _ in range(steps):
+            for index in range(steps):
                 self._yield_to_edits()
-                self.step_once()
+                last = index == steps - 1
+                if not self.step_once(publish=last) or last:
+                    break
                 with self._lock:
-                    if self._control_gen != gen or self._stop:
-                        break
+                    interrupted = self._control_gen != gen or self._stop
+                if interrupted:
+                    with self._step_lock:
+                        captured = self._capture_publish(None)
+                    self._publish_captured(captured)
+                    break
         elapsed = time.perf_counter() - started
         if not self._paused and self._max_tps > 0 and elapsed < 1.0 / self._max_tps:
             with self._wake:
