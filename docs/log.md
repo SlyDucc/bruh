@@ -334,3 +334,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Accepted [ADR 0021](adr/0021-rules-with-sources-and-reasons.md): the code is the reference, and each hard rule has a source, a reason, and a review condition. Added rules about rules to `AGENTS.md` and a review section to `CONTRIBUTING.md`. Linked [ADR 0014](adr/0014-one-job-module-and-function-limits.md) to its review.
 - Marked [ADR 0018](adr/0018-domain-boundaries-and-value-types.md) as accepted. Its four implementation changes merged.
 - Corrected the pass rate default in the [matter guide](reference/matter-guide.md): world steps use the schedule by default.
+- Added the reference test harness for [ADR 0019](adr/0019-physics-work-scheduling.md) and updated the [package map](reference/package-map.md).
