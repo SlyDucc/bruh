@@ -144,7 +144,7 @@ def test_zero_agent_fast_path_matches_full_path_bit_for_bit(sim_zero, canonical_
     The canonical sim's empty preset defaults rates to `DEFAULT_PASS_RATES`
     with every pass enabled, exercised here
     on the canonical 8-cubed grid at `physics_ticks=1` with no living
-    agents. Dev reference from round 2: the 4-cubed `preset=None` sim;
+    agents. The earlier reference was the 4-cubed `preset=None` sim;
     the empty preset takes the same default-rates path (`_apply_scene_locked`
     adopts the scene rates), so the asserts below are unchanged.
     """

@@ -28,7 +28,7 @@ def _start_running_sim(size=SMALL, chem=None):
     exactly once and `stop()` is permanent, so a started sim cannot be
     the shared session sim. Size is the
     canonical SMALL here; only the slow twin below uses MEDIUM. The
-    session catalog is passed in when available (round3-over1s rows:
+    session catalog is passed in when available (measured
     control_responses 1.4 s, latency_small 3.2 s cold) so the fresh sim
     does not rebuild it with eager jnp ops.
     """

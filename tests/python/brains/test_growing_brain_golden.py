@@ -1,8 +1,8 @@
-"""Golden equivalence capture for `GrowingBrain` (refactor slice R2 step 0).
+"""Golden equivalence capture for `GrowingBrain`.
 
 Captures seeded init genomes, `apply` outputs over several steps with plasticity on, and
 `mutate_growing`/`crossover_growing` outputs for tiny configs (dense, dense RigL, list RigL,
-hormones with phasic receptors, STDP, predictive coding, retina on) into `golden_growing_r2.npz`.
+hormones with phasic receptors, STDP, predictive coding, retina on) into `golden_growing_brain.npz`.
 The split must reproduce every captured array bit-exactly with the same seeds.
 """
 
@@ -18,7 +18,7 @@ import numpy as np
 from evolutionary_neural_networks.brains.growing import GrowingBrain, crossover_growing, mutate_growing
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 
-GOLDEN = Path(__file__).parent / "golden_growing_r2.npz"
+GOLDEN = Path(__file__).parent / "golden_growing_brain.npz"
 REWARDS = np.asarray([4.0, -4.0, 8.0, -2.0], np.float32)
 OUT_KEYS = ("logits",)
 

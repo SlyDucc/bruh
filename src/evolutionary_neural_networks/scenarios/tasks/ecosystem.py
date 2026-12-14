@@ -107,7 +107,7 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     wood cluster with a fire pocket and oil near the pond, and plant
     columns with seed and fruit nearby. Degrades on small grids and
     never overwrites the shell or a cell above water. The placement
-    helpers draw from one `rng` in a fixed sequence (R5 golden test).
+    helpers draw from one `rng` in a fixed sequence (see the ecosystem golden test).
     """
     rng = np.random.default_rng(int(seed))
     ids = {

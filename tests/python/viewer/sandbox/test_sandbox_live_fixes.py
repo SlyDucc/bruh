@@ -103,8 +103,7 @@ def sim_warmed(canonical_sandbox_sim):
     Setup spawns the random agent and steps once, so the yield test's
     control and yielded steps run on cached fns. The shared sim is reset
     here because earlier session tests may have dirtied it; the yield
-    test resets again before measuring (round3-over1s row for that test:
-    6.5 s cold, 41 compiles, 1.9 s warm — each extra reset rebuilds the
+    test resets again before measuring (measured 6.5 s cold, 41 compiles, 1.9 s warm — each extra reset rebuilds the
     preset scene with eager jnp ops, so setup pays exactly one).
     """
     sim = canonical_sandbox_sim

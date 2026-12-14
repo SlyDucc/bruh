@@ -97,7 +97,7 @@ def sandbox_server(chem):
 
 @pytest.mark.slow
 def test_sandbox_http_api_roundtrip(sandbox_server, chem) -> None:
-    """Physics HTTP scenario (round3 row 9.6 s/235); slow tier, fast sibling above."""
+    """Physics HTTP scenario; slow tier, fast sibling above."""
     sim, base = sandbox_server
 
     status, _ = _post_control(base, {"action": "pause"})

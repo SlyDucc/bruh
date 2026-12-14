@@ -251,7 +251,7 @@ def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry, canon
 def test_powder_flow_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
     """Fast sibling: powder falls within one full 8-phase move cycle on an 8-cubed grid.
 
-    Round 3 row: 1.2 s with 0 compiles, pure execution of 16 move
+    Measured: 1.2 s with 0 compiles, pure execution of 16 move
     ticks. Move rate is 1 and phase cycles 0..7, so 8 ticks pair
     every pile cell belowward once; the pile bottom (y=4) sits over
     air (y=3) above the soil top (y=2), so the centroid drops.
@@ -309,7 +309,7 @@ def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
     applied in `test_scripted.py::test_duck_interface_jitted_deterministic`,
     so here every kind keeps its factory, duck-attribute, and
     carry-init checks, and only `dam_builder` and `step_builder`
-    are applied, each under one jit (round 3 row: 1.6 s, 99 eager
+    are applied, each under one jit (measured 1.6 s, 99 eager
     compiles from those two applies). Slow siblings step every kind.
     """
     for kind in REQUIRED_AGENT_KINDS:

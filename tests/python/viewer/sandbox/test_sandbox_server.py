@@ -207,7 +207,7 @@ def sandbox_server(chem):
 
 
 def test_sandbox_http_roundtrip_fast(sandbox_server) -> None:
-    """Fast non-physics HTTP checks (round3 row 9.6 s/235); physics stays slow below."""
+    """Fast non-physics HTTP checks; physics stays slow below."""
     _, base = sandbox_server
     assert _post_control(base, {"action": "pause"})[0] == 200
     info = _get_json(base, "/api/info")

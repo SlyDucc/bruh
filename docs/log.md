@@ -245,7 +245,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 ## 2026-12-13
 
-- Retired the four legacy how-to guides under ADR 0015 slice R4.
+- Retired the four legacy how-to guides under ADR 0015.
   Deleted `how-to/run-an-evolution.md`, `how-to/measure-agent-performance.md`, `how-to/run-the-jaxlife-viewer.md`, and `how-to/use-the-experiment-dashboard.md` (all retired in ADR 0015).
   This log names the deleted guides in backticks with the retired marker. The log keeps every entry.
 - Removed legacy 2D simulator, trainer, benchmark, search, and dashboard references from the living documentation.
@@ -254,7 +254,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Regenerated the CLI reference and the package map.
 - Regenerated the CLI reference and the package map after merging main into the step-speed branch (PR 86).
 - Added `pytest-xdist` to the dev extras and a `world` or `passes` group mark to each test file.
-  The groups balance the round 4 warm times at 57.5 s and 58.3 s, so each canonical fixture compiles on one worker.
+  The groups balance the measured warm times at 57.5 s and 58.3 s, so each canonical fixture compiles on one worker.
   The test setup gives each xdist worker its own compile cache subdirectory and duration report file.
 - Documented the `-n 2 --dist loadgroup` test command with warm and cold targets in [How to run tests and checks](how-to/run-tests-and-checks.md).
   A plain `pytest` run with no `-n` flag works as before, and `addopts` stays unset.
@@ -273,20 +273,20 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Gated the static rate schedule to super-step sizes S of 2 or less (`MAX_STATIC_SUPER_STEPS`).
   Larger S uses the runtime-cond fallback with identical results.
   Updated the step-speed benchmark description and regenerated the CLI reference.
-- Extracted the shared stage runner for the six evolution experiment scripts (refactor R7).
+- Extracted the shared stage runner for the six evolution experiment scripts.
   The new `scenarios/stage_runner.py` owns the common CLI flags, population init, generation loop, and summary writer.
   Regenerated the package map.
 
 ## 2026-12-13
 
-- Moved the experiment scripts into `experiments/evolve/` and `experiments/gates/` (M4).
+- Moved the experiment scripts into `experiments/evolve/` and `experiments/gates/`.
   The two revalidation scripts stay at the `experiments/` root.
 - Moved the remote shell scripts into `scripts/remote/`.
   The generator now lists shell scripts in subfolders too.
 - Moved the four repository tests into `tests/python/repo/`.
 - Updated paths, imports, and parent indexes for the new folders.
   Regenerated the CLI reference and the package map.
-- Locked the code-size allowlist at zero entries (R10).
+- Locked the code-size allowlist at zero entries.
   The repository gate test now passes `--require-empty` to `scripts/check_code_size.py`, and `pyproject.toml` has no C901 per-file ignores.
 - Amended ADR 0009 with the file organization rules and the post-ADR 0015 package layout.
   Families of 3 or more modules become subpackages, test folders mirror the source packages, and folders hold at most 10 files.

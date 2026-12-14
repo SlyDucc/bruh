@@ -68,7 +68,7 @@ This amendment supersedes the stale parts of the decision earlier in this file.
 There is no `dashboard/static/` folder and no `web/viewer.html` page.
 The frontend folder now holds `web/matter_viewer.html`, `web/css/`, and `web/matter/` with `sandbox/` and `view3d/` subfolders.
 
-The code-size allowlist reached zero entries in the R10 slice.
+The code-size allowlist reached zero entries.
 `scripts/check_code_size.py --require-empty` fails if any allowlist section holds an entry.
 The repository gate test passes `--require-empty`, so the allowlist must stay empty.
 [ADR 0014](0014-one-job-module-and-function-limits.md) states the same lock.

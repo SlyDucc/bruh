@@ -1,4 +1,4 @@
-"""Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015, slice R3).
+"""Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015).
 
 Covers the surviving mechanisms after the legacy 2D branches were pruned:
 structural mutation and crossover keep every matter output neuron active, and

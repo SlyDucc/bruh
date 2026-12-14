@@ -20,7 +20,7 @@ def _exercise_background_warmup(chem=None) -> float:
 
     Returns the edit latency in ms. Stage-1 fix 8 moved warmup thread startup
     from __init__ into SandboxSimulation.start(), and stop() joins it.
-    The session catalog is passed in when available (round3-over1s row:
+    The session catalog is passed in when available (measured
     warmup_nonblocking 1.1 s cold and warm, so execution plus the fresh
     sim's catalog build dominated; the background physics compile itself
     is the contract under test and stays).

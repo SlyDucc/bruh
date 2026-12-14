@@ -52,8 +52,7 @@ def _make_sim(
 ) -> SandboxSimulation:
     """Build a SandboxSimulation; `warmup=None` leaves the contract default in place.
 
-    Pass the session `chem` fixture where available (round3-over1s rows for
-    the sandbox perf tests): the default rebuilds the catalog with ~40
+    Pass the session `chem` fixture where available: the default rebuilds the catalog with ~40
     eager jnp ops per fresh sim, which dominated cold compile counts.
     """
     kwargs: dict = {}

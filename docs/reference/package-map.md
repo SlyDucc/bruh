@@ -285,8 +285,8 @@ This file lists 192 files in 34 folders.
 | `brains_io_helpers.py` | Shared matter-brain configs and observations for the brain I/O tests. |
 | `test_brains_io.py` | Tests for the world-agnostic brain I/O adapter and GrowingBrain matter mode (step 7a). |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
-| `test_growing_brain.py` | Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015, slice R3). |
-| `test_growing_brain_golden.py` | Golden equivalence capture for `GrowingBrain` (refactor slice R2 step 0). |
+| `test_growing_brain.py` | Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015). |
+| `test_growing_brain_golden.py` | Golden equivalence capture for `GrowingBrain`. |
 
 ## `tests/python/matter`
 
@@ -367,7 +367,7 @@ This file lists 192 files in 34 folders.
 | File | Summary |
 | :--- | :--- |
 | `test_building.py` | Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder. |
-| `test_ecosystem_golden.py` | Golden test for `build_ecosystem_cells` (R5). |
+| `test_ecosystem_golden.py` | Golden test for `build_ecosystem_cells`. |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
 | `test_scenarios.py` | Fast CPU tests for the seeded ecosystem generator and sweep parameters. |
 | `test_scenarios_evolve.py` | Tests for the scenarios package: population evolution on tiny pytrees. |
