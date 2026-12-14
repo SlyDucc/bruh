@@ -138,8 +138,8 @@ The response is the status object.
 
 ## Physics sandbox
 
-Sandbox mode uses `SandboxSimulation` in `viewer/sandbox_sim.py`.
-Status and info come from `viewer/sandbox_state.py`.
+Sandbox mode uses `SandboxSimulation` in `viewer/sandbox/sim.py`.
+Status and info come from `viewer/sandbox/state.py`.
 Sandbox mode adds cell, senses, and scene routes.
 It also adds mutation control actions.
 

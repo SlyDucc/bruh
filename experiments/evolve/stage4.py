@@ -186,7 +186,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add_common_stage_args(
         p,
         steps=500,
-        out_dir=Path("experiments/results/stage4"),
+        out_dir=Path("runs/stage4"),
         after_physics=(
             lambda parser: parser.add_argument("--inventory-size", type=int, default=4),
             lambda parser: parser.add_argument("--breach-width", type=int, choices=(1, 2), default=2),

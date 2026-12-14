@@ -153,7 +153,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         survival_weight=0.005,
         grid=[20, 10, 20],
         gens=150,
-        out_dir=Path("experiments/results/stage2"),
+        out_dir=Path("runs/stage2"),
         after_steps=(lambda parser: parser.add_argument("--pre-weight", type=float, default=0.25),),
     )
     args = p.parse_args(argv)

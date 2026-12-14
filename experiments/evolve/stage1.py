@@ -200,7 +200,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         grid=[32, 16, 32],
         gens=60,
         init_genome=False,
-        out_dir=Path("experiments/results/stage1"),
+        out_dir=Path("runs/stage1"),
     )
     args = p.parse_args(argv)
     if args.smoke:

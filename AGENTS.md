@@ -42,8 +42,17 @@ Each language keeps its tooling in its own section. Delete a section when you de
 ### Python
 
 - Package: `src/evolutionary_neural_networks/`. Tests: `tests/python/` (pytest).
-- Environment: `python -m venv .venv`, then `.venv/bin/pip install -e '.[dev]'`.
+- Environment:
+  ```bash
+  uv venv .venv --python 3.12
+  uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
+  uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
+  ```
+
+  Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+  The commands assume Linux or WSL and the `.venv/bin/` folder.
+  macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 - Run programs as `python -m evolutionary_neural_networks.<module>`. Use absolute imports and do not change `sys.path`.
 - Style: PEP 8, 120 columns. Check with `ruff format --check . && ruff check .`.
-- Test: `.venv/bin/python -m pytest -n 3 --dist loadgroup` (warm target under 60 s, cold target about 4 min or less, peak about 6 GB or less).
+- Test: `JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup` (warm target under 60 s, cold target about 4 min or less, peak about 6 GB or less).
   A plain `.venv/bin/python -m pytest` with no `-n` flag works exactly as before.

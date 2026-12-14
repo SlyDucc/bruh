@@ -24,7 +24,7 @@ Read the files that the smoke check writes.
 ## Prerequisites
 
 - Python 3.12 and `uv` on your machine.
-- Install `vale` if you plan to edit documentation.
+- Install [Vale](https://vale.sh/docs/install) only if you plan to edit documentation.
 
 ## Steps
 
@@ -35,9 +35,13 @@ Then create the Python environment and install the project in editable mode:
 
 ```bash
 uv venv .venv --python 3.12
-uv pip install --python .venv/bin/python -U "jax[cuda12]" flax wandb mediapy tqdm pygame
-uv pip install --python .venv/bin/python -e '.[dev]'
+uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
+uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
 ```
+
+Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+The commands assume Linux or WSL and the `.venv/bin/` folder.
+macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 
 ### 2. Launch the physics sandbox
 
@@ -64,7 +68,7 @@ Stop the sandbox server.
 Then run the stage 1 smoke check:
 
 ```bash
-.venv/bin/python experiments/evolve/stage1.py --smoke
+JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --smoke
 ```
 
 The `--smoke` flag runs a tiny CPU check in under 60 seconds.
@@ -72,7 +76,8 @@ It uses a small population, a small grid, and two generations.
 
 ### 4. Inspect the output files
 
-Open the `experiments/results/stage1/` directory.
+Open the `runs/stage1/` directory.
+Git ignores the `runs/` folder.
 The runner writes three files there:
 
 - `summary.json` holds the final run summary.
@@ -81,10 +86,11 @@ The runner writes three files there:
 
 ### 5. Run the checks
 
-Run the tests and the linters:
+Run the tests and the linters.
+The default test suite runs on the CPU only, because bit-exact tests fail on a GPU:
 
 ```bash
-.venv/bin/python -m pytest
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 vale README.md AGENTS.md docs
 ```

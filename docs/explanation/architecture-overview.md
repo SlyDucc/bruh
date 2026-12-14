@@ -58,7 +58,7 @@ Senses read a forward patch per body.
 `BrainObs` carries spatial, scalar, and aim inputs.
 `GrowingBrain` applies under `jax.vmap` per body.
 
-Logits feed `apply_actions` in `matter/actions.py`.
+Logits feed `apply_actions` in `matter/agents/actions.py`.
 Actions change cells, bodies, and energy.
 
 Physics ticks then run on acted cells.
@@ -79,7 +79,7 @@ Stage scripts live under `experiments/`.
 Browsers sit outside the step loop.
 `viewer/` servers encode snapshots to JSON.
 `web/` pages render snapshots and send edits.
-Sandbox edits return through `matter/sandbox.py` pure functions.
+Sandbox edits return through `matter/sandbox/edits.py` pure functions.
 
 ## Import layers
 
@@ -102,7 +102,7 @@ The full graph holds no import cycle.
 | 4 | `step.py` | Layers 1 to 3 |
 | 5 | `bodies.py`, `actions.py`, `senses.py` | Layers 1 to 4 |
 | 6 | `world.py` | Layers 1 to 5 and `brains/` |
-| 7 | `render.py`, `health.py`, `scripted.py`, `scripted_build.py`, `scripted_comm.py`, `sandbox.py` | Layers 1 to 6 |
+| 7 | `render.py`, `health.py`, the `scripted/` package, the `sandbox/` package | Layers 1 to 6 |
 
 The `brains/` package counts as layer 5.
 Layer 6 `world.py` may import `brains/io.py`.

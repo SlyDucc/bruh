@@ -16,9 +16,13 @@ Each language has its own section in `AGENTS.md`.
 
 ```bash
 uv venv .venv --python 3.12
-uv pip install --python .venv/bin/python -U "jax[cuda12]" flax wandb mediapy tqdm pygame
-uv pip install --python .venv/bin/python -e '.[dev]'
+uv pip install --python .venv/bin/python -e '.[dev]'           # CPU
+uv pip install --python .venv/bin/python -e '.[dev,cuda]'      # NVIDIA GPU instead (Linux)
 ```
+
+Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'`.
+The commands assume Linux or WSL and the `.venv/bin/` folder.
+macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 
 ## Run the 3D physics sandbox
 
@@ -38,12 +42,12 @@ See [Getting started](docs/tutorials/getting-started.md) for a guided first run.
 Run a short CPU smoke check of stage 1 evolution:
 
 ```bash
-.venv/bin/python experiments/evolve/stage1.py --smoke
+JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --smoke
 ```
 
 The stage runners are `experiments/evolve/stage1.py`, `experiments/evolve/stage2.py`, `experiments/evolve/stage3.py`, `experiments/evolve/stage4.py`, `experiments/evolve/stage4_stepup.py`, and `experiments/evolve/comm.py`.
 Each runner writes `summary.json`, `history.jsonl`, and `best_genome.npz` into its output directory.
-The default output directory for stage 1 is `experiments/results/stage1/`.
+The default output directory for stage 1 is `runs/stage1/`, which Git ignores.
 
 Run the gate 5 speed benchmark over full evolution generations:
 
@@ -56,17 +60,15 @@ Run the gate 5 speed benchmark over full evolution generations:
 Run the Python tests and the linters before you open a pull request:
 
 ```bash
-.venv/bin/python -m pytest
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
+.venv/bin/python scripts/check_code_size.py --require-empty
+JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py --check
 vale README.md AGENTS.md docs
 ```
 
-PR 74 adds a code-size gate at `scripts/check_code_size.py`.
-Run it on branches that include PR 74:
-
-```bash
-.venv/bin/python scripts/check_code_size.py
-```
+The default test suite runs on the CPU only, because bit-exact tests fail on a GPU.
+The `vale` command needs [Vale](https://vale.sh/docs/install) and only matters for documentation edits.
 
 ## Documentation
 
@@ -74,3 +76,6 @@ Start at the [documentation hub](docs/index.md).
 Read the [getting started tutorial](docs/tutorials/getting-started.md) for your first run.
 Architecture decisions are in the [ADR index](docs/adr/index.md).
 
+## License
+
+This project uses the MIT license. Read the [LICENSE](LICENSE) file.
