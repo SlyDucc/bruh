@@ -1,6 +1,6 @@
 """Contract tests for the stage-script checkpoint/verdict rule.
 
-Each of the five stage evolution scripts must expose two pure helpers:
+Stages 1 through 3 expose two helpers. Both Stage 4 scripts share the same scoring functions.
 
 - ``_checkpoint_key(...) -> tuple``: higher tuple wins; a new checkpoint
   replaces the saved best only when its key is strictly greater (ties keep
@@ -22,8 +22,8 @@ values; the implementer must match these exactly):
   ``_judge_pass(ev, ko, baselines)`` where ``ev``/``ko`` are evaluator
   summary dicts and ``baselines`` carries ``reactive_food``/``wait_food``.
   Key is ``(judge_pass(ev, ko, baselines), ev["food"])``.
-- stage4 and stage4_stepup: ``_checkpoint_key(ev, no_place, ko)`` and
-  ``_judge_pass(ev, no_place, ko)`` with evaluator summary dicts. Key is
+- shared Stage 4 evaluator: ``checkpoint_key(ev, no_place, ko)`` and
+  ``judge_pass(ev, no_place, ko)`` with evaluator summary dicts. Key is
   ``(judge_pass(ev, no_place, ko), ev["building_verified"] >= 0.5, ev["food"])``.
 
 Scripts are loaded by file path so a missing helper raises ``AttributeError``.
@@ -32,13 +32,13 @@ Scripts are loaded by file path so a missing helper raises ``AttributeError``.
 import importlib.util
 from pathlib import Path
 
+from evolutionary_neural_networks.scenarios import building_eval
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_FILES = {
     "stage1": REPO_ROOT / "experiments" / "evolve" / "stage1.py",
     "stage2": REPO_ROOT / "experiments" / "evolve" / "stage2.py",
     "stage3": REPO_ROOT / "experiments" / "evolve" / "stage3.py",
-    "stage4": REPO_ROOT / "experiments" / "evolve" / "stage4.py",
-    "stage4_stepup": REPO_ROOT / "experiments" / "evolve" / "stage4_stepup.py",
 }
 
 
@@ -154,7 +154,7 @@ def _check_stage3(s3) -> None:
     assert _retained_index(keys3) == 1  # (a) later higher-food failures never overwrite
 
 
-def _check_stage4_pair(s4, s4_stepup) -> None:
+def test_stage4_checkpoint_order() -> None:
     """Stage4 dict helpers: passing or verified beats higher-food failing checkpoints."""
     # (a) + (b) + (c), stage4 and stage4_stepup dict helpers.
     passing4 = _stage4_ev(food=10.0, alive_steps=100.0, building_verified=0.8)
@@ -164,29 +164,25 @@ def _check_stage4_pair(s4, s4_stepup) -> None:
     failing4_no_place = _stage4_ev(food=40.0, alive_steps=90.0, building_verified=0.0)  # ratios below 1.5
     verified_failing4 = _stage4_ev(food=10.0, alive_steps=100.0, building_verified=0.9)
     weak_ratio_no_place = _stage4_ev(food=9.0, alive_steps=95.0, building_verified=0.0)  # ratios below 1.5
-    for script, label in ((s4, "stage4"), (s4_stepup, "stage4_stepup")):
-        key_passing = script._checkpoint_key(passing4, passing4_no_place, ko4_low)
-        key_high = script._checkpoint_key(high_food_failing4, failing4_no_place, ko4_low)
-        key_verified = script._checkpoint_key(verified_failing4, weak_ratio_no_place, ko4_low)
-        assert isinstance(key_passing, tuple) and len(key_passing) == 3, label
-        assert key_passing[0] is True and key_passing[1] is True and key_passing[2] == 10.0, label
-        assert script._judge_pass(passing4, passing4_no_place, ko4_low) is True, label
-        assert script._judge_pass(high_food_failing4, failing4_no_place, ko4_low) is False, label
-        assert script._judge_pass(verified_failing4, weak_ratio_no_place, ko4_low) is False, label
-        # (c) passing/verified checkpoints beat higher-food non-passing ones.
-        assert key_passing > key_high, label
-        assert key_verified > key_high, label  # verified element breaks the tie before food
-        keys = [key_high, key_passing, script._checkpoint_key(high_food_failing4, failing4_no_place, ko4_low)]
-        assert _retained_index(keys) == 1, label  # (a) worse finals never overwrite the best
+    key_passing = building_eval.checkpoint_key(passing4, passing4_no_place, ko4_low)
+    key_high = building_eval.checkpoint_key(high_food_failing4, failing4_no_place, ko4_low)
+    key_verified = building_eval.checkpoint_key(verified_failing4, weak_ratio_no_place, ko4_low)
+    assert isinstance(key_passing, tuple) and len(key_passing) == 3
+    assert key_passing[0] is True and key_passing[1] is True and key_passing[2] == 10.0
+    assert building_eval.judge_pass(passing4, passing4_no_place, ko4_low) is True
+    assert building_eval.judge_pass(high_food_failing4, failing4_no_place, ko4_low) is False
+    assert building_eval.judge_pass(verified_failing4, weak_ratio_no_place, ko4_low) is False
+    # (c) passing/verified checkpoints beat higher-food non-passing ones.
+    assert key_passing > key_high
+    assert key_verified > key_high  # verified element breaks the tie before food
+    keys = [key_high, key_passing, building_eval.checkpoint_key(high_food_failing4, failing4_no_place, ko4_low)]
+    assert _retained_index(keys) == 1  # (a) worse finals never overwrite the best
 
 
-def test_all_stage_scripts_judge_best_and_never_overwrite_with_worse_final():
+def test_stages_1_to_3_judge_best_and_never_overwrite_with_worse_final():
     s1 = _load_script("stage1")
     s2 = _load_script("stage2")
     s3 = _load_script("stage3")
-    s4 = _load_script("stage4")
-    s4_stepup = _load_script("stage4_stepup")
     _check_stage1(s1)
     _check_stage2(s2)
     _check_stage3(s3)
-    _check_stage4_pair(s4, s4_stepup)
