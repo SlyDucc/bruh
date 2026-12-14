@@ -63,6 +63,7 @@ class RunOptions:
     """Validated CLI values shared by the stage evaluators."""
 
     seed: int
+    smoke: bool = False
     gens: int
     eval_every: int
     elites: int

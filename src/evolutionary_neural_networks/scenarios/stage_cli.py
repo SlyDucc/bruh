@@ -8,7 +8,7 @@ from evolutionary_neural_networks.scenarios.stage_runner import RunOptions, Stag
 
 
 def run_cli(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -> int:
-    values = {key: value for key, value in vars(args).items() if key not in {"out_dir", "no_write", "smoke"}}
+    values = {key: value for key, value in vars(args).items() if key not in {"out_dir", "no_write"}}
     if "grid" in values:
         values["grid"] = tuple(values["grid"])
     return run_stage(spec, RunOptions(**values), FileResultWriter(args, argv))

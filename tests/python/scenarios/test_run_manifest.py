@@ -86,6 +86,7 @@ def test_stage_main_writes_manifest(name, tmp_path, monkeypatch):
     monkeypatch.setattr(module, "parse_args", parse)
     assert module.main(["--smoke"]) == 0
     assert seen["n_out"] == (14 if name == "comm" else N_ACTIONS)
+    assert seen["args"].smoke is True
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["score"] == 1
     assert summary["manifest"]["commit"] == "before setup"
