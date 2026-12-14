@@ -1,0 +1,268 @@
+"""Tests for the matter viewer payload encoder (ADR 0012, layer 7)."""
+
+import base64
+import json
+from pathlib import Path
+
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from evolutionary_neural_networks.matter.agents.bodies import Bodies
+from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.render import (
+    OVERLAY_NAMES,
+    STATE_NAMES,
+    encode_agents,
+    encode_host_snapshot,
+    encode_snapshot,
+    metrics_row,
+    palette_info,
+    quantize_field,
+    top_view,
+)
+from evolutionary_neural_networks.matter.schema.base import GAS, LIQUID, POWDER, SOLID
+from evolutionary_neural_networks.matter.world import WorldState
+
+CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
+
+
+@pytest.fixture(scope="module")
+def chem() -> Chemistry:
+    """Return the compiled shipped catalog."""
+    return compile_catalog(CATALOG_DIR)
+
+
+def _bodies(rock_id: int, inventory_size: int = 1) -> Bodies:
+    """Build three slots: alive with NaN energy, dead, alive with rounding."""
+    count = 3
+    inv_has = np.zeros((count, inventory_size), dtype=bool)
+    inv_mat = np.zeros((count, inventory_size), dtype=np.uint8)
+    if inventory_size > 0:
+        inv_has[0, 0] = True
+        inv_mat[0, 0] = rock_id
+    return Bodies(
+        pos=jnp.asarray([[1, 1, 1], [2, 1, 2], [2, 2, 1]], dtype=jnp.int32),
+        facing=jnp.asarray([2, 0, 1], dtype=jnp.int32),
+        energy=jnp.asarray([np.nan, 0.0, 12.34567], dtype=jnp.float32),
+        health=jnp.asarray([80.0, 0.0, 99.999], dtype=jnp.float32),
+        body_temp=jnp.asarray([20.5, 20.0, 37.25], dtype=jnp.float32),
+        grounded=jnp.asarray([True, False, False], dtype=jnp.bool_),
+        inv_mat=jnp.asarray(inv_mat),
+        inv_temp=jnp.zeros((count, inventory_size), dtype=jnp.bfloat16),
+        inv_age=jnp.zeros((count, inventory_size), dtype=jnp.uint8),
+        inv_burn=jnp.zeros((count, inventory_size), dtype=jnp.uint8),
+        inv_has=jnp.asarray(inv_has),
+        alive=jnp.asarray([True, False, True], dtype=jnp.bool_),
+    )
+
+
+def _state(chem: Chemistry, temp_at_212: float = 40.0) -> WorldState:
+    """Build a 4 by 4 by 4 world with known blocks, fields, and bodies."""
+    cells = initial_cells(Config(4, 4, 4), chem)
+    rock_id = chem.names.index("rock")
+    sand_id = chem.names.index("sand")
+    material = cells.material.at[1, 2, 1].set(rock_id).at[2, 2, 2].set(sand_id)
+    temp = jnp.zeros((4, 4, 4), dtype=jnp.bfloat16).at[2, 1, 2].set(temp_at_212)
+    odor = jnp.zeros((2, 2, 2), dtype=jnp.bfloat16).at[1, 0, 1].set(0.8)
+    sound = jnp.zeros((2, 2, 2), dtype=jnp.bfloat16).at[0, 1, 0].set(0.4)
+    cells = Cells(
+        material=material,
+        temp=temp,
+        charge=cells.charge,
+        burn=cells.burn,
+        age=cells.age,
+        light=cells.light,
+        odor=odor,
+        sound=sound,
+    )
+    return WorldState(
+        cells=cells,
+        bodies=_bodies(rock_id),
+        brain_carry=jnp.zeros((3,), dtype=jnp.float32),
+        last_reward_delta=jnp.zeros((3,), dtype=jnp.float32),
+        tick=jnp.asarray(7, dtype=jnp.int32),
+        step=jnp.asarray(5, dtype=jnp.int32),
+        key=jnp.asarray(0, dtype=jnp.int32),
+    )
+
+
+def _decode(payload: str, shape: tuple[int, ...]) -> np.ndarray:
+    """Decode a base64 uint8 payload back into an array of `shape`."""
+    return np.frombuffer(base64.b64decode(payload), dtype=np.uint8).reshape(shape)
+
+
+def test_palette_info(chem: Chemistry) -> None:
+    """Palette lengths match, codes stay in range, and JSON stays strict."""
+    info = palette_info(chem)
+    count = len(chem.names)
+    assert info["names"] == list(chem.names)
+    assert len(info["colors"]) == count
+    assert all(len(rgb) == 3 and all(0 <= c <= 255 for c in rgb) for rgb in info["colors"])
+    assert len(info["states"]) == count
+    assert all(code in (0, 1, 2, 3) for code in info["states"])
+    assert len(info["empty"]) == count
+    assert all(isinstance(flag, bool) for flag in info["empty"])
+    assert STATE_NAMES == ("solid", "powder", "liquid", "gas")
+    assert STATE_NAMES[SOLID] == "solid"
+    assert STATE_NAMES[POWDER] == "powder"
+    assert STATE_NAMES[LIQUID] == "liquid"
+    assert STATE_NAMES[GAS] == "gas"
+    json.dumps(info, allow_nan=False)
+
+
+def test_quantize_field_ranges() -> None:
+    """Quantize maps endpoints, handles flat and non-finite fields."""
+    values, lo, hi = quantize_field(np.array([0.0, 1.0, 4.0]))
+    assert (lo, hi) == (0.0, 4.0)
+    assert values.dtype == np.uint8
+    assert values.tolist() == [0, 64, 255]
+
+    flat, flo, fhi = quantize_field(np.array([3.0, 3.0]))
+    assert (flo, fhi) == (3.0, 3.0)
+    assert flat.tolist() == [0, 0]
+
+    all_nan, nlo, nhi = quantize_field(np.array([np.nan, np.inf, -np.inf]))
+    assert (nlo, nhi) == (0.0, 0.0)
+    assert all_nan.tolist() == [0, 0, 0]
+
+    mixed, _, _ = quantize_field(np.array([np.nan, np.inf, -np.inf, 2.0, 6.0]))
+    assert mixed.tolist() == [0, 0, 0, 0, 255]
+
+
+def test_quantize_field_bfloat16_and_clamping() -> None:
+    """Quantize reads bfloat16 input and clamps to explicit bounds."""
+    values, lo, hi = quantize_field(jnp.asarray([0.0, 0.5, 1.0], dtype=jnp.bfloat16))
+    assert (lo, hi) == (0.0, 1.0)
+    assert values.dtype == np.uint8
+    assert values.tolist() == [0, 128, 255]
+
+    clamped, clo, chi = quantize_field(np.array([-50.0, 50.0, 150.0]), lo=0.0, hi=100.0)
+    assert (clo, chi) == (0.0, 100.0)
+    assert clamped.tolist() == [0, 128, 255]
+
+
+def test_top_view_ceiling_and_fallback() -> None:
+    """Top view ignores the ceiling row and falls back to y = 0."""
+    material = np.zeros((2, 4, 2), dtype=np.uint8)
+    material[:, 3, :] = 1
+    material[0, 2, 0] = 1
+    material[1, 1, 0] = 1
+    material[1, 0, 1] = 1
+    empty_mask = np.array([True, False])
+    top_material, top_y = top_view(material, empty_mask)
+    assert top_material.shape == (2, 2)
+    assert top_y.shape == (2, 2)
+    assert top_y.dtype == np.uint8
+    assert int(top_y[0, 0]) == 2 and int(top_material[0, 0]) == 1
+    assert int(top_y[1, 0]) == 1 and int(top_material[1, 0]) == 1
+    assert int(top_y[0, 1]) == 0 and int(top_material[0, 1]) == 0
+    assert int(top_y[1, 1]) == 0 and int(top_material[1, 1]) == 1
+
+
+def test_encode_snapshot_decode(chem: Chemistry) -> None:
+    """Snapshot payloads decode to the original fields at [z, y, x]."""
+    state = _state(chem)
+    snap = encode_snapshot(state, chem)
+    json.dumps(snap, allow_nan=False)
+    assert snap["step"] == 5
+    assert snap["tick"] == 7
+    assert snap["shape"] == [4, 4, 4]
+    assert set(snap["overlays"]) == set(OVERLAY_NAMES)
+
+    rock_id = chem.names.index("rock")
+    sand_id = chem.names.index("sand")
+    bedrock_id = chem.names.index("bedrock")
+    original = np.asarray(state.cells.material, dtype=np.uint8)
+    decoded = _decode(snap["material"], (4, 4, 4))
+    assert np.array_equal(decoded, np.transpose(original, (2, 1, 0)))
+    assert int(decoded[1, 2, 1]) == rock_id
+    assert int(decoded[2, 2, 2]) == sand_id
+
+    top_material = _decode(snap["top_material"], (4, 4))
+    top_y = _decode(snap["top_y"], (4, 4))
+    assert int(top_y[1, 1]) == 2 and int(top_material[1, 1]) == rock_id
+    assert int(top_y[2, 2]) == 2 and int(top_material[2, 2]) == sand_id
+    assert int(top_y[2, 1]) == 0 and int(top_material[2, 1]) == bedrock_id
+
+    temp = snap["overlays"]["temp"]
+    assert temp["lo"] == 0.0 and temp["hi"] == 100.0
+    temp_decoded = _decode(temp["data"], (4, 4, 4))
+    assert int(temp_decoded[2, 1, 2]) == 102
+
+    odor = snap["overlays"]["odor"]
+    assert odor["shape"] == [2, 2, 2]
+    odor_decoded = _decode(odor["data"], (2, 2, 2))
+    assert int(odor_decoded[1, 0, 1]) == 204
+    assert int(odor_decoded[0, 0, 0]) == 0
+
+    sound = snap["overlays"]["sound"]
+    assert sound["shape"] == [2, 2, 2]
+    sound_decoded = _decode(sound["data"], (2, 2, 2))
+    assert int(sound_decoded[0, 1, 0]) == 102
+
+    light = snap["overlays"]["light"]
+    assert light["lo"] == 0.0 and light["hi"] == 1.0
+    assert int(_decode(light["data"], (4, 4, 4)).sum()) == 0
+
+
+def test_encode_snapshot_agents(chem: Chemistry) -> None:
+    """Agents keep dead slots, sanitize NaN, and report the inventory."""
+    snap = encode_snapshot(_state(chem), chem)
+    agents = snap["agents"]
+    json.dumps(agents, allow_nan=False)
+    rock_id = chem.names.index("rock")
+    assert agents["slot"] == [0, 1, 2]
+    assert agents["alive"] == [True, False, True]
+    assert agents["x"] == [1, 2, 2]
+    assert agents["y"] == [1, 1, 2]
+    assert agents["z"] == [1, 2, 1]
+    assert agents["facing"] == [2, 0, 1]
+    assert agents["energy"] == [0.0, 0.0, 12.35]
+    assert agents["health"] == [80.0, 0.0, 100.0]
+    assert agents["body_temp"] == [20.5, 20.0, 37.25]
+    assert agents["grounded"] == [True, False, False]
+    assert agents["inv_has"] == [True, False, False]
+    assert agents["inv_mat"] == [rock_id, 0, 0]
+
+
+def test_encode_agents_empty_inventory() -> None:
+    """A zero-size inventory reports empty slots for every body."""
+    bodies = _bodies(rock_id=1, inventory_size=0)
+    agents = encode_agents(bodies)
+    json.dumps(agents, allow_nan=False)
+    assert agents["inv_has"] == [False, False, False]
+    assert agents["inv_mat"] == [0, 0, 0]
+    assert agents["alive"] == [True, False, True]
+
+
+def test_encode_host_snapshot_negative_temp(chem: Chemistry) -> None:
+    """Negative temperatures extend the temp overlay lo bound below 0."""
+    state = _state(chem, temp_at_212=-20.0)
+    snap = encode_host_snapshot(0, 0, state.cells, state.bodies, np.asarray(chem.empty))
+    temp = snap["overlays"]["temp"]
+    assert temp["lo"] == -20.0
+    assert temp["hi"] == 100.0
+    decoded = _decode(temp["data"], (4, 4, 4))
+    assert int(decoded[2, 1, 2]) == 0
+    json.dumps(snap, allow_nan=False)
+
+
+def test_metrics_row() -> None:
+    """Metrics rows convert NaN and Inf to None and stay strict JSON."""
+    row = metrics_row(
+        3,
+        9,
+        {"alive_count": jnp.asarray(2), "energy_mean": float("nan"), "health_mean": float("inf")},
+    )
+    assert row == {"step": 3, "tick": 9, "alive_count": 2, "energy_mean": None, "health_mean": None}
+    json.dumps(row, allow_nan=False)
+
+    normal = metrics_row(4, 10, {"alive_count": 1, "energy_mean": 12.5, "health_mean": 80.0})
+    assert normal == {"step": 4, "tick": 10, "alive_count": 1, "energy_mean": 12.5, "health_mean": 80.0}
+    json.dumps(normal, allow_nan=False)
+
+    missing = metrics_row(0, 0, None)
+    assert missing == {"step": 0, "tick": 0, "alive_count": 0, "energy_mean": None, "health_mean": None}
+    json.dumps(missing, allow_nan=False)

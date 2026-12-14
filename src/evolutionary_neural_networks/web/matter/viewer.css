@@ -1,0 +1,344 @@
+/* Matter viewer styles (ADR 0008). Every color, space, radius, and type size
+   comes from css/tokens.css custom properties; this file adds layout only. */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading);
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-height: var(--header-height);
+  padding: var(--space-2) var(--space-4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+header h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-heading);
+}
+
+#status {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+#status .err {
+  color: var(--status-critical);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  font-size: var(--text-sm);
+}
+
+.controls label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+button,
+select,
+input {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-input);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-2);
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover,
+select:hover,
+input:hover {
+  border-color: var(--accent);
+}
+
+input[type="number"] {
+  width: 9em;
+}
+
+#message {
+  color: var(--status-critical);
+  font-size: var(--text-sm);
+}
+
+main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.views {
+  flex: 1 1 360px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: var(--space-3);
+}
+
+.card h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-heading);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+canvas.view {
+  --canvas-aspect: 1;
+  display: block;
+  margin-inline: auto;
+  width: min(100%, calc(60vh * var(--canvas-aspect)));
+  max-width: 100%;
+  max-height: 60vh;
+  height: auto;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  image-rendering: pixelated;
+}
+
+.view-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.view-controls input[type="range"] {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.nums {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#overlay-scale {
+  color: var(--muted);
+}
+
+aside {
+  flex: 0 1 360px;
+  min-width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.stats span {
+  color: var(--muted);
+}
+
+.stats b {
+  font-weight: var(--weight-regular);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.swatch {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: var(--space-1);
+  border: 1px solid var(--line-strong);
+  vertical-align: -0.1em;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.agent-detail {
+  margin-top: var(--space-3);
+}
+
+table.agents {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+table.agents th,
+table.agents td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+table.agents th {
+  color: var(--muted);
+  font-weight: var(--weight-heading);
+}
+
+table.agents tbody tr {
+  cursor: pointer;
+}
+
+table.agents tbody tr:hover {
+  background: var(--hover);
+}
+
+table.agents tbody tr.selected {
+  background: var(--hover);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+@media (max-width: 700px) {
+  main {
+    flex-direction: column;
+    padding: var(--space-3);
+  }
+
+  .views,
+  aside {
+    flex-basis: auto;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .controls {
+    margin-left: 0;
+  }
+
+  input[type="number"] {
+    width: 8em;
+  }
+}
+
+#panel3d {
+  min-width: 0;
+}
+
+#view3d {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 70vh;
+  height: auto;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  cursor: grab;
+  touch-action: none;
+}
+
+#view3d[hidden],
+.view-controls[hidden] {
+  display: none;
+}
+
+#view3d:active {
+  cursor: grabbing;
+}
+
+#fallback3d {
+  margin: var(--space-2) 0 0;
+}
+
+.playbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.playbar label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.playbar button,
+.playbar select,
+.playbar input {
+  min-height: 40px;
+}
+
+.play-primary {
+  min-width: 88px;
+  font-weight: var(--weight-heading);
+}
+
+.play-primary.is-paused {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.compile-banner {
+  margin-top: var(--space-2);
+  color: var(--status-warning);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.perf-panel {
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.compile-banner[hidden],
+.perf-panel[hidden] {
+  display: none;
+}

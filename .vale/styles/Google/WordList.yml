@@ -1,0 +1,14 @@
+extends: substitution
+message: "Use '%s' instead of '%s' (Google style guide)."
+link: https://developers.google.com/style/word-list
+ignorecase: true
+level: warning
+swap:
+  whitelist: allowlist
+  blacklist: denylist
+  sanity check: coherence check
+  dummy: placeholder
+  click here: descriptive link text
+  please: omit 'please'
+  above: earlier
+  below: following

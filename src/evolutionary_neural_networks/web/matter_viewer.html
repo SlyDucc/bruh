@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matter viewer</title>
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="matter/viewer.css">
+<link rel="stylesheet" href="matter/sandbox/sandbox.css">
+<script type="module" src="matter/main.js"></script>
+</head>
+<body>
+<header>
+  <h1>Matter viewer</h1>
+  <div id="status">connecting…</div>
+  <div class="controls">
+    <button id="theme" type="button">Theme</button>
+    <span id="message" role="status"></span>
+  </div>
+</header>
+<main>
+  <div class="views">
+  <div class="views">
+    <section class="card" id="panel3d">
+      <h2>3D view</h2>
+      <div id="controls3d" class="view-controls">
+        <label><input id="show-shell" type="checkbox"> Show shell</label>
+        <label for="cut-y">Cut Y</label>
+        <input id="cut-y" type="range" min="0" max="0" step="1" value="0">
+        <span id="cut-y-readout" class="nums">y = 0 / 0</span>
+        <label><input id="cut-z-slice" type="checkbox"> Cut Z = slice</label>
+        <button id="reset-3d" type="button">Reset 3D</button>
+      </div>
+      <canvas id="view3d" width="640" height="480"
+      aria-label="3D view of the material world. Drag to orbit, scroll to zoom, click a cell to inspect it."></canvas>
+      <p id="fallback3d" class="muted" hidden>3D view unavailable: WebGL2 is not supported in this browser.</p>
+      <div id="compile-banner" class="compile-banner" role="status" hidden></div>
+      <div id="perf-panel" class="perf-panel" role="region" aria-label="Performance metrics" hidden></div>
+      <div id="playbar" class="playbar" role="toolbar" aria-label="Playback controls">
+        <button id="pause" class="play-primary" type="button" aria-pressed="false">Pause</button>
+        <button id="step" type="button" title="Run one step while paused">Step</button>
+        <label>Speed
+          <select id="speed">
+            <option value="1">1 TPS</option>
+            <option value="2">2 TPS</option>
+            <option value="5">5 TPS</option>
+            <option value="10" selected>10 TPS</option>
+            <option value="20">20 TPS</option>
+            <option value="30">30 TPS</option>
+          </select>
+        </label>
+        <label>Steps/tick
+          <select id="spt">
+            <option value="1" selected>1</option>
+            <option value="2">2</option>
+            <option value="4">4</option>
+            <option value="8">8</option>
+            <option value="16">16</option>
+          </select>
+        </label>
+        <label>Seed <input id="seed" type="number" min="0" max="4294967295" step="1"></label>
+        <button id="reset" type="button">Reset</button>
+        <button id="perf-toggle" type="button" aria-expanded="false">Perf</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Side view</h2>
+      <div class="view-controls">
+        <label for="depth">Depth</label>
+        <input id="depth" type="range" min="0" max="0" step="1" value="0">
+        <span id="depth-readout" class="nums">z = 0 / 0</span>
+        <label>Overlay <select id="overlay"></select></label>
+        <span id="overlay-scale" class="nums"></span>
+      </div>
+      <canvas id="side" class="view" width="16" height="16" aria-label="Side view of the material world"></canvas>
+    </section>
+    <section class="card">
+      <h2>Top view</h2>
+      <canvas id="top" class="view" width="16" height="16" aria-label="Top view of the material world"></canvas>
+    </section>
+  </div>
+  <aside>
+    <section class="card">
+      <h2>Selected cell</h2>
+      <div id="cell-info" class="muted">Click a cell in either view.</div>
+      <div id="agent-info" class="agent-detail"></div>
+    </section>
+    <section class="card">
+      <h2>World summary</h2>
+      <div id="world" class="stats"></div>
+    </section>
+    <section class="card">
+      <h2>Agents</h2>
+      <div class="table-wrap">
+        <table class="agents">
+          <thead>
+            <tr><th>Slot</th><th>State</th><th>Pos</th><th>Facing</th><th>Energy</th><th>Health</th><th>Carry</th></tr>
+          </thead>
+          <tbody id="agents"></tbody>
+        </table>
+      </div>
+    </section>
+  </aside>
+  <div id="sandbox-dock" hidden></div>
+</main>
+</body>
+</html>

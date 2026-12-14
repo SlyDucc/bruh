@@ -1,0 +1,315 @@
+---
+type: Explanation
+title: "Agent loop and learning"
+description: "Explains the sense, think, act, and effect loop, limited vision, growing brain plasticity, messaging, carry, and evolution across generations."
+status: active
+tags:
+  - agents
+  - brains
+  - learning
+  - evolution
+generated:
+  by: human+agent
+  at: "2026-12-12T00:00:00Z"
+stale_after: "2027-06-12"
+---
+
+# Agent loop and learning
+
+This document follows one agent step from senses to effects.
+It also separates learning within a life from evolution across generations.
+Within-life learning changes weights and carries.
+Evolution changes genomes.
+
+```text
+sense_all -> BrainObs -> GrowingBrain -> logits -> apply_actions
+    -> physics ticks -> burial and body effects -> reward_delta
+    -> next step BrainObs
+```
+
+## The step in one pass
+
+One step runs in `matter/world.py:step_world`.
+Senses read cells and bodies first.
+One brain applies per body under `jax.vmap`.
+Dead bodies emit zero logits.
+
+Dead carries stay frozen.
+Actions resolve next, one body at a time in a drawn order.
+
+Physics ticks then run on the acted cells.
+Default steps run 4 physics ticks.
+Burial resolution runs after physics.
+Body effects run last.
+Effects store `reward_delta` for the next step.
+The `born` flag reads false in this layer.
+
+This layer creates no bodies.
+
+## Senses: a small forward patch
+
+Each body senses one 9 by 9 by 9 patch.
+The patch center shifts two cells forward from the body.
+Rotation turns world axes into a facing frame.
+The body cell sits at patch index `(2, 4, 4)`.
+`sense_all` in `matter/senses.py` returns three arrays.
+
+| Output | Shape | Holds |
+| :--- | :--- | :--- |
+| `spatial` | `(54, 10)` per body | 27 near cells and 27 pooled far cells |
+| `scalar` | `(16,)` per body | Body state, facing, carry, and bias |
+| `aim` | `(10,)` per body | The ten channels at the aim cell |
+
+Near cells keep full patch detail.
+Far cells pool each 3 by 3 by 3 block into one row.
+Far pooling averages visible cells only.
+Ten channels describe each cell in order.
+Channels 1 to 3 hold catalog color scaled to 0 to 1.
+Channel 4 holds state scaled by one third.
+
+Channel 5 holds log density scaled by 0.1.
+Channel 6 holds tanh-scaled temperature.
+Channel 7 holds light.
+Channel 8 holds tanh odor.
+Channel 9 holds tanh sound.
+
+Channel 10 marks live bodies except the sensing body.
+
+Dead bodies read zero in every output.
+Out-of-grid patch cells read zero values.
+
+Vision stays limited.
+Visual channels need a forward field of view.
+Cells behind the eye plane read zero values.
+Line of sight steps from the eye cell to each target.
+Exact gate tables decide each sight line.
+
+A cell counts as see-through only at transparency over 0.25.
+
+The eye cell always counts as clear.
+Odor and sound channels stay unmasked.
+Temperature and presence stay at visible cells and touch cells.
+Touch cells see the six face neighbors of the eye cell.
+
+The scalar vector summarizes the body itself.
+It holds energy and health fractions of their maxima.
+Body temperature and grounded state follow.
+Facing one-hot values follow.
+Inventory fill fraction follows.
+Six values describe the top filled inventory slot.
+
+One bias value of 1 closes the vector.
+Carried values read zero for an empty slot.
+
+## Actions: thirteen logits
+
+`apply_actions` in `matter/actions.py` reads 13 logits per body.
+Vocal configs read one extra logit per extra channel.
+Logit 0 turns the body.
+Logits 1 and 2 move forward, back, side, or back-side.
+The larger absolute value picks the move axis.
+
+Move intent needs absolute value over 0.33.
+
+Logit 3 climbs or jumps.
+Logit 4 pitches aim up or down.
+Logit 5 yaws aim left or right.
+Logit 6 emits a signal.
+Logits 7 to 12 choose one interact action.
+Choices run none, eat, pick up, place, dig, and push.
+
+Argmax picks the choice.
+Ties keep `none`.
+
+An earlier body in drawn order wins contested cells.
+Two bodies cannot enter one cell.
+Two bodies cannot take one cell payload.
+Interact actions target one aim step from the body.
+Eat needs a nonempty target with hardness at most 15.
+Eat gains catalog energy and loses catalog toxicity.
+
+Pickup needs carryable matter and one free slot.
+Pickup stores material, temp, age, and burn.
+Place writes the top carried item into an empty target.
+Dig needs hardness at most 60.
+Push needs mass at most 30 and an empty destination.
+
+Every living body pays a life cost each step.
+Default life cost measures 0.25 energy.
+Move costs 0.35 only on an actual cell change.
+
+Dig and push charge 0.5 on success.
+Eat, pickup, and place charge no action cost.
+Signal costs 0.1 times absolute logit value.
+
+Costs come from `BodyConfig` in `matter/bodies.py`.
+
+## The growing brain in matter mode
+
+`GrowingBrain` in `brains/growing.py` runs in matter mode from `BrainObs`.
+`matter_brain_config` in `brains/io.py` builds the config.
+Defaults read 54 spatial cells and 10 channels.
+
+Defaults read 16 scalar inputs and 13 outputs.
+The brain holds up to 64 hidden slots by default.
+
+All hidden slots stay off at birth.
+Outputs stay always active.
+One matrix `w` connects nodes to computational nodes.
+Each computational node reads all nodes once per step.
+Cycles and self-loops stay legal.
+`node_mask` and `conn_mask` gate inactive parts.
+
+Array shapes stay fixed while the network grows.
+
+A shared retinal encoder reads spatial cells.
+The encoder applies the same weights to each cell.
+Matter defaults turn the retina on.
+The retina emits 2 features per cell by default.
+Retina off reads all 10 channels per cell instead.
+Evolution sets encoder weights.
+
+No code hand-wires a cell type to a neuron.
+This sharing keeps input size small.
+It also lets one rule transfer across positions.
+
+## Learning within one life
+
+Each active connection learns with a three-factor rule.
+An eligibility trace holds recent pre and post activity.
+Decay shrinks weights toward zero.
+An Oja term limits runaway growth.
+
+```text
+e_ij <- trace * e_ij + A_i post_i pre_j + B_i pre_j + C_i post_i + D_i + E_i noise_i pre_j
+w_ij <- clip((1 - decay) * w_ij + eta * M(t) * e_ij, -W_MAX, W_MAX)
+```
+
+The genome holds `A` to `E` per neuron.
+The genome also holds `eta`, `trace`, and `decay`.
+`M(t)` is the global learning signal.
+The world supplies net energy and health change as `reward_delta`.
+The brain nets out expected step cost from its own action.
+An ordinary walking step gives `M(t) = 0`.
+
+Food gives a positive signal.
+Poison and harm give a negative signal.
+Walking alone never erodes steering weights.
+
+Optional modules add local signals.
+Flags turn each module on or off.
+With a flag off, older genomes act as before.
+
+| Module | Matter default | Effect |
+| :--- | :--- | :--- |
+| Retina plasticity | on | Four shared weights learn from `M(t)` |
+| Hormones | 4 channels | Slow signals modulate gain, bias, and plasticity |
+| Phasic hormones | on | Surprise reads release minus tonic level |
+| Lifetime growth | off | RigL grows and prunes connections within a life |
+| Predictive coding | off | Hidden neurons predict the next input |
+| STDP | off | Trace adds a post-change times pre term |
+
+Hormone channels stay unlabeled.
+Neurons release hormones by evolved weights.
+`M(t)` also releases hormones.
+Receptors change gain, bias, plasticity, and noise.
+Phasic receptors read the release surprise.
+No channel names a food, poison, or danger signal.
+
+Evolution discovers any meaning a channel gains.
+
+Lifetime growth tracks a causal score per synapse.
+A score over threshold turns a synapse on at weight zero.
+A weak synapse stays off for many steps, then prunes.
+Matter defaults keep lifetime growth off.
+The brain code default turns lifetime growth on.
+
+Size costs stay configurable.
+Synapse, neuron, and hormone weights each hold a cost.
+Matter defaults set each size cost to zero.
+Experiments set nonzero costs to test economy pressure.
+
+## Messages and carried items
+
+Signal uses logit 6.
+A signal needs absolute logit over 0.2.
+With no vocal channels, a signal adds sound at the body cell.
+Sound amplitude reads absolute logit times the signal amplitude.
+
+Stored signal vectors stay zero then.
+
+Vocal configs store a signal vector per body.
+Each channel past the first adds one logit.
+Each channel past the first adds scalar inputs too.
+Listeners read heard channels in scalar senses.
+Hearing weights sources by distance.
+Sources past twice hearing radius give no weight.
+
+Heard values pass through `tanh`.
+Direction reads an energy-weighted mean vector.
+Passive sound cells play no part in vocal hearing.
+
+Carry uses inventory slots on each body.
+`BodyConfig.inventory_size` defaults to 1.
+Stage configs hold more slots for building tasks.
+Pickup fills the first free slot.
+Place writes the top filled slot.
+
+Scalars expose the top filled slot only.
+
+Full inventory detail stays out of brain inputs.
+
+## Evolution across generations
+
+A genome holds brain structure and learning rule values.
+Mutation adds Gaussian noise to continuous leaves.
+Mutation also adds and deletes connections.
+Mutation adds, splits, and deletes hidden neurons.
+`mutate_growing` in `brains/growing.py` holds these operations.
+
+Crossover moves each hidden neuron as one unit.
+
+Hormone columns move with the neuron unit.
+A Jaccard overlap gate checks structural compatibility.
+Incompatible parents fall back to a copy of parent one.
+Default overlap threshold measures 0.3.
+
+Matter scripts use `scenarios/evolve.py:evolve_population`.
+Matter evolution keeps elites unchanged.
+
+Remaining slots become mutated children of random elites.
+Callers pass structure-aware mutation for brain genomes.
+
+Held-out seeds score final genomes.
+Training seeds rotate across generations.
+
+The matter curriculum has six stages.
+Stage 1 tests forage in a seeded ecosystem.
+Stage 2 tests forage under a mid-life change.
+Stage 3 tests tool and terrain use.
+Stage 4 tests building on a step-up ledge.
+Stage 5 tests cooperation on heavy matter.
+
+Stage 6 tests communication with signal muted control.
+Each stage opens after physics gates pass.
+[ADR 0013](../adr/0013-matter-evolution-curriculum.md) records pass bars per stage.
+
+[ADR 0011](../adr/0011-intelligence-roadmap.md) records the five-axis profile.
+
+Every stage runs a fixed-weight knockout control.
+`learning_off` freezes plasticity and decay.
+It also stops growth, pruning, retina, and predictive coding.
+It zeroes STDP and all hormone emission and receptors.
+It keeps starting weights, masks, and retention.
+Exploration noise stays live in the knockout.
+
+Plastic scores beat knockout scores only with real learning.
+The gap measures causal value of learning within a life.
+
+## Related decisions
+
+- [ADR 0003: growing Hebbian agents](../adr/0003-growing-hebbian-agents-and-environment.md)
+- [ADR 0004: predictive coding learning signal](../adr/0004-predictive-coding-learning-signal.md)
+- [ADR 0006: evolved artificial hormones](../adr/0006-evolved-artificial-hormones.md)
+- [ADR 0011: intelligence roadmap](../adr/0011-intelligence-roadmap.md)
+- [ADR 0013: matter evolution curriculum](../adr/0013-matter-evolution-curriculum.md)

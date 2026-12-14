@@ -1,0 +1,7 @@
+extends: existence
+message: "Avoid passive voice ('%s'). Use active voice."
+ignorecase: true
+level: warning
+tokens:
+  - '(?:is|are|was|were|be|been|being)\s+\w+(?:ed|en)'
+  - '(?:is|are|was|were|be|been|being)\s+(?:built|done|made|run|set|shown|sent|written|held|kept|taken|given|found|known)'

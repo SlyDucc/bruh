@@ -1,0 +1,116 @@
+# Water, ice, steam, and oil. Densities are in kilograms per cubic meter.
+# Real gas densities: steam (0.6) and smoke (1.0) are under air (1.2), so they rise.
+
+[[material]]
+name = "water"
+color = [40, 100, 220]
+tags = ["liquid"]
+state = "liquid"
+density = 1000.0
+mass = 15.6
+viscosity = 0.001
+start_temp = 20.0
+conductivity = 0.6
+heat_capacity = 4200.0
+transparency = 0.8
+temp_high = 100.0
+high_into = "steam"
+temp_low = 0.0
+low_into = "ice"
+conducts = true
+
+[[material]]
+name = "ice"
+color = [180, 225, 255]
+tags = []
+state = "solid"
+density = 917.0
+mass = 14.3
+hardness = 30.0
+start_temp = 0.0
+conductivity = 2.2
+heat_capacity = 2100.0
+transparency = 0.5
+temp_high = 0.0
+high_into = "water"
+
+[[material]]
+name = "steam"
+color = [220, 230, 240]
+tags = ["hot"]
+state = "gas"
+density = 0.6
+mass = 0.02
+start_temp = 100.0
+conductivity = 0.026
+heat_capacity = 2000.0
+transparency = 0.9
+temp_low = 100.0
+low_into = "water"
+damage = 5.0
+
+[[material]]
+name = "vapor"
+color = [210, 225, 240]
+tags = []
+state = "gas"
+density = 0.7
+mass = 0.02
+start_temp = 25.0
+conductivity = 0.026
+heat_capacity = 2000.0
+transparency = 0.7
+temp_low = 23.0
+low_into = "water"
+
+[[material]]
+name = "oil"
+color = [80, 70, 40]
+tags = ["liquid"]
+state = "liquid"
+density = 800.0
+mass = 12.5
+viscosity = 0.05
+start_temp = 20.0
+conductivity = 0.15
+heat_capacity = 1900.0
+transparency = 0.2
+flammability = 0.5
+burn_ticks = 40
+burn_into = "smoke"
+burn_heat = 150.0
+odor = 0.1
+toxicity = 1.0
+
+[[reaction]]
+a = "fire"
+b = "water"
+prod_a = "steam"
+prod_b = "steam"
+rate_per_s = 5.0
+one_way = true
+
+[[reaction]]
+a = "fire"
+b = "oil"
+prod_a = "smoke"
+prod_b = "ash"
+rate_per_s = 2.0
+one_way = false
+
+[[reaction]]
+a = "water"
+b = "air"
+prod_a = "air"
+prod_b = "vapor"
+rate_per_s = 0.03206
+temp_min = 25.0
+one_way = true
+
+[[reaction]]
+a = "ash"
+b = "water"
+prod_a = "mud"
+prod_b = "water"
+rate_per_s = 1.0
+one_way = false

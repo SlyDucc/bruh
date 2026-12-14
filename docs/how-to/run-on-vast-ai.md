@@ -1,0 +1,107 @@
+---
+type: How-To
+title: "How to run on a vast.ai box"
+description: "Shows how to pack the code, set it up on a rented vast.ai GPU, run an evolution there, and copy the results back."
+status: active
+tags:
+  - training
+  - remote
+  - gpu
+generated:
+  by: human+agent
+  at: "2026-12-09T00:00:00Z"
+stale_after: "2027-06-09"
+---
+
+# How to run on a vast.ai box
+
+Use this guide to run a long evolution on a rented GPU.
+The pack script puts the committed code in one file. The box does not need access to the private GitHub repository.
+
+## Prerequisites
+
+- A vast.ai account with credit, and your public SSH key in the account settings.
+- Commit the changes that you want to run. The pack script packs only `HEAD`.
+
+## Steps
+
+1. Pack the code. To continue a run on the box, add its run folder:
+
+   ```bash
+   scripts/remote/pack.sh experiments/results/stage1-run1
+   ```
+
+2. On vast.ai, rent a box with an image that has CUDA 12, for example the PyTorch or CUDA template.
+   Choose 40 GB of disk or more.
+3. Copy the SSH port and address from the **Instances** page.
+4. Copy the file to the box. Use your port, address, and commit:
+
+   ```bash
+   scp -P <port> dist/repo-<commit>.tar.gz root@<address>:~
+   ```
+
+5. Log in, unpack the file, and run the setup script:
+
+   ```bash
+   ssh -p <port> root@<address>
+   tar xzf repo-<commit>.tar.gz && cd repo
+   scripts/remote/setup.sh
+   ```
+
+6. Make sure that the last line of the setup shows a `CudaDevice`, not only a `CpuDevice`.
+7. Start the run in `tmux`, so that it continues when the SSH connection stops:
+
+   ```bash
+   tmux new -s run
+   .venv/bin/python experiments/evolve/stage1.py --out-dir runs/<name>
+   ```
+
+   To leave the run, push Ctrl+B, then D. To go back to it, run `tmux attach -t run`.
+8. Copy the results to your computer:
+
+   ```bash
+   rsync -avz -e "ssh -p <port>" root@<address>:~/repo/runs/<name> runs/
+   ```
+
+9. Destroy the box on the vast.ai **Instances** page. A stopped box continues to cost money for its disk.
+
+## Run a batch with one command
+
+`scripts/remote/vast_batch.sh` does all the steps for a batch of runs, and destroys the box at the end.
+
+1. Commit the code that you want to run.
+2. Write a batch file with one command for each line. Each command runs in `~/repo` on the box, at the same time as the other commands. Write the outputs under `runs/`:
+
+   ```text
+   .venv/bin/python experiments/evolve/stage1.py --seed 0 --out-dir runs/<name>-s0
+   .venv/bin/python experiments/evolve/stage1.py --seed 1 --out-dir runs/<name>-s1
+   ```
+
+3. Check the price and the budget without renting a box:
+
+   ```bash
+   scripts/remote/vast_batch.sh <batch file> --max-hours 2 --dry-run
+   ```
+
+4. Run the batch:
+
+   ```bash
+   scripts/remote/vast_batch.sh <batch file> --max-hours 2
+   ```
+
+The script does these steps:
+
+- It rents the cheapest verified RTX 5080 with a price of `--max-dph` or less (default `$0.25` for each hour, disk included).
+- It does not start if the spent money in the ledger, plus `--max-hours` at that price, is more than `--budget` (default `$5`).
+- It copies `runs/` back every 2 minutes, and stops the batch at `--max-hours`.
+- If a box reports an error or does not start in 8 minutes, it destroys that box and tries the next offer (up to 3).
+- It destroys the box when the batch ends, also after an error or Ctrl+C.
+- It adds the hours and the cost to the ledger (`--ledger`, default `runs/vast-ledger.md`).
+
+To add a file or a folder to the upload, for example a run folder to score, use `--with <path>` one or more times.
+
+## Troubleshooting
+
+- **The setup shows only `CpuDevice`:** the NVIDIA driver of the box is too old for CUDA 12. Rent a box with a newer driver.
+- **The setup cannot reach the internet:** the box cannot install `uv` or the Python packages. Rent a different box.
+- **The pack script shows a warning about uncommitted changes:** commit the changes and pack again.

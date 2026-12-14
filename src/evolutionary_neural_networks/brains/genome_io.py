@@ -1,0 +1,218 @@
+"""Save and load evolved genomes as single `.npz` files (ADR 0013 replay).
+
+One file holds a JSON metadata string under `meta_json` (the brain
+config, the leaf keys, and caller metadata) plus one array per genome
+leaf under `leaf__<key>`. Nested dict leaves flatten with `/` as the
+separator. Saving uses `np.savez` with no pickling, and loading uses
+`allow_pickle=False`, so a genome file is plain arrays plus JSON.
+"""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+_SEP = "/"
+
+
+def _flatten(genome: dict, prefix: str = "") -> dict:
+    """Flatten nested dict leaves into `a/b` keyed arrays."""
+    flat: dict = {}
+    for key, value in genome.items():
+        full = f"{prefix}{_SEP}{key}" if prefix else str(key)
+        if isinstance(value, dict):
+            flat.update(_flatten(value, full))
+        else:
+            flat[full] = value
+    return flat
+
+
+def _unflatten(flat: dict) -> dict:
+    """Rebuild the nested dict that `_flatten` split apart."""
+    root: dict = {}
+    for key, value in flat.items():
+        node = root
+        parts = key.split(_SEP)
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = value
+    return root
+
+
+def save_genome(path: Path, genome: dict, brain_config: dict, metadata: dict | None = None) -> Path:
+    """Write `genome` plus its brain config to one `.npz` file and return the path."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flat = _flatten(genome)
+    meta = {"brain_config": brain_config, "leaf_keys": sorted(flat), "metadata": metadata or {}}
+    arrays = {"meta_json": np.asarray(json.dumps(meta))}
+    for key, value in flat.items():
+        arrays[f"leaf__{key}"] = np.asarray(value)
+    np.savez(path, **arrays)
+    return path
+
+
+def load_genome(path: Path) -> tuple[dict, dict, dict]:
+    """Load `(genome, brain_config, metadata)` from a `save_genome` file.
+
+    Raises `FileNotFoundError` for a missing file and `ValueError`
+    for a corrupt or incomplete one.
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"genome file not found: {path}")
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            names = set(data.files)
+            if "meta_json" not in names:
+                raise ValueError("missing meta_json entry")
+            meta = json.loads(str(data["meta_json"]))
+            flat = {}
+            for key in meta["leaf_keys"]:
+                array_name = f"leaf__{key}"
+                if array_name not in names:
+                    raise ValueError(f"missing leaf array {array_name!r}")
+                flat[key] = jnp.asarray(data[array_name])
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"corrupt genome file {path}: {exc}") from exc
+    return _unflatten(flat), meta.get("brain_config", {}), meta.get("metadata", {})
+
+
+_NODE_VECTOR_LEAVES = ("node_mask", "retain", "oja", "stdp_f", "log_unit")
+_NODE_MATRIX_LEAVES = (
+    "abcde",
+    "hormone_emit",
+    "hormone_rec_gain",
+    "hormone_rec_bias",
+    "hormone_rec_plast",
+    "hormone_rec_phasic_bias",
+    "hormone_rec_phasic_plast",
+)
+_DENSE_MATRIX_LEAVES = ("w0", "conn_mask")
+
+
+def _dummy_obs(cfg: dict):
+    """Return a zero observation shaped from `cfg` for template genome building."""
+    from evolutionary_neural_networks.brains.io import BrainObs
+
+    return BrainObs(
+        spatial=jnp.zeros((int(cfg.get("BRAIN_SPATIAL_CELLS", 54)), int(cfg.get("BRAIN_SPATIAL_CHANNELS", 10)))),
+        scalar=jnp.zeros((int(cfg.get("BRAIN_SCALAR_INPUTS", 16)),)),
+        aim_features=jnp.zeros((int(cfg.get("BRAIN_SPATIAL_CHANNELS", 10)),)),
+        reward_delta=jnp.zeros((), dtype=jnp.float32),
+        born=jnp.zeros((), dtype=jnp.bool_),
+    )
+
+
+def _embed_dense(name, old_arr, out, old_m, old_n_in, old_n_nodes, new_n_in):
+    """Embed one dense `(m, n_nodes)` leaf, shifting old node sources by input growth."""
+    if old_arr.shape != (old_m, old_n_nodes):
+        raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
+    out = out.at[:old_m, :old_n_in].set(old_arr[:, :old_n_in])
+    return out.at[:old_m, new_n_in : new_n_in + old_m].set(old_arr[:, old_n_in:])
+
+
+def _embed_node_vec(name, old_arr, out, old_m, h_max):
+    """Embed one per-node vector leaf, activating every output slot in `node_mask`."""
+    if old_arr.ndim != 1 or old_arr.shape[0] != old_m:
+        raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
+    out = out.at[:old_m].set(old_arr)
+    return out.at[h_max:].set(1.0) if name == "node_mask" else out
+
+
+def _embed_node_mat(name, old_arr, out, old_m):
+    """Embed one per-node matrix leaf into the top-left block of `out`."""
+    if old_arr.ndim != 2 or old_arr.shape[1] != old_m or old_arr.shape[0] > out.shape[0]:
+        raise ValueError(f"{name} shape {old_arr.shape} does not match old/new config")
+    return out.at[: old_arr.shape[0], :old_m].set(old_arr)
+
+
+def _embed_pc(name, old_arr, out, old_m, old_n_in, h_max):
+    """Embed one predictive-coding leaf (`pc_P` or `pc_Q`) into `out`."""
+    if name == "pc_P":
+        if old_arr.shape != (old_n_in, old_m):
+            raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
+        return out.at[:old_n_in, :old_m].set(old_arr)
+    if old_arr.shape != (h_max, old_n_in):
+        raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
+    return out.at[:, :old_n_in].set(old_arr)
+
+
+def _rebuild_genome(old_node, new_node, embed):
+    """Rebuild `new_node` leaves from `old_node`, embedding each leaf present in both."""
+    built: dict = {}
+    for leaf_name, new_val in new_node.items():
+        if isinstance(new_val, dict):
+            old_child = old_node.get(leaf_name, {}) if isinstance(old_node, dict) else {}
+            built[leaf_name] = _rebuild_genome(old_child if isinstance(old_child, dict) else {}, new_val, embed)
+        elif isinstance(old_node, dict) and leaf_name in old_node:
+            built[leaf_name] = embed(leaf_name, old_node[leaf_name], new_val)
+        else:
+            built[leaf_name] = jnp.zeros_like(jnp.asarray(new_val))
+    return built
+
+
+def upgrade_genome_io(genome: dict, old_cfg: dict, new_cfg: dict, key) -> dict:
+    """Embed a `GrowingBrain` genome built for `old_cfg` into the `new_cfg` shapes.
+
+    Both configs are `matter_brain_config` dicts. Existing weights, masks,
+    biases, retina, and hormone genes keep their meaning: hidden slots
+    `0:h_max` and old outputs `h_max:h_max+old_n_out` stay at the same node
+    indices, old inputs stay at the same input indices, and node sources in
+    the dense `(m, n_nodes)` leaves shift by the input growth. New input
+    columns, the new node row and column, and the new output entries are
+    zero-filled, and every output slot is active in `node_mask`, so the
+    upgraded genome hand-wires nothing new. Raises `ValueError` when the
+    new config shrinks `n_in` or `n_out`, when `h_max` differs, or when a
+    leaf cannot be embedded without dropping entries.
+    """
+    from evolutionary_neural_networks.brains.growing import GrowingBrain
+
+    old_brain = GrowingBrain(old_cfg)
+    new_brain = GrowingBrain(new_cfg)
+    if int(old_brain.h_max) != int(new_brain.h_max):
+        raise ValueError(f"h_max differs: {old_brain.h_max} != {new_brain.h_max}")
+    if int(new_brain.n_in) < int(old_brain.n_in):
+        raise ValueError(f"n_in shrinks: {old_brain.n_in} -> {new_brain.n_in}")
+    if int(new_brain.n_out) < int(old_brain.n_out):
+        raise ValueError(f"n_out shrinks: {old_brain.n_out} -> {new_brain.n_out}")
+    template = new_brain.prepare(new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg)))
+    h_max = int(old_brain.h_max)
+    old_m, old_n_in, new_n_in = int(old_brain.m), int(old_brain.n_in), int(new_brain.n_in)
+    delta_in = new_n_in - old_n_in
+
+    def embed(name: str, old_val, new_template):
+        old_arr = jnp.asarray(old_val)
+        out = jnp.zeros_like(jnp.asarray(new_template))
+        if name in _DENSE_MATRIX_LEAVES:
+            return _embed_dense(name, old_arr, out, old_m, old_n_in, old_brain.n_nodes, new_n_in)
+        if name == "syn_src":
+            src = old_arr.astype(jnp.int32)
+            return jnp.where(src >= old_n_in, src + delta_in, src).astype(out.dtype)
+        if name in _NODE_VECTOR_LEAVES:
+            return _embed_node_vec(name, old_arr, out, old_m, h_max)
+        if name in _NODE_MATRIX_LEAVES:
+            return _embed_node_mat(name, old_arr, out, old_m)
+        if name in ("pc_P", "pc_Q"):
+            return _embed_pc(name, old_arr, out, old_m, old_n_in, h_max)
+        if old_arr.shape == out.shape:
+            return out.at[...].set(old_arr)
+        if old_arr.ndim == out.ndim and all(d <= n for d, n in zip(old_arr.shape, out.shape, strict=True)):
+            slices = tuple(slice(0, d) for d in old_arr.shape)
+            return out.at[slices].set(old_arr)
+        raise ValueError(f"cannot embed leaf {name!r} from shape {old_arr.shape} into {out.shape}")
+
+    return _rebuild_genome(genome, template, embed)
+
+
+def tile_genome(genome: dict, count: int) -> dict:
+    """Broadcast one single-agent genome to `count` agents along axis 0."""
+    count = int(count)
+    if count < 1:
+        raise ValueError(f"count must be 1 or more, not {count}")
+    return jax.tree.map(lambda x: jnp.broadcast_to(jnp.asarray(x), (count,) + jnp.asarray(x).shape), genome)

@@ -1,0 +1,16 @@
+extends: substitution
+message: "Use '%s' instead of '%s' for direct phrasing."
+ignorecase: true
+level: suggestion
+swap:
+  make use of: use
+  carry out: do
+  make a decision: decide
+  give consideration to: consider
+  have an effect on: affect
+  is able to: can
+  are able to: can
+  has the ability to: can
+  for the purpose of: to
+  due to the fact that: because
+  in the event that: if

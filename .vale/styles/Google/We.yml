@@ -1,0 +1,10 @@
+extends: existence
+message: "Avoid first-person plural '%s'. Use 'you', 'the system', or 'the project'."
+link: https://developers.google.com/style/pronouns
+ignorecase: true
+level: warning
+tokens:
+  - we
+  - our
+  - ours
+  - us

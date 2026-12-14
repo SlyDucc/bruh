@@ -1,0 +1,7 @@
+extends: existence
+message: "Avoid exclamation marks in technical prose."
+link: https://developers.google.com/style/exclamation-points
+level: warning
+scope: sentence
+raw:
+  - '[A-Za-z0-9]!'

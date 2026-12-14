@@ -1,0 +1,252 @@
+"""Physics step: run the configured passes in order (ADR 0012, sections 3 and 9).
+
+This module is layer 4. It imports layers 1 to 3 only.
+
+Deviation from the ADR signature: the ADR shows a pass as
+`Callable[[Cells, Chemistry, Array], Cells]` with no phase. This
+step instead passes one shared block phase to every pass in a tick,
+as `Pass = Callable[[Cells, Chemistry, Array, int | Array], Cells]`.
+The phase must agree across passes in a tick, because later passes
+such as react use the same block phase as move. `run_tick` computes
+`phase = tick % 8` once, as a traced int32 scalar, and passes that
+value to each pass. Each pass also gets its own key by folding the
+tick and the pass index into the step key, so one seed gives one
+world bit for bit.
+
+The tick may be a Python int or a traced int32 scalar. No Python
+control flow depends on a tick value in `run_tick`, so one tick
+compiles under `jax.jit`. `run_ticks` has two traced paths with
+the same result. A static tick count runs as a `jax.lax.scan`
+with `unroll=1`, so the compiled body does not grow with the tick
+count. A traced tick count runs as a `jax.lax.fori_loop`. Eager
+calls run the ticks in a plain Python loop.
+
+An optional `rates` tuple gives one run rate per pass (ADR 0012
+section 4). The default `None` runs every pass on every tick. A
+rate above 1 runs its pass only on ticks that are multiples of
+the rate, under a `jax.lax.cond` on the traced tick.
+"""
+
+import math
+from collections.abc import Callable
+
+import jax
+import jax.numpy as jnp
+
+from .cells import Cells
+from .chemistry import Chemistry
+from .passes.charge import charge_pass
+from .passes.fields import fields_pass
+from .passes.fire import fire_pass
+from .passes.heat import heat_pass
+from .passes.life import life_pass
+from .passes.move import move_pass
+from .passes.react import react_pass
+from .passes.support import support_pass
+
+Pass = Callable[[Cells, Chemistry, jax.Array, int | jax.Array], Cells]
+
+# ADR 0012 section 3 order.
+DEFAULT_PASSES: tuple[Pass, ...] = (
+    move_pass,
+    support_pass,
+    react_pass,
+    heat_pass,
+    fire_pass,
+    charge_pass,
+    life_pass,
+    fields_pass,
+)
+
+# ADR 0012 section 4 point 4 rates, in DEFAULT_PASSES order. This
+# schedule is opt-in: callers pass it as rates=DEFAULT_PASS_RATES.
+# Support runs every tick so unsupported solids fall one cell per
+# move tick and re-support with no lag.
+DEFAULT_PASS_RATES: tuple[int, ...] = (1, 1, 2, 2, 2, 2, 8, 2)
+
+
+def rate_cycle_period(rates: tuple[int, ...] | None) -> int:
+    """Return the tick period after which every pass rate schedule repeats.
+
+    Returns 1 when `rates` is None (every pass runs every tick), else the
+    least common multiple of the rates. Raises via assert if any rate is
+    below 1, matching the validation in `run_tick`.
+    """
+    if rates is None:
+        return 1
+    assert all(rate >= 1 for rate in rates)
+    return math.lcm(*rates)
+
+
+def _static_sched_mod(static_sched_mod, rate_tick, tick) -> int | None:
+    """Resolve the compile-time schedule residue, or None when it is traced.
+
+    Precedence: an explicit `static_sched_mod`, then a Python-int
+    `rate_tick`, then (only when `rate_tick` is None) a Python-int `tick`.
+    Booleans never count as static residues.
+    """
+    if static_sched_mod is not None:
+        return int(static_sched_mod)
+    if rate_tick is not None and isinstance(rate_tick, int) and not isinstance(rate_tick, bool):
+        return int(rate_tick)
+    if rate_tick is None and isinstance(tick, int) and not isinstance(tick, bool):
+        return int(tick)
+    return None
+
+
+def run_tick(
+    cells: Cells,
+    chem: Chemistry,
+    key: jax.Array,
+    tick: int | jax.Array,
+    passes: tuple[Pass, ...] = DEFAULT_PASSES,
+    rates: tuple[int, ...] | None = None,
+    rate_tick: int | jax.Array | None = None,
+    static_sched_mod: int | None = None,
+) -> Cells:
+    """Run one physics tick and return the new cells.
+
+    Every pass receives the shared phase `tick % 8` as a traced
+    int32 scalar. Pass `idx` in this tick receives the key folded
+    from `key` with `tick * 16 + idx`. When `rates` is given, a
+    pass with rate above 1 runs only when the tick is a multiple
+    of its rate, and then receives phase `(sched // rate) % 8` so
+    it visits every phase over its run ticks.
+
+    When the schedule residue is known at trace time (see
+    `_static_sched_mod`), the rate gate is decided in Python: a pass
+    whose rate does not divide the residue emits no ops at all, and a
+    pass whose rate divides it runs directly with no `lax.cond`. The
+    pass phase and key still come from the traced tick values, so the
+    result is bit-identical to the runtime-`cond` path. When the
+    residue is traced (for example the sandbox pattern), the existing
+    `lax.cond` path runs unchanged.
+    """
+    if rates is not None:
+        assert len(rates) == len(passes)
+        assert all(rate >= 1 for rate in rates)
+    sched_mod = _static_sched_mod(static_sched_mod, rate_tick, tick)
+    tick_arr = jnp.asarray(tick, jnp.int32)
+    sched_arr = tick_arr if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
+    phase = tick_arr % 8
+    for idx, pass_fn in enumerate(passes):
+        rate = 1 if rates is None else rates[idx]
+        if rate == 1:
+            key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
+            cells = pass_fn(cells, chem, key_i, phase)
+        elif sched_mod is not None:
+            if sched_mod % rate != 0:
+                continue
+            key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
+            pass_phase = (sched_arr // rate) % 8
+            cells = pass_fn(cells, chem, key_i, pass_phase)
+        else:
+            key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
+            pass_phase = (sched_arr // rate) % 8
+            cells = jax.lax.cond(
+                (sched_arr % rate) == 0,
+                lambda c, fn=pass_fn, k=key_i, ph=pass_phase: fn(c, chem, k, ph),
+                lambda c: c,
+                cells,
+            )
+    return cells
+
+
+def _is_traced(cells: Cells) -> bool:
+    """Return whether the cells hold tracers, as under `jax.jit` or `vmap`."""
+    return isinstance(cells.material, jax.core.Tracer)
+
+
+def _is_static_ticks(n_ticks, rates, base_mod) -> bool:
+    """Return whether traced ticks can use the static unrolled schedule."""
+    return isinstance(n_ticks, int) and not isinstance(n_ticks, bool) and rates is not None and base_mod is not None
+
+
+def _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base_mod):
+    """Run traced ticks with a known schedule residue, unrolled over one rate period."""
+    period = rate_cycle_period(rates)
+    sched_base_arr = start_arr if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
+
+    def tick_at(carry: Cells, tick_offset, residue: int) -> Cells:
+        return run_tick(
+            carry,
+            chem,
+            key,
+            start_arr + tick_offset,
+            passes,
+            rates,
+            rate_tick=None if rate_tick is None else sched_base_arr + tick_offset,
+            static_sched_mod=residue % period,
+        )
+
+    if n_ticks <= period:
+        for offset in range(n_ticks):
+            cells = tick_at(cells, offset, base_mod + offset)
+        return cells
+    whole_cycles, tail = divmod(n_ticks, period)
+
+    def cycle_body(carry: Cells, cycle: jax.Array) -> tuple[Cells, None]:
+        out = carry
+        for off in range(period):
+            out = tick_at(out, cycle * period + off, base_mod + off)
+        return out, None
+
+    out, _ = jax.lax.scan(cycle_body, cells, jnp.arange(whole_cycles, dtype=jnp.int32), unroll=1)
+    for off in range(tail):
+        out = tick_at(out, whole_cycles * period + off, base_mod + off)
+    return out
+
+
+def _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick):
+    """Run traced ticks with a traced count as a `jax.lax.fori_loop`."""
+
+    def body(index: jax.Array, carry: Cells) -> Cells:
+        sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + index
+        return run_tick(carry, chem, key, start_arr + index, passes, rates, rate_tick=sched)
+
+    return jax.lax.fori_loop(jnp.asarray(0, jnp.int32), jnp.asarray(n_ticks, jnp.int32), body, cells)
+
+
+def _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick):
+    """Run traced ticks with a static count as a `jax.lax.scan` with `unroll=1`."""
+
+    def scan_body(carry: Cells, offset: jax.Array) -> tuple[Cells, None]:
+        sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + offset
+        return run_tick(carry, chem, key, start_arr + offset, passes, rates, rate_tick=sched), None
+
+    out, _ = jax.lax.scan(scan_body, cells, jnp.arange(n_ticks, dtype=jnp.int32), unroll=1)
+    return out
+
+
+def run_ticks(
+    cells: Cells,
+    chem: Chemistry,
+    key: jax.Array,
+    start_tick: int | jax.Array,
+    n_ticks: int | jax.Array,
+    passes: tuple[Pass, ...] = DEFAULT_PASSES,
+    rates: tuple[int, ...] | None = None,
+    rate_tick: int | jax.Array | None = None,
+    static_sched_mod: int | None = None,
+) -> Cells:
+    """Run `n_ticks` physics ticks from `start_tick` and return the cells.
+
+    Eager calls loop in Python over `run_tick`. Traced calls with a
+    known schedule residue unroll over one rate period (see
+    `_run_ticks_static`), so no tick emits a `lax.cond`. Other traced
+    calls use a scan with `unroll=1`, or a `fori_loop` when `n_ticks`
+    is traced. The `rates` schedule of `run_tick` applies in every
+    path, and every path gives the same cells.
+    """
+    start_arr = jnp.asarray(start_tick, jnp.int32)
+    if not _is_traced(cells):
+        for step_index in range(int(n_ticks)):  # type: ignore[arg-type]
+            sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + step_index
+            cells = run_tick(cells, chem, key, start_arr + step_index, passes, rates, rate_tick=sched)
+        return cells
+    base_mod = _static_sched_mod(static_sched_mod, rate_tick, start_tick)
+    if _is_static_ticks(n_ticks, rates, base_mod):
+        return _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base_mod)
+    if isinstance(n_ticks, jax.core.Tracer):
+        return _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick)
+    return _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick)

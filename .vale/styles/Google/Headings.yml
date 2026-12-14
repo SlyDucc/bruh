@@ -1,0 +1,35 @@
+extends: capitalization
+message: "'%s' must use sentence-style capitalization."
+link: https://developers.google.com/style/capitalization
+level: warning
+scope: heading
+match: $sentence
+exceptions:
+  - ADR
+  - ADRs
+  - MADR
+  - STE
+  - ASD-STE100
+  - OKF
+  - Open
+  - Knowledge
+  - Format
+  - Diataxis
+  - Google
+  - Vale
+  - JaxLife
+  - Python
+  - CMake
+  - C
+  - C\+\+
+  - CLI
+  - API
+  - CI
+  - CPU
+  - GPU
+  - YAML
+  - CommonMark
+  - RFC
+  - GitHub
+  - Linux
+  - Windows

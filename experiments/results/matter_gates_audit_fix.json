@@ -1,0 +1,150 @@
+{
+  "config": {
+    "seeds": 8,
+    "ticks": 2000,
+    "window_ticks": 100,
+    "n_windows": 20,
+    "grid": [
+      32,
+      16,
+      32
+    ],
+    "activity_lo": 0.005,
+    "activity_hi": 0.35,
+    "settle_windows": 2,
+    "gate1_ticks": 200,
+    "smoke": false,
+    "full_adr": false
+  },
+  "timings_s": {
+    "gate1_s": 6.56813091901131,
+    "gate2_gate4_s": 15.125789965008153,
+    "gate3_s": 14.674348585002008,
+    "total_s": 37.50418270500086
+  },
+  "gates": {
+    "gate1_conservation": {
+      "pass": true,
+      "conserved_seeds": 8,
+      "seeds": 8,
+      "ticks": 200
+    },
+    "gate2_activity": {
+      "pass": true,
+      "median": 0.011230158153921366,
+      "min": 0.0030952380038797855,
+      "max": 0.023571427911520004,
+      "in_band_fraction": 0.875,
+      "per_seed_median": [
+        0.014999999199062586,
+        0.013650793116539717,
+        0.014007935766130686,
+        0.005753968143835664,
+        0.007301586912944913,
+        0.008650793693959713,
+        0.01869047526270151,
+        0.00515872985124588
+      ],
+      "per_seed_min": [
+        0.013571428135037422,
+        0.009365078993141651,
+        0.011428571306169033,
+        0.0032539681997150183,
+        0.004285714123398066,
+        0.00634920597076416,
+        0.014603174291551113,
+        0.0030952380038797855
+      ],
+      "per_seed_max": [
+        0.01825396716594696,
+        0.016428571194410324,
+        0.016428571194410324,
+        0.007460317108780146,
+        0.0138888880610466,
+        0.01111111044883728,
+        0.023571427911520004,
+        0.006984126754105091
+      ],
+      "rule": "median in band and positive, and at least half of post-settle windows in band"
+    },
+    "gate3_recovery": {
+      "pass": true,
+      "mean_recovery_ratio": 1.0312189124524593,
+      "fraction_seeds_ratio_ge_0_5": 0.875,
+      "per_seed_ratio": [
+        1.625,
+        1.355555534362793,
+        0.9591836333274841,
+        0.8205128312110901,
+        0.9318181872367859,
+        0.804347813129425,
+        1.4199999570846558,
+        0.3333333432674408
+      ],
+      "edible_start": [
+        40,
+        45,
+        49,
+        39,
+        44,
+        46,
+        50,
+        42
+      ],
+      "edible_after_delete": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "edible_final": [
+        65,
+        61,
+        47,
+        32,
+        41,
+        37,
+        71,
+        14
+      ]
+    },
+    "gate4_cycles": {
+      "pass": true,
+      "cycles": {
+        "water": {
+          "complete": 4,
+          "seeds": 8,
+          "fraction": 0.5,
+          "pass": true
+        },
+        "fire": {
+          "complete": 6,
+          "seeds": 8,
+          "fraction": 0.75,
+          "pass": true
+        },
+        "plant": {
+          "complete": 8,
+          "seeds": 8,
+          "fraction": 1.0,
+          "pass": true
+        }
+      },
+      "event_totals": {
+        "evap": 1483,
+        "condense": 1106,
+        "ignitions": 30,
+        "burnouts": 44,
+        "post_fire_growth": 68916,
+        "sprouts": 867,
+        "seed_emits": 3203,
+        "maturations": 1464
+      }
+    }
+  },
+  "all_pass": true
+}

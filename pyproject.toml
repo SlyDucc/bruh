@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evolutionary-neural-networks"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-xdist", "ruff", "filelock"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"evolutionary_neural_networks" = [
+    "web/*.html",
+    "web/css/*.css",
+    "web/matter/*.js",
+    "web/matter/*.css",
+    "web/matter/*/*.js",
+    "web/matter/*/*.css",
+    "matter/catalog/*.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+markers = [
+    "slow: marks tests that take over 10 seconds (skip unless --runslow is given)",
+    "compiled: world-level jit/vmap test allowed to compile",
+    "xdist_group: keep the marked tests on one pytest-xdist worker",
+]
+
+# PEP 8 with a 120-column limit (docs/adr/0002-source-layout-and-code-style.md).
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]

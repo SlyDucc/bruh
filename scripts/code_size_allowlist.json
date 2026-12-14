@@ -1,0 +1,11 @@
+{
+  "c901": {},
+  "files": {},
+  "functions": {},
+  "limits": {
+    "max_complexity": 12,
+    "max_file_lines": 400,
+    "max_func_lines": 60
+  },
+  "missing_headers": []
+}
