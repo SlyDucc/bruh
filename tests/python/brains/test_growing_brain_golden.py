@@ -15,8 +15,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain, crossover_growing, mutate_growing
+from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
+from evolutionary_neural_networks.brains.mutate import crossover_growing, mutate_growing
 
 GOLDEN = Path(__file__).parent / "golden_growing_brain.npz"
 REWARDS = np.asarray([4.0, -4.0, 8.0, -2.0], np.float32)
