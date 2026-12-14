@@ -207,7 +207,7 @@ def reject_sim(chem):
         {"action": "set", "max_tps": math.nan},
         {"action": "set", "max_tps": math.inf},
         {"action": "set", "max_tps": 0.4},
-        {"action": "set", "max_tps": 31.0},
+        {"action": "set", "max_tps": 61.0},
         {"action": "set", "max_tps": "10"},
         {"action": "set", "steps_per_tick": 0, "max_tps": 5.0},
     ],
@@ -255,5 +255,5 @@ def test_parse_args_defaults() -> None:
     assert args.host == "127.0.0.1" and args.port == 8080
     assert args.size == [32, 16, 32]
     assert args.agents == 4 and args.seed == 42
-    assert args.steps_per_tick == 1 and args.max_tps == 10.0
+    assert args.steps_per_tick == 1 and args.max_tps == 30.0
     assert args.start_paused is False and args.gpu is False
