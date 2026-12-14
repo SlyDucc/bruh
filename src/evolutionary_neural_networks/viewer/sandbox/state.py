@@ -126,7 +126,7 @@ class SandboxStateMixin:
         return call
 
     def _warmup_run(self) -> None:
-        """Compile and dry-run one physics tick in the background without touching sim state."""
+        """Compile and dry-run the physics jit for one tick in the background without touching sim state."""
         cells = self._cells
         shape = tuple(int(s) for s in cells.material.shape)
         with self._lock:
@@ -134,8 +134,8 @@ class SandboxStateMixin:
             self._compile_label = "physics"
             self._compile_started = time.monotonic()
         try:
-            fn = self._get_phys_tick_fn(shape)
-            out = fn(cells, jax.random.PRNGKey(self._seed), jnp.asarray(0, jnp.int32))
+            fn = self._get_physics_fn(shape)
+            out = fn(cells, jax.random.PRNGKey(self._seed), jnp.asarray(0, jnp.int32), jnp.asarray(1, jnp.int32))
             jax.block_until_ready(out)
         except Exception:
             with self._lock:

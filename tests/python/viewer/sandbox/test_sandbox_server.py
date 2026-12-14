@@ -275,7 +275,7 @@ def test_cli_parse_sandbox_flags() -> None:
     assert defaults.host == "127.0.0.1" and defaults.port == 8080
     assert defaults.size == [32, 16, 32]
     assert defaults.agents == 4 and defaults.seed == 42
-    assert defaults.steps_per_tick == 1 and defaults.max_tps == 10.0
+    assert defaults.steps_per_tick == 1 and defaults.max_tps == 30.0
     assert defaults.start_paused is False and defaults.gpu is False
 
     # --sandbox alone starts paused-ready on the empty preset.

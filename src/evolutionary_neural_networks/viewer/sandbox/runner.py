@@ -13,7 +13,7 @@ from evolutionary_neural_networks.matter.agents.actions import apply_actions
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, apply_body_effects, resolve_burial
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_tick
+from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_ticks
 
 
 def _empty_bodies(count: int, cfg: BodyConfig) -> Bodies:
@@ -100,12 +100,13 @@ class SandboxRunnerMixin:
                 self._brain_vmap_fns[key] = fn
         return fn
 
-    def _get_phys_tick_fn(self, shape):
-        """Return the counted single-tick physics jit for one `(pass config, shape)`.
+    def _get_physics_fn(self, shape):
+        """Return the counted physics jit `fn(cells, key, start_tick, n_ticks)` for one `(pass config, shape)`.
 
-        The cache key never includes a tick count: multi-tick runs loop this
-        one-tick fn with the same key and `tick + offset`, bit-identical to
-        `matter.step.run_ticks`.
+        The tick count is a traced argument, so `matter.step.run_ticks` runs every tick of a step as one
+        `fori_loop` in one device call, bit-identical to looping `run_tick`, and changing `physics_ticks`
+        never recompiles. On a GPU the pass rates gate by select instead of `lax.cond` (same cells, no
+        device-to-host round trip per pass).
         """
         shape_key = tuple(int(s) for s in shape)
         cache_key = (self._pass_enabled, self._pass_rates, shape_key)
@@ -116,53 +117,43 @@ class SandboxRunnerMixin:
                 filtered_rates = tuple(r for r, on in zip(self._pass_rates, self._pass_enabled, strict=False) if on)
                 rates = None if all(r == 1 for r in filtered_rates) else filtered_rates
                 chem = self._chem
+                select = jax.default_backend() == "gpu"
 
-                def run(c, k, t):
-                    return run_tick(c, chem, k, t, passes=passes, rates=rates)
+                def run(c, k, t, n):
+                    return run_ticks(c, chem, k, t, n, passes=passes, rates=rates, select_rates=select)
 
                 fn = self._make_counted_jit(run, "physics")
                 self._phys_fns[cache_key] = fn
         return fn
 
-    def _run_physics_cells(self, cells: Cells, key, tick: int, n_ticks: int) -> Cells:
-        """Run enabled physics passes for `n_ticks` through the single-tick jit (rate schedule applied)."""
-        if n_ticks <= 0:
-            return cells
-        fn = self._get_phys_tick_fn(cells.material.shape)
-        out = cells
-        for offset in range(int(n_ticks)):
-            out = fn(out, key, jnp.asarray(int(tick) + offset, jnp.int32))
-        return out
-
     def _physics_loop_locked(self, cells: Cells, key, tick: int, n_ticks: int):
-        """Run up to `n_ticks` single ticks with sub-step edit preemption. Step lock held on entry and exit.
+        """Run `n_ticks` physics ticks in one device call, yielding first to any waiting edit. Step lock held.
 
-        Returns `(cells, final_tick, aborted, yielded)`. Progress is committed to
-        `self._cells` and `self._tick` at each preemption point so a waiting edit
-        applies to the ticks already done; `aborted` means the scene generation
+        Returns `(cells, final_tick, aborted, yielded)`. A waiting edit gets the
+        step lock before the physics call, on the cells committed so far, so it
+        applies to this step's physics; `aborted` means the scene generation
         changed during the yield (reset, preset, restore, or import) and the
         caller must not commit its stale state.
         """
-        fn = self._get_phys_tick_fn(cells.material.shape)
+        fn = self._get_physics_fn(cells.material.shape)
         current = cells
         current_tick = int(tick)
-        done = 0
         yielded = False
-        while done < int(n_ticks):
-            current = fn(current, key, jnp.asarray(current_tick, jnp.int32))
-            current_tick += 1
-            done += 1
-            if done < int(n_ticks) and self._edits_waiting > 0:
-                self._cells = current
-                self._tick = current_tick
-                gen = self._scene_gen
-                self._yield_step_lock()
-                yielded = True
-                if self._scene_gen != gen:
-                    return current, current_tick, True, yielded
-                current = self._cells
-                current_tick = int(self._tick)
-        return current, current_tick, False, yielded
+        if int(n_ticks) <= 0:
+            return current, current_tick, False, yielded
+        if self._edits_waiting > 0:
+            self._cells = current
+            self._tick = current_tick
+            gen = self._scene_gen
+            self._yield_step_lock()
+            yielded = True
+            if self._scene_gen != gen:
+                return current, current_tick, True, yielded
+            current = self._cells
+            current_tick = int(self._tick)
+            fn = self._get_physics_fn(current.material.shape)  # the edit may have changed the enabled passes
+        current = fn(current, key, jnp.asarray(current_tick, jnp.int32), jnp.asarray(int(n_ticks), jnp.int32))
+        return current, current_tick + int(n_ticks), False, yielded
 
     def _agent_jits(self) -> tuple:
         """Jit sense, actions, and the fused effects-plus-metrics body once, under the counted wrapper."""
@@ -291,7 +282,7 @@ class SandboxRunnerMixin:
         With no living agents this is the physics-only fast path: the same
         `split(rng, 3)` discipline, but sense, actions, burial, and body
         effects never compile or run. With agents, edits preempt right after
-        the action pass and between physics ticks; a scene change during a
+        the action pass and before the physics call; a scene change during a
         yield aborts the step without committing stale state.
         """
         alive = np.asarray(self._bodies.alive, dtype=bool)
@@ -341,25 +332,31 @@ class SandboxRunnerMixin:
         self._last_reward = reward_delta
         return {"alive_count": alive_count, "energy_mean": energy_mean, "health_mean": health_mean}
 
-    def step_once(self) -> None:
-        """Run one agent step synchronously and publish the new snapshot and metrics row.
+    def step_once(self, publish: bool = True) -> bool:
+        """Run one agent step synchronously; return False when a scene change aborted it.
 
-        Encoding happens after the step lock is released; an aborted step (a
-        reset, preset, restore, or import preempted it) publishes nothing, so
-        the newer scene snapshot stands.
+        With `publish` the new snapshot is encoded after the step lock is
+        released. Without it only the step's metrics row is recorded: a frame
+        of several steps encodes just its last one. An aborted step (a reset,
+        preset, restore, or import preempted it) publishes nothing, so the
+        newer scene snapshot stands.
         """
         started = time.perf_counter()
         with self._step_lock:
             metrics = self._agent_step_locked()
             captured = None if metrics is None else self._capture_publish(metrics)
         if captured is not None:
-            self._publish_captured(captured)
+            if publish:
+                self._publish_captured(captured)
+            else:
+                self._record_metrics_captured(captured)
         elapsed = time.perf_counter() - started
         rate = 1.0 / max(elapsed, 1e-6)
         with self._lock:
             self._compiled = True
             self._last_step_ms = round(elapsed * 1000.0, 1)
             self._sps = 0.8 * self._sps + 0.2 * rate if self._sps else rate
+        return metrics is not None
 
     def _physics_once(self, n_ticks: int) -> None:
         """Run `n_ticks` physics-only ticks synchronously (step counter unchanged) and publish."""

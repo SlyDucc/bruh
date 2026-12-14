@@ -9,7 +9,19 @@ import re
 import tomllib
 from pathlib import Path
 
+import numpy as np
+
 import evolutionary_neural_networks
+from evolutionary_neural_networks.matter.agents.bodies import Bodies
+from evolutionary_neural_networks.matter.cells import Cells
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.render import (
+    OVERLAY_NAMES,
+    STATE_NAMES,
+    encode_agents,
+    encode_host_snapshot,
+    palette_info,
+)
 
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
 FRONTEND_FILES = [
@@ -228,3 +240,89 @@ def test_view3d_framing_mail135() -> None:
     assert "sizeY / 2" in body
     assert "0.35" not in body
     assert "export const CAMERA_FOV" in geom
+
+
+def _sample_wire_payload() -> dict:
+    """Build a minimal host-encoded snapshot payload without running JAX physics."""
+    shape = (4, 4, 4)
+    coarse = (2, 2, 2)
+    cells = Cells(
+        material=np.zeros(shape, dtype=np.uint8),
+        temp=np.full(shape, 20.0, dtype=np.float32),
+        charge=np.zeros(shape, dtype=np.uint8),
+        burn=np.zeros(shape, dtype=np.uint8),
+        age=np.zeros(shape, dtype=np.uint16),
+        light=np.zeros(shape, dtype=np.float32),
+        odor=np.zeros(coarse, dtype=np.float32),
+        sound=np.zeros(coarse, dtype=np.float32),
+    )
+    bodies = Bodies(
+        pos=np.array([[1, 1, 1]], dtype=np.int32),
+        facing=np.array([0], dtype=np.int32),
+        energy=np.array([10.0], dtype=np.float32),
+        health=np.array([1.0], dtype=np.float32),
+        body_temp=np.array([20.0], dtype=np.float32),
+        grounded=np.array([True], dtype=bool),
+        inv_mat=np.zeros((1, 1), dtype=np.uint8),
+        inv_temp=np.zeros((1, 1), dtype=np.float32),
+        inv_age=np.zeros((1, 1), dtype=np.uint16),
+        inv_burn=np.zeros((1, 1), dtype=np.uint8),
+        inv_has=np.zeros((1, 1), dtype=bool),
+        alive=np.array([True], dtype=bool),
+    )
+    empty = np.array([True, False], dtype=bool)
+    return encode_host_snapshot(step=1, tick=4, cells=cells, bodies=bodies, empty_mask=empty)
+
+
+def test_snapshot_wire_contract_matches_decode_js() -> None:
+    """`matter/render.py` snapshot, overlay, and agent keys match `web/matter/decode.js` 1-to-1."""
+    decode = _read("matter/decode.js")
+    payload = _sample_wire_payload()
+
+    decode_fn = re.search(r"export function decodeSnapshot\(raw\)\s*\{(.*?)\n\}", decode, flags=re.DOTALL)
+    assert decode_fn is not None
+    js_top_keys = set(re.findall(r"\braw\.([a-z_]+)\b", decode_fn.group(1)))
+    assert js_top_keys == set(payload.keys())
+
+    js_layer_keys = set(re.findall(r"\blayer\.([a-z_]+)\b", decode_fn.group(1)))
+    for overlay_name in OVERLAY_NAMES:
+        assert js_layer_keys == set(payload["overlays"][overlay_name].keys()), overlay_name
+
+    floors_match = re.search(r"export const SPAN_FLOORS\s*=\s*\{([^}]+)\}", decode)
+    assert floors_match is not None
+    js_floor_keys = set(re.findall(r"([a-z_]+)\s*:", floors_match.group(1)))
+    assert js_floor_keys == set(OVERLAY_NAMES)
+
+    norm_fn = re.search(r"function normalizeAgents\(raw\)\s*\{(.*?)\n\}", decode, flags=re.DOTALL)
+    assert norm_fn is not None
+    js_agent_keys = set(re.findall(r"\braw\.([a-z_]+)\b", norm_fn.group(1)))
+    assert js_agent_keys == set(payload["agents"].keys())
+
+
+def test_palette_wire_contract_matches_frontend() -> None:
+    """`palette_info` keys and `STATE_NAMES` arity match the frontend consumers."""
+    chem = compile_catalog()
+    palette = palette_info(chem)
+    assert set(palette.keys()) == {"names", "colors", "states", "empty"}
+    assert len(STATE_NAMES) == 4
+    combined_js = "\n".join(path.read_text() for path in sorted((WEB / "matter").rglob("*.js")))
+    for key in palette:
+        assert f"palette.{key}" in combined_js, key
+    assert set(
+        encode_agents(
+            Bodies(
+                pos=np.zeros((0, 3), dtype=np.int32),
+                facing=np.zeros((0,), dtype=np.int32),
+                energy=np.zeros((0,), dtype=np.float32),
+                health=np.zeros((0,), dtype=np.float32),
+                body_temp=np.zeros((0,), dtype=np.float32),
+                grounded=np.zeros((0,), dtype=bool),
+                inv_mat=np.zeros((0, 0), dtype=np.uint8),
+                inv_temp=np.zeros((0, 0), dtype=np.float32),
+                inv_age=np.zeros((0, 0), dtype=np.uint16),
+                inv_burn=np.zeros((0, 0), dtype=np.uint8),
+                inv_has=np.zeros((0, 0), dtype=bool),
+                alive=np.zeros((0,), dtype=bool),
+            )
+        ).keys()
+    ) == set(_sample_wire_payload()["agents"].keys())

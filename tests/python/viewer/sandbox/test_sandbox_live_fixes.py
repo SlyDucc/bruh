@@ -65,22 +65,17 @@ def _assert_fields_bit_equal(left, right) -> None:
 
 
 def _install_physics_yield_hook(sim, fired: list) -> None:
-    """Wrap the physics tick fn so the first tick marks one edit waiting (mid-physics yield)."""
-    real_getter = sim._get_phys_tick_fn
+    """Wrap the physics getter so the first physics run marks one edit waiting (a yield before physics)."""
+    real_getter = sim._get_physics_fn
 
     def wrapped(shape):
-        fn = real_getter(shape)
+        if not fired:
+            fired.append(True)
+            with sim._wake:
+                sim._edits_waiting += 1
+        return real_getter(shape)
 
-        def run(cells, key, tick):
-            if not fired:
-                fired.append(True)
-                with sim._wake:
-                    sim._edits_waiting += 1
-            return fn(cells, key, tick)
-
-        return run
-
-    sim._get_phys_tick_fn = wrapped
+    sim._get_physics_fn = wrapped
 
 
 def _release_yielded_edit(sim, fired: list) -> None:
@@ -113,8 +108,8 @@ def sim_warmed(canonical_sandbox_sim):
     yield sim
 
 
-def test_bodies_match_control_when_edit_yields_mid_physics(sim_warmed) -> None:
-    """An edit forcing a mid-physics yield must not lose the step's agent actions.
+def test_bodies_match_control_when_edit_yields_before_physics(sim_warmed) -> None:
+    """An edit forcing a yield at the physics boundary must not lose the step's agent actions.
 
     Uses the smallest grid that still yields (8 cubed, centre
     spawn) with the fewest physics ticks that can yield (2), and
@@ -141,7 +136,7 @@ def test_bodies_match_control_when_edit_yields_mid_physics(sim_warmed) -> None:
     assert sim.status()["physics_ticks"] == 2
     _spawn_random(sim)
     fired: list = []
-    original_getter = sim._get_phys_tick_fn
+    original_getter = sim._get_physics_fn
     _install_physics_yield_hook(sim, fired)
     releaser = threading.Thread(target=_release_yielded_edit, args=(sim, fired), daemon=True)
     try:
@@ -150,7 +145,7 @@ def test_bodies_match_control_when_edit_yields_mid_physics(sim_warmed) -> None:
         releaser.join(timeout=30)
     finally:
         # The session sim is shared: never leak the yield hook to later tests.
-        sim._get_phys_tick_fn = original_getter
+        sim._get_physics_fn = original_getter
     assert fired and not releaser.is_alive()
     assert bool(np.asarray(sim._bodies.alive)[0]) and bool(np.asarray(control_bodies.alive)[0])
     _assert_fields_bit_equal(control_bodies, sim._bodies)

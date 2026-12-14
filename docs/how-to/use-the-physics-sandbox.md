@@ -313,8 +313,9 @@ The play bar holds the playback controls only.
 | Seed | `#seed` | Set the seed for the next reset |
 | Perf | `#perf-toggle` | Show or hide the perf panel |
 
-Speed caps the tick rate at 1, 2, 5, 10, 20, or 30 TPS.
+Speed caps the tick rate at 1, 2, 5, 10, 20, 30, or 60 TPS. The default is 30.
 Steps/tick offers 1, 2, 4, 8, or 16 steps.
+Each tick shows only its last step, so more steps per tick run faster on screen.
 Ticks/step offers 1, 2, or 4 physics ticks.
 The server accepts physics ticks from 1 to 16.
 

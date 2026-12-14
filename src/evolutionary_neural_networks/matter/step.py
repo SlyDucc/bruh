@@ -103,6 +103,7 @@ def run_tick(
     rates: tuple[int, ...] | None = None,
     rate_tick: int | jax.Array | None = None,
     static_sched_mod: int | None = None,
+    select_rates: bool = False,
 ) -> Cells:
     """Run one physics tick and return the new cells.
 
@@ -120,7 +121,10 @@ def run_tick(
     pass phase and key still come from the traced tick values, so the
     result is bit-identical to the runtime-`cond` path. When the
     residue is traced (for example the sandbox pattern), the existing
-    `lax.cond` path runs unchanged.
+    `lax.cond` path runs unchanged, unless `select_rates` is true: then
+    every gated pass runs and `jnp.where` keeps or drops its result.
+    That gives the same cells and avoids the device-to-host round trip
+    that each `lax.cond` costs on a GPU.
     """
     if rates is not None:
         assert len(rates) == len(passes)
@@ -143,13 +147,16 @@ def run_tick(
         else:
             key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
             pass_phase = (sched_arr // rate) % 8
-            cells = jax.lax.cond(
-                (sched_arr % rate) == 0,
-                lambda c, fn=pass_fn, k=key_i, ph=pass_phase: fn(c, chem, k, ph),
-                lambda c: c,
-                cells,
-            )
+            cells = _gated_pass(cells, chem, pass_fn, key_i, pass_phase, (sched_arr % rate) == 0, select_rates)
     return cells
+
+
+def _gated_pass(cells, chem, pass_fn, key_i, pass_phase, run_now, select_rates: bool) -> Cells:
+    """Run one rate-gated pass only when `run_now`: by `jnp.where` select, or by `lax.cond`."""
+    if select_rates:
+        ran = pass_fn(cells, chem, key_i, pass_phase)
+        return jax.tree.map(lambda new, old: jnp.where(run_now, new, old), ran, cells)
+    return jax.lax.cond(run_now, lambda c: pass_fn(c, chem, key_i, pass_phase), lambda c: c, cells)
 
 
 def _is_traced(cells: Cells) -> bool:
@@ -197,22 +204,23 @@ def _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_
     return out
 
 
-def _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick):
+def _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates=False):
     """Run traced ticks with a traced count as a `jax.lax.fori_loop`."""
 
     def body(index: jax.Array, carry: Cells) -> Cells:
         sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + index
-        return run_tick(carry, chem, key, start_arr + index, passes, rates, rate_tick=sched)
+        return run_tick(carry, chem, key, start_arr + index, passes, rates, rate_tick=sched, select_rates=select_rates)
 
     return jax.lax.fori_loop(jnp.asarray(0, jnp.int32), jnp.asarray(n_ticks, jnp.int32), body, cells)
 
 
-def _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick):
+def _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates=False):
     """Run traced ticks with a static count as a `jax.lax.scan` with `unroll=1`."""
 
     def scan_body(carry: Cells, offset: jax.Array) -> tuple[Cells, None]:
         sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + offset
-        return run_tick(carry, chem, key, start_arr + offset, passes, rates, rate_tick=sched), None
+        out = run_tick(carry, chem, key, start_arr + offset, passes, rates, rate_tick=sched, select_rates=select_rates)
+        return out, None
 
     out, _ = jax.lax.scan(scan_body, cells, jnp.arange(n_ticks, dtype=jnp.int32), unroll=1)
     return out
@@ -228,6 +236,7 @@ def run_ticks(
     rates: tuple[int, ...] | None = None,
     rate_tick: int | jax.Array | None = None,
     static_sched_mod: int | None = None,
+    select_rates: bool = False,
 ) -> Cells:
     """Run `n_ticks` physics ticks from `start_tick` and return the cells.
 
@@ -236,17 +245,20 @@ def run_ticks(
     `_run_ticks_static`), so no tick emits a `lax.cond`. Other traced
     calls use a scan with `unroll=1`, or a `fori_loop` when `n_ticks`
     is traced. The `rates` schedule of `run_tick` applies in every
-    path, and every path gives the same cells.
+    path, and every path gives the same cells. `select_rates` is passed to
+    `run_tick` on the traced-schedule paths.
     """
     start_arr = jnp.asarray(start_tick, jnp.int32)
     if not _is_traced(cells):
         for step_index in range(int(n_ticks)):  # type: ignore[arg-type]
             sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + step_index
-            cells = run_tick(cells, chem, key, start_arr + step_index, passes, rates, rate_tick=sched)
+            cells = run_tick(
+                cells, chem, key, start_arr + step_index, passes, rates, rate_tick=sched, select_rates=select_rates
+            )
         return cells
     base_mod = _static_sched_mod(static_sched_mod, rate_tick, start_tick)
     if _is_static_ticks(n_ticks, rates, base_mod):
         return _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base_mod)
     if isinstance(n_ticks, jax.core.Tracer):
-        return _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick)
-    return _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick)
+        return _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)
+    return _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)

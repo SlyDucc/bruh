@@ -2,10 +2,11 @@
 type: Reference
 title: "Code audit, 2026-12-11"
 description: "Read-only audit of the source code covering matter physics, brains, scenarios, and viewer slices."
-status: active
+status: deprecated
 tags:
   - audit
   - code-quality
+stale_after: "2026-12-14"
 ---
 
 # Code audit, 2026-12-11

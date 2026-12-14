@@ -12,9 +12,6 @@ generated:
   by: human+agent
   at: "2026-12-12T00:00:00Z"
 sources:
-  - id: adr-0008
-    title: "ADR 0008: dashboard and world editor"
-    resource: ../adr/0008-dashboard-visual-design-and-interaction.md
   - id: adr-0012
     title: "ADR 0012: the material world"
     resource: ../adr/0012-material-world.md
@@ -97,7 +94,7 @@ The plain matter mode has no cell or scene routes.
 | `--agents` | 4 |
 | `--seed` | 42 |
 | `--steps-per-tick` | 1 |
-| `--max-tps` | 10.0 |
+| `--max-tps` | 30.0 |
 | `--physics-ticks` | 4 (range 1 to 16) |
 | `--start-paused` | off |
 | `--genome` | none; replays one genome in every agent |

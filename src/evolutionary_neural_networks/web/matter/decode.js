@@ -28,6 +28,7 @@ function normalizeAgents(raw) {
     grounded: raw.grounded ? raw.grounded[i] : false,
     inv_has: raw.inv_has ? raw.inv_has[i] : false,
     inv_mat: raw.inv_mat ? raw.inv_mat[i] : 0,
+    inv_count: raw.inv_count ? raw.inv_count[i] : 0,
   }));
 }
 

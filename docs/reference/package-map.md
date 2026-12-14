@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 200 files in 35 folders.
+This file lists 201 files in 35 folders.
 
 ## Summary
 
@@ -55,7 +55,7 @@ This file lists 200 files in 35 folders.
 | `tests/python/scenarios` | 12 |
 | `tests/python/scenarios/comm` | 4 |
 | `tests/python/viewer` | 3 |
-| `tests/python/viewer/sandbox` | 10 |
+| `tests/python/viewer/sandbox` | 11 |
 | `tests/python/web` | 4 |
 
 ## `experiments`
@@ -421,6 +421,7 @@ This file lists 200 files in 35 folders.
 | `test_sandbox_perf_controls.py` | HTTP control-contract and edit/control latency tests for the live sandbox. |
 | `test_sandbox_perf_warmup.py` | Background-warmup contract tests for the live sandbox. |
 | `test_sandbox_presets.py` | Contract tests for slice 2 sandbox presets. |
+| `test_sandbox_realtime.py` | Contract tests for real-time sandbox speed: one physics call per step, one snapshot per frame, the speed cap. |
 | `test_sandbox_server.py` | Contract tests for the sandbox HTTP server, simulation, and CLI. |
 | `test_sandbox_server_api.py` | Contract tests for the sandbox HTTP physics roundtrip, scene reload, and state publishing. |
 
