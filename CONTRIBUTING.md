@@ -39,7 +39,8 @@ The `CI summary` check confirms that each selected job passed.
 - Markdown changes in `docs/` and edits to this file, `README.md`, or `AGENTS.md` run Vale.
   Errors fail the job. Review warnings in the annotations.
   Documentation alone runs repository tests and reference checks without the full simulation or wheel build.
-- Test changes run static checks and CPU tests. Source, experiment, and script changes also run the wheel smoke test.
+  Changes to issue templates, the pull request template, and `tests/python/repo/` also skip the CPU test suite.
+- Every run starts the static checks. Other test changes run CPU tests. Source, experiment, and script changes also run the wheel smoke test.
   Mixed changes combine these checks. Other paths and manual runs start all jobs.
 - New commits cancel older runs for that pull request. Each push to `main` has its own run.
 - CI keeps the JAX compile cache local to each run. The CPU job logs the processor and package versions.

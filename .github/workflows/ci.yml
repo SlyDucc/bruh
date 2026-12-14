@@ -54,12 +54,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/static
-        if: needs.changes.outputs.test == 'true'
       - name: Check documentation and repository integrity without the simulation suite
         if: needs.changes.outputs.test == 'false'
-        run: |
-          .venv/bin/python scripts/gen_project_reference.py --check
-          .venv/bin/python -m pytest tests/python/repo
+        run: .venv/bin/python -m pytest tests/python/repo
 
   docs:
     needs: changes
