@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import foraging_eval
 from evolutionary_neural_networks.scenarios.foraging_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.foraging_eval import evaluate_best as _evaluate_best
@@ -19,7 +20,6 @@ from evolutionary_neural_networks.scenarios.foraging_eval import train_step as _
 from evolutionary_neural_networks.scenarios.stage_runner import (
     StageSpec,
     add_common_stage_args,
-    compile_stage_catalog,
     run_stage,
 )
 
@@ -58,7 +58,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _setup(args: argparse.Namespace):
     """Build the Stage 1 brain, evaluator, baselines, and starting population."""
-    return foraging_eval.setup(args, compile_stage_catalog())
+    return foraging_eval.setup(args, compile_catalog())
 
 
 def _format_row(row: dict) -> str:

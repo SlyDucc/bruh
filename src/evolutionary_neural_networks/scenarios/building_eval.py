@@ -23,7 +23,6 @@ from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
-    arm_summary_fields,
     initial_population,
     load_init_genome,
     resolve_out_dir,
@@ -34,6 +33,29 @@ from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_c
 
 EVAL_SEED_BASE, SEED_MOD = 40_000, 10_000
 MAX_WORLDS = 256
+
+
+def arm_summary_fields(prefix: str, ev: dict, no_place: dict, ko: dict, flag_fields) -> dict:
+    """Return one checkpoint arm's fields under `prefix_`.
+
+    `flag_fields` pairs each suffix with its evaluator key, in order,
+    between the food/alive fields and the no-place/knockout ones. An
+    empty `prefix` yields plain `eval_*` keys for history rows.
+    """
+    lead = f"{prefix}_" if prefix else ""
+    fields = {f"{lead}eval_food_plastic": ev["food"], f"{lead}eval_alive_plastic": ev["alive_steps"]}
+    for suffix, key in flag_fields:
+        fields[f"{lead}eval_{suffix}"] = ev[key]
+    fields.update(
+        {
+            f"{lead}eval_food_no_place": no_place["food"],
+            f"{lead}eval_alive_no_place": no_place["alive_steps"],
+            f"{lead}eval_no_place_verified_frac": no_place["building_verified"],
+            f"{lead}eval_food_knockout": ko["food"],
+            f"{lead}eval_knockout_verified_frac": ko["building_verified"],
+        }
+    )
+    return fields
 
 
 @dataclass(frozen=True)

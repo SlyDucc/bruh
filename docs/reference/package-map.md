@@ -207,7 +207,7 @@ This file lists 216 files in 35 folders.
 | `stage2_eval.py` | Evaluate Stage 2 forage-under-change runs with matched plastic and knockout conditions. |
 | `stage3_eval.py` | Evaluate Stage 3 tool/terrain-use runs with matched plastic and knockout conditions. |
 | `stage_common.py` | Shared helpers for the ADR 0013 evolution stages. |
-| `stage_runner.py` | Shared runner for the ADR 0013 stage evolution experiment scripts. |
+| `stage_runner.py` | Shared runner for the ADR 0013 stage evolution experiments (ADR 0017). |
 | `sweep_params.py` | Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012). |
 
 ## `src/evolutionary_neural_networks/scenarios/tasks`
@@ -403,7 +403,7 @@ This file lists 216 files in 35 folders.
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013). |
 | `test_stage_checkpoints.py` | Contract tests for the stage evaluator checkpoint/verdict rules. |
 | `test_stage_dead_outputs.py` | The stage runner refuses to save a best checkpoint with masked-off output neurons. |
-| `test_stage_entrypoint.py` | Tests for the shared stage runner entry point, catalog lookup, and evolve specs. |
+| `test_stage_entrypoint.py` | Tests for the shared stage runner entry point and evolve specs. |
 | `test_step_up.py` | Tests for the Stage 4 step-up ledge task. |
 
 ## `tests/python/scenarios/comm`

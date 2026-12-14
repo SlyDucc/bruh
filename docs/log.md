@@ -324,3 +324,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Moved the Stage 2 evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
 - Moved the Stage 3 evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
 - Moved the communication evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
+- Removed obsolete shared stage runner helpers for [ADR 0017](adr/0017-shared-stage-runner.md) step 5 and updated the [package map](reference/package-map.md).
