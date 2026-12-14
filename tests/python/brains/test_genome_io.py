@@ -130,3 +130,16 @@ def test_config_validation():
     for invalid in (dict(hormones=-1), dict(n_outputs=0), dict(mut_add_conn=1.1)):
         with pytest.raises(ValueError):
             BrainConfig(**invalid)
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted((Path(__file__).resolve().parents[3] / "experiments/results").glob("*/best_genome.npz")),
+    ids=lambda path: path.parent.name if isinstance(path, Path) else None,
+)
+def test_saved_experiment_checkpoint(path):
+    """Every tracked stage checkpoint must still fit its decoded brain."""
+    genome, config, _ = load_genome(path, defaults=matter_brain_config())
+    brain = GrowingBrain(config)
+    assert genome["node_mask"].shape == (brain.m,)
+    assert genome["conn_mask"].shape == (brain.m, brain.n_nodes)
