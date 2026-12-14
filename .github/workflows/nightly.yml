@@ -36,7 +36,7 @@ jobs:
         run: .venv/bin/python -m pytest --runslow -n 2 --dist loadgroup
       - name: Upload test duration reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: slow-test-durations-${{ github.run_id }}
           path: .cache/test-durations*.json
