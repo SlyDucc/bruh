@@ -160,7 +160,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args = p.parse_args(argv)
     if args.out_dir is None:
         name = "comm-c1a-listener" if args.mode == "listener" else "comm-c1b-coev"
-        args.out_dir = Path("experiments/results") / name
+        args.out_dir = Path("runs") / name
     if args.smoke:
         args.pop, args.elites, args.seeds, args.val_seeds, args.eval_seeds, args.eval_every = 4, 2, 2, 2, 2, 1
         args.steps, args.trials, args.gens, args.grid = 20, 2, 2, [14, 10, 14]

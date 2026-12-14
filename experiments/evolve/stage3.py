@@ -156,7 +156,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         survival_weight=0.005,
         grid=[16, 10, 16],
         gens=200,
-        out_dir=Path("experiments/results/stage3"),
+        out_dir=Path("runs/stage3"),
     )
     args = p.parse_args(argv)
     if args.smoke:

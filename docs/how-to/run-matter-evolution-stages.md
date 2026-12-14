@@ -52,11 +52,11 @@ Omit `--no-write` to write the result files.
 3. Read `summary.json` when the run ends.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --out-dir experiments/results/stage1-run2
+JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --out-dir runs/stage1-run2
 ```
 
 ```bash
-XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 .venv/bin/python experiments/evolve/stage1.py --out-dir experiments/results/stage1-gpu1
+XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 .venv/bin/python experiments/evolve/stage1.py --out-dir runs/stage1-gpu1
 ```
 
 The GPU example sets only the memory cap.
@@ -79,15 +79,15 @@ Slot 0 then starts from that genome.
 The script fills the rest of the population with mutated children.
 
 ```bash
-.venv/bin/python experiments/evolve/stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir experiments/results/stage2-run2
+.venv/bin/python experiments/evolve/stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir runs/stage2-run2
 ```
 
 Comm accepts `--mode listener` or `--mode coev`.
 The default mode is `listener`.
 Comm defaults differ from the other stages.
 Comm uses `--steps 60`, `--trials 6`, `--physics-ticks 1`, and `--grid 16 10 16`.
-Comm writes to `experiments/results/comm-c1a-listener` in listener mode.
-Comm writes to `experiments/results/comm-c1b-coev` in coev mode.
+Comm writes to `runs/comm-c1a-listener` in listener mode.
+Comm writes to `runs/comm-c1b-coev` in coev mode.
 
 Pass `--out-dir` to choose a different folder.
 
@@ -113,7 +113,7 @@ Run `--help` on the stage file for the full list.
 | `--gens` | `60` | Generations to run |
 | `--seed` | `0` | Master seed |
 | `--survival-weight` | `0.05` | Weight of the survival term in fitness |
-| `--out-dir` | `experiments/results/stage1` | Result folder |
+| `--out-dir` | `runs/stage1` | Result folder |
 | `--smoke` | off | Tiny CPU check in under 60 seconds |
 | `--no-write` | off | Print results and write no files |
 
@@ -128,7 +128,7 @@ Every `--grid` size must stay even and at least 4.
 
 ## Read the result files
 
-Each stage writes one folder under `experiments/results/`.
+Each stage writes one folder under `runs/`.
 The folder holds three files.
 
 | File | Contents |
@@ -161,7 +161,7 @@ JAX_PLATFORMS=cpu .venv/bin/python experiments/gates/gate5_speed.py --smoke --no
 
 The smoke check uses pop 16 on an `8 8 8` grid.
 The full Gate 5 check defaults to `--pop 256` and `--agents-per-world 16`.
-Gate 5 writes `experiments/results/matter_gate5.json` by default.
+Gate 5 writes `matter_gate5.json` in `experiments/results/` by default.
 Pass `--out FILE` to choose the report path.
 Pass `--no-write` to print the report and skip the file.
 
@@ -169,8 +169,8 @@ The ADR 0012 gate scripts check world health and scripted skills.
 Run `experiments/gates/gates.py` with `--smoke` for a tiny CPU check.
 Run `experiments/gates/scripted_gates.py` with `--smoke` for a tiny CPU check.
 Both scripts accept `--out FILE` and `--no-write`.
-`experiments/gates/gates.py` writes `experiments/results/matter_gates.json` by default.
-`experiments/gates/scripted_gates.py` writes `experiments/results/matter_scripted_gates.json` by default.
+`experiments/gates/gates.py` writes `matter_gates.json` in `experiments/results/` by default.
+`experiments/gates/scripted_gates.py` writes `matter_scripted_gates.json` in `experiments/results/` by default.
 
 Pass `--full-adr` to `experiments/gates/gates.py` for 32 seeds and 10000 ticks.
 

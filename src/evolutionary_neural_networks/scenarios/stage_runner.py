@@ -108,7 +108,7 @@ def add_common_stage_args(
     gens: int = 200,
     seed: int = 0,
     init_genome: bool = True,
-    out_dir: Path | None = Path("experiments/results/stage"),
+    out_dir: Path | None = Path("runs/stage"),
     smoke_help: str = "tiny CPU check in under 60 seconds",
     before_pop: tuple = (),
     before_eval_seeds: tuple = (),

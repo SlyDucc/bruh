@@ -31,7 +31,7 @@ The matter world reads `brains/io.py` defaults from `matter_brain_config`.
 
 ## Growing brain keys
 
-`GrowingBrain` in `brains/growing.py` reads `GROW_*` keys from a config dict.
+`GrowingBrain` in `brains/growing/brain.py` reads `GROW_*` keys from a config dict.
 A missing key uses the brain code default.
 
 | Key | Matter mode | Brain code default | Meaning |
@@ -56,7 +56,7 @@ A missing key uses the brain code default.
 | `GROW_PREDICTIVE` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
 
 The matter defaults live in `matter_brain_config` in `brains/io.py`.
-The brain code defaults live in `brains/growing.py`.
+The brain code defaults live in `brains/growing/config.py`.
 
 Mutation chances also appear as `growing_mutator` config defaults in `brains/mutate.py`.
 `GROW_HIDDEN_MAX` must be 0 or more.
@@ -96,7 +96,7 @@ Each vocal channel past the first adds one output logit.
 | `RETAIN_MAX` | 0.95 | Maximum retained share of the last output |
 | `OJA_START` | 0.1 | Oja strength in fresh genomes |
 
-`brains/growing.py` adds `NEW_CONN_STD` 0.05, `GROW_SAMPLE_FLOOR` 0.05, and `UNIT_START` 0.25.
+`brains/growing/config.py` adds `NEW_CONN_STD` 0.05, `GROW_SAMPLE_FLOOR` 0.05, and `UNIT_START` 0.25.
 `DEFAULT_HIDDEN_MAX` is 64 and `DEFAULT_INIT_CONNS` is 8 in brain code.
 
 ## Matter grid and cells
@@ -157,7 +157,7 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 | Field | Default | Meaning |
 | :--- | :--- | :--- |
 | `grid` | required | Grid `Config` from `matter/cells.py` |
-| `body` | `BodyConfig()` | Body constants from `matter/bodies.py` |
+| `body` | `BodyConfig()` | Body constants from `matter/agents/bodies.py` |
 | `max_agents` | 4 | Fixed body count in one world |
 | `physics_ticks` | 4 | Physics ticks per agent step |
 | `use_pass_rates` | `True` | Use the default pass rate schedule |
@@ -170,7 +170,7 @@ Burial and body effects run last.
 
 ### Body config defaults
 
-`BodyConfig` in `matter/bodies.py` holds frozen body constants.
+`BodyConfig` in `matter/agents/bodies.py` holds frozen body constants.
 
 | Field | Default | Field | Default |
 | :--- | :--- | :--- | :--- |
@@ -190,10 +190,10 @@ Burial and body effects run last.
 | `hearing_radius` | 12.0 | `allow_hear` | `True` |
 
 The scripted building agents use a larger inventory.
-`matter/scripted_build.py` uses `inventory_size` 4 for the step builder.
+`matter/scripted/build.py` uses `inventory_size` 4 for the step builder.
 Tests also use `inventory_size` 3 for race checks.
 The default config keeps one slot.
-`Bodies` in `matter/bodies.py` holds position, facing, energy, and health arrays.
+`Bodies` in `matter/agents/bodies.py` holds position, facing, energy, and health arrays.
 It also holds temperature, grounded, inventory, alive, and signal arrays.
 
 ### Step passes and rates
@@ -219,7 +219,7 @@ Eager calls loop in Python over ticks.
 
 ### Senses and actions
 
-`matter/senses.py` builds one observation per body.
+`matter/agents/senses.py` builds one observation per body.
 Each body reads one forward shifted 9 by 9 by 9 patch.
 
 | Constant | Value | Meaning |
@@ -235,7 +235,7 @@ Vocal configs add scalars.
 `scalar_inputs_for` returns 16 plus `signal_channels` plus 2.
 Dead bodies read zero spatial, scalar, and aim values.
 
-`matter/actions.py` reads 13 logits by default (`N_ACTIONS`).
+`matter/agents/actions.py` reads 13 logits by default (`N_ACTIONS`).
 Each vocal channel past the first adds one logit.
 Logits 0 to 6 cover turn, move, climb, aim, and signal.
 Logits 7 to 12 choose none, eat, pick up, place, dig, or push.
@@ -243,9 +243,9 @@ Logits 7 to 12 choose none, eat, pick up, place, dig, or push.
 
 ## Sandbox presets and scenes
 
-Preset scenes live in `viewer/sandbox_presets.py`.
-The headless scene record lives in `matter/sandbox.py` as `Scene`.
-Preset names come from `PRESET_NAMES` in `viewer/sandbox_presets.py`.
+Preset scenes live in `viewer/sandbox/presets.py`.
+The headless scene record lives in `matter/sandbox/scene.py` as `Scene`.
+Preset names come from `PRESET_NAMES` in `viewer/sandbox/presets.py`.
 
 | Preset | Builder | Contents |
 | :--- | :--- | :--- |
@@ -267,29 +267,29 @@ All eight passes start enabled at `DEFAULT_PASS_RATES`.
 Physics ticks start at 4.
 Bodies start dead and empty.
 
-`Scene` in `matter/sandbox.py` stores cells, bodies, seed, and counters.
+`Scene` in `matter/sandbox/scene.py` stores cells, bodies, seed, and counters.
 It also stores pass toggles, pass rates, agent kinds, and the preset name.
 Scene files use format version 1 (`SCENE_FORMAT_VERSION`).
 
 ### Sandbox starter agents
 
-`AGENT_KINDS` in `viewer/sandbox_presets.py` lists nine kinds.
+`AGENT_KINDS` in `viewer/sandbox/presets.py` lists nine kinds.
 Scripted kinds return a fresh brain with default parameters.
 The `genome` kind needs a loaded genome.
 It wraps the genome in a `GrowingBrain` with the loaded or default matter config.
 
 | Kind | Source |
 | :--- | :--- |
-| `random` | `RandomAgent` in `matter/scripted.py` |
-| `reactive` | `ReactiveForager` in `matter/scripted.py` |
-| `wait_near_water` | `WaitNearWater` in `matter/scripted.py` |
-| `chain` | `ChainAgent` in `matter/scripted.py` |
-| `fixed` | `FixedForager` in `matter/scripted.py` |
-| `adaptive` | `AdaptiveForager` in `matter/scripted.py` |
-| `dam_builder` | `DamBuilder` in `matter/scripted_build.py` |
-| `step_builder` | `StepBuilder` in `matter/scripted_build.py` |
+| `random` | `RandomAgent` in `matter/scripted/agents.py` |
+| `reactive` | `ReactiveForager` in `matter/scripted/agents.py` |
+| `wait_near_water` | `WaitNearWater` in `matter/scripted/agents.py` |
+| `chain` | `ChainAgent` in `matter/scripted/agents.py` |
+| `fixed` | `FixedForager` in `matter/scripted/agents.py` |
+| `adaptive` | `AdaptiveForager` in `matter/scripted/agents.py` |
+| `dam_builder` | `DamBuilder` in `matter/scripted/build.py` |
+| `step_builder` | `StepBuilder` in `matter/scripted/build.py` |
 | `genome` | `GrowingBrain` with a loaded genome |
 
-Pass names come from `PASS_NAMES` in `matter/sandbox.py`.
+Pass names come from `PASS_NAMES` in `matter/sandbox/scene.py`.
 The names are `move`, `support`, `react`, `heat`, `fire`, `charge`, `life`, and `fields`.
 Interact names are `none`, `eat`, `pick_up`, `place`, `dig`, and `push`.

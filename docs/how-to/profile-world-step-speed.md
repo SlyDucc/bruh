@@ -127,13 +127,11 @@ Compare timings only on the same shapes and device.
 
 Record each result and device in the project results log.
 
-## Future bench scripts
+## Bench scripts
 
-Two bench scripts join this workflow later.
 `scripts/bench_step_speed.py` adds exact step timing.
-`scripts/bench_exact_batch.py` adds batched-eval timing.
-Neither script exists at this base.
-Use `scripts/bench_sandbox.py` and Gate 5 today.
+`scripts/bench_sandbox.py` times the sandbox simulation.
+Gate 5 times full evolution generations.
 
 ## Troubleshooting
 

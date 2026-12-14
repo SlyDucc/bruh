@@ -5,6 +5,7 @@ All xdist workers share one cache directory; JAX locks each entry and evicts by 
 Tests over ENN_TEST_REPORT_SECS (default 1.0) are written to .cache/test-durations.json
 and printed at the end of the run; the gate is report-only unless --strict-duration
 (or ENN_TEST_DURATION_GATE=1) fails non-slow tests over ENN_TEST_FAIL_SECS (default 3.0).
+The default platform is the CPU unless JAX_PLATFORMS is set.
 On CPU without --runslow, XLA_FLAGS gains test-only -O0 flags (opt out: ENN_TEST_XLA_FAST=0).
 The session fixtures at the end compile canonical 8x8x8 passes and worlds lazily, never at collection.
 """
@@ -15,6 +16,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+os.environ.setdefault("JAX_PLATFORMS", "cpu")  # bit-exact tests need the CPU; set JAX_PLATFORMS to opt in to a GPU
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE_DIR = ROOT / ".cache" / "jax-tests"

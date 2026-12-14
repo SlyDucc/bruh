@@ -27,6 +27,7 @@ Run lint, docs, and size checks after the tests.
 - Set up the venv as the `README.md` file shows.
 - Start each command from the repository root.
 - Keep `JAX_PLATFORMS=cpu` for the default suite.
+  The test setup also defaults to the CPU.
 
 ## JAX compile cache
 
@@ -90,8 +91,6 @@ The lint gates and the size check are light, so they do not need the lock.
 
 The test paths live in `pyproject.toml`.
 The test paths point at `tests/python/`.
-Each slice runs only the targeted tests for that slice.
-The full default suite runs once at integration.
 
 ## Run slow tests
 
@@ -110,10 +109,11 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest --runslow tests/python/matter/
 
 ## Run tests on a GPU
 
-No GPU marker exists at this base.
 The suite chooses no tests by device.
 Each test uses the platform that JAX reports.
-Set `JAX_PLATFORMS=cpu` to force CPU tests.
+The test setup sets `JAX_PLATFORMS=cpu` unless you set it yourself.
+Bit-exact tests fail on a GPU, so run the default suite on the CPU.
+Set `JAX_PLATFORMS` to another platform only for a GPU run of your own.
 Cap GPU memory with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.20` or less.
 
 Combine `--runslow` with a GPU run for slow GPU tests.
@@ -144,7 +144,7 @@ The tests then run `node --check` on each web module.
 3. Check the one-job limits:
 
    ```bash
-   .venv/bin/python scripts/check_code_size.py --check-base main
+   .venv/bin/python scripts/check_code_size.py --require-empty
    ```
 
 The size checker enforces the limits in ADR 0014.
@@ -157,9 +157,9 @@ Complexity stays at 12 or less.
 Three contract tests guard generated and linked docs.
 `tests/python/repo/test_docs_okf.py` checks frontmatter and links.
 `tests/python/repo/test_reference_doc.py` checks the matter reference.
-`tests/python/repo/test_project_reference.py` joins the suite with PR D4a.
-No such test exists at this base.
-Run the first two tests today:
+`tests/python/repo/test_project_reference.py` checks the generated project reference.
+`tests/python/repo/test_living_doc_paths.py` checks that living docs name only existing repo paths.
+Run the first two tests directly:
 
 ```bash
 JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py tests/python/repo/test_reference_doc.py

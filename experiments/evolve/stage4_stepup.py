@@ -193,7 +193,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         mut_std=0.06,
         steps=300,
         grid=[14, 10, 14],
-        out_dir=Path("experiments/results/stage4-stepup-h2"),
+        out_dir=Path("runs/stage4-stepup-h2"),
         after_physics=(
             lambda parser: parser.add_argument("--inventory-size", type=int, default=4),
             lambda parser: parser.add_argument("--ledge-height", type=int, choices=(2, 3), default=2),

@@ -291,3 +291,12 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Amended ADR 0009 with the file organization rules and the post-ADR 0015 package layout.
   Families of 3 or more modules become subpackages, test folders mirror the source packages, and folders hold at most 10 files.
 - Removed references to local machines and private workflow notes from tracked files.
+
+## 2026-12-13
+
+- Added the MIT `LICENSE` file and `CONTRIBUTING.md`, and linked both from the README.
+- Declared the dependencies in `pyproject.toml` and added the `cuda` extra. Made one setup path the same in the README, the getting started tutorial, and `AGENTS.md`.
+- Made the default test suite run on the CPU, and documented `JAX_PLATFORMS=cpu` in each test command.
+- Set the default output of the stage runners to the ignored `runs/` folder.
+- Pointed the living docs at the current source paths, and removed stale notes about PR 74 and missing bench scripts.
+- Added a test that fails when a living doc names a repo path that does not exist.

@@ -47,7 +47,7 @@ New code never adds entries to the list.
 
 A body is one rigid agent in the material world.
 Bodies are not material cells.
-The `Bodies` record in `matter/bodies.py` holds the state.
+The `Bodies` record in `matter/agents/bodies.py` holds the state.
 
 Each body has a position, a facing, and an alive flag.
 Each body also has energy, health, and body temperature.
@@ -98,7 +98,7 @@ Sandbox edits carry an epoch value.
 The server rejects an edit with a stale epoch.
 
 Status objects report the current epoch.
-See `viewer/sandbox_sim.py`.
+See `viewer/sandbox/sim.py`.
 
 ## Gate
 
@@ -136,7 +136,7 @@ Receptors have gain, bias, and plasticity genes.
 Phasic receptors read release minus tonic level.
 
 ADR 0006 defines the hormone design.
-The brain code lives in `brains/growing.py`.
+The brain code lives in `brains/growing/`.
 
 ## Margolus phase
 
@@ -177,7 +177,7 @@ The controller code lives in `web/matter/playbar_controller.js`.
 
 A preset is a named starter scene.
 Presets build cells from catalog material names.
-`viewer/sandbox_presets.py` owns the preset builders.
+`viewer/sandbox/presets.py` owns the preset builders.
 
 A preset name chooses one builder function.
 The same seed builds the same preset cells.
@@ -192,7 +192,7 @@ A slice is one bounded subset of a patch.
 The senses code uses slice for one part of a cell patch.
 One body slices one 9 by 9 by 9 patch per step.
 
-See `matter/senses.py` for the patch meaning.
+See `matter/agents/senses.py` for the patch meaning.
 
 ## Snapshot
 
@@ -233,5 +233,5 @@ The senses patch also holds voxels per cell position.
 
 Line of sight tests walk voxel to voxel.
 The sandbox ray picker targets one voxel cell.
-The 3D viewer code lives in `web/matter/geom3d.js`.
+The 3D viewer code lives in `web/matter/sandbox/geom3d.js`.
 

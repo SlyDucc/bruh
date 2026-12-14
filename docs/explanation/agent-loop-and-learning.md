@@ -52,7 +52,7 @@ Each body senses one 9 by 9 by 9 patch.
 The patch center shifts two cells forward from the body.
 Rotation turns world axes into a facing frame.
 The body cell sits at patch index `(2, 4, 4)`.
-`sense_all` in `matter/senses.py` returns three arrays.
+`sense_all` in `matter/agents/senses.py` returns three arrays.
 
 | Output | Shape | Holds |
 | :--- | :--- | :--- |
@@ -103,7 +103,7 @@ Carried values read zero for an empty slot.
 
 ## Actions: thirteen logits
 
-`apply_actions` in `matter/actions.py` reads 13 logits per body.
+`apply_actions` in `matter/agents/actions.py` reads 13 logits per body.
 Vocal configs read one extra logit per extra channel.
 Logit 0 turns the body.
 Logits 1 and 2 move forward, back, side, or back-side.
@@ -142,11 +142,11 @@ Dig and push charge 0.5 on success.
 Eat, pickup, and place charge no action cost.
 Signal costs 0.1 times absolute logit value.
 
-Costs come from `BodyConfig` in `matter/bodies.py`.
+Costs come from `BodyConfig` in `matter/agents/bodies.py`.
 
 ## The growing brain in matter mode
 
-`GrowingBrain` in `brains/growing.py` runs in matter mode from `BrainObs`.
+`GrowingBrain` in `brains/growing/brain.py` runs in matter mode from `BrainObs`.
 `matter_brain_config` in `brains/io.py` builds the config.
 Defaults read 54 spatial cells and 10 channels.
 
@@ -265,7 +265,7 @@ A genome holds brain structure and learning rule values.
 Mutation adds Gaussian noise to continuous leaves.
 Mutation also adds and deletes connections.
 Mutation adds, splits, and deletes hidden neurons.
-`mutate_growing` in `brains/growing.py` holds these operations.
+`mutate_growing` in `brains/mutate.py` holds these operations.
 
 Crossover moves each hidden neuron as one unit.
 

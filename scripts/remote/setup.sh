@@ -13,6 +13,6 @@ fi
 
 [[ -x .venv/bin/python ]] || uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements-gpu.txt
-uv pip install --python .venv/bin/python -e '.[dev]'
+uv pip install --python .venv/bin/python -e '.[dev,cuda]'
 
 .venv/bin/python -c 'import jax; from evolutionary_neural_networks.matter.world import step_world; print("jax", jax.__version__, "devices:", jax.devices())'
