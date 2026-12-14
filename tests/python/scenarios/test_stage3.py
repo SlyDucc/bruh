@@ -1,7 +1,5 @@
 """Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers."""
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -20,7 +18,6 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 )
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells, make_stage3_rollout, stage3_flags
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(12, 8, 12)
 # Height 6 puts the y=3 scenario row in the interior, below the top shell.
 TINY_GRID = Config(4, 6, 4)
@@ -29,7 +26,7 @@ TINY_GRID = Config(4, 6, 4)
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 class _NoopBrain:

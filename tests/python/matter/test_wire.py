@@ -15,7 +15,6 @@ so the second call reuses the compiled body.
 """
 
 import time
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -34,14 +33,13 @@ from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.passes.support import support_pass
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 _FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 def _initial(chem: Chemistry) -> Cells:

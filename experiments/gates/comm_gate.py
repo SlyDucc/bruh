@@ -33,7 +33,6 @@ from evolutionary_neural_networks.scenarios.tasks.comm import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 DEFAULT_OUT = ROOT / "experiments" / "results" / "matter_comm_gate.json"
 
 
@@ -109,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     from evolutionary_neural_networks.matter.scripted.comm import ScriptedListener, ScriptedScout  # noqa: PLC0415
 
     started = time.perf_counter()
-    chem_c = comm_chem(compile_catalog(CATALOG_DIR))
+    chem_c = comm_chem(compile_catalog())
     grid = Config(args.grid[0], args.grid[1], args.grid[2])
     scout, listener = ScriptedScout(), ScriptedListener()
     arms = {

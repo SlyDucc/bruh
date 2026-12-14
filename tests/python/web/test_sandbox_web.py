@@ -114,8 +114,7 @@ def test_sandbox_web_no_hardcoded_material_names() -> None:
     """Sandbox JS contains zero quoted catalog material names."""
     combined_js = _combined_js(_sandbox_texts())
     # Zero hardcoded catalog material names, quoted, in the sandbox JS.
-    catalog_dir = Path(evolutionary_neural_networks.__file__).parent / "matter" / "catalog"
-    chem = compile_catalog(catalog_dir)
+    chem = compile_catalog()
     for material_name in chem.names:
         for quote in ('"', "'", "`"):
             assert f"{quote}{material_name}{quote}" not in combined_js, material_name

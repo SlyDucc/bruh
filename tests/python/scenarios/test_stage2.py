@@ -1,7 +1,5 @@
 """Tests for the ADR 0013 Stage 2 forage-under-change builders and rollout."""
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -21,13 +19,11 @@ from evolutionary_neural_networks.scenarios.tasks.stage2 import (
     stage2_chems,
 )
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 class _EatStepBrain:

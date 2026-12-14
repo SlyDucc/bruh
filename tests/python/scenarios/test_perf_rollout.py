@@ -5,8 +5,6 @@ stage builder (static spawn tuple, per-seed jit). The batched builder
 must match it leaf-for-leaf exactly.
 """
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -19,14 +17,13 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world, r
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states
 from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(12, 8, 12)
 
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 @pytest.fixture(scope="module")

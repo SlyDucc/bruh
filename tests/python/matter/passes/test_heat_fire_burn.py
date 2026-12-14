@@ -1,7 +1,5 @@
 """Tests for fire burning, ignition, and water evaporation."""
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -14,9 +12,6 @@ from evolutionary_neural_networks.matter.passes.heat import heat_pass
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.step import run_tick, run_ticks
-
-CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-
 
 KEY_IGNITES_OIL = 83
 KEY_THERMAL_IGNITES = 9
@@ -216,7 +211,7 @@ def test_water_evaporation_rises_and_condenses() -> None:
     grid: vapor first appears by tick 20 sampled every 5 ticks.
     Fast sibling: test_heat_fire.py::test_phase_changes_at_thresholds (default).
     """
-    chem = compile_catalog(CATALOG_DIR, geo_temp=40.0, sky_temp=20.0)
+    chem = compile_catalog(geo_temp=40.0, sky_temp=20.0)
     water_id, vapor_id = _id(chem, "water"), _id(chem, "vapor")
     cells = _pool_cells(chem, 8, 32.0)
     pool_count = int((np.array(cells.material) == water_id).sum())
@@ -251,7 +246,7 @@ def test_no_evaporation_at_20_degrees() -> None:
 
     Fast sibling: test_heat_fire.py::test_phase_changes_at_thresholds (default).
     """
-    chem = compile_catalog(CATALOG_DIR, geo_temp=20.0, sky_temp=20.0)
+    chem = compile_catalog(geo_temp=20.0, sky_temp=20.0)
     vapor_id = _id(chem, "vapor")
     cells = _pool_cells(chem, 6, 20.0)
     # Jitted once: chunk keys/ticks traced, semantics unchanged.

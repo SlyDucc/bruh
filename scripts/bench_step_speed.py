@@ -213,14 +213,14 @@ def _build_bench_worlds(args, jax, jnp, np):
     from evolutionary_neural_networks.matter.passes.support import support_pass
     from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
     from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
-    from evolutionary_neural_networks.viewer.matter_sim import CATALOG_DIR, build_demo_cells, make_random_genomes
+    from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells, make_random_genomes
 
     try:
         from evolutionary_neural_networks.matter.passes.support import _support_pass_reference
     except ImportError:
         _support_pass_reference = None
 
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     brain = GrowingBrain(matter_brain_config())
     cfg = WorldConfig(grid=Config(*args.grid), max_agents=args.agents, physics_ticks=args.physics_ticks)
     worlds = args.worlds

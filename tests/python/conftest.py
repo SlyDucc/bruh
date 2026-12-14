@@ -251,8 +251,6 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 # --- Canonical session fixtures: lazy, compiled on first use ---
 
-CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-
 
 def _canonical_constants():
     """Build CANONICAL_GRID and CANONICAL_WORLD_CFG: 8x8x8, 2 agents, 1 tick, pass rates on."""
@@ -328,7 +326,7 @@ def chem():
     """Return the shipped catalog compiled once for the whole session."""
     from evolutionary_neural_networks.matter.chemistry import compile_catalog
 
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 @pytest.fixture(scope="session")

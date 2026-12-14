@@ -1,7 +1,5 @@
 """Shared catalog builders and constants for the communication-stage test modules."""
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -23,7 +21,6 @@ from evolutionary_neural_networks.scenarios.tasks.comm import (
     make_comm_rollout,
 )
 
-CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID_MIN = Config(14, 8, 14)
 NEAR_AHEAD = 22
 _FWD_XZ = ((1, 0), (0, 1), (-1, 0), (0, -1))
@@ -31,7 +28,7 @@ _FWD_XZ = ((1, 0), (0, 1), (-1, 0), (0, -1))
 
 def _make_chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 def _make_chem_c(chem: Chemistry) -> Chemistry:

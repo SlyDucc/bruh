@@ -26,7 +26,7 @@ from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.matter import render
 from evolutionary_neural_networks.matter.agents.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Cells, Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.chemistry import DEFAULT_CATALOG_DIR, Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
@@ -39,7 +39,6 @@ MAX_STEPS_PER_TICK = 64
 MIN_MAX_TPS = 0.5
 MAX_MAX_TPS = 30.0
 MAX_SEED = 2**32 - 1
-CATALOG_DIR = pathlib.Path(__file__).resolve().parents[1] / "matter" / "catalog"
 
 
 def _mat_id(chem: Chemistry, name: str) -> int:
@@ -62,7 +61,7 @@ class MatterSimConfig:
     seed: int = 42
     steps_per_tick: int = DEFAULT_STEPS_PER_TICK
     max_tps: float = DEFAULT_MAX_TPS
-    catalog_dir: pathlib.Path = CATALOG_DIR
+    catalog_dir: pathlib.Path = DEFAULT_CATALOG_DIR
     genome_path: pathlib.Path | None = None
 
 

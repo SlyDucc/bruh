@@ -1,7 +1,5 @@
 """Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder."""
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -19,7 +17,6 @@ from evolutionary_neural_networks.scenarios.tasks.building import (
     make_building_rollout,
 )
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GRID = Config(16, 10, 16)
 SMOKE_GRID = Config(14, 8, 14)
 BRICK = (165 / 255, 80 / 255, 60 / 255)
@@ -32,7 +29,7 @@ TINY_GRID = Config(4, 6, 4)
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 class _NoopBrain:

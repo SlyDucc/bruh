@@ -34,7 +34,6 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_
 from evolutionary_neural_networks.scenarios.tasks.step_up import build_step_up_cells, make_step_up_rollout, step_up_chem
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 DEFAULT_OUT = ROOT / "experiments" / "results" / "matter_step_up_gate.json"
 SEED_BASE = 40_000
 FLAG_NAMES = ("placed_in_apron", "step_standing", "reached_ledge", "building_verified")
@@ -124,7 +123,7 @@ def _run(
 def main(argv: list[str] | None = None) -> int:
     """Run every gate agent at both heights, print the table, and write JSON."""
     args = parse_args(argv)
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     chem_roll = step_up_chem(chem)
     grid = Config(12, 10, 12) if args.smoke else Config(14, 10, 14)
     stage3_path = ROOT / "experiments" / "results" / "stage3-run1" / "best_genome.npz"

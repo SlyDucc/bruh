@@ -6,7 +6,6 @@ from pathlib import Path
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 
 ROOT = Path(__file__).resolve().parents[3]
-CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 GENERATOR_PATH = ROOT / "scripts" / "gen_matter_reference.py"
 REFERENCE_PATH = ROOT / "docs" / "reference" / "matter-materials.md"
 
@@ -25,6 +24,6 @@ def test_generated_reference_is_current() -> None:
     generator = _load_generator()
     rendered = generator.render()
     assert REFERENCE_PATH.read_bytes() == rendered.encode("utf-8")
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     for name in chem.names:
         assert name in rendered, name

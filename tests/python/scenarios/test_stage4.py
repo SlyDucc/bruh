@@ -16,7 +16,6 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 STAGE3_GENOME = Path(__file__).resolve().parents[3] / "experiments/results/stage3-run1/best_genome.npz"
 GRID = Config(14, 8, 14)
 
@@ -24,7 +23,7 @@ GRID = Config(14, 8, 14)
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 def _one_world(chem, cfg, brain, seed=0, side=0):

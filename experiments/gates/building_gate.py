@@ -33,9 +33,6 @@ from evolutionary_neural_networks.matter.scripted import DamBuilder, ReactiveFor
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 
-CATALOG_DIR = (
-    pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-)
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_building_gate.json"
 FULL_GRID = Config(16, 10, 16)
 SMOKE_GRID = Config(14, 8, 14)
@@ -169,7 +166,7 @@ def _run_carryover(chem, grid: Config, seeds: int, steps: int, worlds) -> dict:
 def main(argv: list[str] | None = None) -> int:
     """Run the building gate, print the table, and write the JSON summary."""
     args = parse_args(argv)
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     grid = SMOKE_GRID if args.smoke else FULL_GRID
     worlds = _build_worlds(chem, grid, args.seeds)
     started = time.perf_counter()

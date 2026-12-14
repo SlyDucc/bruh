@@ -56,9 +56,6 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     post_shift_food,
 )
 
-CATALOG_DIR = (
-    pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-)
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_scripted_gates.json"
 REACH_GRID = Config(12, 10, 12)
 
@@ -358,7 +355,7 @@ def _summary(args, gate_a1, gate_depth, gate_c, passed, elapsed) -> dict:
 def main(argv: list[str] | None = None) -> int:
     """Run all Slice 8 gates, print the table, and write the JSON summary."""
     args = parse_args(argv)
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     depth_grid = Config(12, 8, 12) if args.smoke else Config(16, 12, 16)
     adapt_grid = Config(12, 8, 12) if args.smoke else Config(16, 10, 16)
     if args.trace_failing > 0:

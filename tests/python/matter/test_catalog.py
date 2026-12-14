@@ -1,12 +1,19 @@
 """Tests for the shipped matter catalog (ADR 0012, slice 1)."""
 
+import ast
 import math
+import re
 from pathlib import Path
 
 import jax.numpy as jnp
 import pytest
 
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.chemistry import (
+    DEFAULT_CATALOG_DIR,
+    compile_catalog,
+    default_catalog_dir,
+    load_catalog,
+)
 from evolutionary_neural_networks.matter.schema.base import (
     GAS,
     LIQUID,
@@ -16,7 +23,6 @@ from evolutionary_neural_networks.matter.schema.base import (
     UNSUPPORTED_FALL,
 )
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 EXPECTED_NAMES = (
     "air",
     "bedrock",
@@ -52,7 +58,7 @@ def idx(chem: object, name: str) -> int:
 
 def test_shipped_catalog_names_and_order() -> None:
     """The shipped catalog has 24 materials in sorted-file order, air first."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     assert chem.names == EXPECTED_NAMES
     assert chem.names[0] == "air"
     assert len(chem.names) == 24
@@ -60,7 +66,7 @@ def test_shipped_catalog_names_and_order() -> None:
 
 def test_shipped_catalog_shapes_and_dtypes() -> None:
     """Compiled arrays have the expected shapes and dtypes."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     n = len(chem.names)
     assert chem.color.shape == (n, 3)
     assert chem.color.dtype == jnp.uint8
@@ -78,7 +84,7 @@ def test_shipped_catalog_shapes_and_dtypes() -> None:
 
 def test_shipped_catalog_states_and_densities() -> None:
     """States and density ordering are physically consistent."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     assert int(chem.state[idx(chem, "rock")]) == SOLID
     assert int(chem.state[idx(chem, "sand")]) == POWDER
     assert int(chem.state[idx(chem, "water")]) == LIQUID
@@ -97,7 +103,7 @@ def test_shipped_catalog_states_and_densities() -> None:
 
 def test_shipped_catalog_phase_and_fire_fields() -> None:
     """Phase thresholds, fire data, and seed energy are consistent."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     water, ice, steam = idx(chem, "water"), idx(chem, "ice"), idx(chem, "steam")
     fire, smoke = idx(chem, "fire"), idx(chem, "smoke")
     assert float(chem.temp_low[water]) == 0.0 and int(chem.low_into[water]) == ice
@@ -120,7 +126,7 @@ def test_shipped_catalog_phase_and_fire_fields() -> None:
 
 def test_shipped_catalog_reactions_and_sentinels() -> None:
     """Shipped reactions compile as documented, with -1 and inf sentinels."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     fire, water, oil, ash = idx(chem, "fire"), idx(chem, "water"), idx(chem, "oil"), idx(chem, "ash")
     steam, smoke, mud = idx(chem, "steam"), idx(chem, "smoke"), idx(chem, "mud")
     assert float(chem.chance[fire, water, 0]) > 0.0
@@ -150,7 +156,7 @@ def test_shipped_catalog_reactions_and_sentinels() -> None:
 
 def test_shipped_catalog_heat_and_light_fields() -> None:
     """Heat capacity, transparency, and diffusivity match the catalog values."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     water = idx(chem, "water")
     assert float(chem.heat_capacity[water]) == 4200.0
     assert float(chem.transparency[idx(chem, "air")]) == pytest.approx(1.0)
@@ -163,7 +169,7 @@ def test_shipped_catalog_heat_and_light_fields() -> None:
 
 def test_shipped_catalog_empty_mask() -> None:
     """Only air is empty in the shipped catalog."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     assert bool(chem.empty[idx(chem, "air")])
     for name in chem.names[1:]:
         assert not bool(chem.empty[idx(chem, name)]), name
@@ -171,16 +177,14 @@ def test_shipped_catalog_empty_mask() -> None:
 
 def test_compile_scalars_and_defaults() -> None:
     """tick, cell, speedup, geo, and sky scalars store the compile parameters."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     assert chem.tick_s.shape == () and chem.tick_s.dtype == jnp.float32
     assert float(chem.tick_s) == pytest.approx(0.05)
     assert float(chem.cell_size_m) == pytest.approx(0.25)
     assert float(chem.geo_temp) == pytest.approx(30.0)
     assert float(chem.sky_temp) == pytest.approx(20.0)
     assert float(chem.heat_speedup) == pytest.approx(488000.0)
-    custom = compile_catalog(
-        CATALOG_DIR, tick_s=0.02, cell_size_m=0.5, heat_speedup=1000.0, geo_temp=35.0, sky_temp=15.0
-    )
+    custom = compile_catalog(tick_s=0.02, cell_size_m=0.5, heat_speedup=1000.0, geo_temp=35.0, sky_temp=15.0)
     assert float(custom.tick_s) == pytest.approx(0.02)
     assert float(custom.cell_size_m) == pytest.approx(0.5)
     assert float(custom.heat_speedup) == pytest.approx(1000.0)
@@ -190,7 +194,7 @@ def test_compile_scalars_and_defaults() -> None:
 
 def test_shipped_catalog_mirror_ok() -> None:
     """`mirror_ok` is true only on reverse slots of two-way reactions."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     n = len(chem.names)
     assert chem.mirror_ok.shape == (n, n, 2)
     assert chem.mirror_ok.dtype == jnp.bool_
@@ -216,10 +220,68 @@ def test_shipped_catalog_mirror_ok() -> None:
 
 def test_shipped_catalog_unsupported_policies() -> None:
     """Wood, brick, and glass break; the other named solids fall intact."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     assert chem.unsupported.shape == (len(chem.names),)
     assert chem.unsupported.dtype == jnp.int8
     for name in ("wood", "brick", "glass"):
         assert int(chem.unsupported[idx(chem, name)]) == UNSUPPORTED_BREAK, name
     for name in ("rock", "metal", "chargedmetal", "ice", "plant", "fruit", "bedrock"):
         assert int(chem.unsupported[idx(chem, name)]) == UNSUPPORTED_FALL, name
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SCAN_ROOTS = ("src", "tests", "scripts", "experiments")
+_EVOLVE_ALLOWLIST = frozenset(
+    {
+        "experiments/evolve/comm.py",
+        "experiments/evolve/stage1.py",
+        "experiments/evolve/stage2.py",
+        "experiments/evolve/stage3.py",
+        "experiments/evolve/stage4.py",
+        "experiments/evolve/stage4_stepup.py",
+    }
+)
+_MANUAL_CATALOG_RE = re.compile(r"""["']matter["']\s*/\s*["']catalog["']""")
+
+
+def _assigns_catalog_dir(source: str) -> bool:
+    """Return True if a module defines a local `CATALOG_DIR` constant."""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == "CATALOG_DIR" for t in node.targets):
+                return True
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "CATALOG_DIR":
+                return True
+    return False
+
+
+def test_default_catalog_dir_and_implicit_loaders() -> None:
+    """`default_catalog_dir()`, `load_catalog()`, and `compile_catalog()` match explicit paths."""
+    catalog_dir = default_catalog_dir()
+    assert catalog_dir == DEFAULT_CATALOG_DIR
+    assert catalog_dir.is_dir()
+    assert any(catalog_dir.glob("*.toml"))
+    assert load_catalog() == load_catalog(catalog_dir)
+    default_chem = compile_catalog()
+    explicit_chem = compile_catalog(catalog_dir)
+    assert default_chem.names == explicit_chem.names
+    assert bool((default_chem.color == explicit_chem.color).all())
+
+
+def test_no_duplicated_catalog_dir_paths() -> None:
+    """No Python module outside the frozen evolve allowlist hardcodes the catalog path."""
+    offenders: list[str] = []
+    for root_name in _SCAN_ROOTS:
+        root = _REPO_ROOT / root_name
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.py")):
+            rel = path.relative_to(_REPO_ROOT).as_posix()
+            if rel in _EVOLVE_ALLOWLIST or rel == "tests/python/matter/test_catalog.py":
+                continue
+            text = path.read_text(encoding="utf-8")
+            if _assigns_catalog_dir(text) or _MANUAL_CATALOG_RE.search(text):
+                offenders.append(rel)
+    assert offenders == [], f"Use matter.chemistry.default_catalog_dir()/compile_catalog() instead: {offenders}"

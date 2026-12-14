@@ -18,7 +18,6 @@ draw at the wood cell is below the wood per-tick chance. The same
 """
 
 import math
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -30,7 +29,6 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.fire import fire_pass
 from evolutionary_neural_networks.matter.step import run_ticks
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 FIRE = (1, 1, 1)
 TARGET = (2, 1, 1)
 SEED_IGNITES_WITHIN_400_TICKS = 0
