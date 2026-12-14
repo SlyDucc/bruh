@@ -1,7 +1,6 @@
 """Stage 4 building evolution in the material world (ADR 0013).
 
-Evolves plastic `GrowingBrain` genomes on solo rotated dam worlds. Fitness is food plus a tiny survival
-tie-breaker; held-out eval compares placing allowed, placing denied, and plasticity off. No material shaping.
+Fitness is food plus survival; held-out eval compares placing allowed, denied, and plasticity off.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.scenarios.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
@@ -375,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run Stage 4 evolution and return 0."""
     args = parse_args(argv)
     started = time.perf_counter()
+    environment = capture_run_environment(argv)
     ctx = _setup(args)
     result = run_stage_loop(
         args=args,
@@ -390,6 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     summary, line = _build_summary(ctx, result, started)
     print(line)
+    summary["manifest"] = complete_run_manifest(environment, args, ctx.brain_cfg)
     write_summary(ctx.out_dir, summary)
     return 0
 
