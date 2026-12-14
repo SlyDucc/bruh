@@ -1,16 +1,15 @@
-"""Contract tests for the stage-script checkpoint/verdict rule.
+"""Contract tests for the stage evaluator checkpoint/verdict rules.
 
-Stage 3 exposes two helpers. Stages 1, 2, and both Stage 4 scripts share scoring functions in ``scenarios/``.
+Stages 1 through 4 share scoring functions in ``scenarios/``:
 
-- ``_checkpoint_key(...) -> tuple``: higher tuple wins; a new checkpoint
+- ``checkpoint_key(...) -> tuple``: higher tuple wins; a new checkpoint
   replaces the saved best only when its key is strictly greater (ties keep
   the earlier checkpoint), so a worse final generation never overwrites
   ``best_genome.npz``.
-- ``_judge_pass(...) -> bool``: the stage pass bar, judged on the best
+- ``judge_pass(...) -> bool``: the stage pass bar, judged on the best
   checkpoint metrics (never on the final generation).
 
-Assumed signatures (one per script, matching each script's existing eval
-values; the implementer must match these exactly):
+Assumed signatures (matching each stage's eval values):
 
 - Stage 1 evaluator: ``checkpoint_key(eval_food_plastic)`` and
   ``judge_pass(best_food, best_knockout, random_food)`` with pass bar
@@ -18,35 +17,16 @@ values; the implementer must match these exactly):
 - Stage 2 evaluator: ``checkpoint_key(eval_post_plastic)`` and
   ``judge_pass(best_post, best_knockout_post, random_post)`` with pass bar
   ``best_post > 0 and best_post >= 1.5 * best_knockout_post and best_post >= 3.0 * random_post``.
-- stage3: ``_checkpoint_key(ev, ko, baselines)`` and
-  ``_judge_pass(ev, ko, baselines)`` where ``ev``/``ko`` are evaluator
+- Stage 3 evaluator: ``checkpoint_key(ev, ko, baselines)`` and
+  ``judge_pass(ev, ko, baselines)`` where ``ev``/``ko`` are evaluator
   summary dicts and ``baselines`` carries ``reactive_food``/``wait_food``.
   Key is ``(judge_pass(ev, ko, baselines), ev["food"])``.
 - shared Stage 4 evaluator: ``checkpoint_key(ev, no_place, ko)`` and
   ``judge_pass(ev, no_place, ko)`` with evaluator summary dicts. Key is
   ``(judge_pass(ev, no_place, ko), ev["building_verified"] >= 0.5, ev["food"])``.
-
-Scripts are loaded by file path so a missing helper raises ``AttributeError``.
 """
 
-import importlib.util
-from pathlib import Path
-
-from evolutionary_neural_networks.scenarios import building_eval, foraging_eval, stage2_eval
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT_FILES = {
-    "stage3": REPO_ROOT / "experiments" / "evolve" / "stage3.py",
-}
-
-
-def _load_script(name: str):
-    path = SCRIPT_FILES[name]
-    spec = importlib.util.spec_from_file_location(f"enn_stage_{name}", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from evolutionary_neural_networks.scenarios import building_eval, foraging_eval, stage2_eval, stage3_eval
 
 
 def _retained_index(keys) -> int:
@@ -88,43 +68,31 @@ def _stage4_ev(food: float, alive_steps: float, building_verified: float) -> dic
 
 def test_stage1_checkpoint_order() -> None:
     """Stage1 scalar helpers: worse finals never replace the best; verdict follows best."""
-    # (a) + (b), stage1 scalar helpers: worse final never replaces best;
-    # the verdict follows the best checkpoint, not the final generation.
     assert isinstance(foraging_eval.checkpoint_key(10.0), tuple) and len(foraging_eval.checkpoint_key(10.0)) == 1
     assert foraging_eval.checkpoint_key(10.0) > foraging_eval.checkpoint_key(1.0)
     assert _retained_index([foraging_eval.checkpoint_key(10.0), foraging_eval.checkpoint_key(1.0)]) == 0
     assert _retained_index([foraging_eval.checkpoint_key(1.0), foraging_eval.checkpoint_key(10.0)]) == 1
-    assert _retained_index([foraging_eval.checkpoint_key(10.0), foraging_eval.checkpoint_key(10.0)]) == 0  # tie
-    assert foraging_eval.judge_pass(10.0, 4.0, 2.0) is True  # best passes
-    assert foraging_eval.judge_pass(1.0, 0.5, 2.0) is False  # final fails (below 3x random)
-    assert foraging_eval.judge_pass(1.0, 0.5, 2.0) is False  # best fails even if a later final would pass
+    assert _retained_index([foraging_eval.checkpoint_key(10.0), foraging_eval.checkpoint_key(10.0)]) == 0
     assert foraging_eval.judge_pass(10.0, 4.0, 2.0) is True
-
-    # (d) stage1 rejects a zero best food, even with a zero random baseline.
+    assert foraging_eval.judge_pass(1.0, 0.5, 2.0) is False
     assert foraging_eval.judge_pass(0.0, 0.0, 0.0) is False
     assert foraging_eval.judge_pass(0.0, -1.0, 0.0) is False
 
 
 def test_stage2_checkpoint_order() -> None:
     """Stage2 scalar helpers: worse finals never replace the best; verdict follows best."""
-    # (a) + (b), stage2 scalar helpers.
     assert isinstance(stage2_eval.checkpoint_key(10.0), tuple) and len(stage2_eval.checkpoint_key(10.0)) == 1
     assert stage2_eval.checkpoint_key(10.0) > stage2_eval.checkpoint_key(5.0)
     assert _retained_index([stage2_eval.checkpoint_key(10.0), stage2_eval.checkpoint_key(5.0)]) == 0
     assert _retained_index([stage2_eval.checkpoint_key(5.0), stage2_eval.checkpoint_key(10.0)]) == 1
-    assert _retained_index([stage2_eval.checkpoint_key(10.0), stage2_eval.checkpoint_key(10.0)]) == 0  # tie
-    assert stage2_eval.judge_pass(10.0, 4.0, 2.0) is True  # best passes: >= 1.5x knockout, >= 3x random
-    assert stage2_eval.judge_pass(5.0, 4.0, 2.0) is False  # final fails the knockout bar
-    assert stage2_eval.judge_pass(5.0, 4.0, 2.0) is False  # best fails even if a later final would pass
+    assert _retained_index([stage2_eval.checkpoint_key(10.0), stage2_eval.checkpoint_key(10.0)]) == 0
     assert stage2_eval.judge_pass(10.0, 4.0, 2.0) is True
-    assert stage2_eval.judge_pass(0.0, 0.0, 0.0) is False  # post-plastic zero rejected
+    assert stage2_eval.judge_pass(5.0, 4.0, 2.0) is False
+    assert stage2_eval.judge_pass(0.0, 0.0, 0.0) is False
 
 
-def _check_stage3(s3) -> None:
+def test_stage3_checkpoint_order() -> None:
     """Stage3 dict helpers: passing beats higher-food failing; verdict follows best."""
-    # (a) + (b) + (c), stage3 dict helpers: a passing checkpoint with lower
-    # food beats a non-passing checkpoint with higher food, and the verdict
-    # follows the best checkpoint rather than the final generation.
     baselines3 = {
         "random_food": 1.0,
         "random_chain_frac": 0.0,
@@ -135,33 +103,32 @@ def _check_stage3(s3) -> None:
         "chain_agent_food": 1.0,
         "chain_agent_chain_frac": 0.0,
     }
-    passing3 = _stage3_ev(food=6.0, chain_verified=0.6)  # >= 1.3x reactive/wait (5.2), chain >= 0.5
+    passing3 = _stage3_ev(food=6.0, chain_verified=0.6)
     ko3 = _stage3_ev(food=2.0, chain_verified=0.0)
-    high_food_failing3 = _stage3_ev(food=20.0, chain_verified=0.4)  # fails chain bar
+    high_food_failing3 = _stage3_ev(food=20.0, chain_verified=0.4)
     ko_blocked3 = _stage3_ev(food=6.0, chain_verified=0.6)
-    ko_blocked3_ko = _stage3_ev(food=6.0, chain_verified=0.6)  # food not > knockout food
-    key_passing3 = s3._checkpoint_key(passing3, ko3, baselines3)
-    key_high3 = s3._checkpoint_key(high_food_failing3, ko3, baselines3)
+    ko_blocked3_ko = _stage3_ev(food=6.0, chain_verified=0.6)
+    key_passing3 = stage3_eval.checkpoint_key(passing3, ko3, baselines3)
+    key_high3 = stage3_eval.checkpoint_key(high_food_failing3, ko3, baselines3)
     assert isinstance(key_passing3, tuple) and len(key_passing3) == 2
     assert key_passing3[0] is True and key_passing3[1] == 6.0
-    assert s3._judge_pass(passing3, ko3, baselines3) is True
-    assert s3._judge_pass(high_food_failing3, ko3, baselines3) is False
-    assert s3._judge_pass(ko_blocked3, ko_blocked3_ko, baselines3) is False
-    assert key_passing3 > key_high3  # (c) passing wins despite lower food
-    keys3 = [key_high3, key_passing3, s3._checkpoint_key(_stage3_ev(30.0, 0.4), ko3, baselines3)]
-    assert _retained_index(keys3) == 1  # (a) later higher-food failures never overwrite
+    assert stage3_eval.judge_pass(passing3, ko3, baselines3) is True
+    assert stage3_eval.judge_pass(high_food_failing3, ko3, baselines3) is False
+    assert stage3_eval.judge_pass(ko_blocked3, ko_blocked3_ko, baselines3) is False
+    assert key_passing3 > key_high3
+    keys3 = [key_high3, key_passing3, stage3_eval.checkpoint_key(_stage3_ev(30.0, 0.4), ko3, baselines3)]
+    assert _retained_index(keys3) == 1
 
 
 def test_stage4_checkpoint_order() -> None:
     """Stage4 dict helpers: passing or verified beats higher-food failing checkpoints."""
-    # (a) + (b) + (c), stage4 and stage4_stepup dict helpers.
     passing4 = _stage4_ev(food=10.0, alive_steps=100.0, building_verified=0.8)
-    passing4_no_place = _stage4_ev(food=5.0, alive_steps=50.0, building_verified=0.0)  # food ratio 2.0
+    passing4_no_place = _stage4_ev(food=5.0, alive_steps=50.0, building_verified=0.0)
     ko4_low = _stage4_ev(food=4.0, alive_steps=90.0, building_verified=0.0)
     high_food_failing4 = _stage4_ev(food=50.0, alive_steps=100.0, building_verified=0.2)
-    failing4_no_place = _stage4_ev(food=40.0, alive_steps=90.0, building_verified=0.0)  # ratios below 1.5
+    failing4_no_place = _stage4_ev(food=40.0, alive_steps=90.0, building_verified=0.0)
     verified_failing4 = _stage4_ev(food=10.0, alive_steps=100.0, building_verified=0.9)
-    weak_ratio_no_place = _stage4_ev(food=9.0, alive_steps=95.0, building_verified=0.0)  # ratios below 1.5
+    weak_ratio_no_place = _stage4_ev(food=9.0, alive_steps=95.0, building_verified=0.0)
     key_passing = building_eval.checkpoint_key(passing4, passing4_no_place, ko4_low)
     key_high = building_eval.checkpoint_key(high_food_failing4, failing4_no_place, ko4_low)
     key_verified = building_eval.checkpoint_key(verified_failing4, weak_ratio_no_place, ko4_low)
@@ -170,13 +137,7 @@ def test_stage4_checkpoint_order() -> None:
     assert building_eval.judge_pass(passing4, passing4_no_place, ko4_low) is True
     assert building_eval.judge_pass(high_food_failing4, failing4_no_place, ko4_low) is False
     assert building_eval.judge_pass(verified_failing4, weak_ratio_no_place, ko4_low) is False
-    # (c) passing/verified checkpoints beat higher-food non-passing ones.
     assert key_passing > key_high
-    assert key_verified > key_high  # verified element breaks the tie before food
+    assert key_verified > key_high
     keys = [key_high, key_passing, building_eval.checkpoint_key(high_food_failing4, failing4_no_place, ko4_low)]
-    assert _retained_index(keys) == 1  # (a) worse finals never overwrite the best
-
-
-def test_stage3_judges_best_and_never_overwrites_with_worse_final():
-    s3 = _load_script("stage3")
-    _check_stage3(s3)
+    assert _retained_index(keys) == 1

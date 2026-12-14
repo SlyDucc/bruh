@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 212 files in 35 folders.
+This file lists 214 files in 35 folders.
 
 ## Summary
 
@@ -35,7 +35,7 @@ This file lists 212 files in 35 folders.
 | `src/evolutionary_neural_networks/matter/sandbox` | 5 |
 | `src/evolutionary_neural_networks/matter/schema` | 4 |
 | `src/evolutionary_neural_networks/matter/scripted` | 5 |
-| `src/evolutionary_neural_networks/scenarios` | 10 |
+| `src/evolutionary_neural_networks/scenarios` | 11 |
 | `src/evolutionary_neural_networks/scenarios/tasks` | 8 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
@@ -52,7 +52,7 @@ This file lists 212 files in 35 folders.
 | `tests/python/matter/support` | 4 |
 | `tests/python/matter/world` | 4 |
 | `tests/python/repo` | 7 |
-| `tests/python/scenarios` | 18 |
+| `tests/python/scenarios` | 19 |
 | `tests/python/scenarios/comm` | 4 |
 | `tests/python/viewer` | 3 |
 | `tests/python/viewer/sandbox` | 12 |
@@ -204,6 +204,7 @@ This file lists 212 files in 35 folders.
 | `grid_ops.py` | Shared square-grid rotation, validation, and cell-building helpers for rotated scenario tasks. |
 | `run_manifest.py` | Capture provenance and effective configuration for stage runs. |
 | `stage2_eval.py` | Evaluate Stage 2 forage-under-change runs with matched plastic and knockout conditions. |
+| `stage3_eval.py` | Evaluate Stage 3 tool/terrain-use runs with matched plastic and knockout conditions. |
 | `stage_common.py` | Shared helpers for the ADR 0013 evolution stages. |
 | `stage_runner.py` | Shared runner for the ADR 0013 stage evolution experiment scripts. |
 | `sweep_params.py` | Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012). |
@@ -396,8 +397,9 @@ This file lists 212 files in 35 folders.
 | `test_stage2.py` | Tests for the ADR 0013 Stage 2 forage-under-change builders and rollout. |
 | `test_stage2_eval.py` | Check Stage 2 world alignment, shift schedules, baselines, and scoring without compiling physics. |
 | `test_stage3.py` | Tests for the ADR 0013 Stage 3 rotated depth task, rollout, and stage helpers. |
+| `test_stage3_eval.py` | Check Stage 3 world alignment, rotated masks, baselines, and scoring without compiling physics. |
 | `test_stage4.py` | Tests for the Stage 4 building rollout wiring (ADR 0013). |
-| `test_stage_checkpoints.py` | Contract tests for the stage-script checkpoint/verdict rule. |
+| `test_stage_checkpoints.py` | Contract tests for the stage evaluator checkpoint/verdict rules. |
 | `test_stage_dead_outputs.py` | The stage runner refuses to save a best checkpoint with masked-off output neurons. |
 | `test_stage_entrypoint.py` | Tests for the shared stage runner entry point, catalog lookup, and evolve specs. |
 | `test_step_up.py` | Tests for the Stage 4 step-up ledge task. |
