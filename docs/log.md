@@ -306,3 +306,6 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Added GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, and `.github/workflows/nightly.yml`) and `.github/dependabot.yml`.
 - Documented continuous integration in `CONTRIBUTING.md`, fixed a Vale warning in that file, and regenerated `docs/reference/package-map.md`.
 - Split `tests/python/conftest.py` into focused modules under `tests/python/_pytest_plugins/`, prefixed three test helper modules, and regenerated `docs/reference/package-map.md`.
+- Stopped CI from saving the JAX compile cache between runs, because a cache from another runner made a bit-exact test fail.
+- Added ADR 0016 (`docs/adr/0016-package-import-layers.md`) and `tests/python/repo/test_package_layers.py` to enforce package dependency direction, intra-package layers for `brains/`, `scenarios/`, and `viewer/`, and a global acyclic import graph.
+- Updated `docs/explanation/architecture-overview.md` and `docs/adr/index.md` for ADR 0016 and the current `matter/schema/` and `matter/agents/` paths. Regenerated `docs/reference/package-map.md`.

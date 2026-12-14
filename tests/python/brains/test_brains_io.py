@@ -14,14 +14,9 @@ import numpy as np
 import pytest
 from _brains_io_helpers import _init_genome, _matter_cfg, _obs, _run_steps
 
-from evolutionary_neural_networks.brains.growing import (
-    GrowingBrain,
-    crossover_growing,
-    learning_off,
-    mutate_growing,
-    retina_off,
-)
+from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, retina_off
 from evolutionary_neural_networks.brains.io import BrainAction, matter_brain_config
+from evolutionary_neural_networks.brains.mutate import crossover_growing, mutate_growing
 
 
 def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
