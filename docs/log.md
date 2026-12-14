@@ -320,3 +320,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Updated `docs/reference/package-map.md` for the run directory and sandbox control tests.
 - Updated `docs/reference/package-map.md` for the shared stage entry point tests.
 - Shared the dam and step-up evaluators for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
+- Moved the Stage 1 foraging evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
