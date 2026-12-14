@@ -2,10 +2,11 @@
 type: Reference
 title: "Test audit, 2026-12-11"
 description: "Read-only audit of the test suites covering coverage gaps, slow tests, and flaky tests."
-status: active
+status: deprecated
 tags:
   - audit
   - tests
+stale_after: "2026-12-14"
 ---
 
 # Test audit, 2026-12-11

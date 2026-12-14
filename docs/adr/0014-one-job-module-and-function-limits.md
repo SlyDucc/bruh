@@ -55,7 +55,7 @@ The script `scripts/_js_size_scan.py` scans JavaScript text for function spans a
 The Python scan uses the `ast` module.
 The JavaScript scan skips comments and strings, so braces in those places do not count.
 
-The test file `tests/python/test_code_size.py` covers both scans and the allowlist rules.
+The test file `tests/python/repo/test_code_size.py` covers both scans and the allowlist rules.
 The live gate test runs the checker over the workspace.
 The ruff rule `C901` checks McCabe complexity with `max-complexity = 12` in `pyproject.toml`.
 

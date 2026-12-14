@@ -1,11 +1,11 @@
 # Audit
 
-Audit documents record read-only reviews of the code and the tests.
-Each audit names the exact base commit and the slices it covered.
+Audit documents record point-in-time read-only reviews of the code and the tests.
+Each audit names the exact base commit and the slices it covered; line numbers apply to that base commit only.
 
 ## Available audits
 
 | Audit | Scope | Status | Document |
 | :--- | :--- | :--- | :--- |
-| Code audit 2026-12-11 | Source code across matter physics, brains, scenarios, and viewer | Active | [Code audit, 2026-12-11](2026-12-11-code-audit.md) |
-| Test audit 2026-12-11 | Test suites, coverage gaps, slow tests, and flaky tests | Active | [Test audit, 2026-12-11](2026-12-11-test-audit.md) |
+| Code audit 2026-12-11 | Source code across matter physics, brains, scenarios, and viewer | Deprecated (historical snapshot) | [Code audit, 2026-12-11](2026-12-11-code-audit.md) |
+| Test audit 2026-12-11 | Test suites, coverage gaps, slow tests, and flaky tests | Deprecated (historical snapshot) | [Test audit, 2026-12-11](2026-12-11-test-audit.md) |
