@@ -133,87 +133,106 @@ def _tiny_flag_states(chem: Chemistry, brain: _NoopBrain):
     return cfg, states, *masks
 
 
-def test_rollout_flags_turn_true_when_dug_and_flooded(chem: Chemistry) -> None:
-    """Synthetic dug/flooded cells set the flags; intact cells keep them false.
-
-    The intact layout keeps every flag false here; the real-layout
-    noop rollout false case is restored as
-    test_rollout_noop_agent_all_flags_false. One jitted 1-step
-    rollout on a shared tiny grid checks the production flag wiring
-    on a dug world and an intact second batch entry; the eager
-    12-grid rollout cost 528 compiles. That version took
-    9.5 s / 3 compiles (warm 2.7 s); one step latches both flags
-    because the rock layers trap the clay and water in place, and
-    the three direct `stage3_flags` checks below run under one jit
-    instead of eager ops on the real layout.
-    """
-    cells, _spawn, meta = build_stage3_cells(GRID, chem, seed=30000, side=0)
-    berm_mask = np.asarray(meta["berm_mask"])
-    terrace_mask = np.asarray(meta["terrace_mask"])
-    intact = np.array(cells.material)
-
-    flags_jit = jax.jit(
-        lambda mat, berm_m, terr_m, prev: stage3_flags(mat, chem, berm_m, terr_m, False, False, False, prev)
-    )
-    dug0, wet0, growth0, chain0, edible_raw = flags_jit(
-        jnp.asarray(intact, jnp.uint8), jnp.asarray(berm_mask), jnp.asarray(terrace_mask), jnp.int32(0)
-    )
-    edible0 = int(edible_raw)
-    assert (bool(dug0), bool(wet0), bool(growth0), bool(chain0)) == (False, False, False, False)
-    assert edible0 == 1
-    air = chem.names.index("air")
-    dug_flooded = intact.copy()
-    berm = meta["berm"]
-    mid = berm[len(berm) // 2]
-    dug_flooded[mid[0], mid[1], mid[2]] = air
-    terrace_air = np.argwhere(terrace_mask & (dug_flooded[:, 3, :] == air))
-    water_at = tuple(int(v) for v in terrace_air[0])
-    dug_flooded[water_at[0], 3, water_at[1]] = chem.names.index("water")
-    dug, wet, growth, chain, _edible = flags_jit(
-        jnp.asarray(dug_flooded, jnp.uint8), jnp.asarray(berm_mask), jnp.asarray(terrace_mask), jnp.int32(edible0)
-    )
-    assert bool(dug) and bool(wet) and not bool(growth) and not bool(chain)
-    grown = dug_flooded.copy()
-    plant_at = tuple(int(v) for v in terrace_air[1])
-    grown[plant_at[0], 3, plant_at[1]] = chem.names.index("plant")
-    dug, wet, growth, chain, _edible = flags_jit(
-        jnp.asarray(grown, jnp.uint8), jnp.asarray(berm_mask), jnp.asarray(terrace_mask), jnp.int32(edible0)
-    )
-    assert bool(dug) and bool(wet) and bool(growth) and bool(chain)
+def test_passive_open_berm_and_water_earn_no_credit(chem):
     brain = _NoopBrain()
-    cfg, states, berm_b, terrace_b = _tiny_flag_states(chem, brain)
-    rollout = make_stage3_rollout(chem, brain, cfg, steps=1)
-    out = rollout(states, jnp.zeros((2, 1)), berm_b, terrace_b)
-    assert bool(np.asarray(out[2])[0]) and bool(np.asarray(out[3])[0])
-    # out[0] is food with shape (worlds, agents): index world 1, agent 0.
-    assert float(np.asarray(out[0])[1, 0]) == 0.0
-    for flags in out[2:]:
-        assert not bool(np.asarray(flags)[1])
+    cfg, states, berm, terrace = _tiny_flag_states(chem, brain)
+    out = make_stage3_rollout(chem, brain, cfg, steps=1)(states, jnp.zeros((2, 1)), berm, terrace)
+    assert not np.asarray(out[2:]).any()
+
+
+class _Script:
+    """Dig forward, place the carried seed on the right, then wait."""
+
+    def initialize_carry(self, key, obs=None):
+        return jnp.int32(0)
+
+    def apply(self, params, carry, obs):
+        return BrainAction(logits=params[carry]), carry + 1
+
+
+@pytest.fixture(scope="module")
+def scripted_flags(chem):
+    """Use the real action resolver with deterministic flood and sprout times."""
+    from evolutionary_neural_networks.matter import world
+
+    grid = Config(6, 6, 6)
+    cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
+    brain = _Script()
+    cells = initial_cells(grid, chem)
+    rock, clay, water, seed, plant, air = (
+        chem.names.index(n) for n in ("rock", "clay", "water", "seed", "plant", "air")
+    )
+    mat = cells.material.at[:, 2, :].set(rock).at[3, 3, 2].set(clay).at[1, 3, 2].set(clay)
+    state = init_world(
+        cfg, chem, brain, jax.random.PRNGKey(12), spawn_pos=np.array([[2, 3, 2]]), cells=cells.replace(material=mat)
+    )
+    bodies = state.bodies
+    state = state.replace(
+        bodies=bodies.replace(inv_has=bodies.inv_has.at[0, 0].set(True), inv_mat=bodies.inv_mat.at[0, 0].set(seed))
+    )
+    states = jax.tree.map(lambda x: jnp.stack([x] * 4), state)
+    scripts = np.zeros((4, 1, 3, 13), np.float32)
+    scripts[1:, 0, 0, 11] = 1
+    scripts[1:, 0, 1, [5, 10]] = 1
+    berm = np.zeros((4, 6, 6), bool)
+    berm[:, 3, 2] = True
+    berm[1, 3, 2] = False
+    berm[1, 1, 2] = True
+    terrace = np.zeros_like(berm)
+    terrace[:, 3, 3] = True
+    terrace[:, 2, 3] = True
+    terrace[3, 2, 3] = False
+
+    def physics(cells, chem, key, tick, *args, **kwargs):
+        # Collapse both berms, add water, then grow a plant even in the idle world.
+        row = cells.material.at[1, 3, 2].set(air).at[3, 3, 2].set(air).at[3, 3, 3].set(water)
+        row = row.at[2, 3, 3].set(jnp.where(tick == 2, plant, row[2, 3, 3]))
+        return cells.replace(material=row)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(world, "run_ticks", physics)
+        out = make_stage3_rollout(chem, brain, cfg, 3)(states, scripts, berm, terrace)
+        return np.asarray(out[2:]).T
+
+
+def test_passive_collapse_flood_and_growth(scripted_flags):
+    assert not scripted_flags[0].any()
+
+
+def test_successful_dig_elsewhere_and_passive_collapse(scripted_flags):
+    assert not scripted_flags[1].any()
+
+
+def test_scripted_dig_flood_placement_and_later_sprout(scripted_flags):
+    assert scripted_flags[2].all()
+    np.testing.assert_array_equal(scripted_flags[3], [True, True, False, False, False, False])
+
+
+def test_placement_order_material_and_cell_identity(chem):
+    seed, plant, water, clay = (chem.names.index(n) for n in ("seed", "plant", "water", "clay"))
+    mask = jnp.ones((4, 4), bool)
+    empty = jnp.zeros((4, 6, 4), jnp.uint8)
+    wet = empty.at[1, 3, 1].set(water)
+    seeded = wet.at[2, 3, 2].set(seed)
+    initial = (True, False, False, False, jnp.zeros_like(mask))
+
+    def advance(progress, before, after, material=seed, place=True, height=3):
+        events = tuple(jnp.array([v]) for v in (False, place, 2, height, 2, 0, material))
+        return stage3_flags(before, after, chem, mask, mask, events, progress)
+
+    flood = advance(initial, empty, wet)
+    assert flood[1] and not flood[2]
+    assert not advance(flood, wet, seeded, clay)[2]
+    assert not advance(flood, wet, seeded, height=4)[2]
+    placed = advance(flood, wet, seeded)
+    assert placed[2] and not placed[3]
+    assert not advance(placed, seeded, seeded.at[1, 3, 2].set(plant), place=False)[3]
+    removed = advance(placed, seeded, wet, place=False)
+    assert not advance(removed, seeded, seeded.at[2, 3, 2].set(plant), place=False)[3]
 
 
 def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
-    """One intact real-layout world verifies nothing under a noop brain.
-
-    Restored trimmed from the deleted all-sides noop rollout: a
-    single side-0 world on the real layout at the builder-minimum
-    height (12 by 6 by 12), two steps, every rollout flag still
-    false. The six-step version at 12 by 8 by 12 took 10.0 s /
-    3 compiles (warm 3.1 s, 0.6 s compile), so the time is
-    execution per step on the large grid; the flags latch per step,
-    so two steps on the intact layout keep the same false asserts
-    and also run the `prev_ed`/`prev_sp`/`prev_pl`/`prev_inv`
-    carry updates into the second step (a one-step serving never
-    consumed them). The six-step 12 by 8 by 12
-    serving stays slow below.
-
-    Measured (noop EXEC 79%, 3.15 s warm): no further shrink is
-    safe by reading the builder. `build_stage3_cells` raises for
-    `size_y < 6` (and for width under 12), and its layout writes
-    the `y = 3:5` water rows plus the `y = 4` berm cap, so height
-    6 is the minimum even height keeping `y = 3` interior below
-    the top shell; two steps is the minimum that feeds the
-    `prev_*` carry into a second step. Grid and steps stay.
-    """
+    """Two steps exercise the event carry on the smallest real layout."""
     grid = Config(12, 6, 12)
     cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
     brain = _NoopBrain()
@@ -257,8 +276,8 @@ def test_rollout_noop_agent_all_flags_false_slow(chem: Chemistry) -> None:
 
 
 @pytest.mark.slow
-def test_rollout_flags_turn_true_when_dug_and_flooded_slow(chem: Chemistry) -> None:
-    """With one berm cell dug and a plant on the terrace, dug/water/growth verify."""
+def test_passive_growth_is_not_agent_verified_slow(chem: Chemistry) -> None:
+    """An initially open berm and plant never verify a passive chain."""
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=4)
     brain = _NoopBrain()
     cells, spawn, meta = build_stage3_cells(GRID, chem, seed=30000, side=0)
@@ -278,7 +297,7 @@ def test_rollout_flags_turn_true_when_dug_and_flooded_slow(chem: Chemistry) -> N
     rollout = make_stage3_rollout(chem, brain, cfg, steps=40)
     out = rollout(states, jnp.zeros((1, 1)), berm_mask, terrace)
     dug, water, growth, chain = (bool(np.asarray(out[i])[0]) for i in (2, 3, 4, 7))
-    assert dug and water and growth and chain
+    assert not (dug or water or growth or chain)
 
 
 def test_stage_common_helpers() -> None:

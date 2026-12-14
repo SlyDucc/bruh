@@ -12,6 +12,7 @@ from ..cells import Cells
 from ..chemistry import Chemistry
 from ..schema.base import LIQUID
 from .bodies import Bodies, BodyConfig, is_passable, signal_array
+from .signals import _add_sound, _apply_signal
 
 N_ACTIONS = 13
 
@@ -94,15 +95,6 @@ def _free_at(
         & is_passable(_mat_at(cells, x, y, z), chem)
         & (~_occupied_by_other(bodies, x, y, z, self_i))
     )
-
-
-def _add_sound(cells: Cells, x: jax.Array, y: jax.Array, z: jax.Array, amount: jax.Array, cond: jax.Array) -> Cells:
-    """Add a coarse sound value at a cell when `cond` holds."""
-    cx = jnp.clip(x // 2, 0, cells.sound.shape[0] - 1)
-    cy = jnp.clip(y // 2, 0, cells.sound.shape[1] - 1)
-    cz = jnp.clip(z // 2, 0, cells.sound.shape[2] - 1)
-    add = jnp.where(cond, jnp.asarray(amount, jnp.bfloat16), jnp.zeros((), jnp.bfloat16))
-    return cells.replace(sound=cells.sound.at[cx, cy, cz].add(add))
 
 
 def _move_intent(logits_i: jax.Array, facing_new: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
@@ -333,30 +325,13 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     cells = _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals)
     conds = (pickup_cond, place_cond, dig_cond, push_cond, eat_active, eat_inv)
     bodies, cost = _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last)
-    return cells, bodies, cost
-
-
-def _apply_signal(cells, bodies, cfg, i, x, y, z, logits_i, alive_i):
-    """Emit one vocal signal for body `i` (logit 6 legacy path, or vocal channels past the 0.2 deadband)."""
-    channels = int(cfg.signal_channels)
-    if channels >= 1:
-        vocal = jnp.concatenate([logits_i[6:7], logits_i[13 : 13 + channels - 1]]).astype(jnp.float32)
-        live = alive_i & jnp.bool_(cfg.allow_signal) & (jnp.abs(vocal) > 0.2)
-        stored = jnp.where(live, vocal, jnp.zeros_like(vocal))
-        bodies = bodies.replace(signal=bodies.signal.at[i].set(stored))
-        cost = jnp.float32(cfg.signal_cost) * jnp.abs(stored).sum()
-        return cells, bodies, cost.astype(jnp.float32)
-    signal = logits_i[6]
-    cond = alive_i & jnp.bool_(cfg.allow_signal) & (jnp.abs(signal) > 0.2)
-    cells = _add_sound(cells, x, y, z, jnp.abs(signal) * jnp.float32(cfg.signal_amp), cond)
-    cost = jnp.where(cond, jnp.float32(cfg.signal_cost) * jnp.abs(signal), jnp.float32(0.0))
-    bodies = bodies.replace(signal=bodies.signal.at[i].set(jnp.zeros((1,), dtype=jnp.float32)))
-    return cells, bodies, cost
+    # Preserve actual success and material at resolution time, before the physics passes.
+    return cells, bodies, cost, (dig_cond, place_cond, tcx, tcy, tcz, tmat, new_tmat)
 
 
 def _step_one(idx, carry, cfg):
     """Resolve one body in the drawn order, then charge its step costs."""
-    cells, bodies, expected, logits, order, empty_id, chem_arrays = carry
+    cells, bodies, expected, logits, order, empty_id, chem_arrays, events = carry
     chem = _ChemView(chem_arrays)
     i = order[idx]
     logits_i = logits[i]
@@ -367,7 +342,7 @@ def _step_one(idx, carry, cfg):
     valid = _inside(tx, ty, tz, cells.material.shape)
     choice = jnp.argmax(logits_i[7:13])
     empty_u8 = empty_id.astype(jnp.uint8)
-    cells, bodies, action_cost = _apply_interact(
+    cells, bodies, action_cost, result = _apply_interact(
         cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, empty_u8
     )
     cells, bodies, signal_cost = _apply_signal(cells, bodies, cfg, i, nx, ny, nz, logits_i, alive_i)
@@ -378,10 +353,21 @@ def _step_one(idx, carry, cfg):
         energy=bodies.energy.at[i].set(energy_now),
         grounded=bodies.grounded.at[i].set(grounded_now),
     )
-    return cells, bodies, expected.at[i].set(step_cost), logits, order, empty_id, chem_arrays
+    if events is not None:
+        events = tuple(a.at[i].set(v) for a, v in zip(events, result, strict=True))
+    return cells, bodies, expected.at[i].set(step_cost), logits, order, empty_id, chem_arrays, events
 
 
-def apply_actions(cells: Cells, bodies: Bodies, logits: jax.Array, chem: Chemistry, cfg: BodyConfig, key: jax.Array):
+def apply_actions(
+    cells: Cells,
+    bodies: Bodies,
+    logits: jax.Array,
+    chem: Chemistry,
+    cfg: BodyConfig,
+    key: jax.Array,
+    *,
+    record_events=False,
+):
     """Resolve all body actions in a drawn order without conflicts; first body to a target wins."""
     count = int(bodies.pos.shape[0])
     bodies = bodies.replace(signal=signal_array(bodies, cfg))
@@ -391,10 +377,14 @@ def apply_actions(cells: Cells, bodies: Bodies, logits: jax.Array, chem: Chemist
         getattr(chem, k)
         for k in ("state", "empty", "hardness", "energy", "toxicity", "carryable", "break_into", "mass")
     )
-    init = (cells, bodies, jnp.zeros((count,), dtype=jnp.float32), logits, order, empty_id, chem_arrays)
+    events = None
+    if record_events:
+        types = (jnp.bool_, jnp.bool_, jnp.int32, jnp.int32, jnp.int32, cells.material.dtype, cells.material.dtype)
+        events = tuple(jnp.zeros(count, dtype) for dtype in types)
+    init = (cells, bodies, jnp.zeros((count,), dtype=jnp.float32), logits, order, empty_id, chem_arrays, events)
     if count == 1:
-        cells, bodies, expected, _, _, _, _ = _step_one(0, init, cfg)
+        cells, bodies, expected, _, _, _, _, events = _step_one(0, init, cfg)
     else:
         body_fn = lambda idx, carry: _step_one(idx, carry, cfg)  # noqa: E731
-        cells, bodies, expected, _, _, _, _ = jax.lax.fori_loop(0, count, body_fn, init)
-    return cells, bodies, expected
+        cells, bodies, expected, _, _, _, _, events = jax.lax.fori_loop(0, count, body_fn, init)
+    return (cells, bodies, expected, events) if record_events else (cells, bodies, expected)
