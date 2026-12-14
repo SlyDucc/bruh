@@ -37,7 +37,6 @@ from evolutionary_neural_networks.brains.growing.config import (
     synapse_slots,
     upgrade_genome,
 )
-from evolutionary_neural_networks.brains.mutate import crossover_growing, mutate_growing
 
 __all__ = [
     "DEFAULT_HIDDEN_MAX",
@@ -52,7 +51,6 @@ __all__ = [
     "_HORMONE_ZERO_KEYS",
     "_fmix32",
     "_valid_pair_mask",
-    "crossover_growing",
     "enforce_masks",
     "grow_candidates",
     "growing_n_hormones",
@@ -63,7 +61,6 @@ __all__ = [
     "hormones_phasic_enabled",
     "learning_off",
     "lifetime_rigl_enabled",
-    "mutate_growing",
     "network_size",
     "pc_off",
     "phasic_off",
