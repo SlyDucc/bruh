@@ -94,8 +94,8 @@ def _scripted_genomes(agent, worlds: int):
 
 def _evolved(path: pathlib.Path, worlds: int):
     """Load one evolved genome as a tiled brain and `(worlds, 1, ...)` genomes."""
-    genome, loaded_cfg, _meta = load_genome(path)
-    brain = GrowingBrain({**matter_brain_config(), **(loaded_cfg or {})})
+    genome, loaded_cfg, _meta = load_genome(path, defaults=matter_brain_config())
+    brain = GrowingBrain(loaded_cfg)
     tiled = tile_genome(genome, worlds)
     genomes = jax.tree.map(lambda x: x.reshape((worlds, 1) + x.shape[1:]), tiled)
     return brain, genomes

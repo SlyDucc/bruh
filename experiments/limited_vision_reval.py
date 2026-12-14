@@ -43,8 +43,8 @@ def _load_stage(number: int):
 
 def _brain(genome_path):
     """Load a genome and build its brain with the merged brain config."""
-    genome, loaded_cfg, _meta = load_genome(genome_path)
-    brain_cfg = {**matter_brain_config(), **(loaded_cfg or {})}
+    genome, loaded_cfg, _meta = load_genome(genome_path, defaults=matter_brain_config())
+    brain_cfg = loaded_cfg
     return genome, GrowingBrain(brain_cfg)
 
 

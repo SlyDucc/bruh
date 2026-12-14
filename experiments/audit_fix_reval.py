@@ -42,8 +42,8 @@ def _load_stage_module(name: str, filename: str):
 
 
 def _brain_for(genome_path: pathlib.Path):
-    genome, loaded_cfg, _meta = load_genome(genome_path)
-    brain_cfg = {**matter_brain_config(), **(loaded_cfg or {})}
+    genome, loaded_cfg, _meta = load_genome(genome_path, defaults=matter_brain_config())
+    brain_cfg = loaded_cfg
     return GrowingBrain(brain_cfg), genome
 
 

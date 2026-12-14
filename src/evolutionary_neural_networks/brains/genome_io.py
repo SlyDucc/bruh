@@ -17,6 +17,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.io import BrainConfig
+
 _SEP = "/"
 
 
@@ -44,12 +46,12 @@ def _unflatten(flat: dict) -> dict:
     return root
 
 
-def save_genome(path: Path, genome: dict, brain_config: dict, metadata: dict | None = None) -> Path:
+def save_genome(path: Path, genome: dict, brain_config: BrainConfig, metadata: dict | None = None) -> Path:
     """Write `genome` plus its brain config to one `.npz` file and return the path."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     flat = _flatten(genome)
-    meta = {"brain_config": brain_config, "leaf_keys": sorted(flat), "metadata": metadata or {}}
+    meta = {"brain_config": brain_config.to_dict(), "leaf_keys": sorted(flat), "metadata": metadata or {}}
     arrays = {"meta_json": np.asarray(json.dumps(meta))}
     for key, value in flat.items():
         arrays[f"leaf__{key}"] = np.asarray(value)
@@ -57,7 +59,7 @@ def save_genome(path: Path, genome: dict, brain_config: dict, metadata: dict | N
     return path
 
 
-def load_genome(path: Path) -> tuple[dict, dict, dict]:
+def load_genome(path: Path, *, defaults: BrainConfig | None = None) -> tuple[dict, BrainConfig, dict]:
     """Load `(genome, brain_config, metadata)` from a `save_genome` file.
 
     Raises `FileNotFoundError` for a missing file and `ValueError`
@@ -80,7 +82,11 @@ def load_genome(path: Path) -> tuple[dict, dict, dict]:
                 flat[key] = jnp.asarray(data[array_name])
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         raise ValueError(f"corrupt genome file {path}: {exc}") from exc
-    return _unflatten(flat), meta.get("brain_config", {}), meta.get("metadata", {})
+    return (
+        _unflatten(flat),
+        BrainConfig.from_dict(meta.get("brain_config") or {}, defaults=defaults),
+        meta.get("metadata", {}),
+    )
 
 
 _NODE_VECTOR_LEAVES = ("node_mask", "retain", "oja", "stdp_f", "log_unit")
@@ -96,14 +102,14 @@ _NODE_MATRIX_LEAVES = (
 _DENSE_MATRIX_LEAVES = ("w0", "conn_mask")
 
 
-def _dummy_obs(cfg: dict):
+def _dummy_obs(cfg: BrainConfig):
     """Return a zero observation shaped from `cfg` for template genome building."""
     from evolutionary_neural_networks.brains.io import BrainObs
 
     return BrainObs(
-        spatial=jnp.zeros((int(cfg.get("BRAIN_SPATIAL_CELLS", 54)), int(cfg.get("BRAIN_SPATIAL_CHANNELS", 10)))),
-        scalar=jnp.zeros((int(cfg.get("BRAIN_SCALAR_INPUTS", 16)),)),
-        aim_features=jnp.zeros((int(cfg.get("BRAIN_SPATIAL_CHANNELS", 10)),)),
+        spatial=jnp.zeros((cfg.spatial_cells, cfg.spatial_channels)),
+        scalar=jnp.zeros((cfg.scalar_inputs,)),
+        aim_features=jnp.zeros((cfg.spatial_channels,)),
         reward_delta=jnp.zeros((), dtype=jnp.float32),
         born=jnp.zeros((), dtype=jnp.bool_),
     )
@@ -157,10 +163,10 @@ def _rebuild_genome(old_node, new_node, embed):
     return built
 
 
-def upgrade_genome_io(genome: dict, old_cfg: dict, new_cfg: dict, key) -> dict:
+def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, key) -> dict:
     """Embed a `GrowingBrain` genome built for `old_cfg` into the `new_cfg` shapes.
 
-    Both configs are `matter_brain_config` dicts. Existing weights, masks,
+    Both configs describe matter brains. Existing weights, masks,
     biases, retina, and hormone genes keep their meaning: hidden slots
     `0:h_max` and old outputs `h_max:h_max+old_n_out` stay at the same node
     indices, old inputs stay at the same input indices, and node sources in

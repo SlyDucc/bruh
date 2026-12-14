@@ -40,8 +40,8 @@ def test_stage3_genome_runs_building_rollout(chem: Chemistry) -> None:
     """The Stage 3 genome (inventory 1) loads and runs at inventory 4."""
     if not STAGE3_GENOME.is_file():
         pytest.skip("stage3-run1 genome not present in this checkout")
-    genome, loaded_cfg, _meta = load_genome(STAGE3_GENOME)
-    brain_cfg = {**matter_brain_config(), **(loaded_cfg or {})}
+    genome, loaded_cfg, _meta = load_genome(STAGE3_GENOME, defaults=matter_brain_config())
+    brain_cfg = loaded_cfg
     brain = GrowingBrain(brain_cfg)
     cfg = WorldConfig(grid=GRID, body=BodyConfig(inventory_size=4, allow_place=True), max_agents=1, physics_ticks=4)
     states, masks = _one_world(chem, cfg, brain, seed=7, side=1)

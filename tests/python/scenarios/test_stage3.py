@@ -293,7 +293,7 @@ def test_stage_common_helpers() -> None:
     # random_population jits internally: one compile instead of the
     # eager compile storm the full 64-hidden brain used to force.
     pop = random_population(brain, 2, seed=5)
-    metrics = capacity_metrics(pop, int(brain_cfg["GROW_HIDDEN_MAX"]))
+    metrics = capacity_metrics(pop, brain_cfg.hidden_max)
     assert set(metrics) == {"hidden_mean", "hidden_max", "hidden_near_cap_frac", "synapses_mean", "synapses_max"}
     assert all(np.isfinite(v) for v in metrics.values())
     assert metrics["hidden_max"] >= metrics["hidden_mean"]

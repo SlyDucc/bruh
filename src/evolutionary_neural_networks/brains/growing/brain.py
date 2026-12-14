@@ -17,18 +17,7 @@ import jax
 import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.growing.config import (
-    DEFAULT_HIDDEN_MAX,
-    DEFAULT_INIT_CONNS,
     UNIT_START,
-    grow_candidates,
-    growing_n_hormones,
-    hormones_phasic_enabled,
-    lifetime_rigl_enabled,
-    predictive_enabled,
-    retina_enabled,
-    stdp_enabled,
-    synapse_levels,
-    synapse_slots,
 )
 from evolutionary_neural_networks.brains.growing.step import (
     _modulator_signal,
@@ -50,63 +39,43 @@ from evolutionary_neural_networks.brains.growing.synapses import (
 )
 from evolutionary_neural_networks.brains.growing.synapses import size_cost as _size_cost
 from evolutionary_neural_networks.brains.growing.synapses import synapse_list as _synapse_list
-from evolutionary_neural_networks.brains.io import BrainAction
+from evolutionary_neural_networks.brains.io import BrainAction, BrainConfig
 from evolutionary_neural_networks.brains.plasticity import INIT_WEIGHT_STD, OJA_START, RETAIN_MAX, W_MAX
 
 
 class GrowingBrain:
     """Matter-mode growing brain with `initialize_carry`, `init`, and `apply` over `BrainObs`."""
 
-    def __init__(self, config: dict):
+    def __init__(self, config: BrainConfig):
         self.config = config
-        # Unknown legacy keys in loaded checkpoint configs are ignored; only `BRAIN_IO` is validated.
-        self.brain_io = str(config.get("BRAIN_IO", "matter"))
-        if self.brain_io != "matter":
-            raise ValueError(f"BRAIN_IO must be 'matter', not {self.brain_io!r}")
+        self.brain_io = config.brain_io
         self.matter = True
-        self.n_hormones = growing_n_hormones(config)
-        self.hormones_phasic = hormones_phasic_enabled(config)
-        self.stdp = stdp_enabled(config)
-        self.lifetime_rigl = lifetime_rigl_enabled(config)
-        self.levels = synapse_levels(config)
-        self.slots = synapse_slots(config)
-        self.candidates = grow_candidates(config)
+        self.n_hormones = config.hormones
+        self.hormones_phasic = config.hormones_phasic and config.hormones > 0
+        self.stdp = config.stdp
+        self.lifetime_rigl = config.lifetime_rigl
+        self.levels = config.synapse_levels
+        self.slots = config.synapse_slots
+        self.candidates = config.candidates
         self.list_rigl = bool(self.slots) and self.lifetime_rigl
         self.dense_rigl = self.lifetime_rigl and not self.slots
-        self.retina = retina_enabled(config)
-        self.predictive = predictive_enabled(config)
-        self.n_spatial = int(config["BRAIN_SPATIAL_CELLS"])
-        self.c_cell = int(config["BRAIN_SPATIAL_CHANNELS"])
-        self.c_ret = int(config.get("BRAIN_RETINA_OUT_CHANNELS", 2))
-        self.n_scalar = int(config["BRAIN_SCALAR_INPUTS"])
+        self.retina = config.retina
+        self.predictive = config.predictive
+        self.n_spatial = config.spatial_cells
+        self.c_cell = config.spatial_channels
+        self.c_ret = config.retina_out_channels
+        self.n_scalar = config.scalar_inputs
         self.n_in = self.n_spatial * (self.c_ret if self.retina else self.c_cell) + self.n_scalar
         self.ret_shape = (self.c_cell, self.c_ret)
-        self.out_logits = tuple(range(int(config["BRAIN_N_OUTPUTS"])))
-        self.h_max = int(config.get("GROW_HIDDEN_MAX", DEFAULT_HIDDEN_MAX))
+        self.out_logits = tuple(range(config.n_outputs))
+        self.h_max = config.hidden_max
         self.n_out = len(self.out_logits)
         self.m = self.h_max + self.n_out
         self.n_nodes = self.n_in + self.m
-        self.init_conns = int(config.get("GROW_INIT_CONNS", DEFAULT_INIT_CONNS))
-        self.cost_synapse = float(config.get("GROW_COST_SYNAPSE", 0.0))
-        self.cost_neuron = float(config.get("GROW_COST_NEURON", 0.0))
-        self.cost_hormone = float(config.get("GROW_COST_HORMONE", 0.0))
-        if self.h_max < 0:
-            raise ValueError(f"GROW_HIDDEN_MAX must be 0 or more, not {self.h_max}")
-        if self.init_conns < 1:
-            raise ValueError(f"GROW_INIT_CONNS must be at least 1, not {self.init_conns}")
-        if self.cost_synapse < 0 or self.cost_neuron < 0 or self.cost_hormone < 0:
-            raise ValueError("GROW_COST_SYNAPSE, GROW_COST_NEURON, and GROW_COST_HORMONE must be 0 or more")
-        if not 0 <= self.levels <= 127:
-            raise ValueError(f"GROW_SYNAPSE_LEVELS must be from 0 to 127, not {self.levels}")
-        if self.levels and (self.dense_rigl or self.predictive):
-            raise ValueError(
-                "GROW_SYNAPSE_LEVELS needs GROW_PREDICTIVE False, and GROW_LIFETIME_RIGL False unless "
-                "GROW_SYNAPSE_SLOTS > 0"
-            )
-        if self.slots < 0 or (self.slots and not self.levels):
-            raise ValueError(f"GROW_SYNAPSE_SLOTS must be 0, or more than 0 with GROW_SYNAPSE_LEVELS, not {self.slots}")
-        if self.list_rigl and self.candidates < 1:
-            raise ValueError(f"GROW_CANDIDATES must be at least 1, not {self.candidates}")
+        self.init_conns = config.init_conns
+        self.cost_synapse = config.cost_synapse
+        self.cost_neuron = config.cost_neuron
+        self.cost_hormone = config.cost_hormone
 
     def initialize_carry(self, rng, input_shape):
         """A newborn's state: zero weights, traces, growth scores, prune ages, node states, and cost tracker."""

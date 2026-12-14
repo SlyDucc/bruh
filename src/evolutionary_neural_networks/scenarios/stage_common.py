@@ -12,7 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
-from evolutionary_neural_networks.brains.growing import network_size
+from evolutionary_neural_networks.brains.growing import GrowingBrain, network_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainObs
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 
@@ -76,7 +76,7 @@ def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS) -> dict:
     }
 
 
-_BATCH_BUILDERS: dict[tuple[int, WorldConfig, int, int], object] = {}
+_BATCH_BUILDERS: dict[tuple[object, WorldConfig, int, int], object] = {}
 
 
 def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, groups: int):
@@ -90,7 +90,8 @@ def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, group
     batched states are bit-identical to sequential per-seed builds.
     """
     groups = int(groups)
-    cache_key = (id(brain), cfg, id(chem), groups)
+    brain_key = (type(brain), brain.config) if type(brain) is GrowingBrain else id(brain)
+    cache_key = (brain_key, cfg, id(chem), groups)
     build = _BATCH_BUILDERS.get(cache_key)
     if build is None:
         agents = int(cfg.max_agents)

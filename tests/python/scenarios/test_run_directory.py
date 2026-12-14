@@ -6,6 +6,7 @@ from argparse import Namespace
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     resolve_out_dir,
@@ -19,7 +20,7 @@ def _run(path, seed, no_write=False):
     directory = resolve_out_dir(args)
     run_stage_loop(
         args=args,
-        brain_cfg={},
+        brain_cfg=matter_brain_config(),
         mutate_fn=None,
         genomes={"node_mask": np.ones((1, 2)), "conn_mask": np.ones((1, 2, 3))},
         out_dir=directory,

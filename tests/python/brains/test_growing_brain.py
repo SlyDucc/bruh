@@ -17,17 +17,14 @@ import pytest
 from evolutionary_neural_networks.brains.growing import (
     GrowingBrain,
     enforce_masks,
-    growing_n_outputs,
     hormones_off,
     network_size,
     pc_off,
     phasic_off,
     stdp_off,
     stochastic_round,
-    synapse_levels,
-    synapse_slots,
 )
-from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
+from evolutionary_neural_networks.brains.io import BrainConfig, BrainObs, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_crosser, growing_mutator
 
 SEEDS = 50
@@ -343,7 +340,7 @@ def test_synapse_levels_slots_and_list_parity() -> None:
         GROW_RETINA=False,
         GROW_HORMONES=0,
     )
-    assert synapse_levels(cfg_dense) == 3 and synapse_slots(cfg_list) == 64
+    assert cfg_dense.synapse_levels == 3 and cfg_list.synapse_slots == 64
     base = _obs(spatial_scale=0.5)
     obs = BrainObs(
         spatial=base.spatial,
@@ -383,11 +380,11 @@ def test_synapse_levels_slots_and_list_parity() -> None:
 def test_brain_io_validation_and_legacy_key_tolerance() -> None:
     """`BRAIN_IO` defaults to matter, rejects other values, and ignores legacy keys."""
     cfg, _brain, _genome, _obs0 = _make()
-    assert growing_n_outputs(cfg) == 13
-    assert growing_n_outputs({**cfg, "BRAIN_N_OUTPUTS": 14}) == 14
+    assert cfg.n_outputs == 13
+    cfg = cfg.to_dict()
     no_io = {k: v for k, v in cfg.items() if k != "BRAIN_IO"}
-    assert GrowingBrain(no_io).matter
+    assert GrowingBrain(BrainConfig.from_dict(no_io)).matter
     legacy = {**no_io, "GROW_SOCIAL": True, "WATER_BODIES": 2, "MESSAGE_SIZE": 4}
-    assert GrowingBrain(legacy).brain_io == "matter"
+    assert GrowingBrain(BrainConfig.from_dict(legacy)).brain_io == "matter"
     with pytest.raises(ValueError, match="BRAIN_IO"):
-        GrowingBrain({**cfg, "BRAIN_IO": "jaxlife"})
+        BrainConfig.from_dict({**cfg, "BRAIN_IO": "jaxlife"})

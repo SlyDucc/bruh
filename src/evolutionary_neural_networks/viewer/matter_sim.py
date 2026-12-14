@@ -144,7 +144,7 @@ class MatterSimulation:
         self._config = config
         self._chem = chem if chem is not None else compile_catalog(config.catalog_dir)
         self._loaded_genome = None
-        loaded_cfg: dict | None = None
+        loaded_cfg = None
         if config.genome_path is not None:
             self._loaded_genome, loaded_cfg, _loaded_meta = load_genome(config.genome_path)
         if brain is not None:

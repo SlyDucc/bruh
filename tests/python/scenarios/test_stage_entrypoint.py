@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.brains.io import N_ACTIONS
+from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
 from evolutionary_neural_networks.scenarios import stage_runner
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
@@ -47,7 +47,7 @@ def _synthetic_spec() -> StageSpec:
     def setup(args):
         return SimpleNamespace(
             args=args,
-            brain_cfg={"nodes": 3},
+            brain_cfg=matter_brain_config(),
             mutate=None,
             genomes={"node_mask": np.ones((1, 2)), "conn_mask": np.ones((1, 2, 3))},
             out_dir=resolve_out_dir(args),
@@ -84,7 +84,7 @@ def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, ca
     assert summary["seed"] == 7 and summary["best_gen"] == 0
     assert summary["manifest"]["commit"] == "abc"
     assert summary["manifest"]["config"]["arguments"]["seed"] == 7
-    assert summary["manifest"]["config"]["brain"] == {"nodes": 3}
+    assert summary["manifest"]["config"]["brain"] == matter_brain_config().to_dict()
 
     with pytest.raises(FileExistsError, match="--out-dir"):
         run_stage(spec, ["--out-dir", str(run_dir), "--seed", "8"])
