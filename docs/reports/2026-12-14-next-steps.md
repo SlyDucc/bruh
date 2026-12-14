@@ -110,9 +110,11 @@ One world now runs at about 230 to 449 steps each second, against 103 to 134 bef
 
 ### Next, in order
 
-These items change the stage runners, so they wait for the Phase 1 fixes.
+PR #162 adds the run manifest before the Phase 1 fixes so those runs record their inputs.
+It changes the summary only. Training, scoring, and checkpoint selection stay the same.
+The runner migration and typing changes still wait for the Phase 1 fixes.
 
-1. **Run manifest.** Done in PR #162 (open for review). The manifest records the commit, the dirty flag, the Python, JAX, and NumPy versions, the devices, the command, and a configuration hash in each run's `summary.json`. The PR adds unit tests.
+1. **Run manifest.** PR #162 records the commit, dirty flag, software versions, devices, command, and configuration hash in each run's `summary.json`. It adds tests for all six scripts.
 2. **One stage runner.** Replace the six runner scripts with declarative stage specifications and one runner in `scenarios/`. This change deletes the last 6 catalog path copies. It also makes the `experiments/` label in `AGENTS.md` correct.
 3. **Typing.** Add `py.typed` and a scoped pyright check for the core simulation and brain boundaries. Replace the metrics `dict` of `matter/world.py` with a typed record, if the record costs nothing under `jit`.
 

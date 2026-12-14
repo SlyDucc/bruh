@@ -313,5 +313,7 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Updated `docs/explanation/architecture-overview.md` and `docs/adr/index.md` for ADR 0016 and the current `matter/schema/` and `matter/agents/` paths. Regenerated `docs/reference/package-map.md`.
 - Raised the viewer speed cap to 60 TPS with a default of 30, and noted that a tick shows only its last step.
 - Added the report `docs/reports/2026-12-14-next-steps.md` with the Phase 1 baseline results, the architecture review state, and the next steps.
+- Documented how CI chooses checks, compares CPU results, and handles Vale warnings and release dry runs.
+- Added the [architecture review](audit/2026-12-14-architecture-review.md) and proposed [ADR 0017](adr/0017-shared-stage-runner.md) for one evolution runner.
 - Regenerated `docs/reference/package-map.md` for the run manifest module and its tests.
 - Marked the run manifest as done in PR #162 in the next-steps report.

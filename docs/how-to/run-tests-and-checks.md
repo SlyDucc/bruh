@@ -169,7 +169,7 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py 
 
 - **A slow test skips:** Pass `--runslow` to run the test.
 - **A JavaScript test skips:** Install Node and rerun the suite.
-- **Vale reports a warning:** Fix each warning in your files.
+- **Vale reports a warning:** Review the warning. Only errors fail the documentation check.
 - **The size checker flags a file:** Split the file or shorten the function.
 - **The `-n` flag stays unknown:** Install the dev extras to get `pytest-xdist`.
   A plain run with no `-n` flag needs no extra package.

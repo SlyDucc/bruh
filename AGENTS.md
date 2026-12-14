@@ -20,7 +20,7 @@ Read `README.md` and `docs/adr/` for the design.
 - Follow `docs/reference/ste-style-guide.md` and `docs/reference/okf-bundle-spec.md`.
 - Start new documents from `docs/templates/`, and record decisions as ADRs in `docs/adr/`.
 - Add a dated entry to `docs/log.md` for each documentation change.
-- Lint: `vale README.md AGENTS.md docs`. Fix every error and warning.
+- Lint: `vale README.md AGENTS.md CONTRIBUTING.md docs`. Fix errors and review warnings.
 - Tracked files cite ADRs, pull requests, and docs pages. Do not cite private notes, local machine details, or personal workflow.
 
 ## Code style
