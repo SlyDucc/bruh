@@ -1,11 +1,12 @@
-"""Shared runner for the ADR 0013 stage evolution experiment scripts.
+"""Shared runner for the ADR 0013 stage evolution experiments (ADR 0017).
 
-The six ``experiments/evolve/*.py`` scripts differ only in their
-evaluator, train/eval schedules, checkpoint key, and summary fields.
-This module owns the pieces they all share: the common CLI flags, the
-fresh/warm/mixed population init, and the generation loop with
-best-checkpoint retention, history rows, and the summary JSON writer.
-Each script plugs in its own train and eval callbacks; seeds, RNG draw
+Each ``experiments/evolve/*.py`` command is a small entry point that
+builds a frozen `StageSpec` and calls `run_stage`. The task evaluators,
+scoring, and summaries live in the ``scenarios/*_eval.py`` modules.
+This module owns the parts every stage shares: the common CLI flags,
+the output directory checks and run manifest, the fresh/warm/mixed
+population init, and the generation loop with best-checkpoint
+retention, history rows, and the summary JSON writer. Seeds, RNG draw
 order, and checkpoint rules stay exactly as each script had them.
 """
 
@@ -25,7 +26,6 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.io import N_ACTIONS
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import (
@@ -39,11 +39,8 @@ __all__ = [
     "StageResult",
     "StageSpec",
     "add_common_stage_args",
-    "arm_summary_fields",
-    "compile_stage_catalog",
     "initial_population",
     "load_init_genome",
-    "make_evolve_step",
     "resolve_out_dir",
     "run_stage",
     "run_stage_loop",
@@ -184,29 +181,6 @@ def _add_tail_args(
     parser.add_argument("--smoke", action="store_true", help=smoke_help)
 
 
-def arm_summary_fields(prefix: str, ev: dict, no_place: dict, ko: dict, flag_fields) -> dict:
-    """Return one checkpoint arm's fields under `prefix_`.
-
-    `flag_fields` pairs each suffix with its evaluator key, in order,
-    between the food/alive fields and the no-place/knockout ones. An
-    empty `prefix` yields plain `eval_*` keys for history rows.
-    """
-    lead = f"{prefix}_" if prefix else ""
-    fields = {f"{lead}eval_food_plastic": ev["food"], f"{lead}eval_alive_plastic": ev["alive_steps"]}
-    for suffix, key in flag_fields:
-        fields[f"{lead}eval_{suffix}"] = ev[key]
-    fields.update(
-        {
-            f"{lead}eval_food_no_place": no_place["food"],
-            f"{lead}eval_alive_no_place": no_place["alive_steps"],
-            f"{lead}eval_no_place_verified_frac": no_place["building_verified"],
-            f"{lead}eval_food_knockout": ko["food"],
-            f"{lead}eval_knockout_verified_frac": ko["building_verified"],
-        }
-    )
-    return fields
-
-
 def load_init_genome(path: Path | None, brain_cfg: dict) -> tuple[dict | None, dict]:
     """Load an optional `--init-genome` and merge its saved brain config."""
     if path is None:
@@ -239,7 +213,7 @@ def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_s
     return jax.tree.map(lambda w, f: jnp.concatenate([w, f], axis=0), warm, fresh)
 
 
-def make_evolve_step(elites: int, mut_std: float, mutate_fn):
+def _make_evolve_step(elites: int, mut_std: float, mutate_fn):
     """Return the jitted one-generation evolve step every stage script uses."""
 
     @jax.jit
@@ -311,7 +285,7 @@ def run_stage_loop(
     the generation's best genome; a strictly greater checkpoint key
     replaces the saved best, exactly as the stage scripts always have.
     """
-    evolve_step = make_evolve_step(args.elites, args.mut_std, mutate_fn)
+    evolve_step = _make_evolve_step(args.elites, args.mut_std, mutate_fn)
     history_path = _reserve_history(out_dir) if out_dir is not None else None
     best_key = None
     best_gen = None
@@ -346,11 +320,6 @@ def run_stage_loop(
     return StageResult(
         best_payload=best_payload, last_payload=last_payload, best_gen=best_gen, last_best_single=last_best_single
     )
-
-
-def compile_stage_catalog() -> Chemistry:
-    """Compile the canonical shipped matter catalog for stage evolution runs."""
-    return compile_catalog()
 
 
 def run_stage(spec: StageSpec, argv: list[str] | None = None) -> int:

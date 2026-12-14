@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import stage2_eval
 from evolutionary_neural_networks.scenarios.stage2_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.stage2_eval import evaluate_best as _evaluate_best
@@ -17,7 +18,6 @@ from evolutionary_neural_networks.scenarios.stage2_eval import train_step as _tr
 from evolutionary_neural_networks.scenarios.stage_runner import (
     StageSpec,
     add_common_stage_args,
-    compile_stage_catalog,
     run_stage,
 )
 
@@ -55,7 +55,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _setup(args: argparse.Namespace):
     """Build Stage 2 brain/evaluator/baselines and the starting population."""
-    return stage2_eval.setup(args, compile_stage_catalog())
+    return stage2_eval.setup(args, compile_catalog())
 
 
 def _format_row(row: dict) -> str:

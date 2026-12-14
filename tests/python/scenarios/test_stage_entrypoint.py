@@ -1,4 +1,4 @@
-"""Tests for the shared stage runner entry point, catalog lookup, and evolve specs."""
+"""Tests for the shared stage runner entry point and evolve specs."""
 
 from __future__ import annotations
 
@@ -13,12 +13,10 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import stage_runner
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     StageSpec,
-    compile_stage_catalog,
     resolve_out_dir,
     run_stage,
 )
@@ -95,13 +93,6 @@ def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, ca
     unused = tmp_path / "unused"
     assert run_stage(spec, ["--out-dir", str(unused), "--seed", "9", "--no-write"]) == 0
     assert not unused.exists()
-
-
-def test_compile_stage_catalog_matches_canonical_default() -> None:
-    stage_chem = compile_stage_catalog()
-    default_chem = compile_catalog()
-    assert stage_chem.names == default_chem.names
-    assert bool((stage_chem.color == default_chem.color).all())
 
 
 @pytest.mark.parametrize("name", STAGE_SCRIPTS)

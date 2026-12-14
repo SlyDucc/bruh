@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import comm_eval
 from evolutionary_neural_networks.scenarios.comm_eval import MAX_WORLDS
 from evolutionary_neural_networks.scenarios.comm_eval import build_summary as _build_summary
@@ -15,7 +16,6 @@ from evolutionary_neural_networks.scenarios.comm_eval import train_step as _trai
 from evolutionary_neural_networks.scenarios.stage_runner import (
     StageSpec,
     add_common_stage_args,
-    compile_stage_catalog,
     run_stage,
 )
 
@@ -56,7 +56,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _setup(args: argparse.Namespace):
     """Build Stage C1 brain/evaluator/schedules and the starting population."""
-    return comm_eval.setup(args, compile_stage_catalog())
+    return comm_eval.setup(args, compile_catalog())
 
 
 def _format_row(row: dict) -> str:
