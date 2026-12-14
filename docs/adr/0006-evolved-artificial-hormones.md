@@ -2,7 +2,7 @@
 type: ADR
 title: "0006: evolved unlabeled artificial hormones"
 description: "Records the design for non-hard-coded slow hormone channels in GrowingBrain that evolve both emission triggers and neural gain, bias, and plasticity receptors."
-status: draft
+status: accepted
 tags:
   - architecture
   - neuromodulation
@@ -37,7 +37,7 @@ stale_after: "2027-06-02"
 
 # ADR 0006: evolved unlabeled artificial hormones
 
-- **Status:** Draft. Implemented behind `GROW_HORMONES` (default `0`, off) for controlled ablation experiments.
+- **Status:** Accepted on 2026-12-14.
 - **Date:** 2026-12-02
 
 ## Context

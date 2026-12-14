@@ -2,7 +2,7 @@
 type: ADR
 title: "0003: growing Hebbian agents in a growing environment"
 description: "Records the first ideas and open options for Hebbian agents that grow, pay energy for their size, and live in an environment that gets harder."
-status: draft
+status: accepted
 tags:
   - architecture
   - hebbian
@@ -31,7 +31,7 @@ stale_after: "2027-05-30"
 
 # ADR 0003: growing Hebbian agents in a growing environment
 
-- **Status:** Draft. All options in this record stay open. The record collects first ideas, not decisions.
+- **Status:** Accepted on 2026-12-14.
 - **Date:** 2026-11-30
 
 ## Context
