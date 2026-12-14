@@ -1,0 +1,203 @@
+"""Repo-wide package and intra-package import-layer tests (ADR 0016)."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+PKG_DIR = ROOT / "src" / "evolutionary_neural_networks"
+ROOT_PKG = "evolutionary_neural_networks"
+
+# Allowed cross-package imports between top-level packages (ADR 0016).
+PACKAGE_ALLOWED_IMPORTS: dict[str, frozenset[str]] = {
+    "brains": frozenset(),
+    "matter": frozenset({"brains"}),
+    "scenarios": frozenset({"brains", "matter"}),
+    "viewer": frozenset({"brains", "matter", "scenarios"}),
+}
+
+# Only matter/world.py (layer 6) and matter/scripted/* (layer 7) may import brains.io.
+MATTER_ALLOWED_BRAINS_TARGETS = frozenset({f"{ROOT_PKG}.brains.io"})
+
+# Intra-package layer maps: a module may import its own layer or earlier layers only.
+BRAINS_LAYERS: dict[str, int] = {
+    f"{ROOT_PKG}.brains": 1,
+    f"{ROOT_PKG}.brains.io": 1,
+    f"{ROOT_PKG}.brains.plasticity": 1,
+    f"{ROOT_PKG}.brains.growing.config": 2,
+    f"{ROOT_PKG}.brains.growing.step": 3,
+    f"{ROOT_PKG}.brains.growing.synapses": 3,
+    f"{ROOT_PKG}.brains.growing.brain": 4,
+    f"{ROOT_PKG}.brains.growing": 5,
+    f"{ROOT_PKG}.brains.mutate": 6,
+    f"{ROOT_PKG}.brains.genome_io": 6,
+}
+
+SCENARIOS_LAYERS: dict[str, int] = {
+    f"{ROOT_PKG}.scenarios": 1,
+    f"{ROOT_PKG}.scenarios.evolve": 1,
+    f"{ROOT_PKG}.scenarios.grid_ops": 1,
+    f"{ROOT_PKG}.scenarios.stage_common": 1,
+    f"{ROOT_PKG}.scenarios.tasks.ecosystem": 1,
+    f"{ROOT_PKG}.scenarios.tasks.building": 2,
+    f"{ROOT_PKG}.scenarios.tasks.comm": 2,
+    f"{ROOT_PKG}.scenarios.tasks.scripted_tasks": 2,
+    f"{ROOT_PKG}.scenarios.tasks.stage2": 2,
+    f"{ROOT_PKG}.scenarios.tasks.stage3": 2,
+    f"{ROOT_PKG}.scenarios.tasks.step_up": 2,
+    f"{ROOT_PKG}.scenarios.tasks": 3,
+    f"{ROOT_PKG}.scenarios.sweep_params": 3,
+    f"{ROOT_PKG}.scenarios.stage_runner": 3,
+}
+
+VIEWER_LAYERS: dict[str, int] = {
+    f"{ROOT_PKG}.viewer": 1,
+    f"{ROOT_PKG}.viewer.device": 1,
+    f"{ROOT_PKG}.viewer.server": 1,
+    f"{ROOT_PKG}.viewer.sandbox": 1,
+    f"{ROOT_PKG}.viewer.sandbox.presets": 1,
+    f"{ROOT_PKG}.viewer.sandbox.publish": 1,
+    f"{ROOT_PKG}.viewer.sandbox.state": 2,
+    f"{ROOT_PKG}.viewer.sandbox.runner": 2,
+    f"{ROOT_PKG}.viewer.sandbox.controls": 3,
+    f"{ROOT_PKG}.viewer.matter_sim": 4,
+    f"{ROOT_PKG}.viewer.sandbox.sim": 4,
+    f"{ROOT_PKG}.viewer.matter": 5,
+}
+
+PACKAGE_LAYER_TABLES: dict[str, dict[str, int]] = {
+    "brains": BRAINS_LAYERS,
+    "scenarios": SCENARIOS_LAYERS,
+    "viewer": VIEWER_LAYERS,
+}
+
+
+def _dotted_name(path: Path) -> str:
+    """Return the dotted module name for one Python file under the package root."""
+    rel = path.relative_to(PKG_DIR)
+    parts = list(rel.with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ROOT_PKG + ("." + ".".join(parts) if parts else "")
+
+
+def _top_package(dotted: str) -> str | None:
+    """Return the top-level subpackage name, or None for the root package."""
+    if not dotted.startswith(ROOT_PKG + "."):
+        return None
+    return dotted.split(".")[1]
+
+
+def _imports_of(path: Path) -> list[str]:
+    """Return absolute imported module names for one Python file under `PKG_DIR`."""
+    rel = path.relative_to(PKG_DIR)
+    pkg_parts = [ROOT_PKG] + ([] if str(rel.parent) == "." else list(rel.parent.parts))
+    found: list[str] = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = pkg_parts[: len(pkg_parts) - (node.level - 1)]
+                if node.module:
+                    found.append(".".join(base + node.module.split(".")))
+                else:
+                    found.extend(".".join(base + [alias.name]) for alias in node.names)
+            elif node.module:
+                found.append(node.module)
+    return found
+
+
+def _resolve_internal(target: str, known: set[str]) -> str | None:
+    """Resolve an import target to the longest matching internal module name."""
+    matches = [name for name in known if target == name or target.startswith(name + ".")]
+    return max(matches, key=len) if matches else None
+
+
+def _ancestors(name: str) -> set[str]:
+    """Return all strict dotted ancestor package names of `name`."""
+    parts = name.split(".")
+    return {".".join(parts[:i]) for i in range(1, len(parts))}
+
+
+def test_top_level_packages_match_declared_table() -> None:
+    """Every top-level subpackage under `evolutionary_neural_networks/` is in the layer table."""
+    actual = {p.name for p in PKG_DIR.iterdir() if p.is_dir() and (p / "__init__.py").is_file()}
+    assert actual == set(PACKAGE_ALLOWED_IMPORTS)
+
+
+def test_cross_package_dependency_direction() -> None:
+    """Cross-package imports obey ADR 0016 direction and matter imports only `brains.io`."""
+    modules = sorted(PKG_DIR.rglob("*.py"))
+    known = {_dotted_name(p) for p in modules}
+    for path in modules:
+        src_mod = _dotted_name(path)
+        src_pkg = _top_package(src_mod)
+        if src_pkg is None:
+            continue
+        allowed = PACKAGE_ALLOWED_IMPORTS[src_pkg]
+        for raw in _imports_of(path):
+            dst_mod = _resolve_internal(raw, known)
+            if dst_mod is None or dst_mod == ROOT_PKG:
+                continue
+            dst_pkg = _top_package(dst_mod)
+            if dst_pkg is None or dst_pkg == src_pkg:
+                continue
+            assert dst_pkg in allowed, f"{src_mod} imports forbidden package {dst_pkg} via {dst_mod}"
+            if src_pkg == "matter" and dst_pkg == "brains":
+                assert dst_mod in MATTER_ALLOWED_BRAINS_TARGETS, (
+                    f"{src_mod} imports {dst_mod}; matter may import only {sorted(MATTER_ALLOWED_BRAINS_TARGETS)}"
+                )
+
+
+def test_intra_package_layers_for_brains_scenarios_and_viewer() -> None:
+    """Every module in `brains`, `scenarios`, and `viewer` is mapped and imports no later layer."""
+    for pkg, table in PACKAGE_LAYER_TABLES.items():
+        pkg_root = PKG_DIR / pkg
+        modules = sorted(pkg_root.rglob("*.py"))
+        known = {_dotted_name(p) for p in modules}
+        assert known == set(table), f"{pkg} layer table drift: missing={known - set(table)}, extra={set(table) - known}"
+        for path in modules:
+            src_mod = _dotted_name(path)
+            own_layer = table[src_mod]
+            for raw in _imports_of(path):
+                dst_mod = _resolve_internal(raw, known)
+                if dst_mod is None:
+                    continue
+                dst_layer = table[dst_mod]
+                assert dst_layer <= own_layer, f"{src_mod} (layer {own_layer}) imports {dst_mod} (layer {dst_layer})"
+
+
+def test_no_import_cycle_across_entire_package() -> None:
+    """The full package import graph (including package `__init__` edges) has no cycle."""
+    modules = sorted(PKG_DIR.rglob("*.py"))
+    known = {_dotted_name(p) for p in modules}
+    graph: dict[str, set[str]] = {name: set() for name in known}
+    for path in modules:
+        src = _dotted_name(path)
+        src_anc = _ancestors(src) | {src}
+        for raw in _imports_of(path):
+            dst = _resolve_internal(raw, known)
+            if dst is None or dst == src:
+                continue
+            graph[src].add(dst)
+            for anc in _ancestors(dst):
+                if anc in known and anc not in src_anc:
+                    graph[src].add(anc)
+
+    state: dict[str, int] = {}
+
+    def visit(node: str, trail: list[str]) -> None:
+        state[node] = 1
+        for nxt in sorted(graph[node]):
+            if state.get(nxt) == 1:
+                cycle = trail[trail.index(nxt) :] + [nxt]
+                raise AssertionError("import cycle detected: " + " -> ".join(cycle))
+            if nxt not in state:
+                visit(nxt, trail + [nxt])
+        state[node] = 2
+
+    for node in sorted(graph):
+        if node not in state:
+            visit(node, [node])

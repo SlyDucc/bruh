@@ -111,13 +111,6 @@ jobs:
         run: |
           uv venv .venv --python 3.12
           uv pip install --python .venv/bin/python -e ".[dev]"
-      - name: Cache JAX test compilation artifacts
-        uses: actions/cache@v4
-        with:
-          path: .cache/jax-tests
-          key: jax-tests-${{ runner.os }}-py312-${{ hashFiles('pyproject.toml', 'src/**/*.py', 'src/**/*.toml') }}
-          restore-keys: |
-            jax-tests-${{ runner.os }}-py312-
       - name: Run CPU test suite
         run: .venv/bin/python -m pytest -n 2 --dist loadgroup
       - name: Upload test duration reports

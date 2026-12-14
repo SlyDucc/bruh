@@ -9,19 +9,13 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, compute_grounded
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.viewer.sandbox.state import MAX_STEPS_PER_TICK, _pass_names
+from evolutionary_neural_networks.viewer.sandbox.state import MAX_STEPS_PER_TICK, _check_int, _pass_names
 
 MAX_PHYSICS_TICKS = 16
 MAX_TICKS_PER_COMMAND = 64
 MAX_SEED = 2**32 - 1
 MIN_MAX_TPS = 0.5
 MAX_MAX_TPS = 30.0
-
-
-def _check_int(value, lo: int, hi: int, name: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
-        raise ValueError(f"{name} must be an integer from {lo} to {hi}")
-    return int(value)
 
 
 def _check_tps(value) -> float:
