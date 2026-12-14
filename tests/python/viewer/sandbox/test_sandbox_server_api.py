@@ -22,17 +22,8 @@ from test_sandbox_server import (
 
 
 def _sim_cells(sim):
-    """Return the sim's current Cells via any known attribute path, else None."""
-    for name in ("_cells", "cells"):
-        cells = getattr(sim, name, None)
-        if cells is not None and hasattr(cells, "material"):
-            return cells
-    for name in ("_state", "state", "_scene", "scene", "_world_state"):
-        holder = getattr(sim, name, None)
-        cells = getattr(holder, "cells", None) if holder is not None else None
-        if cells is not None and hasattr(cells, "material"):
-            return cells
-    return None
+    """Read the current cells from the shared state owner."""
+    return sim._state._cells
 
 
 def _bits(arr) -> np.ndarray:
