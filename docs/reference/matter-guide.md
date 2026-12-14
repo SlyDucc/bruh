@@ -258,7 +258,7 @@ Fire cycles burn fuels into `ash` and `smoke`. `plant`, `fruit`, `seed`, and `wo
 
 Unsupported `brick` breaks back to `clay`. Unsupported `glass` breaks back to `sand`. Unsupported `wood` breaks back to `ash`. Unsupported fall solids such as `rock` and `ice` drop intact instead.
 
-Life cycles run through emit rules and aging. `soil` emits `seed` upward near `water` between 10 and 35 degrees. `seed` emits `plant` into self near `water` between 5 and 40 degrees. `mud` emits `plant` upward between 10 and 35 degrees. `plant` emits `seed` to a random face neighbor in that range. `plant` ages into `fruit`, `fruit` ages into `rot`, and `rot` ages into `soil`.
+A `seed` can become a `plant` near `water` between 5 and 40 degrees. A `plant` can release a `seed` into an empty cell across a random face between 10 and 35 degrees. `plant` ages into `fruit`, `fruit` ages into `rot`, and `rot` ages into `soil`.
 
 Agents eat `seed`, `plant`, and `fruit` for catalog energy. Burning interrupts the life cycle at any stage.
 

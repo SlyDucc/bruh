@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 216 files in 35 folders.
+This file lists 221 files in 35 folders.
 
 ## Summary
 
@@ -30,15 +30,15 @@ This file lists 216 files in 35 folders.
 | `src/evolutionary_neural_networks/brains` | 5 |
 | `src/evolutionary_neural_networks/brains/growing` | 5 |
 | `src/evolutionary_neural_networks/matter` | 7 |
-| `src/evolutionary_neural_networks/matter/agents` | 4 |
+| `src/evolutionary_neural_networks/matter/agents` | 5 |
 | `src/evolutionary_neural_networks/matter/passes` | 9 |
 | `src/evolutionary_neural_networks/matter/sandbox` | 5 |
 | `src/evolutionary_neural_networks/matter/schema` | 4 |
 | `src/evolutionary_neural_networks/matter/scripted` | 5 |
-| `src/evolutionary_neural_networks/scenarios` | 12 |
+| `src/evolutionary_neural_networks/scenarios` | 14 |
 | `src/evolutionary_neural_networks/scenarios/tasks` | 8 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
-| `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
+| `src/evolutionary_neural_networks/viewer/sandbox` | 9 |
 | `src/evolutionary_neural_networks/web/matter` | 5 |
 | `src/evolutionary_neural_networks/web/matter/sandbox` | 8 |
 | `src/evolutionary_neural_networks/web/matter/view3d` | 6 |
@@ -139,7 +139,7 @@ This file lists 216 files in 35 folders.
 | `health.py` | Pure health metrics and cycle detectors for the material world (ADR 0012, section 11). |
 | `render.py` | Viewer payload encoding for the material world (ADR 0012, layer 7). |
 | `step.py` | Physics step: run the configured passes in order (ADR 0012, sections 3 and 9). |
-| `world.py` | Agent step and rollout for the material world (ADR 0012, slice 7). |
+| `world.py` | Resolve brain actions, physics, body effects and batched rollouts for the material world. |
 
 ## `src/evolutionary_neural_networks/matter/agents`
 
@@ -149,6 +149,7 @@ This file lists 216 files in 35 folders.
 | `actions.py` | Conflict-free body actions from 13 logits (ADR 0012, slice 7); layer 5, never names a material. |
 | `bodies.py` | Rigid bodies that live in the material world (ADR 0012, slice 7). |
 | `senses.py` | Compact facing patch encoder for bodies (ADR 0012, slice 7). |
+| `signals.py` | Apply passive sounds and active vocal signals during agent actions. |
 
 ## `src/evolutionary_neural_networks/matter/passes`
 
@@ -203,11 +204,13 @@ This file lists 216 files in 35 folders.
 | `evolve.py` | One evolution step over a batched genome pytree. |
 | `foraging_eval.py` | Evaluate Stage 1 foraging runs with matched plastic and knockout conditions. |
 | `grid_ops.py` | Shared square-grid rotation, validation, and cell-building helpers for rotated scenario tasks. |
+| `result_writer.py` | Persist one stage run and record its original command and environment. |
 | `run_manifest.py` | Capture provenance and effective configuration for stage runs. |
 | `stage2_eval.py` | Evaluate Stage 2 forage-under-change runs with matched plastic and knockout conditions. |
 | `stage3_eval.py` | Evaluate Stage 3 tool/terrain-use runs with matched plastic and knockout conditions. |
+| `stage_cli.py` | Build stage command lines and translate validated arguments into run options. |
 | `stage_common.py` | Shared helpers for the ADR 0013 evolution stages. |
-| `stage_runner.py` | Shared runner for the ADR 0013 stage evolution experiments (ADR 0017). |
+| `stage_runner.py` | Run the common evolution lifecycle and keep each strict checkpoint improvement. |
 | `sweep_params.py` | Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012). |
 
 ## `src/evolutionary_neural_networks/scenarios/tasks`
@@ -239,10 +242,12 @@ This file lists 216 files in 35 folders.
 | :--- | :--- |
 | `__init__.py` | Live material sandbox simulation modules for the viewer. |
 | `controls.py` | Applies viewer control commands to the sandbox simulation. |
+| `owner.py` | Own sandbox runtime state and commit validated scene, slot and pass changes. |
 | `presets.py` | Sandbox preset scenes, starter cycles, and the scripted agent registry. |
 | `publish.py` | Publishes sandbox snapshots and runs the simulation thread loop. |
 | `runner.py` | Runs sandbox physics ticks and agent steps for the simulation. |
-| `sim.py` | Runs a material sandbox world for the viewer. |
+| `settings.py` | Define fixed sandbox simulation options. |
+| `sim.py` | Expose the sandbox viewer interface through collaborators sharing one state. |
 | `state.py` | Holds sandbox status, info, reads, compile telemetry, and warmup for the simulation. |
 
 ## `src/evolutionary_neural_networks/web/matter`

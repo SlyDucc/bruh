@@ -1,6 +1,6 @@
 # Disclaimer
 
-lowkey i just made this for fun with a bunch of agents, expect shitty broken code
+lowkey i made this for fun with a bunch of agents, expect shitty broken code
 
 # Overview
 

@@ -38,8 +38,6 @@ DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_
 PARAM_FIELDS = (
     "heat_speedup",
     "evap_rate",
-    "soil_emit_rate",
-    "mud_emit_rate",
     "plant_emit_rate",
     "plant_max_age",
     "flammability_scale",
@@ -94,8 +92,6 @@ def sample_params(rng: np.random.Generator) -> SweepParams:
     return SweepParams(
         heat_speedup=log_uniform(1e5, 1e6),
         evap_rate=log_uniform(0.01, 0.2),
-        soil_emit_rate=log_uniform(0.01, 0.25),
-        mud_emit_rate=log_uniform(0.01, 0.25),
         plant_emit_rate=log_uniform(0.2, 2.5),
         plant_max_age=int(rng.integers(40, 161)),
         flammability_scale=log_uniform(0.5, 3.0),
@@ -271,8 +267,8 @@ def _print_top5(result: dict) -> None:
             f"recovery={entry['mean_recovery_ratio']:.3f} activity={entry['median_activity']:.4f}"
         )
         print(
-            f"  heat={p['heat_speedup']:.3g} evap={p['evap_rate']:.3g} soil={p['soil_emit_rate']:.3g} "
-            f"mud={p['mud_emit_rate']:.3g} plant_emit={p['plant_emit_rate']:.3g} max_age={p['plant_max_age']} "
+            f"  heat={p['heat_speedup']:.3g} evap={p['evap_rate']:.3g} "
+            f"plant_emit={p['plant_emit_rate']:.3g} max_age={p['plant_max_age']} "
             f"flamm={p['flammability_scale']:.2f} burnheat={p['burn_heat_scale']:.2f}"
         )
 

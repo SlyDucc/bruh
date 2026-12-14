@@ -328,3 +328,5 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Proposed [ADR 0018](adr/0018-domain-boundaries-and-value-types.md): a frozen brain configuration, file I/O at the edges, one sandbox state owner, and agent action events for Stage 3.
 - Revised [ADR 0018](adr/0018-domain-boundaries-and-value-types.md) after review: legacy key order, the cache key for other brains, separate checkpoint and summary writes, and qualified Stage 3 action events.
 - Marked [ADR 0017](adr/0017-shared-stage-runner.md) as accepted and recorded the completion of the shared runner migration.
+- Updated the [physics explanation](explanation/material-world-physics.md), [matter guide](reference/matter-guide.md), and [catalog](reference/matter-materials.md). Only plants release seeds. Only seeds grow into plants. Updated the [package map](reference/package-map.md).
+- Removed one extra word in the [README](../README.md) disclaimer.
