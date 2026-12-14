@@ -23,7 +23,7 @@ def _spawn_random(sim) -> None:
 
 def _count_physics_calls(sim, calls: list) -> None:
     """Wrap the physics getter so each call of the returned physics fn appends to `calls`."""
-    real_getter = sim._get_physics_fn
+    real_getter = sim._state.runner._get_physics_fn
 
     def wrapped(shape):
         fn = real_getter(shape)
@@ -34,12 +34,12 @@ def _count_physics_calls(sim, calls: list) -> None:
 
         return run
 
-    sim._get_physics_fn = wrapped
+    sim._state.runner._get_physics_fn = wrapped
 
 
 def _restore_defaults(sim, getter) -> None:
     """Undo the getter hook and the speed settings: the canonical sim is shared by the whole session."""
-    sim._get_physics_fn = getter
+    sim._state.runner._get_physics_fn = getter
     sim.control(
         {
             "action": "set",
@@ -55,7 +55,7 @@ def test_one_physics_call_per_step(canonical_sandbox_sim, agents: int) -> None:
     """A step runs all of its physics ticks in one compiled call, with or without living agents."""
     sim = canonical_sandbox_sim
     sim.reset_state(42)
-    getter = sim._get_physics_fn
+    getter = sim._state.runner._get_physics_fn
     calls: list = []
     try:
         for _ in range(agents):
@@ -74,17 +74,17 @@ def test_frame_of_several_steps_publishes_one_snapshot(canonical_sandbox_sim) ->
     """A frame of 4 steps encodes one snapshot (the last step) but keeps one history row per step."""
     sim = canonical_sandbox_sim
     sim.reset_state(42)
-    getter = sim._get_physics_fn
+    getter = sim._state.runner._get_physics_fn
     try:
         _spawn_random(sim)
         sim.step_once()
-        version_before = sim._version
+        version_before = sim._state._version
         step_before = sim.status()["step"]
-        rows_before = [row["step"] for row in sim._history]
-        sim._step_iteration(sim._control_gen, 0, 4)
-        assert sim._version == version_before + 1, "a 4-step frame must publish exactly one snapshot"
-        assert json.loads(sim._snapshot_json)["step"] == step_before + 4
-        new_rows = [row["step"] for row in sim._history if row["step"] not in rows_before]
+        rows_before = [row["step"] for row in sim._state._history]
+        sim._state.publisher._step_iteration(sim._state._control_gen, 0, 4)
+        assert sim._state._version == version_before + 1, "a 4-step frame must publish exactly one snapshot"
+        assert json.loads(sim._state._snapshot_json)["step"] == step_before + 4
+        new_rows = [row["step"] for row in sim._state._history if row["step"] not in rows_before]
         assert new_rows == [step_before + 1, step_before + 2, step_before + 3, step_before + 4]
     finally:
         _restore_defaults(sim, getter)
@@ -93,7 +93,7 @@ def test_frame_of_several_steps_publishes_one_snapshot(canonical_sandbox_sim) ->
 def test_speed_cap_is_60_and_default_is_30(canonical_sandbox_sim) -> None:
     """Both viewers accept up to 60 frames a second and default to 30."""
     sim = canonical_sandbox_sim
-    getter = sim._get_physics_fn
+    getter = sim._state.runner._get_physics_fn
     assert controls_module.MAX_MAX_TPS == 60.0 and matter_sim_module.MAX_MAX_TPS == 60.0
     assert sandbox_sim_module.DEFAULT_MAX_TPS == 30.0 and matter_sim_module.DEFAULT_MAX_TPS == 30.0
     try:

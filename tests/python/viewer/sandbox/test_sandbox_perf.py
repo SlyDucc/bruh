@@ -155,13 +155,13 @@ def test_zero_agent_fast_path_matches_full_path_bit_for_bit(sim_zero, canonical_
     )
     assert [bool(v) for v in status.get("pass_enabled", [])] == [True] * len(DEFAULT_PASS_RATES)
     _assert_status_contract(status)
-    bodies_before = sim._bodies
+    bodies_before = sim._state._bodies
     expected_cells, expected_key, expected_tick = _manual_reference(sim, steps=1, canonical_run_tick=canonical_run_tick)
     before = _warm_and_count(sim, warm_steps=0)
     sim.step_once()
-    _assert_cells_equal(expected_cells, sim._cells)
-    _assert_bodies_equal(bodies_before, sim._bodies)
-    np.testing.assert_array_equal(np.asarray(expected_key), np.asarray(sim._rng_key))
+    _assert_cells_equal(expected_cells, sim._state._cells)
+    _assert_bodies_equal(bodies_before, sim._state._bodies)
+    np.testing.assert_array_equal(np.asarray(expected_key), np.asarray(sim._state._rng_key))
     assert sim.status()["tick"] == expected_tick
     assert _compile_count(sim) - before >= 0  # field exists; delta pinned by recompile tests
 
@@ -177,15 +177,15 @@ def test_single_tick_loop_matches_run_ticks_bit_for_bit(sim8, canonical_run_tick
     _reset(sim8)
     sim8.control({"action": "set", "physics_ticks": 2})
     sim8.step_once()  # warm-up compiles; parity is measured from this state
-    bodies_before = sim8._bodies
+    bodies_before = sim8._state._bodies
     expected_cells, expected_key, expected_tick = _manual_reference(
         sim8, steps=1, canonical_run_tick=canonical_run_tick
     )
     before = _compile_count(sim8)
     sim8.step_once()
-    _assert_cells_equal(expected_cells, sim8._cells)
-    _assert_bodies_equal(bodies_before, sim8._bodies)
-    np.testing.assert_array_equal(np.asarray(expected_key), np.asarray(sim8._rng_key))
+    _assert_cells_equal(expected_cells, sim8._state._cells)
+    _assert_bodies_equal(bodies_before, sim8._state._bodies)
+    np.testing.assert_array_equal(np.asarray(expected_key), np.asarray(sim8._state._rng_key))
     status = sim8.status()
     assert status["tick"] == expected_tick and status["physics_ticks"] == 2
     assert _compile_count(sim8) == before, "single-tick loop must not recompile across steps"

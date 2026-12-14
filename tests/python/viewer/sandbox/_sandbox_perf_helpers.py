@@ -186,7 +186,7 @@ def _manual_reference(sim, steps: int, canonical_run_tick):
     assert tuple(int(r) for r in status["pass_rates"]) == tuple(DEFAULT_PASS_RATES), (
         "canonical reference needs DEFAULT_PASS_RATES"
     )
-    cells, key, tick = sim._cells, sim._rng_key, int(status["tick"])
+    cells, key, tick = sim._state._cells, sim._state._rng_key, int(status["tick"])
     n_ticks = int(status["physics_ticks"])
     for _ in range(steps):
         key, _, phys_key = jax.random.split(key, 3)
