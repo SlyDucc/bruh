@@ -32,5 +32,5 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 | `0014` | One job for each module and function | Accepted | [One job for each module and function](0014-one-job-module-and-function-limits.md) |
 | `0015` | Retire the legacy 2D JaxLife stack | Accepted | [Retire the legacy 2D JaxLife stack](0015-retire-legacy-2d-jaxlife-stack.md) |
 | `0016` | Package import layers and acyclic dependency direction | Accepted | [Package import layers and acyclic dependency direction](0016-package-import-layers.md) |
-| `0017` | One runner for evolution stages | Proposed | [Shared stage runner](0017-shared-stage-runner.md) |
+| `0017` | One runner for evolution stages | Accepted | [Shared stage runner](0017-shared-stage-runner.md) |
 | `0018` | Typed brain configuration, edge I/O, one sandbox owner, and agent action events | Proposed | [Domain boundaries and value types](0018-domain-boundaries-and-value-types.md) |

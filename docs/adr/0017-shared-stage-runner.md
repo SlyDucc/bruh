@@ -1,8 +1,8 @@
 ---
 type: ADR
 title: "0017: one runner for evolution stages"
-description: "Proposes a shared run lifecycle with explicit task functions for training, evaluation, and checkpoint selection."
-status: proposed
+description: "Describes a shared run lifecycle with explicit task functions for training, evaluation, and checkpoint selection."
+status: accepted
 tags:
   - architecture
   - evolution
@@ -21,14 +21,15 @@ stale_after: "2027-06-14"
 
 # ADR 0017: one runner for evolution stages
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Implementation:** Complete. All six commands in `experiments/evolve/` pass a `StageSpec` to `run_stage`.
 - **Date:** 2026-12-14
 
 ## Context
 
-Six scripts call `run_stage_loop` and repeat most of the work around it.
+Before the migration, six scripts called `run_stage_loop` and repeated most of the work around it.
 The [architecture review](../audit/2026-12-14-architecture-review.md) found that five entry points run the same code.
-The scripts also construct configurations and choose output directories in different ways.
+The scripts also constructed configurations and chose output directories in different ways.
 These differences can increase cache size and mix results from separate runs.
 
 The [stage curriculum](0013-matter-evolution-curriculum.md) needs different tasks, evaluation conditions, and pass criteria.
