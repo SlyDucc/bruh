@@ -187,13 +187,14 @@ options:
 Command: `.venv/bin/python scripts/gen_project_reference.py --help`.
 
 ```text
-usage: gen_project_reference.py [-h] [--check]
+usage: gen_project_reference.py [-h] [--check] [--package-map]
 
-Generate the CLI reference and the package map.
+Generate the CLI reference, or print the package map.
 
 options:
-  -h, --help  show this help message and exit
-  --check     exit 1 when a committed file differs from a fresh render
+  -h, --help     show this help message and exit
+  --check        exit 1 when a committed file differs from a fresh render
+  --package-map  print the package map to stdout and exit
 ```
 
 ### `scripts/profile_tests.py`

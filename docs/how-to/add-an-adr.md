@@ -23,6 +23,6 @@ Create an Architecture Decision Record (`ADR`) when a design choice crosses modu
 2. Name the file `NNNN-short-title.md` with the next four-digit number.
 3. Fill in the `OKF` YAML frontmatter with `type: ADR`, `status: proposed`, and a sentence-case `title`.
 4. Write `Context`, `Decision`, `Alternatives considered`, and `Consequences` in active STE prose.
-5. Add a row to the [ADR index](../adr/index.md) and a note to [Knowledge bundle log](../log.md).
+5. Add a row to the [ADR index](../adr/index.md).
 6. Run `vale` to check `STE` and Google style rules on the new file.
 7. Update `status` to `accepted` in YAML frontmatter and body metadata after review.

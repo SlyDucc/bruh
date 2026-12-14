@@ -14,4 +14,4 @@ Copy a template into the matching quadrant folder, then replace the placeholder 
 | Explanation | `docs/explanation/` | [Explanation template](explanation-template.md) |
 
 After you copy a template, set `type`, `title`, `description`, and `tags` in the frontmatter.
-Add a row to the folder `index.md`, and add a dated entry to the [Knowledge bundle log](../log.md).
+Add a row to the folder `index.md`.

@@ -1,6 +1,9 @@
 # Knowledge bundle log
 
-This file records chronological updates to the `docs/` Open Knowledge Format (`OKF` v0.2) bundle.
+This file records milestones for the `docs/` Open Knowledge Format (`OKF` v0.2) bundle.
+Git history and merged pull requests record each change.
+Do not add an entry for each pull request ([ADR 0021](adr/0021-rules-with-sources-and-reasons.md), section 9).
+Entries before 2026-12-15 record changes one at a time.
 
 ## 2026-11-30
 
@@ -319,19 +322,19 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Marked the run manifest as done in PR #162 in the next-steps report.
 - Updated `docs/reference/package-map.md` for the run directory and sandbox control tests.
 - Updated `docs/reference/package-map.md` for the shared stage entry point tests.
-- Shared the dam and step-up evaluators for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
-- Moved the Stage 1 foraging evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
-- Moved the Stage 2 evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
-- Moved the Stage 3 evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
-- Moved the communication evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
-- Removed obsolete shared stage runner helpers for [ADR 0017](adr/0017-shared-stage-runner.md) step 5 and updated the [package map](reference/package-map.md).
+- Shared the dam and step-up evaluators for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the package map.
+- Moved the Stage 1 foraging evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the package map.
+- Moved the Stage 2 evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the package map.
+- Moved the Stage 3 evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the package map.
+- Moved the communication evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the package map.
+- Removed obsolete shared stage runner helpers for [ADR 0017](adr/0017-shared-stage-runner.md) step 5 and updated the package map.
 - Proposed [ADR 0018](adr/0018-domain-boundaries-and-value-types.md): a frozen brain configuration, file I/O at the edges, one sandbox state owner, and agent action events for Stage 3.
 - Revised [ADR 0018](adr/0018-domain-boundaries-and-value-types.md) after review: legacy key order, the cache key for other brains, separate checkpoint and summary writes, and qualified Stage 3 action events.
 - Marked [ADR 0017](adr/0017-shared-stage-runner.md) as accepted and recorded the completion of the shared runner migration.
-- Updated the [physics explanation](explanation/material-world-physics.md), [matter guide](reference/matter-guide.md), and [catalog](reference/matter-materials.md). Only plants release seeds. Only seeds grow into plants. Updated the [package map](reference/package-map.md).
+- Updated the [physics explanation](explanation/material-world-physics.md), [matter guide](reference/matter-guide.md), and [catalog](reference/matter-materials.md). Only plants release seeds. Only seeds grow into plants. Updated the package map.
 - Removed one extra word in the [README](../README.md) disclaimer.
 - Proposed [ADR 0019](adr/0019-physics-work-scheduling.md) for physics work in active regions and [ADR 0020](adr/0020-fluid-flow.md) for pressure and motion in liquids and gases. Added both to the [ADR index](adr/index.md).
 - Accepted [ADR 0021](adr/0021-rules-with-sources-and-reasons.md): the code is the reference, and each hard rule has a source, a reason, and a review condition. Added rules about rules to `AGENTS.md` and a review section to `CONTRIBUTING.md`. Linked [ADR 0014](adr/0014-one-job-module-and-function-limits.md) to its review.
 - Marked [ADR 0018](adr/0018-domain-boundaries-and-value-types.md) as accepted. Its four implementation changes merged.
 - Corrected the pass rate default in the [matter guide](reference/matter-guide.md): world steps use the schedule by default.
-- Added the reference test harness for [ADR 0019](adr/0019-physics-work-scheduling.md) and updated the [package map](reference/package-map.md).
+- Added the reference test harness for [ADR 0019](adr/0019-physics-work-scheduling.md) and updated the package map.
