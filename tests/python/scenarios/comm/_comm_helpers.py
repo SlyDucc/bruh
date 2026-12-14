@@ -92,10 +92,10 @@ def _fresh_genome(brain_cfg: dict, seed: int):
     Cached per (config, seed): the build is deterministic and callers
     never mutate the genome arrays in place.
     """
-    key = (repr(sorted(brain_cfg.items())), seed)
+    key = (brain_cfg, seed)
     if key not in _GENOMES:
         brain = GrowingBrain(brain_cfg)
-        obs = _matter_obs(int(brain_cfg["BRAIN_SCALAR_INPUTS"]), seed=21)
+        obs = _matter_obs(brain_cfg.scalar_inputs, seed=21)
         genome = brain.init(jax.random.PRNGKey(seed), brain.initialize_carry(jax.random.PRNGKey(seed), None), obs)
         _GENOMES[key] = (brain, genome)
     return _GENOMES[key]

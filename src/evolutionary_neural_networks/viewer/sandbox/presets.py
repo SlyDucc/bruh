@@ -365,7 +365,7 @@ def make_sandbox_agent(
     if kind == "genome":
         if loaded_genome is None:
             raise ValueError("genome agent requires a loaded genome (loaded_genome=None)")
-        config = dict(loaded_brain_cfg) if loaded_brain_cfg else matter_brain_config()
+        config = loaded_brain_cfg or matter_brain_config()
         return GrowingBrain(config), loaded_genome
     factory = _AGENT_FACTORIES.get(kind)
     if factory is None:

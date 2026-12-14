@@ -20,7 +20,7 @@ from evolutionary_neural_networks.brains.mutate import crossover_growing, mutate
 
 
 def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
-    cfg = matter_brain_config()
+    cfg = matter_brain_config().to_dict()
     assert cfg["BRAIN_IO"] == "matter"
     assert cfg["BRAIN_N_OUTPUTS"] == 13
     assert cfg["BRAIN_SPATIAL_CELLS"] == 54
@@ -35,8 +35,8 @@ def test_matter_brain_config_defaults_have_no_jaxlife_keys() -> None:
     assert cfg["GROW_RETINA"] is True
     for jaxlife_key in ("TERRAIN_VIEW_RANGE", "MESSAGE_SIZE", "LIFE_COST", "CELL_SIZE"):
         assert jaxlife_key not in cfg
-    assert matter_brain_config(GROW_HIDDEN_MAX=8)["GROW_HIDDEN_MAX"] == 8
-    brain = GrowingBrain(cfg)
+    assert matter_brain_config(GROW_HIDDEN_MAX=8).hidden_max == 8
+    brain = GrowingBrain(matter_brain_config())
     assert brain.matter
     assert brain.n_in == 54 * 2 + 16
     assert brain.n_out == 13

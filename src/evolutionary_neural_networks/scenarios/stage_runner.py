@@ -25,7 +25,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
-from evolutionary_neural_networks.brains.io import N_ACTIONS
+from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import (
@@ -181,12 +181,12 @@ def _add_tail_args(
     parser.add_argument("--smoke", action="store_true", help=smoke_help)
 
 
-def load_init_genome(path: Path | None, brain_cfg: dict) -> tuple[dict | None, dict]:
+def load_init_genome(path: Path | None, brain_cfg: BrainConfig) -> tuple[dict | None, BrainConfig]:
     """Load an optional `--init-genome` and merge its saved brain config."""
     if path is None:
         return None, brain_cfg
-    genome, loaded_cfg, _meta = load_genome(path)
-    return genome, {**brain_cfg, **(loaded_cfg or {})}
+    genome, loaded_cfg, _meta = load_genome(path, defaults=brain_cfg)
+    return genome, loaded_cfg
 
 
 def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_std: float, mix_fresh_frac: float = 0.0):
@@ -254,7 +254,7 @@ def dead_outputs(genome, n_out: int) -> int:
     return int(np.sum(np.asarray(genome["node_mask"])[-n_out:] <= 0.5))
 
 
-def _save_checkpoint(out_dir: Path | None, best_single, brain_cfg: dict, meta: dict, n_out: int) -> None:
+def _save_checkpoint(out_dir: Path | None, best_single, brain_cfg: BrainConfig, meta: dict, n_out: int) -> None:
     dead = dead_outputs(best_single, n_out)
     if dead:
         raise RuntimeError(f"best checkpoint has {dead} of {n_out} output neurons masked off; refusing to save it")
@@ -265,7 +265,7 @@ def _save_checkpoint(out_dir: Path | None, best_single, brain_cfg: dict, meta: d
 def run_stage_loop(
     *,
     args: argparse.Namespace,
-    brain_cfg: dict,
+    brain_cfg: BrainConfig,
     mutate_fn,
     genomes,
     out_dir: Path | None,

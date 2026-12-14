@@ -18,7 +18,7 @@ from evolutionary_neural_networks.brains.growing.config import (
     _valid_pair_mask,
     enforce_masks,
 )
-from evolutionary_neural_networks.brains.io import N_ACTIONS
+from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.brains.plasticity import OJA_START, W_MAX
 
 
@@ -274,13 +274,13 @@ def crossover_growing(
     return jax.tree.map(lambda c, a: jnp.where(use_child, c, a), child, p1_clean)
 
 
-def growing_mutator(config: dict):
+def growing_mutator(config: BrainConfig):
     """Returns a `(rng, params, std) -> params` mutation hook for matter `GrowingBrain` genomes."""
-    p_add_c = float(config.get("GROW_MUT_ADD_CONN", 0.25))
-    p_del_c = float(config.get("GROW_MUT_DEL_CONN", 0.15))
-    p_add_n = float(config.get("GROW_MUT_ADD_NEURON", 0.08))
-    p_del_n = float(config.get("GROW_MUT_DEL_NEURON", 0.04))
-    n_out = int(config["BRAIN_N_OUTPUTS"])
+    p_add_c = config.mut_add_conn
+    p_del_c = config.mut_del_conn
+    p_add_n = config.mut_add_neuron
+    p_del_n = config.mut_del_neuron
+    n_out = config.n_outputs
 
     def _mut(rng, params, std: float):
         return mutate_growing(
@@ -297,9 +297,9 @@ def growing_mutator(config: dict):
     return _mut
 
 
-def growing_crosser(config: dict, *, overlap_min: float = 0.3):
+def growing_crosser(config: BrainConfig, *, overlap_min: float = 0.3):
     """Returns a `(rng, p1, p2) -> child` crossover hook for matter `GrowingBrain` genomes."""
-    n_out = int(config["BRAIN_N_OUTPUTS"])
+    n_out = config.n_outputs
 
     def _cross(rng, p1, p2):
         return crossover_growing(rng, p1, p2, overlap_min=overlap_min, n_out=n_out)

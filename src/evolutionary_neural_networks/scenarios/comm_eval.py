@@ -12,7 +12,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
-from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
@@ -30,10 +30,10 @@ from evolutionary_neural_networks.scenarios.tasks import comm
 MAX_WORLDS = 256
 
 
-def _maybe_upgrade(genome: dict, loaded_cfg: dict, key):
+def _maybe_upgrade(genome: dict, loaded_cfg: BrainConfig, key):
     """Upgrade a loaded genome to scalar 20 / actions 14 when shapes differ."""
-    old_n, old_out = int(loaded_cfg.get("BRAIN_SCALAR_INPUTS", 16)), int(loaded_cfg.get("BRAIN_N_OUTPUTS", 13))
-    hidden, conns = int(loaded_cfg.get("GROW_HIDDEN_MAX", 64)), int(loaded_cfg.get("GROW_INIT_CONNS", 16))
+    old_n, old_out = loaded_cfg.scalar_inputs, loaded_cfg.n_outputs
+    hidden, conns = loaded_cfg.hidden_max, loaded_cfg.init_conns
     new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=hidden, GROW_INIT_CONNS=conns)
     if (old_n, old_out) == (20, 14):
         return genome, new_cfg
@@ -146,8 +146,8 @@ def setup(args: argparse.Namespace, chem):
     brain_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14)
     init_genome = None
     if args.init_genome is not None:
-        loaded, loaded_cfg, _meta = load_genome(args.init_genome)
-        init_genome, brain_cfg = _maybe_upgrade(loaded, loaded_cfg or {}, jax.random.PRNGKey(args.seed + 31337))
+        loaded, loaded_cfg, _meta = load_genome(args.init_genome, defaults=matter_brain_config())
+        init_genome, brain_cfg = _maybe_upgrade(loaded, loaded_cfg, jax.random.PRNGKey(args.seed + 31337))
     brain = GrowingBrain(brain_cfg)
     grid = Config(args.grid[0], args.grid[1], args.grid[2])
     evaluator = CommEvaluator(chem, grid, args.steps, args.trials, args.physics_ticks)
@@ -169,7 +169,7 @@ def setup(args: argparse.Namespace, chem):
         out_dir=resolve_out_dir(args),
         mutate=mutate,
         genomes=genomes,
-        h_max=int(brain_cfg["GROW_HIDDEN_MAX"]),
+        h_max=brain_cfg.hidden_max,
     )
 
 

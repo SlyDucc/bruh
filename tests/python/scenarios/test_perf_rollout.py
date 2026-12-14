@@ -155,3 +155,19 @@ def test_batch_cache_reuses_equal_configs_and_separates_placement(chem, seed_inp
     build(alternate)
     assert len(cache) == 2
     _assert_same(original, build(cfg))
+
+
+def test_builder_sharing_requires_config_defined_carry(chem, seed_inputs, monkeypatch):
+    from evolutionary_neural_networks.brains.growing import GrowingBrain
+    from evolutionary_neural_networks.brains.io import matter_brain_config
+
+    cache = {}
+    monkeypatch.setattr(stage_common, "_BATCH_BUILDERS", cache)
+    keys, _, _, cells, spawn = seed_inputs
+    cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
+    for brain in (GrowingBrain(matter_brain_config()), GrowingBrain(matter_brain_config())):
+        build_batched_states(cfg, chem, brain, cells, spawn, keys, 1)
+    assert len(cache) == 1
+    for brain in (_StubBrain(), _StubBrain()):
+        build_batched_states(cfg, chem, brain, cells, spawn, keys, 1)
+    assert len(cache) == 3

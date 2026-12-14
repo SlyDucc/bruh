@@ -275,7 +275,7 @@ def test_upgrade_genome_io_structure_and_errors(chem: Chemistry) -> None:
     old_brain, genome = _fresh_genome(old_cfg, seed=0)
     new_brain = GrowingBrain(new_cfg)
     upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(7))
-    h_max = int(old_cfg["GROW_HIDDEN_MAX"])
+    h_max = old_cfg.hidden_max
     assert np.asarray(upgraded["node_mask"]).shape == (h_max + 14,)
     assert bool(jnp.all(np.asarray(upgraded["node_mask"])[h_max:] > 0.5))
     obs_old = _matter_obs(16, seed=21)
@@ -319,7 +319,7 @@ def test_upgrade_genome_io_preserves_existing_outputs(chem: Chemistry) -> None:
     old_brain, genome = _fresh_genome(old_cfg, seed=0)
     new_brain = GrowingBrain(new_cfg)
     upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(7))
-    h_max = int(old_cfg["GROW_HIDDEN_MAX"])
+    h_max = old_cfg.hidden_max
     assert np.asarray(upgraded["node_mask"]).shape == (h_max + 14,)
     assert bool(jnp.all(np.asarray(upgraded["node_mask"])[h_max:] > 0.5))
     obs_old = _matter_obs(16, seed=21)

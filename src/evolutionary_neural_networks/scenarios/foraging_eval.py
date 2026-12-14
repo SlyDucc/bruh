@@ -219,7 +219,7 @@ def setup(args: argparse.Namespace, chem):
         out_dir=resolve_out_dir(args),
         mutate=mutate,
         genomes=genomes,
-        h_max=int(brain_cfg["GROW_HIDDEN_MAX"]),
+        h_max=brain_cfg.hidden_max,
     )
 
 

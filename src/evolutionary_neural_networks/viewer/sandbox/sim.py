@@ -86,7 +86,7 @@ class SandboxSimulation(SandboxStateMixin, SandboxRunnerMixin, SandboxControlsMi
         self._empty_mask = np.asarray(self._chem.empty, dtype=bool)
         self._body_cfg = BodyConfig()
         self._loaded_genome = None
-        self._loaded_cfg: dict | None = None
+        self._loaded_cfg = None
         if config.genome_path is not None:
             from evolutionary_neural_networks.brains.genome_io import load_genome
 

@@ -84,3 +84,62 @@ def test_parse_args_genome() -> None:
     """`--genome` parses to a `Path` and defaults to None."""
     assert parse_args(["--genome", "foo.npz"]).genome == Path("foo.npz")
     assert parse_args([]).genome is None
+
+
+@pytest.fixture
+def legacy_checkpoint(tmp_path):
+    """Write the original sparse metadata without the lifetime switch."""
+    import json
+
+    cfg = matter_brain_config(hidden_max=8)
+    genome = _genome(cfg)
+    saved = {"GROW_HIDDEN_MAX": 8, "GROW_SOCIAL": True}
+    path = tmp_path / "legacy.npz"
+    meta = {"brain_config": saved, "leaf_keys": sorted(genome)}
+    np.savez(path, meta_json=json.dumps(meta), **{f"leaf__{k}": v for k, v in genome.items()})
+    return path, genome, cfg
+
+
+def test_legacy_overlay_and_fixed_seed_rollout(legacy_checkpoint):
+    from evolutionary_neural_networks.scenarios.stage_runner import load_init_genome
+
+    path, original, expected = legacy_checkpoint
+    loaded, actual = load_init_genome(path, matter_brain_config())
+    assert actual == expected and actual.lifetime_rigl is False
+    assert load_genome(path)[1].lifetime_rigl is True
+    brain = GrowingBrain(actual)
+
+    @jax.jit
+    def rollout(genome):
+        def step(carry, reward):
+            action, carry = brain.apply(genome, carry, _obs().replace(reward_delta=reward))
+            return carry, action.logits
+
+        return jax.lax.scan(step, brain.initialize_carry(jax.random.PRNGKey(17), None), jnp.arange(4.0))
+
+    jax.tree.map(np.testing.assert_array_equal, rollout(original), rollout(loaded))
+
+
+def test_config_validation():
+    from evolutionary_neural_networks.brains.io import BrainConfig
+
+    with pytest.raises(TypeError):
+        BrainConfig(hormons=2)
+    with pytest.raises(TypeError):
+        matter_brain_config(GROW_HORMONS=2)
+    for invalid in (dict(hormones=-1), dict(n_outputs=0), dict(mut_add_conn=1.1)):
+        with pytest.raises(ValueError):
+            BrainConfig(**invalid)
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted((Path(__file__).resolve().parents[3] / "experiments/results").glob("*/best_genome.npz")),
+    ids=lambda path: path.parent.name if isinstance(path, Path) else None,
+)
+def test_saved_experiment_checkpoint(path):
+    """Every tracked stage checkpoint must still fit its decoded brain."""
+    genome, config, _ = load_genome(path, defaults=matter_brain_config())
+    brain = GrowingBrain(config)
+    assert genome["node_mask"].shape == (brain.m,)
+    assert genome["conn_mask"].shape == (brain.m, brain.n_nodes)

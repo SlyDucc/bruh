@@ -12,6 +12,8 @@ from pathlib import Path
 import jax
 import numpy as np
 
+from evolutionary_neural_networks.brains.io import BrainConfig
+
 
 def _git_state() -> tuple[str | None, bool | None]:
     """Read the source checkout, or return unknown when Git is unavailable."""
@@ -47,14 +49,17 @@ def capture_run_environment(argv: list[str] | None = None) -> dict:
     }
 
 
-def complete_run_manifest(environment: dict, args, brain_config: dict) -> dict:
+def complete_run_manifest(environment: dict, args, brain_config: BrainConfig | dict) -> dict:
     """Add effective CLI arguments, brain config, and their canonical SHA-256 hash.
 
     The hash covers these two recorded inputs, not implicit code defaults or
     the contents of files named by a path. The commit and dirty flag capture
     source provenance separately.
     """
-    config = {"arguments": vars(args), "brain": brain_config}
+    config = {
+        "arguments": vars(args),
+        "brain": brain_config.to_dict() if isinstance(brain_config, BrainConfig) else brain_config,
+    }
     encoded = json.dumps(config, sort_keys=True, separators=(",", ":"), default=_json_value, allow_nan=False)
     return {**environment, "config": json.loads(encoded), "config_sha256": hashlib.sha256(encoded.encode()).hexdigest()}
 

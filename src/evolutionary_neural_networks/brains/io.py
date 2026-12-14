@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass, fields
+
 import flax.struct
 import jax
 
@@ -26,36 +29,107 @@ class BrainAction:
     logits: jax.Array  # (N_out,)
 
 
+@dataclass(frozen=True)
+class BrainConfig:
+    """Complete brain settings. Bare defaults retain the original growing brain semantics."""
+
+    brain_io: str = "matter"
+    spatial_cells: int = 54
+    spatial_channels: int = 10
+    scalar_inputs: int = 16
+    n_outputs: int = N_ACTIONS
+    retina_out_channels: int = 2
+    hidden_max: int = 64
+    init_conns: int = 8
+    cost_synapse: float = 0.0
+    cost_neuron: float = 0.0
+    cost_hormone: float = 0.0
+    lifetime_rigl: bool = True
+    hormones: int = 0
+    hormones_phasic: bool = False
+    stdp: bool = False
+    synapse_levels: int = 0
+    synapse_slots: int = 0
+    candidates: int = 32
+    retina: bool = False
+    predictive: bool = False
+    mut_add_conn: float = 0.25
+    mut_del_conn: float = 0.15
+    mut_add_neuron: float = 0.08
+    mut_del_neuron: float = 0.04
+
+    def __post_init__(self):
+        if self.brain_io != "matter":
+            raise ValueError("BRAIN_IO must be 'matter'")
+        for field in fields(self):
+            self._validate_field(field.name, field.default)
+        if self.synapse_levels > 127:
+            raise ValueError("GROW_SYNAPSE_LEVELS must be from 0 to 127")
+        if self.synapse_slots and not self.synapse_levels:
+            raise ValueError("GROW_SYNAPSE_SLOTS requires GROW_SYNAPSE_LEVELS")
+        if self.synapse_levels and (self.predictive or (self.lifetime_rigl and not self.synapse_slots)):
+            raise ValueError("GROW_SYNAPSE_LEVELS excludes predictive coding and dense lifetime RigL")
+
+    def _validate_field(self, name, default):
+        value = getattr(self, name)
+        key = _saved_key(name)
+        if isinstance(default, float):
+            if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{key} must be finite and nonnegative")
+            if name.startswith("mut_") and value > 1:
+                raise ValueError(f"{key} must be a probability")
+        elif type(value) is not type(default):
+            raise TypeError(f"{key} must be {type(default).__name__}")
+        elif type(default) is int:
+            minimum = int(name in {"n_outputs", "init_conns", "retina_out_channels", "spatial_channels", "candidates"})
+            if value < minimum:
+                raise ValueError(f"{key} must be at least {minimum}")
+
+    @classmethod
+    def from_dict(cls, saved: dict, *, defaults: BrainConfig | None = None) -> BrainConfig:
+        """Overlay only explicitly saved keys before filling in field defaults."""
+        values = defaults.to_dict() if defaults is not None else {}
+        values.update(saved)
+        return cls(**{name: values[key] for key, name in _FIELDS.items() if key in values})
+
+    def to_dict(self) -> dict:
+        return {key: getattr(self, name) for key, name in _FIELDS.items()}
+
+
+def _saved_key(name):
+    if name == "brain_io":
+        return "BRAIN_IO"
+    prefix = (
+        "BRAIN_"
+        if name in {"spatial_cells", "spatial_channels", "scalar_inputs", "n_outputs", "retina_out_channels"}
+        else "GROW_"
+    )
+    return prefix + name.upper()
+
+
+_FIELDS = {_saved_key(f.name): f.name for f in fields(BrainConfig)}
+
+
 def matter_brain_config(
-    spatial_cells: int = 54,
-    spatial_channels: int = 10,
-    scalar_inputs: int = 16,
-    n_outputs: int = N_ACTIONS,
-    retina_out_channels: int = 2,
+    spatial_cells: int = BrainConfig.spatial_cells,
+    spatial_channels: int = BrainConfig.spatial_channels,
+    scalar_inputs: int = BrainConfig.scalar_inputs,
+    n_outputs: int = BrainConfig.n_outputs,
+    retina_out_channels: int = BrainConfig.retina_out_channels,
     **overrides,
-) -> dict:
-    """Clean `GrowingBrain` config for matter mode: `BRAIN_IO="matter"` plus the `GROW_*` defaults."""
-    config = {
-        "BRAIN_IO": "matter",
-        "BRAIN_SPATIAL_CELLS": int(spatial_cells),
-        "BRAIN_SPATIAL_CHANNELS": int(spatial_channels),
-        "BRAIN_SCALAR_INPUTS": int(scalar_inputs),
-        "BRAIN_N_OUTPUTS": int(n_outputs),
-        "BRAIN_RETINA_OUT_CHANNELS": int(retina_out_channels),
-        "GROW_HIDDEN_MAX": 64,
-        "GROW_INIT_CONNS": 16,
-        "GROW_COST_SYNAPSE": 0.0,
-        "GROW_COST_NEURON": 0.0,
-        "GROW_COST_HORMONE": 0.0,
-        "GROW_LIFETIME_RIGL": False,
-        "GROW_HORMONES": 4,
-        "GROW_HORMONES_PHASIC": True,
-        "GROW_STDP": False,
-        "GROW_SYNAPSE_LEVELS": 0,
-        "GROW_SYNAPSE_SLOTS": 0,
-        "GROW_CANDIDATES": 32,
-        "GROW_RETINA": True,
-        "GROW_PREDICTIVE": False,
-    }
-    config.update(overrides)
-    return config
+) -> BrainConfig:
+    """Build matter settings, accepting established uppercase experiment options."""
+    values = dict(
+        spatial_cells=spatial_cells,
+        spatial_channels=spatial_channels,
+        scalar_inputs=scalar_inputs,
+        n_outputs=n_outputs,
+        retina_out_channels=retina_out_channels,
+        init_conns=16,
+        lifetime_rigl=False,
+        hormones=4,
+        hormones_phasic=True,
+        retina=True,
+    )
+    values.update({_FIELDS.get(key, key): value for key, value in overrides.items()})
+    return BrainConfig(**values)

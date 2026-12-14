@@ -7,58 +7,6 @@ import jax.numpy as jnp
 from evolutionary_neural_networks.brains.io import N_ACTIONS
 
 NEW_CONN_STD = 0.05  # tiny starting weight when an add-connection mutation activates a synapse
-DEFAULT_HIDDEN_MAX = 64
-DEFAULT_INIT_CONNS = 8
-
-
-def growing_n_outputs(config: dict) -> int:
-    """The number of matter output logits (`BRAIN_N_OUTPUTS`), read from the config."""
-    return int(config["BRAIN_N_OUTPUTS"])
-
-
-def growing_n_hormones(config: dict) -> int:
-    """Number of unlabeled evolved slow hormone channels (`GROW_HORMONES`, default 0 = off)."""
-    k = int(config.get("GROW_HORMONES", 0))
-    if k < 0:
-        raise ValueError(f"GROW_HORMONES must be 0 or more, not {k}")
-    return k
-
-
-def predictive_enabled(config: dict) -> bool:
-    """Whether ADR 0004 local predictive coding (P, Q loop alignment, homeostasis) is enabled on `GrowingBrain`."""
-    return bool(config.get("GROW_PREDICTIVE", False))
-
-
-def hormones_phasic_enabled(config: dict) -> bool:
-    """Whether phasic surprise receptors (`release - tonic`) are enabled on `GrowingBrain` hormone channels."""
-    return bool(config.get("GROW_HORMONES_PHASIC", False)) and growing_n_hormones(config) > 0
-
-
-def stdp_enabled(config: dict) -> bool:
-    """Whether local differential Hebbian / STDP (`(post_t - post_{t-1}) * pre_j`) is enabled in the trace."""
-    return bool(config.get("GROW_STDP", False))
-
-
-def lifetime_rigl_enabled(config: dict) -> bool:
-    """Whether synapses can sprout and prune during life (Stage 3). False drops `grow_score` and `prune_age`."""
-    return bool(config.get("GROW_LIFETIME_RIGL", True))
-
-
-def synapse_levels(config: dict) -> int:
-    """K > 0: each connection is a whole level in [-K, K] times its target neuron's unit; 0: float weights."""
-    return int(config.get("GROW_SYNAPSE_LEVELS", 0))
-
-
-def synapse_slots(config: dict) -> int:
-    """S > 0: a level brain keeps up to S synapses in a list (source, target, level, trace); 0: full matrices."""
-    return int(config.get("GROW_SYNAPSE_SLOTS", 0))
-
-
-def grow_candidates(config: dict) -> int:
-    """The number of candidate connections a list brain with lifetime growth scores at a time."""
-    return int(config.get("GROW_CANDIDATES", 32))
-
-
 GROW_SAMPLE_FLOOR = 0.05  # added to |activity| when drawing candidates, so quiet nodes can still be picked
 UNIT_START = 0.25  # the unit size of each neuron in fresh level genomes (level 1 = weight 0.25)
 
@@ -95,11 +43,6 @@ def synapse_count(carry: dict) -> jnp.ndarray:
     if "syn_level" in carry:
         return jnp.abs(carry["syn_level"].astype(jnp.float32)).sum()
     return carry["conn_mask"].sum()
-
-
-def retina_enabled(config: dict) -> bool:
-    """Whether the evolved 2D plastic retinal filter `(c_cell, c_ret)` is enabled on `GrowingBrain`."""
-    return bool(config.get("GROW_RETINA", False))
 
 
 _HORMONE_NODE_KEYS = (
