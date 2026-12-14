@@ -29,7 +29,9 @@ Read `README.md` and `docs/adr/` for the design.
 ## Documentation
 
 - Follow `docs/reference/ste-style-guide.md` and `docs/reference/okf-bundle-spec.md`.
-- Start new documents from `docs/templates/`, and record decisions as ADRs in `docs/adr/`.
+- Start new documents from `docs/templates/`. Write an ADR in `docs/adr/` only for an important architecture choice
+  that is hard to reverse, one decision for each ADR. Do not edit an accepted ADR: write a new ADR that replaces it
+  (`docs/how-to/add-an-adr.md`).
 - Lint: `vale README.md AGENTS.md CONTRIBUTING.md docs`. Fix errors and review warnings.
 - Tracked files cite ADRs, pull requests, and docs pages. Do not cite private notes, local machine details, or personal workflow.
 

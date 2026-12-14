@@ -80,7 +80,7 @@ def _check_one(path: Path, rendered: str) -> bool:
 def main(argv: list[str] | None = None) -> int:
     """Write the CLI reference, check it with `--check`, or print the package map, and return the exit code.
 
-    The package map is not committed (ADR 0021, section 9): `--package-map` prints it to stdout.
+    The package map is not committed (pull request 185): `--package-map` prints it to stdout.
     """
     parser = argparse.ArgumentParser(description="Generate the CLI reference, or print the package map.")
     parser.add_argument("--check", action="store_true", help="exit 1 when a committed file differs from a fresh render")

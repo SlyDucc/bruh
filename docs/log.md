@@ -2,7 +2,7 @@
 
 This file records milestones for the `docs/` Open Knowledge Format (`OKF` v0.2) bundle.
 Git history and merged pull requests record each change.
-Do not add an entry for each pull request ([ADR 0021](adr/0021-rules-with-sources-and-reasons.md), section 9).
+Do not add an entry for each pull request (the [contributing guide](../CONTRIBUTING.md) gives the reason).
 Entries before 2026-12-15 record changes one at a time.
 
 ## 2026-11-30
