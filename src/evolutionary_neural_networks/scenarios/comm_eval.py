@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import time
 from types import SimpleNamespace
 
@@ -22,8 +21,8 @@ from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios import stage_common as sc
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
+    RunOptions,
     initial_population,
-    resolve_out_dir,
 )
 from evolutionary_neural_networks.scenarios.tasks import comm
 
@@ -141,7 +140,7 @@ def _schedules(base: int, count: int, key_seed: int):
     return [(base + i, (i // 2) % 4, i % 2, keys[i]) for i in range(count)]
 
 
-def setup(args: argparse.Namespace, chem):
+def setup(args: RunOptions, chem):
     """Build Stage C1 brain/evaluator/schedules and the starting population."""
     brain_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14)
     init_genome = None
@@ -166,7 +165,6 @@ def setup(args: argparse.Namespace, chem):
         scout_brain=scout_brain,
         val_schedules=val_schedules,
         eval_schedules=eval_schedules,
-        out_dir=resolve_out_dir(args),
         mutate=mutate,
         genomes=genomes,
         h_max=brain_cfg.hidden_max,

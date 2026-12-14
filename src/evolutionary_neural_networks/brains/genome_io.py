@@ -222,3 +222,11 @@ def tile_genome(genome: dict, count: int) -> dict:
     if count < 1:
         raise ValueError(f"count must be 1 or more, not {count}")
     return jax.tree.map(lambda x: jnp.broadcast_to(jnp.asarray(x), (count,) + jnp.asarray(x).shape), genome)
+
+
+def load_init_genome(path: Path | None, brain_cfg: BrainConfig) -> tuple[dict | None, BrainConfig]:
+    """Load an optional `--init-genome` and merge its saved brain config."""
+    if path is None:
+        return None, brain_cfg
+    genome, loaded_cfg, _meta = load_genome(path, defaults=brain_cfg)
+    return genome, loaded_cfg

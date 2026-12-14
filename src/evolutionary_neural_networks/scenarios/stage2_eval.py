@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import time
 from types import SimpleNamespace
 
@@ -10,6 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -19,9 +19,8 @@ from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
+    RunOptions,
     initial_population,
-    load_init_genome,
-    resolve_out_dir,
 )
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.stage2 import (
@@ -140,7 +139,7 @@ def _baselines(evaluator: Stage2Evaluator, agents: int, eval_seeds: int, eval_sc
     return random_pre, random_post, baselines
 
 
-def setup(args: argparse.Namespace, chem):
+def setup(args: RunOptions, chem):
     """Build Stage 2 brain/evaluator/baselines and the starting population."""
     chem_a, chem_b = stage2_chems(chem)
     init_genome, brain_cfg = load_init_genome(args.init_genome, matter_brain_config())
@@ -173,7 +172,6 @@ def setup(args: argparse.Namespace, chem):
         random_pre=random_pre,
         random_post=random_post,
         baselines=baselines,
-        out_dir=resolve_out_dir(args),
         mutate=mutate,
         genomes=genomes,
         h_max=brain_cfg.hidden_max,

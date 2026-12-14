@@ -13,12 +13,11 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
-from evolutionary_neural_networks.scenarios import stage_runner
+from evolutionary_neural_networks.scenarios import result_writer
+from evolutionary_neural_networks.scenarios.stage_cli import run_cli
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     StageSpec,
-    resolve_out_dir,
-    run_stage,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -34,7 +33,7 @@ def _load_script(name: str):
     return module
 
 
-def _synthetic_spec() -> StageSpec:
+def _synthetic_spec():
     def parse_args(argv):
         parser = argparse.ArgumentParser()
         parser.add_argument("--out-dir", type=Path, required=True)
@@ -50,12 +49,10 @@ def _synthetic_spec() -> StageSpec:
             brain_cfg=matter_brain_config(),
             mutate=None,
             genomes={"node_mask": np.ones((1, 2)), "conn_mask": np.ones((1, 2, 3))},
-            out_dir=resolve_out_dir(args),
             h_max=1,
         )
 
-    return StageSpec(
-        parse_args=parse_args,
+    return parse_args, StageSpec(
         setup=setup,
         train_step=lambda ctx, gen, genomes: (np.array([1.0]), {"seed": ctx.args.seed}),
         evaluate_best=lambda ctx, gen, best, genomes: CheckpointOutcome(
@@ -71,8 +68,12 @@ def _synthetic_spec() -> StageSpec:
 
 
 def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, capsys, monkeypatch) -> None:
-    monkeypatch.setattr(stage_runner, "capture_run_environment", lambda argv: {"commit": "abc", "command": argv or []})
-    spec = _synthetic_spec()
+    monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: {"commit": "abc", "command": argv or []})
+    parse, spec = _synthetic_spec()
+
+    def run_stage(spec, argv):
+        return run_cli(spec, parse(argv), argv)
+
     run_dir = tmp_path / "run1"
     assert run_stage(spec, ["--out-dir", str(run_dir), "--seed", "7"]) == 0
     out = capsys.readouterr().out
@@ -102,7 +103,6 @@ def test_evolve_scripts_expose_frozen_stage_spec_and_cli_defaults(name: str) -> 
     with pytest.raises(FrozenInstanceError):
         module.STAGE.n_out = 99  # type: ignore[misc]
     assert module.STAGE.n_out == (14 if name == "comm" else N_ACTIONS)
-    assert module.STAGE.parse_args is module.parse_args
     assert module.STAGE.setup is module._setup
     assert module.STAGE.train_step is module._train_step
     assert module.STAGE.evaluate_best is module._evaluate_best

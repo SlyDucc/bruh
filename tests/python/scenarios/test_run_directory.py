@@ -7,23 +7,28 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios.result_writer import FileResultWriter
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
-    resolve_out_dir,
+    RunOptions,
     run_stage_loop,
-    write_summary,
 )
 
 
 def _run(path, seed, no_write=False):
     args = Namespace(out_dir=path, no_write=no_write, seed=seed, gens=1, eval_every=1, elites=1, mut_std=0)
-    directory = resolve_out_dir(args)
+    writer = FileResultWriter(args)
+    _loop(writer, seed)
+    writer.write_summary({"seed": seed}, matter_brain_config())
+
+
+def _loop(writer, seed):
     run_stage_loop(
-        args=args,
+        args=RunOptions(seed=seed, gens=1, eval_every=1, elites=1, mut_std=0),
         brain_cfg=matter_brain_config(),
         mutate_fn=None,
         genomes={"node_mask": np.ones((1, 2)), "conn_mask": np.ones((1, 2, 3))},
-        out_dir=directory,
+        writer=writer,
         started=time.perf_counter(),
         train_step=lambda *_: (np.array([1]), {"seed": seed}),
         evaluate_best=lambda *_: CheckpointOutcome({}, (1,), {}, {"seed": seed}),
@@ -31,7 +36,6 @@ def _run(path, seed, no_write=False):
         h_max=1,
         n_out=1,
     )
-    write_summary(directory, {"seed": seed})
 
 
 def test_second_run_preserves_all_results(tmp_path):
@@ -55,3 +59,40 @@ def test_partial_run_also_blocks_writes(tmp_path, name):
 def test_no_write_skips_directory_creation(tmp_path):
     _run(tmp_path / "unused", 1, no_write=True)
     assert not (tmp_path / "unused").exists()
+
+
+def test_interruption_preserves_improvement(tmp_path):
+    from evolutionary_neural_networks.brains.genome_io import load_genome
+
+    class Interrupted(FileResultWriter):
+        def append_row(self, row):
+            raise InterruptedError
+
+    writer = Interrupted(Namespace(out_dir=tmp_path, no_write=False))
+    with pytest.raises(InterruptedError):
+        _loop(writer, 7)
+    genome, config, metadata = load_genome(tmp_path / "best_genome.npz")
+    assert metadata == {"seed": 7}
+    assert config == matter_brain_config()
+    np.testing.assert_array_equal(genome["node_mask"], np.ones(2))
+    assert not (tmp_path / "summary.json").exists()
+
+
+def test_in_memory_writer_observes_improvement_before_history():
+    events = []
+
+    class MemoryWriter:
+        def reserve(self):
+            events.append("reserve")
+
+        def save_checkpoint(self, genome, config, metadata):
+            events.append(metadata)
+
+        def append_row(self, row):
+            events.append(row["gen"])
+
+        def write_summary(self, summary, config):
+            events.append(summary)
+
+    _loop(MemoryWriter(), 8)
+    assert events == ["reserve", {"seed": 8}, 0]

@@ -101,7 +101,7 @@ def legacy_checkpoint(tmp_path):
 
 
 def test_legacy_overlay_and_fixed_seed_rollout(legacy_checkpoint):
-    from evolutionary_neural_networks.scenarios.stage_runner import load_init_genome
+    from evolutionary_neural_networks.brains.genome_io import load_init_genome
 
     path, original, expected = legacy_checkpoint
     loaded, actual = load_init_genome(path, matter_brain_config())

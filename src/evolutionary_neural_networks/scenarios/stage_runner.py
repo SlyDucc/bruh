@@ -1,19 +1,7 @@
-"""Shared runner for the ADR 0013 stage evolution experiments (ADR 0017).
-
-Each ``experiments/evolve/*.py`` command is a small entry point that
-builds a frozen `StageSpec` and calls `run_stage`. The task evaluators,
-scoring, and summaries live in the ``scenarios/*_eval.py`` modules.
-This module owns the parts every stage shares: the common CLI flags,
-the output directory checks and run manifest, the fresh/warm/mixed
-population init, and the generation loop with best-checkpoint
-retention, history rows, and the summary JSON writer. Seeds, RNG draw
-order, and checkpoint rules stay exactly as each script had them.
-"""
+"""Run the common evolution lifecycle and retain each strict checkpoint improvement."""
 
 from __future__ import annotations
 
-import argparse
-import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -24,10 +12,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
-from evolutionary_neural_networks.scenarios.run_manifest import capture_run_environment, complete_run_manifest
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
     init_population_from_genome,
@@ -38,13 +24,11 @@ __all__ = [
     "CheckpointOutcome",
     "StageResult",
     "StageSpec",
-    "add_common_stage_args",
+    "RunOptions",
+    "ResultWriter",
     "initial_population",
-    "load_init_genome",
-    "resolve_out_dir",
     "run_stage",
     "run_stage_loop",
-    "write_summary",
 ]
 
 
@@ -74,12 +58,49 @@ class StageResult:
     last_best_single: object
 
 
+@dataclass(frozen=True, kw_only=True)
+class RunOptions:
+    """Validated CLI values shared by the stage evaluators."""
+
+    seed: int
+    gens: int
+    eval_every: int
+    elites: int
+    mut_std: float
+    pop: int = 1
+    agents_per_world: int = 1
+    seeds: int = 1
+    eval_seeds: int = 1
+    steps: int = 1
+    physics_ticks: int = 1
+    grid: tuple[int, int, int] = (16, 10, 16)
+    survival_weight: float = 0.0
+    init_genome: Path | None = None
+    mix_fresh_frac: float = 0.0
+    mode: str = "listener"
+    trials: int = 1
+    val_seeds: int = 1
+    pre_weight: float = 0.0
+    bricks: int = 0
+    inventory_size: int = 1
+    ledge_height: int = 2
+    breach_width: int = 1
+
+
+class ResultWriter(Protocol):
+    """Reserve once, persist improvements immediately, and summarize at completion."""
+
+    def reserve(self) -> None: ...
+    def append_row(self, row: dict) -> None: ...
+    def save_checkpoint(self, genome: dict, config: BrainConfig, metadata: dict) -> None: ...
+    def write_summary(self, summary: dict, config: BrainConfig) -> None: ...
+
+
 @dataclass(frozen=True)
 class StageSpec:
     """Immutable stage definition consumed by `run_stage` (ADR 0017)."""
 
-    parse_args: Callable[[list[str] | None], argparse.Namespace]
-    setup: Callable[[argparse.Namespace], Any]
+    setup: Callable[[RunOptions], Any]
     train_step: Callable[[Any, int, Any], tuple[np.ndarray, dict]]
     evaluate_best: Callable[[Any, int, Any, Any], CheckpointOutcome]
     format_row: _FormatRow
@@ -103,90 +124,6 @@ class _FormatRow(Protocol):
     """Render one history row as the script's per-generation print line."""
 
     def __call__(self, row: dict) -> str: ...
-
-
-def add_common_stage_args(
-    parser: argparse.ArgumentParser,
-    *,
-    pop: int = 64,
-    agents_per_world: int | None = 1,
-    elites: int = 8,
-    mut_std: float = 0.05,
-    seeds: int = 4,
-    eval_seeds: int = 8,
-    eval_every: int = 10,
-    steps: int = 400,
-    steps_help: str | None = None,
-    physics_ticks: int = 4,
-    survival_weight: float | None = 0.005,
-    survival_position: str = "pre_physics",
-    grid: list[int] | None = None,
-    gens: int = 200,
-    seed: int = 0,
-    init_genome: bool = True,
-    out_dir: Path | None = Path("runs/stage"),
-    smoke_help: str = "tiny CPU check in under 60 seconds",
-    before_pop: tuple = (),
-    before_eval_seeds: tuple = (),
-    after_steps: tuple = (),
-    after_physics: tuple = (),
-) -> argparse.ArgumentParser:
-    """Add the stage scripts' shared flags to `parser` in help order.
-
-    Each script passes its differing defaults explicitly and shares the
-    rest, so every CLI default stays byte-identical. The `before_*`/`after_*` hooks add a script's
-    own flags (for example `--mode` or `--inventory-size`) at the exact
-    position that script has always shown them in `--help`.
-    """
-    grid_default = [16, 10, 16] if grid is None else grid
-    for add in before_pop:
-        add(parser)
-    parser.add_argument("--pop", type=int, default=pop)
-    if agents_per_world is not None:
-        parser.add_argument("--agents-per-world", type=int, default=agents_per_world)
-    parser.add_argument("--elites", type=int, default=elites)
-    parser.add_argument("--mut-std", type=float, default=mut_std)
-    parser.add_argument("--seeds", type=int, default=seeds)
-    for add in before_eval_seeds:
-        add(parser)
-    parser.add_argument("--eval-seeds", type=int, default=eval_seeds)
-    parser.add_argument("--eval-every", type=int, default=eval_every)
-    parser.add_argument("--steps", type=int, default=steps, help=steps_help)
-    for add in after_steps:
-        add(parser)
-    if survival_weight is not None and survival_position == "pre_physics":
-        parser.add_argument("--survival-weight", type=float, default=survival_weight)
-    parser.add_argument("--physics-ticks", type=int, default=physics_ticks)
-    for add in after_physics:
-        add(parser)
-    _add_tail_args(
-        parser, grid_default, gens, seed, survival_weight, survival_position, init_genome, out_dir, smoke_help
-    )
-    return parser
-
-
-def _add_tail_args(
-    parser, grid_default, gens, seed, survival_weight, survival_position, init_genome, out_dir, smoke_help
-):
-    """Add the trailing stage flags (grid through smoke) to `parser`."""
-    parser.add_argument("--grid", nargs=3, type=int, default=grid_default, metavar=("X", "Y", "Z"))
-    parser.add_argument("--gens", type=int, default=gens)
-    parser.add_argument("--seed", type=int, default=seed)
-    if survival_weight is not None and survival_position == "after_seed":
-        parser.add_argument("--survival-weight", type=float, default=survival_weight)
-    if init_genome:
-        parser.add_argument("--init-genome", type=Path, default=None)
-    parser.add_argument("--out-dir", type=Path, default=out_dir)
-    parser.add_argument("--no-write", action="store_true")
-    parser.add_argument("--smoke", action="store_true", help=smoke_help)
-
-
-def load_init_genome(path: Path | None, brain_cfg: BrainConfig) -> tuple[dict | None, BrainConfig]:
-    """Load an optional `--init-genome` and merge its saved brain config."""
-    if path is None:
-        return None, brain_cfg
-    genome, loaded_cfg, _meta = load_genome(path, defaults=brain_cfg)
-    return genome, loaded_cfg
 
 
 def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_std: float, mix_fresh_frac: float = 0.0):
@@ -223,52 +160,25 @@ def _make_evolve_step(elites: int, mut_std: float, mutate_fn):
     return evolve_step
 
 
-def resolve_out_dir(args: argparse.Namespace) -> Path | None:
-    """Return the created output directory, or `None` under `--no-write`."""
-    if args.no_write:
-        return None
-    out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    return out_dir
-
-
-def _reserve_history(out_dir: Path) -> Path:
-    """Claim a fresh run before any checkpoint can replace existing results."""
-    history = out_dir / "history.jsonl"
-    for path in (history, out_dir / "best_genome.npz", out_dir / "summary.json"):
-        if path.exists() or path.is_symlink():
-            raise FileExistsError(f"Run file already exists: {path}. Choose a different --out-dir.")
-    # Two concurrent runs can both pass the checks. Only one can create history.
-    history.touch(exist_ok=False)
-    return history
-
-
-def write_summary(out_dir: Path | None, summary: dict) -> None:
-    """Write `summary.json` into `out_dir` unless writing is disabled."""
-    if out_dir is not None:
-        (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-
-
 def dead_outputs(genome, n_out: int) -> int:
     """Count output neurons that are masked off (`node_mask[-n_out:] <= 0.5`) in one genome."""
     return int(np.sum(np.asarray(genome["node_mask"])[-n_out:] <= 0.5))
 
 
-def _save_checkpoint(out_dir: Path | None, best_single, brain_cfg: BrainConfig, meta: dict, n_out: int) -> None:
+def _save_checkpoint(writer: ResultWriter, best_single, brain_cfg: BrainConfig, meta: dict, n_out: int) -> None:
     dead = dead_outputs(best_single, n_out)
     if dead:
         raise RuntimeError(f"best checkpoint has {dead} of {n_out} output neurons masked off; refusing to save it")
-    if out_dir is not None:
-        save_genome(out_dir / "best_genome.npz", best_single, brain_cfg, meta)
+    writer.save_checkpoint(best_single, brain_cfg, meta)
 
 
 def run_stage_loop(
     *,
-    args: argparse.Namespace,
+    args: RunOptions,
     brain_cfg: BrainConfig,
     mutate_fn,
     genomes,
-    out_dir: Path | None,
+    writer: ResultWriter,
     started: float,
     train_step: _TrainStep,
     evaluate_best: _EvaluateBest,
@@ -286,7 +196,7 @@ def run_stage_loop(
     replaces the saved best, exactly as the stage scripts always have.
     """
     evolve_step = _make_evolve_step(args.elites, args.mut_std, mutate_fn)
-    history_path = _reserve_history(out_dir) if out_dir is not None else None
+    writer.reserve()
     best_key = None
     best_gen = None
     best_payload = None
@@ -308,11 +218,9 @@ def run_stage_loop(
                 best_key = outcome.key
                 best_gen = gen
                 best_payload = outcome.payload
-                _save_checkpoint(out_dir, best_single, brain_cfg, outcome.checkpoint_meta, n_out)
+                _save_checkpoint(writer, best_single, brain_cfg, outcome.checkpoint_meta, n_out)
         print(format_row(row), flush=True)
-        if history_path is not None:
-            with history_path.open("a") as fh:
-                fh.write(json.dumps(row) + "\n")
+        writer.append_row(row)
         if gen < args.gens - 1:
             genomes = evolve_step(
                 genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
@@ -322,18 +230,16 @@ def run_stage_loop(
     )
 
 
-def run_stage(spec: StageSpec, argv: list[str] | None = None) -> int:
-    """Parse arguments, run one stage's evolution loop, and write its manifest summary."""
-    args = spec.parse_args(argv)
+def run_stage(spec: StageSpec, args: RunOptions, writer: ResultWriter) -> int:
+    """Run a configured stage and send the final evaluation to the writer."""
     started = time.perf_counter()
-    environment = capture_run_environment(argv)
     ctx = spec.setup(args)
     result = run_stage_loop(
         args=args,
         brain_cfg=ctx.brain_cfg,
         mutate_fn=ctx.mutate,
         genomes=ctx.genomes,
-        out_dir=ctx.out_dir,
+        writer=writer,
         started=started,
         train_step=lambda gen, g: spec.train_step(ctx, gen, g),
         evaluate_best=lambda gen, best, g: spec.evaluate_best(ctx, gen, best, g),
@@ -343,6 +249,5 @@ def run_stage(spec: StageSpec, argv: list[str] | None = None) -> int:
     )
     summary, line = spec.build_summary(ctx, result, started)
     print(line, flush=True)
-    summary["manifest"] = complete_run_manifest(environment, args, ctx.brain_cfg)
-    write_summary(ctx.out_dir, summary)
+    writer.write_summary(summary, ctx.brain_cfg)
     return 0

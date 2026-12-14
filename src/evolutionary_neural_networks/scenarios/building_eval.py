@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,6 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -23,9 +23,8 @@ from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
+    RunOptions,
     initial_population,
-    load_init_genome,
-    resolve_out_dir,
 )
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
@@ -107,7 +106,7 @@ STEP_UP = BuildingTask(
 class BuildingEvaluator:
     """Build each seed once per batch and reuse rollouts across generations."""
 
-    def __init__(self, task: BuildingTask, chem, args: argparse.Namespace):
+    def __init__(self, task: BuildingTask, chem, args: RunOptions):
         self.task = task
         self._chem = chem
         grid = Config(*args.grid)
@@ -240,7 +239,7 @@ def _baselines(args, evaluator, agents, eval_schedules):
     return results
 
 
-def setup(args: argparse.Namespace, chem, task: BuildingTask):
+def setup(args: RunOptions, chem, task: BuildingTask):
     """Prepare training and held-out worlds for a solo building task."""
     init_genome, brain_cfg = load_init_genome(args.init_genome, matter_brain_config())
     brain = GrowingBrain(brain_cfg)
@@ -262,7 +261,6 @@ def setup(args: argparse.Namespace, chem, task: BuildingTask):
         agents=agents,
         eval_schedules=eval_schedules,
         baselines=baselines,
-        out_dir=resolve_out_dir(args),
         mutate=mutate,
         genomes=genomes,
         h_max=brain_cfg.hidden_max,
