@@ -6,7 +6,7 @@ import time
 
 import jax
 import pytest
-from sandbox_perf_helpers import (
+from _sandbox_perf_helpers import (
     LARGE,
     MIXED_KINDS,
     _assert_status_contract,

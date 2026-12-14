@@ -12,7 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from brains_io_helpers import _init_genome, _matter_cfg, _obs, _run_steps
+from _brains_io_helpers import _init_genome, _matter_cfg, _obs, _run_steps
 
 from evolutionary_neural_networks.brains.growing import (
     GrowingBrain,

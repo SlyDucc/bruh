@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 195 files in 34 folders.
+This file lists 199 files in 35 folders.
 
 ## Summary
 
@@ -43,6 +43,7 @@ This file lists 195 files in 34 folders.
 | `src/evolutionary_neural_networks/web/matter/sandbox` | 8 |
 | `src/evolutionary_neural_networks/web/matter/view3d` | 6 |
 | `tests/python` | 1 |
+| `tests/python/_pytest_plugins` | 4 |
 | `tests/python/brains` | 5 |
 | `tests/python/matter` | 8 |
 | `tests/python/matter/agents` | 7 |
@@ -276,13 +277,22 @@ This file lists 195 files in 34 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `conftest.py` | pytest setup for the Python tests: slow marks, the JAX compile cache, and the duration gate. |
+| `conftest.py` | pytest wiring for Python tests: JAX setup, slow-mark filtering, and internal plugins. |
+
+## `tests/python/_pytest_plugins`
+
+| File | Summary |
+| :--- | :--- |
+| `__init__.py` | Internal pytest plugin modules loaded by `tests/python/conftest.py`. |
+| `duration_gate.py` | pytest duration reporting and strict non-slow duration gate plugin. |
+| `jax_cache.py` | Shared JAX compile cache and CPU XLA fast-compile setup for Python tests. |
+| `session_worlds.py` | Canonical lazy session fixtures for 8x8x8 matter passes, worlds, brains, and sandbox. |
 
 ## `tests/python/brains`
 
 | File | Summary |
 | :--- | :--- |
-| `brains_io_helpers.py` | Shared matter-brain configs and observations for the brain I/O tests. |
+| `_brains_io_helpers.py` | Shared matter-brain configs and observations for the brain I/O tests. |
 | `test_brains_io.py` | Tests for the world-agnostic brain I/O adapter and GrowingBrain matter mode (step 7a). |
 | `test_genome_io.py` | Tests for genome save and load plus the viewer `--genome` flag (ADR 0013). |
 | `test_growing_brain.py` | Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015). |
@@ -385,7 +395,7 @@ This file lists 195 files in 34 folders.
 
 | File | Summary |
 | :--- | :--- |
-| `comm_helpers.py` | Shared catalog builders and constants for the communication-stage test modules. |
+| `_comm_helpers.py` | Shared catalog builders and constants for the communication-stage test modules. |
 | `test_comm_rollout.py` | Communication-stage rollout, seed-set, and scripted-agent tests. |
 | `test_comm_stage.py` | Contract tests for communication stage C1. |
 | `test_comm_world.py` | Communication-stage world tests for visibility asymmetry and glass digging. |
@@ -402,8 +412,8 @@ This file lists 195 files in 34 folders.
 
 | File | Summary |
 | :--- | :--- |
+| `_sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
 | `_sandbox_presets_helpers.py` | Shared helpers for the sandbox presets tests: scene asserts. |
-| `sandbox_perf_helpers.py` | Shared helpers for the sandbox perf/recompile test files (no tests live here). |
 | `test_sandbox_live_fixes.py` | Contract tests for the PR 73 live-sandbox review fixes. |
 | `test_sandbox_perf.py` | Zero-recompile, bit-for-bit parity, and control-validation tests for the live sandbox. |
 | `test_sandbox_perf_bars.py` | Slow GPU/CPU step and HTTP latency bars for the live sandbox. |

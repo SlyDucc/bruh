@@ -4,7 +4,7 @@ import json
 import random
 
 import pytest
-from sandbox_perf_helpers import (
+from _sandbox_perf_helpers import (
     _LOOPBACK_OPENER,
     MEDIUM,
     SMALL,

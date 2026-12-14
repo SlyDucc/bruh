@@ -305,3 +305,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 - Added GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, and `.github/workflows/nightly.yml`) and `.github/dependabot.yml`.
 - Documented continuous integration in `CONTRIBUTING.md`, fixed a Vale warning in that file, and regenerated `docs/reference/package-map.md`.
+- Split `tests/python/conftest.py` into focused modules under `tests/python/_pytest_plugins/`, prefixed three test helper modules, and regenerated `docs/reference/package-map.md`.
