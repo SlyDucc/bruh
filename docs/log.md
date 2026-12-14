@@ -305,3 +305,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 
 - Added GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, and `.github/workflows/nightly.yml`) and `.github/dependabot.yml`.
 - Documented continuous integration in `CONTRIBUTING.md`, fixed a Vale warning in that file, and regenerated `docs/reference/package-map.md`.
+- Stopped CI from saving the JAX compile cache between runs, because a cache from another runner made a bit-exact test fail.
