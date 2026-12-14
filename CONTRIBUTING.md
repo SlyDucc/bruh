@@ -21,7 +21,7 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 .venv/bin/python scripts/check_code_size.py --require-empty
 JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py --check
-vale README.md AGENTS.md docs
+vale README.md AGENTS.md CONTRIBUTING.md docs
 ```
 
 The default test suite runs on the CPU only, because bit-exact tests fail on a GPU.
@@ -30,12 +30,25 @@ Run `vale` only when you edit documentation.
 
 ## Continuous integration
 
-GitHub Actions runs the repository checks on every pull request and push to `main`:
+Use `uv sync --locked --extra dev` with Python 3.12 to match the CPU dependencies in CI.
+Run `uv lock` after you change dependencies. Commit the updated `uv.lock`.
 
-- `.github/workflows/ci.yml` runs `lint`, `docs`, `test` (CPU pytest), and `package-smoke` (wheel build and stage 1 smoke test).
-- CI does not keep the JAX compile cache between runs. GitHub runners differ in CPU, and a cache from another runner gave last-bit differences and slower tests.
-- `.github/workflows/nightly.yml` runs the slow CPU test suite each week and on manual dispatch.
-- `.github/workflows/release.yml` checks, builds, and publishes wheel and source archives with SHA-256 checksums on `v*` tags.
+GitHub Actions checks pull requests to `main` and pushes to `main`.
+The `CI summary` check confirms that each selected job passed.
+
+- Markdown changes in `docs/` and edits to this file, `README.md`, or `AGENTS.md` run Vale.
+  Errors fail the job. Review warnings in the annotations.
+  Documentation alone runs repository tests and reference checks without the full simulation or wheel build.
+- Test changes run static checks and CPU tests. Source, experiment, and script changes also run the wheel smoke test.
+  Mixed changes combine these checks. Other paths and manual runs start all jobs.
+- New commits cancel older runs for that pull request. Each push to `main` has its own run.
+- CI keeps the JAX compile cache local to each run. The CPU job logs the processor and package versions.
+  Local golden replay needs exact results by default. Choose `exact` on a manual CI run for the same check.
+  Regular CI and release checks allow two float32 steps for `retina/carry/last_pre` only.
+- The weekly suite uses XLA optimizations. It checks float32 carry and logits with absolute tolerance `6e-8`
+  and relative tolerance `3e-7`. Genomes and discrete state still need exact results.
+- Version tag pushes (`v*`) publish a GitHub Release after verification.
+  Manual runs build without publishing unless you choose a version tag and clear `dry_run`.
 
 ## Follow the code rules
 

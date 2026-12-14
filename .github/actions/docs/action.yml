@@ -1,0 +1,39 @@
+name: Documentation checks
+description: Verify the Vale download and report style warnings without blocking CI.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VALE_VERSION: "3.29.0"
+      run: |
+        set -euo pipefail
+        tmp="$(mktemp -d)"
+        base="https://github.com/errata-ai/vale/releases/download/v${VALE_VERSION}"
+        tarball="vale_${VALE_VERSION}_Linux_64-bit.tar.gz"
+        checksums="vale_${VALE_VERSION}_checksums.txt"
+        curl -fsSL -o "${tmp}/${tarball}" "${base}/${tarball}"
+        curl -fsSL -o "${tmp}/${checksums}" "${base}/${checksums}"
+        (cd "${tmp}" && sha256sum --ignore-missing -c "${checksums}")
+        tar -xzf "${tmp}/${tarball}" -C "${tmp}" vale
+        "${tmp}/vale" --output=JSON README.md AGENTS.md CONTRIBUTING.md docs > "${tmp}/alerts.json" || status=$?
+        python3 - "${tmp}/alerts.json" <<'PY'
+        import json
+        import sys
+
+        def escape(text):
+            return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+        errors = 0
+        with open(sys.argv[1]) as report:
+            for path, alerts in json.load(report).items():
+                file = escape(path).replace(",", "%2C").replace(":", "%3A")
+                for alert in alerts:
+                    severity = alert["Severity"].lower()
+                    if severity in {"error", "warning"}:
+                        errors += severity == "error"
+                        message = escape(alert["Message"])
+                        print(f"::{severity} file={file},line={alert['Line']}::[{escape(alert['Check'])}] {message}")
+        sys.exit(bool(errors))
+        PY
+        exit "${status:-0}"

@@ -6,111 +6,81 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      exact:
+        description: Require exact golden replay on the current CPU
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   JAX_PLATFORMS: cpu
   UV_PYTHON: "3.12"
 
 jobs:
-  lint:
-    name: lint
+  changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    outputs:
+      docs: ${{ steps.scope.outputs.docs }}
+      test: ${{ steps.scope.outputs.test }}
+      package: ${{ steps.scope.outputs.package }}
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
-          cache-dependency-glob: pyproject.toml
-      - name: Install dev environment
-        run: |
-          uv venv .venv --python 3.12
-          uv pip install --python .venv/bin/python -e ".[dev]"
-      - name: Ruff format check
-        run: .venv/bin/ruff format --check .
-      - name: Ruff lint
-        run: .venv/bin/ruff check .
-      - name: Code size check
-        run: .venv/bin/python scripts/check_code_size.py --require-empty
-      - name: Project reference check
-        run: .venv/bin/python scripts/gen_project_reference.py --check
-
-  docs:
-    name: docs
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      VALE_VERSION: "3.29.0"
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install pinned Vale
+          fetch-depth: 0
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          tmp="$(mktemp -d)"
-          base="https://github.com/errata-ai/vale/releases/download/v${VALE_VERSION}"
-          tarball="vale_${VALE_VERSION}_Linux_64-bit.tar.gz"
-          checksums="vale_${VALE_VERSION}_checksums.txt"
-          curl -fsSL -o "${tmp}/${tarball}" "${base}/${tarball}"
-          curl -fsSL -o "${tmp}/${checksums}" "${base}/${checksums}"
-          (cd "${tmp}" && sha256sum --ignore-missing -c "${checksums}")
-          mkdir -p "${HOME}/.local/bin"
-          tar -xzf "${tmp}/${tarball}" -C "${HOME}/.local/bin" vale
-          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-      - name: Lint documentation with Vale
-        run: |
-          vale --version
-          vale README.md AGENTS.md CONTRIBUTING.md docs
-          python3 - <<'PY'
-          import json
-          import subprocess
-          import sys
+          if [[ -n "$BASE" ]] && git cat-file -e "$BASE^{commit}"; then
+            git diff --no-renames --name-only -z "$BASE" HEAD | bash .github/check-scope.sh >> "$GITHUB_OUTPUT"
+          else
+            printf 'docs=true\ntest=true\npackage=true\n' >> "$GITHUB_OUTPUT"
+          fi
 
-          proc = subprocess.run(
-              ["vale", "--output=JSON", "README.md", "AGENTS.md", "CONTRIBUTING.md", "docs"],
-              capture_output=True,
-              text=True,
-              check=False,
-          )
-          data = json.loads(proc.stdout or "{}")
-          bad = []
-          for path, alerts in data.items():
-              for alert in alerts:
-                  sev = alert.get("Severity", "").lower()
-                  if sev in {"error", "warning"}:
-                      line = alert.get("Line", 1)
-                      check = alert.get("Check", "")
-                      msg = alert.get("Message", "")
-                      print(f"::{sev} file={path},line={line}::[{check}] {msg}")
-                      bad.append((path, line, sev, check, msg))
-          if bad or proc.returncode != 0:
-              print(f"Vale found {len(bad)} error/warning alert(s) (exit={proc.returncode}).")
-              sys.exit(1)
-          print("Vale passed with 0 errors and 0 warnings.")
-          PY
+  lint:
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/static
+        if: needs.changes.outputs.test == 'true'
+      - name: Check documentation and repository integrity without the simulation suite
+        if: needs.changes.outputs.test == 'false'
+        run: |
+          .venv/bin/python scripts/gen_project_reference.py --check
+          .venv/bin/python -m pytest tests/python/repo
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/docs
 
   test:
-    name: test
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       ENN_TEST_JAX_CACHE_MAX_BYTES: "1073741824"
+      ENN_GOLDEN_MODE: ${{ inputs.exact && 'exact' || 'cpu' }}
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          cache-dependency-glob: pyproject.toml
-      - name: Install dev environment
-        run: |
-          uv venv .venv --python 3.12
-          uv pip install --python .venv/bin/python -e ".[dev]"
+      - uses: ./.github/actions/setup
       - name: Run CPU test suite
         run: .venv/bin/python -m pytest -n 2 --dist loadgroup
       - name: Upload test duration reports
@@ -119,36 +89,18 @@ jobs:
         with:
           name: test-durations-${{ github.run_id }}
           path: .cache/test-durations*.json
-          if-no-files-found: ignore
+          include-hidden-files: true
+          if-no-files-found: warn
           retention-days: 7
 
   package-smoke:
-    name: package-smoke
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          cache-dependency-glob: pyproject.toml
-      - name: Build sdist and wheel
-        run: uv build
-      - name: Verify clean wheel install and packaged data
-        run: |
-          uv venv /tmp/wheel-venv --python 3.12
-          uv pip install --python /tmp/wheel-venv/bin/python dist/*.whl
-          cd /tmp
-          /tmp/wheel-venv/bin/python - <<'PY'
-          from pathlib import Path
-          import evolutionary_neural_networks as pkg
-
-          root = Path(pkg.__file__).resolve().parent
-          for rel in ("matter/catalog/land.toml", "matter/catalog/water.toml", "web/matter_viewer.html"):
-              target = root / rel
-              assert target.is_file(), f"Missing packaged data file: {target}"
-          print(f"Verified wheel install and packaged data under {root}")
-          PY
+      - uses: ./.github/actions/wheel
       - name: Run stage 1 CPU evolution smoke test
         run: |
           /tmp/wheel-venv/bin/python experiments/evolve/stage1.py --smoke --out-dir /tmp/stage1-smoke
@@ -162,3 +114,30 @@ jobs:
           name: dist-${{ github.sha }}
           path: dist/
           retention-days: 14
+
+  summary:
+    name: CI summary
+    needs: [changes, lint, docs, test, package-smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every selected job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          jobs = json.loads(os.environ["RESULTS"])
+          scope = jobs["changes"]["outputs"]
+          expected = {"changes": "success", "lint": "success"}
+          for job, key in [("docs", "docs"), ("test", "test"), ("package-smoke", "package")]:
+              expected[job] = {"true": "success", "false": "skipped"}[scope[key]]
+          for job, result in expected.items():
+              actual = jobs[job]["result"]
+              print(f"{job} {actual} (expected {result})")
+              if actual != result:
+                  raise SystemExit(1)
+          PY
