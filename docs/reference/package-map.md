@@ -16,7 +16,7 @@ Run `JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py` to reg
 The generator reads tracked files with `git ls-files`.
 Each summary is the first sentence of the module docstring or the leading JavaScript comment.
 
-This file lists 206 files in 35 folders.
+This file lists 208 files in 35 folders.
 
 ## Summary
 
@@ -35,7 +35,7 @@ This file lists 206 files in 35 folders.
 | `src/evolutionary_neural_networks/matter/sandbox` | 5 |
 | `src/evolutionary_neural_networks/matter/schema` | 4 |
 | `src/evolutionary_neural_networks/matter/scripted` | 5 |
-| `src/evolutionary_neural_networks/scenarios` | 7 |
+| `src/evolutionary_neural_networks/scenarios` | 8 |
 | `src/evolutionary_neural_networks/scenarios/tasks` | 8 |
 | `src/evolutionary_neural_networks/viewer` | 5 |
 | `src/evolutionary_neural_networks/viewer/sandbox` | 7 |
@@ -52,7 +52,7 @@ This file lists 206 files in 35 folders.
 | `tests/python/matter/support` | 4 |
 | `tests/python/matter/world` | 4 |
 | `tests/python/repo` | 7 |
-| `tests/python/scenarios` | 15 |
+| `tests/python/scenarios` | 16 |
 | `tests/python/scenarios/comm` | 4 |
 | `tests/python/viewer` | 3 |
 | `tests/python/viewer/sandbox` | 12 |
@@ -198,6 +198,7 @@ This file lists 206 files in 35 folders.
 | File | Summary |
 | :--- | :--- |
 | `__init__.py` | Shared scenario building blocks for experiments and the viewer. |
+| `building_eval.py` | Evaluate dam and step-up building tasks with matched placement and learning conditions. |
 | `evolve.py` | One evolution step over a batched genome pytree. |
 | `grid_ops.py` | Shared square-grid rotation, validation, and cell-building helpers for rotated scenario tasks. |
 | `run_manifest.py` | Capture provenance and effective configuration for stage runs. |
@@ -381,6 +382,7 @@ This file lists 206 files in 35 folders.
 | File | Summary |
 | :--- | :--- |
 | `test_building.py` | Tests for the Slice 9b water-retention dam task, rollout, and DamBuilder. |
+| `test_building_eval.py` | Check Stage 4 world alignment and held-out conditions without compiling the physics loop. |
 | `test_ecosystem_golden.py` | Golden test for `build_ecosystem_cells`. |
 | `test_perf_rollout.py` | Parity tests for perf-1 traced spawns and batched state building. |
 | `test_run_directory.py` | Stage runs keep history, checkpoints, and summaries in separate directories. |
