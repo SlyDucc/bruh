@@ -40,9 +40,6 @@ from evolutionary_neural_networks.matter.health import (
 )
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
-CATALOG_DIR = (
-    pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-)
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gates.json"
 CYCLE_EVENT_FIELDS = (
     "evap",
@@ -247,7 +244,7 @@ def _config_block(args: argparse.Namespace, n_windows: int, gate1_ticks: int, se
 
 def run_gates(args: argparse.Namespace) -> dict:
     """Run Gates 1 to 4 and return the strict-JSON result dictionary."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     grid = Config(*args.grid)
     n_windows = args.ticks // args.window_ticks
     gate1_ticks = min(200, args.ticks)

@@ -8,7 +8,6 @@ and fields cases use hand-computed values from the pass formulas.
 """
 
 import time
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -29,7 +28,6 @@ from evolutionary_neural_networks.matter.schema.base import ANY, DOWN, SELF, UP
 
 pytestmark = pytest.mark.xdist_group("passes")
 
-CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 KEY_GERMINATE = 42
 KEY_SPREAD = 225
 KEY_ANY_TIE = 30
@@ -255,7 +253,7 @@ def test_fields_halved_tick_matches_after_same_seconds() -> None:
     """
     results = []
     for tick_s, steps in ((0.05, 20), (0.025, 40)):
-        half_chem = compile_catalog(CATALOG_DIR, tick_s=tick_s)
+        half_chem = compile_catalog(tick_s=tick_s)
         cells = initial_cells(Config(8, 8, 8), half_chem)
         cells = cells.replace(odor=jnp.full(cells.odor.shape, 1.0, dtype=jnp.bfloat16))
         fields_jit = jax.jit(lambda c, k, ph, chem=half_chem: fields_pass(c, chem, k, ph))

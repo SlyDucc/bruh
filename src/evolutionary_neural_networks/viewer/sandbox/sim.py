@@ -25,7 +25,7 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.chemistry import DEFAULT_CATALOG_DIR, Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.viewer.sandbox.controls import (
     MAX_PHYSICS_TICKS,
@@ -43,7 +43,6 @@ DEFAULT_PHYSICS_TICKS = 4
 DEFAULT_STEPS_PER_TICK = 1
 DEFAULT_MAX_TPS = 10.0
 DEFAULT_CAPACITY_FLOOR = 8
-CATALOG_DIR = pathlib.Path(__file__).resolve().parents[2] / "matter" / "catalog"
 
 
 @dataclass(frozen=True)
@@ -58,7 +57,7 @@ class SandboxSimConfig:
     seed: int = 42
     steps_per_tick: int = DEFAULT_STEPS_PER_TICK
     max_tps: float = DEFAULT_MAX_TPS
-    catalog_dir: pathlib.Path = CATALOG_DIR
+    catalog_dir: pathlib.Path = DEFAULT_CATALOG_DIR
     genome_path: pathlib.Path | None = None
     preset: str | None = "empty"
     warmup: bool = False

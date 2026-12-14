@@ -41,7 +41,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
-from evolutionary_neural_networks.viewer.matter_sim import CATALOG_DIR, build_demo_cells, make_random_genomes
+from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells, make_random_genomes
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gate5.json"
 
@@ -131,7 +131,7 @@ def _setup_run(args):
     """Build the Gate 5 chem/brain/worlds and the jitted generation pieces."""
     groups = args.pop // args.agents_per_world
     worlds = groups * args.seeds
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     brain_cfg = matter_brain_config()
     brain = GrowingBrain(brain_cfg)
     world_cfg = WorldConfig(

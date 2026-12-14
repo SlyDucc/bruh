@@ -34,9 +34,6 @@ from evolutionary_neural_networks.matter.health import cycles_complete, measure_
 from evolutionary_neural_networks.scenarios.sweep_params import SweepParams, apply_sweep_params
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
-CATALOG_DIR = (
-    pathlib.Path(__file__).resolve().parents[2] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-)
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_sweep.json"
 PARAM_FIELDS = (
     "heat_speedup",
@@ -236,7 +233,7 @@ def _sweep_config(args: argparse.Namespace, runs_completed: int, started: float)
 
 def run_sweep(args: argparse.Namespace) -> dict:
     """Run the sweep under one compile and return the strict-JSON result."""
-    base_chem = compile_catalog(CATALOG_DIR)
+    base_chem = compile_catalog()
     grid = Config(*args.grid)
     n_windows = args.ticks // args.window_ticks
     rng = np.random.default_rng(int(args.seed))

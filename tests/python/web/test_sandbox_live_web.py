@@ -143,7 +143,7 @@ def _assert_no_hex_colors() -> None:
 
 def _assert_no_catalog_material_names() -> None:
     """Zero hardcoded catalog material names, quoted, in the frontend and viewer Python scope."""
-    chem = compile_catalog(PACKAGE / "matter" / "catalog")
+    chem = compile_catalog()
     quoted_scopes = [
         (n, _read(n), set())
         for n in (

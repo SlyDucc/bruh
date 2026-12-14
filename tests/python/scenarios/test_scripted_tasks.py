@@ -6,8 +6,6 @@ seconds on CPU; it checks shapes and determinism over two seeds
 with short rollouts, plus the berm, terrace, and shift setups.
 """
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -28,13 +26,11 @@ from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
     phase_chems,
 )
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 def _count(cells, chem: Chemistry, name: str) -> int:

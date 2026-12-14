@@ -4,8 +4,6 @@ The generator is world content in `scenarios/`, so it is tested here
 on tiny and default grids. No gate script runs under pytest.
 """
 
-from pathlib import Path
-
 import jax
 import numpy as np
 import pytest
@@ -19,13 +17,12 @@ from evolutionary_neural_networks.matter.step import run_ticks
 from evolutionary_neural_networks.scenarios.sweep_params import SweepParams, apply_sweep_params
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells, material_id
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 TINY_GRID = Config(12, 10, 12)
 
 
 @pytest.fixture(scope="module")
 def chem():
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 def _counts(material, chem) -> dict[str, int]:

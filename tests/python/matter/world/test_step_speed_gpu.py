@@ -8,7 +8,6 @@ bit-exactness contract tests live in `test_step_speed.py`.
 
 import statistics
 import time
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -20,13 +19,11 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
 
-CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 def _reference_static_steps(state, genomes, chem, brain, cfg, n_steps: int, rate_start_tick: int):

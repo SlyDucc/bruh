@@ -23,7 +23,6 @@ from pathlib import Path
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 DEFAULT_OUT = ROOT / "docs" / "reference" / "matter-materials.md"
 
 
@@ -242,7 +241,7 @@ def _scalars_table(chem) -> list[str]:
 
 def render() -> str:
     """Return the matter reference text for the shipped catalog."""
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     reactions = _tables._reaction_rows(chem)
     emits = _tables._emit_rows(chem)
     transforms = _tables._transform_rows(chem)

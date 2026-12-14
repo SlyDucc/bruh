@@ -14,8 +14,6 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 
 pytestmark = pytest.mark.xdist_group("passes")
 
-CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-
 
 @pytest.fixture(scope="module")
 def sense_los(chem: Chemistry):

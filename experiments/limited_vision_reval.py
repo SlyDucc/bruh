@@ -30,7 +30,6 @@ from evolutionary_neural_networks.scenarios.stage_common import single_grouped
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CATALOG_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
 def _load_stage(number: int):
@@ -145,7 +144,7 @@ def _stage3(chem) -> dict:
 def main() -> int:
     """Evaluate Stage 1-3 saved genomes zero-shot under limited vision."""
     started = time.perf_counter()
-    chem = compile_catalog(CATALOG_DIR)
+    chem = compile_catalog()
     for label, fn in (("stage1", _stage1), ("stage2", _stage2), ("stage3", _stage3)):
         result = fn(chem)
         pretty = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in result.items()}

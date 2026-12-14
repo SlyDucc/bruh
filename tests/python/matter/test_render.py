@@ -2,7 +2,6 @@
 
 import base64
 import json
-from pathlib import Path
 
 import jax.numpy as jnp
 import numpy as np
@@ -25,13 +24,11 @@ from evolutionary_neural_networks.matter.render import (
 from evolutionary_neural_networks.matter.schema.base import GAS, LIQUID, POWDER, SOLID
 from evolutionary_neural_networks.matter.world import WorldState
 
-CATALOG_DIR = Path(__file__).resolve().parents[3] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
-
 
 @pytest.fixture(scope="module")
 def chem() -> Chemistry:
     """Return the compiled shipped catalog."""
-    return compile_catalog(CATALOG_DIR)
+    return compile_catalog()
 
 
 def _bodies(rock_id: int, inventory_size: int = 1) -> Bodies:

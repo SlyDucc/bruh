@@ -17,8 +17,6 @@ the oil flammability chance at the oil cell, and seed 0 draws
 above it.
 """
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -30,8 +28,6 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.passes.heat import heat_pass
 
 pytestmark = pytest.mark.xdist_group("passes")
-
-CATALOG_DIR = Path(__file__).resolve().parents[4] / "src" / "evolutionary_neural_networks" / "matter" / "catalog"
 
 
 def _cells(chem, **kwargs):
@@ -121,7 +117,7 @@ def test_boundary_rows_hold_geo_and_sky_temperatures(chem: Chemistry, canonical_
 
 def test_custom_geo_temp_sets_bottom_row() -> None:
     """A chemistry compiled with geo_temp 99 puts the bottom row at 99 degrees."""
-    probe = compile_catalog(CATALOG_DIR, geo_temp=99.0)
+    probe = compile_catalog(geo_temp=99.0)
     cells = _cells(probe)
     out = jax.jit(lambda c, k, ph: heat_pass(c, probe, k, ph))(cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     temp = np.array(out.temp, dtype=np.float32)
@@ -162,7 +158,7 @@ def test_heat_agrees_when_tick_is_halved() -> None:
     center = (3, 3, 3)
 
     def run(tick_s: float, ticks: int) -> np.ndarray:
-        probe = compile_catalog(CATALOG_DIR, tick_s=tick_s)
+        probe = compile_catalog(tick_s=tick_s)
         cells = _cells(probe, temps={center: 100.0}, fill="water")
         heat_jit = jax.jit(lambda c, k, ph: heat_pass(c, probe, k, ph))
         for _ in range(ticks):

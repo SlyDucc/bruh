@@ -49,6 +49,7 @@ import jax.numpy as jnp
 from .schema.base import ANY, E_MAX, K_REACT, CatalogError
 from .schema.materials import Catalog, parse_catalog_files, resolve_catalog_files
 
+DEFAULT_CATALOG_DIR: Path = Path(__file__).resolve().parent / "catalog"
 DEFAULT_HEAT_SPEEDUP = 488000.0
 SPREAD_RATE_REF = 0.02
 SPREAD_RATE_MAX_PER_S = 20.0
@@ -151,13 +152,23 @@ class Chemistry:
     sky_temp: jax.Array
 
 
-def load_catalog(dir_or_path: str | Path) -> Catalog:
-    """Load and validate a catalog directory or a single TOML file."""
-    return parse_catalog_files(resolve_catalog_files(dir_or_path))
+def default_catalog_dir() -> Path:
+    """Return the path to the shipped matter catalog directory."""
+    return DEFAULT_CATALOG_DIR
+
+
+def load_catalog(dir_or_path: str | Path | None = None) -> Catalog:
+    """Load and validate a catalog directory or a single TOML file.
+
+    When `dir_or_path` is None, loads the shipped catalog at
+    `DEFAULT_CATALOG_DIR`.
+    """
+    target = DEFAULT_CATALOG_DIR if dir_or_path is None else dir_or_path
+    return parse_catalog_files(resolve_catalog_files(target))
 
 
 def compile_catalog(
-    path: str | Path,
+    path: str | Path | None = None,
     cell_size_m: float = 0.25,
     tick_s: float = 0.05,
     heat_speedup: float = DEFAULT_HEAT_SPEEDUP,
@@ -166,9 +177,10 @@ def compile_catalog(
 ) -> Chemistry:
     """Compile a catalog directory or file into a Chemistry object.
 
-    `heat_speedup` is a dimensionless game speed for heat diffusion.
-    `geo_temp` and `sky_temp` are geothermal and sky temperatures in
-    degrees Celsius for the heat pass boundary sources.
+    When `path` is None, compiles the shipped catalog at
+    `DEFAULT_CATALOG_DIR`. `heat_speedup` is a dimensionless game speed
+    for heat diffusion. `geo_temp` and `sky_temp` are geothermal and sky
+    temperatures in degrees Celsius for the heat pass boundary sources.
     """
     if cell_size_m <= 0:
         raise ValueError(f"cell_size_m must be positive, got {cell_size_m}")
