@@ -155,7 +155,7 @@ class SandboxPublishMixin:
             return (seed, gen, ticks, steps)
 
     def _step_iteration(self, gen: int, ticks: int, steps: int) -> None:
-        """Run one queued frame of physics ticks or agent steps, publish its last state once, then throttle to `max_tps`."""
+        """Run one queued frame of physics ticks or agent steps, publish its last state, then throttle to `max_tps`."""
         started = time.perf_counter()
         if ticks:
             self._physics_once(ticks)

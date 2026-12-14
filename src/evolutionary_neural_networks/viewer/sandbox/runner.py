@@ -105,7 +105,8 @@ class SandboxRunnerMixin:
 
         The tick count is a traced argument, so `matter.step.run_ticks` runs every tick of a step as one
         `fori_loop` in one device call, bit-identical to looping `run_tick`, and changing `physics_ticks`
-        never recompiles.
+        never recompiles. On a GPU the pass rates gate by select instead of `lax.cond` (same cells, no
+        device-to-host round trip per pass).
         """
         shape_key = tuple(int(s) for s in shape)
         cache_key = (self._pass_enabled, self._pass_rates, shape_key)
@@ -116,9 +117,10 @@ class SandboxRunnerMixin:
                 filtered_rates = tuple(r for r, on in zip(self._pass_rates, self._pass_enabled, strict=False) if on)
                 rates = None if all(r == 1 for r in filtered_rates) else filtered_rates
                 chem = self._chem
+                select = jax.default_backend() == "gpu"
 
                 def run(c, k, t, n):
-                    return run_ticks(c, chem, k, t, n, passes=passes, rates=rates)
+                    return run_ticks(c, chem, k, t, n, passes=passes, rates=rates, select_rates=select)
 
                 fn = self._make_counted_jit(run, "physics")
                 self._phys_fns[cache_key] = fn

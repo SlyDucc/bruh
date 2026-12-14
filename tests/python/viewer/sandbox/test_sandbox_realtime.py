@@ -2,8 +2,13 @@
 
 import json
 
+import jax
+import jax.numpy as jnp
+import numpy as np
 import pytest
 
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 from evolutionary_neural_networks.viewer import matter_sim as matter_sim_module
 from evolutionary_neural_networks.viewer.sandbox import controls as controls_module
 from evolutionary_neural_networks.viewer.sandbox import sim as sandbox_sim_module
@@ -97,3 +102,27 @@ def test_speed_cap_is_60_and_default_is_30(canonical_sandbox_sim) -> None:
             sim.control({"action": "set", "max_tps": 61.0})
     finally:
         _restore_defaults(sim, getter)
+
+
+def test_select_rate_gate_matches_cond_bit_for_bit(chem) -> None:
+    """Gating pass rates by select gives the same cells as `lax.cond`, over ticks where gated passes run and skip.
+
+    Uses react (rate 2) and the rate-8 pass over ticks 5 to 8, with a traced start and count, on a 4-cubed grid.
+    """
+    cells, _ = matter_sim_module.build_demo_cells(Config(4, 4, 4), chem, 7)
+    picks = (2, 6)
+    passes = tuple(DEFAULT_PASSES[i] for i in picks)
+    rates = tuple(DEFAULT_PASS_RATES[i] for i in picks)
+    assert rates == (2, 8)
+
+    def run(select):
+        return jax.jit(lambda c, k, t, n: run_ticks(c, chem, k, t, n, passes=passes, rates=rates, select_rates=select))
+
+    args = (cells, jax.random.PRNGKey(5), jnp.asarray(5, jnp.int32), jnp.asarray(4, jnp.int32))
+    by_cond, by_select = run(False)(*args), run(True)(*args)
+    for name in by_cond.__dataclass_fields__:
+        left, right = getattr(by_cond, name), getattr(by_select, name)
+        if left is None:
+            assert right is None, name
+            continue
+        assert np.array_equal(np.asarray(left), np.asarray(right), equal_nan=True), name
