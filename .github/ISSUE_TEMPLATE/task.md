@@ -7,6 +7,10 @@ labels: enhancement
 
 <!-- Fill every section. Write "none" when a section does not apply. Delete these comments. -->
 
+## Why
+
+<!-- The problem: what goes wrong today, with evidence, and what it costs if nobody fixes it. -->
+
 ## Goal
 
 <!-- One or two sentences: the result, not the method. -->

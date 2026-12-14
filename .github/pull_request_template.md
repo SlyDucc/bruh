@@ -1,8 +1,16 @@
 <!-- Fill every section. Write "none" when a section does not apply. Delete these comments. -->
 
+## Why
+
+<!-- The problem this change solves, before anything about the change itself:
+     - what goes wrong today, with evidence (a failing command, a wrong doc line with file:line, a measurement);
+     - who or what it affects;
+     - what happens if this pull request does not merge.
+     "Cleanup", "improve", or "refactor" alone is not a reason. -->
+
 ## Summary
 
-<!-- One or two sentences: what changes and why. -->
+<!-- One or two sentences: what changes. -->
 
 ## Source
 
