@@ -2,7 +2,7 @@
 type: ADR
 title: "0018: typed brain configuration, edge I/O, one sandbox owner, and agent action events"
 description: "Proposes four boundary rules from a Domain-Driven Hexagon comparison: a frozen brain configuration, file I/O at the edges, one sandbox state owner, and action events for Stage 3."
-status: proposed
+status: accepted
 tags:
   - architecture
   - layers
@@ -27,7 +27,7 @@ stale_after: "2027-06-14"
 
 # ADR 0018: typed brain configuration, edge I/O, one sandbox owner, and agent action events
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Changes:** Adds rules on top of [ADR 0016](0016-package-import-layers.md) and [ADR 0017](0017-shared-stage-runner.md). It does not change the package import table.
 

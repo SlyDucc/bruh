@@ -61,7 +61,7 @@ Only world construction looks materials up by name.
 
 ## How one tick runs
 
-`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2)`. Callers opt in to that schedule. The default `rates=None` runs every pass on every tick. A rate over 1 runs a pass only on ticks that divide by the rate. One shared block phase `tick % 8` reaches every pass in a tick.
+`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2)`. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. One shared block phase `tick % 8` reaches every pass in a tick.
 
 Each pass reads the phase and splits the same block grid differently.
 
