@@ -24,60 +24,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      VALE_VERSION: "3.29.0"
+      ENN_GOLDEN_MODE: cpu
       ENN_TEST_JAX_CACHE_MAX_BYTES: "1073741824"
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          cache-dependency-glob: pyproject.toml
-      - name: Install dev environment
-        run: |
-          uv venv .venv --python 3.12
-          uv pip install --python .venv/bin/python -e ".[dev]"
-      - name: Static checks
-        run: |
-          .venv/bin/ruff format --check .
-          .venv/bin/ruff check .
-          .venv/bin/python scripts/check_code_size.py --require-empty
-          .venv/bin/python scripts/gen_project_reference.py --check
-      - name: Install pinned Vale and lint docs
-        run: |
-          set -euo pipefail
-          tmp="$(mktemp -d)"
-          base="https://github.com/errata-ai/vale/releases/download/v${VALE_VERSION}"
-          tarball="vale_${VALE_VERSION}_Linux_64-bit.tar.gz"
-          checksums="vale_${VALE_VERSION}_checksums.txt"
-          curl -fsSL -o "${tmp}/${tarball}" "${base}/${tarball}"
-          curl -fsSL -o "${tmp}/${checksums}" "${base}/${checksums}"
-          (cd "${tmp}" && sha256sum --ignore-missing -c "${checksums}")
-          tar -xzf "${tmp}/${tarball}" -C "${tmp}" vale
-          "${tmp}/vale" README.md AGENTS.md CONTRIBUTING.md docs
-          python3 - "${tmp}/vale" <<'PY'
-          import json
-          import subprocess
-          import sys
-
-          vale_bin = sys.argv[1]
-          proc = subprocess.run(
-              [vale_bin, "--output=JSON", "README.md", "AGENTS.md", "CONTRIBUTING.md", "docs"],
-              capture_output=True,
-              text=True,
-              check=False,
-          )
-          data = json.loads(proc.stdout or "{}")
-          bad = [
-              (p, a.get("Line", 1), a.get("Severity", ""), a.get("Check", ""), a.get("Message", ""))
-              for p, alerts in data.items()
-              for a in alerts
-              if a.get("Severity", "").lower() in {"error", "warning"}
-          ]
-          if bad or proc.returncode != 0:
-              for row in bad:
-                  print(row)
-              sys.exit(1)
-          PY
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/static
+      - uses: ./.github/actions/docs
       - name: Run CPU test suite
         run: .venv/bin/python -m pytest -n 2 --dist loadgroup
 
@@ -88,10 +41,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          cache-dependency-glob: pyproject.toml
       - name: Verify tag matches pyproject.toml version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -106,23 +55,7 @@ jobs:
           assert version == expected, f"Tag {tag!r} does not match pyproject.toml version {version!r}"
           print(f"Verified tag {tag} matches pyproject.toml version {version}")
           PY
-      - name: Build sdist and wheel
-        run: uv build
-      - name: Verify clean wheel install and packaged data
-        run: |
-          uv venv /tmp/release-venv --python 3.12
-          uv pip install --python /tmp/release-venv/bin/python dist/*.whl
-          cd /tmp
-          /tmp/release-venv/bin/python - <<'PY'
-          from pathlib import Path
-          import evolutionary_neural_networks as pkg
-
-          root = Path(pkg.__file__).resolve().parent
-          for rel in ("matter/catalog/land.toml", "matter/catalog/water.toml", "web/matter_viewer.html"):
-              target = root / rel
-              assert target.is_file(), f"Missing packaged data file: {target}"
-          print(f"Verified release wheel under {root}")
-          PY
+      - uses: ./.github/actions/wheel
       - name: Generate SHA-256 checksums
         run: (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Upload release artifacts
@@ -135,7 +68,9 @@ jobs:
   publish-release:
     name: publish-release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
