@@ -124,3 +124,35 @@ def test_all_relative_markdown_links_resolve() -> None:
             if not (source.parent / target).resolve().exists():
                 problems.append(f"{source.relative_to(REPO)}: broken link {raw}")
     assert problems == [], "\n" + "\n".join(problems)
+
+
+_LIVING_SECTIONS = ("tutorials", "how-to", "reference", "explanation")
+_RESOURCE_RE = re.compile(r"^\s+resource:\s*(\S+)", re.MULTILINE)
+
+
+def _frontmatter_block(path: Path) -> str:
+    """Return the raw YAML frontmatter text between leading `---` markers, or empty string."""
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        return ""
+    parts = text.split("\n---\n", 1)
+    return parts[0][4:] if len(parts) == 2 else ""
+
+
+def test_living_docs_do_not_cite_superseded_adrs_as_sources() -> None:
+    """Active living docs never list a superseded ADR in frontmatter `sources`."""
+    superseded = {
+        path.resolve() for path in (DOCS / "adr").glob("*.md") if _parse_frontmatter(path).get("status") == "superseded"
+    }
+    problems = []
+    for section in _LIVING_SECTIONS:
+        for path in sorted((DOCS / section).rglob("*.md")):
+            if _is_reserved(path) or _parse_frontmatter(path).get("status") == "deprecated":
+                continue
+            for raw in _RESOURCE_RE.findall(_frontmatter_block(path)):
+                res = raw.strip("\"'")
+                if "://" in res:
+                    continue
+                if (path.parent / res).resolve() in superseded or (REPO / res).resolve() in superseded:
+                    problems.append(f"{path.relative_to(REPO)}: cites superseded ADR {res}")
+    assert problems == [], "\n" + "\n".join(problems)

@@ -12,9 +12,6 @@ generated:
   by: human+agent
   at: "2026-12-12T00:00:00Z"
 sources:
-  - id: adr-0008
-    title: "ADR 0008: dashboard and world editor"
-    resource: ../adr/0008-dashboard-visual-design-and-interaction.md
   - id: adr-0012
     title: "ADR 0012: the material world"
     resource: ../adr/0012-material-world.md
