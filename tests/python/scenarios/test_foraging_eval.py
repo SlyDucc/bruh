@@ -1,0 +1,141 @@
+"""Check Stage 1 foraging world alignment, spawn selection, baselines, and scoring without compiling physics."""
+
+from __future__ import annotations
+
+from argparse import Namespace
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.scenarios import foraging_eval as foraging
+from evolutionary_neural_networks.scenarios.stage_runner import StageResult
+
+SEED_PAIRS = [(10, 1), (20, 2)]
+
+
+@pytest.fixture
+def evaluator(monkeypatch):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
+    launches = []
+    compiled = []
+
+    def cells(grid, chem, seed):
+        assert chem == "chem"
+        return seed
+
+    def spawns(world_cells, chem, count):
+        assert chem == "chem" and count == 2
+        return np.full((count, 3), world_cells, dtype=np.int32)
+
+    def states(world_cfg, chem, brain, cells_batch, spawn_batch, keys, groups):
+        assert world_cfg == cfg and chem == "chem"
+        np.testing.assert_array_equal(keys, [1, 2])
+        assert spawn_batch.shape == (2, 2, 3)
+        return np.repeat(cells_batch, groups)
+
+    def fake_rollout(self, brain):
+        if id(brain) not in self._rollouts:
+            compiled.append(id(brain))
+
+            def run(state, genomes):
+                launches.append(len(state))
+                food = np.stack([genomes + state[:, None], np.ones_like(genomes)], axis=1)
+                alive = np.stack([genomes * 2, np.full_like(genomes, 3)], axis=1)
+                return None, {"food_eaten": food, "alive": alive}
+
+            self._rollouts[id(brain)] = run
+        return self._rollouts[id(brain)]
+
+    monkeypatch.setattr(foraging, "jnp", np)
+    monkeypatch.setattr(foraging, "build_ecosystem_cells", cells)
+    monkeypatch.setattr(foraging, "spawn_pos", spawns)
+    monkeypatch.setattr(foraging, "build_batched_states", states)
+    monkeypatch.setattr(foraging.ForagingEvaluator, "_rollout", fake_rollout)
+    return foraging.ForagingEvaluator("chem", cfg, steps=5), launches, compiled
+
+
+def test_chunk_crosses_seed_boundary_and_reuses_rollout(evaluator, monkeypatch):
+    runner, launches, compiled = evaluator
+    monkeypatch.setattr(foraging, "MAX_WORLDS", 3)
+    brain = object()
+    genomes = np.array([[1, 2], [3, 4]], dtype=np.float32)
+    food, alive = runner.episode(brain, genomes, SEED_PAIRS)
+    assert launches == [3, 1]
+    assert len(compiled) == 1
+    np.testing.assert_array_equal(food, [[[12, 13], [14, 15]], [[22, 23], [24, 25]]])
+    np.testing.assert_array_equal(alive, [[[5, 7], [9, 11]], [[5, 7], [9, 11]]])
+
+
+def test_paired_evaluation_matches_single_and_reuses_rollout(evaluator):
+    runner, launches, compiled = evaluator
+    brain = object()
+    plastic = np.array([[2, 4]], dtype=np.float32)
+    knockout = np.array([[0, 0]], dtype=np.float32)
+    pair_plastic, pair_ko = runner.episode_pair_mean(brain, plastic, knockout, SEED_PAIRS)
+    single_plastic = foraging._eval_mean_food(runner, brain, plastic, SEED_PAIRS)
+    single_ko = foraging._eval_mean_food(runner, brain, knockout, SEED_PAIRS)
+    assert pair_plastic == pytest.approx(single_plastic)
+    assert pair_ko == pytest.approx(single_ko)
+    assert launches == [4, 2, 2]
+    assert len(compiled) == 1
+
+
+def test_spawn_pos_picks_safe_interior_cells_and_rejects_shortage(monkeypatch):
+    chem = SimpleNamespace(names=["air", "soil", "fire", "water"])
+    material = np.zeros((5, 5, 5), dtype=np.uint8)
+    material[:, 1, :] = 1  # soil floor
+    material[1, 1, 1] = 2  # fire floor: unsafe
+    material[2, 1, 2] = 3  # water floor: unsafe
+    material[3, 2, 3] = 2  # fire in cell: unsafe
+    monkeypatch.setattr(foraging, "is_passable", lambda mat, _c: (mat == 0) | (mat == 2) | (mat == 3))
+    spots = foraging.spawn_pos(SimpleNamespace(material=material), chem, count=3)
+    assert spots.shape == (3, 3)
+    for x, y, z in spots:
+        assert 1 <= x <= 3 and y == 2 and 1 <= z <= 3
+        assert material[x, y, z] == 0 and material[x, y - 1, z] == 1
+    with pytest.raises(ValueError, match="only 6 spawn cells"):
+        foraging.spawn_pos(SimpleNamespace(material=material), chem, count=7)
+
+
+def test_baselines_fallback_when_scripted_brains_fail(monkeypatch):
+    calls = []
+
+    class BrokenThenOk:
+        def episode(self, brain, grouped_genomes, seed_keys):
+            calls.append(type(brain).__name__)
+            if type(brain).__name__ == "BadRandom":
+                raise RuntimeError("bad random")
+            if type(brain).__name__ == "BadReactive":
+                raise RuntimeError("bad reactive")
+            return np.full((len(seed_keys), 1, 2), 1.5, dtype=np.float32), np.ones((len(seed_keys), 1, 2))
+
+    class BadRandom:
+        pass
+
+    class BadReactive:
+        pass
+
+    monkeypatch.setattr(foraging, "jnp", np)
+    monkeypatch.setattr(foraging, "_baseline_brains", lambda: (BadRandom(), "scripted.Bad", BadReactive()))
+    random_food, random_name, reactive_food = foraging._baselines(BrokenThenOk(), 2, SEED_PAIRS)
+    assert random_food == pytest.approx(1.5)
+    assert random_name == "local-random"
+    assert reactive_food is None
+    assert calls == ["BadRandom", "_RandomBrain", "BadReactive"]
+
+
+def test_build_summary_handles_zero_random_and_best_checkpoint():
+    args = Namespace(seed=3, pop=8, agents_per_world=4, gens=2, steps=20)
+    ctx = SimpleNamespace(args=args, random_food=0.0, random_name="local-random", reactive_food=1.2)
+    result = StageResult(best_payload=(4.0, 1.0), last_payload=(2.0, 2.0), best_gen=0, last_best_single=None)
+    summary, line = foraging.build_summary(ctx, result, started=0.0)
+    assert summary["stage1_pass"] is True
+    assert summary["best_gen"] == 0
+    assert summary["eval_food_plastic"] == 4.0
+    assert summary["final_eval_food_plastic"] == 2.0
+    assert summary["ratio_vs_random"] == "inf"
+    assert summary["knockout_ratio"] == pytest.approx(0.25)
+    assert "stage1_pass=True" in line and "ratio_vs_random=inf" in line

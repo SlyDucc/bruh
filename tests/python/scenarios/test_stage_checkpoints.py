@@ -1,6 +1,6 @@
 """Contract tests for the stage-script checkpoint/verdict rule.
 
-Stages 1 through 3 expose two helpers. Both Stage 4 scripts share the same scoring functions.
+Stages 2 and 3 expose two helpers. Stage 1 and both Stage 4 scripts share scoring functions in ``scenarios/``.
 
 - ``_checkpoint_key(...) -> tuple``: higher tuple wins; a new checkpoint
   replaces the saved best only when its key is strictly greater (ties keep
@@ -12,8 +12,8 @@ Stages 1 through 3 expose two helpers. Both Stage 4 scripts share the same scori
 Assumed signatures (one per script, matching each script's existing eval
 values; the implementer must match these exactly):
 
-- stage1: ``_checkpoint_key(eval_food_plastic)`` and
-  ``_judge_pass(best_food, best_knockout, random_food)`` with pass bar
+- Stage 1 evaluator: ``checkpoint_key(eval_food_plastic)`` and
+  ``judge_pass(best_food, best_knockout, random_food)`` with pass bar
   ``best_food > 0 and best_food >= 3.0 * random_food and best_knockout < best_food``.
 - stage2: ``_checkpoint_key(eval_post_plastic)`` and
   ``_judge_pass(best_post, best_knockout_post, random_post)`` with pass bar
@@ -32,11 +32,10 @@ Scripts are loaded by file path so a missing helper raises ``AttributeError``.
 import importlib.util
 from pathlib import Path
 
-from evolutionary_neural_networks.scenarios import building_eval
+from evolutionary_neural_networks.scenarios import building_eval, foraging_eval
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_FILES = {
-    "stage1": REPO_ROOT / "experiments" / "evolve" / "stage1.py",
     "stage2": REPO_ROOT / "experiments" / "evolve" / "stage2.py",
     "stage3": REPO_ROOT / "experiments" / "evolve" / "stage3.py",
 }
@@ -88,23 +87,23 @@ def _stage4_ev(food: float, alive_steps: float, building_verified: float) -> dic
     }
 
 
-def _check_stage1(s1) -> None:
+def test_stage1_checkpoint_order() -> None:
     """Stage1 scalar helpers: worse finals never replace the best; verdict follows best."""
     # (a) + (b), stage1 scalar helpers: worse final never replaces best;
     # the verdict follows the best checkpoint, not the final generation.
-    assert isinstance(s1._checkpoint_key(10.0), tuple) and len(s1._checkpoint_key(10.0)) == 1
-    assert s1._checkpoint_key(10.0) > s1._checkpoint_key(1.0)
-    assert _retained_index([s1._checkpoint_key(10.0), s1._checkpoint_key(1.0)]) == 0
-    assert _retained_index([s1._checkpoint_key(1.0), s1._checkpoint_key(10.0)]) == 1
-    assert _retained_index([s1._checkpoint_key(10.0), s1._checkpoint_key(10.0)]) == 0  # tie keeps earlier
-    assert s1._judge_pass(10.0, 4.0, 2.0) is True  # best passes
-    assert s1._judge_pass(1.0, 0.5, 2.0) is False  # final fails (below 3x random)
-    assert s1._judge_pass(1.0, 0.5, 2.0) is False  # best fails even if a later final would pass
-    assert s1._judge_pass(10.0, 4.0, 2.0) is True
+    assert isinstance(foraging_eval.checkpoint_key(10.0), tuple) and len(foraging_eval.checkpoint_key(10.0)) == 1
+    assert foraging_eval.checkpoint_key(10.0) > foraging_eval.checkpoint_key(1.0)
+    assert _retained_index([foraging_eval.checkpoint_key(10.0), foraging_eval.checkpoint_key(1.0)]) == 0
+    assert _retained_index([foraging_eval.checkpoint_key(1.0), foraging_eval.checkpoint_key(10.0)]) == 1
+    assert _retained_index([foraging_eval.checkpoint_key(10.0), foraging_eval.checkpoint_key(10.0)]) == 0  # tie
+    assert foraging_eval.judge_pass(10.0, 4.0, 2.0) is True  # best passes
+    assert foraging_eval.judge_pass(1.0, 0.5, 2.0) is False  # final fails (below 3x random)
+    assert foraging_eval.judge_pass(1.0, 0.5, 2.0) is False  # best fails even if a later final would pass
+    assert foraging_eval.judge_pass(10.0, 4.0, 2.0) is True
 
     # (d) stage1 rejects a zero best food, even with a zero random baseline.
-    assert s1._judge_pass(0.0, 0.0, 0.0) is False
-    assert s1._judge_pass(0.0, -1.0, 0.0) is False
+    assert foraging_eval.judge_pass(0.0, 0.0, 0.0) is False
+    assert foraging_eval.judge_pass(0.0, -1.0, 0.0) is False
 
 
 def _check_stage2(s2) -> None:
@@ -179,10 +178,8 @@ def test_stage4_checkpoint_order() -> None:
     assert _retained_index(keys) == 1  # (a) worse finals never overwrite the best
 
 
-def test_stages_1_to_3_judge_best_and_never_overwrite_with_worse_final():
-    s1 = _load_script("stage1")
+def test_stages_2_to_3_judge_best_and_never_overwrite_with_worse_final():
     s2 = _load_script("stage2")
     s3 = _load_script("stage3")
-    _check_stage1(s1)
     _check_stage2(s2)
     _check_stage3(s3)

@@ -51,6 +51,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.sweep_params": 3,
     f"{ROOT_PKG}.scenarios.stage_runner": 3,
     f"{ROOT_PKG}.scenarios.building_eval": 3,
+    f"{ROOT_PKG}.scenarios.foraging_eval": 3,
 }
 
 VIEWER_LAYERS: dict[str, int] = {
