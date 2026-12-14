@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Configuration and presets reference"
-description: "Lists GrowingBrain keys, matter world constants, and sandbox presets with defaults verified against source code."
+description: "Lists BrainConfig fields, matter world constants, and sandbox presets with defaults verified against source code."
 status: active
 tags:
   - configuration
@@ -27,60 +27,66 @@ stale_after: "2027-06-12"
 This reference lists defaults from source code at the base commit.
 Each table names the file that holds the default.
 One brain mode exists.
-The matter world reads `brains/io.py` defaults from `matter_brain_config`.
+The matter world reads brain settings from `matter_brain_config`.
 
-## Growing brain keys
+## Brain config
 
-`GrowingBrain` in `brains/growing/brain.py` reads `GROW_*` keys from a config dict.
-A missing key uses the brain code default.
+`BrainConfig` in `brains/io.py` is a frozen dataclass that holds every brain setting.
+`GrowingBrain` in `brains/growing/brain.py` takes one `BrainConfig`.
+A field that you leave out uses the `BrainConfig` default.
+`matter_brain_config` in `brains/io.py` builds the matter settings.
+It accepts the saved keys as overrides, so older experiment scripts still work.
+`BrainConfig.from_dict` and `to_dict` map the fields to the saved keys.
 
-| Key | Matter mode | Brain code default | Meaning |
+| Field | Saved key | Matter config | `BrainConfig` default | Meaning |
 | :--- | :--- | :--- | :--- | :--- |
-| `GROW_HIDDEN_MAX` | 64 | 64 | Fixed hidden neuron slots for JAX batching |
-| `GROW_INIT_CONNS` | 16 | 8 | Active input to output connections at birth |
-| `GROW_COST_SYNAPSE` | 0.0 | 0.0 | Energy cost per step per active synapse |
-| `GROW_COST_NEURON` | 0.0 | 0.0 | Energy cost per step per active hidden neuron |
-| `GROW_COST_HORMONE` | 0.0 | 0.0 | Energy cost per step per active hormone weight |
-| `GROW_MUT_ADD_CONN` | not set | 0.25 | Chance per child to add one connection |
-| `GROW_MUT_DEL_CONN` | not set | 0.15 | Chance per child to delete one connection |
-| `GROW_MUT_ADD_NEURON` | not set | 0.08 | Chance per child to split a connection |
-| `GROW_MUT_DEL_NEURON` | not set | 0.04 | Chance per child to delete one hidden neuron |
-| `GROW_HORMONES` | 4 | 0 | Slow hormone channels; 0 uses scalar signal only |
-| `GROW_HORMONES_PHASIC` | `True` | `False` | Phasic surprise receptors on hormone channels |
-| `GROW_STDP` | `False` | `False` | Local differential Hebbian trace term |
-| `GROW_LIFETIME_RIGL` | `False` | `True` | Synapse growth and pruning during life |
-| `GROW_SYNAPSE_LEVELS` | 0 | 0 | Whole level weights; 0 uses float weights |
-| `GROW_SYNAPSE_SLOTS` | 0 | 0 | Synapse list size; 0 uses full matrices |
-| `GROW_CANDIDATES` | 32 | 32 | Candidate connections scored at a time |
-| `GROW_RETINA` | `True` | `False` | Plastic retinal filter over the sensory grid |
-| `GROW_PREDICTIVE` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
+| `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Fixed hidden neuron slots for JAX batching |
+| `init_conns` | `GROW_INIT_CONNS` | 16 | 8 | Active input to output connections at birth |
+| `cost_synapse` | `GROW_COST_SYNAPSE` | 0.0 | 0.0 | Energy cost per step per active synapse |
+| `cost_neuron` | `GROW_COST_NEURON` | 0.0 | 0.0 | Energy cost per step per active hidden neuron |
+| `cost_hormone` | `GROW_COST_HORMONE` | 0.0 | 0.0 | Energy cost per step per active hormone weight |
+| `mut_add_conn` | `GROW_MUT_ADD_CONN` | 0.25 | 0.25 | Chance per child to add one connection |
+| `mut_del_conn` | `GROW_MUT_DEL_CONN` | 0.15 | 0.15 | Chance per child to delete one connection |
+| `mut_add_neuron` | `GROW_MUT_ADD_NEURON` | 0.08 | 0.08 | Chance per child to split a connection |
+| `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
+| `hormones` | `GROW_HORMONES` | 4 | 0 | Slow hormone channels; 0 uses scalar signal only |
+| `hormones_phasic` | `GROW_HORMONES_PHASIC` | `True` | `False` | Phasic surprise receptors on hormone channels |
+| `stdp` | `GROW_STDP` | `False` | `False` | Local differential Hebbian trace term |
+| `lifetime_rigl` | `GROW_LIFETIME_RIGL` | `False` | `True` | Synapse growth and pruning during life |
+| `synapse_levels` | `GROW_SYNAPSE_LEVELS` | 0 | 0 | Whole level weights; 0 uses float weights |
+| `synapse_slots` | `GROW_SYNAPSE_SLOTS` | 0 | 0 | Synapse list size; 0 uses full matrices |
+| `candidates` | `GROW_CANDIDATES` | 32 | 32 | Candidate connections scored at a time |
+| `retina` | `GROW_RETINA` | `True` | `False` | Plastic retinal filter over the sensory grid |
+| `predictive` | `GROW_PREDICTIVE` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
 
-The matter defaults live in `matter_brain_config` in `brains/io.py`.
-The brain code defaults live in `brains/growing/config.py`.
+`growing_mutator` in `brains/mutate.py` reads the four mutation fields from the config.
 
-Mutation chances also appear as `growing_mutator` config defaults in `brains/mutate.py`.
-`GROW_HIDDEN_MAX` must be 0 or more.
-`GROW_INIT_CONNS` must be at least 1.
-Cost keys must be 0 or more.
+`BrainConfig` checks its fields when you build it.
+Each field must have the type of its default, so a count must be an `int` and a flag must be a `bool`.
+Cost fields must be finite and 0 or more.
+Mutation chances must be from 0 to 1.
 
-`GROW_SYNAPSE_LEVELS` must be from 0 to 127.
-`GROW_SYNAPSE_SLOTS` greater than 0 needs `GROW_SYNAPSE_LEVELS` greater than 0.
-`GROW_CANDIDATES` must be at least 1 for a list brain with lifetime growth.
+`hidden_max` must be 0 or more.
+`init_conns` and `candidates` must be at least 1.
+`synapse_levels` must be from 0 to 127.
+`synapse_slots` greater than 0 needs `synapse_levels` greater than 0.
+`synapse_levels` greater than 0 excludes `predictive` and dense `lifetime_rigl` (that is, `lifetime_rigl` with `synapse_slots` at 0).
 
-### Companion keys the brain reads
+### Companion fields the brain reads
 
-`GrowingBrain` also reads world keys for inputs and outputs.
+`BrainConfig` also holds the world fields for inputs and outputs.
 
-| Key | Matter config default | Use |
-| :--- | :--- | :--- |
-| `BRAIN_IO` | `matter` | The matter observation path |
-| `BRAIN_SPATIAL_CELLS` | 54 | Sensed cells per body in matter mode |
-| `BRAIN_SPATIAL_CHANNELS` | 10 | Property channels per sensed cell |
-| `BRAIN_SCALAR_INPUTS` | 16 | Scalar sense values per body |
-| `BRAIN_N_OUTPUTS` | 13 | Action logits per body in matter mode |
-| `BRAIN_RETINA_OUT_CHANNELS` | 2 | Retina output channels in matter mode |
+| Field | Saved key | Matter config | `BrainConfig` default | Use |
+| :--- | :--- | :--- | :--- | :--- |
+| `brain_io` | `BRAIN_IO` | `matter` | `matter` | The matter observation path; no other value is valid |
+| `spatial_cells` | `BRAIN_SPATIAL_CELLS` | 54 | 54 | Sensed cells per body in matter mode |
+| `spatial_channels` | `BRAIN_SPATIAL_CHANNELS` | 10 | 10 | Property channels per sensed cell |
+| `scalar_inputs` | `BRAIN_SCALAR_INPUTS` | 16 | 16 | Scalar sense values per body |
+| `n_outputs` | `BRAIN_N_OUTPUTS` | 13 | 13 | Action logits per body in matter mode |
+| `retina_out_channels` | `BRAIN_RETINA_OUT_CHANNELS` | 2 | 2 | Retina output channels in matter mode |
 
-Matter mode sets `BRAIN_IO` to `matter`.
+`spatial_channels`, `n_outputs`, and `retina_out_channels` must be at least 1.
+`matter_brain_config` takes these five sizes as named arguments.
 Each vocal channel past the first adds one output logit.
 
 ### Shared plasticity constants
@@ -97,7 +103,6 @@ Each vocal channel past the first adds one output logit.
 | `OJA_START` | 0.1 | Oja strength in fresh genomes |
 
 `brains/growing/config.py` adds `NEW_CONN_STD` 0.05, `GROW_SAMPLE_FLOOR` 0.05, and `UNIT_START` 0.25.
-`DEFAULT_HIDDEN_MAX` is 64 and `DEFAULT_INIT_CONNS` is 8 in brain code.
 
 ## Matter grid and cells
 
@@ -189,8 +194,8 @@ Burial and body effects run last.
 | `push_strength` | 30.0 | `allow_signal` | `True` |
 | `hearing_radius` | 12.0 | `allow_hear` | `True` |
 
-The scripted building agents use a larger inventory.
-`matter/scripted/build.py` uses `inventory_size` 4 for the step builder.
+The scripted building agents expect a larger inventory.
+`matter/scripted/build.py` documents `inventory_size` 4 for the dam builder and the step builder.
 Tests also use `inventory_size` 3 for race checks.
 The default config keeps one slot.
 `Bodies` in `matter/agents/bodies.py` holds position, facing, energy, and health arrays.
@@ -213,9 +218,11 @@ It also holds temperature, grounded, inventory, alive, and signal arrays.
 | 8 | `fields` | 2 |
 
 A rate greater than 1 runs the pass only on ticks that are multiples of the rate.
-`run_tick` shares one block phase (`tick % 8`) across all passes in a tick.
-`run_ticks` runs a static count as a scan with `unroll` 1.
-Eager calls loop in Python over ticks.
+A pass with rate 1 gets the block phase `tick % 8`.
+A pass with a higher rate gets the phase `(tick // rate) % 8`, so it visits every phase over its run ticks.
+Eager `run_ticks` calls loop in Python over ticks.
+Traced calls with a known schedule unroll over one rate period.
+Other traced calls use a scan with `unroll` 1, or a `fori_loop` for a traced count.
 
 ### Senses and actions
 
@@ -252,15 +259,14 @@ Preset names come from `PRESET_NAMES` in `viewer/sandbox/presets.py`.
 | `empty` | `build_empty_cells` | Soil floor over air; nothing alive |
 | `ecosystem` | `build_ecosystem_preset_cells` | Seeded ecosystem layout |
 | `building` | `build_building_preset_cells` | Seeded building task layout |
-| `step_up` | `build_step_up_preset_cells` | Step up ledge task layout when present |
+| `step_up` | `build_step_up_preset_cells` | Seeded step up ledge task layout |
 | `water_cycle` | `build_water_cycle_cells` | Hot pool and cold vapor bank |
 | `fire_cycle` | `build_fire_cycle_cells` | Burning wood pile with short burn counters |
 | `plant_cycle` | `build_plant_cycle_cells` | Seeds and plants beside water |
 | `support_collapse` | `build_support_collapse_cells` | Pillar, cantilever beam, and floating platform |
 | `powder_flow` | `build_powder_flow_cells` | Elevated sand pile over air |
-| `comm` | `build_comm_preset_cells` | Communication layout when the module is present |
+| `comm` | `build_comm_preset_cells` | Seeded communication task layout |
 
-`step_up` and `comm` appear only when the matching module imports.
 `build_preset_scene` uses seed 42 and `max_agents` 8 by default.
 A built scene starts at tick and step zero.
 All eight passes start enabled at `DEFAULT_PASS_RATES`.
