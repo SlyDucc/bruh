@@ -322,3 +322,4 @@ This file records chronological updates to the `docs/` Open Knowledge Format (`O
 - Shared the dam and step-up evaluators for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
 - Moved the Stage 1 foraging evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
 - Moved the Stage 2 evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
+- Moved the Stage 3 evaluator for [ADR 0017](adr/0017-shared-stage-runner.md) and updated the [package map](reference/package-map.md).
