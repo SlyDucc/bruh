@@ -11,6 +11,9 @@ stale_after: "2026-12-14"
 
 # Code audit, 2026-12-11
 
+> **Historical record.** This page describes the code on its date. Much of it no longer applies.
+> The code is the reference. Do not act on the findings or next steps here without checking the code first.
+
 This document is a read-only audit. No source changes accompany this document.
 The audit covered matter physics, brains, scenarios,
 and experiments. It covered the web viewer, tests, cross-cutting rules,

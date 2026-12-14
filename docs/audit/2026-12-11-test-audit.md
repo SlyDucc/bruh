@@ -11,6 +11,9 @@ stale_after: "2026-12-14"
 
 # Test audit, 2026-12-11
 
+> **Historical record.** This page describes the code on its date. Much of it no longer applies.
+> The code is the reference. Do not act on the findings or next steps here without checking the code first.
+
 This document audits tests that pass to pass.
 No source changes accompany this document.
 The audit covered matter passes, senses and actions, brains and ES.

@@ -2,7 +2,7 @@
 
 Agents with neural-network brains live in a simulated 3D world of physical materials. The brains learn during each life, and evolution changes the brains over generations.
 The goal is agents that evolve a high level of intelligence.
-Read `README.md` and `docs/adr/` for the design.
+Read `README.md`, and read the ADRs in `docs/adr/` that cover the code you change.
 
 ## Rules about rules
 
@@ -38,6 +38,13 @@ Read `README.md` and `docs/adr/` for the design.
 - 120-column limit in all languages (`docs/adr/0002-source-layout-and-code-style.md`).
 - Match the surrounding code. Keep changes small and focused.
 - One job for each file and each function: at most 400 lines per file, 60 lines per function, and McCabe complexity 12. Each file opens with a one-sentence module header (`docs/adr/0014-one-job-module-and-function-limits.md`). The script `scripts/check_code_size.py` checks these limits. Run it with `--require-empty`; the allowlist stays empty.
+
+## Issues and pull requests
+
+- Write issues with the sections in `.github/ISSUE_TEMPLATE/task.md` (work to do) or `bug.md` (a defect, or text that
+  disagrees with the code). Write pull request bodies with the sections in `.github/pull_request_template.md`.
+  `gh` does not fill these in for you: copy the sections, fill each one, and pass the text with `--body-file`.
+- Put facts you checked in these sections: commands with their output, `file:line`, and links. Mark a guess as a guess.
 
 ## Pull requests
 
