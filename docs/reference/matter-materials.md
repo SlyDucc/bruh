@@ -21,7 +21,7 @@ Use `PYTHONPATH=src python scripts/gen_matter_reference.py` to regenerate this f
 The generator reads the catalog with `compile_catalog` and writes this file.
 Numbers in this file come from the compiled catalog only.
 
-This file lists 24 materials, 6 listed reactions, 4 emit rules, and 18 transforms.
+This file lists 24 materials, 6 listed reactions, 2 emit rules, and 18 transforms.
 
 ## Materials
 
@@ -143,8 +143,6 @@ Each row lists one emit slot with a product material.
 
 | material | slot | product | direction | chance | need | temp_lo | temp_hi |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| soil | 0 | seed | up | 0.000772202 | water | 10 | 35 |
-| mud | 0 | plant | up | 0.00508702 | none (-1) | 10 | 35 |
 | seed | 0 | plant | self | 0.0246901 | water | 5 | 40 |
 | plant | 0 | seed | any | 0.0369934 | none (-1) | 10 | 35 |
 

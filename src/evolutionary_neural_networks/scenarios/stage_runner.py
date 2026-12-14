@@ -1,4 +1,4 @@
-"""Run the common evolution lifecycle and retain each strict checkpoint improvement."""
+"""Run the common evolution lifecycle and keep each strict checkpoint improvement."""
 
 from __future__ import annotations
 

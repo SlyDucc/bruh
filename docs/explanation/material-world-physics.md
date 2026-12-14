@@ -224,7 +224,9 @@ Water turns to steam over 100 degrees.
 Water turns to ice under 0 degrees.
 Fire and water react into steam.
 Fuels burn into ash or smoke.
-Plant grows from soil or mud near water.
+
+A plant grows only from a seed near water.
+Soil and mud cannot start plant life.
 
 Plant spreads seed and ages into fruit.
 Fruit ages into rot and rot into soil.

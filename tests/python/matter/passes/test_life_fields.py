@@ -101,6 +101,14 @@ def life_jit4(chem: Chemistry):
     return jax.jit(lambda c, k, ph: life_pass(c, chem, k, ph))
 
 
+def test_only_living_sources_emit_seeds_and_plants(chem: Chemistry) -> None:
+    """Check all emit slots, including rules too rare for a short simulation."""
+    products = np.asarray(chem.emit_product)
+    for source, product in (("seed", "plant"), ("plant", "seed")):
+        rows, _ = np.where(products == _name_id(chem, product))
+        assert set(rows) == {_name_id(chem, source)}
+
+
 def test_seed_germinates_with_water_neighbor(chem: Chemistry, canonical_pass_jits) -> None:
     """A seed beside water becomes a plant under the probed key, with age reset."""
     cells = _cells_with(chem, 8, {(3, 3, 3): "seed", (4, 3, 3): "water"})

@@ -95,7 +95,7 @@ def test_apply_sweep_params_updates_fields_and_keeps_base(chem) -> None:
     plant_id = material_id(chem, "plant")
     wood_id = material_id(chem, "wood")
     base_heat = float(chem.heat_speedup)
-    base_emit = float(np.asarray(chem.emit_chance)[soil_id, 0])
+    base_emit = float(np.asarray(chem.emit_chance)[plant_id, 0])
     base_age = int(np.asarray(chem.max_age)[plant_id])
     base_flammability = float(np.asarray(chem.flammability)[wood_id])
     base_burn_heat = float(np.asarray(chem.burn_heat)[plant_id])
@@ -107,8 +107,6 @@ def test_apply_sweep_params_updates_fields_and_keeps_base(chem) -> None:
     params = SweepParams(
         heat_speedup=800000.0,
         evap_rate=0.05,
-        soil_emit_rate=0.01,
-        mud_emit_rate=0.02,
         plant_emit_rate=0.2,
         plant_max_age=99,
         flammability_scale=1.5,
@@ -119,15 +117,14 @@ def test_apply_sweep_params_updates_fields_and_keeps_base(chem) -> None:
 
     assert float(swept.heat_speedup) == pytest.approx(800000.0)
     assert float(np.asarray(swept.chance)[water_id, air_id, 0]) == pytest.approx(rate_to_chance(0.05, tick_s))
-    assert float(np.asarray(swept.emit_chance)[soil_id, 0]) == pytest.approx(rate_to_chance(0.01, tick_s))
-    assert float(np.asarray(swept.emit_chance)[mud_id, 0]) == pytest.approx(rate_to_chance(0.02, tick_s))
+    assert not np.asarray(swept.emit_chance)[[soil_id, mud_id]].any()
     assert float(np.asarray(swept.emit_chance)[plant_id, 0]) == pytest.approx(rate_to_chance(0.2, tick_s))
     assert int(np.asarray(swept.max_age)[plant_id]) == 99
     assert float(np.asarray(swept.flammability)[wood_id]) == pytest.approx(min(1.0, base_flammability * 1.5))
     assert float(np.asarray(swept.burn_heat)[plant_id]) == pytest.approx(base_burn_heat * 2.0)
 
     assert float(chem.heat_speedup) == pytest.approx(base_heat)
-    assert float(np.asarray(chem.emit_chance)[soil_id, 0]) == pytest.approx(base_emit)
+    assert float(np.asarray(chem.emit_chance)[plant_id, 0]) == pytest.approx(base_emit)
     assert int(np.asarray(chem.max_age)[plant_id]) == base_age
     assert float(np.asarray(chem.chance)[water_id, air_id, 0]) == pytest.approx(base_evap_chance)
 

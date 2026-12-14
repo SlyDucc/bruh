@@ -1,6 +1,6 @@
 """Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012).
 
-`SweepParams` holds the eight swept values used by the sweep.
+`SweepParams` holds the six swept values used by the sweep.
 `apply_sweep_params` folds them into a compiled `Chemistry` with one
 `replace` call, so the base chemistry stays unmodified and the
 sweep script can pass each candidate as a traced pytree argument to
@@ -27,8 +27,6 @@ __all__ = ["SweepParams", "apply_sweep_params"]
 _SWEEP_FIELDS = (
     "heat_speedup",
     "evap_rate",
-    "soil_emit_rate",
-    "mud_emit_rate",
     "plant_emit_rate",
     "plant_max_age",
     "flammability_scale",
@@ -38,12 +36,10 @@ _SWEEP_FIELDS = (
 
 @dataclass(frozen=True)
 class SweepParams:
-    """One sweep candidate: heat speed, evaporation rate, three emit rates, plant age, and two scales."""
+    """One sweep candidate: heat speed, evaporation rate, plant seed rate, plant age, and two scales."""
 
     heat_speedup: float
     evap_rate: float
-    soil_emit_rate: float
-    mud_emit_rate: float
     plant_emit_rate: float
     plant_max_age: int
     flammability_scale: float
@@ -63,8 +59,7 @@ def _scaled(values, index: int, scale: float):
 def apply_sweep_params(base_chem: Chemistry, params: SweepParams | Mapping) -> Chemistry:
     """Return a new chemistry with the swept fields replaced from `params`.
 
-    The base chemistry is not modified. Emit slot 0 of soil, mud,
-    and plant takes the new rate as a per-tick chance. The plant
+    The base chemistry is not modified. The first plant emit slot takes the new rate as a per-tick chance. The plant
     `max_age` becomes the given integer. Wood and plant
     flammability and burn heat scale by the given factors, with
     flammability clipped to a chance in [0, 1]. This runs on the
@@ -72,16 +67,12 @@ def apply_sweep_params(base_chem: Chemistry, params: SweepParams | Mapping) -> C
     """
     swept = _as_params(params)
     tick_s = float(base_chem.tick_s)
-    soil_id = material_id(base_chem, "soil")
-    mud_id = material_id(base_chem, "mud")
     plant_id = material_id(base_chem, "plant")
     wood_id = material_id(base_chem, "wood")
     water_id = material_id(base_chem, "water")
     air_id = material_id(base_chem, "air")
 
-    emit_chance = base_chem.emit_chance.at[soil_id, 0].set(rate_to_chance(swept.soil_emit_rate, tick_s))
-    emit_chance = emit_chance.at[mud_id, 0].set(rate_to_chance(swept.mud_emit_rate, tick_s))
-    emit_chance = emit_chance.at[plant_id, 0].set(rate_to_chance(swept.plant_emit_rate, tick_s))
+    emit_chance = base_chem.emit_chance.at[plant_id, 0].set(rate_to_chance(swept.plant_emit_rate, tick_s))
 
     flammability = jnp.clip(base_chem.flammability, 0.0, 1.0)
     flammability = _scaled(flammability, wood_id, swept.flammability_scale)
