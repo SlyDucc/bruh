@@ -18,13 +18,13 @@ generated:
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
-    resource: concepts/adr/0012-matter-world.md
+    resource: ../adr/0012-material-world.md
 stale_after: "2027-06-11"
 ---
 
 # Matter guide: cells, passes, properties, cycles, and agents
 
-This guide describes the material world code on `main` at commit `a6e1645`.
+This guide describes the material world code on `main`.
 The [generated matter tables](matter-materials.md) list every catalog number.
 This guide explains only what each field and property does, and where.
 Code references use the form `file:function`.
@@ -61,7 +61,9 @@ Only world construction looks materials up by name.
 
 ## How one tick runs
 
-`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2)`. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. One shared block phase `tick % 8` reaches every pass in a tick.
+`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2)`. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. 
+
+A pass with rate 1 gets the block phase `tick % 8`. A pass with a higher rate gets the phase `(tick // rate) % 8`, so it visits every phase over its run ticks.
 
 Each pass reads the phase and splits the same block grid differently.
 
@@ -103,7 +105,7 @@ Passes in step order:
 
 5. Fire, rate 2 (`passes/fire.py:fire_pass`).
    Burning cells heat neighbors and heat themselves.
-   Hot or flame-side cells ignite by a flammability draw.
+   A cell with `burn_ticks` ignites by a flammability draw when it touches a burning neighbor or sits at 300 degrees or more.
    Burned-out cells turn into `burn_into` or fall back to air.
 
 6. Charge, rate 2 (`passes/charge.py:charge_pass`).
@@ -208,7 +210,7 @@ Fire properties:
 
 - `burn_heat` gives degrees per second to each burning neighbor.
 
-- Cells at 300 degrees or more can ignite without a burning neighbor.
+- A cell at 300 degrees or more can ignite without a burning neighbor (`passes/fire.py:AUTO_IGNITE_TEMP`).
 
 - A burned-out cell with no `burn_into` falls back to air.
 
@@ -242,7 +244,7 @@ Body properties:
 
 - `energy` pays out on eating and `toxicity` costs health (`actions.py:_apply_interact`).
 
-- `damage` caps contact harm at body and face neighbors (`bodies.py:apply_body_effects`).
+- `damage` sets contact harm; the largest value at the body cell and its face neighbors applies (`bodies.py:apply_body_effects`).
 
 - `carryable` gates pickup of a cell payload.
 
@@ -278,7 +280,7 @@ The eye cell always counts as clear. Color, state, density, and light obey the v
 
 Temperature and presence also show at touch cells. Touch cells see the six face neighbors of the eye cell. Odor and sound channels stay unmasked at every patch cell. Out-of-grid patch cells read as zero values.
 
-The scalar vector summarizes the body itself (`senses.py:_scalar_vector`). It holds energy and health fractions of their maxima. Body temperature, grounded flag, and facing one-hot follow. Inventory fill fraction and one bias value close the vector. Six values describe the top filled inventory slot. Carried values read zero for an empty slot.
+The scalar vector summarizes the body itself (`senses.py:_scalar_vector`). It holds energy and health fractions of their maxima. Body temperature, grounded flag, and facing one-hot follow. Inventory fill fraction, six values for the top filled inventory slot, and one bias value close the vector. Carried values read zero for an empty slot.
 
 Aim features repeat the ten channels at the aim cell.
 
@@ -322,7 +324,7 @@ Climb, jump, aim, and signal:
 
 - Absolute logit 6 over 0.2 emits a signal sound.
 
-- Signal sound adds logit times `signal_amp` 2.0 at the body.
+- Signal sound adds absolute logit times `signal_amp` 2.0 at the body.
 
 - Signal cost charges `signal_cost` 0.1 times absolute logit.
 
@@ -379,43 +381,27 @@ A blocked cell over the body applies `crush_damage` to the body.
 Contact, heat, cold, and starvation harm bodies after physics.
 Healing runs only with zero harm and high energy.
 
-## Planned audit fixes
+## Audited rules
 
-This guide describes `main` at commit `a6e1645` throughout.
-The audit-fix batch changes six behaviors.
-The current code and the planned change differ as follows.
+These rules changed in the audit-fix batch and now hold on `main`.
 
-Line of sight tables:
+Line of sight:
 
-- Now one rounded intermediate cell blocks each sight line.
+- Exact segment tables per target cell come from `senses.py:_build_los_tables`.
 
-- The table holds `(729, 5)` entries from `_build_los_idx`.
-
-- The audit-fix batch builds exact segment tables per target cell.
-
-- Interior, edge, and vertex gates then decide visibility.
+- Interior voxels, edge gates, and vertex gates decide visibility.
 
 React draws and pass phases:
 
-- Now direction A and direction B each draw random numbers.
+- A reaction draws once per pair in direction A.
 
-- Direction B fires only through mirrored slots.
+- Mirrored catalog slots cover the reverse direction of a two-way reaction.
 
-- Every pass shares phase `tick % 8` on `main`.
-
-- The audit-fix batch draws once per reacting pair.
-
-- Mirrored catalog slots cover the reverse direction.
-
-- Rate-limited passes take phase `(sched // rate) % 8`.
+- Rate-limited passes take phase `(tick // rate) % 8`.
 
 Support distance:
 
-- Now two relaxation rounds cover spans up to three.
-
-- Sideways steps relax through solids only.
-
-- The audit-fix batch relaxes exact cost-1 steps in three rounds.
+- Support distance is the exact shortest path through solid cells, exact for spans up to three.
 
 - Upward steps cost zero and side steps cost one.
 
@@ -423,30 +409,20 @@ Support distance:
 
 Charge in actions:
 
-- Now eat, dig, pickup, and place leave target charge in place.
+- Eat, dig, pickup, and place clear the target charge.
 
-- Now push copies charge onward and leaves source charge.
-
-- The audit-fix batch clears target charge for those actions.
-
-- The audit-fix batch moves charge with a pushed payload.
+- Push moves the charge of the target with its payload.
 
 Block wrap guard:
 
-- Now block rolls pair cells across the far grid edge.
+- `cells.py:block_valid_axes` masks gate the move and react swaps.
 
-- Move and react swaps can wrap at the last block row.
-
-- The audit-fix batch gates swaps by `block_valid_axes` masks.
-
-- The final block row and column then never wrap.
+- The final block row and column never wrap.
 
 Learning knockout:
 
-- Now `learning_off` stops eta, decay, growth, and pruning.
+- `growing/config.py:learning_off` stops eta, decay, growth, and pruning.
 
-- Retina and prediction paths also turn off on `main`.
+- It also turns off retina, prediction, hormone terms, and STDP.
 
-- The audit-fix batch adds hormone terms and STDP to the knockout.
-
-- Exploratory activation noise stays live under the audit-fix batch.
+- Exploratory activation noise stays live.
