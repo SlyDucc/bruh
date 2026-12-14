@@ -34,3 +34,5 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 | `0016` | Package import layers and acyclic dependency direction | Accepted | [Package import layers and acyclic dependency direction](0016-package-import-layers.md) |
 | `0017` | One runner for evolution stages | Accepted | [Shared stage runner](0017-shared-stage-runner.md) |
 | `0018` | Typed brain configuration, edge I/O, one sandbox owner, and agent action events | Proposed | [Domain boundaries and value types](0018-domain-boundaries-and-value-types.md) |
+| `0019` | Reduce physics work in inactive regions | Proposed | [Physics work scheduling](0019-physics-work-scheduling.md) |
+| `0020` | Pressure and motion in liquids and gases | Proposed | [Fluid flow](0020-fluid-flow.md) |
