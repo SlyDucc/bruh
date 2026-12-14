@@ -1,3 +1,7 @@
+# Disclaimer
+
+lowkey i just made this for fun with a bunch of agents, expect shitty broken code
+
 # Overview
 
 Agents with neural-network brains live in a simulated 3D world of physical materials.
