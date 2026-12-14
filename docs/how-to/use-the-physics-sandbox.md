@@ -68,10 +68,10 @@ The command gives exit code `2` and prints an error to stderr.
 The server prints the chosen device and the reason at start.
 With `--sandbox`, the server probes the GPU first.
 The probe reads the card name, used memory, total memory, and util.
-The server chooses the GPU only when all three limits hold.
+The server chooses the GPU only when both limits hold.
 
-Used memory stays at or under 1500 MB.
 Free memory stays at 3000 MB or more.
+Free memory also covers 0.20 of the total memory plus 1024 MB.
 The card util stays at or under 20 percent.
 The server falls back to the CPU when a limit fails.
 `--cpu` forces the CPU.
@@ -133,10 +133,8 @@ Manual check servers use `--port` with 8090 or a higher value.
 
 Choose a preset from the preset loader in the browser.
 You can also pass `--preset NAME` at start.
-The preset names are `empty`, `ecosystem`, `building`, `step_up`, and `comm`.
-The cycle scenes are `water_cycle`, `fire_cycle`, and `plant_cycle`.
-The last two cycle scenes are `support_collapse` and `powder_flow`.
-The `step_up` and `comm` names appear when the project has those scenes.
+The preset names are `empty`, `ecosystem`, `building`, `step_up`, and `water_cycle`.
+The next names are `fire_cycle`, `plant_cycle`, `support_collapse`, `powder_flow`, and `comm`.
 
 ## Move the camera
 
@@ -149,7 +147,6 @@ The `step_up` and `comm` names appear when the project has those scenes.
 | Zoom | Mouse wheel, or pinch with two fingers |
 | Orbit on a trackpad | `Alt` and drag with the left mouse button |
 | Pan on a trackpad | `Shift` and `Alt` and drag with the left mouse button |
-| Zoom on a trackpad | `Ctrl` and `Alt` and drag with the left mouse button |
 | Pan the camera focus | `W`, `A`, `S`, `D` |
 | Raise or lower the focus | `Q` and `E` |
 | Focus on a cell | `F` |
@@ -311,7 +308,7 @@ The play bar holds the playback controls only.
 | Steps/tick | `#spt` | Set the steps per tick |
 | Ticks/step | the Ticks/step control | Set physics ticks in each step |
 | Seed | `#seed` | Set the seed for the next reset |
-| Perf | `#perf-toggle` | Show or hide the perf panel |
+| Stats | `#perf-toggle` | Show or hide the perf panel |
 
 Speed caps the tick rate at 1, 2, 5, 10, 20, 30, or 60 TPS. The default is 30.
 Steps/tick offers 1, 2, 4, 8, or 16 steps.
@@ -356,8 +353,8 @@ The status line shows the device and the last step time in ms.
 
 ### Read the perf panel
 
-Click **Perf** in the play bar to open the perf panel.
-Click **Perf** again to hide the panel.
+Click **Stats** in the play bar to open the perf panel.
+Click **Stats** again to hide the panel.
 The panel shows frame, draw, edit, and step readings:
 
 - **Frame p50 and p95:** the time between frames, in ms.
@@ -395,15 +392,16 @@ The next names are `fire`, `charge`, `life`, and `fields`.
 
 1. Tick a pass checkbox to turn the pass on or off.
 2. Set the rate input next to a pass to change its rate.
-3. Run ticks and read the result in the 3D view.
+3. Click **Apply passes** to send the settings.
+4. Run ticks and read the result in the 3D view.
 
 A rate greater than 1 runs the pass on fewer ticks.
 Turn a pass off to isolate the effect of the other passes.
 
 ## Save and load a scene
 
-1. Click **Save** in the dock to download the scene as `.npz`.
-2. Click **Load** and choose a `.npz` file to load it.
+1. Click **Save scene** in the dock to download the scene as `scene.npz`.
+2. Choose a `.npz` file with the scene file input in the dock to load it.
 3. Check the 3D view and the dock status after the load.
 
 Pass `--scene FILE` at start to load a scene file.
@@ -452,8 +450,8 @@ The shell guard applies in Python code too.
 - **The plane stays out of view:** Press `F` on a cell, and check the plane index in the toolbar.
 - **A box does not commit:** Drag up or down to set a height, and click again to commit.
 - **Undo does nothing:** Undo acts on edits only, so restore a snapshot for a full scene reset.
-- **The server picks the CPU for `--sandbox`:** The probe found used memory over 1500 MB.
-  The probe found free memory under 3000 MB, or util over 20 percent.
+- **The server picks the CPU for `--sandbox`:** The probe found free memory under 3000 MB.
+  The probe found free memory under 0.20 of the total plus 1024 MB, or util over 20 percent.
   Free the card, or pass `--gpu`.
 - **The first step takes long:** Start without `--no-warmup`, so background warmup pays the compile cost first.
 - **The compile banner stays open:** Read the job label and the elapsed seconds, and wait for the ready state.
