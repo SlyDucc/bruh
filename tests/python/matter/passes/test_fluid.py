@@ -25,6 +25,11 @@ def _same_tree(left, right):
         np.testing.assert_array_equal(a, b)
 
 
+def _assert_stationary(initial, history):
+    for before, sequence in zip(jax.tree.leaves(initial), jax.tree.leaves(history), strict=True):
+        np.testing.assert_array_equal(sequence, np.broadcast_to(before, sequence.shape))
+
+
 @pytest.mark.parametrize("spacing", [0.125, 0.25])
 def test_pressure_and_rest(chem, spacing):
     chem = chem.replace(cell_size_m=jnp.float32(spacing))
@@ -36,8 +41,7 @@ def test_pressure_and_rest(chem, spacing):
     assert pressure[4] > 0
     assert start.pressure_pa[6, 1, 4] == pytest.approx(1000 * 9.81 * spacing)
     history = jax.jit(lambda c: _run(c, chem, 256))(cells)
-    for before, sequence in zip(jax.tree.leaves((cells, start)), jax.tree.leaves(history), strict=True):
-        np.testing.assert_array_equal(sequence, np.broadcast_to(before, sequence.shape))
+    _assert_stationary((cells, start), history)
 
 
 def test_buoyancy_and_replay(chem):
@@ -96,3 +100,55 @@ def test_velocity_and_viscous_drag(chem, spacing):
     assert free.velocity_m_s[face] == pytest.approx(expected, abs=1e-5)
     assert free.displacement[face] == pytest.approx(expected * float(chem.tick_s) / spacing)
     assert free.velocity_m_s[face] < damped.velocity_m_s[face] < 0
+
+
+def test_thermal_buoyancy_in_sealed_gas_pockets(chem):
+    # A full rock floor separates a uniform steam pocket from two layers of air.
+    layout = {(x, y, z): "steam" if y < 4 else "rock" for x in range(1, 7) for y in range(1, 5) for z in range(1, 7)}
+    warm = (2, 5, 2)
+    cells = _cells_with_fields(chem, 8, layout, {warm: 100}, {warm: 7})
+    cells = cells.replace(charge=cells.charge.at[warm].set(-3), age=cells.age.at[warm].set(19))
+    uniform = cells.replace(temp=cells.temp.at[warm].set(20))
+    run = jax.jit(lambda c: _run(c, chem, 32))
+    control = run(uniform)
+    _assert_stationary((uniform, initial_column_flow(uniform, chem)), control)
+
+    out, flow = run(cells)
+    assert flow.velocity_m_s[0, *warm] < 0
+    assert flow.pressure_pa[0, *warm] < control[1].pressure_pa[0, *warm]
+    _same_tree(jax.tree.map(lambda a: a[:, :, :5], flow), jax.tree.map(lambda a: a[:, :, :5], control[1]))
+    rose = np.asarray(out.temp[:, 2, 6, 2]) == 100
+    assert not rose[0] and rose[-1]
+    for name in ("material", "temp", "charge", "burn", "age"):
+        before = np.asarray(getattr(cells, name))
+        expected = np.broadcast_to(before, (len(rose), *before.shape)).copy()
+        expected[rose, 2, 5:7, 2] = before[2, 5:7, 2][::-1]
+        np.testing.assert_array_equal(getattr(out, name), expected)
+
+
+def test_density_inversion_settles_for_256_ticks(chem):
+    low, high = (2, 1, 2), (2, 2, 2)
+    cells = _cells_with_fields(chem, 8, {low: "oil", high: "water"})
+    history = jax.jit(lambda c: _run(c, chem, 288))(cells)
+    exchanged = np.flatnonzero(history[0].material[:, *low] == cells.material[high])
+    assert exchanged.size and exchanged[0] + 256 < 288
+    first = exchanged[0]
+    assert history[0].material[first, *high] == cells.material[low]
+    settled = jax.tree.map(lambda a: a[first], history[0])
+    after = jax.tree.map(lambda a: a[first : first + 257], history)
+    _assert_stationary((settled, initial_column_flow(settled, chem)), after)
+
+
+@pytest.mark.parametrize("spacing", [0.125, 0.25])
+def test_viscosity_delays_first_exchange(chem, spacing):
+    water = chem.names.index("water")
+    cells = _cells_with_fields(chem, 8, {(2, 2, 2): "water"})
+
+    def first_exchange(viscosity):
+        model = chem.replace(cell_size_m=jnp.float32(spacing), viscosity=chem.viscosity.at[water].set(viscosity))
+        out, _ = _run(cells, model, 32)
+        moved = np.flatnonzero(out.material[:, 2, 1, 2] == water)
+        assert moved.size
+        return moved[0] + 1
+
+    assert first_exchange(0.001) < first_exchange(500.0)

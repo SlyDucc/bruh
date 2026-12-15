@@ -96,7 +96,13 @@ def _exchange(cells, accepted):
 
 
 def column_flow_pass(cells: Cells, chem: Chemistry, flow: ColumnFlow) -> tuple[Cells, ColumnFlow]:
-    """Advance vertical buoyancy alone, without powder slides or lateral transport."""
+    """Advance vertical buoyancy alone, without powder slides or lateral transport.
+
+    This column prototype carries motion only while denser fluid lies above lighter fluid.
+    Once the pair is stable, it clears velocity and pending displacement immediately.
+    It also resets faces touching an exchanged parcel. Gradual deceleration after
+    stabilization remains part of the full ADR 0020 model.
+    """
     velocity, pending = _predict(cells, chem, flow)
     accepted = _disjoint(pending <= -1.0)
     result, changed = _exchange(cells, accepted)
