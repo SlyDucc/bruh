@@ -1,0 +1,39 @@
+{
+  "device": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+  "grid": [
+    48,
+    24,
+    48
+  ],
+  "pop": 256,
+  "seeds": 4,
+  "agents_per_world": 16,
+  "worlds": 64,
+  "steps": 400,
+  "physics_ticks": 4,
+  "snapshot_stride_steps": 16,
+  "snapshots": 25,
+  "blocks_per_world": 6912,
+  "mean_active_fraction_by_phase": [
+    0.23660065827546295,
+    0.2329126880787037,
+    0.22211968315972222,
+    0.2193612557870371,
+    0.23269287109374998,
+    0.22929931640625,
+    0.2197866934317129,
+    0.2170016818576389
+  ],
+  "max_active_fraction_by_phase": [
+    0.25527388961226855,
+    0.2506058304398148,
+    0.23893229166666666,
+    0.2354668511284722,
+    0.25110993561921297,
+    0.2467583550347222,
+    0.23662877965856483,
+    0.23305257161458334
+  ],
+  "mean_idle_fraction": 0.7737781439887153,
+  "note": "All offsets independently sampled before agent actions. No movement skipped."
+}

@@ -233,3 +233,22 @@ def move_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Ar
         burn=permuted[..., 1],
         age=permuted[..., 2],
     )
+
+
+def idle_move_blocks(cells: Cells, chem: Chemistry, phase: int | jax.Array) -> jax.Array:
+    """Prove a subset of blocks idle for this offset only (test_move_activity.py).
+
+    Solids cannot exchange. If every other corner has the same material and
+    effective density, neither gravity nor spreading can initiate a swap.
+    Equal gas temperatures are sufficient to rule out buoyancy. Other
+    materials do not use temperature for movement.
+    """
+    offset = block_offset(phase)
+    material = jnp.stack(to_corners(cells.material, offset))
+    mobile = chem.state[material] != SOLID
+    first = jnp.max(jnp.where(mobile, material, 0), axis=0)
+    same = jnp.all(~mobile | (material == first), axis=0)
+    temp = jnp.stack(to_corners(cells.temp, offset))
+    low = jnp.min(jnp.where(mobile, temp, jnp.inf), axis=0)
+    high = jnp.max(jnp.where(mobile, temp, -jnp.inf), axis=0)
+    return same & ((chem.state[first] != GAS) | (low == high) | ~jnp.any(mobile, axis=0))
