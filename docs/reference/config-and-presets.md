@@ -59,6 +59,20 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `retina` | `GROW_RETINA` | `True` | `False` | Plastic retinal filter over the sensory grid |
 | `predictive` | `GROW_PREDICTIVE` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
 
+### Lifetime learning and optional mechanisms
+
+[ADR 0013](../adr/0013-matter-evolution-curriculum.md) requires in-life plasticity and learning-off controls for matter evolution.
+The `False` values for `lifetime_rigl` and `predictive` do not turn off Hebbian weight learning.
+
+[ADR 0003](../adr/0003-growing-hebbian-agents-and-environment.md) gives evolution control of lifetime growth and pruning when RigL is on.
+The matter default of `False` prevents this form of structural learning, even though bare `BrainConfig` defaults to `True`.
+This is a current config restriction, not an evolved choice.
+[ADR 0004](../adr/0004-predictive-coding-learning-signal.md) explicitly rejects predictive coding as a default after earlier 2D experiments.
+
+To test either mechanism, pass `GROW_LIFETIME_RIGL=True` or `GROW_PREDICTIVE=True` to `matter_brain_config`.
+The saved config records the selected flags.
+See [Agent loop and learning](../explanation/agent-loop-and-learning.md) for the difference between lifetime learning and evolution.
+
 `growing_mutator` in `brains/mutate.py` reads the four mutation fields from the config.
 
 `BrainConfig` checks its fields when you build it.
