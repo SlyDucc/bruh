@@ -25,11 +25,14 @@ The pack script puts the committed code in one file. The box does not need acces
 
 ## Steps
 
-1. Pack the code. To continue a run on the box, add its run folder:
+1. Pack the code. To transfer a checkpoint for a warm start or evaluation, add its run folder:
 
    ```bash
    scripts/remote/pack.sh experiments/results/stage1-run1
    ```
+
+   Packing a run folder copies its files. It does not restore the run state.
+   [ADR 0017](../adr/0017-shared-stage-runner.md) reserves exact resume for a future change.
 
 2. On vast.ai, rent a box with an image that has CUDA 12, for example the PyTorch or CUDA template.
    Choose 40 GB of disk or more.
@@ -57,6 +60,13 @@ The pack script puts the committed code in one file. The box does not need acces
    ```
 
    To leave the run, push Ctrl+B, then D. To go back to it, run `tmux attach -t run`.
+   To start a new Stage 2 run from the packed Stage 1 checkpoint, use a new output directory:
+
+   ```bash
+   .venv/bin/python experiments/evolve/stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir runs/stage2-warm
+   ```
+
+   A warm start initializes a new population from the genome. It does not restore the previous population or random state.
 8. Copy the results to your computer:
 
    ```bash
