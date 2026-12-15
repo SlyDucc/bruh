@@ -4,7 +4,7 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.matter.cells import Cells, effective_density
+from evolutionary_neural_networks.matter.cells import Cells, block_offset, effective_density, from_corners
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.schema.base import GAS, LIQUID
 
@@ -271,9 +271,10 @@ def _gather_parcels(cells, sources):
 def gas_diffusion_pass(cells: Cells, chem: Chemistry, key: jax.Array, diffusivity_m2_s: float | jax.Array) -> Cells:
     """Exchange unlike gas parcels without adding bulk velocity or displacement.
 
-    A uniformly chosen axis and parity give each face one chance in six to
-    participate. The conditional probability restores the expected exchange
-    fraction D dt / dx² per face, up to one exchange per parcel per tick.
+    Each shifted 2x2x2 block independently selects an axis. The shared offset
+    still correlates face parity across blocks. Each face has probability
+    D dt / dx² of exchanging for 0 <= D dt / dx² <= 1/6. Above that range
+    the probability saturates at 1/6 (test_saturation_and_distant_interfaces).
     The caller supplies one mass diffusivity for the mixture.
     """
     shape = cells.material.shape
@@ -283,12 +284,14 @@ def gas_diffusion_pass(cells: Cells, chem: Chemistry, key: jax.Array, diffusivit
     gas = (chem.state[material] == GAS) & interior.ravel()
     ids = jnp.arange(material.size)
 
-    matching_key, exchange_key = jax.random.split(key)
-    matching = jax.random.randint(matching_key, (), 0, 6)
-    axis = matching // 2
-    lower = (coords[axis].ravel() % 2) == (matching % 2)
-    neighbors = _neighbors(shape)
-    partner = jnp.where(lower, neighbors[2 * axis + 1], neighbors[2 * axis])
+    offset_key, axis_key, exchange_key = jax.random.split(key, 3)
+    offset = block_offset(jax.random.randint(offset_key, (), 0, 8))
+    axes = jax.random.randint(axis_key, tuple(n // 2 for n in shape), 0, 3)
+    axis = from_corners((axes,) * 8, offset).ravel()
+    coordinate = coords.reshape(3, -1)[axis, ids]
+    lower = (coordinate % 2) == jnp.stack(offset)[axis]
+    stride = jnp.array([shape[1] * shape[2], shape[2], 1])[axis]
+    partner = jnp.where(gas, ids + jnp.where(lower, stride, -stride), ids)
     eligible = gas & gas[partner] & (material != material[partner])
 
     # Both endpoints use the draw at the lower coordinate to keep the exchange atomic.

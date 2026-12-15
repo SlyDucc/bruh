@@ -41,8 +41,10 @@ def test_mixing_conserves_parcels_and_replays(chem):
     run = jax.jit(lambda key: _history(cells, renamed, key, 0.1))
     first = jax.device_get(run(jax.random.key(1)))
     replay = run(jax.random.key(1))
-    for a, b in zip(jax.tree.leaves(first), jax.tree.leaves(replay), strict=True):
-        np.testing.assert_array_equal(a, b)
+    original_run = jax.jit(lambda key: _history(cells, chem, key, 0.1))(jax.random.key(1))
+    for history in (replay, original_run):
+        for a, b in zip(jax.tree.leaves(first), jax.tree.leaves(history), strict=True):
+            np.testing.assert_array_equal(a, b)
     assert np.any(first.material[:, 4:-1, 1:-1, 1:-1] == chem.names.index("steam"))
     tags = first.age[:, 1:-1, 1:-1, 1:-1].reshape(64, -1)
     initial = np.arange(1, 217)
@@ -93,3 +95,22 @@ def test_gas_on_shell_cannot_exchange_with_interior(chem):
     history = _history(cells, chem, jax.random.key(4), 1.0)
     for before, after in zip(jax.tree.leaves(cells), jax.tree.leaves(history), strict=True):
         np.testing.assert_array_equal(after, np.broadcast_to(before, after.shape))
+
+
+def test_saturation_and_distant_interfaces(chem):
+    cells = _cells_with_fields(chem, 8, {(2, 2, 2): "steam", (4, 5, 5): "steam"})
+    model = chem.replace(cell_size_m=jnp.float32(0.25), tick_s=jnp.float32(0.125))
+    keys = jax.random.split(jax.random.key(7), 4096)
+
+    def exchanges(key, diffusivity):
+        out = gas_diffusion_pass(cells, model, key, diffusivity)
+        return out.material == chem.names.index("steam")
+
+    sample = jax.jit(jax.vmap(exchanges, in_axes=(0, None)))
+    limit = 0.25**2 / (6 * 0.125)
+    at_limit = np.asarray(sample(keys, limit))
+    np.testing.assert_array_equal(at_limit, sample(keys, 2 * limit))
+    assert not at_limit[:, 2, 2, 2].any()
+    assert not at_limit[:, 4, 5, 5].any()
+    correlation = np.corrcoef(at_limit[:, 3, 2, 2], at_limit[:, 5, 5, 5])[0, 1]
+    assert abs(correlation) < 0.3
