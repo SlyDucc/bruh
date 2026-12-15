@@ -19,12 +19,11 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
+from ..cells import Cells, effective_density
 from ..chemistry import Chemistry
 from ..schema.base import GAS, LIQUID, POWDER, SOLID, UNSUPPORTED_BREAK, UNSUPPORTED_FALL
 
 _INF = 1000
-_REF_TEMP_K = 293.15
 
 
 def _vertical_up(dist: jax.Array, is_solid: jax.Array) -> jax.Array:
@@ -64,18 +63,6 @@ def _step_cost1(dist: jax.Array, is_solid: jax.Array) -> jax.Array:
     return jnp.where(is_solid, jnp.minimum(dist, best), dist)
 
 
-def _eff_density(chem: Chemistry, material: jax.Array, temp: jax.Array) -> jax.Array:
-    """Return the effective density of cells from material and temperature.
-
-    Gas cells scale density by `293.15 / (temp + 273.15)` with temp
-    clamped to at least -200 degrees, matching the move pass.
-    Other states use density as is.
-    """
-    temp_f32 = temp.astype(jnp.float32)
-    factor = _REF_TEMP_K / (jnp.maximum(temp_f32, -200.0) + 273.15)
-    return jnp.where(chem.state[material] == GAS, chem.density[material] * factor, chem.density[material])
-
-
 def _fall_solids(cells: Cells, chem: Chemistry, falls: jax.Array) -> Cells:
     """Drop each falling run one cell by an exact column permutation.
 
@@ -94,7 +81,7 @@ def _fall_solids(cells: Cells, chem: Chemistry, falls: jax.Array) -> Cells:
     material = cells.material
     state = chem.state[material]
     is_fluid = (state == GAS) | (state == LIQUID)
-    eff = _eff_density(chem, material, cells.temp)
+    eff = effective_density(chem, material, cells.temp)
     size_y = int(material.shape[1])
     index_y = jnp.arange(size_y, dtype=jnp.int32)[None, :, None]
     falls_below = jnp.pad(falls, ((0, 0), (1, 0), (0, 0)), constant_values=False)[:, :-1, :]
@@ -250,7 +237,7 @@ def _fall_solids_bitpacked(cells: Cells, chem: Chemistry, falls: jax.Array) -> C
     material = cells.material
     state = chem.state[material]
     is_fluid = (state == GAS) | (state == LIQUID)
-    eff = _eff_density(chem, material, cells.temp)
+    eff = effective_density(chem, material, cells.temp)
     size_y = int(material.shape[1])
     index_y = jnp.arange(size_y, dtype=jnp.int32)[None, :, None]
     falls_w = _pack_columns(falls)
