@@ -198,3 +198,18 @@ def effective_density(chem: Chemistry, material: jax.Array, temp: jax.Array) -> 
     temp_f32 = temp.astype(jnp.float32)
     factor = 293.15 / (jnp.maximum(temp_f32, -200.0) + 273.15)
     return jnp.where(chem.state[material] == GAS, chem.density[material] * factor, chem.density[material])
+
+
+@flax.struct.dataclass
+class FluidCells(Cells):
+    """Carry ADR 0020 motion with the grid through scans, snapshots and edits.
+
+    Bulk faces point toward the positive neighbor on each axis. A vertical
+    counterflow exchanges two unequal parcels with zero net volume flux.
+    """
+
+    pressure_pa: jax.Array
+    velocity_m_s: jax.Array
+    displacement: jax.Array
+    exchange_m_s: jax.Array
+    exchange_displacement: jax.Array

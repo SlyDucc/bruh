@@ -15,15 +15,17 @@ import jax.numpy as jnp
 import numpy as np
 
 from ..agents.bodies import Bodies, BodyConfig
-from ..cells import Cells
+from ..cells import Cells, FluidCells
 from ..chemistry import Chemistry
+from ..flow import enable_flow
 from ..step import DEFAULT_PASSES, run_ticks
 from .edits import _is_int
 
 # Derived from the pass functions so this file quotes no catalog
 # material name; the values match the pinned pass order.
 PASS_NAMES: tuple[str, ...] = tuple(fn.__name__.removesuffix("_pass") for fn in DEFAULT_PASSES)
-SCENE_FORMAT_VERSION: int = 1
+SCENE_FORMAT_VERSION: int = 2
+_FLOW_FIELDS = ("pressure_pa", "velocity_m_s", "displacement", "exchange_m_s", "exchange_displacement")
 
 _CELLS_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 _BODIES_FIELDS = (
@@ -139,7 +141,11 @@ def save_scene(target: str | Path | BinaryIO, scene: Scene, chem: Chemistry) -> 
         arrays[name] = _stored_array(getattr(scene.cells, name))
     for name in _BODIES_FIELDS:
         arrays[name] = _stored_array(getattr(scene.bodies, name))
+    if isinstance(scene.cells, FluidCells):
+        for name in _FLOW_FIELDS:
+            arrays[name] = _stored_array(getattr(scene.cells, name))
     meta = {
+        "fluid_flow": isinstance(scene.cells, FluidCells),
         "material_names": list(chem.names),
         "agent_kinds": [str(k) for k in scene.agent_kinds],
         "preset": scene.preset,
@@ -202,6 +208,26 @@ def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray) -> t
     return cells, bodies
 
 
+def _restore_flow(cells, chem, stored, version, meta):
+    if version == 1:
+        return enable_flow(cells, chem)
+    if not isinstance(meta.get("fluid_flow"), bool):
+        raise ValueError("invalid fluid solver selection")
+    if not meta["fluid_flow"]:
+        return cells
+    shape = cells.material.shape
+    x, y, z = shape
+    values = {}
+    for name, expected in zip(
+        _FLOW_FIELDS, (shape, (3, *shape), (3, *shape), (x, y - 1, z), (x, y - 1, z)), strict=True
+    ):
+        value = stored.get(name)
+        if value is None or value.shape != expected or value.dtype != np.float32 or not np.isfinite(value).all():
+            raise ValueError(f"invalid fluid scene field {name}")
+        values[name] = jnp.asarray(value)
+    return FluidCells(**vars(cells), **values)
+
+
 def load_scene(source: str | Path | BinaryIO, chem: Chemistry) -> Scene:
     """Load a scene saved by save_scene, remapping materials by name.
 
@@ -226,12 +252,14 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry) -> Scene:
     missing = sorted(required - set(stored.keys()))
     if missing:
         raise ValueError(f"scene payload is missing fields: {missing}")
-    if int(np.asarray(stored["format_version"]).item()) != SCENE_FORMAT_VERSION:
+    version = int(np.asarray(stored["format_version"]).item())
+    if version not in (1, SCENE_FORMAT_VERSION):
         raise ValueError("unsupported scene format version")
     meta = json.loads(bytes(np.asarray(stored["meta_json"], dtype=np.uint8)).decode("utf-8"))
     stored_names = [str(n) for n in meta["material_names"]]
     material, inv_mat = _remap_materials(stored, chem, stored_names)
     cells, bodies = _decode_fields(stored, material, inv_mat)
+    cells = _restore_flow(cells, chem, stored, version, meta)
     rng_arr = np.asarray(stored["rng_key"], dtype=np.uint32).reshape(-1)
     rng_key = None if rng_arr.size == 0 else jnp.asarray(rng_arr.copy(), jnp.uint32)
     return Scene(

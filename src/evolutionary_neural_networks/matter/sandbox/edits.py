@@ -15,6 +15,7 @@ import numpy as np
 
 from ..cells import Cells
 from ..chemistry import Chemistry
+from ..flow import refresh_flow
 
 MAX_BRUSH_RADIUS: int = 8
 TEMP_MIN: float = -200.0
@@ -286,4 +287,5 @@ def apply_edit(cells: Cells, edit: dict, chem: Chemistry) -> Cells:
     """
     work = _EditWorkspace(cells, chem)
     _apply_edit_inner(work, edit, nested=False)
-    return _finish_cells(cells, work.arrays)
+    result = _finish_cells(cells, work.arrays)
+    return refresh_flow(result, chem, (result.material != cells.material) | (result.temp != cells.temp))

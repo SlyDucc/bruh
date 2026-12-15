@@ -29,6 +29,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--cpu", action="store_true", help="force JAX onto the CPU")
     p.add_argument("--physics-ticks", type=int, default=4, help="physics ticks per sandbox step (1..16, if supported)")
     p.add_argument("--no-warmup", action="store_true", help="skip background sandbox warmup")
+    p.add_argument("--fluid-flow", action="store_true", help="use the ADR 0020 face solver in the sandbox")
     p.add_argument("--sandbox", action="store_true", help="serve the 3D physics sandbox (starts paused)")
     p.add_argument(
         "--grid", nargs=3, type=int, default=None, metavar=("X", "Y", "Z"), help="grid size (overrides --size)"
@@ -38,7 +39,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--scene", type=pathlib.Path, default=None, help="load a sandbox scene .npz file (implies --sandbox)"
     )
     args = p.parse_args(argv)
-    if args.scene is not None:
+    if args.scene is not None or args.fluid_flow:
         args.sandbox = True
     if args.sandbox and args.preset is None and args.scene is None:
         args.preset = "empty"
@@ -84,6 +85,7 @@ def _build_sandbox_sim(args: argparse.Namespace):
             genome_path=args.genome,
             preset=args.preset,
             physics_ticks=args.physics_ticks,
+            fluid_flow=args.fluid_flow,
             warmup=not args.no_warmup,
         )
     )

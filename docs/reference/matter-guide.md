@@ -59,13 +59,40 @@ The catalog holds 24 materials in four states. Gases: `air`, `fire`, `smoke`, `s
 
 Only world construction looks materials up by name.
 
+## Fluid flow
+
+Use `--sandbox --fluid-flow` in the viewer or set `WorldConfig.fluid_flow=True` before you call `init_world`.
+For a grid without agents, call `flow.py:enable_flow` before you call `run_ticks`.
+The default block solver stays available for comparison under [ADR 0020](../adr/0020-fluid-flow.md).
+
+`flow.py:flow_pass` starts with pressure from the weight of each fluid column.
+Each tick uses gravity, viscosity, wall drag, and 16 pressure corrections.
+Pressure is in pascals at cell centers.
+Each cell stores velocity in meters per second and displacement in cell widths on its three positive faces.
+
+At a free surface, the solver accounts for half a cell of density difference on each side of a transfer.
+This keeps a one-cell height difference from reversing the flow every tick.
+A liquid can spill over a ledge and fall on a later tick.
+An unstable vertical pair can exchange places with zero net volume flow.
+
+Each cell chooses a neighbor after one cell width of travel.
+A closed path moves one parcel per face.
+A path that ends at a wall cannot move parcels.
+Unlike gases can also exchange by diffusion on unused faces with a coefficient of `2e-5 m²/s`.
+
+Use `--fluid-flow` with `experiments/gates/gate5_speed.py` or `experiments/gates/scripted_gates.py`.
+For the block baseline, omit the flag and keep all other arguments the same.
+Gate 5 reports peak device bytes when the backend supplies them.
+The three movement times in `movement_s_base_pressure_full` use the initial batch after compilation.
+They measure the base pass, the pass with pressure iterations, and the full pass with path selection, in seconds.
+
 ## How one tick runs
 
 `step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2)`. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. 
 
 A pass with rate 1 gets the block phase `tick % 8`. A pass with a higher rate gets the phase `(tick // rate) % 8`, so it visits every phase over its run ticks.
 
-Each pass reads the phase and splits the same block grid differently.
+Block passes use the phase to choose the block offset. The optional fluid solver also reads faces across blocks.
 
 The world step wraps physics ticks with agent steps (`world.py`).
 Bodies sense first and act next.
@@ -79,7 +106,8 @@ Passes in step order:
 1. Move, rate 1 (`passes/move.py:move_pass`).
    Cells swap inside 2 by 2 by 2 blocks under gravity and flow rules.
    Denser movable cells drop, powders and liquids slide diagonally down.
-   Liquids and gases also swap sideways by spread chance.
+   By default, liquids and gases also swap sideways by spread chance.
+   With `WorldConfig.fluid_flow=True`, the move pass uses the [face solver](#fluid-flow) for liquids and gases.
 
 2. Support, rate 1 (`passes/support.py:support_pass`).
    The pass runs on every move tick and recomputes support distance each tick.

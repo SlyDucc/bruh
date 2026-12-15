@@ -14,6 +14,7 @@ import numpy as np
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.flow import enable_flow
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.viewer.sandbox.controls import (
     MAX_PHYSICS_TICKS,
@@ -110,6 +111,9 @@ class SandboxState:
         self._compile_started: float | None = None
         self._last_step_ms = 0.0
 
+    def _prepare_cells(self, cells):
+        return enable_flow(cells, self._chem) if self._config.fluid_flow else cells
+
     def _build_initial_scene(self) -> None:
         """Build the preset or empty initial scene and the sim thread handle (called from `__init__`)."""
         if self._config.preset is not None:
@@ -120,7 +124,7 @@ class SandboxState:
             )
             self._apply_scene_locked(scene)
         else:
-            self._cells = initial_cells(self._grid, self._chem)
+            self._cells = self._prepare_cells(initial_cells(self._grid, self._chem))
             self._bodies = _empty_bodies(self._capacity, self._body_cfg)
 
         self._thread = threading.Thread(target=self.publisher._loop, name="sandbox-sim", daemon=True)
@@ -216,7 +220,7 @@ class SandboxState:
         if any(rate < 1 or rate > 2**31 - 1 for rate in rates):
             raise ValueError("invalid scene pass rate")
         ticks = int(scene.physics_ticks or 0)
-        self._cells, self._bodies = scene.cells, bodies
+        self._cells, self._bodies = self._prepare_cells(scene.cells), bodies
         self._seed, self._tick, self._step = seed, tick, step
         self._pass_enabled = tuple((enabled + [True] * size)[:size])
         self._pass_rates = tuple((rates + [1] * size)[:size])
@@ -255,7 +259,7 @@ class SandboxState:
             scene = build_preset_scene(self._preset, grid, self._chem, seed=seed, max_agents=self._capacity)
             self._apply_scene_locked(scene)
         else:
-            self._cells = initial_cells(self._grid, self._chem)
+            self._cells = self._prepare_cells(initial_cells(self._grid, self._chem))
             self._bodies = _empty_bodies(self._capacity, self._body_cfg)
             self._seed = seed
             self._tick = 0

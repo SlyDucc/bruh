@@ -77,6 +77,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=0,
         help="trace the first N failing A2 seeds (one water-missing, one placed-missing) and exit",
     )
+    parser.add_argument("--fluid-flow", action="store_true", help="use the ADR 0020 face solver")
     parser.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, short rollouts, small grids")
     args = parser.parse_args(argv)
     if args.smoke:
@@ -194,7 +195,7 @@ def print_chain_trace(hist: dict, seed: int, parts: dict) -> None:
 def run_trace_failing(chem, args, grid) -> int:
     """Classify A2 seeds, then print compact traces for the first failing ones."""
     steps = min(300, args.steps_depth)
-    cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=4)
+    cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=4, fluid_flow=args.fluid_flow)
     picked = find_failing_seeds(chem, cfg, grid, args.seeds, steps)[: args.trace_failing]
     if not picked:
         print("A2 trace: no failing seeds found")
@@ -212,10 +213,10 @@ def run_trace_failing(chem, args, grid) -> int:
     return 0
 
 
-def run_gate_a1(chem, lives: int, steps: int) -> dict:
+def run_gate_a1(chem, lives: int, steps: int, fluid_flow=False) -> dict:
     """Trigger one-step interactions with the random agent over seeded lives."""
     agent = RandomAgent()
-    cfg = WorldConfig(grid=REACH_GRID, max_agents=1, physics_ticks=4)
+    cfg = WorldConfig(grid=REACH_GRID, max_agents=1, physics_ticks=4, fluid_flow=fluid_flow)
     trace = make_trace_fn(agent, cfg, chem, steps, record=True)
     hits: set[str] = set()
     for seed in range(lives):
@@ -232,9 +233,9 @@ def run_gate_a1(chem, lives: int, steps: int) -> dict:
     }
 
 
-def run_depth(chem, seeds: int, steps: int, grid: Config) -> dict:
+def run_depth(chem, seeds: int, steps: int, grid: Config, fluid_flow=False) -> dict:
     """Run the depth task for the chain, baselines, and random control."""
-    cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=4)
+    cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=4, fluid_flow=fluid_flow)
     agents = {"chain": ChainAgent(), "reactive": ReactiveForager(), "wait": WaitNearWater(), "random": RandomAgent()}
     traces = {
         name: make_trace_fn(agent, cfg, chem, steps, record=name in ("chain", "random"))
@@ -275,10 +276,10 @@ def run_depth(chem, seeds: int, steps: int, grid: Config) -> dict:
     return result
 
 
-def run_adaptation(chem, seeds: int, steps: int, shift: int, grid: Config) -> dict:
+def run_adaptation(chem, seeds: int, steps: int, shift: int, grid: Config, fluid_flow=False) -> dict:
     """Compare adaptive and fixed foragers after the chemistry flip."""
     chem1, chem2 = phase_chems(chem)
-    cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=4)
+    cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=4, fluid_flow=fluid_flow)
     result = {}
     for name, agent in (("adaptive", AdaptiveForager()), ("fixed", FixedForager())):
         trace = make_trace_fn(agent, cfg, chem1, steps, chem2=chem2, shift_step=shift)
@@ -329,6 +330,7 @@ def _print_gates(args, gate_a1, gate_depth, gate_c, passed, elapsed) -> None:
 def _summary(args, gate_a1, gate_depth, gate_c, passed, elapsed) -> dict:
     """Build the strict-JSON summary dictionary for one completed run."""
     return {
+        "fluid_flow": args.fluid_flow,
         "mode": "smoke" if args.smoke else "full",
         "seeds": args.seeds,
         "lives_a1": args.lives_a1,
@@ -361,9 +363,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.trace_failing > 0:
         return run_trace_failing(chem, args, depth_grid)
     started = time.perf_counter()
-    gate_a1 = run_gate_a1(chem, args.lives_a1, args.steps_a1)
-    gate_depth = run_depth(chem, args.seeds, args.steps_depth, depth_grid)
-    gate_c = run_adaptation(chem, args.seeds, args.steps_adapt, args.shift, adapt_grid)
+    gate_a1 = run_gate_a1(chem, args.lives_a1, args.steps_a1, args.fluid_flow)
+    gate_depth = run_depth(chem, args.seeds, args.steps_depth, depth_grid, args.fluid_flow)
+    gate_c = run_adaptation(chem, args.seeds, args.steps_adapt, args.shift, adapt_grid, args.fluid_flow)
     elapsed = time.perf_counter() - started
     passed = bool(gate_a1["pass"] and gate_depth["gate_a2_pass"] and gate_depth["gate_b_pass"] and gate_c["pass"])
     _print_gates(args, gate_a1, gate_depth, gate_c, passed, elapsed)

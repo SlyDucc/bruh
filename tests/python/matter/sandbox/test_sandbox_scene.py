@@ -30,7 +30,7 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, can
     """Save/load bit-identical; 2-tick replay deterministic; production 0-tick unchanged.
     Every Cells/Bodies field (bfloat16 bits), seed, tick, step, physics_ticks, rng_key, pass arrays, agent_kinds, and
     preset survive. Replay steps both 2 ticks via `_step_scene_canonical`."""
-    assert sandbox.SCENE_FORMAT_VERSION == 1
+    assert sandbox.SCENE_FORMAT_VERSION == 2
     scene = _mixed_scene(chem)
     buf = io.BytesIO()
     save_scene(buf, scene, chem)
@@ -50,7 +50,7 @@ def test_scene_save_load_bit_identical_and_replay_identical(chem: Chemistry, can
         *BODIES_FIELDS,
     }
     assert expected_keys <= set(stored.keys())
-    assert int(np.asarray(stored["format_version"]).item()) == 1
+    assert int(np.asarray(stored["format_version"]).item()) == 2
     meta = _meta_of(stored)
     assert tuple(meta["material_names"]) == chem.names
     assert tuple(meta["agent_kinds"]) == scene.agent_kinds
