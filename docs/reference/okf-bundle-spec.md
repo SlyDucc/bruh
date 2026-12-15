@@ -50,7 +50,7 @@ Every non-reserved `.md` file inside `docs/` starts at line 1 with YAML 1.2 fron
 | `type` | Required | String | Maps to `ADR`, `Template`, `Tutorial`, `How-To`, `Reference`, or `Explanation`. |
 | `title` | Required | String | Sentence-case human title matching the top heading. |
 | `description` | Required | String | One-sentence STE summary of the document scope. |
-| `status` | Recommended | String | Lifecycle state (`active`, `draft`, `accepted`, `proposed`, `superseded`, or `deprecated`). |
+| `status` | Recommended | String | Lifecycle state (`active`, `draft`, `accepted`, `proposed`, `rejected`, `superseded`, or `deprecated`). `rejected` is a terminal MADR decision status for an ADR whose option was evaluated and not adopted; use it instead of `deprecated` or `superseded`. |
 | `tags` | Recommended | List of strings | Lowercase topical tags for agent filtering and discovery. |
 | `generated` | Recommended | Map (`by`, `at`) | Author source and `RFC 3339` timestamp of the latest revision. |
 | `sources` | Optional | List of maps | Upstream citations with `id`, `title`, and `resource` URLs. |

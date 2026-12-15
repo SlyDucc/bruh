@@ -338,3 +338,10 @@ Entries before 2026-12-15 record changes one at a time.
 - Marked [ADR 0018](adr/0018-domain-boundaries-and-value-types.md) as accepted. Its four implementation changes merged.
 - Corrected the pass rate default in the [matter guide](reference/matter-guide.md): world steps use the schedule by default.
 - Added the reference test harness for [ADR 0019](adr/0019-physics-work-scheduling.md) and updated the package map.
+
+## 2026-12-15
+
+- Audited the `docs/` OKF bundle and the root Markdown files for link integrity, frontmatter conformance, and agreement with the source code.
+- Added `rejected` to the `status` enum in [OKF bundle specification](reference/okf-bundle-spec.md). `ADR 0004` uses `status: rejected`, which the previous enum omitted.
+- Added status-enum, date-format, and anchor-target contract tests to `tests/python/repo/test_docs_okf.py` so the missing-`rejected` gap and broken `#anchors` cannot recur silently.
+- Added the [documentation audit](audit/2026-12-15-documentation-audit.md) recording the scope, the `rejected` defect and its fix, and the checks that passed.

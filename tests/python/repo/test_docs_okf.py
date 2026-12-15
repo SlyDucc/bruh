@@ -1,6 +1,7 @@
 """Contract tests for OKF frontmatter, section directories, and relative link integrity."""
 
 import re
+from datetime import datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -132,4 +133,92 @@ def test_living_docs_do_not_cite_superseded_adrs_as_sources() -> None:
                     continue
                 if (path.parent / res).resolve() in superseded or (REPO / res).resolve() in superseded:
                     problems.append(f"{path.relative_to(REPO)}: cites superseded ADR {res}")
+    assert problems == [], "\n" + "\n".join(problems)
+
+
+# --- Hardening added by the 2026-12-15 documentation audit ---
+# The link-resolution test above strips `#anchors`, so broken in-page and
+# cross-file anchors pass silently. These checks close that gap and enforce the
+# OKF `status` and date fields that the existing tests leave to convention.
+
+STATUS_ENUM = {"active", "draft", "accepted", "proposed", "rejected", "superseded", "deprecated"}
+_RFC3339 = "%Y-%m-%dT%H:%M:%SZ"
+_ISO_DATE = "%Y-%m-%d"
+_FM_STRIP = re.compile(r"^---\n.*?\n---\n", re.DOTALL)
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+
+
+def _slugify(text: str) -> str:
+    """Approximate the GitHub heading-anchor slug algorithm."""
+    return re.sub(r"[^\w\s-]", "", text.strip().lower()).replace(" ", "-")
+
+
+def _heading_slugs(path: Path) -> set:
+    """Return the GitHub-style heading slugs present in a Markdown file."""
+    text = _FM_STRIP.sub("", path.read_text(encoding="utf-8"), count=1)
+    slugs = set()
+    for line in text.splitlines():
+        hm = HEADING_RE.match(line)
+        if hm:
+            slugs.add(_slugify(hm.group(2)))
+    return slugs
+
+
+def test_frontmatter_status_values_valid() -> None:
+    """Every non-reserved doc that sets `status` uses an allowed OKF lifecycle value."""
+    problems = []
+    for path in _frontmatter_checked_files():
+        status = _parse_frontmatter(path).get("status")
+        if status and status not in STATUS_ENUM:
+            problems.append(f"{path.relative_to(REPO)}: status '{status}' not in {sorted(STATUS_ENUM)}")
+    assert problems == [], "\n" + "\n".join(problems)
+
+
+def test_frontmatter_dates_well_formed() -> None:
+    """`generated.at` and `stale_after` use RFC 3339 or YYYY-MM-DD dates."""
+    problems = []
+    for path in _frontmatter_checked_files():
+        block = _frontmatter_block(path)
+        stale = _parse_frontmatter(path).get("stale_after")
+        if stale:
+            try:
+                datetime.strptime(stale, _ISO_DATE)
+            except ValueError:
+                problems.append(f"{path.relative_to(REPO)}: stale_after '{stale}' not YYYY-MM-DD")
+        match = re.search(r"^\s+at:\s*\"?([^\"\n]+)\"?", block, re.MULTILINE)
+        if match:
+            at = match.group(1).strip().strip('"')
+            try:
+                datetime.strptime(at, _RFC3339)
+            except ValueError:
+                try:
+                    datetime.strptime(at, _ISO_DATE)
+                except ValueError:
+                    problems.append(f"{path.relative_to(REPO)}: generated.at '{at}' not RFC 3339")
+    assert problems == [], "\n" + "\n".join(problems)
+
+
+def test_markdown_anchor_targets_exist() -> None:
+    """Every `#anchor` in a Markdown link points to a real heading in the target doc."""
+    sources = [REPO / "README.md", REPO / "CONTRIBUTING.md", REPO / "AGENTS.md", *sorted(DOCS.rglob("*.md"))]
+    slugs = {p.resolve(): _heading_slugs(p) for p in sources if p.exists()}
+    problems = []
+    for source in sources:
+        if not source.exists():
+            continue
+        for raw in _link_targets(source):
+            if "#" not in raw:
+                continue
+            path_part, _, anchor = raw.partition("#")
+            if not anchor or "://" in raw or raw.startswith(("mailto:", "/")):
+                continue
+            if path_part and not (path_part.endswith((".md", "/")) or not Path(path_part).suffix):
+                continue
+            target = source if not path_part else (source.parent / path_part).resolve()
+            if target.is_dir():
+                target = (target / "index.md").resolve()
+            if not target.exists():
+                continue  # the link-resolution test covers missing targets
+            if _slugify(anchor) not in slugs.get(target, set()):
+                problems.append(f"{source.relative_to(REPO)}: anchor '#{anchor}' not found in {target.relative_to(REPO)}")
     assert problems == [], "\n" + "\n".join(problems)
