@@ -139,6 +139,21 @@ Step-Up adds `--ledge-height` with choices `2` and `3` and default `2`.
 
 Every `--grid` size must stay even and at least 4.
 
+## Check the contribution of hormones
+
+Matter brain configs use four hormone channels by default.
+[ADR 0006](../adr/0006-evolved-artificial-hormones.md) requires both a same-seed run with `GROW_HORMONES=0` and a causal ablation with `hormones_off`.
+Match the task, seed sets, and other settings for the two training runs.
+For the ablation, evaluate the same evolved genome with its hormone weights set to zero.
+Keep all other learning mechanisms in that ablation.
+
+The stage commands do not expose a hormone flag or automatically run the two hormone controls.
+A custom experiment can use `matter_brain_config(GROW_HORMONES=0)` for the matched training run.
+Use `brains.growing.hormones_off` for the paired genome evaluation.
+These are Python interfaces, not extra command-line flags.
+Record both results before attributing a benefit to hormones.
+Keep the separate `learning_off` comparison required by [ADR 0013](../adr/0013-matter-evolution-curriculum.md).
+
 ## Read the result files
 
 Each stage writes one folder under `runs/`.
