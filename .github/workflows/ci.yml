@@ -37,14 +37,9 @@ jobs:
           fetch-depth: 0
       - id: scope
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          if [[ -n "$BASE" ]] && git cat-file -e "$BASE^{commit}"; then
-            git diff --no-renames --name-only -z "$BASE" HEAD | bash .github/check-scope.sh >> "$GITHUB_OUTPUT"
-          else
-            printf 'docs=true\ntest=true\npackage=true\n' >> "$GITHUB_OUTPUT"
-          fi
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.before }}
+        run: bash .github/select-jobs.sh >> "$GITHUB_OUTPUT"
 
   lint:
     needs: changes
