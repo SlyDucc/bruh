@@ -19,7 +19,10 @@ stale_after: "2027-06-12"
 This document follows one agent step from senses to effects.
 It also separates learning within a life from evolution across generations.
 Within-life learning changes weights and carries.
+When lifetime growth is on, it also changes active synapses.
 Evolution changes genomes.
+The project aims to evolve agents that learn during their lives, not only agents with effective inherited behavior.
+[ADR 0013](../adr/0013-matter-evolution-curriculum.md) requires in-life plasticity and a learning-off control at each stage.
 
 ```text
 sense_all -> BrainObs -> GrowingBrain -> logits -> apply_actions
@@ -196,9 +199,10 @@ Food gives a positive signal.
 Poison and harm give a negative signal.
 Walking alone never erodes steering weights.
 
-Optional modules add local signals.
+Optional modules add learning mechanisms.
 Flags turn each module on or off.
-With a flag off, older genomes act as before.
+The table lists current matter defaults, not a list of mechanisms that the architecture requires or rejects.
+When an optional module is off, the other learning mechanisms remain available.
 
 | Module | Matter default | Effect |
 | :--- | :--- | :--- |
@@ -218,11 +222,21 @@ No channel names a food, poison, or danger signal.
 
 Evolution discovers any meaning a channel gains.
 
-Lifetime growth tracks a causal score per synapse.
-A score over threshold turns a synapse on at weight zero.
-A weak synapse stays off for many steps, then prunes.
-Matter defaults keep lifetime growth off.
-The brain code default turns lifetime growth on.
+When lifetime growth is on, RigL tracks a causal score per candidate synapse.
+A score over the threshold turns a synapse on at weight zero.
+A synapse that stays weak for enough steps becomes inactive.
+[ADR 0003](../adr/0003-growing-hebbian-agents-and-environment.md) gives evolution control of the growth and pruning parameters.
+
+`matter_brain_config` currently sets `lifetime_rigl` to `False`, while bare `BrainConfig` defaults to `True`.
+With RigL off, weights can learn during life, but the active synapse structure stays fixed until the next generation.
+This default prevents evolution from selecting lifetime growth in those runs.
+An earlier 2D foraging experiment found little benefit from RigL, but it does not establish its value in the 3D world.
+Use `GROW_LIFETIME_RIGL=True` in a matter config to test lifetime growth.
+
+Predictive coding has a different status.
+[ADR 0004](../adr/0004-predictive-coding-learning-signal.md) rejects it as a default because the measured 2D agents predicted inputs better but performed worse on tasks.
+The code retains `GROW_PREDICTIVE` for experiments.
+This result does not reject predictive learning in general or establish its value in the 3D world.
 
 Size costs stay configurable.
 Synapse, neuron, and hormone weights each hold a cost.
