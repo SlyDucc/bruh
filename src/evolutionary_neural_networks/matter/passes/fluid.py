@@ -1,10 +1,10 @@
-"""Model vertical buoyancy and closed fluid transport cycles for ADR 0020."""
+"""Model buoyancy, closed transport cycles and gas diffusion for ADR 0020."""
 
 import flax.struct
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.matter.cells import Cells, effective_density
+from evolutionary_neural_networks.matter.cells import Cells, block_offset, effective_density, from_corners
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.schema.base import GAS, LIQUID
 
@@ -258,7 +258,46 @@ def pipe_flow_pass(cells: Cells, chem: Chemistry, flow: PipeFlow) -> tuple[Cells
     initial = surface, jnp.zeros_like(surface), ids, initial_pipe_flow(cells)
     _, _, gather, motion = jax.lax.while_loop(more, advance, initial)
 
-    def carry(field):
-        return field.ravel()[gather].reshape(shape)
+    return _gather_parcels(cells, gather), motion
 
-    return _transport(cells, carry), motion
+
+def _gather_parcels(cells, sources):
+    def carry(field):
+        return field.ravel()[sources].reshape(field.shape)
+
+    return _transport(cells, carry)
+
+
+def gas_diffusion_pass(cells: Cells, chem: Chemistry, key: jax.Array, diffusivity_m2_s: float | jax.Array) -> Cells:
+    """Exchange unlike gas parcels without adding bulk velocity or displacement.
+
+    Each shifted 2x2x2 block independently selects an axis. The shared offset
+    still correlates face parity across blocks. Each face has probability
+    D dt / dx² of exchanging for 0 <= D dt / dx² <= 1/6. Above that range
+    the probability saturates at 1/6 (test_saturation_and_distant_interfaces).
+    The caller supplies one mass diffusivity for the mixture.
+    """
+    shape = cells.material.shape
+    coords = jnp.indices(shape)
+    interior = jnp.all((coords > 0) & (coords < jnp.array(shape)[:, None, None, None] - 1), axis=0)
+    material = cells.material.ravel()
+    gas = (chem.state[material] == GAS) & interior.ravel()
+    ids = jnp.arange(material.size)
+
+    offset_key, axis_key, exchange_key = jax.random.split(key, 3)
+    offset = block_offset(jax.random.randint(offset_key, (), 0, 8))
+    axes = jax.random.randint(axis_key, tuple(n // 2 for n in shape), 0, 3)
+    axis = from_corners((axes,) * 8, offset).ravel()
+    coordinate = coords.reshape(3, -1)[axis, ids]
+    lower = (coordinate % 2) == jnp.stack(offset)[axis]
+    stride = jnp.array([shape[1] * shape[2], shape[2], 1])[axis]
+    partner = jnp.where(gas, ids + jnp.where(lower, stride, -stride), ids)
+    eligible = gas & gas[partner] & (material != material[partner])
+
+    # Both endpoints use the draw at the lower coordinate to keep the exchange atomic.
+    chance = jnp.clip(6 * diffusivity_m2_s * chem.tick_s / chem.cell_size_m**2, 0.0, 1.0)
+    draw = jax.random.uniform(exchange_key, material.shape)
+    exchange = eligible & (draw[jnp.minimum(ids, partner)] < chance)
+    sources = jnp.where(exchange, partner, ids)
+
+    return _gather_parcels(cells, sources)
