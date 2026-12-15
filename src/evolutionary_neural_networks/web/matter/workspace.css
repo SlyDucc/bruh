@@ -168,3 +168,20 @@ kbd { font-size: var(--text-xs); opacity: .75; }
   .sb-row { gap: var(--space-1); }
   .tool-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+#training { font-size: var(--text-sm); overflow-wrap: anywhere; }
+#training summary { color: var(--accent); font-weight: var(--weight-heading); }
+#training details { border-bottom: 1px solid var(--line); padding-bottom: var(--space-2); }
+#training > :not(:first-child, :empty) { margin-top: var(--space-2); }
+#training form:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+#training label:not([hidden]) { display: block; min-width: 0; }
+#training :is(input[type="number"], select, progress) { width: 100%; box-sizing: border-box; }
+#training form button { grid-column: 1 / -1; background: var(--accent); color: var(--on-accent); }
+#training button:disabled { opacity: .6; }
+#training-error, #cancel-training { color: var(--status-critical); }
+#training .muted { font-size: var(--text-xs); }

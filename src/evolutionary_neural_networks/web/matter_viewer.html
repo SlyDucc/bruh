@@ -94,6 +94,33 @@
     </section>
   </div>
   <aside>
+    <section class="card" id="training" hidden>
+      <h2>Experiments</h2>
+      <details id="new-run"><summary>New training run</summary>
+        <form id="trainer">
+          <label>Task<select id="task"></select></label>
+          <label>Device<select id="device"></select></label>
+          <label>Seed<input id="run-seed" type="number" min="0" max="4294967295" value="0" required></label>
+          <label>Generations<input id="gens" type="number" min="1" value="60" required></label>
+          <label><input id="fluid" type="checkbox" checked> Face solver</label>
+          <label><input id="smoke" type="checkbox"> Tiny test</label>
+          <label hidden><input id="coev" type="checkbox"> Evolve both agents</label>
+          <label id="warm-label" hidden><input id="warm" type="checkbox"> Start from selected checkpoint</label>
+          <button id="train">Start training</button>
+        </form>
+      </details>
+      <label>Run<select id="runs"></select></label>
+      <div id="run-progress"></div>
+      <progress id="generation-progress" hidden></progress>
+      <button id="cancel-training" hidden>Stop training</button>
+      <form id="replay" hidden>
+        <label>Generation<input id="generation" type="number" min="0" required></label>
+        <label>World<select id="world-index"></select></label>
+        <button id="load-world">Load training world</button>
+      </form>
+      <div class="muted" id="reconstruction"></div>
+      <div id="training-error" role="alert"></div>
+    </section>
     <section class="card">
       <h2>Selected cell</h2>
       <div id="cell-info" class="muted">Click a cell in either view.</div>

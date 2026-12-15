@@ -1,0 +1,143 @@
+// Manage local evolution jobs separately from the world playback controls.
+const $ = id => document.getElementById(id);
+
+async function request(action, fields = {}) {
+  const response = await fetch("/api/control", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, ...fields }),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+function renderRun(run, reset) {
+  const ready = run?.checkpoint != null;
+  $("replay").hidden = !ready;
+  $("warm").disabled = !ready;
+  if (reset) $("warm").checked = false;
+  $("cancel-training").hidden = run?.state !== "running";
+  $("generation-progress").hidden = run?.generation == null || !run.gens;
+  if (!run) {
+    $("run-progress").textContent = "Start a run to see its progress here.";
+    return;
+  }
+  const status = run.state === "in progress or interrupted"
+    ? "Last write " + new Date(run.updated * 1000).toLocaleString()
+    : run.state;
+  const details = [status, run.stage, "seed " + run.seed];
+  if (run.generation != null) {
+    details.push(`generation ${run.generation} of ${run.gens - 1}`);
+    $("generation-progress").max = run.gens;
+    $("generation-progress").value = run.generation + 1;
+  }
+  if (run.fitness != null) details.push("best fitness " + run.fitness.toFixed(2));
+  if (run.log) details.push("See " + run.log);
+  if (ready) details.push("checkpoint " + run.checkpoint, run.fluid ? "face solver" : "block solver");
+  $("run-progress").textContent = details.join(" · ");
+  if (!ready) return;
+  $("generation").max = run.generation ?? run.gens - 1;
+  if (reset) {
+    $("generation").value = run.checkpoint;
+    $("world-index").replaceChildren(...Array.from({ length: run.seeds }, (_, i) => new Option(i + 1, i)));
+  }
+}
+
+function bindTraining(refresh) {
+  const tasks = {
+    stage1: ["1 · Foraging", 60], stage2: ["2 · Adaptation", 150], stage3: ["3 · Digging", 200],
+    stage4: ["4 · Dam building", 200], stage4_stepup: ["4 · Step up", 200], comm: ["Communication", 200],
+  };
+  for (const [id, [name]] of Object.entries(tasks)) $("task").add(new Option(name, id));
+  $("device").add(new Option("CPU", "cpu"));
+  $("device").add(new Option("CUDA", "cuda"));
+  $("task").onchange = () => {
+    if (!$("smoke").checked) $("gens").value = tasks[$("task").value][1];
+    $("warm-label").hidden = $("task").value === "stage1";
+    $("coev").parentElement.hidden = $("task").value !== "comm";
+  };
+  $("smoke").onchange = () => {
+    $("gens").disabled = $("smoke").checked;
+    $("gens").value = $("smoke").checked ? 2 : tasks[$("task").value][1];
+  };
+  $("trainer").onsubmit = async event => {
+    event.preventDefault();
+    $("train").disabled = true;
+    try {
+      $("training-error").textContent = "";
+      const warm = $("warm").checked && !$("warm-label").hidden && !$("warm").disabled;
+      const job = await request("train", {
+        from_run: warm ? $("runs").value : null,
+        stage: $("task").value, seed: $("run-seed").valueAsNumber, gens: $("gens").valueAsNumber,
+        smoke: $("smoke").checked, fluid: $("fluid").checked, coev: $("coev").checked, device: $("device").value,
+      });
+      $("new-run").open = false;
+      await refresh(job.id);
+    } catch (error) {
+      $("training-error").textContent = error.message;
+      $("train").disabled = false;
+    }
+  };
+  $("cancel-training").onclick = async () => {
+    if (!confirm("Stop training and keep the latest saved checkpoint?")) return;
+    try {
+      await request("stop_training", { id: $("runs").value });
+      await refresh();
+    } catch (error) { $("training-error").textContent = error.message; }
+  };
+  $("replay").onsubmit = async event => {
+    event.preventDefault();
+    $("training-error").textContent = "";
+    $("load-world").disabled = true;
+    $("load-world").textContent = "Loading world…";
+    try {
+      await request("replay", {
+        id: $("runs").value, generation: $("generation").valueAsNumber, index: Number($("world-index").value),
+      });
+      location.reload();
+    } catch (error) {
+      $("training-error").textContent = error.message;
+      $("load-world").disabled = false;
+      $("load-world").textContent = "Load training world";
+    }
+  };
+}
+
+export function initTraining(info) {
+  $("training").hidden = false;
+  const current = info.replay, select = $("runs");
+  $("seed").disabled = Boolean(current);
+  $("reconstruction").textContent = current
+    ? `Viewing ${current.id} · checkpoint ${current.checkpoint} · generation ${current.generation}, ` +
+      `world ${current.index + 1}.`
+    : "Viewing the demo world.";
+  $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
+  let runs = [], sequence = 0;
+  select.onchange = () => renderRun(runs[select.selectedIndex], true);
+  async function refresh(preferred) {
+    const seq = ++sequence;
+    try {
+      const data = await request("runs");
+      if (seq !== sequence) return;
+      if (data.revision !== info.revision) return location.reload();
+      const old = runs[select.selectedIndex];
+      runs = data.runs.sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
+      const id = preferred ?? old?.id ?? current?.id;
+      const options = runs.map(r => (r.state === "running" ? "● " : "") + r.id + (r.legacy ? " (estimated)" : ""));
+      if (runs.some((r, i) => select.options[i]?.text !== options[i]) || select.length !== runs.length) {
+        select.replaceChildren(...runs.map((r, i) => new Option(options[i], r.id)));
+      }
+      if (runs.some(r => r.id === id)) select.value = id;
+      $("train").disabled = runs.some(r => ["running", "stopping"].includes(r.state));
+      const selected = runs[select.selectedIndex];
+      renderRun(selected, old?.id !== selected?.id || old?.checkpoint == null);
+      if (!old && current && current.id === selected?.id) {
+        $("generation").value = current.generation;
+        $("world-index").value = current.index;
+      }
+    } catch (error) { $("training-error").textContent = error.message; }
+  }
+  bindTraining(refresh);
+  void refresh();
+  setInterval(() => refresh(), 5000);
+}

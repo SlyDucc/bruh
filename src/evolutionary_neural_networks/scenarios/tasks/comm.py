@@ -281,8 +281,8 @@ def _finalize_metrics(final, total):
     return tf.sum(), final[13], final[14] / jnp.float32(total), tc[-1], tch[-1], tc, tf, seq, final[2]
 
 
-def _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
-    """Run all trials for one world under `ctx` and return final metrics."""
+def prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
+    """Share the initial carry and trial transition between evaluation and playback."""
     if int(state.bodies.pos.shape[0]) != 2:
         raise ValueError("comm rollout needs exactly 2 agents (scout, listener)")
     spawn_pos, init_facing = state.bodies.pos, state.bodies.facing
@@ -319,6 +319,11 @@ def _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
             carry, offset, ctx, genome_s, genome_l, rng_key, west, east, elig, any3, template, spawn_pos, init_facing
         )
 
+    return init, scan_body, total
+
+
+def _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
+    init, scan_body, total = prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ctx)
     final, _ = jax.lax.scan(scan_body, init, jnp.arange(total, dtype=jnp.int32), unroll=1)
     return _finalize_metrics(final, total)
 

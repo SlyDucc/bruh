@@ -4,6 +4,7 @@
 import { decodeSnapshot, dequantize, materialAt, topAt } from "./decode.js";
 import { FACING_LABELS, drawSideView, drawTopView } from "./canvas.js";
 import { createView3D } from "./view3d/view3d.js";
+import { initTraining } from "./training.js";
 import { initSandbox } from "./sandbox/ui.js";
 import { createPlaybarController } from "./playbar.js";
 
@@ -359,6 +360,7 @@ async function init() {
   els.overlay.appendChild(new Option("none", "none"));
   for (const name of overlayNames()) els.overlay.appendChild(new Option(name, name));
   els.seed.value = info.seed;
+  if (info.training) initTraining(info);
   pollState();
 }
 

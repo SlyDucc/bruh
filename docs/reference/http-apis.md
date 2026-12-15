@@ -63,7 +63,7 @@ Unknown API paths return 404 with error `not found`.
 | GET | `/api/status` | none | 200 run status object |
 | GET | `/api/state` | `?v=N` version | 200 state JSON or 204 with `X-Version` |
 | GET | `/api/history` | `?since=S` step | 200 metrics rows with step greater than S |
-| POST | `/api/control` | JSON command object | 200 status object |
+| POST | `/api/control` | JSON command object | 200 status or training result |
 | GET | `/api/cell` | `?x=&y=&z=` | 200 cell object (sandbox only) |
 | GET | `/api/agent_senses` | `?slot=N` | 200 vision mask object (sandbox only) |
 | GET | `/api/scene` | none | 200 scene `.npz` bytes (sandbox only) |
@@ -132,6 +132,41 @@ It returns steps per second and error.
 An unknown action returns 400.
 `set` with neither field returns 400.
 The response is the status object.
+
+### Training controls
+
+Run `python -m evolutionary_neural_networks.viewer.matter --training` from the repository root.
+The viewer starts paused on localhost.
+In **Experiments**, expand **New training run** to choose a task, device, seed, and generation count.
+**Tiny test** uses the two-generation smoke settings of the selected script.
+The viewer starts one training process at a time.
+The play controls change only the displayed world.
+
+Training mode adds these actions to `POST /api/control`.
+
+| Action | Fields | Result |
+| :--- | :--- | :--- |
+| `runs` | None | Run list and viewer revision |
+| `train` | `stage`, `seed`, `gens` | New job with a unique directory under `runs/` |
+| `stop_training` | `id` | Stop request for a job that this viewer started |
+| `replay` | `id`, optional `generation` and `index` | Status of the new paused world |
+
+The stage names are `stage1`, `stage2`, `stage3`, `stage4`, `stage4_stepup`, and `comm`.
+Optional fields for `train` include `device` (`cpu` or `cuda`), `fluid`, `smoke`, and `coev` for communication.
+For stages that accept an initial genome, set `from_run` to a run ID.
+This starts a new population from that checkpoint.
+
+The viewer scans `runs/` and `experiments/results/` for checkpoints and summaries.
+A command-line run can appear after its first checkpoint.
+New checkpoints include the stage and effective arguments for playback before the summary exists.
+A stop request keeps the last complete checkpoint.
+
+Choose a run and click **Load training world** to reconstruct a layout.
+The API counts generations and world indices from zero. The page numbers worlds from one.
+Playback uses the current code and the saved genome in each evolved slot of the first group.
+
+Change the generation to view another layout with the same saved genome.
+For older runs without recorded arguments, the viewer estimates missing settings from stage defaults.
 
 ## Physics sandbox
 
