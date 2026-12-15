@@ -146,7 +146,7 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/web
    .venv/bin/python scripts/check_code_size.py --require-empty
    ```
 
-The size checker enforces the limits in ADR 0014.
+The size checker enforces the limits in [ADR 0014](../adr/0014-one-job-module-and-function-limits.md).
 Files stay at 400 lines or fewer.
 Functions stay at 60 lines or fewer.
 Complexity stays at 12 or less.
@@ -164,6 +164,8 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/
 
 - **A slow test skips:** Pass `--runslow` to run the test.
 - **Vale reports a warning:** Review the warning. Only errors fail the documentation check.
-- **The size checker flags a file:** Split the file or shorten the function.
+- **The size checker flags a file:** Check whether the file or function does more than one job. Split it when the split improves readability.
+  If the limit leads to a split that makes the code harder to read, report the conflict for rule review under [ADR 0021](../adr/0021-rules-with-sources-and-reasons.md).
+  The current limits remain in force until the project accepts a rule change.
 - **The `-n` flag stays unknown:** Install the dev extras to get `pytest-xdist`.
   A plain run with no `-n` flag needs no extra package.
