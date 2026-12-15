@@ -1,4 +1,4 @@
-"""Communication-stage world tests for visibility asymmetry and glass digging."""
+"""Communication-stage world tests for visibility, glass digging, and trial resets."""
 
 from functools import partial
 
@@ -24,10 +24,14 @@ from _comm_helpers import (
 
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.flow import enable_flow
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.grid_ops import rot_point, rotate_grid, rotate_mask
 from evolutionary_neural_networks.scenarios.tasks.comm import (
+    _CommCtx,
+    _eligibility,
     _rot_facing,
+    _trial_reset,
     build_comm_cells,
 )
 
@@ -55,6 +59,49 @@ def _comm_bodies(chem_c, cells, spawn, meta):
     )
     bodies = state.bodies.replace(facing=jnp.asarray(meta["init_facing"], dtype=jnp.int32))
     return wcfg, bodies
+
+
+def test_trial_reset_reloads_pressure_and_only_clears_incident_motion(chem_c):
+    cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=7, side=0, food_side=0)
+    west, east = jnp.asarray(meta["west_mask"]), jnp.asarray(meta["east_mask"])
+    fruit, air = _mid(chem_c, "fruit"), _mid(chem_c, "air")
+    cfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, fluid_flow=True)
+    brain = _StubBrain()
+    ctx = _CommCtx(chem_c, brain, brain, cfg, steps_per_trial=2, trials=2, n_sig=2, fruit_id=fruit, air_id=air)
+    # A temperature-only edit above the fruit also changes the load below it.
+    x, z = np.argwhere(meta["west_mask"])[0]
+    warm = cells.replace(temp=cells.temp.at[x, 6, z].set(80))
+    state = _init_world_jit(chem_c, cfg, brain)(warm, jnp.asarray(spawn), jax.random.PRNGKey(7))
+    before = state.cells
+    motion = ("velocity_m_s", "displacement", "exchange_m_s", "exchange_displacement")
+
+    @jax.jit
+    def reset(st):
+        eligible, chambers = _eligibility(st.cells.material == fruit, west, east)
+        moving = st.cells.replace(**{name: jnp.full_like(getattr(st.cells, name), 0.25) for name in motion})
+        bodies = st.bodies
+        return _trial_reset(
+            st.replace(cells=moving), 1, ctx, bodies, bodies.pos, bodies.facing, eligible, chambers, west, east
+        ).cells
+
+    after = reset(state)
+    changed = np.asarray((before.material != after.material) | (before.temp != after.temp))
+    assert changed[x, 6, z] and before.material[x, 6, z] == after.material[x, 6, z]
+    assert not jnp.any((after.material == fruit) & west[:, None, :])
+    assert jnp.any((after.material == fruit) & east[:, None, :])
+    rebuilt = enable_flow(cells.replace(material=after.material, temp=after.temp), chem_c)
+    assert jnp.any(before.pressure_pa != rebuilt.pressure_pa)
+    np.testing.assert_array_equal(after.pressure_pa, rebuilt.pressure_pa)
+    for axis in range(3):
+        low, high = [slice(None)] * 3, [slice(None)] * 3
+        low[axis], high[axis] = slice(None, -1), slice(1, None)
+        touched = changed[tuple(low)] | changed[tuple(high)]
+        expected = np.where(touched, 0.0, 0.25)
+        for field in (after.velocity_m_s, after.displacement):
+            np.testing.assert_array_equal(field[axis][tuple(low)], expected)
+        if axis == 1:
+            np.testing.assert_array_equal(after.exchange_m_s, expected)
+            np.testing.assert_array_equal(after.exchange_displacement, expected)
 
 
 def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):

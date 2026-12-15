@@ -113,32 +113,16 @@ def test_reactive_baseline_receives_one_group_of_agent_parameters():
     assert (random, reactive) == (1.0, 3.0)
 
 
-def test_baselines_fallback_when_scripted_brains_fail(monkeypatch):
-    calls = []
-
-    class BrokenThenOk:
+@pytest.mark.parametrize("failed_control", ["RandomAgent", "ReactiveForager"])
+def test_required_control_failure_stops_setup(failed_control):
+    class BrokenControl:
         def episode(self, brain, grouped_genomes, seed_keys):
-            calls.append(type(brain).__name__)
-            if type(brain).__name__ == "BadRandom":
-                raise RuntimeError("bad random")
-            if type(brain).__name__ == "BadReactive":
-                raise RuntimeError("bad reactive")
-            return np.full((len(seed_keys), 1, 2), 1.5, dtype=np.float32), np.ones((len(seed_keys), 1, 2))
+            if type(brain).__name__ == failed_control:
+                raise RuntimeError(f"{failed_control} failed")
+            return np.ones((len(seed_keys), 1, 2)), None
 
-    class BadRandom:
-        pass
-
-    class BadReactive:
-        def default_params(self):
-            return {}
-
-    monkeypatch.setattr(foraging, "jnp", np)
-    monkeypatch.setattr(foraging, "_baseline_brains", lambda: (BadRandom(), "scripted.Bad", BadReactive()))
-    random_food, random_name, reactive_food = foraging._baselines(BrokenThenOk(), 2, SEED_PAIRS)
-    assert random_food == pytest.approx(1.5)
-    assert random_name == "local-random"
-    assert reactive_food is None
-    assert calls == ["BadRandom", "_RandomBrain", "BadReactive"]
+    with pytest.raises(RuntimeError, match=f"{failed_control} failed"):
+        foraging._baselines(BrokenControl(), 2, SEED_PAIRS)
 
 
 def test_build_summary_handles_zero_random_and_best_checkpoint():

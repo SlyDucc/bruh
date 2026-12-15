@@ -10,10 +10,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
-from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainAction, matter_brain_config
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.agents.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
@@ -40,18 +41,6 @@ def checkpoint_key(eval_food_plastic: float) -> tuple[float]:
 def judge_pass(best_food: float, best_knockout: float, random_food: float) -> bool:
     """Stage 1 pass bar, judged on the best checkpoint metrics."""
     return bool(best_food > 0 and best_food >= 3.0 * random_food and best_knockout < best_food)
-
-
-class _RandomBrain:
-    """Fallback random baseline: uniform logits, seeded by the carry key."""
-
-    def initialize_carry(self, key, obs):
-        return key
-
-    def apply(self, genome, carry, obs):
-        use_key, next_key = jax.random.split(carry)
-        logits = jax.random.uniform(use_key, (N_ACTIONS,), jnp.float32) * 2.0 - 1.0
-        return BrainAction(logits=logits), next_key
 
 
 def spawn_pos(cells, chem, count: int) -> np.ndarray:
@@ -160,34 +149,14 @@ def _eval_mean_food(evaluator: ForagingEvaluator, brain, grouped_genomes, seed_k
     return float(food.mean())
 
 
-def _baseline_brains():
-    """Return `(random_brain, random_name, reactive_brain_or_none)`."""
-    try:
-        from evolutionary_neural_networks.matter import scripted
-    except ImportError:
-        return _RandomBrain(), "local-random", None
-    reactive = getattr(scripted, "ReactiveForager", None)
-    return scripted.RandomAgent(), "matter.scripted.RandomAgent", (reactive() if reactive else None)
-
-
 def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
-    """Return `(random_food, random_name, reactive_food)` on the eval seeds."""
-    random_brain, random_name, reactive_brain = _baseline_brains()
+    """Run both curriculum controls before starting evolution."""
     random_grouped = jnp.zeros((1, agents_per_world), jnp.float32)
-    try:
-        random_food = _eval_mean_food(evaluator, random_brain, random_grouped, eval_pairs)
-    except Exception as exc:  # scripted agent interface mismatch: fall back locally
-        print(f"baseline {random_name} unusable ({exc}); using local random brain")
-        random_brain, random_name = _RandomBrain(), "local-random"
-        random_food = _eval_mean_food(evaluator, random_brain, random_grouped, eval_pairs)
-    reactive_food = None
-    if reactive_brain is not None:
-        try:
-            params = single_grouped(reactive_brain.default_params(), agents_per_world, 1)
-            reactive_food = _eval_mean_food(evaluator, reactive_brain, params, eval_pairs)
-        except Exception as exc:
-            print(f"ReactiveForager unusable ({exc}); skipping reactive baseline")
-    return random_food, random_name, reactive_food
+    random_food = _eval_mean_food(evaluator, RandomAgent(), random_grouped, eval_pairs)
+    reactive = ReactiveForager()
+    params = single_grouped(reactive.default_params(), agents_per_world, 1)
+    reactive_food = _eval_mean_food(evaluator, reactive, params, eval_pairs)
+    return random_food, "matter.scripted.RandomAgent", reactive_food
 
 
 def setup(args: RunOptions, chem):
