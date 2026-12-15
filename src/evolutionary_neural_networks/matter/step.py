@@ -40,7 +40,7 @@ from .passes.fields import fields_pass
 from .passes.fire import fire_pass
 from .passes.heat import heat_pass
 from .passes.life import life_pass
-from .passes.move import move_pass
+from .passes.move import move_pass, sparse_move_batch
 from .passes.react import react_pass
 from .passes.support import support_pass
 
@@ -63,6 +63,33 @@ DEFAULT_PASSES: tuple[Pass, ...] = (
 # Support runs every tick so unsupported solids fall one cell per
 # move tick and re-support with no lag.
 DEFAULT_PASS_RATES: tuple[int, ...] = (1, 1, 2, 2, 2, 2, 8, 2)
+
+
+def movement_passes(capacity: int | None) -> tuple[Pass, ...]:
+    """Select sparse movement only for batched worlds with shared chemistry."""
+    if capacity is None:
+        return DEFAULT_PASSES
+    if capacity < 1:
+        raise ValueError("capacity must be positive")
+
+    def move(cells, chem, key, phase):
+        # Keep catalog names outside the transformed arguments.
+        @jax.custom_batching.custom_vmap
+        def single(state, rng, offset):
+            return move_pass(state, chem, rng, offset)
+
+        @single.def_vmap
+        def batch(size, mapped, states, keys, phases):
+            def expand(value, batched):
+                return value if batched else jnp.broadcast_to(value, (size, *value.shape))
+
+            states, keys, phases = jax.tree.map(expand, [states, keys, phases], mapped)
+            result, _ = sparse_move_batch(states, chem, keys, phases, capacity)
+            return result, jax.tree.map(lambda _: True, result)
+
+        return single(cells, key, phase)
+
+    return (move, *DEFAULT_PASSES[1:])
 
 
 def rate_cycle_period(rates: tuple[int, ...] | None) -> int:

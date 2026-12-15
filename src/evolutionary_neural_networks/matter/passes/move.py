@@ -316,18 +316,20 @@ def _move_selected(cells, chem, keys, phase, active, capacity):
 
 
 def sparse_move_batch(cells: Cells, chem: Chemistry, keys: jax.Array, phase, capacity: int):
-    """Prototype a fixed-capacity movement pass for a batch sharing one phase.
+    """Prototype a fixed-capacity movement pass for a batch of worlds.
 
-    Returns the cells and a scalar overflow flag. Close over capacity under jit.
-    The full batch takes the reference path on overflow (test_sparse_move.py).
+    Close over capacity under jit. The flag reports full-grid fallback on overflow
+    or differing phases (test_sparse_move.py).
     """
     if capacity < 1:
         raise ValueError("capacity must be positive")
+    phases = jnp.broadcast_to(phase, (cells.material.shape[0],))
+    phase = phases[0]
     active = ~jax.vmap(idle_move_blocks, in_axes=(0, None, None))(cells, chem, phase)
-    overflow = active.sum() > capacity
+    fallback = (active.sum() > capacity) | jnp.any(phases != phase)
     result = jax.lax.cond(
-        overflow,
-        lambda: jax.vmap(move_pass, in_axes=(0, None, 0, None))(cells, chem, keys, phase),
+        fallback,
+        lambda: jax.vmap(move_pass, in_axes=(0, None, 0, 0))(cells, chem, keys, phases),
         lambda: _move_selected(cells, chem, keys, phase, active, capacity),
     )
-    return result, overflow
+    return result, fallback

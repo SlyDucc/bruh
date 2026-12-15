@@ -15,7 +15,7 @@ from .agents.actions import apply_actions
 from .agents.senses import sense_all
 from .cells import Cells, Config, initial_cells
 from .chemistry import Chemistry
-from .step import DEFAULT_PASS_RATES, rate_cycle_period, run_ticks
+from .step import DEFAULT_PASS_RATES, movement_passes, rate_cycle_period, run_ticks
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,7 @@ class WorldConfig:
     physics_ticks: int = 4
     use_pass_rates: bool = True
     persist_world: bool = False
+    move_capacity: int | None = None
 
 
 @flax.struct.dataclass
@@ -205,8 +206,7 @@ def step_world(
     """Resolve actions before physics. Only event-aware callers receive action arrays."""
     next_key, act_key, phys_key = jax.random.split(state.key, 3)
     logits, brain_carry = _brain_actions(state, genomes, chem, brain, config)
-    energy_before = state.bodies.energy
-    health_before = state.bodies.health
+    energy_before, health_before = state.bodies.energy, state.bodies.health
     resolved = apply_actions(state.cells, state.bodies, logits, chem, config.body, act_key, record_events=record_events)
     cells_1, bodies_1, expected_cost = resolved[:3]
     raw_eat = jnp.maximum(bodies_1.energy - energy_before + expected_cost, jnp.float32(0.0))
@@ -218,6 +218,7 @@ def step_world(
         phys_key,
         state.tick,
         config.physics_ticks,
+        passes=movement_passes(config.move_capacity),
         rates=rates,
         rate_tick=rate_tick,
         static_sched_mod=static_rate_mod,
@@ -375,11 +376,10 @@ def run_steps(
 ) -> tuple[WorldState, dict]:
     """Run `n_steps` agent steps and return the final state and metrics.
 
-    A static Python int step count returns metrics stacked over steps; a traced count returns the
-    metrics of the last step. With pass rates on, a Python-int `rate_start_tick`, and a super-step
-    size `S = period // gcd(period, k)` at most `MAX_STATIC_SUPER_STEPS`, steps group into
+    Static counts stack metrics. Traced counts return the last step. With rates on, integer `rate_start_tick` and
+    super-step size `S = period // gcd(period, k)` at most `MAX_STATIC_SUPER_STEPS`, steps group into
     super-steps and each main-loop step forwards its residue as `static_rate_mod`, so no main-loop
-    step emits a runtime `cond`; the traced tail (at most `S - 1` steps) uses the plain cond path.
+    step needs a rate `cond`. The traced tail (at most `S - 1` steps) uses the plain cond path.
     Larger `S` and all other cases keep the plain scan / `fori_loop` fallback. Results are identical
     on both paths (proven by the step-speed tests); the gate only bounds compile cost.
     """

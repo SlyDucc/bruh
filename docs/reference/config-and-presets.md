@@ -11,7 +11,7 @@ tags:
   - presets
 generated:
   by: human+agent
-  at: "2026-12-12T00:00:00Z"
+  at: "2026-12-15T01:32:53Z"
 sources:
   - id: adr-0012
     title: "ADR 0012: the material world"
@@ -19,7 +19,7 @@ sources:
   - id: adr-0013
     title: "ADR 0013: matter evolution curriculum"
     resource: ../adr/0013-matter-evolution-curriculum.md
-stale_after: "2027-06-12"
+stale_after: "2027-06-15"
 ---
 
 # Configuration and presets reference
@@ -167,6 +167,12 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 | `physics_ticks` | 4 | Physics ticks per agent step |
 | `use_pass_rates` | `True` | Use the default pass rate schedule |
 | `persist_world` | `False` | Keep cells across body resets when true |
+| `move_capacity` | `None` | Maximum active movement blocks across a batch |
+
+With `None`, movement uses the full grid.
+A positive capacity allows sparse movement for batches of worlds.
+If active blocks exceed capacity or worlds have different movement phases, the whole batch uses the full grid.
+Single worlds use the full grid.
 
 One agent step in `matter/world.py` senses, applies brains, and resolves actions.
 The step then runs `physics_ticks` physics ticks.
