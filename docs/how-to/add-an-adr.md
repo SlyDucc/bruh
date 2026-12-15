@@ -16,9 +16,13 @@ stale_after: "2027-05-30"
 # How to add an ADR
 
 Create an Architecture Decision Record (`ADR`) for each important architecture choice that is hard to reverse.
-Do not write an ADR for a small change, a process rule, or a choice that is easy to undo.
-Put process rules in the [contributing guide](../../CONTRIBUTING.md).
+Significant process decisions can also use an ADR, as [ADR 0021](../adr/0021-rules-with-sources-and-reasons.md) shows.
+Use the [contributing guide](../../CONTRIBUTING.md) for routine process instructions.
+Do not write an ADR for each small change or choice that is easy to undo.
 Keep each ADR to one decision.
+
+ADR 0021 requires a source, a reason, and a review condition for each hard rule.
+A proposed rule from an agent takes effect only after a maintainer accepts it in an ADR or pull request.
 
 ## Accepted ADRs do not change
 
