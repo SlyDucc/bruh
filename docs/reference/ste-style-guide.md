@@ -20,7 +20,8 @@ stale_after: "2027-05-30"
 
 # STE and Google style guide reference
 
-Project documentation follows `ASD-STE100` (`STE`) rules and the Google developer documentation style guide enforced with Vale.
+Project documentation uses selected rules from `ASD-STE100` (`STE`) and the Google developer documentation style guide.
+Vale checks these rules, not full conformance to either standard.
 See `.vale.ini`, `.vale/styles/STE/`, and `.vale/styles/Google/` for exact linter settings.
 
 ## Style precedence

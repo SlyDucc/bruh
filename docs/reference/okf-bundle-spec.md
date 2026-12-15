@@ -44,8 +44,8 @@ Every non-reserved `.md` file inside `docs/` starts at line 1 with YAML 1.2 fron
 | Field | Requirement | Type | Purpose |
 | :--- | :--- | :--- | :--- |
 | `type` | Required | String | Maps to `ADR`, `Template`, `Tutorial`, `How-To`, `Reference`, or `Explanation`. |
-| `title` | Recommended | String | Sentence-case human title matching the top heading. |
-| `description` | Recommended | String | One-sentence STE summary of the document scope. |
+| `title` | Required | String | Sentence-case human title matching the top heading. |
+| `description` | Required | String | One-sentence STE summary of the document scope. |
 | `status` | Recommended | String | Lifecycle state (`active`, `draft`, `accepted`, `proposed`, or `deprecated`). |
 | `tags` | Recommended | List of strings | Lowercase topical tags for agent filtering and discovery. |
 | `generated` | Recommended | Map (`by`, `at`) | Author source and `RFC 3339` timestamp of the latest revision. |
@@ -55,6 +55,6 @@ Every non-reserved `.md` file inside `docs/` starts at line 1 with YAML 1.2 fron
 ## Conformance rules
 
 1. Parse `docs/index.md` first when discovering bundle contents.
-2. Start every non-reserved document inside `docs/` with valid YAML frontmatter containing a non-empty `type`.
+2. Start every non-reserved document inside `docs/` with valid YAML frontmatter containing a valid `type`, a non-empty `title`, and a non-empty `description`.
 3. Quote any YAML scalar string that contains colons or brackets.
 4. Keep body prose compliant with [STE and Google style guide](ste-style-guide.md).

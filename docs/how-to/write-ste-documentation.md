@@ -36,7 +36,7 @@ Follow these steps to write documentation that satisfies `OKF` v0.2, `ASD-STE100
 7. Run Vale across all Markdown folders from the repository root:
 
 ```bash
-vale README.md AGENTS.md docs
+vale README.md AGENTS.md CONTRIBUTING.md docs
 ```
 
-8. Fix every `error` and `warning` alert before you commit changes.
+8. Fix errors and review warnings before you commit changes.
