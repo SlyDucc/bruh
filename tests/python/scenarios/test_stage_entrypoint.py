@@ -109,4 +109,6 @@ def test_evolve_scripts_expose_frozen_stage_spec_and_cli_defaults(name: str) -> 
     assert module.STAGE.format_row is module._format_row
     assert module.STAGE.build_summary is module._build_summary
     args = module.parse_args(["--smoke"])
+    assert args.fluid_flow is False
+    assert module.parse_args(["--smoke", "--fluid-flow"]).fluid_flow is True
     assert args.smoke is True

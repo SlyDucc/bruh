@@ -162,6 +162,7 @@ def setup(args: RunOptions, chem):
         grid=Config(args.grid[0], args.grid[1], args.grid[2]),
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
+        fluid_flow=args.fluid_flow,
     )
     evaluator = Stage3Evaluator(chem, world_cfg, args.steps)
     groups = args.pop // args.agents_per_world

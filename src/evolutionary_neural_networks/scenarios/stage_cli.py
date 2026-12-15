@@ -66,6 +66,7 @@ def add_common_stage_args(
     if survival_weight is not None and survival_position == "pre_physics":
         parser.add_argument("--survival-weight", type=float, default=survival_weight)
     parser.add_argument("--physics-ticks", type=int, default=physics_ticks)
+    parser.add_argument("--fluid-flow", action="store_true", help="use the ADR 0020 face solver")
     for add in after_physics:
         add(parser)
     _add_tail_args(

@@ -23,6 +23,7 @@ import jax.numpy as jnp
 
 from .cells import Cells
 from .chemistry import Chemistry
+from .flow import refresh_flow
 from .passes.move import move_pass
 from .schema.base import GAS, LIQUID, SELF
 from .step import DEFAULT_PASS_RATES, run_tick, run_ticks
@@ -136,16 +137,17 @@ def delete_edible(cells: Cells, chem: Chemistry, masks: HealthMasks) -> Cells:
     """Replace every edible cell with the first empty material.
 
     Deleted cells reset to the empty material start temperature and
-    zero burn and age. All other cells keep every field.
+    zero burn and age. Rebuild pressure below the edits.
     """
     empty_id = jnp.argmax(chem.empty).astype(jnp.uint8)
     is_edible = masks.edible[cells.material]
-    return cells.replace(
+    cleared = cells.replace(
         material=jnp.where(is_edible, empty_id, cells.material),
         temp=jnp.where(is_edible, chem.start_temp[empty_id].astype(cells.temp.dtype), cells.temp),
         burn=jnp.where(is_edible, jnp.asarray(0, dtype=cells.burn.dtype), cells.burn),
         age=jnp.where(is_edible, jnp.asarray(0, dtype=cells.age.dtype), cells.age),
     )
+    return refresh_flow(cleared, chem, is_edible)
 
 
 @flax.struct.dataclass

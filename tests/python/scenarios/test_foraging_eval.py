@@ -100,6 +100,19 @@ def test_spawn_pos_picks_safe_interior_cells_and_rejects_shortage(monkeypatch):
         foraging.spawn_pos(SimpleNamespace(material=material), chem, count=7)
 
 
+def test_reactive_baseline_receives_one_group_of_agent_parameters():
+    class Recorder:
+        def episode(self, brain, genomes, pairs):
+            if isinstance(genomes, dict):
+                expected = np.broadcast_to(brain.default_params()["target_rgb"], (1, 2, 3, 3))
+                np.testing.assert_array_equal(genomes["target_rgb"], expected)
+                return np.full((len(pairs), 1, 2), 3.0), None
+            return np.ones((len(pairs), 1, 2)), None
+
+    random, _, reactive = foraging._baselines(Recorder(), 2, SEED_PAIRS)
+    assert (random, reactive) == (1.0, 3.0)
+
+
 def test_baselines_fallback_when_scripted_brains_fail(monkeypatch):
     calls = []
 
@@ -116,7 +129,8 @@ def test_baselines_fallback_when_scripted_brains_fail(monkeypatch):
         pass
 
     class BadReactive:
-        pass
+        def default_params(self):
+            return {}
 
     monkeypatch.setattr(foraging, "jnp", np)
     monkeypatch.setattr(foraging, "_baseline_brains", lambda: (BadRandom(), "scripted.Bad", BadReactive()))

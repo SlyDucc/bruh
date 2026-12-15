@@ -43,7 +43,7 @@ def _maybe_upgrade(genome: dict, loaded_cfg: BrainConfig, key):
 class CommEvaluator:
     """Comm rollouts over seed schedules with cached configs and causal arm flag overrides."""
 
-    def __init__(self, chem, grid: Config, steps: int, trials: int, physics_ticks: int):
+    def __init__(self, chem, grid: Config, steps: int, trials: int, physics_ticks: int, *, fluid_flow=False):
         self._chem = comm.comm_chem(chem)
         self._grid, self._steps = grid, int(steps)
         self._trials, self._physics = int(trials), int(physics_ticks)
@@ -54,6 +54,7 @@ class CommEvaluator:
                 body=BodyConfig(signal_channels=2, allow_signal=allow_signal, allow_hear=allow_hear),
                 max_agents=2,
                 physics_ticks=self._physics,
+                fluid_flow=fluid_flow,
             )
             for allow_signal in (True, False)
             for allow_hear in (True, False)
@@ -149,7 +150,7 @@ def setup(args: RunOptions, chem):
         init_genome, brain_cfg = _maybe_upgrade(loaded, loaded_cfg, jax.random.PRNGKey(args.seed + 31337))
     brain = GrowingBrain(brain_cfg)
     grid = Config(args.grid[0], args.grid[1], args.grid[2])
-    evaluator = CommEvaluator(chem, grid, args.steps, args.trials, args.physics_ticks)
+    evaluator = CommEvaluator(chem, grid, args.steps, args.trials, args.physics_ticks, fluid_flow=args.fluid_flow)
     scout_brain = ScriptedScout() if args.mode == "listener" else brain
     val_schedules = _schedules(comm.VAL_SEED_BASE, args.val_seeds, args.seed + 999_983)
     eval_schedules = _schedules(comm.EVAL_SEED_BASE, args.eval_seeds, args.seed + 888_887)

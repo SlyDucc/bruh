@@ -10,8 +10,8 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-12T00:00:00Z"
-stale_after: "2027-06-12"
+  at: "2026-12-15T19:19:00Z"
+stale_after: "2027-06-15"
 ---
 
 # How to run matter evolution stages
@@ -51,7 +51,7 @@ Smoke runs and diagnostic runs can help find defects, but they do not establish 
 
 2. Read the final `stage1_pass` line.
 3. Treat smoke as a pipeline check only.
-4. Expect `stage1_pass=False` at smoke scale.
+4. Ignore the pass flag at smoke scale. A single seed can give a near-zero random score.
 
 The smoke check ends in under 60 seconds.
 Stage 2, Stage 3, Stage 4, Step-Up, and Comm each accept `--smoke` and `--no-write` too.
@@ -125,6 +125,7 @@ Run `--help` on the stage file for the full list.
 | `--eval-every` | `10` | Generations between evals |
 | `--steps` | `400` | Agent steps per episode |
 | `--physics-ticks` | `4` | Physics ticks per agent step |
+| `--fluid-flow` | off | Use [ADR 0020](../adr/0020-fluid-flow.md) face flow for training, baselines, and evaluation |
 | `--grid X Y Z` | `32 16 32` | Grid size |
 | `--gens` | `60` | Generations to run |
 | `--seed` | `0` | Master seed |
@@ -217,6 +218,10 @@ Pass `--out FILE` to choose the report path.
 Pass `--no-write` to print the report and skip the file.
 
 The ADR 0012 gate scripts check world health and scripted skills.
+Use the same solver for the gates and the stage.
+For face flow, add `--fluid-flow` to `gates.py`, `scripted_gates.py`, `gate5_speed.py`, and the stage command.
+All four use block movement by default.
+
 Run `experiments/gates/gates.py` with `--smoke` for a tiny CPU check.
 Run `experiments/gates/scripted_gates.py` with `--smoke` for a tiny CPU check.
 Both scripts accept `--out FILE` and `--no-write`.

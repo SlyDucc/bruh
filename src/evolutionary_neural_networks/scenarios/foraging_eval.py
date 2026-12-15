@@ -183,7 +183,8 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
     reactive_food = None
     if reactive_brain is not None:
         try:
-            reactive_food = _eval_mean_food(evaluator, reactive_brain, random_grouped, eval_pairs)
+            params = single_grouped(reactive_brain.default_params(), agents_per_world, 1)
+            reactive_food = _eval_mean_food(evaluator, reactive_brain, params, eval_pairs)
         except Exception as exc:
             print(f"ReactiveForager unusable ({exc}); skipping reactive baseline")
     return random_food, random_name, reactive_food
@@ -197,6 +198,7 @@ def setup(args: RunOptions, chem):
         grid=Config(args.grid[0], args.grid[1], args.grid[2]),
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
+        fluid_flow=args.fluid_flow,
     )
     evaluator = ForagingEvaluator(chem, world_cfg, args.steps)
     groups = args.pop // args.agents_per_world

@@ -16,6 +16,7 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.flow import enable_flow
 from evolutionary_neural_networks.matter.health import (
     CycleCounts,
     build_health_masks,
@@ -184,6 +185,18 @@ def test_delete_edible_clears_all_edible_and_preserves_rest(chem: Chemistry) -> 
     assert float(np.asarray(cleared.temp.astype(jnp.float32))[1, 2, 1]) == 55.0
     assert int(np.asarray(cleared.age)[1, 2, 1]) == 2
     assert int(np.asarray(edible_count(cleared.material, masks))) == 0
+
+
+def test_delete_edible_reloads_pressure_and_clears_affected_faces(chem):
+    cells = _cells_with(chem, {(2, 3, 2): "fruit", (2, 2, 2): "water"})
+    masks = build_health_masks(chem)
+    loaded = enable_flow(cells, chem)
+    moving = loaded.replace(velocity_m_s=jnp.ones_like(loaded.velocity_m_s))
+    cleared = delete_edible(moving, chem, masks)
+    expected = enable_flow(delete_edible(cells, chem, masks), chem)
+    np.testing.assert_array_equal(cleared.pressure_pa, expected.pressure_pa)
+    assert cleared.velocity_m_s[1, 2, 2, 2] == 0
+    assert cleared.velocity_m_s[1, 1, 2, 2] == 1
 
 
 def test_cycle_detectors_water_fire_plant(chem: Chemistry) -> None:
