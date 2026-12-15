@@ -188,6 +188,21 @@ def _permute_corners(
     return from_corners(restored, offset)
 
 
+def _movement_rules(mat, temp_c, chem, draws, gates):
+    """Share the swap order between full grids and selected mirrored corners."""
+    ok_x, ok_y, ok_z = gates
+    block_shape = mat[0].shape
+    state = [chem.state[c] for c in mat]
+    eff = [_eff_density(chem, mat[i], temp_c[i]) for i in range(8)]
+    spread = [chem.spread_chance[c] for c in mat]
+    moved = [jnp.zeros(block_shape, dtype=bool) for _ in range(8)]
+    perm = [jnp.full(block_shape, i, dtype=jnp.uint8) for i in range(8)]
+    _vertical(mat, state, eff, spread, moved, perm, ok_y)
+    _diagonal(mat, state, eff, spread, moved, perm, ok_x, ok_y, ok_z)
+    _sideways(mat, state, eff, spread, moved, perm, draws, ok_x, ok_z)
+    return mat, jnp.stack(perm, axis=-1)
+
+
 def move_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with payload cells exchanged by gravity and flow rules.
 
@@ -211,16 +226,8 @@ def move_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Ar
     mirror_bit = jax.random.uniform(mirror_key, block_shape) < 0.5
     mat = list(_mirror_corners(to_corners(cells.material, offset), mirror_bit))
     temp_c = _mirror_corners(to_corners(cells.temp, offset), mirror_bit)
-    state = [chem.state[c] for c in mat]
-    eff = [_eff_density(chem, mat[i], temp_c[i]) for i in range(8)]
-    spread = [chem.spread_chance[c] for c in mat]
-    moved = [jnp.zeros(block_shape, dtype=bool) for _ in range(8)]
-    perm = [jnp.full(block_shape, i, dtype=jnp.uint8) for i in range(8)]
-    _vertical(mat, state, eff, spread, moved, perm, ok_y)
-    _diagonal(mat, state, eff, spread, moved, perm, ok_x, ok_y, ok_z)
     draws = jax.random.uniform(sideways_key, (8, *block_shape))
-    _sideways(mat, state, eff, spread, moved, perm, draws, ok_x, ok_z)
-    perm_idx = jnp.stack(perm, axis=-1)
+    mat, perm_idx = _movement_rules(mat, temp_c, chem, draws, (ok_x, ok_y, ok_z))
     material = from_corners(_mirror_corners(tuple(mat), mirror_bit), offset)
     temp = _permute_corners(temp_c, mirror_bit, perm_idx, offset)
     packed = jnp.stack([cells.charge.view(jnp.uint8), cells.burn, cells.age], axis=-1)
@@ -252,3 +259,75 @@ def idle_move_blocks(cells: Cells, chem: Chemistry, phase: int | jax.Array) -> j
     low = jnp.min(jnp.where(mobile, temp, jnp.inf), axis=0)
     high = jnp.max(jnp.where(mobile, temp, -jnp.inf), axis=0)
     return same & ((chem.state[first] != GAS) | (low == high) | ~jnp.any(mobile, axis=0))
+
+
+def _block_cells(ids, shape, offset):
+    """Map batch-wide block IDs to flat cell indices and preserve shell gates."""
+    nx, ny, nz = shape
+    world, local = jnp.divmod(ids, nx * ny * nz // 8)
+    xy, z = jnp.divmod(local, nz // 2)
+    x, y = jnp.divmod(xy, ny // 2)
+    starts = tuple(2 * b + o for b, o in zip((x, y, z), offset, strict=True))
+    gates = tuple(start < size - 1 for start, size in zip(starts, shape, strict=True))
+    corners = jnp.arange(8)[:, None]
+    i = (starts[0] + (corners >> 2)) % nx
+    j = (starts[1] + ((corners >> 1) & 1)) % ny
+    k = (starts[2] + (corners & 1)) % nz
+    return ((world * nx + i) * ny + j) * nz + k, gates
+
+
+def _selected_draws(keys, shape, ids):
+    """Retain the reference random streams at each original world and block."""
+
+    def draws(key):
+        mirror_key, sideways_key = jax.random.split(key)
+        return jax.random.uniform(mirror_key, shape) < 0.5, jax.random.uniform(sideways_key, (8, *shape))
+
+    mirrors, sideways = jax.vmap(draws)(keys)
+    return mirrors.ravel()[ids], jnp.moveaxis(sideways, 1, 0).reshape(8, -1)[:, ids]
+
+
+def _move_selected(cells, chem, keys, phase, active, capacity):
+    """Compute one permutation per selected block and apply it to the original payloads."""
+    ids = jnp.flatnonzero(active, size=capacity, fill_value=active.size)
+    # Read padding from a valid block, then discard its writes (test_sparse_move.py).
+    safe = jnp.minimum(ids, active.size - 1)
+    indices, gates = _block_cells(safe, cells.material.shape[1:], block_offset(phase))
+    mirror, draws = _selected_draws(keys, active.shape[1:], safe)
+    flip = jnp.where(mirror, 5, 0)
+    mirrored = jnp.take_along_axis(indices, jnp.arange(8)[:, None] ^ flip, axis=0)
+    mat = list(cells.material.ravel()[mirrored])
+    temp = cells.temp.ravel()[mirrored]
+    _, permutation = _movement_rules(mat, temp, chem, draws, gates)
+    sources = jnp.take_along_axis(mirrored, permutation.T, axis=0)
+    targets = jnp.where(ids < active.size, mirrored, cells.material.size)
+
+    def exchange(field):
+        flat = field.ravel()
+        return flat.at[targets].set(flat[sources], mode="drop").reshape(field.shape)
+
+    return cells.replace(
+        material=exchange(cells.material),
+        temp=exchange(cells.temp),
+        charge=exchange(cells.charge),
+        burn=exchange(cells.burn),
+        age=exchange(cells.age),
+    )
+
+
+def sparse_move_batch(cells: Cells, chem: Chemistry, keys: jax.Array, phase, capacity: int):
+    """Prototype a fixed-capacity movement pass for a batch sharing one phase.
+
+    Returns the cells and a scalar overflow flag. Close over capacity under jit.
+    The full batch takes the reference path on overflow (test_sparse_move.py).
+    """
+    if capacity < 1:
+        raise ValueError("capacity must be positive")
+    active = ~jax.vmap(idle_move_blocks, in_axes=(0, None, None))(cells, chem, phase)
+    overflow = active.sum() > capacity
+    result = jax.lax.cond(
+        overflow,
+        lambda: jax.vmap(move_pass, in_axes=(0, None, 0, None))(cells, chem, keys, phase),
+        lambda: _move_selected(cells, chem, keys, phase, active, capacity),
+    )
+    return result, overflow
