@@ -56,10 +56,11 @@ JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --out-dir runs/s
 ```
 
 ```bash
-XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 .venv/bin/python experiments/evolve/stage1.py --out-dir runs/stage1-gpu1
+XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 timeout 30m .venv/bin/python experiments/evolve/stage1.py --out-dir runs/stage1-gpu1
 ```
 
-The GPU example sets only the memory cap.
+[ADR 0013](../adr/0013-matter-evolution-curriculum.md) requires one local GPU job at a time, under `timeout`.
+The GPU example uses a 30-minute timeout; select a duration that fits your run and GPU budget.
 The script uses the default JAX platform.
 
 ## Stage progression
@@ -77,9 +78,11 @@ Stage 2, Stage 3, Stage 4, Step-Up, and Comm accept `--init-genome FILE`.
 Pass the `best_genome.npz` file from the prior stage.
 Slot 0 then starts from that genome.
 The script fills the rest of the population with mutated children.
+This is a warm start, not an exact resume of the previous run.
+[ADR 0017](../adr/0017-shared-stage-runner.md) reserves exact resume for a future change that restores the population and random state.
 
 ```bash
-.venv/bin/python experiments/evolve/stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir runs/stage2-run2
+JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir runs/stage2-run2
 ```
 
 Comm accepts `--mode listener` or `--mode coev`.
