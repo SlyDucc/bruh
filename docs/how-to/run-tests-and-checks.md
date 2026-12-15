@@ -19,7 +19,6 @@ stale_after: "2027-06-12"
 
 The default suite runs on the CPU.
 Slow tests skip by default.
-JavaScript tests skip when Node stays absent.
 Run lint, docs, and size checks after the tests.
 
 ## Prerequisites
@@ -120,12 +119,12 @@ Combine `--runslow` with a GPU run for slow GPU tests.
 
 ## Run the web tests
 
-Some tests run JavaScript files from `src/evolutionary_neural_networks/web/`.
-Each such test checks for Node at collection time.
-The tests use `shutil.which("node")` for the check.
-Each test skips when Node stays absent.
-Install Node to run the full JavaScript checks.
-The tests then run `node --check` on each web module.
+The web tests read the HTML, CSS, and JavaScript source files.
+They check the viewer controls and module structure without running JavaScript.
+
+```bash
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/web
+```
 
 ## Run the lint gates
 
@@ -168,7 +167,6 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py 
 ## Troubleshooting
 
 - **A slow test skips:** Pass `--runslow` to run the test.
-- **A JavaScript test skips:** Install Node and rerun the suite.
 - **Vale reports a warning:** Review the warning. Only errors fail the documentation check.
 - **The size checker flags a file:** Split the file or shorten the function.
 - **The `-n` flag stays unknown:** Install the dev extras to get `pytest-xdist`.

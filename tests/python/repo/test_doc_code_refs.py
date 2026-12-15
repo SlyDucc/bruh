@@ -1,4 +1,4 @@
-"""Tests that the files, names, flags, and presets that four doc pages cite exist in the code."""
+"""Tests that the files, names, flags, and presets that the listed pages cite exist in the code."""
 
 import argparse
 import ast
@@ -6,6 +6,7 @@ import importlib
 import importlib.util
 import re
 import subprocess
+import sys
 from functools import cache
 from pathlib import Path
 from unittest import mock
@@ -21,7 +22,14 @@ STAGES_PAGE = "docs/how-to/run-matter-evolution-stages.md"
 PHYSICS_PAGE = "docs/explanation/material-world-physics.md"
 AGENT_PAGE = "docs/explanation/agent-loop-and-learning.md"
 # Add a page here to give it every check below.
-PAGES = [SANDBOX_PAGE, STAGES_PAGE, PHYSICS_PAGE, AGENT_PAGE]
+PAGES = [
+    SANDBOX_PAGE,
+    STAGES_PAGE,
+    PHYSICS_PAGE,
+    AGENT_PAGE,
+    "docs/how-to/profile-world-step-speed.md",
+    "docs/how-to/run-tests-and-checks.md",
+]
 # Pages whose preset names must match the sandbox preset registry.
 PRESET_PAGES = [SANDBOX_PAGE]
 PRESETS_FILE = PACKAGE / "viewer" / "sandbox" / "presets.py"
@@ -149,10 +157,18 @@ def _parser_flags(parse_args) -> frozenset[str]:
 @cache
 def _target_flags(target: str) -> frozenset[str] | None:
     """Return the flags of a script path or `-m` module name, or None when it does not resolve."""
+    if target == "pytest":
+        # The tests directory loads the project options as well as pytest and xdist options.
+        help_text = subprocess.check_output(
+            [sys.executable, "-m", "pytest", "tests/python", "--help"], cwd=ROOT, text=True
+        )
+        return frozenset(FLAG_RE.findall(help_text))
     if target.endswith(".py"):
         path = ROOT / target
         if not path.is_file():
             return None
+        if "parse_args" not in _top_names(path):
+            return _ast_flags(path)
         spec = importlib.util.spec_from_file_location(f"_doc_refs_{path.stem}", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
