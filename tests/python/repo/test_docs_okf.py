@@ -1,4 +1,4 @@
-"""Contract tests for OKF frontmatter, section indexes, and relative link integrity."""
+"""Contract tests for OKF frontmatter, section directories, and relative link integrity."""
 
 import re
 from pathlib import Path
@@ -50,14 +50,14 @@ def _link_targets(path: Path) -> list:
     return LINK_RE.findall(path.read_text(encoding="utf-8"))
 
 
-def _resolved_md_links(path: Path) -> set:
-    """Return the repo-relative paths that the local .md links in a file resolve to."""
+def _resolved_local_links(path: Path) -> set:
+    """Return the repo-relative paths that the local Markdown and directory links in a file resolve to."""
     resolved = set()
     for raw in _link_targets(path):
         target = raw.split("#", 1)[0].strip()
         if not target or "://" in target or target.startswith(("/", "mailto:")):
             continue
-        if not target.endswith(".md"):
+        if not target.endswith((".md", "/")):
             continue
         resolved.add((path.parent / target).resolve())
     return resolved
@@ -77,36 +77,38 @@ def test_all_non_reserved_docs_have_valid_okf_frontmatter() -> None:
     assert problems == [], "\n" + "\n".join(problems)
 
 
-def test_every_section_has_index() -> None:
-    """Each section has a stable navigation entrypoint."""
-    missing = [section for section in SECTION_DIRS if not (DOCS / section / "index.md").is_file()]
+def test_root_docs_index_links_all_sections_and_log() -> None:
+    """The hub links directly to section directories and to the useful guides."""
+    linked = _resolved_local_links(DOCS / "index.md")
+    expected = [DOCS / section for section in SECTION_DIRS if section != "templates"]
+    expected.extend((DOCS / "templates/index.md", DOCS / "adr/index.md", DOCS / "log.md"))
+    missing = [str(path.relative_to(REPO)) for path in expected if path.resolve() not in linked]
     assert missing == []
 
 
-def test_root_docs_index_links_all_section_indexes_and_log() -> None:
-    """The root docs index links to every section index and to log.md."""
-    linked = _resolved_md_links(DOCS / "index.md")
-    problems = []
-    for section in SECTION_DIRS:
-        if (DOCS / section / "index.md").resolve() not in linked:
-            problems.append(f"docs/index.md: does not link {section}/index.md")
-    if (DOCS / "log.md").resolve() not in linked:
-        problems.append("docs/index.md: does not link log.md")
-    assert problems == [], "\n" + "\n".join(problems)
+def test_no_redundant_section_indexes() -> None:
+    """Only the ADR lifecycle and template selection guides need section indexes."""
+    redundant = [
+        section
+        for section in SECTION_DIRS
+        if section not in ("adr", "templates") and (DOCS / section / "index.md").exists()
+    ]
+    assert redundant == []
 
 
 def test_all_relative_markdown_links_resolve() -> None:
-    """Every relative .md link in README.md and docs/ resolves to an existing file."""
+    """Relative Markdown and directory links resolve to existing targets."""
     problems = []
-    sources = [REPO / "README.md", *sorted(DOCS.rglob("*.md"))]
+    sources = [REPO / "README.md", REPO / "CONTRIBUTING.md", *sorted(DOCS.rglob("*.md"))]
     for source in sources:
         for raw in _link_targets(source):
             target = raw.split("#", 1)[0].strip()
             if not target or "://" in target or target.startswith(("/", "mailto:")):
                 continue
-            if not target.endswith(".md"):
+            if not target.endswith((".md", "/")):
                 continue
-            if not (source.parent / target).resolve().exists():
+            destination = (source.parent / target).resolve()
+            if not (destination.is_dir() if target.endswith("/") else destination.is_file()):
                 problems.append(f"{source.relative_to(REPO)}: broken link {raw}")
     assert problems == [], "\n" + "\n".join(problems)
 

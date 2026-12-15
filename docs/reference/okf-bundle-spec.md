@@ -25,16 +25,17 @@ This structure lets both human contributors and AI coding agents navigate projec
 ## Bundle layout and reserved filenames
 
 - **`docs/index.md`:** Bundle root entrypoint carrying `okf_version: "0.2"` in YAML frontmatter.
-- **Quadrant `index.md` files:** Stable navigation entrypoints inside `adr/`, `tutorials/`, `how-to/`, `reference/`, and `explanation/`.
-- **`docs/reports/`:** Dated experiment reports and handoffs, each with `type: Reference` frontmatter, with navigation at `docs/reports/index.md`.
-- **`docs/audit/`:** Dated read-only code and test audits, each with `type: Reference` frontmatter, with navigation at `docs/audit/index.md`.
+- **Section directories:** The root index links directly to `adr/`, `tutorials/`, `how-to/`, `reference/`, and `explanation/`.
+- **Section guides:** Keep `adr/index.md` for lifecycle rules and `templates/index.md` for template selection.
+- **`docs/reports/`:** Dated experiment reports and handoffs, each with `type: Reference` frontmatter, with navigation through the root index.
+- **`docs/audit/`:** Dated read-only code and test audits, each with `type: Reference` frontmatter, with navigation through the root index.
 - **`docs/templates/`:** Starting files for each document type. Each template carries `type: Template`.
 - **`docs/log.md`:** Chronological update history for changes across the knowledge bundle.
 - **Non-reserved files:** All concept, decision, guide, and reference `.md` files inside `docs/`.
 
 Do not place general concept documents in reserved `index.md` or `log.md` files, and do not keep `README.md` files inside `docs/`.
 
-Section indexes describe the purpose of each folder. Browse the folder to find its documents.
+Browse section directories to find their documents. Do not maintain duplicate document inventories.
 Document titles and status live in frontmatter, not in a shared inventory.
 
 ## Frontmatter schema
