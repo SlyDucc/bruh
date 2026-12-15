@@ -9,8 +9,8 @@ tags:
   - xla
 generated:
   by: human+agent
-  at: "2026-12-12T00:00:00Z"
-stale_after: "2027-06-12"
+  at: "2026-12-15T00:00:00Z"
+stale_after: "2027-06-15"
 ---
 
 # Performance model
@@ -18,7 +18,6 @@ stale_after: "2027-06-12"
 This document explains where step time goes.
 It cites only numbers committed in this repository.
 Each number names its source file.
-No number in this document comes from a fresh local run.
 
 ## Compile once, execute many times
 
@@ -75,13 +74,12 @@ Evaluation dominates each generation.
 Mutation and elite selection cost near 0.0025 seconds.
 Mean evolve time stays under 0.003 seconds per generation.
 
-Mean generation time measures 4.27 to 5.36 seconds.
+In the three earlier runs, mean generation time ranges from 4.27 to 5.36 seconds.
 Mutation stays under one tenth of one percent.
 Physics, senses, brains, and actions share the rest.
 
-Committed files time whole generations only.
-No committed file splits cost per pass.
-This document reports no per-pass percentages.
+These three files record whole generations.
+The fluid solver comparison also measures individual movement calls.
 
 The rate schedule cuts pass runs by design.
 Rates read `(1, 1, 2, 2, 2, 2, 8, 2)` in pass order.
@@ -94,6 +92,89 @@ Eight ticks need 64 pass runs with all rates at 1.
 Schedule arithmetic gives the 37 and 64 counts.
 Runs differ in cost per pass.
 Run counts alone do not predict time shares.
+
+## Fluid solver comparison
+
+At [commit 9591aea](https://github.com/SlyDucc/bruh/commit/9591aea5ba987e7f0aee0de1cdf511c0f9ec7ec6),
+the [ADR 0020](../adr/0020-fluid-flow.md) face solver took **4.57 times as long per generation** as block movement.
+Peak device memory rose by 36%.
+Block movement remains the default.
+
+Both runs used the same Gate 5 configuration on one RTX 5070 Ti Laptop GPU.
+Each process ran one warmup generation and timed five more.
+The projections exclude warmup.
+The 20-minute target in ADR 0012 applies to an RTX 5080.
+These measurements leave that hardware target open.
+
+| Solver and source | Mean generation | World steps/s | Peak device memory | Projected 600 generations |
+| :--- | ---: | ---: | ---: | ---: |
+| [Block](../../experiments/results/matter_gate5_9591aea_block.json) | 2.18 s | 11,765 | 691 MiB | 21.8 min |
+| [Face](../../experiments/results/matter_gate5_9591aea_face.json) | 9.96 s | 2,572 | 939 MiB | 99.6 min |
+
+CUDA reported a timer delay during the face run.
+Gate 5 uses a host timer and waits for device work to finish.
+Treat small timing differences with caution.
+
+### Which operations cost the most?
+
+A [separate measurement](../../experiments/results/flow_components_9591aea.csv) used the same 64 initial worlds.
+Each call started from the same cells.
+The test timed 48 calls per variant across all eight block phases.
+It shuffled the order within each round and waited for each call to finish.
+
+The median movement call took 5.74 ms for face physics and 1.45 ms for block physics.
+The table gives the median time difference between paired calls with and without each operation.
+
+| Operation omitted from the face solver | Median time saved per batch |
+| :--- | ---: |
+| 16 pressure iterations | 2.47 ms |
+| Reset affected faces and rebuild column pressure | 1.22 ms |
+| Choose transport paths | 1.03 ms |
+| Vertical counterflow | 0.37 ms |
+| Powder movement | 0.11 ms |
+| Gas diffusion | 0.09 ms |
+
+Pressure iterations gave the largest difference.
+Each omission changes the compiled program and can change the physics.
+Do not add the differences or interpret them as shares of generation time.
+
+The face JSON also records three phase-zero movement times.
+Gate 5 adds pressure iterations first and paths second.
+The separate test omits one operation at a time from the full solver.
+
+### What changed in the simulation?
+
+The [movement tests](../../tests/python/matter/passes/test_flow.py) check the face solver at 0.125 m and 0.25 m.
+An isolated drop stays still on a level floor.
+An elevated reservoir drives water through a shallow horizontal channel.
+A filled U-shaped pipe settles with the two surfaces at most one cell apart.
+
+The [scripted comparison in PR 214](https://github.com/SlyDucc/bruh/pull/214) preceded the horizontal channel fix.
+It used 16 matched seeds.
+The irrigation agent never dug the berm with either solver.
+
+| Earlier scripted result | Block | Face |
+| :--- | ---: | ---: |
+| Completed irrigation runs | 0/16 | 0/16 |
+| Reactive forager mean food | 35.00 | 35.00 |
+| Wait near water mean food | 17.50 | 15.00 |
+| Adaptive mean food after the change in chemistry | 26.25 | 26.25 |
+| Fixed mean food after the change in chemistry | 15.00 | 15.00 |
+
+These tasks leave the effect on evolved behavior open.
+Repeat them on the same revision before comparing agents.
+
+### Repeat the measurements
+
+Run each command in sequence with the CUDA environment active.
+The [component script](../../experiments/gates/flow_components.py) prints CSV output.
+
+```bash
+export JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false
+.venv/bin/python experiments/gates/gate5_speed.py --gens 5 --out block.json
+.venv/bin/python experiments/gates/gate5_speed.py --gens 5 --fluid-flow --out face.json
+.venv/bin/python experiments/gates/flow_components.py > components.csv
+```
 
 ## Host copies stall the device
 
