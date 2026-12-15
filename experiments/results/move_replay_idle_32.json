@@ -1,0 +1,53 @@
+{
+  "device": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+  "grid": [
+    32,
+    16,
+    32
+  ],
+  "worlds": 64,
+  "ticks": 128,
+  "capacity": 73728,
+  "scene": "idle",
+  "matched_ticks": 128,
+  "blocks": 131072,
+  "mean_active_blocks": 0.0,
+  "max_active_blocks": 0,
+  "mean_capacity_ratio": 0.0,
+  "p95_capacity_ratio": 0.0,
+  "max_capacity_ratio": 0.0,
+  "full": {
+    "capacity": null,
+    "compile_s": 4.713420800999302,
+    "temporary_bytes": 10361096,
+    "samples_us_per_tick": [
+      292.5179765611574,
+      282.8885078258736,
+      295.9443593795186,
+      276.7852500085155,
+      299.02114061997054,
+      282.9524140679496,
+      311.9409140595053,
+      280.6009999858361
+    ],
+    "fallback_ticks": 0,
+    "median_us_per_tick": 287.7351953145535
+  },
+  "sparse": {
+    "capacity": 73728,
+    "compile_s": 7.910719127001357,
+    "temporary_bytes": 13920168,
+    "samples_us_per_tick": [
+      286.68507033557944,
+      272.5548906141739,
+      278.66646095731085,
+      266.871757816034,
+      279.8173593703268,
+      270.9057421839134,
+      281.5115703072024,
+      262.6834296961533
+    ],
+    "fallback_ticks": 0,
+    "median_us_per_tick": 275.6106757857424
+  }
+}
