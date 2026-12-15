@@ -34,7 +34,8 @@ def _hydrostatic(cells, chem, changed):
 
     start = jnp.zeros_like(weight[:, 0]), jnp.zeros_like(gas[:, 0])
     rows = tuple(field.swapaxes(0, 1) for field in (weight, reference, changed))
-    _, (pressure, dirty) = jax.lax.scan(integrate, start, rows, reverse=True)
+    # Process several heights per GPU loop iteration while keeping the top-down sum in order.
+    _, (pressure, dirty) = jax.lax.scan(integrate, start, rows, reverse=True, unroll=8)
     return pressure.swapaxes(0, 1), dirty.swapaxes(0, 1)
 
 

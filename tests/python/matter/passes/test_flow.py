@@ -10,7 +10,7 @@ import pytest
 from _cells_move_helpers import _cells_with_fields
 
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.flow import _cycles, enable_flow
+from evolutionary_neural_networks.matter.flow import _cycles, enable_flow, refresh_flow
 from evolutionary_neural_networks.matter.passes.heat import heat_pass
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.sandbox import Scene, apply_edit, empty_bodies, load_scene, save_scene
@@ -126,6 +126,20 @@ def test_integrated_flow(chem, spacing):
 
     assert arrival(9) < arrival(10)
     np.testing.assert_array_equal(out.material[11, -1, 1:7, 1, 3], water)
+
+
+def test_pressure_refresh_crosses_scan_iterations_and_stops_at_rock(chem):
+    layout = {(x, y, 2): "water" for x in (2, 3) for y in range(1, 16)}
+    layout[3, 3, 2] = "rock"
+    cells = _cells_with_fields(chem, 18, layout)
+    loaded = enable_flow(cells, chem)
+    # Distinguish untouched pressure from a column rebuilt all the way to the floor.
+    previous = loaded.replace(pressure_pa=jnp.full_like(loaded.pressure_pa, -1))
+    changed = jnp.zeros_like(cells.material, bool).at[2:4, 15, 2].set(True)
+    refreshed = jax.jit(lambda c, mask: refresh_flow(c, chem, mask))(previous, changed)
+    expected = previous.pressure_pa.at[2, 1:16, 2].set(loaded.pressure_pa[2, 1:16, 2])
+    expected = expected.at[3, 4:16, 2].set(loaded.pressure_pa[3, 4:16, 2])
+    np.testing.assert_array_equal(refreshed.pressure_pa, expected)
 
 
 def test_cycle_selection():
