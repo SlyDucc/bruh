@@ -28,7 +28,10 @@ This structure lets both human contributors and AI coding agents navigate projec
 - **Section directories:** The root index links directly to `adr/`, `tutorials/`, `how-to/`, `reference/`, and `explanation/`.
 - **Section guides:** Keep `adr/index.md` for lifecycle rules and `templates/index.md` for template selection.
 - **`docs/reports/`:** Dated experiment reports and handoffs, each with `type: Reference` frontmatter, with navigation through the root index.
+  Each report states the exact commands, seeds, and result files behind its claims.
 - **`docs/audit/`:** Dated read-only code and test audits, each with `type: Reference` frontmatter, with navigation through the root index.
+  Each audit names the exact base commit and the slices it covered.
+  Line numbers apply to that base commit only.
 - **`docs/templates/`:** Starting files for each document type. Each template carries `type: Template`.
 - **`docs/log.md`:** Chronological update history for changes across the knowledge bundle.
 - **Non-reserved files:** All concept, decision, guide, and reference `.md` files inside `docs/`.

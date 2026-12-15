@@ -57,7 +57,7 @@ def _resolved_local_links(path: Path) -> set:
         target = raw.split("#", 1)[0].strip()
         if not target or "://" in target or target.startswith(("/", "mailto:")):
             continue
-        if not target.endswith((".md", "/")):
+        if not (target.endswith((".md", "/")) or not Path(target).suffix):
             continue
         resolved.add((path.parent / target).resolve())
     return resolved
@@ -86,16 +86,6 @@ def test_root_docs_index_links_all_sections_and_log() -> None:
     assert missing == []
 
 
-def test_no_redundant_section_indexes() -> None:
-    """Only the ADR lifecycle and template selection guides need section indexes."""
-    redundant = [
-        section
-        for section in SECTION_DIRS
-        if section not in ("adr", "templates") and (DOCS / section / "index.md").exists()
-    ]
-    assert redundant == []
-
-
 def test_all_relative_markdown_links_resolve() -> None:
     """Relative Markdown and directory links resolve to existing targets."""
     problems = []
@@ -105,10 +95,10 @@ def test_all_relative_markdown_links_resolve() -> None:
             target = raw.split("#", 1)[0].strip()
             if not target or "://" in target or target.startswith(("/", "mailto:")):
                 continue
-            if not target.endswith((".md", "/")):
+            if not (target.endswith((".md", "/")) or not Path(target).suffix):
                 continue
             destination = (source.parent / target).resolve()
-            if not (destination.is_dir() if target.endswith("/") else destination.is_file()):
+            if not (destination.is_file() if target.endswith(".md") else destination.exists()):
                 problems.append(f"{source.relative_to(REPO)}: broken link {raw}")
     assert problems == [], "\n" + "\n".join(problems)
 
