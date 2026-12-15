@@ -21,6 +21,7 @@ LAYER_BY_STEM = {
     "chemistry": 1,
     "cells": 2,
     "step": 4,
+    "flow": 4,
     "world": 6,
     "render": 7,
     "health": 7,

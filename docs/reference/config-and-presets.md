@@ -182,6 +182,7 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 | `use_pass_rates` | `True` | Use the default pass rate schedule |
 | `persist_world` | `False` | Keep cells across body resets when true |
 | `move_capacity` | `None` | Maximum active movement blocks across a batch |
+| `fluid_flow` | `False` | Use the full grid for pressure and fluid transport ([ADR 0020](../adr/0020-fluid-flow.md)) |
 
 With `None`, movement uses the full grid.
 A positive capacity allows sparse movement for batches of worlds.
@@ -295,7 +296,18 @@ Bodies start dead and empty.
 
 `Scene` in `matter/sandbox/scene.py` stores cells, bodies, seed, and counters.
 It also stores pass toggles, pass rates, agent kinds, and the preset name.
-Scene files use format version 1 (`SCENE_FORMAT_VERSION`).
+Scene files use format version 2 (`SCENE_FORMAT_VERSION`).
+
+Use `--sandbox --fluid-flow` to start the viewer with pressure and fluid transport.
+The scene stores the solver choice.
+For fluid flow, it also stores pressure, velocity, and pending displacement.
+
+Without a flag, the viewer uses the saved solver. New worlds and version 1 scenes use block physics by default.
+Use `--fluid-flow` to force face physics or `--no-fluid-flow` to force block physics.
+These flags apply to each import. Resets and preset changes keep the active solver.
+
+Conversion to face physics starts at rest with pressure from the material layout.
+Conversion to block physics discards face motion.
 
 ### Sandbox starter agents
 

@@ -268,7 +268,9 @@ def _gather_parcels(cells, sources):
     return _transport(cells, carry)
 
 
-def gas_diffusion_pass(cells: Cells, chem: Chemistry, key: jax.Array, diffusivity_m2_s: float | jax.Array) -> Cells:
+def gas_diffusion_pass(
+    cells: Cells, chem: Chemistry, key: jax.Array, diffusivity_m2_s: float | jax.Array, *, reserved=None
+) -> Cells:
     """Exchange unlike gas parcels without adding bulk velocity or displacement.
 
     Each shifted 2x2x2 block independently selects an axis. The shared offset
@@ -280,6 +282,8 @@ def gas_diffusion_pass(cells: Cells, chem: Chemistry, key: jax.Array, diffusivit
     shape = cells.material.shape
     coords = jnp.indices(shape)
     interior = jnp.all((coords > 0) & (coords < jnp.array(shape)[:, None, None, None] - 1), axis=0)
+    if reserved is not None:
+        interior = interior & ~reserved
     material = cells.material.ravel()
     gas = (chem.state[material] == GAS) & interior.ravel()
     ids = jnp.arange(material.size)

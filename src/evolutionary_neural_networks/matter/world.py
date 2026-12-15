@@ -15,6 +15,7 @@ from .agents.actions import apply_actions
 from .agents.senses import sense_all
 from .cells import Cells, Config, initial_cells
 from .chemistry import Chemistry
+from .flow import enable_flow
 from .step import DEFAULT_PASS_RATES, movement_passes, rate_cycle_period, run_ticks
 
 
@@ -29,6 +30,7 @@ class WorldConfig:
     use_pass_rates: bool = True
     persist_world: bool = False
     move_capacity: int | None = None
+    fluid_flow: bool = False
 
 
 @flax.struct.dataclass
@@ -87,14 +89,10 @@ def _initial_bodies(cells: Cells, chem: Chemistry, cfg: WorldConfig, spawn_pos) 
 def init_world(
     config: WorldConfig, chem: Chemistry, brain, key: jax.Array, spawn_pos=None, cells: Cells | None = None
 ) -> WorldState:
-    """Build a starting world: cells, bodies, brain carries, and counters at zero.
-
-    Pass `cells` to start from a pre-built grid, or `spawn_pos` with
-    shape `(max_agents, 3)` to place bodies at chosen cells. By
-    default bodies stand evenly spaced on passable interior floor
-    cells.
-    """
+    """Use the supplied grid and spawn points or place bodies on passable floor cells."""
     grid_cells = cells if cells is not None else initial_cells(config.grid, chem)
+    if config.fluid_flow:
+        grid_cells = enable_flow(grid_cells, chem)
     bodies = _initial_bodies(grid_cells, chem, config, spawn_pos)
     count = int(config.max_agents)
     carry_key, state_key = jax.random.split(key, 2)

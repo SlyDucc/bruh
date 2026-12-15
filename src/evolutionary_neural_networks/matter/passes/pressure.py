@@ -29,13 +29,24 @@ def _incoming(faces):
     return jnp.stack([jnp.roll(faces[axis], 1, axis) for axis in range(3)])
 
 
-def _correct(predicted, response, pressure):
+def _correct(predicted, response, pressure, interface):
     drop = jnp.stack([pressure - jnp.roll(pressure, -1, axis) for axis in range(3)])
-    return predicted + response * drop
+    velocity = predicted + response * drop
+    if interface is not None:
+        # A whole parcel crosses the interface with its own density. The half-cell
+        # average alone would exchange the higher side of an odd-volume pipe forever.
+        velocity = jnp.sign(velocity) * jnp.maximum(jnp.abs(velocity) - interface, 0.0)
+    return velocity
 
 
 def project_velocity(
-    cells: Cells, chem: Chemistry, predicted_m_s: jax.Array, pressure_pa: jax.Array, iterations: int
+    cells: Cells,
+    chem: Chemistry,
+    predicted_m_s: jax.Array,
+    pressure_pa: jax.Array,
+    iterations: int,
+    *,
+    interface_pa=None,
 ) -> tuple[jax.Array, jax.Array]:
     """Return corrected velocities and gauge pressure for a fixed material layout.
 
@@ -48,6 +59,7 @@ def project_velocity(
     mobility = _face_mobility(cells, chem)
     predicted = jnp.where(mobility > 0, predicted_m_s, 0.0)
     response = mobility * chem.tick_s
+    interface = None if interface_pa is None else response * interface_pa
     total = jnp.sum(mobility + _incoming(mobility), axis=0)
     pressure = jnp.where(total > 0, pressure_pa, 0.0)
     diagonal = total * chem.tick_s
@@ -55,7 +67,7 @@ def project_velocity(
 
     def relax(_, state):
         current, rounding = state
-        velocity = _correct(predicted, response, current)
+        velocity = _correct(predicted, response, current, interface)
         imbalance = jnp.sum(_incoming(velocity) - velocity, axis=0)
         # Under-relax Jacobi to damp the alternating error on a bipartite grid.
         # Carry rounding error so late corrections can accumulate at high hydrostatic pressures.
@@ -64,4 +76,4 @@ def project_velocity(
         return updated, (updated - current) - increment
 
     pressure, _ = jax.lax.fori_loop(0, iterations, relax, (pressure, jnp.zeros_like(pressure)))
-    return _correct(predicted, response, pressure), pressure
+    return _correct(predicted, response, pressure, interface), pressure

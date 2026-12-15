@@ -120,7 +120,10 @@ class SandboxPublisher:
         try:
             with self._state._lock:
                 self._state._status = "initializing"
-            self._state.reset_state(self._state._seed)
+            # The CLI can import a running scene before the thread starts (test_sandbox_flow.py).
+            with self._state._step_lock:
+                initial = self._capture_publish(None)
+            self._publish_captured(initial)
             while True:
                 ready = self._wait_until_ready()
                 if ready is None:

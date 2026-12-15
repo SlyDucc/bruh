@@ -41,6 +41,7 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.flow import flow_pass
 from evolutionary_neural_networks.matter.passes.move import idle_move_blocks
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
@@ -66,6 +67,7 @@ def parse_args(argv=None):
     parser.add_argument("--bar-minutes", type=float, default=20.0, help="ADR 0012 RTX 5080 bar in minutes")
     parser.add_argument("--out", type=pathlib.Path, help="JSON report path")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fluid-flow", action="store_true", help="measure the full ADR 0020 face solver")
     mode.add_argument("--compare-move", type=int, metavar="CAPACITY", help="compare full and sparse movement")
     mode.add_argument(
         "--move-activity", action="store_true", help="sample movement masks on the initial population instead of timing"
@@ -153,6 +155,7 @@ def _setup_run(args):
     brain = GrowingBrain(brain_cfg)
     world_cfg = WorldConfig(
         grid=Config(*args.grid),
+        fluid_flow=args.fluid_flow,
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
     )
@@ -216,7 +219,7 @@ def _time_generation(ctx, args):
     return compile_eval_s, compile_evolve_s, eval_times, evolve_times
 
 
-def _write_report(args, worlds: int, compile_eval_s: float, compile_evolve_s: float, eval_times, evolve_times) -> dict:
+def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs) -> dict:
     """Build the Gate 5 report dict, print it, and write the JSON file."""
     mean_eval_s = float(np.mean(eval_times))
     mean_evolve_s = float(np.mean(evolve_times))
@@ -225,6 +228,9 @@ def _write_report(args, worlds: int, compile_eval_s: float, compile_evolve_s: fl
     projected_minutes = mean_gen_s * args.target_gens / 60.0
     report = {
         "device": str(jax.devices()[0]),
+        "fluid_flow": args.fluid_flow,
+        "movement_s_base_pressure_full": costs,
+        "peak_bytes": args.peak_bytes,
         "pop": args.pop,
         "agents_per_world": args.agents_per_world,
         "seeds": args.seeds,
@@ -360,6 +366,21 @@ def _compare_movement(ctx, args):
     return _emit_report(args, report)
 
 
+def _flow_cost(ctx):
+    """Time matched full-grid movement calls on the initial Gate 5 batch after compilation."""
+    keys = jax.random.split(jax.random.key(0), ctx.worlds)
+    for iterations, paths in ((0, False), (16, False), (16, True)):
+
+        def tick(c, k, n=iterations, p=paths):
+            return flow_pass(c, ctx.chem, k, 0, iterations=n, paths=p)
+
+        run = jax.jit(jax.vmap(tick))
+        inputs = ctx.states.cells, keys
+        _timed(run, *inputs)
+        times = [_timed(run, *inputs)[1] for _ in range(21)]
+        yield float(np.median(times))
+
+
 def main(argv=None) -> dict:
     """Run the selected benchmark and print its JSON report."""
     args = parse_args(argv)
@@ -369,7 +390,9 @@ def main(argv=None) -> dict:
     if args.move_activity:
         return _movement_activity(ctx, args)
     compile_eval_s, compile_evolve_s, eval_times, evolve_times = _time_generation(ctx, args)
-    return _write_report(args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times)
+    args.peak_bytes = (jax.devices()[0].memory_stats() or {}).get("peak_bytes_in_use")
+    costs = list(_flow_cost(ctx)) if args.fluid_flow else None
+    return _write_report(args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs)
 
 
 if __name__ == "__main__":

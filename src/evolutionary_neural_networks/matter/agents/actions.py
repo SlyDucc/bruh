@@ -10,6 +10,7 @@ import jax.numpy as jnp
 
 from ..cells import Cells
 from ..chemistry import Chemistry
+from ..flow import refresh_flow
 from ..schema.base import LIQUID
 from .bodies import Bodies, BodyConfig, is_passable, signal_array
 from .signals import _add_sound, _apply_signal
@@ -387,4 +388,5 @@ def apply_actions(
     else:
         body_fn = lambda idx, carry: _step_one(idx, carry, cfg)  # noqa: E731
         cells, bodies, expected, _, _, _, _, events = jax.lax.fori_loop(0, count, body_fn, init)
+    cells = refresh_flow(cells, chem, cells.material != init[0].material)
     return (cells, bodies, expected, events) if record_events else (cells, bodies, expected)

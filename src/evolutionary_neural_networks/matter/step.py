@@ -33,8 +33,9 @@ from collections.abc import Callable
 import jax
 import jax.numpy as jnp
 
-from .cells import Cells
+from .cells import Cells, FluidCells
 from .chemistry import Chemistry
+from .flow import flow_pass, refresh_flow
 from .passes.charge import charge_pass
 from .passes.fields import fields_pass
 from .passes.fire import fire_pass
@@ -73,6 +74,9 @@ def movement_passes(capacity: int | None) -> tuple[Pass, ...]:
         raise ValueError("capacity must be positive")
 
     def move(cells, chem, key, phase):
+        if isinstance(cells, FluidCells):
+            return flow_pass(cells, chem, key, phase)
+
         # Keep catalog names outside the transformed arguments.
         @jax.custom_batching.custom_vmap
         def single(state, rng, offset):
@@ -160,7 +164,10 @@ def run_tick(
     tick_arr = jnp.asarray(tick, jnp.int32)
     sched_arr = tick_arr if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
     phase = tick_arr % 8
+    previous = cells.material
     for idx, pass_fn in enumerate(passes):
+        if isinstance(cells, FluidCells) and pass_fn is move_pass:
+            pass_fn = flow_pass
         rate = 1 if rates is None else rates[idx]
         if rate == 1:
             key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
@@ -175,7 +182,9 @@ def run_tick(
             key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
             pass_phase = (sched_arr // rate) % 8
             cells = _gated_pass(cells, chem, pass_fn, key_i, pass_phase, (sched_arr % rate) == 0, select_rates)
-    return cells
+        if pass_fn is flow_pass:
+            previous = cells.material
+    return refresh_flow(cells, chem, cells.material != previous)
 
 
 def _gated_pass(cells, chem, pass_fn, key_i, pass_phase, run_now, select_rates: bool) -> Cells:
