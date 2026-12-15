@@ -78,7 +78,7 @@ The `vale` command needs [Vale](https://vale.sh/docs/install) and only matters f
 
 Start at the [documentation hub](docs/index.md).
 Read the [getting started tutorial](docs/tutorials/getting-started.md) for your first run.
-Architecture decisions are in the directory described by the [ADR guide](docs/adr/index.md).
+Browse the [architecture decisions](docs/adr/) or read the [ADR lifecycle guide](docs/adr/index.md).
 
 ## License
 

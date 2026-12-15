@@ -25,20 +25,21 @@ Every Markdown file follows ASD-STE100 and Google developer documentation style 
 
 | Quadrant | Focus | Audience need | Entrypoint |
 | :--- | :--- | :--- | :--- |
-| Tutorials | Learning-oriented | Follow guided steps from start to finish | [Tutorials index](tutorials/index.md) |
-| How-to guides | Task-oriented | Solve one concrete task quickly | [How-to guides index](how-to/index.md) |
-| Reference | Information-oriented | Look up interfaces, limits, and rules | [Reference index](reference/index.md) |
-| Explanation | Understanding-oriented | Understand system architecture and design trade-offs | [Explanation index](explanation/index.md) |
+| Tutorials | Learning-oriented | Follow guided steps from start to finish | [Tutorials](tutorials/) |
+| How-to guides | Task-oriented | Solve one concrete task quickly | [How-to guides](how-to/) |
+| Reference | Information-oriented | Look up interfaces, limits, and rules | [Reference](reference/) |
+| Explanation | Understanding-oriented | Understand system architecture and design trade-offs | [Explanation](explanation/) |
 
 ## Architecture decisions and change log
 
 Record important architecture choices that are hard to reverse in ADRs.
-Browse the [ADR directory guide](adr/index.md) and the historical [knowledge bundle log](log.md).
+Browse the [architecture decisions](adr/) and the historical [knowledge bundle log](log.md).
+Read the [ADR lifecycle guide](adr/index.md) for record status definitions.
 
 ## Reports and audits
 
-Experiment reports live in the directory described by the [reports guide](reports/index.md).
-Read-only code and test audits live in the directory described by the [audit guide](audit/index.md).
+Browse [experiment reports](reports/) for results, handoffs, and dated status notes.
+Browse [code and test audits](audit/) for point-in-time reviews.
 Start new documents from the [templates index](templates/index.md).
 
 ## Documentation standards

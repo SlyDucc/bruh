@@ -11,4 +11,4 @@ Each ADR records one major technical choice, its context, and its trade-offs.
 - **Deprecated:** The decision no longer applies to new source code.
 - **Superseded:** A newer ADR replaces this decision and links back to it.
 
-Browse the files in this directory. Each record gives its status in frontmatter.
+Browse the [ADR directory](./). Each record gives its status in frontmatter.
