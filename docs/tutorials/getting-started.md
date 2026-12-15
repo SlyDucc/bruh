@@ -92,7 +92,7 @@ The default test suite runs on the CPU only, because bit-exact tests fail on a G
 ```bash
 JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
-vale README.md AGENTS.md docs
+vale README.md AGENTS.md CONTRIBUTING.md docs
 ```
 
 ## Related documents

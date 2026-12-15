@@ -1,7 +1,7 @@
 ---
 type: How-To
 title: "How to run tests and checks"
-description: "Shows how to run the CPU test suite, slow tests, JavaScript checks, and the lint and size gates."
+description: "Shows how to run the CPU test suite, slow tests, web source checks, and the lint and size gates."
 status: active
 tags:
   - tests
@@ -137,7 +137,7 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/web
 2. Lint the documentation:
 
    ```bash
-   vale README.md AGENTS.md docs
+   vale README.md AGENTS.md CONTRIBUTING.md docs
    ```
 
 3. Check the one-job limits:
@@ -151,17 +151,13 @@ Files stay at 400 lines or fewer.
 Functions stay at 60 lines or fewer.
 Complexity stays at 12 or less.
 
-## Run the drift checks
+## Run the repository checks
 
-Three contract tests guard generated and linked docs.
-`tests/python/repo/test_docs_okf.py` checks frontmatter and links.
-`tests/python/repo/test_reference_doc.py` checks the matter reference.
-`tests/python/repo/test_project_reference.py` checks the generated project reference.
-`tests/python/repo/test_living_doc_paths.py` checks that living docs name only existing repo paths.
-Run the first two tests directly:
+Repository tests check documentation accuracy, links, and other project contracts.
+Run all repository tests from the repository root:
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/test_docs_okf.py tests/python/repo/test_reference_doc.py
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/
 ```
 
 ## Troubleshooting

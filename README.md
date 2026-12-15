@@ -68,7 +68,7 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 .venv/bin/python scripts/check_code_size.py --require-empty
 JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py --check
-vale README.md AGENTS.md docs
+vale README.md AGENTS.md CONTRIBUTING.md docs
 ```
 
 The default test suite runs on the CPU only, because bit-exact tests fail on a GPU.
