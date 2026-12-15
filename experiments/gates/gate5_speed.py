@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import pathlib
 import time
 from types import SimpleNamespace
@@ -39,6 +40,8 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.passes.move import idle_move_blocks
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells, make_random_genomes
@@ -60,7 +63,10 @@ def parse_args(argv=None):
     parser.add_argument("--gens", type=int, default=3, help="timed generations after one warmup generation")
     parser.add_argument("--target-gens", type=int, default=600, help="generation count for the projection")
     parser.add_argument("--bar-minutes", type=float, default=20.0, help="ADR 0012 RTX 5080 bar in minutes")
-    parser.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT, help="JSON report path")
+    parser.add_argument("--out", type=pathlib.Path, help="JSON report path")
+    parser.add_argument(
+        "--move-activity", action="store_true", help="sample movement masks on the initial population instead of timing"
+    )
     parser.add_argument("--no-write", action="store_true", help="print the report but do not write it")
     parser.add_argument(
         "--smoke",
@@ -68,6 +74,8 @@ def parse_args(argv=None):
         help="tiny CPU check: pop 16, 4 agents per world, 1 seed, 20 steps, 1 timed generation, 8 x 8 x 8 grid",
     )
     args = parser.parse_args(argv)
+    if args.out is None:
+        args.out = DEFAULT_OUT.with_name("matter_gate5_activity.json") if args.move_activity else DEFAULT_OUT
     if args.smoke:
         args.pop = 16
         args.agents_per_world = 4
@@ -160,6 +168,9 @@ def _setup_run(args):
         return shaped.mean(axis=1).reshape(args.pop)
 
     return SimpleNamespace(
+        chem=chem,
+        brain=brain,
+        config=world_cfg,
         groups=groups,
         worlds=worlds,
         states=states,
@@ -241,10 +252,62 @@ def _write_report(args, worlds: int, compile_eval_s: float, compile_evolve_s: fl
     return report
 
 
+def _movement_activity(ctx, args):
+    """Probe every offset on the same snapshots at the start of each pass cycle.
+
+    A shifted block can have different neighbors. Counts describe independent
+    predictions for each phase, never permission to sleep across ticks.
+    """
+    # A pass at rate r takes 8*r ticks to visit each offset before the schedule can restart at zero.
+    period = 8 * rate_cycle_period(DEFAULT_PASS_RATES)
+    stride = period // math.gcd(period, args.physics_ticks)
+    genomes = _world_genomes(ctx.genomes, ctx.groups, args.seeds, args.agents_per_world)
+
+    def sample(state, genome):
+        def body(current, _):
+            def active_count(phase):
+                return jnp.sum(~idle_move_blocks(current.cells, ctx.chem, phase))
+
+            counts = jax.vmap(active_count)(jnp.arange(8))
+            following, _ = run_steps(current, genome, ctx.chem, ctx.brain, ctx.config, stride, rate_start_tick=0)
+            return following, counts
+
+        return jax.lax.scan(body, state, None, length=math.ceil(args.steps / stride))[1]
+
+    counts = np.asarray(jax.jit(jax.vmap(sample))(ctx.states, genomes))
+    blocks = math.prod(args.grid) // 8
+    batch = counts.sum(axis=0) / (ctx.worlds * blocks)
+    report = {
+        "device": jax.devices()[0].device_kind,
+        "grid": args.grid,
+        "pop": args.pop,
+        "seeds": args.seeds,
+        "agents_per_world": args.agents_per_world,
+        "worlds": ctx.worlds,
+        "steps": args.steps,
+        "physics_ticks": args.physics_ticks,
+        "snapshot_stride_steps": stride,
+        "snapshots": len(batch),
+        "blocks_per_world": blocks,
+        "mean_active_fraction_by_phase": batch.mean(axis=0).tolist(),
+        "max_active_fraction_by_phase": batch.max(axis=0).tolist(),
+        "mean_idle_fraction": float(1 - batch.mean()),
+        "note": "All offsets independently sampled before agent actions. No movement skipped.",
+    }
+    text = json.dumps(report, indent=2, allow_nan=False)
+    print(text)
+    if not args.no_write:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(text + "\n", encoding="utf-8")
+    return report
+
+
 def main(argv=None) -> dict:
     """Run one warmup generation, time the rest, and print the JSON report."""
     args = parse_args(argv)
     ctx = _setup_run(args)
+    if args.move_activity:
+        return _movement_activity(ctx, args)
     compile_eval_s, compile_evolve_s, eval_times, evolve_times = _time_generation(ctx, args)
     return _write_report(args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times)
 
