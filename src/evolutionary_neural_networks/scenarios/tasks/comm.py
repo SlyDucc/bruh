@@ -17,6 +17,7 @@ from evolutionary_neural_networks.matter.agents.bodies import apply_body_effects
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.flow import refresh_flow
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, WorldState
 from evolutionary_neural_networks.scenarios.grid_ops import (
@@ -194,6 +195,7 @@ def _trial_reset(st, side_new, ctx, template, spawn_pos, init_facing, elig, any3
     mat = jnp.where(elig & chosen3, jnp.uint8(ctx.fruit_id), mat)
     temp = jnp.where(any3, ctx.chem.start_temp[mat].astype(jnp.bfloat16), st.cells.temp)
     cells = st.cells.replace(material=mat, temp=temp, age=jnp.where(any3, jnp.zeros_like(st.cells.age), st.cells.age))
+    cells = refresh_flow(cells, ctx.chem, (mat != st.cells.material) | (temp != st.cells.temp))
     fresh = template.replace(pos=spawn_pos, facing=init_facing, alive=jnp.ones_like(template.alive))
     if hasattr(template, "signal"):
         fresh = fresh.replace(signal=jnp.zeros_like(template.signal))

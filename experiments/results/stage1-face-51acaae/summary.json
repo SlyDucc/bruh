@@ -1,0 +1,98 @@
+{
+  "stage1_pass": true,
+  "judged_checkpoint": "best",
+  "best_gen": 40,
+  "eval_food_plastic": 171.48460388183594,
+  "eval_food_knockout": 2.8125815391540527,
+  "best_eval_food_plastic": 171.48460388183594,
+  "best_eval_food_knockout": 2.8125815391540527,
+  "final_eval_food_plastic": 169.37521362304688,
+  "final_eval_food_knockout": 0.7813212871551514,
+  "random_food": 24.375123977661133,
+  "random_baseline": "matter.scripted.RandomAgent",
+  "reactive_food": 80.62506866455078,
+  "ratio_vs_random": 7.035230017250169,
+  "knockout_ratio": 0.01640136476095606,
+  "seed": 0,
+  "pop": 64,
+  "agents_per_world": 8,
+  "gens": 60,
+  "steps": 400,
+  "elapsed_s": 644.9,
+  "manifest": {
+    "commit": "51acaae310f8297c9ec1b0bfb1dfe3024507a686",
+    "dirty": false,
+    "python_version": "3.12.3",
+    "jax_version": "0.12.1",
+    "numpy_version": "2.5.5",
+    "devices": [
+      {
+        "id": "cuda:0",
+        "platform": "gpu",
+        "kind": "NVIDIA GeForce RTX 5070 Ti Laptop GPU"
+      }
+    ],
+    "command": [
+      ".venv/bin/python",
+      "-u",
+      "experiments/evolve/stage1.py",
+      "--fluid-flow",
+      "--gens",
+      "60",
+      "--out-dir",
+      "runs/adr20-stage1-checks/forage"
+    ],
+    "config": {
+      "arguments": {
+        "agents_per_world": 8,
+        "elites": 8,
+        "eval_every": 10,
+        "eval_seeds": 4,
+        "fluid_flow": true,
+        "gens": 60,
+        "grid": [
+          32,
+          16,
+          32
+        ],
+        "mut_std": 0.05,
+        "no_write": false,
+        "out_dir": "runs/adr20-stage1-checks/forage",
+        "physics_ticks": 4,
+        "pop": 64,
+        "seed": 0,
+        "seeds": 4,
+        "smoke": false,
+        "steps": 400,
+        "survival_weight": 0.05
+      },
+      "brain": {
+        "BRAIN_IO": "matter",
+        "BRAIN_N_OUTPUTS": 13,
+        "BRAIN_RETINA_OUT_CHANNELS": 2,
+        "BRAIN_SCALAR_INPUTS": 16,
+        "BRAIN_SPATIAL_CELLS": 54,
+        "BRAIN_SPATIAL_CHANNELS": 10,
+        "GROW_CANDIDATES": 32,
+        "GROW_COST_HORMONE": 0.0,
+        "GROW_COST_NEURON": 0.0,
+        "GROW_COST_SYNAPSE": 0.0,
+        "GROW_HIDDEN_MAX": 64,
+        "GROW_HORMONES": 4,
+        "GROW_HORMONES_PHASIC": true,
+        "GROW_INIT_CONNS": 16,
+        "GROW_LIFETIME_RIGL": false,
+        "GROW_MUT_ADD_CONN": 0.25,
+        "GROW_MUT_ADD_NEURON": 0.08,
+        "GROW_MUT_DEL_CONN": 0.15,
+        "GROW_MUT_DEL_NEURON": 0.04,
+        "GROW_PREDICTIVE": false,
+        "GROW_RETINA": true,
+        "GROW_STDP": false,
+        "GROW_SYNAPSE_LEVELS": 0,
+        "GROW_SYNAPSE_SLOTS": 0
+      }
+    },
+    "config_sha256": "5e6becb6fa5b842d7754021e9357f48d8b3ab4cf5227a8b94aead26f456637a6"
+  }
+}

@@ -10,8 +10,8 @@ tags:
   - gate-5
 generated:
   by: human+agent
-  at: "2026-12-12T00:00:00Z"
-stale_after: "2027-06-12"
+  at: "2026-12-15T19:19:00Z"
+stale_after: "2027-06-15"
 ---
 
 # How to run matter evolution stages
@@ -51,7 +51,7 @@ Smoke runs and diagnostic runs can help find defects, but they do not establish 
 
 2. Read the final `stage1_pass` line.
 3. Treat smoke as a pipeline check only.
-4. Expect `stage1_pass=False` at smoke scale.
+4. Ignore the pass flag at smoke scale. A single seed can give a near-zero random score.
 
 The smoke check ends in under 60 seconds.
 Stage 2, Stage 3, Stage 4, Step-Up, and Comm each accept `--smoke` and `--no-write` too.
@@ -125,6 +125,7 @@ Run `--help` on the stage file for the full list.
 | `--eval-every` | `10` | Generations between evals |
 | `--steps` | `400` | Agent steps per episode |
 | `--physics-ticks` | `4` | Physics ticks per agent step |
+| `--fluid-flow` | off | Use [ADR 0020](../adr/0020-fluid-flow.md) face flow for training, baselines, and evaluation |
 | `--grid X Y Z` | `32 16 32` | Grid size |
 | `--gens` | `60` | Generations to run |
 | `--seed` | `0` | Master seed |
@@ -170,7 +171,8 @@ The folder holds three files.
 
 Read `summary.json` first.
 The Stage 1 summary carries `stage1_pass`, `eval_food_plastic`, and `eval_food_knockout`.
-The Stage 1 summary also carries `random_food` and `ratio_vs_random`.
+The Stage 1 summary also carries `random_food`, `reactive_food`, and `ratio_vs_random`.
+Stage 1 stops before training if either baseline fails.
 Read `history.jsonl` to see progress per generation.
 Each row carries `gen`, `elapsed_s`, `food_mean`, and `food_best`.
 
@@ -196,6 +198,29 @@ Its scripted builder gate also needs at least twice its no-place food and a high
 The separate communication listener experiment in ADR 0013 starts after Stage 3 and has its own scripted gate.
 The table gives the curriculum pass bars, not a claim that all stages pass or have runnable entry points.
 
+## Replay the Stage 1 face flow evaluation
+
+The [training summary](../../experiments/results/stage1-face-51acaae/summary.json) records the configuration and the selected generation.
+The [replay script](../../experiments/stage1_face_holdout.py) loads the saved genome from generation 40.
+It uses the same 32 new layouts and random keys for all four conditions.
+Each score averages food across eight agents in one world.
+
+```bash
+XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 timeout 30m .venv/bin/python experiments/stage1_face_holdout.py > replay.json
+```
+
+Compare `by_seed` in the output with the [recorded scores](../../experiments/results/stage1-face-51acaae/holdout.json).
+The arrays follow the order in `seeds`.
+
+The [GPU replay](../../experiments/results/stage1-face-51acaae/replay.json) reproduced the learning advantage on all 32 layouts.
+The two scripted controls matched exactly.
+Two runs of the replay script produced identical JSON.
+For the evolved genome, food scores differed by about 5 to 10 on layouts 20024, 20030, and 20031.
+All other differences were less than 0.0001.
+
+The bootstrap interval measures how the learning benefit varies across layouts for one genome.
+Use independent training runs to measure variation across evolution seeds.
+
 ## Run Gate 5 and the matter gates
 
 Gate 5 times full evolution generations.
@@ -217,6 +242,10 @@ Pass `--out FILE` to choose the report path.
 Pass `--no-write` to print the report and skip the file.
 
 The ADR 0012 gate scripts check world health and scripted skills.
+Use the same solver for the gates and the stage.
+For face flow, add `--fluid-flow` to `gates.py`, `scripted_gates.py`, `gate5_speed.py`, and the stage command.
+All four use block movement by default.
+
 Run `experiments/gates/gates.py` with `--smoke` for a tiny CPU check.
 Run `experiments/gates/scripted_gates.py` with `--smoke` for a tiny CPU check.
 Both scripts accept `--out FILE` and `--no-write`.
@@ -224,6 +253,12 @@ Both scripts accept `--out FILE` and `--no-write`.
 `experiments/gates/scripted_gates.py` writes `matter_scripted_gates.json` in `experiments/results/` by default.
 
 Pass `--full-adr` to `experiments/gates/gates.py` for 32 seeds and 10000 ticks.
+
+Gate 3 deletes every edible cell before it measures recovery.
+In the [life catalog](../../src/evolutionary_neural_networks/matter/catalog/life.toml), this deletes every seed, plant, and fruit.
+Only seeds produce plants. Only plants produce seeds and fruit.
+With this catalog, no food source remains after deletion.
+The gate can fail even when food grows in an intact world.
 
 ## Troubleshooting
 

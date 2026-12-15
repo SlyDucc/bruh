@@ -120,6 +120,7 @@ class BuildingEvaluator:
                 body=BodyConfig(inventory_size=args.inventory_size, allow_place=place),
                 max_agents=1,
                 physics_ticks=args.physics_ticks,
+                fluid_flow=args.fluid_flow,
             )
             for place in (True, False)
         }

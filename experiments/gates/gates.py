@@ -32,6 +32,7 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
+from evolutionary_neural_networks.matter.flow import enable_flow
 from evolutionary_neural_networks.matter.health import (
     check_move_conservation,
     cycles_complete,
@@ -62,6 +63,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--window-ticks", type=int, default=100, help="ticks per health window (default 100)")
     parser.add_argument("--grid", nargs=3, type=int, default=[32, 16, 32], help="grid size X Y Z (default 32 16 32)")
+    parser.add_argument("--fluid-flow", action="store_true", help="use the ADR 0020 face solver")
     parser.add_argument("--full-adr", action="store_true", help="override to 32 seeds, 10000 ticks, 32 16 32 grid")
     parser.add_argument("--activity-lo", type=float, default=0.005, help="activity band low edge (default 0.005)")
     parser.add_argument("--activity-hi", type=float, default=0.35, help="activity band high edge (default 0.35)")
@@ -239,6 +241,7 @@ def _config_block(args: argparse.Namespace, n_windows: int, gate1_ticks: int, se
         "gate1_ticks": int(gate1_ticks),
         "smoke": bool(args.smoke),
         "full_adr": bool(args.full_adr),
+        "fluid_flow": args.fluid_flow,
     }
 
 
@@ -250,6 +253,8 @@ def run_gates(args: argparse.Namespace) -> dict:
     gate1_ticks = min(200, args.ticks)
     started = time.perf_counter()
     stacked = _stack_cells(grid, chem, args.seeds)
+    if args.fluid_flow:
+        stacked = jax.jit(jax.vmap(lambda cells: enable_flow(cells, chem)))(stacked)
     keys = jax.random.split(jax.random.PRNGKey(0), args.seeds)
     leaves = _chem_leaves(chem)
     conserved, gate1_s = _run_gate1(stacked, leaves, chem, keys, gate1_ticks)

@@ -74,6 +74,7 @@ class RunOptions:
     eval_seeds: int = 1
     steps: int = 1
     physics_ticks: int = 1
+    fluid_flow: bool = False
     grid: tuple[int, int, int] = (16, 10, 16)
     survival_weight: float = 0.0
     init_genome: Path | None = None

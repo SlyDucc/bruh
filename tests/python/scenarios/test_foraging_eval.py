@@ -100,31 +100,29 @@ def test_spawn_pos_picks_safe_interior_cells_and_rejects_shortage(monkeypatch):
         foraging.spawn_pos(SimpleNamespace(material=material), chem, count=7)
 
 
-def test_baselines_fallback_when_scripted_brains_fail(monkeypatch):
-    calls = []
+def test_reactive_baseline_receives_one_group_of_agent_parameters():
+    class Recorder:
+        def episode(self, brain, genomes, pairs):
+            if isinstance(genomes, dict):
+                expected = np.broadcast_to(brain.default_params()["target_rgb"], (1, 2, 3, 3))
+                np.testing.assert_array_equal(genomes["target_rgb"], expected)
+                return np.full((len(pairs), 1, 2), 3.0), None
+            return np.ones((len(pairs), 1, 2)), None
 
-    class BrokenThenOk:
+    random, _, reactive = foraging._baselines(Recorder(), 2, SEED_PAIRS)
+    assert (random, reactive) == (1.0, 3.0)
+
+
+@pytest.mark.parametrize("failed_control", ["RandomAgent", "ReactiveForager"])
+def test_required_control_failure_stops_setup(failed_control):
+    class BrokenControl:
         def episode(self, brain, grouped_genomes, seed_keys):
-            calls.append(type(brain).__name__)
-            if type(brain).__name__ == "BadRandom":
-                raise RuntimeError("bad random")
-            if type(brain).__name__ == "BadReactive":
-                raise RuntimeError("bad reactive")
-            return np.full((len(seed_keys), 1, 2), 1.5, dtype=np.float32), np.ones((len(seed_keys), 1, 2))
+            if type(brain).__name__ == failed_control:
+                raise RuntimeError(f"{failed_control} failed")
+            return np.ones((len(seed_keys), 1, 2)), None
 
-    class BadRandom:
-        pass
-
-    class BadReactive:
-        pass
-
-    monkeypatch.setattr(foraging, "jnp", np)
-    monkeypatch.setattr(foraging, "_baseline_brains", lambda: (BadRandom(), "scripted.Bad", BadReactive()))
-    random_food, random_name, reactive_food = foraging._baselines(BrokenThenOk(), 2, SEED_PAIRS)
-    assert random_food == pytest.approx(1.5)
-    assert random_name == "local-random"
-    assert reactive_food is None
-    assert calls == ["BadRandom", "_RandomBrain", "BadReactive"]
+    with pytest.raises(RuntimeError, match=f"{failed_control} failed"):
+        foraging._baselines(BrokenControl(), 2, SEED_PAIRS)
 
 
 def test_build_summary_handles_zero_random_and_best_checkpoint():
