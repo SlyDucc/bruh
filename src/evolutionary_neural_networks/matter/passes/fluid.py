@@ -173,34 +173,23 @@ def _cycle_sources(ids, parents, end, gas_parents, outlet, start):
     return sources.at[outlet].set(end).at[start].set(top)
 
 
-def _pipe_sources(material, gas, surface, height, neighbors):
-    """Find one pair of open surfaces connected through both liquid and gas."""
+def _pipe_sources(material, gas, remaining, used, height, neighbors):
+    """Find one cycle and retire the surfaces in its connected region for this tick."""
     ids = jnp.arange(material.size)
     above = neighbors[3]
-
-    def search(state):
-        remaining, _, _ = state
-        start = jnp.argmax(jnp.where(remaining, height, -1))
-        parents = _parents(neighbors, material == material[start], start)
-        gas_parents = _parents(neighbors, gas, above[start])
-        connected = surface & (parents >= 0) & (gas_parents[above] >= 0)
-        # Filling the next cell must lower gravitational potential, even after rounding to whole cells.
-        eligible = connected & (height + 1 < height[start])
-        end = jnp.argmin(jnp.where(eligible, height, material.size))
-        found = jnp.any(eligible)
-        end = jnp.where(found, end, start)  # vmap can evaluate both branches of the path search.
-        sources = jax.lax.cond(
-            found, lambda: _cycle_sources(ids, parents, end, gas_parents, above[end], start), lambda: ids
-        )
-        return remaining & ~connected, sources, found
-
-    def more(state):
-        remaining, _, found = state
-        highest = jnp.max(jnp.where(remaining, height, -1))
-        lowest = jnp.min(jnp.where(remaining, height, material.size))
-        return (highest > lowest + 1) & ~found
-
-    return jax.lax.while_loop(more, search, (surface, ids, False))[1]
+    start = jnp.argmax(jnp.where(remaining, height, -1))
+    parents = _parents(neighbors, (material == material[start]) & ~used, start)
+    gas_parents = _parents(neighbors, gas & ~used, above[start])
+    connected = remaining & (parents >= 0) & (gas_parents[above] >= 0)
+    # Filling the next cell must lower gravitational potential, even after rounding to whole cells.
+    eligible = connected & (height + 1 < height[start])
+    end = jnp.argmin(jnp.where(eligible, height, material.size))
+    found = jnp.any(eligible)
+    end = jnp.where(found, end, start)  # vmap can evaluate both branches of the path search.
+    sources = jax.lax.cond(
+        found, lambda: _cycle_sources(ids, parents, end, gas_parents, above[end], start), lambda: ids
+    )
+    return remaining & ~connected, sources
 
 
 def _pipe_motion(cells, chem, flow, sources, height, neighbors):
@@ -225,16 +214,17 @@ def _pipe_motion(cells, chem, flow, sources, height, neighbors):
     pending = jnp.sum(flow.displacement * direction) / count
     dt = chem.tick_s
     speed = (previous * inertia + dt * load / chem.cell_size_m) / jnp.where(inertia > 0, inertia + dt * drag, 1.0)
-    speed = jnp.where(speed > _REST_M_S, speed, 0.0)
+    # Small impulses accumulate under load (test_small_timestep_accumulates_acceleration_until_transport).
+    speed = jnp.where((load > 0) | (speed > _REST_M_S), jnp.maximum(speed, 0.0), 0.0)
     distance = jnp.where(speed > 0, pending + jnp.minimum(speed * dt / chem.cell_size_m, 1.0), 0.0)
     return direction, speed, distance
 
 
 def pipe_flow_pass(cells: Cells, chem: Chemistry, flow: PipeFlow) -> tuple[Cells, PipeFlow]:
-    """Advance one closed path between open surfaces of the same liquid.
+    """Advance disjoint closed paths between open surfaces of the same liquid.
 
     This reference isolates filled channels with a gas return path. It assumes
-    a stationary pipe and resets face history after each transfer.
+    a stationary pipe and resets only the faces of a completed cycle.
     """
     shape = cells.material.shape
     neighbors = _neighbors(shape)
@@ -243,12 +233,32 @@ def pipe_flow_pass(cells: Cells, chem: Chemistry, flow: PipeFlow) -> tuple[Cells
     state = chem.state[material]
     gas = state == GAS
     surface = (state == LIQUID) & gas[neighbors[3]]
-    sources = _pipe_sources(material, gas, surface, height, neighbors)
-    direction, speed, distance = _pipe_motion(cells, chem, flow, sources, height, neighbors)
-    ready = distance >= 1.0
+    ids = jnp.arange(material.size)
+
+    def more(state):
+        remaining = state[0]
+        highest = jnp.max(jnp.where(remaining, height, -1))
+        lowest = jnp.min(jnp.where(remaining, height, material.size))
+        return highest > lowest + 1
+
+    def advance(state):
+        remaining, used, gather, motion = state
+        remaining, sources = _pipe_sources(material, gas, remaining, used, height, neighbors)
+        direction, speed, distance = _pipe_motion(cells, chem, flow, sources, height, neighbors)
+        ready = distance >= 1.0
+        active = sources != ids
+        gather = jnp.where(ready & active, sources, gather)
+        # Reserve pending paths too, so independent cycles can keep their own motion histories.
+        used = used | (active & (speed > 0))
+        remaining = remaining & ~used & ~used[neighbors[3]]
+        pending = jnp.where(ready, 0.0, direction)
+        motion = PipeFlow(motion.velocity_m_s + pending * speed, motion.displacement + pending * distance)
+        return remaining, used, gather, motion
+
+    initial = surface, jnp.zeros_like(surface), ids, initial_pipe_flow(cells)
+    _, _, gather, motion = jax.lax.while_loop(more, advance, initial)
 
     def carry(field):
-        return jnp.where(ready, field.ravel()[sources].reshape(shape), field)
+        return field.ravel()[gather].reshape(shape)
 
-    remaining = jnp.where(ready, 0.0, direction)
-    return _transport(cells, carry), PipeFlow(remaining * speed, remaining * distance)
+    return _transport(cells, carry), motion

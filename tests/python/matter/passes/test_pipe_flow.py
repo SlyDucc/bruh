@@ -105,3 +105,48 @@ def test_gate_reopens_in_both_directions(chem):
     assert reverse.velocity_m_s[2, 3, 1, 3] == pytest.approx(-float(speed))
     _, blocked = advance(closed, flow)
     _same(blocked, rest)
+
+
+def test_slow_pipe_does_not_block_independent_pipe(chem):
+    cells, _ = _pipe(chem)
+    water, oil = chem.names.index("water"), chem.names.index("oil")
+    first = jnp.where(cells.material[:, :, 3] == water, oil, cells.material[:, :, 3])
+    cells = cells.replace(material=cells.material.at[:, :, 1].set(first))
+    model = chem.replace(viscosity=chem.viscosity.at[oil].set(1e9))
+    out, flow = _run(cells, model, 64)
+    assert out.material[-1, 6, 3, 3] == water
+    np.testing.assert_array_equal(out.material[-1, :, :, 1], first)
+    assert 0 < flow.velocity_m_s[0, 0, 3, 1, 1] < 1e-5
+    assert np.all(np.diff(flow.displacement[:, 0, 3, 1, 1]) > 0)
+
+
+def test_small_timestep_accumulates_acceleration_until_transport(chem):
+    cells, _ = _pipe(chem)
+    # Shorten the inviscid channel so the first transfer fits in a short scan at microsecond timesteps.
+    model = chem.replace(cell_size_m=jnp.float32(1e-8), viscosity=jnp.zeros_like(chem.viscosity))
+
+    def run(dt):
+        return _run(cells, model.replace(tick_s=dt), 64)
+
+    simulate = jax.jit(run)
+    fine, flow = simulate(jnp.float32(2e-6))
+    coarse, _ = simulate(jnp.float32(4e-6))
+    speed = flow.velocity_m_s[:, 0, 3, 1, 3]
+    assert 0 < speed[0] < 1e-5 < speed[1]
+    water = chem.names.index("water")
+
+    def arrival(history):
+        return np.flatnonzero(history.material[:, 6, 2, 3] == water)[0] + 1
+
+    assert abs(arrival(fine) - 2 * arrival(coarse)) <= 1
+
+
+def test_simultaneous_transfers_keep_separate_payloads(chem):
+    cells, _ = _pipe(chem)
+    material = cells.material.at[:, :, 1].set(cells.material[:, :, 3])
+    age = cells.age.at[:, :, 1].set(cells.age[:, :, 3] + 50)
+    pair = cells.replace(material=material, age=age)
+    out, _ = _run(pair, chem, 64)
+    assert out.material[-1, 6, 3, 1] == chem.names.index("water")
+    np.testing.assert_array_equal(out.material[:, :, :, 1], out.material[:, :, :, 3])
+    np.testing.assert_array_equal(out.age[:, :, :, 1], out.age[:, :, :, 3] + 50)
