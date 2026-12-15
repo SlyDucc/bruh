@@ -1,4 +1,4 @@
-"""Model vertical buoyancy and closed fluid transport cycles for ADR 0020."""
+"""Model buoyancy, closed transport cycles and gas diffusion for ADR 0020."""
 
 import flax.struct
 import jax
@@ -258,7 +258,43 @@ def pipe_flow_pass(cells: Cells, chem: Chemistry, flow: PipeFlow) -> tuple[Cells
     initial = surface, jnp.zeros_like(surface), ids, initial_pipe_flow(cells)
     _, _, gather, motion = jax.lax.while_loop(more, advance, initial)
 
-    def carry(field):
-        return field.ravel()[gather].reshape(shape)
+    return _gather_parcels(cells, gather), motion
 
-    return _transport(cells, carry), motion
+
+def _gather_parcels(cells, sources):
+    def carry(field):
+        return field.ravel()[sources].reshape(field.shape)
+
+    return _transport(cells, carry)
+
+
+def gas_diffusion_pass(cells: Cells, chem: Chemistry, key: jax.Array, diffusivity_m2_s: float | jax.Array) -> Cells:
+    """Exchange unlike gas parcels without adding bulk velocity or displacement.
+
+    A uniformly chosen axis and parity give each face one chance in six to
+    participate. The conditional probability restores the expected exchange
+    fraction D dt / dx² per face, up to one exchange per parcel per tick.
+    The caller supplies one mass diffusivity for the mixture.
+    """
+    shape = cells.material.shape
+    coords = jnp.indices(shape)
+    interior = jnp.all((coords > 0) & (coords < jnp.array(shape)[:, None, None, None] - 1), axis=0)
+    material = cells.material.ravel()
+    gas = (chem.state[material] == GAS) & interior.ravel()
+    ids = jnp.arange(material.size)
+
+    matching_key, exchange_key = jax.random.split(key)
+    matching = jax.random.randint(matching_key, (), 0, 6)
+    axis = matching // 2
+    lower = (coords[axis].ravel() % 2) == (matching % 2)
+    neighbors = _neighbors(shape)
+    partner = jnp.where(lower, neighbors[2 * axis + 1], neighbors[2 * axis])
+    eligible = gas & gas[partner] & (material != material[partner])
+
+    # Both endpoints use the draw at the lower coordinate to keep the exchange atomic.
+    chance = jnp.clip(6 * diffusivity_m2_s * chem.tick_s / chem.cell_size_m**2, 0.0, 1.0)
+    draw = jax.random.uniform(exchange_key, material.shape)
+    exchange = eligible & (draw[jnp.minimum(ids, partner)] < chance)
+    sources = jnp.where(exchange, partner, ids)
+
+    return _gather_parcels(cells, sources)
