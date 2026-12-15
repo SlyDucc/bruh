@@ -12,7 +12,8 @@ from evolutionary_neural_networks.matter.world import step_world
 
 
 @pytest.mark.slow
-def test_sparse_world_replay(chem, canonical_brain):
+@pytest.mark.parametrize("capacity", [64, 1], ids=["sparse", "overflow"])
+def test_sparse_world_replay(chem, canonical_brain, capacity):
     """Compare observations, action events, reward metrics and every state leaf after each tick."""
     setup = _jitted_setup(chem, canonical_brain, CFG)
     start = setup["stacked_s"]
@@ -28,10 +29,18 @@ def test_sparse_world_replay(chem, canonical_brain):
         return jax.jit(jax.vmap(step))
 
     reference = runner(CFG)
-    sparse = runner(replace(CFG, move_capacity=64))
+    sparse = runner(replace(CFG, move_capacity=capacity))
     full_state = sparse_state = start
+    full_reward = sparse_reward = 0
     for tick in range(8):
         expected = reference(full_state, setup["stacked_g"])
         actual = sparse(sparse_state, setup["stacked_g"])
         _assert_same_tree(expected, actual, f"tick {tick}")
         full_state, sparse_state = expected[0], actual[0]
+        full_reward = full_reward + expected[1]["reward_delta"]
+        sparse_reward = sparse_reward + actual[1]["reward_delta"]
+        _assert_same_tree(
+            full_reward + full_state.bodies.energy,
+            sparse_reward + sparse_state.bodies.energy,
+            f"fitness at tick {tick}",
+        )
