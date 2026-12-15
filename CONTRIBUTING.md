@@ -71,7 +71,7 @@ The `CI summary` check confirms that each selected job passed.
 
 ## Write documentation
 
-- Do not make each pull request edit one shared file, such as a change log or a document inventory.
+- Do not make each pull request edit one shared file, such as a change log, a generated file list, or a document inventory.
   Two open pull requests then conflict, and a generated list fails the checks after each new file.
   `docs/log.md` records milestones only; git and the merged pull requests record each change (pull request 185).
   Section indexes describe their folders; document frontmatter holds titles and status.

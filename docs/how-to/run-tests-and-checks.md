@@ -137,7 +137,7 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/web
 2. Lint the documentation:
 
    ```bash
-   vale README.md AGENTS.md docs
+   vale README.md AGENTS.md CONTRIBUTING.md docs
    ```
 
 3. Check the one-job limits:
@@ -151,16 +151,10 @@ Files stay at 400 lines or fewer.
 Functions stay at 60 lines or fewer.
 Complexity stays at 12 or less.
 
-## Run the drift checks
+## Run the repository checks
 
-Repository contract tests guard generated and linked docs.
-`tests/python/repo/test_docs_okf.py` checks frontmatter and links.
-`tests/python/repo/test_reference_doc.py` checks the matter reference.
-`tests/python/repo/test_project_reference.py` checks the generated project reference.
-`tests/python/repo/test_living_doc_paths.py` checks that living docs name only existing repo paths.
-`tests/python/repo/test_doc_code_refs.py` checks document references to code.
-`tests/python/repo/test_config_reference_doc.py` checks documented configuration defaults.
-Run the repository contract tests directly:
+Repository tests check documentation accuracy, links, and other project contracts.
+Run all repository tests from the repository root:
 
 ```bash
 JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/

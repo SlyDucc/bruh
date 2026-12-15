@@ -37,8 +37,8 @@ Browse the [ADR directory guide](adr/index.md) and the historical [knowledge bun
 
 ## Reports and audits
 
-Experiment reports live in the [reports index](reports/index.md).
-Read-only code and test audits live in the [audit index](audit/index.md).
+Experiment reports live in the directory described by the [reports guide](reports/index.md).
+Read-only code and test audits live in the directory described by the [audit guide](audit/index.md).
 Start new documents from the [templates index](templates/index.md).
 
 ## Documentation standards
