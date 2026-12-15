@@ -28,6 +28,19 @@ Read [How to use the physics sandbox](use-the-physics-sandbox.md) to inspect a w
 - Keep `JAX_PLATFORMS=cpu` for smoke runs and tests.
 - Cap GPU memory with `XLA_PYTHON_CLIENT_MEM_FRACTION=0.20` or less.
 
+## Check the gates before training
+
+[ADR 0012](../adr/0012-material-world.md) puts environment complexity before agent training.
+[ADR 0013](../adr/0013-matter-evolution-curriculum.md) opens each curriculum stage only after its world physics gates pass.
+Run the world health, speed, and relevant scripted-agent gates in the gate section of this guide.
+Check the full results against the pass bars in those ADRs, not the smoke results.
+Gate 5 requires 600 generations in at most 20 minutes on an RTX 5080 at the specified workload.
+
+For a new task, check that the scripted agent gains from the behavior that evolution must discover.
+For example, Stage 3 needs a working interaction chain, Stage 4 needs building to pay, and communication needs an oracle-against-mute check.
+If a gate fails, improve the environment or task before more training.
+Smoke runs and diagnostic runs can help find defects, but they do not establish that a stage passes.
+
 ## Smoke-test a stage on the CPU
 
 1. Run the Stage 1 smoke check:
@@ -69,8 +82,8 @@ The script uses the default JAX platform.
 | Stage 1 | `experiments/evolve/stage1.py` | Forage in a seeded ecosystem world | None |
 | Stage 2 | `experiments/evolve/stage2.py` | Forage after a mid-episode change | `--pre-weight`, `--init-genome` |
 | Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
-| Stage 4 | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
-| Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
+| Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
+| Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Comm | `experiments/evolve/comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--val-seeds`, `--init-genome` |
 
 Stage 2, Stage 3, Stage 4, Step-Up, and Comm accept `--init-genome FILE`.
@@ -143,7 +156,27 @@ The Stage 1 summary also carries `random_food` and `ratio_vs_random`.
 Read `history.jsonl` to see progress per generation.
 Each row carries `gen`, `elapsed_s`, `food_mean`, and `food_best`.
 
-Compare `eval_food_plastic` across runs only on the same seeds and grid.
+Compare food scores across runs only on matched evaluation seeds and world settings.
+For each stage, compare the plastic genome against the same genome with `learning_off` on held-out seeds.
+Keep the inherited weights, masks, recurrence, and exploration noise in the control.
+The difference measures the contribution of in-life learning, not the contribution of inherited behavior.
+A high food score alone does not show that the agent learns during its life.
+
+The curriculum pass bars come from [ADR 0013](../adr/0013-matter-evolution-curriculum.md):
+
+| Stage | Acceptance criteria |
+| :--- | :--- |
+| 1. Forage | Food at least 3 times random; plastic beats learning-off. |
+| 2. Forage under change | Post-shift food at least 1.5 times learning-off and 3 times random. |
+| 3. Tool and terrain use | Food at least 1.3 times both the reactive and wait-near-water baselines; verified interaction chain; plastic beats learning-off. |
+| 4. Building | Food or survival at least 1.5 times the no-place control; plastic beats learning-off. |
+| 5. Cooperation | Group food per agent at least 1.5 times solo evaluation; plastic beats learning-off. |
+| 6. Communication | Active signal group food at least 1.5 times muted group food; plastic beats learning-off. |
+
+Stage 4 uses the step-up task after the dam task redesign in ADR 0013.
+Its scripted builder gate also needs at least twice its no-place food and a higher score than the Stage 3 best genome on eight rotated seeds.
+The separate communication listener experiment in ADR 0013 starts after Stage 3 and has its own scripted gate.
+The table gives the curriculum pass bars, not a claim that all stages pass or have runnable entry points.
 
 ## Run Gate 5 and the matter gates
 
@@ -177,7 +210,7 @@ Pass `--full-adr` to `experiments/gates/gates.py` for 32 seeds and 10000 ticks.
 ## Troubleshooting
 
 - **The smoke check prints `stage1_pass=False`:** Smoke scale stays too small for a pass.
-  Run a full stage to judge pass or fail.
+  Check the applicable gates before a full stage run.
 - **The run uses no GPU:** Check `JAX_PLATFORMS` in the shell.
   Delete `JAX_PLATFORMS=cpu` for a GPU run.
 - **The GPU job stops for memory:** Lower values stay under the cap.
