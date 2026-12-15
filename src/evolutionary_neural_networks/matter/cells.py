@@ -20,6 +20,7 @@ import jax
 import jax.numpy as jnp
 
 from .chemistry import Chemistry
+from .schema.base import GAS
 
 
 @dataclass(frozen=True)
@@ -186,3 +187,14 @@ def initial_cells(config: Config, chem: Chemistry) -> Cells:
         odor=jnp.zeros(half_shape, dtype=jnp.bfloat16),
         sound=jnp.zeros(half_shape, dtype=jnp.bfloat16),
     )
+
+
+def effective_density(chem: Chemistry, material: jax.Array, temp: jax.Array) -> jax.Array:
+    """Return the effective density of cells from material and temperature.
+
+    Gas cells scale density by `293.15 / (temp + 273.15)` with temp
+    clamped to at least -200 degrees. Other states use density.
+    """
+    temp_f32 = temp.astype(jnp.float32)
+    factor = 293.15 / (jnp.maximum(temp_f32, -200.0) + 273.15)
+    return jnp.where(chem.state[material] == GAS, chem.density[material] * factor, chem.density[material])

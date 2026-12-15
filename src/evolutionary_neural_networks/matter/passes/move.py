@@ -33,24 +33,12 @@ any gas cell of a different material, whatever the density order.
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells, block_offset, block_valid_axes, from_corners, to_corners
+from ..cells import Cells, block_offset, block_valid_axes, effective_density, from_corners, to_corners
 from ..chemistry import Chemistry
 from ..schema.base import GAS, LIQUID, POWDER, SOLID
 
-_REF_TEMP_K = 293.15
 _VERTICAL = ((2, 0), (3, 1), (6, 4), (7, 5))
 _SIDEWAYS = ((0, 4), (1, 5), (2, 6), (3, 7), (0, 1), (2, 3), (4, 5), (6, 7))
-
-
-def _eff_density(chem: Chemistry, material: jax.Array, temp: jax.Array) -> jax.Array:
-    """Return the effective density of cells from material and temperature.
-
-    Gas cells scale density by `293.15 / (temp + 273.15)` with temp
-    clamped to at least -200 degrees. Other states use density.
-    """
-    temp_f32 = temp.astype(jnp.float32)
-    factor = _REF_TEMP_K / (jnp.maximum(temp_f32, -200.0) + 273.15)
-    return jnp.where(chem.state[material] == GAS, chem.density[material] * factor, chem.density[material])
 
 
 def _mirror_corners(corners: tuple[jax.Array, ...], bit: jax.Array) -> tuple[jax.Array, ...]:
@@ -193,7 +181,7 @@ def _movement_rules(mat, temp_c, chem, draws, gates):
     ok_x, ok_y, ok_z = gates
     block_shape = mat[0].shape
     state = [chem.state[c] for c in mat]
-    eff = [_eff_density(chem, mat[i], temp_c[i]) for i in range(8)]
+    eff = [effective_density(chem, mat[i], temp_c[i]) for i in range(8)]
     spread = [chem.spread_chance[c] for c in mat]
     moved = [jnp.zeros(block_shape, dtype=bool) for _ in range(8)]
     perm = [jnp.full(block_shape, i, dtype=jnp.uint8) for i in range(8)]
