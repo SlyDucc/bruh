@@ -45,3 +45,31 @@ def test_sparse_overflow_by_one(chem):
         result, overflow = sparse(start)
         assert bool(overflow) == (count > 1)
         _compare(reference(start, keys), result)
+
+
+def test_mixed_phases_use_reference(chem):
+    """World ticks can differ after reset even when the block list has room."""
+    dense = _random_field_cells(chem)
+    cells = jax.tree.map(lambda x: jnp.stack([x, x]), dense)
+    keys = jax.random.split(jax.random.PRNGKey(11))
+    phases = jnp.array([1, 6])
+    reference = jax.vmap(lambda c, k, p: move_pass(c, chem, k, p))
+    result, fallback = jax.jit(lambda c, k, p: sparse_move_batch(c, chem, k, p, 128))(cells, keys, phases)
+    assert fallback
+    _compare(jax.jit(reference)(cells, keys, phases), result)
+
+
+def test_movement_batch_rule(chem):
+    """Check the rollout vmap rule with shared cells, per-world keys and traced phases."""
+    from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, movement_passes
+
+    assert movement_passes(None) is DEFAULT_PASSES
+    with pytest.raises(ValueError, match="positive"):
+        movement_passes(0)
+    cells = _random_field_cells(chem)
+    keys = jax.random.split(jax.random.PRNGKey(13))
+    move = movement_passes(128)[0]
+    batch = jax.jit(jax.vmap(lambda c, k, p: move(c, chem, k, p), in_axes=(None, 0, 0)))
+    reference = jax.jit(jax.vmap(lambda c, k, p: move_pass(c, chem, k, p), in_axes=(None, 0, 0)))
+    for phases in (jnp.array([2, 2]), jnp.array([2, 7])):
+        _compare(reference(cells, keys, phases), batch(cells, keys, phases))

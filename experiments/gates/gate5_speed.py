@@ -29,6 +29,7 @@ import json
 import math
 import pathlib
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import jax
@@ -64,7 +65,9 @@ def parse_args(argv=None):
     parser.add_argument("--target-gens", type=int, default=600, help="generation count for the projection")
     parser.add_argument("--bar-minutes", type=float, default=20.0, help="ADR 0012 RTX 5080 bar in minutes")
     parser.add_argument("--out", type=pathlib.Path, help="JSON report path")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compare-move", type=int, metavar="CAPACITY", help="compare full and sparse movement")
+    mode.add_argument(
         "--move-activity", action="store_true", help="sample movement masks on the initial population instead of timing"
     )
     parser.add_argument("--no-write", action="store_true", help="print the report but do not write it")
@@ -74,8 +77,14 @@ def parse_args(argv=None):
         help="tiny CPU check: pop 16, 4 agents per world, 1 seed, 20 steps, 1 timed generation, 8 x 8 x 8 grid",
     )
     args = parser.parse_args(argv)
+    if args.compare_move is not None and args.compare_move < 1:
+        parser.error("--compare-move requires a positive capacity")
     if args.out is None:
-        args.out = DEFAULT_OUT.with_name("matter_gate5_activity.json") if args.move_activity else DEFAULT_OUT
+        args.out = DEFAULT_OUT
+        if args.move_activity:
+            args.out = DEFAULT_OUT.with_name("matter_gate5_activity.json")
+        elif args.compare_move is not None:
+            args.out = DEFAULT_OUT.with_name("matter_gate5_compare.json")
     if args.smoke:
         args.pop = 16
         args.agents_per_world = 4
@@ -151,13 +160,16 @@ def _setup_run(args):
     states = _initial_states(world_cfg, chem, brain, worlds, args.agents_per_world)
     genomes = make_random_genomes(brain, args.pop, 0)
 
-    @jax.jit
-    def eval_gen(states_, world_genomes):
-        final, stacked = jax.vmap(lambda s, g: run_steps(s, g, chem, brain, world_cfg, args.steps, rate_start_tick=0))(
-            states_, world_genomes
-        )
-        reward_sum = stacked["reward_delta"].sum(axis=1)
-        return reward_sum + final.bodies.energy
+    def evaluator(config):
+        @jax.jit
+        def eval_gen(states_, world_genomes):
+            final, stacked = jax.vmap(lambda s, g: run_steps(s, g, chem, brain, config, args.steps, rate_start_tick=0))(
+                states_, world_genomes
+            )
+            reward_sum = stacked["reward_delta"].sum(axis=1)
+            return reward_sum + final.bodies.energy
+
+        return eval_gen
 
     @jax.jit
     def evolve_gen(genomes_, fitness, key):
@@ -175,7 +187,8 @@ def _setup_run(args):
         worlds=worlds,
         states=states,
         genomes=genomes,
-        eval_gen=eval_gen,
+        eval_gen=evaluator(world_cfg),
+        evaluator=evaluator,
         evolve_gen=evolve_gen,
         reduce_fitness=reduce_fitness,
     )
@@ -243,6 +256,10 @@ def _write_report(args, worlds: int, compile_eval_s: float, compile_evolve_s: fl
     print(f"world_steps_per_sec: {report['world_steps_per_sec']:.1f}")
     print(f"projected_minutes ({args.target_gens} gens): {projected_minutes:.2f}  bar_minutes: {args.bar_minutes}")
     print(f"meets_bar_on_this_device: {report['meets_bar_on_this_device']}")
+    return _emit_report(args, report)
+
+
+def _emit_report(args, report):
     text = json.dumps(report, indent=2, allow_nan=False)
     print(text)
     if not args.no_write:
@@ -294,18 +311,61 @@ def _movement_activity(ctx, args):
         "mean_idle_fraction": float(1 - batch.mean()),
         "note": "All offsets independently sampled before agent actions. No movement skipped.",
     }
-    text = json.dumps(report, indent=2, allow_nan=False)
-    print(text)
-    if not args.no_write:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text + "\n", encoding="utf-8")
-    return report
+    return _emit_report(args, report)
+
+
+def _compare_movement(ctx, args):
+    """Alternate execution order and advance a single population after exact fitness checks."""
+    sparse = ctx.evaluator(replace(ctx.config, move_capacity=args.compare_move))
+    genomes = ctx.genomes
+    master = jax.random.PRNGKey(12345)
+    paths = {"full": ctx.eval_gen, "sparse": sparse}
+    results = {}
+    compiled = {}
+    for n in range(args.gens + 1):
+        master, key = jax.random.split(master)
+        inputs = (ctx.states, _world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world))
+        jax.block_until_ready(inputs)
+        scores = {}
+        times = {}
+        for name in paths if n % 2 else reversed(paths):
+            if n == 0:
+                start = time.perf_counter()
+                compiled[name] = paths[name].lower(*inputs).compile()
+                results[name] = {
+                    "compile_s": time.perf_counter() - start,
+                    "temporary_bytes": compiled[name].memory_analysis().temp_size_in_bytes,
+                    "generation_s": [],
+                }
+            scores[name], times[name] = _timed(compiled[name], *inputs)
+        np.testing.assert_array_equal(scores["full"], scores["sparse"])
+        genomes, evolve_s = _timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(scores["full"]), key)
+        if n:
+            for name in paths:
+                results[name]["generation_s"].append(times[name] + evolve_s)
+    for path in results.values():
+        path["median_s"] = float(np.median(path["generation_s"]))
+    report = {
+        "device": jax.devices()[0].device_kind,
+        "grid": args.grid,
+        "worlds": ctx.worlds,
+        "pop": args.pop,
+        "seeds": args.seeds,
+        "steps": args.steps,
+        "physics_ticks": args.physics_ticks,
+        "capacity": args.compare_move,
+        "note": "Matched per-world fitness. Both paths include the same evolution time.",
+        **results,
+    }
+    return _emit_report(args, report)
 
 
 def main(argv=None) -> dict:
-    """Run one warmup generation, time the rest, and print the JSON report."""
+    """Run the selected benchmark and print its JSON report."""
     args = parse_args(argv)
     ctx = _setup_run(args)
+    if args.compare_move is not None:
+        return _compare_movement(ctx, args)
     if args.move_activity:
         return _movement_activity(ctx, args)
     compile_eval_s, compile_evolve_s, eval_times, evolve_times = _time_generation(ctx, args)

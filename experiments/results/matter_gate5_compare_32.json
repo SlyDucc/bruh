@@ -1,0 +1,39 @@
+{
+  "device": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+  "grid": [
+    32,
+    16,
+    32
+  ],
+  "worlds": 64,
+  "pop": 256,
+  "seeds": 4,
+  "steps": 400,
+  "physics_ticks": 4,
+  "capacity": 73728,
+  "note": "Matched per-world fitness. Both paths include the same evolution time.",
+  "sparse": {
+    "compile_s": 79.269656081,
+    "temporary_bytes": 333216320,
+    "generation_s": [
+      2.320595871999103,
+      2.3517517410018627,
+      2.286056892999113,
+      2.4238549069996225,
+      2.4443169349997333
+    ],
+    "median_s": 2.3517517410018627
+  },
+  "full": {
+    "compile_s": 57.18543687800047,
+    "temporary_bytes": 335947072,
+    "generation_s": [
+      2.3426876590001484,
+      2.3046886730007827,
+      2.2551066649994027,
+      2.4151499019990297,
+      2.3632938509999804
+    ],
+    "median_s": 2.3426876590001484
+  }
+}
