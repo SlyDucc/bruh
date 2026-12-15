@@ -64,6 +64,7 @@ def _cases(chem):
     well[2, 1, 2], well[2, 2, 2] = "oil", "water"
     closed = _pipe(chem)
     rock = chem.names.index("rock")
+    channel = closed.replace(material=closed.material.at[4:7, 1, 3].set(chem.names.index("air")))
     return [
         _cells_with_fields(chem, 8, pool),
         _cells_with_fields(chem, 8, {(2, 1, 2): "water"}),
@@ -76,6 +77,7 @@ def _cases(chem):
         _cells_with_fields(chem, 8, divider, {(3, 1, 5): 100}),
         _cells_with_fields(chem, 8, slope),
         _cells_with_fields(chem, 8, slope),
+        channel,
     ]
 
 
@@ -99,7 +101,7 @@ def test_integrated_flow(chem, spacing):
     batch = jax.tree.map(lambda *a: jnp.stack(a), *cases)
     water = chem.names.index("water")
     model = chem.replace(cell_size_m=jnp.float32(spacing))
-    viscosity = jnp.stack([chem.viscosity] * len(cases)).at[-1, water].set(500)
+    viscosity = jnp.stack([chem.viscosity] * len(cases)).at[10, water].set(500)
     out = jax.device_get(_simulate(batch, model, viscosity))
     renamed = model.replace(names=tuple(map(str, range(len(model.names)))))
     _same(out, _simulate(batch, renamed, viscosity))
@@ -123,6 +125,7 @@ def test_integrated_flow(chem, spacing):
         return np.flatnonzero((out.material[i, :, :, 1, :] == water).any(axis=(1, 2)))[0]
 
     assert arrival(9) < arrival(10)
+    np.testing.assert_array_equal(out.material[11, -1, 1:7, 1, 3], water)
 
 
 def test_cycle_selection():
@@ -175,7 +178,7 @@ def test_gate_edit_and_resume_mid_flow(chem):
     assert int((drained.material == water).sum()) == 1
 
 
-def test_old_scene_rebuilds_pressure(chem):
+def test_old_scene_preserves_block_replay_unless_converted(chem):
     cells = _pipe(chem)
     with np.load(_archive(cells, chem, 0)) as archive:
         legacy = dict(archive)
@@ -186,7 +189,12 @@ def test_old_scene_rebuilds_pressure(chem):
     buf = io.BytesIO()
     np.savez(buf, **legacy)
     buf.seek(0)
-    _same(load_scene(buf, chem).cells, enable_flow(cells, chem))
+    loaded = load_scene(buf, chem).cells
+    _same(loaded, cells)
+    args = chem, jax.random.PRNGKey(11), 0, 8
+    _same(run_ticks(loaded, *args, passes=(move_pass,)), run_ticks(cells, *args, passes=(move_pass,)))
+    buf.seek(0)
+    _same(load_scene(buf, chem, fluid_flow=True).cells, enable_flow(cells, chem))
 
 
 def test_freezing_invalidates_faces_but_preserves_distant_motion(chem):

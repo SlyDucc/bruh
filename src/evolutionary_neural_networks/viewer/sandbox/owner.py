@@ -12,7 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
+from evolutionary_neural_networks.matter.cells import Cells, Config, FluidCells, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.flow import enable_flow
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
@@ -41,6 +41,7 @@ class SandboxState:
     ):
         """Store the config and catalog, build the initial scene. No compile, no thread start."""
         self._config = config
+        self._fluid_flow = bool(config.fluid_flow)
         self._chem = chem if chem is not None else compile_catalog(config.catalog_dir)
         self._empty_mask = np.asarray(self._chem.empty, dtype=bool)
         self._body_cfg = BodyConfig()
@@ -112,7 +113,7 @@ class SandboxState:
         self._last_step_ms = 0.0
 
     def _prepare_cells(self, cells):
-        return enable_flow(cells, self._chem) if self._config.fluid_flow else cells
+        return enable_flow(cells, self._chem) if self._fluid_flow else cells
 
     def _build_initial_scene(self) -> None:
         """Build the preset or empty initial scene and the sim thread handle (called from `__init__`)."""
@@ -179,9 +180,9 @@ class SandboxState:
         """Replace the current world with a `.npz` scene from `load_scene` and publish it."""
         from evolutionary_neural_networks.matter.sandbox import load_scene
 
-        scene = load_scene(io.BytesIO(bytes(raw)), self._chem)
+        scene = load_scene(io.BytesIO(bytes(raw)), self._chem, fluid_flow=self._config.fluid_flow)
         with self._edit_lock():
-            self._apply_scene_locked(scene)
+            self._apply_scene_locked(scene, imported=True)
             self._undo.clear()
             self._redo.clear()
             self._snapshot = None
@@ -210,7 +211,7 @@ class SandboxState:
             preset=self._preset,
         )
 
-    def _apply_scene_locked(self, scene, preset: str | None = None) -> None:
+    def _apply_scene_locked(self, scene, preset: str | None = None, *, imported: bool = False) -> None:
         """Adopt a slice 1 `Scene` as the current world. Call with the step lock held (or in `__init__`)."""
         bodies = _resize_bodies(scene.bodies, self._capacity)
         seed, tick, step = int(scene.seed), int(scene.tick), int(scene.step)
@@ -220,6 +221,8 @@ class SandboxState:
         if any(rate < 1 or rate > 2**31 - 1 for rate in rates):
             raise ValueError("invalid scene pass rate")
         ticks = int(scene.physics_ticks or 0)
+        if imported:
+            self._fluid_flow = isinstance(scene.cells, FluidCells)
         self._cells, self._bodies = self._prepare_cells(scene.cells), bodies
         self._seed, self._tick, self._step = seed, tick, step
         self._pass_enabled = tuple((enabled + [True] * size)[:size])

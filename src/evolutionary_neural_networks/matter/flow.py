@@ -71,19 +71,19 @@ def refresh_flow(cells, chem, changed, *, reload=None):
     )
 
 
-def _open_faces(cells, chem):
-    """A single layer cannot lower its surface by sliding onto a level floor."""
+def _interface_head(cells, chem, rho):
+    """A level drop balances a half-cell head. Higher connected columns can overcome it."""
     state = chem.state[cells.material]
     gas, liquid = state == GAS, state == LIQUID
-    stacked = jnp.roll(liquid, -1, 1)
-    gap = jnp.roll(gas, 1, 1)
-    edge = liquid & ~stacked
-    level = gas & ~gap
 
-    def lateral(axis):
-        return ~((edge & jnp.roll(level, -1, axis)) | (level & jnp.roll(edge, -1, axis)))
+    def threshold(axis):
+        surface = liquid & jnp.roll(gas, -1, axis)
+        if axis != 1:
+            surface |= gas & jnp.roll(liquid, -1, axis)
+        head = 0.5 * fluid._GRAVITY_M_S2 * chem.cell_size_m * jnp.abs(rho - jnp.roll(rho, -1, axis))
+        return jnp.where(surface, head, 0)
 
-    return jnp.stack([lateral(0), jnp.ones_like(gas), lateral(2)])
+    return jnp.stack([threshold(i) for i in range(3)])
 
 
 def _predict(cells, chem, rho):
@@ -190,17 +190,13 @@ def flow_pass(cells: FluidCells, chem: Chemistry, key, phase, *, iterations=16, 
     reserved = (powder.material != cells.material) | shell
     rho = fluid._density(cells, chem)
     predicted = _predict(cells, chem, rho)
-    state = chem.state[cells.material]
-    surface = (state == LIQUID) & jnp.roll(state == GAS, -1, 1)
-    head = 0.5 * fluid._GRAVITY_M_S2 * chem.cell_size_m * jnp.abs(rho - jnp.roll(rho, -1, 1))
     velocity, pressure = project_velocity(
         cells,
         chem,
         predicted,
         cells.pressure_pa,
         iterations,
-        open_faces=_open_faces(cells, chem),
-        interface_pa=jnp.where(surface, head, 0),
+        interface_pa=_interface_head(cells, chem, rho),
     )
     velocity = jnp.where(jnp.abs(velocity) < fluid._REST_M_S, 0, velocity)
     velocity, spill = _spill(cells, chem, rho, velocity)

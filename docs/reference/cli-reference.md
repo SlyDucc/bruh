@@ -26,7 +26,8 @@ Command: `python -m evolutionary_neural_networks.viewer.matter --help`.
 usage: matter.py [-h] [--host HOST] [--port PORT] [--size X Y Z] [--agents AGENTS] [--seed SEED]
                  [--steps-per-tick STEPS_PER_TICK] [--max-tps MAX_TPS] [--start-paused]
                  [--genome GENOME] [--gpu] [--cpu] [--physics-ticks PHYSICS_TICKS] [--no-warmup]
-                 [--fluid-flow] [--sandbox] [--grid X Y Z] [--preset PRESET] [--scene SCENE]
+                 [--fluid-flow | --no-fluid-flow] [--sandbox] [--grid X Y Z] [--preset PRESET]
+                 [--scene SCENE]
 
 Serve a material world in the viewer: python -m evolutionary_neural_networks.viewer.matter --port
 8080. `main` picks the device via `viewer.device` (CPU by default, a free GPU for `--sandbox`,
@@ -48,7 +49,8 @@ options:
   --physics-ticks PHYSICS_TICKS
                         physics ticks per sandbox step (1..16, if supported)
   --no-warmup           skip background sandbox warmup
-  --fluid-flow          use the ADR 0020 face solver in the sandbox
+  --fluid-flow, --no-fluid-flow
+                        override the saved sandbox solver (face or block)
   --sandbox             serve the 3D physics sandbox (starts paused)
   --grid X Y Z          grid size (overrides --size)
   --preset PRESET       sandbox preset name (default with --sandbox: empty)

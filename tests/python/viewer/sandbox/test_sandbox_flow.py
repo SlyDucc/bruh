@@ -47,3 +47,26 @@ def test_flow_undo_snapshot_and_import(chem):
     _same(fresh, moving)
     fresh.step_once()
     _same(fresh, continued)
+
+
+@pytest.mark.parametrize("flags", [[], ["--fluid-flow"], ["--no-fluid-flow"]])
+def test_solver_precedence_across_import_reset_and_preset(chem, flags):
+    from evolutionary_neural_networks.matter.cells import FluidCells
+    from evolutionary_neural_networks.viewer.matter import parse_args
+
+    def sandbox(choice):
+        config = SandboxSimConfig(size_x=8, size_y=8, size_z=8, fluid_flow=choice, preset=None)
+        return SandboxSimulation(config, chem=chem)
+
+    args = parse_args(flags)
+    sim = sandbox(args.fluid_flow)
+    for saved in (True, False):
+        sim.import_scene_bytes(sandbox(saved).export_scene_bytes())
+        expected = saved if not flags else flags == ["--fluid-flow"]
+        assert isinstance(sim._state._cells, FluidCells) == expected
+        sim.reset_state()
+        assert isinstance(sim._state._cells, FluidCells) == expected
+        sim.control(dict(action="preset", name="empty"))
+        assert isinstance(sim._state._cells, FluidCells) == expected
+        sim.reset_state()
+        assert isinstance(sim._state._cells, FluidCells) == expected

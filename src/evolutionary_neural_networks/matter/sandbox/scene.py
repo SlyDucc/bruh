@@ -208,13 +208,12 @@ def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray) -> t
     return cells, bodies
 
 
-def _restore_flow(cells, chem, stored, version, meta):
-    if version == 1:
-        return enable_flow(cells, chem)
-    if not isinstance(meta.get("fluid_flow"), bool):
+def _restore_flow(cells, chem, stored, version, meta, override):
+    saved = False if version == 1 else meta.get("fluid_flow")
+    if not isinstance(saved, bool):
         raise ValueError("invalid fluid solver selection")
-    if not meta["fluid_flow"]:
-        return cells
+    if not saved:
+        return enable_flow(cells, chem) if override else cells
     shape = cells.material.shape
     x, y, z = shape
     values = {}
@@ -225,12 +224,14 @@ def _restore_flow(cells, chem, stored, version, meta):
         if value is None or value.shape != expected or value.dtype != np.float32 or not np.isfinite(value).all():
             raise ValueError(f"invalid fluid scene field {name}")
         values[name] = jnp.asarray(value)
-    return FluidCells(**vars(cells), **values)
+    return cells if override is False else FluidCells(**vars(cells), **values)
 
 
-def load_scene(source: str | Path | BinaryIO, chem: Chemistry) -> Scene:
+def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bool | None = None) -> Scene:
     """Load a scene saved by save_scene, remapping materials by name.
 
+    Keep the saved solver (block for version 1) unless explicitly overridden.
+    Conversion to face physics starts at rest with hydrostatic pressure.
     Raises ValueError when a material id used by the stored cells
     or inventories has no name in the current catalog.
     """
@@ -259,7 +260,7 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry) -> Scene:
     stored_names = [str(n) for n in meta["material_names"]]
     material, inv_mat = _remap_materials(stored, chem, stored_names)
     cells, bodies = _decode_fields(stored, material, inv_mat)
-    cells = _restore_flow(cells, chem, stored, version, meta)
+    cells = _restore_flow(cells, chem, stored, version, meta, fluid_flow)
     rng_arr = np.asarray(stored["rng_key"], dtype=np.uint32).reshape(-1)
     rng_key = None if rng_arr.size == 0 else jnp.asarray(rng_arr.copy(), jnp.uint32)
     return Scene(

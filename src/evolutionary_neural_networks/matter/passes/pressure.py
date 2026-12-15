@@ -35,8 +35,7 @@ def _correct(predicted, response, pressure, interface):
     if interface is not None:
         # A whole parcel crosses the interface with its own density. The half-cell
         # average alone would exchange the higher side of an odd-volume pipe forever.
-        vertical = jnp.sign(velocity[1]) * jnp.maximum(jnp.abs(velocity[1]) - interface, 0.0)
-        velocity = velocity.at[1].set(vertical)
+        velocity = jnp.sign(velocity) * jnp.maximum(jnp.abs(velocity) - interface, 0.0)
     return velocity
 
 
@@ -47,7 +46,6 @@ def project_velocity(
     pressure_pa: jax.Array,
     iterations: int,
     *,
-    open_faces=None,
     interface_pa=None,
 ) -> tuple[jax.Array, jax.Array]:
     """Return corrected velocities and gauge pressure for a fixed material layout.
@@ -59,11 +57,9 @@ def project_velocity(
     This closed-region solve includes both gas and liquid in the volume balance.
     """
     mobility = _face_mobility(cells, chem)
-    if open_faces is not None:
-        mobility = jnp.where(open_faces, mobility, 0.0)
     predicted = jnp.where(mobility > 0, predicted_m_s, 0.0)
     response = mobility * chem.tick_s
-    interface = None if interface_pa is None else response[1] * interface_pa
+    interface = None if interface_pa is None else response * interface_pa
     total = jnp.sum(mobility + _incoming(mobility), axis=0)
     pressure = jnp.where(total > 0, pressure_pa, 0.0)
     diagonal = total * chem.tick_s

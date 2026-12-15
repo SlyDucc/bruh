@@ -28,4 +28,4 @@ class SandboxSimConfig:
     genome_path: pathlib.Path | None = None
     preset: str | None = "empty"
     warmup: bool = False
-    fluid_flow: bool = False
+    fluid_flow: bool | None = None

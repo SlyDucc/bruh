@@ -301,7 +301,13 @@ Scene files use format version 2 (`SCENE_FORMAT_VERSION`).
 Use `--sandbox --fluid-flow` to start the viewer with pressure and fluid transport.
 The scene stores the solver choice.
 For fluid flow, it also stores pressure, velocity, and pending displacement.
-Version 1 scenes start with fluid flow at rest and pressure from the material layout.
+
+Without a flag, the viewer uses the saved solver. New worlds and version 1 scenes use block physics by default.
+Use `--fluid-flow` to force face physics or `--no-fluid-flow` to force block physics.
+These flags apply to each import. Resets and preset changes keep the active solver.
+
+Conversion to face physics starts at rest with pressure from the material layout.
+Conversion to block physics discards face motion.
 
 ### Sandbox starter agents
 
