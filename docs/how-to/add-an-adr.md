@@ -1,7 +1,7 @@
 ---
 type: How-To
 title: "How to add an ADR"
-description: "Explains how to create, index, and lint a new Architecture Decision Record."
+description: "Explains how to create and lint a new Architecture Decision Record."
 status: active
 tags:
   - adr
@@ -26,9 +26,9 @@ An ADR records one decision at one date.
 After acceptance, change an ADR only in these cases:
 
 - **A later ADR replaces it.** The later ADR names the old ADR in its `Changes` line.
-  The old ADR gets only a status update, such as `Superseded by 0024`, and the matching row in the ADR index.
+  The old ADR gets only a status update, such as `Superseded by 0024`.
 - **It was wrong when written.** Correct only the false fact, and name the evidence in the pull request.
-- **Its status is wrong.** Change only the status fields and the ADR index.
+- **Its status is wrong.** Change only the status fields.
 
 Do not add sections, rows, review notes, or links to an accepted ADR.
 
@@ -38,6 +38,5 @@ Do not add sections, rows, review notes, or links to an accepted ADR.
 2. Name the file `NNNN-short-title.md` with the next four-digit number.
 3. Fill in the `OKF` YAML frontmatter with `type: ADR`, `status: proposed`, and a sentence-case `title`.
 4. Write `Context`, `Decision`, `Alternatives considered`, and `Consequences` in active STE prose.
-5. Add a row to the [ADR index](../adr/index.md).
-6. Run `vale` to check `STE` and Google style rules on the new file.
-7. Update `status` to `accepted` in YAML frontmatter and body metadata after review.
+5. Run `vale` to check `STE` and Google style rules on the new file.
+6. Update `status` to `accepted` in YAML frontmatter and body metadata after review.

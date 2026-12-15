@@ -33,11 +33,10 @@ Follow these steps to write documentation that satisfies `OKF` v0.2, `ASD-STE100
 4. Keep procedural steps under 20 words and descriptions under 25 words.
 5. Keep paragraphs at 6 sentences or fewer.
 6. Replace contractions, Latin abbreviations, first-person plural pronouns, and unapproved verbs.
-7. Update the folder `index.md`.
-8. Run Vale across all Markdown folders from the repository root:
+7. Run Vale across all Markdown folders from the repository root:
 
 ```bash
 vale README.md AGENTS.md docs
 ```
 
-9. Fix every `error` and `warning` alert before you commit changes.
+8. Fix every `error` and `warning` alert before you commit changes.

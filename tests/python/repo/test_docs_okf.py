@@ -77,25 +77,10 @@ def test_all_non_reserved_docs_have_valid_okf_frontmatter() -> None:
     assert problems == [], "\n" + "\n".join(problems)
 
 
-def test_every_section_index_links_all_section_docs() -> None:
-    """Each section index.md links to every non-reserved Markdown file in its folder."""
-    problems = []
-    for section in SECTION_DIRS:
-        folder = DOCS / section
-        index = folder / "index.md"
-        rel = index.relative_to(REPO)
-        if not index.exists():
-            problems.append(f"{rel}: section index missing")
-            continue
-        linked = _resolved_md_links(index)
-        for path in sorted(folder.rglob("*.md")):
-            if _is_reserved(path) or path == index:
-                continue
-            if path == ADR_TEMPLATE and path not in linked and _parse_frontmatter(path).get("type") == "Template":
-                continue
-            if path.resolve() not in linked:
-                problems.append(f"{rel}: does not link {path.relative_to(REPO)}")
-    assert problems == [], "\n" + "\n".join(problems)
+def test_every_section_has_index() -> None:
+    """Each section has a stable navigation entrypoint."""
+    missing = [section for section in SECTION_DIRS if not (DOCS / section / "index.md").is_file()]
+    assert missing == []
 
 
 def test_root_docs_index_links_all_section_indexes_and_log() -> None:

@@ -159,7 +159,7 @@ The `docs/` tree is an OKF v0.2 bundle.
 Each non-reserved file starts with YAML frontmatter.
 
 The spec lives in [OKF bundle specification](okf-bundle-spec.md).
-Section `index.md` files link the documents in a section.
+Section `index.md` files describe the purpose of each section.
 The file `docs/log.md` records bundle milestones.
 
 

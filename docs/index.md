@@ -32,13 +32,13 @@ Every Markdown file follows ASD-STE100 and Google developer documentation style 
 
 ## Architecture decisions and change log
 
-Record every cross-cutting technical choice in an ADR before you write source code.
-Browse the full list in the [ADR index](adr/index.md) and review updates in the [Knowledge bundle log](log.md).
+Record important architecture choices that are hard to reverse in ADRs.
+Browse the [ADR directory guide](adr/index.md) and the historical [knowledge bundle log](log.md).
 
 ## Reports and audits
 
-Experiment reports live in the [reports index](reports/index.md).
-Read-only code and test audits live in the [audit index](audit/index.md).
+Experiment reports live in the directory described by the [reports guide](reports/index.md).
+Read-only code and test audits live in the directory described by the [audit guide](audit/index.md).
 Start new documents from the [templates index](templates/index.md).
 
 ## Documentation standards
