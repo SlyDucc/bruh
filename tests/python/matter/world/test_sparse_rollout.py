@@ -1,4 +1,7 @@
-"""Replay sparse and reference world steps through a complete movement cycle."""
+"""Replay sparse and reference world steps through a complete movement cycle.
+
+For GPU replay use JAX_PLATFORMS=cuda,cpu so the host can receive branch callbacks.
+"""
 
 from dataclasses import replace
 
@@ -8,13 +11,26 @@ from test_step_speed import _assert_same_tree
 from test_world_step import CFG, _jitted_setup
 
 from evolutionary_neural_networks.matter.agents.senses import sense_all
+from evolutionary_neural_networks.matter.passes import move
 from evolutionary_neural_networks.matter.world import step_world
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("capacity", [64, 1], ids=["sparse", "overflow"])
-def test_sparse_world_replay(chem, canonical_brain, capacity):
+@pytest.mark.parametrize(("capacity", "branch"), [(128, "selected"), (64, "mixed"), (1, "fallback")])
+def test_sparse_world_replay(chem, canonical_brain, capacity, branch, monkeypatch):
     """Compare observations, action events, reward metrics and every state leaf after each tick."""
+    calls = []
+
+    def observe(fn, label):
+        def wrapped(*args):
+            # A trace sees both branches. Only count the one executed on the device.
+            jax.debug.callback(lambda: calls.append(label), ordered=True)
+            return fn(*args)
+
+        return wrapped
+
+    monkeypatch.setattr(move, "_move_selected", observe(move._move_selected, "selected"))
+    monkeypatch.setattr(move, "move_pass", observe(move.move_pass, "fallback"))
     setup = _jitted_setup(chem, canonical_brain, CFG)
     start = setup["stacked_s"]
     material = start.cells.material.at[1, 2:5, 5, 2:5].set(chem.names.index("water"))
@@ -44,3 +60,7 @@ def test_sparse_world_replay(chem, canonical_brain, capacity):
             sparse_reward + sparse_state.bodies.energy,
             f"fitness at tick {tick}",
         )
+    jax.effects_barrier()
+    assert len(calls) == 8
+    expected_branches = {"selected", "fallback"} if branch == "mixed" else {branch}
+    assert set(calls) == expected_branches

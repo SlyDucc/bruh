@@ -315,21 +315,29 @@ def _move_selected(cells, chem, keys, phase, active, capacity):
     )
 
 
-def sparse_move_batch(cells: Cells, chem: Chemistry, keys: jax.Array, phase, capacity: int):
+def sparse_move_batch(cells: Cells, chem: Chemistry, keys: jax.Array, phase, capacity: int, *, skip_idle=False):
     """Prototype a fixed-capacity movement pass for a batch of worlds.
 
-    Close over capacity under jit. The flag reports full-grid fallback on overflow
-    or differing phases (test_sparse_move.py).
+    Close over capacity and skip_idle under jit. The flag reports full-grid fallback on overflow
+    or differing phases (test_sparse_move.py). The optional idle check bypasses padded work.
     """
     if capacity < 1:
         raise ValueError("capacity must be positive")
     phases = jnp.broadcast_to(phase, (cells.material.shape[0],))
     phase = phases[0]
     active = ~jax.vmap(idle_move_blocks, in_axes=(0, None, None))(cells, chem, phase)
-    fallback = (active.sum() > capacity) | jnp.any(phases != phase)
+    count = active.sum()
+    fallback = (count > capacity) | jnp.any(phases != phase)
+
+    def selected():
+        return _move_selected(cells, chem, keys, phase, active, capacity)
+
+    def check_idle():
+        return jax.lax.cond(count == 0, lambda: cells, selected)
+
     result = jax.lax.cond(
         fallback,
         lambda: jax.vmap(move_pass, in_axes=(0, None, 0, 0))(cells, chem, keys, phases),
-        lambda: _move_selected(cells, chem, keys, phase, active, capacity),
+        check_idle if skip_idle else selected,
     )
     return result, fallback
