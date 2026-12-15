@@ -1,4 +1,4 @@
-"""Model vertical fluid exchanges in isolated columns for the first part of ADR 0020."""
+"""Model vertical buoyancy and closed fluid transport cycles for ADR 0020."""
 
 import flax.struct
 import jax
@@ -78,6 +78,16 @@ def _disjoint(ready):
     return accepted.swapaxes(0, 1)
 
 
+def _transport(cells, carry):
+    return cells.replace(
+        material=carry(cells.material),
+        temp=carry(cells.temp),
+        charge=carry(cells.charge),
+        burn=carry(cells.burn),
+        age=carry(cells.age),
+    )
+
+
 def _exchange(cells, accepted):
     below = jnp.pad(accepted, ((0, 0), (1, 0), (0, 0)))
     above = jnp.pad(accepted, ((0, 0), (0, 1), (0, 0)))
@@ -86,13 +96,7 @@ def _exchange(cells, accepted):
     def carry(field):
         return jnp.take_along_axis(field, source, axis=1)
 
-    return cells.replace(
-        material=carry(cells.material),
-        temp=carry(cells.temp),
-        charge=carry(cells.charge),
-        burn=carry(cells.burn),
-        age=carry(cells.age),
-    ), below | above
+    return _transport(cells, carry), below | above
 
 
 def column_flow_pass(cells: Cells, chem: Chemistry, flow: ColumnFlow) -> tuple[Cells, ColumnFlow]:
@@ -110,3 +114,141 @@ def column_flow_pass(cells: Cells, chem: Chemistry, flow: ColumnFlow) -> tuple[C
     reset = changed[:, :-1] | changed[:, 1:]
     pressure = _pressure(_density(result, chem), chem.cell_size_m)
     return result, ColumnFlow(pressure, jnp.where(reset, 0.0, velocity), jnp.where(reset, 0.0, pending))
+
+
+@flax.struct.dataclass
+class PipeFlow:
+    """Signed motion on the positive X, Y and Z faces of each cell in a filled pipe."""
+
+    velocity_m_s: jax.Array
+    displacement: jax.Array
+
+
+def initial_pipe_flow(cells: Cells) -> PipeFlow:
+    """Start at rest. Reinitialize after changing the pipe geometry or contents."""
+    rest = jnp.zeros((3, *cells.material.shape), jnp.float32)
+    return PipeFlow(rest, rest)
+
+
+def _neighbors(shape):
+    """Use a self edge at the boundary so a search cannot cross the shell."""
+    grid_size = shape[0] * shape[1] * shape[2]
+    grid = jnp.arange(grid_size).reshape(shape)
+    adjacent = []
+    for axis in range(3):
+        for offset in (-1, 1):
+            index = jnp.arange(shape[axis]) + offset
+            adjacent.append(jnp.take(grid, index, axis=axis, mode="clip"))
+    return jnp.stack(adjacent).reshape(6, grid_size)
+
+
+def _parents(neighbors, allowed, root):
+    """Expand one face at a time and retain a shortest path back to the root."""
+    ids = jnp.arange(allowed.size)
+    parents = jnp.where(ids == root, ids, -1)
+
+    def expand(state):
+        previous, _ = state
+        reached = previous[neighbors] >= 0
+        first = jnp.argmax(reached, axis=0)
+        new = allowed & (previous < 0) & jnp.any(reached, axis=0)
+        return jnp.where(new, neighbors[first, ids], previous), jnp.any(new)
+
+    return jax.lax.while_loop(lambda state: state[1], expand, (parents, True))[0]
+
+
+def _cycle_sources(ids, parents, end, gas_parents, outlet, start):
+    """Build the snapshot gather indices for both limbs of the closed loop."""
+
+    def liquid(pair):
+        sources, cell = pair
+        return sources.at[cell].set(parents[cell]), parents[cell]
+
+    def gas(pair):
+        sources, cell = pair
+        return sources.at[gas_parents[cell]].set(cell), gas_parents[cell]
+
+    sources, _ = jax.lax.while_loop(lambda p: p[1] != start, liquid, (ids, end))
+    sources, top = jax.lax.while_loop(lambda p: gas_parents[p[1]] != p[1], gas, (sources, outlet))
+    return sources.at[outlet].set(end).at[start].set(top)
+
+
+def _pipe_sources(material, gas, surface, height, neighbors):
+    """Find one pair of open surfaces connected through both liquid and gas."""
+    ids = jnp.arange(material.size)
+    above = neighbors[3]
+
+    def search(state):
+        remaining, _, _ = state
+        start = jnp.argmax(jnp.where(remaining, height, -1))
+        parents = _parents(neighbors, material == material[start], start)
+        gas_parents = _parents(neighbors, gas, above[start])
+        connected = surface & (parents >= 0) & (gas_parents[above] >= 0)
+        # Filling the next cell must lower gravitational potential, even after rounding to whole cells.
+        eligible = connected & (height + 1 < height[start])
+        end = jnp.argmin(jnp.where(eligible, height, material.size))
+        found = jnp.any(eligible)
+        end = jnp.where(found, end, start)  # vmap can evaluate both branches of the path search.
+        sources = jax.lax.cond(
+            found, lambda: _cycle_sources(ids, parents, end, gas_parents, above[end], start), lambda: ids
+        )
+        return remaining & ~connected, sources, found
+
+    def more(state):
+        remaining, _, found = state
+        highest = jnp.max(jnp.where(remaining, height, -1))
+        lowest = jnp.min(jnp.where(remaining, height, material.size))
+        return (highest > lowest + 1) & ~found
+
+    return jax.lax.while_loop(more, search, (surface, ids, False))[1]
+
+
+def _pipe_motion(cells, chem, flow, sources, height, neighbors):
+    """Solve one common speed by summing the momentum equations around the loop.
+
+    Pressure differences telescope on a closed path. Each parcel contributes
+    its weight along its outgoing edge, inertia and one-cell viscous drag.
+    """
+    shape = cells.material.shape
+    ids = jnp.arange(sources.size)
+    positive = neighbors[1::2]
+    forward = (sources[positive] == ids) & (positive != ids)
+    backward = (sources == positive) & (positive != ids)
+    direction = (forward.astype(jnp.float32) - backward).reshape(3, *shape)
+    active = sources != ids
+    rho = _density(cells, chem).ravel()[sources]
+    load = jnp.sum(rho * (height[sources] - height)) * _GRAVITY_M_S2 * chem.cell_size_m
+    inertia = jnp.sum(jnp.where(active, rho, 0.0))
+    drag = jnp.sum(jnp.where(active, chem.viscosity[cells.material].ravel(), 0.0)) / chem.cell_size_m**2
+    count = jnp.maximum(1, jnp.sum(active))
+    previous = jnp.sum(flow.velocity_m_s * direction) / count
+    pending = jnp.sum(flow.displacement * direction) / count
+    dt = chem.tick_s
+    speed = (previous * inertia + dt * load / chem.cell_size_m) / jnp.where(inertia > 0, inertia + dt * drag, 1.0)
+    speed = jnp.where(speed > _REST_M_S, speed, 0.0)
+    distance = jnp.where(speed > 0, pending + jnp.minimum(speed * dt / chem.cell_size_m, 1.0), 0.0)
+    return direction, speed, distance
+
+
+def pipe_flow_pass(cells: Cells, chem: Chemistry, flow: PipeFlow) -> tuple[Cells, PipeFlow]:
+    """Advance one closed path between open surfaces of the same liquid.
+
+    This reference isolates filled channels with a gas return path. It assumes
+    a stationary pipe and resets face history after each transfer.
+    """
+    shape = cells.material.shape
+    neighbors = _neighbors(shape)
+    height = jnp.indices(shape)[1].ravel()
+    material = cells.material.ravel()
+    state = chem.state[material]
+    gas = state == GAS
+    surface = (state == LIQUID) & gas[neighbors[3]]
+    sources = _pipe_sources(material, gas, surface, height, neighbors)
+    direction, speed, distance = _pipe_motion(cells, chem, flow, sources, height, neighbors)
+    ready = distance >= 1.0
+
+    def carry(field):
+        return jnp.where(ready, field.ravel()[sources].reshape(shape), field)
+
+    remaining = jnp.where(ready, 0.0, direction)
+    return _transport(cells, carry), PipeFlow(remaining * speed, remaining * distance)
