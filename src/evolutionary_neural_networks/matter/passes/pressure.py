@@ -53,11 +53,15 @@ def project_velocity(
     diagonal = total * chem.tick_s
     weight = (2.0 / 3.0) / jnp.where(diagonal > 0, diagonal, jnp.inf)
 
-    def relax(_, current):
+    def relax(_, state):
+        current, rounding = state
         velocity = _correct(predicted, response, current)
         imbalance = jnp.sum(_incoming(velocity) - velocity, axis=0)
         # Under-relax Jacobi to damp the alternating error on a bipartite grid.
-        return current + weight * imbalance
+        # Carry rounding error so late corrections can accumulate at high hydrostatic pressures.
+        increment = weight * imbalance - rounding
+        updated = current + increment
+        return updated, (updated - current) - increment
 
-    pressure = jax.lax.fori_loop(0, iterations, relax, pressure)
+    pressure, _ = jax.lax.fori_loop(0, iterations, relax, (pressure, jnp.zeros_like(pressure)))
     return _correct(predicted, response, pressure), pressure

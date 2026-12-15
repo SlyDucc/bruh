@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from _cells_move_helpers import _cells_with_fields
 
+from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.passes.pressure import project_velocity
 
 pytestmark = pytest.mark.xdist_group("passes")
@@ -84,3 +85,50 @@ def test_zero_duration_preserves_open_face_history(chem):
     velocity, updated = project_velocity(cells, model, open_face.at[0, 2, 1, 1].set(1), pressure, 8)
     np.testing.assert_array_equal(velocity, open_face)
     np.testing.assert_array_equal(updated, pressure)
+
+
+@pytest.mark.parametrize("spacing", [0.125, 0.25])
+def test_coupled_mixed_column_settles_and_ignores_names(chem, spacing):
+    layout = {(2, y, 2): "water" if y <= 3 else "air" for y in range(1, 7)}
+    cells, rest, zero = _filled(chem, layout)
+    model = chem.replace(cell_size_m=jnp.float32(spacing))
+
+    def run(catalog):
+        def tick(history, _):
+            velocity, pressure = history
+            predicted = velocity.at[1].add(-9.81 * catalog.tick_s)
+            updated = project_velocity(cells, catalog, predicted, pressure, 8)
+            return updated, updated
+
+        return jax.lax.scan(tick, (rest, zero), None, length=128)[1]
+
+    velocities, pressures = run(model)
+    renamed = model.replace(names=tuple(map(str, range(len(model.names)))))
+    other_velocity, other_pressure = run(renamed)
+    np.testing.assert_array_equal(velocities, other_velocity)
+    np.testing.assert_array_equal(pressures, other_pressure)
+    assert np.max(np.abs(velocities[0])) > 1e-3
+    np.testing.assert_allclose(velocities[-64:], 0, atol=1e-5)
+    vertical = np.asarray(velocities[-64:, 1, 2, :, 2])
+    net_m3_s = np.diff(vertical, axis=1) * spacing**2
+    np.testing.assert_allclose(net_m3_s, 0, atol=1e-5 * spacing**2)
+    density = np.array([1000, 1000, 500.6, 1.2, 1.2])
+    drop = -np.diff(pressures[-1, 2, 1:7, 2])
+    np.testing.assert_allclose(drop, density * 9.81 * spacing, atol=0.001)
+
+
+@pytest.mark.parametrize("spacing", [0.125, 0.25])
+def test_eight_meter_mixed_column_reaches_rest(chem, spacing):
+    length = int(8 / spacing)
+    model = chem.replace(cell_size_m=jnp.float32(spacing))
+    cells = initial_cells(Config(4, length + 2, 4, cell_size_m=spacing), model)
+    material = cells.material.at[1:-1, 1:-1, 1:-1].set(model.names.index("rock"))
+    material = material.at[1, 1 : length // 2 + 1, 1].set(model.names.index("water"))
+    material = material.at[1, length // 2 + 1 : -1, 1].set(model.names.index("air"))
+    cells = cells.replace(material=material, temp=jnp.full_like(cells.temp, 20))
+    gravity = jnp.zeros((3, *material.shape)).at[1].set(-9.81 * model.tick_s)
+    solve = jax.jit(lambda c, v, p, n: project_velocity(c, model, v, p, n))
+    velocity, _ = solve(cells, gravity, jnp.zeros(material.shape), jnp.int32(16384))
+    np.testing.assert_allclose(velocity, 0, atol=1e-5)
+    net_m3_s = np.diff(velocity[1, 1, :, 1]) * spacing**2
+    np.testing.assert_allclose(net_m3_s, 0, atol=1e-5 * spacing**2)
