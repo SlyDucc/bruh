@@ -222,6 +222,13 @@ No channel names a food, poison, or danger signal.
 
 Evolution discovers any meaning a channel gains.
 
+[ADR 0006](../adr/0006-evolved-artificial-hormones.md) requires two controls for a run with hormones.
+Compare a run with hormones against a run with `GROW_HORMONES=0` on the same seeds.
+Also evaluate the same evolved genome with `hormones_off` from `brains.growing`.
+This helper sets all hormone emission and receptor weights to zero.
+It leaves the other learning mechanisms available.
+The general `learning_off` control cannot isolate the effect of hormones.
+
 When lifetime growth is on, RigL tracks a causal score per candidate synapse.
 A score over the threshold turns a synapse on at weight zero.
 A synapse that stays weak for enough steps becomes inactive.
