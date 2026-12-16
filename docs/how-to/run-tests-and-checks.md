@@ -146,10 +146,13 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/web
    .venv/bin/python scripts/check_code_size.py --require-empty
    ```
 
-The size checker enforces the limits in [ADR 0014](../adr/0014-one-job-module-and-function-limits.md).
-Files stay at 400 lines or fewer.
-Functions stay at 60 lines or fewer.
+The size checker enforces the complexity and header rules in [ADR 0014](../adr/0014-one-job-module-and-function-limits.md).
 Complexity stays at 12 or less.
+Each file opens with a one-sentence module header.
+
+The line counts are review targets, not hard caps ([ADR 0023](../adr/0023-size-limit-exceptions.md)).
+The targets are 400 lines for each file and 60 lines for each function.
+The checker prints a `review (ADR 0023)` line for each file or function over a target, and these lines do not fail the check.
 
 ## Run the repository checks
 
@@ -164,8 +167,9 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/repo/
 
 - **A slow test skips:** Pass `--runslow` to run the test.
 - **Vale reports a warning:** Review the warning. Only errors fail the documentation check.
-- **The size checker flags a file:** Check whether the file or function does more than one job. Split it when the split improves readability.
-  If the limit leads to a split that makes the code harder to read, report the conflict for rule review under [ADR 0021](../adr/0021-rules-with-sources-and-reasons.md).
-  The current limits remain in force until the project accepts a rule change.
+- **The size checker prints a `review (ADR 0023)` line:** Check whether the file or function does more than one job. Split it when the split gives two units with real concept names.
+  If not, keep it whole and give the reason in the pull request ([ADR 0023](../adr/0023-size-limit-exceptions.md)).
+- **The size checker fails on complexity:** Split the function. The complexity limit of 12 is a hard rule.
+  If the split makes the code harder to read, report the conflict for rule review under [ADR 0021](../adr/0021-rules-with-sources-and-reasons.md).
 - **The `-n` flag stays unknown:** Install the dev extras to get `pytest-xdist`.
   A plain run with no `-n` flag needs no extra package.

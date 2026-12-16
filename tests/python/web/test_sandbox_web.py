@@ -35,18 +35,18 @@ FRONTEND_FILES = [
     "matter/view3d/geom.js",
     "matter/view3d/view3d.js",
 ]
-# New slice-4 files and their strict line caps.
-SANDBOX_FILES = {
-    "matter/view3d/color.js": 100,
-    "matter/view3d/markers.js": 100,
-    "matter/view3d/math.js": 80,
-    "matter/sandbox/edits.js": 100,
-    "matter/sandbox/geom3d.js": 280,
-    "matter/sandbox/input3d.js": 280,
-    "matter/sandbox/ui.js": 380,
-    "matter/sandbox/inspect.js": 250,
-    "matter/sandbox/sandbox.css": 200,
-}
+# New slice-4 files.
+SANDBOX_FILES = (
+    "matter/view3d/color.js",
+    "matter/view3d/markers.js",
+    "matter/view3d/math.js",
+    "matter/sandbox/edits.js",
+    "matter/sandbox/geom3d.js",
+    "matter/sandbox/input3d.js",
+    "matter/sandbox/ui.js",
+    "matter/sandbox/inspect.js",
+    "matter/sandbox/sandbox.css",
+)
 SANDBOX_JS = [name for name in SANDBOX_FILES if name.endswith(".js")]
 FORBIDDEN_TOKENS = ("innerHTML", "outerHTML", "eval(", "http://", "https://")
 

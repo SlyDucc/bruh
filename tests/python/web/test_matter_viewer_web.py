@@ -41,7 +41,7 @@ def _read(name: str) -> str:
 
 
 def test_frontend_files_exist() -> None:
-    """Frontend files exist; line caps are checked by scripts/check_code_size.py."""
+    """Frontend files exist."""
     for name in FRONTEND_FILES:
         assert (WEB / name).is_file(), name
 

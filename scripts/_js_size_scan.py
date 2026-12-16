@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-MAX_FUNC_LINES = 60
+TARGET_FUNC_LINES = 60
 _EXCLUDE_WORDS = "await case catch class const delete do else export finally for function if import in instanceof "
 _EXCLUDE_WORDS += "let new of return super switch throw try typeof var void while with yield"
 _METHOD_EXCLUDE = frozenset(_EXCLUDE_WORDS.split())
@@ -340,7 +340,7 @@ def scan_js_text(text: str) -> list[JsFunction]:
         if end_idx is None:
             continue
         fn = JsFunction(cand.name, tokens[cand.start_idx].line, tokens[end_idx].line)
-        if cand.anonymous and fn.span <= MAX_FUNC_LINES:
+        if cand.anonymous and fn.span <= TARGET_FUNC_LINES:
             continue
         results.append(fn)
     results.sort(key=lambda fn: (fn.start_line, fn.end_line, fn.name))

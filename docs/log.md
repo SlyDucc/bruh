@@ -350,3 +350,4 @@ Entries before 2026-12-15 record changes one at a time.
 
 - Added an ADR map, the `matter/` layer table, and workflow advice to `AGENTS.md`.
 - Proposed [ADR 0023](adr/0023-size-limit-exceptions.md): guidelines that tell when a file or function can pass the size limits of [ADR 0014](adr/0014-one-job-module-and-function-limits.md).
+- Accepted [ADR 0023](adr/0023-size-limit-exceptions.md) with a new decision: the line counts `400` and `60` are review targets, not hard caps. `scripts/check_code_size.py` now prints a `review (ADR 0023)` line for each file or function over a target and does not fail on it. Complexity `12` and the module header stay hard checks. Removed the line caps for each file from the web tests.

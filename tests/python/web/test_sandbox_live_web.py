@@ -1,4 +1,4 @@
-"""Static markup, line-cap, and safety-token contract checks for the live sandbox playbar."""
+"""Static markup and safety-token contract checks for the live sandbox playbar."""
 
 import re
 from pathlib import Path
@@ -9,31 +9,6 @@ from evolutionary_neural_networks.matter.chemistry import compile_catalog
 REPO = Path(__file__).resolve().parents[3]
 WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
 PACKAGE = Path(evolutionary_neural_networks.__file__).parent
-
-# Strict (< cap) line caps: existing frontend/sandbox caps plus the
-# caps for matter_viewer.html, playbar.js, and sandbox/live.js.
-LINE_CAPS = {
-    "matter_viewer.html": 150,
-    "matter/viewer.css": 360,
-    "matter/sandbox/sandbox.css": 200,
-    "matter/decode.js": 400,
-    "matter/canvas.js": 400,
-    "matter/main.js": 400,
-    "matter/view3d/geom.js": 400,
-    "matter/view3d/view3d.js": 375,
-    "matter/view3d/color.js": 100,
-    "matter/view3d/markers.js": 100,
-    "matter/view3d/math.js": 80,
-    "matter/sandbox/edits.js": 100,
-    "matter/sandbox/geom3d.js": 280,
-    "matter/sandbox/input3d.js": 280,
-    "matter/sandbox/ui.js": 380,
-    "matter/sandbox/inspect.js": 250,
-    "matter/playbar.js": 220,
-    "matter/playbar_controller.js": 220,
-    "matter/sandbox/live.js": 200,
-    "matter/sandbox/live_preview.js": 200,
-}
 
 # 120-column scope mirrors test_sandbox_web.py: the sandbox files and the
 # touched HTML/CSS, plus the new modules. main.js/geom3d.js/view3d.js carry
@@ -105,14 +80,6 @@ def _assert_playbar_hit_targets() -> None:
     assert any(re.search(r"min-height:\s*40px", b) for b in rules), rules
 
 
-def _assert_line_caps() -> None:
-    """Every capped web file stays under its strict (< cap) line cap."""
-    for name, cap in LINE_CAPS.items():
-        path = WEB / name
-        assert path.is_file(), name
-        assert len(path.read_text().splitlines()) < cap, name
-
-
 def _assert_column_limit() -> None:
     """120-column limit on the touched files (see COLUMN_FILES note)."""
     for name in COLUMN_FILES:
@@ -171,7 +138,6 @@ def test_playbar_markup_and_bottom_position_in_panel3d() -> None:
     html = _read("matter_viewer.html")
     _assert_playbar_markup(html)
     _assert_playbar_hit_targets()
-    _assert_line_caps()
     _assert_column_limit()
     _assert_forbidden_tokens(html)
     _assert_no_hex_colors()

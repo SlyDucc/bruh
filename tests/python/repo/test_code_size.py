@@ -1,4 +1,4 @@
-"""Contract tests for the one-job code-size checker and its allowlist rules."""
+"""Contract tests for the code-size checker: hard header and complexity rules, and line-count review notes."""
 
 import importlib.util
 import json
@@ -43,8 +43,6 @@ def _synthetic_live():
 
 def _matching_allowlist():
     return {
-        "files": {"big.py": 500},
-        "functions": {"big.py::work": 70},
         "c901": {"big.py::branchy": 18},
         "missing_headers": ["nohead.py"],
     }
@@ -59,7 +57,7 @@ def test_py_limits_count_nested_functions_inside_parent():
     spans = _py_spans("\n".join(lines) + "\n")
     assert spans["outer.inner"] == 66
     assert spans["outer"] == spans["outer.inner"] + 2
-    assert spans["outer"] > CHECK.MAX_FUNC_LINES
+    assert spans["outer"] > CHECK.TARGET_FUNC_LINES
     assert spans["Box.method.helper"] == 2
     assert spans["Box.method"] == 4
     dup = "def outer():\n    def inner():\n        return 1\n    def inner():\n        return 2\n"
@@ -133,40 +131,55 @@ def test_c901_violation_rejected_even_inside_allowlisted_file(tmp_path):
     assert any("branchy.py::branchy" in p and "not allowlisted" in p for p in rejected)
 
 
-def test_allowlist_rejects_new_entries_raised_caps_and_stale_entries():
+def test_line_counts_over_target_are_review_notes_and_never_fail(tmp_path, capsys):
+    live = _synthetic_live()
+    live.details = [
+        CHECK.Detail("big.py", 1, "file has 500 lines (target 400)", "files", "big.py"),
+        CHECK.Detail("big.py", 7, "function work has 70 lines (target 60)", "functions", "big.py::work"),
+        CHECK.Detail("big.py", 90, "complexity 18 in branchy", "c901", "big.py::branchy"),
+    ]
+    assert CHECK.validate_allowlist(live, _matching_allowlist()) == []
+    notes = CHECK.review_notes(live)
+    assert notes == [
+        "review (ADR 0023): big.py:1: file has 500 lines (target 400)",
+        "review (ADR 0023): big.py:7: function work has 70 lines (target 60)",
+    ]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "src").mkdir()
+    body = '"""Synthetic module with one long linear function."""\n\n\ndef work():\n' + "    step = 1\n" * 450
+    (tmp_path / "src" / "big.py").write_text(body)
+    assert CHECK.main(["--root", str(tmp_path), "--include-untracked", "--require-empty"]) == 0
+    out = capsys.readouterr().out
+    assert "review (ADR 0023): src/big.py:1: file has 454 lines (target 400)" in out
+    assert "function work has 451 lines (target 60)" in out
+    assert "code size check passed" in out
+
+
+def test_allowlist_rejects_line_count_entries_new_complexity_and_stale_entries():
     live = _synthetic_live()
     allow = _matching_allowlist()
     assert CHECK.validate_allowlist(live, allow) == []
-    grown = CHECK.LiveScan(
-        files=dict(live.files),
-        functions={**live.functions, "big.py::new_work": 61},
-        c901=dict(live.c901),
-        missing_headers=list(live.missing_headers),
-    )
-    problems = CHECK.validate_allowlist(grown, allow)
-    assert any("big.py::new_work" in p and "not allowlisted" in p for p in problems)
-    low_cap = _matching_allowlist()
-    low_cap["functions"]["big.py::work"] = 65
-    low_cap["files"]["big.py"] = 499
-    problems = CHECK.validate_allowlist(live, low_cap)
-    assert any("exceeds allowlist cap 65" in p for p in problems)
-    assert any("exceeds allowlist cap 499" in p for p in problems)
+    for section, key in (("files", "big.py"), ("functions", "big.py::work")):
+        problems = CHECK.validate_allowlist(live, {**allow, section: {key: 999}})
+        assert any(f"{section} allowlist entry has no effect" in p and key in p for p in problems)
+    low_cap = {**allow, "c901": {"big.py::branchy": 15}}
+    assert any("exceeds allowlist cap 15" in p for p in CHECK.validate_allowlist(live, low_cap))
     stale = _matching_allowlist()
-    stale["files"]["gone.py"] = 10
     stale["c901"]["big.py::gone_branchy"] = 15
     stale["missing_headers"] = ["nohead.py", "gone.py"]
     problems = CHECK.validate_allowlist(live, stale)
-    assert any("stale files allowlist entry: gone.py" in p for p in problems)
     assert any("stale c901 allowlist entry: big.py::gone_branchy" in p for p in problems)
     assert any("stale missing_headers entry: gone.py" in p for p in problems)
     empty_problems = CHECK.validate_allowlist(live, allow, require_empty=True)
     assert any("must be empty" in p for p in empty_problems)
+    assert CHECK.allowlist_from_live(live)["files"] == {}
+    assert CHECK.allowlist_from_live(live)["functions"] == {}
 
 
 def test_check_base_shrink_only_allows_equal_and_smaller_allowlists():
     base = _matching_allowlist()
     assert CHECK.check_shrink_only(base, base) == []
-    smaller = {"files": {"big.py": 450}, "functions": {}, "c901": {}, "missing_headers": []}
+    smaller = {"c901": {"big.py::branchy": 14}, "missing_headers": []}
     assert CHECK.check_shrink_only(smaller, base) == []
     assert CHECK.check_shrink_only({}, base) == []
 
@@ -174,9 +187,7 @@ def test_check_base_shrink_only_allows_equal_and_smaller_allowlists():
 def test_check_base_shrink_only_rejects_new_entries_and_raised_caps():
     base = _matching_allowlist()
     cases = [
-        ({**base, "files": {"big.py": 500, "new.py": 401}}, "new files allowlist entry: new.py"),
-        ({**base, "files": {"big.py": 501}}, "raised cap files big.py: 500 -> 501"),
-        ({**base, "functions": {"big.py::work": 70, "big.py::new_work": 61}}, "new functions"),
+        ({**base, "c901": {"big.py::branchy": 18, "big.py::new_branchy": 13}}, "new c901 allowlist entry"),
         ({**base, "c901": {"big.py::branchy": 19}}, "raised cap c901 big.py::branchy: 18 -> 19"),
         ({**base, "missing_headers": ["nohead.py", "new.py"]}, "new missing_headers"),
     ]
@@ -239,7 +250,7 @@ def _gate_shrink_problems(current, base):
 
 def test_live_gate_shrink_rejects_raised_cap():
     base = _matching_allowlist()
-    raised = {**base, "files": {"big.py": 501}}
+    raised = {**base, "c901": {"big.py::branchy": 19}}
     problems = _gate_shrink_problems(raised, base)
     assert any("raised cap" in problem for problem in problems)
     assert _gate_shrink_problems(base, base) == []
@@ -255,7 +266,8 @@ def test_repo_code_size_and_complexity_gate():
     `test_js_limits_count_nested_closures_and_ignore_braces_in_strings_and_comments`,
     `test_missing_module_header_rejected_for_py_and_js`,
     `test_c901_violation_rejected_even_inside_allowlisted_file`,
-    `test_allowlist_rejects_new_entries_raised_caps_and_stale_entries`,
+    `test_line_counts_over_target_are_review_notes_and_never_fail`,
+    `test_allowlist_rejects_line_count_entries_new_complexity_and_stale_entries`,
     `test_check_base_shrink_only_allows_equal_and_smaller_allowlists`,
     `test_check_base_shrink_only_rejects_new_entries_and_raised_caps`,
     `test_pyproject_c901_per_file_ignores_match_allowlist_exactly`, and

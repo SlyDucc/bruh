@@ -1,4 +1,4 @@
-"""Check tracked Python and JavaScript files against the one-job size limits."""
+"""Check module headers and complexity, and report files and functions over the line targets."""
 
 from __future__ import annotations
 
@@ -15,8 +15,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-MAX_FILE_LINES = 400
-MAX_FUNC_LINES = 60
+# Line targets are review signals, not caps (ADR 0023). The check reports them and does not fail on them.
+TARGET_FILE_LINES = 400
+TARGET_FUNC_LINES = 60
+SOFT_SECTIONS = ("files", "functions")
 MAX_COMPLEXITY = 12
 LIMITS = {"max_file_lines": 400, "max_func_lines": 60, "max_complexity": 12}
 ROOTS = ("src", "tests", "scripts", "experiments")
@@ -137,7 +139,7 @@ def collect_files(root=".", include_untracked=False):
 def _record_func(live, rel, fn):
     key = f"{rel}::{fn.name}"
     live.functions[key] = max(live.functions.get(key, 0), fn.span)
-    msg = f"function {fn.name} has {fn.span} lines"
+    msg = f"function {fn.name} has {fn.span} lines (target {TARGET_FUNC_LINES})"
     live.details.append(Detail(rel, fn.start_line, msg, "functions", key))
 
 
@@ -151,7 +153,7 @@ def _scan_py_into(live, rel, text):
         live.missing_headers.append(rel)
         live.details.append(Detail(rel, 1, "missing or invalid module-purpose header", "missing_headers", rel))
     for fn in _functions_from_tree(tree):
-        if fn.span > MAX_FUNC_LINES:
+        if fn.span > TARGET_FUNC_LINES:
             _record_func(live, rel, fn)
 
 
@@ -166,7 +168,7 @@ def _scan_js_into(live, rel, text):
         seen[fn.name] += 1
         suffix = f"#{seen[fn.name]}" if totals[fn.name] > 1 and seen[fn.name] > 1 else ""
         named = _js_scan.JsFunction(f"{fn.name}{suffix}", fn.start_line, fn.end_line)
-        if named.span > MAX_FUNC_LINES:
+        if named.span > TARGET_FUNC_LINES:
             _record_func(live, rel, named)
 
 
@@ -219,9 +221,9 @@ def compute_live(root=".", include_untracked=False):
     for rel in files:
         text = (root_path / rel).read_text(encoding="utf-8", errors="replace")
         count = len(text.splitlines())
-        if count > MAX_FILE_LINES:
+        if count > TARGET_FILE_LINES:
             live.files[rel] = count
-            msg = f"file has {count} lines (max {MAX_FILE_LINES})"
+            msg = f"file has {count} lines (target {TARGET_FILE_LINES})"
             live.details.append(Detail(rel, 1, msg, "files", rel))
         if rel.endswith(".py"):
             _scan_py_into(live, rel, text)
@@ -257,8 +259,7 @@ def load_allowlist(path):
 
 def allowlist_from_live(live):
     out = _empty_allowlist()
-    for section in ("files", "functions", "c901"):
-        out[section] = dict(sorted(getattr(live, section).items()))
+    out["c901"] = dict(sorted(live.c901.items()))
     out["missing_headers"] = sorted(live.missing_headers)
     return out
 
@@ -286,19 +287,26 @@ def _validate_numeric(live, section, allowed):
 
 def _validate_problems(live, allowlist, require_empty=False):
     allow = _normalize_allowlist(allowlist)
-    problems = []
-    for section in ("files", "functions", "c901"):
-        problems.extend(_validate_numeric(live, section, allow[section]))
+    problems = _validate_numeric(live, "c901", allow["c901"])
+    for section in SOFT_SECTIONS:
+        for key in sorted(allow[section]):
+            msg = f"{section} allowlist entry has no effect, remove it (ADR 0023): {key}"
+            problems.append(Detail(ALLOWLIST_REL, 1, msg))
     headers = allow["missing_headers"]
     problems += [Detail(p, 1, f"missing header not allowlisted: {p}") for p in live.missing_headers if p not in headers]
     problems += [Detail(p, 1, f"stale missing_headers entry: {p}") for p in headers if p not in live.missing_headers]
     if require_empty:
-        for section in ("files", "functions", "c901"):
-            for key in sorted(allow[section]):
-                problems.append(Detail(ALLOWLIST_REL, 1, f"allowlist must be empty but {section} has: {key}"))
+        for key in sorted(allow["c901"]):
+            problems.append(Detail(ALLOWLIST_REL, 1, f"allowlist must be empty but c901 has: {key}"))
         for rel in allow["missing_headers"]:
             problems.append(Detail(ALLOWLIST_REL, 1, f"allowlist must be empty but missing_headers has: {rel}"))
     return problems
+
+
+def review_notes(live):
+    """Return one line for each file or function over its line target. These lines never fail the check."""
+    notes = [d for d in live.details if d.kind in SOFT_SECTIONS]
+    return [f"review (ADR 0023): {text}" for text in _sorted_strs(notes)]
 
 
 def validate_allowlist(live, allowlist, require_empty=False):
@@ -319,12 +327,11 @@ def pyproject_c901_files(root="."):
 def _shrink_problems(current, base):
     cur, old = _normalize_allowlist(current), _normalize_allowlist(base)
     problems = []
-    for section in ("files", "functions", "c901"):
-        for key, cap in sorted(cur[section].items()):
-            if key not in old[section]:
-                problems.append(Detail(ALLOWLIST_REL, 1, f"new {section} allowlist entry: {key}"))
-            elif cap > old[section][key]:
-                problems.append(Detail(ALLOWLIST_REL, 1, f"raised cap {section} {key}: {old[section][key]} -> {cap}"))
+    for key, cap in sorted(cur["c901"].items()):
+        if key not in old["c901"]:
+            problems.append(Detail(ALLOWLIST_REL, 1, f"new c901 allowlist entry: {key}"))
+        elif cap > old["c901"][key]:
+            problems.append(Detail(ALLOWLIST_REL, 1, f"raised cap c901 {key}: {old['c901'][key]} -> {cap}"))
     for rel in cur["missing_headers"]:
         if rel not in old["missing_headers"]:
             problems.append(Detail(ALLOWLIST_REL, 1, f"new missing_headers allowlist entry: {rel}"))
@@ -374,6 +381,8 @@ def main(argv=None) -> int:
             except json.JSONDecodeError:
                 base = _empty_allowlist()
             problems.extend(_shrink_problems(allowlist, base))
+    for note in review_notes(live):
+        print(note)
     if problems:
         for problem in _sorted_strs(problems):
             print(problem)

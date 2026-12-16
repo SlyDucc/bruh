@@ -35,7 +35,7 @@ A `proposed` ADR is not a rule yet. Read it when your change touches its subject
 
 | Area | Active ADRs | Proposed ADRs |
 | :--- | :--- | :--- |
-| Repo rules, style, and size limits | `0001`, `0002`, `0009`, `0014`, `0016`, `0021` | `0023` (size-limit exceptions) |
+| Repo rules, style, and size targets | `0001`, `0002`, `0009`, `0014`, `0016`, `0021`, `0023` (line counts are targets) | — |
 | Material world (`matter/`) | `0012` (world and layers), `0018` (domain boundaries) | `0019` (work scheduling), `0020` (fluid flow), `0022` (survival costs) |
 | Brains (`brains/`) | `0003`, `0006`, `0018`. Also `0004` (rejected as the default, code still present) for predictive coding | — |
 | Evolution stages (`scenarios/`, `experiments/evolve/`) | `0011`, `0013`, `0017` | `0022` (survival costs) |
@@ -68,14 +68,15 @@ The test `tests/python/matter/test_import_layers.py` checks this order. When thi
 
 - 120-column limit in all languages (`docs/adr/0002-source-layout-and-code-style.md`).
 - Match the surrounding code. Keep changes small and focused.
-- One job for each file and each function: at most 400 lines per file, 60 lines per function, and McCabe complexity 12. Each file opens with a one-sentence module header (`docs/adr/0014-one-job-module-and-function-limits.md`). The script `scripts/check_code_size.py` checks these limits. Run it with `--require-empty`; the allowlist stays empty.
+- One job for each file and each function, and McCabe complexity at most 12. Each file opens with a one-sentence module header (`docs/adr/0014-one-job-module-and-function-limits.md`). The script `scripts/check_code_size.py` checks the complexity and the header. Run it with `--require-empty`; the allowlist stays empty.
+- Keep files and functions lean. The targets are 400 lines per file and 60 lines per function. They are not hard caps (`docs/adr/0023-size-limit-exceptions.md`). The script prints a `review (ADR 0023)` line for each file or function over a target. Give the reason in the pull request, and do not split code only to satisfy a line count.
 
 ## Agent workflow hygiene
 
 This section is advice, not a hard rule (ADR 0021).
 
-- Before you edit a file, run `wc -l <file>` to check the headroom to the 400-line limit.
-  Plan any split before you start, not after you finish the change.
+- Before you edit a file, run `wc -l <file>` to compare it with the 400-line target.
+  When a file has two jobs, plan the split before you start, not after you finish the change.
 - During iteration, run only the test file for your change (`JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/matter/<path>`) and `tests/python/repo/` with the same command.
   Run the full suite one time before you open the pull request (the Python section gives the command).
 - When a change updates prose docs, run `vale` in a separate short pass, so that lint retries do not repeat the full code context.
