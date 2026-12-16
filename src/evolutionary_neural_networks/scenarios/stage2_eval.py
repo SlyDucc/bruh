@@ -13,10 +13,17 @@ from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
+from evolutionary_neural_networks.scenarios.stage_common import (
+    build_batched_states,
+    eval_keys,
+    grouped,
+    single_grouped,
+    train_keys,
+    train_world_seeds,
+    world_config,
+)
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
@@ -144,21 +151,16 @@ def setup(args: RunOptions, chem):
     chem_a, chem_b = stage2_chems(chem)
     init_genome, brain_cfg = load_init_genome(args.init_genome, matter_brain_config())
     brain = GrowingBrain(brain_cfg)
-    world_cfg = WorldConfig(
-        grid=Config(args.grid[0], args.grid[1], args.grid[2]),
-        max_agents=args.agents_per_world,
-        physics_ticks=args.physics_ticks,
-        fluid_flow=args.fluid_flow,
-    )
+    world_cfg = world_config(args)
     evaluator = Stage2Evaluator(chem_a, chem_b, world_cfg, args.steps)
     groups = args.pop // args.agents_per_world
     agents = args.agents_per_world
-    eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
+    keys = eval_keys(args.seed, args.eval_seeds)
     eval_schedules = []
     for i in range(args.eval_seeds):
         eval_seed = EVAL_SEED_BASE + i
         polarity, shift = draw_shift_schedule(eval_seed, args.steps, polarity=i % 2)
-        eval_schedules.append((eval_seed, eval_keys[i], polarity, shift))  # balanced polarity by index
+        eval_schedules.append((eval_seed, keys[i], polarity, shift))  # balanced polarity by index
     random_pre, random_post, baselines = _baselines(evaluator, agents, args.eval_seeds, eval_schedules)
     mutate = growing_mutator(brain_cfg)
     genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std)
@@ -182,12 +184,11 @@ def setup(args: RunOptions, chem):
 def train_step(ctx, gen: int, genomes):
     """Run one Stage 2 generation; return `(fitness, history row metrics)`."""
     args = ctx.args
-    train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
+    keys = train_keys(args.seed, gen, args.seeds)
     schedules = []
-    for s in range(args.seeds):
-        seed_val = (args.seed + gen * args.seeds + s) % TRAIN_SEED_MOD
+    for s, seed_val in enumerate(train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)):
         _pol, shift = draw_shift_schedule(seed_val, args.steps, polarity=s % 2)
-        schedules.append((seed_val, train_keys[s], s % 2, shift))
+        schedules.append((seed_val, keys[s], s % 2, shift))
     pre, post, alive = ctx.evaluator.episode_grouped(ctx.brain, grouped(genomes, ctx.groups, ctx.agents), schedules)
     pre_per = pre.mean(axis=0).reshape(-1)
     post_per = post.mean(axis=0).reshape(-1)

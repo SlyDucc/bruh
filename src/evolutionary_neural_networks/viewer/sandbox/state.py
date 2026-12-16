@@ -10,16 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter import render
-
-MAX_STEPS_PER_TICK = 64
-
-
-def _check_int(value, lo: int, hi: int, name: str) -> int:
-    """Validate that `value` is a non-boolean integer within `[lo, hi]`."""
-    if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
-        raise ValueError(f"{name} must be an integer from {lo} to {hi}")
-    return int(value)
-
+from evolutionary_neural_networks.viewer.limits import MAX_STEPS_PER_TICK, check_int
 
 _FALLBACK_PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
 _FALLBACK_PRESETS = (
@@ -243,7 +234,7 @@ class SandboxView:
         """Return the vision mask dict for one agent slot as strict JSON values."""
         from evolutionary_neural_networks.matter.sandbox import agent_vision_mask
 
-        slot = _check_int(slot, 0, self._state._capacity - 1, "slot")
+        slot = check_int(slot, 0, self._state._capacity - 1, "slot")
         with self._state._lock:
             cells, bodies = self._state._cells, self._state._bodies
         mask = agent_vision_mask(cells, bodies, self._state._chem, self._state._body_cfg, slot)

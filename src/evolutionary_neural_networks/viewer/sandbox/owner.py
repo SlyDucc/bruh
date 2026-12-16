@@ -16,17 +16,12 @@ from evolutionary_neural_networks.matter.cells import Cells, Config, FluidCells,
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.flow import enable_flow
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
-from evolutionary_neural_networks.viewer.sandbox.controls import (
-    MAX_PHYSICS_TICKS,
-    MAX_SEED,
-    SandboxControls,
-    _check_int,
-    _check_tps,
-)
+from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
+from evolutionary_neural_networks.viewer.sandbox.controls import MAX_PHYSICS_TICKS, SandboxControls
 from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher
 from evolutionary_neural_networks.viewer.sandbox.runner import SandboxRunner, _empty_bodies, _resize_bodies
 from evolutionary_neural_networks.viewer.sandbox.settings import DEFAULT_CAPACITY_FLOOR, SandboxSimConfig
-from evolutionary_neural_networks.viewer.sandbox.state import MAX_STEPS_PER_TICK, SandboxView, _pass_names
+from evolutionary_neural_networks.viewer.sandbox.state import SandboxView, _pass_names
 
 
 class SandboxState:
@@ -53,10 +48,10 @@ class SandboxState:
             self._loaded_genome, self._loaded_cfg, _meta = load_genome(config.genome_path)
         self._grid = Config(config.size_x, config.size_y, config.size_z)
         self._capacity = max(int(config.num_agents), DEFAULT_CAPACITY_FLOOR)
-        self._steps_per_tick = _check_int(config.steps_per_tick, 1, MAX_STEPS_PER_TICK, "steps_per_tick")
-        self._max_tps = _check_tps(config.max_tps)
-        self._seed = _check_int(config.seed, 0, MAX_SEED, "seed")
-        self._physics_ticks = _check_int(config.physics_ticks, 1, MAX_PHYSICS_TICKS, "physics_ticks")
+        self._steps_per_tick = check_int(config.steps_per_tick, 1, MAX_STEPS_PER_TICK, "steps_per_tick")
+        self._max_tps = check_tps(config.max_tps)
+        self._seed = check_int(config.seed, 0, MAX_SEED, "seed")
+        self._physics_ticks = check_int(config.physics_ticks, 1, MAX_PHYSICS_TICKS, "physics_ticks")
         self._device = "gpu" if jax.default_backend() in ("gpu", "cuda", "rocm") else "cpu"
 
         self._init_runtime_fields(history_len)
@@ -245,7 +240,7 @@ class SandboxState:
 
     def reset_state(self, seed: int | None = None) -> None:
         """Build a fresh world from `seed` (default: the current seed) and publish it synchronously."""
-        seed = _check_int(self._seed if seed is None else seed, 0, MAX_SEED, "seed")
+        seed = check_int(self._seed if seed is None else seed, 0, MAX_SEED, "seed")
         with self._edit_lock():
             captured = self._reset_locked(seed)
             self.publisher._publish_captured(captured)
@@ -290,13 +285,13 @@ class SandboxState:
     def _apply_set(self, cmd: dict) -> None:
         """Validate and store the `set` command fields. Caller holds `_wake`."""
         steps = (
-            _check_int(cmd["steps_per_tick"], 1, MAX_STEPS_PER_TICK, "steps_per_tick")
+            check_int(cmd["steps_per_tick"], 1, MAX_STEPS_PER_TICK, "steps_per_tick")
             if "steps_per_tick" in cmd
             else None
         )
-        tps = _check_tps(cmd["max_tps"]) if "max_tps" in cmd else None
+        tps = check_tps(cmd["max_tps"]) if "max_tps" in cmd else None
         ticks = (
-            _check_int(cmd["physics_ticks"], 1, MAX_PHYSICS_TICKS, "physics_ticks") if "physics_ticks" in cmd else None
+            check_int(cmd["physics_ticks"], 1, MAX_PHYSICS_TICKS, "physics_ticks") if "physics_ticks" in cmd else None
         )
         if steps is None and tps is None and ticks is None:
             raise ValueError("set needs steps_per_tick and/or max_tps and/or physics_ticks")
@@ -329,7 +324,7 @@ class SandboxState:
 
     def _set_slot(self, bodies: Bodies, slot: int, kind: str | None, entry: tuple | None) -> None:
         """Start a fresh reward history whenever a slot changes occupants."""
-        _check_int(slot, 0, self._capacity - 1, "slot")
+        check_int(slot, 0, self._capacity - 1, "slot")
         if (kind is None) != (entry is None):
             raise ValueError("slot kind and brain must change together")
         reward = self._last_reward.at[slot].set(0)
@@ -341,7 +336,7 @@ class SandboxState:
             self._brains[slot] = entry
 
     def _apply_remove(self, cmd: dict) -> None:
-        slot = _check_int(cmd.get("slot"), 0, self._capacity - 1, "slot")
+        slot = check_int(cmd.get("slot"), 0, self._capacity - 1, "slot")
         alive = np.array(self._bodies.alive, dtype=bool)
         alive[slot] = False
         self._set_slot(self._bodies.replace(alive=jnp.asarray(alive)), slot, None, None)

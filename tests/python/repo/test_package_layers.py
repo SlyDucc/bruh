@@ -70,6 +70,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
 VIEWER_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.viewer": 1,
     f"{ROOT_PKG}.viewer.device": 1,
+    f"{ROOT_PKG}.viewer.limits": 1,
     f"{ROOT_PKG}.viewer.server": 1,
     f"{ROOT_PKG}.viewer.sandbox": 1,
     f"{ROOT_PKG}.viewer.sandbox.presets": 1,

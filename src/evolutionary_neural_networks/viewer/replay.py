@@ -13,7 +13,8 @@ from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import init_world, step_world
 from evolutionary_neural_networks.scenarios.building_eval import DAM, STEP_UP
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, REGION_SIDE, EnvironmentMix
-from evolutionary_neural_networks.scenarios.foraging_eval import spawn_pos
+from evolutionary_neural_networks.scenarios.foraging_eval import TRAIN_SEED_MOD, spawn_pos
+from evolutionary_neural_networks.scenarios.stage_common import train_keys, train_world_seeds
 from evolutionary_neural_networks.scenarios.tasks import comm, stage2, stage3
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 from evolutionary_neural_networks.viewer.runs import integer
@@ -88,8 +89,8 @@ class Replay(MatterSimulation):
             item.get("generation") if item.get("generation") is not None else args["gens"] - 1,
         )
         index = integer(index, "world", 0, item["seeds"] - 1)
-        seed = (item["seed"] + generation * item["seeds"] + index) % 10000
-        key = jax.random.split(jax.random.PRNGKey(item["seed"] + 10007 * generation), item["seeds"])[index]
+        seed = train_world_seeds(item["seed"], generation, item["seeds"], TRAIN_SEED_MOD)[index]
+        key = train_keys(item["seed"], generation, item["seeds"])[index]
         super().__init__(_config(stage, args, seed), brain=GrowingBrain(brain_cfg))
         self.details = dict(id=item["id"], generation=generation, index=index, checkpoint=meta["gen"])
         self.limit = args["steps"]

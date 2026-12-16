@@ -50,20 +50,8 @@ to zero. The new temperature is stored as bfloat16.
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
+from ..cells import FACE_NEIGHBOR_SLICES, Cells
 from ..chemistry import Chemistry
-
-# Shifted slice pairs for the 6 neighbors of a `[x, y, z]` grid in an
-# edge-padded array. Each pair reads the same neighbor cell from the
-# padded temperature, conductivity, and heat-capacity arrays.
-_NEIGHBOR_SLICES = (
-    (slice(2, None), slice(1, -1), slice(1, -1)),
-    (slice(None, -2), slice(1, -1), slice(1, -1)),
-    (slice(1, -1), slice(2, None), slice(1, -1)),
-    (slice(1, -1), slice(None, -2), slice(1, -1)),
-    (slice(1, -1), slice(1, -1), slice(2, None)),
-    (slice(1, -1), slice(1, -1), slice(None, -2)),
-)
 
 # Per-pair stability cap on the symmetric conductance. Six
 # neighbors at the cap move at most 3/4 of a cell heat, so every
@@ -90,7 +78,7 @@ def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     padded_conductivity = jnp.pad(conductivity, 1, mode="edge")
     padded_cap = jnp.pad(cap, 1, mode="edge")
     delta = jnp.zeros_like(temp)
-    for neighbor in _NEIGHBOR_SLICES:
+    for neighbor in FACE_NEIGHBOR_SLICES:
         neighbor_temp = padded_temp[neighbor]
         neighbor_conductivity = padded_conductivity[neighbor]
         neighbor_cap = padded_cap[neighbor]

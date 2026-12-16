@@ -213,7 +213,8 @@ def _build_bench_worlds(args, jax, jnp, np):
     from evolutionary_neural_networks.matter.passes.support import support_pass
     from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
     from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
-    from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells, make_random_genomes
+    from evolutionary_neural_networks.scenarios.stage_common import random_population
+    from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 
     try:
         from evolutionary_neural_networks.matter.passes.support import _support_pass_reference
@@ -236,7 +237,7 @@ def _build_bench_worlds(args, jax, jnp, np):
             spawn_pos = candidates[picks]
         states.append(init_world(cfg, chem, brain, jax.random.PRNGKey(seed), spawn_pos=spawn_pos, cells=cells))
     stacked = jax.tree.map(lambda *leaves: jnp.stack(leaves), *states)
-    flat_genomes = make_random_genomes(brain, worlds * args.agents, 0)
+    flat_genomes = random_population(brain, worlds * args.agents, 0)
     genomes = jax.tree.map(lambda x: x.reshape((worlds, args.agents) + x.shape[1:]), flat_genomes)
     return {
         "chem": chem,

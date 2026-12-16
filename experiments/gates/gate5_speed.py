@@ -40,7 +40,8 @@ from evolutionary_neural_networks.matter.passes.move import idle_move_blocks
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
-from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells, make_random_genomes
+from evolutionary_neural_networks.scenarios.stage_common import random_population
+from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gate5.json"
 
@@ -157,7 +158,7 @@ def _setup_run(args):
     )
     mutate_fn = growing_mutator(brain_cfg)
     states = _initial_states(world_cfg, chem, brain, worlds, args.agents_per_world)
-    genomes = make_random_genomes(brain, args.pop, 0)
+    genomes = random_population(brain, args.pop, 0)
 
     def evaluator(config):
         @jax.jit

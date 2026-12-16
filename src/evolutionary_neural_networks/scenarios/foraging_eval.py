@@ -12,7 +12,6 @@ import numpy as np
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
 from evolutionary_neural_networks.scenarios.environments import (
@@ -26,8 +25,12 @@ from evolutionary_neural_networks.scenarios.placement import population_order, r
 from evolutionary_neural_networks.scenarios.selection import rank_scores
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
+    eval_keys,
     grouped,
     single_grouped,
+    train_keys,
+    train_world_seeds,
+    world_config,
 )
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
@@ -180,17 +183,12 @@ def setup(args: RunOptions, chem):
     """Build the Stage 1 brain, evaluator, baselines, and starting population."""
     brain_cfg = matter_brain_config()
     brain = GrowingBrain(brain_cfg)
-    world_cfg = WorldConfig(
-        grid=Config(args.grid[0], args.grid[1], args.grid[2]),
-        max_agents=args.agents_per_world,
-        physics_ticks=args.physics_ticks,
-        fluid_flow=args.fluid_flow,
-    )
+    world_cfg = world_config(args)
     worlds = EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)
     evaluator = ForagingEvaluator(chem, world_cfg, args.steps, worlds, args.spawn)
     groups = args.pop // args.agents_per_world
-    eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
-    eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], eval_keys, strict=True))
+    keys = eval_keys(args.seed, args.eval_seeds)
+    eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], keys, strict=True))
     random_food, random_name, reactive_food = _baselines(evaluator, args.agents_per_world, eval_pairs)
     mutate = growing_mutator(brain_cfg)
     genomes = initial_population(brain, None, args.pop, args.seed, mutate, args.mut_std)
@@ -236,9 +234,8 @@ def train_step(ctx, gen: int, genomes):
     """
     args = ctx.args
     memory_mode = args.selection == "memory"
-    train_seeds = [(args.seed + gen * args.seeds + s) % TRAIN_SEED_MOD for s in range(args.seeds)]
-    train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
-    train_pairs = list(zip(train_seeds, train_keys, strict=True))
+    train_seeds = train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)
+    train_pairs = list(zip(train_seeds, train_keys(args.seed, gen, args.seeds), strict=True))
     if memory_mode:
         food, alive = _placed_episode(ctx, gen, genomes, train_pairs)
     else:

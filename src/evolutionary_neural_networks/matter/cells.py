@@ -22,6 +22,18 @@ import jax.numpy as jnp
 from .chemistry import Chemistry
 from .schema.base import GAS
 
+# Shifted slices that read the 6 face neighbors of each `[x, y, z]` cell
+# from the same grid padded by one cell on every side (`jnp.pad(values, 1)`).
+# The pad mode decides what a neighbor outside the grid reads as.
+FACE_NEIGHBOR_SLICES = (
+    (slice(2, None), slice(1, -1), slice(1, -1)),
+    (slice(None, -2), slice(1, -1), slice(1, -1)),
+    (slice(1, -1), slice(2, None), slice(1, -1)),
+    (slice(1, -1), slice(None, -2), slice(1, -1)),
+    (slice(1, -1), slice(1, -1), slice(2, None)),
+    (slice(1, -1), slice(1, -1), slice(None, -2)),
+)
+
 
 @dataclass(frozen=True)
 class Config:
