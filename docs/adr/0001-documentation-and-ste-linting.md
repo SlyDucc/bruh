@@ -1,10 +1,11 @@
 ---
 type: ADR
 title: "0001: documentation, OKF, and STE linting"
-description: "Combines Open Knowledge Format (OKF v0.2), four document types, MADR ADRs, ASD-STE100, and Google documentation style enforced with Vale."
+description: "Combines Open Knowledge Format (OKF v0.2), Diataxis, MADR ADRs, ASD-STE100, and Google documentation style enforced with Vale."
 status: accepted
 tags:
   - okf
+  - diataxis
   - ste
   - google-style
   - vale
@@ -33,10 +34,10 @@ Ambiguous phrasing, passive voice, missing metadata, and inconsistent terms slow
 
 ## Decision
 
-Structure `docs/` with **OKF v0.2**, four **document types**, and **MADR ADRs**, and lint prose with **Vale** (`STE` plus `Google` rules):
+Structure `docs/` with **OKF v0.2**, **Diataxis**, and **MADR ADRs**, and lint prose with **Vale** (`STE` plus `Google` rules):
 
 1. **OKF v0.2 bundle:** Store `docs/` with `index.md` entrypoints, `log.md`, and YAML frontmatter on every concept file.
-2. **Document types and MADR:** Split `docs/` into `tutorials/`, `how-to/`, `reference/`, `explanation/`, and `adr/`.
+2. **Diataxis and MADR:** Split `docs/` into `tutorials/`, `how-to/`, `reference/`, `explanation/`, and `adr/`.
 3. **Vale rules:** Enforce ASD-STE100 (`.vale/styles/STE/`), Google style (`.vale/styles/Google/`), and the `Project` vocabulary.
 4. **Rule precedence:** ASD-STE100 governs contractions, sentence length, and plain verbs; Google style governs headings, tense, and formatting.
 
@@ -49,7 +50,7 @@ Structure `docs/` with **OKF v0.2**, four **document types**, and **MADR ADRs**,
 
 ### Positive
 
-- Every document carries machine-readable `OKF` provenance and serves one audience intent.
+- Every document carries machine-readable `OKF` provenance and serves one Diataxis audience intent.
 - Vale flags passive voice, title-case headings, first-person plural pronouns, and misspelled project terms.
 - Controlled vocabulary keeps product names, tool names, and module names uniform everywhere.
 

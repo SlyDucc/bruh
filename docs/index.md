@@ -22,7 +22,7 @@ Every Markdown file follows ASD-STE100 and Google developer documentation style 
 
 ## Document types
 
-| Quadrant | Focus | Audience need | Entrypoint |
+| Type | Focus | Audience need | Entrypoint |
 | :--- | :--- | :--- | :--- |
 | Tutorials | Learning-oriented | Follow guided steps from start to finish | [Tutorials](tutorials/) |
 | How-to guides | Task-oriented | Solve one concrete task quickly | [How-to guides](how-to/) |
