@@ -39,6 +39,7 @@ EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000
 # Holdout worlds start at the worlds of the 2026-12-16 shared holdout report. Train and eval seeds stay below them.
 HOLDOUT_SEED_BASE = 31_000
+PAIRED_BATCH_WORLDS = 64  # Match the default Stage 1 training rollout for JIT reuse.
 MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant
 
 
@@ -134,7 +135,19 @@ class ForagingEvaluator:
         return food.reshape(seeds, groups, agents), alive.reshape(seeds, groups, agents)
 
     def episode_pair_mean(self, brain, grouped_a, grouped_b, seed_keys) -> tuple[float, float]:
-        """Mean per-agent food for two grouped genome sets in one batched launch."""
+        """Build paired states one seed batch at a time and reduce in original seed order."""
+        groups = int(jax.tree.leaves(grouped_a)[0].shape[0])
+        # Keep each seed's full group count because it determines the random key split.
+        batch = max(1, PAIRED_BATCH_WORLDS // (2 * groups))
+        plastic, knockout = [], []
+        for start in range(0, len(seed_keys), batch):
+            a, b = self._paired_food(brain, grouped_a, grouped_b, seed_keys[start : start + batch])
+            plastic.append(a)
+            knockout.append(b)
+        return float(np.concatenate(plastic).mean()), float(np.concatenate(knockout).mean())
+
+    def _paired_food(self, brain, grouped_a, grouped_b, seed_keys):
+        """Return both conditions' food arrays so a short final batch has the correct weight."""
         groups = int(jax.tree.leaves(grouped_a)[0].shape[0])
         seeds = len(seed_keys)
         states = self._seed_worlds(seed_keys, brain, groups)
@@ -147,7 +160,7 @@ class ForagingEvaluator:
         genomes = jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), tiled(grouped_a), tiled(grouped_b))
         food, _alive = self._food_alive(brain, both_states, genomes)
         half = seeds * groups
-        return float(food[:half].mean()), float(food[half:].mean())
+        return food[:half], food[half:]
 
 
 def holdout_pairs(count: int) -> list[tuple[int, object]]:

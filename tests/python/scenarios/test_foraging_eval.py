@@ -362,3 +362,26 @@ def test_holdout_cannot_change_the_saved_checkpoints_of_a_run(monkeypatch):
     assert [gen for gen, _tag in saved] == [0, 2]  # validation food rises at these generations only
     assert _saved_checkpoints(monkeypatch, holdout=lambda tag: 1000.0 - 100.0 * tag) == saved
     assert _saved_checkpoints(monkeypatch, holdout=lambda tag: 100.0 * tag) == saved
+
+
+def test_streamed_pairs_preserve_group_keys_and_weight_short_tail(evaluator, monkeypatch):
+    runner, launches, _ = evaluator
+    brain = object()
+    seeds = [(10 * i, i) for i in range(1, 6)]
+    plastic = np.array([[2, 4], [3, 7]], dtype=np.float32)
+    knockout = np.zeros_like(plastic)
+    builds = []
+
+    def states(pairs, selected_brain, groups, slot_orders=None):
+        assert selected_brain is brain and groups == 2
+        builds.append(list(pairs))
+        return np.array([key**2 + group for _, key in pairs for group in range(groups)])
+
+    monkeypatch.setattr(runner, "_seed_worlds", states)
+    expected = tuple(foraging._eval_mean_food(runner, brain, g, seeds) for g in (plastic, knockout))
+    builds.clear()
+    launches.clear()
+    monkeypatch.setattr(foraging, "PAIRED_BATCH_WORLDS", 8)
+    assert runner.episode_pair_mean(brain, plastic, knockout, seeds) == expected
+    assert builds == [seeds[:2], seeds[2:4], seeds[4:]]
+    assert launches == [8, 8, 4]
