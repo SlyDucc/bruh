@@ -47,6 +47,8 @@ cannot write, and every slot keeps its own key, so the result is
 the same as running every slot.
 """
 
+from typing import NamedTuple
+
 import jax
 import jax.numpy as jnp
 
@@ -150,13 +152,21 @@ def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     return cells.replace(material=cur_material.astype(jnp.uint8), age=cur_age, burn=cur_burn, light=light)
 
 
-def _full_plan() -> tuple[tuple[int, frozenset[int], bool], ...]:
+class _SlotPlan(NamedTuple):
+    """The work one emit slot can need: its index, the directions in use, and whether a row has a need."""
+
+    slot: int
+    dirs: frozenset[int]
+    has_need: bool
+
+
+def _full_plan() -> tuple[_SlotPlan, ...]:
     """Return the plan that runs every slot, every direction, and the need scan."""
-    return tuple((slot, _ALL_DIRS, True) for slot in range(E_MAX))
+    return tuple(_SlotPlan(slot, _ALL_DIRS, True) for slot in range(E_MAX))
 
 
-def _emit_plan(chem: Chemistry) -> tuple[tuple[int, frozenset[int], bool], ...]:
-    """Return `(slot, directions, has_need)` for each slot that can write.
+def _emit_plan(chem: Chemistry) -> tuple[_SlotPlan, ...]:
+    """Return one `_SlotPlan` for each slot that can write.
 
     A row can fire only when its product is set and its chance is
     above 0, because the chance draw lies in [0, 1) and the compare
@@ -172,19 +182,28 @@ def _emit_plan(chem: Chemistry) -> tuple[tuple[int, frozenset[int], bool], ...]:
     product, direction, chance, need = jax.device_get(tables)
     live = (product >= 0) & (chance > 0)
     return tuple(
-        (slot, frozenset(direction[live[:, slot], slot].tolist()), bool((need[live[:, slot], slot] >= 0).any()))
+        _SlotPlan(
+            slot, frozenset(direction[live[:, slot], slot].tolist()), bool((need[live[:, slot], slot] >= 0).any())
+        )
         for slot in range(E_MAX)
         if live[:, slot].any()
     )
 
 
-def _slot_codes(chem: Chemistry, slot: int, slot_key: jax.Array, world: tuple, dirs: frozenset[int], has_need: bool):
+def _slot_codes(
+    chem: Chemistry,
+    plan: _SlotPlan,
+    slot_key: jax.Array,
+    snapshot_i: jax.Array,
+    padded_snap: jax.Array,
+    temp_f: jax.Array,
+):
     """Return `(product, code)` per source cell for one slot.
 
     The slot key always splits into the chance key and the choice
     key, so a skipped need scan or choice draw never moves a stream.
     """
-    snapshot_i, padded_snap, temp_f = world
+    slot, dirs, has_need = plan
     chance_key, choice_key = jax.random.split(slot_key, 2)
     product = chem.emit_product[snapshot_i, slot]
     direction = chem.emit_dir[snapshot_i, slot]
@@ -240,16 +259,17 @@ def _apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age):
     keeps its own key from the one `E_MAX` split.
     """
     snapshot_i = snapshot.astype(jnp.int32)
-    world = (snapshot_i, jnp.pad(snapshot_i, 1, constant_values=-1), cells.temp.astype(jnp.float32))
+    padded_snap = jnp.pad(snapshot_i, 1, constant_values=-1)
+    temp_f = cells.temp.astype(jnp.float32)
     cur_material = snapshot_i
     cur_age = age
     cur_burn = cells.burn
     written = jnp.zeros(snapshot.shape, dtype=bool)
     slot_keys = jax.random.split(key, E_MAX)
-    for slot, dirs, has_need in _emit_plan(chem):
-        product, code = _slot_codes(chem, slot, slot_keys[slot], world, dirs, has_need)
+    for plan in _emit_plan(chem):
+        product, code = _slot_codes(chem, plan, slot_keys[plan.slot], snapshot_i, padded_snap, temp_f)
         can_empty = ~written & chem.empty[cur_material]
-        slot_prod, slot_taken = _slot_writes(product, code, can_empty, ~written, cur_material, dirs)
+        slot_prod, slot_taken = _slot_writes(product, code, can_empty, ~written, cur_material, plan.dirs)
         cur_material = jnp.where(slot_taken, slot_prod, cur_material)
         cur_age = jnp.where(slot_taken, jnp.uint8(0), cur_age)
         cur_burn = jnp.where(slot_taken, jnp.uint8(0), cur_burn)
