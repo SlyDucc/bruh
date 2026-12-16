@@ -23,44 +23,23 @@ function _initialState(info, shellEl) {
   };
 }
 
-function buildDock(u, root) {
-  const nav = document.createElement("div");
-  nav.className = "dock-nav";
-  nav.setAttribute("role", "group");
-  nav.setAttribute("aria-label", "Sandbox panels");
-  root.appendChild(nav);
-  const panels = new Map();
-  u.openPanel = (name) => {
-    for (const [key, { button, panel }] of panels) {
-      button.setAttribute("aria-pressed", String(key === name));
-      panel.hidden = key !== name;
-    }
-  };
-  for (const name of ["Edit", "View", "Physics", "Help"]) {
-    const button = document.createElement("button");
-    button.textContent = name;
-    const panel = document.createElement("div");
-    panel.className = "dock-page";
-    panels.set(name, { button, panel });
-    button.addEventListener("click", () => u.openPanel(name));
-    nav.appendChild(button);
-    root.appendChild(panel);
-  }
-  u.root = panels.get("Edit").panel;
+// Fill the edit pages of the dock. The dock and its other pages come from dock.js and the page markup.
+function buildDock(u, dock) {
+  u.openPanel = dock.open;
+  u.root = dock.page("Edit");
   buildToolsCard(u);
   buildInspectorCard(u);
   buildPlaneCard(u);
   buildPaletteCard(u);
-  u.root = panels.get("View").panel;
+  u.root = dock.page("View");
   buildVisibilityCard(u);
-  u.root.appendChild(root.querySelector(".sb-refs"));
-  u.root = panels.get("Physics").panel;
+  u.root.appendChild(document.querySelector(".sb-refs"));
+  u.root = dock.page("Physics");
   const ticks = u.ctx.playbarEl.querySelector(".sb-ticks");
   if (ticks) u.root.appendChild(ticks);
   buildSimulationCard(u);
-  u.root = panels.get("Help").panel;
+  u.root = dock.page("Help");
   buildHelpCard(u);
-  u.openPanel("Edit");
 }
 
 export function initSandbox(ctx) {
@@ -73,13 +52,6 @@ export function initSandbox(ctx) {
     sizeX: (info.shape || [0, 0, 0])[0], sizeY: (info.shape || [0, 0, 0])[1], sizeZ: (info.shape || [0, 0, 0])[2],
     toolButtons: new Map(), axisButtons: new Map(), matRows: [], cutControls: [] };
   const refreshGhost = () => { if (u.input) u.input.refreshGhost(); };
-  const root = document.getElementById("sandbox-dock");
-  if (!root) return { state, refreshGhost, setTool() {}, focusSearch() {}, setMaterial() {},
-    flushEdits: async () => {}, dropPendingEdits() {}, onStatus() {}, onSnapshot() {} };
-  u.root = root;
-  root.hidden = false;
-  root.setAttribute("role", "region"); root.setAttribute("aria-label", "Sandbox controls");
-  document.body.classList.add("sandbox-mode");
   let sandboxLive = null;
   const editQueue = createEditQueue((edit) => ctx.post({ action: "edit", edit }), {
     getEpoch: () => ctx.getStatus?.()?.epoch,
@@ -88,7 +60,7 @@ export function initSandbox(ctx) {
   u.editQueue = editQueue;
   sandboxLive = createSandboxLive({ info, view3d, post: ctx.post, getStatus: ctx.getStatus,
     getSnap: ctx.getSnap, perf: ctx.perf, playbarEl: ctx.playbarEl, editQueue });
-  buildDock(u, root);
+  buildDock(u, ctx.dock);
   const focusSearch = () => {
     u.openPanel("Edit");
     u.searchInput.focus();

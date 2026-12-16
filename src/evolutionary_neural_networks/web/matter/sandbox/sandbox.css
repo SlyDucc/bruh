@@ -1,28 +1,25 @@
-/* Position the sandbox dock alongside the 3D canvas and the summary below both. */
-body.sandbox-mode main {
+/* Position the dock alongside the 3D canvas. */
+body.dock-layout main {
   flex-wrap: wrap; align-items: flex-start;
   padding-inline: var(--space-3); gap: var(--space-3) var(--space-4);
 }
 
-body.sandbox-mode main > .views {
+body.dock-layout main > .views {
   flex: 1 1 auto; min-width: 0; flex-direction: row; flex-wrap: wrap; align-items: flex-start;
 }
 
-body.sandbox-mode main > .views > .views { flex: 1 1 0; min-width: 0; order: 1; }
-body.sandbox-mode aside { order: 3; flex: 1 0 100%; width: 100%; min-width: 0; }
-body.sandbox-mode #panel3d {
+body.dock-layout main > .views > .views { flex: 1 1 0; min-width: 0; order: 1; }
+body.dock-layout #panel3d {
   flex: 1 1 auto; min-width: 0; width: 100%; padding-inline: var(--space-2);
 }
 
-body.sandbox-mode #view3d { max-height: none; aspect-ratio: auto; }
+body.dock-layout #view3d { max-height: none; aspect-ratio: auto; }
 
-#sandbox-dock {
+#dock {
   order: 2; flex: 0 0 360px; width: 360px; min-width: 0; display: flex; flex-direction: column;
   position: sticky; top: var(--space-4); align-self: flex-start;
   max-height: calc(100vh - var(--space-4) * 2); max-height: calc(100dvh - var(--space-4) * 2);
 }
-
-#sandbox-dock[hidden] { display: none; }
 
 .sb-card {
   background: var(--surface); border: 1px solid var(--line);
@@ -119,12 +116,12 @@ body.sandbox-mode #view3d { max-height: none; aspect-ratio: auto; }
 .sb-help li { margin-bottom: var(--space-1); }
 
 @media (max-width: 900px) {
-  body.sandbox-mode main { flex-wrap: wrap; }
-  body.sandbox-mode main > .views { flex-direction: column; flex-wrap: wrap; }
+  body.dock-layout main { flex-wrap: wrap; }
+  body.dock-layout main > .views { flex-direction: column; flex-wrap: wrap; }
 
-  body.sandbox-mode main > .views > .views, body.sandbox-mode aside { width: 100%; min-width: 0; }
+  body.dock-layout main > .views > .views { width: 100%; min-width: 0; }
 
-  #sandbox-dock {
+  #dock {
     position: static; width: 100%; max-height: none;
 
   }

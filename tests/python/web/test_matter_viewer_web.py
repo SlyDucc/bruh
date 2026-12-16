@@ -31,6 +31,10 @@ FRONTEND_FILES = [
     "matter/decode.js",
     "matter/canvas.js",
     "matter/main.js",
+    "matter/dock.js",
+    "matter/training.js",
+    "matter/monitor.js",
+    "matter/line_chart.js",
     "matter/view3d/geom.js",
     "matter/view3d/view3d.js",
 ]
@@ -328,3 +332,23 @@ def test_palette_wire_contract_matches_frontend() -> None:
             )
         ).keys()
     ) == set(_sample_wire_payload()["agents"].keys())
+
+
+def test_dock_pages_hold_the_views_metrics_and_training_cards() -> None:
+    """One dock serves every mode, so the cards sit in its pages and the 3D view stays outside it."""
+    html, main = _read("matter_viewer.html"), _read("matter/main.js")
+    dock = html[html.index('<div id="dock"') :]
+    pages = re.findall(r'<div class="dock-page" data-page="(\w+)" hidden>', dock)
+    assert pages == ["Edit", "View", "Physics", "Metrics", "Training", "Help"]
+    for name in pages:
+        assert f'"{name}"' in main, name
+
+    def page(name: str) -> str:
+        start = dock.index(f'data-page="{name}"')
+        return dock[start : dock.find('<div class="dock-page"', start)]
+
+    assert 'id="side"' in page("View") and 'id="top"' in page("View")
+    for card in ('id="cell-info"', 'id="world"', 'id="rates"', 'id="agents"'):
+        assert card in page("Metrics"), card
+    assert 'id="training"' in page("Training") and 'id="monitor"' in page("Training")
+    assert 'id="panel3d"' not in dock and "<aside" not in html

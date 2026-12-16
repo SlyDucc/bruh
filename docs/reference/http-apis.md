@@ -137,6 +137,12 @@ The response is the status object.
 
 Run `python -m evolutionary_neural_networks.viewer.matter --training` from the repository root.
 The viewer starts paused on localhost.
+The 3D view stays on the page, and one dock next to it shows one page at a time.
+**View** shows the side and top views. **Metrics** shows the selected cell, the world summary, the simulation
+speed, and the agents table. **Training** shows **Experiments** and **Training progress** in training mode.
+The sandbox adds the **Edit**, **Physics**, and **Help** pages.
+Add `--sandbox` to `--training` to get the edit pages and the **Training** page in one viewer.
+A replayed training world has no edit pages: the replay does not accept edits.
 In **Experiments**, expand **New training run** to choose a task, device, seed, and generation count.
 **Tiny test** uses the two-generation smoke settings of the selected script.
 The viewer starts one training process at a time.
@@ -151,6 +157,7 @@ Training mode adds these actions to `POST /api/control`.
 | `stop_training` | `id` | Stop request for a job that this viewer started |
 | `unlimited` | `enabled` (boolean) | Sets unlimited playback for the current and subsequent replays |
 | `replay` | `id`, optional `generation` and `index` | Status of the new paused world |
+| `metrics` | `id`, optional `offset` | History rows of the run from the byte `offset`: `rows`, `start`, and `next` |
 
 The stage names are `stage1`, `stage2`, `stage3`, `stage4`, `stage4_stepup`, and `comm`.
 Optional fields for `train` include `device` (`cpu` or `cuda`), `fluid`, `smoke`, and `coev` for communication.
@@ -161,6 +168,13 @@ The viewer scans `runs/` and `experiments/results/` for checkpoints and summarie
 A command-line run can appear after its first checkpoint.
 New checkpoints include the stage and effective arguments for playback before the summary exists.
 A stop request keeps the last complete checkpoint.
+
+**Training progress** shows charts of the selected run by generation: fitness, food, survival, task success,
+hidden neurons, and synapses. The data is the `history.jsonl` file of the run, which has one row for each generation.
+A chart appears only when the stage logs its values. The page gets new rows each 5 seconds, so the charts follow
+a run in progress. Move the pointer on a chart to read the values of one generation.
+For `metrics`, send the `next` value of the last response as `offset` to get only new rows.
+When `start` is 0, the rows replace the rows of earlier responses. The rows keep only finite numbers.
 
 Choose a run and click **Load training world** to reconstruct a layout.
 The API counts generations and world indices from zero. The page numbers worlds from one.

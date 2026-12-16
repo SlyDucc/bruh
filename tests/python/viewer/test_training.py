@@ -11,16 +11,25 @@ import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios import result_writer
-from evolutionary_neural_networks.viewer import matter, runs, training
+from evolutionary_neural_networks.viewer import matter, metrics, runs, training
 from evolutionary_neural_networks.viewer.replay import Replay
 from evolutionary_neural_networks.viewer.training import TrainingViewer
 
 
 def test_training_requires_local_viewer():
     assert matter.parse_args(["--training"]).start_paused
-    for args in (["--sandbox"], ["--host", "0.0.0.0"]):
-        with pytest.raises(SystemExit):
-            matter.parse_args(["--training", *args])
+    assert matter.parse_args(["--training", "--sandbox"]).sandbox
+    with pytest.raises(SystemExit):
+        matter.parse_args(["--training", "--host", "0.0.0.0"])
+
+
+def test_training_viewer_offers_the_edit_methods_of_its_world():
+    editor = Mock(spec=["inspect_cell", "info"])
+    viewer = TrainingViewer(editor)
+    assert viewer.inspect_cell is editor.inspect_cell
+    viewer.sim = Mock(spec=["info"])  # A replayed world has no edit methods.
+    assert not hasattr(viewer, "inspect_cell")
+    assert not hasattr(TrainingViewer.__new__(TrainingViewer), "inspect_cell")
 
 
 @pytest.mark.parametrize("stage", runs.STAGES)
@@ -181,3 +190,40 @@ def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
     assert list(catalog) == [str(folder)] and catalog[str(folder)]["state"] == "running"
     assert manager.cancel(str(folder))["state"] == "stopping"
     process.terminate.assert_called_once()
+
+
+def test_metrics_follow_a_growing_history(tmp_path, monkeypatch):
+    history = tmp_path / "history.jsonl"
+    assert metrics.read_rows(tmp_path) == {"rows": [], "start": 0, "next": 0}
+    history.write_text('{"gen": 0, "fitness_best": 1.5, "food_mean": NaN, "note": "x", "ok": true}\n3\n{"ge\n{"gen": 1')
+    first = metrics.read_rows(tmp_path)
+    assert first["rows"] == [{"gen": 0, "fitness_best": 1.5}] and first["start"] == 0
+    assert metrics.read_rows(tmp_path, first["next"])["rows"] == []
+    with history.open("a") as stream:
+        stream.write(', "fitness_best": 2}\n')
+    later = metrics.read_rows(tmp_path, first["next"])
+    assert later["rows"] == [{"gen": 1, "fitness_best": 2}] and later["start"] == first["next"]
+    assert later["next"] == history.stat().st_size
+    history.write_text('{"gen": 0}\n')
+    assert metrics.read_rows(tmp_path, later["next"]) == {"rows": [{"gen": 0}], "start": 0, "next": 11}
+    monkeypatch.setattr(metrics, "MAX_BYTES", 5)
+    assert metrics.read_rows(tmp_path) == {"rows": [], "start": 0, "next": 0}
+
+
+def test_metrics_read_only_discovered_runs(tmp_path):
+    run = tmp_path / "runs" / "one"
+    run.mkdir(parents=True)
+    (run / "summary.json").write_text('{"stage1_pass": false}')
+    (run / "history.jsonl").write_text('{"gen": 0, "food_mean": 3.0}\n')
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "history.jsonl").write_text('{"gen": 0}\n')
+    viewer = TrainingViewer(None)
+    viewer.runs = runs.Runs(tmp_path / "runs", tmp_path / "missing")
+    with pytest.raises(ValueError, match="No run"):
+        viewer.control({"action": "metrics", "id": str(run)})
+    assert [row["id"] for row in viewer.control({"action": "runs"})["runs"]] == [str(run)]
+    assert viewer.control({"action": "metrics", "id": str(run)})["rows"] == [{"gen": 0, "food_mean": 3.0}]
+    for invalid in ({"id": str(other)}, {"id": None}, {"id": str(run), "offset": -1}, {"id": str(run), "offset": "0"}):
+        with pytest.raises(ValueError):
+            viewer.control({"action": "metrics"} | invalid)

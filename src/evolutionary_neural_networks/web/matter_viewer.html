@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="matter/workspace.css">
 <script type="module" src="matter/main.js"></script>
 </head>
-<body>
+<body class="dock-layout">
 <header>
   <h1>
     <svg width="28" height="30" viewBox="0 0 28 30" fill="currentColor" aria-hidden="true">
@@ -77,72 +77,92 @@
         <button id="perf-toggle" type="button" aria-expanded="false">Stats</button>
       </div>
     </section>
-    <section class="card">
-      <h2>Side view</h2>
-      <div class="view-controls">
-        <label for="depth">Depth</label>
-        <input id="depth" type="range" min="0" max="0" step="1" value="0">
-        <span id="depth-readout" class="nums">z = 0 / 0</span>
-        <label>Overlay <select id="overlay"></select></label>
-        <span id="overlay-scale" class="nums"></span>
-      </div>
-      <canvas id="side" class="view" width="16" height="16" aria-label="Side view of the material world"></canvas>
-    </section>
-    <section class="card">
-      <h2>Top view</h2>
-      <canvas id="top" class="view" width="16" height="16" aria-label="Top view of the material world"></canvas>
-    </section>
   </div>
-  <aside>
-    <section class="card" id="training" hidden>
-      <h2>Experiments</h2>
-      <details id="new-run"><summary>New training run</summary>
-        <form id="trainer">
-          <label>Task<select id="task"></select></label>
-          <label>Device<select id="device"></select></label>
-          <label>Seed<input id="run-seed" type="number" min="0" max="4294967295" value="0" required></label>
-          <label>Generations<input id="gens" type="number" min="1" value="60" required></label>
-          <label><input id="fluid" type="checkbox" checked> Face solver</label>
-          <label><input id="smoke" type="checkbox"> Tiny test</label>
-          <label hidden><input id="coev" type="checkbox"> Evolve both agents</label>
-          <label id="warm-label" hidden><input id="warm" type="checkbox"> Start from selected checkpoint</label>
-          <button id="train">Start training</button>
-        </form></details>
-      <label>Run<select id="runs"></select></label>
-      <div id="run-progress"></div>
-      <progress id="generation-progress" hidden></progress>
-      <button id="cancel-training" hidden>Stop training</button>
-      <form id="replay" hidden>
-        <label>Generation<input id="generation" type="number" min="0" required></label>
-        <label>World<select id="world-index"></select></label>
-        <button id="load-world">Load training world</button>
-      </form>
-      <label><input id="unlimited" type="checkbox" disabled> Unlimited playback</label>
-      <div class="muted" id="reconstruction"></div>
-      <div id="training-error" role="alert"></div>
-    </section>
-    <section class="card">
-      <h2>Selected cell</h2>
-      <div id="cell-info" class="muted">Click a cell in either view.</div>
-      <div id="agent-info" class="agent-detail"></div>
-    </section>
-    <section class="card">
-      <h2>World summary</h2>
-      <div id="world" class="stats"></div>
-    </section>
-    <section class="card">
-      <h2>Agents</h2>
-      <div class="table-wrap">
-        <table class="agents">
-          <thead>
-            <tr><th>Slot</th><th>State</th><th>Pos</th><th>Facing</th><th>Energy</th><th>Health</th><th>Carry</th></tr>
-          </thead>
-          <tbody id="agents"></tbody>
-        </table>
-      </div>
-    </section>
-  </aside>
-  <div id="sandbox-dock" hidden></div>
+  <div id="dock" role="region" aria-label="Side panel">
+    <div class="dock-nav" role="group" aria-label="Side panel pages"></div>
+    <div class="dock-page" data-page="Edit" hidden></div>
+    <div class="dock-page" data-page="View" hidden>
+      <section class="card">
+        <h2>Side view</h2>
+        <div class="view-controls">
+          <label for="depth">Depth</label>
+          <input id="depth" type="range" min="0" max="0" step="1" value="0">
+          <span id="depth-readout" class="nums">z = 0 / 0</span>
+          <label>Overlay <select id="overlay"></select></label>
+          <span id="overlay-scale" class="nums"></span>
+        </div>
+        <canvas id="side" class="view" width="16" height="16" aria-label="Side view of the material world"></canvas>
+      </section>
+      <section class="card">
+        <h2>Top view</h2>
+        <canvas id="top" class="view" width="16" height="16" aria-label="Top view of the material world"></canvas>
+      </section>
+    </div>
+    <div class="dock-page" data-page="Physics" hidden></div>
+    <div class="dock-page" data-page="Metrics" hidden>
+      <section class="card">
+        <h2>Selected cell</h2>
+        <div id="cell-info" class="muted">Click a cell in either view.</div>
+        <div id="agent-info" class="agent-detail"></div>
+      </section>
+      <section class="card">
+        <h2>World summary</h2>
+        <div id="world" class="stats"></div>
+      </section>
+      <section class="card">
+        <h2>Simulation speed</h2>
+        <div id="rates" class="stats"></div>
+      </section>
+      <section class="card">
+        <h2>Agents</h2>
+        <div class="table-wrap">
+          <table class="agents">
+            <thead>
+              <tr>
+                <th>Slot</th><th>State</th><th>Pos</th><th>Facing</th><th>Energy</th><th>Health</th><th>Carry</th>
+              </tr>
+            </thead>
+            <tbody id="agents"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+    <div class="dock-page" data-page="Training" hidden>
+      <section class="card" id="training">
+        <h2>Experiments</h2>
+        <details id="new-run"><summary>New training run</summary>
+          <form id="trainer">
+            <label>Task<select id="task"></select></label>
+            <label>Device<select id="device"></select></label>
+            <label>Seed<input id="run-seed" type="number" min="0" max="4294967295" value="0" required></label>
+            <label>Generations<input id="gens" type="number" min="1" value="60" required></label>
+            <label><input id="fluid" type="checkbox" checked> Face solver</label>
+            <label><input id="smoke" type="checkbox"> Tiny test</label>
+            <label hidden><input id="coev" type="checkbox"> Evolve both agents</label>
+            <label id="warm-label" hidden><input id="warm" type="checkbox"> Start from selected checkpoint</label>
+            <button id="train">Start training</button>
+          </form></details>
+        <label>Run<select id="runs"></select></label>
+        <div id="run-progress"></div>
+        <progress id="generation-progress" hidden></progress>
+        <button id="cancel-training" hidden>Stop training</button>
+        <form id="replay" hidden>
+          <label>Generation<input id="generation" type="number" min="0" required></label>
+          <label>World<select id="world-index"></select></label>
+          <button id="load-world">Load training world</button>
+        </form>
+        <label><input id="unlimited" type="checkbox" disabled> Unlimited playback</label>
+        <div class="muted" id="reconstruction"></div>
+        <div id="training-error" role="alert"></div>
+      </section>
+      <section class="card" id="monitor">
+        <h2>Training progress</h2>
+        <div id="monitor-summary" class="muted">Choose a run to see its progress.</div>
+        <div id="monitor-charts"></div>
+      </section>
+    </div>
+    <div class="dock-page" data-page="Help" hidden></div>
+  </div>
   </div>
 </main>
 </body>
