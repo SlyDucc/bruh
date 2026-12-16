@@ -186,6 +186,26 @@ def _save_checkpoint(writer: ResultWriter, best_single, brain_cfg: BrainConfig, 
     writer.save_checkpoint(best_single, brain_cfg, meta)
 
 
+class _CandidateEvaluation:
+    """Evaluate the checkpoint candidate, and reuse the last outcome while the candidate is the same genome.
+
+    Only a selection mode that follows genomes across generations gives a candidate identity
+    (ADR 0026). A stage that supports such a mode must evaluate a genome on fixed worlds and
+    keys, so that a second evaluation of the same genome would give the same outcome.
+    """
+
+    def __init__(self, evaluate_best: _EvaluateBest):
+        self._evaluate_best = evaluate_best
+        self._identity = None
+        self._outcome = None
+
+    def __call__(self, gen: int, best_single, genomes, identity) -> CheckpointOutcome:
+        if identity is None or identity != self._identity:
+            self._outcome = self._evaluate_best(gen, best_single, genomes)
+        self._identity = identity
+        return self._outcome
+
+
 class _Checkpoints:
     """Keep the best checkpoint of a run: a strictly greater key replaces the saved genome."""
 
@@ -229,12 +249,14 @@ def run_stage_loop(
     the generation's best genome; a strictly greater checkpoint key
     replaces the saved best, exactly as the stage scripts always have.
     `args.selection` picks what evolution sorts by and which genome is
-    the checkpoint candidate (ADR 0026, `scenarios/selection.py`).
+    the checkpoint candidate (ADR 0026, `scenarios/selection.py`). An
+    unchanged candidate keeps its last evaluation.
     """
     evolve_step = _make_evolve_step(args.elites, args.mut_std, mutate_fn)
     selection = make_selection(args.selection, args.elites)
     writer.reserve()
     checkpoints = _Checkpoints(writer, brain_cfg, n_out)
+    evaluate_candidate = _CandidateEvaluation(evaluate_best)
     for gen in range(args.gens):
         fitness, train_row = train_step(gen, genomes)
         row = {"gen": gen, "elapsed_s": round(time.perf_counter() - started, 1), **train_row}
@@ -242,9 +264,9 @@ def run_stage_loop(
         fitness, selection_row = selection.observe(fitness)
         row.update(selection_row)
         if gen % args.eval_every == 0 or gen == args.gens - 1:
-            best_idx, candidate_row = selection.candidate(fitness)
+            best_idx, candidate_row, identity = selection.candidate(fitness)
             best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
-            outcome = evaluate_best(gen, best_single, genomes)
+            outcome = evaluate_candidate(gen, best_single, genomes, identity)
             row.update(candidate_row)
             row.update(outcome.row_updates)
             row["dead_outputs"] = dead_outputs(best_single, n_out)

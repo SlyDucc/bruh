@@ -67,17 +67,19 @@ def test_candidate_is_the_best_elite_with_three_scores_when_one_exists():
     assert MIN_CANDIDATE_SCORES == 3
     memory = MemorySelection(elites=3)
     means, _row = memory.observe([0.6, 0.5, 0.4, 0.1, 0.0])
-    index, row = memory.candidate(means)
+    index, row, first_id = memory.candidate(means)
     assert index == 0 and row == {"candidate_score_mean": pytest.approx(0.6), "candidate_score_count": 1}
     memory.advance(memory.elite_order(means))
     means, _row = memory.observe([0.6, 0.5, 0.4, 1.0, 0.0])
-    assert memory.candidate(means)[0] == 3  # no elite has three scores: the child with one score of 1.0 leads
+    index, _row, child_id = memory.candidate(means)
+    assert index == 3 and child_id != first_id  # no elite has three scores: the child with one score of 1.0 leads
     memory.advance(np.array([0, 1, 2]))
     means, _row = memory.observe([0.6, 0.8, 0.0, 1.0, 0.9])
     np.testing.assert_array_equal(memory.elite_order(means), [3, 4, 0])
-    index, row = memory.candidate(means)  # genome 1 has three scores and a mean of 0.6 too, but is not an elite
+    index, row, identity = memory.candidate(means)  # genome 1 also has three scores, but is not an elite
     assert index == 0 and row == {"candidate_score_mean": pytest.approx(0.6), "candidate_score_count": 3}
-    assert GenerationSelection().candidate(np.array([0.2, 0.9, 0.9])) == (1, {})
+    assert identity == first_id  # the same genome as in the first generation
+    assert GenerationSelection().candidate(np.array([0.2, 0.9, 0.9])) == (1, {}, None)
 
 
 def test_memory_elite_order_matches_the_evolve_step_on_ties():
@@ -210,7 +212,9 @@ def _run_loop(selection: str, scores_by_gen):
         writer=writer,
         started=time.perf_counter(),
         train_step=train_step,
-        evaluate_best=lambda gen, best, _g: CheckpointOutcome({"eval_tag": float(best["tag"])}, (0,), None, {}),
+        evaluate_best=lambda gen, best, _g: CheckpointOutcome(
+            {"eval_tag": float(best["tag"]), "eval_gen": gen}, (0,), None, {}
+        ),
         format_row=lambda row: "",
         h_max=1,
         n_out=1,
@@ -249,3 +253,12 @@ def test_loop_candidate_follows_the_selection_mode():
     assert [row["eval_tag"] for row in rows] == [0.0, 0.0, seen[2][1]]
     assert [row["candidate_score_count"] for row in rows] == [1, 2, 2]
     assert [row["candidate_score_mean"] for row in rows] == pytest.approx([0.9, 0.6, 0.7])
+
+
+def test_unchanged_candidate_keeps_its_evaluation_only_in_the_memory_mode():
+    """Genome 0 is the memory candidate in generations 0 and 1, so generation 1 reuses the evaluation of 0."""
+    rows, _seen = _run_loop("memory", SCORES)
+    assert [row["eval_gen"] for row in rows] == [0, 0, 2]
+    steady = [[0.9, 0.1, 0.8, 0.2]] * 3  # slot 0 leads every generation in both modes
+    assert [row["eval_gen"] for row in _run_loop("memory", steady)[0]] == [0, 0, 0]
+    assert [row["eval_gen"] for row in _run_loop("generation", steady)[0]] == [0, 1, 2]

@@ -51,9 +51,9 @@ class GenerationSelection:
         """Return `fitness` unchanged as the selection values, and no history fields."""
         return fitness, {}
 
-    def candidate(self, values) -> tuple[int, dict]:
-        """Return the genome with the highest fitness of the generation, and no history fields."""
-        return int(np.argmax(values)), {}
+    def candidate(self, values) -> tuple[int, dict, None]:
+        """Return the genome with the highest fitness of the generation, no history fields, and no identity."""
+        return int(np.argmax(values)), {}, None
 
     def advance(self, elite_idx) -> None:
         """Keep nothing: the next generation scores every genome anew."""
@@ -77,6 +77,8 @@ class MemorySelection:
         self._elites = int(elites)
         self._total: np.ndarray | None = None
         self._count: np.ndarray | None = None
+        self._ids: np.ndarray | None = None
+        self._next_id = 0
 
     def observe(self, fitness) -> tuple[np.ndarray, dict]:
         """Add this generation's scores; return the mean scores and the elite history fields."""
@@ -86,6 +88,7 @@ class MemorySelection:
         if self._total is None:
             self._total = np.zeros(scores.shape, np.float64)
             self._count = np.zeros(scores.shape, np.int64)
+            self._ids = self._new_ids(len(scores))
         if scores.shape != self._total.shape:
             raise ValueError(f"fitness shape {scores.shape} is not {self._total.shape}")
         self._total += scores
@@ -98,20 +101,30 @@ class MemorySelection:
         """Return the elite indices for `means`, in the order `evolve_with_elites` keeps them."""
         return np.argsort(-means, kind="stable")[: self._elites]
 
-    def candidate(self, means) -> tuple[int, dict]:
-        """Return the checkpoint candidate for `means` and its history fields (ADR 0026 rule 4).
+    def candidate(self, means) -> tuple[int, dict, int]:
+        """Return the checkpoint candidate for `means`, its history fields, and its identity (ADR 0026 rule 4).
 
         The candidate is the elite with the highest mean score among the elites with
         `MIN_CANDIDATE_SCORES` or more scores. If no elite has that many, all elites compete.
+        The identity stays with a genome while it is an elite, so a caller can tell an
+        unchanged candidate from a new one.
         """
         elites = self.elite_order(np.asarray(means))
         proven = elites[self._count[elites] >= MIN_CANDIDATE_SCORES]
         index = int(proven[0] if len(proven) else elites[0])
-        return index, {"candidate_score_mean": float(means[index]), "candidate_score_count": int(self._count[index])}
+        row = {"candidate_score_mean": float(means[index]), "candidate_score_count": int(self._count[index])}
+        return index, row, int(self._ids[index])
+
+    def _new_ids(self, count: int) -> np.ndarray:
+        """Return `count` genome identities that no genome of this run has had."""
+        self._next_id += count
+        return np.arange(self._next_id - count, self._next_id)
 
     def advance(self, elite_idx) -> None:
         """Carry the memory of the genomes at `elite_idx` to slots `0..elites-1`; empty the child slots."""
         elite_idx = np.asarray(elite_idx)
+        kids = len(self._ids) - len(elite_idx)
+        self._ids = np.concatenate([self._ids[elite_idx], self._new_ids(kids)])
         for name in ("_total", "_count"):
             old = getattr(self, name)
             new = np.zeros_like(old)
