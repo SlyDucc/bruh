@@ -194,9 +194,7 @@ def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
 def test_metrics_follow_a_growing_history(tmp_path, monkeypatch):
     history = tmp_path / "history.jsonl"
     assert metrics.read_rows(tmp_path) == {"rows": [], "start": 0, "next": 0}
-    history.write_text(
-        '{"gen": 0, "fitness_best": 1.5, "food_mean": NaN, "note": "x", "ok": true}\n3\n{"ge\n{"gen": 1'
-    )
+    history.write_text('{"gen": 0, "fitness_best": 1.5, "food_mean": NaN, "note": "x", "ok": true}\n3\n{"ge\n{"gen": 1')
     first = metrics.read_rows(tmp_path)
     assert first["rows"] == [{"gen": 0, "fitness_best": 1.5}] and first["start"] == 0
     assert metrics.read_rows(tmp_path, first["next"])["rows"] == []
