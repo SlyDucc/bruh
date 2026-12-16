@@ -11,6 +11,8 @@ import pytest
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios import foraging_eval as foraging
+from evolutionary_neural_networks.scenarios.environments import EnvironmentMix, spawn
+from evolutionary_neural_networks.scenarios.environments import registry as environment_registry
 from evolutionary_neural_networks.scenarios.stage_runner import StageResult
 
 SEED_PAIRS = [(10, 1), (20, 2)]
@@ -26,8 +28,8 @@ def evaluator(monkeypatch):
         assert chem == "chem" and name == "ecosystem"
         return seed
 
-    def spawns(world_cells, chem, count):
-        assert chem == "chem" and count == 2
+    def spawns(world_cells, chem, count, layout, seed):
+        assert chem == "chem" and count == 2 and layout == "spread"
         return np.full((count, 3), world_cells, dtype=np.int32)
 
     def states(world_cfg, chem, brain, cells_batch, spawn_batch, keys, groups):
@@ -50,7 +52,7 @@ def evaluator(monkeypatch):
         return self._rollouts[id(brain)]
 
     monkeypatch.setattr(foraging, "jnp", np)
-    monkeypatch.setattr(foraging, "build_environment_cells", cells)
+    monkeypatch.setattr(environment_registry, "build_environment_cells", cells)
     monkeypatch.setattr(foraging, "spawn_pos", spawns)
     monkeypatch.setattr(foraging, "build_batched_states", states)
     monkeypatch.setattr(foraging.ForagingEvaluator, "_rollout", fake_rollout)
@@ -90,7 +92,7 @@ def test_spawn_pos_picks_safe_interior_cells_and_rejects_shortage(monkeypatch):
     material[1, 1, 1] = 2  # fire floor: unsafe
     material[2, 1, 2] = 3  # water floor: unsafe
     material[3, 2, 3] = 2  # fire in cell: unsafe
-    monkeypatch.setattr(foraging, "is_passable", lambda mat, _c: (mat == 0) | (mat == 2) | (mat == 3))
+    monkeypatch.setattr(spawn, "is_passable", lambda mat, _c: (mat == 0) | (mat == 2) | (mat == 3))
     spots = foraging.spawn_pos(SimpleNamespace(material=material), chem, count=3)
     assert spots.shape == (3, 3)
     for x, y, z in spots:
@@ -139,19 +141,25 @@ def test_build_summary_handles_zero_random_and_best_checkpoint():
     assert "stage1_pass=True" in line and "ratio_vs_random=inf" in line
 
 
-def test_environment_mix_picks_one_type_per_seed(monkeypatch):
-    """World seed `s` uses `environments[s % len(environments)]` (ADR 0024)."""
-    built = []
+def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch):
+    """World seed `s` uses `names[s % len(names)]`, and the spawn layout and seed pass through (ADR 0024)."""
+    built, spawned = [], []
 
     def cells(name, grid, chem, seed):
         built.append((name, seed))
         return np.full((2, 2), seed)
 
+    def spawns(world_cells, chem, count, layout, seed):
+        spawned.append((layout, seed))
+        return np.zeros((count, 3), np.int32)
+
     monkeypatch.setattr(foraging, "jnp", np)
-    monkeypatch.setattr(foraging, "build_environment_cells", cells)
-    monkeypatch.setattr(foraging, "spawn_pos", lambda c, chem, count: np.zeros((count, 3), np.int32))
+    monkeypatch.setattr(environment_registry, "build_environment_cells", cells)
+    monkeypatch.setattr(foraging, "spawn_pos", spawns)
     monkeypatch.setattr(foraging, "build_batched_states", lambda *args: args[3])
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
-    runner = foraging.ForagingEvaluator("chem", cfg, steps=5, environments=("wetland", "arid"))
+    worlds = EnvironmentMix(names=("wetland", "arid"))
+    runner = foraging.ForagingEvaluator("chem", cfg, steps=5, worlds=worlds, spawn="cluster")
     runner._seed_worlds([(4, 1), (7, 2)], object(), 1)
     assert built == [("wetland", 4), ("arid", 7)]
+    assert spawned == [("cluster", 4), ("cluster", 7)]

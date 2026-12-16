@@ -104,7 +104,17 @@ class Canvas:
             self.material[x, bottom : h + 1, z] = self.id("water")
             self.wet[x, z] = True
 
-    def stack(self, col: Column, name: str, height: int = 1, burn: int = 0) -> int:
+    def fill_basin(self, level: int) -> None:
+        """Fill every column at or below `level` with water up to `level`, so the lake surface is flat."""
+        for x, z in self.columns():
+            if self.top[x, z] > level:
+                continue
+            ground = min(int(self.top[x, z]), level - 1)
+            self.material[x, ground + 1 : level + 1, z] = self.id("water")
+            self.top[x, z] = ground
+            self.wet[x, z] = True
+
+    def stack(self, col: Column, name: str, height: int = 1) -> int:
         """Stack `height` cells of `name` on a column's ground; return the count placed."""
         x, z = col
         placed = 0
@@ -112,7 +122,6 @@ class Canvas:
             if not self.interior(x, y, z) or self.material[x, y, z] != self.id("air"):
                 break
             self.material[x, y, z] = self.id(name)
-            self.burn[x, y, z] = burn
             placed += 1
         if placed:
             self.taken.add(col)

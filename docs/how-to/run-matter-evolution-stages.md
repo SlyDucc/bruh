@@ -127,6 +127,9 @@ Run `--help` on the stage file for the full list.
 | `--physics-ticks` | `4` | Physics ticks per agent step |
 | `--fluid-flow` | off | Use [ADR 0020](../adr/0020-fluid-flow.md) face flow for training, baselines, and evaluation |
 | `--environment` | `ecosystem` | Environment type, or a comma list that world seeds cycle through ([ADR 0024](../adr/0024-environment-types-and-extended-worlds.md)) |
+| `--region-side` | `16` | Width in cells of each `patchwork` region; 8 or more |
+| `--region-biomes` | all | Comma list of biomes that `patchwork` regions draw from |
+| `--spawn` | `spread` | `spread` places agents evenly over the map; `cluster` starts each world's agents together at a seeded place |
 | `--grid X Y Z` | `32 16 32` | Grid size |
 | `--gens` | `60` | Generations to run |
 | `--seed` | `0` | Master seed |

@@ -47,7 +47,7 @@ The first types are:
 | `wetland` | Low flat ground, many shallow ponds, clay banks, and dense plants at the water |
 | `arid` | Sand dunes and rock outcrops, with most food at one small oasis |
 | `forest` | Rolling soil under dense wood trunks, with undergrowth and fruit near the trunks |
-| `highlands` | Steep rock terraces under thin soil, a lake in the lowest basin, and food on high ground |
+| `highlands` | Steep rock terraces under thin soil, a level lake in the low ground, and food on high ground |
 | `patchwork` | An extended world: the grid splits into regions of about 16 by 16 cells, and each region gets a seeded biome |
 
 A shared `Canvas` holds the heightfield and the surface placement helpers, so each biome stays short.
@@ -61,6 +61,12 @@ The physics sandbox shows each new type as a preset.
 
 For extended worlds, use `patchwork` on a larger grid, for example `--grid 64 16 64`.
 Each region uses its own biome at region size, so food and features scale with the area.
+The flag `--region-side` sets the region width, and `--region-biomes` limits the biomes that regions draw from.
+
+Stage 1 also gets the flag `--spawn`.
+The default `spread` keeps the existing even placement.
+The value `cluster` starts the agents of a world together, at an anchor cell drawn from the world seed.
+On a large world, agents must then travel to reach other regions.
 
 ## Alternatives considered
 

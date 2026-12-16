@@ -9,7 +9,9 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments import (
     ENVIRONMENTS,
+    EnvironmentMix,
     build_environment_cells,
+    build_patchwork_cells,
     environment_for_seed,
     parse_mix,
     patchwork_plan,
@@ -94,3 +96,54 @@ def test_mix_parsing_and_per_seed_choice() -> None:
             parse_mix(bad)
     with pytest.raises(ValueError):
         build_environment_cells("swamp", Config(8, 8, 8), None, 0)
+
+
+def test_highlands_lake_is_level_and_contained(chem) -> None:
+    """The lake has one flat surface, and no water column stands above a dry neighbor's ground."""
+    water = chem.names.index("water")
+    air = chem.names.index("air")
+    found = 0
+    for seed in range(4):
+        material = np.asarray(build_environment_cells("highlands", Config(32, 16, 32), chem, seed).material)
+        wet = material == water
+        if not wet.any():
+            continue
+        found += 1
+        assert wet.sum() >= 20, f"seed {seed}: lake has only {wet.sum()} cells"
+        tops = {int(np.nonzero(col)[0].max()) for col in wet.reshape(32, 16, 32).transpose(0, 2, 1)[wet.any(axis=1)]}
+        assert len(tops) == 1, f"seed {seed}: lake surface heights {tops}"
+        level = tops.pop()
+        beside = np.zeros_like(wet[:, level, :])
+        for shift, axis in ((1, 0), (-1, 0), (1, 1), (-1, 1)):
+            beside |= np.roll(wet[:, level, :], shift, axis)
+        assert not (beside & (material[:, level, :] == air)).any(), f"seed {seed}: the lake can spill"
+    assert found >= 3
+
+
+def test_patchwork_region_side_and_biomes(chem) -> None:
+    grid = Config(32, 16, 32)
+    assert len(patchwork_plan(grid, 0, side=8)) == 16
+    assert len(patchwork_plan(grid, 0, side=32)) == 1
+    with pytest.raises(ValueError, match="region side"):
+        patchwork_plan(grid, 0, side=4)
+    sand = chem.names.index("sand")
+    arid_only = np.asarray(build_patchwork_cells(grid, chem, 0, ("arid",), 8).material)
+    assert (arid_only[1:-1, :, 1:-1] == sand).any(axis=1).mean() > 0.5
+    mix = EnvironmentMix.from_options("patchwork,arid", 8, "arid")
+    np.testing.assert_array_equal(np.asarray(mix.build(grid, chem, 0).material), arid_only)
+    for bad in (("swamp", 16, ""), ("arid", 4, ""), ("arid", 16, "swamp")):
+        with pytest.raises(ValueError):
+            EnvironmentMix.from_options(*bad)
+
+
+def test_cluster_spawns_start_together_and_spread_is_unchanged(chem) -> None:
+    grid = Config(32, 16, 32)
+    cells = build_environment_cells("ecosystem", grid, chem, 0)
+    spread = spawn_pos(cells, chem, 4)
+    np.testing.assert_array_equal(spread, spawn_pos(cells, chem, 4, "spread", 9))
+    cluster = spawn_pos(cells, chem, 4, "cluster", 0)
+    assert len({tuple(c) for c in cluster.tolist()}) == 4
+    assert np.ptp(cluster[:, [0, 2]], axis=0).max() <= 3 < np.ptp(spread[:, [0, 2]], axis=0).max()
+    np.testing.assert_array_equal(cluster, spawn_pos(cells, chem, 4, "cluster", 0))
+    anchors = {tuple(spawn_pos(cells, chem, 4, "cluster", s)[0]) for s in range(6)}
+    assert len(anchors) > 1
