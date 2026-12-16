@@ -7,6 +7,8 @@ network capacity metrics. Nothing here imports `experiments/`.
 
 from __future__ import annotations
 
+import functools
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -37,8 +39,9 @@ _TRAIN_KEY_STRIDE = 10_007
 _EVAL_KEY_OFFSET = 999_983
 
 
-def random_population(brain, count: int, seed: int):
-    """Return `count` fresh random genomes for `brain` from `seed`."""
+@functools.partial(jax.jit, static_argnums=0)
+def _init_genomes(brain, keys: jax.Array):
+    """Return one fresh genome per key; compiled once per brain object and key count."""
     obs = BrainObs(
         spatial=jnp.zeros((54, 10)),
         scalar=jnp.zeros((16,)),
@@ -46,9 +49,12 @@ def random_population(brain, count: int, seed: int):
         reward_delta=jnp.zeros(()),
         born=jnp.zeros((), jnp.bool_),
     )
-    keys = jax.random.split(jax.random.PRNGKey(seed), count)
-    make = jax.jit(lambda ks: jax.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(ks))
-    return make(keys)
+    return jax.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(keys)
+
+
+def random_population(brain, count: int, seed: int):
+    """Return `count` fresh random genomes for `brain` from `seed`."""
+    return _init_genomes(brain, jax.random.split(jax.random.PRNGKey(seed), count))
 
 
 def init_population_from_genome(genome: dict, pop: int, key: jax.Array, mutate_fn, mut_std: float) -> dict:
