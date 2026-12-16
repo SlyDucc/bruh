@@ -36,8 +36,9 @@ def evaluator(monkeypatch):
 
     def states(world_cfg, chem, brain, cells_batch, spawn_batch, keys, groups):
         assert world_cfg == cfg and chem == "chem"
-        np.testing.assert_array_equal(keys, [1, 2])
-        assert spawn_batch.shape == (2, 2, 3)
+        np.testing.assert_array_equal(keys, cells_batch // 10)
+        assert spawn_batch.shape == (len(keys), 2, 3)
+        assert len(keys) * groups <= max(groups, foraging.MAX_WORLDS)
         return np.repeat(cells_batch, groups)
 
     def fake_rollout(self, brain):
@@ -61,13 +62,14 @@ def evaluator(monkeypatch):
     return foraging.ForagingEvaluator("chem", cfg, steps=5), launches, compiled
 
 
-def test_chunk_crosses_seed_boundary_and_reuses_rollout(evaluator, monkeypatch):
+@pytest.mark.parametrize(("limit", "expected"), [(3, [2, 2]), (1, [1, 1, 1, 1])])
+def test_whole_seed_batches_and_oversized_seeds_reuse_rollout(evaluator, monkeypatch, limit, expected):
     runner, launches, compiled = evaluator
-    monkeypatch.setattr(foraging, "MAX_WORLDS", 3)
+    monkeypatch.setattr(foraging, "MAX_WORLDS", limit)
     brain = object()
     genomes = np.array([[1, 2], [3, 4]], dtype=np.float32)
     food, alive = runner.episode(brain, genomes, SEED_PAIRS)
-    assert launches == [3, 1]
+    assert launches == expected
     assert len(compiled) == 1
     np.testing.assert_array_equal(food, [[[12, 13], [14, 15]], [[22, 23], [24, 25]]])
     np.testing.assert_array_equal(alive, [[[5, 7], [9, 11]], [[5, 7], [9, 11]]])
@@ -178,7 +180,17 @@ def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch):
     runner = foraging.ForagingEvaluator("chem", cfg, steps=5)
     plain = runner._seed_worlds([(1, 0), (2, 0)], object(), 1)
     np.testing.assert_array_equal(plain, [cells + 100, cells + 200])
-    mixed = runner._seed_worlds([(1, 0), (2, 0)], object(), 1, slot_orders=[[2, 0, 1], [1, 2, 0]])
+    monkeypatch.setattr(foraging, "MAX_WORLDS", 1)
+    batches = []
+
+    def score(brain, states, genomes):
+        batches.append(states)
+        return states[:, :, 0], states[:, :, 1]
+
+    monkeypatch.setattr(runner, "_food_alive", score)
+    runner.episode(object(), np.zeros((1, 3)), [(1, 0), (2, 0)], slot_orders=[[2, 0, 1], [1, 2, 0]])
+    assert len(batches) == 2
+    mixed = np.concatenate(batches)
     np.testing.assert_array_equal(mixed, [(cells + 100)[[2, 0, 1]], (cells + 200)[[1, 2, 0]]])
 
 
@@ -381,7 +393,7 @@ def test_streamed_pairs_keep_seeds_whole_and_weight_short_tail(evaluator, monkey
     expected = tuple(foraging._eval_mean_food(runner, brain, g, seeds) for g in (plastic, knockout))
     builds.clear()
     launches.clear()
-    monkeypatch.setattr(foraging, "PAIRED_BATCH_WORLDS", 8)
+    monkeypatch.setattr(foraging, "MAX_WORLDS", 8)
     assert runner.episode_pair_mean(brain, plastic, knockout, seeds) == expected
     assert builds == [seeds[:2], seeds[2:4], seeds[4:]]
     assert launches == [8, 8, 4]

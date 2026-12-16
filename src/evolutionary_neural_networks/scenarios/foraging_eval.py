@@ -39,8 +39,24 @@ EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000
 # Holdout worlds start at the worlds of the 2026-12-16 shared holdout report. Train and eval seeds stay below them.
 HOLDOUT_SEED_BASE = 31_000
-PAIRED_BATCH_WORLDS = 64  # Match the default Stage 1 training rollout for JIT reuse.
-MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant
+MAX_WORLDS = 64  # Match the default Stage 1 training rollout for JIT reuse.
+
+
+def _seed_slices(seeds: int, worlds_per_seed: int):
+    """Keep each seed's group count intact because it determines the random key split."""
+    batch = max(1, MAX_WORLDS // worlds_per_seed)
+    for start in range(0, seeds, batch):
+        yield slice(start, start + batch)
+
+
+def _tile_groups(grouped_genomes, seeds: int):
+    """Repeat genome groups in seed-major order."""
+
+    def tile(x):
+        expanded = jnp.broadcast_to(x, (seeds,) + x.shape)
+        return expanded.reshape((seeds * x.shape[0],) + x.shape[1:])
+
+    return jax.tree.map(tile, grouped_genomes)
 
 
 def checkpoint_key(eval_food_plastic: float) -> tuple[float]:
@@ -127,21 +143,26 @@ class ForagingEvaluator:
         """
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
         seeds = len(seed_keys)
+        foods, alives = [], []
+        for part in _seed_slices(seeds, groups):
+            orders = None if slot_orders is None else slot_orders[part]
+            food, alive = self._episode_batch(brain, grouped_genomes, groups, seed_keys[part], orders)
+            foods.append(food)
+            alives.append(alive)
+        shape = (seeds, groups, int(self._cfg.max_agents))
+        return np.concatenate(foods).reshape(shape), np.concatenate(alives).reshape(shape)
+
+    def _episode_batch(self, brain, grouped_genomes, groups, seed_keys, slot_orders):
+        """Keep device arrays local to one batch so they can be released before the next build."""
         states = self._seed_worlds(seed_keys, brain, groups, slot_orders)
-        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
-        genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
-        food, alive = self._food_alive(brain, states, genomes)
-        agents = int(self._cfg.max_agents)
-        return food.reshape(seeds, groups, agents), alive.reshape(seeds, groups, agents)
+        return self._food_alive(brain, states, _tile_groups(grouped_genomes, len(seed_keys)))
 
     def episode_pair_mean(self, brain, grouped_a, grouped_b, seed_keys) -> tuple[float, float]:
         """Return mean per-agent food for each genome set, evaluated one seed batch at a time."""
         groups = int(jax.tree.leaves(grouped_a)[0].shape[0])
-        # Keep each seed's full group count because it determines the random key split.
-        batch = max(1, PAIRED_BATCH_WORLDS // (2 * groups))
         plastic, knockout = [], []
-        for start in range(0, len(seed_keys), batch):
-            a, b = self._paired_food(brain, grouped_a, grouped_b, groups, seed_keys[start : start + batch])
+        for part in _seed_slices(len(seed_keys), 2 * groups):
+            a, b = self._paired_food(brain, grouped_a, grouped_b, groups, seed_keys[part])
             plastic.append(a)
             knockout.append(b)
         return float(np.concatenate(plastic).mean()), float(np.concatenate(knockout).mean())
@@ -152,11 +173,9 @@ class ForagingEvaluator:
         states = self._seed_worlds(seed_keys, brain, groups)
         both_states = jax.tree.map(lambda x: jnp.concatenate([x, x], axis=0), states)
 
-        def tiled(grouped_set):
-            g = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_set)
-            return jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), g)
-
-        genomes = jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), tiled(grouped_a), tiled(grouped_b))
+        genomes = jax.tree.map(
+            lambda a, b: jnp.concatenate([a, b], axis=0), _tile_groups(grouped_a, seeds), _tile_groups(grouped_b, seeds)
+        )
         food, _alive = self._food_alive(brain, both_states, genomes)
         half = seeds * groups
         return food[:half], food[half:]
