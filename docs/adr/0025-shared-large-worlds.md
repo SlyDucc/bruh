@@ -61,7 +61,8 @@ The layout is opt-in. The default layout, its results, and its tests stay bit-ex
 ### Rules for a shared large world
 
 1. **World content scales with the area.** A large layout uses a `patchwork` world from ADR 0024, so that each region has its own food and features.
-   Spawns spread across the biomes in equal shares, so that no genome gains from its start region.
+   Spawns spread across the biomes in equal shares, and each genome starts in a different biome in each seed.
+   No genome then gains from its start region.
 2. **One world for each evaluation seed.** In the large layout, each of the four seeds is one world that holds one body for each genome.
    The fitness of a genome stays the mean over the seeds.
 3. **No agent code does work of the order of cells multiplied by bodies.** One full-grid operation for each step is acceptable, such as the flow refresh after the body loop.
@@ -105,7 +106,7 @@ Each step is one pull request with its own measurement.
    Without that control, a difference in results can come from the patchwork content and not from the layout.
 
 Accept a layout for training only when its Gate 5 generation time is close to the default layout time.
-The pull request for step 1 proposes the allowed difference from the measured run variation.
+The pull request for step 2 proposes the allowed difference from the measured run variation.
 
 ### More floor for each body
 

@@ -88,7 +88,8 @@ The cause of the `apply_actions` cost is a full copy of five cell fields for eac
 `_interact_scatter` wrote the target cell and the cell beyond it with two chained scatters for each of `material`, `temp`, `burn`, `age`, and `charge`.
 The compiler cannot do that in place inside the loop, so each body copies each grid.
 Pull request 246 replaces the two scatters with one and gives the same output.
-On the same CPU it brings one call for 4 worlds of 128 by 16 by 128 from 22.6 ms to 3.0 ms.
+In the timing of that pull request, one call for 4 worlds of 128 by 16 by 128 went from 22.6 ms to 3.0 ms.
+That timing is a separate run on the same CPU with other action inputs, so its first number differs from the 14.0 ms in the table.
 After that change, the loop still runs one iteration for each body, which matters more on a GPU than on a CPU.
 
 One [movement call](../../experiments/results/world_size_move_cpu.json) over 4 worlds of 32 by 16 by 32 takes 4.7 seconds on this CPU.
