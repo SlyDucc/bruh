@@ -3,7 +3,7 @@
 These tests hold the in-loop GPU latency bars for `support_pass`, the
 4-tick physics step, and the full Gate-5 `run_steps` rollout. They run
 only with `--runslow` on a GPU backend and skip otherwise. The fast
-bit-exactness contract tests live in `test_step_speed.py`.
+bit-exactness contract tests live in `test_step_speed.py` and `test_tick_speed.py`.
 """
 
 import statistics

@@ -1,7 +1,7 @@
 """Agent subpackage: bodies, actions, and senses for the material world.
 
-The implementations live in the `bodies`, `actions`, and `senses`
-submodules of this package; this module only re-exports their public
+The implementations live in the `bodies`, `actions`, `interact`, `senses`,
+and `los` submodules of this package; this module only re-exports their public
 surface, so imports from `matter.agents` keep working. The lazy
 `FWD` and `RIGHT` basis tables stay lazy through `__getattr__` below,
 so importing this package does no JAX work for them.
@@ -19,16 +19,15 @@ from .bodies import (
     signal_array,
     signal_width,
 )
+from .los import PATCH_SIZE, los_visible
 from .senses import (
     HALO,
     OPAQUE_THRESHOLD,
     PAD_C,
-    PATCH_SIZE,
     SCALAR_INPUTS,
     SPATIAL_CELLS,
     SPATIAL_CHANNELS,
     build_property_grid,
-    los_visible,
     scalar_inputs_for,
     sense_all,
 )

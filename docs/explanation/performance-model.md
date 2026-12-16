@@ -29,7 +29,7 @@ Tick counts and step counts stay out of graph size.
 
 Traced counts use a `fori_loop` in one compiled call.
 
-`matter/world.py:run_steps` follows the same rule.
+`matter/world/rollout.py:run_steps` follows the same rule.
 Compile time flat in step count protects long rollouts.
 A fully unrolled loop grows compile time with steps.
 

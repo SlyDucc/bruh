@@ -17,7 +17,7 @@ PACKAGE_ALLOWED_IMPORTS: dict[str, frozenset[str]] = {
     "viewer": frozenset({"brains", "matter", "scenarios"}),
 }
 
-# Only matter/world.py (layer 6) and matter/scripted/* (layer 7) may import brains.io.
+# Only matter/world/ (layer 6) and matter/scripted/* (layer 7) may import brains.io.
 MATTER_ALLOWED_BRAINS_TARGETS = frozenset({f"{ROOT_PKG}.brains.io"})
 
 # Intra-package layer maps: a module may import its own layer or earlier layers only.

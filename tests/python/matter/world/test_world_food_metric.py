@@ -1,4 +1,4 @@
-"""Tests for the unclipped food metric in `matter/world.py` (ADR 0013).
+"""Tests for the unclipped food metric in `matter/world/step.py` (ADR 0013).
 
 All cases run one `canonical_step_logit` step (session fixture: 8x8x8, 2 agents,
 1 physics tick, genome rows emitted as logits). The metric is read in the action

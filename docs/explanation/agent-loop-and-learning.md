@@ -32,7 +32,7 @@ sense_all -> BrainObs -> GrowingBrain -> logits -> apply_actions
 
 ## The step in one pass
 
-One step runs in `matter/world.py:step_world`.
+One step runs in `matter/world/step.py:step_world`.
 Senses read cells and bodies first.
 One brain applies per body under `jax.vmap`.
 Dead bodies emit zero logits.

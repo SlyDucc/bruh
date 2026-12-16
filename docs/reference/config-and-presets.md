@@ -150,7 +150,7 @@ A bedrock shell covers all six outer faces.
 
 ## Matter chemistry scalars
 
-`compile_catalog` in `matter/chemistry.py` stores five scalars.
+`compile_catalog` in `matter/chemistry/compile.py` stores five scalars.
 Catalog rates use per second units.
 The compiler converts rates to per tick chances.
 
@@ -164,14 +164,14 @@ The compiler converts rates to per tick chances.
 | `SPREAD_RATE_REF` | 0.02 | Reference rate for liquid spread chance |
 | `SPREAD_RATE_MAX_PER_S` | 20.0 | Maximum liquid spread rate per second |
 
-`Chemistry` in `matter/chemistry.py` indexes arrays by material id.
+`Chemistry` in `matter/chemistry/tables.py` indexes arrays by material id.
 Material ids follow catalog file order.
 Air has id 0 in the shipped catalog.
 The [generated matter tables](matter-materials.md) list per material numbers.
 
 ## Matter world config
 
-`WorldConfig` in `matter/world.py` holds frozen world constants.
+`WorldConfig` in `matter/world/state.py` holds frozen world constants.
 
 | Field | Default | Meaning |
 | :--- | :--- | :--- |
@@ -189,7 +189,7 @@ A positive capacity allows sparse movement for batches of worlds.
 If active blocks exceed capacity or worlds have different movement phases, the whole batch uses the full grid.
 Single worlds use the full grid.
 
-One agent step in `matter/world.py` senses, applies brains, and resolves actions.
+One agent step in `matter/world/step.py` senses, applies brains, and resolves actions.
 The step then runs `physics_ticks` physics ticks.
 Burial and body effects run last.
 `WorldState` also holds `tick`, `step`, `last_reward_delta`, and the random key state.
