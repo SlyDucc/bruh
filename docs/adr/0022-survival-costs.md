@@ -2,7 +2,7 @@
 type: ADR
 title: "0022: survival costs in the material world"
 description: "Proposes longer foraging episodes with fewer agents, a limited oxygen supply and excavation work per material."
-status: proposed
+status: accepted
 tags:
   - architecture
   - matter
@@ -14,7 +14,9 @@ stale_after: "2027-06-15"
 
 # ADR 0022: Survival costs in the material world
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Implementation:** Complete (pull request 221). Stage 1 uses 4 agents per world and 4,000 steps per episode. Bodies use oxygen and excavation work.
+- **Review (2026-12-16):** The maintainer accepts the costs. Low survival in Stage 1 is a training problem, not a cost problem. Fix it in training and selection ([ADR 0026](0026-selection-under-noisy-fitness.md)) and keep these costs.
 - **Date:** 2026-12-15
 - **Changes:** [ADR 0012](0012-material-world.md) and the Stage 1 settings in [ADR 0013](0013-matter-evolution-curriculum.md).
 

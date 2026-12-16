@@ -38,9 +38,11 @@ Do not add sections, rows, review notes, or links to an accepted ADR.
 
 ## Steps
 
-1. Copy the [ADR template](../adr/0000-adr-template.md) into `docs/adr/`.
-2. Name the file `NNNN-short-title.md` with the next four-digit number.
-3. Fill in the `OKF` YAML frontmatter with `type: ADR`, `status: proposed`, and a sentence-case `title`.
-4. Write `Context`, `Decision`, `Alternatives considered`, and `Consequences` in active STE prose.
-5. Run `vale` to check `STE` and Google style rules on the new file.
-6. Update `status` to `accepted` in YAML frontmatter and body metadata after review.
+1. Start a discussion in the **Design** category of [GitHub Discussions](https://github.com/SlyDucc/bruh/discussions). Collect the options and objections there before you write the ADR.
+2. Copy the [ADR template](../adr/0000-adr-template.md) into `docs/adr/`.
+3. Name the file `NNNN-short-title.md` with the next four-digit number.
+4. Fill in the `OKF` YAML frontmatter with `type: ADR`, `status: proposed`, and a sentence-case `title`.
+   Add the discussion to `sources` and link it from `Context`.
+5. Write `Context`, `Decision`, `Alternatives considered`, and `Consequences` in active STE prose.
+6. Run `vale` to check `STE` and Google style rules on the new file.
+7. Update `status` to `accepted` in YAML frontmatter and body metadata after review.

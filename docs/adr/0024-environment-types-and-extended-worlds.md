@@ -2,7 +2,7 @@
 type: ADR
 title: "0024: environment types and extended worlds"
 description: "Proposes named, seeded environment types for Stage 1 worlds, a per-seed mix of types, and patchwork worlds for large grids."
-status: proposed
+status: accepted
 tags:
   - architecture
   - scenarios
@@ -14,7 +14,8 @@ stale_after: "2027-06-16"
 
 # ADR 0024: Environment types and extended worlds
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Implementation:** Complete. `scenarios/environments/` holds the six types. Stage 1 has `--environment`, `--region-side`, `--region-biomes`, and `--spawn`. The default stays `ecosystem` with `spread` spawns.
 - **Date:** 2026-12-16
 - **Changes:** Adds to the Stage 1 world choice in [ADR 0013](0013-matter-evolution-curriculum.md). Keeps the ecosystem builder of [ADR 0012](0012-material-world.md), section 11.
 
