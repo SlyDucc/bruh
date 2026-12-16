@@ -37,6 +37,8 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
 
 EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000
+# Holdout worlds start at the worlds of the 2026-12-16 shared holdout report. Train and eval seeds stay below them.
+HOLDOUT_SEED_BASE = 31_000
 MAX_WORLDS = 256  # rollout launch chunk cap; per-world results are chunk-invariant
 
 
@@ -148,6 +150,16 @@ class ForagingEvaluator:
         return float(food[:half].mean()), float(food[half:].mean())
 
 
+def holdout_pairs(count: int) -> list[tuple[int, object]]:
+    """Return the `(world seed, key)` pairs of the first `count` holdout worlds (ADR 0026 rule 4).
+
+    The seeds and the keys do not depend on the run seed, so all runs report on the same worlds.
+    Selection must not read a score from these worlds.
+    """
+    keys = list(jax.random.split(jax.random.PRNGKey(HOLDOUT_SEED_BASE), int(count)))
+    return list(zip([HOLDOUT_SEED_BASE + i for i in range(int(count))], keys, strict=True))
+
+
 def _eval_mean_food(evaluator: ForagingEvaluator, brain, grouped_genomes, seed_keys) -> float:
     """Mean per-agent episode food over seeds and agents for grouped genomes."""
     food, _alive = evaluator.episode(brain, grouped_genomes, seed_keys)
@@ -189,6 +201,7 @@ def setup(args: RunOptions, chem):
         evaluator=evaluator,
         groups=groups,
         eval_pairs=eval_pairs,
+        holdout_pairs=holdout_pairs(args.holdout_seeds),
         random_food=random_food,
         random_name=random_name,
         reactive_food=reactive_food,
@@ -246,25 +259,28 @@ def train_step(ctx, gen: int, genomes):
 
 
 def evaluate_best(ctx, gen: int, best_single, genomes):
-    """Score the generation's best genome plastic vs knockout on eval seeds."""
+    """Score the generation's best genome plastic vs knockout on eval seeds.
+
+    The eval seeds are the validation worlds: they alone decide the saved checkpoint. With
+    holdout worlds, the row, the payload, and the checkpoint metadata also carry the holdout
+    food, which is the reported score and takes no part in the checkpoint key (ADR 0026 rule 4).
+    """
     args = ctx.args
     plastic_single = single_grouped(best_single, args.agents_per_world, ctx.groups)
     knockout_single = single_grouped(learning_off(best_single), args.agents_per_world, ctx.groups)
     eval_plastic, eval_knockout = ctx.evaluator.episode_pair_mean(
         ctx.brain, plastic_single, knockout_single, ctx.eval_pairs
     )
-    meta = {
-        "gen": gen,
-        "eval_food_plastic": eval_plastic,
-        "eval_food_knockout": eval_knockout,
-        "random_food": ctx.random_food,
-        "seed": args.seed,
-    }
+    foods = {"eval_food_plastic": eval_plastic, "eval_food_knockout": eval_knockout}
+    if ctx.holdout_pairs:
+        foods["holdout_food_plastic"], foods["holdout_food_knockout"] = ctx.evaluator.episode_pair_mean(
+            ctx.brain, plastic_single, knockout_single, ctx.holdout_pairs
+        )
     return CheckpointOutcome(
-        row_updates={"eval_food_plastic": eval_plastic, "eval_food_knockout": eval_knockout},
+        row_updates=foods,
         key=checkpoint_key(eval_plastic),
-        payload=(eval_plastic, eval_knockout),
-        checkpoint_meta=meta,
+        payload=tuple(foods.values()),
+        checkpoint_meta={"gen": gen, **foods, "random_food": ctx.random_food, "seed": args.seed},
     )
 
 
@@ -273,8 +289,8 @@ def build_summary(ctx, result, started: float):
     args = ctx.args
     if result.last_payload is None or result.best_payload is None:  # unreachable: final gen always evaluates
         raise RuntimeError("no evaluation ran")
-    saved_eval_plastic, saved_eval_knockout = result.best_payload
-    last_eval_plastic, last_eval_knockout = result.last_payload
+    saved_eval_plastic, saved_eval_knockout, *saved_holdout = result.best_payload
+    last_eval_plastic, last_eval_knockout, *last_holdout = result.last_payload
     ratio = saved_eval_plastic / ctx.random_food if ctx.random_food > 0 else float("inf")
     stage1_pass = judge_pass(saved_eval_plastic, saved_eval_knockout, ctx.random_food)
     summary = {
@@ -304,4 +320,18 @@ def build_summary(ctx, result, started: float):
         f"eval_knockout={saved_eval_knockout:.3f} random={ctx.random_food:.3f} "
         f"ratio_vs_random={summary['ratio_vs_random']}"
     )
+    if saved_holdout:
+        summary.update(_holdout_summary(saved_holdout, last_holdout, len(ctx.holdout_pairs)))
+        line += f" holdout_plastic={saved_holdout[0]:.3f} holdout_knockout={saved_holdout[1]:.3f}"
     return summary, line
+
+
+def _holdout_summary(saved, last, seeds: int) -> dict:
+    """Return the holdout fields of the summary: the reported food of the best and the final checkpoint."""
+    return {
+        "holdout_seeds": seeds,
+        "best_holdout_food_plastic": saved[0],
+        "best_holdout_food_knockout": saved[1],
+        "final_holdout_food_plastic": last[0],
+        "final_holdout_food_knockout": last[1],
+    }

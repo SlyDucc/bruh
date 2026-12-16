@@ -6,7 +6,8 @@ over the train seeds. The population splits into consecutive groups
 of `--agents-per-world` genomes sharing one world per train seed, so
 every genome sees the same seed set, cells, and spawns per seed.
 `--selection memory` turns on the ADR 0026 rules: rank scores, a
-fitness memory for elites, and random groups and spawn slots.
+fitness memory for elites, random groups and spawn slots, and a
+holdout score that selection never reads.
 """
 
 from __future__ import annotations
@@ -48,14 +49,24 @@ def _add_environment_args(p: argparse.ArgumentParser) -> None:
     )
 
 
+MEMORY_HOLDOUT_SEEDS = 8
+
+
 def _add_selection_args(p: argparse.ArgumentParser) -> None:
-    """Add the ADR 0026 selection flag."""
+    """Add the ADR 0026 flags: the selection mode and the holdout size."""
     p.add_argument(
         "--selection",
         choices=SELECTION_MODES,
         default=DEFAULT_SELECTION,
         help="generation: the fitness of each generation decides; "
         "memory: rank scores, a fitness memory for elites, and random placement (ADR 0026)",
+    )
+    p.add_argument(
+        "--holdout-seeds",
+        type=int,
+        default=None,
+        help="holdout worlds that give the reported score of each eval and that selection never reads "
+        f"(default: {MEMORY_HOLDOUT_SEEDS} with --selection memory, else 0)",
     )
 
 
@@ -83,6 +94,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.seeds, args.eval_seeds, args.eval_every = 1, 1, 1
         args.steps, args.gens, args.grid = 20, 2, [8, 8, 8]
         args.physics_ticks = 1  # ticks unroll into the graph; 4 cannot meet the 60 s CPU bar
+    if args.holdout_seeds is None:
+        memory_default = 1 if args.smoke else MEMORY_HOLDOUT_SEEDS
+        args.holdout_seeds = memory_default if args.selection == "memory" else 0
+    if args.holdout_seeds < 0:
+        p.error("--holdout-seeds must be 0 or more")
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
         p.error("--pop must be a positive multiple of --agents-per-world")
     try:
@@ -101,6 +117,16 @@ def _setup(args: RunOptions):
     return foraging_eval.setup(args, compile_catalog())
 
 
+_OPTIONAL_ROW_FIELDS = (
+    ("elite_scores_mean", "elite_scores", ".1f"),
+    ("elite_age_max", "elite_age", "d"),
+    ("eval_food_plastic", "eval_plastic", ".3f"),
+    ("eval_food_knockout", "eval_knockout", ".3f"),
+    ("holdout_food_plastic", "holdout_plastic", ".3f"),
+    ("holdout_food_knockout", "holdout_knockout", ".3f"),
+)
+
+
 def _format_row(row: dict) -> str:
     """Render one Stage 1 history row as its per-generation print line."""
     return (
@@ -109,16 +135,7 @@ def _format_row(row: dict) -> str:
         f"alive_frac={row['alive_frac']:.3f} hidden_mean={row['hidden_mean']:.1f} "
         f"hidden_max={row['hidden_max']:.0f} near_cap={row['hidden_near_cap_frac']:.2f} "
         f"syn_mean={row['synapses_mean']:.1f} syn_max={row['synapses_max']:.0f}"
-        + (
-            f" elite_scores={row['elite_scores_mean']:.1f} elite_age={row['elite_age_max']}"
-            if "elite_age_max" in row
-            else ""
-        )
-        + (
-            f" eval_plastic={row['eval_food_plastic']:.3f} eval_knockout={row['eval_food_knockout']:.3f}"
-            if "eval_food_plastic" in row
-            else ""
-        )
+        + "".join(f" {label}={row[key]:{spec}}" for key, label, spec in _OPTIONAL_ROW_FIELDS if key in row)
     )
 
 

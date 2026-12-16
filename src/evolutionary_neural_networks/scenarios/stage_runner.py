@@ -81,6 +81,7 @@ class RunOptions:
     region_biomes: str = ""
     spawn: str = "spread"
     selection: str = DEFAULT_SELECTION
+    holdout_seeds: int = 0
     grid: tuple[int, int, int] = (16, 10, 16)
     survival_weight: float = 0.0
     init_genome: Path | None = None
@@ -185,6 +186,46 @@ def _save_checkpoint(writer: ResultWriter, best_single, brain_cfg: BrainConfig, 
     writer.save_checkpoint(best_single, brain_cfg, meta)
 
 
+class _CandidateEvaluation:
+    """Evaluate the checkpoint candidate, and reuse the last outcome while the candidate is the same genome.
+
+    Only a selection mode that follows genomes across generations gives a candidate identity
+    (ADR 0026). A stage that supports such a mode must evaluate a genome on fixed worlds and
+    keys, so that a second evaluation of the same genome would give the same outcome.
+    """
+
+    def __init__(self, evaluate_best: _EvaluateBest):
+        self._evaluate_best = evaluate_best
+        self._identity = None
+        self._outcome = None
+
+    def __call__(self, gen: int, best_single, genomes, identity) -> CheckpointOutcome:
+        if identity is None or identity != self._identity:
+            self._outcome = self._evaluate_best(gen, best_single, genomes)
+        self._identity = identity
+        return self._outcome
+
+
+class _Checkpoints:
+    """Keep the best checkpoint of a run: a strictly greater key replaces the saved genome."""
+
+    def __init__(self, writer: ResultWriter, brain_cfg: BrainConfig, n_out: int):
+        self._writer, self._brain_cfg, self._n_out = writer, brain_cfg, n_out
+        self._best_key = None
+        self.result = StageResult(best_payload=None, last_payload=None, best_gen=None, last_best_single=None)
+
+    def offer(self, gen: int, best_single, outcome: CheckpointOutcome) -> None:
+        """Record the evaluation of generation `gen`, and save `best_single` if its key is a new best."""
+        best = (self.result.best_payload, self.result.best_gen)
+        if self._best_key is None or outcome.key > self._best_key:
+            self._best_key = outcome.key
+            best = (outcome.payload, gen)
+            _save_checkpoint(self._writer, best_single, self._brain_cfg, outcome.checkpoint_meta, self._n_out)
+        self.result = StageResult(
+            best_payload=best[0], last_payload=outcome.payload, best_gen=best[1], last_best_single=best_single
+        )
+
+
 def run_stage_loop(
     *,
     args: RunOptions,
@@ -207,16 +248,15 @@ def run_stage_loop(
     `seed + 555_000 + gen`). On eval generations `evaluate_best` scores
     the generation's best genome; a strictly greater checkpoint key
     replaces the saved best, exactly as the stage scripts always have.
-    `args.selection` picks what evolution sorts by (ADR 0026, `scenarios/selection.py`).
+    `args.selection` picks what evolution sorts by and which genome is
+    the checkpoint candidate (ADR 0026, `scenarios/selection.py`). An
+    unchanged candidate keeps its last evaluation.
     """
     evolve_step = _make_evolve_step(args.elites, args.mut_std, mutate_fn)
     selection = make_selection(args.selection, args.elites)
     writer.reserve()
-    best_key = None
-    best_gen = None
-    best_payload = None
-    last_payload = None
-    last_best_single = None
+    checkpoints = _Checkpoints(writer, brain_cfg, n_out)
+    evaluate_candidate = _CandidateEvaluation(evaluate_best)
     for gen in range(args.gens):
         fitness, train_row = train_step(gen, genomes)
         row = {"gen": gen, "elapsed_s": round(time.perf_counter() - started, 1), **train_row}
@@ -224,18 +264,13 @@ def run_stage_loop(
         fitness, selection_row = selection.observe(fitness)
         row.update(selection_row)
         if gen % args.eval_every == 0 or gen == args.gens - 1:
-            best_idx = int(np.argmax(fitness))
+            best_idx, candidate_row, identity = selection.candidate(fitness)
             best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
-            last_best_single = best_single
-            outcome = evaluate_best(gen, best_single, genomes)
+            outcome = evaluate_candidate(gen, best_single, genomes, identity)
+            row.update(candidate_row)
             row.update(outcome.row_updates)
             row["dead_outputs"] = dead_outputs(best_single, n_out)
-            last_payload = outcome.payload
-            if best_key is None or outcome.key > best_key:
-                best_key = outcome.key
-                best_gen = gen
-                best_payload = outcome.payload
-                _save_checkpoint(writer, best_single, brain_cfg, outcome.checkpoint_meta, n_out)
+            checkpoints.offer(gen, best_single, outcome)
         print(format_row(row), flush=True)
         writer.append_row(row)
         if gen < args.gens - 1:
@@ -243,9 +278,7 @@ def run_stage_loop(
                 genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
             )
             selection.advance(elite_idx)
-    return StageResult(
-        best_payload=best_payload, last_payload=last_payload, best_gen=best_gen, last_best_single=last_best_single
-    )
+    return checkpoints.result
 
 
 def run_stage(spec: StageSpec, args: RunOptions, writer: ResultWriter) -> int:

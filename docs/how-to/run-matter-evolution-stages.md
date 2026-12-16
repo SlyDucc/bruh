@@ -131,6 +131,7 @@ Run `--help` on the stage file for the full list.
 | `--region-biomes` | all | Comma list of biomes that `patchwork` regions draw from |
 | `--spawn` | `spread` | `spread` places agents evenly over the map; `cluster` starts each world's agents together at a seeded place |
 | `--selection` | `generation` | `generation` sorts by the fitness of each generation; `memory` uses rank scores, a fitness memory for elites, and random placement ([ADR 0026](../adr/0026-selection-under-noisy-fitness.md)) |
+| `--holdout-seeds` | `0`, or `8` with `--selection memory` | Holdout worlds that give the reported score of each eval. No selection step reads this score |
 | `--grid X Y Z` | `32 16 32` | Grid size |
 | `--gens` | `60` | Generations to run |
 | `--seed` | `0` | Master seed |
@@ -181,7 +182,14 @@ Stage 1 stops before training if either baseline fails.
 
 With `--selection memory`, each Stage 1 history row also carries `elite_scores_mean` and `elite_age_max`.
 These fields give the mean number of scores in the memory of the elites and the age in generations of the oldest elite.
+Each eval row adds `candidate_score_mean` and `candidate_score_count` for the genome that the eval checked.
 In that mode, `fitness_mean` and `fitness_best` stay the raw food plus the survival term. Selection uses the rank scores.
+
+With holdout worlds, each eval row adds `holdout_food_plastic` and `holdout_food_knockout`.
+The summary adds the same values for the best and the final checkpoint, for example `best_holdout_food_plastic`.
+The eval seeds choose the saved checkpoint. The holdout worlds, seeds 31000 and up, only report its score.
+Use the holdout food to compare runs. The `stage1_pass` flag still uses the eval food.
+
 Read `history.jsonl` to see progress per generation.
 Each row carries `gen`, `elapsed_s`, `food_mean`, and `food_best`.
 

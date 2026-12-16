@@ -8,13 +8,14 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios import foraging_eval as foraging
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix, spawn
 from evolutionary_neural_networks.scenarios.environments import registry as environment_registry
 from evolutionary_neural_networks.scenarios.placement import population_order, slot_order
-from evolutionary_neural_networks.scenarios.stage_runner import StageResult
+from evolutionary_neural_networks.scenarios.stage_runner import RunOptions, StageResult, run_stage_loop
 
 SEED_PAIRS = [(10, 1), (20, 2)]
 
@@ -223,3 +224,141 @@ def test_memory_train_step_places_at_random_and_returns_rank_scores_in_populatio
     np.testing.assert_allclose(fitness, np.arange(8) / 7)
     default_row = foraging.train_step(_train_ctx("generation"), 5, genomes)[1]
     assert row == pytest.approx(default_row)
+
+
+class _FoodByWorld:
+    """An evaluator whose food depends only on the world seeds, so a test can tell validation from holdout."""
+
+    def __init__(self, holdout_food: float):
+        self.holdout_food = holdout_food
+        self.seeds_seen = []
+
+    def episode_pair_mean(self, brain, grouped_a, grouped_b, seed_keys):
+        seeds = [seed for seed, _key in seed_keys]
+        self.seeds_seen.append(seeds)
+        if seeds[0] >= foraging.HOLDOUT_SEED_BASE:
+            return self.holdout_food, self.holdout_food / 2
+        return 7.0, 3.0
+
+
+def _eval_ctx(monkeypatch, holdout_seeds: int, holdout_food: float = 0.0):
+    monkeypatch.setattr(foraging, "single_grouped", lambda genome, agents, groups: genome)
+    monkeypatch.setattr(foraging, "learning_off", lambda genome: genome)
+    args = SimpleNamespace(seed=3, agents_per_world=4)
+    return SimpleNamespace(
+        args=args,
+        brain=None,
+        groups=1,
+        evaluator=_FoodByWorld(holdout_food),
+        eval_pairs=[(foraging.EVAL_SEED_BASE, 0)],
+        holdout_pairs=foraging.holdout_pairs(holdout_seeds),
+        random_food=1.0,
+    )
+
+
+def test_holdout_worlds_are_fixed_and_apart_from_train_and_eval_worlds():
+    pairs = foraging.holdout_pairs(3)
+    assert [seed for seed, _key in pairs] == [31_000, 31_001, 31_002]
+    again = foraging.holdout_pairs(3)
+    assert all(np.array_equal(a[1], b[1]) for a, b in zip(pairs, again, strict=True))
+    assert foraging.holdout_pairs(0) == []
+    assert foraging.HOLDOUT_SEED_BASE > foraging.EVAL_SEED_BASE + 1000 > foraging.TRAIN_SEED_MOD
+
+
+def test_evaluate_best_without_holdout_keeps_the_fields_from_before(monkeypatch):
+    ctx = _eval_ctx(monkeypatch, holdout_seeds=0)
+    outcome = foraging.evaluate_best(ctx, 4, {}, None)
+    assert ctx.evaluator.seeds_seen == [[foraging.EVAL_SEED_BASE]]
+    assert outcome.row_updates == {"eval_food_plastic": 7.0, "eval_food_knockout": 3.0}
+    assert outcome.payload == (7.0, 3.0) and outcome.key == (7.0,)
+    assert list(outcome.checkpoint_meta) == ["gen", "eval_food_plastic", "eval_food_knockout", "random_food", "seed"]
+
+
+@pytest.mark.parametrize("holdout_food", [0.0, 500.0])
+def test_holdout_score_is_reported_and_never_decides_the_checkpoint(monkeypatch, holdout_food):
+    """ADR 0026 rule 4: the checkpoint key comes from the validation worlds alone, whatever the holdout says."""
+    ctx = _eval_ctx(monkeypatch, holdout_seeds=2, holdout_food=holdout_food)
+    outcome = foraging.evaluate_best(ctx, 4, {}, None)
+    assert ctx.evaluator.seeds_seen == [[foraging.EVAL_SEED_BASE], [31_000, 31_001]]
+    assert outcome.key == foraging.checkpoint_key(7.0)
+    assert outcome.row_updates["holdout_food_plastic"] == holdout_food
+    assert outcome.row_updates["holdout_food_knockout"] == holdout_food / 2
+    assert outcome.checkpoint_meta["holdout_food_plastic"] == holdout_food
+    assert outcome.payload == (7.0, 3.0, holdout_food, holdout_food / 2)
+
+
+def test_build_summary_reports_the_holdout_of_the_best_and_final_checkpoints():
+    args = Namespace(seed=3, pop=8, agents_per_world=4, gens=2, steps=20)
+    ctx = SimpleNamespace(
+        args=args, random_food=1.0, random_name="local-random", reactive_food=1.2, holdout_pairs=[(31_000, 0)] * 2
+    )
+    result = StageResult(
+        best_payload=(4.0, 1.0, 3.0, 0.5), last_payload=(2.0, 2.0, 2.5, 1.5), best_gen=0, last_best_single=None
+    )
+    summary, line = foraging.build_summary(ctx, result, started=0.0)
+    assert summary["stage1_pass"] is True and summary["eval_food_plastic"] == 4.0
+    assert (summary["best_holdout_food_plastic"], summary["best_holdout_food_knockout"]) == (3.0, 0.5)
+    assert (summary["final_holdout_food_plastic"], summary["final_holdout_food_knockout"]) == (2.5, 1.5)
+    assert summary["holdout_seeds"] == 2
+    assert line.endswith("holdout_plastic=3.000 holdout_knockout=0.500")
+
+
+class _SavedCheckpoints:
+    """A result writer that records the generation and the genome of each saved checkpoint."""
+
+    def __init__(self):
+        self.saved = []
+
+    def reserve(self):
+        pass
+
+    def append_row(self, row):
+        pass
+
+    def save_checkpoint(self, genome, config, metadata):
+        self.saved.append((metadata["gen"], float(genome["tag"])))
+
+    def write_summary(self, summary, config):
+        pass
+
+
+class _FoodByGenome:
+    """Validation food is the tag of the genome; holdout food comes from `holdout`, a function of the tag."""
+
+    def __init__(self, holdout):
+        self._holdout = holdout
+
+    def episode_pair_mean(self, brain, plastic, knockout, seed_keys):
+        tag = float(plastic["tag"])
+        food = self._holdout(tag) if seed_keys[0][0] >= foraging.HOLDOUT_SEED_BASE else tag
+        return food, food / 2
+
+
+def _saved_checkpoints(monkeypatch, holdout) -> list[tuple[int, float]]:
+    """Run the stage loop with the real Stage 1 `evaluate_best`; return the saved `(gen, genome tag)` list."""
+    ctx = _eval_ctx(monkeypatch, holdout_seeds=2)
+    ctx.evaluator = _FoodByGenome(holdout)
+    scores = [[0.1, 0.9, 0.2, 0.3], [0.9, 0.1, 0.2, 0.3], [0.1, 0.2, 0.9, 0.3], [0.9, 0.2, 0.3, 0.1]]
+    writer = _SavedCheckpoints()
+    run_stage_loop(
+        args=RunOptions(seed=0, gens=len(scores), eval_every=1, elites=1, mut_std=0.0),
+        brain_cfg=matter_brain_config(),
+        mutate_fn=lambda key, genome, std: {**genome, "tag": genome["tag"] + 10.0},
+        genomes={"tag": np.arange(4, dtype=np.float32), "node_mask": np.ones((4, 2)), "conn_mask": np.ones((4, 2, 3))},
+        writer=writer,
+        started=0.0,
+        train_step=lambda gen, genomes: (np.asarray(scores[gen], np.float32), {}),
+        evaluate_best=lambda gen, best, genomes: foraging.evaluate_best(ctx, gen, best, genomes),
+        format_row=lambda row: "",
+        h_max=1,
+        n_out=1,
+    )
+    return writer.saved
+
+
+def test_holdout_cannot_change_the_saved_checkpoints_of_a_run(monkeypatch):
+    """ADR 0026 rule 4 in the loop: the same checkpoints are saved whatever the holdout worlds report."""
+    saved = _saved_checkpoints(monkeypatch, holdout=lambda tag: 0.0)
+    assert [gen for gen, _tag in saved] == [0, 2]  # validation food rises at these generations only
+    assert _saved_checkpoints(monkeypatch, holdout=lambda tag: 1000.0 - 100.0 * tag) == saved
+    assert _saved_checkpoints(monkeypatch, holdout=lambda tag: 100.0 * tag) == saved

@@ -163,3 +163,26 @@ def test_stage1_selection_flag():
     assert parse(["--selection", "memory"]).selection == "memory"
     with pytest.raises(SystemExit):
         parse(["--selection", "rank"])
+
+
+def test_stage1_holdout_defaults_follow_the_selection_mode():
+    """The default mode has no holdout, so its rows stay as before; the memory mode reports on 8 holdout worlds."""
+    module = _load_script("stage1")
+    parse = module.parse_args
+    assert parse([]).holdout_seeds == 0
+    assert parse(["--selection", "memory"]).holdout_seeds == 8
+    assert parse(["--smoke", "--selection", "memory"]).holdout_seeds == 1
+    assert parse(["--holdout-seeds", "4"]).holdout_seeds == 4
+    assert parse(["--selection", "memory", "--holdout-seeds", "0"]).holdout_seeds == 0
+    with pytest.raises(SystemExit):
+        parse(["--holdout-seeds", "-1"])
+    row = {"gen": 0, "elapsed_s": 1.0, "food_mean": 1.0, "food_best": 2.0, "fitness_mean": 1.0, "alive_frac": 0.5}
+    row.update(hidden_mean=0.0, hidden_max=0.0, hidden_near_cap_frac=0.0, synapses_mean=1.0, synapses_max=1.0)
+    assert module._format_row(row).endswith("syn_max=1")
+    row.update(eval_food_plastic=3.0, eval_food_knockout=1.0)
+    assert module._format_row(row).endswith("syn_max=1 eval_plastic=3.000 eval_knockout=1.000")
+    row.update(elite_scores_mean=1.5, elite_age_max=2, holdout_food_plastic=2.0, holdout_food_knockout=0.5)
+    assert module._format_row(row).endswith(
+        "elite_scores=1.5 elite_age=2 eval_plastic=3.000 eval_knockout=1.000 "
+        "holdout_plastic=2.000 holdout_knockout=0.500"
+    )
