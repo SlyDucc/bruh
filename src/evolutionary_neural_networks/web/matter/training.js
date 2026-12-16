@@ -1,4 +1,6 @@
 // Manage local evolution jobs separately from the world playback controls.
+import { createMonitor } from "./monitor.js";
+
 const $ = id => document.getElementById(id);
 
 async function request(action, fields = {}) {
@@ -41,6 +43,13 @@ function renderRun(run, reset) {
     $("generation").value = run.checkpoint;
     $("world-index").replaceChildren(...Array.from({ length: run.seeds }, (_, i) => new Option(i + 1, i)));
   }
+}
+
+const monitor = createMonitor(request);
+
+function showRun(run, reset) {
+  renderRun(run, reset);
+  monitor(run).catch(error => { $("training-error").textContent = error.message; });
 }
 
 function bindTraining(refresh) {
@@ -113,7 +122,7 @@ export function initTraining(info) {
     : "Viewing the demo world.";
   $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
   let runs = [], sequence = 0, limitVersion = 0, changingLimit = false;
-  select.onchange = () => renderRun(runs[select.selectedIndex], true);
+  select.onchange = () => showRun(runs[select.selectedIndex], true);
   async function refresh(preferred) {
     const seq = ++sequence, version = limitVersion;
     try {
@@ -134,7 +143,7 @@ export function initTraining(info) {
       if (runs.some(r => r.id === id)) select.value = id;
       $("train").disabled = runs.some(r => ["running", "stopping"].includes(r.state));
       const selected = runs[select.selectedIndex];
-      renderRun(selected, old?.id !== selected?.id || old?.checkpoint == null);
+      showRun(selected, old?.id !== selected?.id || old?.checkpoint == null);
       if (!old && current && current.id === selected?.id) {
         $("generation").value = current.generation;
         $("world-index").value = current.index;

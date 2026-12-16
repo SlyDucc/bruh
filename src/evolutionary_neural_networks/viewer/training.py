@@ -3,8 +3,9 @@
 import threading
 from zipfile import BadZipFile
 
+from evolutionary_neural_networks.viewer.metrics import read_rows
 from evolutionary_neural_networks.viewer.replay import Replay
-from evolutionary_neural_networks.viewer.runs import Runs
+from evolutionary_neural_networks.viewer.runs import Runs, integer
 
 
 class TrainingViewer:
@@ -67,9 +68,18 @@ class TrainingViewer:
                 return self.runs.cancel(cmd.get("id"))
             if action == "replay":
                 return self._replay(cmd)
+            if action == "metrics":
+                return self._metrics(cmd)
         except (OSError, BadZipFile, EOFError, KeyError, TypeError) as exc:
             raise ValueError(f"Training data unavailable: {exc}") from exc
         return self.sim.control(cmd)
+
+    def _metrics(self, cmd):
+        name = cmd.get("id")
+        # Only a folder that `discover` found is read, never a path from the page.
+        if not isinstance(name, str) or name not in self.runs.catalog():
+            raise ValueError("No run with that name")
+        return read_rows(name, integer(cmd.get("offset", 0), "offset", 0, 2**53))
 
     def _replay(self, cmd):
         if not self.loading.acquire(blocking=False):

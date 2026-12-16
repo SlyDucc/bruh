@@ -151,6 +151,7 @@ Training mode adds these actions to `POST /api/control`.
 | `stop_training` | `id` | Stop request for a job that this viewer started |
 | `unlimited` | `enabled` (boolean) | Sets unlimited playback for the current and subsequent replays |
 | `replay` | `id`, optional `generation` and `index` | Status of the new paused world |
+| `metrics` | `id`, optional `offset` | History rows of the run from the byte `offset`: `rows`, `start`, and `next` |
 
 The stage names are `stage1`, `stage2`, `stage3`, `stage4`, `stage4_stepup`, and `comm`.
 Optional fields for `train` include `device` (`cpu` or `cuda`), `fluid`, `smoke`, and `coev` for communication.
@@ -161,6 +162,13 @@ The viewer scans `runs/` and `experiments/results/` for checkpoints and summarie
 A command-line run can appear after its first checkpoint.
 New checkpoints include the stage and effective arguments for playback before the summary exists.
 A stop request keeps the last complete checkpoint.
+
+**Training progress** shows charts of the selected run by generation: fitness, food, survival, task success,
+hidden neurons, and synapses. The data is the `history.jsonl` file of the run, which has one row for each generation.
+A chart appears only when the stage logs its values. The page gets new rows each 5 seconds, so the charts follow
+a run in progress. Move the pointer on a chart to read the values of one generation.
+For `metrics`, send the `next` value of the last response as `offset` to get only new rows.
+When `start` is 0, the rows replace the rows of earlier responses. The rows keep only finite numbers.
 
 Choose a run and click **Load training world** to reconstruct a layout.
 The API counts generations and world indices from zero. The page numbers worlds from one.
