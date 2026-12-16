@@ -14,13 +14,6 @@ from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import foraging_eval
-from evolutionary_neural_networks.scenarios.environments import (
-    DEFAULT_ENVIRONMENT,
-    ENVIRONMENTS,
-    REGION_SIDE,
-    SPAWN_LAYOUTS,
-    EnvironmentMix,
-)
 from evolutionary_neural_networks.scenarios.foraging_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.foraging_eval import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.foraging_eval import train_step as _train_step
@@ -29,20 +22,6 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
     StageSpec,
 )
-
-
-def _add_environment_args(p: argparse.ArgumentParser) -> None:
-    """Add the ADR 0024 world flags: environment mix, patchwork regions, and spawn layout."""
-    p.add_argument(
-        "--environment",
-        default=DEFAULT_ENVIRONMENT,
-        help=f"environment type or comma list that seeds cycle through; choices: {', '.join(sorted(ENVIRONMENTS))}",
-    )
-    p.add_argument("--region-side", type=int, default=REGION_SIDE, help="patchwork region width in cells")
-    p.add_argument("--region-biomes", default="", help="comma list of biomes for patchwork regions (default: all)")
-    p.add_argument(
-        "--spawn", choices=SPAWN_LAYOUTS, default="spread", help="spread agents over the map or start them together"
-    )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -61,7 +40,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         gens=60,
         init_genome=False,
         out_dir=Path("runs/stage1"),
-        after_physics=(_add_environment_args,),
     )
     args = p.parse_args(argv)
     if args.smoke:
@@ -71,10 +49,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.physics_ticks = 1  # ticks unroll into the graph; 4 cannot meet the 60 s CPU bar
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
         p.error("--pop must be a positive multiple of --agents-per-world")
-    try:
-        EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)
-    except ValueError as err:
-        p.error(str(err))
     if not 1 <= args.elites <= args.pop:
         p.error("--elites must be from 1 to --pop")
     if args.seeds < 1 or args.eval_seeds < 1 or args.eval_every < 1 or args.gens < 1 or args.steps < 1:

@@ -12,9 +12,9 @@ from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import init_world, step_world
 from evolutionary_neural_networks.scenarios.building_eval import DAM, STEP_UP
-from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, REGION_SIDE, EnvironmentMix
 from evolutionary_neural_networks.scenarios.foraging_eval import spawn_pos
 from evolutionary_neural_networks.scenarios.tasks import comm, stage2, stage3
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 from evolutionary_neural_networks.viewer.runs import integer
 
@@ -37,13 +37,8 @@ def _replay_options(stage, saved):
 def _layout(stage, cfg, chem, args, seed, index, gen):
     side = index % 4
     if stage == "stage1":
-        worlds = EnvironmentMix.from_options(
-            args.get("environment", DEFAULT_ENVIRONMENT),
-            args.get("region_side", REGION_SIDE),
-            args.get("region_biomes", ""),
-        )
-        cells = worlds.build(cfg.grid, chem, seed)
-        return cells, spawn_pos(cells, chem, cfg.max_agents, args.get("spawn", "spread"), seed), {}
+        cells = build_ecosystem_cells(cfg.grid, chem, seed)
+        return cells, spawn_pos(cells, chem, cfg.max_agents), {}
     if stage == "stage2":
         return (*stage2.build_stage2_cells(cfg.grid, chem, seed, cfg.max_agents), {})
     if stage == "stage3":

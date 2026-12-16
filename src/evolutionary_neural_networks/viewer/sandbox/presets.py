@@ -31,12 +31,8 @@ from evolutionary_neural_networks.matter.scripted import (
 )
 from evolutionary_neural_networks.matter.scripted.build import DamBuilder, StepBuilder
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
-from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells, material_id
-
-# Environment types from ADR 0024 that the sandbox shows as presets; "ecosystem" has its own entry.
-ENVIRONMENT_PRESETS: tuple[str, ...] = ("wetland", "arid", "forest", "highlands", "patchwork")
 
 PRESET_NAMES: tuple[str, ...] = (
     "empty",
@@ -49,11 +45,6 @@ PRESET_NAMES: tuple[str, ...] = (
     "support_collapse",
     "powder_flow",
     "comm",
-    "wetland",
-    "arid",
-    "forest",
-    "highlands",
-    "patchwork",
 )
 
 AGENT_KINDS: tuple[str, ...] = (
@@ -309,7 +300,6 @@ _CELL_BUILDERS: dict[str, CellBuilder] = {
     "support_collapse": build_support_collapse_cells,
     "powder_flow": build_powder_flow_cells,
     "comm": build_comm_preset_cells,
-    **{name: ENVIRONMENTS[name] for name in ENVIRONMENT_PRESETS},
 }
 
 
