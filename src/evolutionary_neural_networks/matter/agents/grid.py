@@ -26,6 +26,6 @@ def _mat_at(cells: Cells, x: jax.Array, y: jax.Array, z: jax.Array) -> jax.Array
 
 def _occupied_by_other(bodies: Bodies, tx: jax.Array, ty: jax.Array, tz: jax.Array, self_i: jax.Array) -> jax.Array:
     """Return where a living body other than `self_i` is at the target."""
-    same = jnp.all(bodies.pos == jnp.stack([tx, ty, tz]), axis=1)
+    same = jnp.all(bodies.pos == jnp.stack([tx, ty, tz], axis=-1)[..., None, :], axis=-1)
     idx = jnp.arange(int(bodies.pos.shape[0]))
-    return jnp.any(bodies.alive & same & (idx != self_i))
+    return jnp.any(bodies.alive & same & (idx != self_i[..., None]), axis=-1)

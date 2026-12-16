@@ -19,12 +19,12 @@ _CHOICE_PUSH = 5
 
 def _first_empty(has_row) -> tuple[jax.Array, jax.Array]:
     """Return `(has_space, first empty slot)` for one inventory row."""
-    return jnp.any(~has_row), jnp.argmax(~has_row)
+    return jnp.any(~has_row, axis=-1), jnp.argmax(~has_row, axis=-1)
 
 
 def _last_filled(has_row) -> tuple[jax.Array, jax.Array]:
     """Return `(has_any, top filled slot)` for one inventory row."""
-    return jnp.any(has_row), (has_row.shape[0] - 1) - jnp.argmax(has_row[::-1])
+    return jnp.any(has_row, axis=-1), (has_row.shape[-1] - 1) - jnp.argmax(has_row[..., ::-1], axis=-1)
 
 
 def _interact_eat(alive_i, valid, is_empty, chem, cfg, bodies, i, choice, tmat, target_free, has_any, slot_last):
@@ -71,7 +71,7 @@ def _interact_push(alive_i, valid, choice, cells, chem, cfg, bodies, i, bx, by, 
     )
 
 
-def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals):
+def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals, active=None):
     """Scatter target and beyond-cell fields, then add the dig sound.
 
     Each field takes one scatter for both cells, because two chained scatters make the compiler copy the
@@ -81,14 +81,19 @@ def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals):
     tcx, tcy, tcz = tvals[:3]
     bcx, bcy, bcz = bvals[:3]
     same = (tcx == bcx) & (tcy == bcy) & (tcz == bcz)
+    if active is not None:
+        tcx = jnp.where(active & ~same, tcx, cells.material.shape[0])
+        bcx = jnp.where(active, bcx, cells.material.shape[0])
     site = jnp.stack([tcx, bcx]), jnp.stack([tcy, bcy]), jnp.stack([tcz, bcz])
     names = ("material", "temp", "burn", "age", "charge")
     pairs = {
         name: jnp.stack([jnp.where(same, beyond, target), beyond])
         for name, target, beyond in zip(names, tvals[3:], bvals[3:], strict=True)
     }
-    cells = cells.replace(**{name: getattr(cells, name).at[site].set(pair) for name, pair in pairs.items()})
-    return _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond)
+    cells = cells.replace(
+        **{name: getattr(cells, name).at[site].set(pair, mode="drop") for name, pair in pairs.items()}
+    )
+    return _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond, active)
 
 
 def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last):
@@ -113,8 +118,9 @@ def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn,
     return bodies, dig_cost + push_cost
 
 
-def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, empty_u8):
-    """Run the chosen interact sub-action with one scatter set per field (legacy where order kept)."""
+def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, active):
+    """Resolve one body or a round with one scatter per field."""
+    empty_u8 = empty_id.astype(jnp.uint8)
     tcx, tcy, tcz = _clip3(cells, tx, ty, tz)
     bx, by, bz = tx + ax, ty + ay, tz + az
     bcx, bcy, bcz = _clip3(cells, bx, by, bz)
@@ -143,7 +149,9 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     dig_cost = jnp.where(digging, chem.dig_cost[tmat], 0.0)
     zeroed = dig_cond | eat_clear | pickup_cond | push_cond
     work = jnp.where(zeroed | place_cond, jnp.uint8(0), work)
-    cells = cells.replace(dig_progress=cells.dig_progress.at[site].set(work))
+    if active is not None:
+        site = jnp.where(active, tcx, cells.material.shape[0]), tcy, tcz
+    cells = cells.replace(dig_progress=cells.dig_progress.at[site].set(work, mode="drop"))
     new_tmat = jnp.where(eat_clear | pickup_cond | push_cond, empty_u8, tmat)
     new_tmat = jnp.where(place_cond, bodies.inv_mat[i, slot_last], new_tmat)
     new_tmat = jnp.where(dig_cond, broken.astype(jnp.uint8), new_tmat)
@@ -158,7 +166,7 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     new_bage = jnp.where(push_cond, tage, bage)
     tvals = (tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge)
     bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge)
-    cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals)
+    cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals, active)
     conds = (pickup_cond, place_cond, dig_cost, push_cond, eat_active, eat_inv)
     bodies, cost = _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last)
     # Preserve actual success and material at resolution time, before the physics passes.

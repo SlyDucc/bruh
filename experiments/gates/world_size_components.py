@@ -19,7 +19,7 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
-from evolutionary_neural_networks.matter.agents import apply_body_effects, resolve_burial
+from evolutionary_neural_networks.matter.agents import BodyConfig, apply_body_effects, resolve_burial
 from evolutionary_neural_networks.matter.agents.actions import apply_actions, n_actions_for
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Config
@@ -34,6 +34,7 @@ from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosyst
 def parse_args(argv=None):
     """Parse the grid, batch, and timing arguments."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--parallel-actions", action="store_true", help="resolve independent actions in rounds")
     parser.add_argument("--grid", nargs=3, type=int, default=[32, 16, 32], metavar=("X", "Y", "Z"))
     parser.add_argument("--worlds", type=int, default=4, help="batched worlds")
     parser.add_argument("--agents", type=int, default=16, help="agents in each world")
@@ -57,7 +58,9 @@ def _setup(args):
     """Build the chemistry, brain, config, stacked ecosystem worlds, and genomes."""
     chem = compile_catalog()
     brain = GrowingBrain(matter_brain_config())
-    config = WorldConfig(grid=Config(*args.grid), max_agents=args.agents)
+    config = WorldConfig(
+        grid=Config(*args.grid), max_agents=args.agents, body=BodyConfig(parallel_actions=args.parallel_actions)
+    )
     states = []
     for world in range(args.worlds):
         cells = build_ecosystem_cells(config.grid, chem, 1000 + world)
@@ -104,6 +107,7 @@ def main(argv=None) -> dict:
     key = jax.random.PRNGKey(3)
     report = {
         "device": jax.devices()[0].device_kind,
+        "parallel_actions": args.parallel_actions,
         "grid": args.grid,
         "worlds": args.worlds,
         "agents": args.agents,
