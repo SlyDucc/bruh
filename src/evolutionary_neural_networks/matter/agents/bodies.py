@@ -62,6 +62,7 @@ class BodyConfig:
     allow_signal: bool = True
     allow_hear: bool = True
     hearing_radius: float = 12.0
+    parallel_actions: bool = False
 
 
 @flax.struct.dataclass

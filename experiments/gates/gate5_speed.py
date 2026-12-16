@@ -1,25 +1,18 @@
 #!/usr/bin/env python3
 """Measure a full matter evolution generation for ADR 0012 Gate 5.
 
-This script times one generation of the Gate 5 setup: 256
-`GrowingBrain` agents with in-life plasticity on, on a 32 x 16 x 32
-grid, `k = 4` physics ticks, 4 evaluation seeds, and 400 agent steps
-per episode. A generation is the rollout through
-`matter.world.run_steps`, the fitness reduction over seeds, elite
-selection, and child mutation. It then projects the cost of 600
-generations against the 20 minute RTX 5080 bar.
+The default run uses 256 GrowingBrain agents with in-life plasticity, a 32 x 16 x 32 grid,
+four physics ticks per step, four evaluation seeds and 400 steps per episode.
+Project the time for 600 generations against the 20-minute RTX 5080 target.
+Use --parallel-actions to measure the rounds from ADR 0025.
 
-The retired legacy outer training loop drove the bench arena, so it
-cannot run matter worlds. This script instead composes the same
-pieces directly: `run_steps` for rollouts, elite selection in
-`scenarios.evolve.evolve_population`, and mutation. Mutation uses the
-growing-aware mutator from `brains.mutate`, because plain Gaussian noise
-would corrupt the binary masks in a `GrowingBrain` genome.
+The retired training loop drove the bench arena and cannot run matter worlds.
+This script calls run_steps, reduces fitness over seeds and calls scenarios.evolve.evolve_population
+for elite selection and mutation. It uses the growing-aware mutator from brains.mutate because
+plain Gaussian noise would corrupt the binary masks in a GrowingBrain genome.
 
-Episode fitness for one agent is the reward deltas summed over the
-episode steps plus its final energy. `run_steps` with a static step
-count returns the metrics stacked over steps, so the sum needs no
-extra scan.
+Episode fitness sums the stacked reward deltas and adds final energy.
+The static step count lets run_steps return the full stack without another scan.
 """
 
 from __future__ import annotations
@@ -39,6 +32,7 @@ import numpy as np
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
+from evolutionary_neural_networks.matter.agents import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.flow import flow_pass
@@ -59,6 +53,7 @@ def parse_args(argv=None):
     parser.add_argument("--seeds", type=int, default=4, help="evaluation seeds per generation")
     parser.add_argument("--steps", type=int, default=400, help="agent steps per episode")
     parser.add_argument("--physics-ticks", type=int, default=4, help="physics ticks per agent step (k)")
+    parser.add_argument("--parallel-actions", action="store_true", help="resolve independent actions in rounds")
     parser.add_argument("--grid", nargs=3, type=int, default=[32, 16, 32], metavar=("X", "Y", "Z"))
     parser.add_argument("--elites", type=int, default=32, help="unchanged genomes kept per generation")
     parser.add_argument("--mut-std", type=float, default=0.05, help="mutation noise size")
@@ -155,6 +150,7 @@ def _setup_run(args):
     brain = GrowingBrain(brain_cfg)
     world_cfg = WorldConfig(
         grid=Config(*args.grid),
+        body=BodyConfig(parallel_actions=args.parallel_actions),
         fluid_flow=args.fluid_flow,
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
@@ -236,6 +232,7 @@ def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, ev
         "seeds": args.seeds,
         "steps": args.steps,
         "physics_ticks": args.physics_ticks,
+        "parallel_actions": args.parallel_actions,
         "grid": [int(size) for size in args.grid],
         "elites": args.elites,
         "mut_std": args.mut_std,
@@ -302,6 +299,7 @@ def _movement_activity(ctx, args):
     batch = counts.sum(axis=0) / (ctx.worlds * blocks)
     report = {
         "device": jax.devices()[0].device_kind,
+        "parallel_actions": args.parallel_actions,
         "grid": args.grid,
         "pop": args.pop,
         "seeds": args.seeds,
@@ -353,6 +351,7 @@ def _compare_movement(ctx, args):
         path["median_s"] = float(np.median(path["generation_s"]))
     report = {
         "device": jax.devices()[0].device_kind,
+        "parallel_actions": args.parallel_actions,
         "grid": args.grid,
         "worlds": ctx.worlds,
         "pop": args.pop,

@@ -104,7 +104,8 @@ Each step is one pull request with its own measurement.
 1. Delete the full-grid copy for each body in `apply_actions` (rule 3). Pull request 246 does this.
 2. Run Gate 5 on a GPU for the medium and large layouts.
    Record the generation time, the peak memory, and the time of `apply_actions`.
-   This step needs flags only, and it shows how much the sequential loop costs on a GPU.
+   [Issue 252](https://github.com/SlyDucc/bruh/issues/252) gives the GPU results for the sequential loop.
+   The separate action measurement cannot show the share of time in the full generation.
 3. Add round-based action resolution (rule 4) next to the sequential loop, if step 2 shows that the loop is a large part of a generation.
    Test it bit for bit against the loop on spread bodies, crowded bodies, bodies that share a dig site, and bodies that share a sound bin.
 4. Add the layout to the Stage 1 runner and the viewer replay, with the run manifest recording it.
@@ -114,6 +115,13 @@ Each step is one pull request with its own measurement.
 
 Accept a layout for training only when its Gate 5 generation time is close to the default layout time.
 The pull request for step 2 proposes the allowed difference from the measured run variation.
+
+### Action benchmark
+
+The default path resolves one body at a time.
+Set `BodyConfig.parallel_actions` to `True` to run rounds.
+Both `experiments/gates/gate5_speed.py` and `experiments/gates/world_size_components.py` accept `--parallel-actions`.
+The test in `tests/python/matter/agents/test_action_rounds.py` compares the outputs of both paths byte for byte.
 
 ### More floor for each body
 
@@ -157,5 +165,5 @@ Larger worlds help in one respect: the idle share of movement blocks rises from 
 - Experiments on signals between the bodies of one group do not carry over. A group of 16 in its own world becomes 256 bodies of mixed genomes.
 - A body needs more steps to use the space. Episode time grows in proportion to the step count.
 - Round-based resolution is a rewrite of a central function. The bit-exact test against the loop limits the risk.
-- The GPU cost of the shared layouts has no measurement yet. The new measurements come from a CPU.
+- The GPU measurements use the Gate 5 demo worlds. The cost on patchwork worlds can differ.
 - Each layout compiles its own graph, and a run on a CPU is slow for large grids because of the movement pass.

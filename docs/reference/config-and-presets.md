@@ -241,7 +241,7 @@ Burial and body effects run last.
 | `push_strength` | 30.0 | `allow_signal` | `True` |
 | `signal_amp` | 2.0 | `allow_hear` | `True` |
 | `passive_move_sound` | 0.3 | `hearing_radius` | 12.0 |
-| `passive_dig_sound` | 0.6 | | |
+| `passive_dig_sound` | 0.6 | `parallel_actions` | `False` |
 
 <!-- generated:end body-config -->
 
