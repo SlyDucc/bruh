@@ -99,6 +99,16 @@ def test_archive_layout_and_bounds():
     for _ in range(3):
         sim.step_once()
     assert json.loads(sim.state()[1])["step"] == 2 and sim.status()["paused"]
+    viewer = TrainingViewer(sim)
+    with pytest.raises(ValueError, match="boolean"):
+        viewer.control(dict(action="unlimited", enabled="false"))
+    viewer.control(dict(action="unlimited", enabled=True))
+    viewer.control(dict(action="resume"))
+    sim.step_once()
+    assert sim.status()["step"] == 3 and not sim.status()["paused"]
+    viewer.control(dict(action="unlimited", enabled=False))
+    sim.step_once()
+    assert sim.status()["step"] == 3 and sim.status()["paused"]
 
 
 def test_info_during_replay_load(monkeypatch):
@@ -123,6 +133,7 @@ def test_info_during_replay_load(monkeypatch):
     monkeypatch.setattr(training, "Replay", build)
     with ThreadPoolExecutor() as pool:
         viewer.control(cmd)
+    assert new.unlimited is True
     assert viewer.info() == {"seed": 2, "revision": 1, "training": True, "replay": new.details}
 
 
@@ -144,6 +155,10 @@ def test_comm_replay_runs_the_trial_transition():
     sim.reset_state()
     sim.step_once()
     assert sim._trial is not None and json.loads(sim.state()[1])["step"] == 1
+    sim.limit = 1
+    sim.unlimited = True
+    sim.step_once()
+    assert sim.status()["step"] == 2
 
 
 def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):

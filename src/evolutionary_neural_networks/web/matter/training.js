@@ -112,14 +112,18 @@ export function initTraining(info) {
       `world ${current.index + 1}.`
     : "Viewing the demo world.";
   $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
-  let runs = [], sequence = 0;
+  let runs = [], sequence = 0, limitVersion = 0, changingLimit = false;
   select.onchange = () => renderRun(runs[select.selectedIndex], true);
   async function refresh(preferred) {
-    const seq = ++sequence;
+    const seq = ++sequence, version = limitVersion;
     try {
       const data = await request("runs");
       if (seq !== sequence) return;
       if (data.revision !== info.revision) return location.reload();
+      if (!changingLimit && version === limitVersion) {
+        unlimited.checked = data.unlimited;
+        unlimited.disabled = false;
+      }
       const old = runs[select.selectedIndex];
       runs = data.runs.sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
       const id = preferred ?? old?.id ?? current?.id;
@@ -137,6 +141,22 @@ export function initTraining(info) {
       }
     } catch (error) { $("training-error").textContent = error.message; }
   }
+  const unlimited = $("unlimited");
+  unlimited.onchange = async () => {
+    unlimited.disabled = true;
+    changingLimit = true;
+    try {
+      $("training-error").textContent = "";
+      await request("unlimited", { enabled: unlimited.checked });
+    } catch (error) {
+      unlimited.checked = !unlimited.checked;
+      $("training-error").textContent = error.message;
+    } finally {
+      changingLimit = false;
+      limitVersion++;
+      unlimited.disabled = false;
+    }
+  };
   bindTraining(refresh);
   void refresh();
   setInterval(() => refresh(), 5000);

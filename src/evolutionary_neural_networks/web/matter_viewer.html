@@ -107,8 +107,7 @@
           <label hidden><input id="coev" type="checkbox"> Evolve both agents</label>
           <label id="warm-label" hidden><input id="warm" type="checkbox"> Start from selected checkpoint</label>
           <button id="train">Start training</button>
-        </form>
-      </details>
+        </form></details>
       <label>Run<select id="runs"></select></label>
       <div id="run-progress"></div>
       <progress id="generation-progress" hidden></progress>
@@ -118,6 +117,7 @@
         <label>World<select id="world-index"></select></label>
         <button id="load-world">Load training world</button>
       </form>
+      <label><input id="unlimited" type="checkbox" disabled> Unlimited playback</label>
       <div class="muted" id="reconstruction"></div>
       <div id="training-error" role="alert"></div>
     </section>

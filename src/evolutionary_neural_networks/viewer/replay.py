@@ -70,7 +70,7 @@ def _group_state(state, key, brain, count, groups):
 
 
 class Replay(MatterSimulation):
-    """Run a finite episode with the standard viewer transport and playback controls."""
+    """Run a training episode with the standard viewer transport and playback controls."""
 
     def __init__(self, item, generation, index):
         stage = item["stage"]
@@ -88,6 +88,7 @@ class Replay(MatterSimulation):
         super().__init__(_config(stage, args, seed), brain=GrowingBrain(brain_cfg))
         self.details = dict(id=item["id"], generation=generation, index=index, checkpoint=meta["gen"])
         self.limit = args["steps"]
+        self.unlimited = False
         self._world_cfg = replace(self._world_cfg, fluid_flow=item["fluid"])
         self._trial = None
         if stage == "comm":
@@ -157,12 +158,12 @@ class Replay(MatterSimulation):
         self._publish(self.initial, None)
 
     def step_once(self):
-        if self._step < self.limit:
+        if self.unlimited or self._step < self.limit:
             if self._trial is None:
                 super().step_once()
             else:
                 self._carry, _ = self._transition(self._carry, jnp.int32(self._step))
                 self._publish(self._carry[0], None)
                 self._compiled = True
-        if self._step >= self.limit:
+        if not self.unlimited and self._step >= self.limit:
             self.control({"action": "pause"})

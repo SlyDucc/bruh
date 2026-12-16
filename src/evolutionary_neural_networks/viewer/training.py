@@ -16,6 +16,7 @@ class TrainingViewer:
         self.loading = threading.Lock()
         self.switch = threading.Lock()
         self.revision = 0
+        self.unlimited = True
 
     def start(self):
         self.sim.start()
@@ -49,7 +50,17 @@ class TrainingViewer:
                 return {
                     "runs": [{k: v for k, v in row.items() if k != "options"} for row in items],
                     "revision": self.revision,
+                    "unlimited": self.unlimited,
                 }
+            if action == "unlimited":
+                enabled = cmd.get("enabled")
+                if not isinstance(enabled, bool):
+                    raise ValueError("enabled must be a boolean")
+                with self.switch:
+                    self.unlimited = enabled
+                    if isinstance(self.sim, Replay):
+                        self.sim.unlimited = enabled
+                return {"unlimited": enabled}
             if action == "train":
                 return self.runs.launch(cmd)
             if action == "stop_training":
@@ -71,6 +82,7 @@ class TrainingViewer:
             sim = Replay(item, cmd.get("generation", item["checkpoint"]), cmd.get("index", 0))
             self.sim.stop()
             with self.switch:
+                sim.unlimited = self.unlimited
                 self.sim = sim
                 self.revision += 1
                 sim.start()
