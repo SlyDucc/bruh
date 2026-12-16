@@ -364,7 +364,7 @@ def test_holdout_cannot_change_the_saved_checkpoints_of_a_run(monkeypatch):
     assert _saved_checkpoints(monkeypatch, holdout=lambda tag: 100.0 * tag) == saved
 
 
-def test_streamed_pairs_preserve_group_keys_and_weight_short_tail(evaluator, monkeypatch):
+def test_streamed_pairs_keep_seeds_whole_and_weight_short_tail(evaluator, monkeypatch):
     runner, launches, _ = evaluator
     brain = object()
     seeds = [(10 * i, i) for i in range(1, 6)]
