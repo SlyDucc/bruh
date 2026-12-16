@@ -2,7 +2,7 @@
 type: ADR
 title: "0020: pressure and motion in liquids and gases"
 description: "Use pressure differences, gravity, and persistent motion to move fluids and let them settle."
-status: proposed
+status: accepted
 tags:
   - architecture
   - matter
@@ -15,7 +15,8 @@ stale_after: "2027-06-14"
 
 # ADR 0020: Pressure and motion in liquids and gases
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Implementation:** The face solver is complete behind `--fluid-flow` (config `fluid_flow`) for training, evaluation, gates, and the sandbox. It is off by default. Block movement stays the default solver because the face solver took 4.57 times as long per generation in Gate 5 ([performance model](../explanation/performance-model.md#fluid-solver-comparison)).
 - **Date:** 2026-12-14
 - **Changes:** Revises fluid movement and block ownership in [ADR 0012, sections 3 and 4](0012-material-world.md).
 
