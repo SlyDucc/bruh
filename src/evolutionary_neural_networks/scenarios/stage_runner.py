@@ -14,7 +14,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.scenarios.evolve import evolve_with_elites
-from evolutionary_neural_networks.scenarios.selection import DEFAULT_SELECTION, make_selection
+from evolutionary_neural_networks.scenarios.selection import DEFAULT_SELECTION, SELECTION_MODES, make_selection
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
     init_population_from_genome,
@@ -106,7 +106,11 @@ class ResultWriter(Protocol):
 
 @dataclass(frozen=True)
 class StageSpec:
-    """Immutable stage definition consumed by `run_stage` (ADR 0017)."""
+    """Immutable stage definition consumed by `run_stage` (ADR 0017).
+
+    `selection_modes` lists the modes the stage supports. The `memory` mode needs a
+    `train_step` that returns rank scores (ADR 0026), so a stage must opt in to it.
+    """
 
     setup: Callable[[RunOptions], Any]
     train_step: Callable[[Any, int, Any], tuple[np.ndarray, dict]]
@@ -114,6 +118,7 @@ class StageSpec:
     format_row: _FormatRow
     build_summary: Callable[[Any, StageResult, float], tuple[dict, str]]
     n_out: int = N_ACTIONS
+    selection_modes: tuple[str, ...] = (DEFAULT_SELECTION,)
 
 
 class _TrainStep(Protocol):
@@ -245,6 +250,9 @@ def run_stage_loop(
 
 def run_stage(spec: StageSpec, args: RunOptions, writer: ResultWriter) -> int:
     """Run a configured stage and send the final evaluation to the writer."""
+    if args.selection not in spec.selection_modes:
+        known = "this stage supports" if args.selection in SELECTION_MODES else "choices:"
+        raise ValueError(f"unsupported selection mode {args.selection!r}; {known} {', '.join(spec.selection_modes)}")
     started = time.perf_counter()
     ctx = spec.setup(args)
     result = run_stage_loop(
