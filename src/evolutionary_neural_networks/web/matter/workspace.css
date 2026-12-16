@@ -52,25 +52,15 @@ button:disabled { opacity: .55; cursor: default; }
 .play-primary::before { content: "Ⅱ"; margin-right: var(--space-2); }
 .play-primary.is-paused::before { content: "▶"; }
 #perf-toggle[aria-expanded="true"] { background: var(--selection); color: var(--accent); }
-body:not(.sandbox-mode) main > .views {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
-  align-items: start;
-}
-body.sandbox-mode aside {
-  display: grid;
-  grid-template-columns: 1fr 1fr 2fr;
-}
-aside .card { min-width: 0; }
 table.agents :is(td, th) { padding-inline: var(--space-1); font-size: var(--text-xs); }
-body.sandbox-mode #panel3d {
+body.dock-layout #panel3d {
   display: flex;
   flex-direction: column;
   padding: var(--space-3);
   height: max(520px, calc(100dvh - 88px));
 }
-body.sandbox-mode #view3d { flex: 1 1 0; height: 0; min-height: 240px; }
-#sandbox-dock {
+body.dock-layout #view3d { flex: 1 1 0; height: 0; min-height: 240px; }
+#dock {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
@@ -146,11 +136,10 @@ kbd { font-size: var(--text-xs); opacity: .75; }
   .playbar label:has(#seed) { margin-left: 0; }
 }
 @media (max-width: 900px) {
-  body:not(.sandbox-mode) main > .views, body.sandbox-mode aside { grid-template-columns: 100%; }
-  body.sandbox-mode main > .views > .views { flex: none; }
-  body.sandbox-mode #panel3d { height: auto; }
-  body.sandbox-mode #view3d { flex: none; height: clamp(240px, 42dvh, 440px); }
-  #sandbox-dock { flex: none; height: 65dvh; }
+  body.dock-layout main > .views > .views { flex: none; }
+  body.dock-layout #panel3d { height: auto; }
+  body.dock-layout #view3d { flex: none; height: clamp(240px, 42dvh, 440px); }
+  #dock { flex: none; height: 65dvh; }
   header { gap: var(--space-2); }
   #status { gap: var(--space-2); order: 3; width: 100%; padding: 0; border: none; font-size: var(--text-xs); }
   header .controls { margin-left: auto; }
@@ -185,3 +174,29 @@ kbd { font-size: var(--text-xs); opacity: .75; }
 #training button:disabled { opacity: .6; }
 #training-error, #cancel-training { color: var(--status-critical); }
 #training .muted { font-size: var(--text-xs); }
+
+#monitor { font-size: var(--text-sm); }
+/* A wide dock (narrow screens) gets more columns, so a chart keeps about the size that its text is drawn for. */
+#monitor-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); }
+#monitor figure { margin: var(--space-2) 0 0; min-width: 0; }
+#monitor figcaption { display: flex; justify-content: space-between; gap: var(--space-2); }
+#monitor figcaption span { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
+#monitor svg { display: block; width: 100%; height: auto; touch-action: none; }
+#monitor svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+#monitor .grid { stroke: var(--line); }
+#monitor .cursor { stroke: var(--line-strong); }
+#monitor .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#monitor ul { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); margin: 0; padding: 0; list-style: none; }
+#monitor li { font-size: var(--text-xs); }
+#monitor li b { font-variant-numeric: tabular-nums; }
+#monitor .swatch {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  margin-right: var(--space-1);
+  vertical-align: middle;
+  border-radius: 2px;
+}
+
+/* The cards of the dock pages sit flat in the dock (dock.js shows one page at a time). */
+.dock-page > .card { border: none; border-bottom: 1px solid var(--line); border-radius: 0; padding: var(--space-4); }

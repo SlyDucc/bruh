@@ -216,31 +216,24 @@ def _top_level_css_rules(css: str) -> list[tuple[str, str]]:
 
 
 def test_sandbox_outer_views_wraps_so_dock_sits_beside_canvas() -> None:
-    # Measured in Chrome: the aside and dock are children of
-    # the OUTER .views (the unclosed div in matter_viewer.html), not
-    # of main, so that outer container is the operative flex box.
-    # With flex-wrap: nowrap there, the aside's 100% basis cannot wrap
-    # and steals width from the canvas (244px at 1282px viewport).
-    # The fix is sandbox-scoped only: outer wraps, inner views take
-    # the leftover row space, dock is next, aside wraps full-width.
+    # The dock is a child of the OUTER .views (the unclosed div in
+    # matter_viewer.html), not of main, so that outer container is the
+    # operative flex box: outer wraps, inner views take the leftover
+    # row space, and the dock is next.
     rules = dict(_top_level_css_rules(_read("matter/sandbox/sandbox.css")))
 
-    outer = rules.get("body.sandbox-mode main > .views", "")
+    outer = rules.get("body.dock-layout main > .views", "")
     assert "flex-wrap: wrap" in outer, outer
     assert "flex-wrap: nowrap" not in outer, outer
 
-    inner = rules.get("body.sandbox-mode main > .views > .views", "")
+    inner = rules.get("body.dock-layout main > .views > .views", "")
     assert "flex: 1 1 0" in inner, inner
     assert "min-width: 0" in inner, inner
     assert "order: 1" in inner, inner
 
-    dock = rules.get("#sandbox-dock", "")
+    dock = rules.get("#dock", "")
     assert "order: 2" in dock, dock
     assert "flex: 0 0 360px" in dock, dock
-
-    aside = rules.get("body.sandbox-mode aside", "")
-    assert "order: 3" in aside, aside
-    assert "flex: 1 0 100%" in aside, aside
 
 
 # Pinned identifiers for the slice-4 implementer, grouped for the report:

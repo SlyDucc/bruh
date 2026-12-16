@@ -19,7 +19,7 @@ stale_after: "2027-06-16"
 - **Status:** Proposed
 - **Date:** 2026-12-16
 - **Changes:** Adds a world layout rule to [ADR 0012](0012-material-world.md), section 11.
-  Builds on [ADR 0019](0019-physics-work-scheduling.md) and on the patchwork worlds of [pull request 242](https://github.com/SlyDucc/bruh/pull/242).
+  Builds on [ADR 0019](0019-physics-work-scheduling.md) and on the patchwork worlds of [ADR 0024](0024-environment-types-and-extended-worlds.md).
 
 ## Context
 
@@ -56,7 +56,7 @@ The layout is opt-in. The default layout, its results, and its tests stay bit-ex
 
 ### Rules for a shared large world
 
-1. **World content scales with the area.** A large layout uses a `patchwork` world from pull request 242, so that each region has its own food and features.
+1. **World content scales with the area.** A large layout uses a `patchwork` world from ADR 0024, so that each region has its own food and features.
 2. **One world for each evaluation seed.** In the large layout, each of the four seeds is one world that holds one body for each genome.
    The fitness of a genome stays the mean over the seeds.
 3. **Agent code cost follows the body count only.** No part of sensing, action resolution, or body effects does work in proportion to the cell count for each step.

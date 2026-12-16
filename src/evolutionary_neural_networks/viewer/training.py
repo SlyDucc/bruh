@@ -3,8 +3,9 @@
 import threading
 from zipfile import BadZipFile
 
+from evolutionary_neural_networks.viewer.metrics import read_rows
 from evolutionary_neural_networks.viewer.replay import Replay
-from evolutionary_neural_networks.viewer.runs import Runs
+from evolutionary_neural_networks.viewer.runs import Runs, integer
 
 
 class TrainingViewer:
@@ -17,6 +18,13 @@ class TrainingViewer:
         self.switch = threading.Lock()
         self.revision = 0
         self.unlimited = True
+        self.listed = frozenset()  # Run folders of the last `runs` answer.
+
+    def __getattr__(self, name):
+        # The server offers the sandbox endpoints only while the current world has their methods.
+        if name == "sim":  # Not set yet: without this, the lookup of `self.sim` calls this method without end.
+            raise AttributeError(name)
+        return getattr(self.sim, name)
 
     def start(self):
         self.sim.start()
@@ -46,9 +54,10 @@ class TrainingViewer:
         action = cmd.get("action")
         try:
             if action == "runs":
-                items = self.runs.catalog().values()
+                catalog = self.runs.catalog()
+                self.listed = frozenset(catalog)
                 return {
-                    "runs": [{k: v for k, v in row.items() if k != "options"} for row in items],
+                    "runs": [{k: v for k, v in row.items() if k != "options"} for row in catalog.values()],
                     "revision": self.revision,
                     "unlimited": self.unlimited,
                 }
@@ -67,9 +76,19 @@ class TrainingViewer:
                 return self.runs.cancel(cmd.get("id"))
             if action == "replay":
                 return self._replay(cmd)
+            if action == "metrics":
+                return self._metrics(cmd)
         except (OSError, BadZipFile, EOFError, KeyError, TypeError) as exc:
             raise ValueError(f"Training data unavailable: {exc}") from exc
         return self.sim.control(cmd)
+
+    def _metrics(self, cmd):
+        name = cmd.get("id")
+        # Only a folder that the last `runs` answer listed is read, never a path from the page.
+        # The page polls `runs` first, so this check does not scan the run folders a second time.
+        if name not in self.listed:
+            raise ValueError("No run with that name")
+        return read_rows(name, integer(cmd.get("offset", 0), "offset", 0, 2**53))
 
     def _replay(self, cmd):
         if not self.loading.acquire(blocking=False):
@@ -80,7 +99,8 @@ class TrainingViewer:
             if not item or item.get("checkpoint") is None:
                 raise ValueError("No checkpoint available for that run")
             sim = Replay(item, cmd.get("generation", item["checkpoint"]), cmd.get("index", 0))
-            self.sim.stop()
+            # The sandbox warmup can compile for a long time, so do not wait for it.
+            self.sim.stop(timeout=5)
             with self.switch:
                 sim.unlimited = self.unlimited
                 self.sim = sim
