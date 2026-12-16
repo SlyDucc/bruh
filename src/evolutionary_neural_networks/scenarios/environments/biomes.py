@@ -96,16 +96,16 @@ def build_forest_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
 
 
 def build_highlands_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
-    """Steep rock terraces under thin soil, a lake in the lowest basin, and food on the high ground."""
+    """Steep rock terraces under thin soil, a level lake in the low ground, and food on the high ground."""
     rng = np.random.default_rng(int(seed))
     canvas = Canvas.blank(grid, chem)
     heights = smooth_heights(rng, grid, 2, max(2, grid.size_y - 4), 4)
     canvas.lay_ground(heights, surface="soil", under="rock")
     interior = canvas.top[1:-1, 1:-1]
-    low, high = int(interior.min()), int(np.quantile(interior, 0.6))
-    lake = [(x, z) for x, z in canvas.columns() if canvas.top[x, z] == low]
-    if len(lake) <= canvas.area() // 4:
-        canvas.flood(lake, depth=1)
+    high = int(np.quantile(interior, 0.6))
+    level = max(2, int(np.quantile(interior, 0.12)))
+    if (interior <= level).mean() <= 0.3:
+        canvas.fill_basin(level)
     upland = [(x, z) for x, z in canvas.dry_columns() if canvas.top[x, z] >= high]
     canvas.scatter(rng, upland, "plant", _count(canvas, 0.02, 2, 16), height=2)
     canvas.scatter(rng, upland, "fruit", _count(canvas, 0.015, 2, 12))

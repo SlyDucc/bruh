@@ -76,6 +76,9 @@ class RunOptions:
     physics_ticks: int = 1
     fluid_flow: bool = False
     environment: str = "ecosystem"
+    region_side: int = 16
+    region_biomes: str = ""
+    spawn: str = "spread"
     grid: tuple[int, int, int] = (16, 10, 16)
     survival_weight: float = 0.0
     init_genome: Path | None = None

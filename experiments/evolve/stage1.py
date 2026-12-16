@@ -14,7 +14,13 @@ from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import foraging_eval
-from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, ENVIRONMENTS, parse_mix
+from evolutionary_neural_networks.scenarios.environments import (
+    DEFAULT_ENVIRONMENT,
+    ENVIRONMENTS,
+    REGION_SIDE,
+    SPAWN_LAYOUTS,
+    EnvironmentMix,
+)
 from evolutionary_neural_networks.scenarios.foraging_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.foraging_eval import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.foraging_eval import train_step as _train_step
@@ -25,12 +31,17 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
 )
 
 
-def _add_environment_arg(p: argparse.ArgumentParser) -> None:
-    """Add `--environment`: one environment type, or a comma list that world seeds cycle through (ADR 0024)."""
+def _add_environment_args(p: argparse.ArgumentParser) -> None:
+    """Add the ADR 0024 world flags: environment mix, patchwork regions, and spawn layout."""
     p.add_argument(
         "--environment",
         default=DEFAULT_ENVIRONMENT,
-        help=f"environment type or comma list of types; choices: {', '.join(sorted(ENVIRONMENTS))}",
+        help=f"environment type or comma list that seeds cycle through; choices: {', '.join(sorted(ENVIRONMENTS))}",
+    )
+    p.add_argument("--region-side", type=int, default=REGION_SIDE, help="patchwork region width in cells")
+    p.add_argument("--region-biomes", default="", help="comma list of biomes for patchwork regions (default: all)")
+    p.add_argument(
+        "--spawn", choices=SPAWN_LAYOUTS, default="spread", help="spread agents over the map or start them together"
     )
 
 
@@ -50,7 +61,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         gens=60,
         init_genome=False,
         out_dir=Path("runs/stage1"),
-        after_physics=(_add_environment_arg,),
+        after_physics=(_add_environment_args,),
     )
     args = p.parse_args(argv)
     if args.smoke:
@@ -61,7 +72,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
         p.error("--pop must be a positive multiple of --agents-per-world")
     try:
-        parse_mix(args.environment)
+        EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)
     except ValueError as err:
         p.error(str(err))
     if not 1 <= args.elites <= args.pop:

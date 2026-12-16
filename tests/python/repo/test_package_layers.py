@@ -49,6 +49,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.tasks.step_up": 2,
     f"{ROOT_PKG}.scenarios.tasks": 3,
     f"{ROOT_PKG}.scenarios.environments.canvas": 1,
+    f"{ROOT_PKG}.scenarios.environments.spawn": 1,
     f"{ROOT_PKG}.scenarios.environments.biomes": 2,
     f"{ROOT_PKG}.scenarios.environments.patchwork": 2,
     f"{ROOT_PKG}.scenarios.environments.registry": 3,

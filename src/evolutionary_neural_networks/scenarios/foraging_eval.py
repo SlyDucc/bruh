@@ -12,15 +12,14 @@ import numpy as np
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.matter.agents.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
 from evolutionary_neural_networks.scenarios.environments import (
-    DEFAULT_ENVIRONMENT,
-    build_environment_cells,
-    environment_for_seed,
-    parse_mix,
+    EnvironmentMix,
+    cluster_spawns,
+    safe_spawn_cells,
+    spread_spawns,
 )
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
@@ -48,42 +47,26 @@ def judge_pass(best_food: float, best_knockout: float, random_food: float) -> bo
     return bool(best_food > 0 and best_food >= 3.0 * random_food and best_knockout < best_food)
 
 
-def spawn_pos(cells, chem, count: int) -> np.ndarray:
-    """Return `count` evenly picked passable cells above a safe solid floor."""
-    material = np.asarray(cells.material, dtype=np.uint8)
-    passable = np.asarray(is_passable(jnp.asarray(material, jnp.uint8), chem), dtype=bool)
-    fire_id = chem.names.index("fire")
-    water_id = chem.names.index("water")
-    below_passable = np.ones_like(passable)
-    below_passable[:, 1:, :] = passable[:, :-1, :]
-    below_material = np.pad(material, ((0, 0), (1, 0), (0, 0)), mode="edge")[:, :-1, :]
-    interior = np.zeros_like(passable)
-    interior[1:-1, 1:-1, 1:-1] = True
-    safe = interior & passable & ~below_passable & (below_material != fire_id) & (below_material != water_id)
-    safe &= (material != fire_id) & (material != water_id)
-    spots = np.argwhere(safe).astype(np.int32)
-    if len(spots) < count:
-        raise ValueError(f"only {len(spots)} spawn cells for {count} agents on this grid and seed")
-    if count == 1:
-        picks = [len(spots) // 2]
-    else:
-        picks = np.rint(np.linspace(0, len(spots) - 1, count)).astype(int)
-    return spots[picks]
+def spawn_pos(cells, chem, count: int, layout: str = "spread", seed: int = 0) -> np.ndarray:
+    """Return `count` safe spawn cells: spread evenly, or clustered around an anchor drawn from `seed`."""
+    spots = safe_spawn_cells(cells, chem, count)
+    if layout == "cluster":
+        return cluster_spawns(spots, count, seed)
+    return spread_spawns(spots, count)
 
 
 class ForagingEvaluator:
     """Runs grouped genomes over seeded worlds of an environment mix and reduces episode metrics.
 
-    World seed `s` uses environment `environment_for_seed(environments, s)` (ADR 0024).
+    `worlds` picks the environment of each world seed, and `spawn` is a layout from `SPAWN_LAYOUTS` (ADR 0024).
     """
 
-    def __init__(
-        self, chem, world_cfg: WorldConfig, steps: int, environments: tuple[str, ...] = (DEFAULT_ENVIRONMENT,)
-    ):
+    def __init__(self, chem, world_cfg: WorldConfig, steps: int, worlds: EnvironmentMix | None = None, spawn="spread"):
         self._chem = chem
         self._cfg = world_cfg
         self._steps = int(steps)
-        self._environments = tuple(environments)
+        self._worlds = EnvironmentMix() if worlds is None else worlds
+        self._spawn = spawn
         self._rollouts: dict[int, object] = {}
 
     def _rollout(self, brain):
@@ -103,10 +86,9 @@ class ForagingEvaluator:
         """Build stacked states for all seeds under one traced-spawn jit."""
         cells_list, spawns, keys = [], [], []
         for seed, key in seed_keys:
-            environment = environment_for_seed(self._environments, int(seed))
-            cells = build_environment_cells(environment, self._cfg.grid, self._chem, int(seed))
+            cells = self._worlds.build(self._cfg.grid, self._chem, int(seed))
             cells_list.append(cells)
-            spawns.append(spawn_pos(cells, self._chem, int(self._cfg.max_agents)))
+            spawns.append(spawn_pos(cells, self._chem, int(self._cfg.max_agents), self._spawn, int(seed)))
             keys.append(key)
         cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list)
         spawn_batch = jnp.asarray(np.stack(spawns), jnp.int32)
@@ -181,7 +163,8 @@ def setup(args: RunOptions, chem):
         physics_ticks=args.physics_ticks,
         fluid_flow=args.fluid_flow,
     )
-    evaluator = ForagingEvaluator(chem, world_cfg, args.steps, parse_mix(args.environment))
+    worlds = EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)
+    evaluator = ForagingEvaluator(chem, world_cfg, args.steps, worlds, args.spawn)
     groups = args.pop // args.agents_per_world
     eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
     eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], eval_keys, strict=True))
