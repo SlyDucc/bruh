@@ -11,14 +11,19 @@ _SLOT_STREAM = 26_002
 __all__ = ["population_order", "restore_order", "slot_order"]
 
 
+def _entropy(*values: int) -> list[int]:
+    """Return seed words for NumPy, which accepts no negative value: a negative seed keeps its 64-bit pattern."""
+    return [int(value) & 0xFFFF_FFFF_FFFF_FFFF for value in values]
+
+
 def population_order(run_seed: int, gen: int, pop: int) -> np.ndarray:
     """Return the permutation that places genome `order[j]` at world position `j` in generation `gen`."""
-    return np.random.default_rng([_POPULATION_STREAM, int(run_seed), int(gen)]).permutation(int(pop))
+    return np.random.default_rng(_entropy(_POPULATION_STREAM, run_seed, gen)).permutation(int(pop))
 
 
 def slot_order(run_seed: int, gen: int, world_seed: int, agents: int) -> np.ndarray:
     """Return the permutation that gives agent slot `k` the spawn cell `order[k]` in one world seed."""
-    rng = np.random.default_rng([_SLOT_STREAM, int(run_seed), int(gen), int(world_seed)])
+    rng = np.random.default_rng(_entropy(_SLOT_STREAM, run_seed, gen, world_seed))
     return rng.permutation(int(agents))
 
 

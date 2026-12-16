@@ -67,6 +67,10 @@ class MemorySelection:
     of the kept elites to the first slots and gives the children an
     empty memory. A genome gets one score in each generation, so its
     score count is also its age in generations.
+
+    The scores must be rank scores from 0 to 1 (`rank_scores`). Raw
+    fitness from different worlds is not comparable, so a mean of raw
+    fitness would bring the noise back; `observe` rejects it.
     """
 
     def __init__(self, elites: int):
@@ -77,6 +81,8 @@ class MemorySelection:
     def observe(self, fitness) -> tuple[np.ndarray, dict]:
         """Add this generation's scores; return the mean scores and the elite history fields."""
         scores = np.asarray(fitness, np.float64)
+        if not ((scores >= 0.0) & (scores <= 1.0)).all():
+            raise ValueError("the memory selection mode needs rank scores from 0 to 1; the stage returned raw fitness")
         if self._total is None:
             self._total = np.zeros(scores.shape, np.float64)
             self._count = np.zeros(scores.shape, np.int64)

@@ -145,6 +145,7 @@ STAGE = StageSpec(
     evaluate_best=_evaluate_best,
     format_row=_format_row,
     build_summary=_build_summary,
+    selection_modes=SELECTION_MODES,
 )
 
 

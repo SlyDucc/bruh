@@ -111,6 +111,26 @@ def test_placement_is_a_fixed_permutation_for_a_run_seed_and_generation():
     assert not np.array_equal(slots, order[:8])
 
 
+def test_placement_accepts_a_negative_run_seed():
+    """NumPy rejects negative seed words, so placement maps a negative `--seed` to its 64-bit pattern."""
+    order = population_order(run_seed=-5, gen=2, pop=16)
+    np.testing.assert_array_equal(np.sort(order), np.arange(16))
+    np.testing.assert_array_equal(order, population_order(-5, 2, 16))
+    assert not np.array_equal(order, population_order(5, 2, 16))
+    assert not np.array_equal(order, population_order(-6, 2, 16))
+    np.testing.assert_array_equal(np.sort(slot_order(-5, 2, 9, 8)), np.arange(8))
+
+
+def test_memory_rejects_raw_fitness():
+    """A stage that returns raw fitness cannot run in the memory mode without an error."""
+    memory = MemorySelection(elites=2)
+    for raw in ([0.5, 1.5, 0.0], [0.5, -0.1, 0.0], [0.5, np.nan, 0.0]):
+        with pytest.raises(ValueError, match="rank scores from 0 to 1"):
+            memory.observe(raw)
+    with pytest.raises(ValueError, match="rank scores from 0 to 1"):
+        _run_loop("memory", [[525.0, 2115.0, 3.0, 4.0]])
+
+
 def test_restore_order_returns_results_to_population_order():
     order = population_order(1, 0, 6)
     genome_ids = np.arange(6) * 10
