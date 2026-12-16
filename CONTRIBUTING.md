@@ -54,9 +54,11 @@ The `CI summary` check confirms that each selected job passed.
 ## Follow the code rules
 
 - Keep lines to 120 columns or fewer.
-- Keep each file to 400 lines or fewer, each function to 60 lines or fewer, and McCabe complexity at 12 or less.
+- Give each file and each function one job, and keep McCabe complexity at 12 or less.
   Open each file with a one-sentence module header.
   [ADR 0014](docs/adr/0014-one-job-module-and-function-limits.md) gives the reasons.
+- Keep files and functions lean. The targets are 400 lines for each file and 60 lines for each function, and they are not hard caps.
+  [ADR 0023](docs/adr/0023-size-limit-exceptions.md) tells when to split.
 - Group code by use, next to the code that uses it.
   [ADR 0009](docs/adr/0009-group-code-by-use.md) gives the rules.
 - Match the surrounding code.

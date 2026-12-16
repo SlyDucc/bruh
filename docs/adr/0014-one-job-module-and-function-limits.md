@@ -21,7 +21,7 @@ stale_after: "2027-06-12"
 
 # ADR 0014: one job for each module and function
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by [ADR 0023](0023-size-limit-exceptions.md)
 - **Date:** 2026-12-12
 - **Changes:** Extends [ADR 0002](0002-source-layout-and-code-style.md) with hard limits for file size, function size, and complexity.
 

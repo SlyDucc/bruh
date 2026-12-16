@@ -32,7 +32,7 @@ Source pointers name the module that owns the term.
 
 ## Allowlist
 
-The allowlist records current code size violations during split work.
+The allowlist records current complexity and module header violations during split work.
 It lives in `scripts/code_size_allowlist.json`.
 The checker in `scripts/check_code_size.py` compares live violations to the list.
 
@@ -42,6 +42,7 @@ The flag `--require-empty` fails when any section holds an entry.
 
 ADR 0014 needs an empty allowlist at the end of the split.
 New code never adds entries to the list.
+The list holds no line-count entries, because line counts are review targets ([ADR 0023](../adr/0023-size-limit-exceptions.md)).
 
 ## Body
 
