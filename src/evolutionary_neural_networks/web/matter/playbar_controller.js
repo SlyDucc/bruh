@@ -33,6 +33,20 @@ function renderPerf(state) {
     `step ${fmt(s.stepMs, 1)} ms · samples ${s.samples}`;
 }
 
+// The header keeps the state and the step. The other rates go to the Metrics page.
+function renderRates(els, st) {
+  if (!els.rates) return;
+  const rows = [["Tick", String(st.tick)], ["Speed", `${fmt(st.steps_per_sec, 0)} steps/s`]];
+  if (st.last_step_ms != null) rows.push(["Step time", `${fmt(st.last_step_ms, 1)} ms`]);
+  if (st.device) rows.push(["Device", String(st.device).toUpperCase()]);
+  els.rates.replaceChildren(...rows.flatMap(([name, text]) => {
+    const label = document.createElement("span"), value = document.createElement("b");
+    label.textContent = name;
+    value.textContent = text;
+    return [label, value];
+  }));
+}
+
 function renderStatus(state) {
   const { els, control } = state;
   const st = control.getStatus();
@@ -42,14 +56,9 @@ function renderStatus(state) {
     phase.textContent = st.status;
     phase.className = st.paused ? "paused" : "active";
     els.status.appendChild(phase);
-    const fields = [`Step ${st.step}`, `Tick ${st.tick}`, `${fmt(st.steps_per_sec, 0)} steps/s`];
-    if (st.device) fields.push(String(st.device).toUpperCase());
-    if (st.last_step_ms != null) fields.push(`${fmt(st.last_step_ms, 1)} ms/step`);
-    for (const field of fields) {
-      const value = document.createElement("span");
-      value.textContent = field;
-      els.status.appendChild(value);
-    }
+    const step = document.createElement("span");
+    step.textContent = `Step ${st.step}`;
+    els.status.appendChild(step);
     if (st.error !== null && st.error !== undefined) {
       const err = document.createElement("span");
       err.className = "err"; err.textContent = ` · ${String(st.error)}`;
@@ -65,6 +74,7 @@ function renderStatus(state) {
     if (selectEl && document.activeElement !== selectEl && value !== null && value !== undefined &&
         [...selectEl.options].some((o) => o.value === String(value))) selectEl.value = String(value);
   }
+  renderRates(els, st);
   renderCompile(state, st);
   renderPerf(state);
 }

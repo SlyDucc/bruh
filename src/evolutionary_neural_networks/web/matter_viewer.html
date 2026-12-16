@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="matter/workspace.css">
 <script type="module" src="matter/main.js"></script>
 </head>
-<body>
+<body data-page="world">
 <header>
   <h1>
     <svg width="28" height="30" viewBox="0 0 28 30" fill="currentColor" aria-hidden="true">
@@ -20,6 +20,13 @@
     </svg>
     Matter viewer
   </h1>
+  <nav id="pages" role="tablist" aria-label="Pages">
+    <button type="button" role="tab" data-goto="world" aria-selected="true">World</button>
+    <button type="button" role="tab" data-goto="metrics" aria-selected="false">Metrics</button>
+    <button type="button" role="tab" data-goto="training" aria-selected="false" id="training-tab" hidden>
+      Training
+    </button>
+  </nav>
   <div id="status">connecting…</div>
   <div class="controls">
     <button id="theme" type="button">Theme</button>
@@ -29,7 +36,7 @@
 <main>
   <div class="views">
   <div class="views">
-    <section class="card" id="panel3d">
+    <section class="card" id="panel3d" data-page="world">
       <div class="view-title">
         <h2>3D view</h2>
         <span id="dimensions"></span>
@@ -77,7 +84,7 @@
         <button id="perf-toggle" type="button" aria-expanded="false">Stats</button>
       </div>
     </section>
-    <section class="card">
+    <section class="card" data-page="world">
       <h2>Side view</h2>
       <div class="view-controls">
         <label for="depth">Depth</label>
@@ -88,13 +95,13 @@
       </div>
       <canvas id="side" class="view" width="16" height="16" aria-label="Side view of the material world"></canvas>
     </section>
-    <section class="card">
+    <section class="card" data-page="world">
       <h2>Top view</h2>
       <canvas id="top" class="view" width="16" height="16" aria-label="Top view of the material world"></canvas>
     </section>
   </div>
   <aside>
-    <section class="card" id="training" hidden>
+    <section class="card" id="training" data-page="training">
       <h2>Experiments</h2>
       <details id="new-run"><summary>New training run</summary>
         <form id="trainer">
@@ -121,21 +128,25 @@
       <div class="muted" id="reconstruction"></div>
       <div id="training-error" role="alert"></div>
     </section>
-    <section class="card" id="monitor" hidden>
+    <section class="card" id="monitor" data-page="training">
       <h2>Training progress</h2>
-      <div id="monitor-summary" class="muted"></div>
+      <div id="monitor-summary" class="muted">Choose a run to see its progress.</div>
       <div id="monitor-charts"></div>
     </section>
-    <section class="card">
+    <section class="card" data-page="world">
       <h2>Selected cell</h2>
       <div id="cell-info" class="muted">Click a cell in either view.</div>
       <div id="agent-info" class="agent-detail"></div>
     </section>
-    <section class="card">
+    <section class="card" data-page="metrics">
       <h2>World summary</h2>
       <div id="world" class="stats"></div>
     </section>
-    <section class="card">
+    <section class="card" data-page="metrics">
+      <h2>Simulation speed</h2>
+      <div id="rates" class="stats"></div>
+    </section>
+    <section class="card" data-page="metrics">
       <h2>Agents</h2>
       <div class="table-wrap">
         <table class="agents">
@@ -147,7 +158,7 @@
       </div>
     </section>
   </aside>
-  <div id="sandbox-dock" hidden></div>
+  <div id="sandbox-dock" data-page="world" hidden></div>
   </div>
 </main>
 </body>

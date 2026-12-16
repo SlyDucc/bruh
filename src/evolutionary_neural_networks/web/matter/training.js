@@ -103,6 +103,7 @@ function bindTraining(refresh) {
       await request("replay", {
         id: $("runs").value, generation: $("generation").valueAsNumber, index: Number($("world-index").value),
       });
+      location.hash = "world";
       location.reload();
     } catch (error) {
       $("training-error").textContent = error.message;
@@ -113,7 +114,7 @@ function bindTraining(refresh) {
 }
 
 export function initTraining(info) {
-  $("training").hidden = false;
+  $("training-tab").hidden = false;
   const current = info.replay, select = $("runs");
   $("seed").disabled = Boolean(current);
   $("reconstruction").textContent = current

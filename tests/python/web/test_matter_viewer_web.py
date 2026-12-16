@@ -328,3 +328,17 @@ def test_palette_wire_contract_matches_frontend() -> None:
             )
         ).keys()
     ) == set(_sample_wire_payload()["agents"].keys())
+
+
+def test_each_page_section_has_a_tab_and_a_hide_rule() -> None:
+    """A section with `data-page` shows on one page only, so its page needs a tab and a CSS rule that hides it."""
+    html, css = _read("matter_viewer.html"), _read("matter/workspace.css")
+    tabs = set(re.findall(r'data-goto="(\w+)"', html))
+    pages = set(re.findall(r'data-page="(\w+)"', html[html.index("<main>") :]))
+    assert pages == tabs == {"world", "metrics", "training"}
+    for page in pages:
+        assert f'body:not([data-page="{page}"]) main [data-page="{page}"]' in css
+    for card in ('id="world"', 'id="rates"', 'id="agents"'):
+        section = html[: html.index(card)].rsplit("<section", 1)[1]
+        assert 'data-page="metrics"' in section, card
+    assert 'id="training" data-page="training"' in html and 'id="panel3d" data-page="world"' in html

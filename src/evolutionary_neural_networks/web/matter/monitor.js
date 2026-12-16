@@ -8,7 +8,7 @@ const $ = id => document.getElementById(id);
 const PANELS = [
   { title: "Fitness", keys: /^fitness_/, strip: /^fitness_/ },
   { title: "Food in training", keys: /^((pre|post)_)?food_(best|mean)$/, strip: /^food_/ },
-  { title: "Food held out, learning on and off", keys: /^(eval|val)_(food|pre|post)_/, strip: /^(eval|val)_(food_)?/ },
+  { title: "Held-out food", keys: /^(eval|val)_(food|pre|post)_/, strip: /^(eval|val)_(food_)?/ },
   { title: "Survival", keys: /^(alive_frac|survival_\d+)$/, strip: /^survival_|_frac$/ },
   { title: "Task success in training", keys: /^train_.*_frac$/, strip: /^train_|_frac$/ },
   { title: "Task success held out", keys: /^(eval|val)_.*_(frac|accuracy)$/, strip: /^(eval|val)_|_frac$/ },
@@ -54,9 +54,8 @@ function summary(rows, run) {
 }
 
 function render(rows, run) {
-  $("monitor").hidden = !rows.length;
-  if (!rows.length) return;
-  $("monitor-summary").textContent = summary(rows, run);
+  const empty = run ? "This run has no logged generations yet." : "Choose a run to see its progress.";
+  $("monitor-summary").textContent = rows.length ? summary(rows, run) : empty;
   const gens = rows.map((row, i) => row.gen ?? i);
   $("monitor-charts").replaceChildren(...panels(rows).map(panel => lineChart(panel.title, gens, panel.series)));
 }
@@ -67,7 +66,7 @@ export function createMonitor(request) {
   return async function update(run) {
     if (run?.id !== id) {
       [id, offset, rows, drawn] = [run?.id ?? null, 0, [], -1];
-      $("monitor").hidden = true;
+      render([], run);
     }
     if (!run) return;
     const data = await request("metrics", { id, offset });

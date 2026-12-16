@@ -187,10 +187,10 @@ kbd { font-size: var(--text-xs); opacity: .75; }
 #training .muted { font-size: var(--text-xs); }
 
 #monitor { font-size: var(--text-sm); }
-#monitor-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-3); }
+#monitor-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-4); }
 #monitor figure { margin: var(--space-2) 0 0; min-width: 0; }
 #monitor figcaption { display: flex; justify-content: space-between; gap: var(--space-2); }
-#monitor figcaption span { color: var(--muted); font-size: var(--text-xs); }
+#monitor figcaption span { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
 #monitor svg { display: block; width: 100%; height: auto; touch-action: none; }
 #monitor svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 #monitor .grid { stroke: var(--line); }
@@ -206,4 +206,20 @@ kbd { font-size: var(--text-xs); opacity: .75; }
   margin-right: var(--space-1);
   vertical-align: middle;
   border-radius: 2px;
+}
+
+#pages { display: flex; gap: var(--space-1); }
+#pages button { border-color: transparent; background: none; color: var(--muted); }
+#pages button[aria-selected="true"] { background: var(--selection); color: var(--accent); }
+body:not([data-page="world"]) main [data-page="world"],
+body:not([data-page="metrics"]) main [data-page="metrics"],
+body:not([data-page="training"]) main [data-page="training"] { display: none !important; }
+body:not([data-page="world"]) main > .views { display: block; }
+body:not([data-page="world"]) main > .views > .views { display: none; }
+body[data-page="world"] aside { grid-template-columns: 100%; }
+body[data-page="metrics"] aside { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(240px, 1fr) 2fr; }
+body[data-page="training"] aside { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); }
+body:not([data-page="world"]) aside { align-items: start; }
+@media (max-width: 900px) {
+  body:not([data-page="world"]) aside { grid-template-columns: 100%; }
 }
