@@ -72,23 +72,22 @@ def _interact_push(alive_i, valid, choice, cells, chem, cfg, bodies, i, bx, by, 
 
 
 def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals):
-    """Scatter target and beyond-cell fields, then add the dig sound."""
-    tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge = tvals
-    bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge = bvals
-    cells = cells.replace(
-        material=cells.material.at[tcx, tcy, tcz].set(new_tmat),
-        temp=cells.temp.at[tcx, tcy, tcz].set(new_ttemp),
-        burn=cells.burn.at[tcx, tcy, tcz].set(new_tburn),
-        age=cells.age.at[tcx, tcy, tcz].set(new_tage),
-        charge=cells.charge.at[tcx, tcy, tcz].set(new_tcharge),
-    )
-    cells = cells.replace(
-        material=cells.material.at[bcx, bcy, bcz].set(new_bmat),
-        temp=cells.temp.at[bcx, bcy, bcz].set(new_btemp),
-        burn=cells.burn.at[bcx, bcy, bcz].set(new_bburn),
-        age=cells.age.at[bcx, bcy, bcz].set(new_bage),
-        charge=cells.charge.at[bcx, bcy, bcz].set(new_bcharge),
-    )
+    """Scatter target and beyond-cell fields, then add the dig sound.
+
+    Each field takes one scatter for both cells, because two chained scatters make the compiler copy the
+    full grid for each body. When clipping maps both cells to one site, both updates carry the beyond value,
+    which is the value the later of two scatters left (`tests/python/matter/agents/test_interact_scatter.py`).
+    """
+    tcx, tcy, tcz = tvals[:3]
+    bcx, bcy, bcz = bvals[:3]
+    same = (tcx == bcx) & (tcy == bcy) & (tcz == bcz)
+    site = jnp.stack([tcx, bcx]), jnp.stack([tcy, bcy]), jnp.stack([tcz, bcz])
+    names = ("material", "temp", "burn", "age", "charge")
+    pairs = {
+        name: jnp.stack([jnp.where(same, beyond, target), beyond])
+        for name, target, beyond in zip(names, tvals[3:], bvals[3:], strict=True)
+    }
+    cells = cells.replace(**{name: getattr(cells, name).at[site].set(pair) for name, pair in pairs.items()})
     return _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond)
 
 
@@ -119,20 +118,16 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     tcx, tcy, tcz = _clip3(cells, tx, ty, tz)
     bx, by, bz = tx + ax, ty + ay, tz + az
     bcx, bcy, bcz = _clip3(cells, bx, by, bz)
-    tmat, ttemp, tage, tburn = (
-        cells.material[tcx, tcy, tcz],
-        cells.temp[tcx, tcy, tcz],
-        cells.age[tcx, tcy, tcz],
-        cells.burn[tcx, tcy, tcz],
+    # One gather for both cells: separate gathers also make a single world copy the grid for each body.
+    both = jnp.stack([tcx, bcx]), jnp.stack([tcy, bcy]), jnp.stack([tcz, bcz])
+    (tmat, bmat), (ttemp, btemp), (tage, bage), (tburn, bburn), (tcharge, bcharge) = (
+        getattr(cells, name)[both] for name in ("material", "temp", "age", "burn", "charge")
     )
-    bmat = cells.material[bcx, bcy, bcz]
     is_empty = chem.empty[tmat]
     choice = jnp.asarray(choice)
     has_any, slot_last = _last_filled(bodies.inv_has[i])
     has_space, slot_first = _first_empty(bodies.inv_has[i])
     target_free = ~_occupied_by_other(bodies, tx, ty, tz, i)
-    tcharge = cells.charge[tcx, tcy, tcz]
-    bcharge = cells.charge[bcx, bcy, bcz]
     eat_active, gain, tox, eat_clear, eat_inv = _interact_eat(
         alive_i, valid, is_empty, chem, cfg, bodies, i, choice, tmat, target_free, has_any, slot_last
     )
@@ -156,11 +151,11 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     new_tburn = jnp.where(place_cond, bodies.inv_burn[i, slot_last], jnp.where(zeroed, jnp.uint8(0), tburn))
     new_ttemp = jnp.where(place_cond, bodies.inv_temp[i, slot_last], ttemp)
     new_bmat = jnp.where(push_cond, tmat, bmat)
-    new_btemp = jnp.where(push_cond, ttemp, cells.temp[bcx, bcy, bcz])
+    new_btemp = jnp.where(push_cond, ttemp, btemp)
     new_tcharge = jnp.where(zeroed | place_cond, jnp.zeros((), dtype=cells.charge.dtype), tcharge)
     new_bcharge = jnp.where(push_cond, tcharge, bcharge)
-    new_bburn = jnp.where(push_cond, tburn, cells.burn[bcx, bcy, bcz])
-    new_bage = jnp.where(push_cond, tage, cells.age[bcx, bcy, bcz])
+    new_bburn = jnp.where(push_cond, tburn, bburn)
+    new_bage = jnp.where(push_cond, tage, bage)
     tvals = (tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge)
     bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge)
     cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals)
