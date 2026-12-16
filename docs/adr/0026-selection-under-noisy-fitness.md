@@ -11,6 +11,10 @@ generated:
   by: human+agent
   at: "2026-12-16T17:00:00Z"
 stale_after: "2027-06-16"
+sources:
+  - id: design-issue
+    title: "Design issue 253: ADR 0026: selection under noisy fitness"
+    resource: https://github.com/SlyDucc/bruh/issues/253
 ---
 
 # ADR 0026: Selection under noisy fitness
@@ -19,8 +23,11 @@ stale_after: "2027-06-16"
 - **Date:** 2026-12-16
 - **Changes:** Adds selection rules to the shared runner of [ADR 0017](0017-shared-stage-runner.md) and to Stage 1 of [ADR 0013](0013-matter-evolution-curriculum.md).
   Uses the Stage 1 settings of [ADR 0022](0022-survival-costs.md).
+- **Discussion:** [Issue 253](https://github.com/SlyDucc/bruh/issues/253)
 
 ## Context
+
+Discuss this proposal in [issue 253](https://github.com/SlyDucc/bruh/issues/253).
 
 Stage 1 stopped improving.
 [Pull request 247](https://github.com/SlyDucc/bruh/pull/247) restarts seed 6001 from its generation 40 champion and records generations 43 through 169.

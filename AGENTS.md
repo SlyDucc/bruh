@@ -33,7 +33,8 @@ Exception: read `0004` when you change the predictive-coding code in `brains/gro
 Skip `0015` (retire the legacy 2D stack) and `docs/log.md` unless a task asks for history.
 A `proposed` ADR is not a rule yet. Read it when your change touches its subject.
 
-Discuss a new design in the **Design** category of GitHub Discussions before you write its ADR, and link the discussion from the ADR (`docs/how-to/add-an-adr.md`).
+Discuss a new design in an issue with the `design` label before you write its ADR, and link the issue from the ADR.
+Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md`).
 
 | Area | Active ADRs | Proposed ADRs |
 | :--- | :--- | :--- |
