@@ -12,6 +12,10 @@ generated:
   by: human+agent
   at: "2026-12-16T15:00:00Z"
 stale_after: "2027-06-16"
+sources:
+  - id: design-issue
+    title: "Design issue 252: ADR 0025: shared large worlds at a fixed cell budget"
+    resource: https://github.com/SlyDucc/bruh/issues/252
 ---
 
 # ADR 0025: Shared large worlds at a fixed cell budget
@@ -20,8 +24,11 @@ stale_after: "2027-06-16"
 - **Date:** 2026-12-16
 - **Changes:** Adds a world layout rule to [ADR 0012](0012-material-world.md), section 11.
   Builds on [ADR 0019](0019-physics-work-scheduling.md) and on the patchwork worlds of [ADR 0024](0024-environment-types-and-extended-worlds.md).
+- **Discussion:** [Issue 252](https://github.com/SlyDucc/bruh/issues/252)
 
 ## Context
+
+Discuss this proposal in [issue 252](https://github.com/SlyDucc/bruh/issues/252).
 
 After agents learn to forage, the default world is too small to ask more of them.
 The interior floor is 30 by 30 columns, and a body can cross it in 30 of its 400 steps.
