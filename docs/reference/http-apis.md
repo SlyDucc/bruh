@@ -149,6 +149,7 @@ Training mode adds these actions to `POST /api/control`.
 | `runs` | None | Run list and viewer revision |
 | `train` | `stage`, `seed`, `gens` | New job with a unique directory under `runs/` |
 | `stop_training` | `id` | Stop request for a job that this viewer started |
+| `unlimited` | `enabled` (boolean) | Sets unlimited playback for the current and subsequent replays |
 | `replay` | `id`, optional `generation` and `index` | Status of the new paused world |
 
 The stage names are `stage1`, `stage2`, `stage3`, `stage4`, `stage4_stepup`, and `comm`.
@@ -164,6 +165,10 @@ A stop request keeps the last complete checkpoint.
 Choose a run and click **Load training world** to reconstruct a layout.
 The API counts generations and world indices from zero. The page numbers worlds from one.
 Playback uses the current code and the saved genome in each evolved slot of the first group.
+
+**Unlimited playback** is on by default. The world continues past the training episode until you pause it.
+Clear the checkbox to pause at the episode limit. If playback has reached the limit, choose **Resume** after
+you turn unlimited playback on. This setting has no effect on training or scores.
 
 Change the generation to view another layout with the same saved genome.
 For older runs without recorded arguments, the viewer estimates missing settings from stage defaults.
