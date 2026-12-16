@@ -147,3 +147,5 @@ def test_cluster_spawns_start_together_and_spread_is_unchanged(chem) -> None:
     np.testing.assert_array_equal(cluster, spawn_pos(cells, chem, 4, "cluster", 0))
     anchors = {tuple(spawn_pos(cells, chem, 4, "cluster", s)[0]) for s in range(6)}
     assert len(anchors) > 1
+    with pytest.raises(ValueError, match="spawn layout"):
+        spawn_pos(cells, chem, 4, "clustr")

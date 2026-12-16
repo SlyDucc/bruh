@@ -16,6 +16,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
 from evolutionary_neural_networks.scenarios.environments import (
+    SPAWN_LAYOUTS,
     EnvironmentMix,
     cluster_spawns,
     safe_spawn_cells,
@@ -49,6 +50,8 @@ def judge_pass(best_food: float, best_knockout: float, random_food: float) -> bo
 
 def spawn_pos(cells, chem, count: int, layout: str = "spread", seed: int = 0) -> np.ndarray:
     """Return `count` safe spawn cells: spread evenly, or clustered around an anchor drawn from `seed`."""
+    if layout not in SPAWN_LAYOUTS:
+        raise ValueError(f"unknown spawn layout {layout!r}; choices: {', '.join(SPAWN_LAYOUTS)}")
     spots = safe_spawn_cells(cells, chem, count)
     if layout == "cluster":
         return cluster_spawns(spots, count, seed)
@@ -61,7 +64,9 @@ class ForagingEvaluator:
     `worlds` picks the environment of each world seed, and `spawn` is a layout from `SPAWN_LAYOUTS` (ADR 0024).
     """
 
-    def __init__(self, chem, world_cfg: WorldConfig, steps: int, worlds: EnvironmentMix | None = None, spawn="spread"):
+    def __init__(
+        self, chem, world_cfg: WorldConfig, steps: int, worlds: EnvironmentMix | None = None, spawn: str = "spread"
+    ):
         self._chem = chem
         self._cfg = world_cfg
         self._steps = int(steps)
