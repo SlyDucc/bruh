@@ -345,3 +345,8 @@ Entries before 2026-12-15 record changes one at a time.
 - Added `rejected` to the `status` enum in [OKF bundle specification](reference/okf-bundle-spec.md). `ADR 0004` uses `status: rejected`, which the previous enum omitted.
 - Added status-enum, date-format, and anchor-target contract tests to `tests/python/repo/test_docs_okf.py` so the missing-`rejected` gap and broken `#anchors` cannot recur silently.
 - Added the [documentation audit](audit/2026-12-15-documentation-audit.md) recording the scope, the `rejected` defect and its fix, and the checks that passed.
+
+## 2026-12-16
+
+- Added an ADR map, the `matter/` layer table, and workflow advice to `AGENTS.md`.
+- Proposed [ADR 0023](adr/0023-size-limit-exceptions.md): guidelines that tell when a file or function can pass the size limits of [ADR 0014](adr/0014-one-job-module-and-function-limits.md).

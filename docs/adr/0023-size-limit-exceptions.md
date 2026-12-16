@@ -36,7 +36,7 @@ The allowlist is empty, and `scripts/check_code_size.py --require-empty` enforce
 Some splits that the limits force do not make clearer units.
 For example, a split can add a single-use helper that takes 9 arguments and returns a 6-tuple.
 The helper exists only to keep a linear pipeline under `60` lines.
-`matter/step.py:run_tick` is `60` lines and `matter/agents/bodies.py:apply_body_effects` is `59` lines (by `ast` length).
+`matter/step.py:run_tick` and `matter/agents/bodies.py:apply_body_effects` are each `60` lines (by `ast` length).
 Thus each edit to these functions forces a split of this type.
 
 [ADR 0021](0021-rules-with-sources-and-reasons.md) gives this review condition for the values `400`, `60`, and `12`: "Reviews find splits that only satisfy the number."
@@ -96,6 +96,16 @@ If a split gives `foo_part1.py` or `_foo_helpers.py` only to satisfy a line coun
   Until then, `scripts/check_code_size.py` and `scripts/code_size_allowlist.json` do not change.
 - **Hard upper bound:** A new hard upper bound for declarative files, for example `800` lines, is possible.
 - **Split plan:** This record can change the planned split of `world.py`, `chemistry.py`, and `health.py` in [issue 230](https://github.com/SlyDucc/bruh/issues/230).
+
+### Changes at acceptance
+
+The pull request that accepts this record also changes these texts:
+
+- The size-limit line in `AGENTS.md`, which says that the allowlist stays empty.
+- The size checker entry in the troubleshooting section of `docs/how-to/run-tests-and-checks.md`.
+
+ADR 0021 is an accepted record, and its rule list does not change.
+This record becomes the source for each exception to the values `400`, `60`, and `12`.
 
 ## Alternatives considered
 

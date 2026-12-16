@@ -28,8 +28,8 @@ Read `README.md`. Then read only the ADRs that govern the directory you change (
 
 ## Environment and ADR map
 
-Read only the ADRs that govern the directory you change.
 Skip `superseded` and `rejected` ADRs (`0004`, `0005`, `0007`, `0008`, `0010`).
+Exception: read `0004` when you change the predictive-coding code in `brains/growing/`. The project rejected ADR 0004 as the default, but the code is still present.
 Skip `0015` (retire the legacy 2D stack) and `docs/log.md` unless a task asks for history.
 A `proposed` ADR is not a rule yet. Read it when your change touches its subject.
 
@@ -37,7 +37,7 @@ A `proposed` ADR is not a rule yet. Read it when your change touches its subject
 | :--- | :--- | :--- |
 | Repo rules, style, and size limits | `0001`, `0002`, `0009`, `0014`, `0016`, `0021` | `0023` (size-limit exceptions) |
 | Material world (`matter/`) | `0012` (world and layers), `0018` (domain boundaries) | `0019` (work scheduling), `0020` (fluid flow), `0022` (survival costs) |
-| Brains (`brains/`) | `0003`, `0006`, `0018` | — |
+| Brains (`brains/`) | `0003`, `0006`, `0018`. Also `0004` (rejected as the default, code still present) for predictive coding | — |
 | Evolution stages (`scenarios/`, `experiments/evolve/`) | `0011`, `0013`, `0017` | `0022` (survival costs) |
 
 ### `matter/` layers (ADR 0012)
@@ -76,8 +76,8 @@ This section is advice, not a hard rule (ADR 0021).
 
 - Before you edit a file, run `wc -l <file>` to check the headroom to the 400-line limit.
   Plan any split before you start, not after you finish the change.
-- During iteration, run only the test file for your change (`pytest tests/python/matter/<path>`) and `pytest tests/python/repo/`.
-  Run the full `pytest -n 3 --dist loadgroup` suite one time before you open the pull request.
+- During iteration, run only the test file for your change (`JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/matter/<path>`) and `tests/python/repo/` with the same command.
+  Run the full suite one time before you open the pull request (the Python section gives the command).
 - When a change updates prose docs, run `vale` in a separate short pass, so that lint retries do not repeat the full code context.
 
 ## Issues and pull requests
