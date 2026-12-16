@@ -1,0 +1,6 @@
+# Large tracked files that do not help with code changes (issue 229). The files stay tracked: .gitignore does not
+# list them. To search them, name the path (rg <pattern> docs/log.md) or use rg --no-ignore-dot or git grep.
+experiments/results/
+uv.lock
+docs/log.md
+.cache/

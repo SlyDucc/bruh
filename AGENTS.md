@@ -78,6 +78,8 @@ This section is advice, not a hard rule (ADR 0021).
   Plan any split before you start, not after you finish the change.
 - During iteration, run only the test file for your change (`JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/matter/<path>`) and `tests/python/repo/` with the same command.
   Run the full suite one time before you open the pull request (the Python section gives the command).
+- The file `.rgignore` hides `uv.lock`, `docs/log.md`, `experiments/results/`, and `.cache/` from `rg` (issue 229).
+  To search one of them, name the path (`rg <pattern> docs/log.md`), or use `rg --no-ignore-dot` or `git grep`.
 - When a change updates prose docs, run `vale` in a separate short pass, so that lint retries do not repeat the full code context.
 
 ## Issues and pull requests
