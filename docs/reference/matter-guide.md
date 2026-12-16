@@ -55,7 +55,7 @@ Gravity pulls toward `y = 0` (`cells.py:Config`). A new world starts with an air
 
 Temperature starts at the catalog `start_temp` of each material. Every other field starts at zero (`cells.py:initial_cells`).
 
-The catalog holds 24 materials in four states. Gases: `air`, `fire`, `smoke`, `steam`, and `vapor`. Liquids: `water`, `oil`, and `mud`. Powders: `ash`, `sand`, `soil`, `clay`, `seed`, and `rot`. Solids: `bedrock`, `rock`, `brick`, `glass`, `plant`, `fruit`, `wood`, `metal`, `chargedmetal`, and `ice`. Pass code reads catalog tables and names no material.
+The catalog holds <!-- generated:begin catalog-count -->24<!-- generated:end catalog-count --> materials in four states. Gases: `air`, `fire`, `smoke`, `steam`, and `vapor`. Liquids: `water`, `oil`, and `mud`. Powders: `ash`, `sand`, `soil`, `clay`, `seed`, and `rot`. Solids: `bedrock`, `rock`, `brick`, `glass`, `plant`, `fruit`, `wood`, `metal`, `chargedmetal`, and `ice`. Pass code reads catalog tables and names no material.
 
 Only world construction looks materials up by name.
 
@@ -88,7 +88,7 @@ They measure the base pass, the pass with pressure iterations, and the full pass
 
 ## How one tick runs
 
-`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2)`. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. 
+`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives <!-- generated:begin pass-rates -->`(1, 1, 2, 2, 2, 2, 8, 2)`<!-- generated:end pass-rates -->. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. 
 
 A pass with rate 1 gets the block phase `tick % 8`. A pass with a higher rate gets the phase `(tick // rate) % 8`, so it visits every phase over its run ticks.
 

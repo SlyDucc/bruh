@@ -60,7 +60,7 @@ options:
 
 ## Python scripts
 
-This section lists 6 scripts.
+This section lists 7 scripts.
 
 ### `scripts/bench_sandbox.py`
 
@@ -170,6 +170,20 @@ options:
   --require-empty       fail if any allowlist section is non-empty
   --update-allowlist    regenerate the allowlist from live violations
   --root ROOT           repository root to scan (default: current directory)
+```
+
+### `scripts/gen_config_reference.py`
+
+Command: `.venv/bin/python scripts/gen_config_reference.py --help`.
+
+```text
+usage: gen_config_reference.py [-h] [--check]
+
+Generate the value blocks of the configuration reference.
+
+options:
+  -h, --help  show this help message and exit
+  --check     exit 1 when a committed block differs from the code
 ```
 
 ### `scripts/gen_matter_reference.py`

@@ -38,6 +38,8 @@ A field that you leave out uses the `BrainConfig` default.
 It accepts the saved keys as overrides, so older experiment scripts still work.
 `BrainConfig.from_dict` and `to_dict` map the fields to the saved keys.
 
+<!-- generated:begin brain-config -->
+
 | Field | Saved key | Matter config | `BrainConfig` default | Meaning |
 | :--- | :--- | :--- | :--- | :--- |
 | `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Fixed hidden neuron slots for JAX batching |
@@ -45,19 +47,21 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `cost_synapse` | `GROW_COST_SYNAPSE` | 0.0 | 0.0 | Energy cost per step per active synapse |
 | `cost_neuron` | `GROW_COST_NEURON` | 0.0 | 0.0 | Energy cost per step per active hidden neuron |
 | `cost_hormone` | `GROW_COST_HORMONE` | 0.0 | 0.0 | Energy cost per step per active hormone weight |
-| `mut_add_conn` | `GROW_MUT_ADD_CONN` | 0.25 | 0.25 | Chance per child to add one connection |
-| `mut_del_conn` | `GROW_MUT_DEL_CONN` | 0.15 | 0.15 | Chance per child to delete one connection |
-| `mut_add_neuron` | `GROW_MUT_ADD_NEURON` | 0.08 | 0.08 | Chance per child to split a connection |
-| `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
+| `lifetime_rigl` | `GROW_LIFETIME_RIGL` | `False` | `True` | Synapse growth and pruning during life |
 | `hormones` | `GROW_HORMONES` | 4 | 0 | Slow hormone channels; 0 uses scalar signal only |
 | `hormones_phasic` | `GROW_HORMONES_PHASIC` | `True` | `False` | Phasic surprise receptors on hormone channels |
 | `stdp` | `GROW_STDP` | `False` | `False` | Local differential Hebbian trace term |
-| `lifetime_rigl` | `GROW_LIFETIME_RIGL` | `False` | `True` | Synapse growth and pruning during life |
 | `synapse_levels` | `GROW_SYNAPSE_LEVELS` | 0 | 0 | Whole level weights; 0 uses float weights |
 | `synapse_slots` | `GROW_SYNAPSE_SLOTS` | 0 | 0 | Synapse list size; 0 uses full matrices |
 | `candidates` | `GROW_CANDIDATES` | 32 | 32 | Candidate connections scored at a time |
 | `retina` | `GROW_RETINA` | `True` | `False` | Plastic retinal filter over the sensory grid |
 | `predictive` | `GROW_PREDICTIVE` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
+| `mut_add_conn` | `GROW_MUT_ADD_CONN` | 0.25 | 0.25 | Chance per child to add one connection |
+| `mut_del_conn` | `GROW_MUT_DEL_CONN` | 0.15 | 0.15 | Chance per child to delete one connection |
+| `mut_add_neuron` | `GROW_MUT_ADD_NEURON` | 0.08 | 0.08 | Chance per child to split a connection |
+| `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
+
+<!-- generated:end brain-config -->
 
 ### Lifetime learning and optional mechanisms
 
@@ -90,6 +94,8 @@ Mutation chances must be from 0 to 1.
 
 `BrainConfig` also holds the world fields for inputs and outputs.
 
+<!-- generated:begin brain-companion -->
+
 | Field | Saved key | Matter config | `BrainConfig` default | Use |
 | :--- | :--- | :--- | :--- | :--- |
 | `brain_io` | `BRAIN_IO` | `matter` | `matter` | The matter observation path; no other value is valid |
@@ -99,6 +105,8 @@ Mutation chances must be from 0 to 1.
 | `n_outputs` | `BRAIN_N_OUTPUTS` | 13 | 13 | Action logits per body in matter mode |
 | `retina_out_channels` | `BRAIN_RETINA_OUT_CHANNELS` | 2 | 2 | Retina output channels in matter mode |
 
+<!-- generated:end brain-companion -->
+
 `spatial_channels`, `n_outputs`, and `retina_out_channels` must be at least 1.
 `matter_brain_config` takes these five sizes as named arguments.
 Each vocal channel past the first adds one output logit.
@@ -106,6 +114,8 @@ Each vocal channel past the first adds one output logit.
 ### Shared plasticity constants
 
 `brains/plasticity.py` holds constants for all Hebbian brains.
+
+<!-- generated:begin plasticity-constants -->
 
 | Constant | Value | Meaning |
 | :--- | :--- | :--- |
@@ -116,19 +126,25 @@ Each vocal channel past the first adds one output logit.
 | `RETAIN_MAX` | 0.95 | Maximum retained share of the last output |
 | `OJA_START` | 0.1 | Oja strength in fresh genomes |
 
+<!-- generated:end plasticity-constants -->
+
 `brains/growing/config.py` adds `NEW_CONN_STD` 0.05, `GROW_SAMPLE_FLOOR` 0.05, and `UNIT_START` 0.25.
 
 ## Matter grid and cells
 
 The frozen grid config lives in `matter/cells.py` as `Config`.
 
+<!-- generated:begin grid-config -->
+
 | Field | Default | Rule |
 | :--- | :--- | :--- |
-| `size_x` | no default | Even and at least 4 |
-| `size_y` | no default | Even and at least 4 |
-| `size_z` | no default | Even and at least 4 |
+| `size_x` | required | Even and at least 4 |
+| `size_y` | required | Even and at least 4 |
+| `size_z` | required | Even and at least 4 |
 | `cell_size_m` | 0.25 | Edge length of one cell in meters |
 | `tick_s` | 0.05 | Length of one physics tick in seconds |
+
+<!-- generated:end grid-config -->
 
 `Cells` in `matter/cells.py` holds eight fields per world.
 Six fields have shape `(X, Y, Z)`.
@@ -154,15 +170,19 @@ A bedrock shell covers all six outer faces.
 Catalog rates use per second units.
 The compiler converts rates to per tick chances.
 
+<!-- generated:begin chemistry-scalars -->
+
 | Scalar or constant | Default | Meaning |
 | :--- | :--- | :--- |
-| `tick_s` | 0.05 | Compile tick length in seconds |
 | `cell_size_m` | 0.25 | Compile cell edge in meters |
+| `tick_s` | 0.05 | Compile tick length in seconds |
 | `heat_speedup` | 488000.0 | Dimensionless heat diffusion game speed |
 | `geo_temp` | 30.0 | Geothermal heat source in degrees Celsius |
 | `sky_temp` | 20.0 | Sky heat source in degrees Celsius |
 | `SPREAD_RATE_REF` | 0.02 | Reference rate for liquid spread chance |
 | `SPREAD_RATE_MAX_PER_S` | 20.0 | Maximum liquid spread rate per second |
+
+<!-- generated:end chemistry-scalars -->
 
 `Chemistry` in `matter/chemistry/tables.py` indexes arrays by material id.
 Material ids follow catalog file order.
@@ -172,6 +192,8 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 ## Matter world config
 
 `WorldConfig` in `matter/world/state.py` holds frozen world constants.
+
+<!-- generated:begin world-config -->
 
 | Field | Default | Meaning |
 | :--- | :--- | :--- |
@@ -183,6 +205,8 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 | `persist_world` | `False` | Keep cells across body resets when true |
 | `move_capacity` | `None` | Maximum active movement blocks across a batch |
 | `fluid_flow` | `False` | Use the full grid for pressure and fluid transport ([ADR 0020](../adr/0020-fluid-flow.md)) |
+
+<!-- generated:end world-config -->
 
 With `None`, movement uses the full grid.
 A positive capacity allows sparse movement for batches of worlds.
@@ -198,24 +222,28 @@ Burial and body effects run last.
 
 `BodyConfig` in `matter/agents/bodies.py` holds frozen body constants.
 
+<!-- generated:begin body-config -->
+
 | Field | Default | Field | Default |
 | :--- | :--- | :--- | :--- |
-| `inventory_size` | 1 | `signal_amp` | 2.0 |
-| `allow_place` | `True` | `passive_move_sound` | 0.3 |
-| `initial_energy` | 100.0 | `passive_dig_sound` | 0.6 |
-| `max_energy` | 150.0 | `temp_comfort_lo` | 5.0 |
-| `max_health` | 100.0 | `temp_comfort_hi` | 45.0 |
-| `initial_temp` | 20.0 | `temp_harm_rate` | 0.2 |
-| `life_cost` | 0.25 | `fire_damage` | 8.0 |
-| `move_cost` | 0.35 | `crush_damage` | 15.0 |
-| `action_cost` | 0.5 | `starve_damage` | 4.0 |
+| `inventory_size` | 1 | `temp_comfort_lo` | 5.0 |
+| `allow_place` | `True` | `temp_comfort_hi` | 45.0 |
+| `initial_energy` | 100.0 | `temp_harm_rate` | 0.2 |
+| `max_energy` | 150.0 | `fire_damage` | 8.0 |
+| `max_health` | 100.0 | `crush_damage` | 15.0 |
+| `initial_temp` | 20.0 | `starve_damage` | 4.0 |
+| `life_cost` | 0.25 | `oxygen_use` | 0.03125 |
+| `move_cost` | 0.35 | `oxygen_recovery` | 0.125 |
+| `action_cost` | 0.5 | `drown_damage` | 5.0 |
 | `signal_cost` | 0.1 | `heal_rate` | 0.5 |
 | `dig_strength` | 60.0 | `health_m_weight` | 1.0 |
 | `eat_max_hardness` | 15.0 | `signal_channels` | 0 |
 | `push_strength` | 30.0 | `allow_signal` | `True` |
-| `hearing_radius` | 12.0 | `allow_hear` | `True` |
-| `oxygen_use` | 0.03125 | `oxygen_recovery` | 0.125 |
-| `drown_damage` | 5.0 | | |
+| `signal_amp` | 2.0 | `allow_hear` | `True` |
+| `passive_move_sound` | 0.3 | `hearing_radius` | 12.0 |
+| `passive_dig_sound` | 0.6 | | |
+
+<!-- generated:end body-config -->
 
 The scripted building agents expect a larger inventory.
 `matter/scripted/build.py` documents `inventory_size` 4 for the dam builder and the step builder.
@@ -229,6 +257,8 @@ It also holds temperature, grounded, inventory, alive, and signal arrays.
 `matter/step.py` runs eight passes in a fixed order.
 `DEFAULT_PASS_RATES` aligns with that order.
 
+<!-- generated:begin pass-table -->
+
 | Order | Pass | Default rate |
 | :--- | :--- | :--- |
 | 1 | `move` | 1 |
@@ -239,6 +269,8 @@ It also holds temperature, grounded, inventory, alive, and signal arrays.
 | 6 | `charge` | 2 |
 | 7 | `life` | 8 |
 | 8 | `fields` | 2 |
+
+<!-- generated:end pass-table -->
 
 A rate greater than 1 runs the pass only on ticks that are multiples of the rate.
 A pass with rate 1 gets the block phase `tick % 8`.
@@ -252,6 +284,8 @@ Other traced calls use a scan with `unroll` 1, or a `fori_loop` for a traced cou
 `matter/agents/senses.py` builds one observation per body.
 Each body reads one forward shifted 9 by 9 by 9 patch.
 
+<!-- generated:begin senses-constants -->
+
 | Constant | Value | Meaning |
 | :--- | :--- | :--- |
 | `SPATIAL_CELLS` | 54 | Near cells (27) plus far cells (27) |
@@ -261,15 +295,17 @@ Each body reads one forward shifted 9 by 9 by 9 patch.
 | `HALO` | 6 | Zero pad cells on each spatial face |
 | `OPAQUE_THRESHOLD` | 0.25 | Transparency greater than this value reads as see through |
 
+<!-- generated:end senses-constants -->
+
 Vocal configs add scalars.
 `scalar_inputs_for` returns 16 plus `signal_channels` plus 2.
 Dead bodies read zero spatial, scalar, and aim values.
 
-`matter/agents/actions.py` reads 13 logits by default (`N_ACTIONS`).
+`matter/agents/actions.py` reads <!-- generated:begin action-count -->13<!-- generated:end action-count --> logits by default (`N_ACTIONS`).
 Each vocal channel past the first adds one logit.
 Logits 0 to 6 cover turn, move, climb, aim, and signal.
 Logits 7 to 12 choose none, eat, pick up, place, dig, or push.
-`brains/io.py` sets `N_ACTIONS` to 13 for the matter brain config.
+`brains/io.py` sets `N_ACTIONS` to <!-- generated:begin action-count -->13<!-- generated:end action-count --> for the matter brain config.
 
 ## Sandbox presets and scenes
 
