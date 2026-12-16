@@ -121,3 +121,15 @@ def test_stage1_survival_defaults():
     custom = parse(["--agents-per-world", "8", "--steps", "400"])
     assert (custom.agents_per_world, custom.steps) == (8, 400)
     assert parse(["--smoke"]).steps == 20
+
+
+def test_stage1_environment_flag():
+    parse = _load_script("stage1").parse_args
+    assert parse([]).environment == "ecosystem"
+    assert parse(["--environment", "wetland,arid"]).environment == "wetland,arid"
+    custom = parse(["--environment", "patchwork", "--region-side", "8", "--region-biomes", "arid,forest"])
+    assert (custom.region_side, custom.region_biomes, custom.spawn) == (8, "arid,forest", "spread")
+    assert parse(["--spawn", "cluster"]).spawn == "cluster"
+    for bad in (["--environment", "swamp"], ["--region-side", "4"], ["--region-biomes", "swamp"], ["--spawn", "x"]):
+        with pytest.raises(SystemExit):
+            parse(bad)

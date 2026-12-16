@@ -325,6 +325,11 @@ Preset names come from `PRESET_NAMES` in `viewer/sandbox/presets.py`.
 | `support_collapse` | `build_support_collapse_cells` | Pillar, cantilever beam, and floating platform |
 | `powder_flow` | `build_powder_flow_cells` | Elevated sand pile over air |
 | `comm` | `build_comm_preset_cells` | Seeded communication task layout |
+| `wetland` | `build_wetland_cells` | Environment type: many shallow ponds and dense plants (ADR 0024) |
+| `arid` | `build_arid_cells` | Environment type: sand dunes with food at one oasis (ADR 0024) |
+| `forest` | `build_forest_cells` | Environment type: dense wood trunks with undergrowth and fruit (ADR 0024) |
+| `highlands` | `build_highlands_cells` | Environment type: steep rock terraces with food on high ground (ADR 0024) |
+| `patchwork` | `build_patchwork_cells` | Extended world: one region of a different biome for each 16 cells (ADR 0024) |
 
 `build_preset_scene` uses seed 42 and `max_agents` 8 by default.
 A built scene starts at tick and step zero.
