@@ -76,6 +76,13 @@ def test_render_adds_a_missing_row_with_an_empty_note() -> None:
     assert rendered == CONFIG_DOC.replace(row, "| `physics_ticks` | 4 | |")
 
 
+def test_render_keeps_an_escaped_pipe_in_a_note() -> None:
+    """A note with an escaped pipe stays one cell and renders back unchanged."""
+    row = next(line for line in CONFIG_DOC.splitlines() if line.startswith("| `physics_ticks` |"))
+    escaped = CONFIG_DOC.replace(row, "| `physics_ticks` | 4 | Ticks per step, `a \\| b` |")
+    assert GENERATOR.render_doc(escaped, CONFIG_BLOCKS) == escaped
+
+
 def test_render_rejects_unknown_and_missing_blocks() -> None:
     """A block name with no renderer, or a renderer with no block, raises instead of passing silently."""
     with pytest.raises(ValueError, match="unknown \\['no-such-block'\\]"):

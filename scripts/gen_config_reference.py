@@ -43,14 +43,19 @@ DOCS: dict[Path, dict[str, blocks.Renderer]] = {
     ROOT / "docs" / "reference" / "matter-guide.md": blocks.GUIDE_BLOCKS,
 }
 BLOCK = re.compile(r"(<!-- generated:begin ([\w-]+) -->)(.*?)(<!-- generated:end \2 -->)", re.DOTALL)
+# A table cell border: a `|` with no backslash before it, so prose can hold an escaped `\|`.
+CELL_BORDER = re.compile(r"(?<!\\)\|")
 
 
 def _notes(body: str) -> dict[str, str]:
-    """Return the last cell of each table row in a block, keyed by the first cell with no backticks."""
+    """Return the last cell of each table row in a block, keyed by the first cell with no backticks.
+
+    A cell can hold an escaped pipe (`\\|`); only a pipe with no backslash before it ends a cell.
+    """
     notes = {}
     for line in body.splitlines():
         if line.startswith("|"):
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            cells = [cell.strip() for cell in CELL_BORDER.split(line.strip()[1:-1])]
             notes[cells[0].strip("`")] = cells[-1]
     return notes
 
