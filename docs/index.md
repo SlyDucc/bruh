@@ -1,11 +1,10 @@
 ---
 okf_version: "0.2"
 title: "Knowledge bundle"
-description: "Diataxis documentation, ADRs, and specifications for this project."
+description: "Documentation, ADRs, and specifications for this project."
 status: active
 tags:
   - okf
-  - diataxis
 generated:
   by: human+agent
   at: "2026-11-30T00:00:00Z"
@@ -13,7 +12,7 @@ generated:
 
 # Documentation hub
 
-This bundle organizes project documentation with the Diataxis framework and the Open Knowledge Format (`OKF` v0.2).
+This bundle organizes project documentation into four document types and follows the Open Knowledge Format (`OKF` v0.2).
 The project centers on the 3D material world.
 Agents with neural-network brains live in a simulated world of physical materials.
 They learn during each life and evolve across generations.
@@ -21,9 +20,9 @@ They learn during each life and evolve across generations.
 Start with the [getting started tutorial](tutorials/getting-started.md), then use the physics sandbox viewer.
 Every Markdown file follows ASD-STE100 and Google developer documentation style rules checked with Vale.
 
-## Diataxis quadrants
+## Document types
 
-| Quadrant | Focus | Audience need | Entrypoint |
+| Type | Focus | Audience need | Entrypoint |
 | :--- | :--- | :--- | :--- |
 | Tutorials | Learning-oriented | Follow guided steps from start to finish | [Tutorials](tutorials/) |
 | How-to guides | Task-oriented | Solve one concrete task quickly | [How-to guides](how-to/) |
