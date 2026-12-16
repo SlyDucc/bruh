@@ -2,7 +2,7 @@
 type: ADR
 title: "0019: reduce physics work in inactive regions"
 description: "Measure physics costs and skip work only when a pass cannot change the result."
-status: proposed
+status: accepted
 tags:
   - architecture
   - matter
@@ -15,7 +15,8 @@ stale_after: "2027-06-14"
 
 # ADR 0019: Reduce physics work in inactive regions
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Implementation:** Partial. Sparse movement for batched worlds (`sparse_move_batch` with a full-grid overflow fallback) passes the reference harness. It is opt-in through `move_capacity`, which defaults to `None` (full grid). Heat, charge, support, light, life, odor, sound, and fluid flow still run on the full grid.
 - **Date:** 2026-12-14
 - **Changes:** Revises the active chunk proposal in [ADR 0012, section 4](0012-material-world.md).
 
