@@ -33,12 +33,14 @@ Exception: read `0004` when you change the predictive-coding code in `brains/gro
 Skip `0015` (retire the legacy 2D stack) and `docs/log.md` unless a task asks for history.
 A `proposed` ADR is not a rule yet. Read it when your change touches its subject.
 
+Discuss a new design in the **Design** category of GitHub Discussions before you write its ADR, and link the discussion from the ADR (`docs/how-to/add-an-adr.md`).
+
 | Area | Active ADRs | Proposed ADRs |
 | :--- | :--- | :--- |
 | Repo rules, style, and size targets | `0001`, `0002`, `0009`, `0014`, `0016`, `0021`, `0023` (line counts are targets) | — |
-| Material world (`matter/`) | `0012` (world and layers), `0018` (domain boundaries), `0019` (work scheduling, sparse movement opt-in), `0020` (fluid flow, off by default) | `0022` (survival costs), `0025` (shared large worlds) |
+| Material world (`matter/`) | `0012` (world and layers), `0018` (domain boundaries), `0019` (work scheduling, sparse movement opt-in), `0020` (fluid flow, off by default), `0022` (survival costs) | `0025` (shared large worlds) |
 | Brains (`brains/`) | `0003`, `0006`, `0018`. Also `0004` (rejected as the default, code still present) for predictive coding | — |
-| Evolution stages (`scenarios/`, `experiments/evolve/`) | `0011`, `0013`, `0017` | `0022` (survival costs), `0024` (environment types), `0025` (shared large worlds), `0026` (selection under noisy fitness) |
+| Evolution stages (`scenarios/`, `experiments/evolve/`) | `0011`, `0013`, `0017`, `0022` (survival costs), `0024` (environment types) | `0025` (shared large worlds), `0026` (selection under noisy fitness) |
 
 ### `matter/` layers (ADR 0012)
 
