@@ -1,0 +1,39 @@
+{
+  "state": "stopped_early",
+  "started": "2026-12-16T06:49:24-05:00",
+  "stopped": "2026-12-16T11:22:45-05:00",
+  "elapsed_s": 16401,
+  "budget_s": 36000,
+  "revision": "142d983008b9e70788c2071fa04167964080d419",
+  "seed": 6001,
+  "founder_gen": 40,
+  "first_gen": 43,
+  "last_completed_gen": 169,
+  "completed_generations": 127,
+  "last_evaluated_gen": 165,
+  "independent_holdout": false,
+  "training_options": "--seed 6001 --fluid-flow --out-dir OUTPUT --gens 100000 --pop 64 --agents-per-world 4 --steps 4000 --grid 32 16 32 --seeds 4 --eval-seeds 4 --eval-every 5 --physics-ticks 4 --elites 8 --mut-std 0.05 --survival-weight 0.05",
+  "top_three": [
+    {
+      "gen": 90,
+      "eval_food_plastic": 441.64105224609375,
+      "eval_food_knockout": 23.750106811523438,
+      "hidden_neurons": 3,
+      "synapses": 18
+    },
+    {
+      "gen": 85,
+      "eval_food_plastic": 424.14105224609375,
+      "eval_food_knockout": 14.375085830688477,
+      "hidden_neurons": 2,
+      "synapses": 16
+    },
+    {
+      "gen": 40,
+      "eval_food_plastic": 397.2660217285156,
+      "eval_food_knockout": 47.734527587890625,
+      "hidden_neurons": 1,
+      "synapses": 14
+    }
+  ]
+}
