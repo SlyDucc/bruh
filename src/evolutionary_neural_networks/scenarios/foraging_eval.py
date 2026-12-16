@@ -39,6 +39,7 @@ EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000
 # Holdout worlds start at the worlds of the 2026-12-16 shared holdout report. Train and eval seeds stay below them.
 HOLDOUT_SEED_BASE = 31_000
+# Target this many worlds per seed batch and cap each rollout at this size, even for a single oversized seed.
 MAX_WORLDS = 64  # Match the default Stage 1 training rollout for JIT reuse.
 
 
@@ -153,7 +154,10 @@ class ForagingEvaluator:
         return np.concatenate(foods).reshape(shape), np.concatenate(alives).reshape(shape)
 
     def _episode_batch(self, brain, grouped_genomes, groups, seed_keys, slot_orders):
-        """Keep device arrays local to one batch so they can be released before the next build."""
+        """Return flat per-world (food, alive steps) arrays for one seed batch.
+
+        Device arrays stay local so they can be released before the next build.
+        """
         states = self._seed_worlds(seed_keys, brain, groups, slot_orders)
         return self._food_alive(brain, states, _tile_groups(grouped_genomes, len(seed_keys)))
 
