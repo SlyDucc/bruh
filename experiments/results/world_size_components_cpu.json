@@ -1,0 +1,135 @@
+[
+ {
+  "device": "cpu",
+  "grid": [
+   32,
+   16,
+   32
+  ],
+  "worlds": 4,
+  "agents": 16,
+  "reps": 3,
+  "unit": "median ms for one call over all worlds",
+  "move_pass": 3643.528,
+  "support_pass": 1.364,
+  "react_pass": 2.087,
+  "heat_pass": 1.467,
+  "fire_pass": 0.95,
+  "charge_pass": 1.055,
+  "life_pass": 1.78,
+  "fields_pass": 0.725,
+  "sense": 2.869,
+  "brain": 1.967,
+  "actions_and_body": 0.77
+ },
+ {
+  "device": "cpu",
+  "grid": [
+   32,
+   16,
+   32
+  ],
+  "worlds": 4,
+  "agents": 16,
+  "reps": 7,
+  "unit": "median ms for one call over all worlds",
+  "support_pass": 1.965,
+  "react_pass": 1.78,
+  "heat_pass": 1.861,
+  "fire_pass": 0.663,
+  "charge_pass": 0.787,
+  "life_pass": 1.94,
+  "fields_pass": 0.574,
+  "sense": 2.753,
+  "brain": 2.135,
+  "actions_and_body": 0.924
+ },
+ {
+  "device": "cpu",
+  "grid": [
+   64,
+   16,
+   64
+  ],
+  "worlds": 4,
+  "agents": 16,
+  "reps": 7,
+  "unit": "median ms for one call over all worlds",
+  "support_pass": 4.535,
+  "react_pass": 5.266,
+  "heat_pass": 2.655,
+  "fire_pass": 1.206,
+  "charge_pass": 1.696,
+  "life_pass": 5.16,
+  "fields_pass": 1.246,
+  "sense": 3.881,
+  "brain": 2.302,
+  "actions_and_body": 3.146
+ },
+ {
+  "device": "cpu",
+  "grid": [
+   128,
+   16,
+   128
+  ],
+  "worlds": 4,
+  "agents": 16,
+  "reps": 7,
+  "unit": "median ms for one call over all worlds",
+  "support_pass": 17.797,
+  "react_pass": 21.701,
+  "heat_pass": 21.648,
+  "fire_pass": 7.087,
+  "charge_pass": 13.037,
+  "life_pass": 40.2,
+  "fields_pass": 3.301,
+  "sense": 3.239,
+  "brain": 1.961,
+  "actions_and_body": 14.792
+ },
+ {
+  "device": "cpu",
+  "grid": [
+   64,
+   16,
+   64
+  ],
+  "worlds": 4,
+  "agents": 64,
+  "reps": 7,
+  "unit": "median ms for one call over all worlds",
+  "support_pass": 5.277,
+  "react_pass": 5.522,
+  "heat_pass": 2.69,
+  "fire_pass": 1.229,
+  "charge_pass": 1.826,
+  "life_pass": 4.21,
+  "fields_pass": 1.08,
+  "sense": 7.616,
+  "brain": 7.022,
+  "actions_and_body": 11.925
+ },
+ {
+  "device": "cpu",
+  "grid": [
+   128,
+   16,
+   128
+  ],
+  "worlds": 1,
+  "agents": 256,
+  "reps": 7,
+  "unit": "median ms for one call over all worlds",
+  "support_pass": 4.372,
+  "react_pass": 6.586,
+  "heat_pass": 2.201,
+  "fire_pass": 3.441,
+  "charge_pass": 1.706,
+  "life_pass": 11.839,
+  "fields_pass": 1.117,
+  "sense": 10.663,
+  "brain": 8.399,
+  "actions_and_body": 44.074
+ }
+]
