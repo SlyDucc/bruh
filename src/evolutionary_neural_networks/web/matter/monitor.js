@@ -45,7 +45,9 @@ function summary(rows, run) {
   const last = rows.at(-1), parts = [rows.length + (rows.length === 1 ? " generation" : " generations") + " logged"];
   if (last.elapsed_s == null) return parts[0];
   parts.push(duration(last.elapsed_s) + " elapsed");
-  if (rows.length < 2 || rows[0].elapsed_s == null) return parts.join(" · ");
+  // A run that started again logs a smaller elapsed time, and then the rows give no pace.
+  const steady = rows.every((row, i) => i === 0 || row.elapsed_s >= rows[i - 1].elapsed_s);
+  if (rows.length < 2 || !steady) return parts.join(" · ");
   const pace = (last.elapsed_s - rows[0].elapsed_s) / (rows.length - 1);
   parts.push(duration(pace) + " per generation");
   const left = run.gens - 1 - last.gen;
@@ -56,7 +58,9 @@ function summary(rows, run) {
 function render(rows, run) {
   const empty = run ? "This run has no logged generations yet." : "Choose a run to see its progress.";
   $("monitor-summary").textContent = rows.length ? summary(rows, run) : empty;
-  const gens = rows.map((row, i) => row.gen ?? i);
+  // A run that started again in the same folder repeats generation numbers. The row order then gives the x axis.
+  const ordered = rows.every((row, i) => row.gen != null && (i === 0 || row.gen > rows[i - 1].gen));
+  const gens = rows.map((row, i) => (ordered ? row.gen : i));
   $("monitor-charts").replaceChildren(...panels(rows).map(panel => lineChart(panel.title, gens, panel.series)));
 }
 

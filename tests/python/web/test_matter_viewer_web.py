@@ -31,6 +31,10 @@ FRONTEND_FILES = [
     "matter/decode.js",
     "matter/canvas.js",
     "matter/main.js",
+    "matter/dock.js",
+    "matter/training.js",
+    "matter/monitor.js",
+    "matter/line_chart.js",
     "matter/view3d/geom.js",
     "matter/view3d/view3d.js",
 ]

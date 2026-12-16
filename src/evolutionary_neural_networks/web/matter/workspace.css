@@ -176,7 +176,8 @@ kbd { font-size: var(--text-xs); opacity: .75; }
 #training .muted { font-size: var(--text-xs); }
 
 #monitor { font-size: var(--text-sm); }
-#monitor-charts { display: grid; gap: var(--space-3); }
+/* A wide dock (narrow screens) gets more columns, so a chart keeps about the size that its text is drawn for. */
+#monitor-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); }
 #monitor figure { margin: var(--space-2) 0 0; min-width: 0; }
 #monitor figcaption { display: flex; justify-content: space-between; gap: var(--space-2); }
 #monitor figcaption span { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }

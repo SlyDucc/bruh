@@ -22,6 +22,8 @@ class TrainingViewer:
 
     def __getattr__(self, name):
         # The server offers the sandbox endpoints only while the current world has their methods.
+        if name == "sim":  # Not set yet: without this, the lookup of `self.sim` calls this method without end.
+            raise AttributeError(name)
         return getattr(self.sim, name)
 
     def start(self):

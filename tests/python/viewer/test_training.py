@@ -29,6 +29,7 @@ def test_training_viewer_offers_the_edit_methods_of_its_world():
     assert viewer.inspect_cell is editor.inspect_cell
     viewer.sim = Mock(spec=["info"])  # A replayed world has no edit methods.
     assert not hasattr(viewer, "inspect_cell")
+    assert not hasattr(TrainingViewer.__new__(TrainingViewer), "inspect_cell")
 
 
 @pytest.mark.parametrize("stage", runs.STAGES)

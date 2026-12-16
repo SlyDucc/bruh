@@ -118,7 +118,7 @@ export function initTraining(info) {
   $("reconstruction").textContent = current
     ? `Viewing ${current.id} · checkpoint ${current.checkpoint} · generation ${current.generation}, ` +
       `world ${current.index + 1}.`
-    : "Viewing the demo world.";
+    : info.sandbox ? "Viewing the editor world." : "Viewing the demo world.";
   $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
   let runs = [], sequence = 0, limitVersion = 0, changingLimit = false;
   select.onchange = () => showRun(runs[select.selectedIndex], true);
