@@ -13,6 +13,7 @@ class TrainingViewer:
     def __init__(self, sim):
         self.sim = sim
         self.runs = Runs()
+        self.loading = threading.Lock()
         self.switch = threading.Lock()
         self.revision = 0
 
@@ -60,7 +61,7 @@ class TrainingViewer:
         return self.sim.control(cmd)
 
     def _replay(self, cmd):
-        if not self.switch.acquire(blocking=False):
+        if not self.loading.acquire(blocking=False):
             raise ValueError("Another world is loading")
         try:
             name = cmd.get("id")
@@ -69,9 +70,10 @@ class TrainingViewer:
                 raise ValueError("No checkpoint available for that run")
             sim = Replay(item, cmd.get("generation", item["checkpoint"]), cmd.get("index", 0))
             self.sim.stop()
-            self.sim = sim
-            self.revision += 1
-            sim.start()
+            with self.switch:
+                self.sim = sim
+                self.revision += 1
+                sim.start()
             return sim.status()
         finally:
-            self.switch.release()
+            self.loading.release()

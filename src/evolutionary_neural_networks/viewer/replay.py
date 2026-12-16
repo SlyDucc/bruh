@@ -21,6 +21,19 @@ from evolutionary_neural_networks.viewer.runs import integer
 GRIDS = {"stage1": (32, 16, 32), "stage2": (20, 10, 20), "stage4_stepup": (14, 10, 14)}
 
 
+def _replay_options(stage, saved):
+    """Fill gaps in older summaries from the stage CLI defaults."""
+    defaults = {
+        "pop": 64,
+        "gens": {"stage1": 60, "stage2": 150}.get(stage, 200),
+        "agents_per_world": {"stage1": 8, "stage2": 4}.get(stage, 1),
+        "steps": {"stage1": 400, "stage2": 400, "stage4_stepup": 300}.get(stage, 500),
+    }
+    if stage == "comm":
+        defaults.update(mode="listener", trials=6, steps=saved.get("steps_per_trial", 60))
+    return defaults | saved
+
+
 def _layout(stage, cfg, chem, args, seed, index, gen):
     side = index % 4
     if stage == "stage1":
@@ -41,7 +54,7 @@ def _layout(stage, cfg, chem, args, seed, index, gen):
 
 def _config(stage, args, seed):
     grid = args.get("grid", GRIDS.get(stage, (16, 10, 16)))
-    count = 2 if stage == "comm" else args.get("agents_per_world", 1)
+    count = 2 if stage == "comm" else args["agents_per_world"]
     ticks = args.get("physics_ticks", 1 if stage == "comm" else 4)
     return MatterSimConfig(*grid, num_agents=count, seed=seed, physics_ticks=ticks)
 
@@ -60,7 +73,8 @@ class Replay(MatterSimulation):
     """Run a finite episode with the standard viewer transport and playback controls."""
 
     def __init__(self, item, generation, index):
-        args, stage = item["options"], item["stage"]
+        stage = item["stage"]
+        args = _replay_options(stage, item["options"])
         genome, brain_cfg, meta = load_genome(Path(item["id"]) / "best_genome.npz")
         generation = integer(
             generation,
@@ -73,7 +87,7 @@ class Replay(MatterSimulation):
         key = jax.random.split(jax.random.PRNGKey(item["seed"] + 10007 * generation), item["seeds"])[index]
         super().__init__(_config(stage, args, seed), brain=GrowingBrain(brain_cfg))
         self.details = dict(id=item["id"], generation=generation, index=index, checkpoint=meta["gen"])
-        self.limit = args.get("steps", args.get("steps_per_trial", 60))
+        self.limit = args["steps"]
         self._world_cfg = replace(self._world_cfg, fluid_flow=item["fluid"])
         self._trial = None
         if stage == "comm":

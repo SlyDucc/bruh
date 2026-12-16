@@ -2,6 +2,7 @@
 
 import json
 from argparse import Namespace
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -10,7 +11,7 @@ import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios import result_writer
-from evolutionary_neural_networks.viewer import matter, runs
+from evolutionary_neural_networks.viewer import matter, runs, training
 from evolutionary_neural_networks.viewer.replay import Replay
 from evolutionary_neural_networks.viewer.training import TrainingViewer
 
@@ -98,6 +99,42 @@ def test_archive_layout_and_bounds():
     for _ in range(3):
         sim.step_once()
     assert json.loads(sim.state()[1])["step"] == 2 and sim.status()["paused"]
+
+
+def test_info_during_replay_load(monkeypatch):
+    old, new = Mock(details=None), Mock(details={"id": "run"})
+    old.info.return_value = {"seed": 1}
+    new.info.return_value = {"seed": 2}
+    viewer = TrainingViewer(old)
+    monkeypatch.setattr(viewer.runs, "catalog", lambda: {"run": {"checkpoint": 0}})
+    cmd = {"action": "replay", "id": "run"}
+
+    def build(item, generation, index):
+        assert pool.submit(viewer.info).result(timeout=2) == {
+            "seed": 1,
+            "revision": 0,
+            "training": True,
+            "replay": None,
+        }
+        with pytest.raises(ValueError, match="Another world is loading"):
+            viewer.control(cmd)
+        return new
+
+    monkeypatch.setattr(training, "Replay", build)
+    with ThreadPoolExecutor() as pool:
+        viewer.control(cmd)
+    assert viewer.info() == {"seed": 2, "revision": 1, "training": True, "replay": new.details}
+
+
+def test_legacy_replay_defaults():
+    root = Path(__file__).resolve().parents[3] / "experiments/results"
+    catalog = runs.discover([root])
+    item = catalog[str(root / "comm-c1a-listener")]
+    sim = Replay(dict(item, options={}, generation=None), 0, 0)
+    assert sim.limit == 360
+    item = catalog[str(root / "stage1-face-51acaae")]
+    sim = Replay(dict(item, options={}, generation=None), 0, 0)
+    assert sim.limit == 400 and sim.info()["num_agents"] == 8
 
 
 def test_comm_replay_runs_the_trial_transition():
