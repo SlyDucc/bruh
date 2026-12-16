@@ -21,6 +21,7 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 .venv/bin/python scripts/check_code_size.py --require-empty
 JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py --check
+JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_config_reference.py --check
 vale README.md AGENTS.md CONTRIBUTING.md docs
 ```
 
@@ -78,6 +79,9 @@ The `CI summary` check confirms that each selected job passed.
   `docs/log.md` records milestones only; git and the merged pull requests record each change (pull request 185).
   Link to section directories from the documentation hub. Document frontmatter holds titles and status.
   Run `scripts/gen_project_reference.py --package-map` to print the package map.
+- Do not edit the text between a `<!-- generated:begin NAME -->` marker and its `<!-- generated:end NAME -->` marker.
+  Run `scripts/gen_config_reference.py` to write these blocks in `docs/reference/config-and-presets.md` and `docs/reference/matter-guide.md` from the code.
+  The last column of a generated table with a `Meaning`, `Rule`, or `Use` header is the exception: write that text by hand, and the script keeps it.
 - Follow the [STE style guide](docs/reference/ste-style-guide.md).
 - Start a new page from a file in `docs/templates/`.
 - Record a design decision as an ADR in `docs/adr/`.

@@ -79,6 +79,7 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 .venv/bin/python scripts/check_code_size.py --require-empty
 JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py --check
+JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_config_reference.py --check
 vale README.md AGENTS.md CONTRIBUTING.md docs
 ```
 

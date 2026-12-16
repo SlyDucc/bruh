@@ -9,3 +9,4 @@ runs:
         .venv/bin/ruff check .
         .venv/bin/python scripts/check_code_size.py --require-empty
         .venv/bin/python scripts/gen_project_reference.py --check
+        .venv/bin/python scripts/gen_config_reference.py --check
