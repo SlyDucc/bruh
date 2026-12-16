@@ -16,6 +16,12 @@ from evolutionary_neural_networks.matter.agents.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
+from evolutionary_neural_networks.scenarios.environments import (
+    DEFAULT_ENVIRONMENT,
+    build_environment_cells,
+    environment_for_seed,
+    parse_mix,
+)
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     grouped,
@@ -26,7 +32,6 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
     initial_population,
 )
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 EVAL_SEED_BASE = 10_000
 TRAIN_SEED_MOD = 10_000
@@ -67,12 +72,18 @@ def spawn_pos(cells, chem, count: int) -> np.ndarray:
 
 
 class ForagingEvaluator:
-    """Runs grouped genomes over seeded ecosystem worlds and reduces episode metrics."""
+    """Runs grouped genomes over seeded worlds of an environment mix and reduces episode metrics.
 
-    def __init__(self, chem, world_cfg: WorldConfig, steps: int):
+    World seed `s` uses environment `environment_for_seed(environments, s)` (ADR 0024).
+    """
+
+    def __init__(
+        self, chem, world_cfg: WorldConfig, steps: int, environments: tuple[str, ...] = (DEFAULT_ENVIRONMENT,)
+    ):
         self._chem = chem
         self._cfg = world_cfg
         self._steps = int(steps)
+        self._environments = tuple(environments)
         self._rollouts: dict[int, object] = {}
 
     def _rollout(self, brain):
@@ -92,7 +103,8 @@ class ForagingEvaluator:
         """Build stacked states for all seeds under one traced-spawn jit."""
         cells_list, spawns, keys = [], [], []
         for seed, key in seed_keys:
-            cells = build_ecosystem_cells(self._cfg.grid, self._chem, int(seed))
+            environment = environment_for_seed(self._environments, int(seed))
+            cells = build_environment_cells(environment, self._cfg.grid, self._chem, int(seed))
             cells_list.append(cells)
             spawns.append(spawn_pos(cells, self._chem, int(self._cfg.max_agents)))
             keys.append(key)
@@ -169,7 +181,7 @@ def setup(args: RunOptions, chem):
         physics_ticks=args.physics_ticks,
         fluid_flow=args.fluid_flow,
     )
-    evaluator = ForagingEvaluator(chem, world_cfg, args.steps)
+    evaluator = ForagingEvaluator(chem, world_cfg, args.steps, parse_mix(args.environment))
     groups = args.pop // args.agents_per_world
     eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
     eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], eval_keys, strict=True))

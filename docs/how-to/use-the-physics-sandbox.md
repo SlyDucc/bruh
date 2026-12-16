@@ -135,6 +135,7 @@ Choose a preset from the preset loader in the browser.
 You can also pass `--preset NAME` at start.
 The preset names are `empty`, `ecosystem`, `building`, `step_up`, and `water_cycle`.
 The next names are `fire_cycle`, `plant_cycle`, `support_collapse`, `powder_flow`, and `comm`.
+The environment types are `wetland`, `arid`, `forest`, `highlands`, and `patchwork` (ADR 0024).
 
 ## Move the camera
 

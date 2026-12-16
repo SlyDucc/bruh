@@ -126,6 +126,7 @@ Run `--help` on the stage file for the full list.
 | `--steps` | `4000` | Agent steps per episode |
 | `--physics-ticks` | `4` | Physics ticks per agent step |
 | `--fluid-flow` | off | Use [ADR 0020](../adr/0020-fluid-flow.md) face flow for training, baselines, and evaluation |
+| `--environment` | `ecosystem` | Environment type, or a comma list that world seeds cycle through ([ADR 0024](../adr/0024-environment-types-and-extended-worlds.md)) |
 | `--grid X Y Z` | `32 16 32` | Grid size |
 | `--gens` | `60` | Generations to run |
 | `--seed` | `0` | Master seed |

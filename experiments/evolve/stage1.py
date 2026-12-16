@@ -14,6 +14,7 @@ from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import foraging_eval
+from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, ENVIRONMENTS, parse_mix
 from evolutionary_neural_networks.scenarios.foraging_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.foraging_eval import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.foraging_eval import train_step as _train_step
@@ -22,6 +23,15 @@ from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
     StageSpec,
 )
+
+
+def _add_environment_arg(p: argparse.ArgumentParser) -> None:
+    """Add `--environment`: one environment type, or a comma list that world seeds cycle through (ADR 0024)."""
+    p.add_argument(
+        "--environment",
+        default=DEFAULT_ENVIRONMENT,
+        help=f"environment type or comma list of types; choices: {', '.join(sorted(ENVIRONMENTS))}",
+    )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -40,6 +50,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         gens=60,
         init_genome=False,
         out_dir=Path("runs/stage1"),
+        after_physics=(_add_environment_arg,),
     )
     args = p.parse_args(argv)
     if args.smoke:
@@ -49,6 +60,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.physics_ticks = 1  # ticks unroll into the graph; 4 cannot meet the 60 s CPU bar
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
         p.error("--pop must be a positive multiple of --agents-per-world")
+    try:
+        parse_mix(args.environment)
+    except ValueError as err:
+        p.error(str(err))
     if not 1 <= args.elites <= args.pop:
         p.error("--elites must be from 1 to --pop")
     if args.seeds < 1 or args.eval_seeds < 1 or args.eval_every < 1 or args.gens < 1 or args.steps < 1:

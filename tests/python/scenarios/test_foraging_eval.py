@@ -22,8 +22,8 @@ def evaluator(monkeypatch):
     launches = []
     compiled = []
 
-    def cells(grid, chem, seed):
-        assert chem == "chem"
+    def cells(name, grid, chem, seed):
+        assert chem == "chem" and name == "ecosystem"
         return seed
 
     def spawns(world_cells, chem, count):
@@ -50,7 +50,7 @@ def evaluator(monkeypatch):
         return self._rollouts[id(brain)]
 
     monkeypatch.setattr(foraging, "jnp", np)
-    monkeypatch.setattr(foraging, "build_ecosystem_cells", cells)
+    monkeypatch.setattr(foraging, "build_environment_cells", cells)
     monkeypatch.setattr(foraging, "spawn_pos", spawns)
     monkeypatch.setattr(foraging, "build_batched_states", states)
     monkeypatch.setattr(foraging.ForagingEvaluator, "_rollout", fake_rollout)
@@ -137,3 +137,21 @@ def test_build_summary_handles_zero_random_and_best_checkpoint():
     assert summary["ratio_vs_random"] == "inf"
     assert summary["knockout_ratio"] == pytest.approx(0.25)
     assert "stage1_pass=True" in line and "ratio_vs_random=inf" in line
+
+
+def test_environment_mix_picks_one_type_per_seed(monkeypatch):
+    """World seed `s` uses `environments[s % len(environments)]` (ADR 0024)."""
+    built = []
+
+    def cells(name, grid, chem, seed):
+        built.append((name, seed))
+        return np.full((2, 2), seed)
+
+    monkeypatch.setattr(foraging, "jnp", np)
+    monkeypatch.setattr(foraging, "build_environment_cells", cells)
+    monkeypatch.setattr(foraging, "spawn_pos", lambda c, chem, count: np.zeros((count, 3), np.int32))
+    monkeypatch.setattr(foraging, "build_batched_states", lambda *args: args[3])
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
+    runner = foraging.ForagingEvaluator("chem", cfg, steps=5, environments=("wetland", "arid"))
+    runner._seed_worlds([(4, 1), (7, 2)], object(), 1)
+    assert built == [("wetland", 4), ("arid", 7)]
