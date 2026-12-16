@@ -137,7 +137,7 @@ def test_info_during_replay_load(monkeypatch):
     assert viewer.info() == {"seed": 2, "revision": 1, "training": True, "replay": new.details}
 
 
-def test_legacy_replay_defaults():
+def test_legacy_replay_defaults_before_adr_0022():
     root = Path(__file__).resolve().parents[3] / "experiments/results"
     catalog = runs.discover([root])
     item = catalog[str(root / "comm-c1a-listener")]
@@ -146,6 +146,9 @@ def test_legacy_replay_defaults():
     item = catalog[str(root / "stage1-face-51acaae")]
     sim = Replay(dict(item, options={}, generation=None), 0, 0)
     assert sim.limit == 400 and sim.info()["num_agents"] == 8
+    recorded = dict(item, options={"steps": 4000, "agents_per_world": 4})
+    sim = Replay(recorded, 0, 0)
+    assert sim.limit == 4000 and sim.info()["num_agents"] == 4
 
 
 def test_comm_replay_runs_the_trial_transition():

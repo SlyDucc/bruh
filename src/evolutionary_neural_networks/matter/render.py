@@ -131,6 +131,7 @@ def encode_agents(bodies: Bodies) -> dict:
         "facing": np.asarray(bodies.facing, dtype=np.int32).tolist(),
         "energy": _rounded_floats(bodies.energy),
         "health": _rounded_floats(bodies.health),
+        "oxygen": _rounded_floats(bodies.oxygen_fraction()),
         "body_temp": _rounded_floats(bodies.body_temp),
         "grounded": np.asarray(bodies.grounded, dtype=bool).tolist(),
         "inv_has": inv_has,

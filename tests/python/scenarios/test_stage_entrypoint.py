@@ -112,3 +112,12 @@ def test_evolve_scripts_expose_frozen_stage_spec_and_cli_defaults(name: str) -> 
     assert args.fluid_flow is False
     assert module.parse_args(["--smoke", "--fluid-flow"]).fluid_flow is True
     assert args.smoke is True
+
+
+def test_stage1_survival_defaults():
+    parse = _load_script("stage1").parse_args
+    normal = parse([])
+    assert (normal.pop, normal.agents_per_world, normal.steps) == (64, 4, 4000)
+    custom = parse(["--agents-per-world", "8", "--steps", "400"])
+    assert (custom.agents_per_world, custom.steps) == (8, 400)
+    assert parse(["--smoke"]).steps == 20

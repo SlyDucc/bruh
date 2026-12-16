@@ -115,9 +115,9 @@ def test_health_masks_match_shipped_catalog(chem: Chemistry) -> None:
     """Masks derived from catalog fields pick out the expected materials."""
     masks = build_health_masks(chem)
     assert _has(chem, masks.empty, "air") and not _has(chem, masks.empty, "water")
-    for name in ("seed", "plant", "fruit"):
+    for name in ("seed", "plant", "fruit", "rot"):
         assert _has(chem, masks.edible, name), name
-    for name in ("rot", "water", "air"):
+    for name in ("soil", "water", "air"):
         assert not _has(chem, masks.edible, name), name
     assert _has(chem, masks.evap_liquid, "water") and not _has(chem, masks.evap_liquid, "steam")
     assert _has(chem, masks.condense_vapor, "steam") and not _has(chem, masks.condense_vapor, "water")
@@ -131,9 +131,11 @@ def test_health_masks_match_shipped_catalog(chem: Chemistry) -> None:
         assert not _has(chem, masks.burn_product, name), name
     assert _has(chem, masks.sprouter, "seed") and not _has(chem, masks.sprouter, "plant")
     assert _has(chem, masks.grower, "plant") and not _has(chem, masks.grower, "seed")
-    for name in ("plant", "fruit"):
+    assert not _has(chem, masks.sprouter, "rot")
+    assert not _has(chem, masks.grower, "rot")
+    for name in ("plant", "fruit", "rot"):
         assert _has(chem, masks.aging_edible, name), name
-    for name in ("seed", "rot"):
+    for name in ("seed", "soil"):
         assert not _has(chem, masks.aging_edible, name), name
 
 
@@ -163,24 +165,25 @@ def test_delete_edible_clears_all_edible_and_preserves_rest(chem: Chemistry) -> 
             (3, 1, 1): ("fruit", 5, 7),
             (1, 2, 1): ("soil", 0, 2),
             (2, 2, 1): "water",
-            (3, 2, 1): "rot",
+            (3, 2, 1): ("rot", 5, 7),
         },
     )
     temp = np.array(cells.temp)
-    for coord in ((1, 1, 1), (2, 1, 1), (3, 1, 1)):
+    for coord in ((1, 1, 1), (2, 1, 1), (3, 1, 1), (3, 2, 1)):
         temp[coord] = 99.0
     temp[1, 2, 1] = 55.0
     cells = cells.replace(temp=jnp.asarray(temp, dtype=cells.temp.dtype))
     masks = build_health_masks(chem)
+    assert int(edible_count(cells.material, masks)) == 4
     cleared = delete_edible(cells, chem, masks)
     air = _id(chem, "air")
     start_temp = float(np.asarray(chem.start_temp)[air])
-    for coord in ((1, 1, 1), (2, 1, 1), (3, 1, 1)):
+    for coord in ((1, 1, 1), (2, 1, 1), (3, 1, 1), (3, 2, 1)):
         assert int(np.asarray(cleared.material)[coord]) == air
         assert float(np.asarray(cleared.temp.astype(jnp.float32))[coord]) == start_temp
         assert int(np.asarray(cleared.burn)[coord]) == 0
         assert int(np.asarray(cleared.age)[coord]) == 0
-    for coord, name in (((1, 2, 1), "soil"), ((2, 2, 1), "water"), ((3, 2, 1), "rot")):
+    for coord, name in (((1, 2, 1), "soil"), ((2, 2, 1), "water")):
         assert int(np.asarray(cleared.material)[coord]) == _id(chem, name)
     assert float(np.asarray(cleared.temp.astype(jnp.float32))[1, 2, 1]) == 55.0
     assert int(np.asarray(cleared.age)[1, 2, 1]) == 2

@@ -160,7 +160,8 @@ def test_body_config_matches_code() -> None:
     documented = {}
     for row in _rows(_section(CONFIG_DOC, "### Body config defaults")):
         documented[_name(row[0])] = _value(row[1])
-        documented[_name(row[2])] = _value(row[3])
+        if row[2] or row[3]:
+            documented[_name(row[2])] = _value(row[3])
     assert set(documented) == set(code), "config-and-presets.md body rows differ from BodyConfig fields"
     for name, doc in documented.items():
         _check(f"config-and-presets.md body row `{name}`", doc, code[name])

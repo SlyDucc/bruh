@@ -30,10 +30,7 @@ def _counts(material, chem) -> dict[str, int]:
 
 
 def _edible_count(material, chem) -> int:
-    energy = np.asarray(chem.energy, dtype=np.float64)
-    toxicity = np.asarray(chem.toxicity, dtype=np.float64)
-    edible_ids = np.nonzero((energy > 0) & (toxicity <= 0))[0]
-    return int(np.isin(material, edible_ids).sum())
+    return int(np.asarray(chem.edible)[material].sum())
 
 
 def test_ecosystem_deterministic_per_seed(chem) -> None:

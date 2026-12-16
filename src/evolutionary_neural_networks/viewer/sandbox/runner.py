@@ -20,6 +20,7 @@ def _empty_bodies(count: int, cfg: BodyConfig) -> Bodies:
     """Return `count` dead body slots at the origin (mirror of slice 1 `empty_bodies`)."""
     return Bodies(
         pos=jnp.zeros((count, 3), jnp.int32),
+        oxygen=jnp.ones((count,), jnp.float32),
         facing=jnp.zeros((count,), jnp.int32),
         energy=jnp.full((count,), cfg.initial_energy, jnp.float32),
         health=jnp.full((count,), cfg.max_health, jnp.float32),

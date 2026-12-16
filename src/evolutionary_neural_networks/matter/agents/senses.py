@@ -219,10 +219,10 @@ def _rotate_patch(patch: jax.Array, facing: jax.Array) -> jax.Array:
 def _scalar_vector(body, chem: Chemistry, cfg: BodyConfig) -> jax.Array:
     """Build the 16-value scalar vector for one body.
 
-    `body` holds position, facing, energy, health, temperature, grounded, inventory fields, has-item, alive.
-    Carried properties read zero when the slot is empty; the last value is a constant bias of 1.
+    `body` holds position, facing, energy, health, temperature, grounded, inventory fields, has-item, alive, oxygen.
+    Carried properties read zero when the slot is empty; the last value is the oxygen fraction.
     """
-    _, facing, energy, health, body_temp, grounded, inv_mats, inv_temps, inv_has_row, _ = body
+    _, facing, energy, health, body_temp, grounded, inv_mats, inv_temps, inv_has_row, _, oxygen = body
     has_any = jnp.any(inv_has_row)
     top = (inv_has_row.shape[0] - 1) - jnp.argmax(inv_has_row[::-1])
     slot = jnp.where(has_any, top, jnp.int32(0))
@@ -248,7 +248,7 @@ def _scalar_vector(body, chem: Chemistry, cfg: BodyConfig) -> jax.Array:
         ]
     )
     fill_frac = inv_has_row.astype(jnp.float32).mean()
-    tail = jnp.asarray([fill_frac, jnp.float32(1.0)])
+    tail = jnp.asarray([fill_frac, oxygen])
     return jnp.concatenate([head, one_hot, tail[:1], carried, tail[1:]], dtype=jnp.float32)
 
 
@@ -391,6 +391,7 @@ def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) ->
         bodies.inv_temp,
         bodies.inv_has,
         bodies.alive,
+        bodies.oxygen_fraction(),
     )
     sense = lambda one: _sense_one(pads, table, one, chem, cfg)  # noqa: E731
     spatial, scalar, aim = jax.vmap(sense)(agent)

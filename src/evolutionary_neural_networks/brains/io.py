@@ -16,7 +16,7 @@ class BrainObs:
     """One matter observation: sensed material channels, scalar senses, and the modulator inputs."""
 
     spatial: jax.Array  # (K_cells, C_cell) normalized material property channels per sensed voxel
-    scalar: jax.Array  # (K_scalar,) body senses plus a bias of 1.0
+    scalar: jax.Array  # (K_scalar,) body senses including oxygen fraction
     aim_features: jax.Array  # (C_cell,) property channels of the aimed voxel (local trace cell)
     reward_delta: jax.Array  # () net energy and health change from the last step, supplied by the world
     born: jax.Array  # () True on the birth step

@@ -170,6 +170,8 @@ Movement properties:
 - `mass` limits pushes in `actions.py:_apply_interact`.
 
 - `hardness` limits eating and digging in `actions.py:_apply_interact`.
+- `dig_steps` sets the number of successful dig actions needed to break a cell.
+- `dig_energy` sets the total energy cost. Each action costs `dig_energy / dig_steps`.
 
 No physics pass reads `mass` or `hardness` on `main` today.
 Bodies pass through liquid and gas cells only (`bodies.py:is_passable`).
@@ -270,6 +272,8 @@ Life and field properties:
 
 Body properties:
 
+- `edible` lets agents eat the material from the world or inventory. Toxic food can still cause harm.
+- `submerges` marks materials that consume oxygen when they cover the body and its airway.
 - `energy` pays out on eating and `toxicity` costs health (`actions.py:_apply_interact`).
 
 - `damage` sets contact harm; the largest value at the body cell and its face neighbors applies (`bodies.py:apply_body_effects`).
@@ -290,7 +294,7 @@ Unsupported `brick` breaks back to `clay`. Unsupported `glass` breaks back to `s
 
 A `seed` can become a `plant` near `water` between 5 and 40 degrees. A `plant` can release a `seed` into an empty cell across a random face between 10 and 35 degrees. `plant` ages into `fruit`, `fruit` ages into `rot`, and `rot` ages into `soil`.
 
-Agents eat `seed`, `plant`, and `fruit` for catalog energy. Burning interrupts the life cycle at any stage.
+Agents can eat `seed`, `plant`, `fruit` and `rot`. Eating `rot` also costs health. Burning interrupts the life cycle at any stage.
 
 ## How agents sense the world
 
@@ -308,7 +312,7 @@ The eye cell always counts as clear. Color, state, density, and light obey the v
 
 Temperature and presence also show at touch cells. Touch cells see the six face neighbors of the eye cell. Odor and sound channels stay unmasked at every patch cell. Out-of-grid patch cells read as zero values.
 
-The scalar vector summarizes the body itself (`senses.py:_scalar_vector`). It holds energy and health fractions of their maxima. Body temperature, grounded flag, and facing one-hot follow. Inventory fill fraction, six values for the top filled inventory slot, and one bias value close the vector. Carried values read zero for an empty slot.
+The scalar vector summarizes the body itself (`senses.py:_scalar_vector`). It holds energy and health fractions of their maxima. Body temperature, grounded flag, and facing one-hot follow. Inventory fill fraction, six values for the top filled inventory slot, and the oxygen fraction close the vector. Carried values read zero for an empty slot.
 
 Aim features repeat the ten channels at the aim cell.
 
@@ -363,13 +367,13 @@ Default configs hold one slot and stage configs hold more.
 
 Eat and pickup:
 
-- Eat reads a nonempty target with hardness at most 15.
+- Eat needs an `edible` target with hardness at most 15.
 
 - Eating gains catalog `energy` and loses catalog `toxicity` health.
 
 - An eaten target cell turns into the empty material.
 
-- Aiming at empty space or outside eats the top carried item.
+- Aiming at empty space or outside eats the top carried item only if it is edible.
 
 - Pickup needs `carryable` material and one free slot.
 
@@ -389,7 +393,9 @@ Place, dig, and push:
 
 - Digging turns matter into `break_into` or the empty material.
 
-- Digging adds passive dig sound 0.6 and charges 0.5.
+- Each valid dig adds passive dig sound 0.6 and costs `dig_energy / dig_steps`.
+  Work stays in the cell until the material changes. Only the final action breaks the block.
+  See [ADR 0022](../adr/0022-survival-costs.md) for the costs.
 
 - Pushing needs `mass` at most `push_strength` 30.
 
@@ -406,7 +412,10 @@ Eat, pickup, and place charge no `action_cost` on `main`.
 A falling solid can land on a body (`bodies.py:resolve_burial`).
 A free passable cell over the body nudges the body up onto the solid with no damage.
 A blocked cell over the body applies `crush_damage` to the body.
-Contact, heat, cold, and starvation harm bodies after physics.
+
+Contact, heat, cold, starvation and drowning harm bodies after physics.
+Water at the body and one cell higher consumes 1/32 of the oxygen supply per agent step.
+At zero oxygen, each submerged step costs five health. Other steps restore 1/8 of the supply.
 Healing runs only with zero harm and high energy.
 
 ## Audited rules
@@ -437,7 +446,7 @@ Support distance:
 
 Charge in actions:
 
-- Eat, dig, pickup, and place clear the target charge.
+- Eat, completed digs, pickup, and place clear the target charge.
 
 - Push moves the charge of the target with its payload.
 

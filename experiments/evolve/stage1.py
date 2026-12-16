@@ -30,9 +30,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add_common_stage_args(
         p,
         pop=64,
-        agents_per_world=8,
+        agents_per_world=4,
         eval_seeds=4,
-        steps=400,
+        steps=4000,
         physics_ticks=4,
         survival_weight=0.05,
         survival_position="after_seed",

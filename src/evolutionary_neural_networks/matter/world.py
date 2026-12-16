@@ -73,6 +73,7 @@ def _initial_bodies(cells: Cells, chem: Chemistry, cfg: WorldConfig, spawn_pos) 
         facing=jnp.zeros((count,), jnp.int32),
         energy=jnp.full((count,), cfg.body.initial_energy, jnp.float32),
         health=jnp.full((count,), cfg.body.max_health, jnp.float32),
+        oxygen=jnp.ones((count,), jnp.float32),
         body_temp=jnp.full((count,), cfg.body.initial_temp, jnp.float32),
         grounded=jnp.zeros((count,), jnp.bool_),
         inv_mat=jnp.zeros((count, cfg.body.inventory_size), jnp.uint8),

@@ -177,6 +177,7 @@ class SandboxControls:
         arrays["alive"][slot] = True
         arrays["energy"][slot] = cfg.initial_energy
         arrays["health"][slot] = cfg.max_health
+        arrays["oxygen"][slot] = 1.0
         arrays["body_temp"][slot] = cfg.initial_temp
         arrays["grounded"][slot] = False
         arrays["inv_mat"][slot] = 0

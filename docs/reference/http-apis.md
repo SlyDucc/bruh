@@ -171,7 +171,9 @@ Clear the checkbox to pause at the episode limit. If playback has reached the li
 you turn unlimited playback on. This setting has no effect on training or scores.
 
 Change the generation to view another layout with the same saved genome.
-For older runs without recorded arguments, the viewer estimates missing settings from stage defaults.
+Recorded settings take priority. The viewer estimates missing settings from stage defaults.
+For older Stage 1 runs, it uses the historical defaults of eight agents and 400 steps for missing values.
+New Stage 1 runs default to four agents and 4,000 steps under [ADR 0022](../adr/0022-survival-costs.md).
 
 ## Physics sandbox
 

@@ -16,6 +16,8 @@ transparency = 0.0
 
 [[material]]
 name = "sand"
+dig_steps = 1
+dig_energy = 1.0
 color = [220, 190, 120]
 tags = ["ground"]
 state = "powder"
@@ -29,6 +31,8 @@ carryable = true
 
 [[material]]
 name = "soil"
+dig_steps = 2
+dig_energy = 4.0
 color = [110, 80, 50]
 tags = ["ground"]
 state = "powder"
@@ -42,6 +46,8 @@ odor = 0.05
 
 [[material]]
 name = "clay"
+dig_steps = 3
+dig_energy = 8.0
 color = [180, 120, 90]
 tags = ["ground"]
 state = "powder"
@@ -55,6 +61,8 @@ carryable = true
 
 [[material]]
 name = "mud"
+dig_steps = 1
+dig_energy = 2.0
 color = [100, 80, 60]
 tags = ["ground", "liquid"]
 state = "liquid"
@@ -69,6 +77,8 @@ odor = 0.2
 
 [[material]]
 name = "brick"
+dig_steps = 8
+dig_energy = 25.0
 color = [165, 80, 60]
 tags = ["ground"]
 state = "solid"

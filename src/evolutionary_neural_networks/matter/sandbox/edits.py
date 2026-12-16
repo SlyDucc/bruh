@@ -119,6 +119,7 @@ _EDIT_DTYPES = {
     "charge": jnp.int8,
     "burn": jnp.uint8,
     "age": jnp.uint8,
+    "dig_progress": jnp.uint8,
 }
 
 
@@ -165,6 +166,8 @@ def _paint_region(work: _EditWorkspace, index, target: int, keep_temp: bool) -> 
     if not keep_temp:
         work.field("temp")[index] = work.start_temp(target)
     work.field("age")[index] = 0
+    if work.cells.dig_progress is not None:
+        work.field("dig_progress")[index] = 0
     work.field("burn")[index] = 0
     work.field("charge")[index] = 0
 
