@@ -36,9 +36,9 @@ A `proposed` ADR is not a rule yet. Read it when your change touches its subject
 | Area | Active ADRs | Proposed ADRs |
 | :--- | :--- | :--- |
 | Repo rules, style, and size targets | `0001`, `0002`, `0009`, `0014`, `0016`, `0021`, `0023` (line counts are targets) | — |
-| Material world (`matter/`) | `0012` (world and layers), `0018` (domain boundaries) | `0019` (work scheduling), `0020` (fluid flow), `0022` (survival costs) |
+| Material world (`matter/`) | `0012` (world and layers), `0018` (domain boundaries) | `0019` (work scheduling), `0020` (fluid flow), `0022` (survival costs), `0025` (shared large worlds) |
 | Brains (`brains/`) | `0003`, `0006`, `0018`. Also `0004` (rejected as the default, code still present) for predictive coding | — |
-| Evolution stages (`scenarios/`, `experiments/evolve/`) | `0011`, `0013`, `0017` | `0022` (survival costs), `0024` (environment types) |
+| Evolution stages (`scenarios/`, `experiments/evolve/`) | `0011`, `0013`, `0017` | `0022` (survival costs), `0024` (environment types), `0025` (shared large worlds) |
 
 ### `matter/` layers (ADR 0012)
 

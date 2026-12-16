@@ -1,0 +1,25 @@
+{
+ "device": "cpu",
+ "grid": [
+  32,
+  16,
+  32
+ ],
+ "worlds": 4,
+ "agents": 16,
+ "reps": 3,
+ "unit": "median ms for one call over all worlds",
+ "move_pass": 4653.637,
+ "support_pass": 1.535,
+ "react_pass": 2.066,
+ "heat_pass": 1.454,
+ "fire_pass": 0.763,
+ "charge_pass": 0.947,
+ "life_pass": 2.502,
+ "fields_pass": 0.701,
+ "passes_one_step": 18633.801,
+ "sense": 3.243,
+ "brain": 3.545,
+ "apply_actions": 0.799,
+ "burial_and_body_effects": 0.306
+}
