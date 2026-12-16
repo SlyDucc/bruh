@@ -220,5 +220,7 @@ def test_markdown_anchor_targets_exist() -> None:
             if not target.exists():
                 continue  # the link-resolution test covers missing targets
             if _slugify(anchor) not in slugs.get(target, set()):
-                problems.append(f"{source.relative_to(REPO)}: anchor '#{anchor}' not found in {target.relative_to(REPO)}")
+                problems.append(
+                    f"{source.relative_to(REPO)}: anchor '#{anchor}' not found in {target.relative_to(REPO)}"
+                )
     assert problems == [], "\n" + "\n".join(problems)
