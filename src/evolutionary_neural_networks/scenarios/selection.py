@@ -1,4 +1,4 @@
-"""Turn generation fitness into the values that selection sorts by: raw, or ADR 0026 rank scores with a memory."""
+"""Turn generation fitness into selection values and a checkpoint candidate: raw, or the ADR 0026 fitness memory."""
 
 from __future__ import annotations
 
@@ -6,9 +6,11 @@ import numpy as np
 
 SELECTION_MODES = ("generation", "memory")
 DEFAULT_SELECTION = "generation"
+MIN_CANDIDATE_SCORES = 3  # ADR 0026 rule 4: a checkpoint candidate has this many scores when any elite has
 
 __all__ = [
     "DEFAULT_SELECTION",
+    "MIN_CANDIDATE_SCORES",
     "SELECTION_MODES",
     "GenerationSelection",
     "MemorySelection",
@@ -49,6 +51,10 @@ class GenerationSelection:
         """Return `fitness` unchanged as the selection values, and no history fields."""
         return fitness, {}
 
+    def candidate(self, values) -> tuple[int, dict]:
+        """Return the genome with the highest fitness of the generation, and no history fields."""
+        return int(np.argmax(values)), {}
+
     def advance(self, elite_idx) -> None:
         """Keep nothing: the next generation scores every genome anew."""
 
@@ -85,6 +91,17 @@ class MemorySelection:
     def elite_order(self, means: np.ndarray) -> np.ndarray:
         """Return the elite indices for `means`, in the order `evolve_with_elites` keeps them."""
         return np.argsort(-means, kind="stable")[: self._elites]
+
+    def candidate(self, means) -> tuple[int, dict]:
+        """Return the checkpoint candidate for `means` and its history fields (ADR 0026 rule 4).
+
+        The candidate is the elite with the highest mean score among the elites with
+        `MIN_CANDIDATE_SCORES` or more scores. If no elite has that many, all elites compete.
+        """
+        elites = self.elite_order(np.asarray(means))
+        proven = elites[self._count[elites] >= MIN_CANDIDATE_SCORES]
+        index = int(proven[0] if len(proven) else elites[0])
+        return index, {"candidate_score_mean": float(means[index]), "candidate_score_count": int(self._count[index])}
 
     def advance(self, elite_idx) -> None:
         """Carry the memory of the genomes at `elite_idx` to slots `0..elites-1`; empty the child slots."""

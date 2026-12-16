@@ -13,6 +13,7 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.evolve import evolve_population, evolve_with_elites
 from evolutionary_neural_networks.scenarios.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.selection import (
+    MIN_CANDIDATE_SCORES,
     GenerationSelection,
     MemorySelection,
     make_selection,
@@ -59,6 +60,24 @@ def test_memory_keeps_elite_scores_across_three_generations():
     np.testing.assert_array_equal(memory.elite_order(means), [1, 0])
     with pytest.raises(ValueError, match="shape"):
         memory.observe([0.0, 1.0])
+
+
+def test_candidate_is_the_best_elite_with_three_scores_when_one_exists():
+    """ADR 0026 rule 4: a lucky child leads the means, but the candidate is the best elite with a full memory."""
+    assert MIN_CANDIDATE_SCORES == 3
+    memory = MemorySelection(elites=3)
+    means, _row = memory.observe([0.6, 0.5, 0.4, 0.1, 0.0])
+    index, row = memory.candidate(means)
+    assert index == 0 and row == {"candidate_score_mean": pytest.approx(0.6), "candidate_score_count": 1}
+    memory.advance(memory.elite_order(means))
+    means, _row = memory.observe([0.6, 0.5, 0.4, 1.0, 0.0])
+    assert memory.candidate(means)[0] == 3  # no elite has three scores: the child with one score of 1.0 leads
+    memory.advance(np.array([0, 1, 2]))
+    means, _row = memory.observe([0.6, 0.8, 0.0, 1.0, 0.9])
+    np.testing.assert_array_equal(memory.elite_order(means), [3, 4, 0])
+    index, row = memory.candidate(means)  # genome 1 has three scores and a mean of 0.6 too, but is not an elite
+    assert index == 0 and row == {"candidate_score_mean": pytest.approx(0.6), "candidate_score_count": 3}
+    assert GenerationSelection().candidate(np.array([0.2, 0.9, 0.9])) == (1, {})
 
 
 def test_memory_elite_order_matches_the_evolve_step_on_ties():
@@ -151,7 +170,10 @@ class _Recorder:
 
 
 def _run_loop(selection: str, scores_by_gen):
-    """Run the stage loop on four one-value genomes; return the rows and the genome tags seen in each generation."""
+    """Run the stage loop on four one-value genomes; return the rows and the genome tags seen in each generation.
+
+    The fake evaluation reports the tag of the candidate as `eval_tag`.
+    """
     seen = []
 
     def train_step(gen, genomes):
@@ -168,7 +190,7 @@ def _run_loop(selection: str, scores_by_gen):
         writer=writer,
         started=time.perf_counter(),
         train_step=train_step,
-        evaluate_best=lambda *_: CheckpointOutcome({}, (0,), None, {}),
+        evaluate_best=lambda gen, best, _g: CheckpointOutcome({"eval_tag": float(best["tag"])}, (0,), None, {}),
         format_row=lambda row: "",
         h_max=1,
         n_out=1,
@@ -196,3 +218,14 @@ def test_memory_loop_keeps_the_elite_with_the_best_mean():
     assert 0.0 not in seen[2][2:]
     assert [row["elite_age_max"] for row in rows] == [1, 2, 2]
     assert [row["elite_scores_mean"] for row in rows] == [1.0, 1.5, 1.5]
+
+
+def test_loop_candidate_follows_the_selection_mode():
+    """The default candidate has the best fitness of the generation; the memory candidate has the best mean."""
+    default_rows, default_seen = _run_loop("generation", SCORES)
+    assert [row["eval_tag"] for row in default_rows] == [0.0, default_seen[1][2], default_seen[2][1]]
+    assert all("candidate_score_mean" not in row for row in default_rows)
+    rows, seen = _run_loop("memory", SCORES)
+    assert [row["eval_tag"] for row in rows] == [0.0, 0.0, seen[2][1]]
+    assert [row["candidate_score_count"] for row in rows] == [1, 2, 2]
+    assert [row["candidate_score_mean"] for row in rows] == pytest.approx([0.9, 0.6, 0.7])
