@@ -71,7 +71,7 @@ def _interact_push(alive_i, valid, choice, cells, chem, cfg, bodies, i, bx, by, 
     )
 
 
-def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals, active=None):
+def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals, *, active=None):
     """Scatter target and beyond-cell fields, then add the dig sound.
 
     Each field takes one scatter for both cells, because two chained scatters make the compiler copy the
@@ -93,7 +93,7 @@ def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals, active=Non
     cells = cells.replace(
         **{name: getattr(cells, name).at[site].set(pair, mode="drop") for name, pair in pairs.items()}
     )
-    return _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond, active)
+    return _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond, active=active)
 
 
 def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last):
@@ -118,7 +118,9 @@ def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn,
     return bodies, dig_cost + push_cost
 
 
-def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, active):
+def _apply_interact(
+    cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, *, active=None
+):
     """Resolve one body or a round with one scatter per field."""
     empty_u8 = empty_id.astype(jnp.uint8)
     tcx, tcy, tcz = _clip3(cells, tx, ty, tz)
@@ -166,7 +168,7 @@ def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az,
     new_bage = jnp.where(push_cond, tage, bage)
     tvals = (tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge)
     bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge)
-    cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals, active)
+    cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals, active=active)
     conds = (pickup_cond, place_cond, dig_cost, push_cond, eat_active, eat_inv)
     bodies, cost = _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last)
     # Preserve actual success and material at resolution time, before the physics passes.

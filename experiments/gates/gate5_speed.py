@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 """Measure a full matter evolution generation for ADR 0012 Gate 5.
 
-This script times one generation of the Gate 5 setup: 256
-`GrowingBrain` agents with in-life plasticity on, on a 32 x 16 x 32
-grid, `k = 4` physics ticks, 4 evaluation seeds, and 400 agent steps
-per episode. A generation is the rollout through
-`matter.world.run_steps`, the fitness reduction over seeds, elite
-selection, and child mutation. It then projects the cost of 600
-generations against the 20 minute RTX 5080 bar.
-
+The default run uses 256 GrowingBrain agents with in-life plasticity, a 32 x 16 x 32 grid,
+four physics ticks per step, four evaluation seeds and 400 steps per episode.
+Project the time for 600 generations against the 20-minute RTX 5080 target.
 Use --parallel-actions to measure the rounds from ADR 0025.
-The growing-aware mutator preserves binary masks in each genome.
 
-Episode fitness for one agent is the reward deltas summed over the
-episode steps plus its final energy. `run_steps` with a static step
-count returns the metrics stacked over steps, so the sum needs no extra scan.
+The retired training loop drove the bench arena and cannot run matter worlds.
+This script calls run_steps, reduces fitness over seeds and calls scenarios.evolve.evolve_population
+for elite selection and mutation. It uses the growing-aware mutator from brains.mutate because
+plain Gaussian noise would corrupt the binary masks in a GrowingBrain genome.
+
+Episode fitness sums the stacked reward deltas and adds final energy.
+The static step count lets run_steps return the full stack without another scan.
 """
 
 from __future__ import annotations

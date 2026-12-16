@@ -358,3 +358,6 @@ Entries before 2026-12-15 record changes one at a time.
 - Accepted [ADR 0019](adr/0019-physics-work-scheduling.md) and [ADR 0020](adr/0020-fluid-flow.md) and moved both to the active column of the ADR map in `AGENTS.md`. Sparse movement is opt-in through `move_capacity`. The other passes still use the full grid. The face solver stays off by default behind `--fluid-flow`. No code or default changed.
 - Accepted [ADR 0022](adr/0022-survival-costs.md) and [ADR 0024](adr/0024-environment-types-and-extended-worlds.md). Both are complete in the code. ADR 0022 records that low Stage 1 survival is a training problem, not a cost problem.
 - Added a first step to [How to add an ADR](how-to/add-an-adr.md): discuss a new design in the **Design** category of GitHub Discussions, then link the discussion from the ADR.
+- Tested parallel action rounds for [ADR 0025](adr/0025-shared-large-worlds.md) on the GPU.
+  With 256 bodies per world, Gate 5 time fell from 5.98 to 2.19 seconds per generation.
+  [Pull request 255](https://github.com/SlyDucc/bruh/pull/255) gives the measurements.

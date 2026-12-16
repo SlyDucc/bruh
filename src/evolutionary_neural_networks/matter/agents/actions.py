@@ -19,6 +19,9 @@ from .interact import _apply_interact
 from .signals import _add_sound, _apply_signal
 
 N_ACTIONS = 13
+# ADR 0025 allows a move, aim and push per body plus one cell for sound bins.
+# See test_opposing_pushes_preserve_sand in test_action_rounds.py.
+_CONFLICT_DISTANCE = 7
 
 
 def n_actions_for(cfg: BodyConfig) -> int:
@@ -115,9 +118,17 @@ def _candidate(
 
 
 def _apply_move(
-    cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig, i: jax.Array, logits_i: jax.Array, alive_i, active
+    cells: Cells,
+    bodies: Bodies,
+    chem: Chemistry,
+    cfg: BodyConfig,
+    i: jax.Array,
+    logits_i: jax.Array,
+    alive_i,
+    *,
+    active=None,
 ):
-    """Turn, then move, climb, jump, or fall for one body."""
+    """Turn, then move, climb, jump, or fall for each selected body."""
     pos_i = bodies.pos[i]
     x, y, z = pos_i[..., 0], pos_i[..., 1], pos_i[..., 2]
     turn_step = jnp.where(logits_i[..., 0] > 0.33, 1, jnp.where(logits_i[..., 0] < -0.33, -1, 0))
@@ -132,7 +143,7 @@ def _apply_move(
         pos=bodies.pos.at[i].set(new_pos),
         facing=bodies.facing.at[i].set(jnp.where(alive_i, facing_new, bodies.facing[i])),
     )
-    cells = _add_sound(cells, eff_x, eff_y, eff_z, jnp.float32(cfg.passive_move_sound), moved, active)
+    cells = _add_sound(cells, eff_x, eff_y, eff_z, jnp.float32(cfg.passive_move_sound), moved, active=active)
     move_cost = jnp.where(moved, jnp.float32(cfg.move_cost), jnp.float32(0.0))
     return cells, bodies, facing_new, eff_x, eff_y, eff_z, move_cost
 
@@ -151,24 +162,24 @@ def _aim_dir(logits_i: jax.Array, facing_new: jax.Array) -> tuple[jax.Array, jax
     return ax.astype(jnp.int32), ay, az.astype(jnp.int32)
 
 
-def _resolve(i, carry, cfg, active=None):
-    """Resolve one body or all active bodies in a round, then charge step costs."""
+def _resolve(i, carry, cfg, *, active=None):
+    """Resolve one body when active is None, or use the mask to select bodies for this round."""
     cells, bodies, expected, logits, order, empty_id, chem, events = carry
     logits_i = logits[i]
     alive_i = bodies.alive[i]
     if active is not None:
         alive_i = alive_i & active
     cells, bodies, facing_new, nx, ny, nz, move_cost = _apply_move(
-        cells, bodies, chem, cfg, i, logits_i, alive_i, active
+        cells, bodies, chem, cfg, i, logits_i, alive_i, active=active
     )
     ax, ay, az = _aim_dir(logits_i, facing_new)
     tx, ty, tz = nx + ax, ny + ay, nz + az
     valid = _inside(tx, ty, tz, cells.material.shape)
     choice = jnp.argmax(logits_i[..., 7:13], axis=-1)
     cells, bodies, action_cost, result = _apply_interact(
-        cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, active
+        cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, active=active
     )
-    cells, bodies, signal_cost = _apply_signal(cells, bodies, cfg, i, nx, ny, nz, logits_i, alive_i, active)
+    cells, bodies, signal_cost = _apply_signal(cells, bodies, cfg, i, nx, ny, nz, logits_i, alive_i, active=active)
     step_cost = jnp.where(alive_i, jnp.float32(cfg.life_cost) + move_cost + action_cost + signal_cost, jnp.float32(0.0))
     energy_now = jnp.where(alive_i, bodies.energy[i] - step_cost, bodies.energy[i])
     grounded_now = jnp.where(alive_i, _grounded_at(bodies, cells, chem, nx, ny, nz, i), bodies.grounded[i])
@@ -183,20 +194,25 @@ def _resolve(i, carry, cfg, active=None):
     return cells, bodies, expected.at[i].set(step_cost, mode="drop"), logits, order, empty_id, chem, events
 
 
-def _rounds(init, cfg):
-    """Wait for all earlier conflicts, including chains through other bodies (ADR 0025)."""
-    pos = init[1].pos[:, ::2]
-    order = init[4]
+def _earlier_conflicts(positions, order):
+    """Mark earlier neighbors in the drawn order using the starting floor positions."""
+    pos = positions[:, ::2]
     indices = jnp.arange(order.size)
     rank = jnp.empty_like(order).at[order].set(indices)
-    # Two moves, aims and pushes reach six cells together. Sound bins span two cells.
-    close = jnp.all(jnp.abs(pos[:, None] - pos[None, :]) <= 7, axis=-1)
-    earlier = close & (rank[:, None] > rank[None, :])
+    close = jnp.all(jnp.abs(pos[:, None] - pos[None, :]) <= _CONFLICT_DISTANCE, axis=-1)
+    return close & (rank[:, None] > rank[None, :])
+
+
+def _rounds(init, cfg):
+    """Wait for all earlier conflicts, including chains through other bodies (ADR 0025)."""
+    order = init[4]
+    indices = jnp.arange(order.size)
+    earlier = _earlier_conflicts(init[1].pos, order)
 
     def advance(state):
         pending, carry = state
         ready = pending & ~jnp.any(earlier & pending[None, :], axis=1)
-        return pending & ~ready, _resolve(indices, carry, cfg, ready)
+        return pending & ~ready, _resolve(indices, carry, cfg, active=ready)
 
     pending = jnp.ones_like(order, dtype=jnp.bool_)
     return jax.lax.while_loop(lambda state: jnp.any(state[0]), advance, (pending, init))[1]
@@ -212,7 +228,7 @@ def apply_actions(
     *,
     record_events=False,
 ):
-    """Resolve bodies in drawn order so later workers see earlier progress on a shared site."""
+    """Resolve actions sequentially or in parallel rounds, preserving drawn order for conflicting bodies."""
     count = int(bodies.pos.shape[0])
     bodies = bodies.replace(signal=signal_array(bodies, cfg))
     order = jax.random.permutation(key, count)
