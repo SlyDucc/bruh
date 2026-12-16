@@ -47,13 +47,13 @@ The test `tests/python/matter/test_import_layers.py` checks this order. When thi
 
 | Layer | Modules | Role |
 | :--- | :--- | :--- |
-| 1 | `catalog/*.toml`, `schema/` (`base`, `materials`, `reactions`), `chemistry.py` | Material definitions and compiled JAX tables |
+| 1 | `catalog/*.toml`, `schema/` (`base`, `materials`, `reactions`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
 | 2 | `cells.py` | `Cells`, `FluidCells`, and `Config` state |
 | 3 | `passes/` (`charge`, `fields`, `fire`, `fluid`, `heat`, `life`, `move`, `pressure`, `react`, `support`) | Individual physics passes |
 | 4 | `step.py`, `flow.py` | Pass scheduler (`run_tick`) and fluid coordinator |
-| 5 | `agents/` (`bodies`, `actions`, `senses`, `signals`) | Rigid bodies, action resolution, facing patch encoder, sounds |
-| 6 | `world.py` | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
-| 7 | `render.py`, `health.py`, `sandbox/`, `scripted/` | Viewer encoding, health and cycle checks, headless sandbox, baselines |
+| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
+| 6 | `world/` (`state`, `step`, `rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
+| 7 | `render.py`, `health/` (`metrics`, `cycles`, `reports`), `sandbox/`, `scripted/` | Viewer encoding, health and cycle checks, headless sandbox, baselines |
 
 ## Documentation
 

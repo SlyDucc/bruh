@@ -190,7 +190,7 @@ def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
     assert [bool(v) for v in np.asarray(dam)] == [True, False]
     assert not bool(np.asarray(verified)[1])
     # `food` accumulates `metrics["food_eaten"]` = max(energy_after -
-    # energy_before + expected_cost, 0) per step (`matter/world.py`).
+    # energy_before + expected_cost, 0) per step (`matter/world/step.py`).
     # The noop brain eats nothing, so a nonzero value is float32
     # cancellation at energy ~100 (observed 1.55e-06), not a meal:
     # one fruit nets 60 energy, so 1e-3 still fails on any real meal.

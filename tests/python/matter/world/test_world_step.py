@@ -10,14 +10,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from test_step_speed import _count_primitives
+from _schedule_helpers import _count_primitives
 
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter import world as world_module
 from evolutionary_neural_networks.matter.agents.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps, step_world
+from evolutionary_neural_networks.matter.world.rollout import _run_steps_static_int
 
 pytestmark = pytest.mark.xdist_group("worldstep")  # own group: no fixtures shared with "world"
 
@@ -351,7 +351,7 @@ def _static_pass_counts(chem, brain, cfg, steps: int, rate_start: int = 0, setup
         # Direct static call: `run_steps` gates S > 2 to the fallback.
         count = int(s.bodies.pos.shape[0])
         args = (s, g, chem, brain, cfg, steps, count, super_steps, period, cfg.physics_ticks, rate_start)
-        return world_module._run_steps_static_int(*args)
+        return _run_steps_static_int(*args)
 
     with_rate = jax.vmap(static_one)
     plain = jax.vmap(lambda ss, gg: run_steps(ss, gg, chem, brain, cfg, steps))

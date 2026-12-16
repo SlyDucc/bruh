@@ -94,7 +94,7 @@ A pass with rate 1 gets the block phase `tick % 8`. A pass with a higher rate ge
 
 Block passes use the phase to choose the block offset. The optional fluid solver also reads faces across blocks.
 
-The world step wraps physics ticks with agent steps (`world.py`).
+The world step wraps physics ticks with agent steps (`world/step.py`).
 Bodies sense first and act next.
 Physics ticks then run on the acted cells.
 Burial resolution and body effects run after physics.
@@ -154,7 +154,7 @@ Passes in step order:
 
 Catalog records define `name`, `color`, `state`, and `density` at minimum.
 The compiler turns rates per second into per-tick chances.
-`chemistry.py:rate_to_chance` applies the formula `1 - exp(-rate * tick_s)`.
+`chemistry/tables.py:rate_to_chance` applies the formula `1 - exp(-rate * tick_s)`.
 Missing `*_into` fields mean no change and missing thresholds mean infinity.
 Default `heat_capacity` measures 1000 joules per kilogram per kelvin.
 Default `start_temp` measures 20 degrees Celsius.
@@ -165,17 +165,17 @@ Movement properties:
 
 - `density` sets swap order, with gas density scaled by temperature.
 
-- `viscosity` sets liquid sideways spread through `chemistry.py:spread_chance`.
+- `viscosity` sets liquid sideways spread through `chemistry/tables.py:spread_chance`.
 
-- `mass` limits pushes in `actions.py:_apply_interact`.
+- `mass` limits pushes in `interact.py:_apply_interact`.
 
-- `hardness` limits eating and digging in `actions.py:_apply_interact`.
+- `hardness` limits eating and digging in `interact.py:_apply_interact`.
 - `dig_steps` sets the number of successful dig actions needed to break a cell.
 - `dig_energy` sets the total energy cost. Each action costs `dig_energy / dig_steps`.
 
 No physics pass reads `mass` or `hardness` on `main` today.
 Bodies pass through liquid and gas cells only (`bodies.py:is_passable`).
-The `empty` tag marks air in `chemistry.py:compile_catalog`.
+The `empty` tag marks air in `chemistry/compile.py:compile_catalog`.
 Emit writes and action clearing target empty-tagged materials.
 
 Support properties:
@@ -204,7 +204,7 @@ Support properties:
 
 Reaction properties:
 
-- Contact reactions live in `chemistry.py` tables with two slots per pair.
+- Contact reactions live in `chemistry/tables.py` tables with two slots per pair.
 
 - `passes/react.py:react_pass` checks temp, charge, and burn gates per slot.
 
@@ -216,7 +216,7 @@ Reaction properties:
 
 Heat properties:
 
-- `conductivity` and `heat_capacity` feed `chemistry.py:_diffusivity`.
+- `conductivity` and `heat_capacity` feed `chemistry/compile.py:_diffusivity`.
 
 - Diffusivity equals conductivity over density times heat capacity.
 
@@ -274,7 +274,7 @@ Body properties:
 
 - `edible` lets agents eat the material from the world or inventory. Toxic food can still cause harm.
 - `submerges` marks materials that consume oxygen when they cover the body and its airway.
-- `energy` pays out on eating and `toxicity` costs health (`actions.py:_apply_interact`).
+- `energy` pays out on eating and `toxicity` costs health (`interact.py:_apply_interact`).
 
 - `damage` sets contact harm; the largest value at the body cell and its face neighbors applies (`bodies.py:apply_body_effects`).
 
@@ -424,7 +424,7 @@ These rules changed in the audit-fix batch and now hold on `main`.
 
 Line of sight:
 
-- Exact segment tables per target cell come from `senses.py:_build_los_tables`.
+- Exact segment tables per target cell come from `los.py:_build_los_tables`.
 
 - Interior voxels, edge gates, and vertex gates decide visibility.
 

@@ -61,7 +61,7 @@ Every other field starts at zero.
 Materials live in TOML files under `matter/catalog/`.
 The shipped catalog holds 24 materials.
 Ten materials are solids, six are powders, three are liquids, and five are gases.
-`compile_catalog` in `matter/chemistry.py` turns the files into `Chemistry` arrays.
+`compile_catalog` in `matter/chemistry/compile.py` turns the files into `Chemistry` arrays.
 Each array indexes materials by id.
 
 Pass code reads the arrays and names no material.
@@ -130,7 +130,7 @@ Callers opt in to the schedule with `rates=DEFAULT_PASS_RATES`.
 The default `rates=None` runs every pass on every tick.
 A rate over 1 runs a pass only on ticks that divide by the rate.
 
-`WorldConfig` in `matter/world.py` passes the schedule by default.
+`WorldConfig` in `matter/world/state.py` passes the schedule by default.
 
 | Order | Pass | Rate | Role |
 | :--- | :--- | :--- | :--- |

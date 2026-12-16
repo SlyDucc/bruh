@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..agents import senses
+from ..agents import los, senses
 from ..agents.actions import FWD
 from ..agents.bodies import Bodies, BodyConfig
 from ..cells import Cells
@@ -131,8 +131,7 @@ def inspect_cell(cells: Cells, chem: Chemistry, x: int, y: int, z: int) -> dict:
 def agent_vision_mask(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig, slot: int) -> dict:
     """Return one body slot, its facing-frame vision masks, and scalar.
 
-    Uses the senses line-of-sight helper when present, else the
-    static index table fallback. visible_cells and touch_cells are
+    Uses the line-of-sight helper from `agents/los.py`. visible_cells and touch_cells are
     (9, 9, 9) bool patches in the facing frame; touch includes
     visible. scalar is exactly the sense_all scalar for the slot.
     aim_pos is one cell ahead along facing.
@@ -155,15 +154,10 @@ def agent_vision_mask(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyCo
     sliced = jax.lax.dynamic_slice(pad_mat, start, (patch_size, patch_size, patch_size))
     rot_mat = senses._rotate_patch(sliced[..., None].astype(jnp.int32), jnp.asarray(facing, jnp.int32))[..., 0]
     see_flat = (chem.transparency[rot_mat] > senses.OPAQUE_THRESHOLD).reshape(patch_size**3)
-    see_flat = see_flat.at[int(senses._EYE_FLAT)].set(True)
-    fov = np.asarray(senses._FOV_MASK, dtype=bool)
-    los_visible = getattr(senses, "los_visible", None)
-    if los_visible is not None:
-        vis = np.asarray(los_visible(see_flat), dtype=bool).reshape((patch_size,) * 3) & fov
-    else:
-        vis_jax = jnp.all(see_flat[senses._LOS_IDX], axis=-1).reshape((patch_size,) * 3) & senses._FOV_MASK
-        vis = np.asarray(vis_jax, dtype=bool)
-    touch = vis | np.asarray(senses._TOUCH_MASK, dtype=bool)
+    see_flat = see_flat.at[int(los._EYE_FLAT)].set(True)
+    fov = np.asarray(los._FOV_MASK, dtype=bool)
+    vis = np.asarray(los.los_visible(see_flat), dtype=bool).reshape((patch_size,) * 3) & fov
+    touch = vis | np.asarray(los._TOUCH_MASK, dtype=bool)
     _, scalar_all, _ = senses.sense_all(cells, bodies, chem, cfg)
     return {
         "slot": idx,
