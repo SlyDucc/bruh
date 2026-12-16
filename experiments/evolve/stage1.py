@@ -5,6 +5,8 @@ Fitness per genome is mean episode food plus a survival term, reduced
 over the train seeds. The population splits into consecutive groups
 of `--agents-per-world` genomes sharing one world per train seed, so
 every genome sees the same seed set, cells, and spawns per seed.
+`--selection memory` turns on the ADR 0026 rules: rank scores, a
+fitness memory for elites, and random groups and spawn slots.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from evolutionary_neural_networks.scenarios.environments import (
 from evolutionary_neural_networks.scenarios.foraging_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.foraging_eval import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.foraging_eval import train_step as _train_step
+from evolutionary_neural_networks.scenarios.selection import DEFAULT_SELECTION, SELECTION_MODES
 from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
 from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
@@ -45,6 +48,17 @@ def _add_environment_args(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_selection_args(p: argparse.ArgumentParser) -> None:
+    """Add the ADR 0026 selection flag."""
+    p.add_argument(
+        "--selection",
+        choices=SELECTION_MODES,
+        default=DEFAULT_SELECTION,
+        help="generation: the fitness of each generation decides; "
+        "memory: rank scores, a fitness memory for elites, and random placement (ADR 0026)",
+    )
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the Stage 1 evolution command line."""
     p = argparse.ArgumentParser(description=__doc__)
@@ -61,7 +75,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         gens=60,
         init_genome=False,
         out_dir=Path("runs/stage1"),
-        after_physics=(_add_environment_args,),
+        after_physics=(_add_environment_args, _add_selection_args),
     )
     args = p.parse_args(argv)
     if args.smoke:
@@ -95,6 +109,11 @@ def _format_row(row: dict) -> str:
         f"alive_frac={row['alive_frac']:.3f} hidden_mean={row['hidden_mean']:.1f} "
         f"hidden_max={row['hidden_max']:.0f} near_cap={row['hidden_near_cap_frac']:.2f} "
         f"syn_mean={row['synapses_mean']:.1f} syn_max={row['synapses_max']:.0f}"
+        + (
+            f" elite_scores={row['elite_scores_mean']:.1f} elite_age={row['elite_age_max']}"
+            if "elite_age_max" in row
+            else ""
+        )
         + (
             f" eval_plastic={row['eval_food_plastic']:.3f} eval_knockout={row['eval_food_knockout']:.3f}"
             if "eval_food_plastic" in row

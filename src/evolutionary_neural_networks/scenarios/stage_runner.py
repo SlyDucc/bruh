@@ -13,7 +13,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
-from evolutionary_neural_networks.scenarios.evolve import evolve_population
+from evolutionary_neural_networks.scenarios.evolve import evolve_with_elites
+from evolutionary_neural_networks.scenarios.selection import DEFAULT_SELECTION, make_selection
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
     init_population_from_genome,
@@ -79,6 +80,7 @@ class RunOptions:
     region_side: int = 16
     region_biomes: str = ""
     spawn: str = "spread"
+    selection: str = DEFAULT_SELECTION
     grid: tuple[int, int, int] = (16, 10, 16)
     survival_weight: float = 0.0
     init_genome: Path | None = None
@@ -157,11 +159,11 @@ def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_s
 
 
 def _make_evolve_step(elites: int, mut_std: float, mutate_fn):
-    """Return the jitted one-generation evolve step every stage script uses."""
+    """Return the jitted one-generation evolve step every stage script uses: `(next genomes, elite indices)`."""
 
     @jax.jit
     def evolve_step(genomes_, fitness_, key_):
-        return evolve_population(genomes_, fitness_, key_, elites, mut_std, mutate_fn=mutate_fn)
+        return evolve_with_elites(genomes_, fitness_, key_, elites, mut_std, mutate_fn=mutate_fn)
 
     return evolve_step
 
@@ -200,8 +202,10 @@ def run_stage_loop(
     `seed + 555_000 + gen`). On eval generations `evaluate_best` scores
     the generation's best genome; a strictly greater checkpoint key
     replaces the saved best, exactly as the stage scripts always have.
+    `args.selection` picks what evolution sorts by (ADR 0026, `scenarios/selection.py`).
     """
     evolve_step = _make_evolve_step(args.elites, args.mut_std, mutate_fn)
+    selection = make_selection(args.selection, args.elites)
     writer.reserve()
     best_key = None
     best_gen = None
@@ -212,6 +216,8 @@ def run_stage_loop(
         fitness, train_row = train_step(gen, genomes)
         row = {"gen": gen, "elapsed_s": round(time.perf_counter() - started, 1), **train_row}
         row.update(capacity_metrics(genomes, h_max, n_out=n_out))
+        fitness, selection_row = selection.observe(fitness)
+        row.update(selection_row)
         if gen % args.eval_every == 0 or gen == args.gens - 1:
             best_idx = int(np.argmax(fitness))
             best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
@@ -228,9 +234,10 @@ def run_stage_loop(
         print(format_row(row), flush=True)
         writer.append_row(row)
         if gen < args.gens - 1:
-            genomes = evolve_step(
+            genomes, elite_idx = evolve_step(
                 genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
             )
+            selection.advance(elite_idx)
     return StageResult(
         best_payload=best_payload, last_payload=last_payload, best_gen=best_gen, last_best_single=last_best_single
     )

@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios import result_writer
 from evolutionary_neural_networks.scenarios.stage_cli import run_cli
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
+    RunOptions,
     StageSpec,
 )
 
@@ -133,3 +134,13 @@ def test_stage1_environment_flag():
     for bad in (["--environment", "swamp"], ["--region-side", "4"], ["--region-biomes", "swamp"], ["--spawn", "x"]):
         with pytest.raises(SystemExit):
             parse(bad)
+
+
+def test_stage1_selection_flag():
+    """The default selection mode is the mode from before ADR 0026, and the run options carry the choice."""
+    parse = _load_script("stage1").parse_args
+    assert parse([]).selection == "generation"
+    assert RunOptions(seed=0, gens=1, eval_every=1, elites=1, mut_std=0.0).selection == "generation"
+    assert parse(["--selection", "memory"]).selection == "memory"
+    with pytest.raises(SystemExit):
+        parse(["--selection", "rank"])
