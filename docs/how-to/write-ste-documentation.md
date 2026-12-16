@@ -27,7 +27,7 @@ Follow these steps to write documentation that satisfies `OKF` v0.2, `ASD-STE100
 
 ## Steps
 
-1. Choose the right Diataxis quadrant (`tutorials/`, `how-to/`, `reference/`, or `explanation/`).
+1. Choose the right document type (`tutorials/`, `how-to/`, `reference/`, or `explanation/`).
 2. Copy the matching file from [document templates](../templates/index.md), and fill in the `OKF` YAML frontmatter with `type`, `title`, `description`, `status`, `tags`, `generated`, and `stale_after`.
 3. Write sentence-case headings and active-voice, present-tense prose addressed to `you`.
 4. Keep procedural steps under 20 words and descriptions under 25 words.

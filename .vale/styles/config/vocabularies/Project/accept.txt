@@ -2,7 +2,6 @@ Evolutionary Neural Networks
 MADR
 ADR
 ADRs
-Diataxis
 ASD-STE100
 STE
 Vale

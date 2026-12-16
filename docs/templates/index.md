@@ -1,6 +1,6 @@
 # Document templates
 
-These files give the starting structure for each Diataxis document type.
+These files give the starting structure for each document type.
 Copy a template into the matching quadrant folder, then replace the placeholder text.
 
 ## Available templates
