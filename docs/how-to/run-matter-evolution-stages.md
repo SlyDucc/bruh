@@ -178,6 +178,7 @@ Read `summary.json` first.
 The Stage 1 summary carries `stage1_pass`, `eval_food_plastic`, and `eval_food_knockout`.
 The Stage 1 summary also carries `random_food`, `reactive_food`, and `ratio_vs_random`.
 Stage 1 stops before training if either baseline fails.
+
 With `--selection memory`, each Stage 1 history row also carries `elite_scores_mean` and `elite_age_max`.
 These fields give the mean number of scores in the memory of the elites and the age in generations of the oldest elite.
 In that mode, `fitness_mean` and `fitness_best` stay the raw food plus the survival term. Selection uses the rank scores.
