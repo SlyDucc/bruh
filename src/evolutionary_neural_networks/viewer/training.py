@@ -55,7 +55,7 @@ class TrainingViewer:
                 return self.runs.cancel(cmd.get("id"))
             if action == "replay":
                 return self._replay(cmd)
-        except (OSError, BadZipFile, EOFError, KeyError, TypeError, AssertionError) as exc:
+        except (OSError, BadZipFile, EOFError, KeyError, TypeError) as exc:
             raise ValueError(f"Training data unavailable: {exc}") from exc
         return self.sim.control(cmd)
 

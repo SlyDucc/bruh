@@ -14,7 +14,7 @@ from evolutionary_neural_networks.matter.world import init_world, step_world
 from evolutionary_neural_networks.scenarios.building_eval import DAM, STEP_UP
 from evolutionary_neural_networks.scenarios.foraging_eval import spawn_pos
 from evolutionary_neural_networks.scenarios.tasks import comm, stage2, stage3
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells, material_id
+from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 from evolutionary_neural_networks.viewer.runs import integer
 
@@ -118,17 +118,7 @@ class Replay(MatterSimulation):
         chem = self._chem
         scout = ScriptedScout() if args["mode"] == "listener" else self._brain
         scout_genome = scout.default_params() if isinstance(scout, ScriptedScout) else genome
-        ctx = comm._CommCtx(
-            chem,
-            scout,
-            self._brain,
-            self._world_cfg,
-            self.limit,
-            args["trials"],
-            2,
-            material_id(chem, "fruit"),
-            material_id(chem, "air"),
-        )
+        ctx = comm.trial_context(chem, scout, self._brain, self._world_cfg, self.limit, args["trials"])
         bodies = self.initial.bodies.replace(facing=jnp.asarray(masks["init_facing"], jnp.int32))
         self.initial = self.initial.replace(bodies=bodies)
         key = jax.random.split(jax.random.PRNGKey(987654), seeds * groups)[index * groups]

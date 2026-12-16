@@ -132,12 +132,18 @@ class Runs:
                 elif item["state"] == "running":
                     item["state"] = "failed" if code else "finished"
 
+    def _job(self, name):
+        # Each job owns one fresh folder, so match on it: the stage script picks the output name inside it.
+        folder = Path(name).parent if isinstance(name, str) else None
+        return next((k for k in self.jobs if Path(k).parent == folder), None)
+
     def catalog(self):
         results = discover(self.roots)
         with self.lock:
             self._poll()
             for name, (_, item) in self.jobs.items():
-                record = results.setdefault(name, item.copy())
+                found = next((k for k in results if self._job(k) == name), None)
+                record = results[found] if found else results.setdefault(name, item.copy())
                 record["state"] = item["state"]
                 if item["state"] == "failed":
                     record["log"] = str(Path(name).parent / "train.log")
@@ -160,9 +166,10 @@ class Runs:
             if root.is_symlink():
                 raise ValueError("Choose a local runs directory")
             root.mkdir(exist_ok=True, parents=True)
-            folder = root / Path(tempfile.mkdtemp(prefix=f"{stage}-s{cmd['seed']}-", dir=root)).name
+            folder = Path(tempfile.mkdtemp(prefix=f"{stage}-s{cmd['seed']}-", dir=root))
             output = folder / "train"
             smoke = "--smoke" in argv
+            # Placeholder name until the first checkpoint; `catalog` then uses the folder that `discover` finds.
             name = str(folder / "train-smoke" if smoke and stage in ("comm", "stage4_stepup") else output)
             env = dict(os.environ, JAX_PLATFORMS=device, XLA_PYTHON_CLIENT_PREALLOCATE="false")
             with (folder / "train.log").open("xb") as log:
@@ -175,7 +182,7 @@ class Runs:
 
     def cancel(self, name):
         with self.lock:
-            job = self.jobs.get(name) if isinstance(name, str) else None
+            job = self.jobs.get(self._job(name))
             if not job or job[0].poll() is not None:
                 raise ValueError("No active viewer job with that name")
             job[0].terminate()

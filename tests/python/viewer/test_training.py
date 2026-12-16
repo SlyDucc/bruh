@@ -92,3 +92,37 @@ def test_archive_layout_and_bounds():
     assert sim.info()["num_agents"] == 8
     assert sim._world_cfg.fluid_flow
     assert json.loads(sim.state()[1])["step"] == 0
+    sim.step_once()
+    assert json.loads(sim.state()[1])["step"] == 1
+    sim.limit = 2
+    for _ in range(3):
+        sim.step_once()
+    assert json.loads(sim.state()[1])["step"] == 2 and sim.status()["paused"]
+
+
+def test_comm_replay_runs_the_trial_transition():
+    root = Path(__file__).resolve().parents[3] / "experiments/results"
+    item = runs.discover([root])[str(root / "comm-c1a-listener")]
+    sim = Replay(item, item["checkpoint"], 1)
+    sim.reset_state()
+    sim.step_once()
+    assert sim._trial is not None and json.loads(sim.state()[1])["step"] == 1
+
+
+def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
+    process = Mock(returncode=None)
+    process.poll.return_value = None
+    monkeypatch.setattr(runs.subprocess, "Popen", Mock(return_value=process))
+    monkeypatch.setattr(result_writer, "capture_run_environment", lambda _: {})
+    monkeypatch.setattr(result_writer.sys, "argv", ["experiments/evolve/stage2.py"])
+    manager = runs.Runs(tmp_path, tmp_path / "missing")
+    job = manager.launch(dict(stage="stage2", seed=1, gens=4))
+    folder = Path(job["id"]).parent / "renamed"
+    args = Namespace(out_dir=folder, no_write=False, grid=[8, 8, 8], seed=1, gens=4, seeds=2, fluid_flow=False)
+    writer = result_writer.FileResultWriter(args)
+    writer.reserve()
+    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(), {"gen": 0})
+    catalog = manager.catalog()
+    assert list(catalog) == [str(folder)] and catalog[str(folder)]["state"] == "running"
+    assert manager.cancel(str(folder))["state"] == "stopping"
+    process.terminate.assert_called_once()
