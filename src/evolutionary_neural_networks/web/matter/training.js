@@ -103,7 +103,6 @@ function bindTraining(refresh) {
       await request("replay", {
         id: $("runs").value, generation: $("generation").valueAsNumber, index: Number($("world-index").value),
       });
-      location.hash = "world";
       location.reload();
     } catch (error) {
       $("training-error").textContent = error.message;

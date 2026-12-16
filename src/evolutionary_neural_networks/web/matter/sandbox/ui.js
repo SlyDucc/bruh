@@ -36,7 +36,7 @@ function buildDock(u, root) {
       panel.hidden = key !== name;
     }
   };
-  for (const name of ["Edit", "View", "Physics", "Help"]) {
+  for (const name of ["Edit", "View", "Physics", "Metrics", "Help"]) {
     const button = document.createElement("button");
     button.textContent = name;
     const panel = document.createElement("div");
@@ -58,6 +58,10 @@ function buildDock(u, root) {
   const ticks = u.ctx.playbarEl.querySelector(".sb-ticks");
   if (ticks) u.root.appendChild(ticks);
   buildSimulationCard(u);
+  // The cell, world, and agent cards move into the dock, so they show next to the 3D view.
+  const side = document.querySelector("aside");
+  panels.get("Metrics").panel.append(...side.querySelectorAll('[data-page="inspect"], [data-page="metrics"]'));
+  side.hidden = true;
   u.root = panels.get("Help").panel;
   buildHelpCard(u);
   u.openPanel("Edit");

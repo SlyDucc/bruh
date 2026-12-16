@@ -23,6 +23,7 @@ const els = {
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null, playbar = null;
 let refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
 let selected = null; // {x, y, z} or null
+let showSide = () => {}; // Opens one page of the side panel.
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
@@ -334,7 +335,7 @@ async function init() {
       onStatusApplied: (st) => { status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
   wireTheme();
   wireControls();
-  view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); },
+  view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); showSide("inspect"); },
     onFrame: (drawMs, intervalMs) => playbar.perf.recordFrame(drawMs, intervalMs) });
   if (!view3d.supported) { els.view3dCanvas.hidden = true; els.controls3d.hidden = true; els.fallback3d.hidden = false; }
   try {
@@ -363,8 +364,7 @@ async function init() {
   for (const name of overlayNames()) els.overlay.appendChild(new Option(name, name));
   els.seed.value = info.seed;
   if (info.training) initTraining(info);
-  // The 3D canvas has no size while another page shows, so fit it again when the World page returns.
-  initPages(() => { if (view3d.supported) view3d.resize(); draw(); });
+  if (!sandbox) showSide = initPages(); // The sandbox dock shows these cards on its Metrics page.
   pollState();
 }
 

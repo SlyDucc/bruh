@@ -330,15 +330,18 @@ def test_palette_wire_contract_matches_frontend() -> None:
     ) == set(_sample_wire_payload()["agents"].keys())
 
 
-def test_each_page_section_has_a_tab_and_a_hide_rule() -> None:
-    """A section with `data-page` shows on one page only, so its page needs a tab and a CSS rule that hides it."""
+def test_each_side_panel_card_has_a_tab_and_a_hide_rule() -> None:
+    """A card with `data-page` shows on one side panel page only, so its page needs a tab and a CSS hide rule."""
     html, css = _read("matter_viewer.html"), _read("matter/workspace.css")
-    tabs = set(re.findall(r'data-goto="(\w+)"', html))
-    pages = set(re.findall(r'data-page="(\w+)"', html[html.index("<main>") :]))
-    assert pages == tabs == {"world", "metrics", "training"}
+    side = html[html.index("<aside") : html.index("</aside>")]
+    tabs = set(re.findall(r'data-goto="(\w+)"', side))
+    pages = set(re.findall(r'<section[^>]*data-page="(\w+)"', side))
+    assert pages == tabs == {"inspect", "metrics", "training"}
+    assert side.count("<section") == len(re.findall(r'<section[^>]*data-page="', side))
     for page in pages:
-        assert f'body:not([data-page="{page}"]) main [data-page="{page}"]' in css
+        assert f'aside:not([data-page="{page}"]) [data-page="{page}"]' in css
     for card in ('id="world"', 'id="rates"', 'id="agents"'):
-        section = html[: html.index(card)].rsplit("<section", 1)[1]
+        section = side[: side.index(card)].rsplit("<section", 1)[1]
         assert 'data-page="metrics"' in section, card
-    assert 'id="training" data-page="training"' in html and 'id="panel3d" data-page="world"' in html
+    # The world views stay outside the side panel, so every page shows next to them.
+    assert 'id="panel3d"' not in side and "data-page" not in html[: html.index("<aside")]

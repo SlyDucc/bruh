@@ -137,9 +137,10 @@ The response is the status object.
 
 Run `python -m evolutionary_neural_networks.viewer.matter --training` from the repository root.
 The viewer starts paused on localhost.
-The page has three pages in its header. **World** shows the world and the edit tools.
-**Metrics** shows the world summary, the simulation speed, and the agents table.
+The world views stay on the page, and a side panel next to them shows one page at a time.
+**Inspect** shows the selected cell. **Metrics** shows the world summary, the simulation speed, and the agents table.
 **Training** shows **Experiments** and **Training progress**. It appears only in training mode.
+The side panel scrolls by itself, so the world stays in view. In the sandbox, the dock has a **Metrics** page.
 In **Experiments**, expand **New training run** to choose a task, device, seed, and generation count.
 **Tiny test** uses the two-generation smoke settings of the selected script.
 The viewer starts one training process at a time.
