@@ -13,6 +13,7 @@ from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios import foraging_eval as foraging
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix, spawn
 from evolutionary_neural_networks.scenarios.environments import registry as environment_registry
+from evolutionary_neural_networks.scenarios.placement import population_order, slot_order
 from evolutionary_neural_networks.scenarios.stage_runner import StageResult
 
 SEED_PAIRS = [(10, 1), (20, 2)]
@@ -163,3 +164,62 @@ def test_environment_mix_and_spawn_layout_reach_each_seed(monkeypatch):
     runner._seed_worlds([(4, 1), (7, 2)], object(), 1)
     assert built == [("wetland", 4), ("arid", 7)]
     assert spawned == [("cluster", 4), ("cluster", 7)]
+
+
+def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch):
+    """Agent slot `k` of seed `i` starts at spawn cell `slot_orders[i][k]` (ADR 0026 rule 3)."""
+    cells = np.arange(9).reshape(3, 3)
+    monkeypatch.setattr(foraging, "jnp", np)
+    monkeypatch.setattr(environment_registry, "build_environment_cells", lambda name, grid, chem, seed: np.zeros(1))
+    monkeypatch.setattr(foraging, "spawn_pos", lambda world_cells, chem, count, layout, seed: cells + 100 * seed)
+    monkeypatch.setattr(foraging, "build_batched_states", lambda *args: args[4])
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=3, physics_ticks=1)
+    runner = foraging.ForagingEvaluator("chem", cfg, steps=5)
+    plain = runner._seed_worlds([(1, 0), (2, 0)], object(), 1)
+    np.testing.assert_array_equal(plain, [cells + 100, cells + 200])
+    mixed = runner._seed_worlds([(1, 0), (2, 0)], object(), 1, slot_orders=[[2, 0, 1], [1, 2, 0]])
+    np.testing.assert_array_equal(mixed, [(cells + 100)[[2, 0, 1]], (cells + 200)[[1, 2, 0]]])
+
+
+class _PlacementProbe:
+    """An evaluator that gives each genome its own value as food, plus a bonus in the second seed."""
+
+    def __init__(self):
+        self.calls = []
+
+    def episode(self, brain, grouped_genomes, seed_keys, **kwargs):
+        self.calls.append((np.asarray(grouped_genomes), [seed for seed, _key in seed_keys], kwargs))
+        food = np.stack([np.asarray(grouped_genomes, np.float32), np.asarray(grouped_genomes, np.float32) + 1000])
+        return food, np.ones_like(food)
+
+
+def _train_ctx(selection: str):
+    args = SimpleNamespace(
+        seed=3, seeds=2, pop=8, agents_per_world=4, survival_weight=0.5, steps=10, selection=selection
+    )
+    return SimpleNamespace(args=args, evaluator=_PlacementProbe(), brain=None, groups=2)
+
+
+def test_default_train_step_keeps_index_placement_and_raw_fitness():
+    ctx = _train_ctx("generation")
+    genomes = np.arange(8, dtype=np.float32) * 10
+    fitness, row = foraging.train_step(ctx, 5, genomes)
+    placed, seeds, kwargs = ctx.evaluator.calls[0]
+    np.testing.assert_array_equal(placed, genomes.reshape(2, 4))
+    assert seeds == [13, 14] and kwargs == {}
+    np.testing.assert_allclose(fitness, genomes + 500 + 0.5)
+    assert row["fitness_best"] == pytest.approx(570.5)
+
+
+def test_memory_train_step_places_at_random_and_returns_rank_scores_in_population_order():
+    ctx = _train_ctx("memory")
+    genomes = np.arange(8, dtype=np.float32) * 10
+    fitness, row = foraging.train_step(ctx, 5, genomes)
+    placed, seeds, kwargs = ctx.evaluator.calls[0]
+    order = population_order(3, 5, 8)
+    np.testing.assert_array_equal(placed, genomes[order].reshape(2, 4))
+    assert not np.array_equal(order, np.arange(8))
+    np.testing.assert_array_equal(kwargs["slot_orders"], [slot_order(3, 5, 13, 4), slot_order(3, 5, 14, 4)])
+    np.testing.assert_allclose(fitness, np.arange(8) / 7)
+    default_row = foraging.train_step(_train_ctx("generation"), 5, genomes)[1]
+    assert row == pytest.approx(default_row)

@@ -13,6 +13,8 @@ leaf, with one key per leaf. That is the same mutation as
 arena-coupled search module. Callers whose genomes carry structure
 that plain noise would damage, such as binary masks, pass their own
 `mutate_fn` with the same `(key, genome, std)` shape.
+`evolve_with_elites` also returns which genomes it kept, for callers
+that carry state for each genome across generations (ADR 0026).
 """
 
 from __future__ import annotations
@@ -34,13 +36,14 @@ def _take(params, idx):
     return jax.tree.map(lambda x: x[idx], params)
 
 
-def evolve_population(genomes, fitness, key, elites: int, mut_std: float, mutate_fn=None):
-    """Keep the top `elites` genomes unchanged and mutate children for the rest.
+def evolve_with_elites(genomes, fitness, key, elites: int, mut_std: float, mutate_fn=None):
+    """Return the next population and the old population indices of its elites.
 
     `fitness` holds one score per genome, shape `(pop,)`, higher is
     better. Ties keep the earlier population index first, so the
-    result is deterministic for a given key. Parents for children are
-    drawn uniformly from the elites.
+    result is deterministic for a given key. The elites fill the first
+    `elites` slots unchanged, in fitness order. Parents for the mutated
+    children in the other slots are drawn uniformly from the elites.
     """
     mutate = _mutate if mutate_fn is None else mutate_fn
     pop = int(jax.tree.leaves(genomes)[0].shape[0])
@@ -50,12 +53,18 @@ def evolve_population(genomes, fitness, key, elites: int, mut_std: float, mutate
     if fitness.shape != (pop,):
         raise ValueError(f"fitness shape {fitness.shape} is not ({pop},)")
     order = jnp.argsort(-fitness, stable=True)
-    elite_pop = _take(genomes, order[:elites])
+    elite_idx = order[:elites]
+    elite_pop = _take(genomes, elite_idx)
     n_kids = pop - elites
     if n_kids == 0:
-        return elite_pop
+        return elite_pop, elite_idx
     pick_key, mut_key = jax.random.split(key, 2)
     parents = jax.random.randint(pick_key, (n_kids,), 0, elites)
     parent_pop = _take(elite_pop, parents)
     kids = jax.vmap(lambda k, p: mutate(k, p, mut_std))(jax.random.split(mut_key, n_kids), parent_pop)
-    return jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), elite_pop, kids)
+    return jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), elite_pop, kids), elite_idx
+
+
+def evolve_population(genomes, fitness, key, elites: int, mut_std: float, mutate_fn=None):
+    """Keep the top `elites` genomes unchanged and mutate children for the rest (see `evolve_with_elites`)."""
+    return evolve_with_elites(genomes, fitness, key, elites, mut_std, mutate_fn=mutate_fn)[0]

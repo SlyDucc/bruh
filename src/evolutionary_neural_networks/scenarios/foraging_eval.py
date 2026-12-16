@@ -22,6 +22,8 @@ from evolutionary_neural_networks.scenarios.environments import (
     safe_spawn_cells,
     spread_spawns,
 )
+from evolutionary_neural_networks.scenarios.placement import population_order, restore_order, slot_order
+from evolutionary_neural_networks.scenarios.selection import rank_scores
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     grouped,
@@ -87,13 +89,14 @@ class ForagingEvaluator:
             self._rollouts[id(brain)] = run
         return self._rollouts[id(brain)]
 
-    def _seed_worlds(self, seed_keys, brain, groups: int):
+    def _seed_worlds(self, seed_keys, brain, groups: int, slot_orders=None):
         """Build stacked states for all seeds under one traced-spawn jit."""
         cells_list, spawns, keys = [], [], []
-        for seed, key in seed_keys:
+        for index, (seed, key) in enumerate(seed_keys):
             cells = self._worlds.build(self._cfg.grid, self._chem, int(seed))
             cells_list.append(cells)
-            spawns.append(spawn_pos(cells, self._chem, int(self._cfg.max_agents), self._spawn, int(seed)))
+            spawn = spawn_pos(cells, self._chem, int(self._cfg.max_agents), self._spawn, int(seed))
+            spawns.append(spawn if slot_orders is None else spawn[slot_orders[index]])
             keys.append(key)
         cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list)
         spawn_batch = jnp.asarray(np.stack(spawns), jnp.int32)
@@ -114,11 +117,14 @@ class ForagingEvaluator:
             alives.append(np.asarray(stacked["alive"].sum(axis=1), dtype=np.float32))
         return np.concatenate(foods), np.concatenate(alives)
 
-    def episode(self, brain, grouped_genomes, seed_keys: list[tuple[int, object]]):
-        """Return `(food, alive_steps)` arrays of shape `(seeds, groups, agents)`."""
+    def episode(self, brain, grouped_genomes, seed_keys: list[tuple[int, object]], slot_orders=None):
+        """Return `(food, alive_steps)` arrays of shape `(seeds, groups, agents)`.
+
+        `slot_orders` holds one permutation for each seed: agent slot `k` starts at spawn cell `order[k]`.
+        """
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
         seeds = len(seed_keys)
-        states = self._seed_worlds(seed_keys, brain, groups)
+        states = self._seed_worlds(seed_keys, brain, groups, slot_orders)
         genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
         genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
         food, alive = self._food_alive(brain, states, genomes)
@@ -192,13 +198,38 @@ def setup(args: RunOptions, chem):
     )
 
 
-def train_step(ctx, gen: int, genomes):
-    """Run one Stage 1 generation; return `(fitness, history row metrics)`."""
+def _placed_episode(ctx, gen: int, genomes, train_pairs):
+    """Run a generation with ADR 0026 random placement; return `(food, alive)` in population order.
+
+    The population order of the generation decides the world groups, and each world seed
+    draws its own spawn slot order, so no genome keeps a spawn cell or a set of neighbors.
+    """
     args = ctx.args
+    order = population_order(args.seed, gen, args.pop)
+    slots = [slot_order(args.seed, gen, seed, args.agents_per_world) for seed, _key in train_pairs]
+    placed = jax.tree.map(lambda x: x[order], genomes)
+    food, alive = ctx.evaluator.episode(
+        ctx.brain, grouped(placed, ctx.groups, args.agents_per_world), train_pairs, slot_orders=slots
+    )
+    shape = food.shape
+    return tuple(restore_order(x.reshape(shape[0], -1), order).reshape(shape) for x in (food, alive))
+
+
+def train_step(ctx, gen: int, genomes):
+    """Run one Stage 1 generation; return `(fitness, history row metrics)`.
+
+    In the `memory` selection mode (ADR 0026) placement is random and the fitness is the
+    rank score of each genome across the train seeds. The row keeps the raw food and fitness.
+    """
+    args = ctx.args
+    memory_mode = args.selection == "memory"
     train_seeds = [(args.seed + gen * args.seeds + s) % TRAIN_SEED_MOD for s in range(args.seeds)]
     train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
     train_pairs = list(zip(train_seeds, train_keys, strict=True))
-    food, alive = ctx.evaluator.episode(ctx.brain, grouped(genomes, ctx.groups, args.agents_per_world), train_pairs)
+    if memory_mode:
+        food, alive = _placed_episode(ctx, gen, genomes, train_pairs)
+    else:
+        food, alive = ctx.evaluator.episode(ctx.brain, grouped(genomes, ctx.groups, args.agents_per_world), train_pairs)
     food_per = food.mean(axis=0).reshape(-1)
     alive_per = alive.mean(axis=0).reshape(-1)
     fitness = food_per + args.survival_weight * alive_per
@@ -209,6 +240,8 @@ def train_step(ctx, gen: int, genomes):
         "fitness_best": float(fitness.max()),
         "alive_frac": float((alive_per / args.steps).mean()),
     }
+    if memory_mode:
+        fitness = rank_scores((food + args.survival_weight * alive).reshape(len(train_pairs), -1))
     return fitness, row
 
 

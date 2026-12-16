@@ -17,8 +17,10 @@ from evolutionary_neural_networks.scenarios import result_writer
 from evolutionary_neural_networks.scenarios.stage_cli import run_cli
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
+    RunOptions,
     StageSpec,
 )
+from evolutionary_neural_networks.scenarios.stage_runner import run_stage as run_stage_options
 
 ROOT = Path(__file__).resolve().parents[3]
 STAGE_SCRIPTS = ("stage1", "stage2", "stage3", "stage4", "stage4_stepup", "comm")
@@ -133,3 +135,31 @@ def test_stage1_environment_flag():
     for bad in (["--environment", "swamp"], ["--region-side", "4"], ["--region-biomes", "swamp"], ["--spawn", "x"]):
         with pytest.raises(SystemExit):
             parse(bad)
+
+
+def test_only_stages_that_opt_in_accept_the_memory_mode():
+    """Stage 1 returns rank scores in the memory mode; a stage that does not must fail before setup."""
+    assert _load_script("stage1").STAGE.selection_modes == ("generation", "memory")
+    assert _load_script("stage2").STAGE.selection_modes == ("generation",)
+    spec = StageSpec(
+        setup=lambda args: pytest.fail("setup must not run"),
+        train_step=None,
+        evaluate_best=None,
+        format_row=str,
+        build_summary=None,
+    )
+    options = {"seed": 0, "gens": 1, "eval_every": 1, "elites": 1, "mut_std": 0.0}
+    with pytest.raises(ValueError, match="'memory'; this stage supports generation"):
+        run_stage_options(spec, RunOptions(**options, selection="memory"), None)
+    with pytest.raises(ValueError, match="'rank'; choices: generation"):
+        run_stage_options(spec, RunOptions(**options, selection="rank"), None)
+
+
+def test_stage1_selection_flag():
+    """The default selection mode is the mode from before ADR 0026, and the run options carry the choice."""
+    parse = _load_script("stage1").parse_args
+    assert parse([]).selection == "generation"
+    assert RunOptions(seed=0, gens=1, eval_every=1, elites=1, mut_std=0.0).selection == "generation"
+    assert parse(["--selection", "memory"]).selection == "memory"
+    with pytest.raises(SystemExit):
+        parse(["--selection", "rank"])

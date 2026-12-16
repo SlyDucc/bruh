@@ -130,6 +130,7 @@ Run `--help` on the stage file for the full list.
 | `--region-side` | `16` | Width in cells of each `patchwork` region; 8 or more |
 | `--region-biomes` | all | Comma list of biomes that `patchwork` regions draw from |
 | `--spawn` | `spread` | `spread` places agents evenly over the map; `cluster` starts each world's agents together at a seeded place |
+| `--selection` | `generation` | `generation` sorts by the fitness of each generation; `memory` uses rank scores, a fitness memory for elites, and random placement ([ADR 0026](../adr/0026-selection-under-noisy-fitness.md)) |
 | `--grid X Y Z` | `32 16 32` | Grid size |
 | `--gens` | `60` | Generations to run |
 | `--seed` | `0` | Master seed |
@@ -177,6 +178,10 @@ Read `summary.json` first.
 The Stage 1 summary carries `stage1_pass`, `eval_food_plastic`, and `eval_food_knockout`.
 The Stage 1 summary also carries `random_food`, `reactive_food`, and `ratio_vs_random`.
 Stage 1 stops before training if either baseline fails.
+
+With `--selection memory`, each Stage 1 history row also carries `elite_scores_mean` and `elite_age_max`.
+These fields give the mean number of scores in the memory of the elites and the age in generations of the oldest elite.
+In that mode, `fitness_mean` and `fitness_best` stay the raw food plus the survival term. Selection uses the rank scores.
 Read `history.jsonl` to see progress per generation.
 Each row carries `gen`, `elapsed_s`, `food_mean`, and `food_best`.
 
