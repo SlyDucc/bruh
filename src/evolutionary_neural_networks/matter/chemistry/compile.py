@@ -1,159 +1,18 @@
-"""Chemistry compiler: catalog records to JAX arrays (ADR 0012, section 2).
+"""Catalog loader and compiler: catalog records to `Chemistry` JAX arrays (ADR 0012, section 2)."""
 
-The compiler reads a catalog with `load_catalog` and compiles it with
-`compile_catalog` into a `Chemistry` object. Material ids follow file
-order, with `air` as id 0. Arrays are indexed by material id and use
-the same field names as the catalog. Missing `*_into` fields become
-id -1, a missing `temp_high` becomes +inf, and a missing `temp_low`
-becomes -inf.
-
-Catalog rates are per second. The compiler converts each rate to a
-per-tick chance with `rate_to_chance` for `flammability`, reaction
-chances, and emit chances. Reaction tables have shape `(N, N, K_REACT)`.
-An empty reaction slot has chance 0 and products -1, so a pass checks
-`chance > 0` before it uses a slot. A two-way reaction also fills the
-mirrored slot with the products swapped. A one-way reaction fills
-only the listed `(a, b)` slot. `mirror_ok[b, a, slot]` is true only
-when the slot mirrors a two-way slot at `(a, b)`. Emit tables have
-shape `(N, E_MAX)`.
-An empty emit slot has product -1, chance 0, and need -1 (any).
-
-Thermal diffusivity in m^2/s is `conductivity / (density *
-heat_capacity)` for each material, and 0 when density or heat capacity
-is not positive. The heat pass multiplies diffusivity by
-`heat_speedup` and `tick_s / cell_size_m^2`, and clamps the per-tick
-share for stability. The default `heat_speedup` is 488000.0: water has
-diffusivity about 1.4e-7 m^2/s, so at tick_s 0.05 and cell 0.25 m the
-per-tick share is about 0.046, and heat moves visibly within about 20
-ticks. The `empty` mask is true for materials tagged `empty` in the
-catalog (air). The scalars `tick_s`, `cell_size_m`, `heat_speedup`,
-`geo_temp` (default 30.0), and `sky_temp` (default 20.0) hold the
-compile parameters as 0-d float32 arrays. `burn_heat` stays in degrees
-per second; the fire pass multiplies it by `tick_s`.
-
-Spread chance comes from viscosity with this formula: the spread rate
-per second is `SPREAD_RATE_REF / max(viscosity, 1e-6)`, capped at
-`SPREAD_RATE_MAX_PER_S`, and the chance is `rate_to_chance` of that
-rate. The value is meaningful only for liquids. This module is layer
-1, so it imports only the standard library, JAX, Flax, and `schema`.
-"""
-
-import math
 from pathlib import Path
 from typing import Any
 
-import flax.struct
 import jax
 import jax.numpy as jnp
 
-from .schema.base import ANY, E_MAX, K_REACT, CatalogError
-from .schema.materials import Catalog, parse_catalog_files, resolve_catalog_files
+from ..schema.base import ANY, E_MAX, K_REACT, CatalogError
+from ..schema.materials import Catalog, parse_catalog_files, resolve_catalog_files
+from .tables import Chemistry, rate_to_chance, spread_chance
 
-DEFAULT_CATALOG_DIR: Path = Path(__file__).resolve().parent / "catalog"
+DEFAULT_CATALOG_DIR: Path = Path(__file__).resolve().parents[1] / "catalog"
 DEFAULT_HEAT_SPEEDUP = 488000.0
-SPREAD_RATE_REF = 0.02
-SPREAD_RATE_MAX_PER_S = 20.0
-_VISCOSITY_EPS = 1e-6
 _INF = float("inf")
-
-
-def rate_to_chance(rate_per_s: float, tick_s: float) -> float:
-    """Convert a rate per second to a chance per tick, clipped to [0, 1]."""
-    chance = 1.0 - math.exp(-float(rate_per_s) * float(tick_s))
-    return float(min(1.0, max(0.0, chance)))
-
-
-def speed_to_cells_per_tick(speed_m_s: float, cell_size_m: float, tick_s: float) -> float:
-    """Convert a speed in meters per second to cells per tick."""
-    if cell_size_m <= 0:
-        raise ValueError(f"cell_size_m must be positive, got {cell_size_m}")
-    return float(speed_m_s) * float(tick_s) / float(cell_size_m)
-
-
-def spread_chance(viscosity: float, tick_s: float) -> float:
-    """Return the per-tick sideways spread chance for a viscosity value.
-
-    The spread rate per second is `SPREAD_RATE_REF` divided by the
-    viscosity (with a small floor), capped at `SPREAD_RATE_MAX_PER_S`.
-    Water at viscosity 0.001 gives chance about 0.63 at a 0.05 second
-    tick. Mud at viscosity 5.0 gives chance about 0.0002.
-    """
-    rate = min(SPREAD_RATE_MAX_PER_S, SPREAD_RATE_REF / max(float(viscosity), _VISCOSITY_EPS))
-    return rate_to_chance(rate, tick_s)
-
-
-@flax.struct.dataclass
-class Chemistry:
-    """Compiled catalog data as JAX arrays indexed by material id.
-
-    `flammability` holds a per-tick chance converted from the catalog
-    rate per second. Reaction fields are `prod_a`, `prod_b`, `chance`,
-    `temp_lo`, `temp_hi`, `charged_req`, `burning_req`, and `one_way`.
-    Requirement fields use -1 for any, 0 for must be false, and 1 for
-    must be true. Emit fields use the `emit_` prefix. `diffusivity` is
-    in m^2/s. `empty` marks materials tagged `empty` in the catalog.
-    `burn_heat` is in degrees per second. The last five fields are 0-d
-    scalars with the compile parameters.
-    """
-
-    names: tuple[str, ...]
-    color: jax.Array
-    state: jax.Array
-    density: jax.Array
-    mass: jax.Array
-    viscosity: jax.Array
-    hardness: jax.Array
-    dig_steps: jax.Array
-    dig_cost: jax.Array
-    edible: jax.Array
-    submerges: jax.Array
-    span: jax.Array
-    break_into: jax.Array
-    unsupported: jax.Array
-    start_temp: jax.Array
-    conductivity: jax.Array
-    heat_capacity: jax.Array
-    transparency: jax.Array
-    diffusivity: jax.Array
-    temp_high: jax.Array
-    high_into: jax.Array
-    temp_low: jax.Array
-    low_into: jax.Array
-    flammability: jax.Array
-    burn_ticks: jax.Array
-    burn_into: jax.Array
-    burn_heat: jax.Array
-    conducts: jax.Array
-    charged_into: jax.Array
-    max_age: jax.Array
-    age_into: jax.Array
-    odor: jax.Array
-    energy: jax.Array
-    toxicity: jax.Array
-    damage: jax.Array
-    carryable: jax.Array
-    empty: jax.Array
-    spread_chance: jax.Array
-    prod_a: jax.Array
-    prod_b: jax.Array
-    chance: jax.Array
-    temp_lo: jax.Array
-    temp_hi: jax.Array
-    charged_req: jax.Array
-    burning_req: jax.Array
-    one_way: jax.Array
-    mirror_ok: jax.Array
-    emit_product: jax.Array
-    emit_dir: jax.Array
-    emit_chance: jax.Array
-    emit_need: jax.Array
-    emit_temp_lo: jax.Array
-    emit_temp_hi: jax.Array
-    tick_s: jax.Array
-    cell_size_m: jax.Array
-    heat_speedup: jax.Array
-    geo_temp: jax.Array
-    sky_temp: jax.Array
 
 
 def default_catalog_dir() -> Path:

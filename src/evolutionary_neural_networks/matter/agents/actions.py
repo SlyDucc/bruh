@@ -14,6 +14,8 @@ from ..chemistry import Chemistry
 from ..flow import refresh_flow
 from ..schema.base import LIQUID
 from .bodies import Bodies, BodyConfig, is_passable, signal_array
+from .grid import _inside, _mat_at, _occupied_by_other
+from .interact import _apply_interact
 from .signals import _add_sound, _apply_signal
 
 N_ACTIONS = 13
@@ -39,40 +41,9 @@ def __getattr__(name: str) -> jax.Array:
     return _basis_jax(name)
 
 
-_CHOICE_EAT = 1
-_CHOICE_PICK_UP = 2
-_CHOICE_PLACE = 3
-_CHOICE_DIG = 4
-_CHOICE_PUSH = 5
-
-
 _ChemView = namedtuple(
     "_ChemView", "state empty hardness energy toxicity carryable break_into mass edible dig_steps dig_cost"
 )
-
-
-def _inside(x: jax.Array, y: jax.Array, z: jax.Array, shape: tuple[int, int, int]) -> jax.Array:
-    """Return where a cell is strictly inside the outer shell."""
-    return (x >= 1) & (x <= shape[0] - 2) & (y >= 1) & (y <= shape[1] - 2) & (z >= 1) & (z <= shape[2] - 2)
-
-
-def _clip3(cells: Cells, x: jax.Array, y: jax.Array, z: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Clip cell coordinates into the grid for safe gathers and writes."""
-    shape = cells.material.shape
-    return jnp.clip(x, 0, shape[0] - 1), jnp.clip(y, 0, shape[1] - 1), jnp.clip(z, 0, shape[2] - 1)
-
-
-def _mat_at(cells: Cells, x: jax.Array, y: jax.Array, z: jax.Array) -> jax.Array:
-    """Gather the material id at clipped cell coordinates."""
-    cx, cy, cz = _clip3(cells, x, y, z)
-    return cells.material[cx, cy, cz]
-
-
-def _occupied_by_other(bodies: Bodies, tx: jax.Array, ty: jax.Array, tz: jax.Array, self_i: jax.Array) -> jax.Array:
-    """Return where a living body other than `self_i` is at the target."""
-    same = jnp.all(bodies.pos == jnp.stack([tx, ty, tz]), axis=1)
-    idx = jnp.arange(int(bodies.pos.shape[0]))
-    return jnp.any(bodies.alive & same & (idx != self_i))
 
 
 def _grounded_at(
@@ -177,159 +148,6 @@ def _aim_dir(logits_i: jax.Array, facing_new: jax.Array) -> tuple[jax.Array, jax
     ax = jnp.where(straight, 0, jnp.where(to_right, right[0], jnp.where(to_left, -right[0], forward[0])))
     az = jnp.where(straight, 0, jnp.where(to_right, right[1], jnp.where(to_left, -right[1], forward[1])))
     return ax.astype(jnp.int32), ay, az.astype(jnp.int32)
-
-
-def _first_empty(has_row) -> tuple[jax.Array, jax.Array]:
-    """Return `(has_space, first empty slot)` for one inventory row."""
-    return jnp.any(~has_row), jnp.argmax(~has_row)
-
-
-def _last_filled(has_row) -> tuple[jax.Array, jax.Array]:
-    """Return `(has_any, top filled slot)` for one inventory row."""
-    return jnp.any(has_row), (has_row.shape[0] - 1) - jnp.argmax(has_row[::-1])
-
-
-def _interact_eat(alive_i, valid, is_empty, chem, cfg, bodies, i, choice, tmat, target_free, has_any, slot_last):
-    """Return `(eat_active, gain, tox, eat_clear, eat_inv)` for the eat choice."""
-    inv_mat = bodies.inv_mat[i, slot_last]
-    edible = chem.edible[tmat] & (chem.hardness[tmat] <= cfg.eat_max_hardness)
-    can_cell = alive_i & valid & ~is_empty & edible & target_free
-    eat_inv = alive_i & ~can_cell & ((~valid) | is_empty) & has_any & chem.edible[inv_mat]
-    eat_active = (choice == _CHOICE_EAT) & (can_cell | eat_inv)
-    gain = jnp.where(can_cell, chem.energy[tmat], jnp.where(eat_inv, chem.energy[inv_mat], jnp.float32(0.0)))
-    tox = jnp.where(can_cell, chem.toxicity[tmat], jnp.where(eat_inv, chem.toxicity[inv_mat], jnp.float32(0.0)))
-    return eat_active, gain, tox, can_cell & (choice == _CHOICE_EAT), eat_inv
-
-
-def _interact_pick_up(alive_i, valid, choice, has_space, is_empty, chem, tmat, target_free):
-    return alive_i & valid & (choice == _CHOICE_PICK_UP) & has_space & ~is_empty & chem.carryable[tmat] & target_free
-
-
-def _interact_place(alive_i, valid, choice, has_any, cfg, is_empty, target_free):
-    """Return where the place choice writes the top inventory item into the target."""
-    return alive_i & valid & (choice == _CHOICE_PLACE) & has_any & jnp.bool_(cfg.allow_place) & is_empty & target_free
-
-
-def _interact_dig(alive_i, valid, choice, is_empty, chem, cfg, tmat, target_free, empty_id):
-    """Return `(dig_cond, broken)` for the dig choice."""
-    dig_cond = alive_i & valid & (choice == _CHOICE_DIG) & ~is_empty & (chem.hardness[tmat] <= cfg.dig_strength)
-    dig_cond = dig_cond & target_free
-    broken = jnp.where(chem.break_into[tmat] >= 0, chem.break_into[tmat], empty_id)
-    return dig_cond, broken
-
-
-def _interact_push(alive_i, valid, choice, cells, chem, cfg, bodies, i, bx, by, bz, bmat, is_empty, tmat, target_free):
-    """Return where the push choice moves the target material one step beyond."""
-    return (
-        alive_i
-        & valid
-        & (choice == _CHOICE_PUSH)
-        & _inside(bx, by, bz, cells.material.shape)
-        & ~is_empty
-        & chem.empty[bmat]
-        & target_free
-        & ~_occupied_by_other(bodies, bx, by, bz, i)
-        & (chem.mass[tmat] <= cfg.push_strength)
-    )
-
-
-def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals):
-    """Scatter target and beyond-cell fields, then add the dig sound."""
-    tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge = tvals
-    bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge = bvals
-    cells = cells.replace(
-        material=cells.material.at[tcx, tcy, tcz].set(new_tmat),
-        temp=cells.temp.at[tcx, tcy, tcz].set(new_ttemp),
-        burn=cells.burn.at[tcx, tcy, tcz].set(new_tburn),
-        age=cells.age.at[tcx, tcy, tcz].set(new_tage),
-        charge=cells.charge.at[tcx, tcy, tcz].set(new_tcharge),
-    )
-    cells = cells.replace(
-        material=cells.material.at[bcx, bcy, bcz].set(new_bmat),
-        temp=cells.temp.at[bcx, bcy, bcz].set(new_btemp),
-        burn=cells.burn.at[bcx, bcy, bcz].set(new_bburn),
-        age=cells.age.at[bcx, bcy, bcz].set(new_bage),
-        charge=cells.charge.at[bcx, bcy, bcz].set(new_bcharge),
-    )
-    return _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond)
-
-
-def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last):
-    """Apply energy, health, and inventory outcomes; return `(bodies, action_cost)`."""
-    pickup_cond, place_cond, dig_cost, push_cond, eat_active, eat_inv = conds
-    slot_chosen = jnp.where(pickup_cond, slot_first, slot_last)
-    new_has = jnp.where(
-        pickup_cond,
-        jnp.bool_(True),
-        jnp.where((eat_active & eat_inv) | place_cond, jnp.bool_(False), bodies.inv_has[i, slot_chosen]),
-    )
-    bodies = bodies.replace(
-        energy=bodies.energy.at[i].add(jnp.where(eat_active, gain, jnp.float32(0.0))),
-        health=bodies.health.at[i].add(jnp.where(eat_active, -tox, jnp.float32(0.0))),
-        inv_mat=bodies.inv_mat.at[i, slot_first].set(jnp.where(pickup_cond, tmat, bodies.inv_mat[i, slot_first])),
-        inv_temp=bodies.inv_temp.at[i, slot_first].set(jnp.where(pickup_cond, ttemp, bodies.inv_temp[i, slot_first])),
-        inv_age=bodies.inv_age.at[i, slot_first].set(jnp.where(pickup_cond, tage, bodies.inv_age[i, slot_first])),
-        inv_burn=bodies.inv_burn.at[i, slot_first].set(jnp.where(pickup_cond, tburn, bodies.inv_burn[i, slot_first])),
-        inv_has=bodies.inv_has.at[i, slot_chosen].set(new_has),
-    )
-    push_cost = jnp.where(push_cond, jnp.float32(cfg.action_cost), jnp.float32(0.0))
-    return bodies, dig_cost + push_cost
-
-
-def _apply_interact(cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, empty_u8):
-    """Run the chosen interact sub-action with one scatter set per field (legacy where order kept)."""
-    tcx, tcy, tcz = _clip3(cells, tx, ty, tz)
-    bx, by, bz = tx + ax, ty + ay, tz + az
-    bcx, bcy, bcz = _clip3(cells, bx, by, bz)
-    tmat, ttemp, tage, tburn = (
-        cells.material[tcx, tcy, tcz],
-        cells.temp[tcx, tcy, tcz],
-        cells.age[tcx, tcy, tcz],
-        cells.burn[tcx, tcy, tcz],
-    )
-    bmat = cells.material[bcx, bcy, bcz]
-    is_empty = chem.empty[tmat]
-    choice = jnp.asarray(choice)
-    has_any, slot_last = _last_filled(bodies.inv_has[i])
-    has_space, slot_first = _first_empty(bodies.inv_has[i])
-    target_free = ~_occupied_by_other(bodies, tx, ty, tz, i)
-    tcharge = cells.charge[tcx, tcy, tcz]
-    bcharge = cells.charge[bcx, bcy, bcz]
-    eat_active, gain, tox, eat_clear, eat_inv = _interact_eat(
-        alive_i, valid, is_empty, chem, cfg, bodies, i, choice, tmat, target_free, has_any, slot_last
-    )
-    pickup_cond = _interact_pick_up(alive_i, valid, choice, has_space, is_empty, chem, tmat, target_free)
-    place_cond = _interact_place(alive_i, valid, choice, has_any, cfg, is_empty, target_free)
-    digging, broken = _interact_dig(alive_i, valid, choice, is_empty, chem, cfg, tmat, target_free, empty_id)
-    push_cond = _interact_push(
-        alive_i, valid, choice, cells, chem, cfg, bodies, i, bx, by, bz, bmat, is_empty, tmat, target_free
-    )
-    site = tcx, tcy, tcz
-    work = cells.dig_progress[site] + digging.astype(jnp.uint8)
-    dig_cond = digging & (work >= chem.dig_steps[tmat])
-    dig_cost = jnp.where(digging, chem.dig_cost[tmat], 0.0)
-    zeroed = dig_cond | eat_clear | pickup_cond | push_cond
-    work = jnp.where(zeroed | place_cond, jnp.uint8(0), work)
-    cells = cells.replace(dig_progress=cells.dig_progress.at[site].set(work))
-    new_tmat = jnp.where(eat_clear | pickup_cond | push_cond, empty_u8, tmat)
-    new_tmat = jnp.where(place_cond, bodies.inv_mat[i, slot_last], new_tmat)
-    new_tmat = jnp.where(dig_cond, broken.astype(jnp.uint8), new_tmat)
-    new_tage = jnp.where(place_cond, bodies.inv_age[i, slot_last], jnp.where(zeroed, jnp.uint8(0), tage))
-    new_tburn = jnp.where(place_cond, bodies.inv_burn[i, slot_last], jnp.where(zeroed, jnp.uint8(0), tburn))
-    new_ttemp = jnp.where(place_cond, bodies.inv_temp[i, slot_last], ttemp)
-    new_bmat = jnp.where(push_cond, tmat, bmat)
-    new_btemp = jnp.where(push_cond, ttemp, cells.temp[bcx, bcy, bcz])
-    new_tcharge = jnp.where(zeroed | place_cond, jnp.zeros((), dtype=cells.charge.dtype), tcharge)
-    new_bcharge = jnp.where(push_cond, tcharge, bcharge)
-    new_bburn = jnp.where(push_cond, tburn, cells.burn[bcx, bcy, bcz])
-    new_bage = jnp.where(push_cond, tage, cells.age[bcx, bcy, bcz])
-    tvals = (tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge)
-    bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge)
-    cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals)
-    conds = (pickup_cond, place_cond, dig_cost, push_cond, eat_active, eat_inv)
-    bodies, cost = _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last)
-    # Preserve actual success and material at resolution time, before the physics passes.
-    return cells, bodies, cost, (dig_cond, place_cond, tcx, tcy, tcz, tmat, new_tmat)
 
 
 def _step_one(idx, carry, cfg):

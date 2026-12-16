@@ -153,7 +153,7 @@ class _Script:
 @pytest.fixture(scope="module")
 def scripted_flags(chem):
     """Use the real action resolver with deterministic flood and sprout times."""
-    from evolutionary_neural_networks.matter import world
+    from evolutionary_neural_networks.matter.world import step as world_step
 
     grid = Config(6, 6, 6)
     cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=1)
@@ -190,7 +190,7 @@ def scripted_flags(chem):
         return cells.replace(material=jnp.where(tick >= 2, row, cells.material))
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(world, "run_ticks", physics)
+        patch.setattr(world_step, "run_ticks", physics)
         out = make_stage3_rollout(chem, brain, cfg, 5)(states, scripts, berm, terrace)
         return np.asarray(out[2:]).T
 
@@ -244,7 +244,7 @@ def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
     rollout = make_stage3_rollout(chem, brain, cfg, steps=2)
     out = rollout(states, jnp.zeros((1, 1)), berm_mask, terrace)
     # `food` accumulates `metrics["food_eaten"]` = max(energy_after -
-    # energy_before + expected_cost, 0) per step (`matter/world.py`).
+    # energy_before + expected_cost, 0) per step (`matter/world/step.py`).
     # The noop brain eats nothing, so a nonzero value is float32
     # cancellation at energy ~100, not a meal: one fruit nets 60
     # energy, so 1e-3 still fails on any real meal.

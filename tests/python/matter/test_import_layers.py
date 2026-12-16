@@ -1,7 +1,9 @@
 """Import-layer test for the matter package (ADR 0012, section 9).
 
 Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes, 4 step,
-5 bodies/actions/senses, 6 world, 7 render/health/scripted. A module
+5 agents, 6 world, 7 render/health/scripted. A name in the layer
+mapping covers a module file and a package directory, so a module can
+become a package with no edit here. A module
 may import its own layer and earlier layers, never a later layer.
 Passes never import other passes. Layer 1 modules import no project
 module from a later layer and no other project package. Imports
@@ -18,10 +20,14 @@ ROOT = Path(__file__).resolve().parents[3]
 MATTER_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter"
 PACKAGE = "evolutionary_neural_networks.matter"
 LAYER_BY_STEM = {
+    "catalog": 1,
+    "schema": 1,
     "chemistry": 1,
     "cells": 2,
+    "passes": 3,
     "step": 4,
     "flow": 4,
+    "agents": 5,
     "world": 6,
     "render": 7,
     "health": 7,
@@ -33,21 +39,11 @@ LAYER_BY_STEM = {
 def layer_of(path: Path) -> int:
     """Return the ADR layer of a matter module by directory and name."""
     rel = path.relative_to(MATTER_DIR)
-    if rel.parts[0] == "passes":
-        return 3
-    if rel.parts[0] == "catalog":
+    if len(rel.parts) == 1 and path.name == "__init__.py":
         return 1
-    if rel.parts[0] == "schema":
-        return 1
-    if rel.parts[0] == "agents":
-        return 5
-    if rel.parts[0] in ("sandbox", "scripted"):
-        return 7
-    if path.name == "__init__.py":
-        if len(rel.parts) == 1:
-            return 1
-    elif path.stem in LAYER_BY_STEM:
-        return LAYER_BY_STEM[path.stem]
+    top = rel.parts[0] if len(rel.parts) > 1 else path.stem
+    if top in LAYER_BY_STEM:
+        return LAYER_BY_STEM[top]
     raise AssertionError(f"unmapped matter module {rel}, add it to the layer mapping in this test")
 
 
@@ -57,18 +53,7 @@ def layer_of_import(module: str) -> int | None:
         rest = module[len(PACKAGE) :].strip(".")
         if not rest:
             return 1
-        first = rest.split(".")[0]
-        if first == "passes":
-            return 3
-        if first == "catalog":
-            return 1
-        if first == "schema":
-            return 1
-        if first == "agents":
-            return 5
-        if first in ("sandbox", "scripted"):
-            return 7
-        return LAYER_BY_STEM.get(first, 99)
+        return LAYER_BY_STEM.get(rest.split(".")[0], 99)
     if module == "evolutionary_neural_networks.brains" or module.startswith("evolutionary_neural_networks.brains."):
         return 5
     if module.startswith("evolutionary_neural_networks"):
@@ -111,7 +96,7 @@ def test_no_module_imports_a_later_layer() -> None:
     """Every matter module imports only its own layer and earlier layers."""
     modules = sorted(MATTER_DIR.rglob("*.py"))
     names = {path.name for path in modules}
-    assert {"__init__.py", "materials.py", "chemistry.py"} <= names
+    assert {"__init__.py", "materials.py", "compile.py"} <= names
     for path in modules:
         rel = path.relative_to(MATTER_DIR)
         own_layer = layer_of(path)
@@ -132,7 +117,7 @@ def test_layer_one_modules_exist() -> None:
     assert (MATTER_DIR / "schema" / "base.py").is_file()
     assert (MATTER_DIR / "schema" / "materials.py").is_file()
     assert (MATTER_DIR / "schema" / "reactions.py").is_file()
-    assert (MATTER_DIR / "chemistry.py").is_file()
+    assert (MATTER_DIR / "chemistry" / "__init__.py").is_file()
     assert (MATTER_DIR / "catalog").is_dir()
     assert LAYER_BY_STEM["sandbox"] == 7
     assert (MATTER_DIR / "sandbox" / "__init__.py").is_file()
