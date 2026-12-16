@@ -170,6 +170,8 @@ Movement properties:
 - `mass` limits pushes in `actions.py:_apply_interact`.
 
 - `hardness` limits eating and digging in `actions.py:_apply_interact`.
+- `dig_steps` sets the number of successful dig actions needed to break a cell.
+- `dig_energy` sets the total energy cost. Each action costs `dig_energy / dig_steps`.
 
 No physics pass reads `mass` or `hardness` on `main` today.
 Bodies pass through liquid and gas cells only (`bodies.py:is_passable`).
@@ -270,6 +272,8 @@ Life and field properties:
 
 Body properties:
 
+- `edible` lets agents eat the material from the world or inventory. Toxic food can still cause harm.
+- `submerges` marks materials that consume oxygen when they cover the body and its airway.
 - `energy` pays out on eating and `toxicity` costs health (`actions.py:_apply_interact`).
 
 - `damage` sets contact harm; the largest value at the body cell and its face neighbors applies (`bodies.py:apply_body_effects`).
@@ -290,7 +294,7 @@ Unsupported `brick` breaks back to `clay`. Unsupported `glass` breaks back to `s
 
 A `seed` can become a `plant` near `water` between 5 and 40 degrees. A `plant` can release a `seed` into an empty cell across a random face between 10 and 35 degrees. `plant` ages into `fruit`, `fruit` ages into `rot`, and `rot` ages into `soil`.
 
-Agents eat `seed`, `plant`, and `fruit` for catalog energy. Burning interrupts the life cycle at any stage.
+Agents can eat `seed`, `plant`, `fruit` and `rot`. Eating `rot` also costs health. Burning interrupts the life cycle at any stage.
 
 ## How agents sense the world
 

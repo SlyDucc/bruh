@@ -22,7 +22,7 @@ GRIDS = {"stage1": (32, 16, 32), "stage2": (20, 10, 20), "stage4_stepup": (14, 1
 
 
 def _replay_options(stage, saved):
-    """Fill gaps in older summaries from the stage CLI defaults."""
+    """Estimate missing settings for old runs. Stage 1 uses the defaults before ADR 0022."""
     defaults = {
         "pop": 64,
         "gens": {"stage1": 60, "stage2": 150}.get(stage, 200),

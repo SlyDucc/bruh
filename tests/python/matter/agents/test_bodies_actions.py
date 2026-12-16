@@ -220,6 +220,9 @@ def test_oxygen_and_drowning(chem):
     bodies = _bodies([(2, 2, 2), (4, 2, 2)]).replace(oxygen=jnp.ones(2))
     zeros = jnp.zeros(2)
     effects = jax.jit(lambda b, c: apply_body_effects(b, c, chem, cfg, b.energy, b.health, zeros, zeros)[0])
+    top = _cells(chem, {(2, 7, 2): "water"})
+    at_surface = bodies.replace(pos=bodies.pos.at[0, 1].set(7), oxygen=zeros)
+    assert effects(at_surface, top).oxygen[0] == 1 / 8
     for _ in range(31):
         bodies = effects(bodies, deep)
     np.testing.assert_allclose(bodies.oxygen, [1 / 32, 1])

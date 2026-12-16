@@ -255,7 +255,7 @@ Both scripts accept `--out FILE` and `--no-write`.
 Pass `--full-adr` to `experiments/gates/gates.py` for 32 seeds and 10000 ticks.
 
 Gate 3 deletes every edible cell before it measures recovery.
-In the [life catalog](../../src/evolutionary_neural_networks/matter/catalog/life.toml), this deletes every seed, plant, and fruit.
+In the [life catalog](../../src/evolutionary_neural_networks/matter/catalog/life.toml), this deletes all seed, plant, fruit and rot cells.
 Only seeds produce plants. Only plants produce seeds and fruit.
 With this catalog, no food source remains after deletion.
 The gate can fail even when food grows in an intact world.

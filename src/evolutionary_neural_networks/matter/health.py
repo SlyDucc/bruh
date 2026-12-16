@@ -51,8 +51,8 @@ class HealthMasks:
     """Per-material boolean masks derived from catalog fields.
 
     Each field has shape `(N,)` with `N = len(chem.names)`. `empty`
-    copies the catalog flag. `edible` marks materials with positive
-    energy and no toxicity. `evap_liquid` marks a liquid whose heated
+    and `edible` copy the catalog flags. Toxicity affects health
+    when a body eats. `evap_liquid` marks a liquid whose heated
     product is a gas that cools back to that same liquid, and
     `condense_vapor` marks that gas product. `combustible` marks
     materials that can burn, and `burn_product` marks any material a
@@ -75,7 +75,7 @@ class HealthMasks:
 def build_health_masks(chem: Chemistry) -> HealthMasks:
     """Build every health mask from the fields of one compiled catalog."""
     ids = jnp.arange(len(chem.names), dtype=jnp.int32)
-    edible = (chem.energy > 0.0) & (chem.toxicity <= 0.0)
+    edible = chem.edible
     safe_high = jnp.maximum(chem.high_into, 0)
     evap_liquid = (
         (chem.state == LIQUID)
@@ -147,7 +147,7 @@ def delete_edible(cells: Cells, chem: Chemistry, masks: HealthMasks) -> Cells:
         burn=jnp.where(is_edible, jnp.asarray(0, dtype=cells.burn.dtype), cells.burn),
         age=jnp.where(is_edible, jnp.asarray(0, dtype=cells.age.dtype), cells.age),
     )
-    return refresh_flow(cleared, chem, is_edible)
+    return refresh_flow(cleared.clear_changed_sites(cells.material), chem, is_edible)
 
 
 @flax.struct.dataclass

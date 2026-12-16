@@ -21,6 +21,8 @@ MATERIAL_FIELDS: tuple[str, ...] = (
     "mass",
     "viscosity",
     "hardness",
+    "dig_steps",
+    "dig_cost",
     "span",
     "start_temp",
     "conductivity",
@@ -41,7 +43,7 @@ MATERIAL_FIELDS: tuple[str, ...] = (
 
 INTO_FIELDS: tuple[str, ...] = ("break_into", "high_into", "low_into", "burn_into", "charged_into", "age_into")
 
-BOOL_FIELDS: tuple[str, ...] = ("conducts", "carryable", "empty")
+BOOL_FIELDS: tuple[str, ...] = ("conducts", "carryable", "empty", "edible", "submerges")
 
 
 def _float(value: Any) -> str:
@@ -84,6 +86,7 @@ def _materials_table(chem: Chemistry) -> list[str]:
     header = (
         ("id", "name", "state", "color")
         + ("density", "mass", "viscosity", "hardness", "span", "break_into", "unsupported")
+        + ("dig_steps", "dig_energy", "dig_cost", "edible", "submerges")
         + ("start_temp", "conductivity", "heat_capacity", "transparency", "diffusivity")
         + ("temp_high", "high_into", "temp_low", "low_into")
         + ("flammability", "burn_ticks", "burn_into", "burn_heat")
@@ -94,11 +97,12 @@ def _materials_table(chem: Chemistry) -> list[str]:
     states = chem.state.tolist()
     spread = chem.spread_chance.tolist()
     unsupported = chem.unsupported.tolist()
-    int_fields = ("span", "burn_ticks", "max_age")
+    int_fields = ("dig_steps", "span", "burn_ticks", "max_age")
     rows: list[tuple[str, ...]] = []
     for i, name in enumerate(chem.names):
         cells: dict[str, str] = {
             "id": str(i),
+            "dig_energy": _float(data["dig_steps"][i] * data["dig_cost"][i]),
             "name": name,
             "state": f"{STATE_BY_CODE[int(states[i])]} ({int(states[i])})",
             "color": ", ".join(str(int(part)) for part in colors[i]),

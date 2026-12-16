@@ -191,7 +191,9 @@ def _breathe(bodies, cells, chem, cfg):
     x, y, z = bodies.pos.T
     shape = cells.material.shape
     water = chem.submerges
-    submerged = water[cells.material[x, y, z]] & water[cells.material[x, jnp.minimum(y + 1, shape[1] - 1), z]]
+    airway = y + 1
+    covered = (airway < shape[1]) & water[cells.material[x, jnp.minimum(airway, shape[1] - 1), z]]
+    submerged = water[cells.material[x, y, z]] & covered
     oxygen = bodies.oxygen_fraction()
     change = jnp.where(submerged, -cfg.oxygen_use, cfg.oxygen_recovery)
     oxygen = jnp.where(bodies.alive, jnp.clip(oxygen + change, 0.0, 1.0), oxygen)

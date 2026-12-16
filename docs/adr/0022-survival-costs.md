@@ -8,14 +8,14 @@ tags:
   - matter
 generated:
   by: human+agent
-  at: "2026-12-16T00:00:00Z"
-stale_after: "2027-06-16"
+  at: "2026-12-15T00:00:00Z"
+stale_after: "2027-06-15"
 ---
 
 # ADR 0022: Survival costs in the material world
 
 - **Status:** Proposed
-- **Date:** 2026-12-16
+- **Date:** 2026-12-15
 - **Changes:** [ADR 0012](0012-material-world.md) and the Stage 1 settings in [ADR 0013](0013-matter-evolution-curriculum.md).
 
 ## Context
@@ -34,6 +34,7 @@ Use the same survival costs in training and playback.
 For new Stage 1 runs, keep 64 agents and the 32 by 16 by 32 grid.
 Use four agents per world and 4,000 steps per episode.
 Keep explicit settings, short smoke tests and the recorded dimensions of earlier runs.
+For missing Stage 1 settings in old replays, use eight agents per world and 400 steps.
 
 ### Excavation
 
