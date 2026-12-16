@@ -21,7 +21,6 @@ body.dock-layout #view3d { max-height: none; aspect-ratio: auto; }
   max-height: calc(100vh - var(--space-4) * 2); max-height: calc(100dvh - var(--space-4) * 2);
 }
 
-
 .sb-card {
   background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--radius-panel); padding: var(--space-2) var(--space-3);

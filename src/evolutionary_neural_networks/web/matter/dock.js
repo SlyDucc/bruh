@@ -21,6 +21,6 @@ export function createDock(names) {
     buttons.set(name, button);
     nav.append(button);
   }
-  open(decodeURIComponent(location.hash.slice(1)));
+  open(location.hash.slice(1));
   return { open, page: name => pages.get(name) };
 }

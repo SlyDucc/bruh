@@ -8,8 +8,17 @@ from pathlib import Path
 MAX_BYTES = 4 << 20
 
 
-def _numbers(row):
-    """Keep the finite numbers: the page parses strict JSON, which has no NaN."""
+def _numbers(line):
+    """Parse one history line and keep its finite numbers: the page parses strict JSON, which has no NaN.
+
+    A line that is not a JSON object gives no row, so one damaged line does not stop the charts.
+    """
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(row, dict):
+        return None
     return {k: v for k, v in row.items() if type(v) in (int, float) and math.isfinite(v)}
 
 
@@ -29,5 +38,5 @@ def read_rows(directory, offset=0):
         data = stream.read(MAX_BYTES)
     # A writer can be in the middle of the last line, so stop at the last newline.
     end = data.rfind(b"\n") + 1
-    rows = [_numbers(json.loads(line)) for line in data[:end].splitlines() if line.strip()]
-    return {"rows": rows, "start": start, "next": start + end}
+    rows = [_numbers(line) for line in data[:end].splitlines()]
+    return {"rows": [row for row in rows if row is not None], "start": start, "next": start + end}
