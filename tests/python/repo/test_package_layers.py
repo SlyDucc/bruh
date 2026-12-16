@@ -73,6 +73,9 @@ VIEWER_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.viewer.sandbox.settings": 1,
     f"{ROOT_PKG}.viewer.sandbox.owner": 4,
     f"{ROOT_PKG}.viewer.sandbox.sim": 4,
+    f"{ROOT_PKG}.viewer.runs": 1,
+    f"{ROOT_PKG}.viewer.replay": 4,
+    f"{ROOT_PKG}.viewer.training": 4,
     f"{ROOT_PKG}.viewer.matter": 5,
 }
 

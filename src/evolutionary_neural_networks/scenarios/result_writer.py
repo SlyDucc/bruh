@@ -1,7 +1,9 @@
 """Persist one stage run and record its original command and environment."""
 
 import json
+import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from evolutionary_neural_networks.brains.genome_io import save_genome
 from evolutionary_neural_networks.brains.io import BrainConfig
@@ -40,7 +42,13 @@ class FileResultWriter:
 
     def save_checkpoint(self, genome: dict, config: BrainConfig, metadata: dict) -> None:
         if self.directory is not None:
-            save_genome(self.directory / "best_genome.npz", genome, config, metadata)
+            if hasattr(self.args, "grid"):
+                arguments = complete_run_manifest(self.environment, self.args, config)["config"]["arguments"]
+                metadata = {**metadata, "stage": Path(sys.argv[0]).stem, "arguments": arguments}
+            # A reader or stop request can arrive while NumPy writes the new archive.
+            with TemporaryDirectory(dir=self.directory) as tmp:
+                path = save_genome(Path(tmp) / "checkpoint.npz", genome, config, metadata)
+                path.replace(self.directory / "best_genome.npz")
 
     def write_summary(self, summary: dict, config: BrainConfig) -> None:
         if self.directory is not None:

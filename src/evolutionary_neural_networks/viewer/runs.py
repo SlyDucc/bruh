@@ -1,0 +1,190 @@
+"""Discover evolution checkpoints and manage local stage subprocesses for the viewer."""
+
+import json
+import math
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from zipfile import BadZipFile
+
+import numpy as np
+
+STAGES = ("stage1", "stage2", "stage3", "stage4", "stage4_stepup", "comm")
+SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
+
+
+def integer(value, name, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{name} must be an integer from {low} to {high}")
+    return value
+
+
+def _stage(summary, metadata):
+    if "mode" in summary:
+        return "comm"
+    if "ledge_height" in summary:
+        return "stage4_stepup"
+    return next((s for s in STAGES if f"{s}_pass" in summary), metadata.get("stage"))
+
+
+def _latest(history):
+    if not history.is_file():
+        return {}
+    with history.open("rb") as stream:
+        stream.seek(max(0, history.stat().st_size - 16384))
+        for line in reversed(stream.readlines()):
+            if line.endswith(b"\n"):
+                return json.loads(line)
+    return {}
+
+
+def _describe(directory):
+    summary = directory / "summary.json"
+    checkpoint = directory / "best_genome.npz"
+    history = directory / "history.jsonl"
+    if any(p.is_symlink() for p in (checkpoint, summary, history)):
+        return None
+    data = json.loads(summary.read_text()) if summary.is_file() else {}
+    meta = {}
+    if checkpoint.is_file():
+        with np.load(checkpoint, allow_pickle=False) as saved:
+            meta = json.loads(str(saved["meta_json"]))["metadata"]
+    stage = _stage(data, meta)
+    if stage not in STAGES:
+        return None
+    args = data.get("manifest", {}).get("config", {}).get("arguments") or meta.get("arguments")
+    row = _latest(history)
+    fitness = row.get("fitness_best")
+    options = args or data
+    return {
+        "id": str(directory),
+        "updated": max(p.stat().st_mtime for p in (summary, history, checkpoint) if p.is_file()),
+        "stage": stage,
+        "state": "finished" if data else "in progress or interrupted",
+        "checkpoint": meta.get("gen"),
+        "legacy": not args,
+        "options": options,
+        "generation": row.get("gen"),
+        "gens": options.get("gens"),
+        "seeds": options.get("seeds", 4),
+        "fitness": fitness if fitness is not None and math.isfinite(fitness) else None,
+        "seed": options.get("seed", 0),
+        "fluid": options.get("fluid_flow", False),
+    }
+
+
+def discover(roots):
+    results = {}
+    for root in roots:
+        if root.is_symlink():
+            continue
+        for folder, _dirs, files in os.walk(root):
+            if not {"best_genome.npz", "summary.json"}.intersection(files):
+                continue
+            try:
+                item = _describe(Path(folder))
+                if item:
+                    results[item["id"]] = item
+            except (ValueError, KeyError, OSError, TypeError, BadZipFile, EOFError, AttributeError):
+                continue  # A concurrent writer can still be filling the archive.
+    return dict(sorted(results.items(), key=lambda pair: pair[1]["updated"], reverse=True))
+
+
+def _command(cmd):
+    stage = cmd.get("stage")
+    if stage not in STAGES:
+        raise ValueError("Choose an evolution stage")
+    device = cmd.get("device", "cpu")
+    if device not in ("cpu", "cuda"):
+        raise ValueError("Choose CPU or CUDA")
+    seed = integer(cmd.get("seed"), "seed", 0, 2**32 - 1)
+    gens = integer(cmd.get("gens"), "generations", 1, 2**31 - 1)
+    script = SCRIPTS / f"{stage}.py"
+    if not script.is_file():
+        raise ValueError("Training requires a source checkout with experiments/evolve")
+    argv = [sys.executable, "-u", str(script), "--seed", str(seed), "--gens", str(gens)]
+    if cmd.get("fluid") is True:
+        argv.append("--fluid-flow")
+    if stage == "comm" and cmd.get("coev") is True:
+        argv.extend(["--mode", "coev"])
+    if cmd.get("smoke") is True:
+        argv.append("--smoke")
+    return argv, device
+
+
+class Runs:
+    """Own only children launched in this viewer session."""
+
+    def __init__(self, root=Path("runs"), archive=Path("experiments/results")):
+        self.roots = (root, archive)
+        self.lock = threading.Lock()
+        self.jobs = {}
+
+    def _poll(self):
+        for proc, item in self.jobs.values():
+            code = proc.poll()
+            if code is not None:
+                if item["state"] == "stopping":
+                    item["state"] = "stopped"
+                elif item["state"] == "running":
+                    item["state"] = "failed" if code else "finished"
+
+    def _job(self, name):
+        # Each job owns one fresh folder, so match on it: the stage script picks the output name inside it.
+        folder = Path(name).parent if isinstance(name, str) else None
+        return next((k for k in self.jobs if Path(k).parent == folder), None)
+
+    def catalog(self):
+        results = discover(self.roots)
+        with self.lock:
+            self._poll()
+            for name, (_, item) in self.jobs.items():
+                found = next((k for k in results if self._job(k) == name), None)
+                record = results[found] if found else results.setdefault(name, item.copy())
+                record["state"] = item["state"]
+                if item["state"] == "failed":
+                    record["log"] = str(Path(name).parent / "train.log")
+        return results
+
+    def launch(self, cmd):
+        argv, device = _command(cmd)
+        source = cmd.get("from_run")
+        if source is not None:
+            item = self.catalog().get(source) if isinstance(source, str) else None
+            if not item or item.get("checkpoint") is None or cmd["stage"] == "stage1":
+                raise ValueError("Choose a saved checkpoint and a task that accepts an initial genome")
+            argv.extend(["--init-genome", str(Path(source) / "best_genome.npz")])
+        with self.lock:
+            self._poll()
+            if any(proc.returncode is None for proc, _ in self.jobs.values()):
+                raise ValueError("A viewer training run is already active")
+            stage = cmd["stage"]
+            root = self.roots[0]
+            if root.is_symlink():
+                raise ValueError("Choose a local runs directory")
+            root.mkdir(exist_ok=True, parents=True)
+            folder = Path(tempfile.mkdtemp(prefix=f"{stage}-s{cmd['seed']}-", dir=root))
+            output = folder / "train"
+            smoke = "--smoke" in argv
+            # Placeholder name until the first checkpoint; `catalog` then uses the folder that `discover` finds.
+            name = str(folder / "train-smoke" if smoke and stage in ("comm", "stage4_stepup") else output)
+            env = dict(os.environ, JAX_PLATFORMS=device, XLA_PYTHON_CLIENT_PREALLOCATE="false")
+            with (folder / "train.log").open("xb") as log:
+                proc = subprocess.Popen(
+                    argv + ["--out-dir", str(output)], stdout=log, stderr=subprocess.STDOUT, env=env
+                )
+            item = dict(id=name, stage=stage, state="running", seed=cmd["seed"], gens=2 if smoke else cmd["gens"])
+            self.jobs[name] = proc, item
+            return item.copy()
+
+    def cancel(self, name):
+        with self.lock:
+            job = self.jobs.get(self._job(name))
+            if not job or job[0].poll() is not None:
+                raise ValueError("No active viewer job with that name")
+            job[0].terminate()
+            job[1]["state"] = "stopping"
+            return job[1].copy()

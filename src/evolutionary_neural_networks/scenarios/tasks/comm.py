@@ -281,8 +281,8 @@ def _finalize_metrics(final, total):
     return tf.sum(), final[13], final[14] / jnp.float32(total), tc[-1], tch[-1], tc, tf, seq, final[2]
 
 
-def _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
-    """Run all trials for one world under `ctx` and return final metrics."""
+def prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
+    """Share the initial carry and trial transition between evaluation and playback."""
     if int(state.bodies.pos.shape[0]) != 2:
         raise ValueError("comm rollout needs exactly 2 agents (scout, listener)")
     spawn_pos, init_facing = state.bodies.pos, state.bodies.facing
@@ -319,8 +319,28 @@ def _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
             carry, offset, ctx, genome_s, genome_l, rng_key, west, east, elig, any3, template, spawn_pos, init_facing
         )
 
+    return init, scan_body, total
+
+
+def _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx):
+    init, scan_body, total = prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ctx)
     final, _ = jax.lax.scan(scan_body, init, jnp.arange(total, dtype=jnp.int32), unroll=1)
     return _finalize_metrics(final, total)
+
+
+def trial_context(chem: Chemistry, brain_scout, brain_listener, cfg: WorldConfig, steps_per_trial: int, trials: int):
+    """Build the rollout context that `prepare_trial_scan` needs, for evaluation and viewer playback."""
+    return _CommCtx(
+        chem=chem,
+        brain_scout=brain_scout,
+        brain_listener=brain_listener,
+        cfg=cfg,
+        steps_per_trial=int(steps_per_trial),
+        trials=int(trials),
+        n_sig=max(1, int(getattr(cfg.body, "signal_channels", 0) or 0)),
+        fruit_id=material_id(chem, "fruit"),
+        air_id=material_id(chem, "air"),
+    )
 
 
 def make_comm_rollout(
@@ -344,20 +364,8 @@ def make_comm_rollout(
         raise ValueError("steps_per_trial and trials must be 1 or more")
     if trials > 1 and rng_keys is None:
         raise ValueError("rng_keys is required when trials > 1")
-    fruit_id, air_id = material_id(chem, "fruit"), material_id(chem, "air")
-    n_sig = max(1, int(getattr(cfg.body, "signal_channels", 0) or 0))
     rng_arr = None if rng_keys is None else jnp.asarray(rng_keys)
-    ctx = _CommCtx(
-        chem=chem,
-        brain_scout=brain_scout,
-        brain_listener=brain_listener,
-        cfg=cfg,
-        steps_per_trial=steps_per_trial,
-        trials=trials,
-        n_sig=n_sig,
-        fruit_id=fruit_id,
-        air_id=air_id,
-    )
+    ctx = trial_context(chem, brain_scout, brain_listener, cfg, steps_per_trial, trials)
 
     def one_world(state, genome_s, genome_l, west, east, food0, rng_key):
         return _one_world(state, genome_s, genome_l, west, east, food0, rng_key, ctx)

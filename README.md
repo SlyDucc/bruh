@@ -43,6 +43,17 @@ See [Getting started](docs/tutorials/getting-started.md) for a guided first run.
 
 ## Run matter evolution
 
+To train and view agents in the 3D viewer, start the local server from the repository root.
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.viewer.matter --training --port 8092
+```
+
+Open `http://127.0.0.1:8092` and choose **Experiments** > **New training run**.
+Choose **Tiny test** for a two-generation run.
+To view a saved checkpoint, choose a run, generation, and world. Click **Load training world**, then **Resume**.
+See [Training controls](docs/reference/http-apis.md#training-controls) for details about playback.
+
 Run a short CPU smoke check of stage 1 evolution:
 
 ```bash

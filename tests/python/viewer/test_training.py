@@ -1,0 +1,165 @@
+"""Check local training ownership, checkpoint discovery and world selection."""
+
+import json
+from argparse import Namespace
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+
+from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios import result_writer
+from evolutionary_neural_networks.viewer import matter, runs, training
+from evolutionary_neural_networks.viewer.replay import Replay
+from evolutionary_neural_networks.viewer.training import TrainingViewer
+
+
+def test_training_requires_local_viewer():
+    assert matter.parse_args(["--training"]).start_paused
+    for args in (["--sandbox"], ["--host", "0.0.0.0"]):
+        with pytest.raises(SystemExit):
+            matter.parse_args(["--training", *args])
+
+
+@pytest.mark.parametrize("stage", runs.STAGES)
+def test_job_ownership_and_cli(monkeypatch, tmp_path, stage):
+    process = Mock(returncode=None)
+    process.poll.return_value = None
+    launch = Mock(return_value=process)
+    monkeypatch.setattr(runs.subprocess, "Popen", launch)
+    manager = runs.Runs(tmp_path, tmp_path / "missing")
+    cmd = dict(stage=stage, seed=12, gens=20, fluid=True, smoke=True)
+    job = manager.launch(cmd)
+    assert job["state"] == "running"
+    argv = launch.call_args.args[0]
+    assert Path(argv[2]).name == f"{stage}.py"
+    assert "--fluid-flow" in argv and "--smoke" in argv
+    assert launch.call_args.kwargs["env"]["JAX_PLATFORMS"] == "cpu"
+    with pytest.raises(ValueError):
+        manager.launch(cmd)
+    with pytest.raises(ValueError):
+        manager.cancel("../some-other-job")
+    process.terminate.assert_not_called()
+    manager.cancel(job["id"])
+    process.terminate.assert_called_once()
+    process.poll.return_value = -15
+    assert manager.catalog()[job["id"]]["state"] == "stopped"
+
+
+def test_reject_user_paths_and_invalid_commands(tmp_path):
+    viewer = TrainingViewer(None)
+    viewer.runs = runs.Runs(tmp_path, tmp_path / "missing")
+    with pytest.raises(ValueError):
+        viewer.control({"action": "replay", "id": "../file"})
+    for invalid in ({"stage": "../file"}, {"device": "other"}, {"seed": True}, {"gens": -1}, {"from_run": "../file"}):
+        with pytest.raises(ValueError):
+            viewer.control(dict(action="train", stage="stage2", seed=1, gens=10) | invalid)
+    assert not list(tmp_path.iterdir())
+
+
+def test_live_checkpoint_and_partial_history(tmp_path, monkeypatch):
+    monkeypatch.setattr(result_writer, "capture_run_environment", lambda _: {})
+    monkeypatch.setattr(result_writer.sys, "argv", ["experiments/evolve/stage2.py"])
+    args = Namespace(out_dir=tmp_path, no_write=False, grid=[8, 8, 8], seed=4, gens=10, seeds=2, fluid_flow=True)
+    writer = result_writer.FileResultWriter(args)
+    writer.reserve()
+    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(), {"gen": 0})
+    writer.append_row({"gen": 1, "fitness_best": 2.5})
+    with writer.history.open("a") as stream:
+        stream.write('{"gen":2')
+    item = runs.discover([tmp_path])[str(tmp_path)]
+    assert item["stage"] == "stage2" and item["fluid"]
+    assert item["checkpoint"] == 0 and item["generation"] == 1 and item["fitness"] == 2.5
+    assert item["options"]["grid"] == args.grid
+    monkeypatch.setattr(result_writer, "save_genome", Mock(side_effect=InterruptedError))
+    with pytest.raises(InterruptedError):
+        writer.save_checkpoint({}, matter_brain_config(), {"gen": 2})
+    assert runs.discover([tmp_path])[str(tmp_path)] == item
+
+
+def test_archive_layout_and_bounds():
+    root = Path(__file__).resolve().parents[3] / "experiments/results"
+    catalog = runs.discover([root])
+    assert {run["stage"] for run in catalog.values()} == set(runs.STAGES)
+    item = catalog[str(root / "stage1-face-51acaae")]
+    for gen, index in ((-1, 0), (0, 4), (60, 0)):
+        with pytest.raises(ValueError):
+            Replay(item, gen, index)
+    sim = Replay(item, 3, 2)
+    sim.reset_state()
+    assert sim.status()["seed"] == 14
+    assert sim.info()["num_agents"] == 8
+    assert sim._world_cfg.fluid_flow
+    assert json.loads(sim.state()[1])["step"] == 0
+    sim.step_once()
+    assert json.loads(sim.state()[1])["step"] == 1
+    sim.limit = 2
+    for _ in range(3):
+        sim.step_once()
+    assert json.loads(sim.state()[1])["step"] == 2 and sim.status()["paused"]
+
+
+def test_info_during_replay_load(monkeypatch):
+    old, new = Mock(details=None), Mock(details={"id": "run"})
+    old.info.return_value = {"seed": 1}
+    new.info.return_value = {"seed": 2}
+    viewer = TrainingViewer(old)
+    monkeypatch.setattr(viewer.runs, "catalog", lambda: {"run": {"checkpoint": 0}})
+    cmd = {"action": "replay", "id": "run"}
+
+    def build(item, generation, index):
+        assert pool.submit(viewer.info).result(timeout=2) == {
+            "seed": 1,
+            "revision": 0,
+            "training": True,
+            "replay": None,
+        }
+        with pytest.raises(ValueError, match="Another world is loading"):
+            viewer.control(cmd)
+        return new
+
+    monkeypatch.setattr(training, "Replay", build)
+    with ThreadPoolExecutor() as pool:
+        viewer.control(cmd)
+    assert viewer.info() == {"seed": 2, "revision": 1, "training": True, "replay": new.details}
+
+
+def test_legacy_replay_defaults():
+    root = Path(__file__).resolve().parents[3] / "experiments/results"
+    catalog = runs.discover([root])
+    item = catalog[str(root / "comm-c1a-listener")]
+    sim = Replay(dict(item, options={}, generation=None), 0, 0)
+    assert sim.limit == 360
+    item = catalog[str(root / "stage1-face-51acaae")]
+    sim = Replay(dict(item, options={}, generation=None), 0, 0)
+    assert sim.limit == 400 and sim.info()["num_agents"] == 8
+
+
+def test_comm_replay_runs_the_trial_transition():
+    root = Path(__file__).resolve().parents[3] / "experiments/results"
+    item = runs.discover([root])[str(root / "comm-c1a-listener")]
+    sim = Replay(item, item["checkpoint"], 1)
+    sim.reset_state()
+    sim.step_once()
+    assert sim._trial is not None and json.loads(sim.state()[1])["step"] == 1
+
+
+def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
+    process = Mock(returncode=None)
+    process.poll.return_value = None
+    monkeypatch.setattr(runs.subprocess, "Popen", Mock(return_value=process))
+    monkeypatch.setattr(result_writer, "capture_run_environment", lambda _: {})
+    monkeypatch.setattr(result_writer.sys, "argv", ["experiments/evolve/stage2.py"])
+    manager = runs.Runs(tmp_path, tmp_path / "missing")
+    job = manager.launch(dict(stage="stage2", seed=1, gens=4))
+    folder = Path(job["id"]).parent / "renamed"
+    args = Namespace(out_dir=folder, no_write=False, grid=[8, 8, 8], seed=1, gens=4, seeds=2, fluid_flow=False)
+    writer = result_writer.FileResultWriter(args)
+    writer.reserve()
+    writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(), {"gen": 0})
+    catalog = manager.catalog()
+    assert list(catalog) == [str(folder)] and catalog[str(folder)]["state"] == "running"
+    assert manager.cancel(str(folder))["state"] == "stopping"
+    process.terminate.assert_called_once()
