@@ -2,10 +2,11 @@
 
 Each part runs as one jitted call over the batch of worlds, after a
 warmup call, and the script prints the median of `--reps` calls. The
-parts are the eight physics passes, senses, brains, and action
-resolution with body effects. The move pass needs `--move`, because
-one move call on a CPU takes seconds at 32 x 16 x 32 and hides the
-other parts.
+parts are the eight physics passes, senses, brains, action
+resolution, and burial with body effects. `passes_one_step` adds the
+timed passes, each multiplied by its runs in one step under the
+default rates. The move pass needs `--move`, because one move call
+on a CPU takes seconds at 32 x 16 x 32 and hides the other parts.
 """
 
 import argparse
@@ -23,11 +24,11 @@ from evolutionary_neural_networks.matter.agents.actions import apply_actions, n_
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.foraging_eval import spawn_pos
+from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
-from evolutionary_neural_networks.viewer.matter_sim import make_random_genomes
 
 
 def parse_args(argv=None):
@@ -63,13 +64,13 @@ def _setup(args):
         spawns = spawn_pos(cells, chem, args.agents)
         states.append(init_world(config, chem, brain, jax.random.PRNGKey(world), spawn_pos=spawns, cells=cells))
     states = jax.tree.map(lambda *leaves: jnp.stack(leaves), *states)
-    genomes = make_random_genomes(brain, args.worlds * args.agents, 0)
+    genomes = random_population(brain, args.worlds * args.agents, 0)
     genomes = jax.tree.map(lambda x: x.reshape(args.worlds, args.agents, *x.shape[1:]), genomes)
     return chem, brain, config, states, genomes
 
 
 def _agent_parts(chem, brain, config, states, genomes):
-    """Return `(name, jitted function, arguments)` for senses, brains, and actions."""
+    """Return `(name, jitted function, arguments)` for senses, brains, actions, and body effects."""
     count = int(config.max_agents)
     sense = jax.jit(jax.vmap(lambda s: sense_all(s.cells, s.bodies, chem, config.body)))
     spatial, scalar, aim = sense(states)
@@ -81,15 +82,18 @@ def _agent_parts(chem, brain, config, states, genomes):
 
     def act(state):
         logits = jax.random.normal(state.key, (count, n_actions_for(config.body)))
-        cells, bodies, cost = apply_actions(state.cells, state.bodies, logits, chem, config.body, state.key)
-        bodies, crush = resolve_burial(bodies, cells, chem, config.body)
-        before = state.bodies
-        return cells, apply_body_effects(bodies, cells, chem, config.body, before.energy, before.health, cost, crush)
+        return apply_actions(state.cells, state.bodies, logits, chem, config.body, state.key)
+
+    def settle(state):
+        bodies, crush = resolve_burial(state.bodies, state.cells, chem, config.body)
+        cost = jnp.zeros((count,), jnp.float32)
+        return apply_body_effects(bodies, state.cells, chem, config.body, bodies.energy, bodies.health, cost, crush)
 
     return (
         ("sense", sense, (states,)),
         ("brain", jax.jit(jax.vmap(think)), (states, genomes, spatial, scalar, aim)),
-        ("actions_and_body", jax.jit(jax.vmap(act)), (states,)),
+        ("apply_actions", jax.jit(jax.vmap(act)), (states,)),
+        ("burial_and_body_effects", jax.jit(jax.vmap(settle)), (states,)),
     )
 
 
@@ -106,9 +110,12 @@ def main(argv=None) -> dict:
         "reps": args.reps,
         "unit": "median ms for one call over all worlds",
     }
-    for pass_fn in DEFAULT_PASSES if args.move else DEFAULT_PASSES[1:]:
+    one_step = 0.0
+    for pass_fn, rate in list(zip(DEFAULT_PASSES, DEFAULT_PASS_RATES, strict=True))[0 if args.move else 1 :]:
         run = jax.jit(jax.vmap(lambda cells, fn=pass_fn: fn(cells, chem, key, jnp.int32(1))))
         report[pass_fn.__name__] = _median_ms(run, (states.cells,), args.reps)
+        one_step += report[pass_fn.__name__] * config.physics_ticks / rate
+    report["passes_one_step"] = round(one_step, 3)
     for name, fn, fn_args in _agent_parts(chem, brain, config, states, genomes):
         report[name] = _median_ms(fn, fn_args, args.reps)
     print(json.dumps(report))

@@ -1,7 +1,9 @@
 """Estimate how many parallel rounds exact action resolution needs, for the proposed ADR 0025.
 
 Two bodies conflict when their action footprints can overlap, here a
-Chebyshev floor distance of at most `--reach`. A body can resolve in
+Chebyshev floor distance of at most `--reach`. The default of 7 comes
+from a move, an aim, and a push of one cell each for both bodies, plus
+one cell for the sound bins of two cells. A body can resolve in
 round `r` when every conflicting body earlier in the drawn order
 resolved before round `r`. The round count is the longest such chain.
 The sequential loop in `matter/agents/actions.py` runs one iteration
@@ -39,7 +41,7 @@ def clustered(rng: np.random.Generator, side: int, count: int, group: int = 8) -
 def main(argv=None) -> list[dict]:
     """Print the mean and maximum round count for each floor size and layout."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reach", type=int, default=4, help="largest floor distance at which two bodies conflict")
+    parser.add_argument("--reach", type=int, default=7, help="largest floor distance at which two bodies conflict")
     parser.add_argument("--trials", type=int, default=20)
     args = parser.parse_args(argv)
     rng = np.random.default_rng(0)

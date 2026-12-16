@@ -53,6 +53,7 @@ These numbers come from files in `experiments/results/`. Each run used 64 worlds
 The cell count grows by 3.4 times and the generation time grows by 3.9 times.
 Work that scales with the cell count therefore dominates a generation on the GPU.
 Sparse movement from [ADR 0019](../adr/0019-physics-work-scheduling.md) saves 13% at the larger size and nothing at the default size.
+Movement is the only pass that ADR 0019 work covers today, so about 21% of a generation is the most it can save now.
 
 ### New CPU measurements
 
@@ -60,29 +61,38 @@ The script [`world_size_components.py`](../../experiments/gates/world_size_compo
 The [results](../../experiments/results/world_size_components_cpu.json) come from a 4-core CPU with no GPU.
 Use them for the scaling of each part, not for absolute speed.
 Each value is the median time in milliseconds for one call over all worlds.
+The code under test is `main` before [pull request 246](https://github.com/SlyDucc/bruh/pull/246).
 
-| Worlds, grid, bodies for each world | Seven passes, weighted for one step | Senses | Brains | Actions and body effects |
-| :--- | ---: | ---: | ---: | ---: |
-| 4 worlds, 32 by 16 by 32, 16 bodies | 20 | 2.8 | 2.1 | 0.9 |
-| 4 worlds, 64 by 16 by 64, 16 bodies | 45 | 3.9 | 2.3 | 3.1 |
-| 4 worlds, 128 by 16 by 128, 16 bodies | 225 | 3.2 | 2.0 | 14.8 |
-| 4 worlds, 64 by 16 by 64, 64 bodies | 48 | 7.6 | 7.0 | 11.9 |
-| 1 world, 128 by 16 by 128, 256 bodies | 54 | 10.7 | 8.4 | 44.1 |
+| Worlds, grid, bodies for each world | Seven passes, one step | Senses | Brains | `apply_actions` | Burial and body effects |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| 4 worlds, 32 by 16 by 32, 16 bodies | 16 | 2.8 | 2.0 | 0.7 | 0.3 |
+| 4 worlds, 64 by 16 by 64, 16 bodies | 54 | 3.4 | 2.8 | 2.7 | 0.3 |
+| 4 worlds, 128 by 16 by 128, 16 bodies | 202 | 2.4 | 2.0 | 14.0 | 0.3 |
+| 4 worlds, 64 by 16 by 64, 64 bodies | 49 | 12.3 | 9.7 | 9.0 | 0.3 |
+| 1 world, 128 by 16 by 128, 256 bodies | 64 | 10.7 | 7.2 | 36.1 | 0.3 |
 
-The pass column adds the seven passes other than movement, each multiplied by its runs in one step of four ticks under the default rates.
+The pass column is the `passes_one_step` value of the script.
+It adds the seven passes other than movement, each multiplied by its runs in one step of four ticks under the default rates.
 
 The measurements show four facts.
 
-- Physics follows the cell count. The pass time grows 11 times when the cell count grows 16 times, and it is the largest part at each size.
-- Senses and brains do not follow the cell count. They follow the body count only.
-- Action resolution has a part that follows the cell count. With 16 bodies, its time grows 16 times from the smallest grid to the largest grid.
-  The cause is a guess: `apply_actions` compares the full material grid after the body loop, and the loop carries the full cell state.
+- Physics follows the cell count. The pass time grows 12 times when the cell count grows 16 times, and it is the largest part at each size.
+- Senses, brains, burial, and body effects do not follow the cell count. Senses and brains follow the body count.
+- `apply_actions` follows the body count multiplied by the cell count.
+  With 16 bodies, its time grows 21 times from the smallest grid to the largest grid.
 - The last two rows hold the same 262,144 cells and the same 256 bodies.
   Physics, senses, and brains cost about the same in both layouts.
-  Action resolution costs 3.7 times as much in the single world.
-  `apply_actions` runs one loop iteration for each body in a world.
+  `apply_actions` costs 4 times as much in the single world.
 
-On this CPU, one movement call over 4 worlds of 32 by 16 by 32 takes 3.6 seconds, and each other pass takes about 1 to 2 ms.
+The cause of the `apply_actions` cost is a full copy of five cell fields for each body in the loop.
+`_interact_scatter` wrote the target cell and the cell beyond it with two chained scatters for each of `material`, `temp`, `burn`, `age`, and `charge`.
+The compiler cannot do that in place inside the loop, so each body copies each grid.
+Pull request 246 replaces the two scatters with one and gives the same output.
+On the same CPU it brings one call for 4 worlds of 128 by 16 by 128 from 22.6 ms to 3.0 ms.
+After that change, the loop still runs one iteration for each body, which matters more on a GPU than on a CPU.
+
+One [movement call](../../experiments/results/world_size_move_cpu.json) over 4 worlds of 32 by 16 by 32 takes 4.7 seconds on this CPU.
+Each other pass takes about 1 to 2 ms.
 The committed GPU time for 64 worlds is 0.31 ms, so this cost is a CPU compile artifact and not a property of the pass.
 It slows CPU tests of larger grids, and it needs its own issue.
 
@@ -92,16 +102,24 @@ It slows CPU tests of larger grids, and it needs its own issue.
 A later body then sees the work of an earlier body on a shared site.
 Two bodies that are far apart cannot affect each other, so they can resolve at the same time with the same result.
 The script [`action_round_depth.py`](../../experiments/gates/action_round_depth.py) counts the rounds this needs.
-It treats two bodies as a conflict when their floor distance is at most 4 cells. The exact reach in the code needs a check.
+
+It treats two bodies as a conflict when their floor distance is at most 7 cells.
+A body can move one cell, aim one cell from there, and push matter one cell more, so it reads and writes up to 3 cells from its start.
+Two such footprints meet at a distance of 6.
+Sound adds one more cell: sound bins are 2 cells wide, and the low-precision sums in one bin depend on the order of the adds.
 
 | Floor, bodies | Sequential iterations | Rounds, uniform layout (mean, max) | Rounds, groups of 8 at one site (mean, max) |
 | :--- | ---: | ---: | ---: |
-| 30 by 30, 16 | 16 | 3.4, 4 | 8.4, 15 |
-| 62 by 62, 64 | 64 | 4.6, 6 | 11.4, 15 |
-| 126 by 126, 256 | 256 | 5.4, 7 | 14.9, 22 |
-| 254 by 254, 1,024 | 1,024 | 6.5, 9 | 17.2, 26 |
+| 30 by 30, 16 | 16 | 5.1, 7 | 10.6, 16 |
+| 62 by 62, 64 | 64 | 7.8, 10 | 17.1, 24 |
+| 126 by 126, 256 | 256 | 8.9, 11 | 21.0, 31 |
+| 254 by 254, 1,024 | 1,024 | 10.0, 12 | 26.7, 40 |
 
-The round count stays near the local crowd size. It does not grow with the body count of the world.
+These numbers are samples and not limits.
+The round count is at least the size of the largest crowd in which each body conflicts with each other body.
+Fifty bodies at one food site need about 50 rounds.
+In the default layout of 16 bodies, rounds save little: 5 to 16 rounds replace 16 iterations.
+The gain comes with many bodies in one world, where about 9 to 31 rounds replace 256 iterations.
 
 ## How other projects scale worlds
 
