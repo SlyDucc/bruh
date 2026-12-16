@@ -78,6 +78,7 @@ def empty_bodies(max_agents: int, cfg: BodyConfig) -> Bodies:
     inv = int(cfg.inventory_size)
     return Bodies(
         pos=jnp.zeros((count, 3), jnp.int32),
+        oxygen=jnp.ones((count,), jnp.float32),
         facing=jnp.zeros((count,), jnp.int32),
         energy=jnp.full((count,), float(cfg.initial_energy), jnp.float32),
         health=jnp.full((count,), float(cfg.max_health), jnp.float32),
@@ -141,6 +142,9 @@ def save_scene(target: str | Path | BinaryIO, scene: Scene, chem: Chemistry) -> 
         arrays[name] = _stored_array(getattr(scene.cells, name))
     for name in _BODIES_FIELDS:
         arrays[name] = _stored_array(getattr(scene.bodies, name))
+    arrays["oxygen"] = _stored_array(scene.bodies.oxygen_fraction())
+    if scene.cells.dig_progress is not None:
+        arrays["dig_progress"] = _stored_array(scene.cells.dig_progress)
     if isinstance(scene.cells, FluidCells):
         for name in _FLOW_FIELDS:
             arrays[name] = _stored_array(getattr(scene.cells, name))
@@ -179,10 +183,31 @@ def _remap_materials(stored: dict, chem: Chemistry, stored_names: list[str]) -> 
     return material, inv_mat
 
 
-def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray) -> tuple[Cells, Bodies]:
+def _survival_fields(stored, material, chem):
+    """Read optional fields from ADR 0022 and reject invalid state before tracing."""
+    progress = stored.get("dig_progress", np.zeros_like(material))
+    oxygen = stored.get("oxygen", np.ones_like(stored["energy"]))
+    if (
+        progress.shape != material.shape
+        or progress.dtype != np.uint8
+        or (progress >= np.asarray(chem.dig_steps)[material]).any()
+    ):
+        raise ValueError("invalid scene dig_progress")
+    if (
+        oxygen.shape != stored["energy"].shape
+        or oxygen.dtype != np.float32
+        or not ((oxygen >= 0) & (oxygen <= 1)).all()
+    ):
+        raise ValueError("invalid scene oxygen")
+    return jnp.asarray(progress), jnp.asarray(oxygen)
+
+
+def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray, chem) -> tuple[Cells, Bodies]:
     """Return cells and bodies decoded from stored numpy fields."""
+    progress, oxygen = _survival_fields(stored, material, chem)
     cells = Cells(
         material=jnp.asarray(material, jnp.uint8),
+        dig_progress=progress,
         temp=_bfloat16_field(stored["temp"]),
         charge=jnp.asarray(stored["charge"], jnp.int8),
         burn=jnp.asarray(stored["burn"], jnp.uint8),
@@ -196,6 +221,7 @@ def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray) -> t
         facing=jnp.asarray(stored["facing"], jnp.int32),
         energy=jnp.asarray(stored["energy"], jnp.float32),
         health=jnp.asarray(stored["health"], jnp.float32),
+        oxygen=oxygen,
         body_temp=jnp.asarray(stored["body_temp"], jnp.float32),
         grounded=jnp.asarray(stored["grounded"], jnp.bool_),
         inv_mat=jnp.asarray(inv_mat, jnp.uint8),
@@ -259,7 +285,7 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bo
     meta = json.loads(bytes(np.asarray(stored["meta_json"], dtype=np.uint8)).decode("utf-8"))
     stored_names = [str(n) for n in meta["material_names"]]
     material, inv_mat = _remap_materials(stored, chem, stored_names)
-    cells, bodies = _decode_fields(stored, material, inv_mat)
+    cells, bodies = _decode_fields(stored, material, inv_mat, chem)
     cells = _restore_flow(cells, chem, stored, version, meta, fluid_flow)
     rng_arr = np.asarray(stored["rng_key"], dtype=np.uint32).reshape(-1)
     rng_key = None if rng_arr.size == 0 else jnp.asarray(rng_arr.copy(), jnp.uint32)

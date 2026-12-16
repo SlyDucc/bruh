@@ -137,11 +137,11 @@ def test_inventory_lifo_pickup_place_eat(chem: Chemistry) -> None:
     The one compile left is the cached inv-3 jit, built once.
     """
     cfg = BodyConfig(inventory_size=3)
-    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "sand", (2, 2, 4): "seed"}, size=6)
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit", (2, 2, 4): "seed"}, size=6)
     bodies = _bodies_c3([(2, 2, 3)])
     cells, bodies, _ = _run_cfg(cells, bodies, _logits([{}], [PICK_UP]), chem, cfg)
     assert np.asarray(bodies.inv_has[0]).tolist() == [True, False, False]
-    assert int(bodies.inv_mat[0, 0]) == _mid(chem, "sand")
+    assert int(bodies.inv_mat[0, 0]) == _mid(chem, "fruit")
     cells, bodies, _ = _run_cfg(cells, bodies, _logits([{"aim_yaw": 0.9}], [PICK_UP]), chem, cfg)
     assert np.asarray(bodies.inv_has[0]).tolist() == [True, True, False]
     assert int(bodies.inv_mat[0, 1]) == _mid(chem, "seed")
@@ -150,8 +150,7 @@ def test_inventory_lifo_pickup_place_eat(chem: Chemistry) -> None:
     assert np.asarray(bodies.inv_has[0]).tolist() == [True, False, False]
     cells, bodies, _ = _run_cfg(cells, bodies, _logits([{}], [EAT]), chem, cfg)
     assert not bool(np.asarray(bodies.inv_has[0]).any())
-    # Four steps each charge life_cost inside apply_actions; sand energy is 0.
-    assert float(bodies.energy[0]) == pytest.approx(100.0 + float(chem.energy[_mid(chem, "sand")]) - 4 * cfg.life_cost)
+    assert float(bodies.energy[0]) == pytest.approx(100.0 + float(chem.energy[_mid(chem, "fruit")]) - 4 * cfg.life_cost)
 
 
 def test_allow_place_false_blocks_placement(chem: Chemistry) -> None:
@@ -265,6 +264,9 @@ def test_apply_actions_matches_perf3_golden_and_conflict_order(chem: Chemistry) 
     `test_race_same_fruit_pickup_and_eat` (default) cover conflict
     order and fairness on the canonical cube.
     """
+    # The reference predates ADR 0022 and uses a single 0.5-energy dig on soil.
+    soil = _mid(chem, "soil")
+    chem = chem.replace(dig_steps=chem.dig_steps.at[soil].set(1), dig_cost=chem.dig_cost.at[soil].set(0.5))
     cfg, cells, bodies, logits = _perf3_scene(chem)
     apply = jax.jit(lambda c, b, k: apply_actions(c, b, jnp.asarray(logits), chem, cfg, k))
     golden = np.load(Path(__file__).parent / "golden_perf3_actions.npz")

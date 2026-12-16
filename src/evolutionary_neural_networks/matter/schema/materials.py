@@ -33,6 +33,7 @@ from __future__ import annotations
 import tomllib
 from collections import Counter
 from dataclasses import dataclass, field, fields
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -102,7 +103,7 @@ _FLOAT_FIELDS = (
     "damage",
 )
 _INT_FIELDS = ("span", "burn_ticks", "max_age")
-_BOOL_FIELDS = ("conducts", "carryable")
+_BOOL_FIELDS = ("conducts", "carryable", "edible", "submerges")
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,10 @@ class MaterialRecord:
     mass: float = 0.0
     viscosity: float = 0.0
     hardness: float = 0.0
+    dig_steps: int = 1
+    dig_energy: float = 0.5
+    edible: bool = False
+    submerges: bool = False
     span: int = 0
     break_into: str | None = None
     unsupported: int = UNSUPPORTED_FALL
@@ -245,6 +250,13 @@ def _parse_chem_flags(raw: Any, file: str, name: str) -> tuple[dict, dict, dict]
     floats = {k: _as_float(raw.get(k, 0.0), file, name, k) for k in _FLOAT_FIELDS}
     ints = {k: _as_int(raw.get(k, 0), file, name, k) for k in _INT_FIELDS}
     _check_span(file, name, ints["span"])
+    steps = _as_int(raw.get("dig_steps", 1), file, name, "dig_steps")
+    energy = _as_float(raw.get("dig_energy", 0.5), file, name, "dig_energy")
+    if not 1 <= steps <= 255:
+        _fail(file, name, "dig_steps", "expected 1 to 255 dig actions")
+    if not isfinite(energy) or energy <= 0:
+        _fail(file, name, "dig_energy", "expected positive finite energy")
+    ints["dig_steps"], floats["dig_energy"] = steps, energy
     bools = {k: _as_bool(raw.get(k, False), file, name, k) for k in _BOOL_FIELDS}
     return floats, ints, bools
 

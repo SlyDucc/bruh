@@ -164,7 +164,7 @@ def run_tick(
     tick_arr = jnp.asarray(tick, jnp.int32)
     sched_arr = tick_arr if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
     phase = tick_arr % 8
-    previous = cells.material
+    original = previous = cells.material
     for idx, pass_fn in enumerate(passes):
         if isinstance(cells, FluidCells) and pass_fn is move_pass:
             pass_fn = flow_pass
@@ -184,7 +184,7 @@ def run_tick(
             cells = _gated_pass(cells, chem, pass_fn, key_i, pass_phase, (sched_arr % rate) == 0, select_rates)
         if pass_fn is flow_pass:
             previous = cells.material
-    return refresh_flow(cells, chem, cells.material != previous)
+    return refresh_flow(cells.clear_changed_sites(original), chem, cells.material != previous)
 
 
 def _gated_pass(cells, chem, pass_fn, key_i, pass_phase, run_now, select_rates: bool) -> Cells:

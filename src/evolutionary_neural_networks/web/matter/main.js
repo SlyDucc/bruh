@@ -134,6 +134,7 @@ function renderCell() {
   addRow(box, "Facing", FACING_LABELS[agent.facing] || String(agent.facing));
   addRow(box, "Energy", fmt(agent.energy, 2));
   addRow(box, "Health", fmt(agent.health, 2));
+  addRow(box, "Oxygen", fmt(agent.oxygen * 100, 0) + "%");
   addRow(box, "Body temp", `${fmt(agent.body_temp, 2)} °C`);
   addRow(box, "Grounded", agent.grounded ? "yes" : "no");
   addRow(box, "Carrying", carryName(agent));

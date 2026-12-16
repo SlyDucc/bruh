@@ -3,6 +3,7 @@
 
 [[material]]
 name = "water"
+submerges = true
 color = [40, 100, 220]
 tags = ["liquid"]
 state = "liquid"

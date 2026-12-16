@@ -103,6 +103,10 @@ class Chemistry:
     mass: jax.Array
     viscosity: jax.Array
     hardness: jax.Array
+    dig_steps: jax.Array
+    dig_cost: jax.Array
+    edible: jax.Array
+    submerges: jax.Array
     span: jax.Array
     break_into: jax.Array
     unsupported: jax.Array
@@ -321,6 +325,10 @@ def _compile_material_tables(catalog: Catalog, index: dict, tick_s: float) -> di
         mass=floats(lambda m: m.mass),
         viscosity=floats(lambda m: m.viscosity),
         hardness=floats(lambda m: m.hardness),
+        dig_steps=jnp.asarray([m.dig_steps for m in materials], dtype=jnp.uint8),
+        dig_cost=floats(lambda m: m.dig_energy / m.dig_steps),
+        edible=jnp.asarray([m.edible for m in materials], dtype=jnp.bool_),
+        submerges=jnp.asarray([m.submerges for m in materials], dtype=jnp.bool_),
         span=jnp.asarray([m.span for m in materials], dtype=jnp.int32),
         break_into=jnp.asarray([into(m.break_into) for m in materials], dtype=jnp.int32),
         unsupported=jnp.asarray([m.unsupported for m in materials], dtype=jnp.int8),

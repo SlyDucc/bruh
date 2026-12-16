@@ -138,15 +138,7 @@ def test_pickup_and_place_conservation(chem: Chemistry, canonical_pass_jits) -> 
 
 
 def test_dig_success_and_blocked(chem: Chemistry, canonical_pass_jits) -> None:
-    """Dig breaks wood, soil, and brick; hardness blocks rock.
-
-    One four-body step merges the two former two-body scenes: placements and per-body asserts are unchanged.
-
-    The step already runs on the session canonical jit; the cold
-    excess is that jit first-use compile for the 4-body shape,
-    shared session-wide (1.3 s / 2 compiles, 0.2 s warm). No eager
-    subject call remains to cut here.
-    """
+    """Only completed digs change the material. Rock resists every attempt."""
     cfg = BodyConfig()
     cells = _cells(
         chem,
@@ -162,21 +154,50 @@ def test_dig_success_and_blocked(chem: Chemistry, canonical_pass_jits) -> None:
         },
     )
     bodies = _bodies([(2, 2, 3), (2, 2, 5), (5, 2, 2), (5, 2, 5)])
-    cells, bodies, expected = _run(
-        cells, bodies, _logits([{}] * 4, [DIG] * 4), chem, runner=canonical_pass_jits["apply_actions"]
-    )
+    totals = np.zeros(4)
+    for step in range(8):
+        choices = [DIG if step < n else NONE for n in (5, 8, 2, 8)]
+        cells, bodies, expected = _run(
+            cells, bodies, _logits([{}] * 4, choices), chem, runner=canonical_pass_jits["apply_actions"]
+        )
+        totals += np.asarray(expected) - cfg.life_cost
+        if step == 0:
+            assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_dig_sound, abs=0.01)
+        if step < 4:
+            assert _mat(cells, chem, (3, 2, 3)) == "wood"
+        if step < 7:
+            assert _mat(cells, chem, (6, 2, 5)) == "brick"
+    np.testing.assert_allclose(totals, [15, 0, 4, 25])
+    assert not np.any(cells.dig_progress)
     # Wood breaks into ash and brick into clay.
     assert _mat(cells, chem, (3, 2, 3)) == "ash" and _mat(cells, chem, (3, 2, 5)) == "rock"
     assert _mat(cells, chem, (6, 2, 2)) == "air" and _mat(cells, chem, (6, 2, 5)) == "clay"
-    assert [float(v) for v in expected] == pytest.approx(
-        [
-            cfg.life_cost + cfg.action_cost,
-            cfg.life_cost,
-            cfg.life_cost + cfg.action_cost,
-            cfg.life_cost + cfg.action_cost,
-        ]
+
+
+def test_inedible_ground_and_inventory(chem, canonical_pass_jits):
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "soil", (2, 1, 5): "rock"})
+    bodies = _with_inv(_bodies([(2, 2, 3), (2, 2, 5)]), [None, (_mid(chem, "clay"), 20, 0, 0, True)])
+    cells, bodies, costs = _run(
+        cells, bodies, _logits([{}, {}], [EAT, EAT]), chem, runner=canonical_pass_jits["apply_actions"]
     )
-    assert float(cells.sound[1, 1, 1]) == pytest.approx(cfg.passive_dig_sound, abs=0.01)
+    assert _mat(cells, chem, (3, 2, 3)) == "soil"
+    assert bodies.inv_has[1, 0]
+    np.testing.assert_allclose(costs, BodyConfig().life_cost)
+
+
+@pytest.mark.parametrize("name, hits, cost", [("sand", 1, 1), ("mud", 1, 2), ("soil", 2, 4), ("clay", 3, 8)])
+def test_dig_interrupted(chem, canonical_pass_jits, name, hits, cost):
+    site = (3, 2, 3)
+    cells = _cells(chem, {(2, 1, 3): "rock", site: name})
+    bodies = _bodies([(2, 2, 3)])
+    for action in [DIG, NONE] + [DIG] * (hits - 1):
+        cells, bodies, expected = _run(
+            cells, bodies, _logits([{}], [action]), chem, runner=canonical_pass_jits["apply_actions"]
+        )
+        assert float(expected[0]) == pytest.approx(0.25 + (cost / hits if action == DIG else 0))
+        if action == NONE and hits > 1:
+            assert _mat(cells, chem, site) == name and cells.dig_progress[site] == 1
+    assert _mat(cells, chem, site) == "air" and cells.dig_progress[site] == 0
 
 
 def test_push_success_and_blocked(chem: Chemistry, canonical_pass_jits) -> None:
@@ -298,7 +319,10 @@ def test_charge_cleared_on_place_eat_dig_pickup_and_moved_on_push(chem: Chemistr
     # Dig clears the charge of the dug cell.
     cells = _with_charge(_cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "wood"}), {(3, 2, 3): 5})
     bodies = _bodies([(2, 2, 3)])
-    cells, bodies, _ = _run(cells, bodies, _logits([{}], [DIG]), chem, runner=canonical_pass_jits["apply_actions"])
+    for hit in range(5):
+        cells, bodies, _ = _run(cells, bodies, _logits([{}], [DIG]), chem, runner=canonical_pass_jits["apply_actions"])
+        if hit < 4:
+            assert int(cells.charge[3, 2, 3]) == 5
     assert _mat(cells, chem, (3, 2, 3)) == "ash" and int(cells.charge[3, 2, 3]) == 0
     # Pick up clears the charge of the emptied cell.
     cells = _with_charge(_cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "sand"}), {(3, 2, 3): 5})
@@ -341,3 +365,22 @@ def test_none_choice_on_tie_and_dead_skip(chem: Chemistry, canonical_pass_jits) 
     assert _pos(bodies, 0) == (2, 2, 3) and float(bodies.energy[0]) == 50.0
     assert float(expected[0]) == 0.0 and _mat(cells, chem, (3, 2, 3)) == "fruit"
     assert _pos(bodies, 1) == (6, 2, 5)
+
+
+def test_shared_dig_progress_and_replacement(chem, canonical_pass_jits):
+    from evolutionary_neural_networks.matter.step import run_tick
+
+    site = (3, 2, 3)
+    cells = _cells(chem, {(2, 1, 3): "rock", (4, 1, 3): "rock", site: "soil"})
+    bodies = _bodies([(2, 2, 3), (4, 2, 3)], facing=[0, 2])
+    runner = canonical_pass_jits["apply_actions"]
+    first, bodies, _ = _run(cells, bodies, _logits([{}, {}], [DIG, NONE]), chem, runner=runner)
+    assert first.dig_progress[site] == 1
+    second, _, _ = _run(first, bodies, _logits([{}, {}], [NONE, DIG]), chem, runner=runner)
+    assert _mat(second, chem, site) == "air" and second.dig_progress[site] == 0
+
+    def replace_site(cells, chem, key, phase):
+        return cells.replace(material=cells.material.at[site].set(chem.names.index("clay")))
+
+    changed = run_tick(first, chem, jax.random.PRNGKey(0), 0, passes=(replace_site,))
+    assert changed.dig_progress[site] == 0

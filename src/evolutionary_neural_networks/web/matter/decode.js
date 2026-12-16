@@ -24,6 +24,7 @@ function normalizeAgents(raw) {
     facing: raw.facing ? raw.facing[i] : 0,
     energy: raw.energy ? raw.energy[i] : 0,
     health: raw.health ? raw.health[i] : 0,
+    oxygen: raw.oxygen?.[i] ?? 1,
     body_temp: raw.body_temp ? raw.body_temp[i] : 0,
     grounded: raw.grounded ? raw.grounded[i] : false,
     inv_has: raw.inv_has ? raw.inv_has[i] : false,

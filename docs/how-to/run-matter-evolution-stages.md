@@ -117,13 +117,13 @@ Run `--help` on the stage file for the full list.
 | Flag | Stage 1 default | Meaning |
 | :--- | :--- | :--- |
 | `--pop` | `64` | Genomes in each generation |
-| `--agents-per-world` | `8` | Genomes that share one world per seed |
+| `--agents-per-world` | `4` | Genomes that share one world per seed |
 | `--elites` | `8` | Unchanged genomes kept per generation |
 | `--mut-std` | `0.05` | Mutation noise size |
 | `--seeds` | `4` | Training seeds for each genome |
 | `--eval-seeds` | `4` | Held-out seeds for each eval |
 | `--eval-every` | `10` | Generations between evals |
-| `--steps` | `400` | Agent steps per episode |
+| `--steps` | `4000` | Agent steps per episode |
 | `--physics-ticks` | `4` | Physics ticks per agent step |
 | `--fluid-flow` | off | Use [ADR 0020](../adr/0020-fluid-flow.md) face flow for training, baselines, and evaluation |
 | `--grid X Y Z` | `32 16 32` | Grid size |

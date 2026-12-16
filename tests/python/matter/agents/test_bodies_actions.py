@@ -209,3 +209,28 @@ def test_contact_burn_thermal_starve_damage(chem: Chemistry) -> None:
     assert [float(v) for v in bodies.health] == pytest.approx([95.0, 92.0, 96.6, 96.0])
     assert float(bodies.body_temp[2]) == pytest.approx(62.0)
     assert [float(v) for v in reward] == pytest.approx([-5.0, -8.0, -3.4, -4.0], abs=1e-3)
+
+
+def test_oxygen_and_drowning(chem):
+    from evolutionary_neural_networks.matter.agents.senses import sense_all
+
+    cfg = BodyConfig()
+    deep = _cells(chem, {(2, 2, 2): "water", (2, 3, 2): "water", (4, 2, 2): "water"})
+    shallow = _cells(chem, {(2, 2, 2): "water"})
+    bodies = _bodies([(2, 2, 2), (4, 2, 2)]).replace(oxygen=jnp.ones(2))
+    zeros = jnp.zeros(2)
+    effects = jax.jit(lambda b, c: apply_body_effects(b, c, chem, cfg, b.energy, b.health, zeros, zeros)[0])
+    for _ in range(31):
+        bodies = effects(bodies, deep)
+    np.testing.assert_allclose(bodies.oxygen, [1 / 32, 1])
+    np.testing.assert_allclose(bodies.health, [100, 100])
+    _, scalar, _ = sense_all(deep, bodies, chem, cfg)
+    np.testing.assert_allclose(scalar[:, 15], bodies.oxygen)
+    bodies = effects(bodies, deep)
+    np.testing.assert_allclose(bodies.health, [95, 100])
+    recovered = effects(bodies, shallow)
+    assert recovered.oxygen[0] == 1 / 8 and recovered.health[0] >= 95
+    for _ in range(19):
+        bodies = effects(bodies, deep)
+    np.testing.assert_array_equal(bodies.alive, [False, True])
+    assert effects(bodies, shallow).oxygen[0] == 0

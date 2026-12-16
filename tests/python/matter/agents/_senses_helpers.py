@@ -239,6 +239,7 @@ def _reference_sense_all(cells, bodies, chem, cfg):
         bodies.inv_temp,
         bodies.inv_has,
         bodies.alive,
+        bodies.oxygen_fraction(),
     )
     tables = _REF_TABLES_CACHE.get("tables")
     if tables is None:

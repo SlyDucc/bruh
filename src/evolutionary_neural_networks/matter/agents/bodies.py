@@ -6,10 +6,10 @@ non-passable cells, and they wade in liquid cells and in gas cells.
 Passability comes from the compiled state table alone.
 
 `Bodies` holds a fixed count of bodies. Each body has a position, a
-cardinal facing, energy, health, a body temperature, a grounded flag,
+cardinal facing, energy, oxygen, health, a body temperature, a grounded flag,
 and one inventory slot. `resolve_burial` runs after the physics
 passes, because a pass can drop matter onto a body cell.
-`apply_body_effects` applies contact, thermal, and starvation harm,
+`apply_body_effects` applies contact, thermal, starvation and drowning harm,
 passive healing, clamping, and the learning signal. The signal is
 `reward_delta`: the net energy change after the expected step costs
 are added back, plus a weighted health change. An uneventful walking
@@ -53,6 +53,9 @@ class BodyConfig:
     fire_damage: float = 8.0
     crush_damage: float = 15.0
     starve_damage: float = 4.0
+    oxygen_use: float = 1 / 32
+    oxygen_recovery: float = 1 / 8
+    drown_damage: float = 5.0
     heal_rate: float = 0.5
     health_m_weight: float = 1.0
     signal_channels: int = 0
@@ -88,6 +91,11 @@ class Bodies:
     inv_has: jax.Array
     alive: jax.Array
     signal: jax.Array | None = None
+    oxygen: jax.Array | None = None
+
+    def oxygen_fraction(self):
+        """Older bodies start with a full supply."""
+        return jnp.ones_like(self.energy) if self.oxygen is None else self.oxygen
 
 
 def signal_width(cfg: BodyConfig) -> int:
@@ -178,6 +186,18 @@ def resolve_burial(bodies: Bodies, cells: Cells, chem: Chemistry, cfg: BodyConfi
     return moved.replace(grounded=compute_grounded(moved, cells, chem)), crush.astype(jnp.float32)
 
 
+def _breathe(bodies, cells, chem, cfg):
+    """Use oxygen only when water covers both the body and its airway."""
+    x, y, z = bodies.pos.T
+    shape = cells.material.shape
+    water = chem.submerges
+    submerged = water[cells.material[x, y, z]] & water[cells.material[x, jnp.minimum(y + 1, shape[1] - 1), z]]
+    oxygen = bodies.oxygen_fraction()
+    change = jnp.where(submerged, -cfg.oxygen_use, cfg.oxygen_recovery)
+    oxygen = jnp.where(bodies.alive, jnp.clip(oxygen + change, 0.0, 1.0), oxygen)
+    return oxygen, jnp.where(submerged & (oxygen <= 0), cfg.drown_damage, 0.0)
+
+
 def apply_body_effects(
     bodies: Bodies,
     cells: Cells,
@@ -193,10 +213,8 @@ def apply_body_effects(
     Contact harm is the largest catalog damage at the body cell and
     its six face neighbors, plus burning harm and `extra_damage`.
     Body temperature moves partway toward the cell temperature, and
-    temperatures outside the comfort band harm. Empty energy harms.
-    Healing applies only with zero harm and high energy. Dead bodies
-    freeze. The signal adds back the expected step cost, so an
-    uneventful walking step gives zero.
+    heat, cold, starvation and drowning harm living bodies.
+    Dead bodies freeze. Reward excludes expected step costs.
     """
     pos = bodies.pos
     x, y, z = pos[:, 0], pos[:, 1], pos[:, 2]
@@ -215,9 +233,11 @@ def apply_body_effects(
     contact = contact + burning + extra_damage
     new_temp = 0.85 * bodies.body_temp + 0.15 * cells.temp[x, y, z].astype(jnp.float32)
     excess = jnp.maximum(jnp.maximum(cfg.temp_comfort_lo - new_temp, new_temp - cfg.temp_comfort_hi), 0.0)
+    oxygen, drowning = _breathe(bodies, cells, chem, cfg)
     harm = (
         contact
         + cfg.temp_harm_rate * excess
+        + drowning
         + jnp.where(bodies.energy <= 0.0, jnp.float32(cfg.starve_damage), jnp.float32(0.0))
     )
     heal = jnp.where((harm == 0.0) & (bodies.energy > 0.5 * cfg.max_energy), jnp.float32(cfg.heal_rate), 0.0)
@@ -231,6 +251,7 @@ def apply_body_effects(
     delta_health = frozen_health - health_before
     reward = jnp.where(alive, net + cfg.health_m_weight * delta_health, jnp.float32(0.0))
     updated = bodies.replace(
+        oxygen=oxygen,
         energy=frozen_energy.astype(jnp.float32),
         health=frozen_health.astype(jnp.float32),
         body_temp=frozen_temp.astype(jnp.float32),

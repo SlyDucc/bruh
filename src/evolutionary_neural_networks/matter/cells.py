@@ -53,7 +53,8 @@ class Cells:
     `material` is a material id per cell. `temp` is temperature per
     cell in degrees. `charge` is electric charge per cell. `burn` is
     burn ticks left and `age` is age in ticks. `light` is light per
-    cell. `odor` and `sound` are coarse fields at half resolution.
+    cell. `dig_progress` counts unfinished dig actions at a site.
+    `odor` and `sound` are coarse fields at half resolution.
     """
 
     material: jax.Array
@@ -64,6 +65,13 @@ class Cells:
     light: jax.Array
     odor: jax.Array
     sound: jax.Array
+    dig_progress: jax.Array | None = flax.struct.field(kw_only=True, default=None)
+
+    def clear_changed_sites(self, previous):
+        """Keep excavation work only where the same material remains."""
+        if self.dig_progress is None:
+            return self
+        return self.replace(dig_progress=jnp.where(self.material == previous, self.dig_progress, jnp.uint8(0)))
 
 
 def block_offset(phase: int | jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
@@ -179,6 +187,7 @@ def initial_cells(config: Config, chem: Chemistry) -> Cells:
     half_shape = (size_x // 2, size_y // 2, size_z // 2)
     return Cells(
         material=material,
+        dig_progress=jnp.zeros_like(material),
         temp=temp,
         charge=jnp.zeros((size_x, size_y, size_z), dtype=jnp.int8),
         burn=jnp.zeros((size_x, size_y, size_z), dtype=jnp.uint8),

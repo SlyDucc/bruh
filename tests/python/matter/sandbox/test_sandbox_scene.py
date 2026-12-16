@@ -136,3 +136,24 @@ def test_scene_load_remaps_reordered_catalog_and_rejects_missing(chem: Chemistry
     missing.seek(0)
     with pytest.raises(ValueError):
         load_scene(missing, chem)
+
+
+def test_survival_fields_round_trip_and_legacy_defaults(chem):
+    scene = _mixed_scene(chem)
+    scene = dataclasses.replace(
+        scene,
+        cells=scene.cells.replace(dig_progress=scene.cells.dig_progress.at[5, 5, 5].set(2)),
+        bodies=scene.bodies.replace(oxygen=scene.bodies.oxygen.at[0].set(0.25)),
+    )
+    output = io.BytesIO()
+    save_scene(output, scene, chem)
+    restored = load_scene(io.BytesIO(output.getvalue()), chem)
+    np.testing.assert_array_equal(restored.cells.dig_progress, scene.cells.dig_progress)
+    np.testing.assert_array_equal(restored.bodies.oxygen, scene.bodies.oxygen)
+    old = _npz_dict(output.getvalue())
+    del old["oxygen"], old["dig_progress"]
+    legacy = io.BytesIO()
+    np.savez(legacy, **old)
+    loaded = load_scene(io.BytesIO(legacy.getvalue()), chem)
+    assert not np.any(loaded.cells.dig_progress)
+    assert np.all(np.asarray(loaded.bodies.oxygen) == 1)

@@ -214,12 +214,14 @@ Burial and body effects run last.
 | `eat_max_hardness` | 15.0 | `signal_channels` | 0 |
 | `push_strength` | 30.0 | `allow_signal` | `True` |
 | `hearing_radius` | 12.0 | `allow_hear` | `True` |
+| `oxygen_use` | 0.03125 | `oxygen_recovery` | 0.125 |
+| `drown_damage` | 5.0 | | |
 
 The scripted building agents expect a larger inventory.
 `matter/scripted/build.py` documents `inventory_size` 4 for the dam builder and the step builder.
 Tests also use `inventory_size` 3 for race checks.
 The default config keeps one slot.
-`Bodies` in `matter/agents/bodies.py` holds position, facing, energy, and health arrays.
+`Bodies` in `matter/agents/bodies.py` holds position, facing, energy, oxygen, and health arrays.
 It also holds temperature, grounded, inventory, alive, and signal arrays.
 
 ### Step passes and rates

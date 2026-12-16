@@ -171,9 +171,9 @@ def scripted_flags(chem):
         bodies=bodies.replace(inv_has=bodies.inv_has.at[0, 0].set(True), inv_mat=bodies.inv_mat.at[0, 0].set(seed))
     )
     states = jax.tree.map(lambda x: jnp.stack([x] * 4), state)
-    scripts = np.zeros((4, 1, 3, 13), np.float32)
-    scripts[1:, 0, 0, 11] = 1
-    scripts[1:, 0, 1, [5, 10]] = 1
+    scripts = np.zeros((4, 1, 5, 13), np.float32)
+    scripts[1:, 0, :3, 11] = 1
+    scripts[1:, 0, 3, [5, 10]] = 1
     berm = np.zeros((4, 6, 6), bool)
     berm[:, 3, 2] = True
     berm[1, 3, 2] = False
@@ -186,12 +186,12 @@ def scripted_flags(chem):
     def physics(cells, chem, key, tick, *args, **kwargs):
         # Collapse both berms, add water, then grow a plant even in the idle world.
         row = cells.material.at[1, 3, 2].set(air).at[3, 3, 2].set(air).at[3, 3, 3].set(water)
-        row = row.at[2, 3, 3].set(jnp.where(tick == 2, plant, row[2, 3, 3]))
-        return cells.replace(material=row)
+        row = row.at[2, 3, 3].set(jnp.where(tick == 4, plant, row[2, 3, 3]))
+        return cells.replace(material=jnp.where(tick >= 2, row, cells.material))
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(world, "run_ticks", physics)
-        out = make_stage3_rollout(chem, brain, cfg, 3)(states, scripts, berm, terrace)
+        out = make_stage3_rollout(chem, brain, cfg, 5)(states, scripts, berm, terrace)
         return np.asarray(out[2:]).T
 
 

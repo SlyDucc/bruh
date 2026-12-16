@@ -2,6 +2,7 @@
 
 [[material]]
 name = "seed"
+edible = true
 color = [200, 170, 80]
 tags = ["food"]
 state = "powder"
@@ -28,6 +29,7 @@ temp_max = 40.0
 
 [[material]]
 name = "plant"
+edible = true
 color = [70, 175, 80]
 tags = ["food"]
 state = "solid"
@@ -54,6 +56,7 @@ temp_max = 35.0
 
 [[material]]
 name = "fruit"
+edible = true
 color = [225, 80, 70]
 tags = ["food"]
 state = "solid"
@@ -75,6 +78,7 @@ carryable = true
 
 [[material]]
 name = "rot"
+edible = true
 color = [95, 75, 55]
 tags = []
 state = "powder"
@@ -90,6 +94,8 @@ toxicity = 5.0
 
 [[material]]
 name = "wood"
+dig_steps = 5
+dig_energy = 15.0
 color = [145, 105, 65]
 tags = ["ground"]
 state = "solid"
