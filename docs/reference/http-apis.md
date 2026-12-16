@@ -137,10 +137,12 @@ The response is the status object.
 
 Run `python -m evolutionary_neural_networks.viewer.matter --training` from the repository root.
 The viewer starts paused on localhost.
-The world views stay on the page, and a side panel next to them shows one page at a time.
-**Inspect** shows the selected cell. **Metrics** shows the world summary, the simulation speed, and the agents table.
-**Training** shows **Experiments** and **Training progress**. It appears only in training mode.
-The side panel scrolls by itself, so the world stays in view. In the sandbox, the dock has a **Metrics** page.
+The 3D view stays on the page, and one dock next to it shows one page at a time.
+**View** shows the side and top views. **Metrics** shows the selected cell, the world summary, the simulation
+speed, and the agents table. **Training** shows **Experiments** and **Training progress** in training mode.
+The sandbox adds the **Edit**, **Physics**, and **Help** pages.
+Add `--sandbox` to `--training` to get the edit pages and the **Training** page in one viewer.
+A replayed training world has no edit pages: the replay does not accept edits.
 In **Experiments**, expand **New training run** to choose a task, device, seed, and generation count.
 **Tiny test** uses the two-generation smoke settings of the selected script.
 The viewer starts one training process at a time.

@@ -19,6 +19,10 @@ class TrainingViewer:
         self.revision = 0
         self.unlimited = True
 
+    def __getattr__(self, name):
+        # The server offers the sandbox endpoints only while the current world has their methods.
+        return getattr(self.sim, name)
+
     def start(self):
         self.sim.start()
 

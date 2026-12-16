@@ -52,25 +52,15 @@ button:disabled { opacity: .55; cursor: default; }
 .play-primary::before { content: "Ⅱ"; margin-right: var(--space-2); }
 .play-primary.is-paused::before { content: "▶"; }
 #perf-toggle[aria-expanded="true"] { background: var(--selection); color: var(--accent); }
-body:not(.sandbox-mode) main > .views {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
-  align-items: start;
-}
-body.sandbox-mode aside {
-  display: grid;
-  grid-template-columns: 1fr 1fr 2fr;
-}
-aside .card { min-width: 0; }
 table.agents :is(td, th) { padding-inline: var(--space-1); font-size: var(--text-xs); }
-body.sandbox-mode #panel3d {
+body.dock-layout #panel3d {
   display: flex;
   flex-direction: column;
   padding: var(--space-3);
   height: max(520px, calc(100dvh - 88px));
 }
-body.sandbox-mode #view3d { flex: 1 1 0; height: 0; min-height: 240px; }
-#sandbox-dock {
+body.dock-layout #view3d { flex: 1 1 0; height: 0; min-height: 240px; }
+#dock {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
@@ -146,11 +136,10 @@ kbd { font-size: var(--text-xs); opacity: .75; }
   .playbar label:has(#seed) { margin-left: 0; }
 }
 @media (max-width: 900px) {
-  body:not(.sandbox-mode) main > .views, body.sandbox-mode aside { grid-template-columns: 100%; }
-  body.sandbox-mode main > .views > .views { flex: none; }
-  body.sandbox-mode #panel3d { height: auto; }
-  body.sandbox-mode #view3d { flex: none; height: clamp(240px, 42dvh, 440px); }
-  #sandbox-dock { flex: none; height: 65dvh; }
+  body.dock-layout main > .views > .views { flex: none; }
+  body.dock-layout #panel3d { height: auto; }
+  body.dock-layout #view3d { flex: none; height: clamp(240px, 42dvh, 440px); }
+  #dock { flex: none; height: 65dvh; }
   header { gap: var(--space-2); }
   #status { gap: var(--space-2); order: 3; width: 100%; padding: 0; border: none; font-size: var(--text-xs); }
   header .controls { margin-left: auto; }
@@ -208,19 +197,5 @@ kbd { font-size: var(--text-xs); opacity: .75; }
   border-radius: 2px;
 }
 
-/* The side panel shows one page at a time (pages.js). It scrolls by itself, so the world stays in view. */
-aside:not([data-page="inspect"]) [data-page="inspect"],
-aside:not([data-page="metrics"]) [data-page="metrics"],
-aside:not([data-page="training"]) [data-page="training"] { display: none !important; }
-#side-tabs { padding: 0; flex: none; position: sticky; top: 0; z-index: 1; }
-aside[hidden] { display: none !important; }
-@media (min-width: 901px) {
-  body:not(.sandbox-mode) aside {
-    position: sticky;
-    top: var(--space-4);
-    max-height: calc(100dvh - var(--space-6));
-    overflow-y: auto;
-  }
-}
-/* In the sandbox, the dock shows these cards on its Metrics page (sandbox/ui.js). */
+/* The cards of the dock pages sit flat in the dock (dock.js shows one page at a time). */
 .dock-page > .card { border: none; border-bottom: 1px solid var(--line); border-radius: 0; padding: var(--space-4); }

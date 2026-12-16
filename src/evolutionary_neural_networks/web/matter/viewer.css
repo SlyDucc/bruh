@@ -159,14 +159,6 @@ canvas.view {
   color: var(--muted);
 }
 
-aside {
-  flex: 0 1 360px;
-  min-width: 280px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .stats {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -245,8 +237,7 @@ table.agents tbody tr.selected {
     padding: var(--space-3);
   }
 
-  .views,
-  aside {
+  .views {
     flex-basis: auto;
     width: 100%;
     min-width: 0;

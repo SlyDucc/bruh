@@ -49,8 +49,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.grid is not None:
         args.size = list(args.grid)
     if args.training:
-        if args.sandbox or args.host not in ("localhost", "127.0.0.1"):
-            p.error("--training requires a local matter viewer without --sandbox")
+        if args.host not in ("localhost", "127.0.0.1"):
+            p.error("--training requires a local matter viewer")
         args.start_paused = True
     if args.gpu and args.cpu:
         p.error("--gpu and --cpu are mutually exclusive")
@@ -115,21 +115,21 @@ def _build_matter_sim(args: argparse.Namespace):
         max_tps=args.max_tps,
         genome_path=args.genome,
     )
-    sim = MatterSimulation(config)
-    if args.training:
-        from evolutionary_neural_networks.viewer.training import TrainingViewer
-
-        return TrainingViewer(sim)
-    return sim
+    return MatterSimulation(config)
 
 
 def _build_sim(args: argparse.Namespace):
     """Build the simulation selected by `args`, or None after printing the build error."""
     try:
-        return _build_sandbox_sim(args) if args.sandbox else _build_matter_sim(args)
+        sim = _build_sandbox_sim(args) if args.sandbox else _build_matter_sim(args)
     except (OSError, ValueError, AssertionError) as e:
         print(e, file=sys.stderr)
         return None
+    if args.training:
+        from evolutionary_neural_networks.viewer.training import TrainingViewer
+
+        return TrainingViewer(sim)
+    return sim
 
 
 def _serve(args: argparse.Namespace, sim) -> int:

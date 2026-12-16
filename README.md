@@ -49,7 +49,7 @@ To train and view agents in the 3D viewer, start the local server from the repos
 .venv/bin/python -m evolutionary_neural_networks.viewer.matter --training --port 8092
 ```
 
-Open `http://127.0.0.1:8092`, open **Training** in the side panel, and choose **Experiments** > **New training run**.
+Open `http://127.0.0.1:8092`, open **Training** in the dock, and choose **Experiments** > **New training run**.
 Choose **Tiny test** for a two-generation run.
 **Training progress** shows charts of the selected run by generation, during the run and after it.
 To view a saved checkpoint, choose a run, generation, and world. Click **Load training world**, then **Resume**.

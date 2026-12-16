@@ -18,9 +18,17 @@ from evolutionary_neural_networks.viewer.training import TrainingViewer
 
 def test_training_requires_local_viewer():
     assert matter.parse_args(["--training"]).start_paused
-    for args in (["--sandbox"], ["--host", "0.0.0.0"]):
-        with pytest.raises(SystemExit):
-            matter.parse_args(["--training", *args])
+    assert matter.parse_args(["--training", "--sandbox"]).sandbox
+    with pytest.raises(SystemExit):
+        matter.parse_args(["--training", "--host", "0.0.0.0"])
+
+
+def test_training_viewer_offers_the_edit_methods_of_its_world():
+    editor = Mock(spec=["inspect_cell", "info"])
+    viewer = TrainingViewer(editor)
+    assert viewer.inspect_cell is editor.inspect_cell
+    viewer.sim = Mock(spec=["info"])  # A replayed world has no edit methods.
+    assert not hasattr(viewer, "inspect_cell")
 
 
 @pytest.mark.parametrize("stage", runs.STAGES)

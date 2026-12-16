@@ -5,7 +5,7 @@ import { decodeSnapshot, dequantize, materialAt, topAt } from "./decode.js";
 import { FACING_LABELS, drawSideView, drawTopView } from "./canvas.js";
 import { createView3D } from "./view3d/view3d.js";
 import { initTraining } from "./training.js";
-import { initPages } from "./pages.js";
+import { createDock } from "./dock.js";
 import { initSandbox } from "./sandbox/ui.js";
 import { createPlaybarController } from "./playbar.js";
 
@@ -23,7 +23,7 @@ const els = {
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null, playbar = null;
 let refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
 let selected = null; // {x, y, z} or null
-let showSide = () => {}; // Opens one page of the side panel.
+let dock = null; // The tabbed panel next to the 3D view.
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
@@ -335,7 +335,7 @@ async function init() {
       onStatusApplied: (st) => { status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
   wireTheme();
   wireControls();
-  view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); showSide("inspect"); },
+  view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); dock.open("Metrics"); },
     onFrame: (drawMs, intervalMs) => playbar.perf.recordFrame(drawMs, intervalMs) });
   if (!view3d.supported) { els.view3dCanvas.hidden = true; els.controls3d.hidden = true; els.fallback3d.hidden = false; }
   try {
@@ -349,14 +349,17 @@ async function init() {
   $("dimensions").textContent = info.shape.join(" × ");
   document.querySelector(".view-title").hidden = !view3d.supported;
   if (view3d.supported) view3d.setInfo(info);
-  if (info.sandbox && view3d.supported) {
+  const editing = info.sandbox && view3d.supported;
+  dock = createDock([...(editing ? ["Edit"] : []), "View", ...(editing ? ["Physics"] : []), "Metrics",
+    ...(info.training ? ["Training"] : []), ...(editing ? ["Help"] : [])]);
+  if (editing) {
     els.controls3d.hidden = true;
     document.querySelector(".gesture").textContent = "Right-drag to orbit · Scroll to zoom";
     sandbox = initSandbox({ info, view3d, post, getSnap: () => snap, getSelected: () => selected,
       getStatus: () => playbar.getStatus(), isPaused: () => Boolean(playbar.getStatus().paused),
       onSelect: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); },
       requestDraw: draw, refreshStateNow, togglePause: () => playbar.togglePause(), perf: playbar.perf,
-      playbarEl: els.playbarEl });
+      playbarEl: els.playbarEl, dock });
   }
   els.depth.max = String(info.shape[2] - 1);
   setZ(Math.floor(info.shape[2] / 2));
@@ -364,7 +367,6 @@ async function init() {
   for (const name of overlayNames()) els.overlay.appendChild(new Option(name, name));
   els.seed.value = info.seed;
   if (info.training) initTraining(info);
-  if (!sandbox) showSide = initPages(); // The sandbox dock shows these cards on its Metrics page.
   pollState();
 }
 

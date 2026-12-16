@@ -330,18 +330,21 @@ def test_palette_wire_contract_matches_frontend() -> None:
     ) == set(_sample_wire_payload()["agents"].keys())
 
 
-def test_each_side_panel_card_has_a_tab_and_a_hide_rule() -> None:
-    """A card with `data-page` shows on one side panel page only, so its page needs a tab and a CSS hide rule."""
-    html, css = _read("matter_viewer.html"), _read("matter/workspace.css")
-    side = html[html.index("<aside") : html.index("</aside>")]
-    tabs = set(re.findall(r'data-goto="(\w+)"', side))
-    pages = set(re.findall(r'<section[^>]*data-page="(\w+)"', side))
-    assert pages == tabs == {"inspect", "metrics", "training"}
-    assert side.count("<section") == len(re.findall(r'<section[^>]*data-page="', side))
-    for page in pages:
-        assert f'aside:not([data-page="{page}"]) [data-page="{page}"]' in css
-    for card in ('id="world"', 'id="rates"', 'id="agents"'):
-        section = side[: side.index(card)].rsplit("<section", 1)[1]
-        assert 'data-page="metrics"' in section, card
-    # The world views stay outside the side panel, so every page shows next to them.
-    assert 'id="panel3d"' not in side and "data-page" not in html[: html.index("<aside")]
+def test_dock_pages_hold_the_views_metrics_and_training_cards() -> None:
+    """One dock serves every mode, so the cards sit in its pages and the 3D view stays outside it."""
+    html, main = _read("matter_viewer.html"), _read("matter/main.js")
+    dock = html[html.index('<div id="dock"') :]
+    pages = re.findall(r'<div class="dock-page" data-page="(\w+)" hidden>', dock)
+    assert pages == ["Edit", "View", "Physics", "Metrics", "Training", "Help"]
+    for name in pages:
+        assert f'"{name}"' in main, name
+
+    def page(name: str) -> str:
+        start = dock.index(f'data-page="{name}"')
+        return dock[start : dock.find('<div class="dock-page"', start)]
+
+    assert 'id="side"' in page("View") and 'id="top"' in page("View")
+    for card in ('id="cell-info"', 'id="world"', 'id="rates"', 'id="agents"'):
+        assert card in page("Metrics"), card
+    assert 'id="training"' in page("Training") and 'id="monitor"' in page("Training")
+    assert 'id="panel3d"' not in dock and "<aside" not in html

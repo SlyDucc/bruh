@@ -113,7 +113,6 @@ function bindTraining(refresh) {
 }
 
 export function initTraining(info) {
-  $("training-tab").hidden = false;
   const current = info.replay, select = $("runs");
   $("seed").disabled = Boolean(current);
   $("reconstruction").textContent = current
