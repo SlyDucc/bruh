@@ -44,6 +44,19 @@ Do not add sections, rows, review notes, or links to an accepted ADR.
 4. Fill in the `OKF` YAML frontmatter with `type: ADR`, `status: proposed`, and a sentence-case `title`.
    Add the design issue to `sources` and link it from `Context`.
 5. Write `Context`, `Decision`, `Alternatives considered`, and `Consequences` in active STE prose.
-6. Run `vale` to check `STE` and Google style rules on the new file.
-7. Update `status` to `accepted` in YAML frontmatter and body metadata after review.
-8. Close the design issue when the ADR is accepted or rejected.
+6. Add the ADR number and its paths to [the scope map](../adr/scopes.toml).
+7. Run `vale` to check `STE` and Google style rules on the new file.
+8. Update `status` to `accepted` in YAML frontmatter and body metadata after review.
+9. Close the design issue when the ADR is accepted or rejected.
+
+## Find decisions by path
+
+Use repository paths in `docs/adr/scopes.toml`. List source files and their tests under `[paths]`.
+Each entry matches the named file or the whole directory tree. Use `[]` for a decision that applies only to history.
+
+Use `[conventions]` for shared code rules and `[background]` for rejected designs that still have code.
+Keep the title and status in the ADR. The lookup skips superseded decisions.
+
+Run `python scripts/adr_context.py AGENTS.md` to check a path. You can pass several paths, including new files.
+Run `python scripts/adr_context.py --diff origin/main` to check the branch from the common ancestor.
+This includes local edits, new files that Git does not ignore, and both paths of a rename.

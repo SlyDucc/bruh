@@ -60,7 +60,24 @@ options:
 
 ## Python scripts
 
-This section lists 8 scripts.
+This section lists 9 scripts.
+
+### `scripts/adr_context.py`
+
+Command: `.venv/bin/python scripts/adr_context.py --help`.
+
+```text
+usage: adr_context.py [-h] [--diff BASE] [paths ...]
+
+List the decisions that apply to planned repository paths or a working tree diff.
+
+positional arguments:
+  paths        repository-relative file or directory
+
+options:
+  -h, --help   show this help message and exit
+  --diff BASE  include changes since the merge base with BASE
+```
 
 ### `scripts/bench_sandbox.py`
 
