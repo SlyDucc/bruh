@@ -73,3 +73,37 @@ def test_movement_batch_rule(chem):
     reference = jax.jit(jax.vmap(lambda c, k, p: move_pass(c, chem, k, p), in_axes=(None, 0, 0)))
     for phases in (jnp.array([2, 2]), jnp.array([2, 7])):
         _compare(reference(cells, keys, phases), batch(cells, keys, phases))
+
+
+def test_movement_passes_with_fluid_cells_matches_default(chem):
+    """Sparse movement_passes(capacity) must match DEFAULT_PASSES bit-for-bit on FluidCells."""
+    from evolutionary_neural_networks.matter.flow import enable_flow
+    from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, movement_passes, run_tick
+
+    water = chem.names.index("water")
+    base = initial_cells(Config(8, 8, 8), chem)
+    base = base.replace(material=base.material.at[4, 4, 4].set(water))
+    fluid = enable_flow(base, chem)
+    batch_fluid = jax.tree.map(lambda x: jnp.stack([x, x]), fluid)
+    keys = jax.random.split(jax.random.PRNGKey(0), 2)
+    sparse_passes = movement_passes(128)
+    step_default = jax.jit(
+        jax.vmap(lambda c, k, t: run_tick(c, chem, k, t, passes=DEFAULT_PASSES), in_axes=(0, 0, None))
+    )
+    step_sparse = jax.jit(jax.vmap(lambda c, k, t: run_tick(c, chem, k, t, passes=sparse_passes), in_axes=(0, 0, None)))
+    a, b = batch_fluid, batch_fluid
+    moved_tick = None
+    for tick in range(10):
+        t = jnp.asarray(tick, jnp.int32)
+        prev_a = a
+        a = step_default(a, keys, t)
+        b = step_sparse(b, keys, t)
+        _compare(a, b)
+        if moved_tick is None and not np.array_equal(np.asarray(a.material), np.asarray(batch_fluid.material)):
+            moved_tick = tick
+            single = jax.tree.map(lambda x: x[0], prev_a)
+            _compare(
+                run_tick(single, chem, keys[0], tick, passes=DEFAULT_PASSES),
+                run_tick(single, chem, keys[0], tick, passes=sparse_passes),
+            )
+    assert moved_tick is not None

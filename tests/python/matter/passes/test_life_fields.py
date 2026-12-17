@@ -16,9 +16,10 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.charge import CHARGE_RATE_PER_S
+from evolutionary_neural_networks.matter.passes.charge import CHARGE_RATE_PER_S, MAX_CHARGE_COEFF, charge_pass
 from evolutionary_neural_networks.matter.passes.fields import (
     DIFFUSE_RATE_PER_S,
+    MAX_DIFFUSE_COEFF,
     ODOR_HALF_LIFE_S,
     SOUND_HALF_LIFE_S,
     fields_pass,
@@ -198,7 +199,7 @@ def test_charge_spreads_along_conductors_only(chem: Chemistry, canonical_pass_ji
     cells = _cells_with(chem, 8, {(2, 2, 2): "chargedmetal", (3, 2, 2): "chargedmetal", (4, 2, 2): "rock"})
     cells = _with_charge(cells, {(2, 2, 2): 100, (4, 2, 2): 50})
     out = canonical_pass_jits["charge"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
-    coeff = min(CHARGE_RATE_PER_S * float(chem.tick_s), 0.5)
+    coeff = min(CHARGE_RATE_PER_S * float(chem.tick_s), MAX_CHARGE_COEFF)
     source_expected = round(100 + coeff * (0 - 100))
     neighbor_expected = round(coeff * 100)
     assert int(out.charge[2, 2, 2]) == source_expected
@@ -227,7 +228,7 @@ def test_fields_single_source_exact_then_diffuses(chem: Chemistry, canonical_pas
     second = canonical_pass_jits["fields"](first, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     tick_s = float(chem.tick_s)
     decay = 0.5 ** (tick_s / ODOR_HALF_LIFE_S)
-    coeff = min(DIFFUSE_RATE_PER_S * tick_s, 0.5)
+    coeff = min(DIFFUSE_RATE_PER_S * tick_s, MAX_DIFFUSE_COEFF)
     source_expected = decay * (pooled + coeff * (0.0 - 6.0 * pooled)) + pooled
     neighbor_expected = decay * (coeff * pooled)
     assert float(second.odor[1, 1, 1]) == pytest.approx(source_expected, abs=1e-3)
@@ -322,3 +323,35 @@ def test_life_fori_loop_compile_time_flat(chem: Chemistry) -> None:
         times[n_ticks] = time.perf_counter() - start
     assert times[16] < 3.0
     assert times[16] <= times[2] + 1.0
+
+
+def test_charge_large_tick_stays_bounded_and_non_oscillatory() -> None:
+    """At large tick_s, the 1/6 cap keeps 6-neighbor charge diffusion inside [min, max]."""
+    large_chem = compile_catalog(tick_s=0.2)
+    cells = initial_cells(Config(8, 8, 8), large_chem)
+    cm_id = _name_id(large_chem, "chargedmetal")
+    cells = cells.replace(
+        material=cells.material.at[1:-1, 1:-1, 1:-1].set(cm_id),
+        charge=cells.charge.at[4, 4, 4].set(10),
+    )
+    step = jax.jit(lambda c: charge_pass(c, large_chem, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32)))
+    for _ in range(4):
+        cells = step(cells)
+        arr = np.asarray(cells.charge)
+        assert int(arr.min()) >= 0
+        assert int(arr.max()) <= 10
+
+
+def test_fields_large_tick_stays_monotone() -> None:
+    """At large tick_s, the 1/6 cap keeps coarse diffusion above the decayed minimum."""
+    large_chem = compile_catalog(tick_s=0.2)
+    cells = initial_cells(Config(8, 8, 8), large_chem)
+    odor = jnp.full(cells.odor.shape, 1.0, dtype=jnp.bfloat16).at[2, 2, 2].set(jnp.bfloat16(10.0))
+    cells = cells.replace(odor=odor)
+    out = jax.jit(lambda c: fields_pass(c, large_chem, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32)))(cells)
+    decay = 0.5 ** (0.2 / ODOR_HALF_LIFE_S)
+    arr = np.asarray(out.odor, dtype=np.float32)
+    # With a 1/6 convex-combination cap, a 10.0 spike in a 1.0 field stays at least decay * 1.0.
+    assert float(arr[2, 2, 2]) == pytest.approx(decay, rel=0.02)
+    assert float(arr.min()) >= decay * 0.98
+    assert float(arr.max()) <= decay * 10.0 * 1.02
