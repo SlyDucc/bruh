@@ -131,7 +131,11 @@ Run `--help` on the stage file for the full list.
 | `--region-biomes` | all | Comma list of biomes that `patchwork` regions draw from |
 | `--spawn` | `spread` | `spread` places agents evenly over the map; `cluster` starts each world's agents together at a seeded place |
 | `--selection` | `generation` | `generation` sorts by the fitness of each generation; `memory` uses rank scores, a fitness memory for elites, and random placement ([ADR 0026](../adr/0026-selection-under-noisy-fitness.md)) |
-| `--holdout-seeds` | `0`, or `8` with `--selection memory` | Holdout worlds that give the reported score of each eval. No selection step reads this score |
+| `--holdout-seeds` | `0`, or `8` with `--selection memory` | Holdout worlds evaluated once on the winning checkpoint after selection ends. No selection step reads this score |
+| `--holdout-every-eval` | off | Score holdout worlds on each fresh validation checkpoint instead of only at the end |
+| `--with-knockout` | off | Also evaluate `learning_off` controls during validation and holdout (required for `stage1_pass`) |
+| `--eval-mode` | `clone` | `clone` tiles the candidate across groups; `shared` evaluates the full population together in one world per seed |
+| `--eval-grid X Y Z` | same as `--grid` | Grid size for `--eval-mode shared` |
 | `--grid X Y Z` | `32 16 32` | Grid size |
 | `--gens` | `60` | Generations to run |
 | `--seed` | `0` | Master seed |
@@ -176,7 +180,9 @@ The folder holds three files.
 | `best_genome.npz` | The best genome of the run for `--init-genome` warm starts |
 
 Read `summary.json` first.
-The Stage 1 summary carries `stage1_pass`, `eval_food_plastic`, and `eval_food_knockout`.
+The Stage 1 summary carries `stage1_pass`, `controls_measured`, `eval_mode`, `eval_food_plastic`, and `eval_food_knockout`.
+By default Stage 1 skips `learning_off` controls during routine training, sets `eval_food_knockout` and `stage1_pass` to `null`, and records `controls_measured` as `["plastic"]`.
+Pass `--with-knockout` to measure both conditions and compute the `stage1_pass` verdict.
 The Stage 1 summary also carries `random_food`, `reactive_food`, and `ratio_vs_random`.
 Stage 1 stops before training if either baseline fails.
 
@@ -185,18 +191,23 @@ These fields give the mean number of scores in the memory of the elites and the 
 Each eval row adds `candidate_score_mean` and `candidate_score_count` for the genome that the eval checked.
 In that mode, `fitness_mean` and `fitness_best` stay the raw food plus the survival term. Selection uses the rank scores.
 
-With holdout worlds, each eval row adds `holdout_food_plastic` and `holdout_food_knockout`.
-The summary adds the same values for the best and the final checkpoint, for example `best_holdout_food_plastic`.
+With `--eval-mode shared`, each validation seed places all genomes in one shared world to measure competition.
+Each eval row adds `eval_alive_frac`, `eval_competitive_rank`, `eval_pop_food_mean`, `eval_pop_food_best`, and `eval_pop_alive_frac`.
+A change in opponents invalidates the cached evaluation even when the candidate genome stays the same.
+
+With holdout worlds, Stage 1 evaluates the winning checkpoint once after selection ends and records `holdout_schedule` as `"end"` plus `best_holdout_food_plastic` in `summary.json`.
+Pass `--holdout-every-eval` to score holdout worlds on each fresh validation checkpoint instead and log `holdout_food_plastic` in `history.jsonl`.
 The eval seeds choose the saved checkpoint. The holdout worlds, seeds 31000 and up, only report its score.
 Use the holdout food to compare runs. The `stage1_pass` flag still uses the eval food.
 
 Read `history.jsonl` to see progress per generation.
 Each row carries `gen`, `elapsed_s`, `food_mean`, and `food_best`.
 
-Stage 1 rows also record the time of each phase in seconds: `train_s`, and on eval rows `validation_s` and `holdout_s`.
+Stage 1 rows also record the time of each phase in seconds: `train_s`, and on eval rows `validation_s` and optional `holdout_s`.
 Each phase also has a `_compile_s` field, the time spent to compile rollouts, and a `_steps_frac` field.
-The `_steps_frac` value is the fraction of episode steps that ran.
-A rollout stops when every body in its batch of worlds is dead, because the remaining steps cannot change food or survival.
+The `_steps_frac` value is the fraction of world-steps that ran.
+A rollout compacts dead worlds into smaller batch buckets as worlds finish.
+It stops when every body in the batch is dead, because remaining steps cannot change food or survival.
 A row that reuses an earlier eval has no eval times. The summary carries the same fields for the baselines as `baseline_s`.
 
 Compare food scores across runs only on matched evaluation seeds and world settings.

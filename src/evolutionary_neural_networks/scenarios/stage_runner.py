@@ -60,6 +60,11 @@ class StageResult:
     last_payload: object
     best_gen: int | None
     last_best_single: object
+    best_single: object = None
+    best_genomes: object = None
+    best_idx: int | None = None
+    best_meta: dict | None = None
+    holdout_outcome: dict | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -85,6 +90,10 @@ class RunOptions:
     spawn: str = "spread"
     selection: str = DEFAULT_SELECTION
     holdout_seeds: int = 0
+    run_knockout: bool = False
+    holdout_every_eval: bool = False
+    eval_mode: str = "clone"
+    eval_grid: tuple[int, int, int] | None = None
     grid: tuple[int, int, int] = (16, 10, 16)
     survival_weight: float = 0.0
     init_genome: Path | None = None
@@ -123,6 +132,7 @@ class StageSpec:
     build_summary: Callable[[Any, StageResult, float], tuple[dict, str]]
     n_out: int = N_ACTIONS
     selection_modes: tuple[str, ...] = (DEFAULT_SELECTION,)
+    finalize: Callable[[Any, StageResult, ResultWriter], StageResult] | None = None
 
 
 class _TrainStep(Protocol):
@@ -219,15 +229,35 @@ class _Checkpoints:
         self._best_key = None
         self.result = StageResult(best_payload=None, last_payload=None, best_gen=None, last_best_single=None)
 
-    def offer(self, gen: int, best_single, outcome: CheckpointOutcome) -> None:
+    def offer(
+        self, gen: int, best_single, outcome: CheckpointOutcome, *, genomes=None, best_idx: int | None = None
+    ) -> None:
         """Record the evaluation of generation `gen`, and save `best_single` if its key is a new best."""
-        best = (self.result.best_payload, self.result.best_gen)
+        prev = self.result
         if self._best_key is None or outcome.key > self._best_key:
             self._best_key = outcome.key
-            best = (outcome.payload, gen)
             _save_checkpoint(self._writer, best_single, self._brain_cfg, outcome.checkpoint_meta, self._n_out)
+            best_fields = {
+                "best_payload": outcome.payload,
+                "best_gen": gen,
+                "best_single": jax.tree.map(np.asarray, best_single),
+                "best_genomes": None if genomes is None else jax.tree.map(np.asarray, genomes),
+                "best_idx": best_idx,
+                "best_meta": dict(outcome.checkpoint_meta),
+            }
+        else:
+            best_fields = {
+                "best_payload": prev.best_payload,
+                "best_gen": prev.best_gen,
+                "best_single": prev.best_single,
+                "best_genomes": prev.best_genomes,
+                "best_idx": prev.best_idx,
+                "best_meta": prev.best_meta,
+            }
         self.result = StageResult(
-            best_payload=best[0], last_payload=outcome.payload, best_gen=best[1], last_best_single=best_single
+            last_payload=outcome.payload,
+            last_best_single=best_single,
+            **best_fields,
         )
 
 
@@ -271,13 +301,18 @@ def run_stage_loop(
         if gen % args.eval_every == 0 or gen == args.gens - 1:
             best_idx, candidate_row, identity = selection.candidate(fitness)
             best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
-            outcome = evaluate_candidate(gen, best_single, genomes, identity)
+            cache_key = (
+                (identity, selection.population_identity())
+                if args.eval_mode == "shared" and identity is not None
+                else identity
+            )
+            outcome = evaluate_candidate(gen, best_single, genomes, cache_key)
             row.update(candidate_row)
             row.update(outcome.row_updates)
             if evaluate_candidate.fresh:
                 row.update(outcome.timings)
             row["dead_outputs"] = dead_outputs(best_single, n_out)
-            checkpoints.offer(gen, best_single, outcome)
+            checkpoints.offer(gen, best_single, outcome, genomes=genomes, best_idx=best_idx)
         print(format_row(row), flush=True)
         writer.append_row(row)
         if gen < args.gens - 1:
@@ -308,6 +343,8 @@ def run_stage(spec: StageSpec, args: RunOptions, writer: ResultWriter) -> int:
         h_max=ctx.h_max,
         n_out=spec.n_out,
     )
+    if spec.finalize is not None:
+        result = spec.finalize(ctx, result, writer)
     summary, line = spec.build_summary(ctx, result, started)
     print(line, flush=True)
     writer.write_summary(summary, ctx.brain_cfg)
