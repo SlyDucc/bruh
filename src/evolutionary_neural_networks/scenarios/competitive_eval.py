@@ -12,7 +12,7 @@ from evolutionary_neural_networks.brains.growing import learning_off
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.placement import population_order, restore_order, slot_order
-from evolutionary_neural_networks.scenarios.selection import rank_scores
+from evolutionary_neural_networks.scenarios.selection import foraging_rank_inputs, rank_scores
 from evolutionary_neural_networks.scenarios.stage_common import grouped
 
 EVAL_MODES = ("clone", "shared")
@@ -91,7 +91,7 @@ def evaluate_shared_population(
     food, alive = _run_shared_episode(evaluator, brain, genomes, seed_keys, run_seed=run_seed, gen=gen, pop=pop)
     food_per = food.mean(axis=0)
     alive_per = alive.mean(axis=0)
-    ranks = rank_scores(food + float(survival_weight) * alive)
+    ranks = rank_scores(foraging_rank_inputs(food, alive, survival_weight))
     denom = float(steps) if steps > 0 else 1.0
     metrics = {
         f"{prefix}_food_plastic": float(food_per[candidate_idx]),

@@ -2,21 +2,42 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 SELECTION_MODES = ("generation", "memory")
 DEFAULT_SELECTION = "generation"
 MIN_CANDIDATE_SCORES = 3  # ADR 0026 rule 4: a checkpoint candidate has this many scores when any elite has
+# Uncertainty penalty `mean - w/sqrt(count)` prevents 1-score lucky children from evicting proven elites (#253).
+DEFAULT_LCB_WEIGHT = 0.15
+# Above float32 energy-cost cancellation drift (~1e-4 over 4,000 steps) and well below catalog food (>= 20.0).
+MIN_FORAGING_FOOD = 1e-2
 
 __all__ = [
+    "DEFAULT_LCB_WEIGHT",
     "DEFAULT_SELECTION",
     "MIN_CANDIDATE_SCORES",
+    "MIN_FORAGING_FOOD",
     "SELECTION_MODES",
     "GenerationSelection",
     "MemorySelection",
+    "foraging_rank_inputs",
     "make_selection",
     "rank_scores",
 ]
+
+
+def foraging_rank_inputs(
+    food: np.ndarray,
+    alive: np.ndarray,
+    survival_weight: float,
+    min_food: float = MIN_FORAGING_FOOD,
+) -> np.ndarray:
+    """Gate survival credit on eating real food so passive zero-food statues cannot outrank movers under ranks."""
+    food_arr = np.asarray(food, dtype=np.float64)
+    alive_arr = np.asarray(alive, dtype=np.float64)
+    return np.where(food_arr >= float(min_food), food_arr + float(survival_weight) * alive_arr, 0.0)
 
 
 def rank_scores(fitness_by_seed: np.ndarray) -> np.ndarray:
@@ -77,15 +98,24 @@ class MemorySelection:
     fitness would bring the noise back; `observe` rejects it.
     """
 
-    def __init__(self, elites: int):
+    def __init__(self, elites: int, lcb_weight: float = DEFAULT_LCB_WEIGHT):
         self._elites = int(elites)
+        self._lcb_weight = float(lcb_weight)
+        if not math.isfinite(self._lcb_weight) or self._lcb_weight < 0.0:
+            raise ValueError(f"lcb_weight must be finite and 0 or more, got {lcb_weight}")
         self._total: np.ndarray | None = None
         self._count: np.ndarray | None = None
+        self._means: np.ndarray | None = None
         self._ids: np.ndarray | None = None
         self._next_id = 0
 
     def observe(self, fitness) -> tuple[np.ndarray, dict]:
-        """Add this generation's scores; return the mean scores and the elite history fields."""
+        """Add this generation's scores; return LCB selection values and the elite history fields.
+
+        All-tied generations (e.g. empty worlds where nobody eats) carry no ranking signal and do
+        not increment memory counts, so zero-food elites cannot accumulate confidence against the
+        first successful forager.
+        """
         scores = np.asarray(fitness, np.float64)
         if not ((scores >= 0.0) & (scores <= 1.0)).all():
             raise ValueError("the memory selection mode needs rank scores from 0 to 1; the stage returned raw fitness")
@@ -95,28 +125,35 @@ class MemorySelection:
             self._ids = self._new_ids(len(scores))
         if scores.shape != self._total.shape:
             raise ValueError(f"fitness shape {scores.shape} is not {self._total.shape}")
-        self._total += scores
-        self._count += 1
-        means = (self._total / self._count).astype(np.float32)
-        counts = self._count[self.elite_order(means)]
-        return means, {"elite_scores_mean": float(counts.mean()), "elite_age_max": int(counts.max())}
+        if float(scores.max()) > float(scores.min()):
+            self._total += scores
+            self._count += 1
+        has_scores = self._count > 0
+        safe_count = np.maximum(self._count, 1)
+        means = np.where(has_scores, self._total / safe_count, 0.5)
+        self._means = means
+        penalty = self._lcb_weight / np.sqrt(safe_count)
+        values = (means - penalty).astype(np.float32)
+        counts = self._count[self.elite_order(values)]
+        return values, {"elite_scores_mean": float(counts.mean()), "elite_age_max": int(counts.max())}
 
-    def elite_order(self, means: np.ndarray) -> np.ndarray:
-        """Return the elite indices for `means`, in the order `evolve_with_elites` keeps them."""
-        return np.argsort(-means, kind="stable")[: self._elites]
+    def elite_order(self, values: np.ndarray) -> np.ndarray:
+        """Return the elite indices for `values`, in the order `evolve_with_elites` keeps them."""
+        return np.argsort(-values, kind="stable")[: self._elites]
 
-    def candidate(self, means) -> tuple[int, dict, int]:
-        """Return the checkpoint candidate for `means`, its history fields, and its identity (ADR 0026 rule 4).
+    def candidate(self, values) -> tuple[int, dict, int]:
+        """Return the checkpoint candidate for `values`, its history fields, and its identity (ADR 0026 rule 4).
 
-        The candidate is the elite with the highest mean score among the elites with
+        The candidate is the elite with the highest selection value among the elites with
         `MIN_CANDIDATE_SCORES` or more scores. If no elite has that many, all elites compete.
         The identity stays with a genome while it is an elite, so a caller can tell an
         unchanged candidate from a new one.
         """
-        elites = self.elite_order(np.asarray(means))
+        elites = self.elite_order(np.asarray(values))
         proven = elites[self._count[elites] >= MIN_CANDIDATE_SCORES]
         index = int(proven[0] if len(proven) else elites[0])
-        row = {"candidate_score_mean": float(means[index]), "candidate_score_count": int(self._count[index])}
+        mean = float(self._means[index]) if self._means is not None else float(values[index])
+        row = {"candidate_score_mean": mean, "candidate_score_count": int(self._count[index])}
         return index, row, int(self._ids[index])
 
     def _new_ids(self, count: int) -> np.ndarray:
@@ -140,10 +177,12 @@ class MemorySelection:
             setattr(self, name, new)
 
 
-def make_selection(mode: str, elites: int) -> GenerationSelection | MemorySelection:
+def make_selection(
+    mode: str, elites: int, lcb_weight: float = DEFAULT_LCB_WEIGHT
+) -> GenerationSelection | MemorySelection:
     """Return the selection state for `mode`, one of `SELECTION_MODES`."""
     if mode == "generation":
         return GenerationSelection()
     if mode == "memory":
-        return MemorySelection(elites)
+        return MemorySelection(elites, lcb_weight=lcb_weight)
     raise ValueError(f"unknown selection mode {mode!r}; choices: {', '.join(SELECTION_MODES)}")

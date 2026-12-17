@@ -159,10 +159,15 @@ def test_stage1_selection_flag():
     """The default selection mode is the mode from before ADR 0026, and the run options carry the choice."""
     parse = _load_script("stage1").parse_args
     assert parse([]).selection == "generation"
+    assert parse([]).lcb_weight == pytest.approx(0.15)
+    assert parse(["--lcb-weight", "0"]).lcb_weight == 0.0
     assert RunOptions(seed=0, gens=1, eval_every=1, elites=1, mut_std=0.0).selection == "generation"
     assert parse(["--selection", "memory"]).selection == "memory"
     with pytest.raises(SystemExit):
         parse(["--selection", "rank"])
+    for bad in ("-0.1", "nan", "inf", "-inf"):
+        with pytest.raises(SystemExit):
+            parse(["--lcb-weight", bad])
 
 
 def test_stage1_holdout_defaults_follow_the_selection_mode():

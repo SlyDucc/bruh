@@ -131,6 +131,7 @@ Run `--help` on the stage file for the full list.
 | `--region-biomes` | all | Comma list of biomes that `patchwork` regions draw from |
 | `--spawn` | `spread` | `spread` places agents evenly over the map; `cluster` starts each world's agents together at a seeded place |
 | `--selection` | `generation` | `generation` sorts by the fitness of each generation; `memory` uses rank scores, a fitness memory for elites, and random placement ([ADR 0026](../adr/0026-selection-under-noisy-fitness.md)) |
+| `--lcb-weight` | `0.15` | Uncertainty penalty `mean - w/sqrt(count)` for `--selection memory` elites (`0` disables) |
 | `--holdout-seeds` | `0`, or `8` with `--selection memory` | Holdout worlds evaluated once on the winning checkpoint after selection ends. No selection step reads this score |
 | `--holdout-every-eval` | off | Score holdout worlds on each fresh validation checkpoint instead of only at the end |
 | `--with-knockout` | off | Also evaluate `learning_off` controls during validation and holdout (required for `stage1_pass`) |

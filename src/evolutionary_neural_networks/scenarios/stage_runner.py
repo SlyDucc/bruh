@@ -14,7 +14,12 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.scenarios.evolve import evolve_with_elites
-from evolutionary_neural_networks.scenarios.selection import DEFAULT_SELECTION, SELECTION_MODES, make_selection
+from evolutionary_neural_networks.scenarios.selection import (
+    DEFAULT_LCB_WEIGHT,
+    DEFAULT_SELECTION,
+    SELECTION_MODES,
+    make_selection,
+)
 from evolutionary_neural_networks.scenarios.stage_common import (
     capacity_metrics,
     init_population_from_genome,
@@ -89,6 +94,7 @@ class RunOptions:
     region_biomes: str = ""
     spawn: str = "spread"
     selection: str = DEFAULT_SELECTION
+    lcb_weight: float = DEFAULT_LCB_WEIGHT
     holdout_seeds: int = 0
     run_knockout: bool = False
     holdout_every_eval: bool = False
@@ -288,7 +294,7 @@ def run_stage_loop(
     unchanged candidate keeps its last evaluation.
     """
     evolve_step = _make_evolve_step(args.elites, args.mut_std, mutate_fn)
-    selection = make_selection(args.selection, args.elites)
+    selection = make_selection(args.selection, args.elites, lcb_weight=args.lcb_weight)
     writer.reserve()
     checkpoints = _Checkpoints(writer, brain_cfg, n_out)
     evaluate_candidate = _CandidateEvaluation(evaluate_best)
