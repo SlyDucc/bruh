@@ -7,8 +7,6 @@ network capacity metrics. Nothing here imports `experiments/`.
 
 from __future__ import annotations
 
-import functools
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -39,9 +37,8 @@ _TRAIN_KEY_STRIDE = 10_007
 _EVAL_KEY_OFFSET = 999_983
 
 
-@functools.partial(jax.jit, static_argnums=0)
 def _init_genomes(brain, keys: jax.Array):
-    """Return one fresh genome per key; compiled once per brain object and key count."""
+    """Return one fresh genome per key."""
     obs = BrainObs(
         spatial=jnp.zeros((54, 10)),
         scalar=jnp.zeros((16,)),
@@ -52,9 +49,18 @@ def _init_genomes(brain, keys: jax.Array):
     return jax.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(keys)
 
 
+_compiled_init_genomes = jax.jit(_init_genomes, static_argnums=0)
+
+
 def random_population(brain, count: int, seed: int):
     """Return `count` fresh random genomes for `brain` from `seed`."""
-    return _init_genomes(brain, jax.random.split(jax.random.PRNGKey(seed), count))
+    keys = jax.random.split(jax.random.PRNGKey(seed), count)
+    try:
+        hash(brain)
+    except TypeError:
+        # Injected viewer brains can be unhashable, so JAX cannot use them as static arguments.
+        return _init_genomes(brain, keys)
+    return _compiled_init_genomes(brain, keys)
 
 
 def init_population_from_genome(genome: dict, pop: int, key: jax.Array, mutate_fn, mut_std: float) -> dict:

@@ -231,6 +231,19 @@ class StubBrain:
         return BrainAction(jnp.zeros((13,))), carry
 
 
+def test_reset_with_unhashable_brain(chem):
+    class CustomBrain(StubBrain):
+        __hash__ = None
+
+        def init(self, key, carry, obs):
+            return key
+
+    config = MatterSimConfig(size_x=8, size_y=8, size_z=8, num_agents=2)
+    sim = MatterSimulation(config, chem=chem, brain=CustomBrain())
+    sim.reset_state()
+    assert sim._genomes.shape == (2, 2)
+
+
 @pytest.mark.slow  # the first jitted world step compiles for over 10 s on CPU
 def test_step_once_tiny_grid_with_stub_brain(chem) -> None:
     config = MatterSimConfig(size_x=4, size_y=4, size_z=4, num_agents=2, physics_ticks=2, seed=3)
