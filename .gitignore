@@ -10,6 +10,7 @@ secrets/
 # Local vendor checkouts and run outputs
 vendor/
 experiments/**/out/
+experiments/results/
 
 # OS and editor artifacts
 .DS_Store
@@ -34,4 +35,25 @@ htmlcov/
 
 # Viewer and benchmark output
 runs/
+
+# Checkpoints, arrays, archives and media. Small test fixtures under tests/ are the only binaries the repository
+# tracks; scripts/check_tracked_files.py enforces this in CI.
+*.npz
+*.npy
+*.pkl
+*.pickle
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.hdf5
+*.parquet
+*.safetensors
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.mp4
+*.webm
+!tests/**/*.npz
 

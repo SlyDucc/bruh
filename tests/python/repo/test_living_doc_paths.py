@@ -9,6 +9,8 @@ TICK_RE = re.compile(r"`([^`\s]+)`")
 PATH_SUFFIXES = (".py", ".md", ".js", ".css", ".html", ".toml", ".sh", ".txt", ".json", ".yml", ".yaml")
 # Output and environment folders that exist only after a run or an install.
 GENERATED_ROOTS = ("runs", ".venv", ".cache", ".git")
+# Ignored output folders inside tracked folders.
+GENERATED_DIRS = ("experiments/results/",)
 PACKAGE = REPO / "src" / "evolutionary_neural_networks"
 
 
@@ -25,7 +27,7 @@ def _is_repo_path(token: str) -> bool:
     if any(mark in token for mark in "*<>{}$=:|,()") or token.startswith(("/", "-", ".venv/bin", "http")):
         return False
     first = token.split("/", 1)[0]
-    if first in GENERATED_ROOTS or "/" not in token:
+    if first in GENERATED_ROOTS or "/" not in token or token.startswith(GENERATED_DIRS):
         return False
     return ((REPO / first).exists() or (PACKAGE / first).exists()) and token.endswith(PATH_SUFFIXES + ("/",))
 

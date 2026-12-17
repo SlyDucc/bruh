@@ -28,7 +28,7 @@ The pack script puts the committed code in one file. The box does not need acces
 1. Pack the code. To transfer a checkpoint for a warm start or evaluation, add its run folder:
 
    ```bash
-   scripts/remote/pack.sh experiments/results/stage1-run1
+   scripts/remote/pack.sh runs/stage1-run1
    ```
 
    Packing a run folder copies its files. It does not restore the run state.
@@ -63,7 +63,7 @@ The pack script puts the committed code in one file. The box does not need acces
    To start a new Stage 2 run from the packed Stage 1 checkpoint, use a new output directory:
 
    ```bash
-   .venv/bin/python experiments/evolve/stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir runs/stage2-warm
+   .venv/bin/python experiments/evolve/stage2.py --init-genome runs/stage1-run1/best_genome.npz --out-dir runs/stage2-warm
    ```
 
    A warm start initializes a new population from the genome. It does not restore the previous population or random state.

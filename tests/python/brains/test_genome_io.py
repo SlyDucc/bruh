@@ -134,7 +134,7 @@ def test_config_validation():
 
 @pytest.mark.parametrize(
     "path",
-    sorted((Path(__file__).resolve().parents[3] / "experiments/results").glob("*/best_genome.npz")),
+    sorted((Path(__file__).resolve().parents[3] / "tests/fixtures/runs").glob("*/best_genome.npz")),
     ids=lambda path: path.parent.name if isinstance(path, Path) else None,
 )
 def test_saved_experiment_checkpoint(path):

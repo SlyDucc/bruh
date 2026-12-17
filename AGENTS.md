@@ -23,7 +23,7 @@ Read `README.md`. Then read only the ADRs that govern the directory you change (
 | `src/evolutionary_neural_networks/web/` | The one frontend folder: the matter viewer page, CSS, and ES modules. No build step |
 | `tests/` | Tests, one folder for each language |
 | `scripts/` | Build, setup, and check scripts |
-| `experiments/` | One-off scripts, benchmarks, and results. Do not import from here. |
+| `experiments/` | One-off scripts and benchmarks. Do not import from here. Their output goes to `experiments/results/`, which git ignores |
 | `docs/` | `OKF` documentation bundle: ADRs, tutorials, how-to guides, reference, and explanation |
 
 ## Environment and ADR map
@@ -82,7 +82,7 @@ This section is advice, not a hard rule (ADR 0021).
   When a file has two jobs, plan the split before you start, not after you finish the change.
 - During iteration, run only the test file for your change (`JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/matter/<path>`) and `tests/python/repo/` with the same command.
   Run the full suite one time before you open the pull request (the Python section gives the command).
-- The file `.rgignore` hides `uv.lock`, `docs/log.md`, and `experiments/results/` from `rg` (issue 229).
+- The file `.rgignore` hides `uv.lock` and `docs/log.md` from `rg` (issue 229).
   To search one of them, name the path (`rg <pattern> docs/log.md`), or use `rg --no-ignore-dot` or `git grep`.
 - When a change updates prose docs, run `vale` in a separate short pass, so that lint retries do not repeat the full code context.
 

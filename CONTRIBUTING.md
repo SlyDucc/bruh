@@ -20,6 +20,7 @@ Start each command from the repository root:
 JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
 .venv/bin/python scripts/check_code_size.py --require-empty
+.venv/bin/python scripts/check_tracked_files.py
 JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py --check
 JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_config_reference.py --check
 vale README.md AGENTS.md CONTRIBUTING.md docs
@@ -63,6 +64,20 @@ The `CI summary` check confirms that each selected job passed.
 - Group code by use, next to the code that uses it.
   [ADR 0009](docs/adr/0009-group-code-by-use.md) gives the rules.
 - Match the surrounding code.
+
+## Keep run output out of git
+
+- Do not commit checkpoints, histories, measurement dumps or other run output.
+  Write them to `runs/` or `experiments/results/`. Git ignores both folders.
+- Do not commit binary files outside `tests/`.
+  A test may load a small binary fixture, such as a golden `.npz` file, from `tests/`.
+- Keep each tracked file at 256 KiB or less. Only `uv.lock` is exempt.
+- To cite a result in a document, link to the file at a commit or attach it to an issue.
+  Results from before this rule are in the [results archive](https://github.com/SlyDucc/bruh/tree/aaebe895828195e8bbaa5b15289045745421bada/experiments/results).
+  To restore them locally, run `git archive aaebe89 experiments/results | tar -x`.
+
+`scripts/check_tracked_files.py` checks these rules in CI.
+Source: maintainer decision, PR_LINK. Reason: a small clone and a reviewable diff. Review condition: the project adopts Git LFS or another store for run data.
 
 ## Review rules and comments
 
