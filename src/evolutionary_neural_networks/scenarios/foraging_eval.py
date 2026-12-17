@@ -32,7 +32,7 @@ from evolutionary_neural_networks.scenarios.environments import (
 )
 from evolutionary_neural_networks.scenarios.foraging_summary import build_summary, judge_pass
 from evolutionary_neural_networks.scenarios.placement import population_order, restore_order, slot_order
-from evolutionary_neural_networks.scenarios.selection import rank_scores
+from evolutionary_neural_networks.scenarios.selection import foraging_rank_inputs, rank_scores
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     grouped,
@@ -317,7 +317,8 @@ def train_step(ctx, gen: int, genomes):
         **timings,
     }
     if memory_mode:
-        fitness = rank_scores((food + args.survival_weight * alive).reshape(len(train_pairs), -1))
+        gated = foraging_rank_inputs(food, alive, args.survival_weight)
+        fitness = rank_scores(gated.reshape(len(train_pairs), -1))
     return fitness, row
 
 

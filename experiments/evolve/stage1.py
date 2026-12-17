@@ -29,7 +29,7 @@ from evolutionary_neural_networks.scenarios.foraging_eval import build_summary a
 from evolutionary_neural_networks.scenarios.foraging_eval import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.foraging_eval import finalize as _finalize
 from evolutionary_neural_networks.scenarios.foraging_eval import train_step as _train_step
-from evolutionary_neural_networks.scenarios.selection import DEFAULT_SELECTION, SELECTION_MODES
+from evolutionary_neural_networks.scenarios.selection import DEFAULT_LCB_WEIGHT, DEFAULT_SELECTION, SELECTION_MODES
 from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
 from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
@@ -62,6 +62,12 @@ def _add_selection_args(p: argparse.ArgumentParser) -> None:
         default=DEFAULT_SELECTION,
         help="generation: the fitness of each generation decides; "
         "memory: rank scores, a fitness memory for elites, and random placement (ADR 0026)",
+    )
+    p.add_argument(
+        "--lcb-weight",
+        type=float,
+        default=DEFAULT_LCB_WEIGHT,
+        help="uncertainty penalty mean - w/sqrt(count) for memory selection (0 disables; default: %(default)s)",
     )
     p.add_argument(
         "--holdout-seeds",
@@ -126,6 +132,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.holdout_seeds = memory_default if args.selection == "memory" else 0
     if args.holdout_seeds < 0:
         p.error("--holdout-seeds must be 0 or more")
+    if args.lcb_weight < 0.0:
+        p.error("--lcb-weight must be 0 or more")
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
         p.error("--pop must be a positive multiple of --agents-per-world")
     try:

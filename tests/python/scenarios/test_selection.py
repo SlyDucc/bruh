@@ -13,9 +13,12 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.evolve import evolve_population, evolve_with_elites
 from evolutionary_neural_networks.scenarios.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.selection import (
+    DEFAULT_LCB_WEIGHT,
     MIN_CANDIDATE_SCORES,
+    MIN_FORAGING_FOOD,
     GenerationSelection,
     MemorySelection,
+    foraging_rank_inputs,
     make_selection,
     rank_scores,
 )
@@ -38,9 +41,23 @@ def test_rank_scores_give_ties_the_mean_rank():
         rank_scores(np.zeros(4))
 
 
+def test_foraging_rank_inputs_prevent_zero_food_passive_survival_from_outranking_foragers():
+    """Zero-food agents (including float32 energy-cost drift < 1e-2) tie at 0.0 instead of winning via survival."""
+    food = np.array([[0.0, 1e-4, 0.0, 20.0], [0.0, 5e-5, 40.0, 0.0]], dtype=np.float32)
+    alive = np.array([[425.0, 425.0, 192.0, 220.0], [425.0, 425.0, 250.0, 192.0]], dtype=np.float32)
+    gated = foraging_rank_inputs(food, alive, survival_weight=0.05)
+    assert gated[0, 0] == 0.0 and gated[0, 1] == 0.0 and gated[0, 2] == 0.0
+    assert gated[0, 3] == pytest.approx(20.0 + 0.05 * 220.0)
+    ranks = rank_scores(gated)
+    # Frozen statues (0, 1) tie below both intermittent foragers (2, 3), even though statues lived twice as long.
+    assert ranks[0] == pytest.approx(ranks[1])
+    assert ranks[2] > ranks[0] and ranks[3] > ranks[0]
+    assert MIN_FORAGING_FOOD == 1e-2
+
+
 def test_memory_keeps_elite_scores_across_three_generations():
     """An elite adds each score to its memory, a child starts empty, and one lucky score does not hold a place."""
-    memory = MemorySelection(elites=2)
+    memory = MemorySelection(elites=2, lcb_weight=0.0)
     means, row = memory.observe([0.9, 0.1, 0.8, 0.2])
     np.testing.assert_allclose(means, [0.9, 0.1, 0.8, 0.2])
     assert row == {"elite_scores_mean": 1.0, "elite_age_max": 1}
@@ -62,10 +79,31 @@ def test_memory_keeps_elite_scores_across_three_generations():
         memory.observe([0.0, 1.0])
 
 
+def test_memory_lcb_protects_proven_elites_from_one_score_lucky_children():
+    """#253: default LCB penalizes 1-score children so a proven elite is not evicted by a marginal lucky score."""
+    assert DEFAULT_LCB_WEIGHT == 0.15
+    memory = MemorySelection(elites=2)
+    vals, _ = memory.observe([0.85, 0.80, 0.10, 0.10])
+    memory.advance(memory.elite_order(vals))
+    vals, _ = memory.observe([0.85, 0.80, 0.10, 0.10])
+    memory.advance(memory.elite_order(vals))
+    # Gen 2: elites (slots 0, 1) now have 3 scores at means 0.85 and 0.80.
+    # Child 2 scores 0.86 (barely above elite 0's mean -> LCB 0.71 < elite 1's LCB 0.713 -> blocked).
+    # Child 3 scores 0.95 (strong -> LCB 0.80 > elite 0's LCB 0.763 -> enters elites!).
+    vals, _ = memory.observe([0.85, 0.80, 0.86, 0.95])
+    order = memory.elite_order(vals)
+    np.testing.assert_array_equal(order, [3, 0])
+    idx, row, _ident = memory.candidate(vals)
+    assert idx == 0  # proven 3-score elite is still chosen as checkpoint candidate
+    assert row == {"candidate_score_mean": pytest.approx(0.85), "candidate_score_count": 3}
+    with pytest.raises(ValueError, match="lcb_weight"):
+        MemorySelection(elites=2, lcb_weight=-0.1)
+
+
 def test_candidate_is_the_best_elite_with_three_scores_when_one_exists():
     """ADR 0026 rule 4: a lucky child leads the means, but the candidate is the best elite with a full memory."""
     assert MIN_CANDIDATE_SCORES == 3
-    memory = MemorySelection(elites=3)
+    memory = MemorySelection(elites=3, lcb_weight=0.0)
     means, _row = memory.observe([0.6, 0.5, 0.4, 0.1, 0.0])
     index, row, first_id = memory.candidate(means)
     assert index == 0 and row == {"candidate_score_mean": pytest.approx(0.6), "candidate_score_count": 1}
@@ -203,7 +241,7 @@ def _run_loop(selection: str, scores_by_gen):
         return np.asarray(scores_by_gen[gen], np.float32), {}
 
     writer = _Recorder()
-    options = {} if selection is None else {"selection": selection}
+    options = {} if selection is None else {"selection": selection, "lcb_weight": 0.0}
     run_stage_loop(
         args=RunOptions(seed=0, gens=len(scores_by_gen), eval_every=1, elites=2, mut_std=0.0, **options),
         brain_cfg=matter_brain_config(),
