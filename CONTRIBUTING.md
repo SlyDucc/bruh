@@ -77,7 +77,7 @@ The `CI summary` check confirms that each selected job passed.
   To restore them locally, run `git archive aaebe89 experiments/results | tar -x`.
 
 `scripts/check_tracked_files.py` checks these rules in CI.
-Source: maintainer decision, PR_LINK. Reason: a small clone and a reviewable diff. Review condition: the project adopts Git LFS or another store for run data.
+Source: maintainer decision, [pull request 262](https://github.com/SlyDucc/bruh/pull/262). Reason: a small clone and a reviewable diff. Review condition: the project adopts Git LFS or another store for run data.
 
 ## Review rules and comments
 
