@@ -1,15 +1,15 @@
-# Optimized CPU, JAX 0.12.1, Stage 1 defaults at 39e9b1b. See issue 278.
+# Optimized CPU, JAX 0.12.1, Stage 1 defaults at 11d7615. See issue 278.
 tolerance = 0.25
 compilations_per_shape = 1
 
 # Upper bounds from the schedule before early termination or checkpoint reuse.
 [work]
 training_world_ticks = 1024000
-validation_world_ticks = 2048000
+validation_world_ticks = 1024000
 holdout_world_ticks = 0
-memory_holdout_world_ticks = 4096000
-run_world_ticks = 75776000
-memory_run_world_ticks = 104448000
+memory_holdout_world_ticks = 2048000
+run_world_ticks = 68608000
+memory_run_world_ticks = 70656000
 
 [actions]
 bytes = 745090
@@ -32,5 +32,6 @@ grid_output_bytes_per_cell_per_body = 7
 [holdout]
 worlds_per_launch = 64
 worlds_per_build = 32
+single_worlds_per_build = 64
 temporary_bytes = 398094656
 launch_bytes = 524815908

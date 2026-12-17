@@ -17,7 +17,7 @@ from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.foraging_eval import ForagingEvaluator
-from evolutionary_neural_networks.viewer.matter_sim import make_random_genomes
+from evolutionary_neural_networks.scenarios.stage_common import random_population
 
 HERE = Path(__file__).resolve().parent
 BUDGET = tomllib.loads((HERE / "budgets.toml").read_text())
@@ -26,7 +26,7 @@ BUDGET = tomllib.loads((HERE / "budgets.toml").read_text())
 def inputs(cfg, chem, brain):
     positions = jnp.ones((cfg.max_agents, 3), jnp.int32)
     state = jax.eval_shape(lambda k: init_world(cfg, chem, brain, k, positions), jax.random.PRNGKey(0))
-    genomes = jax.eval_shape(lambda: make_random_genomes(brain, cfg.max_agents, 0))
+    genomes = jax.eval_shape(lambda: random_population(brain, cfg.max_agents, 0))
     return state, genomes
 
 
@@ -105,33 +105,45 @@ class HoldoutProbe(ForagingEvaluator):
 
 def holdout(chem, brain, cfg, args, state, genomes):
     probe = HoldoutProbe(chem, cfg, args.steps)
-    rollout = probe._rollout
     groups = args.pop // cfg.max_agents
     dummy = jnp.zeros((groups, cfg.max_agents))
-    probe.episode_pair_mean(brain, dummy, dummy, list(range(32)))
-    if sum(probe.launches) != 32 * 2 * groups:
+    seeds = list(range(32))
+    single = HoldoutProbe(chem, cfg, args.steps)
+    single.episode(brain, dummy, seeds)
+    check("holdout", single_worlds_per_build=max(single.builds))
+    probe.episode_pair_mean(brain, dummy, dummy, seeds)
+    expected = len(seeds) * groups
+    if sum(single.launches) != expected or sum(probe.launches) != 2 * expected:
         raise ValueError("Holdout probe lost worlds")
-    worlds = max(probe.launches)
+    worlds = max(*single.launches, *probe.launches)
     check("holdout", worlds_per_launch=worlds, worlds_per_build=max(probe.builds))
     batch = jax.tree.map(lambda x: jax.ShapeDtypeStruct((worlds, *x.shape), x.dtype), (state, genomes))
+    rollout = probe._rollout
     executable = rollout._executable(brain, rollout._chunk, 0, *batch)
     memory = executable.memory_analysis()
     payload = memory.argument_size_in_bytes + memory.output_size_in_bytes - memory.alias_size_in_bytes
     check("holdout", temporary_bytes=memory.temp_size_in_bytes, launch_bytes=payload + memory.temp_size_in_bytes)
 
 
+def scheduled_ticks(args):
+    """Count the default clone schedule before early exits and checkpoint reuse."""
+    groups = args.pop // args.agents_per_world
+    ticks = groups * args.steps * args.physics_ticks
+    evaluations = len(set(range(0, args.gens, args.eval_every)) | {args.gens - 1})
+    training = ticks * args.seeds
+    condition_ticks = ticks * (2 if args.run_knockout else 1)
+    validation = condition_ticks * args.eval_seeds
+    holdout = condition_ticks * args.holdout_seeds * (evaluations if args.holdout_every_eval else 1)
+    total = args.gens * training + evaluations * validation + holdout
+    return training, validation, holdout, total
+
+
 def workload():
     parse = runpy.run_path(str(HERE.parents[2] / "experiments/evolve/stage1.py"))["parse_args"]
     args = parse([])
-    memory = parse(["--selection", "memory"])
+    training, validation, holdout, total = scheduled_ticks(args)
+    _, _, memory_holdout, memory_total = scheduled_ticks(parse(["--selection", "memory"]))
     groups = args.pop // args.agents_per_world
-    ticks = groups * args.steps * args.physics_ticks
-    # The runner evaluates generation zero, each interval and the final generation, with possible reuse.
-    evaluations = len(set(range(0, args.gens, args.eval_every)) | {args.gens - 1})
-    training = ticks * args.seeds
-    validation = 2 * ticks * args.eval_seeds
-    holdout = 2 * ticks * args.holdout_seeds
-    memory_holdout = 2 * ticks * memory.holdout_seeds
     print(f"grid cells={math.prod(args.grid)}, agents={args.pop}, steps={args.steps}, groups={groups}")
     check(
         "work",
@@ -139,8 +151,8 @@ def workload():
         validation_world_ticks=validation,
         holdout_world_ticks=holdout,
         memory_holdout_world_ticks=memory_holdout,
-        run_world_ticks=args.gens * training + evaluations * (validation + holdout),
-        memory_run_world_ticks=args.gens * training + evaluations * (validation + memory_holdout),
+        run_world_ticks=total,
+        memory_run_world_ticks=memory_total,
     )
     return args
 

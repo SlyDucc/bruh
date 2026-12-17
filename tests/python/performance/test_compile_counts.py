@@ -25,6 +25,22 @@ def test_gate_matches_stage1():
         assert getattr(stage, name) == getattr(gate, name), name
 
 
+def test_scheduled_ticks_count_conditions_and_final_holdout():
+    ticks = runpy.run_path(str(HERE / "check_stage1.py"))["scheduled_ticks"]
+    parse = runpy.run_path(str(HERE.parents[2] / "experiments/evolve/stage1.py"))["parse_args"]
+    args = parse(["--selection", "memory", "--gens", "4", "--eval-every", "2"])
+    unit = args.pop // args.agents_per_world * args.steps * args.physics_ticks
+    train = unit * args.seeds
+    validation = unit * args.eval_seeds
+    holdout = unit * args.holdout_seeds
+    # Validation runs at generations 0, 2 and 3.
+    assert ticks(args) == (train, validation, holdout, 4 * train + 3 * validation + holdout)
+    args.holdout_every_eval = True
+    assert ticks(args)[-1] == 4 * train + 3 * (validation + holdout)
+    args.run_knockout = True
+    assert ticks(args)[-1] == 4 * train + 6 * (validation + holdout)
+
+
 def test_viewer_reuses_step():
     sim = MatterSimulation(MatterSimConfig(size_x=8, size_y=8, size_z=8, num_agents=2, physics_ticks=1))
     sim.step_once()
@@ -48,8 +64,6 @@ def test_viewer_reuses_step():
 
 
 def test_training_and_checkpoint_share_rollout(monkeypatch):
-    # Exercise checkpoint batching with two identical inputs, without running a learning-off control.
-    monkeypatch.setattr(foraging_eval, "learning_off", lambda genome: genome)
     monkeypatch.setattr(foraging_eval, "_baselines", lambda *args: (0.0, "stub", 0.0))
     args = RunOptions(
         seed=0,
@@ -63,7 +77,7 @@ def test_training_and_checkpoint_share_rollout(monkeypatch):
         steps=8,
         physics_ticks=1,
         seeds=2,
-        eval_seeds=1,
+        eval_seeds=2,
     )
     ctx = foraging_eval.setup(args, compile_catalog())
     foraging_eval.train_step(ctx, 0, ctx.genomes)
