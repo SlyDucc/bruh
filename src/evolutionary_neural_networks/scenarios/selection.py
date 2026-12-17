@@ -58,6 +58,10 @@ class GenerationSelection:
     def advance(self, elite_idx) -> None:
         """Keep nothing: the next generation scores every genome anew."""
 
+    def population_identity(self) -> None:
+        """Return no population identity because generation mode never tracks genome IDs."""
+        return None
+
 
 class MemorySelection:
     """ADR 0026 rule 2: each genome keeps the sum and the count of its generation scores.
@@ -119,6 +123,10 @@ class MemorySelection:
         """Return `count` genome identities that no genome of this run has had."""
         self._next_id += count
         return np.arange(self._next_id - count, self._next_id)
+
+    def population_identity(self) -> tuple[int, ...] | None:
+        """Return the tuple of current genome identities so shared-world caches detect opponent changes."""
+        return None if self._ids is None else tuple(int(i) for i in self._ids)
 
     def advance(self, elite_idx) -> None:
         """Carry the memory of the genomes at `elite_idx` to slots `0..elites-1`; empty the child slots."""

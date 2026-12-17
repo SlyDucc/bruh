@@ -1,4 +1,4 @@
-"""Roll out a batch of worlds in step chunks, and stop once no body in the batch is alive."""
+"""Roll out a batch of worlds in step chunks, compacting finished worlds and stopping once none are alive."""
 
 from __future__ import annotations
 
@@ -13,6 +13,41 @@ from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
 
 # About 20 host checks for a 4,000-step episode; each check waits for the chunk to finish.
 CHUNK_STEPS = 200
+# Bounded compaction targets for 64-world Stage 1 batches; caps extra compiles at two shapes.
+DEFAULT_COMPACT_SIZES = (8, 32)
+
+
+def _pick_bucket(live_count: int, current_batch: int, buckets: tuple[int, ...]) -> int:
+    """Return the smallest configured bucket that holds `live_count` and shrinks `current_batch`."""
+    for size in buckets:
+        if live_count <= size < current_batch:
+            return size
+    return current_batch
+
+
+def _place_chunk(full_worlds: int, active_orig: np.ndarray, chunk_arr):
+    """Scatter active world outputs back to their original batch indices, leaving dead worlds at zero."""
+    if len(active_orig) == full_worlds and chunk_arr.shape[0] == full_worlds:
+        return chunk_arr
+    out = jnp.zeros((full_worlds,) + chunk_arr.shape[1:], chunk_arr.dtype)
+    return out.at[jnp.asarray(active_orig, jnp.int32)].set(chunk_arr[: len(active_orig)])
+
+
+def _compact_batch(states, genomes, alive_world: np.ndarray, active_orig: np.ndarray, target: int):
+    """Gather surviving worlds into a `target`-slot batch, padding spare slots with a dead world."""
+    live_slots = np.flatnonzero(alive_world[: len(active_orig)])
+    if len(live_slots) < target:
+        dead_slot = int(np.flatnonzero(~alive_world)[0])
+        pad = np.full(target - len(live_slots), dead_slot, dtype=np.int32)
+        gather = np.concatenate([live_slots.astype(np.int32), pad])
+    else:
+        gather = live_slots.astype(np.int32)
+    idx = jnp.asarray(gather, jnp.int32)
+    return (
+        jax.tree.map(lambda x: x[idx], states),
+        jax.tree.map(lambda x: x[idx], genomes),
+        active_orig[live_slots],
+    )
 
 
 def chunk_length(steps: int, target: int = CHUNK_STEPS) -> int:
@@ -38,15 +73,29 @@ class ChunkedRollout:
     (`tests/python/scenarios/test_chunked_rollout.py`).
     """
 
-    def __init__(self, chem, cfg: WorldConfig, steps: int, chunk_steps: int | None = None):
+    def __init__(
+        self,
+        chem,
+        cfg: WorldConfig,
+        steps: int,
+        chunk_steps: int | None = None,
+        compact_sizes: tuple[int, ...] = DEFAULT_COMPACT_SIZES,
+    ):
         self._chem, self._cfg, self._steps = chem, cfg, int(steps)
         self._chunk = chunk_length(self._steps) if chunk_steps is None else int(chunk_steps)
         if self._steps > 0 and self._chunk <= 0:
             raise ValueError(f"chunk_steps must be positive, got {chunk_steps}")
+        if any(int(size) <= 0 for size in compact_sizes):
+            raise ValueError(f"compact_sizes must be positive, got {compact_sizes}")
+        self._compact_sizes = tuple(sorted({int(size) for size in compact_sizes}))
         self._compiled: dict = {}
         self.compile_s = 0.0
         self.steps_run = 0
         self.steps_planned = 0
+
+    def compiled_batch_sizes(self) -> list[int]:
+        """Return the distinct leading batch sizes compiled so far."""
+        return sorted({int(key[3][0][0][0]) for key in self._compiled})
 
     def take_stats(self) -> dict:
         """Return the compile time and step counts since the last call, then reset them."""
@@ -61,17 +110,25 @@ class ChunkedRollout:
             empty = np.zeros(states.bodies.alive.shape, np.float32)
             return empty, empty.copy()
         foods, alives = [], []
-        done = 0
+        done, batch_size = 0, worlds
+        active_orig = np.arange(worlds, dtype=np.int32)
         while done < self._steps:
             length = min(self._chunk, self._steps - done)
             run = self._executable(brain, length, done, states, genomes)
             states, metrics = run(states, genomes, jnp.asarray(done * self._cfg.physics_ticks, jnp.int32))
-            foods.append(metrics["food_eaten"])
-            alives.append(metrics["alive"])
+            foods.append(_place_chunk(worlds, active_orig, metrics["food_eaten"]))
+            alives.append(_place_chunk(worlds, active_orig, metrics["alive"]))
+            self.steps_run += batch_size * length
             done += length
-            if not bool(states.bodies.alive.any()):
+            alive_world = np.asarray(states.bodies.alive.any(axis=1))
+            live_count = int(alive_world[: len(active_orig)].sum())
+            if live_count == 0:
                 break
-        self.steps_run += worlds * done
+            if done < self._steps:
+                target = _pick_bucket(live_count, batch_size, self._compact_sizes)
+                if target < batch_size:
+                    states, genomes, active_orig = _compact_batch(states, genomes, alive_world, active_orig, target)
+                    batch_size = target
         self.steps_planned += worlds * self._steps
         if done < self._steps:
             foods.append(jnp.zeros((worlds, self._steps - done) + foods[0].shape[2:], foods[0].dtype))
