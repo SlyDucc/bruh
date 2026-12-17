@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Measure a full matter evolution generation for ADR 0012 Gate 5.
 
-The default run uses 256 GrowingBrain agents with in-life plasticity, a 32 x 16 x 32 grid,
-four physics ticks per step, four evaluation seeds and 400 steps per episode.
+The default workload uses Stage 1 dimensions. For the historical Gate 5 workload,
+pass --pop 256 --agents-per-world 16 --elites 32 --steps 400.
 Project the time for 600 generations against the 20-minute RTX 5080 target.
 Use --parallel-actions to measure the rounds from ADR 0025.
 
@@ -39,6 +39,7 @@ from evolutionary_neural_networks.matter.flow import flow_pass
 from evolutionary_neural_networks.matter.passes.move import idle_move_blocks
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.scenarios import stage1_defaults as sizes
 from evolutionary_neural_networks.scenarios.evolve import evolve_population
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
@@ -49,14 +50,14 @@ DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_
 def parse_args(argv=None):
     """Parse the Gate 5 measurement arguments, with `--smoke` overrides."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pop", type=int, default=256, help="population size; must divide by --agents-per-world")
-    parser.add_argument("--agents-per-world", type=int, default=16, help="agents sharing one world")
-    parser.add_argument("--seeds", type=int, default=4, help="evaluation seeds per generation")
-    parser.add_argument("--steps", type=int, default=400, help="agent steps per episode")
-    parser.add_argument("--physics-ticks", type=int, default=4, help="physics ticks per agent step (k)")
+    parser.add_argument("--pop", type=int, default=sizes.POP, help="population size; must divide by --agents-per-world")
+    parser.add_argument("--agents-per-world", type=int, default=sizes.AGENTS_PER_WORLD, help="agents sharing one world")
+    parser.add_argument("--seeds", type=int, default=sizes.SEEDS, help="evaluation seeds per generation")
+    parser.add_argument("--steps", type=int, default=sizes.STEPS, help="agent steps per episode")
+    parser.add_argument("--physics-ticks", type=int, default=sizes.PHYSICS_TICKS, help="physics ticks per step")
     parser.add_argument("--parallel-actions", action="store_true", help="resolve independent actions in rounds")
-    parser.add_argument("--grid", nargs=3, type=int, default=[32, 16, 32], metavar=("X", "Y", "Z"))
-    parser.add_argument("--elites", type=int, default=32, help="unchanged genomes kept per generation")
+    parser.add_argument("--grid", nargs=3, type=int, default=list(sizes.GRID), metavar=("X", "Y", "Z"))
+    parser.add_argument("--elites", type=int, default=sizes.ELITES, help="unchanged genomes kept per generation")
     parser.add_argument("--mut-std", type=float, default=0.05, help="mutation noise size")
     parser.add_argument("--gens", type=int, default=3, help="timed generations after one warmup generation")
     parser.add_argument("--target-gens", type=int, default=600, help="generation count for the projection")

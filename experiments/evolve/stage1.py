@@ -17,6 +17,7 @@ from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import foraging_eval
+from evolutionary_neural_networks.scenarios import stage1_defaults as sizes
 from evolutionary_neural_networks.scenarios.competitive_eval import DEFAULT_EVAL_MODE, EVAL_MODES
 from evolutionary_neural_networks.scenarios.environments import (
     DEFAULT_ENVIRONMENT,
@@ -51,7 +52,7 @@ def _add_environment_args(p: argparse.ArgumentParser) -> None:
     )
 
 
-MEMORY_HOLDOUT_SEEDS = 8
+MEMORY_HOLDOUT_SEEDS = sizes.MEMORY_HOLDOUT_SEEDS
 
 
 def _add_selection_args(p: argparse.ArgumentParser) -> None:
@@ -102,14 +103,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     add_common_stage_args(
         p,
-        pop=64,
-        agents_per_world=4,
-        eval_seeds=4,
-        steps=4000,
-        physics_ticks=4,
+        pop=sizes.POP,
+        agents_per_world=sizes.AGENTS_PER_WORLD,
+        elites=sizes.ELITES,
+        seeds=sizes.SEEDS,
+        eval_seeds=sizes.EVAL_SEEDS,
+        steps=sizes.STEPS,
+        physics_ticks=sizes.PHYSICS_TICKS,
         survival_weight=0.05,
         survival_position="after_seed",
-        grid=[32, 16, 32],
+        grid=list(sizes.GRID),
         gens=60,
         init_genome=False,
         out_dir=Path("runs/stage1"),

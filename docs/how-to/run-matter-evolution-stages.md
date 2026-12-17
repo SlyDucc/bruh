@@ -271,7 +271,10 @@ JAX_PLATFORMS=cpu .venv/bin/python experiments/gates/gate5_speed.py --smoke --no
 ```
 
 The smoke check uses pop 16 on an `8 8 8` grid.
-The full Gate 5 check defaults to `--pop 256` and `--agents-per-world 16`.
+Gate 5 uses the Stage 1 sizes by default, with 64 genomes, four agents per world and 4,000 steps.
+To repeat the original ADR 0012 workload, add `--pop 256 --agents-per-world 16 --elites 32 --steps 400`.
+Compare the 20-minute target only with that original workload.
+
 Gate 5 writes `matter_gate5.json` in `experiments/results/` by default.
 Pass `--out FILE` to choose the report path.
 Pass `--no-write` to print the report and skip the file.

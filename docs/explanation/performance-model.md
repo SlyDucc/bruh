@@ -38,6 +38,26 @@ Each file times full generations on one GPU.
 Compile cost lands once per process.
 Execute cost repeats per generation.
 
+## CPU checks in CI
+
+Run the optimized cost check separately from the test suite.
+
+```bash
+JAX_PLATFORMS=cpu .venv/bin/python tests/python/performance/check_stage1.py
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/performance
+```
+
+The [budgets](../../tests/python/performance/budgets.toml) track CPU estimates for bytes and floating-point operations.
+XLA can count a loop body once for several different trip counts.
+The check also counts world ticks before early exits and full-grid outputs inside the action loop.
+The latter count can catch repeated writes even when the compiler reports fewer bytes.
+
+The holdout check traces the batch sizes for 32 seeds with small placeholder inputs.
+It compiles the largest rollout shape with the Stage 1 brain.
+The memory estimate covers one launch. Use a device run to measure peak GPU memory.
+The viewer and checkpoint tests check reuse on small CPU worlds.
+See [issue 278](https://github.com/SlyDucc/bruh/issues/278).
+
 ## Verified generation numbers
 
 All rows share one configuration.
@@ -171,8 +191,10 @@ The [component script](../../experiments/gates/flow_components.py) prints CSV ou
 
 ```bash
 export JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false
-.venv/bin/python experiments/gates/gate5_speed.py --gens 5 --out block.json
-.venv/bin/python experiments/gates/gate5_speed.py --gens 5 --fluid-flow --out face.json
+.venv/bin/python experiments/gates/gate5_speed.py --gens 5 --pop 256 --agents-per-world 16 --elites 32 --steps 400 \
+  --out block.json
+.venv/bin/python experiments/gates/gate5_speed.py --gens 5 --pop 256 --agents-per-world 16 --elites 32 --steps 400 \
+  --fluid-flow --out face.json
 .venv/bin/python experiments/gates/flow_components.py > components.csv
 ```
 
