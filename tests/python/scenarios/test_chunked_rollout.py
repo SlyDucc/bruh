@@ -9,7 +9,8 @@ from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
-from evolutionary_neural_networks.scenarios.chunked_rollout import ChunkedRollout, chunk_length
+from evolutionary_neural_networks.scenarios import chunked_rollout
+from evolutionary_neural_networks.scenarios.chunked_rollout import ChunkedRollout, _schedule_residue, chunk_length
 
 pytestmark = pytest.mark.xdist_group("world")
 
@@ -61,8 +62,8 @@ def _reference(chem, brain, cfg, steps, states, genomes):
 @pytest.mark.parametrize(
     ("physics_ticks", "chunk", "health", "stops_early"),
     [
-        (1, 8, [[100.0, 100.0], [100.0, 100.0]], False),  # static schedule, chunks divide the steps
-        # Static schedule with super-steps and a short last chunk, then the fallback scan: each compiles for a minute.
+        (1, 8, [[100.0, 100.0], [100.0, 100.0]], False),
+        # Compare with a static reference and a short last chunk, then a traced reference.
         pytest.param(4, 16, [[100.0, 100.0], [100.0, 100.0]], False, marks=pytest.mark.slow),
         pytest.param(3, 8, [[100.0, 100.0], [100.0, 100.0]], False, marks=pytest.mark.slow),
         (1, 8, [[6.0, 10.0], [3.0, 0.5]], True),  # every body starves early: the rollout stops
@@ -87,12 +88,27 @@ def test_chunked_rollout_matches_full_rollout(chem, brain, physics_ticks, chunk,
 
 def test_chunks_reuse_one_compiled_rollout(chem, brain):
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
-    rollout = ChunkedRollout(chem, cfg, 24, chunk_steps=8)
+    # The CPU loop takes the schedule from the traced tick, even across different residues.
+    rollout = ChunkedRollout(chem, cfg, 24, chunk_steps=6 if jax.default_backend() == "cpu" else 8)
     states, genomes = _batch(chem, brain, cfg, [[100.0, 100.0], [100.0, 100.0]])
-    rollout.food_alive(brain, states, genomes)
-    rollout.food_alive(brain, states, genomes)
+    expected = _reference(chem, brain, cfg, 24, states, genomes)
+    for _ in range(2):
+        np.testing.assert_array_equal(rollout.food_alive(brain, states, genomes), expected)
     assert len(rollout._compiled) == 1
     assert all(kept is brain for kept, _executable in rollout._compiled.values())
+
+
+def test_non_cpu_schedule_residue_matches_full_rollout(chem, brain, monkeypatch):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
+    assert _schedule_residue(cfg, 6, backend="cpu") is None
+    assert _schedule_residue(cfg, 6, backend="gpu") == 6
+    assert _schedule_residue(WorldConfig(grid=Config(8, 8, 8), use_pass_rates=False), 6, backend="gpu") is None
+    monkeypatch.setattr(chunked_rollout, "_schedule_residue", lambda c, step: _schedule_residue(c, step, backend="gpu"))
+    rollout = ChunkedRollout(chem, cfg, 16, chunk_steps=8)
+    states, genomes = _batch(chem, brain, cfg, [[100.0, 100.0], [100.0, 100.0]])
+    expected = _reference(chem, brain, cfg, 16, states, genomes)
+    np.testing.assert_array_equal(rollout.food_alive(brain, states, genomes), expected)
+    assert [key[2] for key in rollout._compiled] == [0]
 
 
 def test_zero_steps_give_zero_sums_without_a_rollout(chem, brain):
