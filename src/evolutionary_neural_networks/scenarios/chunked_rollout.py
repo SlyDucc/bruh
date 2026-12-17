@@ -50,6 +50,14 @@ def _compact_batch(states, genomes, alive_world: np.ndarray, active_orig: np.nda
     )
 
 
+def _schedule_residue(cfg: WorldConfig, start_step: int, backend: str | None = None) -> int | None:
+    """Return the static rate-cycle residue on accelerators, or `None` to trace one tick on CPU."""
+    active_backend = jax.default_backend() if backend is None else backend
+    if not cfg.use_pass_rates or active_backend == "cpu":
+        return None
+    return (start_step * cfg.physics_ticks) % rate_cycle_period(DEFAULT_PASS_RATES)
+
+
 def chunk_length(steps: int, target: int = CHUNK_STEPS) -> int:
     """Return the chunk length: the largest multiple of the rate period up to `target` that divides `steps`.
 
@@ -144,9 +152,7 @@ class ChunkedRollout:
         another brain that would then run this brain's compiled rollout.
         """
         # CPU branches are cheap. Trace one tick instead of unrolling the whole rate period.
-        residue = None
-        if self._cfg.use_pass_rates and jax.default_backend() != "cpu":
-            residue = (start_step * self._cfg.physics_ticks) % rate_cycle_period(DEFAULT_PASS_RATES)
+        residue = _schedule_residue(self._cfg, start_step)
         shapes = tuple((leaf.shape, str(leaf.dtype)) for leaf in jax.tree.leaves((states, genomes)))
         key = (id(brain), length, residue, shapes)
         if key not in self._compiled:
