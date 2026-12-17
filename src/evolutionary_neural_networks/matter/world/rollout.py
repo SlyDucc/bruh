@@ -40,12 +40,24 @@ def _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, pe
 
 
 def _run_steps_static_int(
-    state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start, rate_start_arr
+    state,
+    genomes,
+    chem,
+    brain,
+    config,
+    n_steps,
+    count,
+    super_steps,
+    period,
+    ticks_per_step,
+    rate_start,
+    rate_start_arr=None,
 ):
     """Run a static step count on the static schedule, scanning whole super-steps.
 
     `rate_start` fixes the static residues and `rate_start_arr` gives the schedule ticks; they agree modulo `period`.
     """
+    rate_start_arr = jnp.asarray(rate_start if rate_start_arr is None else rate_start_arr, jnp.int32)
     ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
     static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period)
     if n_steps <= 0:
@@ -87,9 +99,21 @@ def _run_steps_static_int(
 
 
 def _run_steps_static_traced(
-    state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start, rate_start_arr
+    state,
+    genomes,
+    chem,
+    brain,
+    config,
+    n_steps,
+    count,
+    super_steps,
+    period,
+    ticks_per_step,
+    rate_start,
+    rate_start_arr=None,
 ):
     """Run a traced step count on the static schedule with two `fori_loop`s."""
+    rate_start_arr = jnp.asarray(rate_start if rate_start_arr is None else rate_start_arr, jnp.int32)
     ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
     static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period)
     n_steps_arr = jnp.maximum(jnp.asarray(n_steps, jnp.int32), jnp.int32(0))
