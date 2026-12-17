@@ -2,29 +2,15 @@
 
 from __future__ import annotations
 
-import math
-
 import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, compute_grounded
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.viewer.sandbox.state import _check_int
+from evolutionary_neural_networks.viewer.limits import MAX_SEED, check_int
 
 MAX_PHYSICS_TICKS = 16
 MAX_TICKS_PER_COMMAND = 64
-MAX_SEED = 2**32 - 1
-MIN_MAX_TPS = 0.5
-MAX_MAX_TPS = 60.0
-
-
-def _check_tps(value) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"max_tps must be a number from {MIN_MAX_TPS} to {MAX_MAX_TPS}")
-    number = float(value)
-    if not math.isfinite(number) or not MIN_MAX_TPS <= number <= MAX_MAX_TPS:
-        raise ValueError(f"max_tps must be a number from {MIN_MAX_TPS} to {MAX_MAX_TPS}")
-    return number
 
 
 _MUTATION_ACTIONS = frozenset(
@@ -65,7 +51,7 @@ class SandboxControls:
                 self._state._paused = True
                 self._state._pending_steps += 1
             elif action == "tick":
-                self._state._pending_ticks += _check_int(cmd.get("n", 1), 1, MAX_TICKS_PER_COMMAND, "n")
+                self._state._pending_ticks += check_int(cmd.get("n", 1), 1, MAX_TICKS_PER_COMMAND, "n")
             elif action == "set":
                 self._state._apply_set(cmd)
             else:
@@ -76,7 +62,7 @@ class SandboxControls:
 
     def _control_reset(self, cmd: dict) -> dict:
         """Reset the world synchronously under the edit lock and return the fresh status."""
-        seed = _check_int(cmd.get("seed", self._state._seed), 0, MAX_SEED, "seed")
+        seed = check_int(cmd.get("seed", self._state._seed), 0, MAX_SEED, "seed")
         with self._state._edit_lock():
             captured = self._state._reset_locked(seed)
             self._state.publisher._publish_captured(captured)
@@ -128,7 +114,7 @@ class SandboxControls:
                 if not isinstance(item, bool):
                     raise ValueError("enabled entries must be booleans")
                 return bool(item)
-            return _check_int(item, 1, 2**31 - 1, "rate")
+            return check_int(item, 1, 2**31 - 1, "rate")
 
         if isinstance(value, dict):
             out = list(current)
@@ -152,12 +138,12 @@ class SandboxControls:
         shape = tuple(int(s) for s in np.asarray(self._state._cells.material).shape)
         pos = []
         for axis, label in enumerate(("x", "y", "z")):
-            value = _check_int(cmd.get(label), 0, shape[axis] - 1, label)
+            value = check_int(cmd.get(label), 0, shape[axis] - 1, label)
             pos.append(value)
-        facing = _check_int(cmd.get("facing", 0), 0, 3, "facing")
+        facing = check_int(cmd.get("facing", 0), 0, 3, "facing")
         alive = np.asarray(self._state._bodies.alive, dtype=bool)
         if cmd.get("slot") is not None:
-            slot = _check_int(cmd["slot"], 0, self._state._capacity - 1, "slot")
+            slot = check_int(cmd["slot"], 0, self._state._capacity - 1, "slot")
             if alive[slot]:
                 raise ValueError(f"agent slot {slot} is occupied")
         else:
@@ -195,13 +181,13 @@ class SandboxControls:
         name = cmd.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError("preset needs a name")
-        seed = _check_int(cmd.get("seed", self._state._seed), 0, MAX_SEED, "seed")
+        seed = check_int(cmd.get("seed", self._state._seed), 0, MAX_SEED, "seed")
         grid = self._state._grid
         if cmd.get("grid") is not None:
             raw = cmd["grid"]
             if not isinstance(raw, (list, tuple)) or len(raw) != 3:
                 raise ValueError("grid must be [X, Y, Z]")
-            grid = Config(*[_check_int(v, 4, 2**31 - 1, "grid size") for v in raw])
+            grid = Config(*[check_int(v, 4, 2**31 - 1, "grid size") for v in raw])
         from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
 
         scene = build_preset_scene(name, grid, self._state._chem, seed=seed, max_agents=self._state._capacity)

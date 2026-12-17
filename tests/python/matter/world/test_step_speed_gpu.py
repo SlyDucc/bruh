@@ -76,7 +76,8 @@ def gate5(chem: Chemistry):
     _require_gpu()
     from evolutionary_neural_networks.brains.growing import GrowingBrain
     from evolutionary_neural_networks.brains.io import matter_brain_config
-    from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells, make_random_genomes
+    from evolutionary_neural_networks.scenarios.stage_common import random_population
+    from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 
     worlds, agents = 64, 16
     brain = GrowingBrain(matter_brain_config())
@@ -91,7 +92,7 @@ def gate5(chem: Chemistry):
             spawn_pos = candidates[picks]
         states.append(init_world(cfg, chem, brain, jax.random.PRNGKey(seed), spawn_pos=spawn_pos, cells=cells))
     stacked = jax.tree.map(lambda *leaves: jnp.stack(leaves), *states)
-    flat_genomes = make_random_genomes(brain, worlds * agents, 0)
+    flat_genomes = random_population(brain, worlds * agents, 0)
     genomes = jax.tree.map(lambda x: x.reshape((worlds, agents) + x.shape[1:]), flat_genomes)
     return stacked, genomes, brain, cfg
 

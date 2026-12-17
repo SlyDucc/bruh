@@ -24,10 +24,13 @@ as bfloat16. The key and the block phase are unused, because the
 update is deterministic.
 """
 
+import functools
+import operator
+
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
+from ..cells import FACE_NEIGHBOR_SLICES, Cells
 from ..chemistry import Chemistry
 
 # Half-lives in seconds, chosen so the per-tick factor at a 0.05 second
@@ -40,14 +43,7 @@ DIFFUSE_RATE_PER_S = 3.0
 def _diffuse(field_f: jax.Array, decay: jax.Array, coeff: jax.Array) -> jax.Array:
     """Decay and diffuse one coarse field, clamped at zero from below."""
     padded = jnp.pad(field_f, 1, mode="edge")
-    neighbor_sum = (
-        padded[2:, 1:-1, 1:-1]
-        + padded[:-2, 1:-1, 1:-1]
-        + padded[1:-1, 2:, 1:-1]
-        + padded[1:-1, :-2, 1:-1]
-        + padded[1:-1, 1:-1, 2:]
-        + padded[1:-1, 1:-1, :-2]
-    )
+    neighbor_sum = functools.reduce(operator.add, (padded[neighbor] for neighbor in FACE_NEIGHBOR_SLICES))
     diffused = decay * (field_f + coeff * (neighbor_sum - 6.0 * field_f))
     return jnp.maximum(diffused, 0.0)
 

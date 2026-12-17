@@ -9,8 +9,8 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
+from evolutionary_neural_networks.viewer import limits as limits_module
 from evolutionary_neural_networks.viewer import matter_sim as matter_sim_module
-from evolutionary_neural_networks.viewer.sandbox import controls as controls_module
 from evolutionary_neural_networks.viewer.sandbox import sim as sandbox_sim_module
 
 pytestmark = pytest.mark.xdist_group("world")
@@ -94,7 +94,7 @@ def test_speed_cap_is_60_and_default_is_30(canonical_sandbox_sim) -> None:
     """Both viewers accept up to 60 frames a second and default to 30."""
     sim = canonical_sandbox_sim
     getter = sim._state.runner._get_physics_fn
-    assert controls_module.MAX_MAX_TPS == 60.0 and matter_sim_module.MAX_MAX_TPS == 60.0
+    assert limits_module.MAX_MAX_TPS == 60.0
     assert sandbox_sim_module.DEFAULT_MAX_TPS == 30.0 and matter_sim_module.DEFAULT_MAX_TPS == 30.0
     try:
         assert float(sim.control({"action": "set", "max_tps": 60.0})["max_tps"]) == 60.0

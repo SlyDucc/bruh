@@ -41,30 +41,18 @@ signature to keep one uniform pass interface.
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
+from ..cells import FACE_NEIGHBOR_SLICES, Cells
 from ..chemistry import Chemistry
 
 MAX_BURN_TEMP = 1000.0
 AUTO_IGNITE_TEMP = 300.0
 
-# Shifted slices for the 6 neighbors of a `[x, y, z]` grid in a
-# zero-padded array. A padded cell outside the grid reads as no
-# heat and no burning neighbor.
-_NEIGHBOR_SLICES = (
-    (slice(2, None), slice(1, -1), slice(1, -1)),
-    (slice(None, -2), slice(1, -1), slice(1, -1)),
-    (slice(1, -1), slice(2, None), slice(1, -1)),
-    (slice(1, -1), slice(None, -2), slice(1, -1)),
-    (slice(1, -1), slice(1, -1), slice(2, None)),
-    (slice(1, -1), slice(1, -1), slice(None, -2)),
-)
-
 
 def _neighbor_sum(values: jax.Array) -> jax.Array:
-    """Return the sum over the 6 neighbors of a grid array."""
+    """Return the sum over the 6 neighbors of a grid array; a neighbor outside the grid reads as zero."""
     padded = jnp.pad(values, 1, mode="constant")
     total = jnp.zeros_like(values)
-    for neighbor in _NEIGHBOR_SLICES:
+    for neighbor in FACE_NEIGHBOR_SLICES:
         total = total + padded[neighbor]
     return total
 

@@ -20,7 +20,15 @@ from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import DamBuilder, RandomAgent, StepBuilder
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
+from evolutionary_neural_networks.scenarios.stage_common import (
+    build_batched_states,
+    causal_ratio,
+    eval_keys,
+    grouped,
+    single_grouped,
+    train_keys,
+    train_world_seeds,
+)
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
@@ -193,18 +201,16 @@ class BuildingEvaluator:
         return self._summarize(tuple(x[:half] for x in out)), self._summarize(tuple(x[half:] for x in out))
 
 
-def _ratio(numerator: float, denominator: float) -> float:
-    """Return the causal ratio, infinite when only the numerator is positive."""
-    return numerator / denominator if denominator > 0 else (float("inf") if numerator > 0 else 0.0)
-
-
 def judge_pass(ev: dict, no_place: dict, ko: dict) -> bool:
     """Stage 4 pass bar, judged on the best checkpoint metrics."""
     return bool(
         ev["food"] > 0
         and ev["food"] > ko["food"]
         and ev["building_verified"] >= 0.5
-        and (_ratio(ev["food"], no_place["food"]) >= 1.5 or _ratio(ev["alive_steps"], no_place["alive_steps"]) >= 1.5)
+        and (
+            causal_ratio(ev["food"], no_place["food"]) >= 1.5
+            or causal_ratio(ev["alive_steps"], no_place["alive_steps"]) >= 1.5
+        )
     )
 
 
@@ -246,8 +252,8 @@ def setup(args: RunOptions, chem, task: BuildingTask):
     brain = GrowingBrain(brain_cfg)
     evaluator = BuildingEvaluator(task, chem, args)
     groups, agents = args.pop // args.agents_per_world, args.agents_per_world
-    eval_keys = jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds)
-    eval_schedules = [(EVAL_SEED_BASE + i, i % 4, eval_keys[i]) for i in range(args.eval_seeds)]
+    keys = eval_keys(args.seed, args.eval_seeds)
+    eval_schedules = [(EVAL_SEED_BASE + i, i % 4, keys[i]) for i in range(args.eval_seeds)]
     baselines = _baselines(args, evaluator, agents, eval_schedules)
     mutate = growing_mutator(brain_cfg)
     genomes = initial_population(
@@ -271,8 +277,9 @@ def setup(args: RunOptions, chem, task: BuildingTask):
 def train_step(ctx, gen: int, genomes):
     """Run one Stage 4 generation; return `(fitness, history row metrics)`."""
     args = ctx.args
-    train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
-    schedules = [((args.seed + gen * args.seeds + s) % SEED_MOD, s % 4, train_keys[s]) for s in range(args.seeds)]
+    keys = train_keys(args.seed, gen, args.seeds)
+    seeds = train_world_seeds(args.seed, gen, args.seeds, SEED_MOD)
+    schedules = [(seed_val, s % 4, keys[s]) for s, seed_val in enumerate(seeds)]
     food, alive, flags = ctx.evaluator.episode_grouped(ctx.brain, grouped(genomes, ctx.groups, ctx.agents), schedules)
     food_per = food.mean(axis=0).reshape(-1)
     alive_per = alive.mean(axis=0).reshape(-1)
@@ -318,8 +325,8 @@ def build_summary(ctx, result, started: float):
         raise RuntimeError("no evaluation ran")
     final_ev, final_no_place, final_ko = result.last_payload
     best_ev, best_no_place, best_ko = result.best_payload if result.best_payload is not None else result.last_payload
-    food_ratio = _ratio(best_ev["food"], best_no_place["food"])
-    alive_ratio = _ratio(best_ev["alive_steps"], best_no_place["alive_steps"])
+    food_ratio = causal_ratio(best_ev["food"], best_no_place["food"])
+    alive_ratio = causal_ratio(best_ev["alive_steps"], best_no_place["alive_steps"])
     stage4_pass = judge_pass(best_ev, best_no_place, best_ko)
     task = ctx.evaluator.task
     name = task.builder_name

@@ -9,13 +9,16 @@ from evolutionary_neural_networks.matter.agents.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 
-__all__ = ["SPAWN_LAYOUTS", "cluster_spawns", "safe_spawn_cells", "spread_spawns"]
+__all__ = ["SPAWN_LAYOUTS", "cluster_spawns", "safe_spawn_cells", "safe_spawn_spots", "spread_spawns"]
 
 SPAWN_LAYOUTS = ("spread", "cluster")
 
 
-def safe_spawn_cells(cells: Cells, chem: Chemistry, count: int) -> np.ndarray:
-    """Return every interior passable cell above a solid floor that is not fire or water, in row-major order."""
+def safe_spawn_spots(cells: Cells, chem: Chemistry) -> np.ndarray:
+    """Return every interior passable cell above a solid floor that is not fire or water, in row-major order.
+
+    The result is empty when no cell qualifies.
+    """
     material = np.asarray(cells.material, dtype=np.uint8)
     passable = np.asarray(is_passable(jnp.asarray(material, jnp.uint8), chem), dtype=bool)
     fire_id = chem.names.index("fire")
@@ -27,7 +30,12 @@ def safe_spawn_cells(cells: Cells, chem: Chemistry, count: int) -> np.ndarray:
     interior[1:-1, 1:-1, 1:-1] = True
     safe = interior & passable & ~below_passable & (below_material != fire_id) & (below_material != water_id)
     safe &= (material != fire_id) & (material != water_id)
-    spots = np.argwhere(safe).astype(np.int32)
+    return np.argwhere(safe).astype(np.int32)
+
+
+def safe_spawn_cells(cells: Cells, chem: Chemistry, count: int) -> np.ndarray:
+    """Return the safe spawn cells of `safe_spawn_spots`, raising when fewer than `count` qualify."""
+    spots = safe_spawn_spots(cells, chem)
     if len(spots) < count:
         raise ValueError(f"only {len(spots)} spawn cells for {count} agents on this grid and seed")
     return spots

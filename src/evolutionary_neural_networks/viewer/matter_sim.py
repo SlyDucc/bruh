@@ -2,13 +2,12 @@
 
 `MatterSimulation` matches the `viewer/sim.py` duck interface, so
 `ViewerServer` can serve either. Construction compiles no JAX and
-starts no thread. Terrain materials come by name via `_mat_id`.
+starts no thread.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import pathlib
 import threading
 import time
@@ -22,31 +21,21 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter import render
-from evolutionary_neural_networks.matter.agents.bodies import is_passable
 from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import DEFAULT_CATALOG_DIR, Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.scenarios.environments.spawn import safe_spawn_spots, spread_spawns
+from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_AGENTS = 4
 DEFAULT_PHYSICS_TICKS = 4
 DEFAULT_STEPS_PER_TICK = 1
 DEFAULT_MAX_TPS = 30.0
-MAX_STEPS_PER_TICK = 64
-MIN_MAX_TPS = 0.5
-MAX_MAX_TPS = 60.0
-MAX_SEED = 2**32 - 1
-
-
-def _mat_id(chem: Chemistry, name: str) -> int:
-    """Return the catalog id for `name`, raising a clear error if it is missing."""
-    try:
-        return chem.names.index(name)
-    except ValueError:
-        raise ValueError(f"material {name!r} is not in the catalog ({', '.join(chem.names)})") from None
 
 
 @dataclass(frozen=True)
@@ -65,75 +54,16 @@ class MatterSimConfig:
     genome_path: pathlib.Path | None = None
 
 
-def _spawn_candidates(material: np.ndarray, chem: Chemistry, fire_id: int, water_id: int) -> np.ndarray | None:
-    """Return passable interior cells above a safe solid floor, or None if none qualify."""
-    passable = np.asarray(is_passable(jnp.asarray(material, jnp.uint8), chem), dtype=bool)
-    below_passable = np.ones_like(passable)
-    below_passable[:, 1:, :] = passable[:, :-1, :]
-    below_material = np.pad(material, ((0, 0), (1, 0), (0, 0)), mode="edge")[:, :-1, :]
-    interior = np.zeros_like(passable)
-    interior[1:-1, 1:-1, 1:-1] = True
-    safe = (
-        interior
-        & passable
-        & ~below_passable
-        & (below_material != fire_id)
-        & (below_material != water_id)
-        & (material != fire_id)
-        & (material != water_id)
-    )
-    spots = np.argwhere(safe).astype(np.int32)
-    return spots if len(spots) else None
-
-
 def build_demo_cells(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, np.ndarray | None]:
     """Build a seeded demo terrain and spawn candidates (None if none qualify).
 
     Terrain comes from the shared ecosystem generator in
-    `scenarios.tasks.ecosystem`. Spawn candidates stay viewer logic: they
-    are the passable interior cells above a safe solid floor.
+    `scenarios.tasks.ecosystem`. Spawn candidates come from the shared
+    `safe_spawn_spots` rule: passable interior cells above a safe solid floor.
     """
     cells = build_ecosystem_cells(grid, chem, seed)
-    material = np.asarray(cells.material, dtype=np.uint8)
-    return cells, _spawn_candidates(material, chem, _mat_id(chem, "fire"), _mat_id(chem, "water"))
-
-
-def make_random_genomes(brain, count: int, seed: int):
-    """Return `count` independent random genomes for `brain` from `seed`."""
-    obs = BrainObs(
-        spatial=jnp.zeros((54, 10)),
-        scalar=jnp.zeros((16,)),
-        aim_features=jnp.zeros((10,)),
-        reward_delta=jnp.zeros(()),
-        born=jnp.zeros((), jnp.bool_),
-    )
-    keys = jax.random.split(jax.random.PRNGKey(int(seed)), int(count))
-
-    def make_one(key):
-        return brain.init(key, brain.initialize_carry(key, None), obs)
-
-    return jax.vmap(make_one)(keys)
-
-
-def _check_int(value, lo: int, hi: int, name: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
-        raise ValueError(f"{name} must be an integer from {lo} to {hi}")
-    return int(value)
-
-
-def _check_tps(value) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"max_tps must be a number from {MIN_MAX_TPS} to {MAX_MAX_TPS}")
-    number = float(value)
-    if not math.isfinite(number) or not MIN_MAX_TPS <= number <= MAX_MAX_TPS:
-        raise ValueError(f"max_tps must be a number from {MIN_MAX_TPS} to {MAX_MAX_TPS}")
-    return number
-
-
-def _even_picks(count: int, total: int) -> list[int]:
-    if count == 1:
-        return [total // 2]
-    return [int(i) for i in np.rint(np.linspace(0, total - 1, count)).astype(int)]
+    spots = safe_spawn_spots(cells, chem)
+    return cells, spots if len(spots) else None
 
 
 class MatterSimulation:
@@ -161,9 +91,9 @@ class MatterSimulation:
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
         self._paused = False
-        self._steps_per_tick = _check_int(config.steps_per_tick, 1, MAX_STEPS_PER_TICK, "steps_per_tick")
-        self._max_tps = _check_tps(config.max_tps)
-        self._seed = _check_int(config.seed, 0, MAX_SEED, "seed")
+        self._steps_per_tick = check_int(config.steps_per_tick, 1, MAX_STEPS_PER_TICK, "steps_per_tick")
+        self._max_tps = check_tps(config.max_tps)
+        self._seed = check_int(config.seed, 0, MAX_SEED, "seed")
         self._reset_seed: int | None = None
         self._stop = False
         self._status = "starting"
@@ -205,14 +135,14 @@ class MatterSimulation:
                 self._paused = True
                 self._pending_steps += 1
             elif action == "reset":
-                self._reset_seed = _check_int(cmd.get("seed", self._seed), 0, MAX_SEED, "seed")
+                self._reset_seed = check_int(cmd.get("seed", self._seed), 0, MAX_SEED, "seed")
             elif action == "set":
                 steps = (
-                    _check_int(cmd["steps_per_tick"], 1, MAX_STEPS_PER_TICK, "steps_per_tick")
+                    check_int(cmd["steps_per_tick"], 1, MAX_STEPS_PER_TICK, "steps_per_tick")
                     if "steps_per_tick" in cmd
                     else None
                 )
-                tps = _check_tps(cmd["max_tps"]) if "max_tps" in cmd else None
+                tps = check_tps(cmd["max_tps"]) if "max_tps" in cmd else None
                 if steps is None and tps is None:
                     raise ValueError("set needs steps_per_tick and/or max_tps")
                 if steps is not None:
@@ -278,19 +208,18 @@ class MatterSimulation:
 
     def reset_state(self, seed: int | None = None) -> None:
         """Build a fresh world from `seed` (default: the current seed) and publish it."""
-        seed = _check_int(self._seed if seed is None else seed, 0, MAX_SEED, "seed")
+        seed = check_int(self._seed if seed is None else seed, 0, MAX_SEED, "seed")
         cells, candidates = build_demo_cells(self._world_cfg.grid, self._chem, seed)
         spawn_pos = None
         if candidates is not None and len(candidates) >= self._config.num_agents:
-            picks = _even_picks(self._config.num_agents, len(candidates))
-            spawn_pos = candidates[picks]
+            spawn_pos = spread_spawns(candidates, self._config.num_agents)
         state = init_world(
             self._world_cfg, self._chem, self._brain, jax.random.PRNGKey(seed), spawn_pos=spawn_pos, cells=cells
         )
         if self._loaded_genome is not None:
             genomes = tile_genome(self._loaded_genome, self._config.num_agents)
         elif callable(getattr(self._brain, "init", None)):
-            genomes = make_random_genomes(self._brain, self._config.num_agents, seed)
+            genomes = random_population(self._brain, self._config.num_agents, seed)
         else:  # a stub brain without init ignores its genome entries
             genomes = jnp.zeros((self._config.num_agents,), jnp.float32)
         with self._lock:

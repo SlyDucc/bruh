@@ -26,7 +26,7 @@ and the block phase are unused, because diffusion is deterministic.
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
+from ..cells import FACE_NEIGHBOR_SLICES, Cells
 from ..chemistry import Chemistry
 
 CHARGE_RATE_PER_S = 3.0
@@ -38,25 +38,9 @@ def _conducting_delta(charge_f: jax.Array, conducts: jax.Array) -> jax.Array:
     """Return the sum of charge gaps over conducting face neighbors."""
     padded_charge = jnp.pad(charge_f, 1, mode="edge")
     padded_conducts = jnp.pad(conducts, 1, mode="edge")
-    neighbor_charge = (
-        padded_charge[2:, 1:-1, 1:-1],
-        padded_charge[:-2, 1:-1, 1:-1],
-        padded_charge[1:-1, 2:, 1:-1],
-        padded_charge[1:-1, :-2, 1:-1],
-        padded_charge[1:-1, 1:-1, 2:],
-        padded_charge[1:-1, 1:-1, :-2],
-    )
-    neighbor_conducts = (
-        padded_conducts[2:, 1:-1, 1:-1],
-        padded_conducts[:-2, 1:-1, 1:-1],
-        padded_conducts[1:-1, 2:, 1:-1],
-        padded_conducts[1:-1, :-2, 1:-1],
-        padded_conducts[1:-1, 1:-1, 2:],
-        padded_conducts[1:-1, 1:-1, :-2],
-    )
     delta = jnp.zeros_like(charge_f)
-    for neigh_charge, neigh_conducts in zip(neighbor_charge, neighbor_conducts, strict=True):
-        delta = delta + jnp.where(neigh_conducts, neigh_charge - charge_f, 0.0)
+    for neighbor in FACE_NEIGHBOR_SLICES:
+        delta = delta + jnp.where(padded_conducts[neighbor], padded_charge[neighbor] - charge_f, 0.0)
     return delta
 
 

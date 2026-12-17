@@ -14,20 +14,31 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, network_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainObs
+from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 
 __all__ = [
     "build_batched_states",
     "capacity_metrics",
+    "causal_ratio",
+    "eval_keys",
     "grouped",
     "init_population_from_genome",
     "random_population",
     "single_grouped",
+    "train_keys",
+    "train_world_seeds",
+    "world_config",
 ]
 
+# Offsets from the run seed that keep the train and eval key streams apart.
+# Saved runs depend on these values: the viewer replays a train world from them.
+_TRAIN_KEY_STRIDE = 10_007
+_EVAL_KEY_OFFSET = 999_983
 
-def random_population(brain, count: int, seed: int):
-    """Return `count` fresh random genomes for `brain` from `seed`."""
+
+def _init_genomes(brain, keys: jax.Array):
+    """Return one fresh genome per key."""
     obs = BrainObs(
         spatial=jnp.zeros((54, 10)),
         scalar=jnp.zeros((16,)),
@@ -35,9 +46,21 @@ def random_population(brain, count: int, seed: int):
         reward_delta=jnp.zeros(()),
         born=jnp.zeros((), jnp.bool_),
     )
+    return jax.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(keys)
+
+
+_compiled_init_genomes = jax.jit(_init_genomes, static_argnums=0)
+
+
+def random_population(brain, count: int, seed: int):
+    """Return `count` fresh random genomes for `brain` from `seed`."""
     keys = jax.random.split(jax.random.PRNGKey(seed), count)
-    make = jax.jit(lambda ks: jax.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(ks))
-    return make(keys)
+    try:
+        hash(brain)
+    except TypeError:
+        # Injected viewer brains can be unhashable, so JAX cannot use them as static arguments.
+        return _init_genomes(brain, keys)
+    return _compiled_init_genomes(brain, keys)
 
 
 def init_population_from_genome(genome: dict, pop: int, key: jax.Array, mutate_fn, mut_std: float) -> dict:
@@ -60,6 +83,36 @@ def single_grouped(single_genome, agents: int, groups: int):
     """Tile one genome to `groups` worlds of `agents` clones, grouped."""
     tiled = tile_genome(single_genome, groups * agents)
     return jax.tree.map(lambda x: x.reshape((groups, agents) + x.shape[1:]), tiled)
+
+
+def world_config(args) -> WorldConfig:
+    """Return the per-world config of a stage run from its grid, agents, physics ticks, and fluid flow options."""
+    return WorldConfig(
+        grid=Config(args.grid[0], args.grid[1], args.grid[2]),
+        max_agents=args.agents_per_world,
+        physics_ticks=args.physics_ticks,
+        fluid_flow=args.fluid_flow,
+    )
+
+
+def train_world_seeds(seed: int, gen: int, seeds: int, mod: int) -> list[int]:
+    """Return the world seeds of generation `gen`: `seeds` consecutive values per generation, wrapped at `mod`."""
+    return [(seed + gen * seeds + s) % mod for s in range(seeds)]
+
+
+def train_keys(seed: int, gen: int, seeds: int) -> list[jax.Array]:
+    """Return one PRNG key per train world of generation `gen`."""
+    return list(jax.random.split(jax.random.PRNGKey(seed + _TRAIN_KEY_STRIDE * gen), seeds))
+
+
+def eval_keys(seed: int, count: int) -> list[jax.Array]:
+    """Return one PRNG key per eval world, from a stream apart from every train generation."""
+    return list(jax.random.split(jax.random.PRNGKey(seed + _EVAL_KEY_OFFSET), count))
+
+
+def causal_ratio(numerator: float, denominator: float) -> float:
+    """Return the causal ratio of an arm over its control, infinite when only the numerator is positive."""
+    return numerator / denominator if denominator > 0 else (float("inf") if numerator > 0 else 0.0)
 
 
 def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS) -> dict:

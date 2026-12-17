@@ -13,10 +13,17 @@ from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import ChainAgent, RandomAgent, ReactiveForager, WaitNearWater
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, grouped, single_grouped
+from evolutionary_neural_networks.scenarios.stage_common import (
+    build_batched_states,
+    eval_keys,
+    grouped,
+    single_grouped,
+    train_keys,
+    train_world_seeds,
+    world_config,
+)
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
@@ -158,17 +165,12 @@ def setup(args: RunOptions, chem):
     """Build Stage 3 brain/evaluator/baselines and the starting population."""
     init_genome, brain_cfg = load_init_genome(args.init_genome, matter_brain_config())
     brain = GrowingBrain(brain_cfg)
-    world_cfg = WorldConfig(
-        grid=Config(args.grid[0], args.grid[1], args.grid[2]),
-        max_agents=args.agents_per_world,
-        physics_ticks=args.physics_ticks,
-        fluid_flow=args.fluid_flow,
-    )
+    world_cfg = world_config(args)
     evaluator = Stage3Evaluator(chem, world_cfg, args.steps)
     groups = args.pop // args.agents_per_world
     agents = args.agents_per_world
-    eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
-    eval_schedules = [(EVAL_SEED_BASE + i, i % 4, eval_keys[i]) for i in range(args.eval_seeds)]
+    keys = eval_keys(args.seed, args.eval_seeds)
+    eval_schedules = [(EVAL_SEED_BASE + i, i % 4, keys[i]) for i in range(args.eval_seeds)]
     baselines = _baselines(args, evaluator, agents, eval_schedules)
     mutate = growing_mutator(brain_cfg)
     genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std)
@@ -190,8 +192,9 @@ def setup(args: RunOptions, chem):
 def train_step(ctx, gen: int, genomes):
     """Run one Stage 3 generation; return `(fitness, history row metrics)`."""
     args = ctx.args
-    train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
-    schedules = [((args.seed + gen * args.seeds + s) % TRAIN_SEED_MOD, s % 4, train_keys[s]) for s in range(args.seeds)]
+    keys = train_keys(args.seed, gen, args.seeds)
+    seeds = train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)
+    schedules = [(seed_val, s % 4, keys[s]) for s, seed_val in enumerate(seeds)]
     food, alive, flags = ctx.evaluator.episode_grouped(ctx.brain, grouped(genomes, ctx.groups, ctx.agents), schedules)
     food_per = food.mean(axis=0).reshape(-1)
     alive_per = alive.mean(axis=0).reshape(-1)

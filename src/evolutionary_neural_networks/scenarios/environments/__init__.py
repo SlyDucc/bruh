@@ -9,7 +9,7 @@ from .registry import (
     environment_for_seed,
     parse_mix,
 )
-from .spawn import SPAWN_LAYOUTS, cluster_spawns, safe_spawn_cells, spread_spawns
+from .spawn import SPAWN_LAYOUTS, cluster_spawns, safe_spawn_cells, safe_spawn_spots, spread_spawns
 
 __all__ = [
     "DEFAULT_ENVIRONMENT",
@@ -26,5 +26,6 @@ __all__ = [
     "patchwork_plan",
     "region_bounds",
     "safe_spawn_cells",
+    "safe_spawn_spots",
     "spread_spawns",
 ]

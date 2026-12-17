@@ -113,17 +113,12 @@ class CommEvaluator:
         return res
 
 
-def _ratio(num: float, den: float) -> float:
-    """Return the causal ratio, infinite when only the numerator is positive."""
-    return num / den if den > 0 else (float("inf") if num > 0 else 0.0)
-
-
 def judge_pass(active: dict, muted: dict, deaf: dict, ko: dict) -> bool:
     """Stage C1 pass bar (ADR 0013) on one arm set."""
     return bool(
         active["food"] > 0
-        and _ratio(active["food"], muted["food"]) >= 1.5
-        and _ratio(active["food"], deaf["food"]) >= 1.5
+        and sc.causal_ratio(active["food"], muted["food"]) >= 1.5
+        and sc.causal_ratio(active["food"], deaf["food"]) >= 1.5
         and active["food"] > ko["food"]
         and active["signal_mi_bits"] >= 0.30
         and active["choice_accuracy"] >= 0.75
@@ -197,11 +192,9 @@ def _eval_single(ctx, genome, schedules, with_random: bool = False, flip: bool =
 def train_step(ctx, gen: int, genomes):
     """Run one Stage C1 generation; return `(fitness, history row metrics)`."""
     args = ctx.args
-    train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
-    schedules = [
-        ((args.seed + gen * args.seeds + s) % comm.TRAIN_SEED_MOD, s % 4, (s + gen) % 2, train_keys[s])
-        for s in range(args.seeds)
-    ]
+    keys = sc.train_keys(args.seed, gen, args.seeds)
+    seeds = sc.train_world_seeds(args.seed, gen, args.seeds, comm.TRAIN_SEED_MOD)
+    schedules = [(seed_val, s % 4, (s + gen) % 2, keys[s]) for s, seed_val in enumerate(seeds)]
     tiled = jax.tree.map(lambda x: jnp.broadcast_to(x, (args.seeds,) + x.shape), genomes)
     l_flat = jax.tree.map(lambda x: x.reshape((args.seeds * args.pop,) + x.shape[2:]), tiled)
     s_flat = tile_genome(ctx.scout_brain.default_params(), args.seeds * args.pop) if args.mode == "listener" else l_flat
