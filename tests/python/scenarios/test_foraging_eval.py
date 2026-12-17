@@ -20,6 +20,13 @@ from evolutionary_neural_networks.scenarios.stage_runner import RunOptions, Stag
 SEED_PAIRS = [(10, 1), (20, 2)]
 
 
+class _NoStats:
+    """A rollout or evaluator stand-in that reports no compile time and no steps."""
+
+    def take_stats(self):
+        return {"compile_s": 0.0, "steps_run": 0, "steps_planned": 0}
+
+
 @pytest.fixture
 def evaluator(monkeypatch):
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=1)
@@ -41,25 +48,22 @@ def evaluator(monkeypatch):
         assert len(keys) * groups <= max(groups, foraging.MAX_WORLDS)
         return np.repeat(cells_batch, groups)
 
-    def fake_rollout(self, brain):
-        if id(brain) not in self._rollouts:
-            compiled.append(id(brain))
-
-            def run(state, genomes):
-                launches.append(len(state))
-                food = np.stack([genomes + state[:, None], np.ones_like(genomes)], axis=1)
-                alive = np.stack([genomes * 2, np.full_like(genomes, 3)], axis=1)
-                return None, {"food_eaten": food, "alive": alive}
-
-            self._rollouts[id(brain)] = run
-        return self._rollouts[id(brain)]
+    class FakeRollout(_NoStats):
+        def food_alive(self, brain, state, genomes):
+            if id(brain) not in compiled:
+                compiled.append(id(brain))
+            launches.append(len(state))
+            food = np.stack([genomes + state[:, None], np.ones_like(genomes)], axis=1)
+            alive = np.stack([genomes * 2, np.full_like(genomes, 3)], axis=1)
+            return food.sum(axis=1), alive.sum(axis=1)
 
     monkeypatch.setattr(foraging, "jnp", np)
     monkeypatch.setattr(environment_registry, "build_environment_cells", cells)
     monkeypatch.setattr(foraging, "spawn_pos", spawns)
     monkeypatch.setattr(foraging, "build_batched_states", states)
-    monkeypatch.setattr(foraging.ForagingEvaluator, "_rollout", fake_rollout)
-    return foraging.ForagingEvaluator("chem", cfg, steps=5), launches, compiled
+    runner = foraging.ForagingEvaluator("chem", cfg, steps=5)
+    runner._rollout = FakeRollout()
+    return runner, launches, compiled
 
 
 @pytest.mark.parametrize(("limit", "expected"), [(3, [2, 2]), (1, [1, 1, 1, 1])])
@@ -133,7 +137,9 @@ def test_required_control_failure_stops_setup(failed_control):
 
 def test_build_summary_handles_zero_random_and_best_checkpoint():
     args = Namespace(seed=3, pop=8, agents_per_world=4, gens=2, steps=20)
-    ctx = SimpleNamespace(args=args, random_food=0.0, random_name="local-random", reactive_food=1.2)
+    ctx = SimpleNamespace(
+        args=args, random_food=0.0, random_name="local-random", reactive_food=1.2, baseline_timings={"baseline_s": 2.0}
+    )
     result = StageResult(best_payload=(4.0, 1.0), last_payload=(2.0, 2.0), best_gen=0, last_best_single=None)
     summary, line = foraging.build_summary(ctx, result, started=0.0)
     assert summary["stage1_pass"] is True
@@ -142,6 +148,7 @@ def test_build_summary_handles_zero_random_and_best_checkpoint():
     assert summary["final_eval_food_plastic"] == 2.0
     assert summary["ratio_vs_random"] == "inf"
     assert summary["knockout_ratio"] == pytest.approx(0.25)
+    assert summary["baseline_s"] == 2.0
     assert "stage1_pass=True" in line and "ratio_vs_random=inf" in line
 
 
@@ -194,7 +201,7 @@ def test_spawn_slot_orders_permute_the_cells_of_each_seed(monkeypatch):
     np.testing.assert_array_equal(mixed, [(cells + 100)[[2, 0, 1]], (cells + 200)[[1, 2, 0]]])
 
 
-class _PlacementProbe:
+class _PlacementProbe(_NoStats):
     """An evaluator that gives each genome its own value as food, plus a bonus in the second seed."""
 
     def __init__(self):
@@ -222,6 +229,7 @@ def test_default_train_step_keeps_index_placement_and_raw_fitness():
     assert seeds == [13, 14] and kwargs == {}
     np.testing.assert_allclose(fitness, genomes + 500 + 0.5)
     assert row["fitness_best"] == pytest.approx(570.5)
+    assert row["train_steps_frac"] == 1.0 and row["train_compile_s"] == 0.0 and row["train_s"] >= 0.0
 
 
 def test_memory_train_step_places_at_random_and_returns_rank_scores_in_population_order():
@@ -235,10 +243,13 @@ def test_memory_train_step_places_at_random_and_returns_rank_scores_in_populatio
     np.testing.assert_array_equal(kwargs["slot_orders"], [slot_order(3, 5, 13, 4), slot_order(3, 5, 14, 4)])
     np.testing.assert_allclose(fitness, np.arange(8) / 7)
     default_row = foraging.train_step(_train_ctx("generation"), 5, genomes)[1]
-    assert row == pytest.approx(default_row)
+    timing_keys = ("train_s", "train_compile_s", "train_steps_frac")
+    assert {k: v for k, v in row.items() if k not in timing_keys} == pytest.approx(
+        {k: v for k, v in default_row.items() if k not in timing_keys}
+    )
 
 
-class _FoodByWorld:
+class _FoodByWorld(_NoStats):
     """An evaluator whose food depends only on the world seeds, so a test can tell validation from holdout."""
 
     def __init__(self, holdout_food: float):
@@ -283,6 +294,7 @@ def test_evaluate_best_without_holdout_keeps_the_fields_from_before(monkeypatch)
     assert ctx.evaluator.seeds_seen == [[foraging.EVAL_SEED_BASE]]
     assert outcome.row_updates == {"eval_food_plastic": 7.0, "eval_food_knockout": 3.0}
     assert outcome.payload == (7.0, 3.0) and outcome.key == (7.0,)
+    assert set(outcome.timings) == {"validation_s", "validation_compile_s", "validation_steps_frac"}
     assert list(outcome.checkpoint_meta) == ["gen", "eval_food_plastic", "eval_food_knockout", "random_food", "seed"]
 
 
@@ -297,12 +309,18 @@ def test_holdout_score_is_reported_and_never_decides_the_checkpoint(monkeypatch,
     assert outcome.row_updates["holdout_food_knockout"] == holdout_food / 2
     assert outcome.checkpoint_meta["holdout_food_plastic"] == holdout_food
     assert outcome.payload == (7.0, 3.0, holdout_food, holdout_food / 2)
+    assert {"validation_s", "holdout_s", "holdout_compile_s", "holdout_steps_frac"} <= set(outcome.timings)
 
 
 def test_build_summary_reports_the_holdout_of_the_best_and_final_checkpoints():
     args = Namespace(seed=3, pop=8, agents_per_world=4, gens=2, steps=20)
     ctx = SimpleNamespace(
-        args=args, random_food=1.0, random_name="local-random", reactive_food=1.2, holdout_pairs=[(31_000, 0)] * 2
+        args=args,
+        random_food=1.0,
+        random_name="local-random",
+        reactive_food=1.2,
+        holdout_pairs=[(31_000, 0)] * 2,
+        baseline_timings={},
     )
     result = StageResult(
         best_payload=(4.0, 1.0, 3.0, 0.5), last_payload=(2.0, 2.0, 2.5, 1.5), best_gen=0, last_best_single=None
@@ -334,7 +352,7 @@ class _SavedCheckpoints:
         pass
 
 
-class _FoodByGenome:
+class _FoodByGenome(_NoStats):
     """Validation food is the tag of the genome; holdout food comes from `holdout`, a function of the tag."""
 
     def __init__(self, holdout):

@@ -1,0 +1,98 @@
+"""Check that chunked rollouts with an early stop match one full `run_steps` rollout bit for bit."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from evolutionary_neural_networks.brains.io import BrainAction
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
+from evolutionary_neural_networks.scenarios.chunked_rollout import ChunkedRollout, chunk_length
+
+pytestmark = pytest.mark.xdist_group("world")
+
+AGENTS = 2
+
+
+class _RandomBrain:
+    """Draws new logits each step from its carry key, so bodies move, eat, dig, and place."""
+
+    def initialize_carry(self, key, obs=None):
+        return {"key": key}
+
+    def apply(self, params, carry, obs):
+        del params, obs
+        key, draw = jax.random.split(carry["key"])
+        return BrainAction(logits=3.0 * jax.random.normal(draw, (13,), jnp.float32)), {"key": key}
+
+
+@pytest.fixture(scope="module")
+def chem():
+    return compile_catalog()
+
+
+@pytest.fixture(scope="module")
+def brain():
+    return _RandomBrain()
+
+
+def _batch(chem, brain, cfg, health):
+    """Return two stacked worlds; a body that starts below full health also starts without energy, so it starves."""
+    worlds = [init_world(cfg, chem, brain, jax.random.PRNGKey(seed)) for seed in (1, 2)]
+    states = jax.tree.map(lambda *xs: jnp.stack(xs), *worlds)
+    health = jnp.asarray(health, jnp.float32)
+    energy = jnp.where(health < 100.0, 0.0, states.bodies.energy)
+    return states.replace(bodies=states.bodies.replace(health=health, energy=energy)), jnp.zeros((2, AGENTS))
+
+
+def _reference(chem, brain, cfg, steps, states, genomes):
+    """Sum the metrics of one full rollout, as the Stage 1 evaluator did before chunking."""
+    run = jax.jit(jax.vmap(lambda s, g: run_steps(s, g, chem, brain, cfg, steps, rate_start_tick=0)))
+    _final, stacked = run(states, genomes)
+    return (
+        np.asarray(stacked["food_eaten"].sum(axis=1), dtype=np.float32),
+        np.asarray(stacked["alive"].sum(axis=1), dtype=np.float32),
+    )
+
+
+@pytest.mark.parametrize(
+    ("physics_ticks", "chunk", "health", "stops_early"),
+    [
+        (1, 8, [[100.0, 100.0], [100.0, 100.0]], False),  # static schedule, chunks divide the steps
+        # Static schedule with super-steps and a short last chunk, then the fallback scan: each compiles for a minute.
+        pytest.param(4, 16, [[100.0, 100.0], [100.0, 100.0]], False, marks=pytest.mark.slow),
+        pytest.param(3, 8, [[100.0, 100.0], [100.0, 100.0]], False, marks=pytest.mark.slow),
+        (1, 8, [[6.0, 10.0], [3.0, 0.5]], True),  # every body starves early: the rollout stops
+        (1, 8, [[6.0, 10.0], [3.0, 100.0]], False),  # one body lives on, so the batch runs to the end
+    ],
+)
+def test_chunked_rollout_matches_full_rollout(chem, brain, physics_ticks, chunk, health, stops_early):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=physics_ticks, use_pass_rates=True)
+    steps = 40
+    states, genomes = _batch(chem, brain, cfg, health)
+    want_food, want_alive = _reference(chem, brain, cfg, steps, states, genomes)
+    rollout = ChunkedRollout(chem, cfg, steps, chunk_steps=chunk)
+    food, alive = rollout.food_alive(brain, states, genomes)
+    np.testing.assert_array_equal(food, want_food)
+    np.testing.assert_array_equal(alive, want_alive)
+    stats = rollout.take_stats()
+    assert stats["steps_planned"] == 2 * steps
+    assert (stats["steps_run"] < stats["steps_planned"]) is stops_early
+    assert stats["compile_s"] > 0.0
+    assert rollout.take_stats() == {"compile_s": 0.0, "steps_run": 0, "steps_planned": 0}
+
+
+def test_chunks_reuse_one_compiled_rollout(chem, brain):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
+    rollout = ChunkedRollout(chem, cfg, 24, chunk_steps=8)
+    states, genomes = _batch(chem, brain, cfg, [[100.0, 100.0], [100.0, 100.0]])
+    rollout.food_alive(brain, states, genomes)
+    rollout.food_alive(brain, states, genomes)
+    assert len(rollout._compiled) == 1
+
+
+@pytest.mark.parametrize(("steps", "expected"), [(4000, 200), (4096, 128), (4100, 200), (100, 100), (36, 36), (5, 5)])
+def test_chunk_length_is_a_period_multiple_that_divides_the_steps(steps, expected):
+    assert chunk_length(steps) == expected

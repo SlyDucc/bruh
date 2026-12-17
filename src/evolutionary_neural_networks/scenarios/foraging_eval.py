@@ -14,7 +14,8 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
-from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
+from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.scenarios.chunked_rollout import ChunkedRollout
 from evolutionary_neural_networks.scenarios.environments import (
     SPAWN_LAYOUTS,
     EnvironmentMix,
@@ -94,20 +95,11 @@ class ForagingEvaluator:
         self._steps = int(steps)
         self._worlds = EnvironmentMix() if worlds is None else worlds
         self._spawn = spawn
-        self._rollouts: dict[int, object] = {}
+        self._rollout = ChunkedRollout(chem, world_cfg, steps)
 
-    def _rollout(self, brain):
-        if id(brain) not in self._rollouts:
-            chem, cfg, steps = self._chem, self._cfg, self._steps
-
-            @jax.jit
-            def run(states, genomes):
-                return jax.vmap(lambda s, g: run_steps(s, g, chem, brain, cfg, steps, rate_start_tick=0))(
-                    states, genomes
-                )
-
-            self._rollouts[id(brain)] = run
-        return self._rollouts[id(brain)]
+    def take_stats(self) -> dict:
+        """Return the rollout compile time and step counts since the last call, then reset them."""
+        return self._rollout.take_stats()
 
     def _seed_worlds(self, seed_keys, brain, groups: int, slot_orders=None):
         """Build stacked states for all seeds under one traced-spawn jit."""
@@ -123,7 +115,7 @@ class ForagingEvaluator:
         return build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, jnp.stack(keys), groups)
 
     def _food_alive(self, brain, states, genomes):
-        """Roll out flat worlds in chunks; return per-world (food, alive) sums."""
+        """Roll out flat worlds in batches of at most `MAX_WORLDS`; return per-world (food, alive) sums."""
         foods, alives = [], []
         total = int(jax.tree.leaves(states)[0].shape[0])
         for start in range(0, total, MAX_WORLDS):
@@ -132,9 +124,9 @@ class ForagingEvaluator:
             def sub(x, start=start, stop=stop):
                 return x[start:stop]
 
-            _final, stacked = self._rollout(brain)(jax.tree.map(sub, states), jax.tree.map(sub, genomes))
-            foods.append(np.asarray(stacked["food_eaten"].sum(axis=1), dtype=np.float32))
-            alives.append(np.asarray(stacked["alive"].sum(axis=1), dtype=np.float32))
+            food, alive = self._rollout.food_alive(brain, jax.tree.map(sub, states), jax.tree.map(sub, genomes))
+            foods.append(food)
+            alives.append(alive)
         return np.concatenate(foods), np.concatenate(alives)
 
     def episode(self, brain, grouped_genomes, seed_keys: list[tuple[int, object]], slot_orders=None):
@@ -201,6 +193,23 @@ def _eval_mean_food(evaluator: ForagingEvaluator, brain, grouped_genomes, seed_k
     return float(food.mean())
 
 
+def _timed(evaluator: ForagingEvaluator, phase: str, run):
+    """Return `run()` and the phase timings: wall time, rollout compile time, and the fraction of steps run.
+
+    The fraction is below 1 when rollouts stopped early because every body of a batch was dead.
+    """
+    evaluator.take_stats()
+    started = time.perf_counter()
+    result = run()
+    stats = evaluator.take_stats()
+    planned = stats["steps_planned"]
+    return result, {
+        f"{phase}_s": round(time.perf_counter() - started, 2),
+        f"{phase}_compile_s": round(stats["compile_s"], 2),
+        f"{phase}_steps_frac": round(stats["steps_run"] / planned, 4) if planned else 1.0,
+    }
+
+
 def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
     """Run both curriculum controls before starting evolution."""
     random_grouped = jnp.zeros((1, agents_per_world), jnp.float32)
@@ -226,7 +235,10 @@ def setup(args: RunOptions, chem):
     groups = args.pop // args.agents_per_world
     eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
     eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], eval_keys, strict=True))
-    random_food, random_name, reactive_food = _baselines(evaluator, args.agents_per_world, eval_pairs)
+    baselines, baseline_timings = _timed(
+        evaluator, "baseline", lambda: _baselines(evaluator, args.agents_per_world, eval_pairs)
+    )
+    random_food, random_name, reactive_food = baselines
     mutate = growing_mutator(brain_cfg)
     genomes = initial_population(brain, None, args.pop, args.seed, mutate, args.mut_std)
     return SimpleNamespace(
@@ -240,6 +252,7 @@ def setup(args: RunOptions, chem):
         random_food=random_food,
         random_name=random_name,
         reactive_food=reactive_food,
+        baseline_timings=baseline_timings,
         mutate=mutate,
         genomes=genomes,
         h_max=brain_cfg.hidden_max,
@@ -275,9 +288,12 @@ def train_step(ctx, gen: int, genomes):
     train_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 10_007 * gen), args.seeds))
     train_pairs = list(zip(train_seeds, train_keys, strict=True))
     if memory_mode:
-        food, alive = _placed_episode(ctx, gen, genomes, train_pairs)
+        (food, alive), timings = _timed(ctx.evaluator, "train", lambda: _placed_episode(ctx, gen, genomes, train_pairs))
     else:
-        food, alive = ctx.evaluator.episode(ctx.brain, grouped(genomes, ctx.groups, args.agents_per_world), train_pairs)
+        grouped_genomes = grouped(genomes, ctx.groups, args.agents_per_world)
+        (food, alive), timings = _timed(
+            ctx.evaluator, "train", lambda: ctx.evaluator.episode(ctx.brain, grouped_genomes, train_pairs)
+        )
     food_per = food.mean(axis=0).reshape(-1)
     alive_per = alive.mean(axis=0).reshape(-1)
     fitness = food_per + args.survival_weight * alive_per
@@ -287,6 +303,7 @@ def train_step(ctx, gen: int, genomes):
         "fitness_mean": float(fitness.mean()),
         "fitness_best": float(fitness.max()),
         "alive_frac": float((alive_per / args.steps).mean()),
+        **timings,
     }
     if memory_mode:
         fitness = rank_scores((food + args.survival_weight * alive).reshape(len(train_pairs), -1))
@@ -303,19 +320,22 @@ def evaluate_best(ctx, gen: int, best_single, genomes):
     args = ctx.args
     plastic_single = single_grouped(best_single, args.agents_per_world, ctx.groups)
     knockout_single = single_grouped(learning_off(best_single), args.agents_per_world, ctx.groups)
-    eval_plastic, eval_knockout = ctx.evaluator.episode_pair_mean(
-        ctx.brain, plastic_single, knockout_single, ctx.eval_pairs
-    )
+
+    def pair_mean(pairs):
+        return ctx.evaluator.episode_pair_mean(ctx.brain, plastic_single, knockout_single, pairs)
+
+    (eval_plastic, eval_knockout), timings = _timed(ctx.evaluator, "validation", lambda: pair_mean(ctx.eval_pairs))
     foods = {"eval_food_plastic": eval_plastic, "eval_food_knockout": eval_knockout}
     if ctx.holdout_pairs:
-        foods["holdout_food_plastic"], foods["holdout_food_knockout"] = ctx.evaluator.episode_pair_mean(
-            ctx.brain, plastic_single, knockout_single, ctx.holdout_pairs
-        )
+        holdout, holdout_timings = _timed(ctx.evaluator, "holdout", lambda: pair_mean(ctx.holdout_pairs))
+        foods["holdout_food_plastic"], foods["holdout_food_knockout"] = holdout
+        timings.update(holdout_timings)
     return CheckpointOutcome(
         row_updates=foods,
         key=checkpoint_key(eval_plastic),
         payload=tuple(foods.values()),
         checkpoint_meta={"gen": gen, **foods, "random_food": ctx.random_food, "seed": args.seed},
+        timings=timings,
     )
 
 
@@ -349,6 +369,7 @@ def build_summary(ctx, result, started: float):
         "gens": args.gens,
         "steps": args.steps,
         "elapsed_s": round(time.perf_counter() - started, 1),
+        **ctx.baseline_timings,
     }
     line = (
         f"stage1_pass={stage1_pass} eval_plastic={saved_eval_plastic:.3f} "

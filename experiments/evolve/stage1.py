@@ -120,10 +120,14 @@ def _setup(args: RunOptions):
 _OPTIONAL_ROW_FIELDS = (
     ("elite_scores_mean", "elite_scores", ".1f"),
     ("elite_age_max", "elite_age", "d"),
+    ("train_s", "train_s", ".1f"),
+    ("train_steps_frac", "train_steps", ".2f"),
     ("eval_food_plastic", "eval_plastic", ".3f"),
     ("eval_food_knockout", "eval_knockout", ".3f"),
     ("holdout_food_plastic", "holdout_plastic", ".3f"),
     ("holdout_food_knockout", "holdout_knockout", ".3f"),
+    ("validation_s", "validation_s", ".1f"),
+    ("holdout_s", "holdout_s", ".1f"),
 )
 
 

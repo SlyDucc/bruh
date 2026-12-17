@@ -193,6 +193,12 @@ Use the holdout food to compare runs. The `stage1_pass` flag still uses the eval
 Read `history.jsonl` to see progress per generation.
 Each row carries `gen`, `elapsed_s`, `food_mean`, and `food_best`.
 
+Stage 1 rows also record the time of each phase in seconds: `train_s`, and on eval rows `validation_s` and `holdout_s`.
+Each phase also has a `_compile_s` field, the time spent to compile rollouts, and a `_steps_frac` field.
+The `_steps_frac` value is the fraction of episode steps that ran.
+A rollout stops when every body in its batch of worlds is dead, because the remaining steps cannot change food or survival.
+A row that reuses an earlier eval has no eval times. The summary carries the same fields for the baselines as `baseline_s`.
+
 Compare food scores across runs only on matched evaluation seeds and world settings.
 For each stage, compare the plastic genome against the same genome with `learning_off` on held-out seeds.
 Keep the inherited weights, masks, recurrence, and exploration noise in the control.
