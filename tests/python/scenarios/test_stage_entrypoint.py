@@ -165,8 +165,9 @@ def test_stage1_selection_flag():
     assert parse(["--selection", "memory"]).selection == "memory"
     with pytest.raises(SystemExit):
         parse(["--selection", "rank"])
-    with pytest.raises(SystemExit):
-        parse(["--lcb-weight", "-0.1"])
+    for bad in ("-0.1", "nan", "inf", "-inf"):
+        with pytest.raises(SystemExit):
+            parse(["--lcb-weight", bad])
 
 
 def test_stage1_holdout_defaults_follow_the_selection_mode():

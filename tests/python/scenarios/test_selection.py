@@ -96,8 +96,42 @@ def test_memory_lcb_protects_proven_elites_from_one_score_lucky_children():
     idx, row, _ident = memory.candidate(vals)
     assert idx == 0  # proven 3-score elite is still chosen as checkpoint candidate
     assert row == {"candidate_score_mean": pytest.approx(0.85), "candidate_score_count": 3}
-    with pytest.raises(ValueError, match="lcb_weight"):
-        MemorySelection(elites=2, lcb_weight=-0.1)
+    for bad in (-0.1, float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="lcb_weight"):
+            MemorySelection(elites=2, lcb_weight=bad)
+
+
+@pytest.mark.parametrize(("seeds", "empty_gens"), [(4, 36), (8, 2), (8, 10)])
+def test_empty_zero_food_generations_do_not_protect_elites_against_first_forager(seeds, empty_gens):
+    """PR #283 P2: all-tied empty generations do not accumulate LCB credit against the first forager."""
+    pop, elites = 64, 8
+    memory = MemorySelection(elites=elites, lcb_weight=0.15)
+    empty_food = np.zeros((seeds, pop), dtype=np.float32)
+    alive = np.full((seeds, pop), 425.0, dtype=np.float32)
+    for _ in range(empty_gens):
+        scores = rank_scores(foraging_rank_inputs(empty_food, alive, survival_weight=0.05))
+        vals, row = memory.observe(scores)
+        assert row == {"elite_scores_mean": 0.0, "elite_age_max": 0}
+        memory.advance(memory.elite_order(vals))
+    first_food = np.zeros((seeds, pop), dtype=np.float32)
+    first_food[0, elites] = 20.0  # child 8 is the sole forager on one seed
+    scores = rank_scores(foraging_rank_inputs(first_food, alive, survival_weight=0.05))
+    vals, row = memory.observe(scores)
+    kept = memory.elite_order(vals)
+    assert kept[0] == elites and elites in kept
+    assert row == {"elite_scores_mean": 1.0, "elite_age_max": 1}
+
+
+def test_empty_generation_does_not_dilute_or_inflate_proven_elite():
+    """An all-tied generation after informative generations preserves proven elite counts and means."""
+    memory = MemorySelection(elites=2, lcb_weight=0.15)
+    for _ in range(3):
+        vals, _ = memory.observe([0.9, 0.8, 0.2, 0.1])
+        memory.advance(memory.elite_order(vals))
+    vals, row = memory.observe([0.5, 0.5, 0.5, 0.5])
+    assert row == {"elite_scores_mean": 3.0, "elite_age_max": 3}
+    idx, cand_row, _ = memory.candidate(vals)
+    assert idx == 0 and cand_row == {"candidate_score_mean": pytest.approx(0.9), "candidate_score_count": 3}
 
 
 def test_candidate_is_the_best_elite_with_three_scores_when_one_exists():

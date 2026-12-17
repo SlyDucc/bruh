@@ -13,6 +13,7 @@ holdout score that selection never reads.
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -132,8 +133,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.holdout_seeds = memory_default if args.selection == "memory" else 0
     if args.holdout_seeds < 0:
         p.error("--holdout-seeds must be 0 or more")
-    if args.lcb_weight < 0.0:
-        p.error("--lcb-weight must be 0 or more")
+    if not math.isfinite(args.lcb_weight) or args.lcb_weight < 0.0:
+        p.error("--lcb-weight must be finite and 0 or more")
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
         p.error("--pop must be a positive multiple of --agents-per-world")
     try:

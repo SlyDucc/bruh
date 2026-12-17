@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 SELECTION_MODES = ("generation", "memory")
@@ -99,8 +101,8 @@ class MemorySelection:
     def __init__(self, elites: int, lcb_weight: float = DEFAULT_LCB_WEIGHT):
         self._elites = int(elites)
         self._lcb_weight = float(lcb_weight)
-        if self._lcb_weight < 0.0:
-            raise ValueError(f"lcb_weight must be 0 or more, got {lcb_weight}")
+        if not math.isfinite(self._lcb_weight) or self._lcb_weight < 0.0:
+            raise ValueError(f"lcb_weight must be finite and 0 or more, got {lcb_weight}")
         self._total: np.ndarray | None = None
         self._count: np.ndarray | None = None
         self._means: np.ndarray | None = None
@@ -108,7 +110,12 @@ class MemorySelection:
         self._next_id = 0
 
     def observe(self, fitness) -> tuple[np.ndarray, dict]:
-        """Add this generation's scores; return LCB selection values and the elite history fields."""
+        """Add this generation's scores; return LCB selection values and the elite history fields.
+
+        All-tied generations (e.g. empty worlds where nobody eats) carry no ranking signal and do
+        not increment memory counts, so zero-food elites cannot accumulate confidence against the
+        first successful forager.
+        """
         scores = np.asarray(fitness, np.float64)
         if not ((scores >= 0.0) & (scores <= 1.0)).all():
             raise ValueError("the memory selection mode needs rank scores from 0 to 1; the stage returned raw fitness")
@@ -118,11 +125,15 @@ class MemorySelection:
             self._ids = self._new_ids(len(scores))
         if scores.shape != self._total.shape:
             raise ValueError(f"fitness shape {scores.shape} is not {self._total.shape}")
-        self._total += scores
-        self._count += 1
-        means = self._total / self._count
+        if float(scores.max()) > float(scores.min()):
+            self._total += scores
+            self._count += 1
+        has_scores = self._count > 0
+        safe_count = np.maximum(self._count, 1)
+        means = np.where(has_scores, self._total / safe_count, 0.5)
         self._means = means
-        values = (means - self._lcb_weight / np.sqrt(self._count)).astype(np.float32)
+        penalty = self._lcb_weight / np.sqrt(safe_count)
+        values = (means - penalty).astype(np.float32)
         counts = self._count[self.elite_order(values)]
         return values, {"elite_scores_mean": float(counts.mean()), "elite_age_max": int(counts.max())}
 
