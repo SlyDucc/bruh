@@ -36,11 +36,11 @@ def is_binary(path: Path) -> bool:
         return b"\0" in stream.read(SNIFF_BYTES)
 
 
-def problems_for(name: str, root: Path = ROOT) -> list[str]:
-    """Return the rule violations for one repository-relative path."""
+def problems_for(name: str, root: Path | None = None) -> list[str]:
+    """Return the rule violations for one repository-relative path under `root` (default: the repository)."""
     if name.startswith(OUTPUT_DIRS):
         return [f"{name}: run output; keep it in an ignored folder"]
-    path = root / name
+    path = (root or ROOT) / name
     if not path.is_file() or path.is_symlink():
         return []
     found = []
@@ -52,9 +52,9 @@ def problems_for(name: str, root: Path = ROOT) -> list[str]:
     return found
 
 
-def tracked_files(root: Path = ROOT) -> list[str]:
+def tracked_files(root: Path | None = None) -> list[str]:
     """Return every path that git tracks in the working tree."""
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True, capture_output=True).stdout
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=root or ROOT, check=True, capture_output=True).stdout
     return [name for name in out.decode().split("\0") if name]
 
 

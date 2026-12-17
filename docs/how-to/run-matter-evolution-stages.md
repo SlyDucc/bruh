@@ -221,6 +221,7 @@ The [training summary](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa
 The [replay script](../../experiments/stage1_face_holdout.py) loads the saved genome from generation 40.
 It uses the same 32 new layouts and random keys for all four conditions.
 Each score averages food across eight agents in one world.
+The script reads the archived run. Restore it first with `git archive aaebe89 experiments/results/stage1-face-51acaae | tar -x`.
 
 ```bash
 XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 timeout 30m .venv/bin/python experiments/stage1_face_holdout.py > replay.json
