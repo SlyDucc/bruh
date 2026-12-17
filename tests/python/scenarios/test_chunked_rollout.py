@@ -39,12 +39,13 @@ def brain():
 
 
 def _batch(chem, brain, cfg, health):
-    """Return two stacked worlds; a body that starts below full health also starts without energy, so it starves."""
-    worlds = [init_world(cfg, chem, brain, jax.random.PRNGKey(seed)) for seed in (1, 2)]
-    states = jax.tree.map(lambda *xs: jnp.stack(xs), *worlds)
+    """Return stacked worlds; a body that starts below full health also starts without energy, so it starves."""
     health = jnp.asarray(health, jnp.float32)
+    count = int(health.shape[0])
+    worlds = [init_world(cfg, chem, brain, jax.random.PRNGKey(seed)) for seed in range(1, count + 1)]
+    states = jax.tree.map(lambda *xs: jnp.stack(xs), *worlds)
     energy = jnp.where(health < 100.0, 0.0, states.bodies.energy)
-    return states.replace(bodies=states.bodies.replace(health=health, energy=energy)), jnp.zeros((2, AGENTS))
+    return states.replace(bodies=states.bodies.replace(health=health, energy=energy)), jnp.zeros((count, AGENTS))
 
 
 def _reference(chem, brain, cfg, steps, states, genomes):
@@ -109,3 +110,76 @@ def test_zero_steps_give_zero_sums_without_a_rollout(chem, brain):
 @pytest.mark.parametrize(("steps", "expected"), [(4000, 200), (4096, 128), (4100, 200), (100, 100), (36, 36), (5, 5)])
 def test_chunk_length_is_a_period_multiple_that_divides_the_steps(steps, expected):
     assert chunk_length(steps) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "steps", "chunk", "health", "buckets", "expect_smaller_steps", "expect_shapes"),
+    [
+        (
+            "staggered_death",
+            40,
+            8,
+            [[1.0, 2.0], [100.0, 1.0], [2.0, 3.0], [1.0, 100.0], [3.0, 4.0], [100.0, 100.0]],
+            (2, 4),
+            True,
+            [4, 6],
+        ),
+        (
+            "noncontiguous_survivors",
+            40,
+            8,
+            [[1.0, 1.0], [100.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 100.0], [1.0, 1.0]],
+            (2, 4),
+            True,
+            [2, 6],
+        ),
+        (
+            "no_deaths",
+            24,
+            8,
+            [[100.0, 100.0], [100.0, 100.0], [100.0, 100.0], [100.0, 100.0]],
+            (1, 2),
+            False,
+            [4],
+        ),
+        (
+            "all_deaths",
+            40,
+            8,
+            [[1.0, 1.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]],
+            (1, 2),
+            True,
+            [4],
+        ),
+        (
+            "short_tail_with_padding",
+            28,
+            8,
+            [[1.0, 1.0], [1.0, 1.0], [100.0, 1.0], [1.0, 1.0]],
+            (2,),
+            True,
+            [2, 4],
+        ),
+    ],
+)
+def test_compaction_matches_full_rollout_byte_for_byte(
+    chem, brain, name, steps, chunk, health, buckets, expect_smaller_steps, expect_shapes
+):
+    del name
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
+    states, genomes = _batch(chem, brain, cfg, health)
+    want_food, want_alive = _reference(chem, brain, cfg, steps, states, genomes)
+    rollout = ChunkedRollout(chem, cfg, steps, chunk_steps=chunk, compact_sizes=buckets)
+    food, alive = rollout.food_alive(brain, states, genomes)
+    assert food.tobytes() == want_food.tobytes()
+    assert alive.tobytes() == want_alive.tobytes()
+    stats = rollout.take_stats()
+    assert stats["steps_planned"] == len(health) * steps
+    assert (stats["steps_run"] < stats["steps_planned"]) is expect_smaller_steps
+    assert rollout.compiled_batch_sizes() == expect_shapes
+
+
+def test_compaction_rejects_non_positive_bucket_sizes(chem):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
+    with pytest.raises(ValueError, match="compact_sizes"):
+        ChunkedRollout(chem, cfg, 16, chunk_steps=8, compact_sizes=(0, 4))

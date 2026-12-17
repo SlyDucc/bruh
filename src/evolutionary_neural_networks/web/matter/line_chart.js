@@ -62,7 +62,7 @@ export function lineChart(title, gens, series) {
     const points = gens.map((gen, j) => [gen, s.values[j]]).filter(point => point[1] != null);
     const path = points.map(([gen, value]) => `${x(gen).toFixed(1)},${y(value).toFixed(1)}`).join(" ");
     if (points.length > 1) el("polyline", { points: path, stroke: `var(--s${i})`, class: "series" }, svg);
-    else el("circle", { cx: x(points[0][0]), cy: y(points[0][1]), r: 3, fill: `var(--s${i})` }, svg);
+    else if (points.length === 1) el("circle", { cx: x(points[0][0]), cy: y(points[0][1]), r: 3, fill: `var(--s${i})` }, svg);
   });
   const [list, cells] = legend(series);
   const read = (index, hovering) => {

@@ -8,8 +8,9 @@ const $ = id => document.getElementById(id);
 const PANELS = [
   { title: "Fitness", keys: /^fitness_/, strip: /^fitness_/ },
   { title: "Food in training", keys: /^((pre|post)_)?food_(best|mean)$/, strip: /^food_/ },
-  { title: "Held-out food", keys: /^(eval|val)_(food|pre|post)_/, strip: /^(eval|val)_(food_)?/ },
-  { title: "Survival", keys: /^(alive_frac|survival_\d+)$/, strip: /^survival_|_frac$/ },
+  { title: "Held-out food", keys: /^(eval|val|holdout)_(food|pre|post|pop_food)_/, strip: /^(eval|val)_(food_)?/ },
+  { title: "Competition", keys: /^eval_competitive_rank$/, strip: /^eval_/ },
+  { title: "Survival", keys: /^(alive_frac|survival_\d+|eval_(pop_)?alive_frac)$/, strip: /^survival_|_frac$/ },
   { title: "Task success in training", keys: /^train_.*_frac$/, strip: /^train_|_frac$/ },
   { title: "Task success held out", keys: /^(eval|val)_.*_(frac|accuracy)$/, strip: /^(eval|val)_|_frac$/ },
   { title: "Hidden neurons", keys: /^hidden_(mean|max)$/, strip: /^hidden_/ },
@@ -28,9 +29,10 @@ function panels(rows) {
   return PANELS.map(panel => {
     const keys = [...free].filter(key => panel.keys.test(key)).sort();
     keys.forEach(key => free.delete(key));
-    const series = keys.slice(0, MAX_SERIES).map(key => (
-      { name: label(key, panel.strip), values: rows.map(row => row[key] ?? null) }
-    ));
+    const series = keys
+      .map(key => ({ name: label(key, panel.strip), values: rows.map(row => row[key] ?? null) }))
+      .filter(s => s.values.some(v => v != null))
+      .slice(0, MAX_SERIES);
     return { title: panel.title, series };
   }).filter(panel => panel.series.length);
 }

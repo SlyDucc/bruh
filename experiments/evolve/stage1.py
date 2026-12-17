@@ -17,6 +17,7 @@ from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import foraging_eval
+from evolutionary_neural_networks.scenarios.competitive_eval import DEFAULT_EVAL_MODE, EVAL_MODES
 from evolutionary_neural_networks.scenarios.environments import (
     DEFAULT_ENVIRONMENT,
     ENVIRONMENTS,
@@ -26,6 +27,7 @@ from evolutionary_neural_networks.scenarios.environments import (
 )
 from evolutionary_neural_networks.scenarios.foraging_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.foraging_eval import evaluate_best as _evaluate_best
+from evolutionary_neural_networks.scenarios.foraging_eval import finalize as _finalize
 from evolutionary_neural_networks.scenarios.foraging_eval import train_step as _train_step
 from evolutionary_neural_networks.scenarios.selection import DEFAULT_SELECTION, SELECTION_MODES
 from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
@@ -53,7 +55,7 @@ MEMORY_HOLDOUT_SEEDS = 8
 
 
 def _add_selection_args(p: argparse.ArgumentParser) -> None:
-    """Add the ADR 0026 flags: the selection mode and the holdout size."""
+    """Add the ADR 0026 selection, holdout, knockout, and shared-world validation flags."""
     p.add_argument(
         "--selection",
         choices=SELECTION_MODES,
@@ -65,8 +67,33 @@ def _add_selection_args(p: argparse.ArgumentParser) -> None:
         "--holdout-seeds",
         type=int,
         default=None,
-        help="holdout worlds that give the reported score of each eval and that selection never reads "
+        help="holdout worlds evaluated once on the winning checkpoint after selection ends "
         f"(default: {MEMORY_HOLDOUT_SEEDS} with --selection memory, else 0)",
+    )
+    p.add_argument(
+        "--holdout-every-eval",
+        action="store_true",
+        help="score holdout worlds on every fresh validation checkpoint instead of only after selection ends",
+    )
+    p.add_argument(
+        "--with-knockout",
+        action="store_true",
+        dest="run_knockout",
+        help="also run learning-off knockout controls during validation and holdout (required for stage1_pass)",
+    )
+    p.add_argument(
+        "--eval-mode",
+        choices=EVAL_MODES,
+        default=DEFAULT_EVAL_MODE,
+        help="clone: tile the candidate across groups; shared: validate all genomes together in one world per seed",
+    )
+    p.add_argument(
+        "--eval-grid",
+        nargs=3,
+        type=int,
+        default=None,
+        metavar=("X", "Y", "Z"),
+        help="grid size for shared-world validation (default: same as --grid)",
     )
 
 
@@ -109,6 +136,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--elites must be from 1 to --pop")
     if args.seeds < 1 or args.eval_seeds < 1 or args.eval_every < 1 or args.gens < 1 or args.steps < 1:
         p.error("--seeds, --eval-seeds, --eval-every, --gens, and --steps must be 1 or more")
+    if args.eval_grid is not None and any(dim < 4 or dim % 2 for dim in args.eval_grid):
+        p.error("--eval-grid dimensions must be even and at least 4")
     return args
 
 
@@ -124,6 +153,8 @@ _OPTIONAL_ROW_FIELDS = (
     ("train_steps_frac", "train_steps", ".2f"),
     ("eval_food_plastic", "eval_plastic", ".3f"),
     ("eval_food_knockout", "eval_knockout", ".3f"),
+    ("eval_competitive_rank", "eval_rank", ".3f"),
+    ("eval_pop_food_mean", "eval_pop_mean", ".3f"),
     ("holdout_food_plastic", "holdout_plastic", ".3f"),
     ("holdout_food_knockout", "holdout_knockout", ".3f"),
     ("validation_s", "validation_s", ".1f"),
@@ -150,6 +181,7 @@ STAGE = StageSpec(
     format_row=_format_row,
     build_summary=_build_summary,
     selection_modes=SELECTION_MODES,
+    finalize=_finalize,
 )
 
 

@@ -1,8 +1,9 @@
-"""Evaluate Stage 1 foraging runs with matched plastic and knockout conditions."""
+"""Evaluate Stage 1 foraging runs with optional learning-off, end-of-run holdout, and shared-world competition."""
 
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import jax
@@ -16,6 +17,12 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.chunked_rollout import ChunkedRollout
+from evolutionary_neural_networks.scenarios.competitive_eval import (
+    DEFAULT_EVAL_MODE,
+    evaluate_shared_population,
+    find_candidate_index,
+    shared_world_config,
+)
 from evolutionary_neural_networks.scenarios.environments import (
     SPAWN_LAYOUTS,
     EnvironmentMix,
@@ -23,6 +30,7 @@ from evolutionary_neural_networks.scenarios.environments import (
     safe_spawn_cells,
     spread_spawns,
 )
+from evolutionary_neural_networks.scenarios.foraging_summary import build_summary, judge_pass
 from evolutionary_neural_networks.scenarios.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.selection import rank_scores
 from evolutionary_neural_networks.scenarios.stage_common import (
@@ -64,11 +72,6 @@ def _tile_groups(grouped_genomes, seeds: int):
 def checkpoint_key(eval_food_plastic: float) -> tuple[float]:
     """Selection key for the saved best checkpoint; higher wins, ties keep the earlier checkpoint."""
     return (float(eval_food_plastic),)
-
-
-def judge_pass(best_food: float, best_knockout: float, random_food: float) -> bool:
-    """Stage 1 pass bar, judged on the best checkpoint metrics."""
-    return bool(best_food > 0 and best_food >= 3.0 * random_food and best_knockout < best_food)
 
 
 def spawn_pos(cells, chem, count: int, layout: str = "spread", seed: int = 0) -> np.ndarray:
@@ -232,6 +235,13 @@ def setup(args: RunOptions, chem):
     )
     worlds = EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)
     evaluator = ForagingEvaluator(chem, world_cfg, args.steps, worlds, args.spawn)
+    shared_evaluator = (
+        ForagingEvaluator(
+            chem, shared_world_config(world_cfg, args.pop, args.eval_grid), args.steps, worlds, args.spawn
+        )
+        if args.eval_mode == "shared"
+        else None
+    )
     groups = args.pop // args.agents_per_world
     eval_keys = list(jax.random.split(jax.random.PRNGKey(args.seed + 999_983), args.eval_seeds))
     eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], eval_keys, strict=True))
@@ -246,6 +256,7 @@ def setup(args: RunOptions, chem):
         brain_cfg=brain_cfg,
         brain=brain,
         evaluator=evaluator,
+        shared_evaluator=shared_evaluator,
         groups=groups,
         eval_pairs=eval_pairs,
         holdout_pairs=holdout_pairs(args.holdout_seeds),
@@ -310,84 +321,113 @@ def train_step(ctx, gen: int, genomes):
     return fitness, row
 
 
-def evaluate_best(ctx, gen: int, best_single, genomes):
-    """Score the generation's best genome plastic vs knockout on eval seeds.
-
-    The eval seeds are the validation worlds: they alone decide the saved checkpoint. With
-    holdout worlds, the row, the payload, and the checkpoint metadata also carry the holdout
-    food, which is the reported score and takes no part in the checkpoint key (ADR 0026 rule 4).
-    """
+def _score_worlds(ctx, gen: int, best_single, genomes, pairs, *, phase: str, prefix: str, candidate_idx=None):
+    """Score a candidate (or full population in shared mode) on `pairs`, returning `(metrics, timings)`."""
     args = ctx.args
+    run_knockout = bool(getattr(args, "run_knockout", False))
+    if getattr(args, "eval_mode", DEFAULT_EVAL_MODE) == "shared":
+        idx = find_candidate_index(genomes, best_single) if candidate_idx is None else candidate_idx
+        runner = ctx.shared_evaluator
+        return _timed(
+            runner,
+            phase,
+            lambda: evaluate_shared_population(
+                runner,
+                ctx.brain,
+                genomes,
+                pairs,
+                run_seed=args.seed,
+                gen=gen,
+                survival_weight=getattr(args, "survival_weight", 0.0),
+                steps=getattr(args, "steps", 1),
+                candidate_idx=idx,
+                run_knockout=run_knockout,
+                prefix=prefix,
+            ),
+        )
     plastic_single = single_grouped(best_single, args.agents_per_world, ctx.groups)
-    knockout_single = single_grouped(learning_off(best_single), args.agents_per_world, ctx.groups)
-
-    def pair_mean(pairs):
-        return ctx.evaluator.episode_pair_mean(ctx.brain, plastic_single, knockout_single, pairs)
-
-    (eval_plastic, eval_knockout), timings = _timed(ctx.evaluator, "validation", lambda: pair_mean(ctx.eval_pairs))
-    foods = {"eval_food_plastic": eval_plastic, "eval_food_knockout": eval_knockout}
-    if ctx.holdout_pairs:
-        holdout, holdout_timings = _timed(ctx.evaluator, "holdout", lambda: pair_mean(ctx.holdout_pairs))
-        foods["holdout_food_plastic"], foods["holdout_food_knockout"] = holdout
-        timings.update(holdout_timings)
-    return CheckpointOutcome(
-        row_updates=foods,
-        key=checkpoint_key(eval_plastic),
-        payload=tuple(foods.values()),
-        checkpoint_meta={"gen": gen, **foods, "random_food": ctx.random_food, "seed": args.seed},
-        timings=timings,
+    if run_knockout:
+        knockout_single = single_grouped(learning_off(best_single), args.agents_per_world, ctx.groups)
+        (plastic, knockout), timings = _timed(
+            ctx.evaluator,
+            phase,
+            lambda: ctx.evaluator.episode_pair_mean(ctx.brain, plastic_single, knockout_single, pairs),
+        )
+        return {f"{prefix}_food_plastic": plastic, f"{prefix}_food_knockout": knockout}, timings
+    plastic, timings = _timed(
+        ctx.evaluator, phase, lambda: _eval_mean_food(ctx.evaluator, ctx.brain, plastic_single, pairs)
     )
+    return {f"{prefix}_food_plastic": plastic}, timings
 
 
-def build_summary(ctx, result, started: float):
-    """Return the Stage 1 summary dict and its final print line."""
+def evaluate_best(ctx, gen: int, best_single, genomes):
+    """Score the generation's best genome on validation seeds, with optional knockout and per-eval holdout."""
     args = ctx.args
-    if result.last_payload is None or result.best_payload is None:  # unreachable: final gen always evaluates
-        raise RuntimeError("no evaluation ran")
-    saved_eval_plastic, saved_eval_knockout, *saved_holdout = result.best_payload
-    last_eval_plastic, last_eval_knockout, *last_holdout = result.last_payload
-    ratio = saved_eval_plastic / ctx.random_food if ctx.random_food > 0 else float("inf")
-    stage1_pass = judge_pass(saved_eval_plastic, saved_eval_knockout, ctx.random_food)
-    summary = {
-        "stage1_pass": stage1_pass,
-        "judged_checkpoint": "best",
-        "best_gen": int(result.best_gen),
-        "eval_food_plastic": saved_eval_plastic,
-        "eval_food_knockout": saved_eval_knockout,
-        "best_eval_food_plastic": saved_eval_plastic,
-        "best_eval_food_knockout": saved_eval_knockout,
-        "final_eval_food_plastic": last_eval_plastic,
-        "final_eval_food_knockout": last_eval_knockout,
+    foods, timings = _score_worlds(ctx, gen, best_single, genomes, ctx.eval_pairs, phase="validation", prefix="eval")
+    eval_plastic = foods["eval_food_plastic"]
+    eval_knockout = foods.get("eval_food_knockout")
+    payload: tuple = (eval_plastic, eval_knockout)
+    if ctx.holdout_pairs and getattr(args, "holdout_every_eval", False):
+        holdout, holdout_timings = _score_worlds(
+            ctx, gen, best_single, genomes, ctx.holdout_pairs, phase="holdout", prefix="holdout"
+        )
+        foods.update(holdout)
+        timings.update(holdout_timings)
+        payload = (eval_plastic, eval_knockout, holdout["holdout_food_plastic"], holdout.get("holdout_food_knockout"))
+    controls = ["plastic", "learning_off"] if eval_knockout is not None else ["plastic"]
+    eval_mode = getattr(args, "eval_mode", DEFAULT_EVAL_MODE)
+    meta = {
+        "gen": gen,
+        **foods,
+        "eval_mode": eval_mode,
+        "controls_measured": controls,
         "random_food": ctx.random_food,
-        "random_baseline": ctx.random_name,
-        "reactive_food": ctx.reactive_food,
-        "ratio_vs_random": ratio if np.isfinite(ratio) else "inf",
-        "knockout_ratio": saved_eval_knockout / saved_eval_plastic if saved_eval_plastic > 0 else None,
         "seed": args.seed,
-        "pop": args.pop,
-        "agents_per_world": args.agents_per_world,
-        "gens": args.gens,
-        "steps": args.steps,
-        "elapsed_s": round(time.perf_counter() - started, 1),
-        **ctx.baseline_timings,
     }
-    line = (
-        f"stage1_pass={stage1_pass} eval_plastic={saved_eval_plastic:.3f} "
-        f"eval_knockout={saved_eval_knockout:.3f} random={ctx.random_food:.3f} "
-        f"ratio_vs_random={summary['ratio_vs_random']}"
+    return CheckpointOutcome(
+        row_updates=foods, key=checkpoint_key(eval_plastic), payload=payload, checkpoint_meta=meta, timings=timings
     )
-    if saved_holdout:
-        summary.update(_holdout_summary(saved_holdout, last_holdout, len(ctx.holdout_pairs)))
-        line += f" holdout_plastic={saved_holdout[0]:.3f} holdout_knockout={saved_holdout[1]:.3f}"
-    return summary, line
 
 
-def _holdout_summary(saved, last, seeds: int) -> dict:
-    """Return the holdout fields of the summary: the reported food of the best and the final checkpoint."""
-    return {
-        "holdout_seeds": seeds,
-        "best_holdout_food_plastic": saved[0],
-        "best_holdout_food_knockout": saved[1],
-        "final_holdout_food_plastic": last[0],
-        "final_holdout_food_knockout": last[1],
-    }
+def finalize(ctx, result, writer):
+    """Score the winning checkpoint once on holdout seeds after selection ends (#276)."""
+    if (
+        result is None
+        or not getattr(ctx, "holdout_pairs", ())
+        or getattr(getattr(ctx, "args", None), "holdout_every_eval", False)
+        or result.best_single is None
+    ):
+        return result
+    holdout, timings = _score_worlds(
+        ctx,
+        int(result.best_gen or 0),
+        result.best_single,
+        result.best_genomes,
+        ctx.holdout_pairs,
+        phase="holdout",
+        prefix="holdout",
+        candidate_idx=result.best_idx,
+    )
+    outcome = {**holdout, **timings}
+    updated_meta = None if result.best_meta is None else {**result.best_meta, **holdout}
+    if writer is not None and updated_meta is not None:
+        writer.save_checkpoint(result.best_single, ctx.brain_cfg, updated_meta)
+    return replace(result, holdout_outcome=outcome, best_meta=updated_meta)
+
+
+__all__ = [
+    "EVAL_SEED_BASE",
+    "HOLDOUT_SEED_BASE",
+    "MAX_WORLDS",
+    "TRAIN_SEED_MOD",
+    "ForagingEvaluator",
+    "build_summary",
+    "checkpoint_key",
+    "evaluate_best",
+    "finalize",
+    "holdout_pairs",
+    "judge_pass",
+    "setup",
+    "spawn_pos",
+    "train_step",
+]
