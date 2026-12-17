@@ -1,0 +1,58 @@
+# Repository-relative files and directory trees. Titles and statuses live in the ADRs.
+# An empty list keeps a decision available only for explicit history lookups.
+[conventions]
+0002 = ["src", "scripts", "experiments", "tests", "pyproject.toml"]
+0009 = ["src", "scripts", "experiments", "tests"]
+0014 = ["src", "scripts", "experiments", "tests", "pyproject.toml"]
+0016 = ["src", "tests/python/repo/test_package_layers.py", "tests/python/matter/test_import_layers.py"]
+0023 = ["src", "scripts", "experiments", "tests", "pyproject.toml"]
+
+[paths]
+0001 = ["docs", "README.md", "AGENTS.md", "CONTRIBUTING.md", ".vale", ".vale.ini", "tests/python/repo"]
+0003 = ["src/evolutionary_neural_networks/brains", "tests/python/brains"]
+0006 = ["src/evolutionary_neural_networks/brains", "tests/python/brains"]
+0011 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+0012 = ["src/evolutionary_neural_networks/matter", "tests/python/matter"]
+0013 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+0015 = []
+0017 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+0018 = [
+  "src/evolutionary_neural_networks/brains", "tests/python/brains",
+  "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
+  "src/evolutionary_neural_networks/matter/sandbox", "tests/python/matter/sandbox",
+  "src/evolutionary_neural_networks/viewer", "tests/python/viewer",
+]
+0019 = [
+  "src/evolutionary_neural_networks/matter/passes/move.py", "src/evolutionary_neural_networks/matter/step.py",
+  "src/evolutionary_neural_networks/matter/cells.py", "src/evolutionary_neural_networks/matter/world",
+  "tests/python/matter/passes/test_sparse_move.py", "tests/python/matter/passes/test_move_activity.py",
+  "tests/python/matter/world", "scripts/bench_step_speed.py",
+]
+0020 = [
+  "src/evolutionary_neural_networks/matter/passes/fluid.py", "src/evolutionary_neural_networks/matter/flow.py",
+  "src/evolutionary_neural_networks/matter/cells.py", "src/evolutionary_neural_networks/matter/step.py",
+  "src/evolutionary_neural_networks/matter/passes/move.py", "src/evolutionary_neural_networks/matter/world/state.py",
+  "src/evolutionary_neural_networks/matter/sandbox/scene.py", "tests/python/matter/sandbox/test_sandbox_scene.py",
+  "tests/python/matter/passes/test_fluid.py", "tests/python/matter/passes/test_flow.py",
+  "tests/python/matter/passes/test_pipe_flow.py",
+]
+0021 = ["AGENTS.md", "CONTRIBUTING.md", "docs/adr", "docs/how-to/add-an-adr.md", ".github", "tests/python/repo",
+        "scripts/adr_context.py", "scripts/check_code_size.py"]
+0022 = [
+  "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
+  "src/evolutionary_neural_networks/matter/world", "tests/python/matter/world",
+  "src/evolutionary_neural_networks/matter/catalog", "src/evolutionary_neural_networks/matter/cells.py",
+  "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve",
+]
+0024 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+0025 = [
+  "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
+  "src/evolutionary_neural_networks/matter/world", "tests/python/matter/world",
+  "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/gates",
+]
+0026 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+
+# Rejected as the default. The predictive-coding implementation still exists.
+[background]
+0004 = ["src/evolutionary_neural_networks/brains/growing", "tests/python/brains/test_growing_brain.py",
+        "tests/python/brains/test_growing_brain_golden.py"]

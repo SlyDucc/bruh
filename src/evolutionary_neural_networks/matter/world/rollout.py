@@ -40,10 +40,24 @@ def _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, pe
 
 
 def _run_steps_static_int(
-    state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
+    state,
+    genomes,
+    chem,
+    brain,
+    config,
+    n_steps,
+    count,
+    super_steps,
+    period,
+    ticks_per_step,
+    rate_start,
+    rate_start_arr=None,
 ):
-    """Run a static step count on the static schedule, scanning whole super-steps."""
-    rate_start_arr = jnp.asarray(rate_start, jnp.int32)
+    """Run a static step count on the static schedule, scanning whole super-steps.
+
+    `rate_start` fixes the static residues and `rate_start_arr` gives the schedule ticks; they agree modulo `period`.
+    """
+    rate_start_arr = jnp.asarray(rate_start if rate_start_arr is None else rate_start_arr, jnp.int32)
     ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
     static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period)
     if n_steps <= 0:
@@ -85,10 +99,21 @@ def _run_steps_static_int(
 
 
 def _run_steps_static_traced(
-    state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
+    state,
+    genomes,
+    chem,
+    brain,
+    config,
+    n_steps,
+    count,
+    super_steps,
+    period,
+    ticks_per_step,
+    rate_start,
+    rate_start_arr=None,
 ):
     """Run a traced step count on the static schedule with two `fori_loop`s."""
-    rate_start_arr = jnp.asarray(rate_start, jnp.int32)
+    rate_start_arr = jnp.asarray(rate_start if rate_start_arr is None else rate_start_arr, jnp.int32)
     ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
     static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period)
     n_steps_arr = jnp.maximum(jnp.asarray(n_steps, jnp.int32), jnp.int32(0))
@@ -140,7 +165,15 @@ def _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start
 
 
 def run_steps(
-    state: WorldState, genomes, chem: Chemistry, brain, config: WorldConfig, n_steps, rate_start_tick=None
+    state: WorldState,
+    genomes,
+    chem: Chemistry,
+    brain,
+    config: WorldConfig,
+    n_steps,
+    rate_start_tick=None,
+    *,
+    rate_start_mod: int | None = None,
 ) -> tuple[WorldState, dict]:
     """Run `n_steps` agent steps and return the final state and metrics.
 
@@ -150,19 +183,33 @@ def run_steps(
     step needs a rate `cond`. The traced tail (at most `S - 1` steps) uses the plain cond path.
     Larger `S` and all other cases keep the plain scan / `fori_loop` fallback. Results are identical
     on both paths (proven by the step-speed tests); the gate only bounds compile cost.
+
+    A traced `rate_start_tick` takes the static path when `rate_start_mod` gives its value modulo the rate period,
+    so one compiled rollout serves every start with that residue.
     """
     count = int(state.bodies.pos.shape[0])
-    if config.use_pass_rates and isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool):
+    static_start = isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool)
+    if config.use_pass_rates and (static_start or (rate_start_tick is not None and rate_start_mod is not None)):
         period = rate_cycle_period(DEFAULT_PASS_RATES)
         ticks_per_step = int(config.physics_ticks)
         super_steps = period // math.gcd(period, ticks_per_step)
-        rate_start = int(rate_start_tick)
+        rate_start = int(rate_start_tick) if static_start else int(rate_start_mod) % period
+        rate_start_arr = jnp.asarray(rate_start_tick, jnp.int32)
         if super_steps <= MAX_STATIC_SUPER_STEPS:
-            if isinstance(n_steps, int) and not isinstance(n_steps, bool):
-                return _run_steps_static_int(
-                    state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
-                )
-            return _run_steps_static_traced(
-                state, genomes, chem, brain, config, n_steps, count, super_steps, period, ticks_per_step, rate_start
+            static_count = isinstance(n_steps, int) and not isinstance(n_steps, bool)
+            run = _run_steps_static_int if static_count else _run_steps_static_traced
+            return run(
+                state,
+                genomes,
+                chem,
+                brain,
+                config,
+                n_steps,
+                count,
+                super_steps,
+                period,
+                ticks_per_step,
+                rate_start,
+                rate_start_arr,
             )
     return _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count)

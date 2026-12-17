@@ -10,7 +10,7 @@ generated:
 sources:
   - id: campaign
     title: "Stage 1 campaign data"
-    resource: experiments/results/stage1-six-hours-142d983/campaign.json
+    resource: https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-six-hours-142d983/campaign.json
 stale_after: "2027-06-16"
 ---
 
@@ -22,7 +22,7 @@ Seed 6001 gained the most food from learning among the new champions.
 
 ## Shared holdout
 
-The [holdout](../../experiments/results/stage1-six-hours-142d983/holdout.json) used worlds 31000 through 31003.
+The [holdout](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-six-hours-142d983/holdout.json) used worlds 31000 through 31003.
 Each world held four copies of one agent for up to 4,000 steps.
 Each entry used the same four random keys from a split of key 31000.
 Food and lifetime are means per agent. The last two columns count lives that reached each step.
@@ -46,13 +46,13 @@ Energy reached zero or less at death in 45 lives. Other damage can occur on the 
 
 ## Selection and brain size
 
-The [campaign](../../experiments/results/stage1-six-hours-142d983/campaign.json) recorded 135 generations.
+The [campaign](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-six-hours-142d983/campaign.json) recorded 135 generations.
 Seeds 5001 and 6001 reached their time limits. Both retained their best genomes.
 Only seed 7001 wrote a final summary. The shared holdout finished for all entrants.
 
 Every fifth generation, the runner tested the agent with the highest training fitness on four fixed evaluation worlds.
 It kept the highest evaluation food score. Generation numbers start at zero.
-The [counts](../../experiments/results/stage1-six-hours-142d983/brain_sizes.json) come from the saved champions.
+The [counts](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-six-hours-142d983/brain_sizes.json) come from the saved champions.
 The hidden count excludes the retina and all 13 outputs.
 
 | Seed | Generations | Best generation | Evaluation food | Hidden neurons | Synapses |
@@ -85,7 +85,7 @@ The run used revision `142d983008b9e70788c2071fa04167964080d419` after [ADR 0022
 A temporary runner added time limits and recorded survival, movement and energy use.
 The archive contains results only. The standard Stage 1 command lacks that instrumentation.
 
-The [summary](../../experiments/results/stage1-six-hours-142d983/seed-7001/summary.json) records the common options.
+The [summary](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-six-hours-142d983/seed-7001/summary.json) records the common options.
 The runner used these arguments for each seed, with output paths relative to the campaign directory.
 
 ```text
@@ -94,10 +94,12 @@ The runner used these arguments for each seed, with output paths relative to the
 --elites 8 --mut-std 0.05 --survival-weight 0.05
 ```
 
-The [archive](../../experiments/results/stage1-six-hours-142d983/) contains histories and baselines.
+The [archive](https://github.com/SlyDucc/bruh/tree/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-six-hours-142d983/) contains histories and baselines.
 It includes brain sizes for all four champions and omits genome files.
 It omits machine details and uses relative output paths.
 Run this command from the repository root to check the late means, selection scores and holdout comparisons.
+
+The command reads the archived results. Restore them first with `git archive aaebe89 experiments/results | tar -x`.
 
 ```bash
 .venv/bin/python - <<'PY'

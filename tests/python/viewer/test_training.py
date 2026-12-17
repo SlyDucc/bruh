@@ -89,7 +89,7 @@ def test_live_checkpoint_and_partial_history(tmp_path, monkeypatch):
 
 
 def test_archive_layout_and_bounds():
-    root = Path(__file__).resolve().parents[3] / "experiments/results"
+    root = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
     catalog = runs.discover([root])
     assert {run["stage"] for run in catalog.values()} == set(runs.STAGES)
     item = catalog[str(root / "stage1-face-51acaae")]
@@ -147,7 +147,7 @@ def test_info_during_replay_load(monkeypatch):
 
 
 def test_legacy_replay_defaults_before_adr_0022():
-    root = Path(__file__).resolve().parents[3] / "experiments/results"
+    root = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
     catalog = runs.discover([root])
     item = catalog[str(root / "comm-c1a-listener")]
     sim = Replay(dict(item, options={}, generation=None), 0, 0)
@@ -161,7 +161,7 @@ def test_legacy_replay_defaults_before_adr_0022():
 
 
 def test_comm_replay_runs_the_trial_transition():
-    root = Path(__file__).resolve().parents[3] / "experiments/results"
+    root = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
     item = runs.discover([root])[str(root / "comm-c1a-listener")]
     sim = Replay(item, item["checkpoint"], 1)
     sim.reset_state()

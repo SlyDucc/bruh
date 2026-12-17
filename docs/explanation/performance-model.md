@@ -58,7 +58,7 @@ Plasticity stays on in each run.
 | `matter_gate5_solids_rate1.json` | 17.7 s | 5.8 s | 4.94 s | 5,187 | 49.4 minutes |
 | `matter_gate5_solids_rate1_uint8_rerun.json` | 17.6 s | 5.7 s | 5.36 s | 4,775 | 53.6 minutes |
 
-Source paths read `experiments/results/` plus the file name.
+The source files are in the [results archive](https://github.com/SlyDucc/bruh/tree/aaebe895828195e8bbaa5b15289045745421bada/experiments/results) at commit `aaebe89`.
 Each row rounds the JSON values to three figures.
 The 20 minute bar from [ADR 0012](../adr/0012-material-world.md) frames the projection.
 
@@ -108,8 +108,8 @@ These measurements leave that hardware target open.
 
 | Solver and source | Mean generation | World steps/s | Peak device memory | Projected 600 generations |
 | :--- | ---: | ---: | ---: | ---: |
-| [Block](../../experiments/results/matter_gate5_9591aea_block.json) | 2.18 s | 11,765 | 691 MiB | 21.8 min |
-| [Face](../../experiments/results/matter_gate5_9591aea_face.json) | 9.96 s | 2,572 | 939 MiB | 99.6 min |
+| [Block](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/matter_gate5_9591aea_block.json) | 2.18 s | 11,765 | 691 MiB | 21.8 min |
+| [Face](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/matter_gate5_9591aea_face.json) | 9.96 s | 2,572 | 939 MiB | 99.6 min |
 
 CUDA reported a timer delay during the face run.
 Gate 5 uses a host timer and waits for device work to finish.
@@ -117,7 +117,7 @@ Treat small timing differences with caution.
 
 ### Which operations cost the most?
 
-A [separate measurement](../../experiments/results/flow_components_9591aea.csv) used the same 64 initial worlds.
+A [separate measurement](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/flow_components_9591aea.csv) used the same 64 initial worlds.
 Each call started from the same cells.
 The test timed 48 calls per variant across all eight block phases.
 It shuffled the order within each round and waited for each call to finish.

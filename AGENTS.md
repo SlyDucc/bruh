@@ -2,7 +2,7 @@
 
 Agents with neural-network brains live in a simulated 3D world of physical materials. The brains learn during each life, and evolution changes the brains over generations.
 The goal is agents that evolve a high level of intelligence.
-Read `README.md`. Then read only the ADRs that govern the directory you change (see the ADR map that follows).
+Read `README.md`. Use the ADR lookup to find the decisions for the files you plan to change.
 
 ## Rules about rules
 
@@ -23,25 +23,27 @@ Read `README.md`. Then read only the ADRs that govern the directory you change (
 | `src/evolutionary_neural_networks/web/` | The one frontend folder: the matter viewer page, CSS, and ES modules. No build step |
 | `tests/` | Tests, one folder for each language |
 | `scripts/` | Build, setup, and check scripts |
-| `experiments/` | One-off scripts, benchmarks, and results. Do not import from here. |
+| `experiments/` | One-off scripts and benchmarks. Do not import from here. Their output goes to `experiments/results/`, which git ignores |
 | `docs/` | `OKF` documentation bundle: ADRs, tutorials, how-to guides, reference, and explanation |
 
-## Environment and ADR map
+## Find ADRs by path
 
-Skip `superseded` and `rejected` ADRs (`0004`, `0005`, `0007`, `0008`, `0010`).
-Exception: read `0004` when you change the predictive-coding code in `brains/growing/`. The project rejected ADR 0004 as the default, but the code is still present.
-Skip `0015` (retire the legacy 2D stack) and `docs/log.md` unless a task asks for history.
-A `proposed` ADR is not a rule yet. Read it when your change touches its subject.
+Before planning, pass the target files or directories to the lookup. Include new paths as the work expands.
+For example, run these commands from the repository root to look up a fluid change and then check the whole diff.
+
+```bash
+python scripts/adr_context.py src/evolutionary_neural_networks/matter/passes/fluid.py
+python scripts/adr_context.py --diff origin/main
+```
+
+The lookup reads `docs/adr/scopes.toml` and the status of each ADR. A directory matches its own rules and those of
+its parents. Pass specific files for narrower decisions. See [the ADR guide](docs/how-to/add-an-adr.md).
+
+Read the relevant accepted decisions. Proposals give context only. Use rejected ADR 0004 only for predictive coding.
+Skip ADR 0015 and `docs/log.md` unless a task asks for history.
 
 Discuss a new design in an issue with the `design` label before you write its ADR, and link the issue from the ADR.
 Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md`).
-
-| Area | Active ADRs | Proposed ADRs |
-| :--- | :--- | :--- |
-| Repo rules, style, and size targets | `0001`, `0002`, `0009`, `0014`, `0016`, `0021`, `0023` (line counts are targets) | — |
-| Material world (`matter/`) | `0012` (world and layers), `0018` (domain boundaries), `0019` (work scheduling, sparse movement opt-in), `0020` (fluid flow, off by default), `0022` (survival costs) | `0025` (shared large worlds) |
-| Brains (`brains/`) | `0003`, `0006`, `0018`. Also `0004` (rejected as the default, code still present) for predictive coding | — |
-| Evolution stages (`scenarios/`, `experiments/evolve/`) | `0011`, `0013`, `0017`, `0022` (survival costs), `0024` (environment types) | `0025` (shared large worlds), `0026` (selection under noisy fitness) |
 
 ### `matter/` layers (ADR 0012)
 
@@ -82,7 +84,7 @@ This section is advice, not a hard rule (ADR 0021).
   When a file has two jobs, plan the split before you start, not after you finish the change.
 - During iteration, run only the test file for your change (`JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/matter/<path>`) and `tests/python/repo/` with the same command.
   Run the full suite one time before you open the pull request (the Python section gives the command).
-- The file `.rgignore` hides `uv.lock`, `docs/log.md`, and `experiments/results/` from `rg` (issue 229).
+- The file `.rgignore` hides `uv.lock` and `docs/log.md` from `rg` (issue 229).
   To search one of them, name the path (`rg <pattern> docs/log.md`), or use `rg --no-ignore-dot` or `git grep`.
 - When a change updates prose docs, run `vale` in a separate short pass, so that lint retries do not repeat the full code context.
 
