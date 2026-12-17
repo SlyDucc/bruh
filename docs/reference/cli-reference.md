@@ -60,7 +60,7 @@ options:
 
 ## Python scripts
 
-This section lists 8 scripts.
+This section lists 9 scripts.
 
 ### `scripts/adr_context.py`
 
@@ -187,6 +187,23 @@ options:
   --require-empty       fail if any allowlist section is non-empty
   --update-allowlist    regenerate the allowlist from live violations
   --root ROOT           repository root to scan (default: current directory)
+```
+
+### `scripts/check_tracked_files.py`
+
+Command: `.venv/bin/python scripts/check_tracked_files.py --help`.
+
+```text
+usage: check_tracked_files.py [-h] [paths ...]
+
+Fail when the repository tracks experiment output, oversized files, or binaries outside test
+fixtures.
+
+positional arguments:
+  paths       repository-relative paths; default: all tracked files
+
+options:
+  -h, --help  show this help message and exit
 ```
 
 ### `scripts/gen_config_reference.py`

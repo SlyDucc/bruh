@@ -10,10 +10,10 @@ generated:
 sources:
   - id: components
     title: "Step components by grid size, CPU"
-    resource: experiments/results/world_size_components_cpu.json
+    resource: https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/world_size_components_cpu.json
   - id: rounds
     title: "Rounds needed for parallel action resolution"
-    resource: experiments/results/action_round_depth.json
+    resource: https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/action_round_depth.json
 stale_after: "2027-06-16"
 ---
 
@@ -39,7 +39,7 @@ It then costs more than the full grid does today.
 
 ### Committed GPU measurements
 
-These numbers come from files in `experiments/results/`. Each run used 64 worlds, 400 steps, and four ticks for each step.
+These numbers come from files in the [results archive](https://github.com/SlyDucc/bruh/tree/aaebe895828195e8bbaa5b15289045745421bada/experiments/results) at commit `aaebe89`. Each run used 64 worlds, 400 steps, and four ticks for each step.
 
 | Measurement | 32 by 16 by 32 | 48 by 24 by 48 | Source |
 | :--- | ---: | ---: | :--- |
@@ -58,7 +58,7 @@ Movement is the only pass that ADR 0019 work covers today, so about 21% of a gen
 ### New CPU measurements
 
 The script [`world_size_components.py`](../../experiments/gates/world_size_components.py) times each part of a step as one compiled call.
-The [results](../../experiments/results/world_size_components_cpu.json) come from a 4-core CPU with no GPU.
+The [results](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/world_size_components_cpu.json) come from a 4-core CPU with no GPU.
 Use them for the scaling of each part, not for absolute speed.
 Each value is the median time in milliseconds for one call over all worlds.
 The code under test is `main` before [pull request 246](https://github.com/SlyDucc/bruh/pull/246).
@@ -92,7 +92,7 @@ In the timing of that pull request, one call for 4 worlds of 128 by 16 by 128 we
 That timing is a separate run on the same CPU with other action inputs, so its first number differs from the 14.0 ms in the table.
 After that change, the loop still runs one iteration for each body, which matters more on a GPU than on a CPU.
 
-One [movement call](../../experiments/results/world_size_move_cpu.json) over 4 worlds of 32 by 16 by 32 takes 4.7 seconds on this CPU.
+One [movement call](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/world_size_move_cpu.json) over 4 worlds of 32 by 16 by 32 takes 4.7 seconds on this CPU.
 Each other pass takes about 1 to 2 ms.
 The committed GPU time for 64 worlds is 0.31 ms, so this cost is a CPU compile artifact and not a property of the pass.
 It slows CPU tests of larger grids, and it needs its own issue.

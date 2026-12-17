@@ -10,7 +10,7 @@ generated:
 sources:
   - id: run
     title: "Seed 6001 settings and ranking"
-    resource: experiments/results/stage1-6001-continuation/run.json
+    resource: https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-6001-continuation/run.json
 stale_after: "2027-06-16"
 ---
 
@@ -21,13 +21,13 @@ None of the next 15 evaluations beat that score.
 The population ended with more hidden neurons, less food and shorter lives than it had at the start.
 
 The run stopped early after 4 hours, 33 minutes and 21 seconds of a ten-hour budget.
-The [history](../../experiments/results/stage1-6001-continuation/history.jsonl) covers generations 43 through 169.
+The [history](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-6001-continuation/history.jsonl) covers generations 43 through 169.
 The last evaluation at generation 165 scored 247.19.
 The run had no independent holdout, so the gain on new worlds remains unknown.
 
 ## Champion scores
 
-The [ranking](../../experiments/results/stage1-6001-continuation/run.json) includes the founder from the
+The [ranking](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-6001-continuation/run.json) includes the founder from the
 [six-hour experiment](2026-12-16-stage1-six-hours.md).
 Every fifth generation, the runner tested the agent with the highest training fitness.
 It ranked distinct genomes by mean food with learning on.
@@ -41,7 +41,7 @@ The control used the same genome with [learning off](../adr/0013-matter-evolutio
 
 Generation 90 collected 18.6 times as much food with learning on as with learning off.
 
-The [baselines](../../experiments/results/stage1-6001-continuation/baselines.json) matched the earlier run.
+The [baselines](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-6001-continuation/baselines.json) matched the earlier run.
 The random agent scored 12.50 and the reactive agent scored 122.50.
 Repeated selection on four worlds limits conclusions about other layouts.
 
@@ -71,6 +71,8 @@ It continued the training world sequence and kept the [survival costs](../adr/00
 The run record gives the revision and training options. The archive excludes genome files.
 
 Run this command from the repository root to check the scores, population means and survival counts.
+
+The command reads the archived results. Restore them first with `git archive aaebe89 experiments/results | tar -x`.
 
 ```bash
 .venv/bin/python - <<'PY'

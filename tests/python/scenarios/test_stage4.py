@@ -16,7 +16,7 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_cat
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 
-STAGE3_GENOME = Path(__file__).resolve().parents[3] / "experiments/results/stage3-run1/best_genome.npz"
+STAGE3_GENOME = Path(__file__).resolve().parents[3] / "tests/fixtures/runs/stage3-run1/best_genome.npz"
 GRID = Config(14, 8, 14)
 
 

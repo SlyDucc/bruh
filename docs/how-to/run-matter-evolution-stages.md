@@ -95,7 +95,7 @@ This is a warm start, not an exact resume of the previous run.
 [ADR 0017](../adr/0017-shared-stage-runner.md) reserves exact resume for a future change that restores the population and random state.
 
 ```bash
-JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage2.py --init-genome experiments/results/stage1-run1/best_genome.npz --out-dir runs/stage2-run2
+JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage2.py --init-genome runs/stage1-run1/best_genome.npz --out-dir runs/stage2-run2
 ```
 
 Comm accepts `--mode listener` or `--mode coev`.
@@ -217,19 +217,20 @@ The table gives the curriculum pass bars, not a claim that all stages pass or ha
 
 ## Replay the Stage 1 face flow evaluation
 
-The [training summary](../../experiments/results/stage1-face-51acaae/summary.json) records the configuration and the selected generation.
+The [training summary](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-face-51acaae/summary.json) records the configuration and the selected generation.
 The [replay script](../../experiments/stage1_face_holdout.py) loads the saved genome from generation 40.
 It uses the same 32 new layouts and random keys for all four conditions.
 Each score averages food across eight agents in one world.
+The script reads the archived run. Restore it first with `git archive aaebe89 experiments/results/stage1-face-51acaae | tar -x`.
 
 ```bash
 XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 timeout 30m .venv/bin/python experiments/stage1_face_holdout.py > replay.json
 ```
 
-Compare `by_seed` in the output with the [recorded scores](../../experiments/results/stage1-face-51acaae/holdout.json).
+Compare `by_seed` in the output with the [recorded scores](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-face-51acaae/holdout.json).
 The arrays follow the order in `seeds`.
 
-The [GPU replay](../../experiments/results/stage1-face-51acaae/replay.json) reproduced the learning advantage on all 32 layouts.
+The [GPU replay](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-face-51acaae/replay.json) reproduced the learning advantage on all 32 layouts.
 The two scripted controls matched exactly.
 Two runs of the replay script produced identical JSON.
 For the evolved genome, food scores differed by about 5 to 10 on layouts 20024, 20030, and 20031.
