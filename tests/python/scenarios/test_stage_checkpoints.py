@@ -77,6 +77,7 @@ def test_stage1_checkpoint_order() -> None:
     assert foraging_eval.judge_pass(1.0, 0.5, 2.0) is False
     assert foraging_eval.judge_pass(0.0, 0.0, 0.0) is False
     assert foraging_eval.judge_pass(0.0, -1.0, 0.0) is False
+    assert foraging_eval.judge_pass(10.0, None, 2.0) is None
 
 
 def test_stage2_checkpoint_order() -> None:

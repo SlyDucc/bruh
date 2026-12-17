@@ -170,6 +170,16 @@ def test_stage1_holdout_defaults_follow_the_selection_mode():
     module = _load_script("stage1")
     parse = module.parse_args
     assert parse([]).holdout_seeds == 0
+    assert parse([]).run_knockout is False
+    assert parse([]).holdout_every_eval is False
+    assert parse([]).eval_mode == "clone"
+    assert parse([]).eval_grid is None
+    assert parse(["--with-knockout", "--holdout-every-eval"]).run_knockout is True
+    assert parse(["--holdout-every-eval"]).holdout_every_eval is True
+    shared = parse(["--eval-mode", "shared", "--eval-grid", "64", "16", "64"])
+    assert shared.eval_mode == "shared" and shared.eval_grid == [64, 16, 64]
+    with pytest.raises(SystemExit):
+        parse(["--eval-grid", "31", "16", "32"])
     assert parse(["--selection", "memory"]).holdout_seeds == 8
     assert parse(["--smoke", "--selection", "memory"]).holdout_seeds == 1
     assert parse(["--holdout-seeds", "4"]).holdout_seeds == 4

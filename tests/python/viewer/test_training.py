@@ -195,9 +195,13 @@ def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
 def test_metrics_follow_a_growing_history(tmp_path, monkeypatch):
     history = tmp_path / "history.jsonl"
     assert metrics.read_rows(tmp_path) == {"rows": [], "start": 0, "next": 0}
-    history.write_text('{"gen": 0, "fitness_best": 1.5, "food_mean": NaN, "note": "x", "ok": true}\n3\n{"ge\n{"gen": 1')
+    history.write_text(
+        '{"gen": 0, "fitness_best": 1.5, "food_mean": NaN, "note": "x", "ok": true, "holdout_food_plastic": null}\n'
+        '3\n{"ge\n{"gen": 1'
+    )
     first = metrics.read_rows(tmp_path)
     assert first["rows"] == [{"gen": 0, "fitness_best": 1.5}] and first["start"] == 0
+    assert "holdout_food_plastic" not in first["rows"][0]
     assert metrics.read_rows(tmp_path, first["next"])["rows"] == []
     with history.open("a") as stream:
         stream.write(', "fitness_best": 2}\n')
@@ -213,8 +217,12 @@ def test_metrics_follow_a_growing_history(tmp_path, monkeypatch):
 def test_metrics_read_only_discovered_runs(tmp_path):
     run = tmp_path / "runs" / "one"
     run.mkdir(parents=True)
-    (run / "summary.json").write_text('{"stage1_pass": false}')
+    (run / "summary.json").write_text('{"stage1_pass": null, "controls_measured": ["plastic"]}')
     (run / "history.jsonl").write_text('{"gen": 0, "food_mean": 3.0}\n')
+    legacy = tmp_path / "runs" / "legacy"
+    legacy.mkdir(parents=True)
+    (legacy / "summary.json").write_text('{"stage1_pass": false}')
+    (legacy / "history.jsonl").write_text('{"gen": 0, "food_mean": 2.0}\n')
     other = tmp_path / "other"
     other.mkdir()
     (other / "history.jsonl").write_text('{"gen": 0}\n')
@@ -222,7 +230,9 @@ def test_metrics_read_only_discovered_runs(tmp_path):
     viewer.runs = runs.Runs(tmp_path / "runs", tmp_path / "missing")
     with pytest.raises(ValueError, match="No run"):
         viewer.control({"action": "metrics", "id": str(run)})
-    assert [row["id"] for row in viewer.control({"action": "runs"})["runs"]] == [str(run)]
+    discovered = {row["id"]: row for row in viewer.control({"action": "runs"})["runs"]}
+    assert set(discovered) == {str(run), str(legacy)}
+    assert discovered[str(run)]["stage"] == "stage1" and discovered[str(legacy)]["stage"] == "stage1"
     assert viewer.control({"action": "metrics", "id": str(run)})["rows"] == [{"gen": 0, "food_mean": 3.0}]
     for invalid in ({"id": str(other)}, {"id": None}, {"id": str(run), "offset": -1}, {"id": str(run), "offset": "0"}):
         with pytest.raises(ValueError):

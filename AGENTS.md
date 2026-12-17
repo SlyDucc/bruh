@@ -15,6 +15,12 @@ Read `README.md`. Use the ADR lookup to find the decisions for the files you pla
   widen the scope.
 - Comments tell why, not what. A comment that claims an invariant or a limit points to a test.
 
+## Training runs
+
+The user requested `dont run learning off` for training.
+Stage 1 skips `learning_off` comparisons during validation and holdout by default and reports `stage1_pass` as `null` until you pass `--with-knockout`.
+Stage 1 also runs holdout worlds once on the winning checkpoint after selection ends unless you pass `--holdout-every-eval`.
+
 ## Layout
 
 | Path | Contents |
