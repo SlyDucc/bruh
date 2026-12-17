@@ -141,11 +141,11 @@ with a FLAG line when growth exceeds 50%. Compile growth is a reported flag, not
 Projected generation minutes for `--target-gens` generations. Projection formula and assumptions:
 minutes = ms/step / 1000 * episode_steps * target_gens / 60, where ms/step is the full batched
 Gate-5 step time for `--worlds` worlds. This assumes one generation evaluates `--worlds` worlds
-for `--episode-steps` steps (Gate 5 default: 64 worlds = 256 agents / 16 per world x 4 seeds, 400
-steps) and counts evaluation rollout time only, excluding selection, mutation, compilation, and
-host overhead, on this device. The reference paths pass traced schedules, so they keep the runtime
-`cond` behavior both before and after the static-schedule change; the new paths pass Python-int
-schedules, which take the static path when the super-step size S is at most 2
+for `--episode-steps` steps (historical Gate 5 workload: 64 worlds = 256 agents / 16 per world x 4
+seeds, 400 steps) and counts evaluation rollout time only, excluding selection, mutation,
+compilation, and host overhead, on this device. The reference paths pass traced schedules, so they
+keep the runtime `cond` behavior both before and after the static-schedule change; the new paths
+pass Python-int schedules, which take the static path when the super-step size S is at most 2
 (`MAX_STATIC_SUPER_STEPS`) and the runtime-cond path for larger S. Before the static-schedule
 change, the new paths took the old path. On a tree without the change, new and reference therefore
 measure the same implementation. `--help` works without JAX (imports are lazy). `--smoke` shrinks

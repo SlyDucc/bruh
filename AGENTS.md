@@ -95,6 +95,11 @@ This section is advice, not a hard rule (ADR 0021).
   `gh` does not fill these in for you: copy the sections, fill each one, and pass the text with `--body-file`.
 - Put facts you checked in these sections: commands with their output, `file:line`, and links. Mark a guess as a guess.
 
+Report failed cost or speed checks in the pull request.
+Do not raise a limit, skip the check, or mark it `xfail` to make it pass
+([issue 278](https://github.com/SlyDucc/bruh/issues/278)).
+This keeps a regression visible until the owner reviews the measurements.
+
 ## Pull requests
 
 - Every change to `main`, code or documentation, goes through a pull request on GitHub and a merge on GitHub (ADR 0021 gives the reason).

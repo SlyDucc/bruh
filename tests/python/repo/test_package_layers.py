@@ -41,6 +41,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.placement": 1,
     f"{ROOT_PKG}.scenarios.run_manifest": 1,
     f"{ROOT_PKG}.scenarios.selection": 1,
+    f"{ROOT_PKG}.scenarios.stage1_defaults": 1,
     f"{ROOT_PKG}.scenarios.stage_common": 1,
     f"{ROOT_PKG}.scenarios.chunked_rollout": 1,
     f"{ROOT_PKG}.scenarios.tasks.ecosystem": 1,
