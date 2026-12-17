@@ -5,7 +5,7 @@ another pass. It never names a material. Every rule reads only the
 `state`, effective `density`, and `spread_chance` registers, plus
 the per-cell temperature for gas density.
 
-The grid is split into 8 corner registers per field, one
+Flat cell indices split into 8 corner registers, one
 `(BX, BY, BZ)` array per corner of the 2x2x2 blocks, by the shared
 helpers in `cells`. Corner `idx` packs the inner offsets as
 `idx = (dx << 2) | (dy << 1) | dz`. A seeded bit per block mirrors
@@ -46,8 +46,7 @@ def _mirror_corners(corners: tuple[jax.Array, ...], bit: jax.Array) -> tuple[jax
     and keeps its own value elsewhere. Applying it twice restores
     the corners.
     """
-    widened = bit[..., None] if corners[0].ndim > 3 else bit
-    return tuple(jnp.where(widened, corners[i ^ 5], corners[i]) for i in range(8))
+    return tuple(jnp.where(bit, corners[i ^ 5], corners[i]) for i in range(8))
 
 
 def _swap(do: jax.Array, a: int, b: int, moved: list[jax.Array], perm: list[jax.Array]) -> None:
@@ -144,18 +143,8 @@ def _sideways(
 def _permute_corners(
     mirrored: tuple[jax.Array, ...], mirror_bit: jax.Array, perm_idx: jax.Array, offset: tuple
 ) -> jax.Array:
-    """Permute already-mirrored corners by the permutation register.
-
-    Gathers, per position, the corner whose matter ended there,
-    un-mirrors back to world block coordinates, and joins. Corners
-    may carry a trailing channel axis, permuted together.
-    """
-    stacked = jnp.stack(mirrored, axis=-1)
-    if stacked.ndim == 4:
-        permuted = jnp.take_along_axis(stacked, perm_idx, axis=-1)
-    else:
-        idx = jnp.broadcast_to(perm_idx[:, :, :, None, :], stacked.shape)
-        permuted = jnp.take_along_axis(stacked, idx, axis=-1)
+    """Return the flat source index at each destination, back in grid order."""
+    permuted = jnp.take_along_axis(jnp.stack(mirrored, axis=-1), perm_idx, axis=-1)
     restored = _mirror_corners(tuple(permuted[..., i] for i in range(8)), mirror_bit)
     return from_corners(restored, offset)
 
@@ -188,34 +177,38 @@ def move_pass(
     together. `light`, `odor`, and `sound` stay.
 
     Swaps that would cross a toroidal wrap edge are gated off by
-    the `block_valid_axes` masks. Only `material`, `temp`, and one packed
-    `(charge, burn, age)` array take the corner pipeline. The `state`, effective density,
-    and spread registers are read off the mirrored material (and
-    temp) corners directly, and the payload permute reuses the
-    already-cornered temp corners.
+    the `block_valid_axes` masks. Mirror the flat indices once so
+    all fields can share one source map after the swaps.
     """
     offset = block_offset(phase)
     ok_x, ok_y, ok_z = block_valid_axes(cells.material.shape, offset)
     block_shape = tuple(int(size) // 2 for size in cells.material.shape)
     mirror_key, sideways_key = jax.random.split(key, 2)
     mirror_bit = jax.random.uniform(mirror_key, block_shape) < 0.5
-    mat = _mirror_corners(to_corners(cells.material, offset), mirror_bit)
-    temp_c = _mirror_corners(to_corners(cells.temp, offset), mirror_bit)
+    indices = jnp.arange(cells.material.size, dtype=jnp.int32).reshape(cells.material.shape)
+    mirrored = _mirror_corners(to_corners(indices, offset), mirror_bit)
+
+    def corners(field):
+        flat = field.ravel()
+        return tuple(flat[i] for i in mirrored)
+
+    mat = corners(cells.material)
+    temp_c = corners(cells.temp)
     draws = jax.random.uniform(sideways_key, (8, *block_shape))
     if blocked is not None:
-        blocked = _mirror_corners(to_corners(blocked, offset), mirror_bit)
+        blocked = corners(blocked)
     perm_idx = _movement_rules(mat, temp_c, chem, draws, (ok_x, ok_y, ok_z), powders_only, blocked)
-    material = _permute_corners(mat, mirror_bit, perm_idx, offset)
-    temp = _permute_corners(temp_c, mirror_bit, perm_idx, offset)
-    packed = jnp.stack([cells.charge.view(jnp.uint8), cells.burn, cells.age], axis=-1)
-    packed_c = _mirror_corners(to_corners(packed, offset), mirror_bit)
-    permuted = _permute_corners(packed_c, mirror_bit, perm_idx, offset)
+    sources = _permute_corners(mirrored, mirror_bit, perm_idx, offset)
+
+    def exchange(field):
+        return field.ravel()[sources]
+
     return cells.replace(
-        material=material,
-        temp=temp,
-        charge=permuted[..., 0].view(jnp.int8),
-        burn=permuted[..., 1],
-        age=permuted[..., 2],
+        material=exchange(cells.material),
+        temp=exchange(cells.temp),
+        charge=exchange(cells.charge),
+        burn=exchange(cells.burn),
+        age=exchange(cells.age),
     )
 
 

@@ -5,10 +5,9 @@ another pass. It never names a material. Every rule reads only the
 reaction arrays of the chemistry: `prod_a`, `prod_b`, `chance`,
 `temp_lo`, `temp_hi`, `charged_req`, `burning_req`, and `one_way`.
 
-Each grid field is split into its 8 corner arrays by
-`to_corners`. Temperature and charge are read only. They stay at
-their positions, so this pass returns only new `material`, `age`,
-and `burn` fields, joined back by `from_corners`.
+Pair flat cell indices once so material, temperature, charge and
+burn use the same pairing. Only material needs to be joined back
+into grid order. Age and burn reset in place where material changed.
 
 Pairing: each cell pairs with one partner along a single axis per
 tick. The axis is `phase % 3` (0 is x, 1 is y, and 2 is z), so all
@@ -30,8 +29,8 @@ hold for both cells in the same way, with burning meaning burn > 0.
 An empty slot has chance 0 and never matches. A product of -1 means
 that the cell keeps its own material.
 
-Direction A is the only direction tried, with exactly one draw per
-pair. The compiler fills the mirrored slot of a two-way reaction in
+Direction A is the only direction tried, with one draw per slot
+per pair. The compiler fills the mirrored slot of a two-way reaction in
 `tables[b, a]` with swapped products, so a reversed pair fires
 through direction A with the swapped products at the same chance.
 A one-way reaction has no mirrored slot, so it never fires in
@@ -155,7 +154,7 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
     """Return new cells with contact reactions applied inside each block.
 
     Pairs run along axis `phase % 3`. Direction A is tried in slot
-    order, with one draw per pair. Both cells must satisfy all
+    order, with one draw per slot per pair. Both cells must satisfy all
     limits of a slot, and the pair must not cross a toroidal wrap
     edge. A cell whose material changes gets age 0 and burn 0.
     Every other field stays at its position.
@@ -168,11 +167,17 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
     """
     axis = jnp.asarray(phase, jnp.int32) % 3
     offset = block_offset(phase)
-    mat_1, mat_2 = _select_pairs(to_corners(cells.material, offset), axis)
-    temp_1, temp_2 = _select_pairs(to_corners(cells.temp, offset), axis)
-    charge_1, charge_2 = _select_pairs(to_corners(cells.charge, offset), axis)
-    burn_1, burn_2 = _select_pairs(to_corners(cells.burn, offset), axis)
-    age_1, age_2 = _select_pairs(to_corners(cells.age, offset), axis)
+    indices = jnp.arange(cells.material.size, dtype=jnp.int32).reshape(cells.material.shape)
+    first, second = _select_pairs(to_corners(indices, offset), axis)
+
+    def pairs(field):
+        flat = field.ravel()
+        return flat[first], flat[second]
+
+    mat_1, mat_2 = pairs(cells.material)
+    temp_1, temp_2 = pairs(cells.temp)
+    charge_1, charge_2 = pairs(cells.charge)
+    burn_1, burn_2 = pairs(cells.burn)
     mat_1 = mat_1.astype(jnp.int32)
     mat_2 = mat_2.astype(jnp.int32)
     tables_a = _tables(chem, mat_1, mat_2)
@@ -186,12 +191,10 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
     eligible_a = _eligible(tables_a, *limits) & pair_valid
     fired = jnp.zeros(pair_shape, dtype=bool)
     new_1, new_2, fired = _fire_first(tables_a[0], tables_a[1], tables_a[2], eligible_a, draws_a, fired, mat_1, mat_2)
-    new_age_1 = jnp.where(new_1 != mat_1, 0, age_1)
-    new_age_2 = jnp.where(new_2 != mat_2, 0, age_2)
-    new_burn_1 = jnp.where(new_1 != mat_1, 0, burn_1)
-    new_burn_2 = jnp.where(new_2 != mat_2, 0, burn_2)
+    material = from_corners(_merge_pairs(new_1, new_2, axis), offset).astype(cells.material.dtype)
+    changed = material != cells.material
     return cells.replace(
-        material=from_corners(_merge_pairs(new_1, new_2, axis), offset).astype(cells.material.dtype),
-        age=from_corners(_merge_pairs(new_age_1, new_age_2, axis), offset),
-        burn=from_corners(_merge_pairs(new_burn_1, new_burn_2, axis), offset),
+        material=material,
+        age=jnp.where(changed, 0, cells.age),
+        burn=jnp.where(changed, 0, cells.burn),
     )
