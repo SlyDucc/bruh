@@ -91,6 +91,19 @@ def test_chunks_reuse_one_compiled_rollout(chem, brain):
     rollout.food_alive(brain, states, genomes)
     rollout.food_alive(brain, states, genomes)
     assert len(rollout._compiled) == 1
+    assert all(kept is brain for kept, _executable in rollout._compiled.values())
+
+
+def test_zero_steps_give_zero_sums_without_a_rollout(chem, brain):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
+    rollout = ChunkedRollout(chem, cfg, 0)
+    states, genomes = _batch(chem, brain, cfg, [[100.0, 100.0], [100.0, 100.0]])
+    food, alive = rollout.food_alive(brain, states, genomes)
+    np.testing.assert_array_equal(food, np.zeros((2, AGENTS)))
+    np.testing.assert_array_equal(alive, np.zeros((2, AGENTS)))
+    assert rollout._compiled == {}
+    with pytest.raises(ValueError, match="chunk_steps"):
+        ChunkedRollout(chem, cfg, 10, chunk_steps=0)
 
 
 @pytest.mark.parametrize(("steps", "expected"), [(4000, 200), (4096, 128), (4100, 200), (100, 100), (36, 36), (5, 5)])

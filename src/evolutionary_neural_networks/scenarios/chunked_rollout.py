@@ -41,6 +41,8 @@ class ChunkedRollout:
     def __init__(self, chem, cfg: WorldConfig, steps: int, chunk_steps: int | None = None):
         self._chem, self._cfg, self._steps = chem, cfg, int(steps)
         self._chunk = chunk_length(self._steps) if chunk_steps is None else int(chunk_steps)
+        if self._steps > 0 and self._chunk <= 0:
+            raise ValueError(f"chunk_steps must be positive, got {chunk_steps}")
         self._compiled: dict = {}
         self.compile_s = 0.0
         self.steps_run = 0
@@ -55,6 +57,9 @@ class ChunkedRollout:
     def food_alive(self, brain, states, genomes) -> tuple[np.ndarray, np.ndarray]:
         """Return per-world food sums and alive-step counts, each of shape `(worlds, agents)`."""
         worlds = int(jax.tree.leaves(states)[0].shape[0])
+        if self._steps <= 0:
+            empty = np.zeros(states.bodies.alive.shape, np.float32)
+            return empty, empty.copy()
         foods, alives = [], []
         done = 0
         while done < self._steps:
@@ -76,7 +81,11 @@ class ChunkedRollout:
         return np.asarray(food, dtype=np.float32), np.asarray(alive, dtype=np.float32)
 
     def _executable(self, brain, length: int, start_step: int, states, genomes):
-        """Return the compiled chunk for this brain, length, schedule residue and input shapes."""
+        """Return the compiled chunk for this brain, length, schedule residue and input shapes.
+
+        The cache keeps each brain beside its executable, so the brain stays alive and its `id` cannot pass to
+        another brain that would then run this brain's compiled rollout.
+        """
         residue = (start_step * self._cfg.physics_ticks) % rate_cycle_period(DEFAULT_PASS_RATES)
         shapes = tuple((leaf.shape, str(leaf.dtype)) for leaf in jax.tree.leaves((states, genomes)))
         key = (id(brain), length, residue, shapes)
@@ -94,6 +103,6 @@ class ChunkedRollout:
 
             started = time.perf_counter()
             start_tick = jnp.zeros((), jnp.int32)
-            self._compiled[key] = jax.jit(chunk).lower(states, genomes, start_tick).compile()
+            self._compiled[key] = (brain, jax.jit(chunk).lower(states, genomes, start_tick).compile())
             self.compile_s += time.perf_counter() - started
-        return self._compiled[key]
+        return self._compiled[key][1]
