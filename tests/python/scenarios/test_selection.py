@@ -213,7 +213,7 @@ def _run_loop(selection: str, scores_by_gen):
         started=time.perf_counter(),
         train_step=train_step,
         evaluate_best=lambda gen, best, _g: CheckpointOutcome(
-            {"eval_tag": float(best["tag"]), "eval_gen": gen}, (0,), None, {}
+            {"eval_tag": float(best["tag"]), "eval_gen": gen}, (0,), None, {}, timings={"eval_run_gen": gen}
         ),
         format_row=lambda row: "",
         h_max=1,
@@ -262,3 +262,9 @@ def test_unchanged_candidate_keeps_its_evaluation_only_in_the_memory_mode():
     steady = [[0.9, 0.1, 0.8, 0.2]] * 3  # slot 0 leads every generation in both modes
     assert [row["eval_gen"] for row in _run_loop("memory", steady)[0]] == [0, 0, 0]
     assert [row["eval_gen"] for row in _run_loop("generation", steady)[0]] == [0, 1, 2]
+
+
+def test_run_times_of_an_evaluation_appear_only_in_the_row_that_ran_it():
+    """A reused evaluation keeps its scores in the row but does not repeat the run times of an earlier generation."""
+    rows, _seen = _run_loop("memory", SCORES)
+    assert [row.get("eval_run_gen") for row in rows] == [0, None, 2]

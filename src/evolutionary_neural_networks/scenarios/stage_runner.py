@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -41,12 +41,15 @@ class CheckpointOutcome:
     saved best checkpoint (strictly greater wins), `payload` is kept as
     the best/last eval state for the script's summary, and
     `checkpoint_meta` is stored beside `best_genome.npz` on a new best.
+    `timings` merge into the row only on the generation that ran this
+    evaluation, so a reused outcome does not repeat its run times.
     """
 
     row_updates: dict
     key: tuple
     payload: object
     checkpoint_meta: dict
+    timings: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -198,9 +201,11 @@ class _CandidateEvaluation:
         self._evaluate_best = evaluate_best
         self._identity = None
         self._outcome = None
+        self.fresh = False
 
     def __call__(self, gen: int, best_single, genomes, identity) -> CheckpointOutcome:
-        if identity is None or identity != self._identity:
+        self.fresh = identity is None or identity != self._identity
+        if self.fresh:
             self._outcome = self._evaluate_best(gen, best_single, genomes)
         self._identity = identity
         return self._outcome
@@ -269,6 +274,8 @@ def run_stage_loop(
             outcome = evaluate_candidate(gen, best_single, genomes, identity)
             row.update(candidate_row)
             row.update(outcome.row_updates)
+            if evaluate_candidate.fresh:
+                row.update(outcome.timings)
             row["dead_outputs"] = dead_outputs(best_single, n_out)
             checkpoints.offer(gen, best_single, outcome)
         print(format_row(row), flush=True)
