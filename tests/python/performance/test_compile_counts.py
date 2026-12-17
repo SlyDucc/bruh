@@ -19,7 +19,10 @@ pytestmark = pytest.mark.xdist_group("world")
 
 def test_gate_matches_stage1():
     experiments = HERE.parents[2] / "experiments"
-    stage = runpy.run_path(str(experiments / "evolve/stage1.py"))["parse_args"]([])
+    parse_stage = runpy.run_path(str(experiments / "evolve/stage1.py"))["parse_args"]
+    stage = parse_stage([])
+    assert stage.physics_ticks == 1
+    assert parse_stage(["--physics-ticks", "4"]).physics_ticks == 4
     gate = runpy.run_path(str(experiments / "gates/gate5_speed.py"))["parse_args"]([])
     for name in ("pop", "agents_per_world", "elites", "seeds", "steps", "physics_ticks", "grid"):
         assert getattr(stage, name) == getattr(gate, name), name

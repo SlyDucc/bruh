@@ -192,9 +192,9 @@ The [component script](../../experiments/gates/flow_components.py) prints CSV ou
 ```bash
 export JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false
 .venv/bin/python experiments/gates/gate5_speed.py --gens 5 --pop 256 --agents-per-world 16 --elites 32 --steps 400 \
-  --out block.json
+  --physics-ticks 4 --out block.json
 .venv/bin/python experiments/gates/gate5_speed.py --gens 5 --pop 256 --agents-per-world 16 --elites 32 --steps 400 \
-  --fluid-flow --out face.json
+  --physics-ticks 4 --fluid-flow --out face.json
 .venv/bin/python experiments/gates/flow_components.py > components.csv
 ```
 
