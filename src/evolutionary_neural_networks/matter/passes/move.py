@@ -15,13 +15,10 @@ after the rules; reversing both axes sends corner `idx` to
 swaps, diagonal slides, then sideways swaps. A moved mask gives
 each cell at most one swap per tick.
 
-Only the kinematic registers `material`, `state`, effective
-density, and spread chance take part in the rule swaps, together
-with the moved mask and a permutation register that records where
-each cell started. The payload fields `temp`, `charge`, `burn`,
-and `age` are permuted once at the end by that register, so their
-values travel with their matter. `light`, `odor`, and `sound` are
-fields of space and stay at their positions.
+Each swap records the original corner of both cells. Only the
+lower corner density and state affect later support checks.
+All fields of matter follow the final permutation.
+`light`, `odor`, and `sound` stay at their positions.
 
 Gas density depends on temperature: a gas cell uses the effective
 density `density * 293.15 / (temp + 273.15)` with temp clamped to
@@ -53,37 +50,17 @@ def _mirror_corners(corners: tuple[jax.Array, ...], bit: jax.Array) -> tuple[jax
     return tuple(jnp.where(widened, corners[i ^ 5], corners[i]) for i in range(8))
 
 
-def _swap(
-    do: jax.Array,
-    a: int,
-    b: int,
-    mat: list[jax.Array],
-    state: list[jax.Array],
-    eff: list[jax.Array],
-    spread: list[jax.Array],
-    moved: list[jax.Array],
-    perm: list[jax.Array],
-) -> None:
-    """Exchange corners `a` and `b` of every register list where `do` holds.
-
-    The moved mask is set at both corners where the swap happens.
-    The payload fields never take part; they follow the
-    permutation register at the end of the pass.
-    """
-    mat[a], mat[b] = jnp.where(do, mat[b], mat[a]), jnp.where(do, mat[a], mat[b])
-    state[a], state[b] = jnp.where(do, state[b], state[a]), jnp.where(do, state[a], state[b])
-    eff[a], eff[b] = jnp.where(do, eff[b], eff[a]), jnp.where(do, eff[a], eff[b])
-    spread[a], spread[b] = jnp.where(do, spread[b], spread[a]), jnp.where(do, spread[a], spread[b])
-    perm[a], perm[b] = jnp.where(do, perm[b], perm[a]), jnp.where(do, perm[a], perm[b])
-    moved[a] = jnp.where(do, True, moved[a])
-    moved[b] = jnp.where(do, True, moved[b])
+def _swap(do: jax.Array, a: int, b: int, moved: list[jax.Array], perm: list[jax.Array]) -> None:
+    """Both corners still hold their original matter when eligible (test_cells_move_fields.py)."""
+    perm[a] = jnp.where(do, jnp.uint8(b), perm[a])
+    perm[b] = jnp.where(do, jnp.uint8(a), perm[b])
+    moved[a] = moved[a] | do
+    moved[b] = moved[b] | do
 
 
 def _vertical(
-    mat: list[jax.Array],
     state: list[jax.Array],
     eff: list[jax.Array],
-    spread: list[jax.Array],
     moved: list[jax.Array],
     perm: list[jax.Array],
     ok_y: jax.Array,
@@ -100,14 +77,12 @@ def _vertical(
         if powders_only:
             do = do & ((state[upper] == POWDER) | (state[lower] == POWDER))
         do = do & ~moved[upper] & ~moved[lower] & ok_y
-        _swap(do, upper, lower, mat, state, eff, spread, moved, perm)
+        _swap(do, upper, lower, moved, perm)
 
 
 def _diagonal(
-    mat: list[jax.Array],
     state: list[jax.Array],
     eff: list[jax.Array],
-    spread: list[jax.Array],
     moved: list[jax.Array],
     perm: list[jax.Array],
     ok_x: jax.Array,
@@ -129,11 +104,14 @@ def _diagonal(
         for target, gate in zip(targets, gates, strict=True):
             do = is_source & supported & (state[upper] != SOLID) & ((state[target] == GAS) | (state[target] == LIQUID))
             do = do & (eff[target] < eff[upper]) & ~moved[upper] & ~moved[target] & gate
-            _swap(do, upper, target, mat, state, eff, spread, moved, perm)
+            _swap(do, upper, target, moved, perm)
+            # A later source can stand above this target even though the target cannot move again.
+            eff[target] = jnp.where(do, eff[upper], eff[target])
+            state[target] = jnp.where(do, state[upper], state[target])
 
 
 def _sideways(
-    mat: list[jax.Array],
+    mat: tuple[jax.Array, ...],
     state: list[jax.Array],
     eff: list[jax.Array],
     spread: list[jax.Array],
@@ -160,7 +138,7 @@ def _sideways(
         ) & (draws[b] < spread[b])
         gate = ok_x if (a ^ b) == 4 else ok_z
         do = (a_ok | b_ok) & (state[a] != SOLID) & (state[b] != SOLID) & ~moved[a] & ~moved[b] & gate
-        _swap(do, a, b, mat, state, eff, spread, moved, perm)
+        _swap(do, a, b, moved, perm)
 
 
 def _permute_corners(
@@ -191,11 +169,11 @@ def _movement_rules(mat, temp_c, chem, draws, gates, powders_only=False, blocked
     spread = [chem.spread_chance[c] for c in mat]
     moved = list(blocked) if blocked is not None else [jnp.zeros(block_shape, dtype=bool) for _ in range(8)]
     perm = [jnp.full(block_shape, i, dtype=jnp.uint8) for i in range(8)]
-    _vertical(mat, state, eff, spread, moved, perm, ok_y, powders_only)
-    _diagonal(mat, state, eff, spread, moved, perm, ok_x, ok_y, ok_z, powders_only)
+    _vertical(state, eff, moved, perm, ok_y, powders_only)
+    _diagonal(state, eff, moved, perm, ok_x, ok_y, ok_z, powders_only)
     if not powders_only:
         _sideways(mat, state, eff, spread, moved, perm, draws, ok_x, ok_z)
-    return mat, jnp.stack(perm, axis=-1)
+    return jnp.stack(perm, axis=-1)
 
 
 def move_pass(
@@ -221,13 +199,13 @@ def move_pass(
     block_shape = tuple(int(size) // 2 for size in cells.material.shape)
     mirror_key, sideways_key = jax.random.split(key, 2)
     mirror_bit = jax.random.uniform(mirror_key, block_shape) < 0.5
-    mat = list(_mirror_corners(to_corners(cells.material, offset), mirror_bit))
+    mat = _mirror_corners(to_corners(cells.material, offset), mirror_bit)
     temp_c = _mirror_corners(to_corners(cells.temp, offset), mirror_bit)
     draws = jax.random.uniform(sideways_key, (8, *block_shape))
     if blocked is not None:
         blocked = _mirror_corners(to_corners(blocked, offset), mirror_bit)
-    mat, perm_idx = _movement_rules(mat, temp_c, chem, draws, (ok_x, ok_y, ok_z), powders_only, blocked)
-    material = from_corners(_mirror_corners(tuple(mat), mirror_bit), offset)
+    perm_idx = _movement_rules(mat, temp_c, chem, draws, (ok_x, ok_y, ok_z), powders_only, blocked)
+    material = _permute_corners(mat, mirror_bit, perm_idx, offset)
     temp = _permute_corners(temp_c, mirror_bit, perm_idx, offset)
     packed = jnp.stack([cells.charge.view(jnp.uint8), cells.burn, cells.age], axis=-1)
     packed_c = _mirror_corners(to_corners(packed, offset), mirror_bit)
@@ -295,9 +273,9 @@ def _move_selected(cells, chem, keys, phase, active, capacity):
     mirror, draws = _selected_draws(keys, active.shape[1:], safe)
     flip = jnp.where(mirror, 5, 0)
     mirrored = jnp.take_along_axis(indices, jnp.arange(8)[:, None] ^ flip, axis=0)
-    mat = list(cells.material.ravel()[mirrored])
+    mat = tuple(cells.material.ravel()[mirrored])
     temp = cells.temp.ravel()[mirrored]
-    _, permutation = _movement_rules(mat, temp, chem, draws, gates)
+    permutation = _movement_rules(mat, temp, chem, draws, gates)
     sources = jnp.take_along_axis(mirrored, permutation.T, axis=0)
     targets = jnp.where(ids < active.size, mirrored, cells.material.size)
 

@@ -130,7 +130,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.pop, args.agents_per_world, args.elites = 8, 4, 2
         args.seeds, args.eval_seeds, args.eval_every = 1, 1, 1
         args.steps, args.gens, args.grid = 20, 2, [8, 8, 8]
-        args.physics_ticks = 1  # ticks unroll into the graph; 4 cannot meet the 60 s CPU bar
+        args.physics_ticks = 1
     if args.holdout_seeds is None:
         memory_default = 1 if args.smoke else MEMORY_HOLDOUT_SEEDS
         args.holdout_seeds = memory_default if args.selection == "memory" else 0

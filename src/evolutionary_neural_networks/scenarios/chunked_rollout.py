@@ -143,7 +143,10 @@ class ChunkedRollout:
         The cache keeps each brain beside its executable, so the brain stays alive and its `id` cannot pass to
         another brain that would then run this brain's compiled rollout.
         """
-        residue = (start_step * self._cfg.physics_ticks) % rate_cycle_period(DEFAULT_PASS_RATES)
+        # CPU branches are cheap. Trace one tick instead of unrolling the whole rate period.
+        residue = None
+        if self._cfg.use_pass_rates and jax.default_backend() != "cpu":
+            residue = (start_step * self._cfg.physics_ticks) % rate_cycle_period(DEFAULT_PASS_RATES)
         shapes = tuple((leaf.shape, str(leaf.dtype)) for leaf in jax.tree.leaves((states, genomes)))
         key = (id(brain), length, residue, shapes)
         if key not in self._compiled:
