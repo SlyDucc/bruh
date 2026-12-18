@@ -5,6 +5,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
+from evolutionary_neural_networks.brains.growing.attention import update_salience_attention
 from evolutionary_neural_networks.brains.plasticity import M_SCALE, REPRODUCE_SIGNAL, W_MAX, _eligibility
 
 
@@ -79,6 +80,8 @@ def _update_retina(brain, genome: dict, carry: dict, obs, started, m) -> dict:
     """Retinal encoding of the observation: plastic filter update first, then the flattened input vector."""
     if not brain.retina:
         return {"x": jnp.concatenate([obs.spatial.reshape(-1), obs.scalar]), "ret_w": None, "ret_e": None}
+    if brain.salience:
+        return update_salience_attention(brain, genome, carry, obs, started, m)
     # Update the shared retinal weights from M(t) and the previous trace before viewing obs(t).
     ret_w_prev = jnp.where(started, carry["ret_w"], jnp.clip(genome["ret_w0"], -W_MAX, W_MAX))
     ret_eta = jnp.exp(genome["ret_log_eta"])
@@ -248,6 +251,9 @@ def _carry_extras(brain, new_carry: dict, syn: dict, horm: dict, retina: dict, p
     if brain.retina:
         new_carry["ret_w"] = retina["ret_w"]
         new_carry["ret_e"] = retina["ret_e"]
+    if brain.sal_k_far > 0:
+        new_carry["sal_q_far"] = retina["sal_q_far"]
+        new_carry["sal_eq_far"] = retina["sal_eq_far"]
     if brain.predictive:
         new_carry["pc_P"] = pc["pc_P"]
         new_carry["pc_Q"] = pc["pc_Q"]
