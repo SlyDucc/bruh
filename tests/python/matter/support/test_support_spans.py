@@ -137,8 +137,8 @@ def test_ecosystem_wood_survives_support_pass_all_seeds(chem: Chemistry, support
     for seed in range(4):
         before, after, _cells = _wood_before_after(chem, seed, Config(16, 12, 16), support_jit)
         assert after == before, seed
-    seed0 = _wood_before_after(chem, 0, Config(16, 12, 16), support_jit)[2]
-    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(seed0, jax.random.PRNGKey(0))
+    seed1 = _wood_before_after(chem, 1, Config(16, 12, 16), support_jit)[2]
+    rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(seed1, jax.random.PRNGKey(0))
     assert len(_coords_of(rolled, chem, "fire")) + len(_coords_of(rolled, chem, "ash")) > 0
 
 

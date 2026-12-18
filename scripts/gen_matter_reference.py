@@ -120,6 +120,11 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
         "material name, any, or none (-1)",
         "Neighbor material the emit rule needs. Empty need means any neighbor.",
     ),
+    (
+        "emit_need_below",
+        "material name or none (-1)",
+        "Material needed under the source cell (-y).",
+    ),
     ("emit_temp_lo", "degrees Celsius or -inf", "Emit rule needs cell temperature at this bound or higher."),
     ("emit_temp_hi", "degrees Celsius or inf", "Emit rule needs cell temperature at this bound or lower."),
     ("tick_s", "seconds per tick", "Compile tick length for rate to chance conversion."),
@@ -220,7 +225,9 @@ def _emits_lines(emits: list[tuple[str, ...]]) -> list[str]:
     """Return the emit rules section lines."""
     lines: list[str] = ["", "## Emit rules", "", "Each row lists one emit slot with a product material.", ""]
     lines.extend(
-        _tables._table(("material", "slot", "product", "direction", "chance", "need", "temp_lo", "temp_hi"), emits)
+        _tables._table(
+            ("material", "slot", "product", "direction", "chance", "need", "need_below", "temp_lo", "temp_hi"), emits
+        )
     )
     return lines
 

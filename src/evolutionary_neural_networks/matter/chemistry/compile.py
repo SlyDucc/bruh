@@ -136,6 +136,7 @@ def _fill_emits(catalog: Catalog, index: dict[str, int], tick_s: float) -> tuple
     direction = [[ANY] * E_MAX for _ in range(n)]
     chance = [[0.0] * E_MAX for _ in range(n)]
     need = [[-1] * E_MAX for _ in range(n)]
+    need_below = [[-1] * E_MAX for _ in range(n)]
     temp_lo = [[-_INF] * E_MAX for _ in range(n)]
     temp_hi = [[_INF] * E_MAX for _ in range(n)]
     for material_id, material in enumerate(catalog.materials):
@@ -144,6 +145,7 @@ def _fill_emits(catalog: Catalog, index: dict[str, int], tick_s: float) -> tuple
             direction[material_id][slot] = rule.direction
             chance[material_id][slot] = rate_to_chance(rule.rate_per_s, tick_s)
             need[material_id][slot] = -1 if rule.need is None else index[rule.need]
+            need_below[material_id][slot] = -1 if rule.need_below is None else index[rule.need_below]
             temp_lo[material_id][slot] = -_INF if rule.temp_min is None else rule.temp_min
             temp_hi[material_id][slot] = _INF if rule.temp_max is None else rule.temp_max
     return (
@@ -151,6 +153,7 @@ def _fill_emits(catalog: Catalog, index: dict[str, int], tick_s: float) -> tuple
         jnp.asarray(direction, dtype=jnp.int32),
         jnp.asarray(chance, dtype=jnp.float32),
         jnp.asarray(need, dtype=jnp.int32),
+        jnp.asarray(need_below, dtype=jnp.int32),
         jnp.asarray(temp_lo, dtype=jnp.float32),
         jnp.asarray(temp_hi, dtype=jnp.float32),
     )
@@ -244,8 +247,9 @@ def _compile_catalog(
         emit_dir=emits[1],
         emit_chance=emits[2],
         emit_need=emits[3],
-        emit_temp_lo=emits[4],
-        emit_temp_hi=emits[5],
+        emit_need_below=emits[4],
+        emit_temp_lo=emits[5],
+        emit_temp_hi=emits[6],
         tick_s=_scalar(tick_s),
         cell_size_m=_scalar(cell_size_m),
         heat_speedup=_scalar(heat_speedup),

@@ -100,6 +100,45 @@ def _pond_center(rng: np.random.Generator, radius: int, size: int) -> int:
     return int(rng.integers(lo, hi))
 
 
+def _smooth_heights(rng: np.random.Generator, size_x: int, size_z: int, lo: int, hi: int) -> np.ndarray:
+    """Return a smooth `(X, Z)` integer heightfield in `[lo, hi]` from a 3x3 coarse grid."""
+    knots = rng.uniform(lo, hi + 1, size=(3, 3))
+    xs, zs = np.linspace(0, 2, size_x), np.linspace(0, 2, size_z)
+    x0, z0 = np.minimum(np.floor(xs).astype(int), 1), np.minimum(np.floor(zs).astype(int), 1)
+    fx, fz = (xs - x0)[:, None], (zs - z0)[None, :]
+    row0 = knots[x0][:, z0] * (1 - fx) + knots[x0 + 1][:, z0] * fx
+    row1 = knots[x0][:, z0 + 1] * (1 - fx) + knots[x0 + 1][:, z0 + 1] * fx
+    return np.clip(np.floor(row0 * (1 - fz) + row1 * fz), lo, hi).astype(np.int64)
+
+
+def _min_neighbor8(arr: np.ndarray, **pad_kwargs) -> np.ndarray:
+    """Return the 3x3 neighborhood minimum of `arr` with `np.pad` boundary options."""
+    p = np.pad(arr, 1, **pad_kwargs)
+    h, w = arr.shape
+    return np.minimum.reduce([p[1 + dx : 1 + dx + h, 1 + dz : 1 + dz + w] for dx in (-1, 0, 1) for dz in (-1, 0, 1)])
+
+
+def _clamp_slopes(top: np.ndarray, lo: int, hi: int) -> None:
+    """Clamp interior column heights in place so every 8-neighbor differs by at most 1."""
+    inner = np.maximum(top[1:-1, 1:-1], lo)
+    for _ in range(max(1, hi - lo + 1)):
+        nxt = np.minimum(inner, _min_neighbor8(inner, mode="edge") + 1)
+        if np.array_equal(nxt, inner):
+            break
+        inner = nxt
+    top[1:-1, 1:-1] = inner
+
+
+def _shore_distances(pond_mask: np.ndarray) -> np.ndarray:
+    """Return Chebyshev distance inside `pond_mask` to the nearest non-pond column."""
+    dist = np.where(pond_mask, 99, 0).astype(np.int64)
+    while True:
+        nxt = np.where(pond_mask, np.minimum(dist, _min_neighbor8(dist, constant_values=0) + 1), 0)
+        if np.array_equal(nxt, dist):
+            return dist
+        dist = nxt
+
+
 def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     """Build one seeded ecosystem world on `grid` from `chem`.
 
@@ -116,6 +155,8 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     }
     base = initial_cells(grid, chem)
     material = np.asarray(base.material, dtype=np.uint8).copy()
+    top_hi = max(1, grid.size_y - 4)
+    top_lo = min(3, top_hi)
     t = _Terrain(
         size_x=grid.size_x,
         size_y=grid.size_y,
@@ -123,18 +164,11 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
         ids=ids,
         material=material,
         burn=np.zeros(material.shape, dtype=np.uint8),
-        top=np.zeros((grid.size_x, grid.size_z), dtype=np.int64),
+        top=_smooth_heights(rng, grid.size_x, grid.size_z, top_lo, top_hi),
         pond_mask=np.zeros((grid.size_x, grid.size_z), dtype=bool),
         pond_top=np.zeros((grid.size_x, grid.size_z), dtype=np.int64),
     )
-    top_hi = max(1, grid.size_y - 4)
-    top_lo = min(3, top_hi)
-    coarse = rng.integers(top_lo, top_hi + 1, size=(3, 3))
-    for x in range(1, grid.size_x - 1):
-        for z in range(1, grid.size_z - 1):
-            t.top[x, z] = coarse[min(2, x * 3 // grid.size_x), min(2, z * 3 // grid.size_z)]
-            t.material[x, 1 : int(t.top[x, z]) + 1, z] = ids["soil"]
-    _carve_pond(t, rng)
+    _carve_pond(t, rng, top_lo, top_hi)
     outcrop_spots = _place_clay_rock(t, rng)
     _place_sand_dune(t, rng, outcrop_spots)
     wood_set = _place_wood_cluster(t, rng)
@@ -144,8 +178,8 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     return base.replace(material=jnp.asarray(t.material, jnp.uint8), temp=temp, burn=jnp.asarray(t.burn, jnp.uint8))
 
 
-def _carve_pond(t: _Terrain, rng: np.random.Generator) -> None:
-    """Carve the pond; center and radii stay two cells from the interior edge."""
+def _carve_pond(t: _Terrain, rng: np.random.Generator, top_lo: int, top_hi: int) -> None:
+    """Fill slope-clamped soil, then carve a level-surface bowl pond."""
     radius_x = int(rng.integers(max(1, t.size_x // 6), max(2, t.size_x // 4) + 1))
     radius_z = int(rng.integers(max(1, t.size_z // 6), max(2, t.size_z // 4) + 1))
     radius_x = max(1, min(radius_x, max(1, (t.size_x - 5) // 2)))
@@ -153,19 +187,23 @@ def _carve_pond(t: _Terrain, rng: np.random.Generator) -> None:
     center_x = _pond_center(rng, radius_x, t.size_x)
     center_z = _pond_center(rng, radius_z, t.size_z)
     pond_depth = int(rng.integers(2, 4))
-    for x in range(1, t.size_x - 1):
-        for z in range(1, t.size_z - 1):
-            if ((x - center_x) / radius_x) ** 2 + ((z - center_z) / radius_z) ** 2 <= 1.0:
-                t.pond_mask[x, z] = True
+    for x, z in t.land_columns():
+        if ((x - center_x) / radius_x) ** 2 + ((z - center_z) / radius_z) ** 2 <= 1.0:
+            t.pond_mask[x, z] = True
+    water_top = top_lo
+    for x, z in t.land_columns():
+        if t.pond_mask[x, z] or t.pond_distance(x, z) == 1:
+            t.top[x, z] = water_top
+    _clamp_slopes(t.top, water_top, top_hi)
+    for x, z in t.land_columns():
+        t.material[x, 1 : int(t.top[x, z]) + 1, z] = t.ids["soil"]
+    shore_dist = _shore_distances(t.pond_mask)
     for x, z in t.land_columns():
         if not t.pond_mask[x, z]:
             continue
-        water_top = int(t.top[x, z]) - 1
-        if water_top < 1:
-            t.pond_mask[x, z] = False
-            continue
         t.pond_top[x, z] = water_top
-        water_bot = max(1, water_top - pond_depth + 1)
+        depth = min(pond_depth, int(shore_dist[x, z]))
+        water_bot = max(1, water_top - depth + 1)
         if water_bot > 1 and rng.random() < 0.5:
             t.material[x, water_bot - 1, z] = t.ids["rock"] if rng.random() < 0.5 else t.ids["clay"]
         t.material[x, water_bot : water_top + 1, z] = t.ids["water"]
@@ -230,12 +268,12 @@ def _near_any(x: int, z: int, targets: set[tuple[int, int]]) -> bool:
 
 
 def _fire_spots(t: _Terrain, wood_set: set[tuple[int, int]]) -> list[tuple[int, int]]:
-    """Return fire spots near wood and pond, preferring grounded neighbors."""
+    """Return fire spots near wood and one cell back from water, preferring grounded neighbors."""
     spots: list[tuple[int, int]] = []
     for x, z in t.land_columns():
         if t.pond_mask[x, z] or (x, z) in t.occupied:
             continue
-        if _near_any(x, z, wood_set) and t.pond_distance(x, z) <= 2 and t.interior(x, t.surface_y(x, z), z):
+        if _near_any(x, z, wood_set) and 2 <= t.pond_distance(x, z) <= 3 and t.interior(x, t.surface_y(x, z), z):
             spots.append((x, z))
     if not spots:
         spots = [
@@ -321,17 +359,22 @@ def _scatter_spots(t: _Terrain) -> list[tuple[int, int]]:
     ]
 
 
+def _soil_bank_columns(t: _Terrain, max_dist: int) -> list[tuple[int, int]]:
+    """Return unoccupied bank columns whose surface cell is soil."""
+    return [(x, z) for x, z in t.bank_columns(max_dist) if t.material[x, int(t.top[x, z]), z] == t.ids["soil"]]
+
+
 def _place_vegetation(t: _Terrain, rng: np.random.Generator, wood_set: set) -> None:
     """Place plant columns near the pond, then scatter seed and fruit nearby."""
     plant_count = int(np.clip(round(t.interior_cols() * 0.018), 2, 16))
     plant_spots: list[tuple[int, int]] = []
     for max_dist in (3, 5, 99):
-        plant_spots = _pick(rng, t.bank_columns(max_dist), plant_count)
+        plant_spots = _pick(rng, _soil_bank_columns(t, max_dist), plant_count)
         if plant_spots:
             break
     if wood_set and not any(_near_target(x, z, wood_set) for x, z in plant_spots):
         near_wood = [
-            (x, z) for x, z in t.bank_columns(99) if (x, z) not in plant_spots and _near_target(x, z, wood_set)
+            (x, z) for x, z in _soil_bank_columns(t, 99) if (x, z) not in plant_spots and _near_target(x, z, wood_set)
         ]
         plant_spots = plant_spots + _pick(rng, near_wood, 1)
     for x, z in plant_spots:

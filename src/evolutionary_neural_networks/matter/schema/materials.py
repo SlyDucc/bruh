@@ -298,6 +298,8 @@ def _check_references(catalog: Catalog) -> None:
                 _fail(material.source_file, material.name, "emit.product", f"unknown material '{rule.product}'")
             if rule.need is not None and rule.need not in names:
                 _fail(material.source_file, material.name, "emit.need", f"unknown material '{rule.need}'")
+            if rule.need_below is not None and rule.need_below not in names:
+                _fail(material.source_file, material.name, "emit.need_below", f"unknown material '{rule.need_below}'")
     for reaction in catalog.reactions:
         for field_name in ("a", "b", "prod_a", "prod_b"):
             target = getattr(reaction, field_name)
