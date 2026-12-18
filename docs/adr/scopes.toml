@@ -54,6 +54,7 @@
 0027 = [
   "src/evolutionary_neural_networks/matter/flow.py", "tests/python/matter/passes/test_flow.py",
 ]
+0028 = ["src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents"]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

@@ -361,3 +361,7 @@ Entries before 2026-12-15 record changes one at a time.
 - Tested parallel action rounds for [ADR 0025](adr/0025-shared-large-worlds.md) on the GPU.
   With 256 bodies per world, Gate 5 time fell from 5.98 to 2.19 seconds per generation.
   [Pull request 255](https://github.com/SlyDucc/bruh/pull/255) gives the measurements.
+
+## 2026-12-18
+
+- Accepted [ADR 0028](adr/0028-turn-and-eat-costs.md): turning costs 0.05 energy and each `eat` choice costs 0.1 energy. It amends the body costs of [ADR 0022](adr/0022-survival-costs.md).
