@@ -8,7 +8,7 @@ from ..agents import Bodies, apply_body_effects, resolve_burial
 from ..agents.actions import apply_actions
 from ..agents.senses import sense_all
 from ..chemistry import Chemistry
-from ..step import DEFAULT_PASS_RATES, movement_passes, run_ticks
+from ..step import movement_passes, pass_rates_for_ticks, run_ticks
 from .state import WorldConfig, WorldState
 
 
@@ -82,7 +82,7 @@ def step_world(
     cells_1, bodies_1, expected_cost = resolved[:3]
     raw_eat = jnp.maximum(bodies_1.energy - energy_before + expected_cost, jnp.float32(0.0))
     food_eaten = jnp.where(bodies_1.health < health_before, jnp.float32(0.0), raw_eat)
-    rates = DEFAULT_PASS_RATES if config.use_pass_rates else None
+    rates = pass_rates_for_ticks(config.physics_ticks) if config.use_pass_rates else None
     cells_2 = run_ticks(
         cells_1,
         chem,

@@ -64,6 +64,20 @@ DEFAULT_PASSES: tuple[Pass, ...] = (
 # Support runs every tick so unsupported solids fall one cell per
 # move tick and re-support with no lag.
 DEFAULT_PASS_RATES: tuple[int, ...] = (1, 1, 2, 2, 2, 2, 8, 2)
+_REFERENCE_PHYSICS_TICKS = 4
+
+
+def pass_rates_for_ticks(physics_ticks: int, base_rates: tuple[int, ...] = DEFAULT_PASS_RATES) -> tuple[int, ...]:
+    """Scale `base_rates` (calibrated for 4 physics ticks/step) down when `physics_ticks < 4`.
+
+    Keeps slower passes such as `life_pass` on the same per-agent-step cadence (every 2 steps)
+    at 1, 2, or 3 ticks per step, while leaving 4 or more ticks bit-identical to `base_rates`.
+    """
+    ticks = int(physics_ticks)
+    if ticks >= _REFERENCE_PHYSICS_TICKS:
+        return base_rates
+    assert ticks >= 1
+    return tuple(max(1, (rate * ticks) // _REFERENCE_PHYSICS_TICKS) for rate in base_rates)
 
 
 def movement_passes(capacity: int | None) -> tuple[Pass, ...]:

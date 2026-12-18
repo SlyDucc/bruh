@@ -101,7 +101,8 @@ def test_chunks_reuse_one_compiled_rollout(chem, brain):
 def test_non_cpu_schedule_residue_matches_full_rollout(chem, brain, monkeypatch):
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
     assert _schedule_residue(cfg, 6, backend="cpu") is None
-    assert _schedule_residue(cfg, 6, backend="gpu") == 6
+    assert _schedule_residue(cfg, 6, backend="gpu") == 0
+    assert _schedule_residue(cfg, 5, backend="gpu") == 1
     assert _schedule_residue(WorldConfig(grid=Config(8, 8, 8), use_pass_rates=False), 6, backend="gpu") is None
     monkeypatch.setattr(chunked_rollout, "_schedule_residue", lambda c, step: _schedule_residue(c, step, backend="gpu"))
     rollout = ChunkedRollout(chem, cfg, 16, chunk_steps=8)

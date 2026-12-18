@@ -8,7 +8,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
 
 # About 20 host checks for a 4,000-step episode; each check waits for the chunk to finish.
@@ -55,18 +55,19 @@ def _schedule_residue(cfg: WorldConfig, start_step: int, backend: str | None = N
     active_backend = jax.default_backend() if backend is None else backend
     if not cfg.use_pass_rates or active_backend == "cpu":
         return None
-    return (start_step * cfg.physics_ticks) % rate_cycle_period(DEFAULT_PASS_RATES)
+    period = rate_cycle_period(pass_rates_for_ticks(cfg.physics_ticks))
+    return (start_step * cfg.physics_ticks) % period
 
 
-def chunk_length(steps: int, target: int = CHUNK_STEPS) -> int:
+def chunk_length(steps: int, target: int = CHUNK_STEPS, period: int | None = None) -> int:
     """Return the chunk length: the largest multiple of the rate period up to `target` that divides `steps`.
 
     A multiple of the period gives every chunk start the same schedule residue, so all full chunks share one
     compiled rollout. When no such divisor exists, the last chunk is shorter and compiles once more.
     """
-    period = rate_cycle_period(DEFAULT_PASS_RATES)
-    top = max(period, target - target % period)
-    for length in range(top, 0, -period):
+    step_period = rate_cycle_period(DEFAULT_PASS_RATES) if period is None else int(period)
+    top = max(step_period, target - target % step_period)
+    for length in range(top, 0, -step_period):
         if steps % length == 0:
             return min(length, steps)
     return min(top, steps)
@@ -90,7 +91,8 @@ class ChunkedRollout:
         compact_sizes: tuple[int, ...] = DEFAULT_COMPACT_SIZES,
     ):
         self._chem, self._cfg, self._steps = chem, cfg, int(steps)
-        self._chunk = chunk_length(self._steps) if chunk_steps is None else int(chunk_steps)
+        period = rate_cycle_period(pass_rates_for_ticks(cfg.physics_ticks))
+        self._chunk = chunk_length(self._steps, period=period) if chunk_steps is None else int(chunk_steps)
         if self._steps > 0 and self._chunk <= 0:
             raise ValueError(f"chunk_steps must be positive, got {chunk_steps}")
         if any(int(size) <= 0 for size in compact_sizes):
