@@ -228,7 +228,11 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
 
 def setup(args: RunOptions, chem):
     """Build the Stage 1 brain, evaluator, baselines, and starting population."""
-    brain_cfg = matter_brain_config()
+    brain_cfg = matter_brain_config(
+        retina_out_channels=int(getattr(args, "retina_channels", 2)),
+        retina_evolve=bool(getattr(args, "evolve_retina", False)),
+        retina_init_channels=int(getattr(args, "retina_init_channels", 2)),
+    )
     brain = GrowingBrain(brain_cfg)
     world_cfg = world_config(args)
     worlds = EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)

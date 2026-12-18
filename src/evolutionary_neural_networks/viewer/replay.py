@@ -105,6 +105,9 @@ class Replay(MatterSimulation):
         if stage.startswith("stage4"):
             body = BodyConfig(inventory_size=args.get("inventory_size", 4), allow_place=True)
             self._world_cfg = replace(self._world_cfg, body=body)
+        if args.get("vision_rays"):
+            body = replace(self._world_cfg.body, vision_rays=True, vision_range=int(args.get("vision_range", 24)))
+            self._world_cfg = replace(self._world_cfg, body=body)
         if stage == "stage2":
             self._prepare_shift(seed, index)
         cfg = self._world_cfg

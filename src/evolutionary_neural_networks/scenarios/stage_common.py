@@ -14,6 +14,7 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, network_size
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainObs
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 
@@ -87,8 +88,13 @@ def single_grouped(single_genome, agents: int, groups: int):
 
 def world_config(args) -> WorldConfig:
     """Return the per-world config of a stage run from its grid, agents, physics ticks, and fluid flow options."""
+    body = BodyConfig(
+        vision_rays=bool(getattr(args, "vision_rays", False)),
+        vision_range=int(getattr(args, "vision_range", 24)),
+    )
     return WorldConfig(
         grid=Config(args.grid[0], args.grid[1], args.grid[2]),
+        body=body,
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
         fluid_flow=args.fluid_flow,
@@ -120,13 +126,18 @@ def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS) -> dict:
     conns, hidden = network_size(genomes, n_out=n_out)
     hidden_arr = np.asarray(hidden, dtype=np.float64)
     conns_arr = np.asarray(conns, dtype=np.float64)
-    return {
+    metrics = {
         "hidden_mean": float(hidden_arr.mean()),
         "hidden_max": float(hidden_arr.max()),
         "hidden_near_cap_frac": float((hidden_arr >= 0.9 * int(h_max)).mean()),
         "synapses_mean": float(conns_arr.mean()),
         "synapses_max": float(conns_arr.max()),
     }
+    if isinstance(genomes, dict) and "ret_mask" in genomes:
+        ret_arr = np.asarray(genomes["ret_mask"].sum(axis=-1), dtype=np.float64)
+        metrics["retina_mean"] = float(ret_arr.mean())
+        metrics["retina_max"] = float(ret_arr.max())
+    return metrics
 
 
 _BATCH_BUILDERS: dict[tuple[object, WorldConfig, int, int], object] = {}
