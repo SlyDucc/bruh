@@ -31,16 +31,17 @@ stale_after: "2027-06-18"
 
 # Foveated ray vision ablations and the eat-spam local optimum
 
-Counterfactual vision ablations on [pull request 298](https://github.com/SlyDucc/bruh/pull/298) show two separate findings.
-First, three concrete bugs in the initial ray prototype weakened visual signal and broke the scripted `ReactiveForager` baseline.
+Counterfactual vision ablations on [pull request 298](https://github.com/SlyDucc/bruh/pull/298) show four main findings.
+First, four concrete bugs in the initial ray prototype weakened visual signal and broke the scripted `ReactiveForager` baseline.
 Fixing those bugs in commit `d02d952` raises `ReactiveForager` on `arid 48 x 16 x 48` from `3.125` to `102.500` (`+127.8%` over patch vision `45.000`).
 When food disappears from observations, `ReactiveForager` drops from `75.63` to `0.00`, which confirms that the ray sensor works.
 
-Second, across eighteen non-hardcoded experiments, evolving `GrowingBrain` directly on bumpy `ecosystem` or `arid` terrain ignores food visually and falls into either blind `eat` spam (`90–100%`) or zero-eat collapse (`0%`).
+Second, direct evolution without a curriculum on bumpy `ecosystem` or `arid` terrain ignores food visually.
+Those runs fall into blind `eat` spam (often `62–100%` eat rate) or zero-eat collapse (`0%`).
 Third, growing-environment curriculum transfer from a flat soil arena to 3D `ecosystem` yields the first zero-backprop `GrowingBrain` agents with real spatial ray steering.
 They score `198.75` normal vs `61.88` `food_as_air` on flat worlds, and `46.88` vs `29.06` constant rays on `ecosystem`.
-Fourth, retinal analysis shows why those agents steer toward solid silhouettes instead of food colors.
-`plant`, `fruit`, and `seed` span opposite RGB corners around `sand`, `rock`, `wood`, and `soil`, while `GrowingBrain` uses a bias-free retina (`tanh(spatial @ ret_w)`) with zero active hidden neurons.
+Fourth, retinal analysis shows why those pre-attention agents steer toward solid silhouettes instead of food colors.
+`plant`, `fruit`, and `seed` span wide `(R, G)` corners that overlap `sand`, `rock`, `wood`, and `soil`, while `GrowingBrain` uses a bias-free retina (`tanh(spatial @ ret_w)`) with zero active hidden neurons.
 
 ## Bugs identified and fixed in pull request 298
 
@@ -49,8 +50,8 @@ Commit `d02d952` resolves all four bugs on the pull request branch.
 
 1. **Steep ray pitch angles missed terrain food.**
    `PITCH_ANGLES_DEG = (-18.0, 0.0, 18.0)` sent all nine upward rays into empty sky and hit the floor two cells ahead on downward rays.
-   Across 287 spawn cells within 24 voxels of food on `arid 48 x 16 x 48` (seed `31000`, best cardinal facing), 53.3% saw zero edible cells.
-   Upward `+18` degree rays hit zero edible cells across all 287 spots (`12` down, `207` level, `0` up).
+   In the 250-spot biome sweep on `arid 48 x 16 x 48` (seed `31000`, best cardinal facing), `48.3%` of spots saw edible food (`51.7%` saw zero).
+   Upward `+18` degree rays hit zero edible cells (`12` down, `207` level, `0` up).
    Switching to `PITCH_ANGLES_DEG = (-6.0, 0.0, 6.0)` and `YAW_ANGLES_DEG = (-50.0, -32.0, -18.0, -8.0, 0.0, 8.0, 18.0, 32.0, 50.0)` lifts `arid` visibility from `48.3%` to `60.5%` and raises edible ray hits from `219` to `400` (`127 / 203 / 70`).
 2. **Slot-8 `hit_flag` created a constant retinal DC offset.**
    The near patch and `aim_features` store `sound` in channel 8, whereas `rays.py` placed `hit_flag = 1.0` in channel 8.
@@ -92,15 +93,15 @@ Five sensing interventions change observations while keeping real food present i
 A genuine visual forager must drop sharply under both `food_invisible` and `const_sand_rays`.
 `ReactiveForager(vision_rays=True)` confirms this diagnostic on `arid 48 x 16 x 48`: `normal = 75.63` (`alive = 403.2`), `food_invisible = 0.00` (`100.0%` zero-food, `alive = 337.5`).
 
-## Ablation results across six non-hardcoded experiments
+## Ablation results across eight baseline and direct-evolution runs
 
 All evolved runs keep zero hardcoded spatial pooling, steering rules, or material names.
-Every run uses the `d02d952` fixed ray sensor except the two pre-fix baselines at the top of the table.
+Every run uses the `d02d952` fixed ray sensor except the two pre-fix prototype baselines (`e133554`, local run IDs `be04188` and `0f0c122`) at the top of the table.
 
 | Run and method | Biome | Best eval | `normal` | `food_invisible` | `const_sand_rays` | `blind` |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| Pre-fix `arid48` rays (`be04188`, `MemorySelection`, 200g) | `arid` | 79.69 | 43.44 | **49.06** | **62.19** | 1.88 (`no_rays` 5.63) |
-| Pre-fix `ecosystem` rays (`0f0c122`, `MemorySelection`, 200g, 500s) | `ecosystem` | 399.22 | 156.88 | — | 156.88 (`no_rays`) | **142.50** |
+| Pre-fix `arid48` rays (run `be04188`, `MemorySelection`, 200g) | `arid` | 79.69 | 43.44 | **49.06** | **62.19** | 1.88 (`no_rays` 5.63) |
+| Pre-fix `ecosystem` rays (run `0f0c122`, `MemorySelection`, 200g, 500s) | `ecosystem` | 399.22 | 156.88 | — | 156.88 (`no_rays`) | **142.50** |
 | Fixed rays (`d02d952`, `MemorySelection`, `init_conns=16`, 200g) | `arid` | 91.02 | 73.44 | **70.00** | **66.56** | 55.63 (`no_rays`) |
 | Fixed rays + dense start (`MemorySelection`, `init_conns=512`, `ret=4`, 120g) | `arid` | 27.81 | 16.88 | **21.88** | 10.00 | 10.31 |
 | Fixed rays + RigL (`MemorySelection`, `init_conns=64`, `lifetime_rigl=True`, 120g) | `arid` | 41.64 | 37.50 | 27.19 | **36.88** | 5.63 |
@@ -139,7 +140,7 @@ Two mechanisms create this deceptive valley:
    Missing any single piece yields `0.00` food and zero fitness gradient, whereas blind `eat` spam scores non-zero food on generation 0.
 2. **Gross-food fitness rewards burning starting energy.**
    Stage 1 scores gross `food_eaten` (`+40`), not net energy or reproduction.
-   Burning `100` starting energy in 45 steps of `eat` spam for one `+40` plant still beats every zero-food explorer.
+   Burning `100` starting energy in roughly 22 to 45 steps of `eat` spam (at `eat_cost = 4.0` or `2.0`) for one `+40` plant still beats every zero-food explorer.
    That advantage collapses the population into the eat-spam basin by generation 15.
 
 ## Follow-up non-hardcoded directions
@@ -183,16 +184,20 @@ Key findings from these follow-up tests:
   Holdout scores dropped from `198.75` normal (`0.0%` zero-food) to `61.88` under `food_as_air` and `101.88` under `const_sand_rays`.
   Transferring A1 to 3D `ecosystem` (B1) gave the first zero-backprop `GrowingBrain` on `ecosystem` that drops sharply under constant rays (`46.88 -> 29.06`, `-38%`, both near `90%` `eat_rate`).
 - **Optic-Tectum attention + curriculum unlocks color discrimination:** Hit-gated scene contrast and plastic WTA salience heads (`3` far, `2` near) solved 3D `ecosystem` under `A2 -> B2` transfer.
-  At 300 generations (`eat_cost = 2.0`), scores dropped from `47.19` normal to `37.81` (`food_as_sand`, `-20%`), `30.94` (`food_as_air`, `-34%`), `23.13` (`const_sand_rays`, `-51%`), and `17.50` (`blind`, `-63%`).
-  At 600 generations under standard [ADR 0028](../adr/0028-turn-and-eat-costs.md) costs (`1,000` steps), the champion scored `101.25` normal (`alive = 283.8`, `eat_rate = 51.4%`) vs `79.69` (`food_as_sand`, `-21.3%`), `78.44` (`const_sand_rays`, `-22.5%`), and `47.50` (`blind`, `-53.1%`).
+  Results depend on curriculum transfer and checkpoint selection.
+  Direct evolution without a curriculum (`160g direct`) stayed color-blind (`food_as_sand = 34.06 > normal = 31.25`).
+  The `600g B2` final checkpoint at `eat_cost = 2.0` also scored higher under `food_as_sand` (`66.88` vs `58.44`), even though `eat_rate` dropped to `65.0%` and `const_sand_rays` fell to `50.63`.
+  By contrast, at 300 generations (`eat_cost = 2.0`), scores dropped from `47.19` normal to `37.81` (`food_as_sand`, `-20%`), `30.94` (`food_as_air`, `-34%`), `23.13` (`const_sand_rays`, `-51%`), and `17.50` (`blind`, `-63%`).
+  At 600 generations under standard [ADR 0028](../adr/0028-turn-and-eat-costs.md) costs (`1,000` steps), the `B2` best checkpoint scored `101.25` normal (`alive = 283.8`, `eat_rate = 51.4%`) vs `79.69` (`food_as_sand`, `-21.3%`), `78.44` (`const_sand_rays`, `-22.5%`), and `47.50` (`blind`, `-53.1%`).
   Inspecting the 600-generation ray salience logits confirmed zero-hardcoding specialization: `head0` (`+3.16`) and `head2` (`+5.44`) peaked on red `fruit`, while `head1` (`+0.00`) peaked on green `plant` over all non-edible terrain (`-0.59` to `-1.14`).
 
 ## Retinal separability and hidden-layer bottleneck
 
-Curriculum A1 and A2 exposed why every run steered toward solid silhouettes (`normal >> food_as_air`, `normal >> const_sand_rays`) while ignoring food colors (`food_as_sand >= normal`):
+Curriculum A1 and A2 exposed why pre-attention runs steered toward solid silhouettes (`normal >> const_sand_rays`) while showing weak or absent color sensitivity.
+A1 dropped steeply on `food_as_air` (`-68.9%`), whereas A2 dropped only `-8.2%`; `food_as_sand` stayed within `4%` on A1 and exceeded `normal` on B1, A2, and B2:
 
-- The three edible materials in `ecosystem` sit in opposite RGB corners (`plant = [0.28, 0.69, 0.31]`, `fruit = [0.88, 0.31, 0.28]`, `seed = [0.78, 0.67, 0.31]`).
-  Non-edible terrain sits inside the convex hull between them (`sand = [0.86, 0.75, 0.47]`, `rock = [0.51, 0.51, 0.53]`, `wood = [0.57, 0.41, 0.26]`, `soil = [0.43, 0.31, 0.20]`).
+- The three edible materials in `ecosystem` sit in wide `(R, G)` corners (`plant = [0.28, 0.69, 0.31]`, `fruit = [0.88, 0.31, 0.28]`, `seed = [0.78, 0.67, 0.31]`).
+  Non-edible terrain spans overlapping red and green values between them (`sand = [0.86, 0.75, 0.47]`, `rock = [0.51, 0.51, 0.53]`, `wood = [0.57, 0.41, 0.26]`, `soil = [0.43, 0.31, 0.20]`), although their blue values sit outside the narrow edible blue band (`0.28–0.31`).
   `seed` and `sand` are only `0.19` apart in 5D material space.
 - `GrowingBrain` encodes each cell as `tanh(obs.spatial @ ret_w)` with no retinal bias term, and `matter_brain_config` starts with zero active hidden neurons (`node_mask[:64] == 0.0`).
 - Fitting a multi-distance linear readout over ray hits (`d in {1, 5, 15}`) plus sky misses (`all zeros`) shows that a 1-channel retina cannot separate `{plant, fruit, seed}` from non-edible matter (`margin = -0.070`).
@@ -213,7 +218,10 @@ None of the changes in this list hardcode steering or material rules:
 ## Verification
 
 Git ignores `runs/`, so raw Stage 1 checkpoints stay local.
-The primary fixed-ray benchmark ran on commit `d02d952` of [pull request 298](https://github.com/SlyDucc/bruh/pull/298) with this command:
+Follow-up code from this study lives in [pull request 300](https://github.com/SlyDucc/bruh/pull/300) (flat curriculum biomes) and [pull request 301](https://github.com/SlyDucc/bruh/pull/301) (counterfactual vision ablation utility).
+Salience attention and hidden-cap upgrades live in [pull request 303](https://github.com/SlyDucc/bruh/pull/303) and [pull request 304](https://github.com/SlyDucc/bruh/pull/304).
+The one-off PPO, MAP-Elites, Conv ES, and local `TD(lambda)` diagnostic probes were temporary local runs outside tracked `src/`.
+The primary fixed-ray benchmark ran on commit `d02d952` of [pull request 298](https://github.com/SlyDucc/bruh/pull/298) using the CLI flags added in that pull request:
 
 ```bash
 PYTHONPATH=$PWD/src .venv/bin/python -u experiments/evolve/stage1.py \
@@ -225,4 +233,5 @@ PYTHONPATH=$PWD/src .venv/bin/python -u experiments/evolve/stage1.py \
   --out-dir runs/stage1-8agents-1tick-200g-s0-mem-arid48-rays-fix
 ```
 
-All pull request 298 checks passed on commit `d02d952` (`780 passed, 99 skipped` plus `39 passed, 2 skipped` after the `foraging_eval.py` stub fix, `ruff`, `check_code_size.py --require-empty`, and all 7 GitHub CI jobs).
+All pull request 298 checks passed on commit `d02d952` (`780 passed, 99 skipped`, `ruff`, `check_code_size.py --require-empty`, and all 7 GitHub CI jobs).
+Commit `ce1eb05` added a follow-up fix for diagonal `ReactiveForager` livelock.
