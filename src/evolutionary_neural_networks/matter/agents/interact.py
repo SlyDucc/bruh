@@ -98,7 +98,7 @@ def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals, *, active=
 
 def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last):
     """Apply energy, health, and inventory outcomes; return `(bodies, action_cost)`."""
-    pickup_cond, place_cond, dig_cost, push_cond, eat_active, eat_inv = conds
+    pickup_cond, place_cond, dig_cost, eat_cost, push_cond, eat_active, eat_inv = conds
     slot_chosen = jnp.where(pickup_cond, slot_first, slot_last)
     new_has = jnp.where(
         pickup_cond,
@@ -115,7 +115,7 @@ def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn,
         inv_has=bodies.inv_has.at[i, slot_chosen].set(new_has),
     )
     push_cost = jnp.where(push_cond, jnp.float32(cfg.action_cost), jnp.float32(0.0))
-    return bodies, dig_cost + push_cost
+    return bodies, dig_cost + eat_cost + push_cost
 
 
 def _apply_interact(
@@ -149,6 +149,7 @@ def _apply_interact(
     work = cells.dig_progress[site] + digging.astype(jnp.uint8)
     dig_cond = digging & (work >= chem.dig_steps[tmat])
     dig_cost = jnp.where(digging, chem.dig_cost[tmat], 0.0)
+    eat_cost = jnp.where(alive_i & (choice == _CHOICE_EAT), jnp.float32(cfg.eat_cost), jnp.float32(0.0))
     zeroed = dig_cond | eat_clear | pickup_cond | push_cond
     work = jnp.where(zeroed | place_cond, jnp.uint8(0), work)
     if active is not None:
@@ -169,7 +170,7 @@ def _apply_interact(
     tvals = (tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge)
     bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge)
     cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals, active=active)
-    conds = (pickup_cond, place_cond, dig_cost, push_cond, eat_active, eat_inv)
+    conds = (pickup_cond, place_cond, dig_cost, eat_cost, push_cond, eat_active, eat_inv)
     bodies, cost = _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last)
     # Preserve actual success and material at resolution time, before the physics passes.
     return cells, bodies, cost, (dig_cond, place_cond, tcx, tcy, tcz, tmat, new_tmat)

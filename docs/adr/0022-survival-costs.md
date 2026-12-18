@@ -14,7 +14,7 @@ stale_after: "2027-06-15"
 
 # ADR 0022: Survival costs in the material world
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by [ADR 0028](0028-turn-and-eat-costs.md)
 - **Implementation:** Complete (pull request 221). Stage 1 uses 4 agents per world and 4,000 steps per episode. Bodies use oxygen and excavation work.
 - **Review (2026-12-16):** The maintainer accepts the costs. Low survival in Stage 1 is a training problem, not a cost problem. Fix it in training and selection ([ADR 0026](0026-selection-under-noisy-fitness.md)) and keep these costs.
 - **Date:** 2026-12-15

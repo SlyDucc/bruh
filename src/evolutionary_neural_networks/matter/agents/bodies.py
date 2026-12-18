@@ -39,6 +39,8 @@ class BodyConfig:
     initial_temp: float = 20.0
     life_cost: float = 0.25
     move_cost: float = 0.35
+    turn_cost: float = 0.05
+    eat_cost: float = 0.1
     action_cost: float = 0.5
     signal_cost: float = 0.1
     dig_strength: float = 60.0

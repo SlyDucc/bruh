@@ -360,6 +360,8 @@ Climb, jump, aim, and signal:
 
 - Signal cost charges `signal_cost` 0.1 times absolute logit.
 
+- Turning charges `turn_cost` 0.05 when facing changes.
+
 Interact actions target the cell one aim step from the body.
 The target must sit strictly inside the outer shell.
 Inventory holds `inventory_size` slots (`bodies.py:BodyConfig`).
@@ -368,6 +370,8 @@ Default configs hold one slot and stage configs hold more.
 Eat and pickup:
 
 - Eat needs an `edible` target with hardness at most 15.
+
+- Every eat choice charges `eat_cost` 0.1 energy, even when the target is not edible.
 
 - Eating gains catalog `energy` and loses catalog `toxicity` health.
 

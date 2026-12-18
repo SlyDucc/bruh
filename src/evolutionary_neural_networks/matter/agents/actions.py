@@ -136,6 +136,7 @@ def _apply_move(
     grounded_start = _grounded_at(bodies, cells, chem, x, y, z, i)
     dx, dz, has_intent = _move_intent(logits_i, facing_new)
     nx, ny, nz = _candidate(cells, bodies, chem, i, x, y, z, dx, dz, has_intent, logits_i[..., 3], grounded_start)
+    turned = (turn_step != 0) & alive_i
     moved = ((nx != x) | (ny != y) | (nz != z)) & alive_i
     new_pos = jnp.where(alive_i[..., None], jnp.stack([nx, ny, nz], axis=-1), pos_i)
     eff_x, eff_y, eff_z = new_pos[..., 0], new_pos[..., 1], new_pos[..., 2]
@@ -144,7 +145,9 @@ def _apply_move(
         facing=bodies.facing.at[i].set(jnp.where(alive_i, facing_new, bodies.facing[i])),
     )
     cells = _add_sound(cells, eff_x, eff_y, eff_z, jnp.float32(cfg.passive_move_sound), moved, active=active)
-    move_cost = jnp.where(moved, jnp.float32(cfg.move_cost), jnp.float32(0.0))
+    move_cost = jnp.where(moved, jnp.float32(cfg.move_cost), jnp.float32(0.0)) + jnp.where(
+        turned, jnp.float32(cfg.turn_cost), jnp.float32(0.0)
+    )
     return cells, bodies, facing_new, eff_x, eff_y, eff_z, move_cost
 
 
