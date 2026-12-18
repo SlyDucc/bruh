@@ -44,15 +44,23 @@ def test_evolvable_retina_init_apply_and_mutations():
     assert np.all(np.isfinite(np.asarray(action.logits)))
     np.testing.assert_array_equal(np.asarray(next_carry["ret_w"][:, 2:]), 0.0)
 
-    # Structural add mutation activates a third channel; delete mutation removes one cleanly.
+    # Structural add mutation activates a third channel and immediately wires one synapse from it.
     grown = mutate_growing(
         jax.random.PRNGKey(1), params, 0.01, p_add_retina=1.0, p_del_retina=0.0, p_add_conn=0.0, p_del_conn=0.0
     )
     assert int(grown["ret_mask"].sum()) == 3
+    grown_sp = np.asarray(grown["conn_mask"][:, : cfg.spatial_cells * 6]).reshape(-1, cfg.spatial_cells, 6)
+    assert int(grown_sp[:, :, 2].sum()) == 1
+    # Delete mutation prefers an unused active channel over a wired one.
+    unused_ch2 = {
+        **grown,
+        "conn_mask": grown["conn_mask"].at[:, 2 : cfg.spatial_cells * 6 : 6].set(0.0),
+    }
     pruned = mutate_growing(
-        jax.random.PRNGKey(2), grown, 0.01, p_add_retina=0.0, p_del_retina=1.0, p_add_conn=0.0, p_del_conn=0.0
+        jax.random.PRNGKey(2), unused_ch2, 0.01, p_add_retina=0.0, p_del_retina=1.0, p_add_conn=0.0, p_del_conn=0.0
     )
     assert int(pruned["ret_mask"].sum()) == 2
+    assert float(pruned["ret_mask"][2]) == 0.0
     assert float(pruned["conn_mask"].sum()) >= 1.0
 
     # Default growing_mutator works cleanly under vmap + jit.

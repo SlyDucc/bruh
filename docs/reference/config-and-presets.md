@@ -62,7 +62,7 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `mut_del_conn` | `GROW_MUT_DEL_CONN` | 0.15 | 0.15 | Chance per child to delete one connection |
 | `mut_add_neuron` | `GROW_MUT_ADD_NEURON` | 0.08 | 0.08 | Chance per child to split a connection |
 | `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
-| `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.08 | 0.08 | |
+| `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.04 | 0.04 | |
 | `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | |
 
 <!-- generated:end brain-config -->

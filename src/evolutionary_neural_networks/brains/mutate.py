@@ -146,17 +146,24 @@ def _del_neuron(rng, params: dict, p_del: float, n_out: int = N_ACTIONS) -> dict
     return out
 
 
-def _add_retina_channel(rng, params: dict, p_add: float) -> dict:
-    """With probability `p_add`, activates one inactive retinal channel with fresh small weights."""
+def _add_retina_channel(rng, params: dict, p_add: float, n_spatial: int = 54) -> dict:
+    """With probability `p_add`, activates one inactive retinal channel and wires one initial synapse from it."""
     if "ret_mask" not in params:
         return params
-    k_do, k_w, k_a, k_b = jax.random.split(rng, 4)
+    k_do, k_w, k_a, k_b, k_sp, k_dst, k_cw = jax.random.split(rng, 7)
     rmask = params["ret_mask"]
+    c_ret = int(rmask.shape[0])
     free = rmask < 0.5
     c_new = jnp.argmax(free)
     do_it = jax.random.bernoulli(k_do, jnp.clip(p_add, 0.0, 1.0)) & free.any()
     c_cell = params["ret_w0"].shape[0]
     new_col = 0.3 * jax.random.normal(k_w, (c_cell,), jnp.float32)
+    sp_idx = jax.random.randint(k_sp, (), 0, n_spatial)
+    src = sp_idx * c_ret + c_new
+    dst = jax.random.categorical(k_dst, jnp.where(params["node_mask"] > 0.5, 0.0, -1e9))
+    new_conn_w = NEW_CONN_STD * jax.random.normal(k_cw, ())
+    conn = params["conn_mask"]
+    w0 = params["w0"]
     return {
         **params,
         "ret_mask": rmask.at[c_new].set(jnp.where(do_it, 1.0, rmask[c_new])),
@@ -176,20 +183,25 @@ def _add_retina_channel(rng, params: dict, p_add: float) -> dict:
         "ret_log_decay": params["ret_log_decay"]
         .at[c_new]
         .set(jnp.where(do_it, jnp.log(0.005), params["ret_log_decay"][c_new])),
+        "conn_mask": conn.at[dst, src].set(jnp.where(do_it, 1.0, conn[dst, src])),
+        "w0": w0.at[dst, src].set(jnp.where(do_it, new_conn_w, w0[dst, src])),
     }
 
 
 def _del_retina_channel(rng, params: dict, p_del: float, n_spatial: int = 54) -> dict:
-    """With probability `p_del`, deactivates one active retinal channel (keeps >=1 active channel & conn)."""
+    """With probability `p_del`, deactivates one active retinal channel (preferring unused channels)."""
     if "ret_mask" not in params:
         return params
     k_do, k_pick = jax.random.split(rng, 2)
     rmask = params["ret_mask"]
     act = rmask > 0.5
     c_ret = int(rmask.shape[0])
-    c_del = jax.random.categorical(k_pick, jnp.where(act, 0.0, -1e9))
     n_sp_in = n_spatial * c_ret
-    n_nodes = params["conn_mask"].shape[1]
+    m, n_nodes = params["conn_mask"].shape
+    ch_syn = (params["conn_mask"][:, :n_sp_in].reshape(m, n_spatial, c_ret) > 0.5).sum(axis=(0, 1))
+    unused = act & (ch_syn == 0)
+    del_pool = jnp.where(unused.any(), unused, act)
+    c_del = jax.random.categorical(k_pick, jnp.where(del_pool, 0.0, -1e9))
     keep_sp = (jnp.arange(n_sp_in) % c_ret) != c_del
     keep_cols = jnp.concatenate([keep_sp, jnp.ones((n_nodes - n_sp_in,), jnp.bool_)])
     remaining = (params["conn_mask"] * keep_cols[None, :]).sum()
@@ -211,7 +223,7 @@ def mutate_growing(
     p_del_conn: float = 0.15,
     p_add_neuron: float = 0.08,
     p_del_neuron: float = 0.04,
-    p_add_retina: float = 0.08,
+    p_add_retina: float = 0.04,
     p_del_retina: float = 0.04,
     n_out: int = N_ACTIONS,
     n_spatial: int = 54,
@@ -229,7 +241,7 @@ def mutate_growing(
     noisy = [x + jax.random.normal(k, x.shape) * std for x, k in zip(leaves, keys, strict=True)]
     out = {**jax.tree.unflatten(treedef, noisy), **{k: params[k] for k in mask_keys if k in params}}
     out = enforce_masks(out, n_out=n_out, n_spatial=n_spatial)
-    out = _add_retina_channel(k_add_r, out, p_add_retina)
+    out = _add_retina_channel(k_add_r, out, p_add_retina, n_spatial=n_spatial)
     out = _del_retina_channel(k_del_r, out, p_del_retina, n_spatial=n_spatial)
     out = _add_connection(k_add_c, out, p_add_conn, n_spatial=n_spatial)
     out = _del_connection(k_del_c, out, p_del_conn)

@@ -59,7 +59,7 @@ class BrainConfig:
     mut_del_conn: float = 0.15
     mut_add_neuron: float = 0.08
     mut_del_neuron: float = 0.04
-    mut_add_retina: float = 0.08
+    mut_add_retina: float = 0.04
     mut_del_retina: float = 0.04
 
     def __post_init__(self):
