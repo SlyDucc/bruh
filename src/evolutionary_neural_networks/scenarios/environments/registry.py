@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 
-from .biomes import BIOMES, BiomeBuilder
+from .biomes import BIOMES, CURRICULUM_ENVIRONMENTS, BiomeBuilder
 from .patchwork import REGION_SIDE, build_patchwork_cells, region_biome_names
 
 __all__ = [
@@ -22,7 +22,7 @@ __all__ = [
 DEFAULT_ENVIRONMENT = "ecosystem"
 PATCHWORK = "patchwork"
 
-ENVIRONMENTS: dict[str, BiomeBuilder] = {**BIOMES, PATCHWORK: build_patchwork_cells}
+ENVIRONMENTS: dict[str, BiomeBuilder] = {**BIOMES, **CURRICULUM_ENVIRONMENTS, PATCHWORK: build_patchwork_cells}
 
 
 def parse_mix(text: str) -> tuple[str, ...]:

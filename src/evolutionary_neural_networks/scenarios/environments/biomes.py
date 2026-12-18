@@ -12,7 +12,7 @@ from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosyst
 
 from .canvas import Canvas, smooth_heights
 
-__all__ = ["BIOMES", "BiomeBuilder"]
+__all__ = ["BIOMES", "CURRICULUM_ENVIRONMENTS", "BiomeBuilder"]
 
 BiomeBuilder = Callable[[Config, Chemistry, int], Cells]
 
@@ -113,10 +113,54 @@ def build_highlands_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     return canvas.cells()
 
 
+def _flat_soil_canvas(grid: Config, chem: Chemistry) -> Canvas:
+    """Build a level two-row soil floor at `y = 1..2` with unobstructed eye-level sightlines."""
+    canvas = Canvas.blank(grid, chem)
+    heights = np.full((grid.size_x, grid.size_z), 2, dtype=np.int32)
+    canvas.lay_ground(heights, surface="soil", under="soil", depth=2)
+    return canvas
+
+
+def _scatter_equal(canvas: Canvas, rng: np.random.Generator, materials: tuple[str, ...], total: int) -> None:
+    """Scatter `total` single-cell blocks balanced across `materials` on free dry columns."""
+    per_mat, rem = divmod(total, len(materials))
+    for index, name in enumerate(materials):
+        count = per_mat + (1 if index < rem else 0)
+        if count > 0:
+            canvas.scatter(rng, canvas.dry_columns(), name, count)
+
+
+def build_flat_forage_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
+    """Flat soil arena with balanced ecosystem foods (`plant`, `fruit`, `seed`), capped at 48 cells (ADR 0003)."""
+    rng = np.random.default_rng(int(seed))
+    canvas = _flat_soil_canvas(grid, chem)
+    usable = max(0, canvas.area() - 1)
+    total_food = min(_count(canvas, 0.04, 3, 48), usable)
+    _scatter_equal(canvas, rng, ("plant", "fruit", "seed"), total_food)
+    return canvas.cells()
+
+
+def build_flat_distractors_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
+    """Flat soil arena with balanced foods (cap 48) plus 3x non-edible distractors (`sand`, `rock`, `wood`, cap 144)."""
+    rng = np.random.default_rng(int(seed))
+    canvas = _flat_soil_canvas(grid, chem)
+    usable = max(0, canvas.area() - 1)
+    total_food = min(_count(canvas, 0.04, 3, 48), max(1, usable // 4) if usable else 0)
+    total_dist = min(_count(canvas, 0.12, 3, 144), max(0, usable - total_food))
+    _scatter_equal(canvas, rng, ("plant", "fruit", "seed"), total_food)
+    _scatter_equal(canvas, rng, ("sand", "rock", "wood"), total_dist)
+    return canvas.cells()
+
+
 BIOMES: dict[str, BiomeBuilder] = {
     "ecosystem": build_ecosystem_cells,
     "wetland": build_wetland_cells,
     "arid": build_arid_cells,
     "forest": build_forest_cells,
     "highlands": build_highlands_cells,
+}
+
+CURRICULUM_ENVIRONMENTS: dict[str, BiomeBuilder] = {
+    "flat_forage": build_flat_forage_cells,
+    "flat_distractors": build_flat_distractors_cells,
 }
