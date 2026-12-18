@@ -7,11 +7,13 @@ another pass. It never names a material. It reads only the
 Charge diffuses in float as `charge + coeff` times the sum of
 `neighbor charge - charge` over the six face neighbors whose
 material conducts. The per-tick coefficient is
-`minimum(CHARGE_RATE_PER_S * chem.tick_s, 0.5)`, so at the default
-tick of 0.05 seconds it is 0.15, as before. The cap keeps the update
-stable even at large ticks. A cell whose own
-material does not conduct keeps its charge. Charge is trapped in
-non-conductors: they neither receive nor give charge, because a
+`minimum(CHARGE_RATE_PER_S * chem.tick_s, MAX_CHARGE_COEFF)` with
+`MAX_CHARGE_COEFF = 1 / 6`, so at the default tick of 0.05 seconds it
+is 0.15, as before. The 1/6 cap keeps the 6-neighbor explicit Laplacian
+a convex combination even at large ticks
+(`test_charge_large_tick_stays_bounded_and_non_oscillatory`). A cell
+whose own material does not conduct keeps its charge. Charge is trapped
+in non-conductors: they neither receive nor give charge, because a
 conducting neighbor counts only conducting neighbors. Edge
 neighbors replicate the border cell, so a border cell does not
 drain into a phantom zero-charge outside.
@@ -30,6 +32,8 @@ from ..cells import FACE_NEIGHBOR_SLICES, Cells
 from ..chemistry import Chemistry
 
 CHARGE_RATE_PER_S = 3.0
+# 6-neighbor explicit Laplacian convex-combination bound (test_charge_large_tick_stays_bounded_and_non_oscillatory).
+MAX_CHARGE_COEFF = 1.0 / 6.0
 _CHARGE_MIN = -127
 _CHARGE_MAX = 127
 
@@ -52,7 +56,7 @@ def charge_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Ce
     """
     charge_f = cells.charge.astype(jnp.float32)
     conducts = chem.conducts[cells.material]
-    coeff = jnp.minimum(jnp.float32(CHARGE_RATE_PER_S) * chem.tick_s, jnp.float32(0.5))
+    coeff = jnp.minimum(jnp.float32(CHARGE_RATE_PER_S) * chem.tick_s, jnp.float32(MAX_CHARGE_COEFF))
     diffused = jnp.where(conducts, charge_f + coeff * _conducting_delta(charge_f, conducts), charge_f)
     charge_new = jnp.clip(jnp.rint(diffused), _CHARGE_MIN, _CHARGE_MAX).astype(jnp.int8)
     charged_into = chem.charged_into[cells.material]
