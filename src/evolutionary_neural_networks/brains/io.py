@@ -54,6 +54,9 @@ class BrainConfig:
     retina: bool = False
     retina_evolve: bool = False
     retina_init_channels: int = 2
+    salience_far_heads: int = 0
+    salience_near_heads: int = 0
+    salience_far_rays: bool = True
     predictive: bool = False
     mut_add_conn: float = 0.25
     mut_del_conn: float = 0.15
@@ -77,6 +80,19 @@ class BrainConfig:
             raise ValueError("GROW_RETINA_EVOLVE requires GROW_RETINA")
         if self.retina_evolve and self.retina_init_channels > self.retina_out_channels:
             raise ValueError("GROW_RETINA_INIT_CHANNELS must be at most BRAIN_RETINA_OUT_CHANNELS")
+        self._validate_salience()
+
+    def _validate_salience(self):
+        if not (self.salience_far_heads or self.salience_near_heads):
+            return
+        if not self.retina:
+            raise ValueError("GROW_SALIENCE_*_HEADS requires GROW_RETINA")
+        if self.retina_evolve:
+            raise ValueError("GROW_SALIENCE_*_HEADS excludes GROW_RETINA_EVOLVE")
+        if self.spatial_cells != 54:
+            raise ValueError("GROW_SALIENCE_*_HEADS requires BRAIN_SPATIAL_CELLS == 54")
+        if self.spatial_channels < 8:
+            raise ValueError("GROW_SALIENCE_*_HEADS requires BRAIN_SPATIAL_CHANNELS >= 8")
 
     def _validate_field(self, name, default):
         value = getattr(self, name)

@@ -298,7 +298,7 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
             child[k] = jnp.where(take_m[None, :], v2, v1)
         elif k in _HORMONE_CHAN_KEYS and take_hrm is not None:
             child[k] = jnp.where(take_hrm, v2, v1)
-        elif k in ("ret_w0", "ret_mask"):
+        elif k in ("ret_w0", "ret_mask") or k.startswith("sal_"):
             child[k] = jnp.where(take_ret, v2, v1)
         elif jnp.ndim(v1) == 0:
             coin = jax.random.bernoulli(sc_keys[sc_idx], 0.5)

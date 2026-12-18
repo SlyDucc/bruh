@@ -16,6 +16,12 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
+from evolutionary_neural_networks.brains.growing.attention import (
+    init_salience_carry,
+    init_salience_params,
+    salience_input_dim,
+    salience_ret_shape,
+)
 from evolutionary_neural_networks.brains.growing.config import (
     UNIT_START,
 )
@@ -62,13 +68,21 @@ class GrowingBrain:
         self.retina = config.retina
         self.retina_evolve = config.retina_evolve
         self.retina_init_channels = config.retina_init_channels
+        self.sal_k_far = config.salience_far_heads
+        self.sal_k_near = config.salience_near_heads
+        self.sal_far_rays = config.salience_far_rays
+        self.salience = bool(self.sal_k_far or self.sal_k_near)
         self.predictive = config.predictive
         self.n_spatial = config.spatial_cells
         self.c_cell = config.spatial_channels
         self.c_ret = config.retina_out_channels
         self.n_scalar = config.scalar_inputs
-        self.n_in = self.n_spatial * (self.c_ret if self.retina else self.c_cell) + self.n_scalar
-        self.ret_shape = (self.c_cell, self.c_ret)
+        if self.salience:
+            self.n_in = salience_input_dim(self.sal_k_far, self.sal_k_near, self.c_ret, self.n_scalar)
+            self.ret_shape = salience_ret_shape(self.c_cell, self.c_ret)
+        else:
+            self.n_in = self.n_spatial * (self.c_ret if self.retina else self.c_cell) + self.n_scalar
+            self.ret_shape = (self.c_cell, self.c_ret)
         self.out_logits = tuple(range(config.n_outputs))
         self.h_max = config.hidden_max
         self.n_out = len(self.out_logits)
@@ -121,6 +135,8 @@ class GrowingBrain:
         if self.retina:
             carry["ret_w"] = jnp.zeros(self.ret_shape, jnp.float32)
             carry["ret_e"] = jnp.zeros(self.ret_shape, jnp.float32)
+        if self.sal_k_far > 0:
+            carry.update(init_salience_carry(self.sal_k_far, self.c_ret))
         if self.predictive:
             # ADR 0004: plastic prediction P (n_in, m), feedback Q (h_max, n_in), last prediction, and homeo tracker.
             k_rng, k_q = jax.random.split(rng)
@@ -230,6 +246,8 @@ class GrowingBrain:
             )
             if self.retina_evolve:
                 params["ret_mask"] = (jnp.arange(self.c_ret) < self.retina_init_channels).astype(jnp.float32)
+        if self.salience:
+            params.update(init_salience_params(rng, self.sal_k_far, self.sal_k_near, self.c_ret))
         if self.predictive:
             # ADR 0004: local predictive coding learning rates, decay, loop alignment Q rate, and homeostasis.
             params.update(

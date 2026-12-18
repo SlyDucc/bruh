@@ -57,6 +57,9 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `retina` | `GROW_RETINA` | `True` | `False` | Plastic retinal filter over the sensory grid |
 | `retina_evolve` | `GROW_RETINA_EVOLVE` | `False` | `False` | |
 | `retina_init_channels` | `GROW_RETINA_INIT_CHANNELS` | 2 | 2 | |
+| `salience_far_heads` | `GROW_SALIENCE_FAR_HEADS` | 0 | 0 | Plastic WTA salience heads over the 27 far slots; 0 disables |
+| `salience_near_heads` | `GROW_SALIENCE_NEAR_HEADS` | 0 | 0 | Evolved WTA salience heads over the 27 near slots; 0 disables |
+| `salience_far_rays` | `GROW_SALIENCE_FAR_RAYS` | `True` | `True` | Treat far slots as 27 rays with proximity hit-gating; `False` uses 3x3x3 patch coords |
 | `predictive` | `GROW_PREDICTIVE` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
 | `mut_add_conn` | `GROW_MUT_ADD_CONN` | 0.25 | 0.25 | Chance per child to add one connection |
 | `mut_del_conn` | `GROW_MUT_DEL_CONN` | 0.15 | 0.15 | Chance per child to delete one connection |
