@@ -115,38 +115,80 @@ def _dummy_obs(cfg: BrainConfig):
     )
 
 
-def _embed_dense(name, old_arr, out, old_m, old_n_in, old_n_nodes, new_n_in):
-    """Embed one dense `(m, n_nodes)` leaf, shifting old node sources by input growth."""
+def _embed_dense(
+    name,
+    old_arr,
+    out,
+    old_h: int,
+    new_h: int,
+    old_out: int,
+    old_n_in: int,
+    old_n_nodes: int,
+    new_n_in: int,
+):
+    """Embed one dense `(m, n_nodes)` leaf, shifting outputs by `new_h - old_h` and node sources by input growth."""
+    old_m = old_h + old_out
     if old_arr.shape != (old_m, old_n_nodes):
         raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-    out = out.at[:old_m, :old_n_in].set(old_arr[:, :old_n_in])
-    return out.at[:old_m, new_n_in : new_n_in + old_m].set(old_arr[:, old_n_in:])
+    old_o_src = old_n_in + old_h
+    new_o_src = new_n_in + new_h
+    row_pairs = ((slice(0, old_h), slice(0, old_h)), (slice(old_h, old_m), slice(new_h, new_h + old_out)))
+    col_pairs = (
+        (slice(0, old_n_in), slice(0, old_n_in)),
+        (slice(old_n_in, old_o_src), slice(new_n_in, new_n_in + old_h)),
+        (slice(old_o_src, old_n_nodes), slice(new_o_src, new_o_src + old_out)),
+    )
+    for src_r, dst_r in row_pairs:
+        for src_c, dst_c in col_pairs:
+            out = out.at[dst_r, dst_c].set(old_arr[src_r, src_c])
+    return out
 
 
-def _embed_node_vec(name, old_arr, out, old_m, h_max):
-    """Embed one per-node vector leaf, activating every output slot in `node_mask`."""
+def _embed_node_vec(name, old_arr, out, old_h: int, new_h: int, old_out: int):
+    """Embed one per-node vector leaf, shifting outputs to `new_h:` and activating every output in `node_mask`."""
+    old_m = old_h + old_out
     if old_arr.ndim != 1 or old_arr.shape[0] != old_m:
         raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-    out = out.at[:old_m].set(old_arr)
-    return out.at[h_max:].set(1.0) if name == "node_mask" else out
+    out = out.at[:old_h].set(old_arr[:old_h])
+    out = out.at[new_h : new_h + old_out].set(old_arr[old_h:old_m])
+    return out.at[new_h:].set(1.0) if name == "node_mask" else out
 
 
-def _embed_node_mat(name, old_arr, out, old_m):
-    """Embed one per-node matrix leaf into the top-left block of `out`."""
+def _embed_node_mat(name, old_arr, out, old_h: int, new_h: int, old_out: int):
+    """Embed one per-node matrix leaf, shifting output columns from `old_h:` to `new_h:`."""
+    old_m = old_h + old_out
     if old_arr.ndim != 2 or old_arr.shape[1] != old_m or old_arr.shape[0] > out.shape[0]:
         raise ValueError(f"{name} shape {old_arr.shape} does not match old/new config")
-    return out.at[: old_arr.shape[0], :old_m].set(old_arr)
+    rows = old_arr.shape[0]
+    out = out.at[:rows, :old_h].set(old_arr[:, :old_h])
+    return out.at[:rows, new_h : new_h + old_out].set(old_arr[:, old_h:old_m])
 
 
-def _embed_pc(name, old_arr, out, old_m, old_n_in, h_max):
+def _embed_pc(name, old_arr, out, old_h: int, new_h: int, old_out: int, old_n_in: int):
     """Embed one predictive-coding leaf (`pc_P` or `pc_Q`) into `out`."""
+    old_m = old_h + old_out
     if name == "pc_P":
         if old_arr.shape != (old_n_in, old_m):
             raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-        return out.at[:old_n_in, :old_m].set(old_arr)
-    if old_arr.shape != (h_max, old_n_in):
+        out = out.at[:old_n_in, :old_h].set(old_arr[:, :old_h])
+        return out.at[:old_n_in, new_h : new_h + old_out].set(old_arr[:, old_h:old_m])
+    if old_arr.shape != (old_h, old_n_in):
         raise ValueError(f"{name} shape {old_arr.shape} does not match old config")
-    return out.at[:, :old_n_in].set(old_arr)
+    return out.at[:old_h, :old_n_in].set(old_arr)
+
+
+def _embed_syn_index(name: str, old_arr, out, old_n_in: int, new_n_in: int, old_h: int, new_h: int):
+    """Shift synapse-list `src`/`dst` (and `syn_src`/`syn_dst`) indices across grown input and hidden blocks."""
+    idx = old_arr.astype(jnp.int32)
+    delta_in = new_n_in - old_n_in
+    delta_h = new_h - old_h
+    if name in ("src", "syn_src"):
+        shifted = jnp.where(
+            idx >= old_n_in + old_h, idx + delta_in + delta_h, jnp.where(idx >= old_n_in, idx + delta_in, idx)
+        )
+    else:
+        shifted = jnp.where(idx >= old_h, idx + delta_h, idx)
+    return out.at[: shifted.shape[0]].set(shifted.astype(out.dtype))
 
 
 def _rebuild_genome(old_node, new_node, embed):
@@ -166,46 +208,44 @@ def _rebuild_genome(old_node, new_node, embed):
 def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, key) -> dict:
     """Embed a `GrowingBrain` genome built for `old_cfg` into the `new_cfg` shapes.
 
-    Both configs describe matter brains. Existing weights, masks,
-    biases, retina, and hormone genes keep their meaning: hidden slots
-    `0:h_max` and old outputs `h_max:h_max+old_n_out` stay at the same node
-    indices, old inputs stay at the same input indices, and node sources in
-    the dense `(m, n_nodes)` leaves shift by the input growth. New input
-    columns, the new node row and column, and the new output entries are
-    zero-filled, and every output slot is active in `node_mask`, so the
-    upgraded genome hand-wires nothing new. Raises `ValueError` when the
-    new config shrinks `n_in` or `n_out`, when `h_max` differs, or when a
-    leaf cannot be embedded without dropping entries.
+    Both configs describe matter brains. Existing hidden slots `0:old_h_max`
+    and old inputs stay at the same indices, newly added hidden slots
+    `old_h_max:new_h_max` start dormant (`node_mask = 0`) and zero-filled,
+    and old outputs shift cleanly from `old_h_max:` to `new_h_max:` across
+    rows, columns, per-node vectors, hormone matrices, and synapse-list
+    indices. New input columns and new output entries are zero-filled, and
+    every output slot is active in `node_mask`, so the upgraded genome
+    hand-wires nothing new. Raises `ValueError` when the new config shrinks
+    `n_in`, `h_max`, or `n_out`, or when a leaf cannot be embedded without
+    dropping entries.
     """
     from evolutionary_neural_networks.brains.growing import GrowingBrain
 
     old_brain = GrowingBrain(old_cfg)
     new_brain = GrowingBrain(new_cfg)
-    if int(old_brain.h_max) != int(new_brain.h_max):
-        raise ValueError(f"h_max differs: {old_brain.h_max} != {new_brain.h_max}")
+    if int(new_brain.h_max) < int(old_brain.h_max):
+        raise ValueError(f"h_max shrinks: {old_brain.h_max} -> {new_brain.h_max}")
     if int(new_brain.n_in) < int(old_brain.n_in):
         raise ValueError(f"n_in shrinks: {old_brain.n_in} -> {new_brain.n_in}")
     if int(new_brain.n_out) < int(old_brain.n_out):
         raise ValueError(f"n_out shrinks: {old_brain.n_out} -> {new_brain.n_out}")
     template = new_brain.prepare(new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg)))
-    h_max = int(old_brain.h_max)
-    old_m, old_n_in, new_n_in = int(old_brain.m), int(old_brain.n_in), int(new_brain.n_in)
-    delta_in = new_n_in - old_n_in
+    old_h, new_h = int(old_brain.h_max), int(new_brain.h_max)
+    old_out, old_n_in, new_n_in = int(old_brain.n_out), int(old_brain.n_in), int(new_brain.n_in)
 
     def embed(name: str, old_val, new_template):
         old_arr = jnp.asarray(old_val)
         out = jnp.zeros_like(jnp.asarray(new_template))
         if name in _DENSE_MATRIX_LEAVES:
-            return _embed_dense(name, old_arr, out, old_m, old_n_in, old_brain.n_nodes, new_n_in)
-        if name == "syn_src":
-            src = old_arr.astype(jnp.int32)
-            return jnp.where(src >= old_n_in, src + delta_in, src).astype(out.dtype)
+            return _embed_dense(name, old_arr, out, old_h, new_h, old_out, old_n_in, old_brain.n_nodes, new_n_in)
+        if name in ("src", "dst", "syn_src", "syn_dst"):
+            return _embed_syn_index(name, old_arr, out, old_n_in, new_n_in, old_h, new_h)
         if name in _NODE_VECTOR_LEAVES:
-            return _embed_node_vec(name, old_arr, out, old_m, h_max)
+            return _embed_node_vec(name, old_arr, out, old_h, new_h, old_out)
         if name in _NODE_MATRIX_LEAVES:
-            return _embed_node_mat(name, old_arr, out, old_m)
+            return _embed_node_mat(name, old_arr, out, old_h, new_h, old_out)
         if name in ("pc_P", "pc_Q"):
-            return _embed_pc(name, old_arr, out, old_m, old_n_in, h_max)
+            return _embed_pc(name, old_arr, out, old_h, new_h, old_out, old_n_in)
         if old_arr.shape == out.shape:
             return out.at[...].set(old_arr)
         if old_arr.ndim == out.ndim and all(d <= n for d, n in zip(old_arr.shape, out.shape, strict=True)):

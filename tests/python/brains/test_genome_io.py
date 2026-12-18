@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, tile_genome
+from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, tile_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.viewer.matter import parse_args
@@ -143,3 +143,83 @@ def test_saved_experiment_checkpoint(path):
     brain = GrowingBrain(config)
     assert genome["node_mask"].shape == (brain.m,)
     assert genome["conn_mask"].shape == (brain.m, brain.n_nodes)
+
+
+def test_upgrade_genome_io_grows_hidden_max_preserving_rollout() -> None:
+    """Raising `hidden_max` (with active hidden neurons, hormones, and I/O growth) keeps logits bit-exact."""
+    old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=12)
+    new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=16, GROW_INIT_CONNS=12)
+    old_brain = GrowingBrain(old_cfg)
+    new_brain = GrowingBrain(new_cfg)
+    genome = _genome(old_cfg)
+    # Activate two hidden neurons with recurrent & hormone weights, and disable stochastic noise for exact comparison.
+    genome["node_mask"] = genome["node_mask"].at[:2].set(1.0)
+    genome["conn_mask"] = genome["conn_mask"].at[:2, :4].set(1.0).at[4:7, old_brain.n_in : old_brain.n_in + 2].set(1.0)
+    genome["w0"] = (0.3 * jax.random.normal(jax.random.PRNGKey(9), genome["w0"].shape)) * genome["conn_mask"]
+    genome["hormone_emit"] = 0.2 * jax.random.normal(jax.random.PRNGKey(10), genome["hormone_emit"].shape)
+    genome["hormone_rec_bias"] = 0.2 * jax.random.normal(jax.random.PRNGKey(11), genome["hormone_rec_bias"].shape)
+    genome["log_noise"] = jnp.asarray(-jnp.inf, jnp.float32)
+
+    upgraded = upgrade_genome_io(genome, old_cfg, new_cfg, jax.random.PRNGKey(7))
+    assert upgraded["node_mask"].shape == (16 + 14,)
+    np.testing.assert_array_equal(np.asarray(upgraded["node_mask"][:4]), np.asarray(genome["node_mask"][:4]))
+    np.testing.assert_array_equal(np.asarray(upgraded["node_mask"][4:16]), np.zeros((12,), np.float32))
+    np.testing.assert_array_equal(np.asarray(upgraded["node_mask"][16:]), np.ones((14,), np.float32))
+
+    # Multi-step plastic rollout with non-zero rewards: first 13 outputs must match bit-exact.
+    k_sp, k_sc, k_aim = jax.random.split(jax.random.PRNGKey(19), 3)
+    obs_old = BrainObs(
+        spatial=0.4 * jax.random.normal(k_sp, (54, 10)),
+        scalar=0.4 * jax.random.normal(k_sc, (16,)),
+        aim_features=0.4 * jax.random.normal(k_aim, (10,)),
+        reward_delta=jnp.float32(0.0),
+        born=jnp.bool_(False),
+    )
+    obs_new = obs_old.replace(scalar=jnp.concatenate([obs_old.scalar, jnp.asarray([1.0, -1.0, 0.5, -0.5])]))
+    rewards = jnp.asarray([0.0, 40.0, 0.0, -10.0, 20.0], jnp.float32)
+
+    @jax.jit
+    def compare(g_old, g_new):
+        def step_old(carry, r):
+            act, nxt = old_brain.apply(g_old, carry, obs_old.replace(reward_delta=r))
+            return nxt, act.logits
+
+        def step_new(carry, r):
+            act, nxt = new_brain.apply(g_new, carry, obs_new.replace(reward_delta=r))
+            return nxt, act.logits
+
+        _, lo = jax.lax.scan(step_old, old_brain.initialize_carry(jax.random.PRNGKey(3), None), rewards)
+        _, ln = jax.lax.scan(step_new, new_brain.initialize_carry(jax.random.PRNGKey(3), None), rewards)
+        return lo, ln
+
+    logits_old, logits_new = compare(genome, upgraded)
+    np.testing.assert_allclose(np.asarray(logits_new[:, :13]), np.asarray(logits_old), atol=1e-5)
+
+    with pytest.raises(ValueError, match="h_max shrinks"):
+        upgrade_genome_io(upgraded, new_cfg, old_cfg, jax.random.PRNGKey(7))
+
+
+def test_upgrade_genome_io_grows_hidden_max_for_synapse_list_brain() -> None:
+    """Raising `hidden_max` and `synapse_slots` on a list brain shifts `syn_src`/`syn_dst` cleanly."""
+    old_cfg = matter_brain_config(
+        GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=10, GROW_SYNAPSE_LEVELS=7, GROW_SYNAPSE_SLOTS=32, GROW_LIFETIME_RIGL=False
+    )
+    new_cfg = matter_brain_config(
+        GROW_HIDDEN_MAX=12, GROW_INIT_CONNS=10, GROW_SYNAPSE_LEVELS=7, GROW_SYNAPSE_SLOTS=64, GROW_LIFETIME_RIGL=False
+    )
+    old_brain = GrowingBrain(old_cfg)
+    new_brain = GrowingBrain(new_cfg)
+    genome = _genome(old_cfg)
+    genome["node_mask"] = genome["node_mask"].at[0].set(1.0)
+    genome["conn_mask"] = genome["conn_mask"].at[0, 0].set(1.0).at[4, old_brain.n_in].set(1.0)
+    genome["w0"] = genome["w0"].at[0, 0].set(0.5).at[4, old_brain.n_in].set(-0.5)
+    genome["log_noise"] = jnp.asarray(-jnp.inf, jnp.float32)
+    prepared = old_brain.prepare(genome)
+    upgraded = upgrade_genome_io(prepared, old_cfg, new_cfg, jax.random.PRNGKey(5))
+
+    obs = _obs().replace(spatial=jnp.ones((54, 10), jnp.float32) * 0.25)
+    act_old, _ = old_brain.apply(prepared, old_brain.initialize_carry(jax.random.PRNGKey(1), None), obs)
+    act_new, _ = new_brain.apply(upgraded, new_brain.initialize_carry(jax.random.PRNGKey(1), None), obs)
+    assert upgraded["syn"]["src"].shape == (64,)
+    assert upgraded["syn"]["dst"].shape == (64,)
+    np.testing.assert_allclose(np.asarray(act_new.logits), np.asarray(act_old.logits), atol=1e-5)

@@ -298,8 +298,8 @@ def test_upgrade_genome_io_structure_and_errors(chem: Chemistry) -> None:
     np.testing.assert_allclose(np.asarray(logits_driven), np.asarray(logits_new), atol=1e-5)
     with pytest.raises(ValueError):
         upgrade_genome_io(upgraded, new_cfg, old_cfg, jax.random.PRNGKey(7))
-    bad_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=16, GROW_INIT_CONNS=6)
-    with pytest.raises(ValueError):
+    bad_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=2, GROW_INIT_CONNS=6)
+    with pytest.raises(ValueError, match="h_max shrinks"):
         upgrade_genome_io(genome, old_cfg, bad_cfg, jax.random.PRNGKey(7))
 
 
@@ -334,6 +334,6 @@ def test_upgrade_genome_io_preserves_existing_outputs(chem: Chemistry) -> None:
     np.testing.assert_allclose(np.asarray(act_driven.logits), np.asarray(act_new.logits), atol=1e-5)
     with pytest.raises(ValueError):
         upgrade_genome_io(upgraded, new_cfg, old_cfg, jax.random.PRNGKey(7))
-    bad_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=16, GROW_INIT_CONNS=6)
-    with pytest.raises(ValueError):
+    bad_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=2, GROW_INIT_CONNS=6)
+    with pytest.raises(ValueError, match="h_max shrinks"):
         upgrade_genome_io(genome, old_cfg, bad_cfg, jax.random.PRNGKey(7))
