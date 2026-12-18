@@ -86,11 +86,20 @@ def _update_retina(brain, genome: dict, carry: dict, obs, started, m) -> dict:
     ret_trace = jax.nn.sigmoid(genome["ret_logit_trace"])
     ret_dw = m * carry["ret_e"]
     ret_w = jnp.clip((1.0 - ret_decay) * ret_w_prev + ret_eta * ret_dw, -W_MAX, W_MAX)
+    ret_mask = (genome["ret_mask"] > 0.5).astype(jnp.float32) if "ret_mask" in genome else None
+    if ret_mask is not None:
+        ret_w = ret_w * ret_mask[None, :]
     encoded = jnp.tanh(obs.spatial @ ret_w)
+    if ret_mask is not None:
+        encoded = encoded * ret_mask[None, :]
     x = jnp.concatenate([encoded.reshape(-1), obs.scalar])
     u_a = obs.aim_features
     v_a = jnp.tanh(u_a @ ret_w)
+    if ret_mask is not None:
+        v_a = v_a * ret_mask
     ret_e = ret_trace * carry["ret_e"] + genome["ret_a"] * jnp.outer(u_a, v_a) + genome["ret_b"] * u_a[:, None]
+    if ret_mask is not None:
+        ret_e = ret_e * ret_mask[None, :]
     return {"x": x, "ret_w": ret_w, "ret_e": ret_e}
 
 

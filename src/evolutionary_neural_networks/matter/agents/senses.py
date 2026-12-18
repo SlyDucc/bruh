@@ -16,6 +16,7 @@ from ..chemistry import Chemistry
 from .actions import _basis_jax
 from .bodies import Bodies, BodyConfig, occupancy_mask, signal_array
 from .los import _EYE_FLAT, PATCH_SIZE, _lazy_jax, los_visible
+from .rays import cast_rays_all
 
 SPATIAL_CELLS = 54
 SPATIAL_CHANNELS = 10
@@ -254,6 +255,9 @@ def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) ->
     )
     sense = lambda one: _sense_one(pads, table, one, chem, cfg)  # noqa: E731
     spatial, scalar, aim = jax.vmap(sense)(agent)
+    if cfg.vision_rays:
+        rays = cast_rays_all(cells, bodies, chem, table, cfg.vision_range)
+        spatial = jnp.concatenate([spatial[:, :27, :], rays], axis=1)
     if int(cfg.signal_channels) >= 1:
         scalar = jnp.concatenate([scalar, _ear_scalars(bodies, cfg)], axis=1).astype(jnp.float32)
     return spatial, scalar, aim

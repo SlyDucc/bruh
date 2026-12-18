@@ -60,6 +60,8 @@ class GrowingBrain:
         self.list_rigl = bool(self.slots) and self.lifetime_rigl
         self.dense_rigl = self.lifetime_rigl and not self.slots
         self.retina = config.retina
+        self.retina_evolve = config.retina_evolve
+        self.retina_init_channels = config.retina_init_channels
         self.predictive = config.predictive
         self.n_spatial = config.spatial_cells
         self.c_cell = config.spatial_channels
@@ -142,10 +144,20 @@ class GrowingBrain:
         """Core genome: sparse input->output wiring, starting weights, plasticity genes, and retain/Oja state."""
         node_mask = jnp.zeros((self.m,), jnp.float32).at[self.h_max :].set(1.0)
         # Pick `init_conns` distinct random input -> output edges without replacement.
-        n_io = self.n_out * self.n_in
-        k_pick = min(self.init_conns, n_io)
-        perm = jax.random.permutation(k_conn, n_io)[:k_pick]
-        io_mask = jnp.zeros((n_io,), jnp.float32).at[perm].set(1.0).reshape(self.n_out, self.n_in)
+        if self.retina_evolve:
+            init_ret = (jnp.arange(self.c_ret) < self.retina_init_channels).astype(jnp.float32)
+            sp = jnp.broadcast_to(init_ret[None, :], (self.n_spatial, self.c_ret)).reshape(-1)
+            active_in = jnp.concatenate([sp, jnp.ones((self.n_scalar,), jnp.float32)])
+            elig = jnp.broadcast_to(active_in[None, :], (self.n_out, self.n_in)).reshape(-1) > 0.5
+            k_pick = min(self.init_conns, self.n_out * (self.n_spatial * self.retina_init_channels + self.n_scalar))
+            scores = jnp.where(elig, jax.random.uniform(k_conn, (self.n_out * self.n_in,)), -1.0)
+            perm = jnp.argsort(scores)[-k_pick:]
+            io_mask = jnp.zeros((self.n_out * self.n_in,), jnp.float32).at[perm].set(1.0).reshape(self.n_out, self.n_in)
+        else:
+            n_io = self.n_out * self.n_in
+            k_pick = min(self.init_conns, n_io)
+            perm = jax.random.permutation(k_conn, n_io)[:k_pick]
+            io_mask = jnp.zeros((n_io,), jnp.float32).at[perm].set(1.0).reshape(self.n_out, self.n_in)
         conn_mask = jnp.zeros((self.m, self.n_nodes), jnp.float32)
         conn_mask = conn_mask.at[self.h_max :, : self.n_in].set(io_mask)
         w0 = INIT_WEIGHT_STD * jax.random.normal(k_w, (self.m, self.n_nodes)) * conn_mask
@@ -205,16 +217,19 @@ class GrowingBrain:
         if self.retina:
             # Evolved 2D plastic retinal filter: all weights and learning rule signs evolved.
             k_rw, k_ra, k_rb = jax.random.split(jax.random.fold_in(rng, 101), 3)
+            rshape = (self.c_ret,) if self.retina_evolve else ()
             params.update(
                 {
                     "ret_w0": 0.3 * jax.random.normal(k_rw, self.ret_shape, jnp.float32),
-                    "ret_a": 0.3 * jax.random.normal(k_ra, (), jnp.float32),
-                    "ret_b": 0.3 * jax.random.normal(k_rb, (), jnp.float32),
-                    "ret_log_eta": jnp.asarray(jnp.log(0.2), jnp.float32),
-                    "ret_logit_trace": jnp.asarray(-2.0, jnp.float32),
-                    "ret_log_decay": jnp.asarray(jnp.log(0.005), jnp.float32),
+                    "ret_a": 0.3 * jax.random.normal(k_ra, rshape, jnp.float32),
+                    "ret_b": 0.3 * jax.random.normal(k_rb, rshape, jnp.float32),
+                    "ret_log_eta": jnp.full(rshape, jnp.log(0.2), jnp.float32),
+                    "ret_logit_trace": jnp.full(rshape, -2.0, jnp.float32),
+                    "ret_log_decay": jnp.full(rshape, jnp.log(0.005), jnp.float32),
                 }
             )
+            if self.retina_evolve:
+                params["ret_mask"] = (jnp.arange(self.c_ret) < self.retina_init_channels).astype(jnp.float32)
         if self.predictive:
             # ADR 0004: local predictive coding learning rates, decay, loop alignment Q rate, and homeostasis.
             params.update(
