@@ -164,6 +164,11 @@ Every following agent-candidate experiment stays strictly zero-backprop and zero
 | Curriculum B2 (A2 transferred to 3D `ecosystem`, 120g, final) | `ecosystem` | **55.63** | 67.81 | **46.25** | **42.81** | 0.00 | 99.8% |
 | Retinal bias `ret_b` only (0 hidden, `3,185` conns, A2, 140g, best) | Flat + dist | 40.31 | 33.44 | 37.50 | 25.63 | 5.31 | 88.4% |
 | Retinal bias `ret_b` + 16 hidden (`7,569` conns, A2 -> B2, final) | `ecosystem` | 33.13 | 34.38 | 35.63 | 30.63 | 33.13 | 89.2% |
+| `OpticTectum` 300g A2 -> B2 (`2,827` params, `eat=2.0`, final) | `ecosystem` | **47.19** | **37.81** | **30.94** | **23.13** | 17.50 | 92.1% |
+| `OpticTectum` 160g direct (no curriculum, `eat=2.0`, best) | `ecosystem` | 31.25 | 34.06 | 25.00 | 29.38 | 10.94 | 96.1% |
+| `OpticTectum` 600g A2 (300g, zero-shot, `eat=2.0`) | `ecosystem` | **43.75** | **34.69** | 37.81 | **30.00** | 23.13 | 92.9% |
+| `OpticTectum` 600g B2 (`eat=2.0`, final) | `ecosystem` | **58.44** | 66.88 | **55.63** | **50.63** | 29.38 | 65.0% |
+| `OpticTectum` 600g B2 best (ADR 0028 std costs, 1,000s) | `ecosystem` | **101.25** | **79.69** | **92.19** | **78.44** | **47.50** | 51.4% |
 
 Key findings from these follow-up tests:
 
@@ -177,6 +182,10 @@ Key findings from these follow-up tests:
 - **Growing-environment curriculum unlocks zero-backprop ray steering:** Evolving `GrowingBrain` on a flat soil floor (Curriculum A1) produced **3.2x visual steering**.
   Holdout scores dropped from `198.75` normal (`0.0%` zero-food) to `61.88` under `food_as_air` and `101.88` under `const_sand_rays`.
   Transferring A1 to 3D `ecosystem` (B1) gave the first zero-backprop `GrowingBrain` on `ecosystem` that drops sharply under constant rays (`46.88 -> 29.06`, `-38%`, both near `90%` `eat_rate`).
+- **Optic-Tectum attention + curriculum unlocks color discrimination:** Hit-gated scene contrast and plastic WTA salience heads (`3` far, `2` near) solved 3D `ecosystem` under `A2 -> B2` transfer.
+  At 300 generations (`eat_cost = 2.0`), scores dropped from `47.19` normal to `37.81` (`food_as_sand`, `-20%`), `30.94` (`food_as_air`, `-34%`), `23.13` (`const_sand_rays`, `-51%`), and `17.50` (`blind`, `-63%`).
+  At 600 generations under standard [ADR 0028](../adr/0028-turn-and-eat-costs.md) costs (`1,000` steps), the champion scored `101.25` normal (`alive = 283.8`, `eat_rate = 51.4%`) vs `79.69` (`food_as_sand`, `-21.3%`), `78.44` (`const_sand_rays`, `-22.5%`), and `47.50` (`blind`, `-53.1%`).
+  Inspecting the 600-generation ray salience logits confirmed zero-hardcoding specialization: `head0` (`+3.16`) and `head2` (`+5.44`) peaked on red `fruit`, while `head1` (`+0.00`) peaked on green `plant` over all non-edible terrain (`-0.59` to `-1.14`).
 
 ## Retinal separability and hidden-layer bottleneck
 
