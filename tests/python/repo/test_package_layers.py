@@ -69,6 +69,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.stage2_eval": 3,
     f"{ROOT_PKG}.scenarios.stage3_eval": 3,
     f"{ROOT_PKG}.scenarios.comm_eval": 3,
+    f"{ROOT_PKG}.scenarios.vision_ablation": 4,
 }
 
 VIEWER_LAYERS: dict[str, int] = {
