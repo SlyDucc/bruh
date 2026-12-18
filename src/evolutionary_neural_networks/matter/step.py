@@ -93,7 +93,13 @@ def movement_passes(capacity: int | None) -> tuple[Pass, ...]:
 
         return single(cells, key, phase)
 
+    move._is_move_pass = True  # type: ignore[attr-defined]
     return (move, *DEFAULT_PASSES[1:])
+
+
+def _is_move_pass(pass_fn: Pass) -> bool:
+    """Return whether `pass_fn` is the default or sparse movement pass."""
+    return pass_fn is move_pass or bool(getattr(pass_fn, "_is_move_pass", False))
 
 
 def rate_cycle_period(rates: tuple[int, ...] | None) -> int:
@@ -166,7 +172,7 @@ def run_tick(
     phase = tick_arr % 8
     original = previous = cells.material
     for idx, pass_fn in enumerate(passes):
-        if isinstance(cells, FluidCells) and pass_fn is move_pass:
+        if isinstance(cells, FluidCells) and _is_move_pass(pass_fn):
             pass_fn = flow_pass
         rate = 1 if rates is None else rates[idx]
         if rate == 1:
