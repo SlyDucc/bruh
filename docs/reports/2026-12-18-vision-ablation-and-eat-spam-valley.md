@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Foveated ray vision ablations and the eat-spam local optimum"
-description: "Documents ray-sensor fixes in pull request 298 and counterfactual vision ablations across six non-hardcoded Stage 1 experiments."
+description: "Documents ray-sensor fixes in pull request 298, counterfactual vision ablations across non-hardcoded evolution and curriculum experiments, and retinal separability limits."
 status: active
 tags: [evolution, foraging, vision, rays, ablation, selection]
 generated:
@@ -36,9 +36,11 @@ First, three concrete bugs in the initial ray prototype weakened visual signal a
 Fixing those bugs in commit `d02d952` raises `ReactiveForager` on `arid 48 x 16 x 48` from `3.125` to `102.500` (`+127.8%` over patch vision `45.000`).
 When food disappears from observations, `ReactiveForager` drops from `75.63` to `0.00`, which confirms that the ray sensor works.
 
-Second, across six non-hardcoded evolution experiments, evolved `GrowingBrain` agents still ignore food visually and rely on blind roaming plus `eat` spam.
-Replacing every edible cell with `sand` inside observations leaves evolved scores unchanged or higher across both `MemorySelection` and `OpenAI-ES`.
-The underlying cause is a deceptive fitness valley in Stage 1 where gross-food selection rewards high-rate `eat` spam from generation 0.
+Second, across eighteen non-hardcoded experiments, evolving `GrowingBrain` directly on bumpy `ecosystem` or `arid` terrain ignores food visually and falls into either blind `eat` spam (`90–100%`) or zero-eat collapse (`0%`).
+Third, growing-environment curriculum transfer from a flat soil arena to 3D `ecosystem` yields the first zero-backprop `GrowingBrain` agents with real spatial ray steering.
+They score `198.75` normal vs `61.88` `food_as_air` on flat worlds, and `46.88` vs `29.06` constant rays on `ecosystem`.
+Fourth, retinal analysis shows why those agents steer toward solid silhouettes instead of food colors.
+`plant`, `fruit`, and `seed` span opposite RGB corners around `sand`, `rock`, `wood`, and `soil`, while `GrowingBrain` uses a bias-free retina (`tanh(spatial @ ret_w)`) with zero active hidden neurons.
 
 ## Bugs identified and fixed in pull request 298
 
@@ -79,10 +81,11 @@ Each cell reports the share of spots with at least one edible ray hit and the to
 
 Headline food scores alone cannot distinguish visual steering from blind sweeping or DC motor bias.
 Each ablation runs eight unseen [ADR 0026](../adr/0026-selection-under-noisy-fitness.md) holdout worlds (`31000` through `31007`, eight agents per world, `physics_ticks = 1`, `1,000` steps unless noted).
-Four sensing interventions change observations while keeping real food present in the world physics:
+Five sensing interventions change observations while keeping real food present in the world physics:
 
 - **`normal`:** unmodified observations.
-- **`food_invisible`:** replaces every edible material with `sand` inside `sense_all` only; agents can still eat real food if they bump into it.
+- **`food_invisible` (`food_as_sand`):** replaces every edible material with `sand` inside `sense_all` only; agents can still eat real food if they bump into it.
+- **`food_as_air`:** replaces every edible material with `air` inside `sense_all` only, which deletes both color and solid-silhouette cues on flat floors.
 - **`const_sand_rays`:** replaces all 27 ray vectors with a fixed `sand` vector at distance 5 (zero spatial ray information, constant DC level preserved).
 - **`blind`:** zeroes all 54 spatial slots and `aim_features`.
 
@@ -139,17 +142,64 @@ Two mechanisms create this deceptive valley:
    Burning `100` starting energy in 45 steps of `eat` spam for one `+40` plant still beats every zero-food explorer.
    That advantage collapses the population into the eat-spam basin by generation 15.
 
+## Follow-up non-hardcoded directions
+
+Testing each proposed direction on GPU (`eat_cost = 2.0` or `4.0`, `move_cost = 0.5`, `turn_cost = 0.25`, 8 holdout seeds) separates credit-assignment limits from environment and architecture limits.
+The PPO probe uses backprop only as a diagnostic upper bound to test sensor learnability.
+Every following agent-candidate experiment stays strictly zero-backprop and zero-hardcoding ([ADR 0003](../adr/0003-growing-hebbian-agents-and-environment.md)).
+
+| Direction and setup | Eval world | `normal` | `food_as_sand` | `food_as_air` | `const_sand_rays` | `blind` | `eat_rate` |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PPO diagnostic (`food - action_cost`, `eat=2.0`, 200 upd) | `ecosystem` | 0.00 | 0.00 | — | 0.00 | 0.00 | 0.0% |
+| PPO diagnostic (pure `food/40`, `eat=2.0`, 240 upd) | `ecosystem` | **56.88** | 79.69 | — | **17.81** | 17.19 | 26.8% |
+| Net-eat ES (`GrowingBrain`, `food - 4*eats`, 150g) | `ecosystem` | 0.00 | 0.00 | — | 0.00 | 0.00 | 0.0% |
+| Stage 2 toxic-vs-edible ES (`GrowingBrain`, `eat=2.0`, 120g) | Stage 2 `chem_a` | **210.94** | **185.63** | — | **157.50** | 61.88 | 96.8% |
+| MAP-Elites (`5 x 4` `eat_rate x disp`, `eat=4.0`, 200g) | `ecosystem` | 10.94 | 7.19 | — | 9.06 | 1.25 | 5.1% |
+| Evolved 2D/3D Conv ES (`2,107` params, `eat=2.0`, 200g, best) | `ecosystem` | 50.63 | 47.50 | 54.69 | 46.25 | 0.00 | 75.9% |
+| Local `TD(lambda)` dopamine ES (inherited + lifetime `w_v`, 150g) | `ecosystem` | 15.63 | 21.88 | 18.44 | 12.19 | 13.75 | 62.3% |
+| Local `TD(lambda)` dopamine ES (zero-init lifetime `w_v`, 150g) | `ecosystem` | 25.94 | 27.50 | 25.00 | 22.81 | 9.38 | 93.8% |
+| Curriculum A1 (flat soil, 36 foods, `eat=2.0`, 120g) | Flat | **198.75** | 190.94 | **61.88** | **101.88** | 0.63 | 91.8% |
+| Curriculum B1 (A1 transferred to 3D `ecosystem`, 120g, final) | `ecosystem` | **46.88** | 48.44 | **37.19** | **29.06** | 19.69 | 90.0% |
+| Curriculum A2 (flat + 108 `sand`/`rock`/`wood` distractors, 140g) | Flat + dist | **114.69** | 122.19 | 105.31 | **71.56** | 0.00 | 99.9% |
+| Curriculum B2 (A2 transferred to 3D `ecosystem`, 120g, final) | `ecosystem` | **55.63** | 67.81 | **46.25** | **42.81** | 0.00 | 99.8% |
+| Retinal bias `ret_b` only (0 hidden, `3,185` conns, A2, 140g, best) | Flat + dist | 40.31 | 33.44 | 37.50 | 25.63 | 5.31 | 88.4% |
+| Retinal bias `ret_b` + 16 hidden (`7,569` conns, A2 -> B2, final) | `ecosystem` | 33.13 | 34.38 | 35.63 | 30.63 | 33.13 | 89.2% |
+
+Key findings from these follow-up tests:
+
+- **Double-sided eat cliff:** Subtracting wasted `eat` cost (`food - 4 * eat_attempts`) flips ES from the `100%` eat-spam wall straight to the `0%` zero-eat wall by generation 15 (`0.00` holdout food).
+  Subtracting `move_cost + turn_cost` in PPO similarly collapses agents to standing still (`alive = 354.5`, `food = 0.00`).
+- **Per-step credit assignment learns ray navigation:** Pure-food PPO (`eat_cost = 2.0`) avoided 95% eat-spam (`26.8%`) and dropped `3.2x` under `const_sand_rays` (`56.88 -> 17.81`).
+  This confirms that the fixed ray sensor is learnable on `ecosystem`.
+- **Architecture and local TD do not bypass cold-start sparse terrain:** Both the 2D/3D Conv (`food_as_air = 54.69 > normal = 50.63`) and local `TD(lambda)` (`15.63` / `25.94`) stayed in eat-spam on `ecosystem`.
+  MAP-Elites kept low-`eat_rate` niches alive (`5.1%`).
+  However, 4-seed noise let lucky-spawn outliers (`disp = 2.6`) fill the archive (`10.94` holdout).
+- **Growing-environment curriculum unlocks zero-backprop ray steering:** Evolving `GrowingBrain` on a flat soil floor (Curriculum A1) produced **3.2x visual steering**.
+  Holdout scores dropped from `198.75` normal (`0.0%` zero-food) to `61.88` under `food_as_air` and `101.88` under `const_sand_rays`.
+  Transferring A1 to 3D `ecosystem` (B1) gave the first zero-backprop `GrowingBrain` on `ecosystem` that drops sharply under constant rays (`46.88 -> 29.06`, `-38%`, both near `90%` `eat_rate`).
+
+## Retinal separability and hidden-layer bottleneck
+
+Curriculum A1 and A2 exposed why every run steered toward solid silhouettes (`normal >> food_as_air`, `normal >> const_sand_rays`) while ignoring food colors (`food_as_sand >= normal`):
+
+- The three edible materials in `ecosystem` sit in opposite RGB corners (`plant = [0.28, 0.69, 0.31]`, `fruit = [0.88, 0.31, 0.28]`, `seed = [0.78, 0.67, 0.31]`).
+  Non-edible terrain sits inside the convex hull between them (`sand = [0.86, 0.75, 0.47]`, `rock = [0.51, 0.51, 0.53]`, `wood = [0.57, 0.41, 0.26]`, `soil = [0.43, 0.31, 0.20]`).
+  `seed` and `sand` are only `0.19` apart in 5D material space.
+- `GrowingBrain` encodes each cell as `tanh(obs.spatial @ ret_w)` with no retinal bias term, and `matter_brain_config` starts with zero active hidden neurons (`node_mask[:64] == 0.0`).
+- Fitting a multi-distance linear readout over ray hits (`d in {1, 5, 15}`) plus sky misses (`all zeros`) shows that a 1-channel retina cannot separate `{plant, fruit, seed}` from non-edible matter (`margin = -0.070`).
+  With 4 retinal channels, adding a retinal bias (`tanh(spatial @ ret_w + ret_b)`) cuts peak non-edible response fourfold (`+0.275 -> +0.066`) and widens the edible margin from `+0.545` to `+0.690` (`tanh(relu(...))` scored worse at `+0.038`).
+- Testing `ret_b` directly under ES on Curriculum A2, however, performed worse than the bias-free 0-hidden baseline (`114.69`).
+  Adding `ret_b` + 16 dense hidden neurons (`7,569` connections) drowned the 32-pair ES gradient and collapsed to blind behavior (`24.06` vs `26.88` blind on A2; `33.13` vs `33.13` blind on B2).
+  Adding `ret_b` alone (0 hidden, `3,185` connections) scored `40.31` best (`33.44` `food_as_sand`, `25.63` `const_sand_rays`) and `34.69` final (`39.06` `food_as_sand`), because a uniform `ret_b` injects a non-zero DC value (`tanh(ret_b)`) onto every empty sky ray.
+
 ## Implications for next designs
 
 None of the changes in this list hardcode steering or material rules:
 
-- **Net-energy or hazard-penalized foraging:** Test Stage 2 toxic-vs-edible environments or net lifetime energy fitness.
-  Indiscriminate `eat` spam then scores strictly worse than selective exploration.
-- **Diversity preservation:** Protect low-`eat_rate` lineages with MAP-Elites or behavioral speciation.
-  Early eat-spammers then cannot wipe out developing visual circuits in generations 0 through 15.
-- **Learned spatial inductive bias or gradient credit assignment:** Test an evolved convolutional readout over the `(3, 9)` ray grid, or test policy-gradient / BPTT baselines.
-  Both keep all weights learned and test whether shared spatial parameters cross the four-conjunction cliff.
-- **Standardize the invisible-food ablation:** Include `food_invisible` and `const_sand_rays` checks alongside holdout scores before claiming visual navigation on future runs.
+- **Growing-environment curriculum:** Pre-evolve visual steering on flat arenas before transferring into bumpy 3D biomes, directly matching [ADR 0003](../adr/0003-growing-hebbian-agents-and-environment.md).
+- **Hit-gated retinal bias or sparse hidden growth:** Keep empty sky rays at zero when testing retinal bias (`mask * tanh(spatial @ ret_w + ret_b)`).
+  Grow hidden neurons gradually instead of initializing `7,569` dense ES weights at once.
+- **Standardize the five-mode ablation:** Include `food_as_sand`, `food_as_air`, `const_sand_rays`, and `blind` checks alongside holdout scores before claiming visual food discrimination on future runs.
 
 ## Verification
 
