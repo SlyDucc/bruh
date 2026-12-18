@@ -159,21 +159,14 @@ def _move_toward(cells, index, ahead_passable, ahead_hot, climb: bool = True):
 
 
 def _ray_move_toward(near_cells, ray_idx, ahead_passable, ahead_hot):
-    """Turn toward peripheral ray hits; otherwise walk and climb toward the ray direction."""
+    """Sidestep toward wide-angle ray hits (avoiding 90-degree diagonal livelock); walk forward for centered hits."""
     pitch = ray_idx // 9
     yaw = ray_idx % 9
     dr_slot = jnp.where(yaw < 4, 0, jnp.where(yaw > 4, 2, 1))
-    virtual_idx = 18 + pitch * 3 + dr_slot
-    walk = _move_toward(near_cells, virtual_idx, ahead_passable, ahead_hot, climb=True)
-    zero = jnp.float32(0.0)
-    periph_left = yaw <= 1
-    periph_right = yaw >= 7
-    turn = jnp.where(periph_left, -_MOVE, jnp.where(periph_right, _MOVE, walk[0]))
-    stop_periph = periph_left | periph_right
-    fwd = jnp.where(stop_periph, zero, walk[1])
-    side = jnp.where(stop_periph, zero, walk[2])
-    jump = jnp.where(stop_periph, zero, walk[3])
-    return turn, fwd, side, jump
+    wide = (yaw <= 1) | (yaw >= 7)
+    df_base = jnp.where(wide, 9, 18)
+    virtual_idx = df_base + pitch * 3 + dr_slot
+    return _move_toward(near_cells, virtual_idx, ahead_passable, ahead_hot, climb=True)
 
 
 def _steer(

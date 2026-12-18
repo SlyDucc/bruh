@@ -121,3 +121,36 @@ def test_shallow_pitch_rays_spot_elevated_and_lower_food_and_reactive_steers():
     hit_up = np.asarray(sp_up[0, 27 + up_center])
     np.testing.assert_allclose(hit_up[:3], want_rgb, atol=1e-5)
     assert hit_up[7] > 0.0 and hit_up[8] == 0.0
+
+
+def test_reactive_forager_rays_reaches_diagonal_food_without_livelock() -> None:
+    """Wide-angle diagonal food at `(3, 3)` causes sidestepping and eating rather than R/L turning livelock."""
+    from evolutionary_neural_networks.brains.genome_io import tile_genome
+    from evolutionary_neural_networks.matter.scripted import ReactiveForager
+    from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+
+    chem = compile_catalog()
+    grid = Config(16, 10, 16)
+    base = initial_cells(grid, chem)
+    mat = np.array(base.material)
+    mat[1:-1, 1:3, 1:-1] = chem.names.index("soil")
+    mat[8, 3, 8] = chem.names.index("fruit")
+    cells = base.replace(material=jnp.asarray(mat, jnp.uint8))
+    cfg = WorldConfig(grid=grid, body=BodyConfig(vision_rays=True, vision_range=24), max_agents=1, physics_ticks=1)
+    brain = ReactiveForager(vision_rays=True)
+    s0 = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=np.asarray([[5, 3, 5]], np.int32), cells=cells)
+    s0 = s0.replace(bodies=s0.bodies.replace(facing=jnp.asarray([0], jnp.int32)))
+    params = tile_genome(brain.default_params(), 1)
+
+    @jax.jit
+    def run(state0):
+        def body(state, _):
+            nxt, metrics = step_world(state, params, chem, brain, cfg, rate_tick=state.tick)
+            return nxt, metrics["food_eaten"][0]
+
+        end, foods = jax.lax.scan(body, state0, None, length=16)
+        return end.bodies.pos[0], foods.sum()
+
+    end_pos, total_food = run(s0)
+    assert float(total_food) > 0.0
+    assert tuple(int(v) for v in np.asarray(end_pos)) != (5, 3, 5)
