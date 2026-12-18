@@ -152,19 +152,11 @@ def from_corners(corners: tuple[jax.Array, ...], offset: tuple) -> jax.Array:
     The corners are stacked, reshaped, and transposed into grid
     order, then rolled by the positive block offset on each axis,
     only where that offset bit is set. This is the inverse of
-    `to_corners` and uses no scatters. Corners may carry one
-    trailing channel axis, which passes through untouched.
+    `to_corners` and uses no scatters.
     """
-    first = corners[0]
-    size_x, size_y, size_z = (int(size) for size in first.shape[:3])
-    stacked = jnp.stack(corners, axis=-1)
-    if first.ndim == 3:
-        joined = stacked.reshape(size_x, size_y, size_z, 2, 2, 2)
-        joined = joined.transpose(0, 3, 1, 4, 2, 5).reshape(size_x * 2, size_y * 2, size_z * 2)
-    else:
-        channels = int(first.shape[3])
-        joined = stacked.reshape(size_x, size_y, size_z, channels, 2, 2, 2)
-        joined = joined.transpose(0, 4, 1, 5, 2, 6, 3).reshape(size_x * 2, size_y * 2, size_z * 2, channels)
+    size_x, size_y, size_z = (int(size) for size in corners[0].shape)
+    joined = jnp.stack(corners, axis=-1).reshape(size_x, size_y, size_z, 2, 2, 2)
+    joined = joined.transpose(0, 3, 1, 4, 2, 5).reshape(size_x * 2, size_y * 2, size_z * 2)
     rolled = joined
     for axis in (0, 1, 2):
         rolled = shift_bit(rolled, offset[axis], axis, +1)
