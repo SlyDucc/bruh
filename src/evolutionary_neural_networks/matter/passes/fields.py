@@ -11,10 +11,12 @@ clamp at zero from below. The decay factor per tick is
 `ODOR_HALF_LIFE_S` for odor and `SOUND_HALF_LIFE_S` for sound. Both
 half-lives give a factor of 0.9 at the default tick of 0.05 seconds,
 as before. The diffusion coefficient per tick is
-`minimum(DIFFUSE_RATE_PER_S * chem.tick_s, 0.5)`, which is 0.15 at
-the default tick. Edge neighbors replicate the border cell. Sound
-has no sources in this slice, because bodies add sound in a later
-slice.
+`minimum(DIFFUSE_RATE_PER_S * chem.tick_s, MAX_DIFFUSE_COEFF)` with
+`MAX_DIFFUSE_COEFF = 1 / 6`, which is 0.15 at the default tick. The 1/6
+cap keeps the 6-neighbor explicit Laplacian a convex combination at
+large ticks (`test_fields_large_tick_stays_monotone`). Edge neighbors
+replicate the border cell. Sound has no sources in this slice, because
+bodies add sound in a later slice.
 
 Odor sources add after decay and diffusion. Each material adds
 its `odor` rate pooled to the coarse grid by the mean over its
@@ -38,6 +40,8 @@ from ..chemistry import Chemistry
 ODOR_HALF_LIFE_S = 0.3289406739480292
 SOUND_HALF_LIFE_S = 0.3289406739480292
 DIFFUSE_RATE_PER_S = 3.0
+# 6-neighbor explicit Laplacian convex-combination bound (test_fields_large_tick_stays_monotone).
+MAX_DIFFUSE_COEFF = 1.0 / 6.0
 
 
 def _diffuse(field_f: jax.Array, decay: jax.Array, coeff: jax.Array) -> jax.Array:
@@ -62,7 +66,7 @@ def fields_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Ce
     The key and the phase are unused, because the update is
     deterministic.
     """
-    coeff = jnp.minimum(jnp.float32(DIFFUSE_RATE_PER_S) * chem.tick_s, jnp.float32(0.5))
+    coeff = jnp.minimum(jnp.float32(DIFFUSE_RATE_PER_S) * chem.tick_s, jnp.float32(MAX_DIFFUSE_COEFF))
     odor_decay = jnp.power(jnp.float32(0.5), chem.tick_s / jnp.float32(ODOR_HALF_LIFE_S)).astype(jnp.float32)
     sound_decay = jnp.power(jnp.float32(0.5), chem.tick_s / jnp.float32(SOUND_HALF_LIFE_S)).astype(jnp.float32)
     odor_new = _diffuse(cells.odor.astype(jnp.float32), odor_decay, coeff) + _pool_odor(
