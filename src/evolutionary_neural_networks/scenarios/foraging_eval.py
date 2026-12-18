@@ -220,7 +220,8 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
     """Run both curriculum controls before starting evolution."""
     random_grouped = jnp.zeros((1, agents_per_world), jnp.float32)
     random_food = _eval_mean_food(evaluator, RandomAgent(), random_grouped, eval_pairs)
-    reactive = ReactiveForager()
+    cfg = getattr(evaluator, "_cfg", None)
+    reactive = ReactiveForager(vision_rays=bool(getattr(getattr(cfg, "body", None), "vision_rays", False)))
     params = single_grouped(reactive.default_params(), agents_per_world, 1)
     reactive_food = _eval_mean_food(evaluator, reactive, params, eval_pairs)
     return random_food, "matter.scripted.RandomAgent", reactive_food
@@ -228,7 +229,11 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
 
 def setup(args: RunOptions, chem):
     """Build the Stage 1 brain, evaluator, baselines, and starting population."""
-    brain_cfg = matter_brain_config()
+    brain_cfg = matter_brain_config(
+        retina_out_channels=int(getattr(args, "retina_channels", 2)),
+        retina_evolve=bool(getattr(args, "evolve_retina", False)),
+        retina_init_channels=int(getattr(args, "retina_init_channels", 2)),
+    )
     brain = GrowingBrain(brain_cfg)
     world_cfg = world_config(args)
     worlds = EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)

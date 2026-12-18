@@ -137,6 +137,43 @@ def test_stage1_environment_flag():
             parse(bad)
 
 
+def test_stage1_vision_and_retina_flags():
+    parse = _load_script("stage1").parse_args
+    default = parse([])
+    assert (default.vision_rays, default.vision_range, default.retina_channels, default.evolve_retina) == (
+        False,
+        24,
+        2,
+        False,
+    )
+    custom = parse(
+        [
+            "--vision-rays",
+            "--vision-range",
+            "20",
+            "--retina-channels",
+            "6",
+            "--evolve-retina",
+            "--retina-init-channels",
+            "3",
+        ]
+    )
+    assert (
+        custom.vision_rays,
+        custom.vision_range,
+        custom.retina_channels,
+        custom.evolve_retina,
+        custom.retina_init_channels,
+    ) == (True, 20, 6, True, 3)
+    for bad in (
+        ["--vision-range", "0"],
+        ["--retina-channels", "0"],
+        ["--evolve-retina", "--retina-channels", "2", "--retina-init-channels", "3"],
+    ):
+        with pytest.raises(SystemExit):
+            parse(bad)
+
+
 def test_only_stages_that_opt_in_accept_the_memory_mode():
     """Stage 1 returns rank scores in the memory mode; a stage that does not must fail before setup."""
     assert _load_script("stage1").STAGE.selection_modes == ("generation", "memory")

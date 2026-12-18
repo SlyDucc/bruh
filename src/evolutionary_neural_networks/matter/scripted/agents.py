@@ -57,6 +57,9 @@ class RandomAgent:
 
 
 class ReactiveForager:
+    def __init__(self, *, vision_rays: bool = False):
+        self._vision_rays = bool(vision_rays)
+
     def initialize_carry(self, key, obs=None):
         return {"key": key}
 
@@ -64,9 +67,18 @@ class ReactiveForager:
         """Steer to the best edible-prototype cell and eat when aimed."""
         params = _params_or_default(params, self)
         near_cells, far_cells = _patches(obs)
-        near_scores = _edible_scores(near_cells, params["target_rgb"])
-        far_scores = _edible_scores(far_cells, params["target_rgb"], far=True)
-        logits, next_key, _idx, _acted = _steer(near_scores, far_scores, near_cells, carry["key"], _EAT, 0.65, 0.65)
+        near_scores = _edible_scores(near_cells, params["target_rgb"], sharp=self._vision_rays)
+        far_scores = _edible_scores(far_cells, params["target_rgb"], far=True, rays=self._vision_rays)
+        logits, next_key, _idx, _acted = _steer(
+            near_scores,
+            far_scores,
+            near_cells,
+            carry["key"],
+            _EAT,
+            0.65,
+            0.65,
+            vision_rays=self._vision_rays,
+        )
         return BrainAction(logits=logits), {"key": next_key}
 
     def default_params(self) -> dict:

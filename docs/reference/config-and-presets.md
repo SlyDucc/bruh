@@ -55,11 +55,15 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `synapse_slots` | `GROW_SYNAPSE_SLOTS` | 0 | 0 | Synapse list size; 0 uses full matrices |
 | `candidates` | `GROW_CANDIDATES` | 32 | 32 | Candidate connections scored at a time |
 | `retina` | `GROW_RETINA` | `True` | `False` | Plastic retinal filter over the sensory grid |
+| `retina_evolve` | `GROW_RETINA_EVOLVE` | `False` | `False` | |
+| `retina_init_channels` | `GROW_RETINA_INIT_CHANNELS` | 2 | 2 | |
 | `predictive` | `GROW_PREDICTIVE` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
 | `mut_add_conn` | `GROW_MUT_ADD_CONN` | 0.25 | 0.25 | Chance per child to add one connection |
 | `mut_del_conn` | `GROW_MUT_DEL_CONN` | 0.15 | 0.15 | Chance per child to delete one connection |
 | `mut_add_neuron` | `GROW_MUT_ADD_NEURON` | 0.08 | 0.08 | Chance per child to split a connection |
 | `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
+| `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.04 | 0.04 | |
+| `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | |
 
 <!-- generated:end brain-config -->
 
@@ -226,23 +230,24 @@ Burial and body effects run last.
 
 | Field | Default | Field | Default |
 | :--- | :--- | :--- | :--- |
-| `inventory_size` | 1 | `passive_dig_sound` | 0.6 |
-| `allow_place` | `True` | `temp_comfort_lo` | 5.0 |
-| `initial_energy` | 100.0 | `temp_comfort_hi` | 45.0 |
-| `max_energy` | 150.0 | `temp_harm_rate` | 0.2 |
-| `max_health` | 100.0 | `fire_damage` | 8.0 |
-| `initial_temp` | 20.0 | `crush_damage` | 15.0 |
-| `life_cost` | 0.25 | `starve_damage` | 4.0 |
-| `move_cost` | 0.35 | `oxygen_use` | 0.03125 |
-| `turn_cost` | 0.05 | `oxygen_recovery` | 0.125 |
-| `eat_cost` | 0.1 | `drown_damage` | 5.0 |
-| `action_cost` | 0.5 | `heal_rate` | 0.5 |
-| `signal_cost` | 0.1 | `health_m_weight` | 1.0 |
-| `dig_strength` | 60.0 | `signal_channels` | 0 |
-| `eat_max_hardness` | 15.0 | `allow_signal` | `True` |
-| `push_strength` | 30.0 | `allow_hear` | `True` |
-| `signal_amp` | 2.0 | `hearing_radius` | 12.0 |
-| `passive_move_sound` | 0.3 | `parallel_actions` | `False` |
+| `inventory_size` | 1 | `temp_comfort_lo` | 5.0 |
+| `allow_place` | `True` | `temp_comfort_hi` | 45.0 |
+| `initial_energy` | 100.0 | `temp_harm_rate` | 0.2 |
+| `max_energy` | 150.0 | `fire_damage` | 8.0 |
+| `max_health` | 100.0 | `crush_damage` | 15.0 |
+| `initial_temp` | 20.0 | `starve_damage` | 4.0 |
+| `life_cost` | 0.25 | `oxygen_use` | 0.03125 |
+| `move_cost` | 0.35 | `oxygen_recovery` | 0.125 |
+| `turn_cost` | 0.05 | `drown_damage` | 5.0 |
+| `eat_cost` | 0.1 | `heal_rate` | 0.5 |
+| `action_cost` | 0.5 | `health_m_weight` | 1.0 |
+| `signal_cost` | 0.1 | `signal_channels` | 0 |
+| `dig_strength` | 60.0 | `allow_signal` | `True` |
+| `eat_max_hardness` | 15.0 | `allow_hear` | `True` |
+| `push_strength` | 30.0 | `hearing_radius` | 12.0 |
+| `signal_amp` | 2.0 | `parallel_actions` | `False` |
+| `passive_move_sound` | 0.3 | `vision_rays` | `False` |
+| `passive_dig_sound` | 0.6 | `vision_range` | 24 |
 
 <!-- generated:end body-config -->
 

@@ -35,11 +35,16 @@ def _patches(obs) -> tuple[jax.Array, jax.Array]:
     return obs.spatial[:27], obs.spatial[27:]
 
 
-def _edible_scores(cells: jax.Array, protos: jax.Array, far: bool = False) -> jax.Array:
+def _edible_scores(
+    cells: jax.Array, protos: jax.Array, far: bool = False, *, rays: bool = False, sharp: bool = False
+) -> jax.Array:
     rgb = cells[:, :3]
     dist = ((rgb[:, None, :] - protos[None, :, :]) ** 2).sum(axis=-1)
-    prox = jnp.exp(-4.0 * dist.min(axis=1))
+    sharpness = 16.0 if (rays or sharp) else 4.0
+    prox = jnp.exp(-sharpness * dist.min(axis=1))
     ok = ((cells[:, 3] < 0.98) if far else (cells[:, 3] <= 0.5)) & (cells[:, 5] <= 0.4)
+    if rays:
+        ok = ok & (cells[:, 7] > 0.0)
     return jnp.where(ok, prox + 0.25 * cells[:, 7], jnp.float32(-1.0))
 
 
@@ -153,8 +158,27 @@ def _move_toward(cells, index, ahead_passable, ahead_hot, climb: bool = True):
     return turn, fwd, side, jump
 
 
+def _ray_move_toward(near_cells, ray_idx, ahead_passable, ahead_hot):
+    """Sidestep toward wide-angle ray hits (avoiding 90-degree diagonal livelock); walk forward for centered hits."""
+    pitch = ray_idx // 9
+    yaw = ray_idx % 9
+    dr_slot = jnp.where(yaw < 4, 0, jnp.where(yaw > 4, 2, 1))
+    wide = (yaw <= 1) | (yaw >= 7)
+    df_base = jnp.where(wide, 9, 18)
+    virtual_idx = df_base + pitch * 3 + dr_slot
+    return _move_toward(near_cells, virtual_idx, ahead_passable, ahead_hot, climb=True)
+
+
 def _steer(
-    near_scores, far_scores, near_cells, key, interact: int, thr_near: float, thr_far: float
+    near_scores,
+    far_scores,
+    near_cells,
+    key,
+    interact: int,
+    thr_near: float,
+    thr_far: float,
+    *,
+    vision_rays: bool = False,
 ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
     """Aim at a scored cell, else move toward the best one, else explore."""
     hit, pitch, yaw, aim_idx = _aim_choice(near_scores, thr_near)
@@ -164,7 +188,11 @@ def _steer(
     comps_n = _move_toward(near_cells, near_idx, passable, hot)
     near_case = near_scores[near_idx] > thr_near
     far_idx = jnp.argmax(far_scores)
-    comps_f = _move_toward(near_cells, far_idx, passable, hot, climb=False)
+    comps_f = (
+        _ray_move_toward(near_cells, far_idx, passable, hot)
+        if vision_rays
+        else _move_toward(near_cells, far_idx, passable, hot, climb=False)
+    )
     far_case = (far_scores[far_idx] > thr_far) & ~near_case
     next_key, explore_key = jax.random.split(key)
     u = jax.random.uniform(explore_key)

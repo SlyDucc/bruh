@@ -90,9 +90,29 @@ def hormone_weight_count(
     return total
 
 
-def _valid_pair_mask(node_mask: jnp.ndarray, n_in: int) -> jnp.ndarray:
+def _input_source_mask(
+    n_in: int, ret_mask: jnp.ndarray | None = None, n_spatial: int = 54, dtype=jnp.float32
+) -> jnp.ndarray:
+    """Return `(..., n_in)` active-input mask; inactive retinal channels read 0 across all spatial cells."""
+    if ret_mask is None:
+        return jnp.ones((n_in,), dtype)
+    c_ret = int(ret_mask.shape[-1])
+    n_sp_in = n_spatial * c_ret
+    n_scalar = n_in - n_sp_in
+    active = (ret_mask > 0.5).astype(dtype)
+    sp = jnp.broadcast_to(active[..., None, :], (*active.shape[:-1], n_spatial, c_ret)).reshape(
+        (*active.shape[:-1], n_sp_in)
+    )
+    sc = jnp.ones((*active.shape[:-1], n_scalar), dtype)
+    return jnp.concatenate([sp, sc], axis=-1)
+
+
+def _valid_pair_mask(
+    node_mask: jnp.ndarray, n_in: int, ret_mask: jnp.ndarray | None = None, n_spatial: int = 54
+) -> jnp.ndarray:
     """Boolean-like float mask `(M, N_in + M)` of pairs `(dst, src)` where both endpoints are active."""
-    src_mask = jnp.concatenate([jnp.ones((n_in,), node_mask.dtype), node_mask])
+    in_mask = _input_source_mask(n_in, ret_mask=ret_mask, n_spatial=n_spatial, dtype=node_mask.dtype)
+    src_mask = jnp.concatenate([in_mask, node_mask])
     return (node_mask[:, None] > 0.5) & (src_mask[None, :] > 0.5)
 
 
@@ -182,12 +202,19 @@ def network_size(params: dict, n_out: int = N_ACTIONS) -> tuple[jnp.ndarray, jnp
     return conns, hidden
 
 
-def enforce_masks(params: dict, n_out: int = N_ACTIONS) -> dict:
-    """Projects `node_mask` and `conn_mask` to valid binary `{0, 1}` masks with outputs active."""
+def enforce_masks(params: dict, n_out: int = N_ACTIONS, n_spatial: int = 54) -> dict:
+    """Projects `node_mask`, `ret_mask`, and `conn_mask` to valid binary `{0, 1}` masks with outputs active."""
     h_max = params["node_mask"].shape[-1] - n_out
     n_in = params["conn_mask"].shape[-1] - params["node_mask"].shape[-1]
     node = (params["node_mask"] > 0.5).astype(jnp.float32)
     node = node.at[..., h_max:].set(1.0)
-    src = jnp.concatenate([jnp.ones((*node.shape[:-1], n_in), jnp.float32), node], axis=-1)
+    ret = (params["ret_mask"] > 0.5).astype(jnp.float32) if "ret_mask" in params else None
+    in_mask = _input_source_mask(n_in, ret_mask=ret, n_spatial=n_spatial, dtype=jnp.float32)
+    if in_mask.ndim == 1 and node.ndim > 1:
+        in_mask = jnp.broadcast_to(in_mask, (*node.shape[:-1], n_in))
+    src = jnp.concatenate([in_mask, node], axis=-1)
     conn = ((params["conn_mask"] > 0.5) & (node[..., :, None] > 0.5) & (src[..., None, :] > 0.5)).astype(jnp.float32)
-    return {**params, "node_mask": node, "conn_mask": conn}
+    out = {**params, "node_mask": node, "conn_mask": conn}
+    if ret is not None:
+        out["ret_mask"] = ret
+    return out

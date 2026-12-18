@@ -89,6 +89,11 @@ class RunOptions:
     steps: int = 1
     physics_ticks: int = 1
     fluid_flow: bool = False
+    vision_rays: bool = False
+    vision_range: int = 24
+    retina_channels: int = 2
+    evolve_retina: bool = False
+    retina_init_channels: int = 2
     environment: str = "ecosystem"
     region_side: int = 16
     region_biomes: str = ""

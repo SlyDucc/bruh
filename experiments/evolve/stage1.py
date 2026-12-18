@@ -105,6 +105,40 @@ def _add_selection_args(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_vision_args(p: argparse.ArgumentParser) -> None:
+    """Add opt-in foveated raycast vision and evolvable multi-channel retina flags (#294)."""
+    p.add_argument(
+        "--vision-rays",
+        action="store_true",
+        help="replace far 3x3x3 pooled blocks with 27 foveated forward rays",
+    )
+    p.add_argument("--vision-range", type=int, default=24, help="ray length in cells when --vision-rays is set")
+    p.add_argument(
+        "--retina-channels", type=int, default=2, help="maximum learned retinal output channels per sensed cell"
+    )
+    p.add_argument(
+        "--evolve-retina",
+        action="store_true",
+        help="evolve active retinal channel count and per-channel plasticity",
+    )
+    p.add_argument(
+        "--retina-init-channels",
+        type=int,
+        default=2,
+        help="starting active retinal channels when --evolve-retina is set",
+    )
+
+
+def _validate_vision_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Validate `--vision-*` and `--*retina*` flags."""
+    if args.vision_range < 1:
+        p.error("--vision-range must be 1 or more")
+    if args.retina_channels < 1 or args.retina_init_channels < 1:
+        p.error("--retina-channels and --retina-init-channels must be 1 or more")
+    if args.evolve_retina and args.retina_init_channels > args.retina_channels:
+        p.error("--retina-init-channels must be at most --retina-channels")
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the Stage 1 evolution command line."""
     p = argparse.ArgumentParser(description=__doc__)
@@ -123,7 +157,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         gens=60,
         init_genome=False,
         out_dir=Path("runs/stage1"),
-        after_physics=(_add_environment_args, _add_selection_args),
+        after_physics=(_add_environment_args, _add_selection_args, _add_vision_args),
     )
     args = p.parse_args(argv)
     if args.smoke:
@@ -150,6 +184,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--seeds, --eval-seeds, --eval-every, --gens, and --steps must be 1 or more")
     if args.eval_grid is not None and any(dim < 4 or dim % 2 for dim in args.eval_grid):
         p.error("--eval-grid dimensions must be even and at least 4")
+    _validate_vision_args(p, args)
     return args
 
 
@@ -159,6 +194,8 @@ def _setup(args: RunOptions):
 
 
 _OPTIONAL_ROW_FIELDS = (
+    ("retina_mean", "ret_mean", ".1f"),
+    ("retina_max", "ret_max", ".0f"),
     ("elite_scores_mean", "elite_scores", ".1f"),
     ("elite_age_max", "elite_age", "d"),
     ("train_s", "train_s", ".1f"),

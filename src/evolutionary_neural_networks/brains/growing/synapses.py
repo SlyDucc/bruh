@@ -7,6 +7,7 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.growing.config import (
     GROW_SAMPLE_FLOOR,
+    _input_source_mask,
     hash_uniform,
     hormone_weight_count,
     stochastic_round,
@@ -54,7 +55,10 @@ def _setup_list_state(brain, genome: dict, carry: dict, started: jnp.ndarray, no
 
 def _setup_dense_state(brain, genome: dict, carry: dict, started: jnp.ndarray, node_mask_b: jnp.ndarray) -> dict:
     """Full-matrix previous weight/level/trace state for one step, gated by the valid-pair mask."""
-    src_mask_b = jnp.concatenate([jnp.ones((brain.n_in,), jnp.bool_), node_mask_b])
+    in_mask_b = _input_source_mask(
+        brain.n_in, ret_mask=genome.get("ret_mask"), n_spatial=brain.n_spatial, dtype=jnp.bool_
+    )
+    src_mask_b = jnp.concatenate([in_mask_b, node_mask_b])
     valid_b = node_mask_b[:, None] & src_mask_b[None, :]
     conn_mask_b = jnp.where(started, jnp.asarray(carry["conn_mask"], jnp.bool_), genome["conn_mask"] > 0.5) & valid_b
     conn_mask = conn_mask_b.astype(jnp.float32)
@@ -99,10 +103,15 @@ def _setup_synapses(brain, genome: dict, carry: dict, started: jnp.ndarray, node
     return _setup_dense_state(brain, genome, carry, started, node_mask_b)
 
 
-def _list_grow(brain, carry, started, node_mask_b, src, dst, on_b, m_node, theta_grow, grow_decay, eta_eff, bits):
+def _list_grow(
+    brain, genome, carry, started, node_mask_b, src, dst, on_b, m_node, theta_grow, grow_decay, eta_eff, bits
+):
     """Lifetime growth for list brains: candidate running means of post * pre * M(t), sprouting over threshold."""
     n_nodes, c = brain.n_nodes, brain.candidates
-    src_ok = jnp.concatenate([jnp.ones((brain.n_in,), jnp.bool_), node_mask_b])
+    in_mask_b = _input_source_mask(
+        brain.n_in, ret_mask=genome.get("ret_mask"), n_spatial=brain.n_spatial, dtype=jnp.bool_
+    )
+    src_ok = jnp.concatenate([in_mask_b, node_mask_b])
     c_src, c_dst = carry["cand_src"], carry["cand_dst"]
     c_idx = c_dst * n_nodes + c_src
     taken = jnp.any((c_idx[:, None] == (dst * n_nodes + src)[None, :]) & on_b[None, :], axis=1)
@@ -147,6 +156,7 @@ def _update_synapses_list(brain, genome, carry, started, prep: dict, rigl: dict,
     if brain.list_rigl:
         src, dst, on_b, sprout, cand_src, cand_dst, cand_score = _list_grow(
             brain,
+            genome,
             carry,
             started,
             prep["node_mask_b"],

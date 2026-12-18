@@ -52,11 +52,15 @@ class BrainConfig:
     synapse_slots: int = 0
     candidates: int = 32
     retina: bool = False
+    retina_evolve: bool = False
+    retina_init_channels: int = 2
     predictive: bool = False
     mut_add_conn: float = 0.25
     mut_del_conn: float = 0.15
     mut_add_neuron: float = 0.08
     mut_del_neuron: float = 0.04
+    mut_add_retina: float = 0.04
+    mut_del_retina: float = 0.04
 
     def __post_init__(self):
         if self.brain_io != "matter":
@@ -69,6 +73,10 @@ class BrainConfig:
             raise ValueError("GROW_SYNAPSE_SLOTS requires GROW_SYNAPSE_LEVELS")
         if self.synapse_levels and (self.predictive or (self.lifetime_rigl and not self.synapse_slots)):
             raise ValueError("GROW_SYNAPSE_LEVELS excludes predictive coding and dense lifetime RigL")
+        if self.retina_evolve and not self.retina:
+            raise ValueError("GROW_RETINA_EVOLVE requires GROW_RETINA")
+        if self.retina_evolve and self.retina_init_channels > self.retina_out_channels:
+            raise ValueError("GROW_RETINA_INIT_CHANNELS must be at most BRAIN_RETINA_OUT_CHANNELS")
 
     def _validate_field(self, name, default):
         value = getattr(self, name)
@@ -81,7 +89,17 @@ class BrainConfig:
         elif type(value) is not type(default):
             raise TypeError(f"{key} must be {type(default).__name__}")
         elif type(default) is int:
-            minimum = int(name in {"n_outputs", "init_conns", "retina_out_channels", "spatial_channels", "candidates"})
+            minimum = int(
+                name
+                in {
+                    "n_outputs",
+                    "init_conns",
+                    "retina_out_channels",
+                    "retina_init_channels",
+                    "spatial_channels",
+                    "candidates",
+                }
+            )
             if value < minimum:
                 raise ValueError(f"{key} must be at least {minimum}")
 
