@@ -149,3 +149,27 @@ def test_cluster_spawns_start_together_and_spread_is_unchanged(chem) -> None:
     assert len(anchors) > 1
     with pytest.raises(ValueError, match="spawn layout"):
         spawn_pos(cells, chem, 4, "clustr")
+
+
+def test_flat_curriculum_environments_keep_level_floor_and_distractor_ratio(chem) -> None:
+    """`flat_forage` has only foods above level soil; `flat_distractors` adds 3x non-edible blocks."""
+    grid = Config(32, 16, 32)
+    soil = chem.names.index("soil")
+    air = chem.names.index("air")
+    foods = [chem.names.index(n) for n in FOOD]
+    distractors = [chem.names.index(n) for n in ("sand", "rock", "wood")]
+
+    flat = np.asarray(build_environment_cells("flat_forage", grid, chem, 0).material)
+    assert (flat[1:-1, 1:3, 1:-1] == soil).all()
+    assert (flat[1:-1, 4:-1, 1:-1] == air).all()
+    assert not np.isin(flat[1:-1, 3, 1:-1], distractors).any()
+    assert np.isin(flat[1:-1, 3, 1:-1], foods).sum() == 36
+
+    dist = np.asarray(build_environment_cells("flat_distractors", grid, chem, 0).material)
+    assert (dist[1:-1, 1:3, 1:-1] == soil).all()
+    assert (dist[1:-1, 4:-1, 1:-1] == air).all()
+    assert np.isin(dist[1:-1, 3, 1:-1], foods).sum() == 36
+    assert np.isin(dist[1:-1, 3, 1:-1], distractors).sum() == 108
+    # Patchwork default biomes remain unaffected by curriculum-only environments.
+    plan = patchwork_plan(Config(64, 16, 64), 3)
+    assert {r.biome for r in plan}.isdisjoint({"flat_forage", "flat_distractors"})
