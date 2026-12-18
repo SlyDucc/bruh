@@ -150,7 +150,9 @@ def test_inventory_lifo_pickup_place_eat(chem: Chemistry) -> None:
     assert np.asarray(bodies.inv_has[0]).tolist() == [True, False, False]
     cells, bodies, _ = _run_cfg(cells, bodies, _logits([{}], [EAT]), chem, cfg)
     assert not bool(np.asarray(bodies.inv_has[0]).any())
-    assert float(bodies.energy[0]) == pytest.approx(100.0 + float(chem.energy[_mid(chem, "fruit")]) - 4 * cfg.life_cost)
+    assert float(bodies.energy[0]) == pytest.approx(
+        100.0 + float(chem.energy[_mid(chem, "fruit")]) - 4 * cfg.life_cost - cfg.eat_cost
+    )
 
 
 def test_allow_place_false_blocks_placement(chem: Chemistry) -> None:

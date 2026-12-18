@@ -226,22 +226,23 @@ Burial and body effects run last.
 
 | Field | Default | Field | Default |
 | :--- | :--- | :--- | :--- |
-| `inventory_size` | 1 | `temp_comfort_lo` | 5.0 |
-| `allow_place` | `True` | `temp_comfort_hi` | 45.0 |
-| `initial_energy` | 100.0 | `temp_harm_rate` | 0.2 |
-| `max_energy` | 150.0 | `fire_damage` | 8.0 |
-| `max_health` | 100.0 | `crush_damage` | 15.0 |
-| `initial_temp` | 20.0 | `starve_damage` | 4.0 |
-| `life_cost` | 0.25 | `oxygen_use` | 0.03125 |
-| `move_cost` | 0.35 | `oxygen_recovery` | 0.125 |
-| `action_cost` | 0.5 | `drown_damage` | 5.0 |
-| `signal_cost` | 0.1 | `heal_rate` | 0.5 |
-| `dig_strength` | 60.0 | `health_m_weight` | 1.0 |
-| `eat_max_hardness` | 15.0 | `signal_channels` | 0 |
-| `push_strength` | 30.0 | `allow_signal` | `True` |
-| `signal_amp` | 2.0 | `allow_hear` | `True` |
-| `passive_move_sound` | 0.3 | `hearing_radius` | 12.0 |
-| `passive_dig_sound` | 0.6 | `parallel_actions` | `False` |
+| `inventory_size` | 1 | `passive_dig_sound` | 0.6 |
+| `allow_place` | `True` | `temp_comfort_lo` | 5.0 |
+| `initial_energy` | 100.0 | `temp_comfort_hi` | 45.0 |
+| `max_energy` | 150.0 | `temp_harm_rate` | 0.2 |
+| `max_health` | 100.0 | `fire_damage` | 8.0 |
+| `initial_temp` | 20.0 | `crush_damage` | 15.0 |
+| `life_cost` | 0.25 | `starve_damage` | 4.0 |
+| `move_cost` | 0.35 | `oxygen_use` | 0.03125 |
+| `turn_cost` | 0.05 | `oxygen_recovery` | 0.125 |
+| `eat_cost` | 0.1 | `drown_damage` | 5.0 |
+| `action_cost` | 0.5 | `heal_rate` | 0.5 |
+| `signal_cost` | 0.1 | `health_m_weight` | 1.0 |
+| `dig_strength` | 60.0 | `signal_channels` | 0 |
+| `eat_max_hardness` | 15.0 | `allow_signal` | `True` |
+| `push_strength` | 30.0 | `allow_hear` | `True` |
+| `signal_amp` | 2.0 | `hearing_radius` | 12.0 |
+| `passive_move_sound` | 0.3 | `parallel_actions` | `False` |
 
 <!-- generated:end body-config -->
 

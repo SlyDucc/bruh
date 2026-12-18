@@ -101,8 +101,10 @@ def test_eat_variants(chem: Chemistry, canonical_pass_jits) -> None:
     cells, bodies, _ = _run(
         cells, bodies, _logits([{}] * 2, [EAT] * 2), chem, runner=canonical_pass_jits["apply_actions"]
     )
+    cfg = BodyConfig()
+    step = cfg.life_cost + cfg.eat_cost
     assert _mat(cells, chem, (3, 2, 2)) == "air" and _mat(cells, chem, (3, 2, 5)) == "air"
-    assert [float(v) for v in bodies.energy] == pytest.approx([109.75, 54.75])
+    assert [float(v) for v in bodies.energy] == pytest.approx([110.0 - step, 55.0 - step])
     assert [float(v) for v in bodies.health] == pytest.approx([100.0, 95.0])
     cells = _cells(chem, {(5, 1, 2): "rock", (5, 1, 5): "rock", (6, 2, 5): "rock"})
     fruit = _mid(chem, "fruit")
@@ -110,7 +112,7 @@ def test_eat_variants(chem: Chemistry, canonical_pass_jits) -> None:
     cells, bodies, _ = _run(
         cells, bodies, _logits([{}] * 2, [EAT] * 2), chem, runner=canonical_pass_jits["apply_actions"]
     )
-    assert [float(v) for v in bodies.energy] == pytest.approx([109.75, 49.75])
+    assert [float(v) for v in bodies.energy] == pytest.approx([110.0 - step, 50.0 - step])
     assert not bool(bodies.inv_has[0, 0]) and bool(bodies.inv_has[1, 0])
     assert _mat(cells, chem, (6, 2, 5)) == "rock"
 
@@ -180,9 +182,10 @@ def test_inedible_ground_and_inventory(chem, canonical_pass_jits):
     cells, bodies, costs = _run(
         cells, bodies, _logits([{}, {}], [EAT, EAT]), chem, runner=canonical_pass_jits["apply_actions"]
     )
+    cfg = BodyConfig()
     assert _mat(cells, chem, (3, 2, 3)) == "soil"
     assert bodies.inv_has[1, 0]
-    np.testing.assert_allclose(costs, BodyConfig().life_cost)
+    np.testing.assert_allclose(costs, cfg.life_cost + cfg.eat_cost)
 
 
 @pytest.mark.parametrize("name, hits, cost", [("sand", 1, 1), ("mud", 1, 2), ("soil", 2, 4), ("clay", 3, 8)])
@@ -254,8 +257,8 @@ def test_interact_blocked_when_target_occupied_by_other(chem: Chemistry, canonic
         cells, bodies, _logits([{}, {}], [EAT, NONE]), chem, runner=canonical_pass_jits["apply_actions"]
     )
     assert _mat(cells, chem, (3, 2, 3)) == "fruit"
-    assert float(bodies.energy[0]) == pytest.approx(50.0 - cfg.life_cost)
-    assert float(expected[0]) == pytest.approx(cfg.life_cost)
+    assert float(bodies.energy[0]) == pytest.approx(50.0 - cfg.life_cost - cfg.eat_cost)
+    assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.eat_cost)
     assert _pos(bodies, 1) == (3, 2, 3) and float(bodies.health[1]) == pytest.approx(100.0)
     assert not bool(np.asarray(bodies.inv_has).any())
     # Dig: wood under body B does not break.

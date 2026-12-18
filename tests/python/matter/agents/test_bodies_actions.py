@@ -45,6 +45,7 @@ def test_config_defaults() -> None:
     cfg = BodyConfig()
     assert cfg.dig_strength == 60.0 and cfg.eat_max_hardness == 15.0 and cfg.push_strength == 30.0
     assert cfg.life_cost == 0.25 and cfg.move_cost == 0.35 and cfg.action_cost == 0.5
+    assert cfg.turn_cost == 0.05 and cfg.eat_cost == 0.1
     assert cfg.signal_cost == 0.1 and cfg.signal_amp == 2.0
     assert cfg.crush_damage == 15.0 and cfg.fire_damage == 8.0 and cfg.starve_damage == 4.0
     assert N_ACTIONS == 13
@@ -142,26 +143,24 @@ def test_wade_in_liquid(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_turn_and_side_move(chem: Chemistry, canonical_pass_jits) -> None:
-    """Turn applies before moving; side intent follows the right basis.
-
-    Un-slowed: also asserts the turn-only step cost on one
-    body and one step, the assert deleted with
-    test_senses_limited_vision.py::test_turning_costs_only_life_cost.
-    """
+    """Turn applies before moving, charges turn_cost, and side intent follows the right basis."""
+    cfg = BodyConfig()
     cells = _cells(chem, {(2, 1, 2): "rock", (4, 1, 4): "rock"})
     bodies = _bodies([(2, 2, 2), (4, 2, 4)], facing=[0, 1])
     logits = _logits([{"turn": 1.0, "move_forward": 1.0}, {"move_side": 1.0}], [NONE, NONE])
-    _, bodies, _ = _run(cells, bodies, logits, chem, runner=canonical_pass_jits["apply_actions"])
+    _, bodies, expected = _run(cells, bodies, logits, chem, runner=canonical_pass_jits["apply_actions"])
     assert int(bodies.facing[0]) == 1 and _pos(bodies, 0) == (2, 2, 3)
     assert _pos(bodies, 1) == (3, 2, 4)
-    # Turn-only: position holds and the expected step cost is life cost alone.
+    assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.move_cost + cfg.turn_cost)
+    assert float(expected[1]) == pytest.approx(cfg.life_cost + cfg.move_cost)
+    # Turn-only: position holds and expected step cost includes turn_cost.
     cells = _cells(chem, {(2, 1, 2): "rock"})
     bodies = _bodies([(2, 2, 2)], facing=[0])
     _, bodies, expected = _run(
         cells, bodies, _logits([{"turn": 1.0}], [NONE]), chem, runner=canonical_pass_jits["apply_actions"]
     )
     assert int(bodies.facing[0]) == 1 and _pos(bodies, 0) == (2, 2, 2)
-    assert float(expected[0]) == pytest.approx(BodyConfig().life_cost)
+    assert float(expected[0]) == pytest.approx(cfg.life_cost + cfg.turn_cost)
 
 
 def test_burial_nudge_and_crush(chem: Chemistry) -> None:
