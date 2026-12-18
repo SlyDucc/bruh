@@ -18,7 +18,7 @@ from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.flow import refresh_flow
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
+from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, WorldState
 from evolutionary_neural_networks.scenarios.grid_ops import (
     cells_from_material,
@@ -219,7 +219,7 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     e_b, h_b = st.bodies.energy, st.bodies.health
     cells1, bodies1, expected = apply_actions(st.cells, st.bodies, logits, chem, cfg.body, act_key)
     food = jnp.where(bodies1.health < h_b, 0.0, jnp.maximum(bodies1.energy - e_b + expected, jnp.float32(0.0)))
-    rates = DEFAULT_PASS_RATES if cfg.use_pass_rates else None
+    rates = pass_rates_for_ticks(cfg.physics_ticks) if cfg.use_pass_rates else None
     cells2 = run_ticks(
         cells1, chem, phys_key, st.tick, cfg.physics_ticks, rates=rates, rate_tick=offset * cfg.physics_ticks
     )

@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 
 from ..chemistry import Chemistry
-from ..step import DEFAULT_PASS_RATES, rate_cycle_period
+from ..step import pass_rates_for_ticks, rate_cycle_period
 from .state import WorldConfig, WorldState
 from .step import _zero_metrics, step_world
 
@@ -190,7 +190,7 @@ def run_steps(
     count = int(state.bodies.pos.shape[0])
     static_start = isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool)
     if config.use_pass_rates and (static_start or (rate_start_tick is not None and rate_start_mod is not None)):
-        period = rate_cycle_period(DEFAULT_PASS_RATES)
+        period = rate_cycle_period(pass_rates_for_ticks(config.physics_ticks))
         ticks_per_step = int(config.physics_ticks)
         super_steps = period // math.gcd(period, ticks_per_step)
         rate_start = int(rate_start_tick) if static_start else int(rate_start_mod) % period

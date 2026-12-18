@@ -14,6 +14,7 @@ from _schedule_helpers import _assert_same_tree, _count_primitives
 
 from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
 
 pytestmark = pytest.mark.xdist_group("world")
@@ -138,13 +139,31 @@ def test_run_steps_traced_schedule_conds_only_in_tail(chem, brain, init_state, p
     assert super_conds == 0 and tail_conds > 0, f"k={physics_ticks}: super={super_conds} tail={tail_conds}"
 
 
-def test_run_steps_k1_takes_fallback(chem, brain, init_state, monkeypatch, reference_fn) -> None:
-    """k=1 (S=8) with int rate_start skips both static fns; result still bit-exact vs the reference."""
-    boom = Mock(side_effect=AssertionError("static path taken at k=1"))
+def test_pass_rates_for_ticks_preserves_life_cadence() -> None:
+    """Scaling rates below 4 ticks keeps life_pass on a 2-step cadence and leaves 4+ ticks unchanged."""
+    assert pass_rates_for_ticks(1) == (1, 1, 1, 1, 1, 1, 2, 1)
+    assert pass_rates_for_ticks(2) == (1, 1, 1, 1, 1, 1, 4, 1)
+    assert pass_rates_for_ticks(3) == (1, 1, 1, 1, 1, 1, 6, 1)
+    assert pass_rates_for_ticks(4) == DEFAULT_PASS_RATES
+    assert pass_rates_for_ticks(8) == DEFAULT_PASS_RATES
+
+
+def test_run_steps_k5_takes_fallback(chem, brain, init_state, monkeypatch, reference_fn) -> None:
+    """k=5 (S=8) with int rate_start skips both static fns; result still bit-exact vs the reference."""
+    boom = Mock(side_effect=AssertionError("static path taken at k=5"))
     for name in ("_run_steps_static_int", "_run_steps_static_traced"):
         monkeypatch.setattr(f"evolutionary_neural_networks.matter.world.rollout.{name}", boom)
     genomes = jnp.zeros((AGENTS,), jnp.float32)
-    _assert_static_matches_reference(chem, brain, _cfg(1), init_state, genomes, reference_fn, 1, 0)
+    _assert_static_matches_reference(chem, brain, _cfg(5), init_state, genomes, reference_fn, 1, 0)
+
+
+def test_run_steps_k1_takes_static(chem, brain, init_state, monkeypatch) -> None:
+    """k=1 (scaled period=2, S=2) dispatches to `_run_steps_static_int` with super_steps=2."""
+    mock = Mock(side_effect=AssertionError("static-int taken"))
+    monkeypatch.setattr("evolutionary_neural_networks.matter.world.rollout._run_steps_static_int", mock)
+    with pytest.raises(AssertionError, match="static-int taken"):
+        run_steps(init_state, jnp.zeros((AGENTS,), jnp.float32), chem, brain, _cfg(1), 1, rate_start_tick=0)
+    assert mock.call_count == 1 and mock.call_args.args[7] == 2
 
 
 def test_run_steps_k4_still_takes_static(chem, brain, init_state, monkeypatch) -> None:
