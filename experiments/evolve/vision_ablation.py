@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from evolutionary_neural_networks.brains.genome_io import load_init_genome
+import jax.numpy as jnp
+
+from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
@@ -35,7 +37,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seeds", type=int, default=8, help="number of consecutive holdout seeds")
     parser.add_argument("--seed-base", type=int, default=HOLDOUT_SEED_BASE)
     parser.add_argument("--steps", type=int, default=1000)
-    parser.add_argument("--physics-ticks", type=int, default=1)
+    parser.add_argument("--physics-ticks", type=int, default=4)
     parser.add_argument("--fluid-flow", action="store_true")
     parser.add_argument("--modes", nargs="+", choices=ABLATION_MODES, default=list(ABLATION_MODES))
     return parser.parse_args(argv)
@@ -47,12 +49,9 @@ def _load_target(args: argparse.Namespace):
         brain = ReactiveForager()
         return brain, brain.default_params()
     if args.scripted == "random":
-        return RandomAgent(), {}
-    genome = load_init_genome(args.genome)
-    ret_channels = int(genome["ret_w0"].shape[1]) if "ret_w0" in genome else 1
-    evolve_retina = "ret_mask" in genome
-    brain = GrowingBrain(matter_brain_config(retina_out_channels=ret_channels, retina_evolve=evolve_retina))
-    return brain, genome
+        return RandomAgent(), jnp.zeros((), jnp.float32)
+    genome, loaded_cfg, _ = load_genome(args.genome, defaults=matter_brain_config())
+    return GrowingBrain(loaded_cfg), genome
 
 
 def main(argv: list[str] | None = None) -> int:

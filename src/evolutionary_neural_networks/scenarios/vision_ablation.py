@@ -44,11 +44,15 @@ class AblationSummary:
     eat_rate: float
 
 
-def _const_sand_far_feature(chem: Chemistry) -> jax.Array:
-    """Return one constant `sand` far-view feature vector matching `sense_all` channel width."""
+def _const_sand_far_feature(chem: Chemistry, body_cfg) -> jax.Array:
+    """Return one constant `sand` far-view feature vector matching the active sensor channel layout."""
     sand_id = chem.names.index("sand")
     table = _mat_table(chem)
-    return jnp.concatenate([table[sand_id], jnp.asarray([0.0, 1.0, 1.0 / 6.0, 0.0, 0.0], jnp.float32)])
+    if getattr(body_cfg, "vision_rays", False):
+        tail = jnp.asarray([0.0, 1.0, 1.0 / 6.0, 0.0, 0.0], jnp.float32)
+    else:
+        tail = jnp.asarray([0.0, 0.5, 0.0, 0.0, 0.0], jnp.float32)
+    return jnp.concatenate([table[sand_id], tail])
 
 
 def ablate_observation(
@@ -63,8 +67,19 @@ def ablate_observation(
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Return `(spatial, scalar, aim_feat)` after applying traced ablation `mode_id`."""
     is_edible = chem.edible[cells.material]
-    cells_sand = cells.replace(material=jnp.where(is_edible, jnp.uint8(sand_id), cells.material))
-    cells_air = cells.replace(material=jnp.where(is_edible, jnp.uint8(air_id), cells.material))
+    zero_odor = jnp.zeros_like(cells.odor)
+    sand_temp = chem.start_temp[sand_id].astype(cells.temp.dtype)
+    air_temp = chem.start_temp[air_id].astype(cells.temp.dtype)
+    cells_sand = cells.replace(
+        material=jnp.where(is_edible, jnp.uint8(sand_id), cells.material),
+        temp=jnp.where(is_edible, sand_temp, cells.temp),
+        odor=zero_odor,
+    )
+    cells_air = cells.replace(
+        material=jnp.where(is_edible, jnp.uint8(air_id), cells.material),
+        temp=jnp.where(is_edible, air_temp, cells.temp),
+        odor=zero_odor,
+    )
     sense_cells = jax.lax.cond(
         mode_id == 1,
         lambda: cells_sand,
@@ -147,7 +162,7 @@ def _ablation_step(
         key=next_key,
     )
     eat_choice = ((jnp.argmax(logits[:, 7:13], axis=-1) == _INTERACT_EAT) & alive).astype(jnp.float32)
-    return next_state, (food_eaten, bodies_3.alive.astype(jnp.float32), eat_choice)
+    return next_state, (food_eaten, bodies_3.alive.astype(jnp.float32), alive.astype(jnp.float32), eat_choice)
 
 
 def _build_seed_states(
@@ -167,10 +182,11 @@ def _build_seed_states(
     return jax.tree.map(lambda *xs: jnp.stack(xs), *states)
 
 
-def _reduce_mode(mode: str, food, alive, eat_choices) -> AblationSummary:
+def _reduce_mode(mode: str, food, alive, pre_alive, eat_choices) -> AblationSummary:
     """Reduce per-world agent totals into one `AblationSummary`."""
     af = np.asarray(food, dtype=np.float32).reshape(-1)
     aa = np.asarray(alive, dtype=np.float32).reshape(-1)
+    ap = np.asarray(pre_alive, dtype=np.float32).reshape(-1)
     ae = np.asarray(eat_choices, dtype=np.float32).reshape(-1)
     return AblationSummary(
         mode=mode,
@@ -178,7 +194,7 @@ def _reduce_mode(mode: str, food, alive, eat_choices) -> AblationSummary:
         median_food=float(np.median(af)),
         zero_food_frac=float((af < 1.0).mean()),
         mean_alive=float(aa.mean()),
-        eat_rate=float(ae.sum() / max(float(aa.sum()), 1.0)),
+        eat_rate=float(ae.sum() / max(float(ap.sum()), 1.0)),
     )
 
 
@@ -206,22 +222,22 @@ def run_vision_ablation(
     mix = EnvironmentMix() if worlds is None else worlds
     sand_id = chem.names.index("sand")
     air_id = chem.names.index("air")
-    const_far_feat = _const_sand_far_feature(chem)
+    const_far_feat = _const_sand_far_feature(chem, world_cfg.body)
     genomes = tile_genome(genome, int(world_cfg.max_agents))
 
     def rollout_one(s0: WorldState, mode_id: jax.Array):
         def body(state, _):
             return _ablation_step(state, genomes, chem, brain, world_cfg, mode_id, sand_id, air_id, const_far_feat)
 
-        _, (foods, alives, eats) = jax.lax.scan(body, s0, None, length=int(steps))
-        return foods.sum(axis=0), alives.sum(axis=0), eats.sum(axis=0)
+        _, (foods, alives, pre_alives, eats) = jax.lax.scan(body, s0, None, length=int(steps))
+        return foods.sum(axis=0), alives.sum(axis=0), pre_alives.sum(axis=0), eats.sum(axis=0)
 
     rollout_batch = jax.jit(jax.vmap(rollout_one, in_axes=(0, None)))
     states = _build_seed_states(seed_tuple, mix, world_cfg, chem, brain, spawn)
     results: dict[str, AblationSummary] = {}
     for mode in modes:
-        food, alive, eats = rollout_batch(states, jnp.int32(_MODE_TO_ID[mode]))
-        results[mode] = _reduce_mode(mode, food, alive, eats)
+        food, alive, pre_alive, eats = rollout_batch(states, jnp.int32(_MODE_TO_ID[mode]))
+        results[mode] = _reduce_mode(mode, food, alive, pre_alive, eats)
     return results
 
 

@@ -44,8 +44,10 @@ def _world_with_front_fruit(chem):
 
 
 def test_ablate_observation_modes_transform_only_observations(chem) -> None:
-    """Each ablation mode alters sensing as specified without mutating world cells."""
+    """Each ablation mode alters sensing as specified (including clearing odor) without mutating world cells."""
     state, cfg, _ = _world_with_front_fruit(chem)
+    # Seed non-zero odor to verify food_as_sand and food_as_air do not leak food odor through channel 7.
+    state = state.replace(cells=state.cells.replace(odor=jnp.ones_like(state.cells.odor)))
     sand_id = chem.names.index("sand")
     air_id = chem.names.index("air")
     const_far = jnp.ones((10,), jnp.float32) * 0.25
@@ -66,6 +68,9 @@ def test_ablate_observation_modes_transform_only_observations(chem) -> None:
         state.cells, state.bodies, chem, cfg.body, jnp.int32(4), sand_id, air_id, const_far
     )
 
+    assert float(aim_norm[0, 7]) > 0.0
+    assert float(aim_sand[0, 7]) == 0.0 and float(aim_air[0, 7]) == 0.0
+    assert float(sp_sand[0, :, 7].max()) == 0.0 and float(sp_air[0, :, 7].max()) == 0.0
     assert not np.allclose(np.asarray(aim_norm), np.asarray(aim_sand))
     assert not np.allclose(np.asarray(aim_norm), np.asarray(aim_air))
     assert not np.allclose(np.asarray(aim_sand), np.asarray(aim_air))
@@ -78,7 +83,7 @@ def test_ablate_observation_modes_transform_only_observations(chem) -> None:
 
 
 def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> None:
-    """`normal` matches `step_world` food exactly; `food_as_sand` and `blind` collapse `ReactiveForager`."""
+    """`normal` matches `step_world` food exactly; `food_as_air` and `blind` strictly reduce `ReactiveForager`."""
     cfg = WorldConfig(grid=Config(12, 10, 12), body=BodyConfig(), max_agents=2, physics_ticks=1, fluid_flow=False)
     worlds = EnvironmentMix.from_options("ecosystem")
     brain = ReactiveForager()
@@ -107,12 +112,53 @@ def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> Non
     results = run_vision_ablation(brain, genome, chem, cfg, worlds, seeds=(31000,), steps=12, modes=ABLATION_MODES)
     assert set(results) == set(ABLATION_MODES)
     assert results["normal"].mean_food == pytest.approx(float(ref_food.mean()), abs=1e-4)
+    assert results["normal"].mean_food > 0.0
+    assert results["food_as_air"].mean_food == pytest.approx(0.0, abs=1e-4)
     assert results["blind"].mean_food == pytest.approx(0.0, abs=1e-4)
     assert results["blind"].eat_rate == 0.0
-    assert results["food_as_sand"].mean_food <= results["normal"].mean_food
+    assert 0.0 <= results["normal"].eat_rate <= 1.0
     table = format_ablation_table(results)
     for mode in ABLATION_MODES:
         assert mode in table
+
+
+def test_cli_loads_saved_fixture_genome_and_prints_table(capsys) -> None:
+    """The CLI script loads a tracked `.npz` fixture genome via `load_genome` without crashing."""
+    import importlib.util
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    cli_path = root / "experiments" / "evolve" / "vision_ablation.py"
+    spec = importlib.util.spec_from_file_location("vision_ablation_cli", cli_path)
+    assert spec is not None and spec.loader is not None
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+
+    fixture = root / "tests" / "fixtures" / "runs" / "stage1-face-51acaae" / "best_genome.npz"
+    code = cli.main(
+        [
+            "--genome",
+            str(fixture),
+            "--grid",
+            "12",
+            "10",
+            "12",
+            "--agents-per-world",
+            "1",
+            "--seeds",
+            "1",
+            "--steps",
+            "4",
+            "--physics-ticks",
+            "1",
+            "--modes",
+            "normal",
+            "blind",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "normal" in out and "blind" in out
 
 
 def test_run_vision_ablation_validates_inputs(chem) -> None:
