@@ -51,7 +51,11 @@ def test_evolvable_retina_init_apply_and_mutations():
     assert int(grown["ret_mask"].sum()) == 3
     grown_sp = np.asarray(grown["conn_mask"][:, : cfg.spatial_cells * 6]).reshape(-1, cfg.spatial_cells, 6)
     assert int(grown_sp[:, :, 2].sum()) == 1
-    # Delete mutation prefers an unused active channel over a wired one.
+    # Delete mutation does not wipe a wired channel; it only reaps unused (0-synapse) active channels.
+    kept_wired = mutate_growing(
+        jax.random.PRNGKey(2), grown, 0.01, p_add_retina=0.0, p_del_retina=1.0, p_add_conn=0.0, p_del_conn=0.0
+    )
+    assert int(kept_wired["ret_mask"].sum()) == 3
     unused_ch2 = {
         **grown,
         "conn_mask": grown["conn_mask"].at[:, 2 : cfg.spatial_cells * 6 : 6].set(0.0),
@@ -94,3 +98,16 @@ def test_evolvable_retina_save_and_load_roundtrip(tmp_path):
     act_a, _ = brain.apply(params, carry, obs)
     act_b, _ = brain.apply(loaded, carry, obs)
     np.testing.assert_allclose(np.asarray(act_b.logits), np.asarray(act_a.logits))
+
+
+def test_evolvable_retina_masks_dense_synapses_during_apply():
+    cfg = matter_brain_config(retina_out_channels=4, retina_evolve=True, retina_init_channels=2, lifetime_rigl=True)
+    brain = GrowingBrain(cfg)
+    key = jax.random.PRNGKey(11)
+    carry = brain.initialize_carry(key, None)
+    obs = _dummy_obs(cfg)
+    params = brain.init(key, carry, obs)
+    # Inject a stray connection from inactive retinal channel 3; apply must mask it off.
+    corrupt = {**params, "conn_mask": params["conn_mask"].at[brain.h_max, 3].set(1.0)}
+    _, next_carry = brain.apply(corrupt, carry, obs)
+    assert not bool(next_carry["conn_mask"][brain.h_max, 3])

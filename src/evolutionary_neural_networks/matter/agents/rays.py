@@ -1,9 +1,10 @@
 """Foveated forward raycaster for long-range agent vision (ADR 0012, layer 5).
 
-Casts 27 forward rays (9 foveated yaw angles by 3 pitch angles) up to `vision_range` voxels using a static
-precomputed integer step table per cardinal facing. Each ray stops at the first non-empty material or living
-body and returns 10 un-blurred channels: RGB, state, log density, temperature, light, proximity, hit flag,
-and other-agent presence. Never names a material.
+Casts 27 forward rays (9 foveated yaw angles by 3 terrain-hugging pitch angles) up to `vision_range` voxels using a
+static precomputed integer step table per cardinal facing. Each ray stops at the first non-empty material or living
+body and returns 10 un-blurred channels aligned with the near-patch layout: RGB, state, log density, temperature,
+light, proximity (slot 7), zero (slot 8, no constant hit-flag DC bias), and other-agent presence. Never names a
+material.
 """
 
 from __future__ import annotations
@@ -19,8 +20,8 @@ from ..cells import Cells
 from ..chemistry import Chemistry
 from .bodies import Bodies, occupancy_mask
 
-YAW_ANGLES_DEG: tuple[float, ...] = (-55.0, -32.0, -16.0, -7.0, 0.0, 7.0, 16.0, 32.0, 55.0)
-PITCH_ANGLES_DEG: tuple[float, ...] = (-18.0, 0.0, 18.0)
+YAW_ANGLES_DEG: tuple[float, ...] = (-50.0, -32.0, -18.0, -8.0, 0.0, 8.0, 18.0, 32.0, 50.0)
+PITCH_ANGLES_DEG: tuple[float, ...] = (-6.0, 0.0, 6.0)
 N_RAYS = len(YAW_ANGLES_DEG) * len(PITCH_ANGLES_DEG)
 
 # Cardinal basis matching `actions._basis_jax`: facing 0=+x, 1=+z, 2=-x, 3=-z.
@@ -90,9 +91,10 @@ def _cast_one(
     htemp = jnp.tanh((temp[hx, hy, hz].astype(jnp.float32) - 20.0) * jnp.float32(0.01))[:, None]
     hlight = light[hx, hy, hz].astype(jnp.float32)[:, None]
     hprox = proximity_table[first_idx][:, None]
-    hflag = has_hit.astype(jnp.float32)[:, None]
+    # Keep slot 8 at zero (sound in near/aim) so rays do not inject a constant DC offset into the shared retina.
+    hzero = jnp.zeros((N_RAYS, 1), dtype=jnp.float32)
     hpres = rpres[ray_ids, first_idx].astype(jnp.float32)[:, None]
-    raw = jnp.concatenate([hfeat, htemp, hlight, hprox, hflag, hpres], axis=-1)
+    raw = jnp.concatenate([hfeat, htemp, hlight, hprox, hzero, hpres], axis=-1)
     return jnp.where(has_hit[:, None], raw, jnp.zeros_like(raw))
 
 

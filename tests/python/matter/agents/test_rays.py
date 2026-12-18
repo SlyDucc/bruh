@@ -6,11 +6,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.agents.rays import N_RAYS, PITCH_ANGLES_DEG, YAW_ANGLES_DEG, cast_rays_all
 from evolutionary_neural_networks.matter.agents.senses import _mat_table, sense_all
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.scripted import ReactiveForager
 
 _CENTER_RAY = PITCH_ANGLES_DEG.index(0.0) * len(YAW_ANGLES_DEG) + YAW_ANGLES_DEG.index(0.0)
 
@@ -55,7 +57,7 @@ def test_foveated_ray_spots_distant_fruit_and_occludes_behind_rock():
     want_rgb = np.asarray(chem.color[fruit], dtype=np.float32) / 255.0
     np.testing.assert_allclose(hit[:3], want_rgb, atol=1e-5)
     np.testing.assert_allclose(hit[7], 1.0 / (1.0 + 18.0), atol=1e-5)
-    assert hit[8] == 1.0 and hit[9] == 0.0
+    assert hit[8] == 0.0 and hit[9] == 0.0
     # Place rock between eye (x=4) and fruit (x=22): rock at x=9 (d=5) must occlude the fruit.
     occluded = cells.replace(material=cells.material.at[9, 6, 10].set(rock))
     rays_occ = np.asarray(cast_rays_all(occluded, bodies, chem, _mat_table(chem), 24))
@@ -80,5 +82,42 @@ def test_foveated_ray_spots_distant_agent_and_integrates_with_sense_all():
     # Both agents face each other at distance 15 along x and detect presence on the center ray.
     for idx in (0, 1):
         center = np.asarray(sp_rays[idx, 27 + _CENTER_RAY])
-        assert center[8] == 1.0 and center[9] == 1.0
+        assert center[8] == 0.0 and center[9] == 1.0
         np.testing.assert_allclose(center[7], 1.0 / (1.0 + 15.0), atol=1e-5)
+
+
+def test_shallow_pitch_rays_spot_elevated_and_lower_food_and_reactive_steers():
+    chem = compile_catalog()
+    fruit = chem.names.index("fruit")
+    sand = chem.names.index("sand")
+    cells = _empty_world(chem)
+    # Agent stands on a dune edge (y=5 platform at x<=6) looking across a y=4 valley to fruit at (14, 5, 10) (dy=-1).
+    mat = cells.material.at[:, 4, :].set(sand).at[:7, 5, :].set(sand).at[14, 5, 10].set(fruit)
+    cells = cells.replace(material=mat)
+    bodies = _bodies([(4, 6, 10)], [0])
+    cfg = BodyConfig(vision_rays=True, vision_range=24)
+    sp, sc, aim = sense_all(cells, bodies, chem, cfg)
+    down_center = 0 * len(YAW_ANGLES_DEG) + YAW_ANGLES_DEG.index(0.0)
+    hit = np.asarray(sp[0, 27 + down_center])
+    want_rgb = np.asarray(chem.color[fruit], dtype=np.float32) / 255.0
+    np.testing.assert_allclose(hit[:3], want_rgb, atol=1e-5)
+    assert hit[7] > 0.0 and hit[8] == 0.0
+
+    # ReactiveForager(vision_rays=True) walks forward toward the downward-center fruit ray instead of turning back.
+    agent = ReactiveForager(vision_rays=True)
+    obs = BrainObs(
+        spatial=sp[0], scalar=sc[0], aim_features=aim[0], reward_delta=jnp.float32(0.0), born=jnp.bool_(False)
+    )
+    act, _ = agent.apply(agent.default_params(), agent.initialize_carry(jax.random.PRNGKey(0)), obs)
+    logits = np.asarray(act.logits)
+    assert logits[1] > 0.33 and abs(logits[0]) < 0.33
+
+    # Also verify upward +6 deg ray spots fruit 1 voxel higher at distance 10.
+    cells_up = cells.replace(
+        material=cells.material.at[14, 5, 10].set(chem.names.index("air")).at[14, 7, 10].set(fruit)
+    )
+    sp_up, _, _ = sense_all(cells_up, bodies, chem, cfg)
+    up_center = 2 * len(YAW_ANGLES_DEG) + YAW_ANGLES_DEG.index(0.0)
+    hit_up = np.asarray(sp_up[0, 27 + up_center])
+    np.testing.assert_allclose(hit_up[:3], want_rgb, atol=1e-5)
+    assert hit_up[7] > 0.0 and hit_up[8] == 0.0

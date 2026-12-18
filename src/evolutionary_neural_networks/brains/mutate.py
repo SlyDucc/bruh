@@ -189,7 +189,7 @@ def _add_retina_channel(rng, params: dict, p_add: float, n_spatial: int = 54) ->
 
 
 def _del_retina_channel(rng, params: dict, p_del: float, n_spatial: int = 54) -> dict:
-    """With probability `p_del`, deactivates one active retinal channel (preferring unused channels)."""
+    """With probability `p_del`, deactivates one unused active retinal channel (keeps at least 1 active)."""
     if "ret_mask" not in params:
         return params
     k_do, k_pick = jax.random.split(rng, 2)
@@ -197,20 +197,14 @@ def _del_retina_channel(rng, params: dict, p_del: float, n_spatial: int = 54) ->
     act = rmask > 0.5
     c_ret = int(rmask.shape[0])
     n_sp_in = n_spatial * c_ret
-    m, n_nodes = params["conn_mask"].shape
+    m, _n_nodes = params["conn_mask"].shape
     ch_syn = (params["conn_mask"][:, :n_sp_in].reshape(m, n_spatial, c_ret) > 0.5).sum(axis=(0, 1))
     unused = act & (ch_syn == 0)
-    del_pool = jnp.where(unused.any(), unused, act)
-    c_del = jax.random.categorical(k_pick, jnp.where(del_pool, 0.0, -1e9))
-    keep_sp = (jnp.arange(n_sp_in) % c_ret) != c_del
-    keep_cols = jnp.concatenate([keep_sp, jnp.ones((n_nodes - n_sp_in,), jnp.bool_)])
-    remaining = (params["conn_mask"] * keep_cols[None, :]).sum()
-    do_it = jax.random.bernoulli(k_do, jnp.clip(p_del, 0.0, 1.0)) & (act.sum() > 1) & (remaining >= 1.0)
+    c_del = jax.random.categorical(k_pick, jnp.where(unused, 0.0, -1e9))
+    do_it = jax.random.bernoulli(k_do, jnp.clip(p_del, 0.0, 1.0)) & (act.sum() > 1) & unused.any()
     return {
         **params,
         "ret_mask": rmask.at[c_del].set(jnp.where(do_it, 0.0, rmask[c_del])),
-        "conn_mask": jnp.where(do_it, params["conn_mask"] * keep_cols[None, :], params["conn_mask"]),
-        "w0": jnp.where(do_it, params["w0"] * keep_cols[None, :], params["w0"]),
     }
 
 
