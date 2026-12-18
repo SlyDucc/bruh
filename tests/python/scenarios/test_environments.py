@@ -173,3 +173,7 @@ def test_flat_curriculum_environments_keep_level_floor_and_distractor_ratio(chem
     # Patchwork default biomes remain unaffected by curriculum-only environments.
     plan = patchwork_plan(Config(64, 16, 64), 3)
     assert {r.biome for r in plan}.isdisjoint({"flat_forage", "flat_distractors"})
+    # Even a minimal 4x4x4 grid leaves at least one safe spawn cell.
+    for name in ("flat_forage", "flat_distractors"):
+        tiny = build_environment_cells(name, Config(4, 4, 4), chem, 0)
+        assert len(spawn_pos(tiny, chem, 1)) == 1

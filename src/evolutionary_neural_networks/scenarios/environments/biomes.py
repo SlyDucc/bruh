@@ -131,20 +131,22 @@ def _scatter_equal(canvas: Canvas, rng: np.random.Generator, materials: tuple[st
 
 
 def build_flat_forage_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
-    """Flat soil arena with balanced ecosystem foods (`plant`, `fruit`, `seed`) at ~4% density (ADR 0003)."""
+    """Flat soil arena with balanced ecosystem foods (`plant`, `fruit`, `seed`), capped at 48 cells (ADR 0003)."""
     rng = np.random.default_rng(int(seed))
     canvas = _flat_soil_canvas(grid, chem)
-    total_food = _count(canvas, 0.04, 3, 48)
+    usable = max(0, canvas.area() - 1)
+    total_food = min(_count(canvas, 0.04, 3, 48), usable)
     _scatter_equal(canvas, rng, ("plant", "fruit", "seed"), total_food)
     return canvas.cells()
 
 
 def build_flat_distractors_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
-    """Flat soil arena with balanced foods plus 3x non-edible distractors (`sand`, `rock`, `wood`)."""
+    """Flat soil arena with balanced foods (cap 48) plus 3x non-edible distractors (`sand`, `rock`, `wood`, cap 144)."""
     rng = np.random.default_rng(int(seed))
     canvas = _flat_soil_canvas(grid, chem)
-    total_food = _count(canvas, 0.04, 3, 48)
-    total_dist = _count(canvas, 0.12, 3, 144)
+    usable = max(0, canvas.area() - 1)
+    total_food = min(_count(canvas, 0.04, 3, 48), max(1, usable // 4) if usable else 0)
+    total_dist = min(_count(canvas, 0.12, 3, 144), max(0, usable - total_food))
     _scatter_equal(canvas, rng, ("plant", "fruit", "seed"), total_food)
     _scatter_equal(canvas, rng, ("sand", "rock", "wood"), total_dist)
     return canvas.cells()
