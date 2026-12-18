@@ -124,7 +124,7 @@ Run `--help` on the stage file for the full list.
 | `--eval-seeds` | `4` | Held-out seeds for each eval |
 | `--eval-every` | `10` | Generations between evals |
 | `--steps` | `4000` | Agent steps per episode |
-| `--physics-ticks` | `4` | Physics ticks per agent step |
+| `--physics-ticks` | `1` | Physics ticks per agent step |
 | `--fluid-flow` | off | Use [ADR 0020](../adr/0020-fluid-flow.md) face flow for training, baselines, and evaluation |
 | `--environment` | `ecosystem` | Environment type, or a comma list that world seeds cycle through ([ADR 0024](../adr/0024-environment-types-and-extended-worlds.md)) |
 | `--region-side` | `16` | Width in cells of each `patchwork` region; 8 or more |
@@ -273,7 +273,7 @@ JAX_PLATFORMS=cpu .venv/bin/python experiments/gates/gate5_speed.py --smoke --no
 
 The smoke check uses pop 16 on an `8 8 8` grid.
 Gate 5 uses the Stage 1 sizes by default, with 64 genomes, four agents per world and 4,000 steps.
-To repeat the original ADR 0012 workload, add `--pop 256 --agents-per-world 16 --elites 32 --steps 400`.
+To repeat the original ADR 0012 workload, add `--pop 256 --agents-per-world 16 --elites 32 --steps 400 --physics-ticks 4`.
 Compare the 20-minute target only with that original workload.
 
 Gate 5 writes `matter_gate5.json` in `experiments/results/` by default.

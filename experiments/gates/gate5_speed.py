@@ -2,7 +2,7 @@
 """Measure a full matter evolution generation for ADR 0012 Gate 5.
 
 The default workload uses Stage 1 dimensions. For the historical Gate 5 workload,
-pass --pop 256 --agents-per-world 16 --elites 32 --steps 400.
+pass --pop 256 --agents-per-world 16 --elites 32 --steps 400 --physics-ticks 4.
 Project the time for 600 generations against the 20-minute RTX 5080 target.
 Use --parallel-actions to measure the rounds from ADR 0025.
 
