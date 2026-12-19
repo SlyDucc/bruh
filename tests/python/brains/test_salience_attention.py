@@ -200,3 +200,54 @@ def test_crossover_pairs_salience_genes_with_retina_parent() -> None:
         for k in sal_keys:
             np.testing.assert_allclose(np.asarray(child[k]), np.asarray(ref[k]))
     assert saw_p1 and saw_p2
+
+
+def test_near_salience_masks_empty_air_and_self_while_tracking_matter_and_hazards() -> None:
+    """Near attention ignores cool empty air, occluded zeros, and own-body slot 13, but tracks matter and fire."""
+    cfg = matter_brain_config(retina_out_channels=4, salience_far_heads=0, salience_near_heads=1)
+    brain = GrowingBrain(cfg)
+    carry = brain.initialize_carry(jax.random.PRNGKey(21), None)
+    genome = brain.init(jax.random.PRNGKey(22), carry, _zero_obs())
+    genome["ret_w0"] = jnp.zeros((15, 4), jnp.float32).at[0, 0].set(3.0).at[5, 0].set(3.0).at[9, 0].set(3.0)
+    genome["sal_ret_b0"] = jnp.full((4,), 1.5, jnp.float32)
+    genome["sal_q_near0"] = jnp.asarray([[4.0], [0.0], [0.0], [0.0]], jnp.float32)
+    genome["sal_b_near"] = jnp.asarray([1.0], jnp.float32)
+    genome["sal_log_temp_near"] = jnp.asarray([np.log(4.0)], jnp.float32)
+
+    def run(sp: np.ndarray) -> np.ndarray:
+        obs = _zero_obs().replace(spatial=jnp.asarray(sp))
+        return np.asarray(update_salience_attention(brain, genome, carry, obs, jnp.bool_(False), jnp.float32(0.0))["x"])
+
+    # Cool empty air (state=1.0, temp=0.0) plus bright non-gas on own-body slot 13 stays silent.
+    air_sp = np.zeros((54, 10), dtype=np.float32)
+    air_sp[:27, :3] = [0.67, 0.78, 1.0]
+    air_sp[:27, 3] = 1.0
+    air_sp[13, :4] = [1.0, 1.0, 1.0, 0.0]
+    assert float(run(air_sp)[3]) < 1e-4
+
+    # Solid target on the right (slot 14: dr=+1) yields high mass and dr > 0.5.
+    mat_sp = air_sp.copy()
+    mat_sp[14, :5] = [1.0, 0.2, 0.2, 0.0, 0.5]
+    mat_x = run(mat_sp)
+    assert float(mat_x[3]) > 0.8 and float(mat_x[2]) > 0.5
+
+    # Hot gas hazard (state=1.0, temp=0.9) on the left (slot 12: dr=-1) stays visible.
+    fire_sp = air_sp.copy()
+    fire_sp[12, 5] = 0.9
+    fire_x = run(fire_sp)
+    assert float(fire_x[3]) > 0.8 and float(fire_x[2]) < -0.5
+
+
+def test_salience_decay_relaxes_toward_evolved_prior_not_zero() -> None:
+    """Zero-reward steps preserve `ret_w0` and `sal_q_far0` instead of decaying eyesight toward zero."""
+    cfg = matter_brain_config(retina_out_channels=4, salience_far_heads=3, salience_near_heads=2)
+    brain = GrowingBrain(cfg)
+    carry = brain.initialize_carry(jax.random.PRNGKey(31), None)
+    genome = brain.init(jax.random.PRNGKey(32), carry, _zero_obs())
+    genome["ret_log_decay"] = jnp.asarray(np.log(0.05), jnp.float32)
+
+    obs = _zero_obs()
+    for _ in range(100):
+        _, carry = brain.apply(genome, carry, obs)
+    np.testing.assert_allclose(np.asarray(carry["ret_w"]), np.asarray(genome["ret_w0"]), atol=1e-5)
+    np.testing.assert_allclose(np.asarray(carry["sal_q_far"]), np.asarray(genome["sal_q_far0"]), atol=1e-5)
