@@ -93,6 +93,7 @@ def build_summary(ctx, result, started: float):
         "agents_per_world": args.agents_per_world,
         "gens": args.gens,
         "steps": args.steps,
+        "init_genome": str(args.init_genome) if getattr(args, "init_genome", None) else None,
         "elapsed_s": round(time.perf_counter() - started, 1),
         **ctx.baseline_timings,
     }

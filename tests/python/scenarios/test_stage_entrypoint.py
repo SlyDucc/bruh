@@ -169,9 +169,106 @@ def test_stage1_vision_and_retina_flags():
         ["--vision-range", "0"],
         ["--retina-channels", "0"],
         ["--evolve-retina", "--retina-channels", "2", "--retina-init-channels", "3"],
+        ["--salience-far-heads", "-1"],
+        ["--salience-near-heads", "-1"],
+        ["--evolve-retina", "--salience-far-heads", "2"],
+        ["--evolve-retina", "--salience-near-heads", "1"],
     ):
         with pytest.raises(SystemExit):
             parse(bad)
+    assert (
+        default.salience_far_heads,
+        default.salience_near_heads,
+        default.salience_far_rays,
+        default.init_genome,
+    ) == (
+        0,
+        0,
+        True,
+        None,
+    )
+    patch_sal = parse(["--salience-far-heads", "3", "--salience-near-heads", "2"])
+    assert (patch_sal.salience_far_heads, patch_sal.salience_near_heads, patch_sal.salience_far_rays) == (3, 2, False)
+    ray_sal = parse(["--vision-rays", "--salience-far-heads", "3", "--salience-near-heads", "2"])
+    assert ray_sal.salience_far_rays is True
+    assert parse(["--salience-far-heads", "3", "--salience-far-rays"]).salience_far_rays is True
+    assert parse(["--vision-rays", "--salience-far-heads", "3", "--no-salience-far-rays"]).salience_far_rays is False
+    assert parse(["--init-genome", "runs/p1/best_genome.npz"]).init_genome == Path("runs/p1/best_genome.npz")
+
+
+def _to_options(args: argparse.Namespace) -> RunOptions:
+    values = {k: v for k, v in vars(args).items() if k not in {"out_dir", "no_write"}}
+    values["grid"] = tuple(values["grid"])
+    return RunOptions(**values)
+
+
+def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -> None:
+    """Phase 1A salience checkpoint chains into Phase 1B via --init-genome and replays cleanly."""
+    from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
+    from evolutionary_neural_networks.matter.chemistry import compile_catalog
+    from evolutionary_neural_networks.scenarios import foraging_eval
+    from evolutionary_neural_networks.viewer import runs
+    from evolutionary_neural_networks.viewer.replay import Replay
+
+    monkeypatch.setattr(foraging_eval, "_baselines", lambda *_a, **_k: (0.0, "stub", 0.0))
+    stage1, chem = _load_script("stage1"), compile_catalog()
+    argv_a = [
+        "--smoke",
+        "--environment",
+        "flat_distractors",
+        "--vision-rays",
+        "--retina-channels",
+        "4",
+        "--salience-far-heads",
+        "2",
+        "--salience-near-heads",
+        "1",
+    ]
+    ctx_a = foraging_eval.setup(_to_options(stage1.parse_args(argv_a)), chem)
+    cfg_a = ctx_a.brain_cfg
+    assert (
+        cfg_a.retina_out_channels,
+        cfg_a.salience_far_heads,
+        cfg_a.salience_near_heads,
+        cfg_a.salience_far_rays,
+    ) == (
+        4,
+        2,
+        1,
+        True,
+    )
+    single_a = {k: np.asarray(v[0]) for k, v in ctx_a.genomes.items()}
+    assert "sal_q_far0" in single_a and "sal_q_near0" in single_a
+    ckpt_a = save_genome(tmp_path / "phase1a" / "best_genome.npz", single_a, cfg_a, {"gen": 0})
+
+    argv_b = ["--smoke", "--environment", "ecosystem", "--vision-rays", "--init-genome", str(ckpt_a)]
+    ctx_b = foraging_eval.setup(_to_options(stage1.parse_args(argv_b)), chem)
+    assert ctx_b.brain_cfg == cfg_a
+    assert np.allclose(np.asarray(ctx_b.genomes["sal_q_far0"][0]), single_a["sal_q_far0"])
+
+    phase1b = tmp_path / "phase1b"
+    save_genome(phase1b / "best_genome.npz", single_a, cfg_a, {"gen": 0})
+    (phase1b / "history.jsonl").write_text(json.dumps({"gen": 0, "eval_food_plastic": 1.0}) + "\n")
+    manifest = {"command": ["stage1.py", *argv_b], "config": {"arguments": {"vision_rays": True, "grid": [8, 8, 8]}}}
+    (phase1b / "summary.json").write_text(
+        json.dumps(
+            {
+                "stage1_pass": None,
+                "seed": 0,
+                "pop": 8,
+                "agents_per_world": 4,
+                "gens": 2,
+                "steps": 20,
+                "manifest": manifest,
+            }
+        )
+    )
+    assert load_genome(phase1b / "best_genome.npz")[1] == cfg_a
+    sim = Replay(runs.discover([phase1b])[str(phase1b)], 0, 0)
+    sim.reset_state()
+    sim.step_once()
+    assert sim._world_cfg.body.vision_rays is True and sim._brain.config == cfg_a
+    assert json.loads(sim.state()[1])["step"] == 1
 
 
 def test_only_stages_that_opt_in_accept_the_memory_mode():
