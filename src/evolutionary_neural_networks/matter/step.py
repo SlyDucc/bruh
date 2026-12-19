@@ -41,6 +41,7 @@ from .passes.fields import fields_pass
 from .passes.fire import fire_pass
 from .passes.heat import heat_pass
 from .passes.life import life_pass
+from .passes.moisture import moisture_pass
 from .passes.move import move_pass, sparse_move_batch
 from .passes.react import react_pass
 from .passes.support import support_pass
@@ -57,13 +58,14 @@ DEFAULT_PASSES: tuple[Pass, ...] = (
     charge_pass,
     life_pass,
     fields_pass,
+    moisture_pass,
 )
 
 # ADR 0012 section 4 point 4 rates, in DEFAULT_PASSES order. This
 # schedule is opt-in: callers pass it as rates=DEFAULT_PASS_RATES.
 # Support runs every tick so unsupported solids fall one cell per
 # move tick and re-support with no lag.
-DEFAULT_PASS_RATES: tuple[int, ...] = (1, 1, 2, 2, 2, 2, 8, 2)
+DEFAULT_PASS_RATES: tuple[int, ...] = (1, 1, 2, 2, 2, 2, 8, 2, 8)
 _REFERENCE_PHYSICS_TICKS = 4
 
 

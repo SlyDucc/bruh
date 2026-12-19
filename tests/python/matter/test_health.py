@@ -133,9 +133,9 @@ def test_health_masks_match_shipped_catalog(chem: Chemistry) -> None:
     assert _has(chem, masks.grower, "plant") and not _has(chem, masks.grower, "seed")
     assert not _has(chem, masks.sprouter, "rot")
     assert not _has(chem, masks.grower, "rot")
-    for name in ("plant", "fruit", "rot"):
+    for name in ("seed", "plant", "fruit", "rot"):
         assert _has(chem, masks.aging_edible, name), name
-    for name in ("seed", "soil"):
+    for name in ("soil",):
         assert not _has(chem, masks.aging_edible, name), name
 
 

@@ -278,6 +278,7 @@ It also holds temperature, grounded, inventory, alive, and signal arrays.
 | 6 | `charge` | 2 |
 | 7 | `life` | 8 |
 | 8 | `fields` | 2 |
+| 9 | `moisture` | 8 |
 
 <!-- generated:end pass-table -->
 

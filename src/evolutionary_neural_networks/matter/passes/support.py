@@ -107,6 +107,7 @@ def _fall_solids(cells: Cells, chem: Chemistry, falls: jax.Array) -> Cells:
         charge=jnp.take_along_axis(cells.charge, src, axis=1),
         burn=jnp.take_along_axis(cells.burn, src, axis=1),
         age=jnp.take_along_axis(cells.age, src, axis=1),
+        moisture=None if cells.moisture is None else jnp.take_along_axis(cells.moisture, src, axis=1),
     )
 
 
@@ -215,10 +216,12 @@ def _support_pass_reference(cells: Cells, chem: Chemistry, key: jax.Array, phase
     breaks = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_BREAK) & (chem.break_into[material] >= 0)
     falls = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_FALL)
     break_target = chem.break_into[material].astype(jnp.uint8)
+    new_mat = jnp.where(breaks, break_target, material)
     broken_cells = cells.replace(
-        material=jnp.where(breaks, break_target, material),
+        material=new_mat,
         age=jnp.where(breaks, jnp.uint8(0), cells.age),
         burn=jnp.where(breaks, jnp.uint8(0), cells.burn),
+        moisture=None if cells.moisture is None else jnp.where(breaks, jnp.uint8(0), cells.moisture),
     )
     return _fall_solids(broken_cells, chem, falls)
 
@@ -259,6 +262,7 @@ def _fall_solids_bitpacked(cells: Cells, chem: Chemistry, falls: jax.Array) -> C
         charge=jnp.take_along_axis(cells.charge, src, axis=1),
         burn=jnp.take_along_axis(cells.burn, src, axis=1),
         age=jnp.take_along_axis(cells.age, src, axis=1),
+        moisture=None if cells.moisture is None else jnp.take_along_axis(cells.moisture, src, axis=1),
     )
 
 
@@ -311,10 +315,12 @@ def _support_pass_bitpacked(cells: Cells, chem: Chemistry) -> Cells:
     breaks = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_BREAK) & (chem.break_into[material] >= 0)
     falls = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_FALL)
     break_target = chem.break_into[material].astype(jnp.uint8)
+    new_mat = jnp.where(breaks, break_target, material)
     broken_cells = cells.replace(
-        material=jnp.where(breaks, break_target, material),
+        material=new_mat,
         age=jnp.where(breaks, jnp.uint8(0), cells.age),
         burn=jnp.where(breaks, jnp.uint8(0), cells.burn),
+        moisture=None if cells.moisture is None else jnp.where(breaks, jnp.uint8(0), cells.moisture),
     )
     return _fall_solids_bitpacked(broken_cells, chem, falls)
 

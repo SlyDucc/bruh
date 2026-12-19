@@ -137,6 +137,9 @@ def _fill_emits(catalog: Catalog, index: dict[str, int], tick_s: float) -> tuple
     chance = [[0.0] * E_MAX for _ in range(n)]
     need = [[-1] * E_MAX for _ in range(n)]
     need_below = [[-1] * E_MAX for _ in range(n)]
+    min_light = [[0.0] * E_MAX for _ in range(n)]
+    need_moist_below = [[0.0] * E_MAX for _ in range(n)]
+    consume_moist_below = [[0.0] * E_MAX for _ in range(n)]
     temp_lo = [[-_INF] * E_MAX for _ in range(n)]
     temp_hi = [[_INF] * E_MAX for _ in range(n)]
     for material_id, material in enumerate(catalog.materials):
@@ -146,6 +149,9 @@ def _fill_emits(catalog: Catalog, index: dict[str, int], tick_s: float) -> tuple
             chance[material_id][slot] = rate_to_chance(rule.rate_per_s, tick_s)
             need[material_id][slot] = -1 if rule.need is None else index[rule.need]
             need_below[material_id][slot] = -1 if rule.need_below is None else index[rule.need_below]
+            min_light[material_id][slot] = rule.min_light
+            need_moist_below[material_id][slot] = rule.need_moisture_below
+            consume_moist_below[material_id][slot] = rule.consume_moisture_below
             temp_lo[material_id][slot] = -_INF if rule.temp_min is None else rule.temp_min
             temp_hi[material_id][slot] = _INF if rule.temp_max is None else rule.temp_max
     return (
@@ -154,6 +160,9 @@ def _fill_emits(catalog: Catalog, index: dict[str, int], tick_s: float) -> tuple
         jnp.asarray(chance, dtype=jnp.float32),
         jnp.asarray(need, dtype=jnp.int32),
         jnp.asarray(need_below, dtype=jnp.int32),
+        jnp.asarray(min_light, dtype=jnp.float32),
+        jnp.asarray(need_moist_below, dtype=jnp.float32),
+        jnp.asarray(consume_moist_below, dtype=jnp.float32),
         jnp.asarray(temp_lo, dtype=jnp.float32),
         jnp.asarray(temp_hi, dtype=jnp.float32),
     )
@@ -167,6 +176,21 @@ def _diffusivity(material: Any) -> float:
 
 def _scalar(value: float) -> jax.Array:
     return jnp.asarray(float(value), dtype=jnp.float32)
+
+
+def _moisture_pair_g(materials: tuple) -> jax.Array:
+    """Precompute symmetric capped harmonic-mean capillary conductance `(N, N)` for `moisture_pass`."""
+    n = len(materials)
+    caps = [float(m.water_capacity) for m in materials]
+    wicks = [float(m.water_wicking) for m in materials]
+    grid = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        for j in range(n):
+            w_sum = wicks[i] + wicks[j]
+            if w_sum > 0.0 and caps[i] > 0.0 and caps[j] > 0.0:
+                w_pair = 2.0 * wicks[i] * wicks[j] / w_sum
+                grid[i][j] = min(w_pair, 0.125 * min(caps[i], caps[j]))
+    return jnp.asarray(grid, dtype=jnp.float32)
 
 
 def _compile_material_tables(catalog: Catalog, index: dict, tick_s: float) -> dict:
@@ -216,6 +240,11 @@ def _compile_material_tables(catalog: Catalog, index: dict, tick_s: float) -> di
         toxicity=floats(lambda m: m.toxicity),
         damage=floats(lambda m: m.damage),
         carryable=jnp.asarray([m.carryable for m in materials], dtype=jnp.bool_),
+        water_capacity=floats(lambda m: m.water_capacity),
+        water_wicking=floats(lambda m: m.water_wicking),
+        water_source=jnp.asarray([m.water_source for m in materials], dtype=jnp.bool_),
+        evap_rate=floats(lambda m: m.evap_rate * tick_s),
+        moisture_pair_g=_moisture_pair_g(materials),
         empty=jnp.asarray(["empty" in m.tags for m in materials], dtype=jnp.bool_),
         spread_chance=jnp.asarray([spread_chance(m.viscosity, tick_s) for m in materials], dtype=jnp.float32),
     )
@@ -248,8 +277,11 @@ def _compile_catalog(
         emit_chance=emits[2],
         emit_need=emits[3],
         emit_need_below=emits[4],
-        emit_temp_lo=emits[5],
-        emit_temp_hi=emits[6],
+        emit_min_light=emits[5],
+        emit_need_moisture_below=emits[6],
+        emit_consume_moisture_below=emits[7],
+        emit_temp_lo=emits[8],
+        emit_temp_hi=emits[9],
         tick_s=_scalar(tick_s),
         cell_size_m=_scalar(cell_size_m),
         heat_speedup=_scalar(heat_speedup),

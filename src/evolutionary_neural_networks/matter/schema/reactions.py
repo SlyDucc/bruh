@@ -35,6 +35,9 @@ class EmitRule:
     rate_per_s: float = 0.0
     need: str | None = None
     need_below: str | None = None
+    min_light: float = 0.0
+    need_moisture_below: float = 0.0
+    consume_moisture_below: float = 0.0
     temp_min: float | None = None
     temp_max: float | None = None
 
@@ -80,6 +83,12 @@ def _parse_emit_rule(raw: Any, file: str, material: str, index: int) -> EmitRule
     rate = _as_float(raw[rate_key], file, material, "emit.rate_per_s")
     if rate < 0.0:
         _fail(file, material, "emit.rate_per_s", f"rate must not be negative, got {rate}")
+    unit_fields = {}
+    for key in ("min_light", "need_moisture_below", "consume_moisture_below"):
+        val = _as_float(raw.get(key, 0.0), file, material, f"emit.{key}")
+        if not 0.0 <= val <= 1.0:
+            _fail(file, material, f"emit.{key}", f"expected 0 to 1, got {val}")
+        unit_fields[key] = val
     return EmitRule(
         product=_req_name(raw, "product", file, material),
         direction=_parse_direction(raw.get("direction", "any"), file, material),
@@ -88,6 +97,7 @@ def _parse_emit_rule(raw: Any, file: str, material: str, index: int) -> EmitRule
         need_below=_opt_name(raw, "need_below", file, material),
         temp_min=_opt_float(raw, "temp_min", file, material),
         temp_max=_opt_float(raw, "temp_max", file, material),
+        **unit_fields,
     )
 
 

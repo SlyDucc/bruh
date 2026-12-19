@@ -2,7 +2,7 @@
 type: ADR
 title: "0029: cell moisture and closed-loop plant ecology"
 description: "Adds a generic uint8 moisture field, a conservative moisture pass, and closed-loop plant rules so soil holds water for plants without runaway rot."
-status: proposed
+status: accepted
 tags:
   - architecture
   - matter
@@ -21,7 +21,7 @@ sources:
 
 # ADR 0029: Cell moisture and closed-loop plant ecology
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 - **Changes:** Amends the cell state, pass schedule, and life catalog rules of [ADR 0012](0012-material-world.md).
 - **Discussion:** [Issue 308](https://github.com/SlyDucc/bruh/issues/308)
@@ -90,8 +90,8 @@ Update `life.toml` to close the matter cycle:
 ### 4. Cross-material generalizations and zero-channel sensing
 
 - `fire_pass` reduces ignition chance or dries moisture from porous flammables (`wood`, `plant`) before ignition.
-- `senses.py` and `render.py` darken displayed RGB slightly with `moisture` (`rgb * (1 - 0.35 * moisture)`).
-  Viewers and agents observe damp ground and wet wood directly without adding an 11th brain spatial channel or breaking saved checkpoints.
+- `senses.py` and `rays.py` darken sensed RGB slightly with `moisture` (`rgb * (1 - 0.35 * moisture)`).
+  Agents observe damp ground and wet wood directly without adding an 11th brain spatial channel or breaking saved checkpoints.
 
 ## Alternatives considered
 
@@ -113,7 +113,8 @@ Update `life.toml` to close the matter cycle:
 
 ### Negative and risks
 
-- `Cells` grows by `+1` byte per cell (`+10.5%`, `+1.0` MiB across 64 `32 x 16 x 32` worlds), `move_pass` transports one extra `uint8` grid, and `actions.py` scatter bytes increase from `7` to `8` per cell per body.
+- `Cells` grows by `+1` byte per cell (`+10.5%`, `+1.0` MiB across 64 `32 x 16 x 32` worlds) and `move_pass` transports one extra `uint8` grid.
+  `actions.py` keeps `7` scatter bytes per cell per body because `life_pass` clamps underlying moisture to material capacity.
   Implementation pull requests must report the exact `tests/python/performance/` delta for owner review ([issue 278](https://github.com/SlyDucc/bruh/issues/278)).
 - Poorly balanced `max_age`, `min_light`, and `consume_moisture_below` values can cause small-grid plant extinction without agents.
   Implementation must include a multi-thousand-tick zero-agent stability test asserting persistent bounded vegetation, low transient `rot`, and zero net `soil` drift.

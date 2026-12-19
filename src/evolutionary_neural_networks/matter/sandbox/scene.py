@@ -145,6 +145,8 @@ def save_scene(target: str | Path | BinaryIO, scene: Scene, chem: Chemistry) -> 
     arrays["oxygen"] = _stored_array(scene.bodies.oxygen_fraction())
     if scene.cells.dig_progress is not None:
         arrays["dig_progress"] = _stored_array(scene.cells.dig_progress)
+    if scene.cells.moisture is not None:
+        arrays["moisture"] = _stored_array(scene.cells.moisture)
     if isinstance(scene.cells, FluidCells):
         for name in _FLOW_FIELDS:
             arrays[name] = _stored_array(getattr(scene.cells, name))
@@ -205,9 +207,13 @@ def _survival_fields(stored, material, chem):
 def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray, chem) -> tuple[Cells, Bodies]:
     """Return cells and bodies decoded from stored numpy fields."""
     progress, oxygen = _survival_fields(stored, material, chem)
+    moist = stored.get("moisture", np.zeros_like(material))
+    if moist.shape != material.shape or moist.dtype != np.uint8:
+        raise ValueError("invalid scene moisture")
     cells = Cells(
         material=jnp.asarray(material, jnp.uint8),
         dig_progress=progress,
+        moisture=jnp.asarray(moist, jnp.uint8),
         temp=_bfloat16_field(stored["temp"]),
         charge=jnp.asarray(stored["charge"], jnp.int8),
         burn=jnp.asarray(stored["burn"], jnp.uint8),

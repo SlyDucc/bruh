@@ -59,6 +59,7 @@ def _cast_one(
     mat: jax.Array,
     temp: jax.Array,
     light: jax.Array,
+    moist: jax.Array | None,
     present: jax.Array,
     table: jax.Array,
     empty: jax.Array,
@@ -88,6 +89,9 @@ def _cast_one(
     hz = cz[ray_ids, first_idx]
     hmat = mat[hx, hy, hz]
     hfeat = table[hmat]  # (27, 5): RGB, state/3, log density
+    if moist is not None:
+        hmoist = moist[hx, hy, hz].astype(jnp.float32) * jnp.float32(1.0 / 255.0)
+        hfeat = hfeat.at[:, :3].set(hfeat[:, :3] * (1.0 - jnp.float32(0.35) * hmoist[:, None]))
     htemp = jnp.tanh((temp[hx, hy, hz].astype(jnp.float32) - 20.0) * jnp.float32(0.01))[:, None]
     hlight = light[hx, hy, hz].astype(jnp.float32)[:, None]
     hprox = proximity_table[first_idx][:, None]
@@ -111,7 +115,17 @@ def cast_rays_all(
     proximity_table = jnp.asarray(proximity_np)
     present = occupancy_mask(bodies, cells.material.shape)
     cast = lambda pos, facing: _cast_one(  # noqa: E731
-        cells.material, cells.temp, cells.light, present, table, chem.empty, pos, facing, offsets_table, proximity_table
+        cells.material,
+        cells.temp,
+        cells.light,
+        cells.moisture,
+        present,
+        table,
+        chem.empty,
+        pos,
+        facing,
+        offsets_table,
+        proximity_table,
     )
     rays = jax.vmap(cast)(bodies.pos, bodies.facing)
     return jnp.where(bodies.alive[:, None, None], rays, jnp.zeros_like(rays))

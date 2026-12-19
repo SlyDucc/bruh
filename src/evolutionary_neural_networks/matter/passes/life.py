@@ -53,7 +53,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells
+from ..cells import Cells, clamp_moisture
 from ..chemistry import Chemistry
 from ..schema.base import ANY, DOWN, E_MAX, SELF, UP
 
@@ -149,22 +149,32 @@ def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     """
     light = _light(cells.material, chem)
     snapshot, age = _age(cells.material, cells.age, chem)
-    cur_material, cur_age, cur_burn = _apply_emits(cells, chem, key, snapshot, age)
-    return cells.replace(material=cur_material.astype(jnp.uint8), age=cur_age, burn=cur_burn, light=light)
+    cur_material, cur_age, cur_burn, cur_moisture = _apply_emits(cells, chem, key, snapshot, age, light)
+    new_mat = cur_material.astype(jnp.uint8)
+    return cells.replace(
+        material=new_mat,
+        age=cur_age,
+        burn=cur_burn,
+        light=light,
+        moisture=clamp_moisture(cur_moisture, new_mat, chem),
+    )
 
 
 class _SlotPlan(NamedTuple):
-    """The work one emit slot can need: index, directions, neighbor need, and below need."""
+    """The work one emit slot can need: index, directions, and active gates."""
 
     slot: int
     dirs: frozenset[int]
     has_need: bool
     has_need_below: bool
+    has_min_light: bool
+    has_need_moisture_below: bool
+    has_consume_moisture_below: bool
 
 
 def _full_plan() -> tuple[_SlotPlan, ...]:
-    """Return the plan that runs every slot, every direction, and all need checks."""
-    return tuple(_SlotPlan(slot, _ALL_DIRS, True, True) for slot in range(E_MAX))
+    """Return the plan that runs every slot, every direction, and all gates."""
+    return tuple(_SlotPlan(slot, _ALL_DIRS, True, True, True, True, True) for slot in range(E_MAX))
 
 
 def _emit_plan(chem: Chemistry) -> tuple[_SlotPlan, ...]:
@@ -178,10 +188,19 @@ def _emit_plan(chem: Chemistry) -> tuple[_SlotPlan, ...]:
     `tests/python/matter/passes/test_life_emit_plan.py` compares the
     two plans bit for bit.
     """
-    tables = (chem.emit_product, chem.emit_dir, chem.emit_chance, chem.emit_need, chem.emit_need_below)
+    tables = (
+        chem.emit_product,
+        chem.emit_dir,
+        chem.emit_chance,
+        chem.emit_need,
+        chem.emit_need_below,
+        chem.emit_min_light,
+        chem.emit_need_moisture_below,
+        chem.emit_consume_moisture_below,
+    )
     if any(isinstance(table, jax.core.Tracer) for table in tables):
         return _full_plan()
-    product, direction, chance, need, need_below = jax.device_get(tables)
+    product, direction, chance, need, need_below, min_light, need_m, consume_m = jax.device_get(tables)
     live = (product >= 0) & (chance > 0)
     return tuple(
         _SlotPlan(
@@ -189,10 +208,41 @@ def _emit_plan(chem: Chemistry) -> tuple[_SlotPlan, ...]:
             frozenset(direction[live[:, slot], slot].tolist()),
             bool((need[live[:, slot], slot] >= 0).any()),
             bool((need_below[live[:, slot], slot] >= 0).any()),
+            bool((min_light[live[:, slot], slot] > 0).any()),
+            bool((need_m[live[:, slot], slot] > 0).any()),
+            bool((consume_m[live[:, slot], slot] > 0).any()),
         )
         for slot in range(E_MAX)
         if live[:, slot].any()
     )
+
+
+def _below_moisture(moisture: jax.Array | None, material: jax.Array, chem: Chemistry) -> jax.Array:
+    """Return normalized `[0, 1]` moisture (clamped to material capacity) of the `-y` cell directly below."""
+    if moisture is None:
+        return jnp.zeros(material.shape, dtype=jnp.float32)
+    effective = jnp.minimum(
+        moisture.astype(jnp.float32) * jnp.float32(1.0 / 255.0), chem.water_capacity[material].astype(jnp.float32)
+    )
+    padded = jnp.pad(effective, ((0, 0), (1, 0), (0, 0)), constant_values=0.0)
+    return padded[:, :-1, :]
+
+
+def _encode_slot_dirs(
+    eligible: jax.Array, direction: jax.Array, dirs: frozenset[int], choice_key: jax.Array
+) -> jax.Array:
+    """Encode eligible source cells into per-batch int8 codes."""
+    code = jnp.full(eligible.shape, -1, dtype=jnp.int8)
+    if UP in dirs:
+        code = jnp.where(eligible & (direction == UP), jnp.int8(0), code)
+    if DOWN in dirs:
+        code = jnp.where(eligible & (direction == DOWN), jnp.int8(1), code)
+    if ANY in dirs:
+        choice = jax.random.randint(choice_key, eligible.shape, 0, len(_FACE_OFFSETS))
+        code = jnp.where(eligible & (direction == ANY), (choice + 2).astype(jnp.int8), code)
+    if SELF in dirs:
+        code = jnp.where(eligible & (direction == SELF), jnp.int8(8), code)
+    return code
 
 
 def _slot_codes(
@@ -202,48 +252,45 @@ def _slot_codes(
     snapshot_i: jax.Array,
     padded_snap: jax.Array,
     temp_f: jax.Array,
+    light_f: jax.Array,
+    below_moist_f: jax.Array,
 ):
     """Return `(product, code)` per source cell for one slot.
 
     The slot key always splits into the chance key and the choice
     key, so a skipped need scan or choice draw never moves a stream.
     """
-    slot, dirs, has_need, has_need_below = plan
+    slot = plan.slot
     chance_key, choice_key = jax.random.split(slot_key, 2)
     product = chem.emit_product[snapshot_i, slot]
     direction = chem.emit_dir[snapshot_i, slot]
     eligible = product >= 0
-    if has_need:
+    if plan.has_need:
         eligible = eligible & _need_ok(padded_snap, chem.emit_need[snapshot_i, slot], snapshot_i.shape)
-    if has_need_below:
+    if plan.has_need_below:
         below_need = chem.emit_need_below[snapshot_i, slot]
         sx, sy, sz = snapshot_i.shape
         below = padded_snap[1 : 1 + sx, 0:sy, 1 : 1 + sz]
         eligible = eligible & ((below_need < 0) | (below == below_need))
+    if plan.has_min_light:
+        eligible = eligible & (light_f >= chem.emit_min_light[snapshot_i, slot])
+    if plan.has_need_moisture_below:
+        eligible = eligible & (below_moist_f >= chem.emit_need_moisture_below[snapshot_i, slot])
     eligible = (
         eligible
         & (temp_f >= chem.emit_temp_lo[snapshot_i, slot])
         & (temp_f <= chem.emit_temp_hi[snapshot_i, slot])
         & (jax.random.uniform(chance_key, snapshot_i.shape) < chem.emit_chance[snapshot_i, slot])
     )
-    code = jnp.full(snapshot_i.shape, -1, dtype=jnp.int8)
-    if UP in dirs:
-        code = jnp.where(eligible & (direction == UP), jnp.int8(0), code)
-    if DOWN in dirs:
-        code = jnp.where(eligible & (direction == DOWN), jnp.int8(1), code)
-    if ANY in dirs:
-        choice = jax.random.randint(choice_key, snapshot_i.shape, 0, len(_FACE_OFFSETS))
-        code = jnp.where(eligible & (direction == ANY), (choice + 2).astype(jnp.int8), code)
-    if SELF in dirs:
-        code = jnp.where(eligible & (direction == SELF), jnp.int8(8), code)
-    return product, code
+    return product, _encode_slot_dirs(eligible, direction, plan.dirs, choice_key)
 
 
-def _slot_writes(product, code, can_empty, unwritten, cur_material, dirs: frozenset[int]):
-    """Return `(slot_prod, slot_taken)` after the pull batches and the self batch of one slot."""
+def _slot_writes(product, code, can_empty, unwritten, cur_material, dirs: frozenset[int], track_source: bool = False):
+    """Return `(slot_prod, slot_taken, source_fired)` after the pull and self batches of one slot."""
     sx, sy, sz = code.shape
     slot_prod = cur_material
     slot_taken = jnp.zeros(code.shape, dtype=bool)
+    source_fired = jnp.zeros(code.shape, dtype=bool)
     specs = [spec for spec in _PULL_SPECS if _CODE_DIR[spec[0]] in dirs]
     if specs:
         pad_code = jnp.pad(code, 1, constant_values=jnp.int8(-1))
@@ -254,15 +301,32 @@ def _slot_writes(product, code, can_empty, unwritten, cur_material, dirs: frozen
         hit = (src_code == want_code) & can_empty & ~slot_taken
         slot_prod = jnp.where(hit, src_prod, slot_prod)
         slot_taken = slot_taken | hit
+        if track_source:
+            pad_hit = jnp.pad(hit, 1, constant_values=False)
+            source_fired = source_fired | pad_hit[1 + ox : 1 + ox + sx, 1 + oy : 1 + oy + sy, 1 + oz : 1 + oz + sz]
     if SELF in dirs:
         self_hit = (code == 8) & unwritten & ~slot_taken
         slot_prod = jnp.where(self_hit, product, slot_prod)
         slot_taken = slot_taken | self_hit
-    return slot_prod, slot_taken
+        if track_source:
+            source_fired = source_fired | self_hit
+    return slot_prod, slot_taken, source_fired
 
 
-def _apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age):
-    """Run the emit slots that can write, in slot order; return `(material, age, burn)`.
+def _consume_below_moisture(
+    moisture: jax.Array | None, source_fired: jax.Array, consume_frac: jax.Array
+) -> jax.Array | None:
+    """Subtract `consume_frac` from the `-y` cell directly below each emitting source cell."""
+    if moisture is None:
+        return None
+    drain_src = jnp.where(source_fired, jnp.rint(consume_frac * 255.0).astype(jnp.int32), jnp.int32(0))
+    # Source at (x, y, z) drains moisture from target at (x, y - 1, z).
+    drain_below = jnp.pad(drain_src[:, 1:, :], ((0, 0), (0, 1), (0, 0)), constant_values=0)
+    return jnp.maximum(moisture.astype(jnp.int32) - drain_below, 0).astype(jnp.uint8)
+
+
+def _apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age, light):
+    """Run the emit slots that can write, in slot order; return `(material, age, burn, moisture)`.
 
     Slots, direction batches, and need scans that cannot write for
     the tables of this call are skipped (`_emit_plan`). Every slot
@@ -271,17 +335,34 @@ def _apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age):
     snapshot_i = snapshot.astype(jnp.int32)
     padded_snap = jnp.pad(snapshot_i, 1, constant_values=-1)
     temp_f = cells.temp.astype(jnp.float32)
+    light_f = light.astype(jnp.float32)
+    below_moist_f = _below_moisture(cells.moisture, snapshot_i, chem)
     cur_material = snapshot_i
     cur_age = age
     cur_burn = cells.burn
+    cur_moisture = cells.moisture
     written = jnp.zeros(snapshot.shape, dtype=bool)
     slot_keys = jax.random.split(key, E_MAX)
     for plan in _emit_plan(chem):
-        product, code = _slot_codes(chem, plan, slot_keys[plan.slot], snapshot_i, padded_snap, temp_f)
+        product, code = _slot_codes(
+            chem, plan, slot_keys[plan.slot], snapshot_i, padded_snap, temp_f, light_f, below_moist_f
+        )
         can_empty = ~written & chem.empty[cur_material]
-        slot_prod, slot_taken = _slot_writes(product, code, can_empty, ~written, cur_material, plan.dirs)
+        slot_prod, slot_taken, source_fired = _slot_writes(
+            product,
+            code,
+            can_empty,
+            ~written,
+            cur_material,
+            plan.dirs,
+            track_source=plan.has_consume_moisture_below,
+        )
         cur_material = jnp.where(slot_taken, slot_prod, cur_material)
         cur_age = jnp.where(slot_taken, jnp.uint8(0), cur_age)
         cur_burn = jnp.where(slot_taken, jnp.uint8(0), cur_burn)
+        if plan.has_consume_moisture_below:
+            cur_moisture = _consume_below_moisture(
+                cur_moisture, source_fired, chem.emit_consume_moisture_below[snapshot_i, plan.slot]
+            )
         written = written | slot_taken
-    return cur_material, cur_age, cur_burn
+    return cur_material, cur_age, cur_burn, cur_moisture

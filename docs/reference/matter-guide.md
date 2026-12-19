@@ -88,7 +88,7 @@ They measure the base pass, the pass with pressure iterations, and the full pass
 
 ## How one tick runs
 
-`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives <!-- generated:begin pass-rates -->`(1, 1, 2, 2, 2, 2, 8, 2)`<!-- generated:end pass-rates -->. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. 
+`step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives <!-- generated:begin pass-rates -->`(1, 1, 2, 2, 2, 2, 8, 2, 8)`<!-- generated:end pass-rates -->. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. 
 
 A pass with rate 1 gets the block phase `tick % 8`. A pass with a higher rate gets the phase `(tick // rate) % 8`, so it visits every phase over its run ticks.
 

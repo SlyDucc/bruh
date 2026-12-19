@@ -75,12 +75,13 @@ def fire_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     burning_neighbor = _neighbor_sum(burning_start.astype(jnp.float32)) > 0
     draws = jax.random.uniform(key, cells.material.shape)
     hot_enough = cells.temp.astype(jnp.float32) >= jnp.float32(AUTO_IGNITE_TEMP)
-    ignite = (
-        ~burning_start
-        & (chem.burn_ticks[material] > 0)
-        & (burning_neighbor | hot_enough)
-        & (draws < chem.flammability[material])
+    moist_f = (
+        jnp.zeros_like(heated_temp)
+        if cells.moisture is None
+        else cells.moisture.astype(jnp.float32) * jnp.float32(1.0 / 255.0)
     )
+    eff_flam = chem.flammability[material] * jnp.maximum(0.0, 1.0 - 2.0 * moist_f)
+    ignite = ~burning_start & (chem.burn_ticks[material] > 0) & (burning_neighbor | hot_enough) & (draws < eff_flam)
 
     burn32 = cells.burn.astype(jnp.int32)
     decremented = jnp.where(burning_start, burn32 - 1, burn32)
@@ -88,9 +89,15 @@ def fire_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     burned_out = burning_start & (new_burn == 0)
     fallback = chem.names.index("air")
     burn_product = jnp.where(chem.burn_into[material] >= 0, chem.burn_into[material], fallback)
-    new_material = jnp.where(burned_out, burn_product, material)
+    new_material = jnp.where(burned_out, burn_product, material).astype(cells.material.dtype)
+    new_moisture = cells.moisture
+    if new_moisture is not None:
+        dry_step = jnp.where(burning_neighbor | hot_enough | (new_burn > 0), jnp.int32(24), jnp.int32(0))
+        dried = jnp.maximum(new_moisture.astype(jnp.int32) - dry_step, 0).astype(jnp.uint8)
+        new_moisture = jnp.where(burned_out, jnp.uint8(0), dried)
     return cells.replace(
-        material=new_material.astype(cells.material.dtype),
+        material=new_material,
         temp=heated_temp.astype(cells.temp.dtype),
         burn=new_burn.astype(cells.burn.dtype),
+        moisture=new_moisture,
     )

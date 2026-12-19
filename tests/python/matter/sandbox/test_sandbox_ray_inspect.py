@@ -309,7 +309,7 @@ def test_agent_vision_mask_dead_agent(chem: Chemistry) -> None:
 
 def test_decode_action_logits_order_and_ties(chem: Chemistry) -> None:
     """Pass and interact names follow actions order; decode maps the 13 logits in that order."""
-    assert sandbox.PASS_NAMES == ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
+    assert sandbox.PASS_NAMES == ("move", "support", "react", "heat", "fire", "charge", "life", "fields", "moisture")
     assert [name + "_pass" for name in sandbox.PASS_NAMES] == [p.__name__ for p in DEFAULT_PASSES]
     assert sandbox.INTERACT_NAMES == ("none", "eat", "pick_up", "place", "dig", "push")
     logits = np.asarray([0.5, -0.25, 0.75, 1.0, -0.5, 0.25, 0.9, -1.0, -1.0, 2.0, -1.0, -1.0, -1.0], dtype=np.float32)

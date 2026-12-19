@@ -108,14 +108,15 @@ def life_jit4(chem: Chemistry):
 def test_only_living_sources_emit_seeds_and_plants(chem: Chemistry) -> None:
     """Check all emit slots, including rules too rare for a short simulation."""
     products = np.asarray(chem.emit_product)
-    for source, product in (("seed", "plant"), ("plant", "seed")):
+    for sources, product in ((("seed",), "plant"), (("plant", "fruit"), "seed")):
         rows, _ = np.where(products == _name_id(chem, product))
-        assert set(rows) == {_name_id(chem, source)}
+        assert set(rows) == {_name_id(chem, s) for s in sources}
 
 
 def test_seed_germinates_with_water_neighbor(chem: Chemistry, canonical_pass_jits) -> None:
-    """A seed on soil beside water becomes a plant under the probed key, with age reset."""
-    cells = _cells_with(chem, 8, {(3, 2, 3): "soil", (3, 3, 3): "seed", (4, 3, 3): "water"})
+    """A seed on sunlit moist soil becomes a plant under the probed key, with age reset."""
+    cells = _cells_with(chem, 8, {(3, 2, 3): "soil", (3, 3, 3): "seed"})
+    cells = cells.replace(moisture=cells.moisture.at[3, 2, 3].set(jnp.uint8(120)))
     cells = _with_age(cells, {(3, 3, 3): 7})
     out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(KEY_GERMINATE), jnp.asarray(0, jnp.int32))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "plant")
@@ -154,13 +155,13 @@ def test_age_chain_and_cap(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_rot_decomposes_into_soil_at_max_age(chem: Chemistry, canonical_pass_jits) -> None:
-    """Rot one tick below its cap stays rot; rot at the cap becomes soil with age 0."""
+    """Rot one tick below its cap stays rot; rot at the cap returns to air with age 0 (ADR 0029)."""
     rot_cap = int(chem.max_age[_name_id(chem, "rot")])
     cells = _cells_with(chem, 8, {(2, 2, 2): "rot", (3, 2, 2): "rot"})
     cells = _with_age(cells, {(2, 2, 2): rot_cap - 2, (3, 2, 2): rot_cap - 1})
     out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     assert int(out.material[2, 2, 2]) == _name_id(chem, "rot") and int(out.age[2, 2, 2]) == rot_cap - 1
-    assert int(out.material[3, 2, 2]) == _name_id(chem, "soil") and int(out.age[3, 2, 2]) == 0
+    assert int(out.material[3, 2, 2]) == _name_id(chem, "air") and int(out.age[3, 2, 2]) == 0
 
 
 def test_light_column_shadow(chem: Chemistry, canonical_pass_jits) -> None:
@@ -197,8 +198,9 @@ def test_emit_any_never_overwrites_rock(chem: Chemistry, canonical_pass_jits) ->
 
 
 def test_plant_spreads_seed_to_air(chem: Chemistry, life_jit4) -> None:
-    """Under the probed key a plant emits a seed into one air face neighbor."""
-    cells = _cells_with(chem, 4, {(1, 1, 1): "plant"})
+    """Under the probed key a plant over moist soil emits a seed into one air face neighbor."""
+    cells = _cells_with(chem, 4, {(1, 0, 1): "soil", (1, 1, 1): "plant"})
+    cells = cells.replace(moisture=cells.moisture.at[1, 0, 1].set(jnp.uint8(120)))
     out = life_jit4(cells, jax.random.PRNGKey(KEY_SPREAD), jnp.asarray(0, jnp.int32))
     material = np.array(out.material)
     assert int(material[1, 1, 1]) == _name_id(chem, "plant")

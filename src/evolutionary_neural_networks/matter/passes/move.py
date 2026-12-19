@@ -209,6 +209,7 @@ def move_pass(
         charge=exchange(cells.charge),
         burn=exchange(cells.burn),
         age=exchange(cells.age),
+        moisture=None if cells.moisture is None else exchange(cells.moisture),
     )
 
 
@@ -282,6 +283,7 @@ def _move_selected(cells, chem, keys, phase, active, capacity):
         charge=exchange(cells.charge),
         burn=exchange(cells.burn),
         age=exchange(cells.age),
+        moisture=None if cells.moisture is None else exchange(cells.moisture),
     )
 
 
