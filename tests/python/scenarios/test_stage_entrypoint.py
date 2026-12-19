@@ -194,9 +194,15 @@ def test_stage1_vision_and_retina_flags():
     assert parse(["--salience-far-heads", "3", "--salience-far-rays"]).salience_far_rays is True
     assert parse(["--vision-rays", "--salience-far-heads", "3", "--no-salience-far-rays"]).salience_far_rays is False
     assert parse(["--init-genome", "runs/p1/best_genome.npz"]).init_genome == Path("runs/p1/best_genome.npz")
+
+
+def test_stage1_curriculum_knob_flags() -> None:
+    parse = _load_script("stage1").parse_args
+    default = parse([])
     assert (default.init_conns, default.eat_cost) == (16, None)
     knobs = parse(["--init-conns", "256", "--eat-cost", "2.0"])
     assert (knobs.init_conns, knobs.eat_cost) == (256, pytest.approx(2.0))
+    assert parse(["--eat-cost", "0"]).eat_cost == 0.0
     for bad in (["--init-conns", "0"], ["--eat-cost", "-0.1"], ["--eat-cost", "nan"], ["--eat-cost", "inf"]):
         with pytest.raises(SystemExit):
             parse(bad)
@@ -261,7 +267,10 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
     phase1b = tmp_path / "phase1b"
     save_genome(phase1b / "best_genome.npz", single_a, cfg_a, {"gen": 0})
     (phase1b / "history.jsonl").write_text(json.dumps({"gen": 0, "eval_food_plastic": 1.0}) + "\n")
-    manifest = {"command": ["stage1.py", *argv_b], "config": {"arguments": {"vision_rays": True, "grid": [8, 8, 8]}}}
+    manifest = {
+        "command": ["stage1.py", *argv_b],
+        "config": {"arguments": {"vision_rays": True, "eat_cost": 2.0, "grid": [8, 8, 8]}},
+    }
     (phase1b / "summary.json").write_text(
         json.dumps(
             {
@@ -279,7 +288,8 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
     sim = Replay(runs.discover([phase1b])[str(phase1b)], 0, 0)
     sim.reset_state()
     sim.step_once()
-    assert sim._world_cfg.body.vision_rays is True and sim._brain.config == cfg_a
+    assert sim._world_cfg.body.vision_rays is True and sim._world_cfg.body.eat_cost == pytest.approx(2.0)
+    assert sim._brain.config == cfg_a
     assert json.loads(sim.state()[1])["step"] == 1
 
 

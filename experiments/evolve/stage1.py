@@ -145,6 +145,10 @@ def _add_vision_args(p: argparse.ArgumentParser) -> None:
         default=None,
         help="treat far salience slots as hit-gated rays (default: matches --vision-rays when salience is enabled)",
     )
+
+
+def _add_curriculum_args(p: argparse.ArgumentParser) -> None:
+    """Add opt-in Stage 1 curriculum flags (`--init-conns` and `--eat-cost`)."""
     p.add_argument(
         "--init-conns",
         type=int,
@@ -202,7 +206,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         gens=60,
         init_genome=True,
         out_dir=Path("runs/stage1"),
-        after_physics=(_add_environment_args, _add_selection_args, _add_vision_args),
+        after_physics=(_add_environment_args, _add_selection_args, _add_vision_args, _add_curriculum_args),
     )
     args = p.parse_args(argv)
     if args.smoke:
