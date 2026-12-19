@@ -55,6 +55,17 @@
   "src/evolutionary_neural_networks/matter/flow.py", "tests/python/matter/passes/test_flow.py",
 ]
 0028 = ["src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents"]
+0029 = [
+  "src/evolutionary_neural_networks/matter/cells.py",
+  "src/evolutionary_neural_networks/matter/catalog",
+  "src/evolutionary_neural_networks/matter/passes",
+  "src/evolutionary_neural_networks/matter/step.py",
+  "src/evolutionary_neural_networks/matter/schema",
+  "src/evolutionary_neural_networks/matter/chemistry",
+  "src/evolutionary_neural_networks/matter/agents/senses.py",
+  "src/evolutionary_neural_networks/matter/render.py",
+  "tests/python/matter",
+]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]
