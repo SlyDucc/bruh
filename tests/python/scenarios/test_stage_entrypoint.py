@@ -194,6 +194,12 @@ def test_stage1_vision_and_retina_flags():
     assert parse(["--salience-far-heads", "3", "--salience-far-rays"]).salience_far_rays is True
     assert parse(["--vision-rays", "--salience-far-heads", "3", "--no-salience-far-rays"]).salience_far_rays is False
     assert parse(["--init-genome", "runs/p1/best_genome.npz"]).init_genome == Path("runs/p1/best_genome.npz")
+    assert (default.init_conns, default.eat_cost) == (16, None)
+    knobs = parse(["--init-conns", "256", "--eat-cost", "2.0"])
+    assert (knobs.init_conns, knobs.eat_cost) == (256, pytest.approx(2.0))
+    for bad in (["--init-conns", "0"], ["--eat-cost", "-0.1"], ["--eat-cost", "nan"], ["--eat-cost", "inf"]):
+        with pytest.raises(SystemExit):
+            parse(bad)
 
 
 def _to_options(args: argparse.Namespace) -> RunOptions:
@@ -223,6 +229,10 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
         "2",
         "--salience-near-heads",
         "1",
+        "--init-conns",
+        "64",
+        "--eat-cost",
+        "2.0",
     ]
     ctx_a = foraging_eval.setup(_to_options(stage1.parse_args(argv_a)), chem)
     cfg_a = ctx_a.brain_cfg
@@ -237,6 +247,8 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
         1,
         True,
     )
+    assert cfg_a.init_conns == 64 and ctx_a.evaluator._cfg.body.eat_cost == pytest.approx(2.0)
+    assert int((np.asarray(ctx_a.genomes["conn_mask"][0]) > 0.5).sum()) == 64
     single_a = {k: np.asarray(v[0]) for k, v in ctx_a.genomes.items()}
     assert "sal_q_far0" in single_a and "sal_q_near0" in single_a
     ckpt_a = save_genome(tmp_path / "phase1a" / "best_genome.npz", single_a, cfg_a, {"gen": 0})

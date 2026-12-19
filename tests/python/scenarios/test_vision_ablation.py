@@ -159,6 +159,17 @@ def test_cli_loads_saved_fixture_genome_and_prints_table(capsys) -> None:
     assert code == 0
     out = capsys.readouterr().out
     assert "normal" in out and "blind" in out
+    parsed = cli._parse_args(["--scripted", "reactive", "--vision-rays", "--vision-range", "20", "--eat-cost", "1.5"])
+    assert (parsed.vision_rays, parsed.vision_range, parsed.eat_cost) == (True, 20, pytest.approx(1.5))
+    brain, _ = cli._load_target(parsed)
+    assert isinstance(brain, ReactiveForager) and brain._vision_rays is True
+    for bad in (
+        ["--scripted", "random", "--vision-range", "0"],
+        ["--scripted", "random", "--eat-cost", "-1"],
+        ["--scripted", "random", "--eat-cost", "nan"],
+    ):
+        with pytest.raises(SystemExit):
+            cli._parse_args(bad)
 
 
 def test_run_vision_ablation_validates_inputs(chem) -> None:

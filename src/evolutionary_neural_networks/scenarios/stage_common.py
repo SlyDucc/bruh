@@ -88,10 +88,14 @@ def single_grouped(single_genome, agents: int, groups: int):
 
 def world_config(args) -> WorldConfig:
     """Return the per-world config of a stage run from its grid, agents, physics ticks, and fluid flow options."""
-    body = BodyConfig(
-        vision_rays=bool(getattr(args, "vision_rays", False)),
-        vision_range=int(getattr(args, "vision_range", 24)),
-    )
+    body_kwargs: dict = {
+        "vision_rays": bool(getattr(args, "vision_rays", False)),
+        "vision_range": int(getattr(args, "vision_range", 24)),
+    }
+    eat_cost = getattr(args, "eat_cost", None)
+    if eat_cost is not None:
+        body_kwargs["eat_cost"] = float(eat_cost)
+    body = BodyConfig(**body_kwargs)
     return WorldConfig(
         grid=Config(args.grid[0], args.grid[1], args.grid[2]),
         body=body,

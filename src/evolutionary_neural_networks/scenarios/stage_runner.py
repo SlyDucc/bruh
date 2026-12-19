@@ -97,6 +97,8 @@ class RunOptions:
     salience_far_heads: int = 0
     salience_near_heads: int = 0
     salience_far_rays: bool = True
+    init_conns: int = 16
+    eat_cost: float | None = None
     environment: str = "ecosystem"
     region_side: int = 16
     region_biomes: str = ""

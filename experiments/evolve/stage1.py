@@ -145,6 +145,26 @@ def _add_vision_args(p: argparse.ArgumentParser) -> None:
         default=None,
         help="treat far salience slots as hit-gated rays (default: matches --vision-rays when salience is enabled)",
     )
+    p.add_argument(
+        "--init-conns",
+        type=int,
+        default=16,
+        help="initial random input->output synapses per newborn genome (default: %(default)s)",
+    )
+    p.add_argument(
+        "--eat-cost",
+        type=float,
+        default=None,
+        help="override BodyConfig.eat_cost energy per eat attempt (default: ADR 0028 BodyConfig default)",
+    )
+
+
+def _validate_curriculum_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Validate `--init-conns` and `--eat-cost` flags."""
+    if args.init_conns < 1:
+        p.error("--init-conns must be 1 or more")
+    if args.eat_cost is not None and (not math.isfinite(args.eat_cost) or args.eat_cost < 0.0):
+        p.error("--eat-cost must be finite and 0 or more")
 
 
 def _validate_vision_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
@@ -210,6 +230,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.eval_grid is not None and any(dim < 4 or dim % 2 for dim in args.eval_grid):
         p.error("--eval-grid dimensions must be even and at least 4")
     _validate_vision_args(p, args)
+    _validate_curriculum_args(p, args)
     return args
 
 
