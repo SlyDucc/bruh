@@ -9,13 +9,9 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
-from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.agents import apply_body_effects, resolve_burial
-from evolutionary_neural_networks.matter.agents.actions import apply_actions
 from evolutionary_neural_networks.matter.agents.senses import _mat_table, sense_all
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.step import movement_passes, pass_rates_for_ticks, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, init_world
+from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, advance_world, init_world
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.foraging_eval import HOLDOUT_SEED_BASE, spawn_pos
 
@@ -93,16 +89,6 @@ def ablate_observation(
     return spatial, scalar, aim_feat
 
 
-def _freeze_dead_carry(alive: jax.Array, new_carry, old_carry):
-    """Hold brain carry state constant for dead agents, matching `matter.world.step`."""
-
-    def freeze(new, old):
-        cond = alive.reshape((-1,) + (1,) * (new.ndim - 1))
-        return jnp.where(cond, new, old)
-
-    return jax.tree.map(freeze, new_carry, old_carry)
-
-
 def _ablation_step(
     state: WorldState,
     genomes,
@@ -115,54 +101,16 @@ def _ablation_step(
     const_far_feat: jax.Array,
 ):
     """Run one world step under sensing ablation `mode_id` with unmodified world physics."""
-    next_key, act_key, phys_key = jax.random.split(state.key, 3)
+
+    def sense(cells, bodies, chem, body_cfg):
+        return ablate_observation(cells, bodies, chem, body_cfg, mode_id, sand_id, air_id, const_far_feat)
+
     alive = state.bodies.alive
-    spatial, scalar, aim_feat = ablate_observation(
-        state.cells, state.bodies, chem, config.body, mode_id, sand_id, air_id, const_far_feat
-    )
-    obs = BrainObs(
-        spatial=spatial,
-        scalar=scalar,
-        aim_features=aim_feat,
-        reward_delta=state.last_reward_delta,
-        born=jnp.zeros_like(alive),
-    )
-    actions_out, new_carry_raw = jax.vmap(brain.apply)(genomes, state.brain_carry, obs)
-    logits = jnp.where(alive[:, None], actions_out.logits, jnp.zeros_like(actions_out.logits))
-    brain_carry = _freeze_dead_carry(alive, new_carry_raw, state.brain_carry)
-
-    energy_before, health_before = state.bodies.energy, state.bodies.health
-    resolved = apply_actions(state.cells, state.bodies, logits, chem, config.body, act_key)
-    cells_1, bodies_1, expected_cost = resolved[:3]
-    raw_eat = jnp.maximum(bodies_1.energy - energy_before + expected_cost, jnp.float32(0.0))
-    food_eaten = jnp.where(bodies_1.health < health_before, jnp.float32(0.0), raw_eat)
-
-    rates = pass_rates_for_ticks(config.physics_ticks) if config.use_pass_rates else None
-    cells_2 = run_ticks(
-        cells_1,
-        chem,
-        phys_key,
-        state.tick,
-        config.physics_ticks,
-        passes=movement_passes(config.move_capacity),
-        rates=rates,
-        rate_tick=state.tick,
-    )
-    bodies_2, crush_dmg = resolve_burial(bodies_1, cells_2, chem, config.body)
-    bodies_3, reward_delta = apply_body_effects(
-        bodies_2, cells_2, chem, config.body, energy_before, health_before, expected_cost, crush_dmg
-    )
-    next_state = WorldState(
-        cells=cells_2,
-        bodies=bodies_3,
-        brain_carry=brain_carry,
-        last_reward_delta=reward_delta,
-        tick=state.tick + jnp.asarray(config.physics_ticks, jnp.int32),
-        step=state.step + jnp.asarray(1, jnp.int32),
-        key=next_key,
+    next_state, food_eaten, logits, _ = advance_world(
+        state, genomes, chem, brain, config, rate_tick=state.tick, sense=sense
     )
     eat_choice = ((jnp.argmax(logits[:, 7:13], axis=-1) == _INTERACT_EAT) & alive).astype(jnp.float32)
-    return next_state, (food_eaten, bodies_3.alive.astype(jnp.float32), alive.astype(jnp.float32), eat_choice)
+    return next_state, (food_eaten, next_state.bodies.alive.astype(jnp.float32), alive.astype(jnp.float32), eat_choice)
 
 
 def _build_seed_states(
