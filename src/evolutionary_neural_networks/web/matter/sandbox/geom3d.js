@@ -4,7 +4,7 @@
 // Results carry kind "voxel", "plane", or "cut". For plane and cut
 // hits, adjacent is the target cell itself: attach paints into it.
 import { materialAt } from "../decode.js";
-import { INSTANCE_STRIDE, isHiddenMaterial, packInstances } from "../view3d/geom.js";
+import { INSTANCE_STRIDE, isHiddenMaterial, packInstances, walkRay } from "../view3d/geom.js";
 
 function isEmptyMat(info, matId) {
   const empty = info && info.palette && info.palette.empty;
@@ -30,45 +30,8 @@ export function pickVoxelWithFace(origin, dir, snap, info, opts) {
   const cutY = o.cutY === undefined ? shape[1] - 1 : o.cutY;
   const cutZ = o.cutZ === undefined ? shape[2] - 1 : o.cutZ;
   const plane = o.plane || null;
-  let tmin = -Infinity, tmax = Infinity;
-  for (let a = 0; a < 3; a++) {
-    const d = dir[a];
-    if (Math.abs(d) < 1e-12) {
-      if (origin[a] < 0 || origin[a] > shape[a]) return null;
-    } else {
-      let t1 = (0 - origin[a]) / d, t2 = (shape[a] - origin[a]) / d;
-      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-      tmin = Math.max(tmin, t1);
-      tmax = Math.min(tmax, t2);
-      if (tmin > tmax) return null;
-    }
-  }
-  const start = Math.max(tmin, 0) + 1e-4;
-  const p = [origin[0] + dir[0] * start, origin[1] + dir[1] * start, origin[2] + dir[2] * start];
-  const cell = [0, 1, 2].map((a) => Math.min(shape[a] - 1, Math.max(0, Math.floor(p[a]))));
-  const step = [0, 1, 2].map((a) => (dir[a] > 0 ? 1 : dir[a] < 0 ? -1 : 0));
-  const tDelta = [0, 1, 2].map((a) => (step[a] === 0 ? Infinity : Math.abs(1 / dir[a])));
-  const tMax = [0, 1, 2].map((a) => {
-    if (step[a] > 0) return (cell[a] + 1 - p[a]) * tDelta[a];
-    if (step[a] < 0) return (p[a] - cell[a]) * tDelta[a];
-    return Infinity;
-  });
-  let enteredAxis = -1;
-  const ctx = { shape, snap, info, o, cutX, cutY, cutZ, plane, cell, step };
-  const maxSteps = shape[0] + shape[1] + shape[2] + 5;
-  for (let i = 0; i < maxSteps; i++) {
-    if (!inBounds(shape, cell)) return null;
-    ctx.enteredAxis = enteredAxis;
-    const hit = _hitFromStep(ctx);
-    if (hit) return hit;
-    let axis = 0;
-    if (tMax[1] < tMax[axis]) axis = 1;
-    if (tMax[2] < tMax[axis]) axis = 2;
-    cell[axis] += step[axis];
-    tMax[axis] += tDelta[axis];
-    enteredAxis = axis;
-  }
-  return null;
+  const ctx = { shape, snap, info, o, cutX, cutY, cutZ, plane };
+  return walkRay(origin, dir, shape, (cell, step, enteredAxis) => _hitFromStep({ ...ctx, cell, step, enteredAxis }));
 }
 
 function _hitFromStep(ctx) {

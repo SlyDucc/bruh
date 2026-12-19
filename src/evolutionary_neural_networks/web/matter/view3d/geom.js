@@ -342,11 +342,10 @@ export function screenRay(ndcX, ndcY, invVp, eye) {
   return { origin: [eye[0], eye[1], eye[2]], dir: normalize(sub(b, a)) };
 }
 
-// First drawn cell hit by the ray, or null. Slab-tests the world box
-// [0, X] x [0, Y] x [0, Z], then steps cell by cell with the exact
-// Amanatides and Woo DDA until the ray leaves the grid.
-export function pickVoxel(origin, dir, snap, info, opts) {
-  const shape = snap.shape;
+// Walks the cells a ray crosses and returns the first truthy visit(cell, step, enteredAxis), or null.
+// Slab-tests the world box [0, X] x [0, Y] x [0, Z], then steps cell by cell with the exact
+// Amanatides and Woo DDA until the ray leaves the grid. enteredAxis is -1 for the first cell.
+export function walkRay(origin, dir, shape, visit) {
   let tmin = -Infinity, tmax = Infinity;
   for (let a = 0; a < 3; a++) {
     const d = dir[a];
@@ -371,19 +370,27 @@ export function pickVoxel(origin, dir, snap, info, opts) {
     if (step[a] < 0) return (p[a] - cell[a]) * tDelta[a];
     return Infinity;
   });
+  let enteredAxis = -1;
   const maxSteps = shape[0] + shape[1] + shape[2] + 5;
   for (let i = 0; i < maxSteps; i++) {
     if (cell[0] < 0 || cell[1] < 0 || cell[2] < 0 || cell[0] >= shape[0] || cell[1] >= shape[1] || cell[2] >= shape[2]) {
       return null;
     }
-    if (isCellDrawn(snap, info, cell[0], cell[1], cell[2], opts)) {
-      return { x: cell[0], y: cell[1], z: cell[2] };
-    }
+    const hit = visit(cell, step, enteredAxis);
+    if (hit) return hit;
     let axis = 0;
     if (tMax[1] < tMax[axis]) axis = 1;
     if (tMax[2] < tMax[axis]) axis = 2;
     cell[axis] += step[axis];
     tMax[axis] += tDelta[axis];
+    enteredAxis = axis;
   }
   return null;
+}
+
+// First drawn cell hit by the ray, or null.
+export function pickVoxel(origin, dir, snap, info, opts) {
+  return walkRay(origin, dir, snap.shape, (cell) => (
+    isCellDrawn(snap, info, cell[0], cell[1], cell[2], opts) ? { x: cell[0], y: cell[1], z: cell[2] } : null
+  ));
 }
