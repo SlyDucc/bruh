@@ -237,6 +237,7 @@ def setup(args: RunOptions, chem):
         salience_far_heads=int(getattr(args, "salience_far_heads", 0)),
         salience_near_heads=int(getattr(args, "salience_near_heads", 0)),
         salience_far_rays=bool(getattr(args, "salience_far_rays", True)),
+        init_conns=int(getattr(args, "init_conns", 16)),
     )
     init_genome, brain_cfg = load_init_genome(getattr(args, "init_genome", None), default_brain_cfg)
     brain = GrowingBrain(brain_cfg)

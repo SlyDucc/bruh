@@ -122,7 +122,7 @@ def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> Non
         assert mode in table
 
 
-def test_cli_loads_saved_fixture_genome_and_prints_table(capsys) -> None:
+def test_cli_loads_saved_fixture_genome_and_prints_table(capsys, monkeypatch) -> None:
     """The CLI script loads a tracked `.npz` fixture genome via `load_genome` without crashing."""
     import importlib.util
     from pathlib import Path
@@ -159,6 +159,27 @@ def test_cli_loads_saved_fixture_genome_and_prints_table(capsys) -> None:
     assert code == 0
     out = capsys.readouterr().out
     assert "normal" in out and "blind" in out
+    seen: dict = {}
+
+    def fake_run(brain, _genome, _chem, world_cfg, _worlds, **_kwargs):
+        seen["brain"], seen["body"] = brain, world_cfg.body
+        return {}
+
+    monkeypatch.setattr(cli, "run_vision_ablation", fake_run)
+    assert cli.main(["--scripted", "reactive", "--vision-rays", "--vision-range", "20", "--eat-cost", "1.5"]) == 0
+    assert isinstance(seen["brain"], ReactiveForager) and seen["brain"]._vision_rays is True
+    assert (seen["body"].vision_rays, seen["body"].vision_range, seen["body"].eat_cost) == (
+        True,
+        20,
+        pytest.approx(1.5),
+    )
+    for bad in (
+        ["--scripted", "random", "--vision-range", "0"],
+        ["--scripted", "random", "--eat-cost", "-1"],
+        ["--scripted", "random", "--eat-cost", "nan"],
+    ):
+        with pytest.raises(SystemExit):
+            cli._parse_args(bad)
 
 
 def test_run_vision_ablation_validates_inputs(chem) -> None:

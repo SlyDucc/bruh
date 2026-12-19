@@ -196,6 +196,18 @@ def test_stage1_vision_and_retina_flags():
     assert parse(["--init-genome", "runs/p1/best_genome.npz"]).init_genome == Path("runs/p1/best_genome.npz")
 
 
+def test_stage1_curriculum_knob_flags() -> None:
+    parse = _load_script("stage1").parse_args
+    default = parse([])
+    assert (default.init_conns, default.eat_cost) == (16, None)
+    knobs = parse(["--init-conns", "256", "--eat-cost", "2.0"])
+    assert (knobs.init_conns, knobs.eat_cost) == (256, pytest.approx(2.0))
+    assert parse(["--eat-cost", "0"]).eat_cost == 0.0
+    for bad in (["--init-conns", "0"], ["--eat-cost", "-0.1"], ["--eat-cost", "nan"], ["--eat-cost", "inf"]):
+        with pytest.raises(SystemExit):
+            parse(bad)
+
+
 def _to_options(args: argparse.Namespace) -> RunOptions:
     values = {k: v for k, v in vars(args).items() if k not in {"out_dir", "no_write"}}
     values["grid"] = tuple(values["grid"])
@@ -223,6 +235,10 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
         "2",
         "--salience-near-heads",
         "1",
+        "--init-conns",
+        "64",
+        "--eat-cost",
+        "2.0",
     ]
     ctx_a = foraging_eval.setup(_to_options(stage1.parse_args(argv_a)), chem)
     cfg_a = ctx_a.brain_cfg
@@ -237,6 +253,8 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
         1,
         True,
     )
+    assert cfg_a.init_conns == 64 and ctx_a.evaluator._cfg.body.eat_cost == pytest.approx(2.0)
+    assert int((np.asarray(ctx_a.genomes["conn_mask"][0]) > 0.5).sum()) == 64
     single_a = {k: np.asarray(v[0]) for k, v in ctx_a.genomes.items()}
     assert "sal_q_far0" in single_a and "sal_q_near0" in single_a
     ckpt_a = save_genome(tmp_path / "phase1a" / "best_genome.npz", single_a, cfg_a, {"gen": 0})
@@ -249,7 +267,10 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
     phase1b = tmp_path / "phase1b"
     save_genome(phase1b / "best_genome.npz", single_a, cfg_a, {"gen": 0})
     (phase1b / "history.jsonl").write_text(json.dumps({"gen": 0, "eval_food_plastic": 1.0}) + "\n")
-    manifest = {"command": ["stage1.py", *argv_b], "config": {"arguments": {"vision_rays": True, "grid": [8, 8, 8]}}}
+    manifest = {
+        "command": ["stage1.py", *argv_b],
+        "config": {"arguments": {"vision_rays": True, "eat_cost": 2.0, "grid": [8, 8, 8]}},
+    }
     (phase1b / "summary.json").write_text(
         json.dumps(
             {
@@ -267,7 +288,8 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
     sim = Replay(runs.discover([phase1b])[str(phase1b)], 0, 0)
     sim.reset_state()
     sim.step_once()
-    assert sim._world_cfg.body.vision_rays is True and sim._brain.config == cfg_a
+    assert sim._world_cfg.body.vision_rays is True and sim._world_cfg.body.eat_cost == pytest.approx(2.0)
+    assert sim._brain.config == cfg_a
     assert json.loads(sim.state()[1])["step"] == 1
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 
 import jax.numpy as jnp
@@ -39,14 +40,22 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--steps", type=int, default=1000)
     parser.add_argument("--physics-ticks", type=int, default=4)
     parser.add_argument("--fluid-flow", action="store_true")
+    parser.add_argument("--vision-rays", action="store_true", help="use 27 foveated forward rays for far vision")
+    parser.add_argument("--vision-range", type=int, default=24, help="ray length in cells when --vision-rays is set")
+    parser.add_argument("--eat-cost", type=float, default=None, help="override BodyConfig.eat_cost energy cost")
     parser.add_argument("--modes", nargs="+", choices=ABLATION_MODES, default=list(ABLATION_MODES))
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.vision_range < 1:
+        parser.error("--vision-range must be 1 or more")
+    if args.eat_cost is not None and (not math.isfinite(args.eat_cost) or args.eat_cost < 0.0):
+        parser.error("--eat-cost must be finite and 0 or more")
+    return args
 
 
 def _load_target(args: argparse.Namespace):
     """Build `(brain, genome)` for either a saved `GrowingBrain` checkpoint or a scripted baseline."""
     if args.scripted == "reactive":
-        brain = ReactiveForager()
+        brain = ReactiveForager(vision_rays=args.vision_rays)
         return brain, brain.default_params()
     if args.scripted == "random":
         return RandomAgent(), jnp.zeros((), jnp.float32)
@@ -59,9 +68,12 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     chem = compile_catalog()
     brain, genome = _load_target(args)
+    body_kwargs: dict = {"vision_rays": args.vision_rays, "vision_range": args.vision_range}
+    if args.eat_cost is not None:
+        body_kwargs["eat_cost"] = float(args.eat_cost)
     world_cfg = WorldConfig(
         grid=Config(*args.grid),
-        body=BodyConfig(),
+        body=BodyConfig(**body_kwargs),
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
         fluid_flow=args.fluid_flow,
