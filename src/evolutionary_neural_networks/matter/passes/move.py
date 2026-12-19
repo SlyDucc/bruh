@@ -156,10 +156,14 @@ def _movement_rules(mat, temp_c, chem, draws, gates, powders_only=False, blocked
     state = [chem.state[c] for c in mat]
     eff = [effective_density(chem, mat[i], temp_c[i]) for i in range(8)]
     spread = [chem.spread_chance[c] for c in mat]
+    # Each rule reads registers that earlier rules wrote. The two barriers store those registers once,
+    # because XLA CPU otherwise recomputes the whole chain inside every reader.
+    state, eff, spread = (list(registers) for registers in jax.lax.optimization_barrier((state, eff, spread)))
     moved = list(blocked) if blocked is not None else [jnp.zeros(block_shape, dtype=bool) for _ in range(8)]
     perm = [jnp.full(block_shape, i, dtype=jnp.uint8) for i in range(8)]
     _vertical(state, eff, moved, perm, ok_y, powders_only)
     _diagonal(state, eff, moved, perm, ok_x, ok_y, ok_z, powders_only)
+    state, eff, moved, perm = (list(registers) for registers in jax.lax.optimization_barrier((state, eff, moved, perm)))
     if not powders_only:
         _sideways(mat, state, eff, spread, moved, perm, draws, ok_x, ok_z)
     return jnp.stack(perm, axis=-1)
