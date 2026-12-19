@@ -116,6 +116,7 @@ Infinite bounds show as `inf` or `-inf`.
 | `emit_dir` | up, down, any, or self | Emit direction from the source cell. |
 | `emit_chance` | chance per tick, 0 to 1 | Compiled per-tick emit chance from the catalog rate per second. |
 | `emit_need` | material name, any, or none (-1) | Neighbor material the emit rule needs. Empty need means any neighbor. |
+| `emit_need_below` | material name or none (-1) | Material needed under the source cell (-y). |
 | `emit_temp_lo` | degrees Celsius or -inf | Emit rule needs cell temperature at this bound or higher. |
 | `emit_temp_hi` | degrees Celsius or inf | Emit rule needs cell temperature at this bound or lower. |
 | `tick_s` | seconds per tick | Compile tick length for rate to chance conversion. |
@@ -146,10 +147,10 @@ Emit rules live in the emit rules table.
 
 Each row lists one emit slot with a product material.
 
-| material | slot | product | direction | chance | need | temp_lo | temp_hi |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| seed | 0 | plant | self | 0.0246901 | water | 5 | 40 |
-| plant | 0 | seed | any | 0.0369934 | none (-1) | 10 | 35 |
+| material | slot | product | direction | chance | need | need_below | temp_lo | temp_hi |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| seed | 0 | plant | self | 0.0246901 | water | soil | 5 | 40 |
+| plant | 0 | seed | any | 0.0369934 | none (-1) | none (-1) | 10 | 35 |
 
 ## Transforms
 

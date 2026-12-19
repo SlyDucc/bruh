@@ -22,10 +22,11 @@ One call runs three stages in a fixed order:
    whose `age_into` is set becomes `age_into` with age 0.
 3. Emit rules run on the post-age materials as a snapshot. A rule
    fires when the cell temp is inside the rule range, when a seeded
-   draw is below the rule chance, and when the rule needs no
-   material or one of the 26 neighbors holds the needed material
-   in the snapshot. Writes never feed the neighbor check within
-   the same call.
+   draw is below the rule chance, when the rule needs no material or
+   one of the 26 neighbors holds the needed material in the snapshot,
+   and when `need_below` is unset or the cell directly below (`-y`)
+   holds that material in the snapshot. Writes never feed the neighbor
+   check within the same call.
 
 Emit writes run slot by slot in slot order. Within a slot the
 direction order is up, down, any, then self. The `any` direction
@@ -153,16 +154,17 @@ def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
 
 
 class _SlotPlan(NamedTuple):
-    """The work one emit slot can need: its index, the directions in use, and whether a row has a need."""
+    """The work one emit slot can need: index, directions, neighbor need, and below need."""
 
     slot: int
     dirs: frozenset[int]
     has_need: bool
+    has_need_below: bool
 
 
 def _full_plan() -> tuple[_SlotPlan, ...]:
-    """Return the plan that runs every slot, every direction, and the need scan."""
-    return tuple(_SlotPlan(slot, _ALL_DIRS, True) for slot in range(E_MAX))
+    """Return the plan that runs every slot, every direction, and all need checks."""
+    return tuple(_SlotPlan(slot, _ALL_DIRS, True, True) for slot in range(E_MAX))
 
 
 def _emit_plan(chem: Chemistry) -> tuple[_SlotPlan, ...]:
@@ -176,14 +178,17 @@ def _emit_plan(chem: Chemistry) -> tuple[_SlotPlan, ...]:
     `tests/python/matter/passes/test_life_emit_plan.py` compares the
     two plans bit for bit.
     """
-    tables = (chem.emit_product, chem.emit_dir, chem.emit_chance, chem.emit_need)
+    tables = (chem.emit_product, chem.emit_dir, chem.emit_chance, chem.emit_need, chem.emit_need_below)
     if any(isinstance(table, jax.core.Tracer) for table in tables):
         return _full_plan()
-    product, direction, chance, need = jax.device_get(tables)
+    product, direction, chance, need, need_below = jax.device_get(tables)
     live = (product >= 0) & (chance > 0)
     return tuple(
         _SlotPlan(
-            slot, frozenset(direction[live[:, slot], slot].tolist()), bool((need[live[:, slot], slot] >= 0).any())
+            slot,
+            frozenset(direction[live[:, slot], slot].tolist()),
+            bool((need[live[:, slot], slot] >= 0).any()),
+            bool((need_below[live[:, slot], slot] >= 0).any()),
         )
         for slot in range(E_MAX)
         if live[:, slot].any()
@@ -203,13 +208,18 @@ def _slot_codes(
     The slot key always splits into the chance key and the choice
     key, so a skipped need scan or choice draw never moves a stream.
     """
-    slot, dirs, has_need = plan
+    slot, dirs, has_need, has_need_below = plan
     chance_key, choice_key = jax.random.split(slot_key, 2)
     product = chem.emit_product[snapshot_i, slot]
     direction = chem.emit_dir[snapshot_i, slot]
     eligible = product >= 0
     if has_need:
         eligible = eligible & _need_ok(padded_snap, chem.emit_need[snapshot_i, slot], snapshot_i.shape)
+    if has_need_below:
+        below_need = chem.emit_need_below[snapshot_i, slot]
+        sx, sy, sz = snapshot_i.shape
+        below = padded_snap[1 : 1 + sx, 0:sy, 1 : 1 + sz]
+        eligible = eligible & ((below_need < 0) | (below == below_need))
     eligible = (
         eligible
         & (temp_f >= chem.emit_temp_lo[snapshot_i, slot])

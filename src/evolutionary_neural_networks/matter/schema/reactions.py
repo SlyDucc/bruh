@@ -34,6 +34,7 @@ class EmitRule:
     direction: int = ANY
     rate_per_s: float = 0.0
     need: str | None = None
+    need_below: str | None = None
     temp_min: float | None = None
     temp_max: float | None = None
 
@@ -84,6 +85,7 @@ def _parse_emit_rule(raw: Any, file: str, material: str, index: int) -> EmitRule
         direction=_parse_direction(raw.get("direction", "any"), file, material),
         rate_per_s=rate,
         need=_opt_name(raw, "need", file, material),
+        need_below=_opt_name(raw, "need_below", file, material),
         temp_min=_opt_float(raw, "temp_min", file, material),
         temp_max=_opt_float(raw, "temp_max", file, material),
     )

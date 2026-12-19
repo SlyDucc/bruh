@@ -19,21 +19,29 @@ from evolutionary_neural_networks.matter.schema.base import ANY, DOWN, E_MAX, SE
 
 pytestmark = pytest.mark.xdist_group("passes")
 
-_TABLES = ("emit_product", "emit_dir", "emit_chance", "emit_need", "emit_temp_lo", "emit_temp_hi")
+_TABLES = (
+    "emit_product",
+    "emit_dir",
+    "emit_chance",
+    "emit_need",
+    "emit_need_below",
+    "emit_temp_lo",
+    "emit_temp_hi",
+)
 _SIZE = 8
 _KEYS = (0, 1, 2, 3)
 _FIELDS = ("material", "age", "burn", "light")
-# (source, slot, product, direction, chance, need). The last two rows can never fire: one has
-# chance 0 and one has no product, so the plan must not count their directions or needs.
+# (source, slot, product, direction, chance, need, need_below). The last two rows can never fire:
+# one has chance 0 and one has no product, so the plan must not count their directions or needs.
 _MULTI_RULES = (
-    ("plant", 1, "fruit", UP, 0.5, "metal"),
-    ("seed", 2, "rot", DOWN, 0.3, None),
-    ("water", 1, "seed", DOWN, 0.2, None),
-    ("fruit", 2, "plant", SELF, 0.4, "air"),
-    ("rot", 1, "seed", ANY, 0.0, None),
-    ("wood", 2, None, UP, 0.9, "water"),
+    ("plant", 1, "fruit", UP, 0.5, "metal", None),
+    ("seed", 2, "rot", DOWN, 0.3, None, "water"),
+    ("water", 1, "seed", DOWN, 0.2, None, None),
+    ("fruit", 2, "plant", SELF, 0.4, "air", None),
+    ("rot", 1, "seed", ANY, 0.0, None, "soil"),
+    ("wood", 2, None, UP, 0.9, "water", "soil"),
 )
-_UP_ONLY_RULES = (("plant", 2, "seed", UP, 0.6, None), ("wood", 0, None, SELF, 0.9, "water"))
+_UP_ONLY_RULES = (("plant", 2, "seed", UP, 0.6, None, None), ("wood", 0, None, SELF, 0.9, "water", "soil"))
 
 
 def _variant(chem: Chemistry, rules: tuple, clear: bool) -> Chemistry:
@@ -43,12 +51,14 @@ def _variant(chem: Chemistry, rules: tuple, clear: bool) -> Chemistry:
         tables["emit_product"][:] = -1
         tables["emit_chance"][:] = 0.0
         tables["emit_need"][:] = -1
-    for source, slot, product, direction, chance, need in rules:
+        tables["emit_need_below"][:] = -1
+    for source, slot, product, direction, chance, need, need_below in rules:
         row = chem.names.index(source)
         tables["emit_product"][row, slot] = -1 if product is None else chem.names.index(product)
         tables["emit_dir"][row, slot] = direction
         tables["emit_chance"][row, slot] = chance
         tables["emit_need"][row, slot] = -1 if need is None else chem.names.index(need)
+        tables["emit_need_below"][row, slot] = -1 if need_below is None else chem.names.index(need_below)
         tables["emit_temp_lo"][row, slot] = -np.inf
         tables["emit_temp_hi"][row, slot] = np.inf
     return chem.replace(**{name: jnp.asarray(table) for name, table in tables.items()})
@@ -72,9 +82,9 @@ def _random_cells(chem: Chemistry, seed: int) -> Cells:
     shape = (_SIZE, _SIZE, _SIZE)
     cells = initial_cells(Config(*shape), chem)
     ids = np.array(
-        [chem.names.index(name) for name in ("air", "seed", "plant", "water", "fruit", "rot", "wood", "metal")]
+        [chem.names.index(name) for name in ("air", "seed", "plant", "water", "soil", "fruit", "rot", "wood", "metal")]
     )
-    material = ids[rng.choice(len(ids), size=shape, p=(0.4, 0.14, 0.16, 0.14, 0.05, 0.05, 0.05, 0.01))]
+    material = ids[rng.choice(len(ids), size=shape, p=(0.32, 0.14, 0.16, 0.14, 0.08, 0.05, 0.05, 0.05, 0.01))]
     return cells.replace(
         material=jnp.asarray(material, dtype=jnp.uint8),
         temp=jnp.asarray(rng.uniform(0.0, 45.0, shape), dtype=cells.temp.dtype),
@@ -93,13 +103,13 @@ def _assert_same(got: Cells, want: Cells, label: str) -> None:
 
 def test_emit_plan_reads_the_tables_of_the_call(chem: Chemistry) -> None:
     variants = _variants(chem)
-    assert life._emit_plan(variants["shipped"]) == ((0, frozenset({ANY, SELF}), True),)
+    assert life._emit_plan(variants["shipped"]) == ((0, frozenset({ANY, SELF}), True, True),)
     assert life._emit_plan(variants["multi"]) == (
-        (0, frozenset({ANY, SELF}), True),
-        (1, frozenset({UP, DOWN}), True),
-        (2, frozenset({DOWN, SELF}), True),
+        (0, frozenset({ANY, SELF}), True, True),
+        (1, frozenset({UP, DOWN}), True, False),
+        (2, frozenset({DOWN, SELF}), True, True),
     )
-    assert life._emit_plan(variants["up_only"]) == ((2, frozenset({UP}), False),)
+    assert life._emit_plan(variants["up_only"]) == ((2, frozenset({UP}), False, False),)
     assert life._emit_plan(variants["dead"]) == ()
 
 
@@ -112,7 +122,7 @@ def test_emit_plan_is_full_for_traced_tables(chem: Chemistry) -> None:
 
     jax.jit(probe)(chem.emit_product)
     assert seen == [life._full_plan()]
-    assert [slot for slot, _, _ in life._full_plan()] == list(range(E_MAX))
+    assert [slot for slot, _, _, _ in life._full_plan()] == list(range(E_MAX))
 
 
 def test_planned_emits_match_full_loop_bit_for_bit(chem: Chemistry, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -158,6 +158,7 @@ def _emit_rows(chem: Chemistry) -> list[tuple[str, ...]]:
     direction = chem.emit_dir.tolist()
     chance = chem.emit_chance.tolist()
     need = chem.emit_need.tolist()
+    need_below = chem.emit_need_below.tolist()
     temp_lo = chem.emit_temp_lo.tolist()
     temp_hi = chem.emit_temp_hi.tolist()
     rows: list[tuple[str, ...]] = []
@@ -173,6 +174,7 @@ def _emit_rows(chem: Chemistry) -> list[tuple[str, ...]]:
                     DIRECTION_BY_CODE[int(direction[i][slot])],
                     _float(chance[i][slot]),
                     _name(chem.names, need[i][slot]),
+                    _name(chem.names, need_below[i][slot]),
                     _float(temp_lo[i][slot]),
                     _float(temp_hi[i][slot]),
                 )

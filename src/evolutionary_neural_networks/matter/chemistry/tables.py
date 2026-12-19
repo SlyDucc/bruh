@@ -100,6 +100,7 @@ class Chemistry:
     emit_dir: jax.Array
     emit_chance: jax.Array
     emit_need: jax.Array
+    emit_need_below: jax.Array
     emit_temp_lo: jax.Array
     emit_temp_hi: jax.Array
     tick_s: jax.Array

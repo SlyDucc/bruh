@@ -76,6 +76,7 @@ def _emit_chem(chem: Chemistry, rules: dict[str, tuple[str, int]]) -> Chemistry:
     direction = np.array(chem.emit_dir)
     chance = np.array(chem.emit_chance)
     need = np.array(chem.emit_need)
+    need_below = np.array(chem.emit_need_below)
     temp_lo = np.array(chem.emit_temp_lo)
     temp_hi = np.array(chem.emit_temp_hi)
     for source, (made, arrow) in rules.items():
@@ -84,6 +85,7 @@ def _emit_chem(chem: Chemistry, rules: dict[str, tuple[str, int]]) -> Chemistry:
         direction[row, 0] = arrow
         chance[row, 0] = 1.0
         need[row, 0] = -1
+        need_below[row, 0] = -1
         temp_lo[row, 0] = -np.inf
         temp_hi[row, 0] = np.inf
     return chem.replace(
@@ -91,6 +93,7 @@ def _emit_chem(chem: Chemistry, rules: dict[str, tuple[str, int]]) -> Chemistry:
         emit_dir=jnp.asarray(direction),
         emit_chance=jnp.asarray(chance),
         emit_need=jnp.asarray(need),
+        emit_need_below=jnp.asarray(need_below),
         emit_temp_lo=jnp.asarray(temp_lo),
         emit_temp_hi=jnp.asarray(temp_hi),
     )
@@ -111,17 +114,25 @@ def test_only_living_sources_emit_seeds_and_plants(chem: Chemistry) -> None:
 
 
 def test_seed_germinates_with_water_neighbor(chem: Chemistry, canonical_pass_jits) -> None:
-    """A seed beside water becomes a plant under the probed key, with age reset."""
-    cells = _cells_with(chem, 8, {(3, 3, 3): "seed", (4, 3, 3): "water"})
+    """A seed on soil beside water becomes a plant under the probed key, with age reset."""
+    cells = _cells_with(chem, 8, {(3, 2, 3): "soil", (3, 3, 3): "seed", (4, 3, 3): "water"})
     cells = _with_age(cells, {(3, 3, 3): 7})
     out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(KEY_GERMINATE), jnp.asarray(0, jnp.int32))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "plant")
     assert int(out.age[3, 3, 3]) == 0
 
 
+def test_seed_floating_over_water_stays_seed(chem: Chemistry, canonical_pass_jits) -> None:
+    """A seed directly over water does not germinate even with water adjacent."""
+    cells = _cells_with(chem, 8, {(3, 2, 3): "water", (3, 3, 3): "seed", (4, 3, 3): "water"})
+    out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(KEY_GERMINATE), jnp.asarray(0, jnp.int32))
+    assert int(out.material[3, 3, 3]) == _name_id(chem, "seed")
+    assert int(out.age[3, 3, 3]) == 1
+
+
 def test_seed_without_water_neighbor_stays_seed(chem: Chemistry, canonical_pass_jits) -> None:
-    """The same probed key leaves a seed with no water neighbor unchanged."""
-    cells = _cells_with(chem, 8, {(3, 3, 3): "seed"})
+    """The same probed key leaves a seed on soil with no water neighbor unchanged."""
+    cells = _cells_with(chem, 8, {(3, 2, 3): "soil", (3, 3, 3): "seed"})
     out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(KEY_GERMINATE), jnp.asarray(0, jnp.int32))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "seed")
     assert int(out.age[3, 3, 3]) == 1
