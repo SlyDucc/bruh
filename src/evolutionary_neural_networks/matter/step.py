@@ -1,30 +1,15 @@
 """Physics step: run the configured passes in order (ADR 0012, sections 3 and 9).
 
-This module is layer 4. It imports layers 1 to 3 only.
+The pass order, the shared block phase, and the pass rates are in `docs/explanation/material-world-physics.md`
+("Margolus blocks and collision-free
+updates", "Pass order and rates"). This module also fixes these details:
 
-Deviation from the ADR signature: the ADR shows a pass as
-`Callable[[Cells, Chemistry, Array], Cells]` with no phase. This
-step instead passes one shared block phase to every pass in a tick,
-as `Pass = Callable[[Cells, Chemistry, Array, int | Array], Cells]`.
-The phase must agree across passes in a tick, because later passes
-such as react use the same block phase as move. `run_tick` computes
-`phase = tick % 8` once, as a traced int32 scalar, and passes that
-value to each pass. Each pass also gets its own key by folding the
-tick and the pass index into the step key, so one seed gives one
-world bit for bit.
-
-The tick may be a Python int or a traced int32 scalar. No Python
-control flow depends on a tick value in `run_tick`, so one tick
-compiles under `jax.jit`. `run_ticks` has two traced paths with
-the same result. A static tick count runs as a `jax.lax.scan`
-with `unroll=1`, so the compiled body does not grow with the tick
-count. A traced tick count runs as a `jax.lax.fori_loop`. Eager
-calls run the ticks in a plain Python loop.
-
-An optional `rates` tuple gives one run rate per pass (ADR 0012
-section 4). The default `None` runs every pass on every tick. A
-rate above 1 runs its pass only on ticks that are multiples of
-the rate, under a `jax.lax.cond` on the traced tick.
+- Each pass gets its own key by folding the tick and the pass index into the step key, so one seed gives one world
+  bit for bit.
+- The tick may be a Python int or a traced int32 scalar. `run_ticks` has paths with the same result: a static tick
+  count runs as a `jax.lax.scan` with `unroll=1`, a traced tick count runs as a `jax.lax.fori_loop`, and eager
+  calls run a plain Python loop.
+- A rate above 1 runs its pass under a `jax.lax.cond` on the traced tick.
 """
 
 import math

@@ -1,31 +1,16 @@
 """Catalog schema for the material world (ADR 0012, section 2).
 
-A catalog is a set of TOML files with `[[material]]` and `[[reaction]]`
-records. Files are read in sorted file-name order, records keep file
-order, and the first record must be `air` (material id 0). Required
-material fields are `name`, `color`, `state`, and `density`. All other
-fields have defaults: a missing `*_into` field means no change, a
-missing `temp_high` means +inf, a missing `temp_low` means -inf, and
-the default `start_temp` is 20. Catalog rates are per second, and
-`flammability` is a rate per second in the catalog. The compiler turns
-rates into per-tick chances.
+The meaning of each field is in `docs/reference/matter-guide.md`. This module also fixes these details:
 
-Physical units: `density` and `conductivity` are in SI units
-(kilograms per cubic meter and watts per meter per kelvin).
-`heat_capacity` is in joules per kilogram per kelvin and defaults to
-1000.0. `transparency` is a fraction from 0 to 1 for light and
-defaults to 0.0. `burn_heat` is in degrees per second; the fire pass
-multiplies it by `tick_s` to get degrees per tick.
-
-An emit rule is a `[[material.emit]]` table with `product`,
-`direction` (`up`, `down`, `any`, or `self`), `rate_per_s` (alias
-`rate`), `need` (a material name or absent for any), `temp_min`, and
-`temp_max`. This module uses only the standard library plus
-`base` and `reactions` (also layer 1), imported at the
-top. The shared constants and field helpers live in `base`.
-The reaction and emit record types live in `reactions`; this
-module re-exports them, so existing imports from `schema` keep
-working.
+- A catalog is a set of TOML files with `[[material]]` and `[[reaction]]` records. Files are read in sorted
+  file-name order, records keep file order, and the first record must be `air` (material id 0).
+- Required material fields are `name`, `color`, `state`, and `density`. A missing `*_into` field means no change, a
+  missing `temp_high` means +inf, and a missing `temp_low` means -inf. `start_temp` defaults to 20, `heat_capacity`
+  to 1000.0 joules per kilogram per kelvin, and `transparency` to 0.0.
+- `density` and `conductivity` are in SI units. Rates, `flammability` included, are per second, and `burn_heat` is
+  in degrees per second. The compiler turns rates into per-tick chances.
+- An emit rule is a `[[material.emit]]` table with `product`, `direction` (`up`, `down`, `any`, or `self`),
+  `rate_per_s` (alias `rate`), `need` (a material name or absent for any), `temp_min`, and `temp_max`.
 """
 
 from __future__ import annotations

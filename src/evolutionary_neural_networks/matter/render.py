@@ -1,16 +1,9 @@
 """Viewer payload encoding for the material world (ADR 0012, layer 7).
 
-This module converts a `WorldState` and its `Chemistry` into compact,
-strict-JSON-safe dictionaries for the browser viewer. Material arrays
-use axis order `(X, Y, Z)` with gravity toward `y = 0`. Serialized
-binary arrays use C-contiguous `[z, y, x]` order for 3D fields and
-`[z, x]` order for 2D top-view fields, base64 encoded as ASCII text, so
-the browser can slice one depth `z` at a time. Overlay fields keep
-their quantization bounds (`lo`, `hi`) in the payload.
-
-This module is layer 7. It imports only the standard library, NumPy,
-JAX, and matter layers 1 to 6. It names no material: it reads
-`chem.empty`, `chem.color`, `chem.names`, and `chem.state` only.
+This module converts a `WorldState` and its `Chemistry` into compact, strict-JSON-safe dictionaries for the browser
+viewer. Material arrays use axis order `(X, Y, Z)`. Serialized binary arrays use C-contiguous `[z, y, x]` order for
+3D fields and `[z, x]` order for 2D top-view fields, base64 encoded as ASCII text, so the browser can slice one
+depth `z` at a time. Overlay fields keep their quantization bounds (`lo`, `hi`) in the payload.
 """
 
 import base64

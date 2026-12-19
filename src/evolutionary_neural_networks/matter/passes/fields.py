@@ -1,29 +1,16 @@
 """Fields pass: coarse odor and sound diffusion (ADR 0012, sections 3 and 5).
 
-This module is layer 3. It imports layers 1 and 2 only, and never
-another pass. It never names a material. It reads only the `odor`
-chemistry array and the coarse cell fields.
-
-Both coarse fields update as `decay * (field + coeff` times
-the sum of `neighbor - field` over the six face neighbors), then
-clamp at zero from below. The decay factor per tick is
-`0.5 ** (chem.tick_s / half_life_s)` in float32, with
-`ODOR_HALF_LIFE_S` for odor and `SOUND_HALF_LIFE_S` for sound. Both
-half-lives give a factor of 0.9 at the default tick of 0.05 seconds,
-as before. The diffusion coefficient per tick is
-`minimum(DIFFUSE_RATE_PER_S * chem.tick_s, MAX_DIFFUSE_COEFF)` with
-`MAX_DIFFUSE_COEFF = 1 / 6`, which is 0.15 at the default tick. The 1/6
-cap keeps the 6-neighbor explicit Laplacian a convex combination at
-large ticks (`test_fields_large_tick_stays_monotone`). Edge neighbors
-replicate the border cell. Sound has no sources in this slice, because
-bodies add sound in a later slice.
-
-Odor sources add after decay and diffusion. Each material adds
-its `odor` rate pooled to the coarse grid by the mean over its
-2 by 2 by 2 block, so one source cell in a block adds one eighth
-of its rate to that coarse cell per tick. Both fields store back
-as bfloat16. The key and the block phase are unused, because the
-update is deterministic.
+- Both fields update as `decay * (field + coeff * sum(neighbor - field))` over the six face neighbors, clamp at
+  zero from below, and store back as bfloat16. Edge neighbors replicate the border cell.
+- The decay factor per tick is `0.5 ** (chem.tick_s / half_life_s)`, with `ODOR_HALF_LIFE_S` for odor and
+  `SOUND_HALF_LIFE_S` for sound. Both give 0.9 at the default tick of 0.05 seconds.
+- The diffusion coefficient per tick is `minimum(DIFFUSE_RATE_PER_S * chem.tick_s, MAX_DIFFUSE_COEFF)`, which is 0.15
+  at the default tick. The 1/6 cap keeps the 6-neighbor explicit Laplacian a convex combination at large ticks
+  (`test_fields_large_tick_stays_monotone`).
+- Odor sources add after decay and diffusion. Each material adds its `odor` rate pooled to the coarse grid by the
+  mean over its 2 by 2 by 2 block, so one source cell adds one eighth of its rate to that coarse cell per tick.
+  This pass adds no sound.
+- The key and the block phase are unused, because the update is deterministic.
 """
 
 import functools

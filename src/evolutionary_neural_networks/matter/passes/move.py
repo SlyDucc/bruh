@@ -1,30 +1,15 @@
 """Move pass: gravity and flow by exchange inside 2x2x2 blocks (ADR 0012).
 
-This module is layer 3. It imports layers 1 and 2 only, and never
-another pass. It never names a material. Every rule reads only the
-`state`, effective `density`, and `spread_chance` registers, plus
-the per-cell temperature for gas density.
+The rules are in `docs/explanation/material-world-physics.md` ("Pass order and rates"). This module also fixes these
+details:
 
-Flat cell indices split into 8 corner registers, one
-`(BX, BY, BZ)` array per corner of the 2x2x2 blocks, by the shared
-helpers in `cells`. Corner `idx` packs the inner offsets as
-`idx = (dx << 2) | (dy << 1) | dz`. A seeded bit per block mirrors
-the inner x and z axes before the rules and undoes the mirror
-after the rules; reversing both axes sends corner `idx` to
-`idx ^ 5`. Rules then run in a fixed static order: vertical
-swaps, diagonal slides, then sideways swaps. A moved mask gives
-each cell at most one swap per tick.
-
-Each swap records the original corner of both cells. Only the
-lower corner density and state affect later support checks.
-All fields of matter follow the final permutation.
-`light`, `odor`, and `sound` stay at their positions.
-
-Gas density depends on temperature: a gas cell uses the effective
-density `density * 293.15 / (temp + 273.15)` with temp clamped to
-at least -200 degrees. Other states use density as is. So hot gas
-rises and cold gas sinks. A gas source also swaps sideways with
-any gas cell of a different material, whatever the density order.
+- Corner `idx` packs the inner offsets as `idx = (dx << 2) | (dy << 1) | dz`. The per-block mirror reverses the
+  inner x and z axes before the rules and undoes the mirror after them; it sends corner `idx` to `idx ^ 5`.
+- A moved mask gives each cell at most one swap per tick.
+- Each swap records the original corner of both cells. Only the lower corner density and state affect later support
+  checks.
+- A gas cell uses the effective density `density * 293.15 / (temp + 273.15)`, with temp clamped to at least -200
+  degrees. A gas source also swaps sideways with any gas cell of a different material, whatever the density order.
 """
 
 import jax

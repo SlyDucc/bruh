@@ -1,28 +1,14 @@
 """Charge pass: diffusion through conductors (ADR 0012, sections 2, 3, and 5).
 
-This module is layer 3. It imports layers 1 and 2 only, and never
-another pass. It never names a material. It reads only the
-`conducts` and `charged_into` chemistry arrays and the cell fields.
-
-Charge diffuses in float as `charge + coeff` times the sum of
-`neighbor charge - charge` over the six face neighbors whose
-material conducts. The per-tick coefficient is
-`minimum(CHARGE_RATE_PER_S * chem.tick_s, MAX_CHARGE_COEFF)` with
-`MAX_CHARGE_COEFF = 1 / 6`, so at the default tick of 0.05 seconds it
-is 0.15, as before. The 1/6 cap keeps the 6-neighbor explicit Laplacian
-a convex combination even at large ticks
-(`test_charge_large_tick_stays_bounded_and_non_oscillatory`). A cell
-whose own material does not conduct keeps its charge. Charge is trapped
-in non-conductors: they neither receive nor give charge, because a
-conducting neighbor counts only conducting neighbors. Edge
-neighbors replicate the border cell, so a border cell does not
-drain into a phantom zero-charge outside.
-
-The diffused charge is rounded and clipped to [-127, 127] and
-stored as int8. A cell whose stored charge is then nonzero and
-whose material has `charged_into` set becomes `charged_into` with
-charge 0. The threshold is exactly nonzero stored charge. The key
-and the block phase are unused, because diffusion is deterministic.
+- Charge diffuses in float as `charge + coeff * sum(neighbor charge - charge)` over the six face neighbors whose
+  material conducts. A non-conductor keeps its charge: it neither receives nor gives charge.
+- The coefficient per tick is `minimum(CHARGE_RATE_PER_S * chem.tick_s, MAX_CHARGE_COEFF)`, which is 0.15 at the
+  default tick of 0.05 seconds. The 1/6 cap keeps the 6-neighbor explicit Laplacian a convex combination at large
+  ticks (`test_charge_large_tick_stays_bounded_and_non_oscillatory`).
+- Edge neighbors replicate the border cell, so a border cell does not drain into a zero-charge outside.
+- The result is rounded, clipped to [-127, 127], and stored as int8. A cell whose stored charge is then nonzero and
+  whose material has `charged_into` set becomes `charged_into` with charge 0.
+- The key and the block phase are unused, because diffusion is deterministic.
 """
 
 import jax

@@ -1,16 +1,10 @@
 """Cell state and grid patterns for the material world (ADR 0012, sections 1, 5, and 9).
 
-This module is layer 2. It imports layer 1 only (the chemistry
-compiler). `Cells` holds one array per field. Axes are indexed
-`[x, y, z]`, and gravity acts toward `y = 0`. Full-resolution fields
-have shape `(X, Y, Z)`. The coarse fields `odor` and `sound` have
-half resolution on each axis, shape `(X//2, Y//2, Z//2)`.
+Axes are indexed `[x, y, z]`, and gravity acts toward `y = 0`. Full-resolution fields have shape `(X, Y, Z)`. The
+coarse fields `odor` and `sound` have shape `(X//2, Y//2, Z//2)`.
 
-`initial_cells` builds a world with an air interior and an outer
-shell on all six faces. The shell material and the interior material
-are found by name in the chemistry, because this boundary
-construction is the one place that needs named materials. Pass code
-never names a material.
+`initial_cells` finds the shell material and the interior material by name in the chemistry. This boundary
+construction is the one place in the physics layers that needs named materials.
 """
 
 from dataclasses import dataclass

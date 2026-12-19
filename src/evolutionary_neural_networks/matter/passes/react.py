@@ -1,45 +1,21 @@
 """React pass: contact reactions inside 2x2x2 blocks (ADR 0012, sections 3 and 7).
 
-This module is layer 3. It imports layers 1 and 2 only, and never
-another pass. It never names a material. Every rule reads only the
-reaction arrays of the chemistry: `prod_a`, `prod_b`, `chance`,
-`temp_lo`, `temp_hi`, `charged_req`, `burning_req`, and `one_way`.
+The rules are in `docs/explanation/material-world-physics.md` ("Pass order and rates"). This module also fixes these
+details:
 
-Pair flat cell indices once so material, temperature, charge and
-burn use the same pairing. Only material needs to be joined back
-into grid order. Age and burn reset in place where material changed.
-
-Pairing: each cell pairs with one partner along a single axis per
-tick. The axis is `phase % 3` (0 is x, 1 is y, and 2 is z), so all
-contact directions occur over ticks. The pairs are the 4 pairs along
-that axis inside each block. The first cell of a pair is the cell at
-the lower coordinate along the axis. Corner `idx` follows
-`idx = (dx << 2) | (dy << 1) | dz`. The pairing axis may be a traced
-scalar, so one body stacks the three axis candidates for each pair
-side and `jax.numpy.where` selects with the traced axis, so the
-graph has a single body.
-
-Direction A is the table for the ordered pair as placed. Slots are
-tried in order `k = 0, 1`. The first slot that matches and passes its
-chance draw fires. A slot matches only when both cells satisfy every
-limit. Both cell temperatures must lie in `[temp_lo, temp_hi]`. The
-charged requirement must hold for both cells (-1 is any, 0 means
-charge 0, and 1 means charge nonzero). The burning requirement must
-hold for both cells in the same way, with burning meaning burn > 0.
-An empty slot has chance 0 and never matches. A product of -1 means
-that the cell keeps its own material.
-
-Direction A is the only direction tried, with one draw per slot
-per pair. The compiler fills the mirrored slot of a two-way reaction in
-`tables[b, a]` with swapped products, so a reversed pair fires
-through direction A with the swapped products at the same chance.
-A one-way reaction has no mirrored slot, so it never fires in
-reverse. Pairs that would cross a toroidal wrap edge are gated off
-by the `block_valid_axes` masks.
-
-When a reaction changes the material of a cell, that cell gets age
-0 and burn 0. A cell whose material stays the same keeps its age
-and its burn. Temperature and charge never change in this pass.
+- Flat cell indices are paired once, so material, temperature, charge and burn use the same pairing. Only material
+  is joined back into grid order.
+- The pairing axis is `phase % 3` (0 is x, 1 is y, and 2 is z). The first cell of a pair has the lower coordinate
+  along the axis, and corner `idx = (dx << 2) | (dy << 1) | dz`. The axis may be a traced scalar, so one body
+  stacks the three axis candidates for each pair side and `jax.numpy.where` selects.
+- Slots are tried in order `k = 0, 1`, with one draw per slot per pair. The first slot that matches and passes its
+  draw fires. Both cell temperatures must lie in `[temp_lo, temp_hi]`, and both cells must meet the charged and
+  burning requirements (-1 is any, 0 means zero, and 1 means nonzero; burning means burn > 0). An empty slot has
+  chance 0. A product of -1 means that the cell keeps its own material.
+- Only the ordered pair as placed is looked up. The compiler fills the mirrored slot of a two-way reaction with
+  swapped products, so a reversed pair fires through the same lookup. A one-way reaction never fires in reverse.
+- Pairs that would cross a toroidal wrap edge are gated off by the `block_valid_axes` masks.
+- A cell whose material changes gets age 0 and burn 0. Temperature and charge never change in this pass.
 """
 
 import jax

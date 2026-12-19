@@ -1,50 +1,19 @@
 """Heat pass: conduction, boundary temperatures, and phase changes (ADR 0012, sections 2, 3, and 5).
 
-This module is layer 3. It imports layers 1 and 2 only, and never
-another pass. It never names a material. Every rule reads only the
-`density`, `heat_capacity`, `diffusivity`, `temp_high`, `high_into`,
-`temp_low`, and `low_into` arrays of the chemistry, plus the
-`tick_s`, `cell_size_m`, `heat_speedup`, `geo_temp`, and `sky_temp`
-scalars.
+The rules are in `docs/explanation/material-world-physics.md` ("Heat and fire"). This module also fixes these details:
 
-Conduction is energy-conserving and explicit. Work happens in
-float32 from the bfloat16 temperature field. Each cell has a
-volumetric heat capacity `cap = density * heat_capacity` and an
-effective conductivity `k = diffusivity * cap`. That product
-equals the catalog conductivity for materials with positive
-density and heat capacity, and it stays zero when a probe sets
-`diffusivity` to zero. For each of the 6 neighbors, the pair
-conductivity is the harmonic mean `2 * k_i * k_j / (k_i + k_j)`,
-the dimensionless conductance is `g_raw = k_pair * heat_speedup *
-tick_s / cell_size_m^2`, and the symmetric cap is
-`g_eff = min(g_raw, 1/8 * min(cap_i, cap_j))`. A cell gains
-`share = g_eff / cap_i` of the temperature gap to that neighbor.
-The transferred energy `g_eff * (T_j - T_i)` is equal and opposite
-for both cells, so total `sum(cap * temp)` is conserved away from
-the boundary rows. The 1/8 cap keeps at least 25% of a cell heat
-over 6 neighbors and removes the old checkerboard wipeout, where
-air averaged a fire cell to its neighbors in one tick. Neighbors
-come from shifted slices of edge-padded arrays. Edge padding
-copies the cell value at the border, so the temperature gap to a
-padded neighbor is zero and no heat crosses the side faces.
-
-After diffusion, the bottom row `y = 0` is set to `geo_temp` and
-the top row `y = Y - 1` is set to `sky_temp`. The bottom row is
-the geothermal source (default 30 degrees). The top row is the
-sky (default 20 degrees). Interior cells next to these rows
-diffuse from them on the next tick. The side faces keep the
-no-flux rule from edge padding. These boundary temperatures are
-compile parameters, not material properties, so this pass names
-no material for them.
-
-Phase changes read the temperature after diffusion and after the
-boundary rows are set. The thresholds are strict. A cell above
-`temp_high` with a `high_into` product becomes that product. The
-high check runs first. A cell not changed by the high check that is
-below `temp_low` with a `low_into` product becomes that product. A
-cell exactly at a threshold does not change, so ice and water at
-0 degrees stay as they are. A changed cell resets `burn` and `age`
-to zero. The new temperature is stored as bfloat16.
+- Conduction runs in float32. Per cell, `cap = density * heat_capacity` and `k = diffusivity * cap`, so a probe that
+  sets `diffusivity` to zero stops conduction. For each of the 6 neighbors, the pair conductivity is the harmonic
+  mean `2 * k_i * k_j / (k_i + k_j)`, `g_raw = k_pair * heat_speedup * tick_s / cell_size_m^2`, and
+  `g_eff = min(g_raw, 1/8 * min(cap_i, cap_j))`. A cell gains `g_eff / cap_i` of the temperature gap to that
+  neighbor, so `sum(cap * temp)` is conserved away from the boundary rows.
+- The 1/8 cap keeps at least 25% of a cell heat over 6 neighbors. Without it, air averaged a fire cell to its
+  neighbors in one tick, in a checkerboard pattern.
+- Neighbors come from edge-padded arrays. The gap to a padded neighbor is zero, so no heat crosses the side faces.
+- After diffusion, row `y = 0` is set to `geo_temp` and row `y = Y - 1` to `sky_temp`. Both are compile
+  parameters, so this pass names no material for them.
+- Phase changes read the temperature after the boundary rows are set. The thresholds are strict and the high check
+  runs first, so ice and water at 0 degrees stay as they are. A changed cell resets `burn` and `age` to zero.
 """
 
 import jax
