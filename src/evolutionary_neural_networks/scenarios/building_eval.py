@@ -25,6 +25,9 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     causal_ratio,
     eval_keys,
     grouped,
+    repeat_seeds,
+    run_chunked,
+    run_paired,
     single_grouped,
     train_keys,
     train_world_seeds,
@@ -155,30 +158,12 @@ class BuildingEvaluator:
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
         seeds = len(schedules)
         states, masks, rollout = self._batch(schedules, brain, groups, True)
-        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
-        genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
-
-        def repeat_mask(mask):
-            return jnp.broadcast_to(mask[:, None], (seeds, groups) + mask.shape[1:]).reshape(
-                (seeds * groups,) + mask.shape[1:]
-            )
-
-        inputs = (states, genomes, *map(repeat_mask, masks))
-        foods, alives, flag_rows = [], [], []
-        for start in range(0, seeds * groups, MAX_WORLDS):
-            stop = min(start + MAX_WORLDS, seeds * groups)
-
-            def sub(x, start=start, stop=stop):
-                return x[start:stop]
-
-            out = rollout(*jax.tree.map(sub, inputs))
-            foods.append(np.asarray(out[0], dtype=np.float32))
-            alives.append(np.asarray(out[1], dtype=np.float32))
-            flag_rows.append(np.stack([np.asarray(f, dtype=np.float32) for f in out[2:]], axis=-1))
+        inputs = (states, repeat_seeds(grouped_genomes, seeds), *(jnp.repeat(m, groups, axis=0) for m in masks))
+        food, alive, *flags = run_chunked(rollout, inputs, MAX_WORLDS)
         return (
-            np.concatenate(foods).reshape(seeds, groups, 1),
-            np.concatenate(alives).reshape(seeds, groups, 1),
-            np.concatenate(flag_rows).reshape(seeds, groups, -1),
+            food.reshape(seeds, groups, 1),
+            alive.reshape(seeds, groups, 1),
+            np.stack(flags, axis=-1).reshape(seeds, groups, -1),
         )
 
     def _summarize(self, out) -> dict:
@@ -194,11 +179,8 @@ class BuildingEvaluator:
     def episode_worlds_pair(self, brain, genomes_a, genomes_b, schedules) -> tuple[dict, dict]:
         """Evaluate plastic and knockout genomes on identical worlds in one launch."""
         states, masks, rollout = self._batch(schedules, brain, 1, True)
-        both_states, both_masks = jax.tree.map(lambda x: jnp.concatenate([x, x]), (states, masks))
-        genomes = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), genomes_a, genomes_b)
-        out = rollout(both_states, genomes, *both_masks)
-        half = len(schedules)
-        return self._summarize(tuple(x[:half] for x in out)), self._summarize(tuple(x[half:] for x in out))
+        out_a, out_b = run_paired(rollout, states, genomes_a, genomes_b, masks)
+        return self._summarize(out_a), self._summarize(out_b)
 
 
 def judge_pass(ev: dict, no_place: dict, ko: dict) -> bool:

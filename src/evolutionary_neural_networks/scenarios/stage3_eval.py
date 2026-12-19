@@ -19,6 +19,9 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     eval_keys,
     grouped,
+    repeat_seeds,
+    run_chunked,
+    run_paired,
     single_grouped,
     train_keys,
     train_world_seeds,
@@ -70,31 +73,14 @@ class Stage3Evaluator:
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
         seeds = len(schedules)
         states, berm, terrace = self._seed_worlds(schedules, brain, groups)
-        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
-        genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
-        berm_r = jnp.broadcast_to(berm[:, None], (seeds, groups) + berm.shape[1:]).reshape(
-            (seeds * groups,) + berm.shape[1:]
-        )
-        terr_r = jnp.broadcast_to(terrace[:, None], (seeds, groups) + terrace.shape[1:]).reshape(
-            (seeds * groups,) + terrace.shape[1:]
-        )
-        rollout = self._rollout(brain)
-        foods, alives, flag_rows = [], [], []
-        for start in range(0, seeds * groups, MAX_WORLDS):
-            stop = min(start + MAX_WORLDS, seeds * groups)
-
-            def sub(x, start=start, stop=stop):
-                return x[start:stop]
-
-            out = rollout(jax.tree.map(sub, states), jax.tree.map(sub, genomes), berm_r[start:stop], terr_r[start:stop])
-            foods.append(np.asarray(out[0], dtype=np.float32))
-            alives.append(np.asarray(out[1], dtype=np.float32))
-            flag_rows.append(np.stack([np.asarray(f, dtype=np.float32) for f in out[2:]], axis=-1))
+        masks = (jnp.repeat(berm, groups, axis=0), jnp.repeat(terrace, groups, axis=0))
+        inputs = (states, repeat_seeds(grouped_genomes, seeds), *masks)
+        food, alive, *flags = run_chunked(self._rollout(brain), inputs, MAX_WORLDS)
         agents = int(self._cfg.max_agents)
         return (
-            np.concatenate(foods).reshape(seeds, groups, agents),
-            np.concatenate(alives).reshape(seeds, groups, agents),
-            np.concatenate(flag_rows).reshape(seeds, groups, -1),
+            food.reshape(seeds, groups, agents),
+            alive.reshape(seeds, groups, agents),
+            np.stack(flags, axis=-1).reshape(seeds, groups, -1),
         )
 
     @staticmethod
@@ -110,19 +96,9 @@ class Stage3Evaluator:
 
     def episode_worlds_pair(self, brain, genomes_a, genomes_b, schedules) -> tuple[dict, dict]:
         """Evaluate two genome sets on the same seeds in one batched launch."""
-        states, berm, terrace = self._seed_worlds(schedules, brain, 1)
-
-        def both(x):
-            return jnp.concatenate([x, x], axis=0)
-
-        out = self._rollout(brain)(
-            jax.tree.map(both, states),
-            jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), genomes_a, genomes_b),
-            both(berm),
-            both(terrace),
-        )
-        half = len(schedules)
-        return self._summarize(tuple(x[:half] for x in out)), self._summarize(tuple(x[half:] for x in out))
+        states, *masks = self._seed_worlds(schedules, brain, 1)
+        out_a, out_b = run_paired(self._rollout(brain), states, genomes_a, genomes_b, masks)
+        return self._summarize(out_a), self._summarize(out_b)
 
 
 def judge_pass(ev: dict, ko: dict, baselines: dict) -> bool:

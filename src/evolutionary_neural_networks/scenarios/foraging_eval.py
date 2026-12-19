@@ -37,6 +37,8 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     eval_keys,
     grouped,
+    repeat_seeds,
+    run_chunked,
     single_grouped,
     train_keys,
     train_world_seeds,
@@ -61,16 +63,6 @@ def _seed_slices(seeds: int, worlds_per_seed: int):
     batch = max(1, MAX_WORLDS // worlds_per_seed)
     for start in range(0, seeds, batch):
         yield slice(start, start + batch)
-
-
-def _tile_groups(grouped_genomes, seeds: int):
-    """Repeat genome groups in seed-major order."""
-
-    def tile(x):
-        expanded = jnp.broadcast_to(x, (seeds,) + x.shape)
-        return expanded.reshape((seeds * x.shape[0],) + x.shape[1:])
-
-    return jax.tree.map(tile, grouped_genomes)
 
 
 def checkpoint_key(eval_food_plastic: float) -> tuple[float]:
@@ -123,18 +115,11 @@ class ForagingEvaluator:
 
     def _food_alive(self, brain, states, genomes):
         """Roll out flat worlds in batches of at most `MAX_WORLDS`; return per-world (food, alive) sums."""
-        foods, alives = [], []
-        total = int(jax.tree.leaves(states)[0].shape[0])
-        for start in range(0, total, MAX_WORLDS):
-            stop = min(start + MAX_WORLDS, total)
 
-            def sub(x, start=start, stop=stop):
-                return x[start:stop]
+        def rollout(states, genomes):
+            return self._rollout.food_alive(brain, states, genomes)
 
-            food, alive = self._rollout.food_alive(brain, jax.tree.map(sub, states), jax.tree.map(sub, genomes))
-            foods.append(food)
-            alives.append(alive)
-        return np.concatenate(foods), np.concatenate(alives)
+        return run_chunked(rollout, (states, genomes), MAX_WORLDS)
 
     def episode(self, brain, grouped_genomes, seed_keys: list[tuple[int, object]], slot_orders=None):
         """Return `(food, alive_steps)` arrays of shape `(seeds, groups, agents)`.
@@ -158,7 +143,7 @@ class ForagingEvaluator:
         Device arrays stay local so they can be released before the next build.
         """
         states = self._seed_worlds(seed_keys, brain, groups, slot_orders)
-        return self._food_alive(brain, states, _tile_groups(grouped_genomes, len(seed_keys)))
+        return self._food_alive(brain, states, repeat_seeds(grouped_genomes, len(seed_keys)))
 
     def episode_pair_mean(self, brain, grouped_a, grouped_b, seed_keys) -> tuple[float, float]:
         """Return mean per-agent food for each genome set, evaluated one seed batch at a time."""
@@ -177,7 +162,7 @@ class ForagingEvaluator:
         both_states = jax.tree.map(lambda x: jnp.concatenate([x, x], axis=0), states)
 
         genomes = jax.tree.map(
-            lambda a, b: jnp.concatenate([a, b], axis=0), _tile_groups(grouped_a, seeds), _tile_groups(grouped_b, seeds)
+            lambda a, b: jnp.concatenate([a, b], axis=0), repeat_seeds(grouped_a, seeds), repeat_seeds(grouped_b, seeds)
         )
         food, _alive = self._food_alive(brain, both_states, genomes)
         half = seeds * groups
