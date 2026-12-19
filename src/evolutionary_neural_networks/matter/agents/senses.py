@@ -48,6 +48,9 @@ def build_property_grid(cells: Cells, bodies: Bodies, chem: Chemistry) -> jax.Ar
     """
     mat = cells.material
     color = chem.color[mat].astype(jnp.float32) * jnp.float32(1.0 / 255.0)
+    if cells.moisture is not None:
+        moist = cells.moisture.astype(jnp.float32) * jnp.float32(1.0 / 255.0)
+        color = color * (1.0 - jnp.float32(0.35) * moist[..., None])
     state = (chem.state[mat].astype(jnp.float32) * jnp.float32(1.0 / 3.0))[..., None]
     density = (jnp.log1p(jnp.maximum(chem.density[mat], 0.0)) * jnp.float32(0.1))[..., None]
     temp = jnp.tanh((cells.temp.astype(jnp.float32) - 20.0) * jnp.float32(0.01))[..., None]
@@ -135,7 +138,7 @@ def _coarse_patch(pad_coarse: jax.Array, sx, sy, sz) -> jax.Array:
 
 def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
     """Sense one body from padded native fields; zeros when not alive."""
-    pad_mat, pad_temp, pad_light, pad_pres, pad_valid, pad_odor, pad_sound = pads
+    pad_mat, pad_temp, pad_light, pad_pres, pad_valid, pad_odor, pad_sound, pad_moist = pads
     pos, facing = body[0], body[1]
     forward = _basis_jax("FWD")[facing]
     cx, cy, cz = pos[0] + 2 * forward[0], pos[1], pos[2] + 2 * forward[1]
@@ -143,6 +146,9 @@ def _sense_one(pads, table: jax.Array, body, chem: Chemistry, cfg: BodyConfig):
     size = (PATCH_SIZE, PATCH_SIZE, PATCH_SIZE)
     start = (sx, sy, sz)
     feat = table[jax.lax.dynamic_slice(pad_mat, start, size)]
+    if pad_moist is not None:
+        moist = jax.lax.dynamic_slice(pad_moist, start, size).astype(jnp.float32) * jnp.float32(1.0 / 255.0)
+        feat = feat.at[..., :3].set(feat[..., :3] * (1.0 - jnp.float32(0.35) * moist[..., None]))
     temp = jnp.tanh((jax.lax.dynamic_slice(pad_temp, start, size).astype(jnp.float32) - 20.0) * jnp.float32(0.01))
     light = jax.lax.dynamic_slice(pad_light, start, size).astype(jnp.float32)
     odor = jnp.tanh(_coarse_patch(pad_odor, sx, sy, sz).astype(jnp.float32))
@@ -238,6 +244,9 @@ def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) ->
         jnp.pad(jnp.ones(shape, dtype=jnp.bool_), HALO, mode="constant", constant_values=False),
         jnp.pad(cells.odor, PAD_C, mode="constant", constant_values=jnp.bfloat16(0.0)),
         jnp.pad(cells.sound, PAD_C, mode="constant", constant_values=jnp.bfloat16(0.0)),
+        None
+        if cells.moisture is None
+        else jnp.pad(cells.moisture, HALO, mode="constant", constant_values=jnp.uint8(0)),
     )
     table = _mat_table(chem)
     agent = (

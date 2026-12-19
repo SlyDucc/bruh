@@ -19,12 +19,15 @@ burn_heat = 50.0
 odor = 0.1
 energy = 40.0
 carryable = true
+max_age = 160
+age_into = "air"
 [[material.emit]]
 product = "plant"
 direction = "self"
-rate_per_s = 0.5
-need = "water"
-need_below = "soil"
+rate_per_s = 0.8
+min_light = 0.5
+need_moisture_below = 0.10
+consume_moisture_below = 0.06
 temp_min = 5.0
 temp_max = 40.0
 
@@ -43,15 +46,21 @@ flammability = 7.164
 burn_ticks = 40
 burn_into = "ash"
 burn_heat = 313.9
-max_age = 85
+max_age = 95
 age_into = "fruit"
 odor = 0.05
 energy = 20.0
+water_capacity = 0.50
+water_wicking = 0.02
+evap_rate = 0.08
 
 [[material.emit]]
 product = "seed"
 direction = "any"
-rate_per_s = 0.7539
+rate_per_s = 1.0
+min_light = 0.5
+need_moisture_below = 0.08
+consume_moisture_below = 0.02
 temp_min = 10.0
 temp_max = 35.0
 
@@ -70,12 +79,20 @@ flammability = 1.5
 burn_ticks = 20
 burn_into = "ash"
 burn_heat = 80.0
-max_age = 40
+max_age = 50
 age_into = "rot"
 odor = 0.3
 energy = 60.0
 toxicity = 0.0
 carryable = true
+
+[[material.emit]]
+product = "seed"
+direction = "any"
+rate_per_s = 0.35
+min_light = 0.3
+temp_min = 5.0
+temp_max = 40.0
 
 [[material]]
 name = "rot"
@@ -87,11 +104,14 @@ density = 900.0
 mass = 14.1
 start_temp = 20.0
 conductivity = 0.3
-max_age = 60
-age_into = "soil"
+max_age = 35
+age_into = "air"
 odor = 0.5
 energy = 5.0
 toxicity = 5.0
+water_capacity = 0.60
+water_wicking = 0.04
+evap_rate = 0.08
 
 [[material]]
 name = "wood"
@@ -113,6 +133,9 @@ flammability = 3.582
 burn_ticks = 200
 burn_into = "ash"
 burn_heat = 523.2
+water_capacity = 0.40
+water_wicking = 0.02
+evap_rate = 0.10
 
 [[material]]
 name = "metal"

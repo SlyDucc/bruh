@@ -85,6 +85,7 @@ def _transport(cells, carry):
         charge=carry(cells.charge),
         burn=carry(cells.burn),
         age=carry(cells.age),
+        moisture=None if cells.moisture is None else carry(cells.moisture),
     )
 
 

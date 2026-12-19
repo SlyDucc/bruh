@@ -21,6 +21,7 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.passes.moisture import hydrate_cells
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
     ChainAgent,
@@ -211,12 +212,11 @@ def build_fire_cycle_cells(grid: Config, chem: Chemistry, seed: int = 42) -> Cel
 def build_plant_cycle_cells(grid: Config, chem: Chemistry, seed: int = 42) -> Cells:
     """Build seeds and plants beside water on a soil floor.
 
-    Seeds touch water within their 26-neighborhood so they can
+    Seeds sit over hydrated soil beside water so they can
     germinate into plants, plants can emit new seeds, and one
     mature plant sits one tick short of fruiting so the cycle
     visibly advances even before any emit draw lands.
     """
-    del seed
     editor = _Editor(grid, chem)
     _soil_floor(editor)
     cx, cz = _center(grid)
@@ -228,7 +228,7 @@ def build_plant_cycle_cells(grid: Config, chem: Chemistry, seed: int = 42) -> Ce
     editor.set(cx + 2, 4, cz, "plant", age=0)
     editor.set(cx + 2, 3, cz - 2, "plant", age=84)
     editor.set(cx + 2, 3, cz + 2, "plant", age=84)
-    return editor.cells()
+    return hydrate_cells(editor.cells(), chem, steps=12, ground_saturation=0.4, seed=int(seed))
 
 
 def build_support_collapse_cells(grid: Config, chem: Chemistry, seed: int = 42) -> Cells:

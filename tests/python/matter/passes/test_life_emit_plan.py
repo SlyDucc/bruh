@@ -103,13 +103,13 @@ def _assert_same(got: Cells, want: Cells, label: str) -> None:
 
 def test_emit_plan_reads_the_tables_of_the_call(chem: Chemistry) -> None:
     variants = _variants(chem)
-    assert life._emit_plan(variants["shipped"]) == ((0, frozenset({ANY, SELF}), True, True),)
+    assert life._emit_plan(variants["shipped"]) == ((0, frozenset({ANY, SELF}), False, False, True, True, True),)
     assert life._emit_plan(variants["multi"]) == (
-        (0, frozenset({ANY, SELF}), True, True),
-        (1, frozenset({UP, DOWN}), True, False),
-        (2, frozenset({DOWN, SELF}), True, True),
+        (0, frozenset({ANY, SELF}), False, False, True, True, True),
+        (1, frozenset({UP, DOWN}), True, False, False, False, False),
+        (2, frozenset({DOWN, SELF}), True, True, False, False, False),
     )
-    assert life._emit_plan(variants["up_only"]) == ((2, frozenset({UP}), False, False),)
+    assert life._emit_plan(variants["up_only"]) == ((2, frozenset({UP}), False, False, False, False, False),)
     assert life._emit_plan(variants["dead"]) == ()
 
 
@@ -122,7 +122,7 @@ def test_emit_plan_is_full_for_traced_tables(chem: Chemistry) -> None:
 
     jax.jit(probe)(chem.emit_product)
     assert seen == [life._full_plan()]
-    assert [slot for slot, _, _, _ in life._full_plan()] == list(range(E_MAX))
+    assert [plan.slot for plan in life._full_plan()] == list(range(E_MAX))
 
 
 def test_planned_emits_match_full_loop_bit_for_bit(chem: Chemistry, monkeypatch: pytest.MonkeyPatch) -> None:

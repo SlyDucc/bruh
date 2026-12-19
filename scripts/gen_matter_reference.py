@@ -98,6 +98,10 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
     ),
     ("damage", "catalog value, no unit in the schema", "Contact harm from a cell of this material."),
     ("carryable", "true or false", "Pickup action can carry cells of this material."),
+    ("water_capacity", "fraction, 0 to 1", "Maximum moisture fraction this material can store."),
+    ("water_wicking", "dimensionless conductance", "Capillary moisture diffusion rate between porous neighbors."),
+    ("water_source", "true or false", "Marks liquid water sources that wet adjacent porous cells."),
+    ("evap_rate", "fraction per tick", "Surface drying step per moisture pass next to empty gas."),
     ("empty", "true or false", "True when catalog tags include empty. Air is the empty material."),
     ("spread_chance", "chance per tick, 0 to 1", "Compiled sideways spread chance from viscosity for liquids."),
     ("a", "material name", "First reaction input in the compiled slot."),
@@ -124,6 +128,17 @@ GLOSSARY: tuple[tuple[str, str, str], ...] = (
         "emit_need_below",
         "material name or none (-1)",
         "Material needed under the source cell (-y).",
+    ),
+    ("emit_min_light", "fraction, 0 to 1", "Minimum cell light needed for the emit rule to fire."),
+    (
+        "emit_need_moisture_below",
+        "fraction, 0 to 1",
+        "Minimum moisture fraction needed in the cell directly under the source (-y).",
+    ),
+    (
+        "emit_consume_moisture_below",
+        "fraction, 0 to 1",
+        "Moisture fraction drawn from the cell directly under the source (-y) when the emit fires.",
     ),
     ("emit_temp_lo", "degrees Celsius or -inf", "Emit rule needs cell temperature at this bound or higher."),
     ("emit_temp_hi", "degrees Celsius or inf", "Emit rule needs cell temperature at this bound or lower."),
@@ -226,7 +241,21 @@ def _emits_lines(emits: list[tuple[str, ...]]) -> list[str]:
     lines: list[str] = ["", "## Emit rules", "", "Each row lists one emit slot with a product material.", ""]
     lines.extend(
         _tables._table(
-            ("material", "slot", "product", "direction", "chance", "need", "need_below", "temp_lo", "temp_hi"), emits
+            (
+                "material",
+                "slot",
+                "product",
+                "direction",
+                "chance",
+                "need",
+                "need_below",
+                "min_light",
+                "need_moisture_below",
+                "consume_moisture_below",
+                "temp_lo",
+                "temp_hi",
+            ),
+            emits,
         )
     )
     return lines

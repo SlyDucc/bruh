@@ -24,7 +24,7 @@ def test_flow_undo_snapshot_and_import(chem):
         edit = dict(op="paint", material=chem.names.index(name), x=2, y=3, z=2)
         sim.control(dict(action="edit", edit=edit))
 
-    sim.control(dict(action="passes", enabled=[True] + [False] * 7))
+    sim.control(dict(action="passes", enabled=[True] + [False] * 8))
     paint("water")
     sim.step_once()
     moving = sim._state._cells

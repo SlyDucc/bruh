@@ -140,10 +140,10 @@ def test_run_steps_traced_schedule_conds_only_in_tail(chem, brain, init_state, p
 
 
 def test_pass_rates_for_ticks_preserves_life_cadence() -> None:
-    """Scaling rates below 4 ticks keeps life_pass on a 2-step cadence and leaves 4+ ticks unchanged."""
-    assert pass_rates_for_ticks(1) == (1, 1, 1, 1, 1, 1, 2, 1)
-    assert pass_rates_for_ticks(2) == (1, 1, 1, 1, 1, 1, 4, 1)
-    assert pass_rates_for_ticks(3) == (1, 1, 1, 1, 1, 1, 6, 1)
+    """Scaling below 4 ticks keeps life and moisture on a 2-step cadence; 4+ ticks stay unchanged."""
+    assert pass_rates_for_ticks(1) == (1, 1, 1, 1, 1, 1, 2, 1, 2)
+    assert pass_rates_for_ticks(2) == (1, 1, 1, 1, 1, 1, 4, 1, 4)
+    assert pass_rates_for_ticks(3) == (1, 1, 1, 1, 1, 1, 6, 1, 6)
     assert pass_rates_for_ticks(4) == DEFAULT_PASS_RATES
     assert pass_rates_for_ticks(8) == DEFAULT_PASS_RATES
 

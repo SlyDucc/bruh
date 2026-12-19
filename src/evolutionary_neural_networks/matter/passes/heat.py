@@ -99,9 +99,11 @@ def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     do_low = ~do_high & (new_temp < chem.temp_low[material]) & (chem.low_into[material] >= 0)
     changed = do_high | do_low
     new_material = jnp.where(do_high, chem.high_into[material], jnp.where(do_low, chem.low_into[material], material))
+    new_mat = new_material.astype(cells.material.dtype)
     return cells.replace(
-        material=new_material.astype(cells.material.dtype),
+        material=new_mat,
         temp=new_temp.astype(cells.temp.dtype),
         burn=jnp.where(changed, 0, cells.burn).astype(cells.burn.dtype),
         age=jnp.where(changed, 0, cells.age).astype(cells.age.dtype),
+        moisture=None if cells.moisture is None else jnp.where(changed, jnp.uint8(0), cells.moisture),
     )

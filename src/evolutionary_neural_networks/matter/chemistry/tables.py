@@ -85,6 +85,11 @@ class Chemistry:
     toxicity: jax.Array
     damage: jax.Array
     carryable: jax.Array
+    water_capacity: jax.Array
+    water_wicking: jax.Array
+    water_source: jax.Array
+    evap_rate: jax.Array
+    moisture_pair_g: jax.Array
     empty: jax.Array
     spread_chance: jax.Array
     prod_a: jax.Array
@@ -101,6 +106,9 @@ class Chemistry:
     emit_chance: jax.Array
     emit_need: jax.Array
     emit_need_below: jax.Array
+    emit_min_light: jax.Array
+    emit_need_moisture_below: jax.Array
+    emit_consume_moisture_below: jax.Array
     emit_temp_lo: jax.Array
     emit_temp_hi: jax.Array
     tick_s: jax.Array
