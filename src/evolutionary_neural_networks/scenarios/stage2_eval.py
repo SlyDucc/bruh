@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -12,7 +11,6 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.stage_common import (
@@ -30,7 +28,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
-    initial_population,
+    stage_context,
 )
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.stage2 import (
@@ -135,12 +133,11 @@ def setup(args: RunOptions, chem):
         polarity, shift = draw_shift_schedule(eval_seed, args.steps, polarity=i % 2)
         eval_schedules.append((eval_seed, keys[i], polarity, shift))  # balanced polarity by index
     random_pre, random_post, baselines = _baselines(evaluator, agents, args.eval_seeds, eval_schedules)
-    mutate = growing_mutator(brain_cfg)
-    genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std)
-    return SimpleNamespace(
-        args=args,
-        brain_cfg=brain_cfg,
-        brain=brain,
+    return stage_context(
+        args,
+        brain,
+        brain_cfg,
+        init_genome,
         evaluator=evaluator,
         groups=groups,
         agents=agents,
@@ -148,9 +145,6 @@ def setup(args: RunOptions, chem):
         random_pre=random_pre,
         random_post=random_post,
         baselines=baselines,
-        mutate=mutate,
-        genomes=genomes,
-        h_max=brain_cfg.hidden_max,
     )
 
 

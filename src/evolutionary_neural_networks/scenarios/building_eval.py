@@ -6,7 +6,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
-from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -15,7 +14,6 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import DamBuilder, RandomAgent, StepBuilder
@@ -35,7 +33,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
-    initial_population,
+    stage_context,
 )
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
@@ -237,22 +235,17 @@ def setup(args: RunOptions, chem, task: BuildingTask):
     keys = eval_keys(args.seed, args.eval_seeds)
     eval_schedules = [(EVAL_SEED_BASE + i, i % 4, keys[i]) for i in range(args.eval_seeds)]
     baselines = _baselines(args, evaluator, agents, eval_schedules)
-    mutate = growing_mutator(brain_cfg)
-    genomes = initial_population(
-        brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac=args.mix_fresh_frac
-    )
-    return SimpleNamespace(
-        args=args,
-        brain_cfg=brain_cfg,
-        brain=brain,
+    return stage_context(
+        args,
+        brain,
+        brain_cfg,
+        init_genome,
+        args.mix_fresh_frac,
         evaluator=evaluator,
         groups=groups,
         agents=agents,
         eval_schedules=eval_schedules,
         baselines=baselines,
-        mutate=mutate,
-        genomes=genomes,
-        h_max=brain_cfg.hidden_max,
     )
 
 

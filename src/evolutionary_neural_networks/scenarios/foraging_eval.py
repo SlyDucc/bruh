@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -13,7 +12,6 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.chunked_rollout import ChunkedRollout
@@ -47,7 +45,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
-    initial_population,
+    stage_context,
 )
 
 EVAL_SEED_BASE = 10_000
@@ -243,12 +241,11 @@ def setup(args: RunOptions, chem):
         evaluator, "baseline", lambda: _baselines(evaluator, args.agents_per_world, eval_pairs)
     )
     random_food, random_name, reactive_food = baselines
-    mutate = growing_mutator(brain_cfg)
-    genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std)
-    return SimpleNamespace(
-        args=args,
-        brain_cfg=brain_cfg,
-        brain=brain,
+    return stage_context(
+        args,
+        brain,
+        brain_cfg,
+        init_genome,
         evaluator=evaluator,
         shared_evaluator=shared_evaluator,
         groups=groups,
@@ -258,9 +255,6 @@ def setup(args: RunOptions, chem):
         random_name=random_name,
         reactive_food=reactive_food,
         baseline_timings=baseline_timings,
-        mutate=mutate,
-        genomes=genomes,
-        h_max=brain_cfg.hidden_max,
     )
 
 
