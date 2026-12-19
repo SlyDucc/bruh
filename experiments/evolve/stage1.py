@@ -127,16 +127,41 @@ def _add_vision_args(p: argparse.ArgumentParser) -> None:
         default=2,
         help="starting active retinal channels when --evolve-retina is set",
     )
+    p.add_argument(
+        "--salience-far-heads",
+        type=int,
+        default=0,
+        help="far-field Optic-Tectum WTA salience attention heads (0 disables)",
+    )
+    p.add_argument(
+        "--salience-near-heads",
+        type=int,
+        default=0,
+        help="near-field Optic-Tectum WTA salience attention heads (0 disables)",
+    )
+    p.add_argument(
+        "--salience-far-rays",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="treat far salience slots as hit-gated rays (default: matches --vision-rays when salience is enabled)",
+    )
 
 
 def _validate_vision_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Validate `--vision-*` and `--*retina*` flags."""
+    """Validate `--vision-*`, `--*retina*`, and `--salience-*` flags."""
     if args.vision_range < 1:
         p.error("--vision-range must be 1 or more")
     if args.retina_channels < 1 or args.retina_init_channels < 1:
         p.error("--retina-channels and --retina-init-channels must be 1 or more")
     if args.evolve_retina and args.retina_init_channels > args.retina_channels:
         p.error("--retina-init-channels must be at most --retina-channels")
+    if args.salience_far_heads < 0 or args.salience_near_heads < 0:
+        p.error("--salience-far-heads and --salience-near-heads must be 0 or more")
+    has_salience = args.salience_far_heads > 0 or args.salience_near_heads > 0
+    if args.evolve_retina and has_salience:
+        p.error("--salience-far-heads and --salience-near-heads cannot be combined with --evolve-retina")
+    if args.salience_far_rays is None:
+        args.salience_far_rays = bool(args.vision_rays) if has_salience else True
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -155,7 +180,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         survival_position="after_seed",
         grid=list(sizes.GRID),
         gens=60,
-        init_genome=False,
+        init_genome=True,
         out_dir=Path("runs/stage1"),
         after_physics=(_add_environment_args, _add_selection_args, _add_vision_args),
     )

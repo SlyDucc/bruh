@@ -10,6 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -229,11 +230,15 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
 
 def setup(args: RunOptions, chem):
     """Build the Stage 1 brain, evaluator, baselines, and starting population."""
-    brain_cfg = matter_brain_config(
+    default_brain_cfg = matter_brain_config(
         retina_out_channels=int(getattr(args, "retina_channels", 2)),
         retina_evolve=bool(getattr(args, "evolve_retina", False)),
         retina_init_channels=int(getattr(args, "retina_init_channels", 2)),
+        salience_far_heads=int(getattr(args, "salience_far_heads", 0)),
+        salience_near_heads=int(getattr(args, "salience_near_heads", 0)),
+        salience_far_rays=bool(getattr(args, "salience_far_rays", True)),
     )
+    init_genome, brain_cfg = load_init_genome(getattr(args, "init_genome", None), default_brain_cfg)
     brain = GrowingBrain(brain_cfg)
     world_cfg = world_config(args)
     worlds = EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)
@@ -253,7 +258,7 @@ def setup(args: RunOptions, chem):
     )
     random_food, random_name, reactive_food = baselines
     mutate = growing_mutator(brain_cfg)
-    genomes = initial_population(brain, None, args.pop, args.seed, mutate, args.mut_std)
+    genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std)
     return SimpleNamespace(
         args=args,
         brain_cfg=brain_cfg,

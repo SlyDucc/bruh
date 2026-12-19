@@ -94,6 +94,9 @@ class RunOptions:
     retina_channels: int = 2
     evolve_retina: bool = False
     retina_init_channels: int = 2
+    salience_far_heads: int = 0
+    salience_near_heads: int = 0
+    salience_far_rays: bool = True
     environment: str = "ecosystem"
     region_side: int = 16
     region_biomes: str = ""
