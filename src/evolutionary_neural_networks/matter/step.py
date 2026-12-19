@@ -204,6 +204,9 @@ def run_tick(
             key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
             pass_phase = (sched_arr // rate) % 8
             cells = _gated_pass(cells, chem, pass_fn, key_i, pass_phase, (sched_arr % rate) == 0, select_rates)
+        # Store each pass result once, because XLA CPU otherwise recomputes one pass inside every reader
+        # in the next pass. Batched coarse fields then also round as an eager tick does.
+        cells = jax.lax.optimization_barrier(cells)
         if pass_fn is flow_pass:
             previous = cells.material
     return refresh_flow(cells.clear_changed_sites(original), chem, cells.material != previous)
