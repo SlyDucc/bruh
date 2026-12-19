@@ -33,7 +33,7 @@ from evolutionary_neural_networks.viewer import matter as matter_cli
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
 GRID = (6, 6, 6)  # smallest with soil floor (y<=2) + interior spawn; shape pinned, started sims unshared
-PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
+PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields", "moisture")
 CELL_KEYS = {
     "x",
     "y",

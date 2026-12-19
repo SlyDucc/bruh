@@ -197,4 +197,5 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
         material=material,
         age=jnp.where(changed, 0, cells.age),
         burn=jnp.where(changed, 0, cells.burn),
+        moisture=None if cells.moisture is None else jnp.where(changed, jnp.uint8(0), cells.moisture),
     )

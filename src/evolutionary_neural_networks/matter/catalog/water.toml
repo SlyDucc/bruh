@@ -19,6 +19,7 @@ high_into = "steam"
 temp_low = 0.0
 low_into = "ice"
 conducts = true
+water_source = true
 
 [[material]]
 name = "ice"

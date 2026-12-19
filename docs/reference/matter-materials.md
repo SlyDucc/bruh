@@ -21,7 +21,7 @@ Use `PYTHONPATH=src python scripts/gen_matter_reference.py` to regenerate this f
 The generator reads the catalog with `compile_catalog` and writes this file.
 Numbers in this file come from the compiled catalog only.
 
-This file lists 24 materials, 6 listed reactions, 2 emit rules, and 18 transforms.
+This file lists 24 materials, 6 listed reactions, 3 emit rules, and 19 transforms.
 
 ## Materials
 
@@ -29,32 +29,32 @@ The materials table lists one row per material id, in catalog order.
 Material id -1 means no product material.
 Infinite bounds show as `inf` or `-inf`.
 
-| id | name | state | color | density | mass | viscosity | hardness | span | break_into | unsupported | dig_steps | dig_energy | dig_cost | edible | submerges | start_temp | conductivity | heat_capacity | transparency | diffusivity | temp_high | high_into | temp_low | low_into | flammability | burn_ticks | burn_into | burn_heat | conducts | charged_into | max_age | age_into | odor | energy | toxicity | damage | carryable | empty | spread_chance |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 0 | air | gas (3) | 170, 200, 235 | 1.2 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 0.026 | 1000 | 1 | 2.16667e-05 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | true | 0.632121 |
-| 1 | bedrock | solid (0) | 60, 60, 65 | 5000 | 78 | 0 | 100 | 100 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 1 | 800 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 |
-| 2 | fire | gas (3) | 255, 120, 0 | 1 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 800 | 0.05 | 1000 | 0.5 | 5e-05 | inf | none (-1) | -inf | none (-1) | 0 | 20 | smoke | 400 | false | none (-1) | 0 | none (-1) | 0.3 | 0 | 0 | 5 | false | false | 0.632121 |
-| 3 | smoke | gas (3) | 120, 120, 120 | 1 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 50 | 0.026 | 1000 | 0.3 | 2.6e-05 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0.5 | 0 | 0.1 | 0 | false | false | 0.632121 |
-| 4 | ash | powder (1) | 180, 175, 170 | 800 | 12.5 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 30 | 0.5 | 800 | 0 | 7.8125e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 |
-| 5 | rock | solid (0) | 130, 130, 135 | 2700 | 42 | 0 | 80 | 2 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 3 | 800 | 0 | 1.38889e-06 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 |
-| 6 | sand | powder (1) | 220, 190, 120 | 1600 | 25 | 0 | 0 | 0 | none (-1) | fall | 1 | 1 | 1 | false | false | 20 | 0.8 | 800 | 0 | 6.25e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 |
-| 7 | soil | powder (1) | 110, 80, 50 | 1200 | 18.8 | 0 | 0 | 0 | none (-1) | fall | 2 | 4 | 2 | false | false | 20 | 0.5 | 900 | 0 | 4.62963e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0.05 | 0 | 0 | 0 | false | false | 0.632121 |
-| 8 | clay | powder (1) | 180, 120, 90 | 1400 | 21.9 | 0 | 0 | 0 | none (-1) | fall | 3 | 8 | 2.66667 | false | false | 20 | 0.6 | 900 | 0 | 4.7619e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 |
-| 9 | mud | liquid (2) | 100, 80, 60 | 1600 | 25 | 5 | 0 | 0 | none (-1) | fall | 1 | 2 | 2 | false | false | 20 | 0.8 | 2000 | 0.1 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0.2 | 0 | 0 | 0 | false | false | 0.00019998 |
-| 10 | brick | solid (0) | 165, 80, 60 | 2000 | 31.3 | 0 | 60 | 2 | clay | break | 8 | 25 | 3.125 | false | false | 20 | 1 | 1000 | 0 | 5e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 |
-| 11 | glass | solid (0) | 170, 220, 230 | 2500 | 39.1 | 0 | 30 | 1 | sand | break | 1 | 0.5 | 0.5 | false | false | 20 | 1 | 1000 | 0.9 | 4e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 |
-| 12 | seed | powder (1) | 200, 170, 80 | 900 | 14 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.2 | 1500 | 0 | 1.48148e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 10 | ash | 50 | false | none (-1) | 0 | none (-1) | 0.1 | 40 | 0 | 0 | true | false | 0.632121 |
-| 13 | plant | solid (0) | 70, 175, 80 | 800 | 12.5 | 0 | 5 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.2 | 1000 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0.301067 | 40 | ash | 313.9 | false | none (-1) | 85 | fruit | 0.05 | 20 | 0 | 0 | false | false | 0.632121 |
-| 14 | fruit | solid (0) | 225, 80, 70 | 900 | 14.1 | 0 | 10 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.3 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 20 | ash | 80 | false | none (-1) | 40 | rot | 0.3 | 60 | 0 | 0 | true | false | 0.632121 |
-| 15 | rot | powder (1) | 95, 75, 55 | 900 | 14.1 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.3 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 60 | soil | 0.5 | 5 | 5 | 0 | false | false | 0.632121 |
-| 16 | wood | solid (0) | 145, 105, 65 | 600 | 9.4 | 0 | 40 | 3 | ash | break | 5 | 15 | 3 | false | false | 20 | 0.15 | 1000 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0.163978 | 200 | ash | 523.2 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 |
-| 17 | metal | solid (0) | 165, 170, 180 | 8000 | 125 | 0 | 90 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 50 | 1000 | 0 | 6.25e-06 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | true | chargedmetal | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 |
-| 18 | chargedmetal | solid (0) | 195, 200, 215 | 8000 | 125 | 0 | 90 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 50 | 1000 | 0 | 6.25e-06 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | true | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 |
-| 19 | water | liquid (2) | 40, 100, 220 | 1000 | 15.6 | 0.001 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | true | 20 | 0.6 | 4200 | 0.8 | 1.42857e-07 | 100 | steam | 0 | ice | 0 | 0 | none (-1) | 0 | true | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 |
-| 20 | ice | solid (0) | 180, 225, 255 | 917 | 14.3 | 0 | 30 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 0 | 2.2 | 2100 | 0.5 | 1.14244e-06 | 0 | water | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 |
-| 21 | steam | gas (3) | 220, 230, 240 | 0.6 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 100 | 0.026 | 2000 | 0.9 | 2.16667e-05 | inf | none (-1) | 100 | water | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 5 | false | false | 0.632121 |
-| 22 | vapor | gas (3) | 210, 225, 240 | 0.7 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 25 | 0.026 | 2000 | 0.7 | 1.85714e-05 | inf | none (-1) | 23 | water | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 |
-| 23 | oil | liquid (2) | 80, 70, 40 | 800 | 12.5 | 0.05 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 0.15 | 1900 | 0.2 | 9.86842e-08 | inf | none (-1) | -inf | none (-1) | 0.0246901 | 40 | smoke | 150 | false | none (-1) | 0 | none (-1) | 0.1 | 0 | 1 | 0 | false | false | 0.0198013 |
+| id | name | state | color | density | mass | viscosity | hardness | span | break_into | unsupported | dig_steps | dig_energy | dig_cost | edible | submerges | start_temp | conductivity | heat_capacity | transparency | diffusivity | temp_high | high_into | temp_low | low_into | flammability | burn_ticks | burn_into | burn_heat | conducts | charged_into | max_age | age_into | odor | energy | toxicity | damage | carryable | empty | spread_chance | water_capacity | water_wicking | water_source | evap_rate |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 0 | air | gas (3) | 170, 200, 235 | 1.2 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 0.026 | 1000 | 1 | 2.16667e-05 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | true | 0.632121 | 0 | 0 | false | 0 |
+| 1 | bedrock | solid (0) | 60, 60, 65 | 5000 | 78 | 0 | 100 | 100 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 1 | 800 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 2 | fire | gas (3) | 255, 120, 0 | 1 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 800 | 0.05 | 1000 | 0.5 | 5e-05 | inf | none (-1) | -inf | none (-1) | 0 | 20 | smoke | 400 | false | none (-1) | 0 | none (-1) | 0.3 | 0 | 0 | 5 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 3 | smoke | gas (3) | 120, 120, 120 | 1 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 50 | 0.026 | 1000 | 0.3 | 2.6e-05 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0.5 | 0 | 0.1 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 4 | ash | powder (1) | 180, 175, 170 | 800 | 12.5 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 30 | 0.5 | 800 | 0 | 7.8125e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 5 | rock | solid (0) | 130, 130, 135 | 2700 | 42 | 0 | 80 | 2 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 3 | 800 | 0 | 1.38889e-06 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 6 | sand | powder (1) | 220, 190, 120 | 1600 | 25 | 0 | 0 | 0 | none (-1) | fall | 1 | 1 | 1 | false | false | 20 | 0.8 | 800 | 0 | 6.25e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0.35 | 0.06 | false | 0.006 |
+| 7 | soil | powder (1) | 110, 80, 50 | 1200 | 18.8 | 0 | 0 | 0 | none (-1) | fall | 2 | 4 | 2 | false | false | 20 | 0.5 | 900 | 0 | 4.62963e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0.05 | 0 | 0 | 0 | false | false | 0.632121 | 0.7 | 0.12 | false | 0.001 |
+| 8 | clay | powder (1) | 180, 120, 90 | 1400 | 21.9 | 0 | 0 | 0 | none (-1) | fall | 3 | 8 | 2.66667 | false | false | 20 | 0.6 | 900 | 0 | 4.7619e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0.85 | 0.05 | false | 0.0005 |
+| 9 | mud | liquid (2) | 100, 80, 60 | 1600 | 25 | 5 | 0 | 0 | none (-1) | fall | 1 | 2 | 2 | false | false | 20 | 0.8 | 2000 | 0.1 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0.2 | 0 | 0 | 0 | false | false | 0.00019998 | 0 | 0 | false | 0 |
+| 10 | brick | solid (0) | 165, 80, 60 | 2000 | 31.3 | 0 | 60 | 2 | clay | break | 8 | 25 | 3.125 | false | false | 20 | 1 | 1000 | 0 | 5e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
+| 11 | glass | solid (0) | 170, 220, 230 | 2500 | 39.1 | 0 | 30 | 1 | sand | break | 1 | 0.5 | 0.5 | false | false | 20 | 1 | 1000 | 0.9 | 4e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
+| 12 | seed | powder (1) | 200, 170, 80 | 900 | 14 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.2 | 1500 | 0 | 1.48148e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 10 | ash | 50 | false | none (-1) | 160 | air | 0.1 | 40 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
+| 13 | plant | solid (0) | 70, 175, 80 | 800 | 12.5 | 0 | 5 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.2 | 1000 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0.301067 | 40 | ash | 313.9 | false | none (-1) | 95 | fruit | 0.05 | 20 | 0 | 0 | false | false | 0.632121 | 0.5 | 0.02 | false | 0.004 |
+| 14 | fruit | solid (0) | 225, 80, 70 | 900 | 14.1 | 0 | 10 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.3 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 20 | ash | 80 | false | none (-1) | 50 | rot | 0.3 | 60 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
+| 15 | rot | powder (1) | 95, 75, 55 | 900 | 14.1 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.3 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 35 | air | 0.5 | 5 | 5 | 0 | false | false | 0.632121 | 0.6 | 0.04 | false | 0.004 |
+| 16 | wood | solid (0) | 145, 105, 65 | 600 | 9.4 | 0 | 40 | 3 | ash | break | 5 | 15 | 3 | false | false | 20 | 0.15 | 1000 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0.163978 | 200 | ash | 523.2 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0.4 | 0.02 | false | 0.005 |
+| 17 | metal | solid (0) | 165, 170, 180 | 8000 | 125 | 0 | 90 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 50 | 1000 | 0 | 6.25e-06 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | true | chargedmetal | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 18 | chargedmetal | solid (0) | 195, 200, 215 | 8000 | 125 | 0 | 90 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 50 | 1000 | 0 | 6.25e-06 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | true | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 19 | water | liquid (2) | 40, 100, 220 | 1000 | 15.6 | 0.001 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | true | 20 | 0.6 | 4200 | 0.8 | 1.42857e-07 | 100 | steam | 0 | ice | 0 | 0 | none (-1) | 0 | true | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | true | 0 |
+| 20 | ice | solid (0) | 180, 225, 255 | 917 | 14.3 | 0 | 30 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 0 | 2.2 | 2100 | 0.5 | 1.14244e-06 | 0 | water | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 21 | steam | gas (3) | 220, 230, 240 | 0.6 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 100 | 0.026 | 2000 | 0.9 | 2.16667e-05 | inf | none (-1) | 100 | water | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 5 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 22 | vapor | gas (3) | 210, 225, 240 | 0.7 | 0.02 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 25 | 0.026 | 2000 | 0.7 | 1.85714e-05 | inf | none (-1) | 23 | water | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
+| 23 | oil | liquid (2) | 80, 70, 40 | 800 | 12.5 | 0.05 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 0.15 | 1900 | 0.2 | 9.86842e-08 | inf | none (-1) | -inf | none (-1) | 0.0246901 | 40 | smoke | 150 | false | none (-1) | 0 | none (-1) | 0.1 | 0 | 1 | 0 | false | false | 0.0198013 | 0 | 0 | false | 0 |
 
 ## Field glossary
 
@@ -98,6 +98,10 @@ Infinite bounds show as `inf` or `-inf`.
 | `toxicity` | catalog value, no unit in the schema | Health an agent loses when it eats this material. |
 | `damage` | catalog value, no unit in the schema | Contact harm from a cell of this material. |
 | `carryable` | true or false | Pickup action can carry cells of this material. |
+| `water_capacity` | fraction, 0 to 1 | Maximum moisture fraction this material can store. |
+| `water_wicking` | dimensionless conductance | Capillary moisture diffusion rate between porous neighbors. |
+| `water_source` | true or false | Marks liquid water sources that wet adjacent porous cells. |
+| `evap_rate` | fraction per tick | Surface drying step per moisture pass next to empty gas. |
 | `empty` | true or false | True when catalog tags include empty. Air is the empty material. |
 | `spread_chance` | chance per tick, 0 to 1 | Compiled sideways spread chance from viscosity for liquids. |
 | `a` | material name | First reaction input in the compiled slot. |
@@ -117,6 +121,9 @@ Infinite bounds show as `inf` or `-inf`.
 | `emit_chance` | chance per tick, 0 to 1 | Compiled per-tick emit chance from the catalog rate per second. |
 | `emit_need` | material name, any, or none (-1) | Neighbor material the emit rule needs. Empty need means any neighbor. |
 | `emit_need_below` | material name or none (-1) | Material needed under the source cell (-y). |
+| `emit_min_light` | fraction, 0 to 1 | Minimum cell light needed for the emit rule to fire. |
+| `emit_need_moisture_below` | fraction, 0 to 1 | Minimum moisture fraction needed in the cell directly under the source (-y). |
+| `emit_consume_moisture_below` | fraction, 0 to 1 | Moisture fraction drawn from the cell directly under the source (-y) when the emit fires. |
 | `emit_temp_lo` | degrees Celsius or -inf | Emit rule needs cell temperature at this bound or higher. |
 | `emit_temp_hi` | degrees Celsius or inf | Emit rule needs cell temperature at this bound or lower. |
 | `tick_s` | seconds per tick | Compile tick length for rate to chance conversion. |
@@ -147,10 +154,11 @@ Emit rules live in the emit rules table.
 
 Each row lists one emit slot with a product material.
 
-| material | slot | product | direction | chance | need | need_below | temp_lo | temp_hi |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| seed | 0 | plant | self | 0.0246901 | water | soil | 5 | 40 |
-| plant | 0 | seed | any | 0.0369934 | none (-1) | none (-1) | 10 | 35 |
+| material | slot | product | direction | chance | need | need_below | min_light | need_moisture_below | consume_moisture_below | temp_lo | temp_hi |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| seed | 0 | plant | self | 0.0392106 | none (-1) | none (-1) | 0.5 | 0.1 | 0.06 | 5 | 40 |
+| plant | 0 | seed | any | 0.0487706 | none (-1) | none (-1) | 0.5 | 0.08 | 0.02 | 10 | 35 |
+| fruit | 0 | seed | any | 0.0173478 | none (-1) | none (-1) | 0.3 | 0 | 0 | 5 | 40 |
 
 ## Transforms
 
@@ -162,11 +170,12 @@ Each row lists one transform with a product material.
 | brick | break | support distance > span 2 | clay | span 2 |
 | glass | break | support distance > span 1 | sand | span 1 |
 | seed | burn | burn counter reaches 0 | ash | flammability 0.0722565 per tick; burn_ticks 10; burn_heat 50 degrees per second |
+| seed | age | age >= max_age 160 | air | max_age 160 |
 | plant | burn | burn counter reaches 0 | ash | flammability 0.301067 per tick; burn_ticks 40; burn_heat 313.9 degrees per second |
-| plant | age | age >= max_age 85 | fruit | max_age 85 |
+| plant | age | age >= max_age 95 | fruit | max_age 95 |
 | fruit | burn | burn counter reaches 0 | ash | flammability 0.0722565 per tick; burn_ticks 20; burn_heat 80 degrees per second |
-| fruit | age | age >= max_age 40 | rot | max_age 40 |
-| rot | age | age >= max_age 60 | soil | max_age 60 |
+| fruit | age | age >= max_age 50 | rot | max_age 50 |
+| rot | age | age >= max_age 35 | air | max_age 35 |
 | wood | burn | burn counter reaches 0 | ash | flammability 0.163978 per tick; burn_ticks 200; burn_heat 523.2 degrees per second |
 | wood | break | support distance > span 3 | ash | span 3 |
 | metal | charged | charge != 0 | chargedmetal | conducts true |

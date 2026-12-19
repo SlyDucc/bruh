@@ -39,11 +39,14 @@ MATERIAL_FIELDS: tuple[str, ...] = (
     "energy",
     "toxicity",
     "damage",
+    "water_capacity",
+    "water_wicking",
+    "evap_rate",
 )
 
 INTO_FIELDS: tuple[str, ...] = ("break_into", "high_into", "low_into", "burn_into", "charged_into", "age_into")
 
-BOOL_FIELDS: tuple[str, ...] = ("conducts", "carryable", "empty", "edible", "submerges")
+BOOL_FIELDS: tuple[str, ...] = ("conducts", "carryable", "empty", "edible", "submerges", "water_source")
 
 
 def _float(value: Any) -> str:
@@ -92,6 +95,7 @@ def _materials_table(chem: Chemistry) -> list[str]:
         + ("flammability", "burn_ticks", "burn_into", "burn_heat")
         + ("conducts", "charged_into", "max_age", "age_into")
         + ("odor", "energy", "toxicity", "damage", "carryable", "empty", "spread_chance")
+        + ("water_capacity", "water_wicking", "water_source", "evap_rate")
     )
     colors = chem.color.tolist()
     states = chem.state.tolist()
@@ -159,6 +163,9 @@ def _emit_rows(chem: Chemistry) -> list[tuple[str, ...]]:
     chance = chem.emit_chance.tolist()
     need = chem.emit_need.tolist()
     need_below = chem.emit_need_below.tolist()
+    min_light = chem.emit_min_light.tolist()
+    need_moist = chem.emit_need_moisture_below.tolist()
+    consume_moist = chem.emit_consume_moisture_below.tolist()
     temp_lo = chem.emit_temp_lo.tolist()
     temp_hi = chem.emit_temp_hi.tolist()
     rows: list[tuple[str, ...]] = []
@@ -175,6 +182,9 @@ def _emit_rows(chem: Chemistry) -> list[tuple[str, ...]]:
                     _float(chance[i][slot]),
                     _name(chem.names, need[i][slot]),
                     _name(chem.names, need_below[i][slot]),
+                    _float(min_light[i][slot]),
+                    _float(need_moist[i][slot]),
+                    _float(consume_moist[i][slot]),
                     _float(temp_lo[i][slot]),
                     _float(temp_hi[i][slot]),
                 )

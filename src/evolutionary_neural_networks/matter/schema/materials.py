@@ -101,9 +101,12 @@ _FLOAT_FIELDS = (
     "energy",
     "toxicity",
     "damage",
+    "water_capacity",
+    "water_wicking",
+    "evap_rate",
 )
 _INT_FIELDS = ("span", "burn_ticks", "max_age")
-_BOOL_FIELDS = ("conducts", "carryable", "edible", "submerges")
+_BOOL_FIELDS = ("conducts", "carryable", "edible", "submerges", "water_source")
 
 
 @dataclass(frozen=True)
@@ -147,6 +150,10 @@ class MaterialRecord:
     toxicity: float = 0.0
     damage: float = 0.0
     carryable: bool = False
+    water_capacity: float = 0.0
+    water_wicking: float = 0.0
+    water_source: bool = False
+    evap_rate: float = 0.0
     source_file: str = field(default="", compare=False)
 
 
@@ -248,6 +255,11 @@ def _parse_thermal_fields(raw: Any, file: str, name: str) -> tuple[float, float]
 def _parse_chem_flags(raw: Any, file: str, name: str) -> tuple[dict, dict, dict]:
     """Parse and validate the float, int, and bool flag fields for one material."""
     floats = {k: _as_float(raw.get(k, 0.0), file, name, k) for k in _FLOAT_FIELDS}
+    if not 0.0 <= floats["water_capacity"] <= 1.0:
+        _fail(file, name, "water_capacity", f"expected 0 to 1, got {floats['water_capacity']}")
+    for key in ("water_wicking", "evap_rate"):
+        if not isfinite(floats[key]) or floats[key] < 0.0:
+            _fail(file, name, key, f"expected nonnegative finite value, got {floats[key]}")
     ints = {k: _as_int(raw.get(k, 0), file, name, k) for k in _INT_FIELDS}
     _check_span(file, name, ints["span"])
     steps = _as_int(raw.get("dig_steps", 1), file, name, "dig_steps")
