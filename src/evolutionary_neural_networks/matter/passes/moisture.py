@@ -20,9 +20,10 @@ _UP_NEIGHBOR_IDX = 2  # FACE_NEIGHBOR_SLICES[2] is the +y neighbor directly abov
 _INV_255 = 1.0 / 255.0
 
 
-def _neighbor_flags(pad_mat: jax.Array, chem: Chemistry) -> tuple[jax.Array, jax.Array, jax.Array]:
+def _neighbor_flags(
+    pad_mat: jax.Array, src_tbl: jax.Array, empty_tbl: jax.Array
+) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Return `(has_src, src_above, exposed)` from one edge-padded uint8 material grid."""
-    src_tbl, empty_tbl = chem.water_source, chem.empty
     first = pad_mat[FACE_NEIGHBOR_SLICES[0]]
     has_src = src_tbl[first]
     exposed = empty_tbl[first]
@@ -35,12 +36,11 @@ def _neighbor_flags(pad_mat: jax.Array, chem: Chemistry) -> tuple[jax.Array, jax
 
 
 def _diffuse_moisture(
-    moist: jax.Array, mat: jax.Array, pad_mat: jax.Array, cap: jax.Array, chem: Chemistry
+    moist: jax.Array, mat: jax.Array, pad_mat: jax.Array, cap: jax.Array, pair_g: jax.Array
 ) -> jax.Array:
     """Return conservative 6-neighbor capillary diffusion delta over porous cells."""
     sat = jnp.where(cap > 0.0, moist / jnp.where(cap > 0.0, cap, 1.0), 0.0)
     pad_sat = jnp.pad(sat, 1, mode="edge")
-    pair_g = chem.moisture_pair_g
     delta = jnp.zeros_like(moist)
     for sl in FACE_NEIGHBOR_SLICES:
         delta = delta + pair_g[mat, pad_mat[sl]] * (pad_sat[sl] - sat)
@@ -56,6 +56,34 @@ def _stochastic_u8(values: jax.Array, key: jax.Array) -> jax.Array:
     return jnp.clip(lo + bump, 0.0, 255.0).astype(jnp.uint8)
 
 
+def _step_moisture(
+    mat: jax.Array,
+    cur_moist: jax.Array,
+    cur_temp: jax.Array,
+    water_capacity: jax.Array,
+    evap_rate: jax.Array,
+    water_source: jax.Array,
+    empty: jax.Array,
+    pair_g: jax.Array,
+    key: jax.Array,
+) -> jax.Array:
+    """Return updated `uint8` moisture after one soaking, wicking, and evaporation step."""
+    cap = water_capacity[mat].astype(jnp.float32)
+    evap = evap_rate[mat].astype(jnp.float32)
+    moist = jnp.minimum(cur_moist.astype(jnp.float32) * jnp.float32(_INV_255), cap)
+
+    pad_mat = jnp.pad(mat, 1, mode="edge")
+    has_src, src_above, exposed = _neighbor_flags(pad_mat, water_source, empty)
+    soak = jnp.where(src_above, jnp.float32(_SOAK_ABOVE), jnp.float32(_SOAK_SIDE))
+    moist = jnp.where(has_src & (cap > 0.0), moist + (cap - moist) * soak, moist)
+
+    moist = jnp.clip(moist + _diffuse_moisture(moist, mat, pad_mat, cap, pair_g), 0.0, cap)
+
+    temp_scale = jnp.clip(cur_temp.astype(jnp.float32) * jnp.float32(1.0 / 20.0), 0.1, 3.0)
+    moist = jnp.where(exposed & ~has_src, jnp.maximum(0.0, moist - evap * temp_scale), moist)
+    return _stochastic_u8(moist, key)
+
+
 def moisture_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
     """Return new cells after source soaking, conservative wicking, and surface evaporation."""
     del phase
@@ -64,21 +92,50 @@ def moisture_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> 
     # Keep XLA CPU from duplicating upstream life_pass fusions across our 6-neighbor stencil slices
     # (checked by tests/python/performance/check_stage1.py).
     mat, cur_moist, cur_temp = jax.lax.optimization_barrier((cells.material, cells.moisture, cells.temp))
-    cap = chem.water_capacity[mat].astype(jnp.float32)
-    evap = chem.evap_rate[mat].astype(jnp.float32)
-    moist = jnp.minimum(cur_moist.astype(jnp.float32) * jnp.float32(_INV_255), cap)
+    new_moist = _step_moisture(
+        mat,
+        cur_moist,
+        cur_temp,
+        chem.water_capacity,
+        chem.evap_rate,
+        chem.water_source,
+        chem.empty,
+        chem.moisture_pair_g,
+        key,
+    )
+    return cells.replace(moisture=new_moist)
 
-    pad_mat = jnp.pad(mat, 1, mode="edge")
-    has_src, src_above, exposed = _neighbor_flags(pad_mat, chem)
-    soak = jnp.where(src_above, jnp.float32(_SOAK_ABOVE), jnp.float32(_SOAK_SIDE))
-    moist = jnp.where(has_src & (cap > 0.0), moist + (cap - moist) * soak, moist)
 
-    moist = jnp.clip(moist + _diffuse_moisture(moist, mat, pad_mat, cap, chem), 0.0, cap)
+@jax.jit
+def _hydrate_moisture_jit(
+    mat: jax.Array,
+    temp: jax.Array,
+    moisture: jax.Array,
+    state: jax.Array,
+    water_capacity: jax.Array,
+    evap_rate: jax.Array,
+    water_source: jax.Array,
+    empty: jax.Array,
+    pair_g: jax.Array,
+    steps: jax.Array,
+    ground_saturation: jax.Array,
+    key: jax.Array,
+) -> jax.Array:
+    """Compiled ground seeding and `steps`-iteration capillary hydration loop."""
+    is_ground = state[mat] == POWDER
+    cap_u8 = jnp.clip(
+        jnp.rint(water_capacity[mat].astype(jnp.float32) * ground_saturation * 255.0),
+        0.0,
+        255.0,
+    ).astype(jnp.uint8)
+    seeded = jnp.where((ground_saturation > 0.0) & is_ground, jnp.maximum(moisture, cap_u8), moisture)
 
-    temp_scale = jnp.clip(cur_temp.astype(jnp.float32) * jnp.float32(1.0 / 20.0), 0.1, 3.0)
-    moist = jnp.where(exposed & ~has_src, jnp.maximum(0.0, moist - evap * temp_scale), moist)
+    def body(i: jax.Array, cur: jax.Array) -> jax.Array:
+        return _step_moisture(
+            mat, cur, temp, water_capacity, evap_rate, water_source, empty, pair_g, jax.random.fold_in(key, i)
+        )
 
-    return cells.replace(moisture=_stochastic_u8(moist, key))
+    return jax.lax.fori_loop(jnp.int32(0), steps, body, seeded)
 
 
 def hydrate_cells(
@@ -87,15 +144,22 @@ def hydrate_cells(
     """Seed porous powder ground at `ground_saturation` and run `steps` capillary moisture passes."""
     if cells.moisture is None:
         return cells
-    if ground_saturation > 0.0:
-        is_ground = chem.state[cells.material] == POWDER
-        cap_u8 = jnp.clip(
-            jnp.rint(chem.water_capacity[cells.material].astype(jnp.float32) * float(ground_saturation) * 255.0),
-            0.0,
-            255.0,
-        ).astype(jnp.uint8)
-        cells = cells.replace(moisture=jnp.where(is_ground, jnp.maximum(cells.moisture, cap_u8), cells.moisture))
-    key = jax.random.PRNGKey(int(seed))
-    for i in range(int(steps)):
-        cells = moisture_pass(cells, chem, jax.random.fold_in(key, i), 0)
-    return cells
+    n_steps = int(steps)
+    sat = float(ground_saturation)
+    if n_steps <= 0 and sat <= 0.0:
+        return cells
+    new_moist = _hydrate_moisture_jit(
+        cells.material,
+        cells.temp,
+        cells.moisture,
+        chem.state,
+        chem.water_capacity,
+        chem.evap_rate,
+        chem.water_source,
+        chem.empty,
+        chem.moisture_pair_g,
+        jnp.int32(max(0, n_steps)),
+        jnp.float32(sat),
+        jax.random.PRNGKey(int(seed)),
+    )
+    return cells.replace(moisture=new_moist)

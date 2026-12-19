@@ -180,3 +180,20 @@ def test_ecosystem_zero_agent_closed_loop_stability(chem) -> None:
     assert soil_end == soil_0
     assert veg_end > 0
     assert rot_end < (cfg.size_x - 2) * (cfg.size_z - 2) // 4
+
+
+def test_hydrate_cells_matches_eager_moisture_pass_loop(chem) -> None:
+    """Jitted `hydrate_cells` matches running `moisture_pass` in a Python loop bit for bit."""
+    cfg = Config(10, 6, 6)
+    cells = initial_cells(cfg, chem)
+    mat = np.asarray(cells.material).copy()
+    mat[1:9, 1, 1:5] = _mid(chem, "soil")
+    mat[2, 2, 2] = _mid(chem, "water")
+    cells = cells.replace(material=jnp.asarray(mat, jnp.uint8))
+
+    fast = hydrate_cells(cells, chem, steps=12, ground_saturation=0.35, seed=7)
+    ref = hydrate_cells(cells, chem, steps=0, ground_saturation=0.35, seed=7)
+    key = jax.random.PRNGKey(7)
+    for i in range(12):
+        ref = moisture_pass(ref, chem, jax.random.fold_in(key, i), 0)
+    np.testing.assert_array_equal(np.asarray(fast.moisture), np.asarray(ref.moisture))
