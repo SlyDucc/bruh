@@ -8,6 +8,7 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.passes.life import stagger_ages
 from evolutionary_neural_networks.matter.passes.moisture import hydrate_cells
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
@@ -41,6 +42,12 @@ def _span(grid: Config) -> int:
     return min(grid.size_x, grid.size_z)
 
 
+def _finish(canvas: Canvas, chem: Chemistry, seed: int, *, steps: int, saturation: float) -> Cells:
+    """Hydrate ground moisture and stagger initial aging-cell ages to prevent synchronized waves."""
+    hydrated = hydrate_cells(canvas.cells(), chem, steps=steps, ground_saturation=saturation, seed=int(seed))
+    return stagger_ages(hydrated, chem, int(seed))
+
+
 def build_wetland_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     """Low flat ground with many shallow ponds, clay banks, and dense plants at the water's edge."""
     rng = np.random.default_rng(int(seed))
@@ -58,7 +65,7 @@ def build_wetland_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
         canvas.stack(col, "plant", int(rng.integers(1, 3)))
     canvas.scatter(rng, canvas.near(canvas.dry_columns(), canvas.wet, 3), "seed", _count(canvas, 0.02, 2, 16))
     canvas.scatter(rng, canvas.dry_columns(), "fruit", _count(canvas, 0.01, 1, 8))
-    return hydrate_cells(canvas.cells(), chem, steps=12, ground_saturation=0.65, seed=int(seed))
+    return _finish(canvas, chem, seed, steps=12, saturation=0.40)
 
 
 def build_arid_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
@@ -74,7 +81,7 @@ def build_arid_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     canvas.scatter(rng, canvas.near(canvas.dry_columns(), oasis, 3), "fruit", _count(canvas, 0.008, 1, 5))
     canvas.scatter(rng, canvas.dry_columns(), "rock", _count(canvas, 0.04, 1, 40), height=2)
     canvas.scatter(rng, canvas.dry_columns(), "seed", _count(canvas, 0.006, 1, 6))
-    return hydrate_cells(canvas.cells(), chem, steps=12, ground_saturation=0.0, seed=int(seed))
+    return _finish(canvas, chem, seed, steps=12, saturation=0.0)
 
 
 def build_forest_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
@@ -93,7 +100,7 @@ def build_forest_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     canvas.scatter(rng, canvas.near(canvas.dry_columns(), trunks, 1), "plant", _count(canvas, 0.03, 2, 24))
     canvas.scatter(rng, canvas.near(canvas.dry_columns(), trunks, 2), "fruit", _count(canvas, 0.02, 2, 16))
     canvas.scatter(rng, canvas.dry_columns(), "seed", _count(canvas, 0.01, 1, 8))
-    return hydrate_cells(canvas.cells(), chem, steps=12, ground_saturation=0.50, seed=int(seed))
+    return _finish(canvas, chem, seed, steps=12, saturation=0.32)
 
 
 def build_highlands_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
@@ -111,7 +118,7 @@ def build_highlands_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     canvas.scatter(rng, upland, "plant", _count(canvas, 0.02, 2, 16), height=2)
     canvas.scatter(rng, upland, "fruit", _count(canvas, 0.015, 2, 12))
     canvas.scatter(rng, canvas.near(canvas.dry_columns(), canvas.wet, 2), "seed", _count(canvas, 0.01, 1, 8))
-    return hydrate_cells(canvas.cells(), chem, steps=12, ground_saturation=0.30, seed=int(seed))
+    return _finish(canvas, chem, seed, steps=12, saturation=0.38)
 
 
 def _flat_soil_canvas(grid: Config, chem: Chemistry) -> Canvas:
@@ -138,7 +145,7 @@ def build_flat_forage_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     usable = max(0, canvas.area() - 1)
     total_food = min(_count(canvas, 0.04, 3, 48), usable)
     _scatter_equal(canvas, rng, ("plant", "fruit", "seed"), total_food)
-    return hydrate_cells(canvas.cells(), chem, steps=0, ground_saturation=0.45, seed=int(seed))
+    return _finish(canvas, chem, seed, steps=0, saturation=0.45)
 
 
 def build_flat_distractors_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
@@ -150,7 +157,7 @@ def build_flat_distractors_cells(grid: Config, chem: Chemistry, seed: int) -> Ce
     total_dist = min(_count(canvas, 0.12, 3, 144), max(0, usable - total_food))
     _scatter_equal(canvas, rng, ("plant", "fruit", "seed"), total_food)
     _scatter_equal(canvas, rng, ("sand", "rock", "wood"), total_dist)
-    return hydrate_cells(canvas.cells(), chem, steps=0, ground_saturation=0.45, seed=int(seed))
+    return _finish(canvas, chem, seed, steps=0, saturation=0.45)
 
 
 BIOMES: dict[str, BiomeBuilder] = {

@@ -43,10 +43,10 @@ Infinite bounds show as `inf` or `-inf`.
 | 9 | mud | liquid (2) | 100, 80, 60 | 1600 | 25 | 5 | 0 | 0 | none (-1) | fall | 1 | 2 | 2 | false | false | 20 | 0.8 | 2000 | 0.1 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0.2 | 0 | 0 | 0 | false | false | 0.00019998 | 0 | 0 | false | 0 |
 | 10 | brick | solid (0) | 165, 80, 60 | 2000 | 31.3 | 0 | 60 | 2 | clay | break | 8 | 25 | 3.125 | false | false | 20 | 1 | 1000 | 0 | 5e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
 | 11 | glass | solid (0) | 170, 220, 230 | 2500 | 39.1 | 0 | 30 | 1 | sand | break | 1 | 0.5 | 0.5 | false | false | 20 | 1 | 1000 | 0.9 | 4e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
-| 12 | seed | powder (1) | 200, 170, 80 | 900 | 14 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.2 | 1500 | 0 | 1.48148e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 10 | ash | 50 | false | none (-1) | 160 | air | 0.1 | 40 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
-| 13 | plant | solid (0) | 70, 175, 80 | 800 | 12.5 | 0 | 5 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.2 | 1000 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0.301067 | 40 | ash | 313.9 | false | none (-1) | 95 | fruit | 0.05 | 20 | 0 | 0 | false | false | 0.632121 | 0.5 | 0.02 | false | 0.004 |
-| 14 | fruit | solid (0) | 225, 80, 70 | 900 | 14.1 | 0 | 10 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.3 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 20 | ash | 80 | false | none (-1) | 50 | rot | 0.3 | 60 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
-| 15 | rot | powder (1) | 95, 75, 55 | 900 | 14.1 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.3 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 35 | air | 0.5 | 5 | 5 | 0 | false | false | 0.632121 | 0.6 | 0.04 | false | 0.004 |
+| 12 | seed | powder (1) | 200, 170, 80 | 900 | 14 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.2 | 1500 | 0 | 1.48148e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 10 | ash | 50 | false | none (-1) | 150 | air | 0.1 | 40 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
+| 13 | plant | solid (0) | 70, 175, 80 | 800 | 12.5 | 0 | 5 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.2 | 1000 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0.301067 | 40 | ash | 313.9 | false | none (-1) | 220 | rot | 0.05 | 20 | 0 | 0 | false | false | 0.632121 | 0.5 | 0.02 | false | 0.004 |
+| 14 | fruit | solid (0) | 225, 80, 70 | 900 | 14.1 | 0 | 10 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.3 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0.0722565 | 20 | ash | 80 | false | none (-1) | 80 | rot | 0.3 | 60 | 0 | 0 | true | false | 0.632121 | 0 | 0 | false | 0 |
+| 15 | rot | powder (1) | 95, 75, 55 | 900 | 14.1 | 0 | 0 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | true | false | 20 | 0.3 | 1000 | 0 | 3.33333e-07 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | false | none (-1) | 25 | air | 0.5 | 5 | 5 | 0 | false | false | 0.632121 | 0.6 | 0.04 | false | 0.004 |
 | 16 | wood | solid (0) | 145, 105, 65 | 600 | 9.4 | 0 | 40 | 3 | ash | break | 5 | 15 | 3 | false | false | 20 | 0.15 | 1000 | 0 | 2.5e-07 | inf | none (-1) | -inf | none (-1) | 0.163978 | 200 | ash | 523.2 | false | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | true | false | 0.632121 | 0.4 | 0.02 | false | 0.005 |
 | 17 | metal | solid (0) | 165, 170, 180 | 8000 | 125 | 0 | 90 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 50 | 1000 | 0 | 6.25e-06 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | true | chargedmetal | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
 | 18 | chargedmetal | solid (0) | 195, 200, 215 | 8000 | 125 | 0 | 90 | 0 | none (-1) | fall | 1 | 0.5 | 0.5 | false | false | 20 | 50 | 1000 | 0 | 6.25e-06 | inf | none (-1) | -inf | none (-1) | 0 | 0 | none (-1) | 0 | true | none (-1) | 0 | none (-1) | 0 | 0 | 0 | 0 | false | false | 0.632121 | 0 | 0 | false | 0 |
@@ -156,9 +156,9 @@ Each row lists one emit slot with a product material.
 
 | material | slot | product | direction | chance | need | need_below | min_light | need_moisture_below | consume_moisture_below | temp_lo | temp_hi |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| seed | 0 | plant | self | 0.0392106 | none (-1) | none (-1) | 0.5 | 0.1 | 0.06 | 5 | 40 |
-| plant | 0 | seed | any | 0.0487706 | none (-1) | none (-1) | 0.5 | 0.08 | 0.02 | 10 | 35 |
-| fruit | 0 | seed | any | 0.0173478 | none (-1) | none (-1) | 0.3 | 0 | 0 | 5 | 40 |
+| seed | 0 | plant | self | 0.0416095 | none (-1) | soil | 0.5 | 0.1 | 0.07 | 5 | 40 |
+| plant | 0 | fruit | any | 0.0222488 | none (-1) | none (-1) | 0.5 | 0.1 | 0.05 | 10 | 35 |
+| fruit | 0 | seed | any | 0.0246901 | none (-1) | none (-1) | 0.3 | 0 | 0 | 5 | 40 |
 
 ## Transforms
 
@@ -170,12 +170,12 @@ Each row lists one transform with a product material.
 | brick | break | support distance > span 2 | clay | span 2 |
 | glass | break | support distance > span 1 | sand | span 1 |
 | seed | burn | burn counter reaches 0 | ash | flammability 0.0722565 per tick; burn_ticks 10; burn_heat 50 degrees per second |
-| seed | age | age >= max_age 160 | air | max_age 160 |
+| seed | age | age >= max_age 150 | air | max_age 150 |
 | plant | burn | burn counter reaches 0 | ash | flammability 0.301067 per tick; burn_ticks 40; burn_heat 313.9 degrees per second |
-| plant | age | age >= max_age 95 | fruit | max_age 95 |
+| plant | age | age >= max_age 220 | rot | max_age 220 |
 | fruit | burn | burn counter reaches 0 | ash | flammability 0.0722565 per tick; burn_ticks 20; burn_heat 80 degrees per second |
-| fruit | age | age >= max_age 50 | rot | max_age 50 |
-| rot | age | age >= max_age 35 | air | max_age 35 |
+| fruit | age | age >= max_age 80 | rot | max_age 80 |
+| rot | age | age >= max_age 25 | air | max_age 25 |
 | wood | burn | burn counter reaches 0 | ash | flammability 0.163978 per tick; burn_ticks 200; burn_heat 523.2 degrees per second |
 | wood | break | support distance > span 3 | ash | span 3 |
 | metal | charged | charge != 0 | chargedmetal | conducts true |

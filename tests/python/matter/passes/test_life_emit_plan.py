@@ -103,9 +103,9 @@ def _assert_same(got: Cells, want: Cells, label: str) -> None:
 
 def test_emit_plan_reads_the_tables_of_the_call(chem: Chemistry) -> None:
     variants = _variants(chem)
-    assert life._emit_plan(variants["shipped"]) == ((0, frozenset({ANY, SELF}), False, False, True, True, True),)
+    assert life._emit_plan(variants["shipped"]) == ((0, frozenset({ANY, SELF}), False, True, True, True, True),)
     assert life._emit_plan(variants["multi"]) == (
-        (0, frozenset({ANY, SELF}), False, False, True, True, True),
+        (0, frozenset({ANY, SELF}), False, True, True, True, True),
         (1, frozenset({UP, DOWN}), True, False, False, False, False),
         (2, frozenset({DOWN, SELF}), True, True, False, False, False),
     )

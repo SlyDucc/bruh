@@ -253,8 +253,8 @@ def test_cycle_detectors_water_fire_plant(chem: Chemistry) -> None:
     # One transition carrying a sprout, an emit into an empty cell, and a
     # maturation each counts once. The emit into the empty cell would be
     # growth, but no burnout was seen, so it adds nothing to that total.
-    prev = _cells_with(chem, {(1, 1, 1): "seed", (3, 1, 1): "plant"})
-    nxt = _cells_with(chem, {(1, 1, 1): "plant", (2, 1, 1): "seed", (3, 1, 1): "fruit"})
+    prev = _cells_with(chem, {(1, 1, 1): "seed", (3, 1, 1): "fruit"})
+    nxt = _cells_with(chem, {(1, 1, 1): "plant", (2, 1, 1): "seed", (3, 1, 1): "rot"})
     counts, seen = _detect(prev, nxt, chem, _zero_counts(), jnp.asarray(False))
     expected = dict.fromkeys(_FIELDS, 0)
     expected.update(sprouts=1, seed_emits=1, maturations=1)
