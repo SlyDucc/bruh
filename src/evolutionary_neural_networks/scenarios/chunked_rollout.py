@@ -25,29 +25,32 @@ def _pick_bucket(live_count: int, current_batch: int, buckets: tuple[int, ...]) 
     return current_batch
 
 
-def _place_chunk(full_worlds: int, active_orig: np.ndarray, chunk_arr):
-    """Scatter active world outputs back to their original batch indices, leaving dead worlds at zero."""
-    if len(active_orig) == full_worlds and chunk_arr.shape[0] == full_worlds:
-        return chunk_arr
-    out = jnp.zeros((full_worlds,) + chunk_arr.shape[1:], chunk_arr.dtype)
-    return out.at[jnp.asarray(active_orig, jnp.int32)].set(chunk_arr[: len(active_orig)])
+@jax.jit(static_argnums=0)
+def _place_chunk(full_worlds: int, original, metrics):
+    """Drop padded slots without compiling a new scatter for each survivor count."""
+
+    def place(values):
+        out = jnp.zeros((full_worlds,) + values.shape[1:], values.dtype)
+        return out.at[original].set(values, mode="drop")
+
+    return jax.tree.map(place, metrics)
 
 
-def _compact_batch(states, genomes, alive_world: np.ndarray, active_orig: np.ndarray, target: int):
-    """Gather surviving worlds into a `target`-slot batch, padding spare slots with a dead world."""
-    live_slots = np.flatnonzero(alive_world[: len(active_orig)])
-    if len(live_slots) < target:
-        dead_slot = int(np.flatnonzero(~alive_world)[0])
-        pad = np.full(target - len(live_slots), dead_slot, dtype=np.int32)
-        gather = np.concatenate([live_slots.astype(np.int32), pad])
-    else:
-        gather = live_slots.astype(np.int32)
-    idx = jnp.asarray(gather, jnp.int32)
-    return (
-        jax.tree.map(lambda x: x[idx], states),
-        jax.tree.map(lambda x: x[idx], genomes),
-        active_orig[live_slots],
-    )
+@jax.jit
+def _gather_worlds(states, genomes, indices):
+    """Submit one gather for the whole batch instead of dispatching each leaf from Python."""
+    return jax.tree.map(lambda x: x[indices], (states, genomes))
+
+
+def _compact_batch(states, genomes, alive_world: np.ndarray, original: np.ndarray, target: int, worlds: int):
+    """Pad with a dead world and route its metrics past the end of the output."""
+    live = np.flatnonzero(alive_world)
+    indices = np.full(target, np.argmin(alive_world), dtype=np.int32)
+    indices[: len(live)] = live
+    destinations = np.full(target, worlds, dtype=np.int32)
+    destinations[: len(live)] = original[live]
+    states, genomes = _gather_worlds(states, genomes, indices)
+    return states, genomes, destinations
 
 
 def _schedule_residue(cfg: WorldConfig, start_step: int, backend: str | None = None) -> int | None:
@@ -126,19 +129,22 @@ class ChunkedRollout:
             length = min(self._chunk, self._steps - done)
             run = self._executable(brain, length, done, states, genomes)
             states, metrics = run(states, genomes, jnp.asarray(done * self._cfg.physics_ticks, jnp.int32))
-            foods.append(_place_chunk(worlds, active_orig, metrics["food_energy_gain"]))
-            alives.append(_place_chunk(worlds, active_orig, metrics["alive"]))
+            if batch_size < worlds:
+                metrics = _place_chunk(worlds, active_orig, metrics)
+            foods.append(metrics["food_energy_gain"])
+            alives.append(metrics["alive"])
             self.steps_run += batch_size * length
             done += length
-            alive_world = np.asarray(states.bodies.alive.any(axis=1))
-            live_count = int(alive_world[: len(active_orig)].sum())
+            if done == self._steps:
+                break
+            alive_world = np.asarray(states.bodies.alive).any(axis=1)
+            live_count = int(alive_world.sum())
             if live_count == 0:
                 break
-            if done < self._steps:
-                target = _pick_bucket(live_count, batch_size, self._compact_sizes)
-                if target < batch_size:
-                    states, genomes, active_orig = _compact_batch(states, genomes, alive_world, active_orig, target)
-                    batch_size = target
+            target = _pick_bucket(live_count, batch_size, self._compact_sizes)
+            if target < batch_size:
+                states, genomes, active_orig = _compact_batch(states, genomes, alive_world, active_orig, target, worlds)
+                batch_size = target
         self.steps_planned += worlds * self._steps
         if done < self._steps:
             foods.append(jnp.zeros((worlds, self._steps - done) + foods[0].shape[2:], foods[0].dtype))
