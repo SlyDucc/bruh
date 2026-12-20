@@ -529,3 +529,67 @@ def test_streamed_pairs_keep_seeds_whole_and_weight_short_tail(evaluator, monkey
     assert runner.episode_pair_mean(brain, plastic, knockout, seeds) == expected
     assert builds == [seeds[:2], seeds[2:4], seeds[4:]]
     assert launches == [8, 8, 4]
+
+
+def test_gpu_prefetch_reuses_only_matching_terrain_across_validation(evaluator, monkeypatch):
+    """The next generation uses fresh keys and slot order, even when training seeds wrap around."""
+    runner, launches, _ = evaluator
+    args = SimpleNamespace(
+        seed=9998, seeds=2, gens=2, pop=4, agents_per_world=2, survival_weight=0.5, steps=5, selection="memory"
+    )
+    ctx = SimpleNamespace(args=args, evaluator=runner, groups=2, brain=object())
+    genomes = np.arange(4, dtype=np.float32)
+    built, seen = [], []
+
+    def terrain(seeds):
+        built.append(seeds)
+        return np.array(seeds), [np.array([[0, 0, 0], [1, 1, 1]]) for _ in seeds]
+
+    def states(cfg, chem, brain, cells, spawns, keys, groups):
+        seen.append((cells.tolist(), spawns[:, :, 0].tolist(), keys.tolist()))
+        return np.repeat(cells, groups)
+
+    monkeypatch.setattr(foraging.jax, "default_backend", lambda: "gpu")
+    monkeypatch.setattr(foraging, "train_keys", lambda seed, gen, count: [gen, gen + 1])
+    monkeypatch.setattr(foraging, "build_batched_states", states)
+    monkeypatch.setattr(runner, "_terrain", terrain)
+    foraging.train_step(ctx, 0, genomes)
+    assert sorted(built) == [(0, 1), (9998, 9999)]
+    runner.episode(ctx.brain, genomes.reshape(2, 2), [(10000, 42)])
+    foraging.train_step(ctx, 1, genomes)
+    assert built[-1] == (10000,) and len(built) == 3
+    assert launches == [4, 2, 4]
+    assert seen[-1] == ([0, 1], [slot_order(args.seed, 1, s, 2).tolist() for s in (0, 1)], [1, 2])
+
+
+def test_prefetched_terrain_error_reaches_the_requesting_batch(evaluator, monkeypatch):
+    runner, _, _ = evaluator
+
+    def broken(seeds):
+        raise ValueError("failed to build terrain")
+
+    monkeypatch.setattr(runner, "_terrain", broken)
+    with runner._prefetch((10, 20)):
+        pass
+    with pytest.raises(ValueError, match="failed to build terrain"):
+        runner._seed_worlds(SEED_PAIRS, object(), 1)
+
+
+def test_gpu_prefetch_stays_one_batch_ahead_through_short_tail(evaluator, monkeypatch):
+    runner, launches, _ = evaluator
+    monkeypatch.setattr(foraging, "MAX_WORLDS", 4)
+    monkeypatch.setattr(foraging.jax, "default_backend", lambda: "gpu")
+    terrain = runner._terrain
+    built = []
+
+    def record(seeds):
+        built.append(seeds)
+        return terrain(seeds)
+
+    monkeypatch.setattr(runner, "_terrain", record)
+    pairs = [(10 * i, i) for i in range(1, 6)]
+    genomes = np.array([[1, 2], [3, 4]], dtype=np.float32)
+    food, _ = runner.episode(object(), genomes, pairs)
+    assert launches == [4, 4, 2]
+    assert built == [(10, 20), (30, 40), (50,)]
+    np.testing.assert_array_equal(food, [genomes + seed + 1 for seed, _ in pairs])

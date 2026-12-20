@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 
 import jax
@@ -78,6 +80,9 @@ def spawn_pos(cells, chem, count: int, layout: str = "spread", seed: int = 0) ->
     return spread_spawns(spots, count)
 
 
+_repeat_batch = jax.jit(repeat_seeds, static_argnums=1)
+
+
 class ForagingEvaluator:
     """Runs grouped genomes over seeded worlds of an environment mix and reduces episode metrics.
 
@@ -93,23 +98,47 @@ class ForagingEvaluator:
         self._worlds = EnvironmentMix() if worlds is None else worlds
         self._spawn = spawn
         self._rollout = ChunkedRollout(chem, world_cfg, steps)
+        self._prepared = None
 
     def take_stats(self) -> dict:
         """Return the rollout compile time and step counts since the last call, then reset them."""
         return self._rollout.take_stats()
 
-    def _seed_worlds(self, seed_keys, brain, groups: int, slot_orders=None):
-        """Build stacked states for all seeds under one traced-spawn jit."""
-        cells_list, spawns, keys = [], [], []
-        for index, (seed, key) in enumerate(seed_keys):
-            cells = self._worlds.build(self._cfg.grid, self._chem, int(seed))
+    def _terrain(self, seeds):
+        """Prepare only the seed-dependent cells and spawns, before replication across groups."""
+        cells_list, spawns = [], []
+        for seed in seeds:
+            cells = self._worlds.build(self._cfg.grid, self._chem, seed)
             cells_list.append(cells)
-            spawn = spawn_pos(cells, self._chem, int(self._cfg.max_agents), self._spawn, int(seed))
-            spawns.append(spawn if slot_orders is None else spawn[slot_orders[index]])
-            keys.append(key)
-        cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list)
+            spawns.append(spawn_pos(cells, self._chem, int(self._cfg.max_agents), self._spawn, seed))
+        return jax.tree.map(lambda *xs: jnp.stack(xs), *cells_list), spawns
+
+    @contextmanager
+    def _prefetch(self, seeds):
+        """Overlap one future seed batch with training and join the worker even on a failed rollout."""
+        # Validation can run between generations. Keep the pending training batch in that case.
+        if not seeds or self._prepared is not None:
+            yield
+            return
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(self._terrain, seeds)
+            yield
+            self._prepared = (seeds, future)
+
+    def _seed_worlds(self, seed_keys, brain, groups: int, slot_orders=None):
+        """Apply this generation's spawn order and keys even when terrain came from the previous step."""
+        seeds = tuple(int(seed) for seed, _ in seed_keys)
+        if self._prepared is not None and seeds == self._prepared[0]:
+            _, future = self._prepared
+            self._prepared = None
+            cells_batch, spawns = future.result()
+        else:
+            cells_batch, spawns = self._terrain(seeds)
+        if slot_orders is not None:
+            spawns = [spawn[order] for spawn, order in zip(spawns, slot_orders, strict=True)]
         spawn_batch = jnp.asarray(np.stack(spawns), jnp.int32)
-        return build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, jnp.stack(keys), groups)
+        keys = jnp.stack([key for _, key in seed_keys])
+        return build_batched_states(self._cfg, self._chem, brain, cells_batch, spawn_batch, keys, groups)
 
     def _food_alive(self, brain, states, genomes):
         """Roll out flat worlds in batches of at most `MAX_WORLDS`; return per-world (food, alive) sums."""
@@ -117,31 +146,40 @@ class ForagingEvaluator:
         def rollout(states, genomes):
             return self._rollout.food_alive(brain, states, genomes)
 
+        if jax.tree.leaves(states)[0].shape[0] <= MAX_WORLDS:
+            return rollout(states, genomes)
         return run_chunked(rollout, (states, genomes), MAX_WORLDS)
 
-    def episode(self, brain, grouped_genomes, seed_keys: list[tuple[int, object]], slot_orders=None):
+    def episode(self, brain, grouped_genomes, seed_keys: list[tuple[int, object]], slot_orders=None, *, next_seeds=()):
         """Return `(food, alive_steps)` arrays of shape `(seeds, groups, agents)`.
 
         `slot_orders` holds one permutation for each seed: agent slot `k` starts at spawn cell `order[k]`.
+        On GPU, prepare the following batch during each rollout, continuing into `next_seeds` when given.
         """
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
         seeds = len(seed_keys)
         foods, alives = [], []
         for part in _seed_slices(seeds, groups):
             orders = None if slot_orders is None else slot_orders[part]
-            food, alive = self._episode_batch(brain, grouped_genomes, groups, seed_keys[part], orders)
+            upcoming = ()
+            if jax.default_backend() == "gpu":
+                width = part.stop - part.start
+                following = seed_keys[part.stop : part.stop + width]
+                upcoming = tuple(seed for seed, _ in following) if following else tuple(next_seeds[:width])
+            food, alive = self._episode_batch(brain, grouped_genomes, groups, seed_keys[part], orders, upcoming)
             foods.append(food)
             alives.append(alive)
         shape = (seeds, groups, int(self._cfg.max_agents))
         return np.concatenate(foods).reshape(shape), np.concatenate(alives).reshape(shape)
 
-    def _episode_batch(self, brain, grouped_genomes, groups, seed_keys, slot_orders):
+    def _episode_batch(self, brain, grouped_genomes, groups, seed_keys, slot_orders, upcoming):
         """Return flat per-world (food, alive steps) arrays for one seed batch.
 
-        Device arrays stay local so they can be released before the next build.
+        Only unreplicated terrain and spawn positions can carry over to the next batch.
         """
         states = self._seed_worlds(seed_keys, brain, groups, slot_orders)
-        return self._food_alive(brain, states, repeat_seeds(grouped_genomes, len(seed_keys)))
+        with self._prefetch(upcoming):
+            return self._food_alive(brain, states, _repeat_batch(grouped_genomes, len(seed_keys)))
 
     def episode_pair_mean(self, brain, grouped_a, grouped_b, seed_keys) -> tuple[float, float]:
         """Return mean per-agent food for each genome set, evaluated one seed batch at a time."""
@@ -258,7 +296,12 @@ def setup(args: RunOptions, chem):
     )
 
 
-def _placed_episode(ctx, gen: int, genomes, train_pairs):
+@jax.jit
+def _place_genomes(genomes, order):
+    return jax.tree.map(lambda x: x[order], genomes)
+
+
+def _placed_episode(ctx, gen: int, genomes, train_pairs, **options):
     """Run a generation with ADR 0026 random placement; return `(food, alive)` in population order.
 
     The population order of the generation decides the world groups, and each world seed
@@ -267,9 +310,9 @@ def _placed_episode(ctx, gen: int, genomes, train_pairs):
     args = ctx.args
     order = population_order(args.seed, gen, args.pop)
     slots = [slot_order(args.seed, gen, seed, args.agents_per_world) for seed, _key in train_pairs]
-    placed = jax.tree.map(lambda x: x[order], genomes)
+    placed = _place_genomes(genomes, order)
     food, alive = ctx.evaluator.episode(
-        ctx.brain, grouped(placed, ctx.groups, args.agents_per_world), train_pairs, slot_orders=slots
+        ctx.brain, grouped(placed, ctx.groups, args.agents_per_world), train_pairs, slot_orders=slots, **options
     )
     shape = food.shape
     return tuple(restore_order(x.reshape(shape[0], -1), order).reshape(shape) for x in (food, alive))
@@ -285,12 +328,17 @@ def train_step(ctx, gen: int, genomes):
     memory_mode = args.selection == "memory"
     train_seeds = train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)
     train_pairs = list(zip(train_seeds, train_keys(args.seed, gen, args.seeds), strict=True))
+    options = {}
+    if jax.default_backend() == "gpu" and gen + 1 < args.gens:
+        options["next_seeds"] = train_world_seeds(args.seed, gen + 1, args.seeds, TRAIN_SEED_MOD)
     if memory_mode:
-        (food, alive), timings = _timed(ctx.evaluator, "train", lambda: _placed_episode(ctx, gen, genomes, train_pairs))
+        (food, alive), timings = _timed(
+            ctx.evaluator, "train", lambda: _placed_episode(ctx, gen, genomes, train_pairs, **options)
+        )
     else:
         grouped_genomes = grouped(genomes, ctx.groups, args.agents_per_world)
         (food, alive), timings = _timed(
-            ctx.evaluator, "train", lambda: ctx.evaluator.episode(ctx.brain, grouped_genomes, train_pairs)
+            ctx.evaluator, "train", lambda: ctx.evaluator.episode(ctx.brain, grouped_genomes, train_pairs, **options)
         )
     food_per = food.mean(axis=0).reshape(-1)
     alive_per = alive.mean(axis=0).reshape(-1)

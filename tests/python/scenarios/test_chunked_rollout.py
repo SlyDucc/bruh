@@ -223,3 +223,21 @@ def test_rollout_credits_only_retained_fruit_energy(chem, canonical_logit_brain)
     food, alive = rollout.food_alive(canonical_logit_brain, states, eat)
     np.testing.assert_array_equal(food, [[0.0, 10.0]])
     np.testing.assert_array_equal(alive, [[1, 1]])
+
+
+def test_repeated_compaction_keeps_bucket_shapes_and_drops_padding():
+    """A second gather still routes survivors to their original worlds, even after a padded first gather."""
+    states = jnp.arange(6)
+    genomes = {"tag": states + 10}
+    original = np.arange(6, dtype=np.int32)
+    for alive, target, expected in [
+        ([False, True, True, False, True, False], 4, [0, 11, 12, 0, 14, 0]),
+        ([False, False, True, False], 2, [0, 0, 0, 0, 14, 0]),
+    ]:
+        states, genomes, original = chunked_rollout._compact_batch(
+            states, genomes, np.array(alive), original, target, 6
+        )
+        assert original.shape == states.shape == (target,)
+        np.testing.assert_array_equal(genomes["tag"], states + 10)
+        placed = chunked_rollout._place_chunk(6, original, genomes)
+        np.testing.assert_array_equal(placed["tag"], expected)
