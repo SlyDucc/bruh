@@ -105,6 +105,8 @@ def test_seed_requires_light_and_moist_ground_and_rot_decays_to_air(chem) -> Non
     )
     # (8,2,2): seed on water -> does not sprout
     mat[8, 1, 2], mat[8, 2, 2] = _mid(chem, "water"), _mid(chem, "seed")
+    # (4,2,4): seed on wet wood -> does not sprout (must root in soil)
+    mat[4, 1, 4], mat[4, 2, 4], moist[4, 1, 4] = _mid(chem, "wood"), _mid(chem, "seed"), 100
     # (2,2,4): aged rot -> decays into air (not soil)
     rot_id = _mid(chem, "rot")
     mat[2, 2, 4], age[2, 2, 4] = rot_id, int(chem.max_age[rot_id]) - 1
@@ -128,6 +130,7 @@ def test_seed_requires_light_and_moist_ground_and_rot_decays_to_air(chem) -> Non
     assert int(cur.material[4, 2, 2]) != _mid(chem, "plant")
     assert int(cur.material[6, 2, 2]) != _mid(chem, "plant")
     assert int(cur.material[8, 2, 2]) != _mid(chem, "plant")
+    assert int(cur.material[4, 2, 4]) != _mid(chem, "plant")
 
 
 def test_moisture_darkens_sensed_rgb_without_breaking_dry_cells(chem) -> None:

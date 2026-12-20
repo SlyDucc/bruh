@@ -24,7 +24,7 @@ from evolutionary_neural_networks.matter.passes.fields import (
     SOUND_HALF_LIFE_S,
     fields_pass,
 )
-from evolutionary_neural_networks.matter.passes.life import life_pass
+from evolutionary_neural_networks.matter.passes.life import life_pass, stagger_ages
 from evolutionary_neural_networks.matter.schema.base import ANY, DOWN, SELF, UP
 
 pytestmark = pytest.mark.xdist_group("passes")
@@ -108,7 +108,7 @@ def life_jit4(chem: Chemistry):
 def test_only_living_sources_emit_seeds_and_plants(chem: Chemistry) -> None:
     """Check all emit slots, including rules too rare for a short simulation."""
     products = np.asarray(chem.emit_product)
-    for sources, product in ((("seed",), "plant"), (("plant", "fruit"), "seed")):
+    for sources, product in ((("seed",), "plant"), (("plant",), "fruit"), (("fruit",), "seed")):
         rows, _ = np.where(products == _name_id(chem, product))
         assert set(rows) == {_name_id(chem, s) for s in sources}
 
@@ -140,7 +140,7 @@ def test_seed_without_water_neighbor_stays_seed(chem: Chemistry, canonical_pass_
 
 
 def test_age_chain_and_cap(chem: Chemistry, canonical_pass_jits) -> None:
-    """Plant at max age becomes fruit, fruit becomes rot, and age caps at 255."""
+    """Plant and fruit age into rot at max age, and non-aging rock caps at 255."""
     plant_cap = int(chem.max_age[_name_id(chem, "plant")])
     fruit_cap = int(chem.max_age[_name_id(chem, "fruit")])
     cells = _cells_with(chem, 8, {(2, 2, 2): "plant", (3, 2, 2): "plant", (4, 2, 2): "fruit", (5, 2, 2): "rock"})
@@ -149,7 +149,7 @@ def test_age_chain_and_cap(chem: Chemistry, canonical_pass_jits) -> None:
     )
     out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     assert int(out.material[2, 2, 2]) == _name_id(chem, "plant") and int(out.age[2, 2, 2]) == plant_cap - 1
-    assert int(out.material[3, 2, 2]) == _name_id(chem, "fruit") and int(out.age[3, 2, 2]) == 0
+    assert int(out.material[3, 2, 2]) == _name_id(chem, "rot") and int(out.age[3, 2, 2]) == 0
     assert int(out.material[4, 2, 2]) == _name_id(chem, "rot") and int(out.age[4, 2, 2]) == 0
     assert int(out.material[5, 2, 2]) == _name_id(chem, "rock") and int(out.age[5, 2, 2]) == 255
 
@@ -197,14 +197,35 @@ def test_emit_any_never_overwrites_rock(chem: Chemistry, canonical_pass_jits) ->
         np.testing.assert_array_equal(np.array(out.material), np.array(cells.material))
 
 
-def test_plant_spreads_seed_to_air(chem: Chemistry, life_jit4) -> None:
-    """Under the probed key a plant over moist soil emits a seed into one air face neighbor."""
+def test_plant_bears_fruit_and_fruit_spreads_seed_to_air(chem: Chemistry, life_jit4) -> None:
+    """Under the probed key a plant over moist soil bears fruit and a fruit emits a seed into air."""
     cells = _cells_with(chem, 4, {(1, 0, 1): "soil", (1, 1, 1): "plant"})
     cells = cells.replace(moisture=cells.moisture.at[1, 0, 1].set(jnp.uint8(120)))
     out = life_jit4(cells, jax.random.PRNGKey(KEY_SPREAD), jnp.asarray(0, jnp.int32))
     material = np.array(out.material)
     assert int(material[1, 1, 1]) == _name_id(chem, "plant")
-    assert int(np.sum(material == _name_id(chem, "seed"))) == 1
+    assert int(np.sum(material == _name_id(chem, "fruit"))) == 1
+
+    f_out = life_jit4(
+        _cells_with(chem, 4, {(1, 1, 1): "fruit"}), jax.random.PRNGKey(KEY_SPREAD), jnp.asarray(0, jnp.int32)
+    )
+    f_mat = np.array(f_out.material)
+    assert int(f_mat[1, 1, 1]) == _name_id(chem, "fruit")
+    assert int(np.sum(f_mat == _name_id(chem, "seed"))) == 1
+
+
+def test_stagger_ages_bounds_and_non_aging_zero(chem: Chemistry) -> None:
+    """`stagger_ages` spreads aging cells below `max_fraction * max_age` and leaves non-aging cells at 0."""
+    placements = {(x, 2, z): "plant" for x in range(1, 7) for z in range(1, 5)}
+    placements[(1, 1, 1)] = "soil"
+    placements[(2, 1, 1)] = "rock"
+    staggered = stagger_ages(_cells_with(chem, 8, placements), chem, seed=7, max_fraction=0.80)
+    ages = np.asarray(staggered.age)
+    plant_ages = [int(ages[x, 2, z]) for x in range(1, 7) for z in range(1, 5)]
+    cap = int(int(chem.max_age[_name_id(chem, "plant")]) * 0.80)
+    assert all(0 <= a < cap for a in plant_ages)
+    assert len(set(plant_ages)) > 4
+    assert int(ages[1, 1, 1]) == 0 and int(ages[2, 1, 1]) == 0
 
 
 def test_charge_spreads_along_conductors_only(chem: Chemistry, canonical_pass_jits) -> None:

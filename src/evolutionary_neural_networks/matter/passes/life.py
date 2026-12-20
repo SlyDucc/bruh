@@ -366,3 +366,17 @@ def _apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age, l
             )
         written = written | slot_taken
     return cur_material, cur_age, cur_burn, cur_moisture
+
+
+def stagger_ages(cells: Cells, chem: Chemistry, seed: int, max_fraction: float = 0.80) -> Cells:
+    """Assign seeded random initial ages in `[0, floor(max_fraction * max_age))` to aging cells.
+
+    Prevents starting cohorts placed at `age = 0` from aging and rotting in synchronized waves.
+    Non-aging materials (`max_age == 0`) keep `age = 0`.
+    """
+    cap = jnp.floor(chem.max_age[cells.material].astype(jnp.float32) * jnp.float32(max_fraction)).astype(jnp.int32)
+    key = jax.random.fold_in(jax.random.PRNGKey(int(seed)), 0x5A17)
+    # Draw in [0, 1) and scale per cell so every material uses its own `max_age` cap in one vector op.
+    scaled = jnp.floor(jax.random.uniform(key, cells.material.shape, dtype=jnp.float32) * cap.astype(jnp.float32))
+    age = jnp.where(cap > 1, scaled, jnp.float32(0.0)).astype(jnp.uint8)
+    return cells.replace(age=age)

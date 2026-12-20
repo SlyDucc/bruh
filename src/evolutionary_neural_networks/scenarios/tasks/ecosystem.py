@@ -31,6 +31,7 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.passes.life import stagger_ages
 from evolutionary_neural_networks.matter.passes.moisture import hydrate_cells
 
 __all__ = ["build_ecosystem_cells", "material_id"]
@@ -177,7 +178,8 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
     _place_vegetation(t, rng, wood_set)
     temp = chem.start_temp[jnp.asarray(t.material, jnp.uint8)].astype(jnp.bfloat16)
     built = base.replace(material=jnp.asarray(t.material, jnp.uint8), temp=temp, burn=jnp.asarray(t.burn, jnp.uint8))
-    return hydrate_cells(built, chem, steps=16, ground_saturation=0.35, seed=int(seed))
+    hydrated = hydrate_cells(built, chem, steps=16, ground_saturation=0.35, seed=int(seed))
+    return stagger_ages(hydrated, chem, int(seed))
 
 
 def _carve_pond(t: _Terrain, rng: np.random.Generator, top_lo: int, top_hi: int) -> None:

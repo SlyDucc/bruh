@@ -208,7 +208,7 @@ def _chem_pins(chem: Chemistry, chem_c: Chemistry):
     assert float(chem_c.hardness[glass]) == pytest.approx(80.0)
     assert float(chem_c.hardness[glass]) > BodyConfig().dig_strength
     assert float(chem.hardness[glass]) == pytest.approx(30.0)
-    assert int(chem.max_age[fruit]) == 50
+    assert int(chem.max_age[fruit]) == 80
     return fruit, glass
 
 
