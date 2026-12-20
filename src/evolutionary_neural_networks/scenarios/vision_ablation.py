@@ -11,7 +11,13 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.matter.agents.senses import _mat_table, sense_all
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, advance_world, init_world
+from evolutionary_neural_networks.matter.world import (
+    WorldConfig,
+    WorldState,
+    advance_world,
+    food_energy_gain,
+    init_world,
+)
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.foraging_eval import HOLDOUT_SEED_BASE, spawn_pos
 
@@ -110,7 +116,8 @@ def _ablation_step(
         state, genomes, chem, brain, config, rate_tick=state.tick, sense=sense
     )
     eat_choice = ((jnp.argmax(logits[:, 7:13], axis=-1) == _INTERACT_EAT) & alive).astype(jnp.float32)
-    return next_state, (food_eaten, next_state.bodies.alive.astype(jnp.float32), alive.astype(jnp.float32), eat_choice)
+    gain = food_energy_gain(state.bodies, next_state.bodies, food_eaten)
+    return next_state, (gain, next_state.bodies.alive.astype(jnp.float32), alive.astype(jnp.float32), eat_choice)
 
 
 def _build_seed_states(

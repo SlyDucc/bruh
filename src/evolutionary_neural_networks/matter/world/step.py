@@ -12,7 +12,13 @@ from ..step import movement_passes, pass_rates_for_ticks, run_ticks
 from .state import WorldConfig, WorldState
 
 
-def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, alive: jax.Array) -> dict:
+def food_energy_gain(before: Bodies, after: Bodies, food_eaten: jax.Array) -> jax.Array:
+    """Credit only positive energy changes on safe meals, after step costs and clipping."""
+    gain = jnp.maximum(after.energy - before.energy, jnp.float32(0.0))
+    return jnp.where(before.alive & (food_eaten > 0), gain, jnp.float32(0.0))
+
+
+def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, before: Bodies) -> dict:
     """Return per-step metrics with no Python control flow."""
     alive_count = bodies.alive.sum()
     denom = jnp.maximum(alive_count.astype(jnp.float32), jnp.float32(1.0))
@@ -25,7 +31,8 @@ def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, ali
         "health_mean": health_mean,
         "reward_delta": reward_delta,
         "food_eaten": food_eaten,
-        "alive": alive,
+        "food_energy_gain": food_energy_gain(before, bodies, food_eaten),
+        "alive": bodies.alive,
     }
 
 
@@ -37,6 +44,7 @@ def _zero_metrics(count: int) -> dict:
         "health_mean": jnp.zeros((), jnp.float32),
         "reward_delta": jnp.zeros((count,), jnp.float32),
         "food_eaten": jnp.zeros((count,), jnp.float32),
+        "food_energy_gain": jnp.zeros((count,), jnp.float32),
         "alive": jnp.zeros((count,), jnp.bool_),
     }
 
@@ -129,7 +137,7 @@ def step_world(
     new_state, food_eaten, _logits, resolved = advance_world(
         state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events
     )
-    metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, new_state.bodies.alive)
+    metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, state.bodies)
     if record_events:
         metrics["action_events"] = resolved[3]
     return new_state, metrics

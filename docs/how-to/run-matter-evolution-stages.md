@@ -210,6 +210,16 @@ It writes the other two archives at the end of the generation loop.
 An interrupted run can have a best genome without a final population.
 
 Read `summary.json` first.
+
+Stage 1 scores each safe meal by the positive change in energy after step costs and the energy cap.
+A fruit that takes an agent from 140 to 150 earns 10 points. Eating at 150 earns zero.
+Training, validation, baselines and holdout sum these gains in the existing food fields.
+The world still reports gross food in `food_eaten`. Later stages keep their scoring rules.
+
+Check the run arguments for `food_metric` set to `food_energy_gain` before comparing scores.
+For older Stage 1 checkpoints, use `--init-population` to start with fresh scores and selection memory.
+You cannot resume those scores with `--resume-population`.
+
 The Stage 1 summary carries `stage1_pass`, `controls_measured`, `eval_mode`, `eval_food_plastic`, and `eval_food_knockout`.
 By default Stage 1 skips `learning_off` controls during routine training, sets `eval_food_knockout` and `stage1_pass` to `null`, and records `controls_measured` as `["plastic"]`.
 Pass `--with-knockout` to measure both conditions and compute the `stage1_pass` verdict.
@@ -219,7 +229,7 @@ Stage 1 stops before training if either baseline fails.
 With `--selection memory`, each Stage 1 history row also carries `elite_scores_mean` and `elite_age_max`.
 These fields give the mean number of scores in the memory of the elites and the age in generations of the oldest elite.
 Each eval row adds `candidate_score_mean` and `candidate_score_count` for the genome that the eval checked.
-In that mode, `fitness_mean` and `fitness_best` stay the raw food plus the survival term. Selection uses the rank scores.
+In that mode, `fitness_mean` and `fitness_best` report food energy gain plus the survival term. Selection uses the rank scores.
 
 With `--eval-mode shared`, each validation seed places all genomes in one shared world to measure competition.
 Each eval row adds `eval_alive_frac`, `eval_competitive_rank`, `eval_pop_food_mean`, `eval_pop_food_best`, and `eval_pop_alive_frac`.

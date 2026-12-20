@@ -70,6 +70,8 @@ def test_split_run_preserves_evolution(tmp_path, selection):
     _equal(pop, warm)
     with pytest.raises(ValueError, match="--pop"):
         _run(tmp_path / "wrong", replace(args, init_population=path, pop=8))
+    with pytest.raises(ValueError, match="--init-population"):
+        _run(tmp_path / "wrong", replace(args, resume_population=path, food_metric="food_energy_gain"))
     with pytest.raises(ValueError, match="seed"):
         _run(tmp_path / "wrong", replace(args, resume_population=path, seed=8))
     with pytest.raises(ValueError, match="--gens"):

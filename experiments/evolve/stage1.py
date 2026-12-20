@@ -1,7 +1,7 @@
 """Stage 1 foraging evolution in the material world (ADR 0013).
 
 Evolves plastic `GrowingBrain` genomes on seeded ecosystem worlds.
-Fitness per genome is mean episode food plus a survival term, reduced
+Fitness per genome is mean episode food energy gain plus a survival term, reduced
 over the train seeds. The population splits into consecutive groups
 of `--agents-per-world` genomes sharing one world per train seed, so
 every genome sees the same seed set, cells, and spawns per seed.
@@ -208,6 +208,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         out_dir=Path("runs/stage1"),
         after_physics=(_add_environment_args, _add_selection_args, _add_vision_args, _add_curriculum_args),
     )
+    p.set_defaults(food_metric="food_energy_gain")
     args = p.parse_args(argv)
     if args.smoke:
         args.pop, args.agents_per_world, args.elites = 8, 4, 2

@@ -114,7 +114,7 @@ class ChunkedRollout:
         return stats
 
     def food_alive(self, brain, states, genomes) -> tuple[np.ndarray, np.ndarray]:
-        """Return per-world food sums and alive-step counts, each of shape `(worlds, agents)`."""
+        """Return per-world food energy gains and alive-step counts, each of shape `(worlds, agents)`."""
         worlds = int(jax.tree.leaves(states)[0].shape[0])
         if self._steps <= 0:
             empty = np.zeros(states.bodies.alive.shape, np.float32)
@@ -126,7 +126,7 @@ class ChunkedRollout:
             length = min(self._chunk, self._steps - done)
             run = self._executable(brain, length, done, states, genomes)
             states, metrics = run(states, genomes, jnp.asarray(done * self._cfg.physics_ticks, jnp.int32))
-            foods.append(_place_chunk(worlds, active_orig, metrics["food_eaten"]))
+            foods.append(_place_chunk(worlds, active_orig, metrics["food_energy_gain"]))
             alives.append(_place_chunk(worlds, active_orig, metrics["alive"]))
             self.steps_run += batch_size * length
             done += length
@@ -165,7 +165,7 @@ class ChunkedRollout:
                     final, stacked = run_steps(
                         state, genome, chem, brain, cfg, length, rate_start_tick=start_tick, rate_start_mod=residue
                     )
-                    return final, {"food_eaten": stacked["food_eaten"], "alive": stacked["alive"]}
+                    return final, {"food_energy_gain": stacked["food_energy_gain"], "alive": stacked["alive"]}
 
                 return jax.vmap(one)(states, genomes)
 
