@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 
 import jax
@@ -14,6 +15,8 @@ from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_ticks
+
+logger = logging.getLogger(__name__)
 
 
 def _empty_bodies(count: int, cfg: BodyConfig) -> Bodies:
@@ -235,6 +238,8 @@ class SandboxRunner:
             )
             actions, new_carry = vmap_fn(stacked_params, stacked_carry, obs)
         except Exception:
+            # Logged once per key: the bad set keeps this key off the batched path from now on.
+            logger.warning("batched brain step failed for %s; using the per-slot path", best_key, exc_info=True)
             self._state._brain_vmap_bad.add(best_key)
             return None
         alive_arr = jnp.asarray(alive)

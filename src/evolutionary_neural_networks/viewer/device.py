@@ -6,11 +6,14 @@ can run (and be tested) before JAX is imported and without a GPU present.
 
 from __future__ import annotations
 
+import logging
 import os
 import pathlib
 import shutil
 import subprocess
 from collections.abc import Callable, Mapping, MutableMapping
+
+logger = logging.getLogger(__name__)
 
 GPU_FREE_MIN_FREE_MB = 3000
 GPU_FREE_MARGIN_MB = 1024
@@ -138,6 +141,8 @@ def select_viewer_device(
     try:
         status = probe()
     except Exception:
+        # A missing GPU or `nvidia-smi` makes the probe return None, so a raise here is a real fault.
+        logger.warning("GPU probe failed; the sandbox viewer falls back to the CPU", exc_info=True)
         status = None
     if is_gpu_free(status):
         return "gpu", "sandbox auto: GPU free", _mem_fraction_update(env)
