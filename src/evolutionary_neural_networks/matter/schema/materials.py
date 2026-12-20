@@ -23,12 +23,23 @@ from pathlib import Path
 from typing import Any
 
 from .base import (
+    ANY,
+    DIRECTION_BY_NAME,
+    DOWN,
+    E_MAX,
+    GAS,
     K_REACT,
+    LIQUID,
     N_MAX,
+    POWDER,
+    SELF,
+    SOLID,
     STATE_BY_NAME,
     UNSUPPORTED_BREAK,
     UNSUPPORTED_BY_NAME,
     UNSUPPORTED_FALL,
+    UP,
+    CatalogError,
     _as_bool,
     _as_float,
     _as_int,
@@ -38,8 +49,31 @@ from .base import (
 )
 from .reactions import EmitRule, ReactionRecord, _parse_emit, _parse_reaction
 
-__all__ = ["Catalog", "MaterialRecord", "parse_catalog_files", "resolve_catalog_files"]
-
+__all__ = [
+    "ANY",
+    "DIRECTION_BY_NAME",
+    "DOWN",
+    "E_MAX",
+    "GAS",
+    "K_REACT",
+    "LIQUID",
+    "N_MAX",
+    "POWDER",
+    "SELF",
+    "SOLID",
+    "STATE_BY_NAME",
+    "UNSUPPORTED_BREAK",
+    "UNSUPPORTED_BY_NAME",
+    "UNSUPPORTED_FALL",
+    "UP",
+    "Catalog",
+    "CatalogError",
+    "EmitRule",
+    "MaterialRecord",
+    "ReactionRecord",
+    "parse_catalog_files",
+    "resolve_catalog_files",
+]
 _INTO_FIELDS = ("break_into", "high_into", "low_into", "burn_into", "charged_into", "age_into")
 _FLOAT_FIELDS = (
     "mass",
