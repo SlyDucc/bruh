@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -12,13 +11,15 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     eval_keys,
     grouped,
+    repeat_seeds,
+    run_chunked,
+    run_paired,
     single_grouped,
     train_keys,
     train_world_seeds,
@@ -27,7 +28,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
-    initial_population,
+    stage_context,
 )
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 from evolutionary_neural_networks.scenarios.tasks.stage2 import (
@@ -82,29 +83,9 @@ class Stage2Evaluator:
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
         seeds = len(schedules)
         states, pol, shifts = self._seed_worlds(schedules, brain, groups)
-        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
-        genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
-        rollout = self._rollout(brain)
-        pres, posts, alives = [], [], []
-        for start in range(0, seeds * groups, MAX_WORLDS):
-            stop = min(start + MAX_WORLDS, seeds * groups)
-
-            def sub(x, start=start, stop=stop):
-                return x[start:stop]
-
-            pre, post, alive = rollout(
-                jax.tree.map(sub, states), jax.tree.map(sub, genomes), pol[start:stop], shifts[start:stop]
-            )
-            pres.append(np.asarray(pre, dtype=np.float32))
-            posts.append(np.asarray(post, dtype=np.float32))
-            alives.append(np.asarray(alive, dtype=np.float32))
-        agents = int(self._cfg.max_agents)
-        shape = (seeds, groups, agents)
-        return (
-            np.concatenate(pres).reshape(shape),
-            np.concatenate(posts).reshape(shape),
-            np.concatenate(alives).reshape(shape),
-        )
+        inputs = (states, repeat_seeds(grouped_genomes, seeds), pol, shifts)
+        shape = (seeds, groups, int(self._cfg.max_agents))
+        return tuple(out.reshape(shape) for out in run_chunked(self._rollout(brain), inputs, MAX_WORLDS))
 
     @staticmethod
     def _means(out) -> tuple[float, float, float]:
@@ -116,19 +97,9 @@ class Stage2Evaluator:
 
     def episode_worlds_pair(self, brain, genomes_a, genomes_b, schedules):
         """Evaluate plastic and knockout genomes in one batched launch."""
-        states, pol, shifts = self._seed_worlds(schedules, brain, 1)
-
-        def both(x):
-            return jnp.concatenate([x, x], axis=0)
-
-        out = self._rollout(brain)(
-            jax.tree.map(both, states),
-            jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), genomes_a, genomes_b),
-            both(pol),
-            both(shifts),
-        )
-        half = len(schedules)
-        return self._means(tuple(x[:half] for x in out)), self._means(tuple(x[half:] for x in out))
+        states, *extras = self._seed_worlds(schedules, brain, 1)
+        out_a, out_b = run_paired(self._rollout(brain), states, genomes_a, genomes_b, extras)
+        return self._means(out_a), self._means(out_b)
 
 
 def _baselines(evaluator: Stage2Evaluator, agents: int, eval_seeds: int, eval_schedules):
@@ -162,12 +133,11 @@ def setup(args: RunOptions, chem):
         polarity, shift = draw_shift_schedule(eval_seed, args.steps, polarity=i % 2)
         eval_schedules.append((eval_seed, keys[i], polarity, shift))  # balanced polarity by index
     random_pre, random_post, baselines = _baselines(evaluator, agents, args.eval_seeds, eval_schedules)
-    mutate = growing_mutator(brain_cfg)
-    genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std)
-    return SimpleNamespace(
-        args=args,
-        brain_cfg=brain_cfg,
-        brain=brain,
+    return stage_context(
+        args,
+        brain,
+        brain_cfg,
+        init_genome,
         evaluator=evaluator,
         groups=groups,
         agents=agents,
@@ -175,9 +145,6 @@ def setup(args: RunOptions, chem):
         random_pre=random_pre,
         random_post=random_post,
         baselines=baselines,
-        mutate=mutate,
-        genomes=genomes,
-        h_max=brain_cfg.hidden_max,
     )
 
 

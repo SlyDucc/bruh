@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -12,7 +11,6 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
-from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent
@@ -22,7 +20,7 @@ from evolutionary_neural_networks.scenarios import stage_common as sc
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
-    initial_population,
+    stage_context,
 )
 from evolutionary_neural_networks.scenarios.tasks import comm
 
@@ -149,21 +147,16 @@ def setup(args: RunOptions, chem):
     scout_brain = ScriptedScout() if args.mode == "listener" else brain
     val_schedules = _schedules(comm.VAL_SEED_BASE, args.val_seeds, args.seed + 999_983)
     eval_schedules = _schedules(comm.EVAL_SEED_BASE, args.eval_seeds, args.seed + 888_887)
-    mutate = growing_mutator(brain_cfg)
-    genomes = initial_population(
-        brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac=args.mix_fresh_frac
-    )
-    return SimpleNamespace(
-        args=args,
-        brain_cfg=brain_cfg,
-        brain=brain,
+    return stage_context(
+        args,
+        brain,
+        brain_cfg,
+        init_genome,
+        args.mix_fresh_frac,
         evaluator=evaluator,
         scout_brain=scout_brain,
         val_schedules=val_schedules,
         eval_schedules=eval_schedules,
-        mutate=mutate,
-        genomes=genomes,
-        h_max=brain_cfg.hidden_max,
     )
 
 

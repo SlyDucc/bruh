@@ -1,17 +1,12 @@
 """Support pass: unsupported solids break or fall (ADR 0012, section 3).
 
-This module is layer 3. A solid cell holds only when connected to
-bearing ground within its `span`: powder cells and outer-shell
-solids are ground at distance zero. Support distance is the exact
-shortest path over solid cells from that ground, where upward
-steps cost 0 and horizontal or downward steps (including hanging
-below a cell) cost 1, and cost-1 steps never run through powder.
-An interior solid whose distance exceeds its span follows its
-catalog `unsupported` policy: a `break` solid with a `break_into`
-material becomes that material with age and burn reset, while a
-`fall` solid drops one cell intact inside its column. The
-relaxation is exact for catalog spans up to three and fully
-deterministic.
+The rules are in `docs/explanation/material-world-physics.md` ("Support and structure"). This module also fixes these
+details:
+
+- Support distance is the exact shortest path over solid cells from bearing ground. Hanging below a cell is a
+  cost-1 step, and cost-1 steps never run through powder.
+- A `break` solid becomes `break_into` with age and burn reset. A `fall` solid drops one cell inside its column.
+- The relaxation is exact for catalog spans up to three and fully deterministic.
 """
 
 from __future__ import annotations

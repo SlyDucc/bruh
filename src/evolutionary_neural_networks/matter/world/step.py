@@ -41,10 +41,10 @@ def _zero_metrics(count: int) -> dict:
     }
 
 
-def _brain_actions(state, genomes, chem, brain, config):
+def _brain_actions(state, genomes, chem, brain, config, sense):
     """Mask dead agents and freeze their carries."""
     alive = state.bodies.alive
-    spatial, scalar, aim_feat = sense_all(state.cells, state.bodies, chem, config.body)
+    spatial, scalar, aim_feat = sense(state.cells, state.bodies, chem, config.body)
     obs = BrainObs(
         spatial=spatial,
         scalar=scalar,
@@ -63,7 +63,7 @@ def _brain_actions(state, genomes, chem, brain, config):
     return logits, brain_carry
 
 
-def step_world(
+def advance_world(
     state: WorldState,
     genomes,
     chem: Chemistry,
@@ -73,10 +73,14 @@ def step_world(
     static_rate_mod=None,
     *,
     record_events=False,
-) -> tuple[WorldState, dict]:
-    """Resolve actions before physics. Only event-aware callers receive action arrays."""
+    sense=sense_all,
+) -> tuple[WorldState, jax.Array, jax.Array, tuple]:
+    """Resolve actions before physics; return `(state, food_eaten, logits, resolved actions)`.
+
+    `sense` replaces the observation encoder, so a caller can change what brains see and keep the world rules.
+    """
     next_key, act_key, phys_key = jax.random.split(state.key, 3)
-    logits, brain_carry = _brain_actions(state, genomes, chem, brain, config)
+    logits, brain_carry = _brain_actions(state, genomes, chem, brain, config, sense)
     energy_before, health_before = state.bodies.energy, state.bodies.health
     resolved = apply_actions(state.cells, state.bodies, logits, chem, config.body, act_key, record_events=record_events)
     cells_1, bodies_1, expected_cost = resolved[:3]
@@ -107,7 +111,25 @@ def step_world(
         step=state.step + jnp.asarray(1, jnp.int32),
         key=next_key,
     )
-    metrics = _metrics(bodies_3, reward_delta, food_eaten, bodies_3.alive)
+    return new_state, food_eaten, logits, resolved
+
+
+def step_world(
+    state: WorldState,
+    genomes,
+    chem: Chemistry,
+    brain,
+    config: WorldConfig,
+    rate_tick=None,
+    static_rate_mod=None,
+    *,
+    record_events=False,
+) -> tuple[WorldState, dict]:
+    """Run one agent step and return its metrics. Only event-aware callers receive action arrays."""
+    new_state, food_eaten, _logits, resolved = advance_world(
+        state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events
+    )
+    metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, new_state.bodies.alive)
     if record_events:
         metrics["action_events"] = resolved[3]
     return new_state, metrics

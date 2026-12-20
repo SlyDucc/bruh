@@ -1,51 +1,16 @@
 """Life pass: light, age, and emit rules (ADR 0012, sections 2, 3, and 5).
 
-This module is layer 3. It imports layers 1 and 2 only, and never
-another pass. It never names a material. Every rule reads only the
-chemistry tables (`transparency`, `empty`, `max_age`, `age_into`, and
-the `emit_*` tables) and the cell fields. Empty target cells are
-those whose material the compiler marks in `chem.empty`.
+The rules are in `docs/explanation/material-world-physics.md` ("Life and growth"). This module also fixes these details:
 
-One call runs three stages in a fixed order:
-
-1. Light is recomputed from the input materials. Sky light enters
-   at the top interior row, which has light 1.0. For each row below
-   it, `light[y]` is `light[y + 1]` times the catalog
-   `transparency` of the material at row `y + 1`. The top shell row
-   also stores 1.0, and its own transparency never enters the
-   product, so a solid shell does not darken the row below it. A
-   clear air column therefore has light 1.0 in every interior row,
-   a solid layer gives 0.0 below it, and each water layer
-   multiplies the light below it by 0.8.
-2. Age advances by one for every cell, capped at 255. A cell whose
-   material has `max_age > 0`, whose new age reaches `max_age`, and
-   whose `age_into` is set becomes `age_into` with age 0.
-3. Emit rules run on the post-age materials as a snapshot. A rule
-   fires when the cell temp is inside the rule range, when a seeded
-   draw is below the rule chance, when the rule needs no material or
-   one of the 26 neighbors holds the needed material in the snapshot,
-   and when `need_below` is unset or the cell directly below (`-y`)
-   holds that material in the snapshot. Writes never feed the neighbor
-   check within the same call.
-
-Emit writes run slot by slot in slot order. Within a slot the
-direction order is up, down, any, then self. The `any` direction
-draws one neighbor per cell and applies the six face neighbors in
-the order +x, -x, +y, -y, +z, -z. The first write to a cell wins.
-Later writes skip cells that already hold a write from this call.
-Up, down, and any write only into a cell that still holds an
-empty material (`chem.empty`) in the evolving material array.
-Self writes the source cell itself. Every cell changed by an emit
-write gets age 0 and burn 0. Targets outside the grid are dropped,
-never wrapped: the snapshot and the per-slot codes are padded once,
-and each target pulls from its padded source slice. The block
-phase does not apply, because no rule here works inside
-2 by 2 by 2 blocks.
-
-Slots, direction batches, and need scans that the emit tables of
-the call rule out are skipped (`_emit_plan`). The skipped work
-cannot write, and every slot keeps its own key, so the result is
-the same as running every slot.
+- Light: the top shell row and the top interior row both store 1.0. The shell transparency never enters the product,
+  so a solid shell does not darken the row below it.
+- Age: capped at 255. A cell that reaches `max_age` with `age_into` set becomes `age_into` with age 0.
+- Emit: a rule with `need_below` also needs that material in the cell directly below (`-y`) in the snapshot. Writes
+  run slot by slot. Within a slot the direction order is up, down, any, then self. `any` draws one face neighbor per
+  cell, applied in the order +x, -x, +y, -y, +z, -z. A changed cell gets age 0 and burn 0. Targets outside the grid
+  are dropped, never wrapped. The block phase does not apply.
+- `_emit_plan` skips slots, direction batches, and need scans that the emit tables rule out. The skipped work cannot
+  write, and every slot keeps its own key, so the result is the same as running every slot.
 """
 
 from typing import NamedTuple

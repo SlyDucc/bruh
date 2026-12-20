@@ -26,6 +26,9 @@ __all__ = [
     "grouped",
     "init_population_from_genome",
     "random_population",
+    "repeat_seeds",
+    "run_chunked",
+    "run_paired",
     "single_grouped",
     "train_keys",
     "train_world_seeds",
@@ -84,6 +87,30 @@ def single_grouped(single_genome, agents: int, groups: int):
     """Tile one genome to `groups` worlds of `agents` clones, grouped."""
     tiled = tile_genome(single_genome, groups * agents)
     return jax.tree.map(lambda x: x.reshape((groups, agents) + x.shape[1:]), tiled)
+
+
+def repeat_seeds(tree, seeds: int):
+    """Repeat each leaf for `seeds` seeds and flatten the two leading axes in seed-major order."""
+    return jax.tree.map(lambda x: jnp.concatenate([jnp.asarray(x)] * seeds, axis=0), tree)
+
+
+def run_chunked(rollout, inputs: tuple, max_worlds: int) -> tuple[np.ndarray, ...]:
+    """Call `rollout(*inputs)` on at most `max_worlds` worlds at a time; return each output joined as float32."""
+    total = int(jax.tree.leaves(inputs)[0].shape[0])
+    parts = []
+    for start in range(0, total, max_worlds):
+        chunk = jax.tree.map(lambda x, start=start: x[start : start + max_worlds], inputs)
+        parts.append([np.asarray(out, dtype=np.float32) for out in rollout(*chunk)])
+    return tuple(np.concatenate(column) for column in zip(*parts, strict=True))
+
+
+def run_paired(rollout, states, genomes_a, genomes_b, extras: tuple = ()) -> tuple[tuple, tuple]:
+    """Run two genome sets on the same worlds in one launch; return the outputs of each set."""
+    both_states, both_extras = jax.tree.map(lambda x: jnp.concatenate([x, x], axis=0), (states, tuple(extras)))
+    genomes = jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), genomes_a, genomes_b)
+    out = rollout(both_states, genomes, *both_extras)
+    half = int(jax.tree.leaves(states)[0].shape[0])
+    return tuple(x[:half] for x in out), tuple(x[half:] for x in out)
 
 
 def world_config(args) -> WorldConfig:

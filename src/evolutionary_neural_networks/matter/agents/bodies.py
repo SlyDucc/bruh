@@ -1,19 +1,11 @@
 """Rigid bodies that live in the material world (ADR 0012, slice 7).
 
-This module is layer 5. It imports layers 1 to 4 only, and it never
-names a material. Bodies are not material cells. They stand on
-non-passable cells, and they wade in liquid cells and in gas cells.
+Bodies are not material cells. They stand on non-passable cells, and they wade in liquid cells and in gas cells.
 Passability comes from the compiled state table alone.
 
-`Bodies` holds a fixed count of bodies. Each body has a position, a
-cardinal facing, energy, oxygen, health, a body temperature, a grounded flag,
-and one inventory slot. `resolve_burial` runs after the physics
-passes, because a pass can drop matter onto a body cell.
-`apply_body_effects` applies contact, thermal, starvation and drowning harm,
-passive healing, clamping, and the learning signal. The signal is
-`reward_delta`: the net energy change after the expected step costs
-are added back, plus a weighted health change. An uneventful walking
-step has a zero signal.
+`resolve_burial` runs after the physics passes, because a pass can drop matter onto a body cell.
+`apply_body_effects` returns the learning signal `reward_delta`: the net energy change after the expected step
+costs are added back, plus a weighted health change. An uneventful walking step has a zero signal.
 """
 
 from dataclasses import dataclass

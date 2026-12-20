@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 import jax
@@ -13,6 +14,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
+from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.scenarios.evolve import evolve_with_elites
 from evolutionary_neural_networks.scenarios.selection import (
     DEFAULT_LCB_WEIGHT,
@@ -33,6 +35,7 @@ __all__ = [
     "RunOptions",
     "ResultWriter",
     "initial_population",
+    "stage_context",
     "run_stage",
     "run_stage_loop",
 ]
@@ -191,6 +194,21 @@ def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_s
     if warm is None:
         return fresh
     return jax.tree.map(lambda w, f: jnp.concatenate([w, f], axis=0), warm, fresh)
+
+
+def stage_context(args, brain, brain_cfg, init_genome, mix_fresh_frac: float = 0.0, **fields) -> SimpleNamespace:
+    """Return the context the stage hooks read: brain, mutator, starting population, and the stage's own `fields`."""
+    mutate = growing_mutator(brain_cfg)
+    genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac)
+    return SimpleNamespace(
+        args=args,
+        brain_cfg=brain_cfg,
+        brain=brain,
+        mutate=mutate,
+        genomes=genomes,
+        h_max=brain_cfg.hidden_max,
+        **fields,
+    )
 
 
 def _make_evolve_step(elites: int, mut_std: float, mutate_fn):

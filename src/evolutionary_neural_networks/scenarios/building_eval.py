@@ -6,7 +6,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
-from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -15,7 +14,6 @@ import numpy as np
 from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import DamBuilder, RandomAgent, StepBuilder
@@ -25,6 +23,9 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     causal_ratio,
     eval_keys,
     grouped,
+    repeat_seeds,
+    run_chunked,
+    run_paired,
     single_grouped,
     train_keys,
     train_world_seeds,
@@ -32,7 +33,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
-    initial_population,
+    stage_context,
 )
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells, make_building_rollout
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
@@ -155,30 +156,12 @@ class BuildingEvaluator:
         groups = int(jax.tree.leaves(grouped_genomes)[0].shape[0])
         seeds = len(schedules)
         states, masks, rollout = self._batch(schedules, brain, groups, True)
-        genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (seeds,) + x.shape), grouped_genomes)
-        genomes = jax.tree.map(lambda x: x.reshape((seeds * groups,) + x.shape[2:]), genomes)
-
-        def repeat_mask(mask):
-            return jnp.broadcast_to(mask[:, None], (seeds, groups) + mask.shape[1:]).reshape(
-                (seeds * groups,) + mask.shape[1:]
-            )
-
-        inputs = (states, genomes, *map(repeat_mask, masks))
-        foods, alives, flag_rows = [], [], []
-        for start in range(0, seeds * groups, MAX_WORLDS):
-            stop = min(start + MAX_WORLDS, seeds * groups)
-
-            def sub(x, start=start, stop=stop):
-                return x[start:stop]
-
-            out = rollout(*jax.tree.map(sub, inputs))
-            foods.append(np.asarray(out[0], dtype=np.float32))
-            alives.append(np.asarray(out[1], dtype=np.float32))
-            flag_rows.append(np.stack([np.asarray(f, dtype=np.float32) for f in out[2:]], axis=-1))
+        inputs = (states, repeat_seeds(grouped_genomes, seeds), *(jnp.repeat(m, groups, axis=0) for m in masks))
+        food, alive, *flags = run_chunked(rollout, inputs, MAX_WORLDS)
         return (
-            np.concatenate(foods).reshape(seeds, groups, 1),
-            np.concatenate(alives).reshape(seeds, groups, 1),
-            np.concatenate(flag_rows).reshape(seeds, groups, -1),
+            food.reshape(seeds, groups, 1),
+            alive.reshape(seeds, groups, 1),
+            np.stack(flags, axis=-1).reshape(seeds, groups, -1),
         )
 
     def _summarize(self, out) -> dict:
@@ -194,11 +177,8 @@ class BuildingEvaluator:
     def episode_worlds_pair(self, brain, genomes_a, genomes_b, schedules) -> tuple[dict, dict]:
         """Evaluate plastic and knockout genomes on identical worlds in one launch."""
         states, masks, rollout = self._batch(schedules, brain, 1, True)
-        both_states, both_masks = jax.tree.map(lambda x: jnp.concatenate([x, x]), (states, masks))
-        genomes = jax.tree.map(lambda a, b: jnp.concatenate([a, b]), genomes_a, genomes_b)
-        out = rollout(both_states, genomes, *both_masks)
-        half = len(schedules)
-        return self._summarize(tuple(x[:half] for x in out)), self._summarize(tuple(x[half:] for x in out))
+        out_a, out_b = run_paired(rollout, states, genomes_a, genomes_b, masks)
+        return self._summarize(out_a), self._summarize(out_b)
 
 
 def judge_pass(ev: dict, no_place: dict, ko: dict) -> bool:
@@ -255,22 +235,17 @@ def setup(args: RunOptions, chem, task: BuildingTask):
     keys = eval_keys(args.seed, args.eval_seeds)
     eval_schedules = [(EVAL_SEED_BASE + i, i % 4, keys[i]) for i in range(args.eval_seeds)]
     baselines = _baselines(args, evaluator, agents, eval_schedules)
-    mutate = growing_mutator(brain_cfg)
-    genomes = initial_population(
-        brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac=args.mix_fresh_frac
-    )
-    return SimpleNamespace(
-        args=args,
-        brain_cfg=brain_cfg,
-        brain=brain,
+    return stage_context(
+        args,
+        brain,
+        brain_cfg,
+        init_genome,
+        args.mix_fresh_frac,
         evaluator=evaluator,
         groups=groups,
         agents=agents,
         eval_schedules=eval_schedules,
         baselines=baselines,
-        mutate=mutate,
-        genomes=genomes,
-        h_max=brain_cfg.hidden_max,
     )
 
 
