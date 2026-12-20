@@ -1,6 +1,35 @@
 /* Arrange the viewport, playback controls and sandbox panels around the active tool. */
-body { background: var(--bench); accent-color: var(--accent); }
-header { min-height: 56px; }
+body { background: var(--surface); accent-color: var(--accent); }
+header { min-height: var(--header-height); padding: var(--space-1) var(--space-3); }
+body.dock-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+body.dock-layout main {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  align-items: stretch;
+}
+body.dock-layout main > .views {
+  flex: 1 1 0;
+  height: 100%;
+  width: 100%;
+  gap: 0;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+body.dock-layout main > .views > .views {
+  height: 100%;
+  gap: 0;
+}
+body.dock-layout :is(.card, .sb-card, canvas.view, button, select, input) {
+  border-radius: 0;
+}
 header h1, .view-title, .history, .dock-nav {
   display: flex;
   align-items: center;
@@ -56,17 +85,72 @@ table.agents :is(td, th) { padding-inline: var(--space-1); font-size: var(--text
 body.dock-layout #panel3d {
   display: flex;
   flex-direction: column;
-  padding: var(--space-3);
-  height: max(520px, calc(100dvh - 88px));
+  padding: 0;
+  border: none;
+  height: 100%;
 }
-body.dock-layout #view3d { flex: 1 1 0; height: 0; min-height: 240px; }
+body.dock-layout #panel3d > :not(#view3d) { padding-inline: var(--space-3); }
+body.dock-layout .view-title {
+  margin: 0;
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+body.dock-layout #controls3d {
+  margin: 0;
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+body.dock-layout #view3d { flex: 1 1 0; height: 0; min-height: 200px; border: none; border-radius: 0; }
+body.dock-layout .playbar {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line);
+}
+body.dock-layout #compile-banner,
+body.dock-layout #perf-panel {
+  margin: 0;
+  padding-block: var(--space-1);
+  border-top: 1px solid var(--line);
+}
+#dock-resizer {
+  order: 2;
+  position: relative;
+  flex: 0 0 1px;
+  background: var(--line);
+  touch-action: none;
+}
+#dock-resizer::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+  cursor: col-resize;
+  z-index: 10;
+}
+#dock-resizer:hover,
+#dock-resizer:focus-visible,
+body.resizing-dock #dock-resizer {
+  background: var(--accent);
+  outline: none;
+}
+#dock-resizer:hover::before,
+#dock-resizer:focus-visible::before,
+body.resizing-dock #dock-resizer::before {
+  background: var(--selection);
+  opacity: 0.45;
+}
+body.resizing-dock { cursor: col-resize; user-select: none; }
 #dock {
+  order: 3;
+  position: static;
+  flex: 0 0 var(--dock-width, 360px);
+  width: var(--dock-width, 360px);
+  height: 100%;
+  max-height: none;
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
+  border: none;
+  border-radius: 0;
   padding: 0;
   gap: 0;
-  height: max(520px, calc(100dvh - 88px));
   overflow: hidden;
 }
 .dock-nav { gap: 0; border-bottom: 1px solid var(--line); }
@@ -136,10 +220,13 @@ kbd { font-size: var(--text-xs); opacity: .75; }
   .playbar label:has(#seed) { margin-left: 0; }
 }
 @media (max-width: 900px) {
-  body.dock-layout main > .views > .views { flex: none; }
+  body.dock-layout { height: auto; overflow: visible; }
+  body.dock-layout main > .views { flex-wrap: wrap; height: auto; }
+  body.dock-layout main > .views > .views { flex: none; height: auto; }
   body.dock-layout #panel3d { height: auto; }
   body.dock-layout #view3d { flex: none; height: clamp(240px, 42dvh, 440px); }
-  #dock { flex: none; height: 65dvh; }
+  #dock-resizer { display: none; }
+  #dock { flex: none; width: 100%; height: 65dvh; border-top: 1px solid var(--line); }
   header { gap: var(--space-2); }
   #status { gap: var(--space-2); order: 3; width: 100%; padding: 0; border: none; font-size: var(--text-xs); }
   header .controls { margin-left: auto; }
@@ -175,21 +262,21 @@ kbd { font-size: var(--text-xs); opacity: .75; }
 #training-error, #cancel-training { color: var(--status-critical); }
 #training .muted { font-size: var(--text-xs); }
 
-#monitor { font-size: var(--text-sm); }
+:is(#monitor, #world-metrics) { font-size: var(--text-sm); }
 /* A wide dock (narrow screens) gets more columns, so a chart keeps about the size that its text is drawn for. */
 #monitor-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); }
-#monitor figure { margin: var(--space-2) 0 0; min-width: 0; }
-#monitor figcaption { display: flex; justify-content: space-between; gap: var(--space-2); }
-#monitor figcaption span { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
-#monitor svg { display: block; width: 100%; height: auto; touch-action: none; }
-#monitor svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-#monitor .grid { stroke: var(--line); }
-#monitor .cursor { stroke: var(--line-strong); }
-#monitor .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-#monitor ul { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); margin: 0; padding: 0; list-style: none; }
-#monitor li { font-size: var(--text-xs); }
-#monitor li b { font-variant-numeric: tabular-nums; }
-#monitor .swatch {
+:is(#monitor, #world-metrics) figure { margin: var(--space-2) 0 0; min-width: 0; }
+:is(#monitor, #world-metrics) figcaption { display: flex; justify-content: space-between; gap: var(--space-2); }
+:is(#monitor, #world-metrics) figcaption span { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
+:is(#monitor, #world-metrics) svg { display: block; width: 100%; height: auto; touch-action: none; }
+:is(#monitor, #world-metrics) svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+:is(#monitor, #world-metrics) .grid { stroke: var(--line); }
+:is(#monitor, #world-metrics) .cursor { stroke: var(--line-strong); }
+:is(#monitor, #world-metrics) .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+:is(#monitor, #world-metrics) ul { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); margin: 0; padding: 0; list-style: none; }
+:is(#monitor, #world-metrics) li { font-size: var(--text-xs); }
+:is(#monitor, #world-metrics) li b { font-variant-numeric: tabular-nums; }
+:is(#monitor, #world-metrics) .swatch {
   display: inline-block;
   width: 10px;
   height: 3px;

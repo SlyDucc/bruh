@@ -8,6 +8,7 @@ import { initTraining } from "./training.js";
 import { createDock } from "./dock.js";
 import { initSandbox } from "./sandbox/ui.js";
 import { createPlaybarController } from "./playbar.js";
+import { createEnergyChart } from "./metrics_chart.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -21,6 +22,7 @@ const els = {
 };
 
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null, playbar = null;
+let energyChart = null;
 let refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
 let selected = null; // {x, y, z} or null
 let dock = null; // The tabbed panel next to the 3D view.
@@ -183,6 +185,7 @@ function renderPanels() {
   renderWorld();
   renderAgentsTable();
   renderOverlayScale();
+  if (energyChart && snap) void energyChart.update(snap.step);
 }
 
 // Control posts, optimistic toggling, and status rendering live in playbar.js.
@@ -323,7 +326,41 @@ async function pollState() {
   setTimeout(pollState, 60);
 }
 
+function syncWorldControls(nextInfo) {
+  const prevOverlay = els.overlay.value;
+  els.cutY.max = String(nextInfo.shape[1] - 1); els.cutY.value = els.cutY.max;
+  els.cutYReadout.textContent = `y = ${els.cutY.value} / ${els.cutY.max}`;
+  $("dimensions").textContent = nextInfo.shape.join(" × ");
+  document.querySelector(".view-title").hidden = !view3d.supported;
+  if (view3d.supported) view3d.setInfo(nextInfo);
+  els.depth.max = String(nextInfo.shape[2] - 1);
+  els.depth.value = String(Math.floor(nextInfo.shape[2] / 2));
+  els.depthReadout.textContent = `z = ${els.depth.value} / ${els.depth.max}`;
+  els.overlay.replaceChildren(new Option("none", "none"));
+  for (const name of overlayNames()) els.overlay.appendChild(new Option(name, name));
+  els.overlay.value = [...els.overlay.options].some((o) => o.value === prevOverlay) ? prevOverlay : "none";
+  els.seed.value = nextInfo.seed;
+  els.seed.disabled = Boolean(nextInfo.replay);
+}
+
+async function reloadWorldInPlace() {
+  const nextInfo = await (await fetch("/api/info", { cache: "no-store" })).json();
+  if (Boolean(sandbox) !== Boolean(nextInfo.sandbox && view3d.supported)) {
+    location.reload();
+    return null;
+  }
+  info = nextInfo;
+  snap = null; version = -1; selected = null;
+  appliedStateSeq = ++stateSeq;
+  if (energyChart) energyChart.reset();
+  syncWorldControls(info);
+  renderPanels();
+  await Promise.all([refreshStateNow(), playbar ? playbar.pollStatus() : null]);
+  return info;
+}
+
 async function init() {
+  energyChart = createEnergyChart($("energy-chart"));
   playbar = createPlaybarController(
     { pause: els.pause, step: els.step, reset: els.reset, speed: els.speed, spt: els.spt, seed: els.seed,
       status: els.status, message: els.message, compileBanner: els.compileBanner, perfPanel: els.perfPanel,
@@ -331,7 +368,7 @@ async function init() {
     { flushEdits: () => (sandbox && sandbox.flushEdits ? sandbox.flushEdits() : null),
       dropPendingEdits: () => (sandbox && sandbox.dropPendingEdits ? sandbox.dropPendingEdits() : null),
       refreshStateNow: () => refreshStateNow(),
-      onBeforeReset: () => { selected = null; renderCell(); },
+      onBeforeReset: () => { selected = null; if (energyChart) energyChart.reset(); renderCell(); },
       onStatusApplied: (st) => { status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
   wireTheme();
   wireControls();
@@ -344,14 +381,10 @@ async function init() {
     els.status.textContent = "disconnected";
     return;
   }
-  els.cutY.max = String(info.shape[1] - 1); els.cutY.value = els.cutY.max;
-  els.cutYReadout.textContent = `y = ${els.cutY.value} / ${els.cutY.max}`;
-  $("dimensions").textContent = info.shape.join(" × ");
-  document.querySelector(".view-title").hidden = !view3d.supported;
-  if (view3d.supported) view3d.setInfo(info);
   const editing = info.sandbox && view3d.supported;
   dock = createDock([...(editing ? ["Edit"] : []), "View", ...(editing ? ["Physics"] : []), "Metrics",
-    ...(info.training ? ["Training"] : []), ...(editing ? ["Help"] : [])]);
+    ...(info.training ? ["Training"] : []), ...(editing ? ["Help"] : [])],
+    () => { if (view3d && view3d.supported) view3d.resize(); });
   if (editing) {
     els.controls3d.hidden = true;
     document.querySelector(".gesture").textContent = "Right-drag to orbit · Scroll to zoom";
@@ -361,12 +394,8 @@ async function init() {
       requestDraw: draw, refreshStateNow, togglePause: () => playbar.togglePause(), perf: playbar.perf,
       playbarEl: els.playbarEl, dock });
   }
-  els.depth.max = String(info.shape[2] - 1);
-  setZ(Math.floor(info.shape[2] / 2));
-  els.overlay.appendChild(new Option("none", "none"));
-  for (const name of overlayNames()) els.overlay.appendChild(new Option(name, name));
-  els.seed.value = info.seed;
-  if (info.training) initTraining(info);
+  syncWorldControls(info);
+  if (info.training) initTraining(info, { onWorldChange: reloadWorldInPlace });
   pollState();
 }
 

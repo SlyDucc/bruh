@@ -25,7 +25,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-tps", type=float, default=30.0)
     p.add_argument("--start-paused", action="store_true", help="show the first state and wait for Resume")
     p.add_argument("--genome", type=pathlib.Path, default=None, help="replay one saved genome in every agent")
-    p.add_argument("--training", action="store_true", help="manage local evolution runs and replay checkpoints")
+    p.add_argument(
+        "--training",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="manage local evolution runs and replay checkpoints (default: on for localhost)",
+    )
     p.add_argument("--gpu", action="store_true", help="allow JAX to use a GPU (opt-in)")
     p.add_argument("--cpu", action="store_true", help="force JAX onto the CPU")
     p.add_argument("--physics-ticks", type=int, default=4, help="physics ticks per sandbox step (1..16, if supported)")
@@ -48,8 +53,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.preset = "empty"
     if args.grid is not None:
         args.size = list(args.grid)
-    if args.training:
-        if args.host not in ("localhost", "127.0.0.1"):
+    local = args.host in ("localhost", "127.0.0.1")
+    if args.training is None:
+        args.training = local
+    elif args.training:
+        if not local:
             p.error("--training requires a local matter viewer")
         args.start_paused = True
     if args.gpu and args.cpu:

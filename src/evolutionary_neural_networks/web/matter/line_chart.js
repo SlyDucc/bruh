@@ -20,8 +20,14 @@ function valueAt(values, index) {
 }
 
 function extent(series) {
-  const all = series.flatMap(s => s.values.filter(v => v != null));
-  let low = Math.min(...all), high = Math.max(...all);
+  let low = Infinity, high = -Infinity;
+  for (const s of series) {
+    for (const v of s.values) {
+      if (v == null) continue;
+      if (v < low) low = v;
+      if (v > high) high = v;
+    }
+  }
   if (low > 0 && low < high / 2) low = 0;
   if (low === high) [low, high] = [low - 1, high + 1];
   return [low, high];
@@ -42,12 +48,13 @@ function legend(series) {
 }
 
 // `series` is [{ name, values }], each `values` aligned with `gens`, with null where a row has no value.
-export function lineChart(title, gens, series) {
+// `axis` names the x-axis unit for aria labels, tick labels, and the hover readout.
+export function lineChart(title, gens, series, axis = { unit: "generation", short: "gen" }) {
   const figure = document.createElement("figure"), caption = document.createElement("figcaption");
   const heading = document.createElement("strong"), where = document.createElement("span");
   heading.textContent = title;
   caption.append(heading, where);
-  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${title} by generation` });
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${title} by ${axis.unit}` });
   const [low, high] = extent(series), first = gens[0], span = Math.max(1, gens.at(-1) - first);
   const x = gen => LEFT + (gen - first) / span * (W - LEFT - RIGHT);
   const y = value => TOP + (high - value) / (high - low) * (H - TOP - BOTTOM);
@@ -55,7 +62,7 @@ export function lineChart(title, gens, series) {
     el("line", { x1: LEFT, x2: W - RIGHT, y1: y(tick), y2: y(tick), class: "grid" }, svg);
     el("text", { x: LEFT - 6, y: y(tick) + 4, "text-anchor": "end" }, svg, short(tick));
   }
-  el("text", { x: LEFT, y: H - 4 }, svg, "gen " + first);
+  el("text", { x: LEFT, y: H - 4 }, svg, `${axis.short} ${first}`);
   if (gens.length > 1) el("text", { x: W - RIGHT, y: H - 4, "text-anchor": "end" }, svg, gens.at(-1));
   const cursor = el("line", { y1: TOP, y2: H - BOTTOM, class: "cursor" }, svg);
   series.forEach((s, i) => {
@@ -66,7 +73,7 @@ export function lineChart(title, gens, series) {
   });
   const [list, cells] = legend(series);
   const read = (index, hovering) => {
-    where.textContent = (hovering ? "generation " : "latest, generation ") + gens[index];
+    where.textContent = (hovering ? `${axis.unit} ` : `latest, ${axis.unit} `) + gens[index];
     cursor.setAttribute("x1", x(gens[index]));
     cursor.setAttribute("x2", x(gens[index]));
     cursor.style.visibility = hovering ? "visible" : "hidden";

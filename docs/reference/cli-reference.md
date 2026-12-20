@@ -25,9 +25,9 @@ Command: `python -m evolutionary_neural_networks.viewer.matter --help`.
 ```text
 usage: matter.py [-h] [--host HOST] [--port PORT] [--size X Y Z] [--agents AGENTS] [--seed SEED]
                  [--steps-per-tick STEPS_PER_TICK] [--max-tps MAX_TPS] [--start-paused]
-                 [--genome GENOME] [--training] [--gpu] [--cpu] [--physics-ticks PHYSICS_TICKS]
-                 [--no-warmup] [--fluid-flow | --no-fluid-flow] [--sandbox] [--grid X Y Z]
-                 [--preset PRESET] [--scene SCENE]
+                 [--genome GENOME] [--training | --no-training] [--gpu] [--cpu]
+                 [--physics-ticks PHYSICS_TICKS] [--no-warmup] [--fluid-flow | --no-fluid-flow]
+                 [--sandbox] [--grid X Y Z] [--preset PRESET] [--scene SCENE]
 
 Serve a material world in the viewer: python -m evolutionary_neural_networks.viewer.matter --port
 8080. `main` picks the device via `viewer.device` (CPU by default, a free GPU for `--sandbox`,
@@ -44,7 +44,9 @@ options:
   --max-tps MAX_TPS
   --start-paused        show the first state and wait for Resume
   --genome GENOME       replay one saved genome in every agent
-  --training            manage local evolution runs and replay checkpoints
+  --training, --no-training
+                        manage local evolution runs and replay checkpoints (default: on for
+                        localhost)
   --gpu                 allow JAX to use a GPU (opt-in)
   --cpu                 force JAX onto the CPU
   --physics-ticks PHYSICS_TICKS
