@@ -1,8 +1,9 @@
 """Runs a material world for the viewer (ADR 0012, build step 3b).
 
-`MatterSimulation` matches the `viewer/sim.py` duck interface, so
-`ViewerServer` can serve either. Construction compiles no JAX and
-starts no thread.
+`MatterSimulation` has the methods that `ViewerServer` calls (`info`,
+`status`, `state`, `history`, `control`), the same as `SandboxSimulation`
+in `viewer/sandbox/sim.py`, so the server can serve either. Construction
+compiles no JAX and starts no thread.
 """
 
 from __future__ import annotations

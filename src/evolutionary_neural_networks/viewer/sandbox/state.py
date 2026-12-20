@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 
@@ -12,55 +13,26 @@ import numpy as np
 from evolutionary_neural_networks.matter import render
 from evolutionary_neural_networks.viewer.limits import MAX_STEPS_PER_TICK, check_int
 
-_FALLBACK_PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fields")
-_FALLBACK_PRESETS = (
-    "empty",
-    "ecosystem",
-    "building",
-    "step_up",
-    "water_cycle",
-    "fire_cycle",
-    "plant_cycle",
-    "support_collapse",
-    "powder_flow",
-)
-_FALLBACK_AGENT_KINDS = (
-    "random",
-    "reactive",
-    "wait_near_water",
-    "chain",
-    "fixed",
-    "adaptive",
-    "dam_builder",
-    "step_builder",
-)
+logger = logging.getLogger(__name__)
 
 
+# The name lists load on first use: `presets` pulls in the brain and scenario packages.
 def _pass_names() -> list[str]:
-    try:
-        from evolutionary_neural_networks.matter.sandbox import PASS_NAMES
+    from evolutionary_neural_networks.matter.sandbox import PASS_NAMES
 
-        return list(PASS_NAMES)
-    except (ImportError, AttributeError):
-        return list(_FALLBACK_PASS_NAMES)
+    return list(PASS_NAMES)
 
 
 def _preset_names() -> list[str]:
-    try:
-        from evolutionary_neural_networks.viewer.sandbox.presets import PRESET_NAMES
+    from evolutionary_neural_networks.viewer.sandbox.presets import PRESET_NAMES
 
-        return list(PRESET_NAMES)
-    except (ImportError, AttributeError):
-        return list(_FALLBACK_PRESETS)
+    return list(PRESET_NAMES)
 
 
 def _registry_agent_kinds() -> list[str]:
-    try:
-        from evolutionary_neural_networks.viewer.sandbox.presets import AGENT_KINDS
+    from evolutionary_neural_networks.viewer.sandbox.presets import AGENT_KINDS
 
-        return list(AGENT_KINDS)
-    except (ImportError, AttributeError):
-        return list(_FALLBACK_AGENT_KINDS)
+    return list(AGENT_KINDS)
 
 
 def _jsonable(value):
@@ -132,6 +104,7 @@ class SandboxView:
             out = fn(cells, jax.random.PRNGKey(self._state._seed), jnp.asarray(0, jnp.int32), jnp.asarray(1, jnp.int32))
             jax.block_until_ready(out)
         except Exception:
+            logger.warning("sandbox physics warmup failed; compile state reset to idle", exc_info=True)
             with self._state._lock:
                 self._state._compile_state = "idle"
                 self._state._compile_label = ""
