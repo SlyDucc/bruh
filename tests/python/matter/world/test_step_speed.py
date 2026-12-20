@@ -68,6 +68,7 @@ def _zero_metrics(count: int) -> dict:
         "health_mean": jnp.zeros((), jnp.float32),
         "reward_delta": jnp.zeros((count,), jnp.float32),
         "food_eaten": jnp.zeros((count,), jnp.float32),
+        "food_energy_gain": jnp.zeros((count,), jnp.float32),
         "alive": jnp.zeros((count,), jnp.bool_),
     }
 

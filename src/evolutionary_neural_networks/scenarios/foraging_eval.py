@@ -279,7 +279,7 @@ def train_step(ctx, gen: int, genomes):
     """Run one Stage 1 generation; return `(fitness, history row metrics)`.
 
     In the `memory` selection mode (ADR 0026) placement is random and the fitness is the
-    rank score of each genome across the train seeds. The row keeps the raw food and fitness.
+    rank score of each genome across the train seeds. The row keeps the food energy gain and unranked fitness.
     """
     args = ctx.args
     memory_mode = args.selection == "memory"

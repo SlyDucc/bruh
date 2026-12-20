@@ -119,6 +119,7 @@ class RunOptions:
     init_genome: Path | None = None
     init_population: Path | None = None
     resume_population: Path | None = None
+    food_metric: str | None = None
     mix_fresh_frac: float = 0.0
     mode: str = "listener"
     trials: int = 1

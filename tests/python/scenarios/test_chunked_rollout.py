@@ -54,7 +54,7 @@ def _reference(chem, brain, cfg, steps, states, genomes):
     run = jax.jit(jax.vmap(lambda s, g: run_steps(s, g, chem, brain, cfg, steps, rate_start_tick=0)))
     _final, stacked = run(states, genomes)
     return (
-        np.asarray(stacked["food_eaten"].sum(axis=1), dtype=np.float32),
+        np.asarray(stacked["food_energy_gain"].sum(axis=1), dtype=np.float32),
         np.asarray(stacked["alive"].sum(axis=1), dtype=np.float32),
     )
 
@@ -200,3 +200,26 @@ def test_compaction_rejects_non_positive_bucket_sizes(chem):
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
     with pytest.raises(ValueError, match="compact_sizes"):
         ChunkedRollout(chem, cfg, 16, chunk_steps=8, compact_sizes=(0, 4))
+
+
+def test_rollout_credits_only_retained_fruit_energy(chem, canonical_logit_brain):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
+    state = init_world(
+        cfg,
+        chem,
+        canonical_logit_brain,
+        jax.random.PRNGKey(0),
+        spawn_pos=np.array([[1, 2, 2], [1, 2, 4]], dtype=np.int32),
+    )
+    material = state.cells.material.at[2, 2, 2:5:2].set(chem.names.index("fruit"))
+    material = material.at[1, 1, 2:5:2].set(chem.names.index("rock"))
+    state = state.replace(
+        cells=state.cells.replace(material=material),
+        bodies=state.bodies.replace(energy=jnp.array([150.0, 140.0], jnp.float32)),
+    )
+    states = jax.tree.map(lambda x: x[None], state)
+    eat = jnp.zeros((1, AGENTS, 13), jnp.float32).at[:, :, 8].set(1.0)
+    rollout = ChunkedRollout(chem, cfg, steps=1)
+    food, alive = rollout.food_alive(canonical_logit_brain, states, eat)
+    np.testing.assert_array_equal(food, [[0.0, 10.0]])
+    np.testing.assert_array_equal(alive, [[1, 1]])

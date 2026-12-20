@@ -102,7 +102,7 @@ def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> Non
     def ref_rollout(state0):
         def body(state, _):
             nxt, metrics = step_world(state, tiled, chem, brain, cfg, rate_tick=state.tick)
-            return nxt, metrics["food_eaten"]
+            return nxt, metrics["food_energy_gain"]
 
         _, foods = jax.lax.scan(body, state0, None, length=12)
         return foods.sum(axis=0)
