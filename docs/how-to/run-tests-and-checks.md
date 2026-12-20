@@ -45,6 +45,12 @@ An xdist run without `filelock` fails at setup; install the dev extras to fix it
 The controller also prunes the oldest entries before the workers start.
 Workers never prune while they write entries.
 
+JAX writes a new entry only if compilation takes at least 0.25 s.
+On each write, JAX scans the full cache folder while it holds the lock.
+Thus each entry makes all later writes on all workers slower.
+JAX can still read older entries for faster compiles.
+If an old cache slows your tests, stop all test runs and clear the cache once.
+
 ## Run one heavy job at a time
 
 Parallel test runs can crash the machine.
