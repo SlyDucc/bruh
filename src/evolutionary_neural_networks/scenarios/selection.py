@@ -76,6 +76,13 @@ class GenerationSelection:
         """Return the genome with the highest fitness of the generation, no history fields, and no identity."""
         return int(np.argmax(values)), {}, None
 
+    def snapshot(self) -> dict:
+        return {}
+
+    def restore(self, state: dict, pop: int) -> None:
+        if state:
+            raise ValueError("Unexpected selection memory for generation selection")
+
     def advance(self, elite_idx) -> None:
         """Keep nothing: the next generation scores every genome anew."""
 
@@ -155,6 +162,21 @@ class MemorySelection:
         mean = float(self._means[index]) if self._means is not None else float(values[index])
         row = {"candidate_score_mean": mean, "candidate_score_count": int(self._count[index])}
         return index, row, int(self._ids[index])
+
+    def snapshot(self) -> dict:
+        """Keep score history at host precision across a population restart."""
+        return {"total": self._total.tolist(), "count": self._count.tolist()}
+
+    def restore(self, state: dict, pop: int) -> None:
+        """Assign fresh cache identities because validation caches are local to one run."""
+        total = np.asarray(state.get("total"), dtype=np.float64)
+        count = np.asarray(state.get("count"))
+        if total.shape != (pop,) or count.shape != (pop,) or count.dtype.kind not in "iu":
+            raise ValueError("Invalid population selection memory")
+        if not np.all((total >= 0) & (total <= count)):
+            raise ValueError("Invalid population selection scores")
+        self._total, self._count = total, count
+        self._ids = self._new_ids(pop)
 
     def _new_ids(self, count: int) -> np.ndarray:
         """Return `count` genome identities that no genome of this run has had."""

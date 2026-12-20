@@ -259,6 +259,9 @@ class _Recorder:
     def save_checkpoint(self, genome, config, metadata):
         pass
 
+    def save_final(self, *args):
+        pass
+
     def write_summary(self, summary, config):
         pass
 

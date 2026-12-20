@@ -9,7 +9,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
@@ -30,6 +29,7 @@ from evolutionary_neural_networks.scenarios.environments import (
 )
 from evolutionary_neural_networks.scenarios.foraging_summary import build_summary, judge_pass
 from evolutionary_neural_networks.scenarios.placement import population_order, restore_order, slot_order
+from evolutionary_neural_networks.scenarios.population import stage_start
 from evolutionary_neural_networks.scenarios.selection import foraging_rank_inputs, rank_scores
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
@@ -222,7 +222,7 @@ def setup(args: RunOptions, chem):
         salience_far_rays=bool(getattr(args, "salience_far_rays", True)),
         init_conns=int(getattr(args, "init_conns", 16)),
     )
-    init_genome, brain_cfg = load_init_genome(getattr(args, "init_genome", None), default_brain_cfg)
+    init_genome, brain_cfg = stage_start(args, default_brain_cfg)
     brain = GrowingBrain(brain_cfg)
     world_cfg = world_config(args)
     worlds = EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)

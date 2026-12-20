@@ -65,6 +65,14 @@ def load_genome(path: Path, *, defaults: BrainConfig | None = None) -> tuple[dic
     Raises `FileNotFoundError` for a missing file and `ValueError`
     for a corrupt or incomplete one.
     """
+    genome, config, metadata = load_archive(path, defaults=defaults)
+    if metadata.get("kind") == "population":
+        raise ValueError("Use --init-population or --resume-population for a population archive")
+    return genome, config, metadata
+
+
+def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[dict, BrainConfig, dict]:
+    """Read a genome or a batch of genomes without modifying the leading axis."""
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"genome file not found: {path}")

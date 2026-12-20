@@ -11,13 +11,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.genome_io import load_init_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import DamBuilder, RandomAgent, StepBuilder
 from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.scenarios.population import stage_start
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
     causal_ratio,
@@ -228,7 +228,7 @@ def _baselines(args, evaluator, agents, eval_schedules):
 
 def setup(args: RunOptions, chem, task: BuildingTask):
     """Prepare training and held-out worlds for a solo building task."""
-    init_genome, brain_cfg = load_init_genome(args.init_genome, matter_brain_config())
+    init_genome, brain_cfg = stage_start(args, matter_brain_config())
     brain = GrowingBrain(brain_cfg)
     evaluator = BuildingEvaluator(task, chem, args)
     groups, agents = args.pop // args.agents_per_world, args.agents_per_world

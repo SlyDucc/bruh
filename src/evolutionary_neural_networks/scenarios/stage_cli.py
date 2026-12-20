@@ -1,6 +1,7 @@
 """Build stage command lines and translate validated arguments into run options."""
 
 import argparse
+import sys
 from pathlib import Path
 
 from evolutionary_neural_networks.scenarios.result_writer import FileResultWriter
@@ -13,7 +14,14 @@ def run_cli(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -
         values["grid"] = tuple(values["grid"])
     if values.get("eval_grid") is not None:
         values["eval_grid"] = tuple(values["eval_grid"])
-    return run_stage(spec, RunOptions(**values), FileResultWriter(args, argv))
+    options = RunOptions(**values)
+    saved = options.population
+    if saved is not None:
+        if saved.config.n_outputs != spec.n_out:
+            raise ValueError("Population output count does not match this stage")
+        if options.resume_population and saved.state.get("stage") != Path(sys.argv[0]).stem:
+            raise ValueError("Resume a population in its original stage")
+    return run_stage(spec, options, FileResultWriter(args, argv))
 
 
 def add_common_stage_args(
@@ -87,7 +95,12 @@ def _add_tail_args(
     if survival_weight is not None and survival_position == "after_seed":
         parser.add_argument("--survival-weight", type=float, default=survival_weight)
     if init_genome:
-        parser.add_argument("--init-genome", type=Path, default=None)
+        start = parser.add_mutually_exclusive_group()
+        start.add_argument("--init-genome", type=Path, default=None)
+        start.add_argument("--init-population", type=Path, help="start generation zero from all saved genomes")
+        start.add_argument(
+            "--resume-population", type=Path, help="continue a population up to --gens total generations"
+        )
     parser.add_argument("--out-dir", type=Path, default=out_dir)
     parser.add_argument("--no-write", action="store_true")
     parser.add_argument("--smoke", action="store_true", help=smoke_help)

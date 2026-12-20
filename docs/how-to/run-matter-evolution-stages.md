@@ -87,12 +87,11 @@ The script uses the default JAX platform.
 | Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Comm | `experiments/evolve/comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--val-seeds`, `--init-genome` |
 
-Stage 2, Stage 3, Stage 4, Step-Up, and Comm accept `--init-genome FILE`.
-Pass the `best_genome.npz` file from the prior stage.
+All stages accept `--init-genome FILE`.
+Pass `best_genome.npz` or `last_genome.npz` from the prior stage.
 Slot 0 then starts from that genome.
 The script fills the rest of the population with mutated children.
-This is a warm start, not an exact resume of the previous run.
-[ADR 0017](../adr/0017-shared-stage-runner.md) reserves exact resume for a future change that restores the population and random state.
+To keep the full population, see [Continue evolution](#continue-evolution).
 
 ```bash
 JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage2.py --init-genome runs/stage1-run1/best_genome.npz --out-dir runs/stage2-run2
@@ -116,6 +115,9 @@ Run `--help` on the stage file for the full list.
 
 | Flag | Stage 1 default | Meaning |
 | :--- | :--- | :--- |
+| `--init-genome` | off | Build the population from one genome |
+| `--init-population` | off | Start a new task with all saved genomes |
+| `--resume-population` | off | Continue the saved population with its selection history |
 | `--pop` | `64` | Genomes in each generation |
 | `--agents-per-world` | `4` | Genomes that share one world per seed |
 | `--elites` | `8` | Unchanged genomes kept per generation |
@@ -138,7 +140,7 @@ Run `--help` on the stage file for the full list.
 | `--eval-mode` | `clone` | `clone` tiles the candidate across groups; `shared` evaluates the full population together in one world per seed |
 | `--eval-grid X Y Z` | same as `--grid` | Grid size for `--eval-mode shared` |
 | `--grid X Y Z` | `32 16 32` | Grid size |
-| `--gens` | `60` | Generations to run |
+| `--gens` | `60` | Total generations, including any completed before a resume |
 | `--seed` | `0` | Master seed |
 | `--survival-weight` | `0.05` | Weight of the survival term in fitness |
 | `--out-dir` | `runs/stage1` | Result folder |
@@ -169,16 +171,43 @@ These are Python interfaces, not extra command-line flags.
 Record both results before attributing a benefit to hormones.
 Keep the separate `learning_off` comparison required by [ADR 0013](../adr/0013-matter-evolution-curriculum.md).
 
+## Continue evolution
+
+Use a new output directory for each command. Choose one starting file.
+
+- Use `--init-genome` to start from one champion.
+- Use `--init-population` to train the full population on a new task with a compatible brain.
+  Keep the same population size. The new run uses the saved brain configuration and all the saved genomes.
+  It starts at generation zero with empty selection memory. The fresh genome fraction does not apply.
+- Use `--resume-population` to continue the same stage. Repeat the original training options and seed.
+  Replace the original starting file option with `--resume-population`. Increase `--gens` to the new total.
+  The runner restores the scores and selection memory. It uses the original mutation key for the next transition.
+  The new history, best score, and holdout result cover only the new part of the run.
+
+For example, continue a default Stage 1 run from 60 generations to 100 generations.
+The new history starts at generation 60 and ends at generation 99.
+
+```bash
+JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --gens 100 \
+  --resume-population runs/stage1-run2/population.npz --out-dir runs/stage1-continued
+```
+
 ## Read the result files
 
 Each stage writes one folder under `runs/`.
-The folder holds three files.
+A completed run contains five files.
 
 | File | Contents |
 | :--- | :--- |
 | `summary.json` | Final pass flags, eval scores, ratios, seed, and elapsed seconds |
 | `history.jsonl` | One JSON row per generation with food, fitness, and brain size stats |
 | `best_genome.npz` | The best genome of the run for `--init-genome` warm starts |
+| `last_genome.npz` | The candidate that the selection mode chose in the final generation |
+| `population.npz` | Every genome in the final generation, in slot order, with selection scores and memory |
+
+The runner updates `best_genome.npz` only when the score improves.
+It writes the other two archives at the end of the generation loop.
+An interrupted run can have a best genome without a final population.
 
 Read `summary.json` first.
 The Stage 1 summary carries `stage1_pass`, `controls_measured`, `eval_mode`, `eval_food_plastic`, and `eval_food_knockout`.

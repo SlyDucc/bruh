@@ -41,14 +41,16 @@ def _loop(writer, seed):
 def test_second_run_preserves_all_results(tmp_path):
     _run(tmp_path, 1)
     original = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
-    assert original.keys() == {"history.jsonl", "best_genome.npz", "summary.json"}
+    assert original.keys() == {"history.jsonl", "best_genome.npz", "last_genome.npz", "population.npz", "summary.json"}
     with pytest.raises(FileExistsError, match="--out-dir"):
         _run(tmp_path, 2)
     _run(tmp_path, 3, no_write=True)
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == original
 
 
-@pytest.mark.parametrize("name", ["history.jsonl", "best_genome.npz", "summary.json"])
+@pytest.mark.parametrize(
+    "name", ["history.jsonl", "best_genome.npz", "last_genome.npz", "population.npz", "summary.json"]
+)
 def test_partial_run_also_blocks_writes(tmp_path, name):
     (tmp_path / name).write_bytes(b"original")
     with pytest.raises(FileExistsError, match=name):
@@ -88,6 +90,9 @@ def test_in_memory_writer_observes_improvement_before_history():
         def save_checkpoint(self, genome, config, metadata):
             events.append(metadata)
 
+        def save_final(self, *args):
+            events.append("final")
+
         def append_row(self, row):
             events.append(row["gen"])
 
@@ -95,4 +100,4 @@ def test_in_memory_writer_observes_improvement_before_history():
             events.append(summary)
 
     _loop(MemoryWriter(), 8)
-    assert events == ["reserve", {"seed": 8}, 0]
+    assert events == ["reserve", {"seed": 8}, 0, "final"]

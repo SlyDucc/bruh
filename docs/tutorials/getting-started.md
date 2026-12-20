@@ -78,11 +78,13 @@ It uses a small population, a small grid, and two generations.
 
 Open the `runs/stage1/` directory.
 Git ignores the `runs/` folder.
-The runner writes three files there:
+The runner writes five files there.
 
 - `summary.json` holds the final run summary.
 - `history.jsonl` holds one JSON record per generation.
 - `best_genome.npz` holds the best evolved genome.
+- `last_genome.npz` holds the final generation’s champion.
+- `population.npz` holds the full final population and its selection scores.
 
 ### 5. Run the checks
 
