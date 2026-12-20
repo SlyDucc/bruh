@@ -4,20 +4,21 @@ import { lineChart } from "./line_chart.js";
 const STEP_AXIS = { unit: "step", short: "step" };
 const EMPTY_TEXT = "Run or step the world to record energy.";
 const POLL_MS = 400;
+const MAX_ROWS = 2000; // Match the server's default history deque length (viewer/matter_sim.py).
 
 export function createEnergyChart(container) {
-  let rows = [], lastStep = -1, drawn = -1, inFlight = false, lastPoll = 0, generation = 0;
+  let rows = [], lastStep = -1, drawn = "", inFlight = false, lastPoll = 0, generation = 0;
+  let timer = null, pending = false, lastSeenStep = null;
 
   function render() {
     if (!container) return;
-    const valid = rows.filter(row => row.energy_mean != null);
-    if (!valid.length) {
+    if (!rows.some(row => row.energy_mean != null)) {
       container.className = "muted";
       container.textContent = EMPTY_TEXT;
-      drawn = 0;
+      drawn = "empty";
       return;
     }
-    const stamp = rows.length + ":" + lastStep;
+    const stamp = `${rows.length}:${rows[0].step}:${lastStep}`;
     if (stamp === drawn) return;
     drawn = stamp;
     const steps = rows.map(row => row.step);
@@ -26,37 +27,69 @@ export function createEnergyChart(container) {
     container.replaceChildren(lineChart("Mean energy", steps, [{ name: "energy", values }], STEP_AXIS));
   }
 
+  function clearTimer() {
+    if (timer !== null) { clearTimeout(timer); timer = null; }
+  }
+
+  function schedule(delayMs) {
+    if (timer !== null) return;
+    const seq = generation;
+    timer = setTimeout(() => {
+      timer = null;
+      if (seq === generation) void update(lastSeenStep);
+    }, Math.max(0, delayMs));
+  }
+
   function reset() {
     generation += 1;
+    clearTimer();
+    inFlight = false;
+    pending = false;
+    lastSeenStep = null;
     rows = [];
     lastStep = -1;
-    drawn = -1;
+    drawn = "";
     lastPoll = 0;
+    render();
+  }
+
+  function applyIncoming(incoming, since) {
+    const merged = since < 0 ? incoming : rows.concat(incoming);
+    rows = merged.length > MAX_ROWS ? merged.slice(-MAX_ROWS) : merged;
+    lastStep = rows.at(-1).step;
     render();
   }
 
   async function update(step, force = false) {
     if (!container) return;
-    if (typeof step === "number" && lastStep >= 0 && step < lastStep) reset();
-    const now = Date.now();
-    if (!force && (inFlight || now - lastPoll < POLL_MS)) return;
+    if (typeof step === "number") {
+      if (lastStep >= 0 && step < lastStep) reset();
+      lastSeenStep = step;
+    }
+    const elapsed = Date.now() - lastPoll;
+    if (!force && inFlight) { pending = true; return; }
+    if (!force && elapsed < POLL_MS) { schedule(POLL_MS - elapsed); return; }
+    clearTimer();
+    pending = false;
     inFlight = true;
-    lastPoll = now;
-    const seq = generation;
-    const since = lastStep;
+    lastPoll = Date.now();
+    const seq = generation, since = lastStep;
     try {
       const response = await fetch(`/api/history?since=${since}`, { cache: "no-store" });
       if (!response.ok || seq !== generation) return;
       const incoming = await response.json();
       if (seq !== generation || !Array.isArray(incoming) || !incoming.length) {
-        if (drawn === -1) render();
+        if (!drawn) render();
         return;
       }
-      rows = since < 0 ? incoming : rows.concat(incoming);
-      lastStep = rows.at(-1).step;
-      render();
+      applyIncoming(incoming, since);
     } catch { /* Transient disconnect; the status bar reports it. */ }
-    finally { inFlight = false; }
+    finally {
+      if (seq === generation) {
+        inFlight = false;
+        if (pending) { pending = false; schedule(POLL_MS - (Date.now() - lastPoll)); }
+      }
+    }
   }
 
   return { reset, update };

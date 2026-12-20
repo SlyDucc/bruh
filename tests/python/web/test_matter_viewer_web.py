@@ -386,3 +386,7 @@ def test_inplace_replay_switch_and_energy_chart() -> None:
     assert "/api/history?since=" in chart_js
     assert "energy_mean" in chart_js
     assert "lineChart(" in chart_js
+    assert "MAX_ROWS" in chart_js
+    assert "slice(-MAX_ROWS)" in chart_js
+    assert "schedule(" in chart_js
+    assert "Math.min(..." not in _read("matter/line_chart.js")

@@ -20,8 +20,14 @@ function valueAt(values, index) {
 }
 
 function extent(series) {
-  const all = series.flatMap(s => s.values.filter(v => v != null));
-  let low = Math.min(...all), high = Math.max(...all);
+  let low = Infinity, high = -Infinity;
+  for (const s of series) {
+    for (const v of s.values) {
+      if (v == null) continue;
+      if (v < low) low = v;
+      if (v > high) high = v;
+    }
+  }
   if (low > 0 && low < high / 2) low = 0;
   if (low === high) [low, high] = [low - 1, high + 1];
   return [low, high];
