@@ -9,6 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 CACHE_DIR = ROOT / ".cache" / "jax-tests"
 DEFAULT_CACHE_CAP_BYTES = 2 * 1024**3
+# JAX rescans the whole cache directory under one file lock on every write, so each cached entry slows every
+# later write on every worker. Eager ops compile in well under this time and recompiling them costs less than
+# caching them: an empty-cache run with a 0 s floor writes about 4,300 entries and takes about 2.5 times as long.
+MIN_CACHED_COMPILE_SECS = 0.25
 
 
 def worker_id() -> str:
@@ -90,7 +94,7 @@ def setup_jax_cache() -> None:
     jax.config.update("jax_compilation_cache_dir", str(CACHE_DIR))
     if filelock is not None:
         jax.config.update("jax_compilation_cache_max_size", cache_cap_bytes())
-    jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", MIN_CACHED_COMPILE_SECS)
     jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
 
 
