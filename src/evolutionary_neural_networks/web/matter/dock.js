@@ -1,6 +1,79 @@
-// Build the tabs of the dock next to the 3D view and show one of its pages at a time.
+// Build the tabs of the dock next to the 3D view, show one page at a time, and let the user resize the dock.
 // The pages are in matter_viewer.html. A mode names the pages that it uses, and the other pages stay hidden.
-export function createDock(names) {
+const DOCK_WIDTH_KEY = "matter-dock-width";
+const DEFAULT_WIDTH = 360;
+const MIN_DOCK_WIDTH = 240;
+const MIN_VIEW_WIDTH = 280;
+
+function maxDockWidth(root) {
+  const row = root.parentElement;
+  const total = row ? row.getBoundingClientRect().width : window.innerWidth;
+  return Math.max(MIN_DOCK_WIDTH, Math.round(total - MIN_VIEW_WIDTH));
+}
+
+function loadDockWidth() {
+  try {
+    const saved = Number(localStorage.getItem(DOCK_WIDTH_KEY));
+    return Number.isFinite(saved) && saved >= MIN_DOCK_WIDTH ? saved : DEFAULT_WIDTH;
+  } catch {
+    return DEFAULT_WIDTH;
+  }
+}
+
+function saveDockWidth(width) {
+  try {
+    localStorage.setItem(DOCK_WIDTH_KEY, String(width));
+  } catch { /* Storage may be blocked. */ }
+}
+
+function initDockResize(root, onResize) {
+  const handle = document.getElementById("dock-resizer");
+  if (!handle) return;
+  const apply = (width, persist = false) => {
+    const max = maxDockWidth(root);
+    const clamped = Math.min(max, Math.max(MIN_DOCK_WIDTH, Math.round(width)));
+    root.style.setProperty("--dock-width", clamped + "px");
+    handle.setAttribute("aria-valuemin", String(MIN_DOCK_WIDTH));
+    handle.setAttribute("aria-valuemax", String(max));
+    handle.setAttribute("aria-valuenow", String(clamped));
+    if (persist) saveDockWidth(clamped);
+    if (onResize) onResize();
+    return clamped;
+  };
+  let current = apply(loadDockWidth());
+  let pointer = null;
+  const stop = (ev) => {
+    if (pointer !== ev.pointerId) return;
+    pointer = null;
+    document.body.classList.remove("resizing-dock");
+    saveDockWidth(current);
+  };
+  handle.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    pointer = ev.pointerId;
+    document.body.classList.add("resizing-dock");
+    try { handle.setPointerCapture(ev.pointerId); } catch { /* Best effort. */ }
+  });
+  handle.addEventListener("pointermove", (ev) => {
+    if (pointer !== ev.pointerId) return;
+    const row = root.parentElement;
+    const right = row ? row.getBoundingClientRect().right : window.innerWidth;
+    current = apply(right - ev.clientX);
+  });
+  handle.addEventListener("pointerup", stop);
+  handle.addEventListener("pointercancel", stop);
+  handle.addEventListener("dblclick", () => { current = apply(DEFAULT_WIDTH, true); });
+  handle.addEventListener("keydown", (ev) => {
+    const step = ev.shiftKey ? 64 : 24;
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+    ev.preventDefault();
+    current = apply(current + (ev.key === "ArrowLeft" ? step : -step), true);
+  });
+  window.addEventListener("resize", () => { current = apply(current); });
+}
+
+export function createDock(names, onResize) {
   const root = document.getElementById("dock"), nav = root.querySelector(".dock-nav");
   const pages = new Map(names.map(name => [name, root.querySelector(`.dock-page[data-page="${name}"]`)]));
   const buttons = new Map();
@@ -21,6 +94,7 @@ export function createDock(names) {
     buttons.set(name, button);
     nav.append(button);
   }
+  initDockResize(root, onResize);
   open(location.hash.slice(1));
   return { open, page: name => pages.get(name) };
 }

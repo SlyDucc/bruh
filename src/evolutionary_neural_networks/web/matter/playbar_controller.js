@@ -169,12 +169,12 @@ function wirePlaybarButtons(state) {
   });
 }
 
-async function pollStatusOnce(state) {
+async function pollStatusOnce(state, schedule = true) {
   const sentSeq = state.controlSeq;
   try {
     onPollStatus(state, await (await fetch("/api/status")).json(), sentSeq);
   } catch (e) { if (state.els.status) state.els.status.textContent = "disconnected"; }
-  if (state.deps.autoPoll === false) return;
+  if (!schedule || state.deps.autoPoll === false) return;
   const st = state.control.getStatus();
   const delay = st.compile_state === "warming" || st.compile_state === "compiling" ? 200 : 500;
   setTimeout(() => { void pollStatusOnce(state); }, delay);
@@ -191,7 +191,7 @@ export function createPlaybarController(els, deps = {}) {
     togglePause: () => togglePause(state),
     onPollStatus: (st, sentSeq) => onPollStatus(state, st, sentSeq),
     onCompileHint: (st) => renderCompile(state, st || state.control.getStatus()),
-    pollStatus: () => pollStatusOnce(state),
+    pollStatus: () => pollStatusOnce(state, false),
     getStatus: () => state.control.getStatus(),
     getControlSeq: () => state.controlSeq,
     perf: state.perf,

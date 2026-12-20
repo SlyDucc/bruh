@@ -34,6 +34,7 @@ FRONTEND_FILES = [
     "matter/dock.js",
     "matter/training.js",
     "matter/monitor.js",
+    "matter/metrics_chart.js",
     "matter/line_chart.js",
     "matter/view3d/geom.js",
     "matter/view3d/view3d.js",
@@ -352,3 +353,36 @@ def test_dock_pages_hold_the_views_metrics_and_training_cards() -> None:
         assert card in page("Metrics"), card
     assert 'id="training"' in page("Training") and 'id="monitor"' in page("Training")
     assert 'id="panel3d"' not in dock and "<aside" not in html
+
+
+def test_dock_resizer_and_flat_layout() -> None:
+    html = _read("matter_viewer.html")
+    dock_js = _read("matter/dock.js")
+    main_js = _read("matter/main.js")
+    css = _read("matter/workspace.css")
+    assert 'id="dock-resizer"' in html
+    assert html.index('id="dock-resizer"') < html.index('id="dock"')
+    assert 'role="separator"' in html
+    assert "matter-dock-width" in dock_js
+    assert "--dock-width" in dock_js
+    assert "--dock-width" in css
+    assert "border-radius: 0" in css
+    assert "view3d.resize()" in main_js
+
+
+def test_inplace_replay_switch_and_energy_chart() -> None:
+    html = _read("matter_viewer.html")
+    dock = html[html.index('<div id="dock"') :]
+    metrics_page = dock[dock.index('data-page="Metrics"') : dock.index('data-page="Training"')]
+    assert 'id="energy-chart"' in metrics_page
+    assert 'id="world-metrics"' in metrics_page
+    training_js = _read("matter/training.js")
+    assert "onWorldChange" in training_js
+    assert "await switchWorld()" in training_js
+    main_js = _read("matter/main.js")
+    assert "reloadWorldInPlace" in main_js
+    assert "createEnergyChart" in main_js
+    chart_js = _read("matter/metrics_chart.js")
+    assert "/api/history?since=" in chart_js
+    assert "energy_mean" in chart_js
+    assert "lineChart(" in chart_js

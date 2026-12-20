@@ -52,7 +52,17 @@ function showRun(run, reset) {
   monitor(run).catch(error => { $("training-error").textContent = error.message; });
 }
 
-function bindTraining(refresh) {
+function renderReconstruction(info) {
+  const current = info.replay;
+  $("seed").disabled = Boolean(current);
+  $("reconstruction").textContent = current
+    ? `Viewing ${current.id} · checkpoint ${current.checkpoint} · generation ${current.generation}, ` +
+      `world ${current.index + 1}.`
+    : info.sandbox ? "Viewing the editor world." : "Viewing the demo world.";
+  $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
+}
+
+function bindTraining(refresh, switchWorld) {
   const tasks = {
     stage1: ["1 · Foraging", 60], stage2: ["2 · Adaptation", 150], stage3: ["3 · Digging", 200],
     stage4: ["4 · Dam building", 200], stage4_stepup: ["4 · Step up", 200], comm: ["Communication", 200],
@@ -103,31 +113,44 @@ function bindTraining(refresh) {
       await request("replay", {
         id: $("runs").value, generation: $("generation").valueAsNumber, index: Number($("world-index").value),
       });
-      location.reload();
+      await switchWorld();
+      await refresh();
     } catch (error) {
       $("training-error").textContent = error.message;
+    } finally {
       $("load-world").disabled = false;
       $("load-world").textContent = "Load training world";
     }
   };
 }
 
-export function initTraining(info) {
-  const current = info.replay, select = $("runs");
-  $("seed").disabled = Boolean(current);
-  $("reconstruction").textContent = current
-    ? `Viewing ${current.id} · checkpoint ${current.checkpoint} · generation ${current.generation}, ` +
-      `world ${current.index + 1}.`
-    : info.sandbox ? "Viewing the editor world." : "Viewing the demo world.";
-  $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
-  let runs = [], sequence = 0, limitVersion = 0, changingLimit = false;
+export function initTraining(info, hooks = {}) {
+  const select = $("runs");
+  let activeInfo = info;
+  let current = activeInfo.replay;
+  renderReconstruction(activeInfo);
+  async function switchWorld() {
+    if (!hooks.onWorldChange) return location.reload();
+    const nextInfo = await hooks.onWorldChange();
+    if (!nextInfo) return;
+    activeInfo = nextInfo;
+    current = activeInfo.replay;
+    renderReconstruction(activeInfo);
+  }
+  let runs = [], sequence = 0, limitVersion = 0, changingLimit = false, switching = false;
   select.onchange = () => showRun(runs[select.selectedIndex], true);
   async function refresh(preferred) {
     const seq = ++sequence, version = limitVersion;
     try {
       const data = await request("runs");
       if (seq !== sequence) return;
-      if (data.revision !== info.revision) return location.reload();
+      if (data.revision !== activeInfo.revision) {
+        if (!switching) {
+          switching = true;
+          try { await switchWorld(); } finally { switching = false; }
+        }
+        return;
+      }
       if (!changingLimit && version === limitVersion) {
         unlimited.checked = data.unlimited;
         unlimited.disabled = false;
@@ -165,7 +188,7 @@ export function initTraining(info) {
       unlimited.disabled = false;
     }
   };
-  bindTraining(refresh);
+  bindTraining(refresh, switchWorld);
   void refresh();
   setInterval(() => refresh(), 5000);
 }

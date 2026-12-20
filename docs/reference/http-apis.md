@@ -97,6 +97,7 @@ The plain matter mode has no cell or scene routes.
 | `--physics-ticks` | 4 (range 1 to 16) |
 | `--start-paused` | off |
 | `--genome` | none; replays one genome in every agent |
+| `--training` and `--no-training` | on for `localhost` / `127.0.0.1`, off for other hosts; explicit `--training` also starts paused |
 | `--gpu` and `--cpu` | both off; the pair errors when both set |
 | `--no-warmup` | off (sandbox mode only) |
 | `--sandbox` | off; starts the physics sandbox paused |
@@ -135,14 +136,18 @@ The response is the status object.
 
 ### Training controls
 
-Run `python -m evolutionary_neural_networks.viewer.matter --training` from the repository root.
-The viewer starts paused on localhost.
+Training mode is on by default when you run `python -m evolutionary_neural_networks.viewer.matter` on localhost.
+Pass `--no-training` to hide it, or pass `--training` to force it on and start paused.
 The 3D view stays on the page, and one dock next to it shows one page at a time.
+Drag the vertical divider between the 3D view and the dock to resize the dock.
+Double-click the divider to reset its width.
+
 **View** shows the side and top views. **Metrics** shows the selected cell, the world summary, the simulation
 speed, and the agents table. **Training** shows **Experiments** and **Training progress** in training mode.
 The sandbox adds the **Edit**, **Physics**, and **Help** pages.
 Add `--sandbox` to `--training` to get the edit pages and the **Training** page in one viewer.
 A replayed training world has no edit pages: the replay does not accept edits.
+
 In **Experiments**, expand **New training run** to choose a task, device, seed, and generation count.
 **Tiny test** uses the two-generation smoke settings of the selected script.
 The viewer starts one training process at a time.

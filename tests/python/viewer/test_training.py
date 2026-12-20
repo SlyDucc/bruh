@@ -17,6 +17,10 @@ from evolutionary_neural_networks.viewer.training import TrainingViewer
 
 
 def test_training_requires_local_viewer():
+    assert matter.parse_args([]).training is True
+    assert matter.parse_args([]).start_paused is False
+    assert matter.parse_args(["--no-training"]).training is False
+    assert matter.parse_args(["--host", "0.0.0.0"]).training is False
     assert matter.parse_args(["--training"]).start_paused
     assert matter.parse_args(["--training", "--sandbox"]).sandbox
     with pytest.raises(SystemExit):
