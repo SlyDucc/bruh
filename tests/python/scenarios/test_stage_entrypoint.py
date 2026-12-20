@@ -82,7 +82,7 @@ def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, ca
     assert "gen=0 seed=7" in out
     assert "summary seed=7" in out
     original = {p.name: p.read_bytes() for p in run_dir.iterdir()}
-    assert original.keys() == {"history.jsonl", "best_genome.npz", "summary.json"}
+    assert original.keys() == {"history.jsonl", "best_genome.npz", "last_genome.npz", "population.npz", "summary.json"}
     summary = json.loads((run_dir / "summary.json").read_text())
     assert summary["seed"] == 7 and summary["best_gen"] == 0
     assert summary["manifest"]["commit"] == "abc"
@@ -357,3 +357,15 @@ def test_stage1_holdout_defaults_follow_the_selection_mode():
         "elite_scores=1.5 elite_age=2 eval_plastic=3.000 eval_knockout=1.000 "
         "holdout_plastic=2.000 holdout_knockout=0.500"
     )
+
+
+@pytest.mark.parametrize("name", STAGE_SCRIPTS)
+def test_population_options_take_one_starting_file(name):
+    parse = _load_script(name).parse_args
+    for flag in ("--init-population", "--resume-population"):
+        args = parse([flag, "population.npz"])
+        assert getattr(args, flag[2:].replace("-", "_")) == Path("population.npz")
+        with pytest.raises(SystemExit):
+            parse([flag, "population.npz", "--init-genome", "last_genome.npz"])
+    with pytest.raises(SystemExit):
+        parse(["--resume-population", "one.npz", "--init-population", "two.npz"])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
@@ -15,7 +16,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.brains.mutate import growing_mutator
-from evolutionary_neural_networks.scenarios.evolve import evolve_with_elites
+from evolutionary_neural_networks.scenarios.population import Evolution, Population, load_population, population_state
 from evolutionary_neural_networks.scenarios.selection import (
     DEFAULT_LCB_WEIGHT,
     DEFAULT_SELECTION,
@@ -116,6 +117,8 @@ class RunOptions:
     grid: tuple[int, int, int] = (16, 10, 16)
     survival_weight: float = 0.0
     init_genome: Path | None = None
+    init_population: Path | None = None
+    resume_population: Path | None = None
     mix_fresh_frac: float = 0.0
     mode: str = "listener"
     trials: int = 1
@@ -126,6 +129,11 @@ class RunOptions:
     ledge_height: int = 2
     breach_width: int = 1
 
+    @cached_property
+    def population(self) -> Population | None:
+        path = self.init_population or self.resume_population
+        return None if path is None else load_population(path, self)
+
 
 class ResultWriter(Protocol):
     """Reserve once, persist improvements immediately, and summarize at completion."""
@@ -133,6 +141,7 @@ class ResultWriter(Protocol):
     def reserve(self) -> None: ...
     def append_row(self, row: dict) -> None: ...
     def save_checkpoint(self, genome: dict, config: BrainConfig, metadata: dict) -> None: ...
+    def save_final(self, champion, genomes, config, metadata, state) -> None: ...
     def write_summary(self, summary: dict, config: BrainConfig) -> None: ...
 
 
@@ -199,7 +208,11 @@ def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_s
 def stage_context(args, brain, brain_cfg, init_genome, mix_fresh_frac: float = 0.0, **fields) -> SimpleNamespace:
     """Return the context the stage hooks read: brain, mutator, starting population, and the stage's own `fields`."""
     mutate = growing_mutator(brain_cfg)
-    genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac)
+    population = getattr(args, "population", None)
+    if population is None:
+        genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac)
+    else:
+        genomes = population.genomes
     return SimpleNamespace(
         args=args,
         brain_cfg=brain_cfg,
@@ -209,16 +222,6 @@ def stage_context(args, brain, brain_cfg, init_genome, mix_fresh_frac: float = 0
         h_max=brain_cfg.hidden_max,
         **fields,
     )
-
-
-def _make_evolve_step(elites: int, mut_std: float, mutate_fn):
-    """Return the jitted one-generation evolve step every stage script uses: `(next genomes, elite indices)`."""
-
-    @jax.jit
-    def evolve_step(genomes_, fitness_, key_):
-        return evolve_with_elites(genomes_, fitness_, key_, elites, mut_std, mutate_fn=mutate_fn)
-
-    return evolve_step
 
 
 def dead_outputs(genome, n_out: int) -> int:
@@ -309,24 +312,18 @@ def run_stage_loop(
     h_max: int,
     n_out: int = N_ACTIONS,
 ) -> StageResult:
-    """Run the generation loop with best-checkpoint retention.
+    """Score and evolve each generation, retaining the best and final candidates.
 
-    Each generation calls `train_step(gen, genomes)` for fitness and row
-    metrics, appends one history row (with capacity metrics), prints
-    `format_row(row)`, and evolves the population (key
-    `seed + 555_000 + gen`). On eval generations `evaluate_best` scores
-    the generation's best genome; a strictly greater checkpoint key
-    replaces the saved best, exactly as the stage scripts always have.
-    `args.selection` picks what evolution sorts by and which genome is
-    the checkpoint candidate (ADR 0026, `scenarios/selection.py`). An
-    unchanged candidate keeps its last evaluation.
+    A resumed segment starts after the saved generation. Selection chooses
+    the candidate and unchanged candidates reuse their local validation score.
     """
-    evolve_step = _make_evolve_step(args.elites, args.mut_std, mutate_fn)
     selection = make_selection(args.selection, args.elites, lcb_weight=args.lcb_weight)
+    evolution = Evolution(args, mutate_fn, selection)
     writer.reserve()
     checkpoints = _Checkpoints(writer, brain_cfg, n_out)
     evaluate_candidate = _CandidateEvaluation(evaluate_best)
-    for gen in range(args.gens):
+    start, genomes = evolution.start(genomes)
+    for gen in range(start, args.gens):
         fitness, train_row = train_step(gen, genomes)
         row = {"gen": gen, "elapsed_s": round(time.perf_counter() - started, 1), **train_row}
         row.update(capacity_metrics(genomes, h_max, n_out=n_out))
@@ -350,10 +347,14 @@ def run_stage_loop(
         print(format_row(row), flush=True)
         writer.append_row(row)
         if gen < args.gens - 1:
-            genomes, elite_idx = evolve_step(
-                genomes, jnp.asarray(fitness, jnp.float32), jax.random.PRNGKey(args.seed + 555_000 + gen)
+            genomes = evolution.advance(gen, genomes, fitness)
+        else:
+            if row["dead_outputs"]:
+                raise RuntimeError("final checkpoint has masked output neurons")
+            meta = {**outcome.checkpoint_meta, "gen": gen}
+            writer.save_final(
+                best_single, genomes, brain_cfg, meta, population_state(gen, best_idx, fitness, selection)
             )
-            selection.advance(elite_idx)
     return checkpoints.result
 
 

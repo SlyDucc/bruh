@@ -108,7 +108,9 @@ def test_shared_mode_invalidates_candidate_cache_when_opponents_change():
 
     def run_mode(eval_mode: str):
         eval_gens.clear()
-        writer = SimpleNamespace(reserve=lambda: None, append_row=lambda r: None, save_checkpoint=lambda *a: None)
+        writer = SimpleNamespace(
+            reserve=lambda: None, append_row=lambda r: None, save_checkpoint=lambda *a: None, save_final=lambda *a: None
+        )
         run_stage_loop(
             args=RunOptions(
                 seed=0, gens=3, eval_every=1, elites=2, mut_std=0.0, selection="memory", eval_mode=eval_mode

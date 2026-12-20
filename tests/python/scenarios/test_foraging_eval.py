@@ -417,6 +417,9 @@ class _SavedCheckpoints:
     def save_checkpoint(self, genome, config, metadata):
         self.saved.append((metadata["gen"], float(genome["tag"])))
 
+    def save_final(self, *args):
+        pass
+
     def write_summary(self, summary, config):
         pass
 

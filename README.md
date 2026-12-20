@@ -62,7 +62,9 @@ JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --smoke
 ```
 
 The stage runners are `experiments/evolve/stage1.py`, `experiments/evolve/stage2.py`, `experiments/evolve/stage3.py`, `experiments/evolve/stage4.py`, `experiments/evolve/stage4_stepup.py`, and `experiments/evolve/comm.py`.
-Each runner writes `summary.json`, `history.jsonl`, and `best_genome.npz` into its output directory.
+Each runner writes `summary.json` and `history.jsonl` into its output directory.
+It saves the best genome, final champion, and full population in separate files.
+See [Continue evolution](docs/how-to/run-matter-evolution-stages.md#continue-evolution) to use a saved population.
 The default output directory for stage 1 is `runs/stage1/`, which Git ignores.
 
 Run the gate 5 speed benchmark over full evolution generations:

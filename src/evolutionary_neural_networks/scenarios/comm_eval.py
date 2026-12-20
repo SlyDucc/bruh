@@ -138,7 +138,9 @@ def setup(args: RunOptions, chem):
     """Build Stage C1 brain/evaluator/schedules and the starting population."""
     brain_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14)
     init_genome = None
-    if args.init_genome is not None:
+    if args.population is not None:
+        brain_cfg = args.population.config
+    elif args.init_genome is not None:
         loaded, loaded_cfg, _meta = load_genome(args.init_genome, defaults=matter_brain_config())
         init_genome, brain_cfg = _maybe_upgrade(loaded, loaded_cfg, jax.random.PRNGKey(args.seed + 31337))
     brain = GrowingBrain(brain_cfg)
