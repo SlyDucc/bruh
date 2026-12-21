@@ -1,0 +1,120 @@
+"""Every stage run is in the viewer list from its start, with its true state."""
+
+import json
+import os
+import subprocess
+import sys
+from argparse import Namespace
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios import result_writer, run_record
+from evolutionary_neural_networks.viewer import runs, training
+from evolutionary_neural_networks.viewer.replay import Replay
+from evolutionary_neural_networks.viewer.training import TrainingViewer
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture
+def writer(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENN_RUN_INDEX", str(tmp_path / "index.txt"))
+    monkeypatch.setattr(result_writer, "capture_run_environment", lambda _: {})
+    monkeypatch.setattr(result_writer.sys, "argv", ["experiments/evolve/stage3.py"])
+    args = Namespace(out_dir=tmp_path / "far/away", no_write=False, grid=[8, 8, 8], seed=4, gens=10, seeds=2)
+    return result_writer.FileResultWriter(args)
+
+
+def test_each_stage_script_is_known_to_the_viewer():
+    scripts = {p.stem for p in (ROOT / "experiments/evolve").glob("*.py") if "run_cli(" in p.read_text()}
+    assert scripts == set(runs.STAGES)
+
+
+def test_run_in_any_folder_is_listed_from_setup_to_summary(writer, tmp_path):
+    folder = writer.directory
+    writer.announce()
+    item = runs.discover([tmp_path / "runs"])[str(folder)]
+    assert item["stage"] == "stage3" and item["state"] == "running"
+    assert item["checkpoint"] is None and item["generation"] is None
+    assert (item["seed"], item["gens"], item["seeds"]) == (4, 10, 2)
+    assert len(runs.discover([tmp_path])) == 1  # A run below a root and in the index is one run.
+    writer._record.close()  # The system does this when the process ends.
+    assert runs.discover([])[str(folder)]["state"] == "interrupted"
+    writer.reserve()
+    writer.write_summary({"stage3_pass": False}, matter_brain_config())
+    assert runs.discover([])[str(folder)]["state"] == "finished"
+
+
+def test_second_run_cannot_announce_in_a_used_folder(writer):
+    writer.announce()
+    with pytest.raises(FileExistsError, match="Another run"):
+        result_writer.FileResultWriter(writer.args).announce()
+    writer._record.close()
+    writer.announce()  # A run that ended before its first result leaves the folder free.
+    writer.reserve()
+    with pytest.raises(FileExistsError, match="history.jsonl"):
+        result_writer.FileResultWriter(writer.args).announce()
+
+
+def test_record_lock_ends_with_its_process(tmp_path):
+    code = (
+        "import sys; from pathlib import Path; from evolutionary_neural_networks.scenarios import run_record\n"
+        "stream = run_record.announce(Path(sys.argv[1]), {}); print('ready', flush=True); sys.stdin.read()"
+    )
+    env = dict(os.environ, ENN_RUN_INDEX=os.devnull)
+    child = subprocess.Popen(
+        [sys.executable, "-c", code, str(tmp_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env
+    )
+    try:
+        assert child.stdout.readline() == b"ready\n"
+        assert run_record.is_active(tmp_path) is True
+    finally:
+        child.kill()
+        child.communicate()
+    assert run_record.is_active(tmp_path) is False
+
+
+def test_copy_from_another_computer_has_no_certain_state(writer, monkeypatch):
+    writer.announce()
+    writer._record.close()
+    monkeypatch.setattr(run_record.platform, "node", lambda: "another")
+    assert runs.discover([])[str(writer.directory)]["state"] == "in progress or interrupted"
+
+
+def test_only_runs_of_this_viewer_are_owned(writer, tmp_path):
+    writer.announce()
+    manager = runs.Runs(tmp_path / "runs", tmp_path / "missing")
+    assert "owned" not in manager.catalog()[str(writer.directory)]
+    with pytest.raises(ValueError, match="No active viewer job"):
+        manager.cancel(str(writer.directory))
+
+
+def test_checkpoint_can_be_newer_than_the_history():
+    root = ROOT / "tests/fixtures/runs"
+    item = runs.discover([root])[str(root / "stage3-run1")]
+    sim = Replay(dict(item, generation=0), item["checkpoint"], 0)
+    assert item["checkpoint"] > 0 and sim.details["generation"] == item["checkpoint"]
+
+
+@pytest.mark.parametrize(("paused", "action"), [(True, "pause"), (False, "resume")])
+def test_followed_world_keeps_the_playback(monkeypatch, paused, action):
+    old, new = Mock(details={}), Mock(details={})
+    old.status.return_value = {"paused": paused, "max_tps": 7.0, "steps_per_tick": 3}
+    viewer = TrainingViewer(old)
+    monkeypatch.setattr(viewer.runs, "catalog", lambda: {"run": {"checkpoint": 5}})
+    monkeypatch.setattr(training, "Replay", lambda *_: new)
+    viewer.control({"action": "replay", "id": "run", "generation": 5, "follow": True})
+    commands = [call.args[0] for call in new.control.call_args_list]
+    assert commands == [{"action": "set", "max_tps": 7.0, "steps_per_tick": 3}, {"action": action}]
+
+
+def test_damaged_record_hides_only_its_run(writer, tmp_path):
+    writer.announce()
+    broken = tmp_path / "runs/broken"
+    broken.mkdir(parents=True)
+    (broken / "run.json").write_text("{")
+    assert list(runs.discover([tmp_path / "runs"])) == [str(writer.directory)]
+    assert json.loads((writer.directory / "run.json").read_text())["arguments"]["grid"] == [8, 8, 8]

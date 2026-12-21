@@ -18,16 +18,14 @@ function renderRun(run, reset) {
   $("replay").hidden = !ready;
   $("warm").disabled = !ready;
   if (reset) $("warm").checked = false;
-  $("cancel-training").hidden = run?.state !== "running";
+  $("cancel-training").hidden = !(run?.owned && run.state === "running");
   $("generation-progress").hidden = run?.generation == null || !run.gens;
   if (!run) {
     $("run-progress").textContent = "Start a run to see its progress here.";
     return;
   }
-  const status = run.state === "in progress or interrupted"
-    ? "Last write " + new Date(run.updated * 1000).toLocaleString()
-    : run.state;
-  const details = [status, run.stage, "seed " + run.seed];
+  const details = [run.state, run.stage, "seed " + run.seed];
+  if (run.state.includes("interrupted")) details.push("last write " + new Date(run.updated * 1000).toLocaleString());
   if (run.generation != null) {
     details.push(`generation ${run.generation} of ${run.gens - 1}`);
     $("generation-progress").max = run.gens;
@@ -36,9 +34,10 @@ function renderRun(run, reset) {
   if (run.fitness != null) details.push("best fitness " + run.fitness.toFixed(2));
   if (run.log) details.push("See " + run.log);
   if (ready) details.push("checkpoint " + run.checkpoint, run.fluid ? "face solver" : "block solver");
+  else if (run.state === "running") details.push("the world is available after the first evaluation");
   $("run-progress").textContent = details.join(" · ");
   if (!ready) return;
-  $("generation").max = run.generation ?? run.gens - 1;
+  $("generation").max = Math.max(run.generation ?? run.gens - 1, run.checkpoint);
   if (reset) {
     $("generation").value = run.checkpoint;
     $("world-index").replaceChildren(...Array.from({ length: run.seeds }, (_, i) => new Option(i + 1, i)));
@@ -137,6 +136,13 @@ export function initTraining(info, hooks = {}) {
     current = activeInfo.replay;
     renderReconstruction(activeInfo);
   }
+  // Replace the shown world when its run saves a better genome. A paused world stays, so a person can study it.
+  async function follow() {
+    const run = runs.find(r => r.id === current?.id);
+    if (!$("follow").checked || !run || !(run.checkpoint > current.checkpoint) || !hooks.isPlaying?.()) return;
+    await request("replay", { id: run.id, generation: run.checkpoint, index: current.index, follow: true });
+    await switchWorld();
+  }
   let runs = [], sequence = 0, limitVersion = 0, changingLimit = false, switching = false;
   select.onchange = () => showRun(runs[select.selectedIndex], true);
   async function refresh(preferred) {
@@ -163,13 +169,14 @@ export function initTraining(info, hooks = {}) {
         select.replaceChildren(...runs.map((r, i) => new Option(options[i], r.id)));
       }
       if (runs.some(r => r.id === id)) select.value = id;
-      $("train").disabled = runs.some(r => ["running", "stopping"].includes(r.state));
+      $("train").disabled = runs.some(r => r.owned && ["running", "stopping"].includes(r.state));
       const selected = runs[select.selectedIndex];
       showRun(selected, old?.id !== selected?.id || old?.checkpoint == null);
       if (!old && current && current.id === selected?.id) {
         $("generation").value = current.generation;
         $("world-index").value = current.index;
       }
+      await follow();
     } catch (error) { $("training-error").textContent = error.message; }
   }
   const unlimited = $("unlimited");

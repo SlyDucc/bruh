@@ -100,9 +100,15 @@ class TrainingViewer:
                 raise ValueError("No checkpoint available for that run")
             sim = Replay(item, cmd.get("generation", item["checkpoint"]), cmd.get("index", 0))
             # The sandbox warmup can compile for a long time, so do not wait for it.
+            before = self.sim.status() if cmd.get("follow") is True else None
             self.sim.stop(timeout=5)
             with self.switch:
                 sim.unlimited = self.unlimited
+                if before is not None:  # The page follows a run, so the new world plays on like the old one.
+                    sim.control(
+                        {"action": "set", "max_tps": before["max_tps"], "steps_per_tick": before["steps_per_tick"]}
+                    )
+                    sim.control({"action": "pause" if before["paused"] else "resume"})
                 self.sim = sim
                 self.revision += 1
                 sim.start()

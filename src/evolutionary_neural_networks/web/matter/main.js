@@ -408,7 +408,9 @@ async function init() {
       playbarEl: els.playbarEl, dock });
   }
   syncWorldControls(info);
-  if (info.training) initTraining(info, { onWorldChange: reloadWorldInPlace });
+  if (info.training) {
+    initTraining(info, { onWorldChange: reloadWorldInPlace, isPlaying: () => !playbar.getStatus().paused });
+  }
   pollState();
 }
 
