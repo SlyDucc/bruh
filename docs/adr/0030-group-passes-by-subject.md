@@ -2,7 +2,7 @@
 type: ADR
 title: "0030: group the physics passes by subject"
 description: "Replaces the matter/passes folder with physics, chemistry, biology, and signals folders, so that the layout names what the code simulates."
-status: proposed
+status: accepted
 tags:
   - architecture
   - layout
@@ -19,8 +19,8 @@ sources:
 
 # ADR 0030: Group the physics passes by subject
 
-- **Status:** Proposed
-- **Implementation:** Not built.
+- **Status:** Accepted
+- **Implementation:** Not built. The passes are still in `matter/passes/`.
 - **Date:** 2026-12-21
 - **Changes:** Amends the module paths in sections 3 and 9 of [ADR 0012](0012-material-world.md), and organization rule 1 of [ADR 0009](0009-group-code-by-use.md) for these folders.
 - **Discussion:** [Issue 327](https://github.com/SlyDucc/bruh/issues/327)

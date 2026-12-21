@@ -365,3 +365,7 @@ Entries before 2026-12-15 record changes one at a time.
 ## 2026-12-18
 
 - Accepted [ADR 0028](adr/0028-turn-and-eat-costs.md): turning costs 0.05 energy and each `eat` choice costs 0.1 energy. It amends the body costs of [ADR 0022](adr/0022-survival-costs.md).
+
+## 2026-12-21
+
+- Accepted [ADR 0030](adr/0030-group-passes-by-subject.md): folders named for subjects replace `matter/passes/`. It amends the module paths of [ADR 0012](adr/0012-material-world.md).
