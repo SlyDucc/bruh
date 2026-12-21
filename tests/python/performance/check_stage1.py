@@ -16,7 +16,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
-from evolutionary_neural_networks.scenarios.foraging_eval import ForagingEvaluator
+from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 
 HERE = Path(__file__).resolve().parent

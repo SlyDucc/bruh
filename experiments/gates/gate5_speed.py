@@ -7,7 +7,7 @@ Project the time for 600 generations against the 20-minute RTX 5080 target.
 Use --parallel-actions to measure the rounds from ADR 0025.
 
 The retired training loop drove the bench arena and cannot run matter worlds.
-This script calls run_steps, reduces fitness over seeds and calls scenarios.evolve.evolve_population
+This script calls run_steps, reduces fitness over seeds and calls scenarios.evolution.evolve.evolve_population
 for elite selection and mutation. It uses the growing-aware mutator from brains.mutate because
 plain Gaussian noise would corrupt the binary masks in a GrowingBrain genome.
 
@@ -39,8 +39,8 @@ from evolutionary_neural_networks.matter.flow import flow_pass
 from evolutionary_neural_networks.matter.passes.move import idle_move_blocks
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
-from evolutionary_neural_networks.scenarios import stage1_defaults as sizes
-from evolutionary_neural_networks.scenarios.evolve import evolve_population
+from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_population
+from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 

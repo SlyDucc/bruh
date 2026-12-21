@@ -39,7 +39,7 @@ from evolutionary_neural_networks.matter.health import (
     measure_health,
     measure_recovery,
 )
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_gates.json"
 CYCLE_EVENT_FIELDS = (

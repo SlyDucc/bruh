@@ -17,7 +17,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig
-from evolutionary_neural_networks.scenarios.foraging_eval import ForagingEvaluator, judge_pass
+from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, judge_pass
 from evolutionary_neural_networks.scenarios.stage_common import single_grouped
 
 RUN = Path(__file__).resolve().parent / "results" / "stage1-face-51acaae"

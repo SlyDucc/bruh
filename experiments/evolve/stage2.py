@@ -7,14 +7,14 @@ import math
 from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.scenarios import stage2_eval
-from evolutionary_neural_networks.scenarios.lifetime_eval import build_summary as _build_summary
-from evolutionary_neural_networks.scenarios.lifetime_eval import evaluate_best as _evaluate_best
-from evolutionary_neural_networks.scenarios.lifetime_eval import format_row as _format_row
-from evolutionary_neural_networks.scenarios.lifetime_eval import setup as _setup
-from evolutionary_neural_networks.scenarios.lifetime_eval import train_step as _train_step
-from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
-from evolutionary_neural_networks.scenarios.stage_runner import (
+from evolutionary_neural_networks.scenarios.evaluation import stage2 as stage2_eval
+from evolutionary_neural_networks.scenarios.evaluation.lifetime import build_summary as _build_summary
+from evolutionary_neural_networks.scenarios.evaluation.lifetime import evaluate_best as _evaluate_best
+from evolutionary_neural_networks.scenarios.evaluation.lifetime import format_row as _format_row
+from evolutionary_neural_networks.scenarios.evaluation.lifetime import setup as _setup
+from evolutionary_neural_networks.scenarios.evaluation.lifetime import train_step as _train_step
+from evolutionary_neural_networks.scenarios.runner.stage_cli import add_common_stage_args, run_cli
+from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
 )

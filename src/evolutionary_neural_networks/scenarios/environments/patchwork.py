@@ -23,7 +23,7 @@ __all__ = [
 ]
 
 REGION_SIDE = 16  # target interior cells per region side; the default Stage 1 grid of 32 gives 2 by 2 regions
-# The ecosystem biome needs a region grid of 8 or more (tests/python/scenarios/test_environments.py).
+# The ecosystem biome needs a region grid of 8 or more (tests/python/scenarios/environments/test_environments.py).
 MIN_REGION_SIDE = 8
 
 

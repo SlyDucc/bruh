@@ -33,8 +33,8 @@ from evolutionary_neural_networks.matter.scripted import (
 from evolutionary_neural_networks.matter.scripted.build import DamBuilder, StepBuilder
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells, material_id
 
 # Environment types from ADR 0024 that the sandbox shows as presets; "ecosystem" has its own entry.
 ENVIRONMENT_PRESETS: tuple[str, ...] = ("wetland", "arid", "forest", "highlands", "patchwork")

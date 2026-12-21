@@ -11,9 +11,9 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import init_world, step_world
-from evolutionary_neural_networks.scenarios.building_eval import DAM, STEP_UP
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, REGION_SIDE, EnvironmentMix
-from evolutionary_neural_networks.scenarios.foraging_eval import TRAIN_SEED_MOD, spawn_pos
+from evolutionary_neural_networks.scenarios.evaluation.building import DAM, STEP_UP
+from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, spawn_pos
 from evolutionary_neural_networks.scenarios.stage_common import train_keys, train_world_seeds
 from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2, stage3
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation

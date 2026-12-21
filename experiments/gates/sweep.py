@@ -1,6 +1,6 @@
 """Sweep catalog parameters for ADR 0012 Gates 2 to 4, one compile.
 
-Each candidate chemistry from `scenarios.sweep_params.apply_sweep_params`
+Each candidate chemistry from `scenarios.environments.sweep_params.apply_sweep_params`
 array fields are a traced pytree argument to the same jitted
 health and recovery functions, vmapped over seeds (catalog names
 are static strings and stay in the template chemistry). XLA
@@ -31,8 +31,8 @@ import numpy as np
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.health import cycles_complete, measure_health, measure_recovery
-from evolutionary_neural_networks.scenarios.sweep_params import SweepParams, apply_sweep_params
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.environments.sweep_params import SweepParams, apply_sweep_params
 
 DEFAULT_OUT = pathlib.Path(__file__).resolve().parents[1] / "results" / "matter_sweep.json"
 PARAM_FIELDS = (
