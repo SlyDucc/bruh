@@ -99,16 +99,57 @@ def test_checkpoint_can_be_newer_than_the_history():
     assert item["checkpoint"] > 0 and sim.details["generation"] == item["checkpoint"]
 
 
-@pytest.mark.parametrize(("paused", "action"), [(True, "pause"), (False, "resume")])
-def test_followed_world_keeps_the_playback(monkeypatch, paused, action):
-    old, new = Mock(details={}), Mock(details={})
-    old.status.return_value = {"paused": paused, "max_tps": 7.0, "steps_per_tick": 3}
-    viewer = TrainingViewer(old)
+def _follow(monkeypatch, load):
+    """Follow a run with a mocked world, and return the viewer with the world that was shown before."""
+    old = Mock(details={})
+    old.status.return_value = {"paused": False, "max_tps": 7.0, "steps_per_tick": 3}
+    viewer = TrainingViewer(Mock())
+    viewer.sim = old
     monkeypatch.setattr(viewer.runs, "catalog", lambda: {"run": {"checkpoint": 5}})
-    monkeypatch.setattr(training, "Replay", lambda *_: new)
-    viewer.control({"action": "replay", "id": "run", "generation": 5, "follow": True})
+    monkeypatch.setattr(training, "Replay", lambda *args: load(old, *args))
+    answer = viewer.control({"action": "replay", "id": "run", "follow": True})
+    return viewer, old, answer
+
+
+def _pause(old):
+    old.status.return_value = {**old.status.return_value, "paused": True}
+
+
+def test_followed_world_keeps_the_playback(monkeypatch):
+    new = Mock(details={})
+    viewer, old, _ = _follow(monkeypatch, lambda *_: new)
     commands = [call.args[0] for call in new.control.call_args_list]
-    assert commands == [{"action": "set", "max_tps": 7.0, "steps_per_tick": 3}, {"action": action}]
+    assert commands == [{"action": "set", "max_tps": 7.0, "steps_per_tick": 3}, {"action": "resume"}]
+    assert viewer.sim is new and viewer.revision == 1
+    old.stop.assert_called_once()
+
+
+def test_pause_during_a_followed_load_keeps_the_world(monkeypatch):
+    new = Mock(details={})
+
+    def load(old, *_):
+        _pause(old)
+        return new
+
+    viewer, old, answer = _follow(monkeypatch, load)
+    assert viewer.sim is old and viewer.revision == 0 and answer["paused"]
+    old.stop.assert_not_called()
+    new.start.assert_not_called()
+
+
+def test_followed_world_takes_the_generation_of_the_loaded_file(monkeypatch):
+    root = ROOT / "tests/fixtures/runs"
+    item = runs.discover([root])[str(root / "stage3-run1")]
+    stale = dict(item, checkpoint=0, generation=0)  # The last poll came before the file changed.
+    viewer = TrainingViewer(Mock(details={}, status=lambda: {"paused": False, "max_tps": 7.0, "steps_per_tick": 3}))
+    monkeypatch.setattr(viewer.runs, "catalog", lambda: {item["id"]: stale})
+    viewer.control({"action": "replay", "id": item["id"], "follow": True, "generation": 0})
+    try:
+        saved = item["checkpoint"]
+        assert saved > 0 and viewer.sim.details["generation"] == viewer.sim.details["checkpoint"] == saved
+        assert viewer.sim.status()["seed"] == Replay(item, saved, 0).status()["seed"]
+    finally:
+        viewer.stop(timeout=30)
 
 
 def test_damaged_record_hides_only_its_run(writer, tmp_path):

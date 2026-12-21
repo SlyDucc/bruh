@@ -148,8 +148,8 @@ export function initTraining(info, hooks = {}) {
   async function follow() {
     const run = runs.find(r => r.id === current?.id);
     if (!$("follow").checked || !run || !(run.checkpoint > current.checkpoint) || !hooks.isPlaying?.()) return;
-    await request("replay", { id: run.id, generation: run.checkpoint, index: current.index, follow: true });
-    await switchWorld();
+    const status = await request("replay", { id: run.id, index: current.index, follow: true });
+    if (!status.paused) await switchWorld(); // A pause during the load keeps the old world.
   }
   let runs = [], sequence = 0, limitVersion = 0, changingLimit = false, switching = false;
   select.onchange = () => showRun(runs[select.selectedIndex], true);
