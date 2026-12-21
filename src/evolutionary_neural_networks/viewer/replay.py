@@ -120,24 +120,30 @@ class Replay(MatterSimulation):
         self.initial = _group_state(state, key, self._brain, cfg.max_agents, groups)
         self._genomes = tile_genome(genome, cfg.max_agents)
         if stage == "stage2" and args.get("curriculum") == "lifetime":
-            self._prepare_lifetime(seed, args["trials"], spawn)
+            self._prepare_lifetime(seed, args["color_periods"])
         if stage == "stage4_stepup":
             self._chem = STEP_UP.rollout_chem(self._chem)
         if stage == "comm":
             self._prepare_comm(genome, args, masks, (index + generation) % 2, index, groups, item["seeds"])
         self.control({"action": "pause"})
 
-    def _prepare_lifetime(self, seed, trials, spawn):
-        rules, colors = lifetime.schedule(seed, trials)
-        pair = lifetime.chemistry(self._chem, colors)
-        self._chem = pair[0]
-        layouts = lifetime.layouts_for(self.initial.cells, spawn, seed, trials)
-        rules, layouts = jnp.asarray(rules), jnp.asarray(layouts)
+    def _prepare_lifetime(self, seed, periods):
+        plan = tuple(map(jnp.asarray, lifetime.schedule(seed, periods, self.limit)))
+        pair = lifetime.chemistry(self._chem)
+        sites = lifetime.food_sites(self.initial.cells, self._chem)
+        self.details["cue_colors"] = {
+            "starts": plan[0].tolist(),
+            "colors": plan[2].tolist(),
+            "ids": lifetime.cue_ids(self._chem).tolist(),
+        }
+        self._chem = lifetime.active_chemistry(pair, plan, 0)
 
         @jax.jit
         def advance(state, genomes):
-            return lifetime.transition(
-                self.initial, state, genomes, self._brain, self._world_cfg, pair, rules, layouts, self.limit
+            nxt, _ = lifetime.transition(sites, state, genomes, self._brain, self._world_cfg, pair, plan)
+            bodies = nxt.bodies
+            return nxt, dict(
+                alive_count=bodies.alive.sum(), energy_mean=bodies.energy.mean(), health_mean=bodies.health.mean()
             )
 
         self._step_fn = advance

@@ -126,6 +126,7 @@ class RunOptions:
     val_seeds: int = 1
     pre_weight: float = 0.0
     curriculum: str = "classic"
+    color_periods: int = 8
     forage_weight: float = 0.25
     forage_steps: int = 1200
     bricks: int = 0

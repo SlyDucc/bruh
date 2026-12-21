@@ -1,105 +1,94 @@
-"""Test memory across fresh food choices with matched, opposite reward histories."""
+"""Follow one living agent through changing food colors without resetting its world or brain."""
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.world import advance_world, step_world
+from evolutionary_neural_networks.matter.world import advance_world
 from evolutionary_neural_networks.scenarios.tasks.stage2 import stage2_chems
 
 
-def schedule(seed, trials):
-    """Leave at least one follow-up trial after each first exposure."""
+def schedule(seed, periods, steps):
+    """Draw distinct colors and an independent safe cue for each variable-length interval."""
     rng = np.random.default_rng([seed, 723])
-    changes = int(rng.integers(min(4, trials // 2)))
-    lengths = 2 + rng.multinomial(trials - 2 * (changes + 1), np.full(changes + 1, 1 / (changes + 1)))
-    polarity = np.repeat((np.arange(changes + 1) + rng.integers(2)) % 2, lengths)
-    first = rng.integers(32, 224, 3)
-    second = (first + rng.integers(80, 176, 3)) % 256
-    return polarity.astype(bool), np.array([first, second], np.uint8)
+    minimum = max(2, steps // (2 * periods))
+    lengths = minimum + rng.multinomial(steps - minimum * periods, np.full(periods, 1 / periods))
+    starts = np.cumsum(lengths) - lengths
+    rules = rng.integers(2, size=periods).astype(bool)
+    first = rng.integers(32, 224, (periods, 3))
+    second = (first + rng.integers(80, 176, (periods, 3))) % 256
+    return starts.astype(np.int32), rules, np.stack([first, second], axis=1).astype(np.uint8)
 
 
-def chemistry(chem, colors):
-    """Keep both cues available and remove seed germination as a clue."""
-    ids = jnp.array([chem.names.index(n) for n in ("fruit", "seed")])
+def cue_ids(chem):
+    return jnp.array([chem.names.index(n) for n in ("fruit", "seed")])
+
+
+def chemistry(chem):
+    """Give the two cues matching physical and sensory properties except for color."""
+    fruit, seed = cue_ids(chem)
+    fields = ("state", "density", "mass", "hardness", "carryable", "odor", "transparency", "dig_steps", "dig_cost")
+    shared = {k: getattr(chem, k).at[seed].set(getattr(chem, k)[fruit]) for k in fields}
+    ids = cue_ids(chem)
     return stage2_chems(
-        chem.replace(
-            color=chem.color.at[ids].set(colors),
-            max_age=chem.max_age.at[ids].set(0),
-            emit_chance=chem.emit_chance.at[ids].set(0),
-        )
+        chem.replace(**shared, max_age=chem.max_age.at[ids].set(0), emit_chance=chem.emit_chance.at[ids].set(0))
     )
 
 
-def trial_start(initial, state, trial):
-    """Restore the physical state while retaining the brain and clock."""
-    key = jax.random.fold_in(initial.key, trial)
-    return initial.replace(
-        brain_carry=state.brain_carry,
-        last_reward_delta=state.last_reward_delta,
-        step=state.step,
-        tick=state.tick,
-        key=key,
-    )
-
-
-def transition(initial, state, genomes, brain, cfg, pair, rules, layouts, steps, *, advance=step_world):
-    """Use the same trial boundaries and chemistry in training and replay."""
-    t = state.step
-    index = t * len(rules) // steps
-    previous = (t - 1) * len(rules) // steps
-
-    def reset(s):
-        fresh = trial_start(initial, s, index)
-        cells = fresh.cells.replace(material=fresh.cells.material.at[:, 3, :].set(layouts[index]))
-        return fresh.replace(cells=cells)
-
-    state = jax.lax.cond((t > 0) & (index != previous), reset, lambda s: s, state)
+def active_chemistry(pair, plan, step):
+    starts, rules, colors = plan
+    index = jnp.sum(starts <= step) - 1
     a, b = pair
-    active = a.replace(
-        energy=jnp.where(rules[index], b.energy, a.energy), toxicity=jnp.where(rules[index], b.toxicity, a.toxicity)
+    return a.replace(
+        color=a.color.at[cue_ids(a)].set(colors[index]),
+        energy=jnp.where(rules[index], b.energy, a.energy),
+        toxicity=jnp.where(rules[index], b.toxicity, a.toxicity),
     )
-    return advance(state, genomes, active, brain, cfg, rate_tick=state.tick)
 
 
-def layouts_for(cells, spawn, seed, trials):
-    """Reassign balanced food sites on the flat floor without blocking a spawn."""
-    row = np.asarray(cells.material)[:, 3, :]
-    free = np.zeros(row.shape, bool)
-    free[1:-1, 1:-1] = True
-    free[spawn[:, 0], spawn[:, 2]] = False
-    layouts = np.repeat(row[None], trials, axis=0)
-    rng = np.random.default_rng([seed, 724])
-    for layout in layouts[1:]:
-        layout[free] = rng.permutation(row[free])
-    return layouts
+def replenish(sites, state, chem):
+    """Refill depleted food sites gradually without placing a solid in an agent."""
+    row = state.cells.material[:, 3, :]
+    pos = state.bodies.pos
+    occupied = jnp.zeros_like(row, dtype=bool).at[pos[:, 0], pos[:, 2]].max(pos[:, 1] == 3)
+    draw = jax.random.uniform(jax.random.fold_in(state.key, 724), row.shape)
+    refill = sites & ~occupied & (row == chem.names.index("air")) & (draw < 1 / 32)
+    fruit, seed = cue_ids(chem)
+    row = jnp.where(refill, jnp.where(draw < 1 / 64, fruit, seed), row)
+    return state.cells.replace(material=state.cells.material.at[:, 3, :].set(row.astype(state.cells.material.dtype)))
 
 
-def choice_step(state, genomes, chem, brain, cfg, rate_tick):
-    """Read toxicity at interaction time before starvation, healing or a fatal health clamp."""
-    nxt, food, _, resolved = advance_world(state, genomes, chem, brain, cfg, rate_tick=rate_tick)
+def food_sites(cells, chem):
+    fruit, seed = cue_ids(chem)
+    row = cells.material[:, 3, :]
+    return (row == fruit) | (row == seed)
+
+
+def transition(sites, state, genomes, brain, cfg, pair, plan):
+    """Protect the agent from death while preserving a distinct signal for every meal."""
+    chem = active_chemistry(pair, plan, state.step)
+    nxt, food, _, resolved = advance_world(state, genomes, chem, brain, cfg, rate_tick=state.tick)
     poisoned = resolved[1].health < state.bodies.health
-    # Exclude floating-point residue from adding movement costs back to the energy change.
-    return nxt, jnp.where(poisoned, -1, jnp.where(food > 0.01, 1, 0))
+    # Movement cost cancellation leaves small rounding errors even with no meal.
+    choice = jnp.where(poisoned, -1, jnp.where(food > 0.01, 1, 0))
+    bodies = nxt.bodies.replace(health=jnp.maximum(nxt.bodies.health, 1.0), alive=state.bodies.alive)
+    # At the health floor and energy ceiling net body changes can hide the outcome.
+    reward = jnp.where(poisoned, resolved[1].health - state.bodies.health, jnp.where(choice > 0, food, 0.0))
+    nxt = nxt.replace(bodies=bodies, last_reward_delta=reward, cells=replenish(sites, nxt, chem))
+    return nxt, choice
 
 
 def make_rollout(chem, brain, cfg, steps):
-    """Return each trial's first choice, before later consumption can reward eating in bulk."""
+    """Record every meal in a single unbroken scan."""
+    pair = chemistry(chem)
 
-    def one(initial, genomes, rules, colors, layouts):
-        pair = chemistry(chem, colors)
+    def one(initial, genomes, starts, rules, colors):
+        sites = food_sites(initial.cells, chem)
 
-        def step(carry, t):
-            state, choices = carry
-            nxt, first = transition(
-                initial, state, genomes, brain, cfg, pair, rules, layouts, steps, advance=choice_step
-            )
-            index = t * len(rules) // steps
-            choices = choices.at[index].set(jnp.where(choices[index] == 0, first, choices[index]))
-            return (nxt, choices), None
+        def step(state, _):
+            return transition(sites, state, genomes, brain, cfg, pair, (starts, rules, colors))
 
-        empty = jnp.zeros((len(rules), cfg.max_agents), jnp.int32)
-        (_, choices), _ = jax.lax.scan(step, (initial, empty), jnp.arange(steps))
-        return (choices,)
+        final, choices = jax.lax.scan(step, initial, None, length=steps)
+        return choices, final.bodies.alive
 
     return jax.jit(jax.vmap(one))

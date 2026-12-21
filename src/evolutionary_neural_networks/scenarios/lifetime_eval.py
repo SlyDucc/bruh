@@ -25,12 +25,12 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     world_config,
 )
 from evolutionary_neural_networks.scenarios.stage_runner import CheckpointOutcome, stage_context
-from evolutionary_neural_networks.scenarios.tasks.lifetime import layouts_for, make_rollout, schedule
+from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 
 
 def setup(args):
-    if args.resume_population and args.population.state["arguments"].get("curriculum") != "lifetime":
+    if args.resume_population and "color_periods" not in args.population.state["arguments"]:
         raise ValueError("Use --init-population to discard the original Stage 2 fitness scores.")
     chem = compile_catalog()
     init, config = stage_start(args, matter_brain_config())
@@ -58,8 +58,7 @@ def paired_choices(ctx, genomes, seeds, keys):
     cells, spawn = zip(*worlds, strict=True)
     batch = jax.tree.map(lambda *xs: jnp.stack(xs), *cells)
     states = build_batched_states(ctx.cfg, ctx.chem, ctx.brain, batch, jnp.stack(spawn), jnp.stack(keys), groups)
-    rules, colors = zip(*(schedule(s, args.trials) for s in seeds), strict=True)
-    layouts = [layouts_for(c, p, s, args.trials) for (c, p), s in zip(worlds, seeds, strict=True)]
+    starts, rules, colors = zip(*(schedule(s, args.color_periods, args.steps) for s in seeds), strict=True)
 
     def duplicate(x):
         return jnp.concatenate([x, x])
@@ -71,38 +70,35 @@ def paired_choices(ctx, genomes, seeds, keys):
     inputs = (
         jax.tree.map(duplicate, states),
         repeat_seeds(genomes, 2 * len(seeds)),
+        duplicate(expand(starts)),
         jnp.concatenate([rule, ~rule]),
         duplicate(expand(colors)),
-        duplicate(expand(layouts)),
     )
-    (choices,) = run_chunked(ctx.run, inputs, 64)
-    return choices.reshape(2, len(seeds), groups, args.trials, args.agents_per_world), np.stack(rules)
+    choices, alive = run_chunked(ctx.run, inputs, 64)
+    if not alive.all():
+        raise RuntimeError("Lifetime assay lost an agent")
+    return choices.reshape(2, len(seeds), groups, args.steps, args.agents_per_world), np.stack(starts)
 
 
-def score_choices(choices, rules):
-    """Score first meals only after both histories sampled the current rule in an earlier trial."""
-    seen = np.zeros_like(choices[0, :, :, 0], dtype=bool)
-    total = np.zeros_like(seen, dtype=np.float32)
-    eligible = np.zeros(len(rules), dtype=int)
-    scored = np.zeros_like(total)
-    for i in range(choices.shape[3]):
-        if i:
-            same = rules[:, i] == rules[:, i - 1]
-            seen &= same[:, None, None]
-            eligible += same
-        pair = choices[:, :, :, i, :]
-        sampled = (pair != 0).all(axis=0)
-        scored += seen & sampled
-        total += np.where(seen & sampled, pair.mean(axis=0), 0)
-        seen |= sampled
-    denominator = eligible[:, None, None]
-    return (total / denominator).mean(axis=0).reshape(-1), float((scored / denominator).mean())
+def score_choices(choices, starts):
+    """Compare follow-up meals after the first taste of each new color pair."""
+    scores = []
+    coverage = []
+    for worlds, boundaries in zip(choices.transpose(1, 0, 2, 3, 4), starts, strict=True):
+        for section in np.split(worlds, boundaries[1:], axis=2):
+            later = np.where(np.cumsum(section != 0, axis=2) > 1, section, 0)
+            counts = (later != 0).sum(axis=2)
+            matched = (counts > 0).all(axis=0)
+            signed = later.sum(axis=2) / np.maximum(counts, 1)
+            scores.append(np.where(matched, signed.mean(axis=0), 0))
+            coverage.append(matched)
+    return np.mean(scores, axis=0).reshape(-1), float(np.mean(coverage))
 
 
 def measure(ctx, genomes, seeds, keys):
     args = ctx.args
-    choices, rules = paired_choices(ctx, genomes, seeds, keys)
-    memory, coverage = score_choices(choices, rules)
+    choices, starts = paired_choices(ctx, genomes, seeds, keys)
+    memory, coverage = score_choices(choices, starts)
     pairs = list(zip(seeds, keys, strict=True))
     food, alive = ctx.forage.episode(ctx.brain, genomes, pairs)
     survival = alive.mean(axis=0).reshape(-1) / args.forage_steps
@@ -112,7 +108,7 @@ def measure(ctx, genomes, seeds, keys):
         paired_coverage=coverage,
         safe_choices=int((choices > 0).sum()),
         toxic_choices=int((choices < 0).sum()),
-        missed_choices=int((choices == 0).sum()),
+        color_periods=args.color_periods,
         forage_alive_frac=float(survival.mean()),
         forage_food=float(food.mean()),
         fitness_mean=float(fitness.mean()),
