@@ -15,7 +15,7 @@ import numpy as np
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config, FluidCells, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.flow import enable_flow
+from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.sandbox.controls import MAX_PHYSICS_TICKS, SandboxControls

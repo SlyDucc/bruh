@@ -62,10 +62,10 @@ Only world construction looks materials up by name.
 ## Fluid flow
 
 Use `--sandbox --fluid-flow` in the viewer or set `WorldConfig.fluid_flow=True` before you call `init_world`.
-For a grid without agents, call `flow.py:enable_flow` before you call `run_ticks`.
+For a grid without agents, call `fluids/flow.py:enable_flow` before you call `run_ticks`.
 The default block solver stays available for comparison under [ADR 0020](../adr/0020-fluid-flow.md).
 
-`flow.py:flow_pass` starts with pressure from the weight of each fluid column.
+`fluids/flow.py:flow_pass` starts with pressure from the weight of each fluid column.
 Each tick uses gravity, viscosity, wall drag, and 16 pressure corrections.
 Pressure is in pascals at cell centers.
 Each cell stores velocity in meters per second and displacement in cell widths on its three positive faces.

@@ -20,7 +20,7 @@ import jax.numpy as jnp
 
 from .cells import Cells, FluidCells
 from .chemistry import Chemistry
-from .flow import flow_pass, refresh_flow
+from .fluids.flow import flow_pass, refresh_flow
 from .passes.charge import charge_pass
 from .passes.fields import fields_pass
 from .passes.fire import fire_pass

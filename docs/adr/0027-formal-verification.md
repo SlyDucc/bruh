@@ -83,7 +83,7 @@ Keep the device replay from ADR 0019 even when a proof covers the mathematical o
 
 ### Pilot the method on fluid cycles
 
-In [`_cycles`](../../src/evolutionary_neural_networks/matter/flow.py), each of `n` cells names one target.
+In [`_cycles`](../../src/evolutionary_neural_networks/matter/fluids/flow.py), each of `n` cells names one target.
 Assume positive `n`, IDs from zero through `n - 1`, and an index type that can also represent `n`.
 Each target is a valid ID. A cell may target itself.
 

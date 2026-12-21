@@ -77,7 +77,7 @@ def test_movement_batch_rule(chem):
 
 def test_movement_passes_with_fluid_cells_matches_default(chem):
     """Sparse movement_passes(capacity) must match DEFAULT_PASSES bit-for-bit on FluidCells."""
-    from evolutionary_neural_networks.matter.flow import enable_flow
+    from evolutionary_neural_networks.matter.fluids.flow import enable_flow
     from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, movement_passes, run_tick
 
     water = chem.names.index("water")

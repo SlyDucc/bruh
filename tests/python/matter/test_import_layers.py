@@ -1,6 +1,6 @@
 """Import-layer test for the matter package (ADR 0012, section 9).
 
-Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes, 4 step,
+Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes/fluids, 4 step,
 5 agents, 6 world, 7 render/health/scripted. A name in the layer
 mapping covers a module file and a package directory, so a module can
 become a package with no edit here. A module
@@ -25,6 +25,7 @@ LAYER_BY_STEM = {
     "chemistry": 1,
     "cells": 2,
     "passes": 3,
+    "fluids": 3,
     "step": 4,
     "flow": 4,
     "agents": 5,
