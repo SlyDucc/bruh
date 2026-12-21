@@ -140,7 +140,7 @@ Passes in step order:
    Charge diffuses only between conducting materials.
    Nonzero stored charge triggers `charged_into` and clears charge.
 
-7. Life, rate 8 (`passes/life.py:life_pass`).
+7. Life, rate 8 (`passes/life/step.py:life_pass`).
    Light recomputes from the top through each row transparency.
    Age rises by one tick and `age_into` fires at `max_age`.
    Emit rules write products into empty neighbor cells or self.
@@ -258,9 +258,9 @@ Charge properties:
 
 Life and field properties:
 
-- `max_age` and `age_into` drive aging (`passes/life.py:_age`).
+- `max_age` and `age_into` drive aging (`passes/life/aging.py:advance_age`).
 
-- `transparency` multiplies light down each column (`passes/life.py:_light`).
+- `transparency` multiplies light down each column (`passes/life/light.py:column_light`).
 
 - Emit rules name `product`, `direction`, `need`, and temperature range.
 

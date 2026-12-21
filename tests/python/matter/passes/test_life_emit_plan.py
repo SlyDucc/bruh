@@ -14,7 +14,9 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.passes import life
+from evolutionary_neural_networks.matter.passes.life import emit, life_pass
+from evolutionary_neural_networks.matter.passes.life.aging import advance_age
+from evolutionary_neural_networks.matter.passes.life.plan import emit_plan, full_plan
 from evolutionary_neural_networks.matter.schema.base import ANY, DOWN, E_MAX, SELF, UP
 
 pytestmark = pytest.mark.xdist_group("passes")
@@ -103,45 +105,45 @@ def _assert_same(got: Cells, want: Cells, label: str) -> None:
 
 def test_emit_plan_reads_the_tables_of_the_call(chem: Chemistry) -> None:
     variants = _variants(chem)
-    assert life._emit_plan(variants["shipped"]) == ((0, frozenset({ANY, SELF}), False, True, True, True, True),)
-    assert life._emit_plan(variants["multi"]) == (
+    assert emit_plan(variants["shipped"]) == ((0, frozenset({ANY, SELF}), False, True, True, True, True),)
+    assert emit_plan(variants["multi"]) == (
         (0, frozenset({ANY, SELF}), False, True, True, True, True),
         (1, frozenset({UP, DOWN}), True, False, False, False, False),
         (2, frozenset({DOWN, SELF}), True, True, False, False, False),
     )
-    assert life._emit_plan(variants["up_only"]) == ((2, frozenset({UP}), False, False, False, False, False),)
-    assert life._emit_plan(variants["dead"]) == ()
+    assert emit_plan(variants["up_only"]) == ((2, frozenset({UP}), False, False, False, False, False),)
+    assert emit_plan(variants["dead"]) == ()
 
 
 def test_emit_plan_is_full_for_traced_tables(chem: Chemistry) -> None:
     seen = []
 
     def probe(product):
-        seen.append(life._emit_plan(chem.replace(emit_product=product)))
+        seen.append(emit_plan(chem.replace(emit_product=product)))
         return product
 
     jax.jit(probe)(chem.emit_product)
-    assert seen == [life._full_plan()]
-    assert [plan.slot for plan in life._full_plan()] == list(range(E_MAX))
+    assert seen == [full_plan()]
+    assert [plan.slot for plan in full_plan()] == list(range(E_MAX))
 
 
 def test_planned_emits_match_full_loop_bit_for_bit(chem: Chemistry, monkeypatch: pytest.MonkeyPatch) -> None:
     """The planned path, the forced full loop, and the traced-table fallback agree over several keys."""
-    traced = jax.jit(lambda cells, tables, key: life.life_pass(cells, chem.replace(**tables), key, 0))
+    traced = jax.jit(lambda cells, tables, key: life_pass(cells, chem.replace(**tables), key, 0))
     changed = 0
     for name, variant in _variants(chem).items():
         tables = {table: getattr(variant, table) for table in _TABLES}
         for seed in _KEYS:
             cells, key = _random_cells(chem, seed), jax.random.key(seed)
-            planned = life.life_pass(cells, variant, key, 0)
+            planned = life_pass(cells, variant, key, 0)
             with monkeypatch.context() as patch:
-                patch.setattr(life, "_emit_plan", lambda _chem: life._full_plan())
-                full = life.life_pass(cells, variant, key, 0)
+                patch.setattr(emit, "emit_plan", lambda _chem: full_plan())
+                full = life_pass(cells, variant, key, 0)
             _assert_same(planned, full, f"{name} key {seed} forced full loop")
             _assert_same(planned, traced(cells, tables, key), f"{name} key {seed} traced tables")
             if name != "dead":
                 changed += int(
-                    np.sum(np.asarray(planned.material) != np.asarray(life._age(cells.material, cells.age, chem)[0]))
+                    np.sum(np.asarray(planned.material) != np.asarray(advance_age(cells.material, cells.age, chem)[0]))
                 )
     # The comparison is vacuous unless emit writes happen.
     assert changed > 100
