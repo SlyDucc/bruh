@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.agents.actions import apply_actions
+from evolutionary_neural_networks.matter.agents.actions import apply_actions, n_actions_for
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, apply_body_effects, resolve_burial
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells
@@ -38,8 +38,18 @@ def _empty_bodies(count: int, cfg: BodyConfig) -> Bodies:
     )
 
 
-def _resize_bodies(bodies: Bodies, count: int) -> Bodies:
-    """Pad with dead slots or truncate `bodies` to exactly `count` slots."""
+def _widen_inventory(bodies: Bodies, size: int) -> Bodies:
+    """Append empty inventory slots up to `size`. A wider inventory stays as it is."""
+    extra = size - int(bodies.inv_has.shape[1])
+    if extra <= 0:
+        return bodies
+    names = ("inv_mat", "inv_temp", "inv_age", "inv_burn", "inv_has")
+    return bodies.replace(**{name: jnp.pad(getattr(bodies, name), ((0, 0), (0, extra))) for name in names})
+
+
+def _resize_bodies(bodies: Bodies, count: int, inventory_size: int) -> Bodies:
+    """Pad with dead slots or truncate `bodies` to `count` slots, each with at least `inventory_size` item slots."""
+    bodies = _widen_inventory(bodies, inventory_size)
     current = int(np.asarray(bodies.pos).shape[0])
     if current == count:
         return bodies
@@ -90,32 +100,33 @@ class SandboxRunner:
         return fn
 
     def _get_physics_fn(self, shape):
-        """Return the counted physics jit `fn(cells, key, start_tick, n_ticks)` for one `(pass config, shape)`.
+        """Return the counted physics jit `fn(cells, key, start_tick, n_ticks, rates)` for one `(passes, shape)`.
 
-        The tick count is a traced argument, so `matter.step.run_ticks` runs every tick of a step as one
-        `fori_loop` in one device call, bit-identical to looping `run_tick`, and changing `physics_ticks`
-        never recompiles. On a GPU the pass rates gate by select instead of `lax.cond` (same cells, no
-        device-to-host round trip per pass).
+        `_enabled_rates` gives the rates. The tick count and the rates are traced arguments, so
+        `matter.step.run_ticks` runs every tick of a step as one `fori_loop` in one device call, bit-identical
+        to looping `run_tick`, and changing `physics_ticks` or a rate never recompiles. On a GPU the pass rates
+        gate by select instead of `lax.cond` (same cells, no device-to-host round trip per pass).
         """
         shape_key = tuple(int(s) for s in shape)
-        cache_key = (self._state._pass_enabled, self._state._pass_rates, shape_key)
+        cache_key = (self._state._pass_enabled, shape_key)
         with self._state._fn_lock:
             fn = self._state._phys_fns.get(cache_key)
             if fn is None:
                 passes = tuple(p for p, on in zip(DEFAULT_PASSES, self._state._pass_enabled, strict=False) if on)
-                filtered_rates = tuple(
-                    r for r, on in zip(self._state._pass_rates, self._state._pass_enabled, strict=False) if on
-                )
-                rates = None if all(r == 1 for r in filtered_rates) else filtered_rates
                 chem = self._state._chem
                 select = jax.default_backend() == "gpu"
 
-                def run(c, k, t, n):
+                def run(c, k, t, n, rates):
                     return run_ticks(c, chem, k, t, n, passes=passes, rates=rates, select_rates=select)
 
                 fn = self._state.view._make_counted_jit(run, "physics")
                 self._state._phys_fns[cache_key] = fn
         return fn
+
+    def _enabled_rates(self) -> jnp.ndarray:
+        """Return the rates of the enabled passes, in the pass order of `_get_physics_fn`."""
+        pairs = zip(self._state._pass_rates, self._state._pass_enabled, strict=True)
+        return jnp.asarray([rate for rate, on in pairs if on], jnp.int32)
 
     def _physics_loop_locked(self, cells: Cells, key, tick: int, n_ticks: int):
         """Run `n_ticks` physics ticks in one device call, yielding first to any waiting edit. Step lock held.
@@ -143,7 +154,8 @@ class SandboxRunner:
             current = self._state._cells
             current_tick = int(self._state._tick)
             fn = self._get_physics_fn(current.material.shape)  # the edit may have changed the enabled passes
-        current = fn(current, key, jnp.asarray(current_tick, jnp.int32), jnp.asarray(int(n_ticks), jnp.int32))
+        start, count = jnp.asarray(current_tick, jnp.int32), jnp.asarray(int(n_ticks), jnp.int32)
+        current = fn(current, key, start, count, self._enabled_rates())
         return current, current_tick + int(n_ticks), False, yielded
 
     def _agent_jits(self) -> tuple:
@@ -175,8 +187,14 @@ class SandboxRunner:
             )
         return self._state._agent_fns
 
+    def _pad_logits(self, logits):
+        """Pad the last axis with zeros, because scripted agents have no logits for extra signal channels."""
+        logits = jnp.asarray(logits, dtype=jnp.float32)
+        missing = n_actions_for(self._state._body_cfg) - logits.shape[-1]
+        return jnp.pad(logits, [(0, 0)] * (logits.ndim - 1) + [(0, missing)]) if missing else logits
+
     def _brain_logits(self, alive, spatial, scalar, aim):
-        """Return stacked `(capacity, 13)` logits, updating each alive slot's carry in `self._state._brains`.
+        """Return stacked `(capacity, actions)` logits, updating each alive slot's carry in `self._state._brains`.
 
         A group of at least two alive slots sharing one `(kind, brain type)` runs
         one cached vmapped apply over the fixed capacity (inactive slots filled
@@ -200,7 +218,8 @@ class SandboxRunner:
             stacked = self._brain_logits_vmap(best_key, best_slots, alive, spatial, scalar, aim)
             if stacked is not None:
                 return stacked
-        logits = [jnp.zeros((13,), jnp.float32) for _ in range(self._state._capacity)]
+        width = n_actions_for(self._state._body_cfg)
+        logits = [jnp.zeros((width,), jnp.float32) for _ in range(self._state._capacity)]
         for slot in alive_slots:
             brain, params, carry = self._state._brains[slot]
             obs = BrainObs(
@@ -211,9 +230,9 @@ class SandboxRunner:
                 born=jnp.bool_(False),
             )
             action, new_carry = self._brain_apply(slot, brain)(params, carry, obs)
-            logits[slot] = jnp.asarray(action.logits, dtype=jnp.float32)
+            logits[slot] = self._pad_logits(action.logits)
             self._state.update_carry(slot, new_carry)
-        return jnp.stack(logits) if logits else jnp.zeros((0, 13), jnp.float32)
+        return jnp.stack(logits) if logits else jnp.zeros((0, width), jnp.float32)
 
     def _brain_logits_vmap(self, best_key, best_slots, alive, spatial, scalar, aim):
         """One vmapped brain pass over fixed capacity for the homogeneous group; None means use per-slot."""
@@ -251,7 +270,7 @@ class SandboxRunner:
         masked_carry = jax.tree_util.tree_map(mask, new_carry, stacked_carry)
         for slot in best_slots:
             self._state.update_carry(slot, jax.tree_util.tree_map(lambda a, s=slot: a[s], masked_carry))
-        logits = jnp.where(alive_arr[:, None], jnp.asarray(actions.logits, dtype=jnp.float32), jnp.float32(0.0))
+        logits = jnp.where(alive_arr[:, None], self._pad_logits(actions.logits), jnp.float32(0.0))
         for slot in range(self._state._capacity):
             if not alive[slot] or slot in group:
                 continue
@@ -264,7 +283,7 @@ class SandboxRunner:
                 born=jnp.bool_(False),
             )
             action, new_carry_slot = self._brain_apply(slot, brain)(params, carry, obs_slot)
-            logits = logits.at[slot].set(jnp.asarray(action.logits, dtype=jnp.float32))
+            logits = logits.at[slot].set(self._pad_logits(action.logits))
             self._state.update_carry(slot, new_carry_slot)
         return logits
 

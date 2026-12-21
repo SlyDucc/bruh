@@ -101,7 +101,13 @@ class SandboxView:
             self._state._compile_started = time.monotonic()
         try:
             fn = self._state.runner._get_physics_fn(shape)
-            out = fn(cells, jax.random.PRNGKey(self._state._seed), jnp.asarray(0, jnp.int32), jnp.asarray(1, jnp.int32))
+            out = fn(
+                cells,
+                jax.random.PRNGKey(self._state._seed),
+                jnp.asarray(0, jnp.int32),
+                jnp.asarray(1, jnp.int32),
+                self._state.runner._enabled_rates(),
+            )
             jax.block_until_ready(out)
         except Exception:
             logger.warning("sandbox physics warmup failed; compile state reset to idle", exc_info=True)

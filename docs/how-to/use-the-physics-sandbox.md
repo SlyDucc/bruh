@@ -49,7 +49,12 @@ Pass `--cpu` to run the world on the CPU.
 Pass `--gpu` to run the world on a GPU.
 Pass `--physics-ticks N` to set physics ticks per step.
 The range for `N` is 1 to 16.
-The default value is 4.
+The default is the value saved with the `--genome` file, or 4 without one.
+
+Pass `--genome FILE` to run a saved genome.
+The sandbox uses the vision, eat cost, inventory, signal, and fluid settings of its training run.
+An older file without these settings gets the default values.
+A scene file keeps its own ticks, rates, and fluid solver.
 
 Pass `--no-warmup` to turn off background warmup at start.
 Do not pass `--cpu` and `--gpu` together.
@@ -398,6 +403,7 @@ The next names are `fire`, `charge`, `life`, and `fields`.
 
 A rate greater than 1 runs the pass on fewer ticks.
 Turn a pass off to isolate the effect of the other passes.
+The rates follow Ticks/step as they do in training, until you change a rate.
 
 ## Save and load a scene
 
@@ -408,6 +414,7 @@ Turn a pass off to isolate the effect of the other passes.
 Pass `--scene FILE` at start to load a scene file.
 The load restores cells, agents, seed, and pass settings.
 The reload gives the same world that you saved.
+In a running world, the save waits for the current step to end.
 
 ## Use the sandbox without a browser
 

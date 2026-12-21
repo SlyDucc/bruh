@@ -31,7 +31,7 @@ from evolutionary_neural_networks.matter.scripted import (
     WaitNearWater,
 )
 from evolutionary_neural_networks.matter.scripted.build import DamBuilder, StepBuilder
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
+from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells, material_id
@@ -319,11 +319,12 @@ def build_preset_scene(
     chem: Chemistry,
     seed: int = 42,
     max_agents: int = 8,
+    physics_ticks: int = 4,
 ) -> Any:
     """Build one fresh `matter.sandbox.Scene` for preset `name`.
 
     The scene starts at tick and step zero with every pass enabled
-    at the shipped `DEFAULT_PASS_RATES`, no living agents, and a
+    at the training rates for `physics_ticks`, no living agents, and a
     seeded rng key, so a built preset replays deterministically.
     """
     from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
@@ -339,10 +340,10 @@ def build_preset_scene(
         seed=int(seed),
         tick=0,
         step=0,
-        pass_enabled=(True,) * 8,
-        pass_rates=DEFAULT_PASS_RATES,
+        pass_enabled=(True,) * len(DEFAULT_PASSES),
+        pass_rates=pass_rates_for_ticks(physics_ticks),
         agent_kinds=(),
-        physics_ticks=4,
+        physics_ticks=int(physics_ticks),
         rng_key=jax.random.PRNGKey(int(seed)),
         preset=name,
     )
@@ -364,13 +365,15 @@ def make_sandbox_agent(
     kind: str,
     loaded_genome: Any = None,
     loaded_brain_cfg: Any = None,
+    vision_rays: bool = False,
 ) -> tuple[Any, Any]:
     """Return `(brain, params)` for one sandbox agent `kind`.
 
     Scripted kinds return a fresh brain with its `default_params()`.
     The `"genome"` kind requires `loaded_genome` and wraps it in a
     `GrowingBrain` built from `loaded_brain_cfg` (or the default
-    matter brain config when no config is supplied).
+    matter brain config when no config is supplied). `vision_rays` tells
+    the reactive forager that far cells hold rays.
     """
     if kind == "genome":
         if loaded_genome is None:
@@ -380,5 +383,5 @@ def make_sandbox_agent(
     factory = _AGENT_FACTORIES.get(kind)
     if factory is None:
         raise ValueError(f"unknown sandbox agent kind {kind!r}; choices: {sorted(_AGENT_FACTORIES)}")
-    brain = factory()
+    brain = ReactiveForager(vision_rays=vision_rays) if kind == "reactive" else factory()
     return brain, brain.default_params()

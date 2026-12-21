@@ -141,7 +141,7 @@ def test_configure_jax_cache_defaults_and_opt_out(tmp_path) -> None:
 
 def test_cli_parse_new_sandbox_flags(capsys) -> None:
     args = matter_cli.parse_args([])
-    assert args.cpu is False and args.physics_ticks == 4 and args.no_warmup is False
+    assert args.cpu is False and args.physics_ticks is None and args.no_warmup is False
     assert args.gpu is False and args.port == 8080
     args = matter_cli.parse_args(["--sandbox", "--cpu", "--physics-ticks", "8", "--no-warmup"])
     assert args.sandbox is True and args.cpu is True

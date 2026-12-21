@@ -22,7 +22,7 @@ from _sandbox_perf_helpers import (
     _wait_until,
 )
 
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
+from evolutionary_neural_networks.matter.step import pass_rates_for_ticks
 
 
 def _measure_steps(sim, count: int) -> list[float]:
@@ -124,13 +124,13 @@ def test_gpu_step_and_control_bars_with_8_agents() -> None:
 
 @pytest.mark.slow
 def test_cpu_32x16x32_step_and_edit_latency_bars() -> None:
-    """CPU 32x16x32 bars with DEFAULT_PASS_RATES."""
+    """CPU 32x16x32 bars with the training pass rates of each tick count."""
     sim = _make_sim(LARGE, preset=None, num_agents=0, physics_ticks=1)
     srv = None
     started = False
     try:
         status = sim.status()
-        assert status.get("pass_rates") == list(DEFAULT_PASS_RATES), status.get("pass_rates")
+        assert status.get("pass_rates") == list(pass_rates_for_ticks(1)), status.get("pass_rates")
         _assert_status_contract(status)
         sim.control({"action": "set", "physics_ticks": 1})
         sim.step_once()

@@ -94,9 +94,9 @@ The plain matter mode has no cell or scene routes.
 | `--seed` | 42 |
 | `--steps-per-tick` | 1 |
 | `--max-tps` | 30.0 |
-| `--physics-ticks` | 4 (range 1 to 16) |
+| `--physics-ticks` | the value saved with `--genome`, else 4 (range 1 to 16) |
 | `--start-paused` | off |
-| `--genome` | none; replays one genome in every agent |
+| `--genome` | none; replays one genome in every agent with its saved training settings |
 | `--training` and `--no-training` | on for `localhost` / `127.0.0.1`, off for other hosts; explicit `--training` also starts paused |
 | `--gpu` and `--cpu` | both off; the pair errors when both set |
 | `--no-warmup` | off (sandbox mode only) |

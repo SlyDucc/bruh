@@ -71,6 +71,7 @@ def sim_zero(canonical_sandbox_sim):
     sim = canonical_sandbox_sim
     _reset(sim)
     sim.control({"action": "set", "physics_ticks": 1})
+    sim.control({"action": "passes", "rates": list(DEFAULT_PASS_RATES)})  # the rates of `canonical_run_tick`
     sim.step_once()
     yield sim
 
@@ -141,17 +142,13 @@ def test_preset_none_constructor_defaults_pass_rates(chem) -> None:
 def test_zero_agent_fast_path_matches_full_path_bit_for_bit(sim_zero, canonical_run_tick) -> None:
     """0-agent steps match the canonical `run_tick` reference on cells, bodies, and rng key.
 
-    The canonical sim's empty preset defaults rates to `DEFAULT_PASS_RATES`
-    with every pass enabled, exercised here
-    on the canonical 8-cubed grid at `physics_ticks=1` with no living
-    agents. The earlier reference was the 4-cubed `preset=None` sim;
-    the empty preset takes the same default-rates path (`_apply_scene_locked`
-    adopts the scene rates), so the asserts below are unchanged.
+    The fixture sets `DEFAULT_PASS_RATES` with every pass enabled, exercised here
+    on the canonical 8-cubed grid at `physics_ticks=1` with no living agents.
     """
     sim = sim_zero
     status = sim.status()
     assert status.get("pass_rates") == list(DEFAULT_PASS_RATES), (
-        f"empty preset must default pass_rates to DEFAULT_PASS_RATES, got {status.get('pass_rates')!r}"
+        f"the reference needs DEFAULT_PASS_RATES, got {status.get('pass_rates')!r}"
     )
     assert [bool(v) for v in status.get("pass_enabled", [])] == [True] * len(DEFAULT_PASS_RATES)
     _assert_status_contract(status)
@@ -176,6 +173,7 @@ def test_single_tick_loop_matches_run_ticks_bit_for_bit(sim8, canonical_run_tick
     """
     _reset(sim8)
     sim8.control({"action": "set", "physics_ticks": 2})
+    sim8.control({"action": "passes", "rates": list(DEFAULT_PASS_RATES)})  # the rates of `canonical_run_tick`
     sim8.step_once()  # warm-up compiles; parity is measured from this state
     bodies_before = sim8._state._bodies
     expected_cells, expected_key, expected_tick = _manual_reference(

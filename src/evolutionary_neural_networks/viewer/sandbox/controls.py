@@ -98,7 +98,9 @@ class SandboxControls:
             return self._state.view._status_locked()
 
     def _control_mutation(self, cmd: dict, action: str) -> dict:
-        with self._state._edit_lock():
+        # A snapshot saves the whole scene, so it must not enter a half-finished step.
+        lock = self._state._step_boundary if action == "snapshot" else self._state._edit_lock
+        with lock():
             captured = _MUTATION_HANDLERS[action](self, cmd)
         if captured is not None:
             self._state.publisher._publish_captured(captured)
@@ -188,10 +190,7 @@ class SandboxControls:
             if not isinstance(raw, (list, tuple)) or len(raw) != 3:
                 raise ValueError("grid must be [X, Y, Z]")
             grid = Config(*[check_int(v, 4, 2**31 - 1, "grid size") for v in raw])
-        from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
-
-        scene = build_preset_scene(name, grid, self._state._chem, seed=seed, max_agents=self._state._capacity)
-        self._state._apply_scene_locked(scene, preset=name)
+        self._state._apply_scene_locked(self._state._preset_scene(name, grid, seed), preset=name)
         self._state._undo.clear()
         self._state._redo.clear()
         self._state._snapshot = None
