@@ -91,7 +91,10 @@ class Replay(MatterSimulation):
         index = integer(index, "world", 0, item["seeds"] - 1)
         seed = train_world_seeds(item["seed"], generation, item["seeds"], TRAIN_SEED_MOD)[index]
         key = train_keys(item["seed"], generation, item["seeds"])[index]
-        super().__init__(_config(stage, args, seed), brain=GrowingBrain(brain_cfg))
+        brain = GrowingBrain(brain_cfg, float_slots=meta.get("float_slots", 0))
+        if meta.get("float_slots"):
+            genome = brain.prepare(genome)
+        super().__init__(_config(stage, args, seed), brain=brain)
         self.details = dict(id=item["id"], generation=generation, index=index, checkpoint=meta["gen"])
         self.limit = args["steps"]
         self.unlimited = False

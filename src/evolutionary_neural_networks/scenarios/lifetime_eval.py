@@ -10,6 +10,7 @@ import numpy as np
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.scenarios.capacity import Capacity
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.foraging_eval import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.population import stage_start
@@ -38,7 +39,7 @@ def setup(args):
     cfg = world_config(args)
     forage_cfg = world_config(replace(args, grid=args.grid if args.smoke else (32, 16, 32)))
     worlds = EnvironmentMix.from_options("ecosystem" if args.smoke else "arid,ecosystem,forest,highlands,wetland")
-    return stage_context(
+    ctx = stage_context(
         args,
         brain,
         config,
@@ -48,6 +49,20 @@ def setup(args):
         run=make_rollout(chem, brain, cfg, args.steps),
         forage=ForagingEvaluator(chem, forage_cfg, args.forage_steps, worlds),
     )
+
+    def rebuild(updated):
+        ctx.brain, ctx.brain_cfg, ctx.h_max = updated, updated.config, updated.h_max
+        ctx.run = make_rollout(chem, updated, cfg, args.steps)
+        ctx.forage = ForagingEvaluator(chem, forage_cfg, args.forage_steps, worlds)
+
+    if args.auto_grow or args.sparse_synapses or args.scale_connections:
+        ctx.capacity = Capacity(args, config, rebuild)
+    return ctx
+
+
+@jax.jit(static_argnums=0)
+def _pack(brain, genomes):
+    return jax.vmap(jax.vmap(brain.prepare))(genomes)
 
 
 def paired_choices(ctx, genomes, seeds, keys):
@@ -97,6 +112,8 @@ def score_choices(choices, starts):
 
 def measure(ctx, genomes, seeds, keys):
     args = ctx.args
+    if getattr(args, "sparse_synapses", False):
+        genomes = _pack(ctx.brain, genomes)
     choices, starts = paired_choices(ctx, genomes, seeds, keys)
     memory, coverage = score_choices(choices, starts)
     pairs = list(zip(seeds, keys, strict=True))
@@ -130,7 +147,10 @@ def evaluate_best(ctx, gen, best_single, genomes):
     seeds = list(range(20000, 20000 + args.eval_seeds))
     scores, row = measure(ctx, batch, seeds, eval_keys(args.seed, args.eval_seeds))
     metrics = {f"eval_{k}": v for k, v in row.items()}
-    return CheckpointOutcome(metrics, (float(scores.mean()),), metrics, dict(gen=gen, seed=args.seed, **metrics))
+    meta = dict(gen=gen, seed=args.seed, **metrics)
+    if getattr(args, "sparse_synapses", False):
+        meta["float_slots"] = ctx.brain.slots
+    return CheckpointOutcome(metrics, (float(scores.mean()),), metrics, meta)
 
 
 def build_summary(ctx, result, started):
@@ -152,7 +172,10 @@ def build_summary(ctx, result, started):
 
 
 def format_row(row):
+    growth = ""
+    if "hidden_capacity" in row:
+        growth = f" hidden={row['hidden_mean']:.1f}/{row['hidden_capacity']} slots={row['sparse_slots']}"
     return (
         f"gen {row['gen']} memory={row['memory_score']:.3f} forage={row['forage_alive_frac']:.3f}"
-        f" coverage={row['paired_coverage']:.3f} fitness={row['fitness_mean']:.3f}"
+        f" coverage={row['paired_coverage']:.3f} fitness={row['fitness_mean']:.3f}{growth}"
     )

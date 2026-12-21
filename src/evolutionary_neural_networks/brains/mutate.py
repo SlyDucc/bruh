@@ -208,11 +208,25 @@ def _del_retina_channel(rng, params: dict, p_del: float, n_spatial: int = 54) ->
     }
 
 
+def _extra_connections(params, add_key, del_key, p_add, p_del, n_out, n_spatial):
+    """Scale expected edits by active hidden count, with one baseline trial per 64 neurons."""
+    hidden = params["node_mask"][:-n_out]
+    count = (hidden > 0.5).sum()
+
+    def extra(i, genome):
+        fraction = jnp.clip((count - 64 * i) / 64.0, 0.0, 1.0)
+        genome = _add_connection(jax.random.fold_in(add_key, i), genome, p_add * fraction, n_spatial)
+        return _del_connection(jax.random.fold_in(del_key, i), genome, p_del * fraction)
+
+    return jax.lax.fori_loop(1, (hidden.size + 63) // 64, extra, params)
+
+
 def mutate_growing(
     rng,
     params: dict,
     std: float,
     *,
+    scale_connections: bool = False,
     p_add_conn: float = 0.25,
     p_del_conn: float = 0.15,
     p_add_neuron: float = 0.08,
@@ -239,6 +253,8 @@ def mutate_growing(
     out = _del_retina_channel(k_del_r, out, p_del_retina, n_spatial=n_spatial)
     out = _add_connection(k_add_c, out, p_add_conn, n_spatial=n_spatial)
     out = _del_connection(k_del_c, out, p_del_conn)
+    if scale_connections and out["node_mask"].size - n_out > 64:
+        out = _extra_connections(out, k_add_c, k_del_c, p_add_conn, p_del_conn, n_out, n_spatial)
     out = _add_neuron(k_add_n, out, p_add_neuron, n_out=n_out)
     out = _del_neuron(k_del_n, out, p_del_neuron, n_out=n_out)
     # Keep inactive weights at 0 so newly activated connections always start fresh.
@@ -341,7 +357,7 @@ def crossover_growing(
     return jax.tree.map(lambda c, a: jnp.where(use_child, c, a), child, p1_clean)
 
 
-def growing_mutator(config: BrainConfig):
+def growing_mutator(config: BrainConfig, *, scale_connections: bool = False):
     """Returns a `(rng, params, std) -> params` mutation hook for matter `GrowingBrain` genomes."""
     p_add_c = config.mut_add_conn
     p_del_c = config.mut_del_conn
@@ -357,6 +373,7 @@ def growing_mutator(config: BrainConfig):
             rng,
             params,
             std,
+            scale_connections=scale_connections,
             p_add_conn=p_add_c,
             p_del_conn=p_del_c,
             p_add_neuron=p_add_n,

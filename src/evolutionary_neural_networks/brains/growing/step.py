@@ -150,16 +150,30 @@ def _update_predictive_coding(
     }
 
 
+def _sparse_drive(values, syn):
+    """Sum sorted inputs in a fixed order so identical agents receive matching drives on GPU."""
+
+    def combine(left, right):
+        dst, x = left
+        other, y = right
+        return other, jnp.where(dst == other, x + y, y)
+
+    _, totals = jax.lax.associative_scan(combine, (syn["dst"], values))
+    return totals.at[syn["ends"]].get(mode="fill", fill_value=0.0)
+
+
 def _recurrent_step(brain, x, state_prev, w, horm: dict, node_mask, retain, syn: dict, k_n) -> dict:
     """Single CTRNN-style recurrent step over all active nodes (loops allowed, no topological sort)."""
     pre = jnp.concatenate([x, state_prev])
     n_vec = horm["noise_eff"] * jax.random.normal(k_n, (brain.m,)) * node_mask
     if brain.slots:
-        # Sum each entry's input into its target. A masked sum (not a scatter-add) keeps the order fixed, so
-        # runs repeat exactly on the GPU.
         pre_s = pre[syn["src"]]
-        hits = syn["dst"][None, :] == jnp.arange(brain.m)[:, None]
-        drive = jnp.sum(jnp.where(hits, (w * pre_s)[None, :], 0.0), axis=1)
+        if brain.levels:
+            # Keep the original reduction order for quantized brains.
+            hits = syn["dst"][None, :] == jnp.arange(brain.m)[:, None]
+            drive = jnp.sum(jnp.where(hits, (w * pre_s)[None, :], 0.0), axis=1)
+        else:
+            drive = _sparse_drive(w * pre_s, syn)
     else:
         pre_s = None
         drive = w @ pre
@@ -216,7 +230,10 @@ def _next_carry(
         "rng": rng,
     }
     if brain.slots:
-        new_carry["syn_level"] = syn["lvl"].astype(jnp.int8)
+        if brain.levels:
+            new_carry["syn_level"] = syn["lvl"].astype(jnp.int8)
+        else:
+            new_carry["w"] = syn["w"]
         new_carry["syn_e"] = syn["e"]
         if brain.list_rigl:
             new_carry.update(

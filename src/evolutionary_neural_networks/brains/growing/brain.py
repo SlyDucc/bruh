@@ -52,7 +52,9 @@ from evolutionary_neural_networks.brains.plasticity import INIT_WEIGHT_STD, OJA_
 class GrowingBrain:
     """Matter-mode growing brain with `initialize_carry`, `init`, and `apply` over `BrainObs`."""
 
-    def __init__(self, config: BrainConfig):
+    def __init__(self, config: BrainConfig, *, float_slots: int = 0):
+        if float_slots and (float_slots < 0 or config.synapse_levels or config.lifetime_rigl or config.predictive):
+            raise ValueError("Sparse float rollouts require fixed wiring, float weights and no predictive coding")
         self.config = config
         self.brain_io = config.brain_io
         self.matter = True
@@ -61,7 +63,7 @@ class GrowingBrain:
         self.stdp = config.stdp
         self.lifetime_rigl = config.lifetime_rigl
         self.levels = config.synapse_levels
-        self.slots = config.synapse_slots
+        self.slots = float_slots or config.synapse_slots
         self.candidates = config.candidates
         self.list_rigl = bool(self.slots) and self.lifetime_rigl
         self.dense_rigl = self.lifetime_rigl and not self.slots
@@ -106,8 +108,10 @@ class GrowingBrain:
             "rng": rng,
         }
         if self.slots:
-            # Synapse list brains: one level and one trace for each list entry (the wiring comes from the genome).
-            carry["syn_level"] = jnp.zeros((self.slots,), jnp.int8)
+            if self.levels:
+                carry["syn_level"] = jnp.zeros((self.slots,), jnp.int8)
+            else:
+                carry["w"] = jnp.zeros((self.slots,), jnp.float32)
             carry["syn_e"] = jnp.zeros((self.slots,), jnp.float32)
             if self.list_rigl:
                 # Lifetime growth: the wiring changes during life, so it lives here, with prune ages and the
@@ -125,7 +129,7 @@ class GrowingBrain:
             carry["conn_mask"] = jnp.zeros((m, n_nodes), jnp.bool_)
         if self.levels and not self.slots:
             carry["level"] = jnp.zeros((m, n_nodes), jnp.int8)
-        elif not self.levels:
+        elif not self.slots:
             carry["w"] = jnp.zeros((m, n_nodes), jnp.float32)
         if self.dense_rigl:
             carry["grow_score"] = jnp.zeros((m, n_nodes), jnp.float32)
@@ -276,10 +280,13 @@ class GrowingBrain:
         return _synapse_list(self, genome)
 
     def prepare(self, genome: dict) -> dict:
-        """The run form of a genome that does not change during a run: adds the synapse list once for list brains."""
+        """Pack rollout wiring once and omit dense matrices from floating-point lists."""
         if not self.slots:
             return genome
-        return {**genome, "syn": self.synapse_list(genome)}
+        packed = {**genome, "syn": self.synapse_list(genome)}
+        if not self.levels:
+            del packed["w0"], packed["conn_mask"]
+        return packed
 
     def _size_cost(self, conn_mask, node_mask, genome=None, synapses=None):
         """Metabolic size cost of the active wiring (see `synapses.size_cost`)."""
