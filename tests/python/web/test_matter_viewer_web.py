@@ -390,3 +390,16 @@ def test_inplace_replay_switch_and_energy_chart() -> None:
     assert "slice(-MAX_ROWS)" in chart_js
     assert "schedule(" in chart_js
     assert "Math.min(..." not in _read("matter/line_chart.js")
+
+
+def test_agents_can_be_picked_and_followed() -> None:
+    """A click tests the drawn agent bodies, and a selection with a slot moves with its agent."""
+    markers = _read("matter/view3d/markers.js")
+    assert "export function agentPicker" in markers
+    assert "BODY[0][axis]" in markers and "[BODY, rgb]" in markers  # One box for drawing and picking.
+    assert "agentPicker(" in _read("matter/view3d/view3d.js")
+    assert "agentPicker(" in _read("matter/sandbox/geom3d.js")
+    main = _read("matter/main.js")
+    fetch = main[main.index("async function fetchState") : main.index("async function refreshStateNow")]
+    assert "st.epoch !== status.epoch" in main and "!agent?.alive" in main  # Another agent can take the slot.
+    assert fetch.index("followSelectedAgent()") < fetch.index("draw()")

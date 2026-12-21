@@ -1,9 +1,10 @@
 // Sandbox 3D geometry: exact DDA ray pick with face normals, work-plane
 // and cut-surface targets, ghost instance packing, and voxel packing
 // with cut and hidden-material filtering. Pure functions, no DOM.
-// Results carry kind "voxel", "plane", or "cut". For plane and cut
+// Results carry kind "voxel", "plane", "cut", or "agent". For plane and cut
 // hits, adjacent is the target cell itself: attach paints into it.
 import { materialAt } from "../decode.js";
+import { agentPicker } from "../view3d/markers.js";
 import { INSTANCE_STRIDE, isHiddenMaterial, packInstances, walkRay } from "../view3d/geom.js";
 
 function isEmptyMat(info, matId) {
@@ -22,7 +23,8 @@ function isShell(shape, c, showShell) {
 }
 
 // Exact mirror of the Python ray_pick_voxel DDA. opts: { showShell,
-// cutX, cutY, cutZ, hiddenMaterials, plane: { axis, index } | null }.
+// cutX, cutY, cutZ, hiddenMaterials, plane: { axis, index } | null, agents }.
+// With `agents`, a hit on an agent body has kind "agent" and the `slot` of the agent.
 export function pickVoxelWithFace(origin, dir, snap, info, opts) {
   const shape = snap.shape;
   const o = opts || {};
@@ -31,7 +33,15 @@ export function pickVoxelWithFace(origin, dir, snap, info, opts) {
   const cutZ = o.cutZ === undefined ? shape[2] - 1 : o.cutZ;
   const plane = o.plane || null;
   const ctx = { shape, snap, info, o, cutX, cutY, cutZ, plane };
-  return walkRay(origin, dir, shape, (cell, step, enteredAxis) => _hitFromStep({ ...ctx, cell, step, enteredAxis }));
+  const agentAt = o.agents ? agentPicker(origin, dir, snap, o) : () => null;
+  return walkRay(origin, dir, shape, (cell, step, enteredAxis) => {
+    const agent = agentAt(cell);
+    if (agent) {
+      const { x, y, z, slot } = agent;
+      return { x, y, z, slot, normal: [0, 0, 0], kind: "agent", adjacent: null };
+    }
+    return _hitFromStep({ ...ctx, cell, step, enteredAxis });
+  });
 }
 
 function _hitFromStep(ctx) {
@@ -52,7 +62,8 @@ function _hitFromStep(ctx) {
   if (plane && !pastCut && !shell && cell[plane.axis] === plane.index) {
     return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "plane", adjacent: cell.slice() };
   }
-  if (enteredAxis >= 0 && pastCut && !shell) {
+  // Inspect looks for what is drawn, so its ray passes the cut-away cells that the edit tools paint into.
+  if (enteredAxis >= 0 && pastCut && !shell && !o.agents) {
     return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "cut", adjacent: cell.slice() };
   }
   return null;

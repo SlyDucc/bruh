@@ -9,7 +9,8 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function _pickOpts(s) {
   const planeAxis = s.state.planeAxis, planeIndex = s.state.planeIndex;
   return { showShell: s.state.showShell, cutX: s.state.cutX, cutY: s.state.cutY, cutZ: s.state.cutZ,
-    hiddenMaterials: s.state.hiddenMaterials, plane: s.state.workPlaneOn ? {axis:planeAxis, index:planeIndex} : null };
+    hiddenMaterials: s.state.hiddenMaterials, agents: s.state.tool === "inspect" && !(s.drag && s.drag.mode !== "edit"),
+    plane: s.state.workPlaneOn ? {axis:planeAxis, index:planeIndex} : null };
 }
 function _hitAt(s, clientX, clientY) {
   const snap = s.ctx.snap(), info = s.ctx.info(); if (!snap || !info) return null;
@@ -123,7 +124,6 @@ function _setPlaneAxis(s, axis) {
 function _onPointerDown(s, ev) {
   try { s.canvas.setPointerCapture(ev.pointerId); } catch (e) { /* capture is best effort */ }
   s.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-  if (!s.boxState || s.boxState.phase !== "height") s.lastHit = _hitAt(s, ev.clientX, ev.clientY);
   if (s.pointers.size === 2) {
     const pts = [...s.pointers.values()];
     s.pinch = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
@@ -137,6 +137,7 @@ function _onPointerDown(s, ev) {
   s.drag = { mode, button: ev.button, alt: Boolean(ev.altKey), startX: ev.clientX, startY: ev.clientY,
     lastX: ev.clientX, lastY: ev.clientY, pendingX: 0, pendingY: 0, strokeKey: "",
     stroke: `${Date.now()}-${Math.random()}` };
+  if (!s.boxState || s.boxState.phase !== "height") s.lastHit = _hitAt(s, ev.clientX, ev.clientY);
   if (mode === "edit") {
     const { tool } = _effTool(s);
     if (tool === "box") _boxPointerDown(s, s.lastHit);
@@ -195,7 +196,7 @@ function _endPointer(s, ev) {
     if (tool === "box" && s.boxState && s.boxState.phase === "footprint") {
       Object.assign(s.boxState, { phase: "height", lockY: ev.clientY }); s.boxHeight = 1;
     }
-    else if (shortClick && tool === "inspect" && hit) { s.ctx.onSelect(hit.x, hit.y, hit.z); s.ctx.onInspect(hit); }
+    else if (shortClick && tool === "inspect" && hit) { s.ctx.onSelect(hit); s.ctx.onInspect(hit); }
     else if (shortClick && tool === "spawn") _applyToolAt(s, hit);
   } s.drag = null; _refreshGhost(s);
 }

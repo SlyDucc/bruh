@@ -41,7 +41,7 @@ function _inspectorDom(root, ctx) {
   const cellBox = makeEl("div", "stats");
   const reactionHost = makeEl("div", "");
   const agentBox = makeEl("div", "stats");
-  root.appendChild(makeEl("div", "muted", "Use the Inspect tool (I) on a cell."));
+  root.appendChild(makeEl("div", "muted", "Use the Inspect tool (I) on a cell or an agent."));
   root.appendChild(cellBox);
   root.appendChild(reactionHost);
   const slotRow = makeEl("div", "sb-row");
@@ -113,8 +113,8 @@ async function _inspectAgent(s, slot) {
   try {
     const res = await fetch(`/api/agent_senses?slot=${slot}`);
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "senses request failed");
     if (s.slot !== slot || !s.ctx.isOpen()) return;
+    if (!res.ok) throw new Error(data.error || "senses request failed");
     agentBox.replaceChildren();
     addRow(agentBox, "Slot", String(data.slot));
     addRow(agentBox, "Alive", data.alive ? "yes" : "no");
@@ -138,6 +138,12 @@ async function _inspectAgent(s, slot) {
   }
 }
 
+function _clearAgent(s) {
+  s.slot = undefined; // Drops an answer that is still on its way.
+  s.agentBox.replaceChildren();
+  s.ctx.onVision(null, null);
+}
+
 function _onSensesClick(s) {
   const slot = Number(s.slotInput.value);
   if (Number.isInteger(slot) && slot >= 0) _inspectAgent(s, slot);
@@ -157,6 +163,7 @@ async function _refresh(s) {
 export function createInspector(root, ctx) {
   const s = _inspectorDom(root, ctx);
   s.sensesBtn.addEventListener("click", () => _onSensesClick(s));
-  return { inspectCell: (x, y, z) => _inspectCell(s, x, y, z), inspectAgent: (slot) => _inspectAgent(s, slot),
-    refresh: () => { s.stale = Boolean(s.refreshing); _refresh(s); } };
+  return { inspectCell: (x, y, z) => _inspectCell(s, x, y, z),
+    inspectAgent: (slot) => { s.slotInput.value = String(slot); return _inspectAgent(s, slot); },
+    clearAgent: () => _clearAgent(s), refresh: () => { s.stale = Boolean(s.refreshing); _refresh(s); } };
 }

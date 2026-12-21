@@ -74,9 +74,13 @@ export function initSandbox(ctx) {
     selected: () => ctx.getSelected(),
     postEdit: (edit, stroke) => editQueue.push(edit, stroke),
     postControl: (cmd) => ctx.post(cmd),
-    onInspect: (cell) => u.inspector.inspectCell(cell.x, cell.y, cell.z),
+    onInspect: (hit) => {
+      u.inspector.inspectCell(hit.x, hit.y, hit.z);
+      if (hit.slot === undefined) u.inspector.clearAgent();
+      else u.inspector.inspectAgent(hit.slot);
+    },
     onPickMaterial: (id) => applyMaterial(u, id),
-    onSelect: (x, y, z) => ctx.onSelect(x, y, z),
+    onSelect: (hit) => ctx.onSelect(hit),
     onToolChange: () => {
       u.openPanel("Edit");
       syncTools(u);
