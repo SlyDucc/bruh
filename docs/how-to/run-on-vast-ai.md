@@ -105,8 +105,9 @@ The script does these steps:
 - It does not start if the spent money in the ledger, plus `--max-hours` at that price, is more than `--budget` (default `$5`).
 - It copies `runs/` back every 2 minutes, and stops the batch at `--max-hours`.
 - If a box reports an error or does not start in 8 minutes, it destroys that box and tries the next offer (up to 3).
-- It destroys the box when the batch ends, also after an error or Ctrl+C.
-- It adds the hours and the cost to the ledger (`--ledger`, default `runs/vast-ledger.md`).
+- It destroys the box and stops when the batch ends, also after an error, Ctrl+C, or a stop signal.
+- It adds the hours and the cost to the ledger (`--ledger`, default `runs/vast-ledger.md`). It creates the ledger when it is missing.
+  The spent money is the total of all rows, so raise `--budget` or start a new ledger when the total comes near the limit.
 
 To add a file or a folder to the upload, for example a run folder to score, use `--with <path>` one or more times.
 

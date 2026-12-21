@@ -15,7 +15,7 @@
 # - Refuses to start when (spent so far in the ledger) + max-hours * price is more than --budget.
 # - Stops the batch at --max-hours, copies runs/ back, and always destroys the box on exit (also on errors and
 #   Ctrl+C). Copies runs/ back every poll, so a lost box loses at most one poll interval of results.
-# - Adds a row with the real hours and cost to the ledger.
+# - Adds a row with the real hours and cost to the ledger, and creates the ledger when it is missing.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
@@ -83,16 +83,29 @@ tarball=$(scripts/remote/pack.sh "${extra[@]}" | sed -n 's/^wrote \(\S*\) .*/\1/
 
 instance=""
 start=$(date +%s)
+# A signal during `create` or `destroy` waits until the instance id is known or the box is gone.
+hold=0 stopped=0
+on_signal() {
+    stopped=$1
+    [[ $hold -eq 1 ]] || exit "$stopped"
+}
+release_signals() {
+    hold=0
+    [[ $stopped -eq 0 ]] || exit "$stopped"
+}
 destroy() {
     if [[ -n "$instance" ]]; then
         echo "destroying instance $instance"
-        echo y | vastai destroy instance "$instance" > /dev/null || echo "DESTROY FAILED: destroy $instance by hand" >&2
+        (trap '' INT TERM; echo y | vastai destroy instance "$instance" > /dev/null) || echo "DESTROY FAILED: destroy $instance by hand" >&2
         local hours cost
         hours=$(python3 -c "print(round(($(date +%s) - $start) / 3600, 2))")
         cost=$(python3 -c "print(f'{$hours * $dph:.2f}')")
         echo "box time ${hours} h, about \$$cost"
-        if [[ -f "$ledger" ]]; then
-            python3 - "$ledger" "$(date +%F)" "$instance ($where, \$$dph/h)" "$hours" "$cost" "$(basename "$batch")" <<'EOF'
+        if [[ ! -f "$ledger" ]]; then
+            mkdir -p "$(dirname "$ledger")"
+            printf '| Date | Box | Hours | Cost | Batch |\n| --- | --- | --- | --- | --- |\n' > "$ledger"
+        fi
+        python3 - "$ledger" "$(date +%F)" "$instance ($where, \$$dph/h)" "$hours" "$cost" "$(basename "$batch")" <<'EOF'
 import re, sys
 path, date, box, hours, cost, what = sys.argv[1:]
 lines = open(path).read().splitlines()
@@ -109,11 +122,12 @@ for i, l in enumerate(lines):
         lines[i] = re.sub(r"\*\*\$[\d.]+ of", f"**${total:.2f} of", l)
 open(path, "w").write("\n".join(lines) + "\n")
 EOF
-        fi
         instance=""
     fi
 }
-trap destroy EXIT INT TERM
+trap 'hold=1; destroy' EXIT
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
 
 # Try up to 3 offers, cheapest first. A host that reports an error, or does not start in 8 minutes, is destroyed
 # (its few minutes go to the ledger) and the next offer is tried.
@@ -126,9 +140,11 @@ status="none"
 for line in "${offers[@]}"; do
     read -r offer dph where <<< "$line"
     start=$(date +%s)
-    created=$(vastai create instance "$offer" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" --ssh \
+    hold=1
+    created=$(trap '' INT TERM; vastai create instance "$offer" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" --ssh \
         --direct --onstart-cmd "apt-get update && apt-get install -y git curl tmux rsync ca-certificates" --raw)
     instance=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["new_contract"])' "$created")
+    release_signals
     echo "created instance $instance (offer $offer, \$$dph/h, $where)"
     host="" port=""
     for _ in $(seq 1 32); do
@@ -153,7 +169,9 @@ print(d.get("actual_status") or "unknown", str(host).strip(), port)
     done
     [[ "$status" == running ]] && break
     echo "instance $instance did not start ($status); trying the next offer" >&2
+    hold=1
     destroy
+    release_signals
 done
 [[ "$status" == running ]] || { echo "no box started" >&2; exit 1; }
 ssh_opts=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -o ServerAliveInterval=30 -p "$port")
