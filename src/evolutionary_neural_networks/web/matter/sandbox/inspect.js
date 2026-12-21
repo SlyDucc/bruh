@@ -2,6 +2,8 @@
 // senses with the limited-vision overlay pushed into the 3D ghost.
 // All dynamic text goes through textContent; no HTML strings are built.
 
+const REFRESH_MS = 200;
+
 function makeEl(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -39,7 +41,7 @@ function _inspectorDom(root, ctx) {
   const cellBox = makeEl("div", "stats");
   const reactionHost = makeEl("div", "");
   const agentBox = makeEl("div", "stats");
-  root.appendChild(makeEl("div", "muted", "Use the Inspect tool (I) on a cell."));
+  root.appendChild(makeEl("div", "muted", "Use the Inspect tool (I) on a cell or an agent."));
   root.appendChild(cellBox);
   root.appendChild(reactionHost);
   const slotRow = makeEl("div", "sb-row");
@@ -81,14 +83,17 @@ function _renderReactions(reactionHost, reactions) {
 
 async function _inspectCell(s, x, y, z) {
   const cellBox = s.cellBox;
-  cellBox.replaceChildren();
+  s.cell = [x, y, z];
+  const current = () => s.cell[0] === x && s.cell[1] === y && s.cell[2] === z;
   try {
     const res = await fetch(`/api/cell?x=${x}&y=${y}&z=${z}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "cell request failed");
+    if (!current()) return;
+    cellBox.replaceChildren();
     addRow(cellBox, "Coordinates", `(${data.x}, ${data.y}, ${data.z})`);
     addRow(cellBox, "Material", `${data.material_name} (id ${data.material})`);
-    addRow(cellBox, "State", String(data.state));
+    addRow(cellBox, "State", s.ctx.stateNames[data.state] ?? String(data.state));
     addRow(cellBox, "Temp", `${fmt(data.temp)} °C`);
     addRow(cellBox, "Charge", String(data.charge));
     addRow(cellBox, "Burn", fmt(data.burn));
@@ -98,17 +103,19 @@ async function _inspectCell(s, x, y, z) {
     addRow(cellBox, "Sound", fmt(data.sound, 3));
     _renderReactions(s.reactionHost, Array.isArray(data.reactions) ? data.reactions : []);
   } catch (e) {
-    cellBox.appendChild(makeEl("span", "err", `inspect failed: ${e}`));
+    cellBox.replaceChildren(makeEl("span", "err", `inspect failed: ${e}`));
   }
 }
 
 async function _inspectAgent(s, slot) {
   const agentBox = s.agentBox;
-  agentBox.replaceChildren();
+  s.slot = slot;
   try {
     const res = await fetch(`/api/agent_senses?slot=${slot}`);
     const data = await res.json();
+    if (s.slot !== slot || !s.ctx.isOpen()) return;
     if (!res.ok) throw new Error(data.error || "senses request failed");
+    agentBox.replaceChildren();
     addRow(agentBox, "Slot", String(data.slot));
     addRow(agentBox, "Alive", data.alive ? "yes" : "no");
     const pos = asCell(data.pos);
@@ -125,11 +132,17 @@ async function _inspectAgent(s, slot) {
       const acts = Object.entries(data.last_action).map(([k, v]) => `${k}=${String(v)}`).join(" · ");
       addRow(agentBox, "Last action", acts || "–");
     }
-    const vision = normalizeVision(data.visible_cells);
-    if (s.ctx && typeof s.ctx.onVision === "function") s.ctx.onVision(vision, aim);
+    s.ctx.onVision(data.alive ? normalizeVision(data.visible_cells) : null, data.alive ? aim : null);
+    if (!data.alive) s.slot = undefined; // Another agent can take the slot, so do not follow it.
   } catch (e) {
-    agentBox.appendChild(makeEl("span", "err", `senses failed: ${e}`));
+    agentBox.replaceChildren(makeEl("span", "err", `senses failed: ${e}`));
   }
+}
+
+function _clearAgent(s) {
+  s.slot = undefined; // Drops an answer that is still on its way.
+  s.agentBox.replaceChildren();
+  s.ctx.onVision(null, null);
 }
 
 function _onSensesClick(s) {
@@ -137,8 +150,21 @@ function _onSensesClick(s) {
   if (Number.isInteger(slot) && slot >= 0) _inspectAgent(s, slot);
 }
 
+// Read the shown cell and agent again after a world change, but with one request at a time for each.
+async function _refresh(s) {
+  if (s.refreshing || !s.ctx.isOpen()) return;
+  s.refreshing = true;
+  await Promise.all([s.cell && _inspectCell(s, ...s.cell), s.slot !== undefined && _inspectAgent(s, s.slot)]);
+  setTimeout(() => {
+    s.refreshing = false;
+    if (s.stale) { s.stale = false; _refresh(s); }
+  }, REFRESH_MS);
+}
+
 export function createInspector(root, ctx) {
   const s = _inspectorDom(root, ctx);
   s.sensesBtn.addEventListener("click", () => _onSensesClick(s));
-  return { inspectCell: (x, y, z) => _inspectCell(s, x, y, z), inspectAgent: (slot) => _inspectAgent(s, slot) };
+  return { inspectCell: (x, y, z) => _inspectCell(s, x, y, z),
+    inspectAgent: (slot) => { s.slotInput.value = String(slot); return _inspectAgent(s, slot); },
+    clearAgent: () => _clearAgent(s), refresh: () => { s.stale = Boolean(s.refreshing); _refresh(s); } };
 }

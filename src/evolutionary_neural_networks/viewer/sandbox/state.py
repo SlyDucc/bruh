@@ -13,7 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
-from evolutionary_neural_networks.matter.cells import Cells, Config, FluidCells, initial_cells
+from evolutionary_neural_networks.matter.cells import Config, FluidCells, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.flow import enable_flow
 from evolutionary_neural_networks.matter.sandbox import empty_bodies
@@ -22,6 +22,7 @@ from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_T
 from evolutionary_neural_networks.viewer.sandbox.body_slots import resize_bodies
 from evolutionary_neural_networks.viewer.sandbox.brain_runner import SandboxBrainRunner
 from evolutionary_neural_networks.viewer.sandbox.controls import MAX_PHYSICS_TICKS, SandboxControls
+from evolutionary_neural_networks.viewer.sandbox.edit_history import EditHistory
 from evolutionary_neural_networks.viewer.sandbox.loop import SandboxLoop
 from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher
 from evolutionary_neural_networks.viewer.sandbox.runner import SandboxRunner
@@ -92,8 +93,7 @@ class SandboxState:
         self._version = 0
         self._snapshot_json = b""
         self._history: deque[dict] = deque(maxlen=history_len)
-        self._undo: deque[Cells] = deque(maxlen=32)
-        self._redo: deque[Cells] = deque(maxlen=32)
+        self._edits = EditHistory()
         self._snapshot = None
         self._brains: dict[int, tuple] = {}
         self._reset_slots()
@@ -222,8 +222,7 @@ class SandboxState:
         scene = load_scene(io.BytesIO(bytes(raw)), self._chem, fluid_flow=self._config.fluid_flow)
         with self._edit_lock():
             self._apply_scene_locked(scene, imported=True)
-            self._undo.clear()
-            self._redo.clear()
+            self._edits.clear()
             self._snapshot = None
             with self._lock:
                 self._history.clear()
@@ -306,8 +305,7 @@ class SandboxState:
             self._rng_key = jax.random.PRNGKey(seed)
             self._reset_slots()
             self._scene_gen += 1
-        self._undo.clear()
-        self._redo.clear()
+        self._edits.clear()
         self._snapshot = None
         with self._lock:
             self._history.clear()

@@ -242,7 +242,8 @@ The surface can be a voxel face.
 The surface can be the work plane.
 The surface can be a cut face.
 The height runs along the surface normal.
-Press `Esc` to cancel the box.
+Press `Esc` or choose another tool to cancel the box.
+You can orbit and pan the camera before you commit the box.
 Hold `Shift` for the first corner to make an erase box.
 
 ### Heat cells and set charge
@@ -257,11 +258,13 @@ Set the charge value in the tool bar.
 
 1. Choose **Inspect**.
 2. Click a cell in the 3D view.
-3. Read the material, fields, and reactions in the panel.
+3. Read the material, fields, and reactions in the panel. The values update while the world runs.
 
 The panel lists the cell fields.
 The panel lists contact reactions with the six face neighbors.
 The panel marks each reaction as eligible now or not eligible now.
+Click an agent with **Inspect** to select the agent and show its senses.
+The selection and the senses move with the agent. The cell values update while the world runs.
 
 ### Spawn an agent
 
@@ -387,7 +390,9 @@ Use **Undo**, **Redo**, **Snapshot**, and **Restore** in the dock.
 
 **Snapshot** saves a bookmark of the full scene in memory.
 **Restore** returns the world to that bookmark.
-Undo and redo act on edits.
+Undo and redo act on edits. All cells that you change in one drag are one step.
+Undo restores only the cells that the edit changed. The other cells keep the result of the ticks since then.
+If an edited material moved since the edit, the moved material stays.
 Snapshot and restore act on the full scene.
 
 ## Turn passes on and set rates
@@ -413,6 +418,8 @@ The rates follow Ticks/step as they do in training, until you change a rate.
 
 Pass `--scene FILE` at start to load a scene file.
 The load restores cells, agents, seed, and pass settings.
+If the scene has another grid size, the page reloads.
+If the load fails, the dock shows the reason.
 The reload gives the same world that you saved.
 In a running world, the save waits for the current step to end.
 

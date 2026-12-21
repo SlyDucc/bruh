@@ -87,6 +87,7 @@ VIEWER_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.viewer.sandbox.agent_kinds": 1,
     f"{ROOT_PKG}.viewer.sandbox.presets": 1,
     f"{ROOT_PKG}.viewer.sandbox.publish": 1,
+    f"{ROOT_PKG}.viewer.sandbox.edit_history": 1,
     f"{ROOT_PKG}.viewer.sandbox.loop": 1,
     f"{ROOT_PKG}.viewer.sandbox.body_slots": 1,
     f"{ROOT_PKG}.viewer.sandbox.view": 2,

@@ -49,7 +49,7 @@ Unknown API paths return 404 with error `not found`.
 | Rule | Value | Status on failure |
 | :--- | :--- | :--- |
 | Host header on loopback | `127.0.0.1`, `localhost`, or `[::1]` with port | 403 `forbidden host` |
-| Control body limit (`MAX_BODY`) | 4096 bytes | 400 `bad body length` |
+| Control body limit (`MAX_BODY`) | 128 KiB | 400 `bad body length` |
 | Scene body limit (`MAX_SCENE_BODY`) | 8 MiB | 413 `scene body too large` |
 | Control content type | `application/json` | 415 |
 | Control body shape | one JSON object | 400 |
@@ -143,7 +143,8 @@ Drag the vertical divider between the 3D view and the dock to resize the dock.
 Double-click the divider to reset its width.
 
 **View** shows the side and top views. **Metrics** shows the selected cell, the world summary, the simulation
-speed, and the agents table. **Training** shows **Experiments** and **Training progress** in training mode.
+speed, and the agents table. Click an agent in the 3D view, the top view, or the table to select it. The selection
+moves with the agent. **Training** shows **Experiments** and **Training progress** in training mode.
 The sandbox adds the **Edit**, **Physics**, and **Help** pages.
 Add `--sandbox` to `--training` to get the edit pages and the **Training** page in one viewer.
 A replayed training world has no edit pages: the replay does not accept edits.
@@ -218,9 +219,9 @@ It adds undo depth, redo depth, snapshot flag, preset, and agent kinds.
 | `tick` | `n` from 1 to 64 | Queues physics ticks without agent steps |
 | `reset` | `seed` (optional) | Restarts the world with the given or current seed |
 | `set` | `steps_per_tick`, `max_tps`, `physics_ticks` (at least one) | Changes speed or physics ticks |
-| `edit` | `edit` object, `epoch` optional | Applies one sandbox edit |
-| `undo` | none | Restores the previous cells |
-| `redo` | none | Reapplies the undone cells |
+| `edit` | `edit` object; `epoch` and `edit.stroke` optional | Applies one sandbox edit |
+| `undo` | none | Restores the cells that the last edit changed |
+| `redo` | none | Reapplies the undone edit |
 | `snapshot` | none | Stores the current scene in memory |
 | `restore` | none | Restores the stored snapshot scene |
 | `passes` | `enabled`, `rates` | Sets pass toggles or rates by list or name map |
@@ -234,6 +235,7 @@ Pass maps use pass names as keys.
 Unknown pass names return 400.
 A stale edit epoch returns 400 with error `stale epoch`.
 Undo with an empty stack returns 400.
+Consecutive edits with the same `stroke` string make one undo step.
 Restore with no snapshot returns 400.
 
 ### Scene transfer

@@ -82,13 +82,15 @@ class SandboxControls:
         from evolutionary_neural_networks.matter.sandbox import apply_edit
 
         epoch = cmd.get("epoch", edit.get("epoch"))
-        clean_edit = {k: v for k, v in edit.items() if k != "epoch"}
+        stroke = edit.get("stroke")
+        if stroke is not None and not (isinstance(stroke, str) and 0 < len(stroke) <= 64):
+            raise ValueError("stroke must be a string of 1 to 64 characters")
+        clean_edit = {k: v for k, v in edit.items() if k not in ("epoch", "stroke")}
         with self._state._edit_lock():
             if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch < self._state._epoch:
                 raise ValueError("stale epoch")
             new_cells = apply_edit(self._state._cells, clean_edit, self._state._chem)
-            self._state._undo.append(self._state._cells)
-            self._state._redo.clear()
+            self._state._edits.record(self._state._cells, new_cells, stroke)
             self._state._cells = new_cells
             captured = self._state.publisher._capture_publish(None)
         self._state.publisher._publish_captured(captured)
@@ -191,8 +193,7 @@ class SandboxControls:
                 raise ValueError("grid must be [X, Y, Z]")
             grid = Config(*[check_int(v, 4, 2**31 - 1, "grid size") for v in raw])
         self._state._apply_scene_locked(self._state._preset_scene(name, grid, seed), preset=name)
-        self._state._undo.clear()
-        self._state._redo.clear()
+        self._state._edits.clear()
         self._state._snapshot = None
         with self._state._lock:
             self._state._history.clear()
@@ -200,18 +201,12 @@ class SandboxControls:
 
 
 def _mutate_undo(sim, cmd: dict):
-    if not sim._state._undo:
-        raise ValueError("nothing to undo")
-    sim._state._redo.append(sim._state._cells)
-    sim._state._cells = sim._state._undo.pop()
+    sim._state._cells = sim._state._edits.undo(sim._state._cells, sim._state._chem)
     return sim._state.publisher._capture_publish(None)
 
 
 def _mutate_redo(sim, cmd: dict):
-    if not sim._state._redo:
-        raise ValueError("nothing to redo")
-    sim._state._undo.append(sim._state._cells)
-    sim._state._cells = sim._state._redo.pop()
+    sim._state._cells = sim._state._edits.redo(sim._state._cells, sim._state._chem)
     return sim._state.publisher._capture_publish(None)
 
 

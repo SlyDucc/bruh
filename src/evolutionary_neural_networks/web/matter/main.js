@@ -24,7 +24,7 @@ const els = {
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null, playbar = null;
 let energyChart = null;
 let refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
-let selected = null; // {x, y, z} or null
+let selected = null; // {x, y, z} or null. With a `slot`, the selection is that agent and moves with it.
 let dock = null; // The tabbed panel next to the 3D view.
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
@@ -97,14 +97,38 @@ function renderOverlayScale() {
   els.overlayScale.textContent = `${fmt(range.lo, 2)}${unit} → ${fmt(range.hi, 2)}${unit}`;
 }
 
-function agentAtCell(cell) { return snap && cell ? snap.agents.find((a) => a.x === cell.x && a.y === cell.y && a.z === cell.z) || null : null; }
+function selectedAgent() {
+  if (!snap || !selected) return null;
+  if (selected.slot !== undefined) return snap.agents.find((a) => a.slot === selected.slot) || null;
+  const here = snap.agents.filter((a) => a.x === selected.x && a.y === selected.y && a.z === selected.z);
+  return here.find((a) => a.alive) || here[0] || null;
+}
+
+function followSelectedAgent() {
+  if (selected?.slot === undefined) return;
+  const agent = selectedAgent();
+  if (!agent?.alive) { selected.slot = undefined; return; } // Its slot can go to another agent.
+  const onSlice = Number(els.depth.value) === selected.z;
+  selected = { x: agent.x, y: agent.y, z: agent.z, slot: agent.slot };
+  if (onSlice) setZ(agent.z); // Keep a slice that the user moved away from the agent.
+}
+
+// A selection on the cell of a living agent selects the agent, so each view can pick one.
+function select(cell) {
+  selected = { x: cell.x, y: cell.y, z: cell.z, slot: cell.slot };
+  const agent = selectedAgent();
+  if (agent && agent.alive) selected.slot = agent.slot;
+  setZ(cell.z);
+  renderCell();
+  renderAgentsTable();
+}
 
 function renderCell() {
   els.cellInfo.replaceChildren();
   els.agentInfo.replaceChildren();
   if (!snap || !selected) {
     els.cellInfo.className = "muted";
-    els.cellInfo.textContent = "Click a cell in either view.";
+    els.cellInfo.textContent = "Click a cell or an agent in any view.";
     return;
   }
   els.cellInfo.className = "stats";
@@ -125,7 +149,7 @@ function renderCell() {
     addRow(els.cellInfo, name, `${fmt(dequantize(layer, x, y, z), 3)}${unit}`);
   }
 
-  const agent = agentAtCell(selected);
+  const agent = selectedAgent();
   if (!agent) {
     els.agentInfo.appendChild(makeEl("div", "muted", "No agent in this cell."));
     return;
@@ -160,11 +184,10 @@ function renderWorld() {
 function renderAgentsTable() {
   els.agents.replaceChildren();
   if (!snap) return;
+  const current = selectedAgent();
   for (const agent of snap.agents) {
     const row = document.createElement("tr");
-    if (selected && agent.x === selected.x && agent.y === selected.y && agent.z === selected.z) {
-      row.className = "selected";
-    }
+    if (agent === current) row.className = "selected";
     const cells = [
       String(agent.slot),
       agent.alive ? "alive" : "dead",
@@ -175,7 +198,7 @@ function renderAgentsTable() {
       carryName(agent),
     ];
     for (const text of cells) row.appendChild(makeEl("td", "", text));
-    row.addEventListener("click", () => { selected = { x: agent.x, y: agent.y, z: agent.z }; setZ(agent.z); renderCell(); renderAgentsTable(); });
+    row.addEventListener("click", () => select(agent));
     els.agents.appendChild(row);
   }
 }
@@ -242,21 +265,15 @@ function wireControls() {
     const [sizeX, sizeY] = snap.shape;
     const cell = cellFromEvent(ev, els.side, sizeX, sizeY);
     if (!cell) return;
-    selected = { x: cell.col, y: sizeY - 1 - cell.row, z: currentZ() };
-    draw();
-    renderCell();
-    renderAgentsTable();
+    select({ x: cell.col, y: sizeY - 1 - cell.row, z: currentZ() });
   });
   els.top.addEventListener("click", (ev) => {
     if (!snap || !info) return;
     const [sizeX, , sizeZ] = snap.shape;
     const cell = cellFromEvent(ev, els.top, sizeX, sizeZ);
     if (!cell) return;
-    const top = topAt(snap, cell.col, cell.row);
-    selected = { x: cell.col, y: top.topY, z: cell.row };
-    setZ(cell.row);
-    renderCell();
-    renderAgentsTable();
+    const agent = snap.agents.find((a) => a.alive && a.x === cell.col && a.z === cell.row);
+    select(agent || { x: cell.col, y: topAt(snap, cell.col, cell.row).topY, z: cell.row });
   });
   window.addEventListener("keydown", (ev) => {
     const tag = ev.target && ev.target.tagName;
@@ -306,6 +323,7 @@ async function fetchState(v) {
   appliedStateSeq = seq; version = nextVersion;
   snap = decodeSnapshot(raw);
   updateCueColors(raw.step);
+  followSelectedAgent();
   draw();
   if (!$("loading").hidden) {
     $("loading").hidden = true;
@@ -382,10 +400,15 @@ async function init() {
       dropPendingEdits: () => (sandbox && sandbox.dropPendingEdits ? sandbox.dropPendingEdits() : null),
       refreshStateNow: () => refreshStateNow(),
       onBeforeReset: () => { selected = null; if (energyChart) energyChart.reset(); renderCell(); },
-      onStatusApplied: (st) => { status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
+      onStatusApplied: (st) => {
+        if (status && st.epoch !== status.epoch) { // A new world.
+          selected = null; renderCell(); draw();
+          if (sandbox) sandbox.inspector.clearAgent();
+        }
+        status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
   wireTheme();
   wireControls();
-  view3d = createView3D(els.view3dCanvas, { onPick: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); dock.open("Metrics"); },
+  view3d = createView3D(els.view3dCanvas, { onPick: (hit) => { select(hit); dock.open("Metrics"); },
     onFrame: (drawMs, intervalMs) => playbar.perf.recordFrame(drawMs, intervalMs) });
   if (!view3d.supported) { els.view3dCanvas.hidden = true; els.controls3d.hidden = true; els.fallback3d.hidden = false; }
   try {
@@ -403,7 +426,7 @@ async function init() {
     document.querySelector(".gesture").textContent = "Right-drag to orbit · Scroll to zoom";
     sandbox = initSandbox({ info, view3d, post, getSnap: () => snap, getSelected: () => selected,
       getStatus: () => playbar.getStatus(), isPaused: () => Boolean(playbar.getStatus().paused),
-      onSelect: (x, y, z) => { selected = { x, y, z }; setZ(z); renderCell(); renderAgentsTable(); },
+      onSelect: select,
       requestDraw: draw, refreshStateNow, togglePause: () => playbar.togglePause(), perf: playbar.perf,
       playbarEl: els.playbarEl, dock });
   }
