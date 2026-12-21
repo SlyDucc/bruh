@@ -3,17 +3,24 @@ import { lineChart } from "./line_chart.js";
 
 const $ = id => document.getElementById(id);
 
-// Each panel takes the history keys that match `keys`. `strip` removes the part of a key that the title already says.
-// Series slots follow the sorted key order, so a series keeps its color between polls.
+// Explicit series keep training colors stable when held-out evaluations arrive later.
 const PANELS = [
-  { title: "Fitness", keys: /^fitness_/, strip: /^fitness_/ },
+  { title: "Memory score", names: { memory_score: "training", eval_memory_score: "held out" } },
+  {
+    title: "Fitness", keys: /^fitness_/, strip: /^fitness_/,
+    names: { fitness_mean: "training mean", eval_fitness_mean: "held-out mean", fitness_best: "training best" },
+  },
+  { title: "Paired coverage", names: { paired_coverage: "training", eval_paired_coverage: "held out" } },
+  {
+    title: "Hidden neurons",
+    names: { hidden_mean: "active mean", hidden_max: "active max", hidden_capacity: "capacity" },
+  },
   { title: "Food in training", keys: /^((pre|post)_)?food_(best|mean)$/, strip: /^food_/ },
   { title: "Held-out food", keys: /^(eval|val|holdout)_(food|pre|post|pop_food)_/, strip: /^(eval|val)_(food_)?/ },
   { title: "Competition", keys: /^eval_competitive_rank$/, strip: /^eval_/ },
   { title: "Survival", keys: /^(alive_frac|survival_\d+|eval_(pop_)?alive_frac)$/, strip: /^survival_|_frac$/ },
   { title: "Task success in training", keys: /^train_.*_frac$/, strip: /^train_|_frac$/ },
   { title: "Task success held out", keys: /^(eval|val)_.*_(frac|accuracy)$/, strip: /^(eval|val)_|_frac$/ },
-  { title: "Hidden neurons", keys: /^hidden_(mean|max)$/, strip: /^hidden_/ },
   { title: "Synapses", keys: /^synapses_/, strip: /^synapses_/ },
 ];
 const MAX_SERIES = 8; // The page has eight series colors (css/tokens.css).
@@ -27,10 +34,15 @@ function label(key, strip) {
 function panels(rows) {
   const free = new Set(rows.flatMap(Object.keys));
   return PANELS.map(panel => {
-    const keys = [...free].filter(key => panel.keys.test(key)).sort();
+    const named = Object.keys(panel.names ?? {}).filter(key => free.has(key));
+    named.forEach(key => free.delete(key));
+    const keys = named.concat([...free].filter(key => panel.keys?.test(key)).sort());
     keys.forEach(key => free.delete(key));
     const series = keys
-      .map(key => ({ name: label(key, panel.strip), values: rows.map(row => row[key] ?? null) }))
+      .map(key => ({
+        name: panel.names?.[key] ?? label(key, panel.strip),
+        values: rows.map(row => row[key] ?? null),
+      }))
       .filter(s => s.values.some(v => v != null))
       .slice(0, MAX_SERIES);
     return { title: panel.title, series };

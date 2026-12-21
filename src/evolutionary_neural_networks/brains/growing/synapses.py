@@ -25,6 +25,17 @@ def _setup_list_state(brain, genome: dict, carry: dict, started: jnp.ndarray, no
         dst = jnp.where(started, carry["syn_dst"], dst)
         on_b = jnp.where(started, carry["syn_on"], on_b)
     on_f = on_b.astype(jnp.float32)
+    if not brain.levels:
+        return dict(
+            src=src,
+            dst=dst,
+            on_f=on_f,
+            ends=syn["ends"],
+            conn_mask=on_f,
+            lvl=None,
+            w_prev=jnp.where(started, carry["w"], syn["w0"]),
+            e_prev=carry["syn_e"],
+        )
     unit_all = brain._unit(genome)
     unit_s = unit_all[dst]
     lvl_prev = jnp.where(started, carry["syn_level"], syn["level0"]).astype(jnp.float32) * on_f
@@ -244,6 +255,13 @@ def _update_synapses_dense(brain, carry, started, prep: dict, rigl: dict, horm: 
 
 def _update_synapses(brain, genome, carry, started, prep: dict, rigl: dict, horm: dict, decay, jump_bits) -> dict:
     """This step's synapse weights, in list form for slot brains and dense form otherwise."""
+    if brain.slots and not brain.levels:
+        mod = horm["m_col"]
+        if brain.n_hormones:
+            mod = mod[prep["dst"], 0]
+        delta = horm["eta_eff"] * mod * prep["e_prev"]
+        w = jnp.clip((1.0 - decay) * prep["w_prev"] + delta, -W_MAX, W_MAX)
+        return {**prep, "w": w * prep["on_f"]}
     if brain.slots:
         return _update_synapses_list(brain, genome, carry, started, prep, rigl, horm, decay, jump_bits)
     return _update_synapses_dense(brain, carry, started, prep, rigl, horm, decay, jump_bits)
@@ -253,7 +271,9 @@ def _apply_oja_homeostasis(brain, genome: dict, carry, started, syn: dict, pc: d
     """Oja shrinkage on active connections, then ADR 0004 slow homeostasis on hidden weights when PC is on."""
     w, lvl = syn["w"], syn["lvl"]
     oja_f = jnp.maximum(genome["oja"], 0.0)
-    if brain.slots:
+    if brain.slots and not brain.levels:
+        w = w * jnp.clip(1.0 - eta_eff * oja_f * state**2, 0.0, 1.0)[syn["dst"]]
+    elif brain.slots:
         shrink = jnp.clip(eta_eff * oja_f * state**2, 0.0, 1.0)[syn["dst"]]
         lvl = lvl + stochastic_round(-lvl * shrink, hash_uniform(jump_bits, syn["slot_idx"], 2))
         lvl = jnp.clip(lvl, -float(brain.levels), float(brain.levels)) * syn["on_f"]
@@ -330,11 +350,14 @@ def _prune_synapses(brain, carry, started, syn: dict, rigl: dict, eta_eff) -> di
 def synapse_list(brain, genome: dict) -> dict:
     """The genome's active connections as a list of `slots` entries, in slot order `dst * n_nodes + src`.
 
-    Each entry has `src`, `dst`, `on` (False for unused entries), and the starting `level0`. A concrete
-    genome with more connections than slots raises `ValueError` instead of silently dropping connections.
+    Each entry has endpoints, an active flag and a starting weight or quantized level.
+    The stage sizes traced lists before batching. See tests/python/scenarios/test_growth.py.
     """
     node_b = (genome["node_mask"] > 0.5).at[brain.h_max :].set(True)
-    src_b = jnp.concatenate([jnp.ones((brain.n_in,), jnp.bool_), node_b])
+    inputs = _input_source_mask(
+        brain.n_in, None if brain.levels else genome.get("ret_mask"), brain.n_spatial, jnp.bool_
+    )
+    src_b = jnp.concatenate([inputs, node_b])
     mask = (genome["conn_mask"] > 0.5) & node_b[:, None] & src_b[None, :]
     active = mask.sum()
     if not isinstance(active, jax.core.Tracer) and int(active) > brain.slots:
@@ -344,6 +367,15 @@ def synapse_list(brain, genome: dict) -> dict:
     flat = jnp.where(on, flat, 0)
     dst, src = flat // brain.n_nodes, flat % brain.n_nodes
     w0 = genome["w0"].reshape(-1)[flat]
+    if not brain.levels:
+        ends = jnp.cumsum(mask.sum(axis=1)) - 1
+        return {
+            "src": src,
+            "dst": dst,
+            "on": on,
+            "w0": jnp.clip(w0, -W_MAX, W_MAX) * on,
+            "ends": jnp.where(mask.any(axis=1), ends, brain.slots),
+        }
     mag = jnp.clip(jnp.round(jnp.abs(w0) / brain._unit(genome)[dst]), 1.0, float(brain.levels))
     level0 = jnp.sign(w0) * mag * on
     return {"src": src.astype(jnp.int32), "dst": dst.astype(jnp.int32), "on": on, "level0": level0.astype(jnp.int8)}

@@ -185,7 +185,7 @@ def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, group
     batched states are bit-identical to sequential per-seed builds.
     """
     groups = int(groups)
-    brain_key = (type(brain), brain.config) if type(brain) is GrowingBrain else id(brain)
+    brain_key = (type(brain), brain.config, brain.slots) if type(brain) is GrowingBrain else id(brain)
     cache_key = (brain_key, cfg, id(chem), groups)
     build = _BATCH_BUILDERS.get(cache_key)
     if build is None:

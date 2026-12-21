@@ -61,6 +61,7 @@ SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios.environments.registry": 3,
     f"{ROOT_PKG}.scenarios.environments": 3,
     f"{ROOT_PKG}.scenarios.sweep_params": 3,
+    f"{ROOT_PKG}.scenarios.capacity": 2,
     f"{ROOT_PKG}.scenarios.population": 2,
     f"{ROOT_PKG}.scenarios.stage_runner": 3,
     f"{ROOT_PKG}.scenarios.result_writer": 3,

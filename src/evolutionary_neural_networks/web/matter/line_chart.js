@@ -14,9 +14,12 @@ function el(tag, attrs, parent, text) {
 export const short = value => String(Number(value.toPrecision(3)));
 
 // Rows without a held-out evaluation carry no value, so the readout uses the latest one at or before `index`.
-function valueAt(values, index) {
-  while (index >= 0 && values[index] == null) index--;
-  return index < 0 ? null : values[index];
+function valueAt(values, index, gens, axis) {
+  let measured = index;
+  while (measured >= 0 && values[measured] == null) measured--;
+  if (measured < 0) return "–";
+  const value = short(values[measured]);
+  return measured === index ? value : `${value} (${axis.short} ${gens[measured]})`;
 }
 
 function extent(series) {
@@ -78,8 +81,7 @@ export function lineChart(title, gens, series, axis = { unit: "generation", shor
     cursor.setAttribute("x2", x(gens[index]));
     cursor.style.visibility = hovering ? "visible" : "hidden";
     series.forEach((s, i) => {
-      const value = valueAt(s.values, index);
-      cells[i].textContent = value == null ? "–" : short(value);
+      cells[i].textContent = valueAt(s.values, index, gens, axis);
     });
   };
   svg.onpointermove = event => {

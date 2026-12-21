@@ -176,6 +176,23 @@ The lifetime task keeps learning on and reports `stage2_pass` as `null`.
 Use `--curriculum classic` for the original single change and its learning-off comparison.
 Only that task uses `--pre-weight` and `--survival-weight` in Stage 2.
 
+For a Stage 2 lifetime run, you can add these options separately or together.
+
+- `--auto-grow` increases hidden neuron capacity by 50% when at least 80% of agents use at least 90% of their slots
+  for 10 consecutive generations. Set `--growth-patience` to change the generation count.
+  The next generation gets the extra slots. They stay inactive until mutation adds neurons.
+- `--scale-connections` increases connection mutations when more than 64 hidden neurons are active.
+  At 96 active neurons, a child gets a second addition and deletion trial at half the usual probabilities.
+  At 128, both trials use the full probabilities.
+- `--sparse-synapses` stores weights and traces for active connections in both simulations.
+  It needs floating-point weights and fixed wiring during each life.
+  The list grows to a power of two that fits the largest network. Checkpoints keep the dense genome format.
+
+Read `hidden_capacity`, `expanded_from`, `capacity_streak`, `sparse_slots`, `synapse_density` and `generation_s`
+in `history.jsonl`. A new array shape needs recompilation. Large networks can exhaust device memory.
+A different order of floating-point operations can change the trajectory.
+Use the same options with `--resume-population` to keep the growth counter.
+
 Stage 4 adds `--inventory-size` with default `4`.
 Stage 4 adds `--breach-width` with choices `1` and `2` and default `2`.
 Stage 4 adds `--bricks` with default `4`.

@@ -126,6 +126,10 @@ class RunOptions:
     val_seeds: int = 1
     pre_weight: float = 0.0
     curriculum: str = "classic"
+    auto_grow: bool = False
+    growth_patience: int = 10
+    scale_connections: bool = False
+    sparse_synapses: bool = False
     color_periods: int = 8
     forage_weight: float = 0.25
     forage_steps: int = 1200
@@ -212,7 +216,7 @@ def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_s
 
 def stage_context(args, brain, brain_cfg, init_genome, mix_fresh_frac: float = 0.0, **fields) -> SimpleNamespace:
     """Return the context the stage hooks read: brain, mutator, starting population, and the stage's own `fields`."""
-    mutate = growing_mutator(brain_cfg)
+    mutate = growing_mutator(brain_cfg, scale_connections=getattr(args, "scale_connections", False))
     population = getattr(args, "population", None)
     if population is None:
         genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac)
@@ -267,7 +271,7 @@ class _Checkpoints:
     """Keep the best checkpoint of a run: a strictly greater key replaces the saved genome."""
 
     def __init__(self, writer: ResultWriter, brain_cfg: BrainConfig, n_out: int):
-        self._writer, self._brain_cfg, self._n_out = writer, brain_cfg, n_out
+        self._writer, self.brain_cfg, self._n_out = writer, brain_cfg, n_out
         self._best_key = None
         self.result = StageResult(best_payload=None, last_payload=None, best_gen=None, last_best_single=None)
 
@@ -278,7 +282,7 @@ class _Checkpoints:
         prev = self.result
         if self._best_key is None or outcome.key > self._best_key:
             self._best_key = outcome.key
-            _save_checkpoint(self._writer, best_single, self._brain_cfg, outcome.checkpoint_meta, self._n_out)
+            _save_checkpoint(self._writer, best_single, self.brain_cfg, outcome.checkpoint_meta, self._n_out)
             best_fields = {
                 "best_payload": outcome.payload,
                 "best_gen": gen,
@@ -316,6 +320,7 @@ def run_stage_loop(
     format_row: _FormatRow,
     h_max: int,
     n_out: int = N_ACTIONS,
+    capacity=None,
 ) -> StageResult:
     """Score and evolve each generation, retaining the best and final candidates.
 
@@ -329,9 +334,18 @@ def run_stage_loop(
     evaluate_candidate = _CandidateEvaluation(evaluate_best)
     start, genomes = evolution.start(genomes)
     for gen in range(start, args.gens):
+        generation_start = time.perf_counter()
+        if capacity is not None:
+            genomes = capacity.prepare(genomes)
+            if brain_cfg != capacity.config:
+                evaluate_candidate = _CandidateEvaluation(evaluate_best)
+                brain_cfg = checkpoints.brain_cfg = capacity.config
+                h_max = brain_cfg.hidden_max
         fitness, train_row = train_step(gen, genomes)
         row = {"gen": gen, "elapsed_s": round(time.perf_counter() - started, 1), **train_row}
         row.update(capacity_metrics(genomes, h_max, n_out=n_out))
+        if capacity is not None:
+            capacity.observe(row)
         fitness, selection_row = selection.observe(fitness)
         row.update(selection_row)
         if gen % args.eval_every == 0 or gen == args.gens - 1:
@@ -349,6 +363,8 @@ def run_stage_loop(
                 row.update(outcome.timings)
             row["dead_outputs"] = dead_outputs(best_single, n_out)
             checkpoints.offer(gen, best_single, outcome, genomes=genomes, best_idx=best_idx)
+        if capacity is not None:
+            row["generation_s"] = round(time.perf_counter() - generation_start, 3)
         print(format_row(row), flush=True)
         writer.append_row(row)
         if gen < args.gens - 1:
@@ -357,9 +373,10 @@ def run_stage_loop(
             if row["dead_outputs"]:
                 raise RuntimeError("final checkpoint has masked output neurons")
             meta = {**outcome.checkpoint_meta, "gen": gen}
-            writer.save_final(
-                best_single, genomes, brain_cfg, meta, population_state(gen, best_idx, fitness, selection)
-            )
+            state = population_state(gen, best_idx, fitness, selection)
+            if capacity is not None:
+                state.update(capacity_streak=capacity.streak, sparse_slots=capacity.slots)
+            writer.save_final(best_single, genomes, brain_cfg, meta, state)
     return checkpoints.result
 
 
@@ -382,6 +399,7 @@ def run_stage(spec: StageSpec, args: RunOptions, writer: ResultWriter) -> int:
         format_row=spec.format_row,
         h_max=ctx.h_max,
         n_out=spec.n_out,
+        capacity=getattr(ctx, "capacity", None),
     )
     if spec.finalize is not None:
         result = spec.finalize(ctx, result, writer)

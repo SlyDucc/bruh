@@ -1,0 +1,64 @@
+"""Resize an evolving population between generations and track its rollout storage."""
+
+import math
+from dataclasses import replace
+
+import jax
+import numpy as np
+
+from evolutionary_neural_networks.brains.genome_io import upgrade_genome_io
+from evolutionary_neural_networks.brains.growing import GrowingBrain, network_size
+
+
+def widen(genomes, config):
+    """Move outputs and their wiring together, leaving the new hidden slots dormant."""
+    wider = replace(config, hidden_max=max(1, math.ceil(config.hidden_max * 1.5)))
+    key = jax.random.PRNGKey(0)
+    upgrade = jax.jit(jax.vmap(lambda g: upgrade_genome_io(g, config, wider, key)))
+    return upgrade(genomes), wider
+
+
+class Capacity:
+    """Count consecutive saturated generations and rebuild shape-dependent rollouts on demand."""
+
+    def __init__(self, args, config, rebuild):
+        self.args = args
+        self.config = config
+        self.rebuild = rebuild
+        saved = args.population.state if args.resume_population else {}
+        self.streak = saved.get("capacity_streak", 0)
+        self.slots = 0
+        self.minimum_slots = saved.get("sparse_slots", 0)
+        self.width = GrowingBrain(config).n_nodes
+
+    def prepare(self, genomes):
+        """Check the whole population before tracing a fixed-size sparse rollout."""
+        previous = self.config
+        if self.args.auto_grow and self.streak >= self.args.growth_patience:
+            genomes, self.config = widen(genomes, previous)
+            self.streak = 0
+        slots = 0
+        if self.args.sparse_synapses:
+            counts, _ = network_size(genomes, self.config.n_outputs)
+            maximum = int(np.max(np.asarray(counts)))
+            # Keep one shape when mutations move the count back and forth across a bucket boundary.
+            slots = max(self.slots, self.minimum_slots, 1 << (max(1, maximum) - 1).bit_length())
+        if slots != self.slots or previous != self.config:
+            self.slots = slots
+            brain = GrowingBrain(self.config, float_slots=slots)
+            self.width = brain.n_nodes
+            self.rebuild(brain)
+        self.previous = previous.hidden_max
+        return genomes
+
+    def observe(self, row):
+        if self.args.auto_grow:
+            self.streak = self.streak + 1 if row["hidden_near_cap_frac"] >= 0.8 else 0
+        neurons = self.config.hidden_max + self.config.n_outputs
+        row.update(
+            hidden_capacity=self.config.hidden_max,
+            expanded_from=self.previous if self.previous != self.config.hidden_max else None,
+            capacity_streak=self.streak,
+            sparse_slots=self.slots,
+            synapse_density=row["synapses_mean"] / (neurons * self.width),
+        )
