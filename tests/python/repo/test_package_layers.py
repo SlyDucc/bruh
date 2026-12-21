@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from evolutionary_neural_networks.scenarios._moved import MOVED
+
 ROOT = Path(__file__).resolve().parents[3]
 PKG_DIR = ROOT / "src" / "evolutionary_neural_networks"
 ROOT_PKG = "evolutionary_neural_networks"
@@ -104,6 +106,9 @@ VIEWER_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.viewer.matter": 5,
 }
 
+# Old module paths that still import (`scenarios/_moved.py`), so that they count as the module they load.
+MOVED_MODULES = {f"{ROOT_PKG}.scenarios.{old}": f"{ROOT_PKG}.scenarios.{new}" for old, new in MOVED.items()}
+
 PACKAGE_LAYER_TABLES: dict[str, dict[str, int]] = {
     "brains": BRAINS_LAYERS,
     "scenarios": SCENARIOS_LAYERS,
@@ -148,7 +153,8 @@ def _imports_of(path: Path) -> list[str]:
 
 
 def _resolve_internal(target: str, known: set[str]) -> str | None:
-    """Resolve an import target to the longest matching internal module name."""
+    """Resolve an import target to the longest matching internal module name, following moved modules."""
+    target = MOVED_MODULES.get(target, target)
     matches = [name for name in known if target == name or target.startswith(name + ".")]
     return max(matches, key=len) if matches else None
 
@@ -157,6 +163,13 @@ def _ancestors(name: str) -> set[str]:
     """Return all strict dotted ancestor package names of `name`."""
     parts = name.split(".")
     return {".".join(parts[:i]) for i in range(1, len(parts))}
+
+
+def test_old_module_paths_resolve_to_the_moved_module() -> None:
+    """An import through an old path is checked against the layer of the module at its new path."""
+    known = {_dotted_name(p) for p in PKG_DIR.rglob("*.py")}
+    for old, new in MOVED_MODULES.items():
+        assert _resolve_internal(old, known) == new
 
 
 def test_top_level_packages_match_declared_table() -> None:
