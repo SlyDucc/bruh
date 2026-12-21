@@ -345,12 +345,21 @@ export function buildSimulationCard(u) {
     passes.appendChild(passRowEl);
     passRefs.push({ check, rateInput });
   }
+  u.passRates = passRefs.map((r) => r.rateInput);
   if (passRefs.length) {
     _button(passes, "Apply passes", () => u.ctx.post({
       action: "passes", enabled: passRefs.map((r) => r.check.checked),
       rates: passRefs.map((r) => Math.max(1, Number(r.rateInput.value) || 1)) }));
   }
   _buildSceneRow(u, _card(u, "Scene files"));
+}
+
+// Follow rates that the server changed, for example with Ticks/step, but keep a value the user is typing.
+export function syncPassRates(u, status) {
+  const rates = status && status.pass_rates;
+  if (!Array.isArray(rates) || String(rates) === u.lastRates) return;
+  u.lastRates = String(rates);
+  u.passRates.forEach((input, index) => { input.value = String(rates[index]); });
 }
 
 export function buildInspectorCard(u) {

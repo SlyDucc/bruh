@@ -33,7 +33,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument("--gpu", action="store_true", help="allow JAX to use a GPU (opt-in)")
     p.add_argument("--cpu", action="store_true", help="force JAX onto the CPU")
-    p.add_argument("--physics-ticks", type=int, default=4, help="physics ticks per sandbox step (1..16, if supported)")
+    p.add_argument(
+        "--physics-ticks",
+        type=int,
+        default=None,
+        help="physics ticks per step, 1..16 (default: the value saved with --genome, else 4)",
+    )
     p.add_argument("--no-warmup", action="store_true", help="skip background sandbox warmup")
     p.add_argument(
         "--fluid-flow", action=argparse.BooleanOptionalAction, help="override the saved sandbox solver (face or block)"
@@ -62,7 +67,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.start_paused = True
     if args.gpu and args.cpu:
         p.error("--gpu and --cpu are mutually exclusive")
-    if not 1 <= args.physics_ticks <= 16:
+    if args.physics_ticks is not None and not 1 <= args.physics_ticks <= 16:
         p.error("--physics-ticks must be between 1 and 16")
     return args
 
@@ -118,6 +123,7 @@ def _build_matter_sim(args: argparse.Namespace):
         size_y=args.size[1],
         size_z=args.size[2],
         num_agents=args.agents,
+        physics_ticks=args.physics_ticks,
         seed=args.seed,
         steps_per_tick=args.steps_per_tick,
         max_tps=args.max_tps,

@@ -20,10 +20,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
+from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter import render
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import DEFAULT_CATALOG_DIR, Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
@@ -31,6 +32,7 @@ from evolutionary_neural_networks.scenarios.environments.spawn import safe_spawn
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
+from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome, resolve_physics_ticks
 
 DEFAULT_SHAPE = (32, 16, 32)
 DEFAULT_AGENTS = 4
@@ -41,13 +43,16 @@ DEFAULT_MAX_TPS = 30.0
 
 @dataclass(frozen=True)
 class MatterSimConfig:
-    """Fixed facts of one matter viewer run: grid size, agents, and speed."""
+    """Fixed facts of one matter viewer run: grid size, agents, and speed.
+
+    `physics_ticks` of `None` takes the value saved with the genome, or `DEFAULT_PHYSICS_TICKS`.
+    """
 
     size_x: int = DEFAULT_SHAPE[0]
     size_y: int = DEFAULT_SHAPE[1]
     size_z: int = DEFAULT_SHAPE[2]
     num_agents: int = DEFAULT_AGENTS
-    physics_ticks: int = DEFAULT_PHYSICS_TICKS
+    physics_ticks: int | None = None
     seed: int = 42
     steps_per_tick: int = DEFAULT_STEPS_PER_TICK
     max_tps: float = DEFAULT_MAX_TPS
@@ -74,20 +79,20 @@ class MatterSimulation:
         """Store the config and catalog. No JAX compilation and no thread start here."""
         self._config = config
         self._chem = chem if chem is not None else compile_catalog(config.catalog_dir)
-        self._loaded_genome = None
-        loaded_cfg = None
-        if config.genome_path is not None:
-            self._loaded_genome, loaded_cfg, _loaded_meta = load_genome(config.genome_path)
+        saved = None if config.genome_path is None else load_saved_genome(config.genome_path)
+        self._loaded_genome = None if saved is None else saved.genome
         if brain is not None:
             self._brain = brain
-        elif loaded_cfg:
-            self._brain = GrowingBrain(loaded_cfg)
+        elif saved is not None:
+            self._brain = GrowingBrain(saved.brain)
         else:
             self._brain = GrowingBrain(matter_brain_config())
         self._world_cfg = WorldConfig(
             grid=Config(config.size_x, config.size_y, config.size_z),
+            body=BodyConfig() if saved is None else saved.body,
             max_agents=config.num_agents,
-            physics_ticks=config.physics_ticks,
+            physics_ticks=resolve_physics_ticks(config.physics_ticks, saved, DEFAULT_PHYSICS_TICKS),
+            fluid_flow=saved is not None and bool(saved.fluid_flow),
         )
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
@@ -166,7 +171,7 @@ class MatterSimulation:
             "top_layout": "zx",
             "cell_size_m": float(self._world_cfg.grid.cell_size_m),
             "tick_s": float(self._world_cfg.grid.tick_s),
-            "physics_ticks": int(cfg.physics_ticks),
+            "physics_ticks": int(self._world_cfg.physics_ticks),
             "num_agents": int(cfg.num_agents),
             "seed": int(cfg.seed),
             "max_steps_per_tick": MAX_STEPS_PER_TICK,

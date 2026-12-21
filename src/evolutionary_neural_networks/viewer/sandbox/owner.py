@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import threading
+import time
 from collections import deque
 
 import jax
@@ -15,13 +16,18 @@ from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config, FluidCells, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.flow import enable_flow
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
+from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.sandbox.controls import MAX_PHYSICS_TICKS, SandboxControls
 from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher
 from evolutionary_neural_networks.viewer.sandbox.runner import SandboxRunner, _empty_bodies, _resize_bodies
-from evolutionary_neural_networks.viewer.sandbox.settings import DEFAULT_CAPACITY_FLOOR, SandboxSimConfig
+from evolutionary_neural_networks.viewer.sandbox.settings import (
+    DEFAULT_CAPACITY_FLOOR,
+    DEFAULT_PHYSICS_TICKS,
+    SandboxSimConfig,
+)
 from evolutionary_neural_networks.viewer.sandbox.state import SandboxView, _pass_names
+from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome, resolve_physics_ticks
 
 
 class SandboxState:
@@ -36,22 +42,21 @@ class SandboxState:
     ):
         """Store the config and catalog, build the initial scene. No compile, no thread start."""
         self._config = config
-        self._fluid_flow = bool(config.fluid_flow)
+        saved = None if config.genome_path is None else load_saved_genome(config.genome_path)
+        saved_flow = None if saved is None else saved.fluid_flow
+        self._fluid_flow = bool(saved_flow if config.fluid_flow is None else config.fluid_flow)
         self._chem = chem if chem is not None else compile_catalog(config.catalog_dir)
         self._empty_mask = np.asarray(self._chem.empty, dtype=bool)
-        self._body_cfg = BodyConfig()
-        self._loaded_genome = None
-        self._loaded_cfg = None
-        if config.genome_path is not None:
-            from evolutionary_neural_networks.brains.genome_io import load_genome
-
-            self._loaded_genome, self._loaded_cfg, _meta = load_genome(config.genome_path)
+        self._body_cfg = BodyConfig() if saved is None else saved.body
+        self._loaded_genome = None if saved is None else saved.genome
+        self._loaded_cfg = None if saved is None else saved.brain
         self._grid = Config(config.size_x, config.size_y, config.size_z)
         self._capacity = max(int(config.num_agents), DEFAULT_CAPACITY_FLOOR)
         self._steps_per_tick = check_int(config.steps_per_tick, 1, MAX_STEPS_PER_TICK, "steps_per_tick")
         self._max_tps = check_tps(config.max_tps)
         self._seed = check_int(config.seed, 0, MAX_SEED, "seed")
-        self._physics_ticks = check_int(config.physics_ticks, 1, MAX_PHYSICS_TICKS, "physics_ticks")
+        ticks = resolve_physics_ticks(config.physics_ticks, saved, DEFAULT_PHYSICS_TICKS)
+        self._start_ticks = self._physics_ticks = check_int(ticks, 1, MAX_PHYSICS_TICKS, "physics_ticks")
         self._device = "gpu" if jax.default_backend() in ("gpu", "cuda", "rocm") else "cpu"
 
         self._init_runtime_fields(history_len)
@@ -87,8 +92,8 @@ class SandboxState:
         self._brains: dict[int, tuple] = {}
         self._reset_slots()
         self._rng_key = jax.random.PRNGKey(self._seed)
-        self._pass_enabled: tuple[bool, ...] = (True,) * len(DEFAULT_PASS_RATES)
-        self._pass_rates: tuple[int, ...] = tuple(DEFAULT_PASS_RATES)
+        self._pass_enabled: tuple[bool, ...] = (True,) * len(DEFAULT_PASSES)
+        self._pass_rates: tuple[int, ...] = pass_rates_for_ticks(self._physics_ticks)
         self._preset: str | None = None
         self._phys_fns: dict = {}
         self._agent_fns: tuple | None = None
@@ -97,6 +102,8 @@ class SandboxState:
         self._brain_vmap_bad: set = set()
         self._fn_lock = threading.Lock()
         self._edits_waiting = 0
+        self._boundary_waiting = 0
+        self._mid_step = False
         self._compiled = False
         self._scene_gen = 0
         self._pub_seq = 0
@@ -113,12 +120,7 @@ class SandboxState:
     def _build_initial_scene(self) -> None:
         """Build the preset or empty initial scene and the sim thread handle (called from `__init__`)."""
         if self._config.preset is not None:
-            from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
-
-            scene = build_preset_scene(
-                self._config.preset, self._grid, self._chem, seed=self._seed, max_agents=self._capacity
-            )
-            self._apply_scene_locked(scene)
+            self._apply_scene_locked(self._preset_scene(self._config.preset, self._grid, self._seed))
         else:
             self._cells = self._prepare_cells(initial_cells(self._grid, self._chem))
             self._bodies = _empty_bodies(self._capacity, self._body_cfg)
@@ -126,6 +128,14 @@ class SandboxState:
         self._thread = threading.Thread(target=self.publisher._loop, name="sandbox-sim", daemon=True)
         self._warmup_thread: threading.Thread | None = None
         self._want_warmup = bool(self._config.warmup)
+
+    def _preset_scene(self, name: str, grid: Config, seed: int):
+        """Build preset `name` at the physics ticks this sandbox started with."""
+        from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
+
+        return build_preset_scene(
+            name, grid, self._chem, seed=seed, max_agents=self._capacity, physics_ticks=self._start_ticks
+        )
 
     # ----- lock and yield primitives (any thread) -----
 
@@ -145,19 +155,47 @@ class SandboxState:
         finally:
             self._step_lock.release()
 
+    @contextlib.contextmanager
+    def _step_boundary(self):
+        """Hold the step lock between two whole steps.
+
+        `_edit_lock` can enter a step between its actions and its physics, when the bodies have acted but the
+        cells, tick, and rng key are still from the step before.
+        """
+        with self._lock:
+            self._boundary_waiting += 1
+        try:
+            self._step_lock.acquire()
+            while self._mid_step:
+                self._step_lock.release()
+                time.sleep(0.001)
+                self._step_lock.acquire()
+        finally:
+            with self._wake:
+                self._boundary_waiting -= 1
+                self._wake.notify_all()
+        try:
+            yield
+        finally:
+            self._step_lock.release()
+
     def _yield_to_edits(self) -> None:
-        """Let page edits that wait for the step lock go first, so a running world stays editable."""
+        """Between steps, let threads that wait for the step lock go first, so a running world stays editable."""
         with self._wake:
-            while self._edits_waiting and not self._stop:
+            while (self._edits_waiting or self._boundary_waiting) and not self._stop:
                 self._wake.wait(0.05)
 
     def _yield_step_lock(self) -> None:
-        """Release the step lock, let waiting edits run, then reacquire it. Caller holds it on entry."""
+        """Release the step lock inside a step, let waiting edits run, then reacquire it. Caller holds it on entry."""
+        self._mid_step = True
         self._step_lock.release()
         try:
-            self._yield_to_edits()
+            with self._wake:
+                while self._edits_waiting and not self._stop:
+                    self._wake.wait(0.05)
         finally:
             self._step_lock.acquire()
+            self._mid_step = False
 
     # ----- sandbox reads -----
 
@@ -165,7 +203,7 @@ class SandboxState:
         """Serialize the current scene to `.npz` bytes (slice 1 `save_scene`)."""
         from evolutionary_neural_networks.matter.sandbox import save_scene
 
-        with self._lock:
+        with self._step_boundary():
             scene = self._make_scene()
         buf = io.BytesIO()
         save_scene(buf, scene, self._chem)
@@ -208,7 +246,7 @@ class SandboxState:
 
     def _apply_scene_locked(self, scene, preset: str | None = None, *, imported: bool = False) -> None:
         """Adopt a slice 1 `Scene` as the current world. Call with the step lock held (or in `__init__`)."""
-        bodies = _resize_bodies(scene.bodies, self._capacity)
+        bodies = _resize_bodies(scene.bodies, self._capacity, self._body_cfg.inventory_size)
         seed, tick, step = int(scene.seed), int(scene.tick), int(scene.step)
         enabled = [bool(v) for v in (scene.pass_enabled or ())]
         rates = [int(v) for v in (scene.pass_rates or ())]
@@ -251,11 +289,8 @@ class SandboxState:
     def _reset_locked(self, seed: int):
         """Reset the world under the step lock and capture its host publish. Returns the capture."""
         if self._preset is not None:
-            from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
-
             grid = Config(*[int(s) for s in np.asarray(self._cells.material).shape])
-            scene = build_preset_scene(self._preset, grid, self._chem, seed=seed, max_agents=self._capacity)
-            self._apply_scene_locked(scene)
+            self._apply_scene_locked(self._preset_scene(self._preset, grid, seed))
         else:
             self._cells = self._prepare_cells(initial_cells(self._grid, self._chem))
             self._bodies = _empty_bodies(self._capacity, self._body_cfg)
@@ -300,12 +335,14 @@ class SandboxState:
         if tps is not None:
             self._max_tps = tps
         if ticks is not None:
+            if self._pass_rates == pass_rates_for_ticks(self._physics_ticks):  # Keep rates that the page changed.
+                self._pass_rates = pass_rates_for_ticks(ticks)
             self._physics_ticks = ticks
 
     def _make_agent(self, kind: str):
         from evolutionary_neural_networks.viewer.sandbox.presets import make_sandbox_agent
 
-        return make_sandbox_agent(kind, self._loaded_genome, self._loaded_cfg)
+        return make_sandbox_agent(kind, self._loaded_genome, self._loaded_cfg, self._body_cfg.vision_rays)
 
     def _new_carry(self, brain):
         next_key, key = jax.random.split(self._rng_key)

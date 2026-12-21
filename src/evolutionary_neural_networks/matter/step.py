@@ -138,7 +138,7 @@ def run_tick(
     key: jax.Array,
     tick: int | jax.Array,
     passes: tuple[Pass, ...] = DEFAULT_PASSES,
-    rates: tuple[int, ...] | None = None,
+    rates: tuple[int, ...] | jax.Array | None = None,
     rate_tick: int | jax.Array | None = None,
     static_sched_mod: int | None = None,
     select_rates: bool = False,
@@ -163,11 +163,15 @@ def run_tick(
     every gated pass runs and `jnp.where` keeps or drops its result.
     That gives the same cells and avoids the device-to-host round trip
     that each `lax.cond` costs on a GPU.
+
+    `rates` can also be an int32 array of rates, each at least 1. Every pass
+    is then gated at run time, so one compiled program serves all rates.
     """
+    traced_rates = isinstance(rates, jax.Array)
     if rates is not None:
         assert len(rates) == len(passes)
-        assert all(rate >= 1 for rate in rates)
-    sched_mod = _static_sched_mod(static_sched_mod, rate_tick, tick)
+        assert traced_rates or all(rate >= 1 for rate in rates)
+    sched_mod = None if traced_rates else _static_sched_mod(static_sched_mod, rate_tick, tick)
     tick_arr = jnp.asarray(tick, jnp.int32)
     sched_arr = tick_arr if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
     phase = tick_arr % 8
@@ -176,7 +180,7 @@ def run_tick(
         if isinstance(cells, FluidCells) and _is_move_pass(pass_fn):
             pass_fn = flow_pass
         rate = 1 if rates is None else rates[idx]
-        if rate == 1:
+        if not traced_rates and rate == 1:
             key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
             cells = pass_fn(cells, chem, key_i, phase)
         elif sched_mod is not None:
@@ -212,7 +216,9 @@ def _is_traced(cells: Cells) -> bool:
 
 def _is_static_ticks(n_ticks, rates, base_mod) -> bool:
     """Return whether traced ticks can use the static unrolled schedule."""
-    return isinstance(n_ticks, int) and not isinstance(n_ticks, bool) and rates is not None and base_mod is not None
+    return (
+        isinstance(n_ticks, int) and not isinstance(n_ticks, bool) and isinstance(rates, tuple) and base_mod is not None
+    )
 
 
 def _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base_mod):
@@ -279,7 +285,7 @@ def run_ticks(
     start_tick: int | jax.Array,
     n_ticks: int | jax.Array,
     passes: tuple[Pass, ...] = DEFAULT_PASSES,
-    rates: tuple[int, ...] | None = None,
+    rates: tuple[int, ...] | jax.Array | None = None,
     rate_tick: int | jax.Array | None = None,
     static_sched_mod: int | None = None,
     select_rates: bool = False,

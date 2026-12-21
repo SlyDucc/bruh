@@ -50,7 +50,8 @@ options:
   --gpu                 allow JAX to use a GPU (opt-in)
   --cpu                 force JAX onto the CPU
   --physics-ticks PHYSICS_TICKS
-                        physics ticks per sandbox step (1..16, if supported)
+                        physics ticks per step, 1..16 (default: the value saved with --genome,
+                        else 4)
   --no-warmup           skip background sandbox warmup
   --fluid-flow, --no-fluid-flow
                         override the saved sandbox solver (face or block)
