@@ -125,6 +125,9 @@ class RunOptions:
     trials: int = 1
     val_seeds: int = 1
     pre_weight: float = 0.0
+    curriculum: str = "classic"
+    forage_weight: float = 0.25
+    forage_steps: int = 1200
     bricks: int = 0
     inventory_size: int = 1
     ledge_height: int = 2

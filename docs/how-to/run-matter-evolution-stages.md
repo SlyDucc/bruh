@@ -81,7 +81,7 @@ The script uses the default JAX platform.
 | Stage | Script | Task | Extra flags |
 | :--- | :--- | :--- | :--- |
 | Stage 1 | `experiments/evolve/stage1.py` | Forage in a seeded ecosystem world | None |
-| Stage 2 | `experiments/evolve/stage2.py` | Forage after a mid-episode change | `--pre-weight`, `--init-genome` |
+| Stage 2 | `experiments/evolve/stage2.py` | Use food feedback across trials | `--trials`, `--forage-weight` |
 | Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
 | Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
@@ -147,8 +147,33 @@ Run `--help` on the stage file for the full list.
 | `--smoke` | off | Tiny CPU check in under 60 seconds |
 | `--no-write` | off | Print results and write no files |
 
-Stage 2 adds `--pre-weight` with default `0.25`.
-Stage 2 scores post-shift food plus weighted pre-shift food.
+Stage 2 uses `--curriculum lifetime` by default.
+Set `--vision-rays`, `--vision-range`, and `--eat-cost` to match the Stage 1 run.
+Each pair of worlds has the same colors, positions, and random keys.
+The safe food in one world is toxic in the other.
+
+Each lifetime has eight trials by default.
+The food rule changes zero to three times.
+Each trial resets the body and food locations.
+The brain keeps its state and receives the last reward.
+
+Read `eval_memory_score` and `eval_forage_alive_frac` together.
+After both agents sample the current rule, compare their first meals in each subsequent trial.
+Two safe meals score +1 and two toxic meals score −1.
+Different outcomes or a missed meal score zero.
+The field `eval_paired_coverage` gives the fraction of follow-up trials with a scored pair.
+The score divides the total by all trials except the first trial of each rule period.
+
+A fixed preference for a food scores zero across a pair.
+The score measures behavior and cannot identify which part of the brain caused it.
+
+Fitness adds `--forage-weight` (default `0.25`) times the fraction of steps alive in separate Stage 1 worlds.
+These worlds use `--forage-steps 1200` by default.
+Training and checkpoint selection use the same formula.
+The lifetime task keeps learning on and reports `stage2_pass` as `null`.
+Use `--curriculum classic` for the original single change and its learning-off comparison.
+Only that task uses `--pre-weight` and `--survival-weight` in Stage 2.
+
 Stage 4 adds `--inventory-size` with default `4`.
 Stage 4 adds `--breach-width` with choices `1` and `2` and default `2`.
 Stage 4 adds `--bricks` with default `4`.
