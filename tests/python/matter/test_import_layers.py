@@ -5,7 +5,7 @@ Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes/fluids, 4 step,
 mapping covers a module file and a package directory, so a module can
 become a package with no edit here. A module
 may import its own layer and earlier layers, never a later layer.
-Passes never import other passes. Layer 1 modules import no project
+Passes never import other passes or `fluids`. Layer 1 modules import no project
 module from a later layer and no other project package. Imports
 inside layer 1 (`chemistry` importing `schema`) are allowed, because
 both modules are in layer 1. The `brains` package counts as layer 5,
@@ -35,6 +35,8 @@ LAYER_BY_STEM = {
     "scripted": 7,
     "sandbox": 7,
 }
+# These files in passes/ only keep the old import paths of fluids/.
+FLUID_REEXPORTS = {"fluid.py", "pressure.py"}
 
 
 def layer_of(path: Path) -> int:
@@ -110,6 +112,8 @@ def test_no_module_imports_a_later_layer() -> None:
                 assert imported_layer == 1, f"layer 1 module {rel} imports {module}"
             if rel.parts[0] == "passes" and module.startswith(PACKAGE + ".passes"):
                 assert module == dotted_name(path), f"pass {rel} imports another pass: {module}"
+            if rel.parts[0] == "passes" and rel.name not in FLUID_REEXPORTS:
+                assert not module.startswith(PACKAGE + ".fluids"), f"pass {rel} imports the fluid solver: {module}"
 
 
 def test_layer_one_modules_exist() -> None:
