@@ -128,12 +128,15 @@ def test_build_summary_includes_flip_for_listener_and_omits_for_coev(monkeypatch
     calls = []
 
     def fake_eval_single(ctx, genome, schedules, with_random=False, flip=False):
+        assert genome == {"g": 2}, "the final arms must score the saved best genome"
         calls.append((with_random, flip))
         return arms
 
     monkeypatch.setattr(comm_eval, "_eval_single", fake_eval_single)
     monkeypatch.setattr(comm_eval, "learning_off", lambda g: g)
-    result = StageResult(best_payload=arms, last_payload=arms, best_gen=0, last_best_single={"g": 1})
+    result = StageResult(
+        best_payload=arms, last_payload=arms, best_gen=0, last_best_single={"g": 1}, best_single={"g": 2}
+    )
 
     for mode in ("listener", "coev"):
         calls.clear()

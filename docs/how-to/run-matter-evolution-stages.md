@@ -170,7 +170,7 @@ An interval scores zero if either agent has fewer than two meals.
 The field `eval_paired_coverage` reports the fraction of intervals with enough meals.
 
 Fitness adds `--forage-weight` (default `0.25`) times the fraction of steps alive in separate Stage 1 worlds.
-These worlds use `--forage-steps 1200` by default.
+These worlds use `--forage-steps 1200` by default. They keep the `32 16 32` grid, whatever `--grid` says.
 Training and checkpoint selection use the same formula.
 The lifetime task keeps learning on and reports `stage2_pass` as `null`.
 Use `--curriculum classic` for the original single change and its learning-off comparison.

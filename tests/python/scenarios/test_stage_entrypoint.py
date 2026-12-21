@@ -369,3 +369,20 @@ def test_population_options_take_one_starting_file(name):
             parse([flag, "population.npz", "--init-genome", "last_genome.npz"])
     with pytest.raises(SystemExit):
         parse(["--resume-population", "one.npz", "--init-population", "two.npz"])
+
+
+@pytest.mark.parametrize("name", STAGE_SCRIPTS)
+def test_stage_help_prints_every_flag(name, capsys) -> None:
+    """An unescaped percent sign in a help text makes argparse crash only when it prints the help."""
+    with pytest.raises(SystemExit) as stop:
+        _load_script(name).parse_args(["--help"])
+    assert stop.value.code == 0
+    assert "--out-dir" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["stage2", "stage3", "stage4", "stage4_stepup"])
+@pytest.mark.parametrize("flags", [["--pop", "0"], ["--elites", "0"], ["--seeds", "0"], ["--steps", "0"]])
+def test_stages_refuse_counts_out_of_range(name, flags) -> None:
+    with pytest.raises(SystemExit) as stop:
+        _load_script(name).parse_args(flags)
+    assert stop.value.code == 2

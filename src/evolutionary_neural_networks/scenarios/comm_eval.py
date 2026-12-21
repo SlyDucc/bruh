@@ -238,17 +238,17 @@ def _arm_fields(prefix: str, arms: dict) -> dict:
 
 
 def build_summary(ctx, result, started: float):
-    """Return the Stage C1 summary dict and its final print line."""
+    """Return the Stage C1 summary dict and its final print line. All final arms score the saved best genome."""
     args = ctx.args
-    if result.last_best_single is None or result.best_payload is None:
+    if result.best_single is None or result.best_payload is None:
         raise RuntimeError("no evaluation ran")
     best_val = result.best_payload
-    final_arms = _eval_single(ctx, result.last_best_single, ctx.eval_schedules, with_random=True)
+    final_arms = _eval_single(ctx, result.best_single, ctx.eval_schedules, with_random=True)
     flip_fields: dict = {}
     if args.mode == "listener":
         for label, genome_f in (
-            ("plastic", result.last_best_single),
-            ("knockout", learning_off(result.last_best_single)),
+            ("plastic", result.best_single),
+            ("knockout", learning_off(result.best_single)),
         ):
             acc = _eval_single(ctx, genome_f, ctx.eval_schedules, flip=True)["active"]["trial_correct"].mean(axis=0)
             flip_fields[f"flip_trial_accuracy_{label}"] = [float(v) for v in acc]
