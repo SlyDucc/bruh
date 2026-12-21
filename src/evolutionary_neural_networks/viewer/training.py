@@ -98,10 +98,14 @@ class TrainingViewer:
             item = self.runs.catalog().get(name) if isinstance(name, str) else None
             if not item or item.get("checkpoint") is None:
                 raise ValueError("No checkpoint available for that run")
-            sim = Replay(item, cmd.get("generation", item["checkpoint"]), cmd.get("index", 0))
+            follow = cmd.get("follow") is True
+            # The run can save a better genome after the last poll, so follow the generation in the file.
+            sim = Replay(item, None if follow else cmd.get("generation"), cmd.get("index", 0))
+            if follow and self.sim.status()["paused"]:  # Paused during the load: the person now studies the old world.
+                return self.sim.status()
             # The sandbox warmup can compile for a long time, so do not wait for it.
-            before = self.sim.status() if cmd.get("follow") is True else None
             self.sim.stop(timeout=5)
+            before = self.sim.status() if follow else None
             with self.switch:
                 sim.unlimited = self.unlimited
                 if before is not None:  # The page follows a run, so the new world plays on like the old one.

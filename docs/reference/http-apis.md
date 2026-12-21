@@ -194,7 +194,7 @@ The API counts generations and world indices from zero. The page numbers worlds 
 Playback uses the current code and the saved genome in each evolved slot of the first group.
 
 **Follow new checkpoints** is on by default. When the shown run saves a better genome, the page loads the world of
-that generation and continues to play it. A paused world does not change.
+that generation and continues to play it. A paused world does not change, also when you pause it during the load.
 
 **Unlimited playback** is on by default. The world continues past the training episode until you pause it.
 Clear the checkbox to pause at the episode limit. If playback has reached the limit, choose **Resume** after

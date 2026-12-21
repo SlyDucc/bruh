@@ -82,6 +82,7 @@ class Replay(MatterSimulation):
         stage = item["stage"]
         args = _replay_options(stage, item["options"])
         genome, brain_cfg, meta = load_genome(Path(item["id"]) / "best_genome.npz")
+        generation = meta["gen"] if generation is None else generation
         # A checkpoint arrives before the history row of its generation, so the history can be one evaluation behind.
         logged = args["gens"] - 1 if item.get("generation") is None else item["generation"]
         generation = integer(generation, "generation", 0, max(logged, meta["gen"]))
