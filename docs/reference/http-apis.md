@@ -143,7 +143,8 @@ Drag the vertical divider between the 3D view and the dock to resize the dock.
 Double-click the divider to reset its width.
 
 **View** shows the side and top views. **Metrics** shows the selected cell, the world summary, the simulation
-speed, and the agents table. **Training** shows **Experiments** and **Training progress** in training mode.
+speed, and the agents table. Click an agent in the 3D view, the top view, or the table to select it. The selection
+moves with the agent. **Training** shows **Experiments** and **Training progress** in training mode.
 The sandbox adds the **Edit**, **Physics**, and **Help** pages.
 Add `--sandbox` to `--training` to get the edit pages and the **Training** page in one viewer.
 A replayed training world has no edit pages: the replay does not accept edits.

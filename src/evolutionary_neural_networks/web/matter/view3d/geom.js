@@ -388,9 +388,12 @@ export function walkRay(origin, dir, shape, visit) {
   return null;
 }
 
-// First drawn cell hit by the ray, or null.
-export function pickVoxel(origin, dir, snap, info, opts) {
-  return walkRay(origin, dir, snap.shape, (cell) => (
-    isCellDrawn(snap, info, cell[0], cell[1], cell[2], opts) ? { x: cell[0], y: cell[1], z: cell[2] } : null
-  ));
+// First drawn agent or cell hit by the ray, or null. An agent hit also has its `slot`.
+// `agentAt(cell)` returns the agent that the ray hits in that cell (markers.js agentPicker).
+export function pickVoxel(origin, dir, snap, info, opts, agentAt = () => null) {
+  return walkRay(origin, dir, snap.shape, (cell) => {
+    const [x, y, z] = cell, agent = agentAt(cell);
+    if (agent) return { x, y, z, slot: agent.slot };
+    return isCellDrawn(snap, info, x, y, z, opts) ? { x, y, z } : null;
+  });
 }

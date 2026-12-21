@@ -39,7 +39,7 @@ function _inspectorDom(root, ctx) {
   const cellBox = makeEl("div", "stats");
   const reactionHost = makeEl("div", "");
   const agentBox = makeEl("div", "stats");
-  root.appendChild(makeEl("div", "muted", "Use the Inspect tool (I) on a cell."));
+  root.appendChild(makeEl("div", "muted", "Use the Inspect tool (I) on a cell or an agent."));
   root.appendChild(cellBox);
   root.appendChild(reactionHost);
   const slotRow = makeEl("div", "sb-row");
@@ -104,6 +104,7 @@ async function _inspectCell(s, x, y, z) {
 
 async function _inspectAgent(s, slot) {
   const agentBox = s.agentBox;
+  s.slotInput.value = String(slot);
   agentBox.replaceChildren();
   try {
     const res = await fetch(`/api/agent_senses?slot=${slot}`);

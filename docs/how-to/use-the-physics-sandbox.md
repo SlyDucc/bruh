@@ -262,6 +262,8 @@ Set the charge value in the tool bar.
 The panel lists the cell fields.
 The panel lists contact reactions with the six face neighbors.
 The panel marks each reaction as eligible now or not eligible now.
+Click an agent with **Inspect** to select the agent and show its senses.
+The selection moves with the agent.
 
 ### Spawn an agent
 

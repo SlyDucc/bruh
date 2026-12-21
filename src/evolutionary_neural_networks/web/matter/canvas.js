@@ -101,12 +101,11 @@ export function drawSideView(canvas, snap, info, opts) {
     ctx.lineWidth = BACKING_PX;
     if (dz === 1) {
       ctx.setLineDash([0.4, 0.3]);
-      ctx.strokeRect(cx + 0.5, cy + 0.5, 1, 1);
+      frameCell(ctx, cx, cy, ctx.strokeStyle);
       ctx.setLineDash([]);
     } else {
       ctx.fillStyle = ctx.strokeStyle;
       ctx.fillRect(cx, cy, 1, 1);
-      ctx.strokeRect(cx + 0.5, cy + 0.5, 1, 1);
       ctx.fillStyle = cssVar(opts, "--surface");
       if (agent.facing === 0) ctx.fillRect(cx + 0.7, cy + 0.35, 0.3, 0.3); // +x: right
       else if (agent.facing === 2) ctx.fillRect(cx, cy + 0.35, 0.3, 0.3); // -x: left

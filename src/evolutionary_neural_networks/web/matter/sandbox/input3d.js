@@ -9,7 +9,8 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function _pickOpts(s) {
   const planeAxis = s.state.planeAxis, planeIndex = s.state.planeIndex;
   return { showShell: s.state.showShell, cutX: s.state.cutX, cutY: s.state.cutY, cutZ: s.state.cutZ,
-    hiddenMaterials: s.state.hiddenMaterials, plane: s.state.workPlaneOn ? {axis:planeAxis, index:planeIndex} : null };
+    hiddenMaterials: s.state.hiddenMaterials, agents: s.state.tool === "inspect",
+    plane: s.state.workPlaneOn ? {axis:planeAxis, index:planeIndex} : null };
 }
 function _hitAt(s, clientX, clientY) {
   const snap = s.ctx.snap(), info = s.ctx.info(); if (!snap || !info) return null;
@@ -191,7 +192,7 @@ function _endPointer(s, ev) {
     if (tool === "box" && s.boxState && s.boxState.phase === "footprint") {
       Object.assign(s.boxState, { phase: "height", lockY: ev.clientY }); s.boxHeight = 1;
     }
-    else if (shortClick && tool === "inspect" && hit) { s.ctx.onSelect(hit.x, hit.y, hit.z); s.ctx.onInspect(hit); }
+    else if (shortClick && tool === "inspect" && hit) { s.ctx.onSelect(hit); s.ctx.onInspect(hit); }
     else if (shortClick && tool === "spawn") _applyToolAt(s, hit);
   } s.drag = null; _refreshGhost(s);
 }
