@@ -15,7 +15,7 @@ from evolutionary_neural_networks.scenarios.building_eval import DAM, STEP_UP
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, REGION_SIDE, EnvironmentMix
 from evolutionary_neural_networks.scenarios.foraging_eval import TRAIN_SEED_MOD, spawn_pos
 from evolutionary_neural_networks.scenarios.stage_common import train_keys, train_world_seeds
-from evolutionary_neural_networks.scenarios.tasks import comm, stage2, stage3
+from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2, stage3
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 from evolutionary_neural_networks.viewer.runs import integer
 
@@ -111,7 +111,7 @@ class Replay(MatterSimulation):
         if args.get("eat_cost") is not None:
             body = replace(self._world_cfg.body, eat_cost=float(args["eat_cost"]))
             self._world_cfg = replace(self._world_cfg, body=body)
-        if stage == "stage2":
+        if stage == "stage2" and args.get("curriculum") != "lifetime":
             self._prepare_shift(seed, index)
         cfg = self._world_cfg
         cells, spawn, masks = _layout(stage, cfg, self._chem, args, seed, index, generation)
@@ -119,11 +119,34 @@ class Replay(MatterSimulation):
         groups = args["pop"] if stage == "comm" else args["pop"] // cfg.max_agents
         self.initial = _group_state(state, key, self._brain, cfg.max_agents, groups)
         self._genomes = tile_genome(genome, cfg.max_agents)
+        if stage == "stage2" and args.get("curriculum") == "lifetime":
+            self._prepare_lifetime(seed, args["color_periods"])
         if stage == "stage4_stepup":
             self._chem = STEP_UP.rollout_chem(self._chem)
         if stage == "comm":
             self._prepare_comm(genome, args, masks, (index + generation) % 2, index, groups, item["seeds"])
         self.control({"action": "pause"})
+
+    def _prepare_lifetime(self, seed, periods):
+        plan = tuple(map(jnp.asarray, lifetime.schedule(seed, periods, self.limit)))
+        pair = lifetime.chemistry(self._chem)
+        sites = lifetime.food_sites(self.initial.cells, self._chem)
+        self.details["cue_colors"] = {
+            "starts": plan[0].tolist(),
+            "colors": plan[2].tolist(),
+            "ids": lifetime.cue_ids(self._chem).tolist(),
+        }
+        self._chem = lifetime.active_chemistry(pair, plan, 0)
+
+        @jax.jit
+        def advance(state, genomes):
+            nxt, _ = lifetime.transition(sites, state, genomes, self._brain, self._world_cfg, pair, plan)
+            bodies = nxt.bodies
+            return nxt, dict(
+                alive_count=bodies.alive.sum(), energy_mean=bodies.energy.mean(), health_mean=bodies.health.mean()
+            )
+
+        self._step_fn = advance
 
     def _prepare_shift(self, seed, index):
         a, b = stage2.stage2_chems(self._chem)

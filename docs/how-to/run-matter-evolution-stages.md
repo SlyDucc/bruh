@@ -81,7 +81,7 @@ The script uses the default JAX platform.
 | Stage | Script | Task | Extra flags |
 | :--- | :--- | :--- | :--- |
 | Stage 1 | `experiments/evolve/stage1.py` | Forage in a seeded ecosystem world | None |
-| Stage 2 | `experiments/evolve/stage2.py` | Forage after a mid-episode change | `--pre-weight`, `--init-genome` |
+| Stage 2 | `experiments/evolve/stage2.py` | Learn food colors during one life | `--color-periods`, `--forage-weight` |
 | Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
 | Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
@@ -147,8 +147,35 @@ Run `--help` on the stage file for the full list.
 | `--smoke` | off | Tiny CPU check in under 60 seconds |
 | `--no-write` | off | Print results and write no files |
 
-Stage 2 adds `--pre-weight` with default `0.25`.
-Stage 2 scores post-shift food plus weighted pre-shift food.
+Stage 2 uses `--curriculum lifetime` by default.
+Set `--vision-rays`, `--vision-range`, and `--eat-cost` to match the Stage 1 run.
+Each pair of worlds has the same colors, positions, and random keys.
+The safe food in one world is toxic in the other.
+
+One lifetime lasts 4,000 steps by default.
+The agent stays alive even after repeated toxic meals or starvation.
+Empty food sites refill over time.
+The agent receives positive feedback for food and negative feedback for poison.
+
+The default `--color-periods 8` gives eight color pairs in one life.
+The colors change at random intervals.
+Each interval has a new random assignment of food and poison.
+The world, body and brain continue through the change.
+
+Read `eval_memory_score` and `eval_forage_alive_frac` together.
+The first meal after each color change gives experience only.
+Later meals score +1 for food and −1 for poison.
+The score averages the two worlds equally in each interval.
+An interval scores zero if either agent has fewer than two meals.
+The field `eval_paired_coverage` reports the fraction of intervals with enough meals.
+
+Fitness adds `--forage-weight` (default `0.25`) times the fraction of steps alive in separate Stage 1 worlds.
+These worlds use `--forage-steps 1200` by default.
+Training and checkpoint selection use the same formula.
+The lifetime task keeps learning on and reports `stage2_pass` as `null`.
+Use `--curriculum classic` for the original single change and its learning-off comparison.
+Only that task uses `--pre-weight` and `--survival-weight` in Stage 2.
+
 Stage 4 adds `--inventory-size` with default `4`.
 Stage 4 adds `--breach-width` with choices `1` and `2` and default `2`.
 Stage 4 adds `--bricks` with default `4`.

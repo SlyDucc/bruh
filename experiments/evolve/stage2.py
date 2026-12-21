@@ -1,20 +1,18 @@
-"""Stage 2 forage-under-change evolution in the material world (ADR 0013).
-
-Fitness per genome is mean post-shift food plus weighted pre-shift food and survival over balanced-polarity
-train seeds. The population splits into groups of `--agents-per-world` genomes sharing one world per seed.
-Optional `--init-genome` warm-starts slot 0 from a saved genome (Stage 1 best) with mutated children.
-"""
+"""Stage 2 tests lifetime food learning, with the original shift benchmark available for comparison."""
 
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios import stage2_eval
-from evolutionary_neural_networks.scenarios.stage2_eval import build_summary as _build_summary
-from evolutionary_neural_networks.scenarios.stage2_eval import evaluate_best as _evaluate_best
-from evolutionary_neural_networks.scenarios.stage2_eval import train_step as _train_step
+from evolutionary_neural_networks.scenarios.lifetime_eval import build_summary as _build_summary
+from evolutionary_neural_networks.scenarios.lifetime_eval import evaluate_best as _evaluate_best
+from evolutionary_neural_networks.scenarios.lifetime_eval import format_row as _format_row
+from evolutionary_neural_networks.scenarios.lifetime_eval import setup as _setup
+from evolutionary_neural_networks.scenarios.lifetime_eval import train_step as _train_step
 from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
 from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
@@ -30,7 +28,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         pop=64,
         agents_per_world=4,
         eval_seeds=8,
-        steps=400,
+        steps=None,
         physics_ticks=4,
         survival_weight=0.005,
         grid=[20, 10, 20],
@@ -38,27 +36,50 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         out_dir=Path("runs/stage2"),
         after_steps=(lambda parser: parser.add_argument("--pre-weight", type=float, default=0.25),),
     )
+    p.add_argument(
+        "--curriculum",
+        choices=("lifetime", "classic"),
+        default="lifetime",
+        help="classic runs the original single shift and learning-off comparison",
+    )
+    p.add_argument("--color-periods", type=int, default=8)
+    p.add_argument("--forage-steps", type=int, default=1200)
+    p.add_argument("--forage-weight", type=float, default=0.25)
+    p.add_argument("--vision-rays", action="store_true")
+    p.add_argument("--vision-range", type=int, default=24)
+    p.add_argument("--eat-cost", type=float)
     args = p.parse_args(argv)
+    if args.steps is None:
+        args.steps = 4000 if args.curriculum == "lifetime" else 400
+    if args.vision_range < 1 or (args.eat_cost is not None and (not math.isfinite(args.eat_cost) or args.eat_cost < 0)):
+        p.error("use a positive vision range and a finite nonnegative eating cost")
     if args.smoke:
         args.pop, args.agents_per_world, args.elites = 8, 4, 2
         args.seeds, args.eval_seeds, args.eval_every = 2, 2, 1
         args.steps, args.gens, args.grid = 20, 2, [8, 8, 8]
-        args.physics_ticks = 1  # ticks unroll into the graph; keep the CPU smoke under 60 s
+        if args.curriculum == "lifetime":
+            args.color_periods, args.forage_steps, args.steps = 4, 20, 160
+        args.physics_ticks = 1
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
         p.error("--pop must be a positive multiple of --agents-per-world")
     if not 1 <= args.elites <= args.pop:
         p.error("--elites must be from 1 to --pop")
     if args.seeds < 1 or args.eval_seeds < 1 or args.eval_every < 1 or args.gens < 1 or args.steps < 1:
         p.error("--seeds, --eval-seeds, --eval-every, --gens, and --steps must be 1 or more")
+    if args.curriculum == "lifetime":
+        if not 2 <= args.color_periods <= args.steps // 2 or args.forage_steps < 1:
+            p.error("use at least two color periods, two steps per period and one foraging step")
+        if not math.isfinite(args.forage_weight) or args.forage_weight <= 0:
+            p.error("--forage-weight must be finite and positive")
     return args
 
 
-def _setup(args: RunOptions):
+def _classic_setup(args: RunOptions):
     """Build Stage 2 brain/evaluator/baselines and the starting population."""
     return stage2_eval.setup(args, compile_catalog())
 
 
-def _format_row(row: dict) -> str:
+def _classic_format_row(row: dict) -> str:
     """Render one Stage 2 history row as its per-generation print line."""
     eval_bit = (
         f" eval_post={row['eval_post_plastic']:.2f} eval_ko={row['eval_post_knockout']:.2f}"
@@ -84,7 +105,17 @@ STAGE = StageSpec(
 
 def main(argv: list[str] | None = None) -> int:
     """Run Stage 2 evolution and return 0."""
-    return run_cli(STAGE, parse_args(argv), argv)
+    args = parse_args(argv)
+    if args.curriculum == "lifetime":
+        return run_cli(STAGE, args, argv)
+    classic = StageSpec(
+        setup=_classic_setup,
+        train_step=stage2_eval.train_step,
+        evaluate_best=stage2_eval.evaluate_best,
+        format_row=_classic_format_row,
+        build_summary=stage2_eval.build_summary,
+    )
+    return run_cli(classic, args, argv)
 
 
 if __name__ == "__main__":

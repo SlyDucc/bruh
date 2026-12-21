@@ -282,6 +282,18 @@ function effectiveTheme() {
   return set === "light" || set === "dark" ? set : systemDark.matches ? "dark" : "light";
 }
 
+function updateCueColors(step) {
+  const cues = info?.replay?.cue_colors;
+  if (!cues) return;
+  const index = cues.starts.findLastIndex(start => start <= step);
+  if (index === cues.current) return;
+  cues.current = index;
+  const colors = info.palette.colors.slice();
+  cues.ids.forEach((id, i) => { colors[id] = cues.colors[index][i]; });
+  info.palette = { ...info.palette, colors };
+  if (view3d?.supported) view3d.setInfo(info);
+}
+
 async function fetchState(v) {
   const seq = ++stateSeq;
   const r = await fetch(`/api/state?v=${v}`, { cache: "no-store" });
@@ -293,6 +305,7 @@ async function fetchState(v) {
   if (seq < appliedStateSeq) return false;
   appliedStateSeq = seq; version = nextVersion;
   snap = decodeSnapshot(raw);
+  updateCueColors(raw.step);
   draw();
   if (!$("loading").hidden) {
     $("loading").hidden = true;

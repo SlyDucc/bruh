@@ -1,0 +1,94 @@
+"""Follow one living agent through changing food colors without resetting its world or brain."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from evolutionary_neural_networks.matter.world import advance_world
+from evolutionary_neural_networks.scenarios.tasks.stage2 import stage2_chems
+
+
+def schedule(seed, periods, steps):
+    """Draw distinct colors and an independent safe cue for each variable-length interval."""
+    rng = np.random.default_rng([seed, 723])
+    minimum = max(2, steps // (2 * periods))
+    lengths = minimum + rng.multinomial(steps - minimum * periods, np.full(periods, 1 / periods))
+    starts = np.cumsum(lengths) - lengths
+    rules = rng.integers(2, size=periods).astype(bool)
+    first = rng.integers(32, 224, (periods, 3))
+    second = (first + rng.integers(80, 176, (periods, 3))) % 256
+    return starts.astype(np.int32), rules, np.stack([first, second], axis=1).astype(np.uint8)
+
+
+def cue_ids(chem):
+    return jnp.array([chem.names.index(n) for n in ("fruit", "seed")])
+
+
+def chemistry(chem):
+    """Give the two cues matching physical and sensory properties except for color."""
+    fruit, seed = cue_ids(chem)
+    fields = ("state", "density", "mass", "hardness", "carryable", "odor", "transparency", "dig_steps", "dig_cost")
+    shared = {k: getattr(chem, k).at[seed].set(getattr(chem, k)[fruit]) for k in fields}
+    ids = cue_ids(chem)
+    return stage2_chems(
+        chem.replace(**shared, max_age=chem.max_age.at[ids].set(0), emit_chance=chem.emit_chance.at[ids].set(0))
+    )
+
+
+def active_chemistry(pair, plan, step):
+    starts, rules, colors = plan
+    index = jnp.sum(starts <= step) - 1
+    a, b = pair
+    return a.replace(
+        color=a.color.at[cue_ids(a)].set(colors[index]),
+        energy=jnp.where(rules[index], b.energy, a.energy),
+        toxicity=jnp.where(rules[index], b.toxicity, a.toxicity),
+    )
+
+
+def replenish(sites, state, chem):
+    """Refill depleted food sites gradually without placing a solid in an agent."""
+    row = state.cells.material[:, 3, :]
+    pos = state.bodies.pos
+    occupied = jnp.zeros_like(row, dtype=bool).at[pos[:, 0], pos[:, 2]].max(pos[:, 1] == 3)
+    draw = jax.random.uniform(jax.random.fold_in(state.key, 724), row.shape)
+    refill = sites & ~occupied & (row == chem.names.index("air")) & (draw < 1 / 32)
+    fruit, seed = cue_ids(chem)
+    row = jnp.where(refill, jnp.where(draw < 1 / 64, fruit, seed), row)
+    return state.cells.replace(material=state.cells.material.at[:, 3, :].set(row.astype(state.cells.material.dtype)))
+
+
+def food_sites(cells, chem):
+    fruit, seed = cue_ids(chem)
+    row = cells.material[:, 3, :]
+    return (row == fruit) | (row == seed)
+
+
+def transition(sites, state, genomes, brain, cfg, pair, plan):
+    """Protect the agent from death while preserving a distinct signal for every meal."""
+    chem = active_chemistry(pair, plan, state.step)
+    nxt, food, _, resolved = advance_world(state, genomes, chem, brain, cfg, rate_tick=state.tick)
+    poisoned = resolved[1].health < state.bodies.health
+    # Movement cost cancellation leaves small rounding errors even with no meal.
+    choice = jnp.where(poisoned, -1, jnp.where(food > 0.01, 1, 0))
+    bodies = nxt.bodies.replace(health=jnp.maximum(nxt.bodies.health, 1.0), alive=state.bodies.alive)
+    # At the health floor and energy ceiling net body changes can hide the outcome.
+    reward = jnp.where(poisoned, resolved[1].health - state.bodies.health, jnp.where(choice > 0, food, 0.0))
+    nxt = nxt.replace(bodies=bodies, last_reward_delta=reward, cells=replenish(sites, nxt, chem))
+    return nxt, choice
+
+
+def make_rollout(chem, brain, cfg, steps):
+    """Record every meal in a single unbroken scan."""
+    pair = chemistry(chem)
+
+    def one(initial, genomes, starts, rules, colors):
+        sites = food_sites(initial.cells, chem)
+
+        def step(state, _):
+            return transition(sites, state, genomes, brain, cfg, pair, (starts, rules, colors))
+
+        final, choices = jax.lax.scan(step, initial, None, length=steps)
+        return choices, final.bodies.alive
+
+    return jax.jit(jax.vmap(one))
