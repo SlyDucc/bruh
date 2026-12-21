@@ -66,6 +66,11 @@
   "src/evolutionary_neural_networks/matter/render.py",
   "tests/python/matter",
 ]
+0030 = [
+  "src/evolutionary_neural_networks/matter/passes", "src/evolutionary_neural_networks/matter/chemistry",
+  "src/evolutionary_neural_networks/matter/step.py", "tests/python/matter/passes",
+  "tests/python/matter/test_import_layers.py",
+]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]
