@@ -76,7 +76,8 @@ export function initSandbox(ctx) {
     postControl: (cmd) => ctx.post(cmd),
     onInspect: (hit) => {
       u.inspector.inspectCell(hit.x, hit.y, hit.z);
-      if (hit.slot !== undefined) u.inspector.inspectAgent(hit.slot);
+      if (hit.slot === undefined) u.inspector.clearAgent();
+      else u.inspector.inspectAgent(hit.slot);
     },
     onPickMaterial: (id) => applyMaterial(u, id),
     onSelect: (hit) => ctx.onSelect(hit),

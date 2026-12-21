@@ -105,11 +105,13 @@ async function _inspectCell(s, x, y, z) {
 async function _inspectAgent(s, slot) {
   const agentBox = s.agentBox;
   s.slotInput.value = String(slot);
-  agentBox.replaceChildren();
+  s.slot = slot;
   try {
     const res = await fetch(`/api/agent_senses?slot=${slot}`);
     const data = await res.json();
+    if (s.slot !== slot) return;
     if (!res.ok) throw new Error(data.error || "senses request failed");
+    agentBox.replaceChildren();
     addRow(agentBox, "Slot", String(data.slot));
     addRow(agentBox, "Alive", data.alive ? "yes" : "no");
     const pos = asCell(data.pos);
@@ -126,11 +128,16 @@ async function _inspectAgent(s, slot) {
       const acts = Object.entries(data.last_action).map(([k, v]) => `${k}=${String(v)}`).join(" · ");
       addRow(agentBox, "Last action", acts || "–");
     }
-    const vision = normalizeVision(data.visible_cells);
-    if (s.ctx && typeof s.ctx.onVision === "function") s.ctx.onVision(vision, aim);
+    s.ctx.onVision(data.alive ? normalizeVision(data.visible_cells) : null, data.alive ? aim : null);
   } catch (e) {
-    agentBox.appendChild(makeEl("span", "err", `senses failed: ${e}`));
+    agentBox.replaceChildren(makeEl("span", "err", `senses failed: ${e}`));
   }
+}
+
+function _clearAgent(s) {
+  s.slot = undefined; // Drops an answer that is still on its way.
+  s.agentBox.replaceChildren();
+  s.ctx.onVision(null, null);
 }
 
 function _onSensesClick(s) {
@@ -141,5 +148,6 @@ function _onSensesClick(s) {
 export function createInspector(root, ctx) {
   const s = _inspectorDom(root, ctx);
   s.sensesBtn.addEventListener("click", () => _onSensesClick(s));
-  return { inspectCell: (x, y, z) => _inspectCell(s, x, y, z), inspectAgent: (slot) => _inspectAgent(s, slot) };
+  return { inspectCell: (x, y, z) => _inspectCell(s, x, y, z), inspectAgent: (slot) => _inspectAgent(s, slot),
+    clearAgent: () => _clearAgent(s) };
 }

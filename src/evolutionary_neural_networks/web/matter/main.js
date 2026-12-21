@@ -105,8 +105,12 @@ function selectedAgent() {
 }
 
 function followSelectedAgent() {
-  const agent = selected?.slot === undefined ? null : selectedAgent();
-  if (agent) selected = { x: agent.x, y: agent.y, z: agent.z, slot: agent.slot };
+  if (selected?.slot === undefined) return;
+  const agent = selectedAgent();
+  if (!agent?.alive) { selected.slot = undefined; return; } // Its slot can go to another agent.
+  const onSlice = Number(els.depth.value) === selected.z;
+  selected = { x: agent.x, y: agent.y, z: agent.z, slot: agent.slot };
+  if (onSlice) setZ(agent.z); // Keep a slice that the user moved away from the agent.
 }
 
 // A selection on the cell of a living agent selects the agent, so each view can pick one.
@@ -396,7 +400,9 @@ async function init() {
       dropPendingEdits: () => (sandbox && sandbox.dropPendingEdits ? sandbox.dropPendingEdits() : null),
       refreshStateNow: () => refreshStateNow(),
       onBeforeReset: () => { selected = null; if (energyChart) energyChart.reset(); renderCell(); },
-      onStatusApplied: (st) => { status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
+      onStatusApplied: (st) => {
+        if (status && st.epoch !== status.epoch) { selected = null; renderCell(); draw(); } // A new world.
+        status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
   wireTheme();
   wireControls();
   view3d = createView3D(els.view3dCanvas, { onPick: (hit) => { select(hit); dock.open("Metrics"); },

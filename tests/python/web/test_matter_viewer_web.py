@@ -401,4 +401,5 @@ def test_agents_can_be_picked_and_followed() -> None:
     assert "agentPicker(" in _read("matter/sandbox/geom3d.js")
     main = _read("matter/main.js")
     fetch = main[main.index("async function fetchState") : main.index("async function refreshStateNow")]
+    assert "st.epoch !== status.epoch" in main and "!agent?.alive" in main  # Another agent can take the slot.
     assert fetch.index("followSelectedAgent()") < fetch.index("draw()")
