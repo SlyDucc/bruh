@@ -5,20 +5,28 @@ import time
 from argparse import Namespace
 from dataclasses import asdict, replace
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.capacity import Capacity
 from evolutionary_neural_networks.scenarios.population import stage_start
 from evolutionary_neural_networks.scenarios.result_writer import FileResultWriter
+from evolutionary_neural_networks.scenarios.stage_common import build_batched_states, single_grouped
 from evolutionary_neural_networks.scenarios.stage_runner import (
     CheckpointOutcome,
     RunOptions,
     run_stage_loop,
     stage_context,
 )
+from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
+from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 
 
 def _run(path, args):
@@ -90,3 +98,21 @@ def test_dip_resets_streak_and_sparse_slots_grow():
     cap.prepare(g)
     assert changes[-1].slots > changes[0].slots
     assert changes[-1].slots >= int(g["conn_mask"].sum(axis=(1, 2)).max())
+
+
+def test_rollout_runs_after_sparse_slots_grow_at_the_same_width():
+    chem = compile_catalog()
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=1, physics_ticks=1)
+    config = matter_brain_config(hidden_max=4)
+    cells, spawn = build_stage2_cells(cfg.grid, chem, 3, 1)
+    batch = jax.tree.map(lambda x: x[None], cells)
+    key = jax.random.PRNGKey(0)
+    genome = GrowingBrain(config).init(key, None, None)
+    plan = [jnp.asarray(x)[None] for x in schedule(3, 2, 4)]
+    for slots in (16, 32):
+        brain = GrowingBrain(config, float_slots=slots)
+        states = build_batched_states(cfg, chem, brain, batch, jnp.asarray(spawn)[None], key[None], 1)
+        assert states.brain_carry["w"].shape[-1] == slots
+        packed = single_grouped(brain.prepare(genome), 1, 1)
+        choices, alive = make_rollout(chem, brain, cfg, 4)(states, packed, *plan)
+        assert choices.shape == (1, 4, 1) and alive.all()
