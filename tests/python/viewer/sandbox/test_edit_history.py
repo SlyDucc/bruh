@@ -1,6 +1,7 @@
 """Undo and redo change only the edited cells, and one pointer stroke is one step."""
 
 import io
+import json
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ from evolutionary_neural_networks.matter.sandbox import apply_edit, load_scene
 from evolutionary_neural_networks.viewer.sandbox.edit_history import EditHistory
 from evolutionary_neural_networks.viewer.sandbox.settings import SandboxSimConfig
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimulation
+from evolutionary_neural_networks.viewer.server import MAX_BODY
 
 
 @pytest.fixture(params=[False, True], ids=["block", "face"])
@@ -88,6 +90,12 @@ def test_history_limits_and_errors(sim):
 
 def test_genome_agents_need_a_genome(sim):
     assert "genome" not in sim.info()["agent_kinds"]
+
+
+def test_the_server_takes_the_largest_batch_of_the_page():
+    edit = {"op": "paint", "x": 100, "y": 100, "z": 100, "material": 10, "brush_size": 0, "brush_shape": "sphere"}
+    batch = {"op": "batch", "epoch": 1000, "stroke": "x" * 64, "edits": [{**edit, "include_shell": False}] * 512}
+    assert len(json.dumps({"action": "edit", "edit": batch})) < MAX_BODY
 
 
 def _npy():

@@ -2,7 +2,7 @@
 // senses with the limited-vision overlay pushed into the 3D ghost.
 // All dynamic text goes through textContent; no HTML strings are built.
 
-const REFRESH_MS = 500;
+const REFRESH_MS = 200;
 
 function makeEl(tag, className, text) {
   const node = document.createElement(tag);
@@ -133,6 +133,7 @@ async function _inspectAgent(s, slot) {
       addRow(agentBox, "Last action", acts || "–");
     }
     s.ctx.onVision(data.alive ? normalizeVision(data.visible_cells) : null, data.alive ? aim : null);
+    if (!data.alive) s.slot = undefined; // Another agent can take the slot, so do not follow it.
   } catch (e) {
     agentBox.replaceChildren(makeEl("span", "err", `senses failed: ${e}`));
   }
@@ -149,7 +150,7 @@ function _onSensesClick(s) {
   if (Number.isInteger(slot) && slot >= 0) _inspectAgent(s, slot);
 }
 
-// Read the shown cell and agent again after a world change, but not more often than a person can read.
+// Read the shown cell and agent again after a world change, but with one request at a time for each.
 async function _refresh(s) {
   if (s.refreshing || !s.ctx.isOpen()) return;
   s.refreshing = true;

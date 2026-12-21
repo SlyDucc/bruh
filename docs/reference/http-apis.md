@@ -49,7 +49,7 @@ Unknown API paths return 404 with error `not found`.
 | Rule | Value | Status on failure |
 | :--- | :--- | :--- |
 | Host header on loopback | `127.0.0.1`, `localhost`, or `[::1]` with port | 403 `forbidden host` |
-| Control body limit (`MAX_BODY`) | 4096 bytes | 400 `bad body length` |
+| Control body limit (`MAX_BODY`) | 128 KiB | 400 `bad body length` |
 | Scene body limit (`MAX_SCENE_BODY`) | 8 MiB | 413 `scene body too large` |
 | Control content type | `application/json` | 415 |
 | Control body shape | one JSON object | 400 |

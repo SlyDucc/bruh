@@ -401,7 +401,10 @@ async function init() {
       refreshStateNow: () => refreshStateNow(),
       onBeforeReset: () => { selected = null; if (energyChart) energyChart.reset(); renderCell(); },
       onStatusApplied: (st) => {
-        if (status && st.epoch !== status.epoch) { selected = null; renderCell(); draw(); } // A new world.
+        if (status && st.epoch !== status.epoch) { // A new world.
+          selected = null; renderCell(); draw();
+          if (sandbox) sandbox.inspector.clearAgent();
+        }
         status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
   wireTheme();
   wireControls();
