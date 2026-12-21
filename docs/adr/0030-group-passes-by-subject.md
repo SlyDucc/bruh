@@ -48,18 +48,35 @@ Replace `matter/passes/` with one folder for each subject, directly under `matte
 | `biology/` | `life` | Growth, age, and light for plants |
 | `signals/` | `fields` | Odor and sound that agents sense |
 
-The fluid code goes in `matter/fluids/`, beside these folders.
+The fluid solver goes in `matter/fluids/`, beside these folders. It holds `flow`, `pressure`, `diffusion`, `parcels`, `column`, and `pipe`.
 
 1. **A pass goes in the folder of its main job.** `heat` also melts and boils cells, and stays in `physics/`.
    `life` also computes light, and stays in `biology/`.
 2. **A subject folder can hold one pass.** This is an exception to rule 1 of ADR 0009, which asks for three modules.
-3. **The import layers stay.** Each pass stays in layer 3. In `chemistry/`, `tables` and `compile` stay in layer 1, and `react` and `fire` are in layer 3.
+3. **A pass can be a module or a package.** A pass that has several modules keeps them in its own package, such as `biology/life/`.
+4. **The import layers stay.** The passes and `fluids/` are in layer 3. In `chemistry/`, `tables` and `compile` stay in layer 1, and `react` and `fire` are in layer 3.
    The `chemistry/__init__.py` file does not import the two passes.
-4. **Passes do not import other passes.** The rule now covers all subject folders. The layer test checks it.
-5. **The word pass stays.** The function names, `DEFAULT_PASSES`, the order, the rates, and the random keys do not change.
-6. **Old import paths continue to work.** One module, `matter/passes.py`, points `matter.passes.<name>` to the new modules.
-   Code in this repository uses the new paths.
-7. **Tests mirror the new folders,** as rule 5 of ADR 0009 asks.
+5. **Passes do not import other passes.** The rule covers all four subject folders, also for two passes in the same folder.
+   The modules of one pass package can import each other.
+   `fluids/` is a solver and not a subject folder. Its modules can import each other, and `fluids/flow.py` can import `move_pass` from `physics/move.py`. No pass imports `fluids/`.
+6. **The layer test checks rules 4 and 5.** The test must resolve the full name of each import, not only the first folder.
+   For example, `from .chemistry import react` in `cells.py` must fail, because `react` is in layer 3 and `cells.py` is in layer 2.
+7. **The word pass stays.** The function names, `DEFAULT_PASSES`, the order, the rates, and the random keys do not change.
+8. **Old import paths continue to work.** One module, `matter/passes.py`, points each old path to the new code:
+
+   | Old path | New code |
+   | :--- | :--- |
+   | `matter.passes.move`, `support`, `heat`, `charge`, `moisture` | The same name in `physics/` |
+   | `matter.passes.react`, `fire` | The same name in `chemistry/` |
+   | `matter.passes.life` | The `biology/life/` package |
+   | `matter.passes.fields` | `signals/fields.py` |
+   | `matter.passes.fluid` | The `fluids/` package. Its `__init__.py` file exports the public names of the old module |
+   | `matter.passes.pressure` | `fluids/pressure.py` |
+
+   Longer paths, such as `matter.passes.life.emit`, are not supported. Code in this repository uses the new paths.
+9. **Tests mirror the new folders,** as rule 5 of ADR 0009 asks. A test of several subjects goes in the folder of the first pass in its name.
+   For example, `test_heat_fire_burn.py` goes in `physics/` and `test_life_fields.py` goes in `biology/`.
+   The support tests go in `physics/support/`. A test of the full tick, such as `test_reference_harness.py`, goes in `tests/python/matter/`.
 
 ## Alternatives considered
 
@@ -79,6 +96,7 @@ The fluid code goes in `matter/fluids/`, beside these folders.
 
 - `biology/` and `signals/` start with one pass each.
 - `matter/chemistry/` holds modules from two import layers, so the layer test needs an entry for each pass there.
+- `matter/passes.py` changes the Python module table to serve the old paths. A test must import each old path in the table.
 - `matter/signals/` and `matter/agents/signals.py` have similar names. The first spreads sound through the grid, and the second holds the sounds that agents make.
 - Accepted ADRs keep the old paths in their text. The scope map gives the new paths.
 - Open branches that change a moved file must merge `main`. Git follows the renames.
