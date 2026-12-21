@@ -6,19 +6,18 @@ import { packSandboxVoxels } from "./geom3d.js";
 import { createEditQueue } from "./edits.js";
 import { createSandboxLive } from "./live.js";
 import { applyMaterial, buildHelpCard, buildInspectorCard, buildPaletteCard, buildPlaneCard,
-  buildSimulationCard, buildToolsCard, buildVisibilityCard, setTool, syncBrush, syncEyes,
+  buildSimulationCard, buildToolsCard, setTool, syncBrush, syncEyes,
   syncPasses, syncPlane, syncTools } from "./cards.js";
 
-function _initialState(info, shellEl) {
+function _initialState(info) {
   const palette = info.palette || { names: [], colors: [], states: [], empty: [] };
-  const [sizeX, sizeY, sizeZ] = info.shape || [0, 0, 0];
+  const sizeY = (info.shape || [0, 0, 0])[1];
   let firstMat = 0;
   while (firstMat < palette.names.length && palette.empty[firstMat]) firstMat += 1;
   return {
     tool: "attach", materialId: firstMat, brushRadius: 0, brushShape: "cube", tempValue: 850, chargeValue: 0,
     agentKind: (info.agent_kinds || [])[0] || "random", facing: 0,
-    cutX: sizeX - 1, cutY: sizeY - 1, cutZ: sizeZ - 1,
-    showShell: Boolean(shellEl && shellEl.checked), hiddenMaterials: new Set(),
+    hiddenMaterials: new Set(),
     planeAxis: 1, planeIndex: sizeY > 1 ? 1 : 0, workPlaneOn: true, visionCells: null, visionAim: null,
   };
 }
@@ -32,7 +31,6 @@ function buildDock(u, dock) {
   buildPlaneCard(u);
   buildPaletteCard(u);
   u.root = dock.page("View");
-  buildVisibilityCard(u);
   u.root.appendChild(document.querySelector(".sb-refs"));
   u.root = dock.page("Physics");
   const ticks = u.ctx.playbarEl.querySelector(".sb-ticks");
@@ -44,13 +42,11 @@ function buildDock(u, dock) {
 
 export function initSandbox(ctx) {
   const info = ctx.info, view3d = ctx.view3d;
-  const shellEl = document.getElementById("show-shell");
-  const state = _initialState(info, shellEl);
-  const u = { ctx, info, state, shellEl, root: null, input: null, inspector: null,
+  const state = _initialState(info);
+  const u = { ctx, info, state, root: null, input: null, inspector: null,
     palette: info.palette || { names: [], colors: [], states: [], empty: [] },
     stateNames: info.state_names || ["solid", "powder", "liquid", "gas"],
-    sizeX: (info.shape || [0, 0, 0])[0], sizeY: (info.shape || [0, 0, 0])[1], sizeZ: (info.shape || [0, 0, 0])[2],
-    toolButtons: new Map(), axisButtons: new Map(), matRows: [], cutControls: [] };
+    toolButtons: new Map(), axisButtons: new Map(), matRows: [] };
   const refreshGhost = () => { if (u.input) u.input.refreshGhost(); };
   let sandboxLive = null;
   const editQueue = createEditQueue((edit) => ctx.post({ action: "edit", edit }), {
@@ -69,6 +65,7 @@ export function initSandbox(ctx) {
   if (view3d && typeof view3d.setSandbox === "function") view3d.setSandbox(packSandboxVoxels);
   u.input = attachSandboxInput(sandboxLive.view3d, {
     state,
+    visibility: ctx.visibility,
     info: () => info,
     snap: () => ctx.getSnap(),
     selected: () => ctx.getSelected(),

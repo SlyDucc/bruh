@@ -9,20 +9,20 @@ import { createDock } from "./dock.js";
 import { initSandbox } from "./sandbox/ui.js";
 import { createPlaybarController } from "./playbar.js";
 import { createEnergyChart } from "./metrics_chart.js";
+import { createVisibility } from "./visibility.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
   status: $("status"), pause: $("pause"), step: $("step"), speed: $("speed"), spt: $("spt"), seed: $("seed"),
   reset: $("reset"), theme: $("theme"), message: $("message"), view3dCanvas: $("view3d"),
-  fallback3d: $("fallback3d"), controls3d: $("controls3d"), shell: $("show-shell"), cutY: $("cut-y"),
-  cutYReadout: $("cut-y-readout"), cutZSlice: $("cut-z-slice"), reset3d: $("reset-3d"), depth: $("depth"),
-  depthReadout: $("depth-readout"), overlay: $("overlay"), overlayScale: $("overlay-scale"), side: $("side"),
+  fallback3d: $("fallback3d"), cuts: $("cuts"), reset3d: $("reset-3d"), depth: $("depth"),
+  depthReadout: $("depth-readout"), overlay: $("overlay"), side: $("side"),
   top: $("top"), cellInfo: $("cell-info"), agentInfo: $("agent-info"), world: $("world"), agents: $("agents"),
   playbarEl: $("playbar"), perfToggle: $("perf-toggle"), compileBanner: $("compile-banner"), perfPanel: $("perf-panel"),
 };
 
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null, playbar = null;
-let energyChart = null;
+let energyChart = null, visibility = null;
 let refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
 let selected = null; // {x, y, z} or null. With a `slot`, the selection is that agent and moves with it.
 let dock = null; // The tabbed panel next to the 3D view.
@@ -77,24 +77,21 @@ function draw() {
   draw3d();
 }
 
-// Mirrors the shared selection, overlay, and depth cutaway into the 3D
-// view. Cut Z follows the depth slider only while its checkbox is set.
+// Mirrors the shared selection, overlay, and cuts into the 3D view.
 function draw3d() {
   if (!view3d || !view3d.supported || !snap || !info) return;
-  const cutZ = els.cutZSlice.checked ? currentZ() : info.shape[2] - 1;
-  const opts = { showShell: els.shell.checked, cutY: Number(els.cutY.value), cutZ };
-  if (sandbox) Object.assign(opts, { cutX: sandbox.state.cutX, cutY: sandbox.state.cutY, cutZ: sandbox.state.cutZ,
-    showShell: sandbox.state.showShell, hiddenMaterials: sandbox.state.hiddenMaterials });
+  const opts = { ...visibility.state };
+  if (sandbox) opts.hiddenMaterials = sandbox.state.hiddenMaterials;
   view3d.update(snap, opts, els.overlay.value || "none", selected);
 }
 
 function renderOverlayScale() {
   const name = els.overlay.value;
   const layer = name && snap ? snap.overlays[name] : null;
-  if (!layer) { els.overlayScale.textContent = ""; return; }
+  if (!layer) { visibility.showScale(null); return; }
   const range = layer.range || layer;
   const unit = name === "temp" ? " °C" : "";
-  els.overlayScale.textContent = `${fmt(range.lo, 2)}${unit} → ${fmt(range.hi, 2)}${unit}`;
+  visibility.showScale(name, `${fmt(range.lo, 2)}${unit}`, `${fmt(range.hi, 2)}${unit}`);
 }
 
 function selectedAgent() {
@@ -251,9 +248,7 @@ function wireTheme() {
 
 function wireControls() {
   els.depth.addEventListener("input", () => setZ(currentZ()));
-  els.shell.addEventListener("change", draw);
-  els.cutZSlice.addEventListener("change", draw);
-  els.cutY.addEventListener("input", () => { els.cutYReadout.textContent = `y = ${els.cutY.value} / ${els.cutY.max}`; draw(); });
+  visibility = createVisibility(() => { draw(); if (sandbox) sandbox.refreshGhost(); });
   els.reset3d.addEventListener("click", () => { if (view3d && view3d.supported) view3d.resetCamera(); });
   window.addEventListener("resize", () => { if (view3d && view3d.supported) view3d.resize(); });
   els.overlay.addEventListener("change", () => {
@@ -359,8 +354,7 @@ async function pollState() {
 
 function syncWorldControls(nextInfo) {
   const prevOverlay = els.overlay.value;
-  els.cutY.max = String(nextInfo.shape[1] - 1); els.cutY.value = els.cutY.max;
-  els.cutYReadout.textContent = `y = ${els.cutY.value} / ${els.cutY.max}`;
+  visibility.fit(nextInfo.shape);
   $("dimensions").textContent = nextInfo.shape.join(" × ");
   document.querySelector(".view-title").hidden = !view3d.supported;
   if (view3d.supported) view3d.setInfo(nextInfo);
@@ -410,7 +404,7 @@ async function init() {
   wireControls();
   view3d = createView3D(els.view3dCanvas, { onPick: (hit) => { select(hit); dock.open("Metrics"); },
     onFrame: (drawMs, intervalMs) => playbar.perf.recordFrame(drawMs, intervalMs) });
-  if (!view3d.supported) { els.view3dCanvas.hidden = true; els.controls3d.hidden = true; els.fallback3d.hidden = false; }
+  if (!view3d.supported) { els.view3dCanvas.hidden = true; els.cuts.hidden = true; els.fallback3d.hidden = false; }
   try {
     info = await (await fetch("/api/info")).json();
   } catch (e) {
@@ -422,12 +416,11 @@ async function init() {
     ...(info.training ? ["Training"] : []), ...(editing ? ["Help"] : [])],
     () => { if (view3d && view3d.supported) view3d.resize(); });
   if (editing) {
-    els.controls3d.hidden = true;
     document.querySelector(".gesture").textContent = "Right-drag to orbit · Scroll to zoom";
     sandbox = initSandbox({ info, view3d, post, getSnap: () => snap, getSelected: () => selected,
       getStatus: () => playbar.getStatus(), isPaused: () => Boolean(playbar.getStatus().paused),
       onSelect: select,
-      requestDraw: draw, refreshStateNow, togglePause: () => playbar.togglePause(), perf: playbar.perf,
+      visibility: visibility.state, requestDraw: draw, refreshStateNow, togglePause: () => playbar.togglePause(), perf: playbar.perf,
       playbarEl: els.playbarEl, dock });
   }
   syncWorldControls(info);

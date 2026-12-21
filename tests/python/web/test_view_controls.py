@@ -1,0 +1,106 @@
+"""Run the visibility, camera, and dock modules in Node, with a stub page, and check the view controls."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import evolutionary_neural_networks
+
+WEB = Path(evolutionary_neural_networks.__file__).parent / "web/matter"
+
+PAGE = """
+import assert from "node:assert/strict";
+class Node {
+  constructor() { this.style = { setProperty: (name, value) => { this.style[name] = value; } }; this.listeners = {}; }
+  addEventListener(name, run) { this.listeners[name] = run; }
+  setAttribute() {}
+  querySelector() { return new Node(); }
+  append() {}
+}
+const nodes = {};
+globalThis.document = { getElementById: (id) => (nodes[id] ??= new Node()), createElement: () => new Node() };
+"""
+
+CAMERA = """
+import assert from "node:assert/strict";
+import { cameraViewProj, defaultCamera } from "./view3d/geom.js";
+for (const shape of [[32, 16, 32], [16, 16, 16], [64, 8, 12], [8, 40, 8]]) {
+  for (const aspect of [0.4, 1, 1.6, 3]) {
+    const { vp } = cameraViewProj(defaultCamera(shape, aspect), aspect, false);
+    let reach = 0;
+    for (let corner = 0; corner < 8; corner++) {
+      const p = shape.map((size, i) => ((corner >> i) & 1 ? size : 0));
+      const at = (row) => vp[row] * p[0] + vp[4 + row] * p[1] + vp[8 + row] * p[2] + vp[12 + row];
+      assert.ok(at(3) > 0);
+      reach = Math.max(reach, Math.abs(at(0) / at(3)), Math.abs(at(1) / at(3)));
+    }
+    assert.ok(reach <= 1 && reach > 0.85, `${shape} at aspect ${aspect} reaches ${reach}`);
+  }
+}
+"""
+
+VISIBILITY = (
+    PAGE
+    + """
+const { createVisibility } = await import("./visibility.js");
+let changes = 0;
+const view = createVisibility(() => { changes += 1; });
+view.fit([8, 6, 4]);
+assert.deepEqual(view.state, { cutX: 7, cutY: 5, cutZ: 3, showShell: false });
+
+nodes["cut-x"].value = "2";
+nodes["cut-x"].listeners.input();
+nodes["show-shell"].checked = true;
+nodes["show-shell"].listeners.change();
+assert.equal(nodes["cut-x-readout"].textContent, "x = 2 / 7");
+assert.equal(changes, 2);
+
+view.fit([8, 6, 4]); // A new world of the same size.
+assert.deepEqual(view.state, { cutX: 2, cutY: 5, cutZ: 3, showShell: true });
+view.fit([4, 4, 9]);
+assert.deepEqual(view.state, { cutX: 3, cutY: 3, cutZ: 8, showShell: false });
+
+nodes["cut-z"].value = "1";
+nodes["cut-z"].listeners.input();
+nodes["reset-cuts"].listeners.click();
+assert.equal(view.state.cutZ, 8);
+
+view.showScale("temp", "0", "20");
+assert.equal(nodes["overlay-scale"].hidden, false);
+assert.match(nodes["overlay-ramp"].style.background, /^linear-gradient\\(to right, rgba\\(41, 76, 200, 0\\)/);
+view.showScale(null);
+assert.equal(nodes["overlay-scale"].hidden, true);
+"""
+)
+
+DOCK = (
+    PAGE
+    + """
+let total = 1400, resize = null;
+globalThis.window = { addEventListener: (name, run) => { resize = run; } };
+globalThis.location = { hash: "" };
+globalThis.history = { replaceState() {} };
+globalThis.localStorage = { getItem: () => "500", setItem() {} };
+const { createDock } = await import("./dock.js");
+const dock = document.getElementById("dock");
+dock.parentElement = { getBoundingClientRect: () => ({ width: total }) };
+createDock(["View"], () => {});
+assert.equal(dock.style["--dock-width"], "500px");
+total = 400; resize();
+assert.equal(dock.style["--dock-width"], "240px");
+total = 1400; resize();
+assert.equal(dock.style["--dock-width"], "500px");
+"""
+)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed.")
+@pytest.mark.parametrize("script", [CAMERA, VISIBILITY, DOCK], ids=["camera", "visibility", "dock"])
+def test_view_controls(tmp_path: Path, script: str) -> None:
+    """The camera frames the whole world, the cuts stay for a world of one size, and the dock keeps its set width."""
+    shutil.copytree(WEB, tmp_path / "web")
+    (tmp_path / "web/package.json").write_text('{"type": "module"}', encoding="utf-8")
+    (tmp_path / "web/check.js").write_text(script, encoding="utf-8")
+    subprocess.run(["node", "check.js"], cwd=tmp_path / "web", check=True, timeout=30)

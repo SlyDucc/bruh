@@ -279,7 +279,7 @@ Use the panel to delete an agent or clear all agents.
 
 ## Reach the interior
 
-Use the cut sliders to open the world.
+Use the cut sliders on the **View** page to open the world.
 `Cut X`, `Cut Y`, and `Cut Z` hide cells past the cut index.
 You can then click cells inside the world.
 A cut face counts as a surface for tools.

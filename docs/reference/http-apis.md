@@ -142,7 +142,8 @@ The 3D view stays on the page, and one dock next to it shows one page at a time.
 Drag the vertical divider between the 3D view and the dock to resize the dock.
 Double-click the divider to reset its width.
 
-**View** shows the side and top views. **Metrics** shows the selected cell, the world summary, the simulation
+**View** has the cut sliders, the outer shell, the overlay with its color scale, and the side and top views.
+**Metrics** shows the selected cell, the world summary, the simulation
 speed, and the agents table. Click an agent in the 3D view, the top view, or the table to select it. The selection
 moves with the agent. **Training** shows **Experiments** and **Training progress** in training mode.
 The sandbox adds the **Edit**, **Physics**, and **Help** pages.

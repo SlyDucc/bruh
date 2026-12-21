@@ -95,11 +95,6 @@ body.dock-layout .view-title {
   padding-block: var(--space-2);
   border-bottom: 1px solid var(--line);
 }
-body.dock-layout #controls3d {
-  margin: 0;
-  padding-block: var(--space-2);
-  border-bottom: 1px solid var(--line);
-}
 body.dock-layout #view3d { flex: 1 1 0; height: 0; min-height: 200px; border: none; border-radius: 0; }
 body.dock-layout .playbar {
   margin: 0;
@@ -206,7 +201,6 @@ kbd { font-size: var(--text-xs); opacity: .75; }
 .sb-swatch { width: 16px; height: 16px; border-radius: var(--space-1); }
 .sb-eye { border: none; min-height: 28px; background: transparent; color: var(--muted); }
 .sb-eye-off { color: var(--accent); }
-.sb-cut input { min-width: 0; }
 .sb-pass-row input[type="number"] { margin-left: auto; }
 .sb-ticks { flex-wrap: wrap; width: 100%; }
 .sb-help ul { padding-left: var(--space-4); font-size: var(--text-sm); }
