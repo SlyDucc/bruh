@@ -81,7 +81,7 @@ def test_frame_of_several_steps_publishes_one_snapshot(canonical_sandbox_sim) ->
         version_before = sim._state._version
         step_before = sim.status()["step"]
         rows_before = [row["step"] for row in sim._state._history]
-        sim._state.publisher._step_iteration(sim._state._control_gen, 0, 4)
+        sim._state.loop._step_iteration(sim._state._control_gen, 0, 4)
         assert sim._state._version == version_before + 1, "a 4-step frame must publish exactly one snapshot"
         assert json.loads(sim._state._snapshot_json)["step"] == step_before + 4
         new_rows = [row["step"] for row in sim._state._history if row["step"] not in rows_before]

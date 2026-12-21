@@ -197,7 +197,7 @@ New Stage 1 runs default to four agents and 4,000 steps under [ADR 0022](../adr/
 ## Physics sandbox
 
 Sandbox mode uses `SandboxSimulation` in `viewer/sandbox/sim.py`.
-Status and info come from `viewer/sandbox/state.py`.
+Status and info come from `viewer/sandbox/view.py`.
 Sandbox mode adds cell, senses, and scene routes.
 It also adds mutation control actions.
 
