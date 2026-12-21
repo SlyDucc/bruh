@@ -53,11 +53,11 @@ function renderStatus(state) {
   if (els.status) {
     els.status.replaceChildren();
     const phase = document.createElement("strong");
-    phase.textContent = st.status;
+    phase.textContent = st.paused && st.step === st.episode_steps ? "Episode ended" : st.status;
     phase.className = st.paused ? "paused" : "active";
     els.status.appendChild(phase);
     const step = document.createElement("span");
-    step.textContent = `Step ${st.step}`;
+    step.textContent = `Step ${st.step}` + (st.episode_steps ? ` of ${st.episode_steps}` : "");
     els.status.appendChild(step);
     if (st.error !== null && st.error !== undefined) {
       const err = document.createElement("span");

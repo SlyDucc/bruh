@@ -13,6 +13,7 @@ class TrainingViewer:
 
     def __init__(self, sim):
         self.sim = sim
+        self.home = sim  # The editor or demo world. It waits, paused, while a training world is shown.
         self.runs = Runs()
         self.loading = threading.Lock()
         self.switch = threading.Lock()
@@ -30,7 +31,9 @@ class TrainingViewer:
         self.sim.start()
 
     def stop(self, timeout=None):
-        self.sim.stop(timeout)
+        if self.sim is not self.home:
+            self.sim.stop(timeout)
+        self.home.stop(timeout)
 
     def info(self):
         with self.switch:
@@ -42,7 +45,8 @@ class TrainingViewer:
             }
 
     def status(self):
-        return self.sim.status()
+        # The page merges each answer into the last one, so a world without an episode must say so.
+        return {"episode_steps": None, **self.sim.status()}
 
     def state(self, version):
         return self.sim.state(version)
@@ -76,6 +80,8 @@ class TrainingViewer:
                 return self.runs.cancel(cmd.get("id"))
             if action == "replay":
                 return self._replay(cmd)
+            if action == "leave_replay":
+                return self._leave_replay()
             if action == "metrics":
                 return self._metrics(cmd)
         except (OSError, BadZipFile, EOFError, KeyError, TypeError) as exc:
@@ -99,9 +105,11 @@ class TrainingViewer:
             if not item or item.get("checkpoint") is None:
                 raise ValueError("No checkpoint available for that run")
             sim = Replay(item, cmd.get("generation", item["checkpoint"]), cmd.get("index", 0))
-            # The sandbox warmup can compile for a long time, so do not wait for it.
             before = self.sim.status() if cmd.get("follow") is True else None
-            self.sim.stop(timeout=5)
+            if self.sim is self.home:
+                self.home.control({"action": "pause"})
+            else:
+                self.sim.stop(timeout=5)
             with self.switch:
                 sim.unlimited = self.unlimited
                 if before is not None:  # The page follows a run, so the new world plays on like the old one.
@@ -113,5 +121,18 @@ class TrainingViewer:
                 self.revision += 1
                 sim.start()
             return sim.status()
+        finally:
+            self.loading.release()
+
+    def _leave_replay(self):
+        if not self.loading.acquire(blocking=False):
+            raise ValueError("Another world is loading")
+        try:
+            if self.sim is not self.home:
+                self.sim.stop(timeout=5)
+                with self.switch:
+                    self.sim = self.home
+                    self.revision += 1
+            return self.status()
         finally:
             self.loading.release()

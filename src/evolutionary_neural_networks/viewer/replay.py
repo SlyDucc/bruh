@@ -184,6 +184,17 @@ class Replay(MatterSimulation):
         )
         self._transition = jax.jit(transition)
 
+    def control(self, cmd):
+        if cmd.get("action") == "resume" and self._episode_ended():
+            super().control({"action": "reset"})  # Play the episode again, as a video player does.
+        return super().control(cmd)
+
+    def _episode_ended(self):
+        return not self.unlimited and self._step >= self.limit
+
+    def _status_locked(self):
+        return {**super()._status_locked(), "episode_steps": self.limit}
+
     def reset_state(self, seed=None):
         with self._lock:
             self._state = self.initial
@@ -200,5 +211,5 @@ class Replay(MatterSimulation):
                 self._carry, _ = self._transition(self._carry, jnp.int32(self._step))
                 self._publish(self._carry[0], None)
                 self._compiled = True
-        if not self.unlimited and self._step >= self.limit:
+        if self._episode_ended():
             self.control({"action": "pause"})

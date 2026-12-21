@@ -150,6 +150,41 @@ def test_info_during_replay_load(monkeypatch):
     assert viewer.info() == {"seed": 2, "revision": 1, "training": True, "replay": new.details}
 
 
+def test_leave_replay_returns_to_the_first_world(monkeypatch):
+    home = Mock()
+    replays = [Mock(details={"id": "run"}), Mock(details={"id": "run"})]
+    pending = iter(replays)
+    viewer = TrainingViewer(home)
+    monkeypatch.setattr(viewer.runs, "catalog", lambda: {"run": {"checkpoint": 0}})
+    monkeypatch.setattr(training, "Replay", lambda *_: next(pending))
+    for _ in replays:
+        viewer.control({"action": "replay", "id": "run"})
+    home.control.assert_called_once_with({"action": "pause"})
+    home.stop.assert_not_called()
+    replays[0].stop.assert_called_once()
+    home.status.return_value = {"step": 3}
+    assert viewer.control({"action": "leave_replay"}) == {"episode_steps": None, "step": 3}
+    assert viewer.sim is home and viewer.revision == 3
+    replays[1].stop.assert_called_once()
+    viewer.control({"action": "leave_replay"})  # Without a replay there is nothing to leave.
+    assert viewer.revision == 3
+    viewer.stop()
+    home.stop.assert_called_once()
+
+
+def test_resume_plays_an_ended_episode_again():
+    root = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
+    item = runs.discover([root])[str(root / "stage1-face-51acaae")]
+    sim = Replay(item, 0, 0)
+    sim.limit = 0
+    sim.control({"action": "resume"})
+    assert sim._reset_seed is not None and not sim.status()["paused"]
+    assert sim.status()["episode_steps"] == 0
+    sim._reset_seed, sim.unlimited = None, True
+    sim.control({"action": "resume"})
+    assert sim._reset_seed is None
+
+
 def test_legacy_replay_defaults_before_adr_0022():
     root = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
     catalog = runs.discover([root])
