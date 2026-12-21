@@ -218,9 +218,9 @@ It adds undo depth, redo depth, snapshot flag, preset, and agent kinds.
 | `tick` | `n` from 1 to 64 | Queues physics ticks without agent steps |
 | `reset` | `seed` (optional) | Restarts the world with the given or current seed |
 | `set` | `steps_per_tick`, `max_tps`, `physics_ticks` (at least one) | Changes speed or physics ticks |
-| `edit` | `edit` object, `epoch` optional | Applies one sandbox edit |
-| `undo` | none | Restores the previous cells |
-| `redo` | none | Reapplies the undone cells |
+| `edit` | `edit` object; `epoch` and `edit.stroke` optional | Applies one sandbox edit |
+| `undo` | none | Restores the cells that the last edit changed |
+| `redo` | none | Reapplies the undone edit |
 | `snapshot` | none | Stores the current scene in memory |
 | `restore` | none | Restores the stored snapshot scene |
 | `passes` | `enabled`, `rates` | Sets pass toggles or rates by list or name map |
@@ -234,6 +234,7 @@ Pass maps use pass names as keys.
 Unknown pass names return 400.
 A stale edit epoch returns 400 with error `stale epoch`.
 Undo with an empty stack returns 400.
+Consecutive edits with the same `stroke` string make one undo step.
 Restore with no snapshot returns 400.
 
 ### Scene transfer

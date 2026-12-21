@@ -7,6 +7,7 @@ numpy scene serialisation that remaps material ids by name on load.
 
 import dataclasses
 import json
+import zipfile
 from pathlib import Path
 from typing import BinaryIO
 
@@ -259,6 +260,15 @@ def _restore_flow(cells, chem, stored, version, meta, override):
     return cells if override is False else FluidCells(**vars(cells), **values)
 
 
+def _read_archive(source: str | Path | BinaryIO) -> dict[str, np.ndarray]:
+    """Read every array, and name the problem when a person picks a file that is not a scene."""
+    try:
+        with np.load(source, allow_pickle=False) as zipped:
+            return {name: np.array(zipped[name]) for name in zipped.files}
+    except (ValueError, TypeError, AttributeError, EOFError, zipfile.BadZipFile) as err:
+        raise ValueError("the file is not a readable scene .npz archive") from err
+
+
 def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bool | None = None) -> Scene:
     """Load a scene saved by save_scene, remapping materials by name.
 
@@ -267,8 +277,7 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bo
     Raises ValueError when a material id used by the stored cells
     or inventories has no name in the current catalog.
     """
-    with np.load(source, allow_pickle=False) as zipped:
-        stored = {name: np.array(zipped[name]) for name in zipped.files}
+    stored = _read_archive(source)
     required = {
         "format_version",
         _SEED_KEY,

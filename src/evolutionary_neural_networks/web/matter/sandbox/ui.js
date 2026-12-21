@@ -7,7 +7,7 @@ import { createEditQueue } from "./edits.js";
 import { createSandboxLive } from "./live.js";
 import { applyMaterial, buildHelpCard, buildInspectorCard, buildPaletteCard, buildPlaneCard,
   buildSimulationCard, buildToolsCard, buildVisibilityCard, setTool, syncBrush, syncEyes,
-  syncPassRates, syncPlane, syncTools } from "./cards.js";
+  syncPasses, syncPlane, syncTools } from "./cards.js";
 
 function _initialState(info, shellEl) {
   const palette = info.palette || { names: [], colors: [], states: [], empty: [] };
@@ -72,7 +72,7 @@ export function initSandbox(ctx) {
     info: () => info,
     snap: () => ctx.getSnap(),
     selected: () => ctx.getSelected(),
-    postEdit: (edit) => editQueue.push(edit),
+    postEdit: (edit, stroke) => editQueue.push(edit, stroke),
     postControl: (cmd) => ctx.post(cmd),
     onInspect: (cell) => u.inspector.inspectCell(cell.x, cell.y, cell.z),
     onPickMaterial: (id) => applyMaterial(u, id),
@@ -90,6 +90,7 @@ export function initSandbox(ctx) {
   syncTools(u); syncBrush(u); syncPlane(u); syncEyes(u); applyMaterial(u, state.materialId);
   return { state, inspector: u.inspector, setTool: (name) => setTool(u, name),
     setMaterial: (id) => applyMaterial(u, id), refreshGhost: () => refreshGhost(), flushEdits: editQueue.flush,
-    dropPendingEdits: editQueue.dropPending, onSnapshot: sandboxLive.onSnapshot, focusSearch,
-    onStatus: (status) => { syncPassRates(u, status); return sandboxLive.onStatus(status); } };
+    dropPendingEdits: editQueue.dropPending, focusSearch,
+    onSnapshot: () => { sandboxLive.onSnapshot(); u.inspector.refresh(); },
+    onStatus: (status) => { syncPasses(u, status); return sandboxLive.onStatus(status); } };
 }
