@@ -94,6 +94,7 @@ export function initSandbox(ctx) {
   syncTools(u); syncBrush(u); syncPlane(u); syncEyes(u); applyMaterial(u, state.materialId);
   return { state, inspector: u.inspector, setTool: (name) => setTool(u, name),
     setMaterial: (id) => applyMaterial(u, id), refreshGhost: () => refreshGhost(), flushEdits: editQueue.flush,
-    dropPendingEdits: editQueue.dropPending, onSnapshot: sandboxLive.onSnapshot, focusSearch,
+    dropPendingEdits: editQueue.dropPending, focusSearch,
+    onSnapshot: () => { sandboxLive.onSnapshot(); u.inspector.refresh(); },
     onStatus: (status) => { syncPassRates(u, status); return sandboxLive.onStatus(status); } };
 }

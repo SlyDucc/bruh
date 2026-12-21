@@ -263,7 +263,7 @@ The panel lists the cell fields.
 The panel lists contact reactions with the six face neighbors.
 The panel marks each reaction as eligible now or not eligible now.
 Click an agent with **Inspect** to select the agent and show its senses.
-The selection moves with the agent.
+The selection and the senses move with the agent. The cell values update while the world runs.
 
 ### Spawn an agent
 

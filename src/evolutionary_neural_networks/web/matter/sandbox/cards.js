@@ -41,6 +41,8 @@ export function syncTools(u) {
   u.inspectCard.hidden = tool !== "inspect";
   u.brushRow.hidden = ["inspect", "spawn", "box"].includes(tool);
   u.matRow.hidden = !["attach", "box"].includes(tool);
+  if (tool === "inspect") u.inspector.refresh();
+  else { u.state.visionCells = null; u.state.visionAim = null; }
   for (const [name, btn] of u.toolButtons) btn.setAttribute("aria-pressed", String(u.state.tool === name));
 }
 export function syncBrush(u) {
@@ -366,6 +368,8 @@ export function buildInspectorCard(u) {
   const inspectCard = u.inspectCard = _card(u, "Inspector");
   inspectCard.classList.add("sb-inspect");
   u.inspector = createInspector(inspectCard, {
+    stateNames: u.stateNames,
+    isOpen: () => u.state.tool === "inspect" && !document.hidden,
     onVision: (cells, aim) => { u.state.visionCells = cells; u.state.visionAim = aim; _refreshGhost(u); },
   });
   const refs = makeEl("details", "sb-refs");
