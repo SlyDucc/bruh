@@ -141,6 +141,7 @@ Pass `--no-training` to hide it, or pass `--training` to force it on and start p
 The 3D view stays on the page, and one dock next to it shows one page at a time.
 Drag the vertical divider between the 3D view and the dock to resize the dock.
 Double-click the divider to reset its width.
+Charts on **Metrics** show the mean energy, the mean health, and the living agents over time.
 
 **View** shows the side and top views. **Metrics** shows the selected cell, the world summary, the simulation
 speed, and the agents table. **Training** shows **Experiments** and **Training progress** in training mode.
@@ -188,6 +189,8 @@ A stop request keeps the last complete checkpoint.
 hidden neurons, and synapses. The data is the `history.jsonl` file of the run, which has one row for each generation.
 A chart appears only when the stage logs its values. The page gets new rows each 5 seconds, so the charts follow
 a run in progress. Move the pointer on a chart to read the values of one generation.
+Use **Compare with** to add a second run of the same stage. The page draws its lines dashed, each in the color of
+the same value in the selected run.
 For `metrics`, send the `next` value of the last response as `offset` to get only new rows.
 When `start` is 0, the rows replace the rows of earlier responses. The rows keep only finite numbers.
 

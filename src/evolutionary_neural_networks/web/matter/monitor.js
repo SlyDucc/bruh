@@ -1,4 +1,4 @@
-// Poll the history rows of the selected evolution run and show them as training progress charts.
+// Poll the history rows of the selected evolution run, and of one run to compare, and draw the progress charts.
 import { lineChart } from "./line_chart.js";
 
 const $ = id => document.getElementById(id);
@@ -69,31 +69,63 @@ function summary(rows, run) {
   return parts.join(" · ");
 }
 
-function render(rows, run) {
+const inOrder = rows => rows.every((row, i) => row.gen != null && (i === 0 || row.gen > rows[i - 1].gen));
+
+// Join two runs on one generation axis. A dashed line has the color of the same value in the selected run.
+function compared(rows, otherRows) {
+  const gens = [...new Set([...rows, ...otherRows].map(row => row.gen))].sort((a, b) => a - b);
+  const align = source => {
+    const byGen = new Map(source.map(row => [row.gen, row]));
+    return gens.map(gen => byGen.get(gen) ?? {});
+  };
+  const others = new Map(panels(align(otherRows)).map(panel => [panel.title, panel.series]));
+  const joined = panels(align(rows)).map(({ title, series }) => {
+    const twins = (others.get(title) ?? []).map(s => ({ ...s, slot: series.findIndex(own => own.name === s.name) }));
+    return { title, series: [...series,
+      ...twins.filter(s => s.slot >= 0).map(s => ({ ...s, name: s.name + " (compared)", dashed: true }))] };
+  });
+  return { gens, joined };
+}
+
+function render(rows, run, otherRows) {
   const empty = run ? "This run has no logged generations yet." : "Choose a run to see its progress.";
   $("monitor-summary").textContent = rows.length ? summary(rows, run) : empty;
   // A run that started again in the same folder repeats generation numbers. The row order then gives the x axis.
-  const ordered = rows.every((row, i) => row.gen != null && (i === 0 || row.gen > rows[i - 1].gen));
+  const ordered = inOrder(rows);
+  if (rows.length && otherRows.length && ordered && inOrder(otherRows)) {
+    const { gens, joined } = compared(rows, otherRows);
+    $("monitor-charts").replaceChildren(...joined.map(panel => lineChart(panel.title, gens, panel.series)));
+    return;
+  }
   const gens = rows.map((row, i) => (ordered ? row.gen : i));
   $("monitor-charts").replaceChildren(...panels(rows).map(panel => lineChart(panel.title, gens, panel.series)));
 }
 
-// Returns `update(run)`. Call it when the selected run changes and at each refresh; it fetches only the new rows.
+// Hold the history rows of one run, and fetch only the new ones.
+function createFeed(request) {
+  const feed = { id: null, rows: [], offset: 0 };
+  feed.load = async id => {
+    if (id !== feed.id) Object.assign(feed, { id, rows: [], offset: 0 });
+    if (id === null) return;
+    const { offset } = feed, data = await request("metrics", { id, offset });
+    if (id !== feed.id || offset !== feed.offset) return; // A later call already changed the feed.
+    feed.rows = data.start === 0 ? data.rows : feed.rows.concat(data.rows);
+    feed.offset = data.next;
+  };
+  return feed;
+}
+
+// Returns `update(run, otherId)`. Call it when a selected run changes and at each refresh.
 export function createMonitor(request) {
-  let id = null, offset = 0, rows = [], drawn = -1;
-  return async function update(run) {
-    if (run?.id !== id) {
-      [id, offset, rows, drawn] = [run?.id ?? null, 0, [], -1];
-      render([], run);
-    }
-    if (!run) return;
-    const data = await request("metrics", { id, offset });
-    if (run.id !== id || data.start !== offset && data.start !== 0) return;
-    rows = data.start === 0 ? data.rows : rows.concat(data.rows);
-    offset = data.next;
+  const main = createFeed(request), other = createFeed(request);
+  let drawn = null;
+  return async function update(run, otherId = null) {
+    if ((run?.id ?? null) !== main.id) render([], run, []);
+    await Promise.all([main.load(run?.id ?? null), other.load(otherId)]);
+    if (!run || run.id !== main.id || otherId !== other.id) return;
     // A redraw drops the hover readout, so draw only when the rows or the run state changed.
-    const stamp = rows.length + run.state;
-    if (stamp !== drawn) render(rows, run);
+    const stamp = [main.id, main.offset, run.state, other.id, other.offset].join();
+    if (stamp !== drawn) render(main.rows, run, other.rows);
     drawn = stamp;
   };
 }
