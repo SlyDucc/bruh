@@ -59,6 +59,7 @@ class BrainConfig:
     salience_near_heads: int = 0
     salience_far_rays: bool = True
     predictive: bool = False
+    inherit_decay: bool = False
     input_rules: bool = False
     mut_add_conn: float = 0.25
     mut_del_conn: float = 0.15
@@ -82,6 +83,8 @@ class BrainConfig:
             raise ValueError("GROW_RETINA_EVOLVE requires GROW_RETINA")
         if self.retina_evolve and self.retina_init_channels > self.retina_out_channels:
             raise ValueError("GROW_RETINA_INIT_CHANNELS must be at most BRAIN_RETINA_OUT_CHANNELS")
+        if self.inherit_decay and (self.synapse_levels or self.lifetime_rigl):
+            raise ValueError("GROW_INHERIT_DECAY excludes GROW_SYNAPSE_LEVELS and GROW_LIFETIME_RIGL")
         self._validate_salience()
 
     def _validate_salience(self):

@@ -14,7 +14,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells, effective_density
+from ..cells import Cells, effective_density, interior_mask
 from ..chemistry import Chemistry
 from ..schema.base import GAS, LIQUID, POWDER, SOLID, UNSUPPORTED_BREAK, UNSUPPORTED_FALL
 
@@ -206,7 +206,7 @@ def _support_pass_reference(cells: Cells, chem: Chemistry, key: jax.Array, phase
         dist = _vertical_up(dist, is_solid)
         dist = _step_cost1(dist, is_solid)
     dist = _vertical_up(dist, is_solid)
-    interior = jnp.zeros(material.shape, dtype=bool).at[1:-1, 1:-1, 1:-1].set(True)
+    interior = interior_mask(material.shape)
     unsupported_solid = interior & is_solid & (dist > chem.span[material])
     breaks = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_BREAK) & (chem.break_into[material] >= 0)
     falls = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_FALL)
@@ -305,7 +305,7 @@ def _support_pass_bitpacked(cells: Cells, chem: Chemistry) -> Cells:
             ),
         ),
     )
-    interior = jnp.zeros(material.shape, dtype=bool).at[1:-1, 1:-1, 1:-1].set(True)
+    interior = interior_mask(material.shape)
     unsupported_solid = interior & is_solid & ~supported
     breaks = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_BREAK) & (chem.break_into[material] >= 0)
     falls = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_FALL)

@@ -40,7 +40,7 @@ def _genome(config):
     return GrowingBrain(config).init(KEY, None, None)
 
 
-@pytest.mark.parametrize("inputs", [{}, SALIENCE])
+@pytest.mark.parametrize("inputs", [{}, SALIENCE, dict(inherit_decay=True)])
 def test_sparse_learning_matches_dense(inputs):
     config = matter_brain_config(hidden_max=4, init_conns=40, input_rules=True, **inputs)
     genome = _genome(config)

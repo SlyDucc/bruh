@@ -26,6 +26,7 @@ BODIES_FIELDS = (
     "inv_temp",
     "inv_age",
     "inv_burn",
+    "inv_moisture",
     "inv_has",
     "alive",
 )
@@ -208,6 +209,7 @@ def _mixed_scene(chem: Chemistry) -> Scene:
         inv_temp=jnp.asarray([[33.5], [-10.5]], dtype=jnp.bfloat16),
         inv_age=jnp.asarray([[4], [9]], dtype=jnp.uint8),
         inv_burn=jnp.asarray([[2], [1]], dtype=jnp.uint8),
+        inv_moisture=jnp.asarray([[7], [0]], dtype=jnp.uint8),
         inv_has=jnp.asarray([[True], [False]]),
         alive=jnp.asarray([True, False]),
     )

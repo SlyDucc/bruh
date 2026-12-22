@@ -11,6 +11,13 @@ RETAIN_MAX = 0.95  # largest share of a hidden neuron's last output that it keep
 OJA_START = 0.1  # the Oja strength F of fresh genomes; older genomes get 0 (off)
 
 
+def decay_weights(w, decay, inherited=None):
+    """Weights after one step of decay toward zero, or toward the `inherited` values when given."""
+    if inherited is None:
+        return (1.0 - decay) * w
+    return w + decay * (inherited - w)
+
+
 def _eligibility(abcde, pre, post, noise):
     """A post pre + B pre + C post + D + E noise pre, shape (n_out, n_in)."""
     a, b, c, d, e = (x[:, None] for x in abcde)

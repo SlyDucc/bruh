@@ -3,7 +3,7 @@
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.matter.cells import Cells, block_offset, from_corners
+from evolutionary_neural_networks.matter.cells import Cells, block_offset, from_corners, interior_mask
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.fluids.parcels import gather_parcels
 from evolutionary_neural_networks.matter.schema.base import GAS
@@ -22,7 +22,7 @@ def gas_diffusion_pass(
     """
     shape = cells.material.shape
     coords = jnp.indices(shape)
-    interior = jnp.all((coords > 0) & (coords < jnp.array(shape)[:, None, None, None] - 1), axis=0)
+    interior = interior_mask(shape)
     if reserved is not None:
         interior = interior & ~reserved
     material = cells.material.ravel()

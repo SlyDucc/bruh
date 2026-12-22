@@ -31,15 +31,20 @@ def population_state(gen, index, fitness, selection) -> dict:
     }
 
 
-_BRAIN_OPTIONS = ("input_rules",)
+BRAIN_OPTIONS = ("inherit_decay", "input_rules")
 
 
-def with_brain_options(args, genomes, config):
-    """Turn on the requested learning options for a genome, a batch, or `None`. A saved option stays on."""
-    asked = {name: True for name in _BRAIN_OPTIONS if getattr(args, name, False)}
-    config = replace(config, **asked)
+def _with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None, BrainConfig]:
+    """Set the brain options that the run asks for. An option at None keeps the saved setting.
+
+    `genomes` is one genome, a batch, or None. It gains or loses the rule offsets to match the config.
+    """
+    asked = {name: getattr(args, name, None) for name in BRAIN_OPTIONS}
+    config = replace(config, **{name: value for name, value in asked.items() if value is not None})
     if genomes is not None and config.input_rules:
         genomes = add_input_rules(genomes)
+    elif genomes is not None:
+        genomes = {key: leaf for key, leaf in genomes.items() if key != "rule_offset"}
     return genomes, config
 
 
@@ -48,10 +53,10 @@ def stage_start(args, default_config):
     saved = getattr(args, "population", None)
     if saved is not None:
         return None, saved.config
-    return with_brain_options(args, *load_init_genome(getattr(args, "init_genome", None), default_config))
+    return _with_brain_options(args, *load_init_genome(getattr(args, "init_genome", None), default_config))
 
 
-def _check_resume(state, args):
+def _check_resume(state, config, args):
     if type(state.get("gen")) is not int or not 0 <= state["gen"] < args.gens - 1:
         raise ValueError("--gens must exceed the number of completed generations")
     scores = np.asarray(state.get("fitness"), dtype=np.float32)
@@ -66,12 +71,15 @@ def _check_resume(state, args):
         "out_dir",
         "no_write",
         "mix_fresh_frac",
+        *BRAIN_OPTIONS,  # The saved brain config holds them, also for archives from before an option.
     }
+    for name in BRAIN_OPTIONS:
+        if getattr(args, name, None) not in (None, getattr(config, name)):
+            raise ValueError(f"Changed {name} on resume. Use --init-population to start a new curriculum.")
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
-    # Archives from before an option existed do not list it. They ran with the option off.
-    off = {**dict.fromkeys(_BRAIN_OPTIONS, False), "mutation_effect": 0.0}
-    for key, old in {**off, **state["arguments"]}.items():
+    # Archives without this option ran with it off.
+    for key, old in {"mutation_effect": 0.0, **state["arguments"]}.items():
         if key in ignored:
             continue
         current = getattr(args, key, None)
@@ -89,7 +97,7 @@ def load_population(path, args) -> Population:
     if state["arguments"].get("pop") != args.pop:
         raise ValueError("Set --pop to the saved population size")
     if args.resume_population is not None:
-        _check_resume(state, args)
+        _check_resume(state, config, args)
     expected = jax.eval_shape(lambda: random_population(GrowingBrain(config), args.pop, 0))
     if jax.tree.structure(expected) != jax.tree.structure(genomes):
         raise ValueError("Population leaves do not match the saved brain")
@@ -98,7 +106,7 @@ def load_population(path, args) -> Population:
             raise ValueError("Invalid population leaf shape or dtype")
     if not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
         raise ValueError("Population has masked output neurons")
-    return Population(*with_brain_options(args, genomes, config), state)
+    return Population(*_with_brain_options(args, genomes, config), state)
 
 
 class Evolution:

@@ -84,8 +84,8 @@ def test_split_run_preserves_evolution(tmp_path, selection):
 
 
 def test_input_rules_extend_older_starts_but_not_a_resume(tmp_path):
-    """Archives from before the option carry no offsets and no `input_rules` argument."""
-    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=2)
+    """Older archives carry no offsets and no `input_rules` setting. A new run can add and remove the offsets."""
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
     old, config, state = _run(tmp_path / "old", args)
     assert "rule_offset" not in old and not config.input_rules
     del state["arguments"]["input_rules"]
@@ -96,10 +96,66 @@ def test_input_rules_extend_older_starts_but_not_a_resume(tmp_path):
     batch, saved, _ = _run(tmp_path / "batch", replace(args, init_population=path, input_rules=True))
     assert saved.input_rules and not np.any(batch["rule_offset"])
     _equal(old, {k: v for k, v in batch.items() if k != "rule_offset"})
+    on = replace(args, init_population=tmp_path / "batch" / "population.npz")
+    assert _run(tmp_path / "kept", on)[1].input_rules
+    _run(tmp_path / "resumed", replace(args, gens=2, resume_population=on.init_population))
+    with pytest.raises(ValueError, match="input_rules"):
+        _run(tmp_path / "wrong", replace(args, gens=2, resume_population=on.init_population, input_rules=False))
+    removed, plain, _ = _run(tmp_path / "removed", replace(on, input_rules=False))
+    assert plain == config
+    _equal(old, removed)
     single = replace(args, init_genome=tmp_path / "old" / "best_genome.npz", input_rules=True)
     genomes, saved, _ = _run(tmp_path / "single", single)
     assert saved.input_rules and genomes["rule_offset"].shape == (4, 5, 5, saved.hidden_max + saved.n_outputs)
     assert not np.any(genomes["rule_offset"][0]) and np.any(genomes["rule_offset"][1:])
+
+
+def test_inherit_decay_follows_the_population(tmp_path):
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
+    off, plain, _ = _run(tmp_path / "off", args)
+    assert not plain.inherit_decay
+    # A new run can change the setting of a saved population, and its genomes stay the same.
+    start = replace(args, init_population=tmp_path / "off" / "population.npz", inherit_decay=True)
+    on, config, _ = _run(tmp_path / "on", start)
+    assert config == replace(plain, inherit_decay=True)
+    _equal(off, on)
+    control = replace(args, init_population=tmp_path / "on" / "population.npz")
+    assert _run(tmp_path / "same", control)[1] == config
+    assert _run(tmp_path / "control", replace(control, inherit_decay=False))[1] == plain
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_resume_keeps_the_saved_inherit_decay(tmp_path, saved):
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1, inherit_decay=saved)
+    _run(tmp_path / "first", args)
+    resume = replace(args, gens=2, resume_population=tmp_path / "first" / "population.npz")
+    with pytest.raises(ValueError, match="inherit_decay"):
+        _run(tmp_path / "wrong", replace(resume, inherit_decay=not saved))
+    for name, asked in {"unset": None, "same": saved}.items():
+        assert _run(tmp_path / name, replace(resume, inherit_decay=asked))[1].inherit_decay is saved
+
+
+def test_resume_accepts_an_archive_from_before_inherit_decay(tmp_path):
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
+    _run(tmp_path / "new", args)
+    with np.load(tmp_path / "new" / "population.npz") as data:
+        arrays = dict(data)
+    meta = json.loads(str(arrays["meta_json"]))
+    del meta["brain_config"]["GROW_INHERIT_DECAY"], meta["metadata"]["arguments"]["inherit_decay"]
+    old = tmp_path / "old.npz"
+    np.savez(old, **{**arrays, "meta_json": np.asarray(json.dumps(meta))})
+    resume = replace(args, gens=2, resume_population=old)
+    assert not _run(tmp_path / "resumed", resume)[1].inherit_decay
+    with pytest.raises(ValueError, match="inherit_decay"):
+        _run(tmp_path / "wrong", replace(resume, inherit_decay=True))
+
+
+def test_inherit_decay_of_a_saved_genome(tmp_path):
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1, inherit_decay=True)
+    _run(tmp_path, args)
+    warm = replace(args, init_genome=tmp_path / "best_genome.npz")
+    for asked, used in ((None, True), (True, True), (False, False)):
+        assert stage_start(replace(warm, inherit_decay=asked), matter_brain_config())[1].inherit_decay is used
 
 
 def test_resume_keeps_the_mutation_effect_limit(tmp_path):

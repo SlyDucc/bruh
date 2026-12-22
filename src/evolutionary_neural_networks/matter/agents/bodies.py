@@ -73,6 +73,8 @@ class Bodies:
     valid without naming the field. `None` means no vocal store yet
     and reads as zeros through `signal_array`. Code that builds a
     world through layer 6 always materializes a real float32 array.
+    `inv_moisture` holds the moisture of each carried block. `None` means
+    that a carried block dries out.
     """
 
     pos: jax.Array
@@ -89,6 +91,7 @@ class Bodies:
     alive: jax.Array
     signal: jax.Array | None = None
     oxygen: jax.Array | None = None
+    inv_moisture: jax.Array | None = None
 
     def oxygen_fraction(self):
         """Older bodies start with a full supply."""

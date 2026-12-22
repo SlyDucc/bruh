@@ -77,6 +77,7 @@ class GrowingBrain:
         self.sal_far_rays = config.salience_far_rays
         self.salience = bool(self.sal_k_far or self.sal_k_near)
         self.predictive = config.predictive
+        self.inherit_decay = config.inherit_decay
         self.n_spatial = config.spatial_cells
         self.c_cell = config.spatial_channels
         self.c_ret = config.retina_out_channels

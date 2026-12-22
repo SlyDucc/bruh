@@ -153,6 +153,7 @@ Run `--help` on the stage file for the full list.
 | `--vision-rays` | off | 27 forward rays replace the pooled far cells. Stage 2 has it too |
 | `--vision-range` | `24` | Ray length in cells. Stage 2 has it too |
 | `--eat-cost` | `BodyConfig` value | Energy for each eat choice. Stage 2 has it too |
+| `--inherit-decay` | as in the starting file, else off | Synapse and retina weights decay toward their inherited values and not toward zero. Stage 2 has it too |
 | `--retina-channels` | `2` | Output channels of the retina |
 | `--evolve-retina` | off | Mutation can add, delete, and tune retina channels |
 | `--retina-init-channels` | `2` | Active channels at the start with `--evolve-retina` |
@@ -160,15 +161,24 @@ Run `--help` on the stage file for the full list.
 | `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
 | `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
 | `--init-conns` | `16` | Random input to output connections in a new genome |
-| `--input-rules` | off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
+| `--input-rules` | as in the starting file, else off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
+
+### Keep inherited weights
+
+A run with `--inherit-decay` saves the option in the brain config of each checkpoint.
+Later stages and the viewer then use it without the flag.
+To turn it off for a saved genome or population, pass `--no-inherit-decay`.
+A resumed run keeps the saved setting and refuses a different one.
+The option needs floating-point weights and fixed wiring during each life.
 
 ### Separate learning rules by input
 
 With `--input-rules`, a neuron can learn differently from far sight, near sight, the aimed cell, the body, and other neurons.
 A genome or population from a run without the option starts with zero offsets, so its learning rule does not change at the start.
-You cannot turn the option on with `--resume-population`. Use `--init-population`.
-The option stays on in later stages, because the checkpoint saves it.
+Checkpoints save the option, so later stages use it without the flag.
+To turn it off, pass `--no-input-rules`. This removes the saved offsets.
+A resumed run keeps the saved setting and refuses a different one.
 See [Learning within one life](../explanation/agent-loop-and-learning.md#learning-within-one-life).
 
 ### Limit the effect of mutation

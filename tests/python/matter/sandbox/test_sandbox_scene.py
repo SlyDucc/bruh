@@ -151,9 +151,9 @@ def test_survival_fields_round_trip_and_legacy_defaults(chem):
     np.testing.assert_array_equal(restored.cells.dig_progress, scene.cells.dig_progress)
     np.testing.assert_array_equal(restored.bodies.oxygen, scene.bodies.oxygen)
     old = _npz_dict(output.getvalue())
-    del old["oxygen"], old["dig_progress"]
+    del old["oxygen"], old["dig_progress"], old["inv_moisture"]
     legacy = io.BytesIO()
     np.savez(legacy, **old)
     loaded = load_scene(io.BytesIO(legacy.getvalue()), chem)
-    assert not np.any(loaded.cells.dig_progress)
+    assert not np.any(loaded.cells.dig_progress) and not np.any(loaded.bodies.inv_moisture)
     assert np.all(np.asarray(loaded.bodies.oxygen) == 1)

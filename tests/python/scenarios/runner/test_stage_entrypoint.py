@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.genome_io import save_genome
 from evolutionary_neural_networks.brains.io import N_ACTIONS, matter_brain_config
 from evolutionary_neural_networks.scenarios.runner import result_writer
 from evolutionary_neural_networks.scenarios.runner.stage_cli import run_cli
@@ -97,6 +98,31 @@ def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, ca
     unused = tmp_path / "unused"
     assert run_stage(spec, ["--out-dir", str(unused), "--seed", "9", "--no-write"]) == 0
     assert not unused.exists()
+
+
+@pytest.mark.parametrize("name", ["stage1", "stage2"])
+@pytest.mark.parametrize("option", ["inherit-decay", "input-rules"])
+def test_brain_option_flags_reach_the_run_options(name, option):
+    parse = _load_script(name).parse_args
+    for flags, value in (([], None), ([f"--{option}"], True), ([f"--no-{option}"], False)):
+        assert getattr(parse(["--smoke", *flags]), option.replace("-", "_")) is value
+
+
+@pytest.mark.parametrize("option", ["inherit_decay", "input_rules"])
+@pytest.mark.parametrize(("asked", "recorded"), [(None, True), (False, False), (True, True)])
+def test_records_hold_the_brain_options_in_use(tmp_path, monkeypatch, option, asked, recorded):
+    monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: {})
+    config = matter_brain_config(hidden_max=1, **{option: True})
+    start = save_genome(tmp_path / "start.npz", {"w0": np.zeros(1), "node_mask": np.ones(14)}, config)
+    parse, spec = _synthetic_spec()
+    args = parse(["--out-dir", str(tmp_path / "run")])
+    args.init_genome = start
+    setattr(args, option, asked)
+    assert run_cli(spec, args, []) == 0
+    record = json.loads((tmp_path / "run" / "run.json").read_text())
+    summary = json.loads((tmp_path / "run" / "summary.json").read_text())
+    assert record["arguments"][option] is recorded
+    assert summary["manifest"]["config"]["arguments"][option] is recorded
 
 
 @pytest.mark.parametrize("name", STAGE_SCRIPTS)
