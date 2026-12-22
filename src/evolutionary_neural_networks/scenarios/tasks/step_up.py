@@ -19,14 +19,14 @@ from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cel
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.schema.base import SOLID
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
-from evolutionary_neural_networks.scenarios.grid_ops import (
+from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     cells_from_material,
     rot_point,
     rotate_grid,
     rotate_mask,
     validate_square_side,
 )
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
 
 __all__ = ["build_step_up_cells", "make_step_up_rollout", "step_up_chem"]
 

@@ -10,7 +10,7 @@ from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.life import stagger_ages
 from evolutionary_neural_networks.matter.passes.moisture import hydrate_cells
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 
 from .canvas import Canvas, smooth_heights
 

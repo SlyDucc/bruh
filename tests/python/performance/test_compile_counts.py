@@ -8,8 +8,8 @@ import jax
 import pytest
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.scenarios import foraging_eval
-from evolutionary_neural_networks.scenarios.stage_runner import RunOptions
+from evolutionary_neural_networks.scenarios.evaluation import foraging as foraging_eval
+from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 
 HERE = Path(__file__).resolve().parent

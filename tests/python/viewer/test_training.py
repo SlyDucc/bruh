@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.scenarios import result_writer
+from evolutionary_neural_networks.scenarios.runner import result_writer
 from evolutionary_neural_networks.viewer import matter, metrics, runs, training
 from evolutionary_neural_networks.viewer.replay import Replay
 from evolutionary_neural_networks.viewer.training import TrainingViewer

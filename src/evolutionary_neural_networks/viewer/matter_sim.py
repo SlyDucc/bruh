@@ -28,9 +28,9 @@ from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import DEFAULT_CATALOG_DIR, Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.environments.spawn import safe_spawn_spots, spread_spawns
 from evolutionary_neural_networks.scenarios.stage_common import random_population
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome, resolve_physics_ticks
 
@@ -64,7 +64,7 @@ def build_demo_cells(grid: Config, chem: Chemistry, seed: int) -> tuple[Cells, n
     """Build a seeded demo terrain and spawn candidates (None if none qualify).
 
     Terrain comes from the shared ecosystem generator in
-    `scenarios.tasks.ecosystem`. Spawn candidates come from the shared
+    `scenarios.environments.ecosystem`. Spawn candidates come from the shared
     `safe_spawn_spots` rule: passable interior cells above a safe solid floor.
     """
     cells = build_ecosystem_cells(grid, chem, seed)
