@@ -13,9 +13,9 @@
 # Cost guards:
 # - Picks the cheapest verified 5080 with reliability >= 0.97 and price <= --max-dph ($/h, all costs included).
 # - Refuses to start when (spent so far in the ledger) + max-hours * price is more than --budget.
-# - Stops the batch at --max-hours, copies runs/ back, and always destroys the box on exit (also on errors and
-#   Ctrl+C). Copies runs/ back every poll, so a lost box loses at most one poll interval of results.
-# - Adds a row with the real hours and cost to the ledger.
+# - Stops the batch at --max-hours, copies runs/ back, and always destroys the box on exit (also on errors,
+#   Ctrl+C and a closed terminal). Copies runs/ back every poll, so a lost box loses at most one poll interval of results.
+# - Adds a row with the real hours and cost to the ledger, and creates the ledger when it is missing.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
@@ -83,37 +83,159 @@ tarball=$(scripts/remote/pack.sh "${extra[@]}" | sed -n 's/^wrote \(\S*\) .*/\1/
 
 instance=""
 start=$(date +%s)
-destroy() {
-    if [[ -n "$instance" ]]; then
-        echo "destroying instance $instance"
-        echo y | vastai destroy instance "$instance" > /dev/null || echo "DESTROY FAILED: destroy $instance by hand" >&2
-        local hours cost
-        hours=$(python3 -c "print(round(($(date +%s) - $start) / 3600, 2))")
-        cost=$(python3 -c "print(f'{$hours * $dph:.2f}')")
-        echo "box time ${hours} h, about \$$cost"
-        if [[ -f "$ledger" ]]; then
-            python3 - "$ledger" "$(date +%F)" "$instance ($where, \$$dph/h)" "$hours" "$cost" "$(basename "$batch")" <<'EOF'
-import re, sys
-path, date, box, hours, cost, what = sys.argv[1:]
-lines = open(path).read().splitlines()
-row = f"| {date} | {box} | {hours} | ${cost} | {what} |"
-idx = next((i for i, l in enumerate(lines) if "**$" in l and " of $" in l), len(lines))
-lines.insert(idx, row)
-total = 0.0
-for l in lines:
-    cells = [c.strip() for c in l.strip().strip("|").split("|")]
-    if len(cells) == 5 and re.fullmatch(r"\$\d+(\.\d+)?", cells[3]):
-        total += float(cells[3][1:])
-for i, l in enumerate(lines):
-    if "**$" in l and " of $" in l:
-        lines[i] = re.sub(r"\*\*\$[\d.]+ of", f"**${total:.2f} of", l)
-open(path, "w").write("\n".join(lines) + "\n")
-EOF
-        fi
-        instance=""
+# Each rental gets its own label, which finds the box again when `create` fails after the rental.
+label=""
+# A signal while a box is rented or destroyed waits until the instance id is known or the box is gone. The
+# subshells that do this work ignore signals, because Ctrl+C reaches every process of the terminal.
+# Bash can fail to parse a trap when the signal arrives while it reads a `$(...)`, and then it exits at once. So the
+# code from here to the running box passes values through files in `work`.
+work=$(mktemp -d)
+hold=0 stopped=0
+on_signal() {
+    stopped=$1
+    if [[ $hold -eq 1 ]]; then
+        echo "stopping after the current vast.ai call" >&2 || true
+        return 0
     fi
+    finish "$stopped"
 }
-trap destroy EXIT INT TERM
+release_signals() {
+    hold=0
+    [[ $stopped -eq 0 ]] || finish "$stopped"
+}
+# Clean up and exit. A signal handler calls this too and not `exit`, because an `exit` inside an `exit` that has just
+# begun skips the EXIT trap.
+finish() {
+    trap '' HUP INT QUIT TERM
+    set +e
+    local code=$1
+    destroy || { [[ $code -ne 0 ]] || code=1; }
+    rm -r "$work"
+    trap - EXIT
+    exit "$code"
+}
+# Run a command with a time limit in seconds. Unlike `timeout`, this never undoes `trap ''` in the caller.
+limit() {
+    python3 -c '
+import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+' "$@"
+}
+# Print the id of the box with the current label, or nothing.
+find_box() {
+    local rows
+    rows=$(limit 20 vastai show instances --raw < /dev/null)
+    python3 -c '
+import json, sys
+rows = json.loads(sys.argv[1])
+rows = rows.get("instances", []) if isinstance(rows, dict) else rows
+print(next((r["id"] for r in rows if r.get("label") == sys.argv[2]), ""))
+' "$rows" "$label" 2> /dev/null
+}
+# Rent an offer and print the instance id. `create` can fail or hang after the rental, so then look for the label
+# for two minutes. A new box can take a while to show up in the list.
+create_box() {
+    local out id
+    if [[ ! -e "$work/asked-$label" ]]; then
+        : > "$work/asked-$label" || return 1
+        # One try only: a retry after a lost answer gets a refusal, although the first try rented the box.
+        out=$(limit 180 vastai --retry 1 create instance "$1" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" \
+            --ssh --direct --label "$label" --raw \
+            --onstart-cmd "apt-get update && apt-get install -y git curl tmux rsync ca-certificates" \
+            < /dev/null 2> "$work/error")
+        id=$(python3 -c 'import json, sys; print(int(json.loads(sys.argv[1])["new_contract"]))' "$out" 2> /dev/null)
+        [[ -n "$id" ]] && { echo "$id"; return 0; }
+        out+=$(< "$work/error")
+        echo "create gave no instance id: ${out:-no output}" >&2
+        # The API answers a refused offer with `success: false` or an HTTP 4xx code.
+        if grep -qE '"success": false|"status_code": 4[0-9]{2}|Failed with error 4[0-9]{2}' <<< "$out"; then
+            echo "vast.ai refused the offer, so no box was rented" >&2
+            return 1
+        fi
+    fi
+    echo "looking for a box with the label $label" >&2
+    for _ in $(seq 1 12); do
+        sleep 10
+        id=$(find_box)
+        [[ -n "$id" ]] && { echo "$id"; return 0; }
+    done
+    echo "CHECK BY HAND: a box can still be running. Destroy a box with the label $label" >&2
+    return 1
+}
+# `vastai destroy` can report an error and still exit with 0, so only its success message counts.
+destroy_box() {
+    local out
+    for _ in 1 2 3 4 5; do
+        out=$(echo y | limit 60 vastai destroy instance "$1" 2>&1)
+        [[ "$out" == *"destroying instance $1"* ]] && return 0
+        sleep 5
+    done
+    echo "DESTROY FAILED: make sure that $1 is gone. vast.ai said: $out" >&2
+    return 1
+}
+add_to_ledger() {
+    local hours cost
+    hours=$(python3 -c "print(round(($(date +%s) - $start) / 3600, 2))")
+    cost=$(python3 -c "print(f'{$hours * $dph:.2f}')")
+    echo "box time ${hours} h, about \$$cost"
+    mkdir -p "$(dirname "$ledger")"
+    python3 - "$ledger" "$(date +%F)" "$instance ($where, \$$dph/h)" "$hours" "$cost" "$(basename "$batch")" <<'EOF'
+import fcntl, re, sys
+path, date, box, hours, cost, what = sys.argv[1:]
+with open(path, "a+") as ledger:
+    fcntl.flock(ledger, fcntl.LOCK_EX)  # Batches that run at the same time share the ledger.
+    ledger.seek(0)
+    lines = ledger.read().splitlines() or ["| Date | Box | Hours | Cost | Batch |", "| --- | --- | --- | --- | --- |"]
+    row = f"| {date} | {box} | {hours} | ${cost} | {what} |"
+    idx = next((i for i, l in enumerate(lines) if "**$" in l and " of $" in l), len(lines))
+    lines.insert(idx, row)
+    total = 0.0
+    for l in lines:
+        cells = [c.strip() for c in l.strip().strip("|").split("|")]
+        if len(cells) == 5 and re.fullmatch(r"\$\d+(\.\d+)?", cells[3]):
+            total += float(cells[3][1:])
+    for i, l in enumerate(lines):
+        if "**$" in l and " of $" in l:
+            lines[i] = re.sub(r"\*\*\$[\d.]+ of", f"**${total:.2f} of", l)
+    ledger.truncate(0)
+    ledger.write("\n".join(lines) + "\n")
+EOF
+}
+# Destroy the current box and record its cost. Fail when the box may still run.
+destroy() {
+    [[ -n "$instance" ]] || return 0
+    local gone=129
+    # A signal can end the subshell before its trap is set. Nothing is done by then, so start again.
+    while [[ $gone -gt 128 ]]; do
+        gone=0
+        end_rental || gone=$?
+    done
+    instance=""
+    return "$gone"
+}
+end_rental() {
+    (
+        trap '' HUP INT QUIT TERM
+        set +e
+        [[ ! -e "$work/ended-$label" ]] || exit "$(< "$work/ended-$label")"
+        echo "destroying instance $instance"
+        destroy_box "$instance"
+        gone=$?
+        add_to_ledger
+        echo "$gone" > "$work/ended-$label"
+        exit "$gone"
+    )
+}
+# A closed terminal or pipe makes each `echo` fail. That must not end the cleanup.
+trap '' PIPE
+trap 'finish $?' EXIT
+trap 'on_signal 129' HUP
+trap 'on_signal 130' INT
+trap 'on_signal 131' QUIT
+trap 'on_signal 143' TERM
 
 # Try up to 3 offers, cheapest first. A host that reports an error, or does not start in 8 minutes, is destroyed
 # (its few minutes go to the ledger) and the next offer is tried.
@@ -125,18 +247,32 @@ for o in json.loads(sys.argv[1])[:3]:
 status="none"
 for line in "${offers[@]}"; do
     read -r offer dph where <<< "$line"
-    start=$(date +%s)
-    created=$(vastai create instance "$offer" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" --ssh \
-        --direct --onstart-cmd "apt-get update && apt-get install -y git curl tmux rsync ca-certificates" --raw)
-    instance=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["new_contract"])' "$created")
+    printf -v start '%(%s)T' -1
+    hold=1
+    label="$tag-$start-$$-$offer"
+    echo "renting offer $offer with the label $label. A stop during this call waits for its result, 10 minutes at most"
+    # A signal can end this subshell early, as in `destroy`. The next round then looks for a box with the label.
+    code=129
+    while [[ $code -gt 128 ]]; do
+        code=0
+        (trap '' HUP INT QUIT TERM; set +e; create_box "$offer") > "$work/id" || code=$?
+        [[ -e "$work/asked-$label" ]] || release_signals
+    done
+    [[ $code -eq 0 ]] || { release_signals; exit 1; }
+    # A signal can also interrupt `read`, so try twice.
+    read -r instance < "$work/id" || read -r instance < "$work/id" || {
+        echo "CHECK BY HAND: destroy a box with the label $label" >&2
+        exit 1
+    }
+    release_signals
     echo "created instance $instance (offer $offer, \$$dph/h, $where)"
     host="" port=""
-    for _ in $(seq 1 32); do
-        info=$(vastai show instance "$instance" --raw 2>/dev/null || true)
-        read -r status host port < <(python3 -c '
+    for _ in {1..32}; do
+        vastai show instance "$instance" --raw > "$work/info" 2>/dev/null || true
+        python3 -c '
 import json, sys
 try:
-    d = json.loads(sys.argv[1])
+    d = json.load(open(sys.argv[1]))
 except Exception:
     print("unknown - -"); sys.exit()
 msg = str(d.get("status_msg") or "")
@@ -146,14 +282,17 @@ host = d.get("public_ipaddr") or d.get("ssh_host") or "-"
 ports = (d.get("ports") or {}).get("22/tcp") or []
 port = ports[0]["HostPort"] if ports else d.get("ssh_port") or "-"
 print(d.get("actual_status") or "unknown", str(host).strip(), port)
-' "$info")
+' "$work/info" > "$work/state"
+        read -r status host port < "$work/state"
         [[ "$status" == failed ]] && break
         [[ "$status" == running && "$host" != - ]] && break
         sleep 15
     done
     [[ "$status" == running ]] && break
     echo "instance $instance did not start ($status); trying the next offer" >&2
-    destroy
+    hold=1
+    destroy || exit 1
+    release_signals
 done
 [[ "$status" == running ]] || { echo "no box started" >&2; exit 1; }
 ssh_opts=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -o ServerAliveInterval=30 -p "$port")
