@@ -405,3 +405,11 @@ def test_shared_dig_progress_and_replacement(chem, canonical_pass_jits):
 
     changed = run_tick(first, chem, jax.random.PRNGKey(0), 0, passes=(replace_site,))
     assert changed.dig_progress[site] == 0
+
+
+def test_push_works_in_a_world_without_moisture(chem: Chemistry) -> None:
+    """`Cells.moisture` is optional, so actions leave a missing field out."""
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (4, 1, 3): "rock", (3, 2, 3): "soil"})
+    bodies = _bodies([(2, 2, 3)])
+    after, _, _ = _run(cells.replace(moisture=None), bodies, _logits([{}], [PUSH]), chem)
+    assert after.moisture is None and _mat(after, chem, (4, 2, 3)) == "soil"

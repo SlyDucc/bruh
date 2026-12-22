@@ -26,8 +26,9 @@ flops = 35277776
 [scaling]
 bytes_per_extra_body = 380
 bytes_per_extra_cell = 45
-# Seven grid fields receive one scatter each, including the two-byte temperature.
-grid_output_bytes_per_cell_per_body = 8
+# Six grid fields receive one scatter each, including the two-byte temperature. Moisture adds one more byte,
+# which fits the tolerance.
+grid_output_bytes_per_cell_per_body = 7
 
 [holdout]
 worlds_per_launch = 64

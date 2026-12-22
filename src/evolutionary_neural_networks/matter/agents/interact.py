@@ -89,6 +89,7 @@ def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals, *, active=
     pairs = {
         name: jnp.stack([jnp.where(same, beyond, target), beyond])
         for name, target, beyond in zip(names, tvals[3:], bvals[3:], strict=True)
+        if getattr(cells, name) is not None
     }
     cells = cells.replace(
         **{name: getattr(cells, name).at[site].set(pair, mode="drop") for name, pair in pairs.items()}
@@ -128,9 +129,11 @@ def _apply_interact(
     bcx, bcy, bcz = _clip3(cells, bx, by, bz)
     # One gather for both cells: separate gathers also make a single world copy the grid for each body.
     both = jnp.stack([tcx, bcx]), jnp.stack([tcy, bcy]), jnp.stack([tcz, bcz])
-    (tmat, bmat), (ttemp, btemp), (tage, bage), (tburn, bburn), (tcharge, bcharge), (tmoist, bmoist) = (
-        getattr(cells, name)[both] for name in ("material", "temp", "age", "burn", "charge", "moisture")
+    (tmat, bmat), (ttemp, btemp), (tage, bage), (tburn, bburn), (tcharge, bcharge) = (
+        getattr(cells, name)[both] for name in ("material", "temp", "age", "burn", "charge")
     )
+    # Worlds built by hand can leave moisture out.
+    tmoist, bmoist = jnp.zeros((2,), jnp.uint8) if cells.moisture is None else cells.moisture[both]
     is_empty = chem.empty[tmat]
     choice = jnp.asarray(choice)
     has_any, slot_last = _last_filled(bodies.inv_has[i])
