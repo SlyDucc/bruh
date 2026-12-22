@@ -257,7 +257,16 @@ export function defaultCamera(shape, aspect) {
   cam.tx += right[0] * wide.shift + up[0] * tall.shift;
   cam.ty += right[1] * wide.shift + up[1] * tall.shift;
   cam.tz += right[2] * wide.shift + up[2] * tall.shift;
+  cam.fit = { ...cam, aspect };
   return cam;
+}
+
+// Fit the camera to a new frame, unless the person moved it.
+export function refitCamera(cam, shape, aspect) {
+  const { fit } = cam;
+  if (!fit || fit.aspect === aspect) return cam;
+  if (["yaw", "pitch", "dist", "tx", "ty", "tz"].some((key) => cam[key] !== fit[key])) return cam;
+  return { ...defaultCamera(shape, aspect), shapeKey: cam.shapeKey };
 }
 
 // Column-major matrix product a * b.

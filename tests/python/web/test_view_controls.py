@@ -25,7 +25,7 @@ globalThis.document = { getElementById: (id) => (nodes[id] ??= new Node()), crea
 
 CAMERA = """
 import assert from "node:assert/strict";
-import { cameraViewProj, defaultCamera } from "./view3d/geom.js";
+import { cameraViewProj, defaultCamera, refitCamera } from "./view3d/geom.js";
 for (const shape of [[32, 16, 32], [16, 16, 16], [64, 8, 12], [8, 40, 8]]) {
   for (const aspect of [0.4, 1, 1.6, 3]) {
     const { vp } = cameraViewProj(defaultCamera(shape, aspect), aspect, false);
@@ -39,6 +39,13 @@ for (const shape of [[32, 16, 32], [16, 16, 16], [64, 8, 12], [8, 40, 8]]) {
     assert.ok(reach <= 1 && reach > 0.85, `${shape} at aspect ${aspect} reaches ${reach}`);
   }
 }
+const cam = { ...defaultCamera([32, 16, 32], 1.6), shapeKey: "32,16,32" };
+assert.equal(refitCamera(cam, [32, 16, 32], 1.6), cam);
+const narrow = refitCamera(cam, [32, 16, 32], 0.6);
+assert.equal(narrow.dist, defaultCamera([32, 16, 32], 0.6).dist);
+assert.equal(narrow.shapeKey, cam.shapeKey);
+narrow.yaw += 0.1; // A person moved the camera.
+assert.equal(refitCamera(narrow, [32, 16, 32], 2), narrow);
 """
 
 VISIBILITY = (

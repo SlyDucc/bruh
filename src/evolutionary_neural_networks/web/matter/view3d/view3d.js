@@ -11,6 +11,7 @@ import {
   cameraRay,
   cameraViewProj,
   defaultCamera,
+  refitCamera,
   makeScratch,
   packInstances,
   pickVoxel,
@@ -102,6 +103,7 @@ function _drawFrame(s) {
   const gl = s.gl;
   const frameStart = performance.now();
   const aspect = _ensureSize(s);
+  s.cam = refitCamera(s.cam, s.snap.shape, aspect);
   const { vp } = cameraViewProj(s.cam, aspect, false);
   gl.useProgram(s.prog);
   gl.uniformMatrix4fv(s.uViewProj, false, vp);
