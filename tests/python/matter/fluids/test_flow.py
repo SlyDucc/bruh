@@ -10,7 +10,7 @@ import pytest
 from _cells_move_helpers import _cells_with_fields
 
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.flow import _cycles, enable_flow, refresh_flow
+from evolutionary_neural_networks.matter.fluids.flow import _cycles, enable_flow, refresh_flow
 from evolutionary_neural_networks.matter.passes.heat import heat_pass
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.sandbox import Scene, apply_edit, empty_bodies, load_scene, save_scene
