@@ -210,14 +210,14 @@ def _build_bench_worlds(args, jax, jnp, np):
     from evolutionary_neural_networks.brains.io import matter_brain_config
     from evolutionary_neural_networks.matter.cells import Config
     from evolutionary_neural_networks.matter.chemistry import compile_catalog
-    from evolutionary_neural_networks.matter.passes.support import support_pass
+    from evolutionary_neural_networks.matter.physics.support import support_pass
     from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_tick
     from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps, step_world
     from evolutionary_neural_networks.scenarios.stage_common import random_population
     from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 
     try:
-        from evolutionary_neural_networks.matter.passes.support import _support_pass_reference
+        from evolutionary_neural_networks.matter.physics.support import _support_pass_reference
     except ImportError:
         _support_pass_reference = None
 

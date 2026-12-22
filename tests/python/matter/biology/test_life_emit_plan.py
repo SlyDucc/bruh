@@ -12,11 +12,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.matter.biology.life import emit, life_pass
+from evolutionary_neural_networks.matter.biology.life.aging import advance_age
+from evolutionary_neural_networks.matter.biology.life.plan import emit_plan, full_plan
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.passes.life import emit, life_pass
-from evolutionary_neural_networks.matter.passes.life.aging import advance_age
-from evolutionary_neural_networks.matter.passes.life.plan import emit_plan, full_plan
 from evolutionary_neural_networks.matter.schema.base import ANY, DOWN, E_MAX, SELF, UP
 
 pytestmark = pytest.mark.xdist_group("passes")

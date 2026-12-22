@@ -26,7 +26,7 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.passes.fire import fire_pass
+from evolutionary_neural_networks.matter.chemistry.fire import fire_pass
 from evolutionary_neural_networks.matter.step import run_ticks
 
 FIRE = (1, 1, 1)

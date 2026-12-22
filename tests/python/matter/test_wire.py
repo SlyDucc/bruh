@@ -21,17 +21,17 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.matter.biology.life import life_pass
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.charge import charge_pass
-from evolutionary_neural_networks.matter.passes.fields import fields_pass
-from evolutionary_neural_networks.matter.passes.fire import fire_pass
-from evolutionary_neural_networks.matter.passes.heat import heat_pass
-from evolutionary_neural_networks.matter.passes.life import life_pass
-from evolutionary_neural_networks.matter.passes.moisture import moisture_pass
-from evolutionary_neural_networks.matter.passes.move import move_pass
-from evolutionary_neural_networks.matter.passes.react import react_pass
-from evolutionary_neural_networks.matter.passes.support import support_pass
+from evolutionary_neural_networks.matter.chemistry.fire import fire_pass
+from evolutionary_neural_networks.matter.chemistry.react import react_pass
+from evolutionary_neural_networks.matter.physics.charge import charge_pass
+from evolutionary_neural_networks.matter.physics.heat import heat_pass
+from evolutionary_neural_networks.matter.physics.moisture import moisture_pass
+from evolutionary_neural_networks.matter.physics.move import move_pass
+from evolutionary_neural_networks.matter.physics.support import support_pass
+from evolutionary_neural_networks.matter.signals.fields import fields_pass
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 
 _FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound", "moisture")
