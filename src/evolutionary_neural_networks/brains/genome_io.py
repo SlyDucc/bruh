@@ -88,7 +88,7 @@ def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[di
                 if array_name not in names:
                     raise ValueError(f"missing leaf array {array_name!r}")
                 flat[key] = jnp.asarray(data[array_name])
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+    except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         raise ValueError(f"corrupt genome file {path}: {exc}") from exc
     return (
         _unflatten(flat),
@@ -109,6 +109,15 @@ _NODE_MATRIX_LEAVES = (
     "hormone_rec_phasic_plast",
 )
 _DENSE_MATRIX_LEAVES = ("w0", "conn_mask")
+# The settings that decide how many sight inputs come before the scalar inputs, and what each one means.
+_SIGHT_FIELDS = (
+    "spatial_cells",
+    "spatial_channels",
+    "retina",
+    "retina_out_channels",
+    "salience_far_heads",
+    "salience_near_heads",
+)
 
 
 def _dummy_obs(cfg: BrainConfig):
@@ -212,6 +221,17 @@ def _rebuild_genome(old_node, new_node, embed):
     return built
 
 
+def _check_layout(old_brain, new_brain) -> None:
+    """Refuse a new layout that is smaller, or that would move old links to another sense."""
+    for name in ("h_max", "n_in", "n_out"):
+        old, new = getattr(old_brain, name), getattr(new_brain, name)
+        if new < old:
+            raise ValueError(f"{name} shrinks: {old} -> {new}")
+    for name in _SIGHT_FIELDS:
+        if getattr(old_brain.config, name) != getattr(new_brain.config, name):
+            raise ValueError(f"cannot upgrade a genome to another {name}")
+
+
 def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, key) -> dict:
     """Embed a `GrowingBrain` genome built for `old_cfg` into the `new_cfg` shapes.
 
@@ -223,19 +243,15 @@ def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, 
     indices. New input columns and new output entries are zero-filled, and
     every output slot is active in `node_mask`, so the upgraded genome
     hand-wires nothing new. Raises `ValueError` when the new config shrinks
-    `n_in`, `h_max`, or `n_out`, or when a leaf cannot be embedded without
-    dropping entries.
+    `n_in`, `h_max`, or `n_out`, when it changes the sight inputs (they come
+    before the scalar inputs, so every later index would move), or when a
+    leaf cannot be embedded without dropping entries.
     """
     from evolutionary_neural_networks.brains.growing import GrowingBrain
 
     old_brain = GrowingBrain(old_cfg)
     new_brain = GrowingBrain(new_cfg)
-    if int(new_brain.h_max) < int(old_brain.h_max):
-        raise ValueError(f"h_max shrinks: {old_brain.h_max} -> {new_brain.h_max}")
-    if int(new_brain.n_in) < int(old_brain.n_in):
-        raise ValueError(f"n_in shrinks: {old_brain.n_in} -> {new_brain.n_in}")
-    if int(new_brain.n_out) < int(old_brain.n_out):
-        raise ValueError(f"n_out shrinks: {old_brain.n_out} -> {new_brain.n_out}")
+    _check_layout(old_brain, new_brain)
     template = new_brain.prepare(new_brain.init(key, new_brain.initialize_carry(key, None), _dummy_obs(new_cfg)))
     old_h, new_h = int(old_brain.h_max), int(new_brain.h_max)
     old_out, old_n_in, new_n_in = int(old_brain.n_out), int(old_brain.n_in), int(new_brain.n_in)

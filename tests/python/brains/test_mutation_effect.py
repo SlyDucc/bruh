@@ -42,6 +42,10 @@ def test_effect_limit_shrinks_noise_and_keeps_structure():
     np.testing.assert_array_equal(free["conn_mask"], held["conn_mask"])
     ratio = (held["log_eta"] - genome["log_eta"]) / (free["log_eta"] - genome["log_eta"])
     assert float(ratio) < 0.9
+    for name in set(genome) - {"conn_mask", "node_mask"}:
+        old = genome["conn_mask"] if name == "w0" else 1.0  # the added link has a weight of its own
+        shift, unlimited = (old * (child[name] - genome[name]) for child in (held, free))
+        np.testing.assert_allclose(shift, ratio * unlimited, atol=1e-6, err_msg=name)
 
 
 def test_effect_scale_is_the_largest_within_the_target():
@@ -68,6 +72,8 @@ def test_effect_scale_is_the_largest_within_the_target():
     assert scale < 1.0
     assert effect(scale) <= target < effect(2 * scale)
     assert float(effect_scale(config, probe, 1e-12)(genome, noise)) == 0.5**HALVINGS
+    rules_only = {"abcde": 10 * noise["abcde"]}
+    assert float(effect_scale(config, probe, 1e-12)(genome, rules_only)) == 0.5**HALVINGS
 
 
 def test_effect_limit_follows_a_widened_genome():
