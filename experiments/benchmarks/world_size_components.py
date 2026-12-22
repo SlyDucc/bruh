@@ -26,9 +26,9 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
-from evolutionary_neural_networks.scenarios.foraging_eval import spawn_pos
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
 from evolutionary_neural_networks.scenarios.stage_common import random_population
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
 
 def parse_args(argv=None):

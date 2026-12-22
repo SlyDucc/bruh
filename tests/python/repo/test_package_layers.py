@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from evolutionary_neural_networks.scenarios._moved import MOVED
+
 ROOT = Path(__file__).resolve().parents[3]
 PKG_DIR = ROOT / "src" / "evolutionary_neural_networks"
 ROOT_PKG = "evolutionary_neural_networks"
@@ -43,46 +45,50 @@ BRAINS_LAYERS: dict[str, int] = {
 
 SCENARIOS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.scenarios": 1,
-    f"{ROOT_PKG}.scenarios.evolve": 1,
-    f"{ROOT_PKG}.scenarios.grid_ops": 1,
-    f"{ROOT_PKG}.scenarios.placement": 1,
-    f"{ROOT_PKG}.scenarios.run_manifest": 1,
-    f"{ROOT_PKG}.scenarios.run_record": 1,
-    f"{ROOT_PKG}.scenarios.selection": 1,
-    f"{ROOT_PKG}.scenarios.stage1_defaults": 1,
+    f"{ROOT_PKG}.scenarios._moved": 1,
     f"{ROOT_PKG}.scenarios.stage_common": 1,
-    f"{ROOT_PKG}.scenarios.chunked_rollout": 1,
-    f"{ROOT_PKG}.scenarios.tasks.ecosystem": 1,
-    f"{ROOT_PKG}.scenarios.tasks.building": 2,
-    f"{ROOT_PKG}.scenarios.tasks.comm": 2,
-    f"{ROOT_PKG}.scenarios.tasks.scripted_tasks": 2,
-    f"{ROOT_PKG}.scenarios.tasks.stage2": 2,
-    f"{ROOT_PKG}.scenarios.tasks.lifetime": 3,
-    f"{ROOT_PKG}.scenarios.tasks.stage3": 2,
-    f"{ROOT_PKG}.scenarios.tasks.step_up": 2,
-    f"{ROOT_PKG}.scenarios.tasks": 3,
-    f"{ROOT_PKG}.scenarios.environments.canvas": 1,
-    f"{ROOT_PKG}.scenarios.environments.spawn": 1,
+    f"{ROOT_PKG}.scenarios.environments": 3,
     f"{ROOT_PKG}.scenarios.environments.biomes": 2,
+    f"{ROOT_PKG}.scenarios.environments.canvas": 1,
+    f"{ROOT_PKG}.scenarios.environments.ecosystem": 1,
     f"{ROOT_PKG}.scenarios.environments.patchwork": 2,
     f"{ROOT_PKG}.scenarios.environments.registry": 3,
-    f"{ROOT_PKG}.scenarios.environments": 3,
-    f"{ROOT_PKG}.scenarios.sweep_params": 3,
-    f"{ROOT_PKG}.scenarios.capacity": 2,
-    f"{ROOT_PKG}.scenarios.population": 2,
-    f"{ROOT_PKG}.scenarios.mutation_probe": 3,
-    f"{ROOT_PKG}.scenarios.stage_runner": 3,
-    f"{ROOT_PKG}.scenarios.result_writer": 3,
-    f"{ROOT_PKG}.scenarios.stage_cli": 4,
-    f"{ROOT_PKG}.scenarios.building_eval": 3,
-    f"{ROOT_PKG}.scenarios.competitive_eval": 3,
-    f"{ROOT_PKG}.scenarios.foraging_eval": 3,
-    f"{ROOT_PKG}.scenarios.foraging_summary": 3,
-    f"{ROOT_PKG}.scenarios.stage2_eval": 3,
-    f"{ROOT_PKG}.scenarios.lifetime_eval": 4,
-    f"{ROOT_PKG}.scenarios.stage3_eval": 3,
-    f"{ROOT_PKG}.scenarios.comm_eval": 3,
-    f"{ROOT_PKG}.scenarios.vision_ablation": 4,
+    f"{ROOT_PKG}.scenarios.environments.spawn": 1,
+    f"{ROOT_PKG}.scenarios.environments.sweep_params": 3,
+    f"{ROOT_PKG}.scenarios.tasks": 3,
+    f"{ROOT_PKG}.scenarios.tasks.building": 2,
+    f"{ROOT_PKG}.scenarios.tasks.comm": 2,
+    f"{ROOT_PKG}.scenarios.tasks.grid_ops": 1,
+    f"{ROOT_PKG}.scenarios.tasks.lifetime": 3,
+    f"{ROOT_PKG}.scenarios.tasks.scripted_tasks": 2,
+    f"{ROOT_PKG}.scenarios.tasks.stage2": 2,
+    f"{ROOT_PKG}.scenarios.tasks.stage3": 2,
+    f"{ROOT_PKG}.scenarios.tasks.step_up": 2,
+    f"{ROOT_PKG}.scenarios.evolution": 1,
+    f"{ROOT_PKG}.scenarios.evolution.capacity": 2,
+    f"{ROOT_PKG}.scenarios.evolution.evolve": 1,
+    f"{ROOT_PKG}.scenarios.evolution.mutation_probe": 3,
+    f"{ROOT_PKG}.scenarios.evolution.placement": 1,
+    f"{ROOT_PKG}.scenarios.evolution.population": 2,
+    f"{ROOT_PKG}.scenarios.evolution.selection": 1,
+    f"{ROOT_PKG}.scenarios.runner": 1,
+    f"{ROOT_PKG}.scenarios.runner.chunked_rollout": 1,
+    f"{ROOT_PKG}.scenarios.runner.result_writer": 3,
+    f"{ROOT_PKG}.scenarios.runner.run_manifest": 1,
+    f"{ROOT_PKG}.scenarios.runner.run_record": 1,
+    f"{ROOT_PKG}.scenarios.runner.stage1_defaults": 1,
+    f"{ROOT_PKG}.scenarios.runner.stage_cli": 4,
+    f"{ROOT_PKG}.scenarios.runner.stage_runner": 3,
+    f"{ROOT_PKG}.scenarios.evaluation": 1,
+    f"{ROOT_PKG}.scenarios.evaluation.building": 3,
+    f"{ROOT_PKG}.scenarios.evaluation.comm": 3,
+    f"{ROOT_PKG}.scenarios.evaluation.competitive": 3,
+    f"{ROOT_PKG}.scenarios.evaluation.foraging": 3,
+    f"{ROOT_PKG}.scenarios.evaluation.foraging_summary": 3,
+    f"{ROOT_PKG}.scenarios.evaluation.lifetime": 4,
+    f"{ROOT_PKG}.scenarios.evaluation.stage2": 3,
+    f"{ROOT_PKG}.scenarios.evaluation.stage3": 3,
+    f"{ROOT_PKG}.scenarios.evaluation.vision_ablation": 4,
 }
 
 VIEWER_LAYERS: dict[str, int] = {
@@ -92,15 +98,19 @@ VIEWER_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.viewer.saved_genome": 1,
     f"{ROOT_PKG}.viewer.server": 1,
     f"{ROOT_PKG}.viewer.sandbox": 1,
+    f"{ROOT_PKG}.viewer.sandbox.agent_kinds": 1,
     f"{ROOT_PKG}.viewer.sandbox.presets": 1,
     f"{ROOT_PKG}.viewer.sandbox.publish": 1,
     f"{ROOT_PKG}.viewer.sandbox.edit_history": 1,
-    f"{ROOT_PKG}.viewer.sandbox.state": 2,
+    f"{ROOT_PKG}.viewer.sandbox.loop": 1,
+    f"{ROOT_PKG}.viewer.sandbox.body_slots": 1,
+    f"{ROOT_PKG}.viewer.sandbox.view": 2,
     f"{ROOT_PKG}.viewer.sandbox.runner": 2,
+    f"{ROOT_PKG}.viewer.sandbox.brain_runner": 2,
     f"{ROOT_PKG}.viewer.sandbox.controls": 3,
     f"{ROOT_PKG}.viewer.matter_sim": 4,
     f"{ROOT_PKG}.viewer.sandbox.settings": 1,
-    f"{ROOT_PKG}.viewer.sandbox.owner": 4,
+    f"{ROOT_PKG}.viewer.sandbox.state": 4,
     f"{ROOT_PKG}.viewer.sandbox.sim": 4,
     f"{ROOT_PKG}.viewer.runs": 1,
     f"{ROOT_PKG}.viewer.metrics": 1,
@@ -108,6 +118,9 @@ VIEWER_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.viewer.training": 4,
     f"{ROOT_PKG}.viewer.matter": 5,
 }
+
+# Old module paths that still import (`scenarios/_moved.py`), so that they count as the module they load.
+MOVED_MODULES = {f"{ROOT_PKG}.scenarios.{old}": f"{ROOT_PKG}.scenarios.{new}" for old, new in MOVED.items()}
 
 PACKAGE_LAYER_TABLES: dict[str, dict[str, int]] = {
     "brains": BRAINS_LAYERS,
@@ -153,7 +166,8 @@ def _imports_of(path: Path) -> list[str]:
 
 
 def _resolve_internal(target: str, known: set[str]) -> str | None:
-    """Resolve an import target to the longest matching internal module name."""
+    """Resolve an import target to the longest matching internal module name, following moved modules."""
+    target = MOVED_MODULES.get(target, target)
     matches = [name for name in known if target == name or target.startswith(name + ".")]
     return max(matches, key=len) if matches else None
 
@@ -162,6 +176,13 @@ def _ancestors(name: str) -> set[str]:
     """Return all strict dotted ancestor package names of `name`."""
     parts = name.split(".")
     return {".".join(parts[:i]) for i in range(1, len(parts))}
+
+
+def test_old_module_paths_resolve_to_the_moved_module() -> None:
+    """An import through an old path is checked against the layer of the module at its new path."""
+    known = {_dotted_name(p) for p in PKG_DIR.rglob("*.py")}
+    for old, new in MOVED_MODULES.items():
+        assert _resolve_internal(old, known) == new
 
 
 def test_top_level_packages_match_declared_table() -> None:

@@ -123,9 +123,10 @@ def _assert_no_catalog_material_names() -> None:
     device = PACKAGE / "viewer" / "device.py"
     if device.is_file():
         quoted_scopes.append(("viewer/device.py", device.read_text(), set()))
-    for name in ("viewer/sandbox/sim.py", "viewer/sandbox/state.py"):
+    for name in ("viewer/sandbox/sim.py", "viewer/sandbox/state.py", "viewer/sandbox/view.py"):
         quoted_scopes.append((name, (PACKAGE / name).read_text(), SIM_NAME_COLLISIONS))
-    quoted_scopes.append(("viewer/sandbox/runner.py", (PACKAGE / "viewer/sandbox/runner.py").read_text(), set()))
+    for name in ("viewer/sandbox/runner.py", "viewer/sandbox/brain_runner.py", "viewer/sandbox/loop.py"):
+        quoted_scopes.append((name, (PACKAGE / name).read_text(), set()))
     for scope_name, text, allowed in quoted_scopes:
         for material_name in chem.names:
             if material_name in allowed:

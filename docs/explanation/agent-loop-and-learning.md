@@ -303,7 +303,7 @@ A Jaccard overlap gate checks structural compatibility.
 Incompatible parents fall back to a copy of parent one.
 Default overlap threshold measures 0.3.
 
-Matter scripts use `scenarios/evolve.py:evolve_population`.
+Matter scripts use `scenarios/evolution/evolve.py:evolve_population`.
 Matter evolution keeps elites unchanged.
 
 Remaining slots become mutated children of random elites.

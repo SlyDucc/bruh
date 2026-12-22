@@ -1,7 +1,7 @@
 """Task builders and metric evaluators for the Slice 8 scripted gates.
 
 Material names live only in this module, through `material_id` from
-`scenarios.tasks.ecosystem`. Builders return `(cells, spawn)` on a flat
+`scenarios.environments.ecosystem`. Builders return `(cells, spawn)` on a flat
 soil floor (soil at `y = 1..2`, standing row `y = 3`); the depth
 builder also returns placement metadata for the chain evaluator.
 
@@ -23,7 +23,7 @@ from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 
 __all__ = [
     "batched_params",
