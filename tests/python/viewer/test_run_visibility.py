@@ -12,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.scenarios import result_writer, run_record
+from evolutionary_neural_networks.scenarios.runner import result_writer, run_record
 from evolutionary_neural_networks.viewer import runs, training
 from evolutionary_neural_networks.viewer.replay import Replay
 from evolutionary_neural_networks.viewer.training import TrainingViewer
@@ -32,6 +32,12 @@ def writer(tmp_path, monkeypatch):
 def test_each_stage_script_is_known_to_the_viewer():
     scripts = {p.stem for p in (ROOT / "experiments/evolve").glob("*.py") if "run_cli(" in p.read_text()}
     assert scripts == set(runs.STAGES)
+
+
+def test_run_index_is_in_this_checkout_by_default(monkeypatch):
+    """A wrong checkout path turns the index off without an error."""
+    monkeypatch.delenv("ENN_RUN_INDEX", raising=False)
+    assert run_record._index() == ROOT / ".cache/run-index.txt"
 
 
 def test_run_in_any_folder_is_listed_from_setup_to_summary(writer, tmp_path):
@@ -62,7 +68,7 @@ def test_second_run_cannot_announce_in_a_used_folder(writer):
 
 def test_record_lock_ends_with_its_process(tmp_path):
     code = (
-        "import sys; from pathlib import Path; from evolutionary_neural_networks.scenarios import run_record\n"
+        "import sys; from pathlib import Path; from evolutionary_neural_networks.scenarios.runner import run_record\n"
         "stream = run_record.announce(Path(sys.argv[1]), {}); print('ready', flush=True); sys.stdin.read()"
     )
     env = dict(os.environ, ENN_RUN_INDEX=os.devnull)

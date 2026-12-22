@@ -1,4 +1,4 @@
 # Review changes to the measured workload and cost budgets (issue 278).
 /.github/CODEOWNERS @SlyDucc
 /tests/python/performance/budgets.toml @SlyDucc
-/src/evolutionary_neural_networks/scenarios/stage1_defaults.py @SlyDucc
+/src/evolutionary_neural_networks/scenarios/runner/stage1_defaults.py @SlyDucc

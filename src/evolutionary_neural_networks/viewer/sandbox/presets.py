@@ -22,8 +22,8 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.moisture import hydrate_cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import AGENT_KINDS as AGENT_KINDS
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent as make_sandbox_agent
 

@@ -11,12 +11,12 @@ import argparse
 from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.scenarios import stage3_eval
-from evolutionary_neural_networks.scenarios.stage3_eval import build_summary as _build_summary
-from evolutionary_neural_networks.scenarios.stage3_eval import evaluate_best as _evaluate_best
-from evolutionary_neural_networks.scenarios.stage3_eval import train_step as _train_step
-from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, check_stage_args, run_cli
-from evolutionary_neural_networks.scenarios.stage_runner import (
+from evolutionary_neural_networks.scenarios.evaluation import stage3 as stage3_eval
+from evolutionary_neural_networks.scenarios.evaluation.stage3 import build_summary as _build_summary
+from evolutionary_neural_networks.scenarios.evaluation.stage3 import evaluate_best as _evaluate_best
+from evolutionary_neural_networks.scenarios.evaluation.stage3 import train_step as _train_step
+from evolutionary_neural_networks.scenarios.runner.stage_cli import add_common_stage_args, check_stage_args, run_cli
+from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
 )
