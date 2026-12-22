@@ -81,3 +81,29 @@ def test_split_run_preserves_evolution(tmp_path, selection):
     with pytest.raises(ValueError, match="population.npz"):
         _run(tmp_path / "wrong", replace(args, init_population=first / "last_genome.npz"))
     assert not (tmp_path / "wrong").exists()
+
+
+def test_inherit_decay_follows_the_population(tmp_path):
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
+    off, plain, _ = _run(tmp_path / "off", args)
+    assert not plain.inherit_decay
+    # A population saved with the option off can turn it on in a new run, and its genomes stay the same.
+    start = replace(args, init_population=tmp_path / "off" / "population.npz", inherit_decay=True)
+    on, config, _ = _run(tmp_path / "on", start)
+    assert config == replace(plain, inherit_decay=True)
+    _equal(off, on)
+    resume = replace(args, gens=2, resume_population=tmp_path / "on" / "population.npz")
+    with pytest.raises(ValueError, match="inherit_decay"):
+        _run(tmp_path / "wrong", resume)
+    assert _run(tmp_path / "resumed", replace(resume, inherit_decay=True))[1].inherit_decay
+    older = replace(args, gens=2, resume_population=tmp_path / "off" / "population.npz", inherit_decay=True)
+    with pytest.raises(ValueError, match="inherit_decay"):
+        _run(tmp_path / "wrong", older)
+
+
+def test_inherit_decay_turns_on_for_a_saved_genome(tmp_path):
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
+    _run(tmp_path, args)
+    warm = replace(args, init_genome=tmp_path / "best_genome.npz")
+    assert not stage_start(warm, matter_brain_config())[1].inherit_decay
+    assert stage_start(replace(warm, inherit_decay=True), matter_brain_config())[1].inherit_decay

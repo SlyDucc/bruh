@@ -9,7 +9,7 @@ from evolutionary_neural_networks.brains.growing.config import (
     hash_uniform,
     stochastic_round,
 )
-from evolutionary_neural_networks.brains.plasticity import W_MAX
+from evolutionary_neural_networks.brains.plasticity import W_MAX, decay_weights
 
 
 def setup_dense(brain, genome: dict, carry: dict, started: jnp.ndarray, node_mask_b: jnp.ndarray) -> dict:
@@ -39,6 +39,7 @@ def setup_dense(brain, genome: dict, carry: dict, started: jnp.ndarray, node_mas
         "unit_s": None,
         "lvl_prev": lvl_prev,
         "w_prev": w_prev,
+        "w_inherited": jnp.clip(genome["w0"], -W_MAX, W_MAX) * conn_mask if brain.inherit_decay else None,
         "e_prev": carry["e"] * conn_mask,
         "node_mask_b": node_mask_b,
         "lvl": lvl_prev,
@@ -85,7 +86,8 @@ def update_dense(brain, carry, started, prep: dict, rigl: dict, horm: dict, deca
     else:
         slot_idx = None
         lvl = None
-        w = jnp.clip((1.0 - decay) * w_prev + horm["eta_eff"] * horm["m_col"] * e_prev, -W_MAX, W_MAX) * conn_mask
+        kept = decay_weights(w_prev, decay, prep["w_inherited"])
+        w = jnp.clip(kept + horm["eta_eff"] * horm["m_col"] * e_prev, -W_MAX, W_MAX) * conn_mask
     return {
         **prep,
         "conn_mask_b": conn_mask_b,

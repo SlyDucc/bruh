@@ -153,6 +153,7 @@ Run `--help` on the stage file for the full list.
 | `--vision-rays` | off | 27 forward rays replace the pooled far cells. Stage 2 has it too |
 | `--vision-range` | `24` | Ray length in cells. Stage 2 has it too |
 | `--eat-cost` | `BodyConfig` value | Energy for each eat choice. Stage 2 has it too |
+| `--inherit-decay` | off | Weights decay toward their inherited values and not toward zero. Stage 2 has it too |
 | `--retina-channels` | `2` | Output channels of the retina |
 | `--evolve-retina` | off | Mutation can add, delete, and tune retina channels |
 | `--retina-init-channels` | `2` | Active channels at the start with `--evolve-retina` |
@@ -160,6 +161,10 @@ Run `--help` on the stage file for the full list.
 | `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
 | `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
 | `--init-conns` | `16` | Random input to output connections in a new genome |
+
+A run with `--inherit-decay` saves the option in the brain config of each checkpoint.
+Later stages and the viewer then use it without the flag.
+The option needs floating-point weights and fixed wiring during each life.
 
 ### Stage 2 and Stage 4 options
 

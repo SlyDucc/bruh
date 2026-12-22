@@ -14,7 +14,7 @@ from evolutionary_neural_networks.brains.growing.config import (
 )
 from evolutionary_neural_networks.brains.growing.synapses_dense import prune_dense, setup_dense, update_dense
 from evolutionary_neural_networks.brains.growing.synapses_list import prune_list, setup_list, update_list
-from evolutionary_neural_networks.brains.plasticity import W_MAX
+from evolutionary_neural_networks.brains.plasticity import W_MAX, decay_weights
 
 
 def _setup_synapses(brain, genome: dict, carry: dict, started: jnp.ndarray, node_mask_b: jnp.ndarray) -> dict:
@@ -31,7 +31,8 @@ def _update_synapses(brain, genome, carry, started, prep: dict, rigl: dict, horm
         if brain.n_hormones:
             mod = mod[prep["dst"], 0]
         delta = horm["eta_eff"] * mod * prep["e_prev"]
-        w = jnp.clip((1.0 - decay) * prep["w_prev"] + delta, -W_MAX, W_MAX)
+        kept = decay_weights(prep["w_prev"], decay, prep["w_inherited"])
+        w = jnp.clip(kept + delta, -W_MAX, W_MAX)
         return {**prep, "w": w * prep["on_f"]}
     if brain.slots:
         return update_list(brain, genome, carry, started, prep, rigl, horm, decay, jump_bits)

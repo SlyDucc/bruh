@@ -188,6 +188,7 @@ It also lets one rule transfer across positions.
 Each active connection learns with a three-factor rule.
 An eligibility trace holds recent pre and post activity.
 Decay shrinks weights toward zero.
+With `inherit_decay` on, decay moves weights toward their inherited values instead.
 An Oja term limits runaway growth.
 
 ```text
@@ -197,6 +198,8 @@ w_ij <- clip((1 - decay) * w_ij + eta * M(t) * e_ij, -W_MAX, W_MAX)
 
 The genome holds `A` to `E` per neuron.
 The genome also holds `eta`, `trace`, and `decay`.
+With `inherit_decay` on, `(1 - decay) * w_ij` becomes `w_ij + decay * (w0_ij - w_ij)`.
+The Oja term does not change, so an active neuron still pulls its weights toward zero.
 `M(t)` is the global learning signal.
 The world supplies net energy and health change as `reward_delta`.
 The brain nets out expected step cost from its own action.

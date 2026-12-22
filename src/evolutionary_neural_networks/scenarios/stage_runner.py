@@ -130,6 +130,7 @@ class RunOptions:
     growth_patience: int = 10
     scale_connections: bool = False
     sparse_synapses: bool = False
+    inherit_decay: bool = False
     color_periods: int = 8
     forage_weight: float = 0.25
     forage_steps: int = 1200

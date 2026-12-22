@@ -1,6 +1,6 @@
 """Transfer a final cohort or continue selection from its last evaluated generation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
@@ -31,12 +31,18 @@ def population_state(gen, index, fitness, selection) -> dict:
     }
 
 
+def _with_brain_options(args, config: BrainConfig) -> BrainConfig:
+    """Turn on the brain options that the run asks for. An option in the saved config stays on."""
+    return replace(config, inherit_decay=True) if getattr(args, "inherit_decay", False) else config
+
+
 def stage_start(args, default_config):
     """Use the saved brain layout for both batched and single-genome starts."""
     saved = getattr(args, "population", None)
     if saved is not None:
         return None, saved.config
-    return load_init_genome(getattr(args, "init_genome", None), default_config)
+    genome, config = load_init_genome(getattr(args, "init_genome", None), default_config)
+    return genome, _with_brain_options(args, config)
 
 
 def _check_resume(state, args):
@@ -57,7 +63,8 @@ def _check_resume(state, args):
     }
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
-    for key, old in state["arguments"].items():
+    # Archives without this option ran with it off.
+    for key, old in {"inherit_decay": False, **state["arguments"]}.items():
         if key in ignored:
             continue
         current = getattr(args, key, None)
@@ -84,7 +91,7 @@ def load_population(path, args) -> Population:
             raise ValueError("Invalid population leaf shape or dtype")
     if not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
         raise ValueError("Population has masked output neurons")
-    return Population(genomes, config, state)
+    return Population(genomes, _with_brain_options(args, config), state)
 
 
 class Evolution:
