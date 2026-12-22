@@ -30,6 +30,10 @@ from evolutionary_neural_networks.scenarios.stage_common import (
 from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 
+# Both reward rules of a default generation (64 genomes, 4 agents per world, 4 seeds) fit in one launch.
+# On a GPU the step time depends mostly on the number of launches, not on the worlds in each launch.
+MAX_WORLDS = 128
+
 
 def forage_world(grid, smoke: bool) -> tuple[tuple[int, int, int], str]:
     """Return the grid and environment mix of the foraging part. The stage grid is only the color choice arena."""
@@ -99,7 +103,7 @@ def paired_choices(ctx, genomes, seeds, keys):
         jnp.concatenate([rule, ~rule]),
         duplicate(expand(colors)),
     )
-    choices, alive = run_chunked(ctx.run, inputs, 64)
+    choices, alive = run_chunked(ctx.run, inputs, MAX_WORLDS)
     if not alive.all():
         raise RuntimeError("Lifetime assay lost an agent")
     return choices.reshape(2, len(seeds), groups, args.steps, args.agents_per_world), np.stack(starts)

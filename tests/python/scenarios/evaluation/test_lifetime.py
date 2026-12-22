@@ -10,6 +10,7 @@ import pytest
 from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.evaluation import lifetime as evaluator
 from evolutionary_neural_networks.scenarios.tasks import lifetime
@@ -97,3 +98,60 @@ def test_continuous_survival_and_feedback_across_recoloring():
     assert meals[0, 0] == -1 and rewards[0, 0] == -25
     assert (meals[:128] < 0).sum() > 1 and (meals[128:] > 0).any()
     np.testing.assert_array_equal(carry[1:, 0, 1], np.cumsum(rewards[:-1, 0]))
+
+
+def batched_worlds(cfg, chem, brain):
+    """Return the rollout inputs of two worlds with different cells, keys and color plans."""
+    states, plans = [], []
+    for seed in (3, 4):
+        cells, spawn = build_stage2_cells(cfg.grid, chem, seed, cfg.max_agents, per_cue=4)
+        states.append(init_world(cfg, chem, brain, jax.random.PRNGKey(seed), spawn, cells))
+        plans.append(lifetime.schedule(seed, 2, 17))
+    states = jax.tree.map(lambda *xs: jnp.stack(xs), *states)
+    return states, jnp.zeros((2, cfg.max_agents)), *(jnp.asarray(np.stack(x)) for x in zip(*plans, strict=True))
+
+
+@pytest.mark.parametrize(("physics_ticks", "residues"), [(1, (0, 1)), (2, (0, 2)), (4, (0, 4)), (8, (0,))])
+def test_schedule_residues_cover_one_repeat_of_the_pass_rates(physics_ticks, residues):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=physics_ticks)
+    assert lifetime.schedule_residues(cfg, "cpu") == (None,)
+    assert lifetime.schedule_residues(cfg, "gpu") == residues
+
+
+def test_shared_pass_schedule_keeps_every_choice():
+    chem = compile_catalog()
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=4)
+    brain = Eat()
+    inputs = batched_worlds(cfg, chem, brain)
+    pair = lifetime.chemistry(chem)
+
+    def per_world_schedule(initial, genomes, *plan):
+        sites = lifetime.food_sites(initial.cells, chem)
+        return jax.lax.scan(
+            lambda state, _: lifetime.transition(sites, state, genomes, brain, cfg, pair, plan), initial, length=17
+        )
+
+    _, expected = jax.jit(jax.vmap(per_world_schedule))(*inputs)
+    assert np.any(expected)
+    for schedule in ((None,), lifetime.schedule_residues(cfg, "gpu")):
+        choices, alive = lifetime.make_rollout(chem, brain, cfg, 17, schedule)(*inputs)
+        np.testing.assert_array_equal(choices, expected)
+        assert alive.all()
+
+
+def test_batched_rollout_skips_passes_that_are_not_due():
+    chem = compile_catalog()
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=4)
+    brain = Eat()
+    inputs = batched_worlds(cfg, chem, brain)
+    pair = lifetime.chemistry(chem)
+
+    def branches(run):
+        return str(jax.make_jaxpr(run)(*inputs)).count("cond[")
+
+    def per_world_step(initial, genomes, *plan):
+        sites = lifetime.food_sites(initial.cells, chem)
+        return lifetime.transition(sites, initial, genomes, brain, cfg, pair, plan)
+
+    gated = sum(rate > 1 for rate in DEFAULT_PASS_RATES)
+    assert branches(lifetime.make_rollout(chem, brain, cfg, 2)) == branches(jax.vmap(per_world_step)) + gated
