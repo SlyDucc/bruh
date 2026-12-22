@@ -135,7 +135,7 @@ def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> Non
 @pytest.fixture(scope="module")
 def cli():
     """Load the ablation script as a module."""
-    path = ROOT / "experiments" / "evolve" / "vision_ablation.py"
+    path = ROOT / "experiments" / "analysis" / "vision_ablation.py"
     spec = importlib.util.spec_from_file_location("vision_ablation_cli", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

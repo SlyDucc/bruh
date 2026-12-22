@@ -60,7 +60,7 @@ The body cell sits at patch index `(2, 4, 4)`.
 | Output | Shape | Holds |
 | :--- | :--- | :--- |
 | `spatial` | `(54, 10)` per body | 27 near cells and 27 pooled far cells |
-| `scalar` | `(16,)` per body | Body state, facing, carry, and bias |
+| `scalar` | `(16,)` per body | Body state, facing, carry, and oxygen |
 | `aim` | `(10,)` per body | The ten channels at the aim cell |
 
 Near cells keep full patch detail.
@@ -80,6 +80,10 @@ Channel 10 marks live bodies except the sensing body.
 
 Dead bodies read zero in every output.
 Out-of-grid patch cells read zero values.
+
+With `BodyConfig.vision_rays`, 27 forward rays replace the pooled far cells.
+Each ray reports the first cell that it hits within `vision_range` cells.
+The output shapes stay the same.
 
 Vision stays limited.
 Visual channels need a forward field of view.
@@ -101,7 +105,7 @@ Facing one-hot values follow.
 Inventory fill fraction follows.
 Six values describe the top filled inventory slot.
 
-One bias value of 1 closes the vector.
+The oxygen fraction closes the vector.
 Carried values read zero for an empty slot.
 
 ## Actions: thirteen logits
@@ -141,8 +145,11 @@ Every living body pays a life cost each step.
 Default life cost measures 0.25 energy.
 Move costs 0.35 only on an actual cell change.
 
-Dig and push charge 0.5 on success.
-Eat, pickup, and place charge no action cost.
+A turn costs 0.05, and each eat choice costs 0.1.
+A full dig costs the `dig_energy` of the material, spread over its `dig_steps`.
+Most materials cost 0.5, and wood costs 15.
+Push costs 0.5 on success.
+Pickup and place charge no action cost.
 Signal costs 0.1 times absolute logit value.
 
 Costs come from `BodyConfig` in `matter/agents/bodies.py`.
@@ -317,7 +324,8 @@ Each stage opens after physics gates pass.
 
 [ADR 0011](../adr/0011-intelligence-roadmap.md) records the five-axis profile.
 
-Every stage runs a fixed-weight knockout control.
+Stage 1 runs a fixed-weight knockout control only when you ask for it.
+The Stage 2 lifetime task has none, and the other stages always run one.
 `learning_off` freezes plasticity and decay.
 It also stops growth, pruning, retina, and predictive coding.
 It zeroes STDP and all hormone emission and receptors.

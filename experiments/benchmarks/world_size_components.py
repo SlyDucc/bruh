@@ -1,4 +1,4 @@
-"""Time each part of one world step at one grid size and agent count, for the proposed ADR 0025.
+"""Time each part of one world step at one grid size and agent count, for ADR 0025.
 
 Each part runs as one jitted call over the batch of worlds, after a
 warmup call, and the script prints the median of `--reps` calls. The

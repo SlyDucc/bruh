@@ -7,7 +7,7 @@ import pytest
 from _cells_move_helpers import _cells_with_fields
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.passes.pressure import project_velocity
+from evolutionary_neural_networks.matter.fluids.pressure import project_velocity
 
 pytestmark = pytest.mark.xdist_group("passes")
 

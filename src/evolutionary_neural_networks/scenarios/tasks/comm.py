@@ -17,7 +17,7 @@ from evolutionary_neural_networks.matter.agents.bodies import apply_body_effects
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.flow import refresh_flow
+from evolutionary_neural_networks.matter.fluids.flow import refresh_flow
 from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, WorldState
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id

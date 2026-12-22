@@ -38,7 +38,7 @@ Before planning, pass the target files or directories to the lookup. Include new
 For example, run these commands from the repository root to look up a fluid change and then check the whole diff.
 
 ```bash
-python scripts/adr_context.py src/evolutionary_neural_networks/matter/passes/fluid.py
+python scripts/adr_context.py src/evolutionary_neural_networks/matter/fluids/flow.py
 python scripts/adr_context.py --diff origin/main
 ```
 
@@ -53,16 +53,17 @@ Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md
 
 ### `matter/` layers (ADR 0012)
 
-A module imports only its own layer or earlier layers. Passes never import other passes.
+A module imports only its own layer or earlier layers. Passes never import other passes. The fluid solver in `fluids/` runs `move_pass` for powders.
 The test `tests/python/matter/test_import_layers.py` checks this order. When this table and the test disagree, follow the test.
 
 | Layer | Modules | Role |
 | :--- | :--- | :--- |
 | 1 | `catalog/*.toml`, `schema/` (`base`, `reactions`, `records`, `materials`, `checks`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
 | 2 | `cells.py` | `Cells`, `FluidCells`, and `Config` state |
-| 3 | `passes/` (`charge`, `fields`, `fire`, `fluid`, `heat`, `life`, `move`, `pressure`, `react`, `support`) | Individual physics passes |
-| 4 | `step.py`, `flow.py` | Pass scheduler (`run_tick`) and fluid coordinator |
-| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
+| 3 | `passes/` (`charge`, `fields`, `fire`, `heat`, `life`, `moisture`, `move`, `react`, `support`) | Individual physics passes |
+| 3 | `fluids/` (`flow`, `pressure`, `diffusion`, `parcels`, `column`, `pipe`) | Fluid solver (`flow_pass`) and its reference models |
+| 4 | `step.py` | Pass scheduler (`run_tick`) |
+| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
 | 6 | `world/` (`state`, `step`, `rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
 | 7 | `render.py`, `health/` (`metrics`, `cycles`, `reports`), `sandbox/`, `scripted/` | Viewer encoding, health and cycle checks, headless sandbox, baselines |
 

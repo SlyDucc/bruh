@@ -2,7 +2,7 @@
 type: ADR
 title: "0025: shared large worlds at a fixed cell budget"
 description: "Proposes larger worlds by merging the batch of small worlds into a few large shared worlds with the same total cell count."
-status: proposed
+status: accepted
 tags:
   - architecture
   - matter
@@ -20,7 +20,8 @@ sources:
 
 # ADR 0025: Shared large worlds at a fixed cell budget
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Implementation:** Partial. `apply_actions` no longer copies the grid for each body (pull request 246). Parallel action rounds match the sequential loop bit for bit (pull request 255). They are off by default behind `BodyConfig.parallel_actions`. The two GPU benchmarks have a flag for them, and shared-world validation (`--eval-mode shared`) uses them for 16 or more genomes. Not built: the medium and large layouts in the Stage 1 runner and the viewer replay (step 4), and the comparison of evolution results (step 5). Training keeps the default layout.
 - **Date:** 2026-12-16
 - **Changes:** Adds a world layout rule to [ADR 0012](0012-material-world.md), section 11.
   Builds on [ADR 0019](0019-physics-work-scheduling.md) and on the patchwork worlds of [ADR 0024](0024-environment-types-and-extended-worlds.md).
@@ -28,7 +29,7 @@ sources:
 
 ## Context
 
-Discuss this proposal in [issue 252](https://github.com/SlyDucc/bruh/issues/252).
+The design discussion is in [issue 252](https://github.com/SlyDucc/bruh/issues/252).
 
 After agents learn to forage, the default world is too small to ask more of them.
 The interior floor is 30 by 30 columns, and a body can cross it in 30 of its 400 steps.
@@ -120,7 +121,7 @@ The pull request for step 2 proposes the allowed difference from the measured ru
 
 The default path resolves one body at a time.
 Set `BodyConfig.parallel_actions` to `True` to run rounds.
-Both `experiments/gates/gate5_speed.py` and `experiments/gates/world_size_components.py` accept `--parallel-actions`.
+Both `experiments/gates/gate5_speed.py` and `experiments/benchmarks/world_size_components.py` accept `--parallel-actions`.
 The test in `tests/python/matter/agents/test_action_rounds.py` compares the outputs of both paths byte for byte.
 
 ### More floor for each body

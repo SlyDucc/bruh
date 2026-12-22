@@ -102,14 +102,14 @@ These three files record whole generations.
 The fluid solver comparison also measures individual movement calls.
 
 The rate schedule cuts pass runs by design.
-Rates read `(1, 1, 2, 2, 2, 2, 8, 2)` in pass order.
+Rates read `(1, 1, 2, 2, 2, 2, 8, 2, 8)` in pass order.
 Move and support run on each tick.
 React, heat, fire, charge, and fields run every second tick.
-Life runs every eighth tick.
-Eight ticks need 37 pass runs under the schedule.
+Life and moisture run every eighth tick.
+Eight ticks need 38 pass runs under the schedule.
 
-Eight ticks need 64 pass runs with all rates at 1.
-Schedule arithmetic gives the 37 and 64 counts.
+Eight ticks need 72 pass runs with all rates at 1.
+Schedule arithmetic gives the 38 and 72 counts.
 Runs differ in cost per pass.
 Run counts alone do not predict time shares.
 
@@ -164,7 +164,7 @@ The separate test omits one operation at a time from the full solver.
 
 ### What changed in the simulation?
 
-The [movement tests](../../tests/python/matter/passes/test_flow.py) check the face solver at 0.125 m and 0.25 m.
+The [movement tests](../../tests/python/matter/fluids/test_flow.py) check the face solver at 0.125 m and 0.25 m.
 An isolated drop stays still on a level floor.
 An elevated reservoir drives water through a shallow horizontal channel.
 A filled U-shaped pipe settles with the two surfaces at most one cell apart.
@@ -187,7 +187,7 @@ Repeat them on the same revision before comparing agents.
 ### Repeat the measurements
 
 Run each command in sequence with the CUDA environment active.
-The [component script](../../experiments/gates/flow_components.py) prints CSV output.
+The [component script](../../experiments/benchmarks/flow_components.py) prints CSV output.
 
 ```bash
 export JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false
@@ -195,7 +195,7 @@ export JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false
   --physics-ticks 4 --out block.json
 .venv/bin/python experiments/gates/gate5_speed.py --gens 5 --pop 256 --agents-per-world 16 --elites 32 --steps 400 \
   --physics-ticks 4 --fluid-flow --out face.json
-.venv/bin/python experiments/gates/flow_components.py > components.csv
+.venv/bin/python experiments/benchmarks/flow_components.py > components.csv
 ```
 
 ## Host copies stall the device

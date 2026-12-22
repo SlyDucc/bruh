@@ -31,7 +31,7 @@ Code references use the form `file:function`.
 
 ## What a cell holds
 
-One grid cell holds eight fields (`cells.py:Cells`):
+One grid cell holds ten fields (`cells.py:Cells`):
 
 - `material` holds one material id per cell.
 
@@ -49,7 +49,11 @@ One grid cell holds eight fields (`cells.py:Cells`):
 
 - `sound` holds sound strength on the same coarse grid.
 
-The first five fields travel with matter in the move pass. Light, odor, and sound fields belong to positions. The move pass leaves those three fields at their cells. Default cell size measures 0.25 meters and default tick length 0.05 seconds.
+- `dig_progress` counts the dig actions on a block that is not broken yet.
+
+- `moisture` holds stored water from 0 to 255. The value 255 means that water fills the whole cell.
+
+The first five fields and `moisture` travel with matter in the move pass. Light, odor, and sound fields belong to positions. The move pass leaves those three fields at their cells. Dig progress resets when the material of its cell changes. Default cell size measures 0.25 meters and default tick length 0.05 seconds.
 
 Gravity pulls toward `y = 0` (`cells.py:Config`). A new world starts with an air interior and a bedrock shell.
 
@@ -62,10 +66,10 @@ Only world construction looks materials up by name.
 ## Fluid flow
 
 Use `--sandbox --fluid-flow` in the viewer or set `WorldConfig.fluid_flow=True` before you call `init_world`.
-For a grid without agents, call `flow.py:enable_flow` before you call `run_ticks`.
+For a grid without agents, call `fluids/flow.py:enable_flow` before you call `run_ticks`.
 The default block solver stays available for comparison under [ADR 0020](../adr/0020-fluid-flow.md).
 
-`flow.py:flow_pass` starts with pressure from the weight of each fluid column.
+`fluids/flow.py:flow_pass` starts with pressure from the weight of each fluid column.
 Each tick uses gravity, viscosity, wall drag, and 16 pressure corrections.
 Pressure is in pascals at cell centers.
 Each cell stores velocity in meters per second and displacement in cell widths on its three positive faces.
@@ -149,6 +153,10 @@ Passes in step order:
    Odor and sound decay and diffuse on the coarse grid.
    Material odor rates add fresh odor after diffusion.
    Sound gets no physics source in this pass.
+
+9. Moisture, rate 8 (`passes/moisture.py:moisture_pass`).
+   Porous cells soak up water from a source beside them, and faster from a source above.
+   Moisture spreads between porous neighbors and dries at faces that touch air.
 
 ## What each catalog property does
 
@@ -268,7 +276,26 @@ Life and field properties:
 
 - Direction `self` rewrites the source cell itself.
 
+- `min_light` sets the light that an emit rule needs at the source cell.
+
+- `need_below` names the material that an emit rule needs in the cell below.
+
+- `need_moisture_below` sets the moisture that an emit rule needs in the cell below, from 0 to 1.
+  `consume_moisture_below` takes that much moisture from the cell when the rule fires.
+
 - `odor` adds odor at the material rate (`passes/fields.py:fields_pass`).
+
+Water storage properties ([ADR 0029](../adr/0029-cell-moisture-and-plant-ecology.md)):
+
+- `water_capacity` sets the most moisture a cell can hold, from 0 to 1. A value of 0 blocks seepage.
+
+- `water_wicking` sets how fast moisture spreads to porous neighbors.
+
+- `water_source` marks materials that wet the porous cells beside them, such as `water`.
+
+- `evap_rate` sets how fast a cell dries at a face that touches air. Warm cells dry faster.
+
+- Moisture lowers the ignite chance of a cell and darkens its color for agents by up to 35 percent.
 
 Body properties:
 
@@ -292,7 +319,9 @@ Fire cycles burn fuels into `ash` and `smoke`. `plant`, `fruit`, `seed`, and `wo
 
 Unsupported `brick` breaks back to `clay`. Unsupported `glass` breaks back to `sand`. Unsupported `wood` breaks back to `ash`. Unsupported fall solids such as `rock` and `ice` drop intact instead.
 
-A `seed` can become a `plant` near `water` between 5 and 40 degrees. A `plant` can release a `seed` into an empty cell across a random face between 10 and 35 degrees. `plant` ages into `fruit`, `fruit` ages into `rot`, and `rot` ages into `soil`.
+A `seed` can become a `plant` between 5 and 40 degrees. It needs light and `soil` below it with 10 percent moisture or more, and it takes some of that moisture. A `plant` with light and moist ground can grow a `fruit` in an empty cell across a random face between 10 and 35 degrees. A `fruit` with light can release a `seed` in the same way between 5 and 40 degrees.
+
+`plant` and `fruit` age into `rot`. `rot` and a `seed` that does not sprout age into `air`.
 
 Agents can eat `seed`, `plant`, `fruit` and `rot`. Eating `rot` also costs health. Burning interrupts the life cycle at any stage.
 
