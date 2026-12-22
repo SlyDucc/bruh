@@ -18,7 +18,8 @@ import jax.numpy as jnp
 
 from ...brains.io import BrainAction
 from .agents import _DEFAULT_RGB, _EAT, _PICK_UP, _PLACE, _params_or_default
-from .ops import _NONE, _dilate26, _edible_scores, _make_logits, _patches, _steer
+from .scoring import _dilate26, _edible_scores, _patches
+from .steering import _NONE, _make_logits, _steer
 
 __all__ = ["DamBuilder", "StepBuilder"]
 

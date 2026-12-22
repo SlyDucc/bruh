@@ -13,22 +13,17 @@ import jax
 import jax.numpy as jnp
 
 from ...brains.io import BrainAction
-from .ops import (
-    _MOVE,
-    _NONE,
-    _aim_choice,
+from .scoring import (
     _berm_candidates,
     _edible_scores,
     _far_liquid_scores,
     _far_seed_scores,
     _liquid_mask,
-    _make_logits,
-    _move_toward,
     _patches,
     _place_scores,
     _seed_scores,
-    _steer,
 )
+from .steering import _MOVE, _NONE, _aim_choice, _make_logits, _move_toward, _steer
 
 __all__ = ["AdaptiveForager", "ChainAgent", "FixedForager", "RandomAgent", "ReactiveForager", "WaitNearWater"]
 

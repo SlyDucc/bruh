@@ -39,7 +39,8 @@ from evolutionary_neural_networks.matter.scripted import (
     ReactiveForager,
     WaitNearWater,
 )
-from evolutionary_neural_networks.matter.scripted.ops import _aim_choice, _liquid_mask, _place_scores
+from evolutionary_neural_networks.matter.scripted.scoring import _liquid_mask, _place_scores
+from evolutionary_neural_networks.matter.scripted.steering import _aim_choice
 from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import (
