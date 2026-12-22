@@ -43,11 +43,11 @@ def test_wet_soil_looks_darker_near_and_far(chem, canonical_pass_jits) -> None:
 def test_hearing(chem) -> None:
     """A listener hears each other living body with a weight that falls with distance, up to twice the radius."""
     cfg = BodyConfig(signal_channels=2, hearing_radius=4.0)
-    spots = [(1, 1, 1), (4, 1, 1), (1, 1, 7), (1, 1, 10), (2, 1, 1)]
+    spots = [(1, 1, 1), (4, 1, 1), (1, 1, 9), (1, 1, 10), (2, 1, 1)]
     bodies = _bodies(spots, facing=[1, 0, 0, 0, 0], alive=[True] * 4 + [False])
     bodies = bodies.replace(signal=jnp.array([[9.0, 9.0], [0.3, 0.4], [0.0, -1.0], [9.0, 9.0], [9.0, 9.0]]))
     ears = _ear_scalars(bodies, cfg)
-    near, far = 1 / (1 + 3 / 4), 1 / (1 + 6 / 4)  # Bodies 1 and 2. Body 3 is out of reach, and body 4 is dead.
+    near, far = 1 / (1 + 3 / 4), 1 / (1 + 8 / 4)  # Bodies 1 and 2. Body 3 is out of reach, and body 4 is dead.
     loud = 0.5 * near + 1.0 * far
     # The listener faces +z, so body 2 is ahead of it, and body 1 on +x is on its left.
     want = [np.tanh(0.3 * near), np.tanh(0.4 * near - far), far / loud, -0.5 * near / loud]

@@ -112,11 +112,12 @@ def test_server_takes_a_scene_only_from_its_own_page(server, monkeypatch) -> Non
     scenes = []
     monkeypatch.setattr(srv.sim, "import_scene_bytes", scenes.append, raising=False)
 
-    def post(content_type):
-        return urllib.request.Request(base + "/api/scene", data=b"scene", headers={"Content-Type": content_type})
+    def post(content_type, data=b"scene"):
+        return urllib.request.Request(base + "/api/scene", data=data, headers={"Content-Type": content_type})
 
-    assert _status(post("text/plain")) == 415 and scenes == []
-    with urllib.request.urlopen(post("application/octet-stream")) as answer:
+    # A large body gives the answer too, not a broken connection.
+    assert _status(post("text/plain", bytes(4 << 20))) == 415 and scenes == []
+    with urllib.request.urlopen(post("Application/Octet-Stream")) as answer:
         assert answer.status == 200 and scenes == [b"scene"]
     monkeypatch.setattr(viewer_server, "MAX_SCENE_BODY", 4)
     assert _status(post("application/octet-stream")) == 413 and len(scenes) == 1

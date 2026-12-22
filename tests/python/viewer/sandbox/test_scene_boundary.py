@@ -165,7 +165,8 @@ def test_restore_drops_the_metrics_of_the_steps_after_the_snapshot(sim) -> None:
     for _ in range(2):
         sim.step_once()
     assert sim.history()[-1]["step"] == step + 2
-    sim.control({"action": "restore"})
+    epoch = sim.status()["epoch"]
+    assert sim.control({"action": "restore"})["epoch"] == epoch + 1  # The page drops its selection and its charts.
     assert sim.history()[-1]["step"] == step
     sim.step_once()
     assert [row["step"] for row in sim.history(step - 1)] == [step, step + 1]

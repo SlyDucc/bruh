@@ -105,8 +105,10 @@ def test_a_scene_with_an_agent_that_cannot_run_is_refused(sim, kind, message):
         sim.import_scene_bytes(raw)
     assert owner._cells is cells
     owner._kinds[0] = kind
-    sim.control({"action": "remove_agent", "slot": 0})
+    # A dead agent keeps its kind, but it does not run again.
+    owner._bodies = owner._bodies.replace(alive=owner._bodies.alive.at[0].set(False))
     sim.import_scene_bytes(sim.export_scene_bytes())
+    assert not owner._bodies.alive.any()
 
 
 def test_the_server_takes_the_largest_batch_of_the_page():
