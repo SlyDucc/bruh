@@ -150,6 +150,8 @@ def import_errors(path: Path, source: str | None = None) -> list[str]:
             errors.append(f"pass {own} imports another pass: {module}")
         if own_pass and module.startswith((PACKAGE + ".fluids", PACKAGE + ".passes")):
             errors.append(f"pass {own} imports {module}")
+        if (own_pass or in_fluids) and module.removeprefix(PACKAGE + ".") in SUBJECTS:
+            errors.append(f"{own} imports a whole subject folder, which can hide a pass: {module}")
         if in_fluids and other_pass and (own, other_pass) != (PACKAGE + ".fluids.flow", "physics.move"):
             errors.append(f"fluid module {own} imports a pass: {module}")
     return errors
@@ -175,8 +177,12 @@ def test_no_module_imports_a_later_layer() -> None:
         ("physics/heat.py", "from ..biology import life"),
         ("physics/heat.py", "from ..fluids import gas_diffusion_pass"),
         ("physics/heat.py", "from ..passes import move"),
+        ("physics/heat.py", "from .. import biology"),
+        ("physics/heat.py", "from ..biology import life_pass"),
+        ("physics/heat.py", "from . import move_pass"),
         ("biology/life/emit.py", "from ...signals.fields import fields_pass"),
         ("fluids/flow.py", "from ..physics.heat import heat_pass"),
+        ("fluids/flow.py", "from ..physics import heat_pass"),
         ("fluids/pipe.py", "from ..physics.move import move_pass"),
     ],
 )
