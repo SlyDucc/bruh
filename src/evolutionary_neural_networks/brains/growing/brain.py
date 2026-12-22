@@ -276,7 +276,7 @@ class GrowingBrain:
         return jnp.sign(genome["w0"]) * mag * conn_mask
 
     def synapse_list(self, genome: dict) -> dict:
-        """The genome's active connections as a list of `slots` entries (see `synapses.synapse_list`)."""
+        """The genome's active connections as a list of `slots` entries (see `synapses_list.synapse_list`)."""
         return _synapse_list(self, genome)
 
     def prepare(self, genome: dict) -> dict:
