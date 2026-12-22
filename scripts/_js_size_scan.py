@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 TARGET_FUNC_LINES = 60
 _EXCLUDE_WORDS = "await case catch class const delete do else export finally for function if import in instanceof "
@@ -347,13 +346,6 @@ def scan_js_text(text: str) -> list[JsFunction]:
     return results
 
 
-find_js_functions = js_functions = scan_js_text
-
-
-def scan_js_file(path):
-    return scan_js_text(Path(path).read_text(encoding="utf-8", errors="replace"))
-
-
 def _block_header(lines, idx):
     parts = []
     while idx < len(lines):
@@ -392,6 +384,3 @@ def js_header_ok(text: str) -> bool:
     else:
         return False
     return len(header.split(".", 1)[0].strip()) >= 10
-
-
-has_js_header = js_module_header_ok = js_header_ok
