@@ -13,7 +13,13 @@ from evolutionary_neural_networks.scenarios.evaluation.lifetime import evaluate_
 from evolutionary_neural_networks.scenarios.evaluation.lifetime import format_row as _format_row
 from evolutionary_neural_networks.scenarios.evaluation.lifetime import setup as _setup
 from evolutionary_neural_networks.scenarios.evaluation.lifetime import train_step as _train_step
-from evolutionary_neural_networks.scenarios.runner.stage_cli import add_common_stage_args, check_stage_args, run_cli
+from evolutionary_neural_networks.scenarios.runner.stage_cli import (
+    add_brain_option_args,
+    add_common_stage_args,
+    check_brain_options,
+    check_stage_args,
+    run_cli,
+)
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
@@ -63,8 +69,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--vision-rays", action="store_true")
     p.add_argument("--vision-range", type=int, default=24)
     p.add_argument("--eat-cost", type=float)
+    add_brain_option_args(p)
     args = p.parse_args(argv)
     _check_growth(p, args)
+    check_brain_options(p, args)
     if args.steps is None:
         args.steps = 4000 if args.curriculum == "lifetime" else 400
     if args.vision_range < 1 or (args.eat_cost is not None and (not math.isfinite(args.eat_cost) or args.eat_cost < 0)):

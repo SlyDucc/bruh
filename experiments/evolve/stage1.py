@@ -36,7 +36,12 @@ from evolutionary_neural_networks.scenarios.evolution.selection import (
     SELECTION_MODES,
 )
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
-from evolutionary_neural_networks.scenarios.runner.stage_cli import add_common_stage_args, run_cli
+from evolutionary_neural_networks.scenarios.runner.stage_cli import (
+    add_brain_option_args,
+    add_common_stage_args,
+    check_brain_options,
+    run_cli,
+)
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
@@ -210,7 +215,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         gens=60,
         init_genome=True,
         out_dir=Path("runs/stage1"),
-        after_physics=(_add_environment_args, _add_selection_args, _add_vision_args, _add_curriculum_args),
+        after_physics=(
+            _add_environment_args,
+            _add_selection_args,
+            _add_vision_args,
+            _add_curriculum_args,
+            add_brain_option_args,
+        ),
     )
     p.set_defaults(food_metric="food_energy_gain")
     args = p.parse_args(argv)
@@ -240,6 +251,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--eval-grid dimensions must be even and at least 4")
     _validate_vision_args(p, args)
     _validate_curriculum_args(p, args)
+    check_brain_options(p, args)
     return args
 
 

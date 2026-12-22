@@ -57,7 +57,8 @@ def _check_resume(state, args):
     }
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
-    for key, old in state["arguments"].items():
+    # Archives without this option ran with it off.
+    for key, old in {"mutation_effect": 0.0, **state["arguments"]}.items():
         if key in ignored:
             continue
         current = getattr(args, key, None)
