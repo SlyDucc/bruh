@@ -11,7 +11,7 @@ dependencies = ["jax>=0.12", "numpy>=2.0", "flax>=0.12", "ml-dtypes>=0.5"]
 
 [project.optional-dependencies]
 cuda = ["jax[cuda12]>=0.12"]
-dev = ["pytest", "pytest-xdist", "ruff", "filelock"]
+dev = ["pytest", "pytest-xdist", "ruff", "filelock", "z3-solver"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

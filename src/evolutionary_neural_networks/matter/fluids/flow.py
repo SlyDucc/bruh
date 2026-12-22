@@ -105,7 +105,7 @@ def _cycles(target, ids):
 
     After at least N hops every starting vertex reaches a cycle. Every cycle
     survives because each hop permutes its vertices. Trees feeding the cycle
-    cannot overwrite the incoming parcel (test_cycle_selection).
+    cannot overwrite the incoming parcel (tests/python/proofs/test_exhaustive_proofs.py).
     """
     jump = target
     for _ in range((ids.size - 1).bit_length()):

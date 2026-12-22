@@ -33,7 +33,7 @@ def face_neighbors(shape):
 
 
 def select_disjoint(ready):
-    """Give the lower face priority when two transfers need the same parcel."""
+    """Give the lower face priority when two transfers need the same parcel (test_movement_proofs.py)."""
 
     def select(previous, candidate):
         accepted = candidate & ~previous
