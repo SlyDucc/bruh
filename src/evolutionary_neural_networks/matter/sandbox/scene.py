@@ -7,6 +7,8 @@ numpy scene serialisation that remaps material ids by name on load.
 
 import dataclasses
 import json
+import zipfile
+import zlib
 from pathlib import Path
 from typing import BinaryIO
 
@@ -259,6 +261,40 @@ def _restore_flow(cells, chem, stored, version, meta, override):
     return cells if override is False else FluidCells(**vars(cells), **values)
 
 
+def _read_archive(source: str | Path | BinaryIO) -> dict[str, np.ndarray]:
+    """Read every array, and name the problem when a person picks a file that is not a scene."""
+    try:
+        with np.load(source, allow_pickle=False) as zipped:
+            return {name: np.array(zipped[name]) for name in zipped.files}
+    except (
+        ValueError,
+        TypeError,
+        AttributeError,
+        EOFError,
+        OSError,
+        NotImplementedError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as err:
+        raise ValueError("the file is not a readable scene .npz archive") from err
+
+
+def _check_shapes(stored: dict[str, np.ndarray]) -> None:
+    """Reject fields that do not fit the grid or the agent slots, because they fail only at the next step."""
+    grid, slots, items = stored["material"].shape, stored["alive"].shape, stored["inv_mat"].shape
+    if len(grid) != 3 or 0 in grid or len(slots) != 1 or items[:1] != slots:
+        raise ValueError("invalid scene grid or agent slots")
+    expected = dict.fromkeys(_CELLS_FIELDS, grid)
+    expected["odor"] = expected["sound"] = tuple(size // 2 for size in grid)
+    expected |= {name: items if name.startswith("inv_") else slots for name in _BODIES_FIELDS}
+    expected["pos"] = (*slots, 3)
+    for name, shape in expected.items():
+        if stored[name].shape != shape or stored[name].dtype.kind not in "biuf":
+            raise ValueError(f"invalid scene field {name}")
+    if stored["rng_key"].size not in (0, 2):
+        raise ValueError("invalid scene field rng_key")
+
+
 def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bool | None = None) -> Scene:
     """Load a scene saved by save_scene, remapping materials by name.
 
@@ -267,8 +303,7 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bo
     Raises ValueError when a material id used by the stored cells
     or inventories has no name in the current catalog.
     """
-    with np.load(source, allow_pickle=False) as zipped:
-        stored = {name: np.array(zipped[name]) for name in zipped.files}
+    stored = _read_archive(source)
     required = {
         "format_version",
         _SEED_KEY,
@@ -289,6 +324,12 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bo
     if version not in (1, SCENE_FORMAT_VERSION):
         raise ValueError("unsupported scene format version")
     meta = json.loads(bytes(np.asarray(stored["meta_json"], dtype=np.uint8)).decode("utf-8"))
+    if not isinstance(meta, dict) or not isinstance(meta.get("material_names"), list):
+        raise ValueError("the scene has no material names")
+    kinds, preset = meta.get("agent_kinds", []), meta.get("preset")
+    if not isinstance(kinds, list) or not isinstance(preset, str | None):
+        raise ValueError("invalid scene agent kinds or preset")
+    _check_shapes(stored)
     stored_names = [str(n) for n in meta["material_names"]]
     material, inv_mat = _remap_materials(stored, chem, stored_names)
     cells, bodies = _decode_fields(stored, material, inv_mat, chem)
@@ -303,8 +344,8 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bo
         step=int(np.asarray(stored["step"]).item()),
         pass_enabled=tuple(bool(v) for v in np.asarray(stored["pass_enabled"]).reshape(-1)),
         pass_rates=tuple(int(v) for v in np.asarray(stored["pass_rates"]).reshape(-1)),
-        agent_kinds=tuple(str(k) for k in meta.get("agent_kinds", [])),
+        agent_kinds=tuple(str(k) for k in kinds),
         physics_ticks=int(np.asarray(stored["physics_ticks"]).item()),
         rng_key=rng_key,
-        preset=meta.get("preset"),
+        preset=preset,
     )

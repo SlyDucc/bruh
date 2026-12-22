@@ -41,6 +41,7 @@ export function syncTools(u) {
   u.inspectCard.hidden = tool !== "inspect";
   u.brushRow.hidden = ["inspect", "spawn", "box"].includes(tool);
   u.matRow.hidden = !["attach", "box"].includes(tool);
+  if (u.input) u.input.cancelBox(); // A box of the last tool must not take the next click.
   if (tool === "inspect") { u.inspector.refresh(); inspectSelection(u); }
   else u.inspector.clearAgent(); // Another agent can take the slot while this tool is not in use.
   for (const [name, btn] of u.toolButtons) btn.setAttribute("aria-pressed", String(u.state.tool === name));
@@ -297,14 +298,13 @@ async function _saveScene(u) {
   link.href = url; link.download = "scene.npz";
   document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
 }
-function _loadSceneFile(u, file) {
-  file.arrayBuffer().then(async (buf) => {
-    await u.editQueue.flush();
-    return fetch("/api/scene", {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf,
-    });
-  }).then((res) => { if (!res.ok) throw new Error("load failed"); u.sceneMsg.textContent = ""; })
-    .catch((e) => { u.sceneMsg.textContent = `load failed: ${e}`; });
+async function _loadSceneFile(u, file) {
+  const body = await file.arrayBuffer();
+  await u.editQueue.flush();
+  const res = await fetch("/api/scene", {
+    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
+  if (!res.ok) throw new Error((await res.json()).error);
+  u.lastPasses = null; // The next status poll fills the pass rows.
 }
 function _buildSceneRow(u, simCard) {
   const sceneRow = _row(simCard);
@@ -319,7 +319,9 @@ function _buildSceneRow(u, simCard) {
   sceneRow.appendChild(sceneMsg);
   fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0]; if (!file) return;
-    _loadSceneFile(u, file);
+    sceneMsg.textContent = "";
+    _loadSceneFile(u, file).catch((e) => { sceneMsg.textContent = `load failed: ${e.message}`; });
+    fileInput.value = ""; // The same file can load again.
   });
 }
 
@@ -355,7 +357,7 @@ export function buildSimulationCard(u) {
     passes.appendChild(passRowEl);
     passRefs.push({ check, rateInput });
   }
-  u.passRates = passRefs.map((r) => r.rateInput);
+  u.passRefs = passRefs;
   if (passRefs.length) {
     _button(passes, "Apply passes", () => u.ctx.post({
       action: "passes", enabled: passRefs.map((r) => r.check.checked),
@@ -364,12 +366,16 @@ export function buildSimulationCard(u) {
   _buildSceneRow(u, _card(u, "Scene files"));
 }
 
-// Follow rates that the server changed, for example with Ticks/step, but keep a value the user is typing.
-export function syncPassRates(u, status) {
-  const rates = status && status.pass_rates;
-  if (!Array.isArray(rates) || String(rates) === u.lastRates) return;
-  u.lastRates = String(rates);
-  u.passRates.forEach((input, index) => { input.value = String(rates[index]); });
+// Follow passes that the server changed, for example with Ticks/step, but keep a value the user is typing.
+export function syncPasses(u, status) {
+  const { pass_rates: rates, pass_enabled: enabled } = status || {};
+  if (!Array.isArray(rates) || !Array.isArray(enabled)) return;
+  const passes = `${rates}|${enabled}`;
+  if (passes === u.lastPasses) return;
+  u.lastPasses = passes;
+  u.passRefs.forEach(({ check, rateInput }, index) => {
+    rateInput.value = String(rates[index]); check.checked = enabled[index];
+  });
 }
 
 export function buildInspectorCard(u) {

@@ -49,7 +49,8 @@ function _hitFromStep(ctx) {
   const normal = [0, 0, 0];
   if (enteredAxis >= 0) normal[enteredAxis] = -step[enteredAxis];
   const matId = materialAt(snap, cell[0], cell[1], cell[2]);
-  const pastCut = cell[0] > cutX || cell[1] > cutY || cell[2] > cutZ;
+  const isPast = (c) => c[0] > cutX || c[1] > cutY || c[2] > cutZ;
+  const pastCut = isPast(cell), last = cell.map((c, i) => c + normal[i]);
   const shell = isShell(shape, cell, o.showShell);
   const pickable = !pastCut && !shell && matId >= 0 && !isEmptyMat(info, matId)
     && !isHiddenMaterial(o.hiddenMaterials, matId);
@@ -62,7 +63,9 @@ function _hitFromStep(ctx) {
   if (plane && !pastCut && !shell && cell[plane.axis] === plane.index) {
     return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "plane", adjacent: cell.slice() };
   }
-  if (enteredAxis >= 0 && pastCut && !shell) {
+  // Inspect looks for what is drawn, so its ray passes the cut-away cells that the edit tools paint into.
+  // A ray that comes from outside goes through the hidden cells to the cut face.
+  if (enteredAxis >= 0 && pastCut && inBounds(shape, last) && !isPast(last) && !shell && !o.agents) {
     return { x: cell[0], y: cell[1], z: cell[2], normal, kind: "cut", adjacent: cell.slice() };
   }
   return null;

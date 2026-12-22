@@ -91,6 +91,7 @@ VIEWER_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.viewer.sandbox": 1,
     f"{ROOT_PKG}.viewer.sandbox.presets": 1,
     f"{ROOT_PKG}.viewer.sandbox.publish": 1,
+    f"{ROOT_PKG}.viewer.sandbox.edit_history": 1,
     f"{ROOT_PKG}.viewer.sandbox.state": 2,
     f"{ROOT_PKG}.viewer.sandbox.runner": 2,
     f"{ROOT_PKG}.viewer.sandbox.controls": 3,
