@@ -1,0 +1,117 @@
+"""Transfer a final cohort or continue selection from its last evaluated generation."""
+
+from dataclasses import dataclass
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from evolutionary_neural_networks.brains.genome_io import load_archive, load_init_genome
+from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.io import BrainConfig
+from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_with_elites
+from evolutionary_neural_networks.scenarios.stage_common import random_population
+
+
+@dataclass(frozen=True)
+class Population:
+    genomes: dict
+    config: BrainConfig
+    state: dict
+
+
+def population_state(gen, index, fitness, selection) -> dict:
+    """Capture selection values before the transition to the next generation."""
+    return {
+        "kind": "population",
+        "gen": gen,
+        "champion_index": int(index),
+        "fitness": np.asarray(fitness, dtype=np.float32).tolist(),
+        "memory": selection.snapshot(),
+    }
+
+
+def stage_start(args, default_config):
+    """Use the saved brain layout for both batched and single-genome starts."""
+    saved = getattr(args, "population", None)
+    if saved is not None:
+        return None, saved.config
+    return load_init_genome(getattr(args, "init_genome", None), default_config)
+
+
+def _check_resume(state, args):
+    if type(state.get("gen")) is not int or not 0 <= state["gen"] < args.gens - 1:
+        raise ValueError("--gens must exceed the number of completed generations")
+    scores = np.asarray(state.get("fitness"), dtype=np.float32)
+    if scores.shape != (args.pop,) or not np.isfinite(scores).all() or not isinstance(state.get("memory"), dict):
+        raise ValueError("Invalid population selection state")
+    ignored = {
+        "smoke",
+        "init_genome",
+        "init_population",
+        "resume_population",
+        "gens",
+        "out_dir",
+        "no_write",
+        "mix_fresh_frac",
+    }
+    if state["arguments"].get("food_metric") != args.food_metric:
+        raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
+    for key, old in state["arguments"].items():
+        if key in ignored:
+            continue
+        current = getattr(args, key, None)
+        if isinstance(current, tuple):
+            current = list(current)
+        if old != current:
+            raise ValueError(f"Changed {key} on resume. Use --init-population to start a new curriculum.")
+
+
+def load_population(path, args) -> Population:
+    """Validate all genome leaves against the saved brain before running any worlds."""
+    genomes, config, state = load_archive(path)
+    if state.get("kind") != "population" or not isinstance(state.get("arguments"), dict):
+        raise ValueError("Expected population.npz from a completed stage")
+    if state["arguments"].get("pop") != args.pop:
+        raise ValueError("Set --pop to the saved population size")
+    if args.resume_population is not None:
+        _check_resume(state, args)
+    expected = jax.eval_shape(lambda: random_population(GrowingBrain(config), args.pop, 0))
+    if jax.tree.structure(expected) != jax.tree.structure(genomes):
+        raise ValueError("Population leaves do not match the saved brain")
+    for arr, ref in zip(jax.tree.leaves(genomes), jax.tree.leaves(expected), strict=True):
+        if arr.shape != ref.shape or arr.dtype != ref.dtype:
+            raise ValueError("Invalid population leaf shape or dtype")
+    if not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
+        raise ValueError("Population has masked output neurons")
+    return Population(genomes, config, state)
+
+
+class Evolution:
+    """Apply the same generation transition at a restart and inside the stage loop."""
+
+    def __init__(self, args, mutate_fn, selection):
+        self.seed = args.seed
+        self.selection = selection
+        self.saved = args.population if args.resume_population is not None else None
+        if self.saved is not None:
+            selection.restore(self.saved.state["memory"], args.pop)
+
+        @jax.jit
+        def evolve(genomes, fitness, key):
+            return evolve_with_elites(genomes, fitness, key, args.elites, args.mut_std, mutate_fn=mutate_fn)
+
+        self._evolve = evolve
+
+    def start(self, genomes):
+        if self.saved is None:
+            return 0, genomes
+        state = self.saved.state
+        gen = state["gen"]
+        return gen + 1, self.advance(gen, self.saved.genomes, state["fitness"])
+
+    def advance(self, gen, genomes, scores):
+        key = jax.random.PRNGKey(self.seed + 555_000 + gen)
+        children, elite_idx = self._evolve(genomes, jnp.asarray(scores, jnp.float32), key)
+        self.selection.advance(elite_idx)
+        return children

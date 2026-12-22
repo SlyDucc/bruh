@@ -1,0 +1,416 @@
+"""Run the common evolution lifecycle and keep each strict checkpoint improvement."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Protocol
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
+from evolutionary_neural_networks.brains.mutate import growing_mutator
+from evolutionary_neural_networks.scenarios.evolution.population import (
+    Evolution,
+    Population,
+    load_population,
+    population_state,
+)
+from evolutionary_neural_networks.scenarios.evolution.selection import (
+    DEFAULT_LCB_WEIGHT,
+    DEFAULT_SELECTION,
+    SELECTION_MODES,
+    make_selection,
+)
+from evolutionary_neural_networks.scenarios.stage_common import (
+    capacity_metrics,
+    init_population_from_genome,
+    random_population,
+)
+
+__all__ = [
+    "CheckpointOutcome",
+    "StageResult",
+    "StageSpec",
+    "RunOptions",
+    "ResultWriter",
+    "initial_population",
+    "stage_context",
+    "run_stage",
+    "run_stage_loop",
+]
+
+
+@dataclass(frozen=True)
+class CheckpointOutcome:
+    """One held-out evaluation of the generation's best genome.
+
+    `row_updates` merge into the history row, `key` competes for the
+    saved best checkpoint (strictly greater wins), `payload` is kept as
+    the best/last eval state for the script's summary, and
+    `checkpoint_meta` is stored beside `best_genome.npz` on a new best.
+    `timings` merge into the row only on the generation that ran this
+    evaluation, so a reused outcome does not repeat its run times.
+    """
+
+    row_updates: dict
+    key: tuple
+    payload: object
+    checkpoint_meta: dict
+    timings: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class StageResult:
+    """Outcome of a stage loop: best-checkpoint and last-eval payloads."""
+
+    best_payload: object
+    last_payload: object
+    best_gen: int | None
+    last_best_single: object
+    best_single: object = None
+    best_genomes: object = None
+    best_idx: int | None = None
+    best_meta: dict | None = None
+    holdout_outcome: dict | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunOptions:
+    """Validated CLI values shared by the stage evaluators."""
+
+    seed: int
+    smoke: bool = False
+    gens: int
+    eval_every: int
+    elites: int
+    mut_std: float
+    pop: int = 1
+    agents_per_world: int = 1
+    seeds: int = 1
+    eval_seeds: int = 1
+    steps: int = 1
+    physics_ticks: int = 1
+    fluid_flow: bool = False
+    vision_rays: bool = False
+    vision_range: int = 24
+    retina_channels: int = 2
+    evolve_retina: bool = False
+    retina_init_channels: int = 2
+    salience_far_heads: int = 0
+    salience_near_heads: int = 0
+    salience_far_rays: bool = True
+    init_conns: int = 16
+    eat_cost: float | None = None
+    environment: str = "ecosystem"
+    region_side: int = 16
+    region_biomes: str = ""
+    spawn: str = "spread"
+    selection: str = DEFAULT_SELECTION
+    lcb_weight: float = DEFAULT_LCB_WEIGHT
+    holdout_seeds: int = 0
+    run_knockout: bool = False
+    holdout_every_eval: bool = False
+    eval_mode: str = "clone"
+    eval_grid: tuple[int, int, int] | None = None
+    grid: tuple[int, int, int] = (16, 10, 16)
+    survival_weight: float = 0.0
+    init_genome: Path | None = None
+    init_population: Path | None = None
+    resume_population: Path | None = None
+    food_metric: str | None = None
+    mix_fresh_frac: float = 0.0
+    mode: str = "listener"
+    trials: int = 1
+    val_seeds: int = 1
+    pre_weight: float = 0.0
+    curriculum: str = "classic"
+    auto_grow: bool = False
+    growth_patience: int = 10
+    scale_connections: bool = False
+    sparse_synapses: bool = False
+    color_periods: int = 8
+    forage_weight: float = 0.25
+    forage_steps: int = 1200
+    bricks: int = 0
+    inventory_size: int = 1
+    ledge_height: int = 2
+    breach_width: int = 1
+
+    @cached_property
+    def population(self) -> Population | None:
+        path = self.init_population or self.resume_population
+        return None if path is None else load_population(path, self)
+
+
+class ResultWriter(Protocol):
+    """Announce before setup, reserve once, persist improvements immediately, and summarize at completion."""
+
+    def announce(self) -> None: ...
+    def reserve(self) -> None: ...
+    def append_row(self, row: dict) -> None: ...
+    def save_checkpoint(self, genome: dict, config: BrainConfig, metadata: dict) -> None: ...
+    def save_final(self, champion, genomes, config, metadata, state) -> None: ...
+    def write_summary(self, summary: dict, config: BrainConfig) -> None: ...
+
+
+@dataclass(frozen=True)
+class StageSpec:
+    """Immutable stage definition consumed by `run_stage` (ADR 0017).
+
+    `selection_modes` lists the modes the stage supports. The `memory` mode needs a
+    `train_step` that returns rank scores (ADR 0026), so a stage must opt in to it.
+    """
+
+    setup: Callable[[RunOptions], Any]
+    train_step: Callable[[Any, int, Any], tuple[np.ndarray, dict]]
+    evaluate_best: Callable[[Any, int, Any, Any], CheckpointOutcome]
+    format_row: _FormatRow
+    build_summary: Callable[[Any, StageResult, float], tuple[dict, str]]
+    n_out: int = N_ACTIONS
+    selection_modes: tuple[str, ...] = (DEFAULT_SELECTION,)
+    finalize: Callable[[Any, StageResult, ResultWriter], StageResult] | None = None
+
+
+class _TrainStep(Protocol):
+    """Map one generation's genomes to `(fitness, history row metrics)`."""
+
+    def __call__(self, gen: int, genomes) -> tuple[np.ndarray, dict]: ...
+
+
+class _EvaluateBest(Protocol):
+    """Score the generation's best genome on held-out eval seeds."""
+
+    def __call__(self, gen: int, best_single, genomes) -> CheckpointOutcome: ...
+
+
+class _FormatRow(Protocol):
+    """Render one history row as the script's per-generation print line."""
+
+    def __call__(self, row: dict) -> str: ...
+
+
+def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_std: float, mix_fresh_frac: float = 0.0):
+    """Build the starting population: fresh, warm-started, or a warm/fresh mix.
+
+    A warm start keeps the loaded genome in slot 0 with mutated children
+    (key `seed + 777`); mixed runs append `int(pop * mix_fresh_frac)`
+    fresh genomes drawn from `seed + 4242` after the warm block.
+    """
+    pop = int(pop)
+    if init_genome is None:
+        return random_population(brain, pop, seed)
+    n_fresh = int(pop * float(mix_fresh_frac))
+    warm = None
+    if n_fresh < pop:
+        warm = init_population_from_genome(
+            init_genome, pop - n_fresh, jax.random.PRNGKey(seed + 777), mutate_fn, mut_std
+        )
+    if not n_fresh:
+        return warm
+    fresh = random_population(brain, n_fresh, seed + 4242)
+    if warm is None:
+        return fresh
+    return jax.tree.map(lambda w, f: jnp.concatenate([w, f], axis=0), warm, fresh)
+
+
+def stage_context(args, brain, brain_cfg, init_genome, mix_fresh_frac: float = 0.0, **fields) -> SimpleNamespace:
+    """Return the context the stage hooks read: brain, mutator, starting population, and the stage's own `fields`."""
+    mutate = growing_mutator(brain_cfg, scale_connections=getattr(args, "scale_connections", False))
+    population = getattr(args, "population", None)
+    if population is None:
+        genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac)
+    else:
+        genomes = population.genomes
+    return SimpleNamespace(
+        args=args,
+        brain_cfg=brain_cfg,
+        brain=brain,
+        mutate=mutate,
+        genomes=genomes,
+        h_max=brain_cfg.hidden_max,
+        **fields,
+    )
+
+
+def dead_outputs(genome, n_out: int) -> int:
+    """Count output neurons that are masked off (`node_mask[-n_out:] <= 0.5`) in one genome."""
+    return int(np.sum(np.asarray(genome["node_mask"])[-n_out:] <= 0.5))
+
+
+def _save_checkpoint(writer: ResultWriter, best_single, brain_cfg: BrainConfig, meta: dict, n_out: int) -> None:
+    dead = dead_outputs(best_single, n_out)
+    if dead:
+        raise RuntimeError(f"best checkpoint has {dead} of {n_out} output neurons masked off; refusing to save it")
+    writer.save_checkpoint(best_single, brain_cfg, meta)
+
+
+class _CandidateEvaluation:
+    """Evaluate the checkpoint candidate, and reuse the last outcome while the candidate is the same genome.
+
+    Only a selection mode that follows genomes across generations gives a candidate identity
+    (ADR 0026). A stage that supports such a mode must evaluate a genome on fixed worlds and
+    keys, so that a second evaluation of the same genome would give the same outcome.
+    """
+
+    def __init__(self, evaluate_best: _EvaluateBest):
+        self._evaluate_best = evaluate_best
+        self._identity = None
+        self._outcome = None
+        self.fresh = False
+
+    def __call__(self, gen: int, best_single, genomes, identity) -> CheckpointOutcome:
+        self.fresh = identity is None or identity != self._identity
+        if self.fresh:
+            self._outcome = self._evaluate_best(gen, best_single, genomes)
+        self._identity = identity
+        return self._outcome
+
+
+class _Checkpoints:
+    """Keep the best checkpoint of a run: a strictly greater key replaces the saved genome."""
+
+    def __init__(self, writer: ResultWriter, brain_cfg: BrainConfig, n_out: int):
+        self._writer, self.brain_cfg, self._n_out = writer, brain_cfg, n_out
+        self._best_key = None
+        self.result = StageResult(best_payload=None, last_payload=None, best_gen=None, last_best_single=None)
+
+    def offer(
+        self, gen: int, best_single, outcome: CheckpointOutcome, *, genomes=None, best_idx: int | None = None
+    ) -> None:
+        """Record the evaluation of generation `gen`, and save `best_single` if its key is a new best."""
+        prev = self.result
+        if self._best_key is None or outcome.key > self._best_key:
+            self._best_key = outcome.key
+            _save_checkpoint(self._writer, best_single, self.brain_cfg, outcome.checkpoint_meta, self._n_out)
+            best_fields = {
+                "best_payload": outcome.payload,
+                "best_gen": gen,
+                "best_single": jax.tree.map(np.asarray, best_single),
+                "best_genomes": None if genomes is None else jax.tree.map(np.asarray, genomes),
+                "best_idx": best_idx,
+                "best_meta": dict(outcome.checkpoint_meta),
+            }
+        else:
+            best_fields = {
+                "best_payload": prev.best_payload,
+                "best_gen": prev.best_gen,
+                "best_single": prev.best_single,
+                "best_genomes": prev.best_genomes,
+                "best_idx": prev.best_idx,
+                "best_meta": prev.best_meta,
+            }
+        self.result = StageResult(
+            last_payload=outcome.payload,
+            last_best_single=best_single,
+            **best_fields,
+        )
+
+
+def run_stage_loop(
+    *,
+    args: RunOptions,
+    brain_cfg: BrainConfig,
+    mutate_fn,
+    genomes,
+    writer: ResultWriter,
+    started: float,
+    train_step: _TrainStep,
+    evaluate_best: _EvaluateBest,
+    format_row: _FormatRow,
+    h_max: int,
+    n_out: int = N_ACTIONS,
+    capacity=None,
+) -> StageResult:
+    """Score and evolve each generation, retaining the best and final candidates.
+
+    A resumed segment starts after the saved generation. Selection chooses
+    the candidate and unchanged candidates reuse their local validation score.
+    """
+    selection = make_selection(args.selection, args.elites, lcb_weight=args.lcb_weight)
+    evolution = Evolution(args, mutate_fn, selection)
+    writer.reserve()
+    checkpoints = _Checkpoints(writer, brain_cfg, n_out)
+    evaluate_candidate = _CandidateEvaluation(evaluate_best)
+    start, genomes = evolution.start(genomes)
+    for gen in range(start, args.gens):
+        generation_start = time.perf_counter()
+        if capacity is not None:
+            genomes = capacity.prepare(genomes)
+            if brain_cfg != capacity.config:
+                evaluate_candidate = _CandidateEvaluation(evaluate_best)
+                brain_cfg = checkpoints.brain_cfg = capacity.config
+                h_max = brain_cfg.hidden_max
+        fitness, train_row = train_step(gen, genomes)
+        row = {"gen": gen, "elapsed_s": round(time.perf_counter() - started, 1), **train_row}
+        row.update(capacity_metrics(genomes, h_max, n_out=n_out))
+        if capacity is not None:
+            capacity.observe(row)
+        fitness, selection_row = selection.observe(fitness)
+        row.update(selection_row)
+        if gen % args.eval_every == 0 or gen == args.gens - 1:
+            best_idx, candidate_row, identity = selection.candidate(fitness)
+            best_single = jax.tree.map(lambda x, i=best_idx: x[i], genomes)
+            cache_key = (
+                (identity, selection.population_identity())
+                if args.eval_mode == "shared" and identity is not None
+                else identity
+            )
+            outcome = evaluate_candidate(gen, best_single, genomes, cache_key)
+            row.update(candidate_row)
+            row.update(outcome.row_updates)
+            if evaluate_candidate.fresh:
+                row.update(outcome.timings)
+            row["dead_outputs"] = dead_outputs(best_single, n_out)
+            checkpoints.offer(gen, best_single, outcome, genomes=genomes, best_idx=best_idx)
+        if capacity is not None:
+            row["generation_s"] = round(time.perf_counter() - generation_start, 3)
+        print(format_row(row), flush=True)
+        writer.append_row(row)
+        if gen < args.gens - 1:
+            genomes = evolution.advance(gen, genomes, fitness)
+        else:
+            if row["dead_outputs"]:
+                raise RuntimeError("final checkpoint has masked output neurons")
+            meta = {**outcome.checkpoint_meta, "gen": gen}
+            state = population_state(gen, best_idx, fitness, selection)
+            if capacity is not None:
+                state.update(capacity_streak=capacity.streak, sparse_slots=capacity.slots)
+            writer.save_final(best_single, genomes, brain_cfg, meta, state)
+    return checkpoints.result
+
+
+def run_stage(spec: StageSpec, args: RunOptions, writer: ResultWriter) -> int:
+    """Run a configured stage and send the final evaluation to the writer."""
+    if args.selection not in spec.selection_modes:
+        known = "this stage supports" if args.selection in SELECTION_MODES else "choices:"
+        raise ValueError(f"unsupported selection mode {args.selection!r}; {known} {', '.join(spec.selection_modes)}")
+    started = time.perf_counter()
+    writer.announce()
+    ctx = spec.setup(args)
+    result = run_stage_loop(
+        args=args,
+        brain_cfg=ctx.brain_cfg,
+        mutate_fn=ctx.mutate,
+        genomes=ctx.genomes,
+        writer=writer,
+        started=started,
+        train_step=lambda gen, g: spec.train_step(ctx, gen, g),
+        evaluate_best=lambda gen, best, g: spec.evaluate_best(ctx, gen, best, g),
+        format_row=spec.format_row,
+        h_max=ctx.h_max,
+        n_out=spec.n_out,
+        capacity=getattr(ctx, "capacity", None),
+    )
+    if spec.finalize is not None:
+        result = spec.finalize(ctx, result, writer)
+    summary, line = spec.build_summary(ctx, result, started)
+    print(line, flush=True)
+    writer.write_summary(summary, ctx.brain_cfg)
+    return 0

@@ -8,8 +8,8 @@ import jax
 import pytest
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.scenarios import foraging_eval
-from evolutionary_neural_networks.scenarios.stage_runner import RunOptions
+from evolutionary_neural_networks.scenarios.evaluation import foraging as foraging_eval
+from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 
 HERE = Path(__file__).resolve().parent
@@ -17,8 +17,9 @@ BUDGET = tomllib.loads((HERE / "budgets.toml").read_text())
 pytestmark = pytest.mark.xdist_group("world")
 
 
-def test_gate_matches_stage1():
+def test_gate_matches_stage1(monkeypatch):
     experiments = HERE.parents[2] / "experiments"
+    monkeypatch.syspath_prepend(str(experiments / "gates"))  # as when Python runs the script
     parse_stage = runpy.run_path(str(experiments / "evolve/stage1.py"))["parse_args"]
     stage = parse_stage([])
     assert stage.physics_ticks == 1

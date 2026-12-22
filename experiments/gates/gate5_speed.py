@@ -7,7 +7,7 @@ Project the time for 600 generations against the 20-minute RTX 5080 target.
 Use --parallel-actions to measure the rounds from ADR 0025.
 
 The retired training loop drove the bench arena and cannot run matter worlds.
-This script calls run_steps, reduces fitness over seeds and calls scenarios.evolve.evolve_population
+This script calls run_steps, reduces fitness over seeds and calls scenarios.evolution.evolve.evolve_population
 for elite selection and mutation. It uses the growing-aware mutator from brains.mutate because
 plain Gaussian noise would corrupt the binary masks in a GrowingBrain genome.
 
@@ -18,16 +18,13 @@ The static step count lets run_steps return the full stack without another scan.
 from __future__ import annotations
 
 import argparse
-import json
-import math
 import pathlib
-import time
-from dataclasses import replace
 from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from gate5_probes import compare_movement, emit_report, flow_cost, movement_activity, timed, world_genomes
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
@@ -35,12 +32,9 @@ from evolutionary_neural_networks.brains.mutate import growing_mutator
 from evolutionary_neural_networks.matter.agents import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.fluids.flow import flow_pass
-from evolutionary_neural_networks.matter.passes.move import idle_move_blocks
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
-from evolutionary_neural_networks.scenarios import stage1_defaults as sizes
-from evolutionary_neural_networks.scenarios.evolve import evolve_population
+from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_population
+from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 
@@ -123,26 +117,6 @@ def _initial_states(world_cfg, chem, brain, n_worlds: int, agents: int):
     return jax.tree.map(lambda *leaves: jnp.stack(leaves), *states)
 
 
-def _world_genomes(genomes, groups: int, seeds: int, agents: int):
-    """Expand `(pop, ...)` genomes to `(worlds, agents, ...)` per group and seed."""
-    worlds = groups * seeds
-
-    def expand(x):
-        shaped = x.reshape(groups, agents, *x.shape[1:])
-        tiled = jnp.broadcast_to(shaped[:, None], (groups, seeds, agents, *x.shape[1:]))
-        return tiled.reshape(worlds, agents, *x.shape[1:])
-
-    return jax.tree.map(expand, genomes)
-
-
-def _timed(fn, *fn_args):
-    """Run `fn`, block until ready, and return `(result, elapsed seconds)`."""
-    start = time.perf_counter()
-    out = fn(*fn_args)
-    jax.block_until_ready(out)
-    return out, time.perf_counter() - start
-
-
 def _setup_run(args):
     """Build the Gate 5 chem/brain/worlds and the jitted generation pieces."""
     groups = args.pop // args.agents_per_world
@@ -200,18 +174,18 @@ def _time_generation(ctx, args):
     master = jax.random.PRNGKey(12345)
     master, warm_key = jax.random.split(master)
     genomes = ctx.genomes
-    fitness_world, compile_eval_s = _timed(
-        ctx.eval_gen, ctx.states, _world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
+    fitness_world, compile_eval_s = timed(
+        ctx.eval_gen, ctx.states, world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
     )
-    genomes, compile_evolve_s = _timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(fitness_world), warm_key)
+    genomes, compile_evolve_s = timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(fitness_world), warm_key)
     eval_times = []
     evolve_times = []
     for _gen in range(args.gens):
         master, gen_key = jax.random.split(master)
-        fitness_world, eval_s = _timed(
-            ctx.eval_gen, ctx.states, _world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
+        fitness_world, eval_s = timed(
+            ctx.eval_gen, ctx.states, world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world)
         )
-        genomes, evolve_s = _timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(fitness_world), gen_key)
+        genomes, evolve_s = timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(fitness_world), gen_key)
         eval_times.append(eval_s)
         evolve_times.append(evolve_s)
     return compile_eval_s, compile_evolve_s, eval_times, evolve_times
@@ -261,125 +235,7 @@ def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, ev
     print(f"world_steps_per_sec: {report['world_steps_per_sec']:.1f}")
     print(f"projected_minutes ({args.target_gens} gens): {projected_minutes:.2f}  bar_minutes: {args.bar_minutes}")
     print(f"meets_bar_on_this_device: {report['meets_bar_on_this_device']}")
-    return _emit_report(args, report)
-
-
-def _emit_report(args, report):
-    text = json.dumps(report, indent=2, allow_nan=False)
-    print(text)
-    if not args.no_write:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text + "\n", encoding="utf-8")
-        print(f"wrote {args.out}")
-    return report
-
-
-def _movement_activity(ctx, args):
-    """Probe every offset on the same snapshots at the start of each pass cycle.
-
-    A shifted block can have different neighbors. Counts describe independent
-    predictions for each phase, never permission to sleep across ticks.
-    """
-    # A pass at rate r takes 8*r ticks to visit each offset before the schedule can restart at zero.
-    period = 8 * rate_cycle_period(DEFAULT_PASS_RATES)
-    stride = period // math.gcd(period, args.physics_ticks)
-    genomes = _world_genomes(ctx.genomes, ctx.groups, args.seeds, args.agents_per_world)
-
-    def sample(state, genome):
-        def body(current, _):
-            def active_count(phase):
-                return jnp.sum(~idle_move_blocks(current.cells, ctx.chem, phase))
-
-            counts = jax.vmap(active_count)(jnp.arange(8))
-            following, _ = run_steps(current, genome, ctx.chem, ctx.brain, ctx.config, stride, rate_start_tick=0)
-            return following, counts
-
-        return jax.lax.scan(body, state, None, length=math.ceil(args.steps / stride))[1]
-
-    counts = np.asarray(jax.jit(jax.vmap(sample))(ctx.states, genomes))
-    blocks = math.prod(args.grid) // 8
-    batch = counts.sum(axis=0) / (ctx.worlds * blocks)
-    report = {
-        "device": jax.devices()[0].device_kind,
-        "parallel_actions": args.parallel_actions,
-        "grid": args.grid,
-        "pop": args.pop,
-        "seeds": args.seeds,
-        "agents_per_world": args.agents_per_world,
-        "worlds": ctx.worlds,
-        "steps": args.steps,
-        "physics_ticks": args.physics_ticks,
-        "snapshot_stride_steps": stride,
-        "snapshots": len(batch),
-        "blocks_per_world": blocks,
-        "mean_active_fraction_by_phase": batch.mean(axis=0).tolist(),
-        "max_active_fraction_by_phase": batch.max(axis=0).tolist(),
-        "mean_idle_fraction": float(1 - batch.mean()),
-        "note": "All offsets independently sampled before agent actions. No movement skipped.",
-    }
-    return _emit_report(args, report)
-
-
-def _compare_movement(ctx, args):
-    """Alternate execution order and advance a single population after exact fitness checks."""
-    sparse = ctx.evaluator(replace(ctx.config, move_capacity=args.compare_move))
-    genomes = ctx.genomes
-    master = jax.random.PRNGKey(12345)
-    paths = {"full": ctx.eval_gen, "sparse": sparse}
-    results = {}
-    compiled = {}
-    for n in range(args.gens + 1):
-        master, key = jax.random.split(master)
-        inputs = (ctx.states, _world_genomes(genomes, ctx.groups, args.seeds, args.agents_per_world))
-        jax.block_until_ready(inputs)
-        scores = {}
-        times = {}
-        for name in paths if n % 2 else reversed(paths):
-            if n == 0:
-                start = time.perf_counter()
-                compiled[name] = paths[name].lower(*inputs).compile()
-                results[name] = {
-                    "compile_s": time.perf_counter() - start,
-                    "temporary_bytes": compiled[name].memory_analysis().temp_size_in_bytes,
-                    "generation_s": [],
-                }
-            scores[name], times[name] = _timed(compiled[name], *inputs)
-        np.testing.assert_array_equal(scores["full"], scores["sparse"])
-        genomes, evolve_s = _timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(scores["full"]), key)
-        if n:
-            for name in paths:
-                results[name]["generation_s"].append(times[name] + evolve_s)
-    for path in results.values():
-        path["median_s"] = float(np.median(path["generation_s"]))
-    report = {
-        "device": jax.devices()[0].device_kind,
-        "parallel_actions": args.parallel_actions,
-        "grid": args.grid,
-        "worlds": ctx.worlds,
-        "pop": args.pop,
-        "seeds": args.seeds,
-        "steps": args.steps,
-        "physics_ticks": args.physics_ticks,
-        "capacity": args.compare_move,
-        "note": "Matched per-world fitness. Both paths include the same evolution time.",
-        **results,
-    }
-    return _emit_report(args, report)
-
-
-def _flow_cost(ctx):
-    """Time matched full-grid movement calls on the initial Gate 5 batch after compilation."""
-    keys = jax.random.split(jax.random.key(0), ctx.worlds)
-    for iterations, paths in ((0, False), (16, False), (16, True)):
-
-        def tick(c, k, n=iterations, p=paths):
-            return flow_pass(c, ctx.chem, k, 0, iterations=n, paths=p)
-
-        run = jax.jit(jax.vmap(tick))
-        inputs = ctx.states.cells, keys
-        _timed(run, *inputs)
-        times = [_timed(run, *inputs)[1] for _ in range(21)]
-        yield float(np.median(times))
+    return emit_report(args, report)
 
 
 def main(argv=None) -> dict:
@@ -387,12 +243,12 @@ def main(argv=None) -> dict:
     args = parse_args(argv)
     ctx = _setup_run(args)
     if args.compare_move is not None:
-        return _compare_movement(ctx, args)
+        return compare_movement(ctx, args)
     if args.move_activity:
-        return _movement_activity(ctx, args)
+        return movement_activity(ctx, args)
     compile_eval_s, compile_evolve_s, eval_times, evolve_times = _time_generation(ctx, args)
     args.peak_bytes = (jax.devices()[0].memory_stats() or {}).get("peak_bytes_in_use")
-    costs = list(_flow_cost(ctx)) if args.fluid_flow else None
+    costs = list(flow_cost(ctx)) if args.fluid_flow else None
     return _write_report(args, ctx.worlds, compile_eval_s, compile_evolve_s, eval_times, evolve_times, costs)
 
 

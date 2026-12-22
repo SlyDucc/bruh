@@ -6,7 +6,6 @@ import time
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK
 from evolutionary_neural_networks.viewer.sandbox.controls import MAX_PHYSICS_TICKS
-from evolutionary_neural_networks.viewer.sandbox.owner import SandboxState
 from evolutionary_neural_networks.viewer.sandbox.settings import (
     DEFAULT_CAPACITY_FLOOR,
     DEFAULT_MAX_TPS,
@@ -15,6 +14,7 @@ from evolutionary_neural_networks.viewer.sandbox.settings import (
     DEFAULT_STEPS_PER_TICK,
     SandboxSimConfig,
 )
+from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
 
 __all__ = [
     "MAX_PHYSICS_TICKS",

@@ -57,7 +57,7 @@ Movement is the only pass that ADR 0019 work covers today, so about 21% of a gen
 
 ### New CPU measurements
 
-The script [`world_size_components.py`](../../experiments/gates/world_size_components.py) times each part of a step as one compiled call.
+The script [`world_size_components.py`](../../experiments/benchmarks/world_size_components.py) times each part of a step as one compiled call.
 The [results](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/world_size_components_cpu.json) come from a 4-core CPU with no GPU.
 Use them for the scaling of each part, not for absolute speed.
 Each value is the median time in milliseconds for one call over all worlds.
@@ -102,7 +102,7 @@ It slows CPU tests of larger grids, and it needs its own issue.
 `apply_actions` resolves bodies one at a time in a drawn order.
 A later body then sees the work of an earlier body on a shared site.
 Two bodies that are far apart cannot affect each other, so they can resolve at the same time with the same result.
-The script [`action_round_depth.py`](../../experiments/gates/action_round_depth.py) counts the rounds this needs.
+The script [`action_round_depth.py`](../../experiments/benchmarks/action_round_depth.py) counts the rounds this needs.
 
 It treats two bodies as a conflict when their floor distance is at most 7 cells.
 A body can move one cell, aim one cell from there, and push matter one cell more, so it reads and writes up to 3 cells from its start.
