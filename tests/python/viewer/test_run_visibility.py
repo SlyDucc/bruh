@@ -104,7 +104,8 @@ def _follow(monkeypatch, load):
     """Follow a run with a mocked world, and return the viewer with the world that was shown before."""
     old = Mock(details={})
     old.status.return_value = {"paused": False, "max_tps": 7.0, "steps_per_tick": 3}
-    viewer = TrainingViewer(old)
+    viewer = TrainingViewer(Mock())
+    viewer.sim = old
     monkeypatch.setattr(viewer.runs, "catalog", lambda: {"run": {"checkpoint": 5}})
     monkeypatch.setattr(training, "Replay", lambda *args: load(old, *args))
     answer = viewer.control({"action": "replay", "id": "run", "follow": True})

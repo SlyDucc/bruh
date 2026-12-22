@@ -149,6 +149,7 @@ moves with the agent. **Training** shows **Experiments** and **Training progress
 The sandbox adds the **Edit**, **Physics**, and **Help** pages.
 Add `--sandbox` to `--training` to get the edit pages and the **Training** page in one viewer.
 A replayed training world has no edit pages: the replay does not accept edits.
+Your editor or demo world stays paused in memory. Click **Leave training world** to go back to it.
 
 In **Experiments**, expand **New training run** to choose a task, device, seed, and generation count.
 **Tiny test** uses the two-generation smoke settings of the selected script.
@@ -164,6 +165,7 @@ Training mode adds these actions to `POST /api/control`.
 | `stop_training` | `id` | Stop request for a job that this viewer started |
 | `unlimited` | `enabled` (boolean) | Sets unlimited playback for the current and subsequent replays |
 | `replay` | `id`, optional `generation`, `index`, and `follow` | Status of the new world. It is paused, or with `follow` it keeps the playback settings |
+| `leave_replay` | None | Status of the world that was open before the first replay |
 | `metrics` | `id`, optional `offset` | History rows of the run from the byte `offset`: `rows`, `start`, and `next` |
 
 The stage names are `stage1`, `stage2`, `stage3`, `stage4`, `stage4_stepup`, and `comm`.
@@ -199,8 +201,10 @@ Playback uses the current code and the saved genome in each evolved slot of the 
 that generation and continues to play it. A paused world does not change, also when you pause it during the load.
 
 **Unlimited playback** is on by default. The world continues past the training episode until you pause it.
-Clear the checkbox to pause at the episode limit. If playback has reached the limit, choose **Resume** after
-you turn unlimited playback on. This setting has no effect on training or scores.
+Clear the checkbox to pause at the episode limit. The status then shows `Episode ended`.
+Choose **Resume** to play the episode again, or turn unlimited playback on first to continue past the limit.
+This setting has no effect on training or scores. The `episode_steps` field of the status
+gives the limit, or `null` with unlimited playback on.
 
 Change the generation to view another layout with the same saved genome.
 Recorded settings take priority. The viewer estimates missing settings from stage defaults.

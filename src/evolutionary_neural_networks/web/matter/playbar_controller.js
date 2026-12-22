@@ -1,7 +1,7 @@
 // Wires the playbar elements to the optimistic control state and status polling.
 // Dynamic text uses textContent only, as in the main viewer entry point.
 import { createControlState, createPerfMonitor, fmt, isStalePoll,
-  shouldDropQueuedEdits, shouldFlushEdits } from "./playbar.js";
+  shouldDropQueuedEdits, shouldFlushEdits, statusText } from "./playbar.js";
 
 const FRESH_ACTIONS = ["edit", "undo", "redo", "restore", "preset", "reset",
   "spawn_agent", "remove_agent", "clear_agents"];
@@ -53,11 +53,12 @@ function renderStatus(state) {
   if (els.status) {
     els.status.replaceChildren();
     const phase = document.createElement("strong");
-    phase.textContent = st.status;
+    const text = statusText(st);
+    phase.textContent = text.phase;
     phase.className = st.paused ? "paused" : "active";
     els.status.appendChild(phase);
     const step = document.createElement("span");
-    step.textContent = `Step ${st.step}`;
+    step.textContent = text.step;
     els.status.appendChild(step);
     if (st.error !== null && st.error !== undefined) {
       const err = document.createElement("span");

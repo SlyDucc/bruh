@@ -58,6 +58,7 @@ function renderReconstruction(info) {
     ? `Viewing ${current.id} · checkpoint ${current.checkpoint} · generation ${current.generation}, ` +
       `world ${current.index + 1}.`
     : info.sandbox ? "Viewing the editor world." : "Viewing the demo world.";
+  $("leave-replay").hidden = !current;
   $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
 }
 
@@ -115,6 +116,13 @@ function bindTraining(refresh, switchWorld, loader) {
     try {
       await request("stop_training", { id: $("runs").value });
       await refresh();
+    } catch (error) { $("training-error").textContent = error.message; }
+  };
+  $("leave-replay").onclick = async () => {
+    try {
+      $("training-error").textContent = "";
+      await request("leave_replay");
+      await switchWorld();
     } catch (error) { $("training-error").textContent = error.message; }
   };
   $("replay").onsubmit = async event => {
