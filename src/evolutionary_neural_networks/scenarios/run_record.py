@@ -34,18 +34,23 @@ def _computer() -> str:
 def _claim(stream) -> bool:
     """Lock a new record. A viewer check holds the lock for an instant, so one refusal does not prove a second run."""
     for _ in range(20):
-        if _lock(stream):
+        if _lock(stream, fcntl.LOCK_EX) is not False:
             return True
         time.sleep(0.05)
     return False
 
 
-def _lock(stream) -> bool:
-    """Take the lock of an open record. The system drops it when the process ends, also after a crash."""
+def _lock(stream, kind: int) -> bool | None:
+    """Take the lock of an open record, or return None when the file system has no locks.
+
+    The system drops the lock when the process ends, also after a crash.
+    """
     try:
-        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(stream, kind | fcntl.LOCK_NB)
     except BlockingIOError:
         return False
+    except OSError:
+        return None
     return True
 
 
@@ -72,7 +77,7 @@ def _register(directory: Path) -> None:
         return
     try:
         index.parent.mkdir(parents=True, exist_ok=True)
-        with index.open("a") as stream:
+        with index.open("a", errors="surrogateescape") as stream:
             stream.write(f"{directory.resolve()}\n")
     except OSError as err:  # The index only helps the viewer, so a read-only checkout must not stop training.
         print(f"The viewer index is not writable ({err}); the viewer finds this run only below its own runs/.")
@@ -83,15 +88,28 @@ def registered() -> list[Path]:
     index = _index()
     if index is None or not index.is_file():
         return []
-    return [Path(line) for line in dict.fromkeys(index.read_text().splitlines()) if line]
+    return [Path(line) for line in dict.fromkeys(index.read_text(errors="surrogateescape").splitlines()) if line]
+
+
+def read(directory: Path) -> dict:
+    """Return the run record of a folder, or an empty one when it is missing or damaged."""
+    try:
+        record = json.loads((directory / RECORD).read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
 
 
 def is_active(directory: Path) -> bool | None:
-    """Return whether the process that announced this run is alive, or None for a copy from another computer."""
+    """Return whether the process that announced this run is alive, or None when that is unknown.
+
+    It is unknown for a copy from another computer, a damaged record, and a file system without locks.
+    """
     path = directory / RECORD
     if fcntl is None or not path.is_file():
         return None
     with path.open() as stream:
-        if not _lock(stream):
-            return True
-        return False if json.load(stream).get("computer") == _computer() else None
+        free = _lock(stream, fcntl.LOCK_SH)  # A network mount accepts only a shared lock on a file opened to read.
+        if not free:
+            return None if free is None else True
+        return False if read(directory).get("computer") == _computer() else None
