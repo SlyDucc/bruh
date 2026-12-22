@@ -85,10 +85,11 @@ def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals, *, active=
         tcx = jnp.where(active & ~same, tcx, cells.material.shape[0])
         bcx = jnp.where(active, bcx, cells.material.shape[0])
     site = jnp.stack([tcx, bcx]), jnp.stack([tcy, bcy]), jnp.stack([tcz, bcz])
-    names = ("material", "temp", "burn", "age", "charge")
+    names = ("material", "temp", "burn", "age", "charge", "moisture")
     pairs = {
         name: jnp.stack([jnp.where(same, beyond, target), beyond])
         for name, target, beyond in zip(names, tvals[3:], bvals[3:], strict=True)
+        if getattr(cells, name) is not None
     }
     cells = cells.replace(
         **{name: getattr(cells, name).at[site].set(pair, mode="drop") for name, pair in pairs.items()}
@@ -131,6 +132,8 @@ def _apply_interact(
     (tmat, bmat), (ttemp, btemp), (tage, bage), (tburn, bburn), (tcharge, bcharge) = (
         getattr(cells, name)[both] for name in ("material", "temp", "age", "burn", "charge")
     )
+    # Worlds built by hand can leave moisture out.
+    tmoist, bmoist = jnp.zeros((2,), jnp.uint8) if cells.moisture is None else cells.moisture[both]
     is_empty = chem.empty[tmat]
     choice = jnp.asarray(choice)
     has_any, slot_last = _last_filled(bodies.inv_has[i])
@@ -165,10 +168,13 @@ def _apply_interact(
     new_btemp = jnp.where(push_cond, ttemp, btemp)
     new_tcharge = jnp.where(zeroed | place_cond, jnp.zeros((), dtype=cells.charge.dtype), tcharge)
     new_bcharge = jnp.where(push_cond, tcharge, bcharge)
+    # The inventory has no moisture field, so a carried block dries out.
+    new_tmoist = jnp.where(zeroed | place_cond, jnp.uint8(0), tmoist)
+    new_bmoist = jnp.where(push_cond, tmoist, bmoist)
     new_bburn = jnp.where(push_cond, tburn, bburn)
     new_bage = jnp.where(push_cond, tage, bage)
-    tvals = (tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge)
-    bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge)
+    tvals = (tcx, tcy, tcz, new_tmat, new_ttemp, new_tburn, new_tage, new_tcharge, new_tmoist)
+    bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge, new_bmoist)
     cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals, active=active)
     conds = (pickup_cond, place_cond, dig_cost, eat_cost, push_cond, eat_active, eat_inv)
     bodies, cost = _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last)

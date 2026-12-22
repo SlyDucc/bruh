@@ -403,7 +403,9 @@ Place, dig, and push:
 
 - Pushing needs `mass` at most `push_strength` 30.
 
-- Push moves the full target payload one aim step onward.
+- Push moves the full target payload, moisture included, one aim step onward.
+
+- Pickup drops the moisture of the block, so a placed block is dry.
 
 - Push needs an empty and unoccupied destination cell.
 

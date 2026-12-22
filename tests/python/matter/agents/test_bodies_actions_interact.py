@@ -346,6 +346,24 @@ def test_charge_cleared_on_place_eat_dig_pickup_and_moved_on_push(chem: Chemistr
     assert int(np.asarray(cells.charge, dtype=np.int64).sum()) == charge_before
 
 
+@pytest.mark.parametrize(
+    ("action", "name", "left", "moved"),
+    [(PUSH, "soil", "air", 90), (PICK_UP, "clay", "air", 0), (EAT, "rot", "air", 0)],
+    ids=["push", "pick_up", "eat"],
+)
+def test_moisture_follows_a_pushed_block_and_leaves_an_emptied_cell(
+    chem: Chemistry, canonical_pass_jits, action, name, left, moved
+) -> None:
+    """Push carries moisture with the block. No interact action leaves moisture behind in air."""
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (4, 1, 3): "rock", (3, 2, 3): name})
+    cells = cells.replace(moisture=cells.moisture.at[3, 2, 3].set(90))
+    cells, _, _ = _run(
+        cells, _bodies([(2, 2, 3)]), _logits([{}], [action]), chem, runner=canonical_pass_jits["apply_actions"]
+    )
+    assert _mat(cells, chem, (3, 2, 3)) == left
+    assert int(cells.moisture[3, 2, 3]) == 0 and int(cells.moisture[4, 2, 3]) == moved
+
+
 def test_signal_and_threshold(chem: Chemistry, canonical_pass_jits) -> None:
     """A strong signal sounds and costs; a weak signal does neither."""
     cfg = BodyConfig()
@@ -387,3 +405,11 @@ def test_shared_dig_progress_and_replacement(chem, canonical_pass_jits):
 
     changed = run_tick(first, chem, jax.random.PRNGKey(0), 0, passes=(replace_site,))
     assert changed.dig_progress[site] == 0
+
+
+def test_push_works_in_a_world_without_moisture(chem: Chemistry) -> None:
+    """`Cells.moisture` is optional, so actions leave a missing field out."""
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (4, 1, 3): "rock", (3, 2, 3): "soil"})
+    bodies = _bodies([(2, 2, 3)])
+    after, _, _ = _run(cells.replace(moisture=None), bodies, _logits([{}], [PUSH]), chem)
+    assert after.moisture is None and _mat(after, chem, (4, 2, 3)) == "soil"
