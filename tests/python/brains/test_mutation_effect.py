@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.brains.genome_io import _dummy_obs
+from evolutionary_neural_networks.brains.genome_io import _dummy_obs, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.brains.mutate import growing_mutator
@@ -68,6 +68,14 @@ def test_effect_scale_is_the_largest_within_the_target():
     assert scale < 1.0
     assert effect(scale) <= target < effect(2 * scale)
     assert float(effect_scale(config, probe, 1e-12)(genome, noise)) == 0.5**HALVINGS
+
+
+def test_effect_limit_follows_a_widened_genome():
+    config = matter_brain_config(hidden_max=4, init_conns=100)
+    wide = matter_brain_config(hidden_max=6, init_conns=100)
+    genome, probe = upgrade_genome_io(_genome(config), config, wide, KEY), _probe(config)
+    from_old, from_new = (growing_mutator(c, effect=0.02, probe=probe)(KEY, genome, 0.05) for c in (config, wide))
+    jax.tree.map(np.testing.assert_array_equal, from_old, from_new)
 
 
 def test_effect_limit_needs_a_probe():

@@ -173,6 +173,9 @@ A child gets the scale 1/64 when no scale stays within the limit.
 The limit covers only the noise. Mutation adds and deletes connections and neurons as before.
 No training run has tuned the value. Try `0.1` first.
 
+The limit runs all new children through the recorded steps at the same time, so mutation needs about three times the memory.
+With 256 children and 216 hidden slots, its working memory on a CPU rises from 0.69 GB to 1.87 GB.
+
 ### Stage 2 and Stage 4 options
 
 Stage 2 uses `--curriculum lifetime` by default.
