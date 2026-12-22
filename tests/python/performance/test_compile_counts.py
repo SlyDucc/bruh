@@ -17,8 +17,9 @@ BUDGET = tomllib.loads((HERE / "budgets.toml").read_text())
 pytestmark = pytest.mark.xdist_group("world")
 
 
-def test_gate_matches_stage1():
+def test_gate_matches_stage1(monkeypatch):
     experiments = HERE.parents[2] / "experiments"
+    monkeypatch.syspath_prepend(str(experiments / "gates"))  # as when Python runs the script
     parse_stage = runpy.run_path(str(experiments / "evolve/stage1.py"))["parse_args"]
     stage = parse_stage([])
     assert stage.physics_ticks == 1

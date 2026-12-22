@@ -16,7 +16,7 @@ half of the seeds.
 Use `--smoke` for a tiny CPU check (2 seeds, 100 ticks, a 50 tick
 window, and an 8 by 8 by 8 grid, the smallest ecosystem grid). Use `--full-adr` for 32 seeds,
 10000 ticks, and the default grid. Run with the package on
-`PYTHONPATH`, for example `PYTHONPATH=src python experiments/gates/gates.py --smoke`.
+`PYTHONPATH`, for example `PYTHONPATH=src python experiments/gates/ecosystem_gates.py --smoke`.
 """
 
 from __future__ import annotations
