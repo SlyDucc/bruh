@@ -59,9 +59,13 @@ function currentZ() { return Number(els.depth.value) || 0; }
 
 function setZ(z) {
   if (!info) return;
+  showZ(z);
+  draw();
+}
+
+function showZ(z) {
   const maxZ = info.shape[2] - 1, clamped = Math.min(maxZ, Math.max(0, z));
   els.depth.value = String(clamped); els.depthReadout.textContent = `z = ${clamped} / ${maxZ}`;
-  draw();
 }
 
 function draw() {
@@ -107,7 +111,7 @@ function followSelectedAgent() {
   if (!agent?.alive) { selected.slot = undefined; return; } // Its slot can go to another agent.
   const onSlice = Number(els.depth.value) === selected.z;
   selected = { x: agent.x, y: agent.y, z: agent.z, slot: agent.slot };
-  if (onSlice) setZ(agent.z); // Keep a slice that the user moved away from the agent.
+  if (onSlice) showZ(agent.z); // Keep a slice that the user moved away from the agent.
 }
 
 // A selection on the cell of a living agent selects the agent, so each view can pick one.
@@ -118,6 +122,7 @@ function select(cell) {
   setZ(cell.z);
   renderCell();
   renderAgentsTable();
+  if (sandbox) sandbox.onSelection();
 }
 
 function renderCell() {
@@ -396,7 +401,7 @@ async function init() {
       onBeforeReset: () => { selected = null; if (energyChart) energyChart.reset(); renderCell(); },
       onStatusApplied: (st) => {
         if (status && st.epoch !== status.epoch) { // A new world.
-          selected = null; renderCell(); draw();
+          selected = null; renderCell(); renderAgentsTable(); draw();
           if (sandbox) sandbox.inspector.clearAgent();
         }
         status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });

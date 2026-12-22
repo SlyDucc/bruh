@@ -237,7 +237,9 @@ def test_sandbox_http_roundtrip_fast(sandbox_server) -> None:
     paint2 = {"action": "edit", "edit": {"op": "paint", "x": 3, "y": 4, "z": 2, "material": sand_id}}
     assert _post_control(base, paint2)[0] == 200
     _wait_material(base, 3, 4, 2, sand_id)
+    epoch = _get_json(base, "/api/status")["epoch"]
     assert _post_control(base, {"action": "restore"})[0] == 200
+    _wait_status(base, "epoch", epoch + 1)  # The page then drops its selection, because the slots can change.
     _wait_material(base, 2, 4, 2, soil_id)
     _wait_material(base, 3, 4, 2, air_id)
     enabled = [True] * len(PASS_NAMES)

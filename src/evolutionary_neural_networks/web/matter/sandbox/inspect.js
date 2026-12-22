@@ -114,7 +114,10 @@ async function _inspectAgent(s, slot) {
     const res = await fetch(`/api/agent_senses?slot=${slot}`);
     const data = await res.json();
     if (s.slot !== slot || !s.ctx.isOpen()) return;
-    if (!res.ok) throw new Error(data.error || "senses request failed");
+    if (!res.ok) {
+      s.slot = undefined; // The server does not know this slot, so do not ask again.
+      throw new Error(data.error || "senses request failed");
+    }
     agentBox.replaceChildren();
     addRow(agentBox, "Slot", String(data.slot));
     addRow(agentBox, "Alive", data.alive ? "yes" : "no");

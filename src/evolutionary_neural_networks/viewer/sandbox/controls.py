@@ -219,6 +219,8 @@ def _mutate_restore(sim, cmd: dict):
     if sim._state._snapshot is None:
         raise ValueError("no snapshot to restore")
     sim._state._apply_scene_locked(sim._state._snapshot)
+    with sim._state._lock:
+        sim._state._epoch += 1  # The slots can hold other agents, so the page must drop its selection.
     return sim._state.publisher._capture_publish(None)
 
 

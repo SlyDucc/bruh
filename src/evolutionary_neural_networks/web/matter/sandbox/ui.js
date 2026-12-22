@@ -6,7 +6,7 @@ import { packSandboxVoxels } from "./geom3d.js";
 import { createEditQueue } from "./edits.js";
 import { createSandboxLive } from "./live.js";
 import { applyMaterial, buildHelpCard, buildInspectorCard, buildPaletteCard, buildPlaneCard,
-  buildSimulationCard, buildToolsCard, setTool, syncBrush, syncEyes,
+  buildSimulationCard, buildToolsCard, inspectSelection, setTool, syncBrush, syncEyes,
   syncPasses, syncPlane, syncTools } from "./cards.js";
 
 function _initialState(info) {
@@ -71,11 +71,6 @@ export function initSandbox(ctx) {
     selected: () => ctx.getSelected(),
     postEdit: (edit, stroke) => editQueue.push(edit, stroke),
     postControl: (cmd) => ctx.post(cmd),
-    onInspect: (hit) => {
-      u.inspector.inspectCell(hit.x, hit.y, hit.z);
-      if (hit.slot === undefined) u.inspector.clearAgent();
-      else u.inspector.inspectAgent(hit.slot);
-    },
     onPickMaterial: (id) => applyMaterial(u, id),
     onSelect: (hit) => ctx.onSelect(hit),
     onToolChange: () => {
@@ -91,7 +86,7 @@ export function initSandbox(ctx) {
   syncTools(u); syncBrush(u); syncPlane(u); syncEyes(u); applyMaterial(u, state.materialId);
   return { state, inspector: u.inspector, setTool: (name) => setTool(u, name),
     setMaterial: (id) => applyMaterial(u, id), refreshGhost: () => refreshGhost(), flushEdits: editQueue.flush,
-    dropPendingEdits: editQueue.dropPending, focusSearch,
+    dropPendingEdits: editQueue.dropPending, focusSearch, onSelection: () => inspectSelection(u),
     onSnapshot: () => { sandboxLive.onSnapshot(); u.inspector.refresh(); },
     onStatus: (status) => { syncPasses(u, status); return sandboxLive.onStatus(status); } };
 }

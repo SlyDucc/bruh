@@ -22,8 +22,9 @@ globalThis.document = { createElement: () => new Node() };
 const agent = { alive: true, x: 4 };
 let open = 0, most = 0, requests = 0;
 globalThis.fetch = async (url) => {
-  assert.match(url, /slot=2$/);
-  requests += 1; open += 1; most = Math.max(most, open);
+  requests += 1;
+  if (!/slot=2$/.test(url)) return { ok: false, json: async () => ({ error: "no such slot" }) };
+  open += 1; most = Math.max(most, open);
   const data = { slot: 2, alive: agent.alive, pos: [agent.x, 1, 1], aim_pos: [agent.x + 1, 1, 1],
     visible_cells: [[agent.x + 1, 1, 1]] };
   await new Promise((done) => setTimeout(done, 20));
@@ -32,7 +33,8 @@ globalThis.fetch = async (url) => {
 };
 const { createInspector } = await import("./inspect.mjs");
 let seen = null;
-const inspector = createInspector(new Node(), {
+const root = new Node();
+const inspector = createInspector(root, {
   stateNames: [], isOpen: () => true, onVision: (cells, aim) => { seen = { cells, aim }; } });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -46,6 +48,24 @@ assert.deepEqual(seen, { cells: [[6, 1, 1]], aim: [6, 1, 1] });
 assert.equal(most, 1);
 assert.ok(requests <= 3, `${requests} requests for one move`);
 
+const agentBox = root.children.at(-1);
+const rows = agentBox.children.length;
+await Promise.all([inspector.inspectAgent(2), inspector.inspectAgent(2)]);
+assert.equal(agentBox.children.length, rows, "two answers must not add their rows twice");
+
+const late = inspector.inspectAgent(2);
+inspector.clearAgent();
+await late;
+assert.deepEqual(seen, { cells: null, aim: null });
+assert.equal(agentBox.children.length, 0, "an answer that comes late must not come back");
+
+await inspector.inspectAgent(99); // The person can type a slot that does not exist.
+const asked = requests;
+inspector.refresh();
+await wait(300);
+assert.equal(requests, asked);
+
+await inspector.inspectAgent(2);
 inspector.clearAgent(); // The page does this when a new world starts.
 assert.deepEqual(seen, { cells: null, aim: null });
 const before = requests;
