@@ -40,13 +40,14 @@ function initDockResize(root, onResize) {
     if (onResize) onResize();
     return clamped;
   };
-  let current = apply(loadDockWidth());
+  let wanted = loadDockWidth();
+  apply(wanted);
   let pointer = null;
   const stop = (ev) => {
     if (pointer !== ev.pointerId) return;
     pointer = null;
     document.body.classList.remove("resizing-dock");
-    saveDockWidth(current);
+    saveDockWidth(wanted);
   };
   handle.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0) return;
@@ -59,18 +60,19 @@ function initDockResize(root, onResize) {
     if (pointer !== ev.pointerId) return;
     const row = root.parentElement;
     const right = row ? row.getBoundingClientRect().right : window.innerWidth;
-    current = apply(right - ev.clientX);
+    wanted = apply(right - ev.clientX);
   });
   handle.addEventListener("pointerup", stop);
   handle.addEventListener("pointercancel", stop);
-  handle.addEventListener("dblclick", () => { current = apply(DEFAULT_WIDTH, true); });
+  handle.addEventListener("dblclick", () => { wanted = apply(DEFAULT_WIDTH, true); });
   handle.addEventListener("keydown", (ev) => {
     const step = ev.shiftKey ? 64 : 24;
     if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
     ev.preventDefault();
-    current = apply(current + (ev.key === "ArrowLeft" ? step : -step), true);
+    wanted = apply(apply(wanted) + (ev.key === "ArrowLeft" ? step : -step), true);
   });
-  window.addEventListener("resize", () => { current = apply(current); });
+  // A narrow window limits the shown width, but keeps the width that the user set.
+  window.addEventListener("resize", () => apply(wanted));
 }
 
 export function createDock(names, onResize) {

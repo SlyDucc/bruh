@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from evolutionary_neural_networks.brains.genome_io import load_genome
@@ -21,6 +21,7 @@ class SavedGenome:
     body: BodyConfig
     physics_ticks: int | None
     fluid_flow: bool | None
+    arguments: dict = field(default_factory=dict)
 
 
 def _body_config(brain: BrainConfig, arguments: dict) -> BodyConfig:
@@ -49,6 +50,7 @@ def load_saved_genome(path: Path) -> SavedGenome:
         body=_body_config(brain, arguments),
         physics_ticks=None if ticks is None else int(ticks),
         fluid_flow=None if fluid is None else bool(fluid),
+        arguments=dict(arguments),
     )
 
 

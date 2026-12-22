@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, fields
 
 import flax.struct
@@ -121,7 +122,10 @@ class BrainConfig:
 
     @classmethod
     def from_dict(cls, saved: dict, *, defaults: BrainConfig | None = None) -> BrainConfig:
-        """Overlay only explicitly saved keys before filling in field defaults."""
+        """Overlay only explicitly saved keys before filling in field defaults, and warn about unknown keys."""
+        unknown = sorted(set(saved) - set(_FIELDS))
+        if unknown:
+            warnings.warn(f"ignoring unknown brain settings: {', '.join(unknown)}", stacklevel=2)
         values = defaults.to_dict() if defaults is not None else {}
         values.update(saved)
         return cls(**{name: values[key] for key, name in _FIELDS.items() if key in values})

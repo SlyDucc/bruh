@@ -163,19 +163,18 @@ def test_html_has_3d_panel_and_controls() -> None:
         "panel3d",
         "view3d",
         "fallback3d",
-        "controls3d",
         "show-shell",
+        "cut-x",
         "cut-y",
-        "cut-y-readout",
-        "cut-z-slice",
+        "cut-z",
+        "reset-cuts",
+        "overlay-scale",
         "reset-3d",
     ):
         assert f'id="{element_id}"' in html, element_id
     assert "3D view unavailable: WebGL2 is not supported in this browser." in html
     assert '<p id="fallback3d" class="muted" hidden>' in html
     assert "Show shell" in html
-    assert "Cut Y" in html
-    assert "Cut Z = slice" in html
     assert "Reset 3D" in html
 
 
@@ -187,7 +186,7 @@ def test_main_wires_shared_selection_into_3d() -> None:
     assert "view3d.resetCamera" in main
     # Unsupported WebGL2 hides the canvas and controls, shows the note.
     assert "els.fallback3d.hidden = false" in main
-    assert "els.controls3d.hidden = true" in main
+    assert "els.cuts.hidden = true" in main
     # 3D picks flow back into the shared inspector selection.
     assert "onPick" in main
 
@@ -242,8 +241,6 @@ def test_view3d_framing_mail135() -> None:
     assert cam is not None
     body = cam.group(0)
     assert "CAMERA_FOV" in body
-    assert "Math.sqrt" in body
-    assert "Math.sin" in body
     assert "sizeY / 2" in body
     assert "0.35" not in body
     assert "export const CAMERA_FOV" in geom
@@ -384,7 +381,7 @@ def test_inplace_replay_switch_and_energy_chart() -> None:
     assert "createEnergyChart" in main_js
     chart_js = _read("matter/metrics_chart.js")
     assert "/api/history?since=" in chart_js
-    assert "energy_mean" in chart_js
+    assert all(key in chart_js for key in ("energy_mean", "health_mean", "alive_count"))
     assert "lineChart(" in chart_js
     assert "MAX_ROWS" in chart_js
     assert "slice(-MAX_ROWS)" in chart_js

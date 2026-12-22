@@ -11,9 +11,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter import flow
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from evolutionary_neural_networks.matter.fluids import flow
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 
 
@@ -26,7 +26,7 @@ def _compile(name, chem, plain, cells, keys):
     overrides = {
         "no powder": (flow, "move_pass", _unchanged),
         "no refresh": (flow, "refresh_flow", _unchanged),
-        "no diffusion": (flow.fluid, "gas_diffusion_pass", _unchanged),
+        "no diffusion": (flow, "gas_diffusion_pass", _unchanged),
         "no counterflow": (flow, "_counterflow", lambda c, chem, reserved: (c, jnp.zeros_like(reserved))),
     }
     data = plain if name == "block" else cells

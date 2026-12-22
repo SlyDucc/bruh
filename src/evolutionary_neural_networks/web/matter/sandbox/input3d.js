@@ -8,8 +8,8 @@ const TOOL_KEYS = { t: "attach", "1": "attach", r: "erase", "2": "erase", b: "bo
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function _pickOpts(s) {
   const planeAxis = s.state.planeAxis, planeIndex = s.state.planeIndex;
-  return { showShell: s.state.showShell, cutX: s.state.cutX, cutY: s.state.cutY, cutZ: s.state.cutZ,
-    hiddenMaterials: s.state.hiddenMaterials, agents: s.state.tool === "inspect" && !(s.drag && s.drag.mode !== "edit"),
+  return { ...s.ctx.visibility, hiddenMaterials: s.state.hiddenMaterials,
+    agents: s.state.tool === "inspect" && !(s.drag && s.drag.mode !== "edit"),
     plane: s.state.workPlaneOn ? {axis:planeAxis, index:planeIndex} : null };
 }
 function _hitAt(s, clientX, clientY) {
@@ -64,7 +64,7 @@ function _refreshGhost(s) {
   s.view.setGhost(packGhostInstances(pv, info));
 }
 function _brushFields(s) { return { brush_size: s.state.brushRadius, brush_shape: s.state.brushShape,
-    include_shell: Boolean(s.state.showShell) }; }
+    include_shell: s.ctx.visibility.showShell }; }
 function _editAt(s, op, c, extra) { s.ctx.postEdit(Object.assign({ op, x: c[0], y: c[1], z: c[2] },
     extra || {}, _brushFields(s)), s.drag && s.drag.stroke); }
 function _applyToolAt(s, hit) {
@@ -101,7 +101,7 @@ function _commitBox(s) {
   const bc = _boxCoords(s, s.boxState), lim = [snap.shape[0] - 1, snap.shape[1] - 1, snap.shape[2] - 1];
   const keys = ["x0", "y0", "z0", "x1", "y1", "z1"], axes = [0, 1, 2, 0, 1, 2];
   keys.forEach((k, i) => { bc[k] = clamp(bc[k], 0, lim[axes[i]]); });
-  const edit = Object.assign({ op: "box", include_shell: Boolean(s.state.showShell) }, bc);
+  const edit = Object.assign({ op: "box", include_shell: s.ctx.visibility.showShell }, bc);
   if (!s.boxState.erase) edit.material = s.state.materialId; s.ctx.postEdit(edit);
 }
 function _boxPointerDown(s, hit) {

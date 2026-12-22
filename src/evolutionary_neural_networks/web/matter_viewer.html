@@ -37,13 +37,6 @@
         <span class="gesture">Drag to orbit · Scroll to zoom · Click to inspect</span>
         <button id="reset-3d" type="button" title="Reset 3D camera">Reset camera</button>
       </div>
-      <div id="controls3d" class="view-controls">
-        <label><input id="show-shell" type="checkbox"> Show shell</label>
-        <label for="cut-y">Cut Y</label>
-        <input id="cut-y" type="range" min="0" max="0" step="1" value="0">
-        <span id="cut-y-readout" class="nums">y = 0 / 0</span>
-        <label><input id="cut-z-slice" type="checkbox"> Cut Z = slice</label>
-      </div>
       <canvas id="view3d" aria-busy="true" width="640" height="480"
       aria-label="3D view of the material world. Drag to orbit, scroll to zoom, click a cell to inspect it."></canvas>
       <p id="fallback3d" class="muted" hidden>3D view unavailable: WebGL2 is not supported in this browser.</p>
@@ -85,13 +78,39 @@
     <div class="dock-page" data-page="Edit" hidden></div>
     <div class="dock-page" data-page="View" hidden>
       <section class="card">
+        <h2>Visibility</h2>
+        <div id="cuts">
+          <div class="cut-row">
+            <label for="cut-x">Cut X</label>
+            <input id="cut-x" type="range" min="0" max="0" step="1" value="0">
+            <span id="cut-x-readout" class="nums"></span>
+          </div>
+          <div class="cut-row">
+            <label for="cut-y">Cut Y</label>
+            <input id="cut-y" type="range" min="0" max="0" step="1" value="0">
+            <span id="cut-y-readout" class="nums"></span>
+          </div>
+          <div class="cut-row">
+            <label for="cut-z">Cut Z</label>
+            <input id="cut-z" type="range" min="0" max="0" step="1" value="0">
+            <span id="cut-z-readout" class="nums"></span>
+          </div>
+          <div class="view-controls">
+            <label><input id="show-shell" type="checkbox"> Show shell</label>
+            <button id="reset-cuts" type="button">Reset cuts</button>
+          </div>
+        </div>
+        <div class="view-controls"><label>Overlay <select id="overlay"></select></label></div>
+        <div id="overlay-scale" class="cut-row nums" hidden>
+          <span id="overlay-low"></span><span id="overlay-ramp"></span><span id="overlay-high"></span>
+        </div>
+      </section>
+      <section class="card">
         <h2>Side view</h2>
         <div class="view-controls">
           <label for="depth">Depth</label>
           <input id="depth" type="range" min="0" max="0" step="1" value="0">
           <span id="depth-readout" class="nums">z = 0 / 0</span>
-          <label>Overlay <select id="overlay"></select></label>
-          <span id="overlay-scale" class="nums"></span>
         </div>
         <canvas id="side" class="view" width="16" height="16" aria-label="Side view of the material world"></canvas>
       </section>
@@ -112,8 +131,8 @@
         <div id="world" class="stats"></div>
       </section>
       <section class="card" id="world-metrics">
-        <h2>Agent energy</h2>
-        <div id="energy-chart" class="muted">Run or step the world to record energy.</div>
+        <h2>Agents over time</h2>
+        <div id="energy-chart" class="muted">Run or step the world to record agent values.</div>
       </section>
       <section class="card">
         <h2>Simulation speed</h2>
@@ -158,11 +177,15 @@
           <button id="load-world">Load training world</button>
         </form>
         <label><input id="unlimited" type="checkbox" disabled> Unlimited playback</label>
+        <label title="Load each better genome of the shown run while the world plays"
+          ><input id="follow" type="checkbox" checked> Follow new checkpoints</label>
         <div class="muted" id="reconstruction"></div>
+        <button id="leave-replay" type="button" hidden>Leave training world</button>
         <div id="training-error" role="alert"></div>
       </section>
       <section class="card" id="monitor">
         <h2>Training progress</h2>
+        <label id="compare-label" hidden>Compare with<select id="compare"></select></label>
         <div id="monitor-summary" class="muted">Choose a run to see its progress.</div>
         <div id="monitor-charts"></div>
       </section>

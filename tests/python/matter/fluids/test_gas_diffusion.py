@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from _cells_move_helpers import _cells_with_fields
 
-from evolutionary_neural_networks.matter.passes.fluid import gas_diffusion_pass
+from evolutionary_neural_networks.matter.fluids.diffusion import gas_diffusion_pass
 
 pytestmark = pytest.mark.xdist_group("passes")
 

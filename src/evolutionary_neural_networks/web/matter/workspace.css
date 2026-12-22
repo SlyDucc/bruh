@@ -95,11 +95,6 @@ body.dock-layout .view-title {
   padding-block: var(--space-2);
   border-bottom: 1px solid var(--line);
 }
-body.dock-layout #controls3d {
-  margin: 0;
-  padding-block: var(--space-2);
-  border-bottom: 1px solid var(--line);
-}
 body.dock-layout #view3d { flex: 1 1 0; height: 0; min-height: 200px; border: none; border-radius: 0; }
 body.dock-layout .playbar {
   margin: 0;
@@ -206,7 +201,6 @@ kbd { font-size: var(--text-xs); opacity: .75; }
 .sb-swatch { width: 16px; height: 16px; border-radius: var(--space-1); }
 .sb-eye { border: none; min-height: 28px; background: transparent; color: var(--muted); }
 .sb-eye-off { color: var(--accent); }
-.sb-cut input { min-width: 0; }
 .sb-pass-row input[type="number"] { margin-left: auto; }
 .sb-ticks { flex-wrap: wrap; width: 100%; }
 .sb-help ul { padding-left: var(--space-4); font-size: var(--text-sm); }
@@ -273,13 +267,18 @@ kbd { font-size: var(--text-xs); opacity: .75; }
 :is(#monitor, #world-metrics) .grid { stroke: var(--line); }
 :is(#monitor, #world-metrics) .cursor { stroke: var(--line-strong); }
 :is(#monitor, #world-metrics) .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#compare-label:not([hidden]) { display: flex; align-items: center; gap: var(--space-2); }
+#compare { flex: 1; min-width: 0; }
+.series.dashed { stroke-dasharray: 5 4; opacity: 0.75; }
+.swatch.dashed { clip-path: polygon(0 0, 35% 0, 35% 100%, 65% 100%, 65% 0, 100% 0, 100% 100%, 0 100%); }
 :is(#monitor, #world-metrics) ul { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); margin: 0; padding: 0; list-style: none; }
 :is(#monitor, #world-metrics) li { font-size: var(--text-xs); }
 :is(#monitor, #world-metrics) li b { font-variant-numeric: tabular-nums; }
 :is(#monitor, #world-metrics) .swatch {
   display: inline-block;
-  width: 10px;
+  width: 16px;
   height: 3px;
+  border: none;
   margin-right: var(--space-1);
   vertical-align: middle;
   border-radius: 2px;

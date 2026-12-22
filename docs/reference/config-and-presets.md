@@ -84,7 +84,7 @@ To test either mechanism, pass `GROW_LIFETIME_RIGL=True` or `GROW_PREDICTIVE=Tru
 The saved config records the selected flags.
 See [Agent loop and learning](../explanation/agent-loop-and-learning.md) for the difference between lifetime learning and evolution.
 
-`growing_mutator` in `brains/mutate.py` reads the four mutation fields from the config.
+`growing_mutator` in `brains/mutate/mutation.py` reads the four mutation fields from the config.
 
 `BrainConfig` checks its fields when you build it.
 Each field must have the type of its default, so a count must be an `int` and a flag must be a `bool`.

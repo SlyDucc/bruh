@@ -170,7 +170,7 @@ An interval scores zero if either agent has fewer than two meals.
 The field `eval_paired_coverage` reports the fraction of intervals with enough meals.
 
 Fitness adds `--forage-weight` (default `0.25`) times the fraction of steps alive in separate Stage 1 worlds.
-These worlds use `--forage-steps 1200` by default.
+These worlds use `--forage-steps 1200` by default. They keep the `32 16 32` grid, whatever `--grid` says.
 Training and checkpoint selection use the same formula.
 The lifetime task keeps learning on and reports `stage2_pass` as `null`.
 Use `--curriculum classic` for the original single change and its learning-off comparison.
@@ -239,10 +239,11 @@ JAX_PLATFORMS=cpu .venv/bin/python experiments/evolve/stage1.py --gens 100 \
 ## Read the result files
 
 Each stage writes one folder under `runs/`.
-A completed run contains five files.
+A completed run contains six files.
 
 | File | Contents |
 | :--- | :--- |
+| `run.json` | Stage and arguments, written before setup so that the viewer can show the run |
 | `summary.json` | Final pass flags, eval scores, ratios, seed, and elapsed seconds |
 | `history.jsonl` | One JSON row per generation with food, fitness, and brain size stats |
 | `best_genome.npz` | The best genome of the run for `--init-genome` warm starts |
@@ -252,6 +253,9 @@ A completed run contains five files.
 The runner updates `best_genome.npz` only when the score improves.
 It writes the other two archives at the end of the generation loop.
 An interrupted run can have a best genome without a final population.
+
+To watch a run, start the viewer from the same checkout and open **Training**.
+See [Training controls](../reference/http-apis.md#training-controls).
 
 Read `summary.json` first.
 

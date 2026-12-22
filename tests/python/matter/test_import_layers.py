@@ -1,11 +1,12 @@
 """Import-layer test for the matter package (ADR 0012, section 9).
 
-Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes, 4 step,
+Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes/fluids, 4 step,
 5 agents, 6 world, 7 render/health/scripted. A name in the layer
 mapping covers a module file and a package directory, so a module can
 become a package with no edit here. A module
 may import its own layer and earlier layers, never a later layer.
-Passes never import other passes. Layer 1 modules import no project
+Passes never import other passes or `fluids`; the modules of one pass
+package may import each other. Layer 1 modules import no project
 module from a later layer and no other project package. Imports
 inside layer 1 (`chemistry` importing `schema`) are allowed, because
 both modules are in layer 1. The `brains` package counts as layer 5,
@@ -25,6 +26,7 @@ LAYER_BY_STEM = {
     "chemistry": 1,
     "cells": 2,
     "passes": 3,
+    "fluids": 3,
     "step": 4,
     "flow": 4,
     "agents": 5,
@@ -34,6 +36,8 @@ LAYER_BY_STEM = {
     "scripted": 7,
     "sandbox": 7,
 }
+# These files in passes/ only keep the old import paths of fluids/.
+FLUID_REEXPORTS = {"fluid.py", "pressure.py"}
 
 
 def layer_of(path: Path) -> int:
@@ -108,7 +112,12 @@ def test_no_module_imports_a_later_layer() -> None:
             if own_layer == 1:
                 assert imported_layer == 1, f"layer 1 module {rel} imports {module}"
             if rel.parts[0] == "passes" and module.startswith(PACKAGE + ".passes"):
-                assert module == dotted_name(path), f"pass {rel} imports another pass: {module}"
+                own_pass = f"{PACKAGE}.passes.{rel.with_suffix('').parts[1]}"
+                assert module == own_pass or module.startswith(own_pass + "."), (
+                    f"pass {rel} imports another pass: {module}"
+                )
+            if rel.parts[0] == "passes" and rel.name not in FLUID_REEXPORTS:
+                assert not module.startswith(PACKAGE + ".fluids"), f"pass {rel} imports the fluid solver: {module}"
 
 
 def test_layer_one_modules_exist() -> None:

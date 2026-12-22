@@ -12,6 +12,8 @@ from zipfile import BadZipFile
 
 import numpy as np
 
+from evolutionary_neural_networks.scenarios import run_record
+
 STAGES = ("stage1", "stage2", "stage3", "stage4", "stage4_stepup", "comm")
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
 
@@ -41,29 +43,42 @@ def _latest(history):
     return {}
 
 
+def _state(directory, summary):
+    if summary:
+        return "finished"
+    states = {True: "running", False: "interrupted", None: "in progress or interrupted"}
+    return states[run_record.is_active(directory)]
+
+
 def _describe(directory):
     summary = directory / "summary.json"
     checkpoint = directory / "best_genome.npz"
     history = directory / "history.jsonl"
-    if any(p.is_symlink() for p in (checkpoint, summary, history)):
+    announced = directory / run_record.RECORD
+    if any(p.is_symlink() for p in (checkpoint, summary, history, announced)):
         return None
+    record = run_record.read(directory)
     data = json.loads(summary.read_text()) if summary.is_file() else {}
     meta = {}
     if checkpoint.is_file():
         with np.load(checkpoint, allow_pickle=False) as saved:
             meta = json.loads(str(saved["meta_json"]))["metadata"]
-    stage = _stage(data, meta)
+    stage = record.get("stage")
+    if stage not in STAGES:  # A wrapper script announces its own name.
+        stage = _stage(data, meta)
     if stage not in STAGES:
         return None
-    args = data.get("manifest", {}).get("config", {}).get("arguments") or meta.get("arguments")
+    args = (
+        data.get("manifest", {}).get("config", {}).get("arguments") or meta.get("arguments") or record.get("arguments")
+    )
     row = _latest(history)
     fitness = row.get("fitness_best")
     options = args or data
     return {
         "id": str(directory),
-        "updated": max(p.stat().st_mtime for p in (summary, history, checkpoint) if p.is_file()),
+        "updated": max(p.stat().st_mtime for p in (summary, history, checkpoint, announced) if p.is_file()),
         "stage": stage,
-        "state": "finished" if data else "in progress or interrupted",
+        "state": _state(directory, data),
         "checkpoint": meta.get("gen"),
         "legacy": not args,
         "options": options,
@@ -76,20 +91,30 @@ def _describe(directory):
     }
 
 
-def discover(roots):
-    results = {}
+def _folders(roots):
     for root in roots:
         if root.is_symlink():
             continue
         for folder, _dirs, files in os.walk(root):
-            if not {"best_genome.npz", "summary.json"}.intersection(files):
+            if {run_record.RECORD, "best_genome.npz", "summary.json"}.intersection(files):
+                yield Path(folder)
+    yield from run_record.registered()
+
+
+def discover(roots):
+    """List the runs below `roots`, and the announced runs in other folders."""
+    results, seen = {}, set()
+    for folder in _folders(roots):
+        try:
+            real = folder.resolve()
+            if real in seen:
                 continue
-            try:
-                item = _describe(Path(folder))
-                if item:
-                    results[item["id"]] = item
-            except (ValueError, KeyError, OSError, TypeError, BadZipFile, EOFError, AttributeError):
-                continue  # A concurrent writer can still be filling the archive.
+            seen.add(real)
+            item = _describe(folder)
+            if item:
+                results[item["id"]] = item
+        except (ValueError, KeyError, OSError, TypeError, BadZipFile, EOFError, AttributeError):
+            continue  # A concurrent writer can still be filling the archive.
     return dict(sorted(results.items(), key=lambda pair: pair[1]["updated"], reverse=True))
 
 
@@ -145,6 +170,7 @@ class Runs:
                 found = next((k for k in results if self._job(k) == name), None)
                 record = results[found] if found else results.setdefault(name, item.copy())
                 record["state"] = item["state"]
+                record["owned"] = True
                 if item["state"] == "failed":
                     record["log"] = str(Path(name).parent / "train.log")
         return results
