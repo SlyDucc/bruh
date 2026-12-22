@@ -204,7 +204,8 @@ that generation and continues to play it. A paused world does not change, also w
 **Unlimited playback** is on by default. The world continues past the training episode until you pause it.
 Clear the checkbox to pause at the episode limit. The status then shows `Episode ended`.
 Choose **Resume** to play the episode again, or turn unlimited playback on first to continue past the limit.
-This setting has no effect on training or scores. The `episode_steps` field of the status gives the limit.
+This setting has no effect on training or scores. The `episode_steps` field of the status
+gives the limit, or `null` with unlimited playback on.
 
 Change the generation to view another layout with the same saved genome.
 Recorded settings take priority. The viewer estimates missing settings from stage defaults.
