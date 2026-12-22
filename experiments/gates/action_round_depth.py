@@ -1,4 +1,4 @@
-"""Estimate how many parallel rounds exact action resolution needs, for the proposed ADR 0025.
+"""Estimate how many parallel rounds exact action resolution needs, for ADR 0025.
 
 Two bodies conflict when their action footprints can overlap, here a
 Chebyshev floor distance of at most `--reach`. The default of 7 comes

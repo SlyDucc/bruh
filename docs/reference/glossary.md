@@ -81,7 +81,7 @@ A cell is one position in the material grid.
 The `Cells` record in `matter/cells.py` holds cell fields.
 Each cell holds one material id and field values.
 
-Fields cover temperature, charge, burn, and age.
+Fields cover temperature, charge, burn, age, moisture, and dig progress.
 Fields also cover light, odor, and sound.
 Grid axes use the order `[x, y, z]`.
 

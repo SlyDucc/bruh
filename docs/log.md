@@ -369,3 +369,7 @@ Entries before 2026-12-15 record changes one at a time.
 ## 2026-12-21
 
 - Accepted [ADR 0030](adr/0030-group-passes-by-subject.md): folders named for subjects replace `matter/passes/`. It amends the module paths of [ADR 0012](adr/0012-material-world.md).
+
+## 2026-12-22
+
+- Accepted [ADR 0025](adr/0025-shared-large-worlds.md) and [ADR 0026](adr/0026-selection-under-noisy-fitness.md). Both are partly built and opt-in. No code or default changed. The shared layouts are not in the Stage 1 runner yet, and `generation` stays the default selection mode until paired runs compare it with `memory`.

@@ -102,14 +102,14 @@ These three files record whole generations.
 The fluid solver comparison also measures individual movement calls.
 
 The rate schedule cuts pass runs by design.
-Rates read `(1, 1, 2, 2, 2, 2, 8, 2)` in pass order.
+Rates read `(1, 1, 2, 2, 2, 2, 8, 2, 8)` in pass order.
 Move and support run on each tick.
 React, heat, fire, charge, and fields run every second tick.
-Life runs every eighth tick.
-Eight ticks need 37 pass runs under the schedule.
+Life and moisture run every eighth tick.
+Eight ticks need 38 pass runs under the schedule.
 
-Eight ticks need 64 pass runs with all rates at 1.
-Schedule arithmetic gives the 37 and 64 counts.
+Eight ticks need 72 pass runs with all rates at 1.
+Schedule arithmetic gives the 38 and 72 counts.
 Runs differ in cost per pass.
 Run counts alone do not predict time shares.
 

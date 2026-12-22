@@ -110,7 +110,7 @@ The report separates compile time from steady-state time.
 Read `compile_eval_s` and `compile_evolve_s` for compile costs.
 Read `mean_eval_s` and `mean_evolve_s` for steady-state costs.
 
-The full check defaults to pop 256.
+The full check defaults to pop 64.
 The full check defaults to 3 timed generations.
 The projection target defaults to `--target-gens 600`.
 The bar defaults to `--bar-minutes 20.0`.
