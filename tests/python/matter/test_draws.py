@@ -1,5 +1,8 @@
 """Replay the grid draws against `jax.random` on the test device."""
 
+import re
+from collections import Counter
+
 import jax
 import numpy as np
 import pytest
@@ -41,3 +44,26 @@ def test_draws_reject_a_key_of_another_generator():
 def test_draws_reject_other_bit_widths():
     with pytest.raises(NotImplementedError, match="16"):
         draws._random_bits(jax.random.PRNGKey(0), 16, (4,))
+
+
+def _operations(draw, platform: str) -> Counter:
+    """Count the operations that JAX emits for a platform. The platform itself does not need to be present."""
+    lowered = jax.jit(draw).trace(jax.random.PRNGKey(0)).lower(lowering_platforms=(platform,))
+    return Counter(re.findall(r"stablehlo\.(\w+)", lowered.as_text()))
+
+
+@pytest.mark.parametrize("name, limits", [("uniform", ()), ("randint", (0, 6))])
+def test_gpu_draws_keep_the_jax_generator(name, limits):
+    def count(module):
+        return _operations(lambda key: getattr(module, name)(key, (4, 6, 8), *limits), "cuda")
+
+    ours, reference = count(draws), count(jax.random)
+    del ours["constant"], reference["constant"]  # Choosing the platform can leave an unused constant behind.
+    assert ours["xor"] > 0
+    assert ours == reference
+
+
+def test_cpu_draws_run_without_a_loop_and_are_stored_once():
+    operations = _operations(lambda key: draws.uniform(key, (4, 6, 8)), "cpu")
+    assert operations["while"] == 0
+    assert operations["optimization_barrier"] == 1
