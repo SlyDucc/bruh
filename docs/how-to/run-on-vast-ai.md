@@ -16,7 +16,7 @@ stale_after: "2027-06-09"
 # How to run on a vast.ai box
 
 Use this guide to run a long evolution on a rented GPU.
-The pack script puts the committed code in one file. The box does not need access to GitHub.
+The pack script puts the committed code in one file. The box does not need access to the repository.
 
 ## Prerequisites
 

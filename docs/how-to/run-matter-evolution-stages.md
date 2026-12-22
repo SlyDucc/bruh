@@ -158,7 +158,7 @@ Run `--help` on the stage file for the full list.
 | `--retina-init-channels` | `2` | Active channels at the start with `--evolve-retina` |
 | `--salience-far-heads` | `0` | Attention heads over the 27 far slots; `0` disables |
 | `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
-| `--no-salience-far-rays` | off | Read the far slots as patch cells and not as rays |
+| `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
 | `--init-conns` | `16` | Random input to output connections in a new genome |
 
 ### Stage 2 and Stage 4 options

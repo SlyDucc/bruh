@@ -156,7 +156,7 @@ Passes in step order:
 
 9. Moisture, rate 8 (`passes/moisture.py:moisture_pass`).
    Porous cells soak up water from a source beside them, and faster from a source above.
-   Moisture spreads between porous neighbors and dries at faces that touch gas.
+   Moisture spreads between porous neighbors and dries at faces that touch air.
 
 ## What each catalog property does
 
@@ -283,6 +283,8 @@ Life and field properties:
 - `need_moisture_below` sets the moisture that an emit rule needs in the cell below, from 0 to 1.
   `consume_moisture_below` takes that much moisture from the cell when the rule fires.
 
+- `odor` adds odor at the material rate (`passes/fields.py:fields_pass`).
+
 Water storage properties ([ADR 0029](../adr/0029-cell-moisture-and-plant-ecology.md)):
 
 - `water_capacity` sets the most moisture a cell can hold, from 0 to 1. A value of 0 blocks seepage.
@@ -291,11 +293,9 @@ Water storage properties ([ADR 0029](../adr/0029-cell-moisture-and-plant-ecology
 
 - `water_source` marks materials that wet the porous cells beside them, such as `water`.
 
-- `evap_rate` sets how fast a cell dries at a face that touches gas. Warm cells dry faster.
+- `evap_rate` sets how fast a cell dries at a face that touches air. Warm cells dry faster.
 
 - Moisture lowers the ignite chance of a cell and darkens its color for agents by up to 35 percent.
-
-- `odor` adds odor at the material rate (`passes/fields.py:fields_pass`).
 
 Body properties:
 
