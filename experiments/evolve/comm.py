@@ -8,13 +8,13 @@ import argparse
 from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.scenarios import comm_eval
-from evolutionary_neural_networks.scenarios.comm_eval import MAX_WORLDS
-from evolutionary_neural_networks.scenarios.comm_eval import build_summary as _build_summary
-from evolutionary_neural_networks.scenarios.comm_eval import evaluate_best as _evaluate_best
-from evolutionary_neural_networks.scenarios.comm_eval import train_step as _train_step
-from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
-from evolutionary_neural_networks.scenarios.stage_runner import (
+from evolutionary_neural_networks.scenarios.evaluation import comm as comm_eval
+from evolutionary_neural_networks.scenarios.evaluation.comm import MAX_WORLDS
+from evolutionary_neural_networks.scenarios.evaluation.comm import build_summary as _build_summary
+from evolutionary_neural_networks.scenarios.evaluation.comm import evaluate_best as _evaluate_best
+from evolutionary_neural_networks.scenarios.evaluation.comm import train_step as _train_step
+from evolutionary_neural_networks.scenarios.runner.stage_cli import add_common_stage_args, run_cli
+from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
 )

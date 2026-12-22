@@ -1,4 +1,4 @@
-"""Sandbox preset scenes, starter cycles, and the scripted agent registry.
+"""Sandbox preset scenes and starter cycles.
 
 It owns every material-name literal for sandbox content: named presets
 are built here from catalog names, then handed to the headless
@@ -17,24 +17,15 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.passes.moisture import hydrate_cells
-from evolutionary_neural_networks.matter.scripted import (
-    AdaptiveForager,
-    ChainAgent,
-    FixedForager,
-    RandomAgent,
-    ReactiveForager,
-    WaitNearWater,
-)
-from evolutionary_neural_networks.matter.scripted.build import DamBuilder, StepBuilder
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells, material_id
+from evolutionary_neural_networks.viewer.sandbox.agent_kinds import AGENT_KINDS as AGENT_KINDS
+from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent as make_sandbox_agent
 
 # Environment types from ADR 0024 that the sandbox shows as presets; "ecosystem" has its own entry.
 ENVIRONMENT_PRESETS: tuple[str, ...] = ("wetland", "arid", "forest", "highlands", "patchwork")
@@ -55,18 +46,6 @@ PRESET_NAMES: tuple[str, ...] = (
     "forest",
     "highlands",
     "patchwork",
-)
-
-AGENT_KINDS: tuple[str, ...] = (
-    "random",
-    "reactive",
-    "wait_near_water",
-    "chain",
-    "fixed",
-    "adaptive",
-    "dam_builder",
-    "step_builder",
-    "genome",
 )
 
 
@@ -347,41 +326,3 @@ def build_preset_scene(
         rng_key=jax.random.PRNGKey(int(seed)),
         preset=name,
     )
-
-
-_AGENT_FACTORIES: dict[str, Any] = {
-    "random": RandomAgent,
-    "reactive": ReactiveForager,
-    "wait_near_water": WaitNearWater,
-    "chain": ChainAgent,
-    "fixed": FixedForager,
-    "adaptive": AdaptiveForager,
-    "dam_builder": DamBuilder,
-    "step_builder": StepBuilder,
-}
-
-
-def make_sandbox_agent(
-    kind: str,
-    loaded_genome: Any = None,
-    loaded_brain_cfg: Any = None,
-    vision_rays: bool = False,
-) -> tuple[Any, Any]:
-    """Return `(brain, params)` for one sandbox agent `kind`.
-
-    Scripted kinds return a fresh brain with its `default_params()`.
-    The `"genome"` kind requires `loaded_genome` and wraps it in a
-    `GrowingBrain` built from `loaded_brain_cfg` (or the default
-    matter brain config when no config is supplied). `vision_rays` tells
-    the reactive forager that far cells hold rays.
-    """
-    if kind == "genome":
-        if loaded_genome is None:
-            raise ValueError("genome agent requires a loaded genome (loaded_genome=None)")
-        config = loaded_brain_cfg or matter_brain_config()
-        return GrowingBrain(config), loaded_genome
-    factory = _AGENT_FACTORIES.get(kind)
-    if factory is None:
-        raise ValueError(f"unknown sandbox agent kind {kind!r}; choices: {sorted(_AGENT_FACTORIES)}")
-    brain = ReactiveForager(vision_rays=vision_rays) if kind == "reactive" else factory()
-    return brain, brain.default_params()

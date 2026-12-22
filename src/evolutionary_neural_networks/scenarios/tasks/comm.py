@@ -20,14 +20,14 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.fluids.flow import refresh_flow
 from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, WorldState
-from evolutionary_neural_networks.scenarios.grid_ops import (
+from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     cells_from_material,
     rot_point,
     rotate_grid,
     rotate_mask,
     validate_square_side,
 )
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
 
 __all__ = ["build_comm_cells", "comm_chem", "food_side_draw", "make_comm_rollout", "signal_mutual_info_bits"]
 EVAL_SEED_BASE, VAL_SEED_BASE, TRAIN_SEED_MOD = 50000, 51000, 10000

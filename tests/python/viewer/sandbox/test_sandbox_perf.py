@@ -103,7 +103,7 @@ def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
     an edit, and one at `physics_ticks=4` (one measured step per tick
     count still triggers any recompile, which happens on the first
     step after a change). Two reactive agents keep the vmapped-brain path
-    in sandbox/runner.py (a kind with at least 2 agents) exercised beside
+    in sandbox/brain_runner.py (a kind with at least 2 agents) exercised beside
     six other kinds.
     """
     _reset(sim8)

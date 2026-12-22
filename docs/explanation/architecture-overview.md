@@ -32,7 +32,7 @@ evolution <- fitness <- bodies <- actions <- logits <- growing brain
 | :--- | :--- | :--- |
 | Material world | `src/evolutionary_neural_networks/matter/` | Physics, materials, bodies, senses, and actions |
 | Brains | `src/evolutionary_neural_networks/brains/` | The brains, plasticity, and mutation |
-| Scenarios | `src/evolutionary_neural_networks/scenarios/` | Ecosystems, stage tasks, and evolution |
+| Scenarios | `src/evolutionary_neural_networks/scenarios/` | Worlds in `environments/`, goals in `tasks/`, selection in `evolution/`, stage runs in `runner/`, and stage scores in `evaluation/` |
 | Matter viewer | `src/evolutionary_neural_networks/viewer/` | Material world and sandbox HTTP servers |
 | Web frontend | `src/evolutionary_neural_networks/web/` | Viewer page, and CSS and JavaScript |
 

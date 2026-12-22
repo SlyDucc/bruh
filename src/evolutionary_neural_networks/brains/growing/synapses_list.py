@@ -18,7 +18,7 @@ def synapse_list(brain, genome: dict) -> dict:
     """The genome's active connections as a list of `slots` entries, in slot order `dst * n_nodes + src`.
 
     Each entry has endpoints, an active flag and a starting weight or quantized level.
-    The stage sizes traced lists before batching. See tests/python/scenarios/test_growth.py.
+    The stage sizes traced lists before batching. See tests/python/scenarios/evolution/test_growth.py.
     """
     node_b = (genome["node_mask"] > 0.5).at[brain.h_max :].set(True)
     inputs = _input_source_mask(
