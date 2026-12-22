@@ -87,6 +87,9 @@ start=$(date +%s)
 label=""
 # A signal while a box is rented or destroyed waits until the instance id is known or the box is gone. The
 # subshells that do this work ignore signals, because Ctrl+C reaches every process of the terminal.
+# Bash can fail to parse a trap when the signal arrives while it reads a `$(...)`, and then it exits at once. So the
+# code from here to the running box passes values through files in `work`.
+work=$(mktemp -d)
 hold=0 stopped=0
 on_signal() {
     stopped=$1
@@ -192,7 +195,7 @@ destroy() {
 }
 # A closed terminal or pipe makes each `echo` fail. That must not end the cleanup.
 trap '' PIPE
-trap 'code=$?; hold=1; set +e; destroy || { [[ $code -ne 0 ]] || code=1; }; exit "$code"' EXIT
+trap 'code=$?; hold=1; set +e; destroy || { [[ $code -ne 0 ]] || code=1; }; rm -r "$work"; exit "$code"' EXIT
 trap 'on_signal 129' HUP
 trap 'on_signal 130' INT
 trap 'on_signal 131' QUIT
@@ -208,20 +211,21 @@ for o in json.loads(sys.argv[1])[:3]:
 status="none"
 for line in "${offers[@]}"; do
     read -r offer dph where <<< "$line"
-    start=$(date +%s)
+    printf -v start '%(%s)T' -1
     hold=1
-    label="$tag-$(date +%s)-$$-$offer"
+    label="$tag-$start-$$-$offer"
     echo "renting offer $offer. A stop during this call waits for its result, 10 minutes at most"
-    instance=$(trap '' HUP INT QUIT TERM; set +e; create_box "$offer") || { release_signals; exit 1; }
+    (trap '' HUP INT QUIT TERM; set +e; create_box "$offer") > "$work/id" || { release_signals; exit 1; }
+    read -r instance < "$work/id"
     release_signals
     echo "created instance $instance (offer $offer, \$$dph/h, $where)"
     host="" port=""
-    for _ in $(seq 1 32); do
-        info=$(vastai show instance "$instance" --raw 2>/dev/null || true)
-        read -r status host port < <(python3 -c '
+    for _ in {1..32}; do
+        vastai show instance "$instance" --raw > "$work/info" 2>/dev/null || true
+        python3 -c '
 import json, sys
 try:
-    d = json.loads(sys.argv[1])
+    d = json.load(open(sys.argv[1]))
 except Exception:
     print("unknown - -"); sys.exit()
 msg = str(d.get("status_msg") or "")
@@ -231,7 +235,8 @@ host = d.get("public_ipaddr") or d.get("ssh_host") or "-"
 ports = (d.get("ports") or {}).get("22/tcp") or []
 port = ports[0]["HostPort"] if ports else d.get("ssh_port") or "-"
 print(d.get("actual_status") or "unknown", str(host).strip(), port)
-' "$info")
+' "$work/info" > "$work/state"
+        read -r status host port < "$work/state"
         [[ "$status" == failed ]] && break
         [[ "$status" == running && "$host" != - ]] && break
         sleep 15
