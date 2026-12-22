@@ -25,7 +25,7 @@ case "$1 $2" in
         [[ "${{CREATE:-}}" != refused ]] || {{ echo "Failed with error 400: no such ask" >&2; exit 1; }}
         [[ -z "${{CREATE:-}}" ]] || {{ echo "server error"; exit 1; }}
         echo '{{"new_contract": 77}}' ;;
-    "show instance") echo '{{"actual_status": "loading"}}' ;;
+    "show instance") echo '{{"actual_status": "'"${{STATUS:-loading}}"'", "ssh_host": "box", "ssh_port": 22}}' ;;
     "show instances")
         [[ -f {box} ]] && echo "[{{\\"id\\": 77, \\"label\\": \\"$(cat {box})\\"}}]" || echo "[]" ;;
     "destroy instance")
@@ -34,6 +34,14 @@ case "$1 $2" in
         mv {box} {box}.gone && echo "destroying instance 77." ;;
 esac
 """
+# The remote tools act on the folder `home`, not on a box. `ssh` and `tmux` start a new shell for their last argument.
+SHELL = 'exec bash -c "${!#}"\n'
+REMOTE = {
+    "ssh": 'export HOME={home}; cd; [[ "${!#}" == "tar "* ]] || ' + SHELL,
+    "tmux": SHELL,
+    "scp": "",
+    "rsync": 'cp -r {home}/repo/runs/. "${!#}"\n',
+}
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 
 
@@ -190,3 +198,23 @@ def test_budget_counts_the_ledger_rows(box):
     output = process.communicate(timeout=30)[0].decode()
     assert process.returncode == 3, output
     assert "create instance" not in calls.read_text()
+
+
+def test_commands_reach_the_box_unchanged(box, tmp_path):
+    """A batch line passes through three shells, and only the last one may expand it."""
+    start, _, ledger = box
+    home, stubs = tmp_path / "home", tmp_path / "bin"
+    (home / "repo").mkdir(parents=True)
+    for name, text in REMOTE.items():
+        _executable(stubs / name, text.replace("{home}", str(home)))
+    lines = [
+        'for s in 1 2; do echo "seed $s costs \\$5 it\'s `echo ok`"; done',
+        "echo $XLA_PYTHON_CLIENT_MEM_FRACTION; exit 3",
+    ]
+    (tmp_path / "batch.txt").write_text("# two runs\n" + "\n".join(lines) + "\n")
+    process = start(STATUS="running")
+    output = process.communicate(timeout=60)[0].decode()
+    assert process.returncode == 0, output
+    logs = [(ledger.parent / f"batch-j{i}.log").read_text().splitlines() for i in range(2)]
+    assert logs[0] == ["seed 1 costs $5 it's ok", "seed 2 costs $5 it's ok", "EXIT 0"]
+    assert logs[1] == ["0.45", "EXIT 3"]

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios.runner import result_writer, run_record
 from evolutionary_neural_networks.scenarios.runner.result_writer import FileResultWriter
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
@@ -101,3 +102,19 @@ def test_in_memory_writer_observes_improvement_before_history():
 
     _loop(MemoryWriter(), 8)
     assert events == ["reserve", {"seed": 8}, 0, "final"]
+
+
+def test_only_one_of_two_runs_claims_the_history(tmp_path, monkeypatch):
+    """Two runs that start together can both find an empty folder."""
+    monkeypatch.setattr(result_writer, "_refuse_used", lambda out_dir: None)
+    _loop(FileResultWriter(Namespace(out_dir=tmp_path, no_write=False)), 1)
+    original = (tmp_path / "history.jsonl").read_bytes()
+    with pytest.raises(FileExistsError):
+        _loop(FileResultWriter(Namespace(out_dir=tmp_path, no_write=False)), 2)
+    assert (tmp_path / "history.jsonl").read_bytes() == original
+
+
+def test_a_new_run_replaces_the_record_of_a_run_that_stopped_in_setup(tmp_path):
+    for seed in (1, 2):
+        run_record.announce(tmp_path, {"seed": seed}).close()
+        assert run_record.read(tmp_path)["seed"] == seed

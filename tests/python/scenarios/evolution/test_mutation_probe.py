@@ -26,6 +26,7 @@ def test_probe_holds_sensed_steps_and_meals():
     assert probe.spatial.shape[:2] == (PROBE_AGENTS, PROBE_STEPS)
     assert np.isfinite(probe.spatial).all() and np.ptp(probe.spatial, axis=1).any()
     assert set(np.unique(probe.reward_delta)) == {-20.0, 0.0, 20.0}
+    np.testing.assert_array_equal(probe.reward_delta[:, 7::8], [[20.0, -20.0, 20.0, -20.0]] * PROBE_AGENTS)
 
 
 @pytest.mark.parametrize("stage", ["stage1", "stage2"])

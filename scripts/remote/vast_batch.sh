@@ -307,9 +307,11 @@ scp -P "$port" -o StrictHostKeyChecking=accept-new "$tarball" "root@$host:~/"
 remote "tar xzf ~/$(basename "$tarball") && cd ~/repo && scripts/remote/setup.sh" | tail -3
 
 for i in "${!cmds[@]}"; do
-    q=$(printf '%q' "${cmds[$i]}")
-    remote "cd ~/repo && mkdir -p runs && tmux new -d -s j$i \"export XLA_PYTHON_CLIENT_MEM_FRACTION=$mem; \
-        bash -c $q > runs/$tag-j$i.log 2>&1; echo EXIT \\\$? >> runs/$tag-j$i.log; touch runs/.$tag-done-j$i\""
+    # Each `%q` protects the text from one shell: the one in tmux, then the one that ssh starts.
+    log="runs/$tag-j$i.log"
+    session="export XLA_PYTHON_CLIENT_MEM_FRACTION=$mem; bash -c $(printf '%q' "${cmds[$i]}") > $log 2>&1; "
+    session+="echo EXIT \$? >> $log; touch runs/.$tag-done-j$i"
+    remote "cd ~/repo && mkdir -p runs && tmux new -d -s j$i $(printf '%q' "$session")"
 done
 echo "started $n commands; polling every ${poll}s, stopping at ${max_hours} h"
 

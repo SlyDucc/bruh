@@ -145,3 +145,23 @@ def test_stage4_checkpoint_order() -> None:
     assert key_verified > key_high
     keys = [key_high, key_passing, building_eval.checkpoint_key(high_food_failing4, failing4_no_place, ko4_low)]
     assert _retained_index(keys) == 1
+
+
+def test_pass_bars_include_their_edges() -> None:
+    """A score exactly on a limit passes, just below it fails, and a learning-off tie fails."""
+    stage1 = foraging_eval.judge_pass
+    assert [stage1(*x) for x in ((6.0, 5.9, 2.0), (5.9, 1.0, 2.0), (6.0, 6.0, 2.0))] == [True, False, False]
+    stage2 = stage2_eval.judge_pass
+    assert [stage2(*x) for x in ((6.0, 4.0, 2.0), (5.9, 4.0, 1.0), (5.9, 1.0, 2.0))] == [True, False, False]
+    ko = _stage3_ev(1.0, 0.0)
+    for food, chain, reactive, wait, passes in (
+        (13.0, 0.5, 10.0, 10.0, True),
+        (12.9, 0.5, 10.0, 1.0, False),
+        (12.9, 0.5, 1.0, 10.0, False),
+        (13.0, 0.49, 10.0, 10.0, False),
+    ):
+        baselines = {"reactive_food": reactive, "wait_food": wait}
+        assert stage3_eval.judge_pass(_stage3_ev(food, chain), ko, baselines) is passes
+    denied, off = _stage4_ev(10.0, 100.0, 0.0), _stage4_ev(1.0, 1.0, 0.0)
+    for food, verified, passes in ((15.0, 0.5, True), (14.9, 0.5, False), (15.0, 0.49, False)):
+        assert building_eval.judge_pass(_stage4_ev(food, 100.0, verified), denied, off) is passes
