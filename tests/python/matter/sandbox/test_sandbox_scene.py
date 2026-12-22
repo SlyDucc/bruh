@@ -87,13 +87,9 @@ def test_step_scene_ticks_matches_canonical_two_ticks(chem: Chemistry, canonical
 def test_scene_load_remaps_reordered_catalog_and_rejects_missing(chem: Chemistry) -> None:
     """Reordered stored material ids remap by name; a missing used name raises.
 
-    The saved npz is tampered directly: the rock and water names
-    swap places in meta_json and the stored rock/water ids swap
-    in material and inv_mat. The named layout is unchanged, only
-    its numbering changed, so loading against the original
-    catalog must reproduce the original scene bit for bit.
-    Renaming a used material to a name absent from the catalog
-    must raise ValueError.
+    The saved npz is tampered directly: the rock and water names swap in meta_json and their ids swap in material and
+    inv_mat. Only the numbering changed, so loading against the original catalog must reproduce the scene bit for bit.
+    A used material renamed to a name absent from the catalog must raise ValueError.
     """
     scene = _mixed_scene(chem)
     buf = io.BytesIO()

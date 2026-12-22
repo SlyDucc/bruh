@@ -47,7 +47,6 @@ def chem_c(chem: Chemistry) -> Chemistry:
 
 
 def test_signal_mutual_info_bits_bounds() -> None:
-    """Perfect code gives one bit; constant or crossed codes give zero."""
     foods = np.array([0, 0, 1, 1], dtype=np.int32)
     perfect = np.asarray([[0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [-0.9, 0.9]], dtype=np.float32)
     assert signal_mutual_info_bits(perfect, foods) == pytest.approx(1.0, abs=1e-6)
@@ -220,16 +219,10 @@ def test_listener_brain_carry_evolves_across_applies() -> None:
 def test_comm_rollout_listener_carry_counter_persists(chem_c: Chemistry) -> None:
     """Default tier: listener carry persists across trials (one compile).
 
-    A single `trials=2, steps_per_trial=2` rollout on one world (the
-    builder-minimum 14 by 8 by 14 grid) with the 1-field `_CounterListener`
-    (`carry["n"] + 1` per apply): the final count is 4 only if the
-    carry survives the trial reset (a per-trial reset would leave
-    2). One world keeps the same `n == 4` proof; trials and steps
-    are already the minimum that count applies across a reset. All
-    9 outputs are pinned by `_assert_rollout_outputs`,
-    the food sequence pins the production draw wiring, and a rerun
-    reproduces every output leaf for leaf. The `GrowingBrain`
-    trials=1/trials=2 integration check at 2 worlds stays slow below.
+    One `trials=2, steps_per_trial=2` rollout on one world (the builder-minimum 14 by 8 by 14 grid) with the 1-field
+    `_CounterListener` (`carry["n"] + 1` per apply): the final count is 4 only if the carry survives the trial reset
+    (a per-trial reset would leave 2). The food sequence pins the production draw wiring, and a rerun reproduces every
+    output leaf for leaf. The `GrowingBrain` check at 2 worlds is the slow test below.
     """
     setup = _counter_setup(chem_c, worlds=1)
     out = _run_comm(chem_c, setup, steps_per_trial=2, trials=2)
@@ -244,24 +237,14 @@ def test_comm_rollout_listener_carry_counter_persists(chem_c: Chemistry) -> None
 def test_comm_rollout_listener_carry_persists_across_trials(chem_c: Chemistry) -> None:
     """Slow tier: listener carry persists across trials in the compiled rollout.
 
-    Two rollout graphs on `GRID_MIN` (the builder minimum) through
-    the cached `comm_helpers` wrapper: `trials=1` (`out1`) and
-    `trials=2` (`out2`), each at 2 steps per trial, plus a rerun
-    that reuses the compiled graph. Pins: the one-trial
-    and two-trial carry `rng` leaves both differ from the fresh
-    init carry seeded into the states, and the two-trial leaf
-    differs from the one-trial leaf (4 applies vs 2 from the same
-    init; a per-trial reset would leave both at 2 applies), for every world. The food sequence pins the
-    production draw wiring (trial 0 keeps the passed sides,
-    trial 1 equals `food_side_draw(rng_keys[w], 1)`), all 9 outputs
-    are pinned by `_assert_rollout_outputs` (restored
-    asserts on `out2`), and a rerun reproduces every output
-    leaf for leaf. Fast siblings:
-    `test_comm_rollout_listener_carry_counter_persists` (default
-    single-compile counter listener, `n == 4`),
-    `test_listener_brain_carry_evolves_across_applies` (brain-level
-    carry evolution) and `test_comm_rollout_food_side_sequence_seeded_and_varies`
-    (draw sequence, no rollout).
+    Two rollout graphs on `GRID_MIN`: `trials=1` (`out1`) and `trials=2` (`out2`), 2 steps per trial. Both carry `rng`
+    leaves differ from the fresh init carry, and the two-trial leaf differs from the one-trial leaf for every world (4
+    applies vs 2; a per-trial reset would leave both at 2). The food sequence pins the production draw wiring (trial 0
+    keeps the passed sides, trial 1 equals `food_side_draw(rng_keys[w], 1)`), and a rerun reproduces every output leaf
+    for leaf.
+
+    Fast siblings: `test_comm_rollout_listener_carry_counter_persists`,
+    `test_listener_brain_carry_evolves_across_applies` and `test_comm_rollout_food_side_sequence_seeded_and_varies`.
     """
     setup = _comm_setup(chem_c, worlds=2)
     brain = setup["brain_listener"]
@@ -335,7 +318,6 @@ def test_scripted_scout_flip_negates_signal(chem: Chemistry) -> None:
 
 
 def test_scripted_listener_reacts_to_heard_sign() -> None:
-    """Opposite heard signs steer differently and both move forward."""
     listener = ScriptedListener()
     outs = []
     for heard in (0.5, -0.5):

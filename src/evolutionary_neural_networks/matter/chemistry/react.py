@@ -114,7 +114,6 @@ def _fire_first(
     new_1: jax.Array,
     new_2: jax.Array,
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Apply the first matching slot that passes its draw, in slot order."""
     for slot in range(int(chance.shape[-1])):
         fire = eligible[..., slot] & (draws[..., slot] < chance[..., slot]) & ~fired
         target_1 = prod_first[..., slot]
@@ -128,17 +127,8 @@ def _fire_first(
 def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with contact reactions applied inside each block.
 
-    Pairs run along axis `phase % 3`. Direction A is tried in slot
-    order, with one draw per slot per pair. Both cells must satisfy all
-    limits of a slot, and the pair must not cross a toroidal wrap
-    edge. A cell whose material changes gets age 0 and burn 0.
-    Every other field stays at its position.
-
-    The phase may be a traced scalar, as the step passes under
-    `jax.jit`. The corner helpers roll by the traced offset bits,
-    and the pair selection and merge use `where` on the traced
-    axis, so no Python control flow reads a traced value. Eager and
-    jitted results agree bit for bit.
+    The rules are in the module docstring. The phase may be a traced scalar: no Python control flow reads a traced
+    value, and eager and jitted results agree bit for bit.
     """
     axis = jnp.asarray(phase, jnp.int32) % 3
     offset = block_offset(phase)

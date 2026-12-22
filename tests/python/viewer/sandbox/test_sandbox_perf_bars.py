@@ -35,7 +35,6 @@ def _measure_steps(sim, count: int) -> list[float]:
 
 
 def _measure_gpu_step_bars(sim, kinds, rng) -> None:
-    """Spawn `kinds`, warm, then median/p95 step bars for one GPU config."""
     body = sim.control({"action": "set", "physics_ticks": 4})
     assert body.get("physics_ticks") == 4
     _spawn(sim, kinds, LARGE, rng)
@@ -50,7 +49,6 @@ def _measure_gpu_step_bars(sim, kinds, rng) -> None:
 
 
 def _run_gpu_http_latency_bars(sim, rng) -> None:
-    """GPU edit/pause/resume/reset HTTP latency bars against the warmed sim."""
     srv, base = _start_server(sim)
     started = False
     try:
@@ -124,7 +122,6 @@ def test_gpu_step_and_control_bars_with_8_agents() -> None:
 
 @pytest.mark.slow
 def test_cpu_32x16x32_step_and_edit_latency_bars() -> None:
-    """CPU 32x16x32 bars with the training pass rates of each tick count."""
     sim = _make_sim(LARGE, preset=None, num_agents=0, physics_ticks=1)
     srv = None
     started = False

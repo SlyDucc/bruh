@@ -62,7 +62,6 @@ def _fill(array, value: float):
 
 
 def _tweak(name: str, genome: dict) -> dict:
-    """Deterministic genome tweaks that switch each variant's plasticity path on."""
     out = dict(genome)
     if name == "dense_rigl":
         out["log_theta_grow"] = jnp.asarray(np.float32(np.log(0.01)))
@@ -103,7 +102,6 @@ def _flatten(prefix: str, tree: dict, out: dict) -> None:
 
 
 def _init_brain(name: str, seed: int = 3):
-    """Builds one variant brain and its seeded genome (prepared for list brains)."""
     cfg = matter_brain_config(
         spatial_cells=4,
         spatial_channels=4,
@@ -153,7 +151,6 @@ def _run_variant(name: str) -> dict:
 
 
 def compute_golden() -> dict:
-    """All captured arrays for every variant plus mutate/crossover of the dense genome."""
     out: dict = {}
     for name in VARIANTS:
         out.update(_run_variant(name))

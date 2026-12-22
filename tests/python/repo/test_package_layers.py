@@ -179,14 +179,12 @@ def _ancestors(name: str) -> set[str]:
 
 
 def test_old_module_paths_resolve_to_the_moved_module() -> None:
-    """An import through an old path is checked against the layer of the module at its new path."""
     known = {_dotted_name(p) for p in PKG_DIR.rglob("*.py")}
     for old, new in MOVED_MODULES.items():
         assert _resolve_internal(old, known) == new
 
 
 def test_top_level_packages_match_declared_table() -> None:
-    """Every top-level subpackage under `evolutionary_neural_networks/` is in the layer table."""
     actual = {p.name for p in PKG_DIR.iterdir() if p.is_dir() and (p / "__init__.py").is_file()}
     assert actual == set(PACKAGE_ALLOWED_IMPORTS)
 
@@ -216,7 +214,6 @@ def test_cross_package_dependency_direction() -> None:
 
 
 def test_intra_package_layers_for_brains_scenarios_and_viewer() -> None:
-    """Every module in `brains`, `scenarios`, and `viewer` is mapped and imports no later layer."""
     for pkg, table in PACKAGE_LAYER_TABLES.items():
         pkg_root = PKG_DIR / pkg
         modules = sorted(pkg_root.rglob("*.py"))
@@ -234,7 +231,6 @@ def test_intra_package_layers_for_brains_scenarios_and_viewer() -> None:
 
 
 def test_no_import_cycle_across_entire_package() -> None:
-    """The full package import graph (including package `__init__` edges) has no cycle."""
     modules = sorted(PKG_DIR.rglob("*.py"))
     known = {_dotted_name(p) for p in modules}
     graph: dict[str, set[str]] = {name: set() for name in known}

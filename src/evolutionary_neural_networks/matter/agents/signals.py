@@ -9,7 +9,6 @@ from ..cells import Cells
 def _add_sound(
     cells: Cells, x: jax.Array, y: jax.Array, z: jax.Array, amount: jax.Array, cond: jax.Array, *, active=None
 ) -> Cells:
-    """Add a coarse sound value at a cell when `cond` holds."""
     cx = jnp.clip(x // 2, 0, cells.sound.shape[0] - 1)
     cy = jnp.clip(y // 2, 0, cells.sound.shape[1] - 1)
     cz = jnp.clip(z // 2, 0, cells.sound.shape[2] - 1)

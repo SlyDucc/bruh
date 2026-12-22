@@ -66,7 +66,6 @@ def _cfg(grid: Config, allow_place: bool) -> WorldConfig:
 
 
 def _build_worlds(chem, grid: Config, seeds: int):
-    """Build `seeds` worlds balanced over the four orientations."""
     built = [build_building_cells(grid, chem, seed=s, side=s % 4) for s in range(seeds)]
     cells_list = [cells for cells, _spawn, _meta in built]
     spawns = np.concatenate([spawn for _cells, spawn, _meta in built], axis=0)
@@ -76,7 +75,6 @@ def _build_worlds(chem, grid: Config, seeds: int):
 
 
 def _init_states(chem, agent, cfg: WorldConfig, cells_list, spawns):
-    """Start one fresh world per seed and stack them on a worlds axis."""
     states = [
         init_world(cfg, chem, agent, jax.random.PRNGKey(4000 + s), spawn_pos=spawns[s : s + 1], cells=cells)
         for s, cells in enumerate(cells_list)
@@ -93,7 +91,6 @@ def _genomes(agent, worlds: int):
 
 
 def _run_rollout(chem, grid: Config, seeds: int, steps: int, allow_place: bool, worlds) -> dict:
-    """Run the dam rollout for every seed with placing on or off."""
     cells_list, spawns, breach, garden = worlds
     cfg = _cfg(grid, allow_place)
     agent = DamBuilder()
@@ -112,12 +109,11 @@ def _run_rollout(chem, grid: Config, seeds: int, steps: int, allow_place: bool, 
 
 
 def _food_total(metrics) -> jax.Array:
-    """Sum per-step food metrics over steps, keeping the worlds axis."""
+    """Return food per world, shape `(worlds,)`: summed over steps, averaged over agents."""
     return metrics["food_eaten"].sum(axis=0).mean(axis=1)
 
 
 def _run_carryover(chem, grid: Config, seeds: int, steps: int, worlds) -> dict:
-    """Compare a forager life in the built world against a fresh world."""
     cells_list, spawns, _breach, _garden = worlds
     cfg_place = _cfg(grid, True)
     cfg_life2 = _cfg(grid, False)

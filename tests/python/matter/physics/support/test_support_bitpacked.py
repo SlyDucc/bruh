@@ -1,20 +1,13 @@
 """Contract tests for the bit-packed support pass.
 
-The current int16 plus associative-scan implementation must be
-preserved as `_support_pass_reference` in the support module. The
-bit-packed `support_pass` (for grids with `size_y <= 32`) must match
-that reference bit for bit on every `Cells` field, must ground the
-top row only through real support (side walls and powder included),
-must handle bit 31 at `Y = 32` without overflow, must fall back to
-the reference at `Y = 34`, and must trace without any scan or while
-primitive at `Y <= 32`.
+The int16 associative-scan implementation is kept as `_support_pass_reference`. The bit-packed `support_pass` (for
+grids with `size_y <= 32`) must match it bit for bit on every `Cells` field, ground the top row only through real
+support (side walls and powder included), handle bit 31 at `Y = 32` without overflow, fall back to the reference at `Y
+= 34`, and trace without any scan or while primitive at `Y <= 32`.
 
-Execution tests run through module-scoped jits, one compile per
-grid shape: Y spans 8..34, so no single canonical shape
-fits. The slow tests keep explicit `disable_jit` parity guards.
-The jaxpr test uses `jax.make_jaxpr` only. The default tier
-keeps the 20-grid random subset and the Y=34 fallback check;
-the full sweep and edges are slow.
+Y spans 8..34, so no canonical shape fits: module-scoped jits compile once per grid shape. The default tier keeps the
+20-grid random subset and the Y=34 fallback check; the full sweep, the edges and the `disable_jit` parity guards are
+slow.
 """
 
 import jax
@@ -71,10 +64,7 @@ _START_TEMP: dict = {}
 def _base_cells(chem: Chemistry, shape: tuple[int, int, int]) -> Cells:
     """Return the cached bare grid of one shape.
 
-    `initial_cells` runs eager jnp ops per call, one kernel per op and
-    shape; the random sweep builds 20 grids (3.1 s, 79 compiles).
-    Callers copy fields into numpy first, so the cached leaves are
-    never mutated.
+    Callers copy fields into numpy first, so the cached leaves are never mutated.
     """
     key = (id(chem), shape)
     cells = _BASE_CELLS.get(key)
@@ -94,12 +84,7 @@ def _start_temp_np(chem: Chemistry) -> np.ndarray:
 
 
 def _random_cells(chem: Chemistry, shape: tuple[int, int, int], rng: np.random.Generator) -> Cells:
-    """Return a grid filled with every catalog material and random payloads.
-
-    Every field is built and cast in numpy (bf16 via `ml_dtypes`), then
-    transferred with one `jnp.asarray` each, so setup compiles no cast
-    or indexing kernels per grid.
-    """
+    """Return a grid filled with every catalog material and random payloads, built in numpy (bf16 via `ml_dtypes`)."""
     cells = _base_cells(chem, shape)
     count = len(chem.names)
     material = rng.integers(0, count, size=shape).astype(np.uint8)
@@ -172,13 +157,7 @@ _DEFAULT_SEEDS = {8: (0, 1, 2), 16: (0, 1, 2, 3, 4), 24: (0, 1, 2, 3, 4), 32: (0
 
 
 def _check_random_grids(chem: Chemistry, seeds_by_y: dict, runners=None) -> None:
-    """Check seeded random grids at each Y in `seeds_by_y` against the reference for 3 passes each.
-
-    The seeded 20-grid default and the per-height jitted runners
-    (one compile per runner per Y shape) are kept; the other
-    79-compile storm came from eager setup in `_random_cells`,
-    now numpy-built (3.1 s / 79).
-    """
+    """Check seeded random grids at each Y in `seeds_by_y` against the reference for 3 passes each."""
     reference = _reference()
     new_run = runners[0] if runners is not None else None
     ref_run = runners[1] if runners is not None else None
@@ -220,12 +199,11 @@ def test_bitpacked_matches_reference_random_grids_full_sweep_slow(chem: Chemistr
 
 @pytest.mark.slow
 def test_bitpacked_edge_cases_sky_ungrounded_y32(chem: Chemistry) -> None:
-    """Top row, side walls, powder, bit 31 at Y=32. Slow: 12.5 s / 469 compiles cold.
+    """Top row, side walls, powder, bit 31 at Y=32. Slow.
 
-    Scenarios are pinned to Y=16/32 coordinates, so grids cannot shrink without changing the
-    asserted placements. Fast siblings: the 20-grid random test, the jaxpr test, and the
-    default Y=34 fallback test in this file.
-    Explicit `disable_jit`: slow parity guard.
+    Scenarios are pinned to Y=16/32 coordinates, so grids cannot shrink without changing the asserted placements. Fast
+    siblings: the 20-grid random test, the jaxpr test, and the default Y=34 fallback test in this file. Explicit
+    `disable_jit`: slow parity guard.
     """
     with jax.disable_jit():
         _check_edge_cases(chem)
@@ -242,7 +220,6 @@ def test_bitpacked_y34_fallback_matches_reference(chem: Chemistry, support_runne
 
 
 def _check_edge_cases(chem: Chemistry) -> None:
-    """Run the top-row, side-wall, powder, and bit-31 scenarios against the reference."""
     _reference()
 
     # Top row: the reference exempts every border cell (its unsupported
@@ -298,7 +275,6 @@ def _check_edge_cases(chem: Chemistry) -> None:
 
 
 def _count_primitives(jaxpr, counts: dict) -> dict:
-    """Count every primitive in a jaxpr, recursing into nested sub-jaxprs."""
     for eqn in jaxpr.eqns:
         counts[eqn.primitive.name] = counts.get(eqn.primitive.name, 0) + 1
         stack = list(eqn.params.values())
@@ -314,7 +290,6 @@ def _count_primitives(jaxpr, counts: dict) -> dict:
 
 
 def test_bitpacked_support_has_zero_associative_scan_in_jaxpr(chem: Chemistry) -> None:
-    """The bit-packed support pass traces with zero scan and while primitives at Y <= 32."""
     for size_y in (16, 32):
         cells = initial_cells(Config(12, size_y, 12), chem)
         traced = jax.make_jaxpr(lambda c: support_pass(c, chem, jax.random.PRNGKey(0), 0))(cells)

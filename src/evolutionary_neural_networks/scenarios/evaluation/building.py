@@ -137,7 +137,6 @@ class BuildingEvaluator:
         self._roll_chem = task.rollout_chem(chem)
 
     def _batch(self, schedules, brain, groups: int, allow_place: bool):
-        """Prepare states, aligned masks, and a rollout with the same placement policy."""
         cells, spawns, metadata = zip(
             *(self._build_cells(int(seed), int(side)) for seed, side, _ in schedules), strict=True
         )
@@ -200,7 +199,6 @@ def checkpoint_key(ev: dict, no_place: dict, ko: dict) -> tuple[bool, bool, floa
 
 
 def _baselines(args, evaluator, agents, eval_schedules):
-    """Evaluate the random agent and scripted builder with and without placement."""
     name = evaluator.task.builder_name
     if args.smoke:
         return {

@@ -159,7 +159,6 @@ def _finish_cells(base: Cells, arrays: dict[str, np.ndarray]) -> Cells:
 
 
 def _paint_region(work: _EditWorkspace, index, target: int, keep_temp: bool) -> None:
-    """Set material and reset counters through numpy index arrays or a slice."""
     if index is None:
         return
     work.field("material")[index] = target

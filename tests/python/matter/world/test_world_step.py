@@ -105,7 +105,6 @@ def _assert_close_state(first, second) -> None:
 
 
 def test_init_world_defaults(chem, canonical_brain) -> None:
-    """Init places bodies on passable floor cells and zeroes the counters."""
     assert canonical_brain.n_out == 13
     state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0))
     pos = np.asarray(state.bodies.pos)
@@ -166,7 +165,6 @@ def test_single_step_disable_jit_matches_jit_slow(chem, canonical_brain) -> None
 
 @pytest.mark.slow
 def test_vmap_over_worlds_is_distinct_and_deterministic(chem, canonical_brain) -> None:
-    """A vmap over 4 worlds with distinct keys stays distinct and repeats exactly."""
     states = [init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(100 + i)) for i in range(4)]
     batched = jax.tree.map(lambda *xs: jnp.stack(xs), *states)
     genomes = _genomes(canonical_brain, 2, worlds=4)
@@ -186,7 +184,6 @@ def test_vmap_over_worlds_is_distinct_and_deterministic(chem, canonical_brain) -
 
 
 def test_dead_agent_is_isolated(chem, canonical_brain, canonical_step_world) -> None:
-    """A dead agent keeps its carry, position, energy, and health across canonical steps."""
     state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(3))
     bodies = state.bodies.replace(
         alive=jnp.asarray([True, False]), energy=jnp.asarray([100.0, 42.0]), health=jnp.asarray([100.0, 33.0])
@@ -257,7 +254,6 @@ def test_small_grid_one_step_finite_and_advances(chem, canonical_brain, canonica
 
 
 def test_small_step_conserves_air_rock_water_counts(chem, canonical_brain, canonical_step_world) -> None:
-    """One canonical step preserves each material count in an air, rock, and water grid."""
     cells = initial_cells(CFG.grid, chem)
     material = np.array(cells.material)
     names = list(chem.names)
@@ -301,11 +297,7 @@ def test_reset_bodies_persists_cells_and_tick(chem, canonical_brain) -> None:
 
 
 def test_vmapped_run_steps_matches_single_world(chem, canonical_brain, canonical_setup) -> None:
-    """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps (floats to 1e-5, rest exact).
-
-    One step: the 63 compiles were two eager `init_world` builds, eager
-    `brain.init`, and per-leaf `jnp.stack` over ~40 leaves, now in the session fixture.
-    """
+    """Vmapped run_steps with rate_start_tick=0 matches single-world run_steps (floats to 1e-5, rest exact)."""
     single_fn = jax.jit(lambda s, g: run_steps(s, g, chem, canonical_brain, CFG, 1))
     single_final, single_metrics = single_fn(canonical_setup["state0"], canonical_setup["genomes"])
     vmapped_fn = jax.jit(

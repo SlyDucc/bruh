@@ -1,9 +1,7 @@
 """Matter-mode `GrowingBrain` mechanism tests on tiny configs (ADR 0015).
 
-Covers the surviving mechanisms after the legacy 2D branches were pruned:
-structural mutation and crossover keep every matter output neuron active, and
-hormones, STDP, predictive coding, dense RigL, and discrete synapse levels
-all run (and switch off) in matter mode.
+Structural mutation and crossover keep every matter output neuron active, and hormones, STDP, predictive coding, dense
+RigL, and discrete synapse levels all run (and switch off) in matter mode.
 """
 
 from __future__ import annotations
@@ -47,7 +45,6 @@ def _obs(reward_delta: float = 0.0, *, key: int = 7, spatial_scale: float = 0.0)
 
 
 def _make(n_out: int = 13, seed: int = 3, **overrides):
-    """One tiny matter brain, genome, and zero observation from a seeded config."""
     cfg = matter_brain_config(
         spatial_cells=4,
         spatial_channels=4,
@@ -68,7 +65,6 @@ def _make(n_out: int = 13, seed: int = 3, **overrides):
 
 
 def _tiny_genome(n_out: int):
-    """Inits one `GrowingBrain` genome from a tiny matter config with `n_out` outputs."""
     cfg, _brain, genome, _obs0 = _make(n_out, GROW_MUT_DEL_NEURON=1.0, GROW_MUT_ADD_NEURON=0.0)
     return cfg, genome
 
@@ -115,7 +111,6 @@ def _run_jit(brain, genome, obs, rewards, seed: int = 0):
 
 
 def _any_differ(logits_a, logits_b) -> bool:
-    """Whether two same-length logit traces differ at any step."""
     return any(not np.allclose(a, b) for a, b in zip(logits_a, logits_b, strict=True))
 
 
@@ -195,7 +190,6 @@ def _fill_like(array, value: float):
 
 
 def _hormone_genome(genome) -> dict:
-    """A hormone genome with every emission and receptor weight switched on."""
     out = dict(genome)
     fills = {
         "hormone_emit": 0.5,
@@ -214,7 +208,6 @@ def _hormone_genome(genome) -> dict:
 
 
 def test_tonic_and_phasic_hormones_and_knockouts() -> None:
-    """Tonic plus phasic hormones move the trace; each knockout removes its effect."""
     _cfg, brain, genome, obs = _make(GROW_HORMONES=2, GROW_HORMONES_PHASIC=True, GROW_RETINA=False)
     genome = _hormone_genome(genome)
     rewards = [8.0, -8.0, 8.0, -8.0]
@@ -239,7 +232,6 @@ def test_tonic_and_phasic_hormones_and_knockouts() -> None:
 
 
 def test_stdp_changes_trace_and_stdp_off_removes_it() -> None:
-    """A live STDP coefficient changes the eligibility trace; `stdp_off` zeroes it."""
     _cfg, brain, genome, _obs0 = _make(GROW_STDP=True, GROW_RETINA=False, GROW_HORMONES=0)
     base = _obs(spatial_scale=0.5)
     obs = BrainObs(
@@ -260,7 +252,6 @@ def test_stdp_changes_trace_and_stdp_off_removes_it() -> None:
 
 
 def test_predictive_coding_learns_and_pc_off_freezes_it() -> None:
-    """Predictive coding moves `pc_P`; `pc_off` leaves it at its zero start."""
     _cfg, brain, genome, _obs0 = _make(GROW_PREDICTIVE=True, GROW_RETINA=False, GROW_HORMONES=0)
     base = _obs(spatial_scale=0.5)
     obs = BrainObs(
@@ -292,7 +283,6 @@ def _started_carry(brain, genome):
 
 
 def test_dense_rigl_sprouts_new_synapses() -> None:
-    """A low grow threshold sprouts inactive valid synapses in one dense RigL step."""
     _cfg, brain, genome, _obs0 = _make(GROW_LIFETIME_RIGL=True, GROW_RETINA=False, GROW_HORMONES=0)
     genome = {
         **genome,
@@ -307,7 +297,6 @@ def test_dense_rigl_sprouts_new_synapses() -> None:
 
 
 def test_dense_rigl_prunes_weak_synapses() -> None:
-    """A weak active synapse held one step past its threshold prunes away."""
     _cfg, brain, genome, _obs0 = _make(GROW_LIFETIME_RIGL=True, GROW_RETINA=False, GROW_HORMONES=0)
     genome = {
         **genome,
@@ -324,7 +313,6 @@ def test_dense_rigl_prunes_weak_synapses() -> None:
 
 
 def test_synapse_levels_slots_and_list_parity() -> None:
-    """Discrete levels run the same in dense and list form on non-zero inputs."""
     cfg_dense, brain_dense, genome_dense, obs = _make(
         GROW_SYNAPSE_LEVELS=3,
         GROW_SYNAPSE_SLOTS=0,

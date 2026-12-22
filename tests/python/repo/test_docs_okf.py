@@ -65,7 +65,6 @@ def _resolved_local_links(path: Path) -> set:
 
 
 def test_all_non_reserved_docs_have_valid_okf_frontmatter() -> None:
-    """Every non-reserved docs file starts with frontmatter carrying a type, title, and description."""
     problems = []
     for path in _frontmatter_checked_files():
         fields = _parse_frontmatter(path)
@@ -79,7 +78,6 @@ def test_all_non_reserved_docs_have_valid_okf_frontmatter() -> None:
 
 
 def test_root_docs_index_links_all_sections_and_log() -> None:
-    """The hub links directly to section directories and to the useful guides."""
     linked = _resolved_local_links(DOCS / "index.md")
     expected = [DOCS / section for section in SECTION_DIRS if section != "templates"]
     expected.extend((DOCS / "templates/index.md", DOCS / "adr/index.md", DOCS / "log.md"))
@@ -88,7 +86,6 @@ def test_root_docs_index_links_all_sections_and_log() -> None:
 
 
 def test_all_relative_markdown_links_resolve() -> None:
-    """Relative Markdown and directory links resolve to existing targets."""
     problems = []
     sources = [REPO / "README.md", REPO / "CONTRIBUTING.md", *sorted(DOCS.rglob("*.md"))]
     for source in sources:
@@ -165,7 +162,6 @@ def _heading_slugs(path: Path) -> set:
 
 
 def test_frontmatter_status_values_valid() -> None:
-    """Every non-reserved doc that sets `status` uses an allowed OKF lifecycle value."""
     problems = []
     for path in _frontmatter_checked_files():
         status = _parse_frontmatter(path).get("status")
@@ -175,7 +171,6 @@ def test_frontmatter_status_values_valid() -> None:
 
 
 def test_frontmatter_dates_well_formed() -> None:
-    """`generated.at` and `stale_after` use RFC 3339 or YYYY-MM-DD dates."""
     problems = []
     for path in _frontmatter_checked_files():
         block = _frontmatter_block(path)
@@ -199,7 +194,6 @@ def test_frontmatter_dates_well_formed() -> None:
 
 
 def test_markdown_anchor_targets_exist() -> None:
-    """Every `#anchor` in a Markdown link points to a real heading in the target doc."""
     sources = [REPO / "README.md", REPO / "CONTRIBUTING.md", REPO / "AGENTS.md", *sorted(DOCS.rglob("*.md"))]
     slugs = {p.resolve(): _heading_slugs(p) for p in sources if p.exists()}
     problems = []

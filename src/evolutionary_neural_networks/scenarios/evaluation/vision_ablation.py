@@ -128,7 +128,6 @@ def _build_seed_states(
     brain,
     spawn: str,
 ) -> WorldState:
-    """Stack initial world states across `seeds`."""
     states = []
     for seed in seeds:
         cells = worlds.build(world_cfg.grid, chem, int(seed))
@@ -138,7 +137,6 @@ def _build_seed_states(
 
 
 def _reduce_mode(mode: str, food, alive, pre_alive, eat_choices) -> AblationSummary:
-    """Reduce per-world agent totals into one `AblationSummary`."""
     af = np.asarray(food, dtype=np.float32).reshape(-1)
     aa = np.asarray(alive, dtype=np.float32).reshape(-1)
     ap = np.asarray(pre_alive, dtype=np.float32).reshape(-1)

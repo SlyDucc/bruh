@@ -32,7 +32,6 @@ def _count(cells, chem: Chemistry, name: str) -> int:
 
 
 def test_scene_character(scenes: dict, ref_chem: Chemistry) -> None:
-    """Each scene has the content its name promises."""
     assert set(scenes) == {"empty", "pool", "fire", "dam", "dense"}
     assert _count(scenes["empty"], ref_chem, "water") == 0
     assert _count(scenes["pool"], ref_chem, "water") > 0
@@ -47,7 +46,6 @@ def test_scene_character(scenes: dict, ref_chem: Chemistry) -> None:
 
 
 def test_scenes_deterministic_and_other_grids(ref_chem: Chemistry) -> None:
-    """A seed gives the same scene twice, a new seed changes dense, and a 24-cell grid builds."""
     for build in SCENES.values():
         a, b = build(DEFAULT_GRID, ref_chem, 5), build(DEFAULT_GRID, ref_chem, 5)
         assert all(
@@ -88,7 +86,6 @@ def _nudged(pass_fn):
 
 
 def test_wrong_candidate_is_detected(scenes: dict, ref_chem: Chemistry) -> None:
-    """A candidate that nudges one temperature fails, and the message names the scene, tick, and field."""
     heat = DEFAULT_PASSES[3]
     with pytest.raises(AssertionError, match=r"scene=pool tick=2 phase=2 field=temp differing_cells=1 .*\(4, 4, 4\)"):
         assert_pass_matches_reference(_nudged(heat), heat, scenes["pool"], ref_chem, KEY, scene="pool", start_tick=2)
@@ -112,7 +109,6 @@ def test_mixed_batch_catches_wrong_candidate(scenes: dict, ref_chem: Chemistry) 
 
 @pytest.mark.slow
 def test_mixed_batch(scenes: dict, ref_chem: Chemistry) -> None:
-    """A vmapped batch of two scenes matches itself (move, heat, whole tick), and a wrong candidate is caught."""
     batch = _batch(scenes)
     for idx in (0, 3):
         pass_fn = DEFAULT_PASSES[idx]

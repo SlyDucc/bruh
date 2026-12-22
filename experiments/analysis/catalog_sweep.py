@@ -116,7 +116,6 @@ def _chem_leaves(chem):
 
 
 def _chem_from_leaves(template, leaves):
-    """Rebuild a traced chemistry from `template` names and traced `leaves`."""
     return template.replace(**dict(zip(_CHEM_ARRAY_FIELDS, leaves, strict=True)))
 
 
@@ -125,7 +124,6 @@ def _block(values) -> None:
 
 
 def _score(activity, ratios, after_delete, complete, args: argparse.Namespace) -> dict:
-    """Score one candidate on Gates 2 to 4 and the ranking parts."""
     activity = np.asarray(activity, dtype=np.float64)
     n_windows = activity.shape[1] if activity.ndim == 2 else 0
     settle = min(args.settle_windows, max(0, n_windows - 1)) if n_windows > 1 else 0
@@ -166,8 +164,6 @@ def _score(activity, ratios, after_delete, complete, args: argparse.Namespace) -
 
 
 def _compile_sweep_fns(base_chem, n_windows: int, window_ticks: int):
-    """Build the single-compile health and recovery functions for every candidate."""
-
     def health(cells_in, chem_leaves, key):
         return measure_health(cells_in, _chem_from_leaves(base_chem, chem_leaves), key, n_windows, window_ticks)
 
@@ -180,7 +176,6 @@ def _compile_sweep_fns(base_chem, n_windows: int, window_ticks: int):
 
 
 def _run_candidate(index, params, base_chem, stacked, keys, health_fn, recovery_fn, args) -> dict:
-    """Score one candidate chemistry and print its one-line progress summary."""
     chem = apply_sweep_params(base_chem, params)
     run_started = time.perf_counter()
     report = health_fn(stacked, _chem_leaves(chem), keys)
@@ -212,7 +207,6 @@ def _run_candidate(index, params, base_chem, stacked, keys, health_fn, recovery_
 
 
 def _sweep_config(args: argparse.Namespace, runs_completed: int, started: float) -> dict:
-    """Build the run-configuration block of the sweep result."""
     return {
         "runs_requested": int(args.runs),
         "runs_completed": runs_completed,

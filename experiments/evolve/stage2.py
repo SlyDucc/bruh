@@ -94,12 +94,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _classic_setup(args: RunOptions):
-    """Build Stage 2 brain/evaluator/baselines and the starting population."""
     return stage2_eval.setup(args, compile_catalog())
 
 
 def _classic_format_row(row: dict) -> str:
-    """Render one Stage 2 history row as its per-generation print line."""
     eval_bit = (
         f" eval_post={row['eval_post_plastic']:.2f} eval_ko={row['eval_post_knockout']:.2f}"
         if "eval_post_plastic" in row

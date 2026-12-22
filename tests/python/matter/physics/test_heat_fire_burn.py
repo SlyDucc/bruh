@@ -31,7 +31,6 @@ def heat_fire_tick(chem: Chemistry):
 
 
 def test_fire_burns_down_to_burn_into(chem: Chemistry, fire_jit) -> None:
-    """A fire cell counts down and becomes its burn product at zero."""
     fire = (2, 2, 2)
     # Burn count 2 (was 20): two passes still prove the
     # countdown and the burn-out transition with identical asserts.
@@ -65,7 +64,6 @@ def test_fire_heats_neighbor_by_exact_amount(chem: Chemistry, fire_jit) -> None:
 
 
 def test_oil_ignites_with_probed_key_and_keeps_full_burn(chem: Chemistry, fire_jit) -> None:
-    """Oil next to fire ignites at the probed key and keeps its full burn count that tick."""
     fire, oil = (2, 2, 2), (3, 2, 2)
     cells = _cells(chem, placements={fire: "fire", oil: "oil"}, temps={fire: 100.0, oil: 20.0}, burns={fire: 5})
     out = fire_jit(cells, jax.random.PRNGKey(KEY_IGNITES_OIL), jnp.asarray(0, jnp.int32))
@@ -77,7 +75,6 @@ def test_oil_ignites_with_probed_key_and_keeps_full_burn(chem: Chemistry, fire_j
 
 
 def test_oil_stays_unlit_with_blocking_key(chem: Chemistry, fire_jit) -> None:
-    """Oil next to fire stays unlit when the draw is above its flammability chance."""
     fire, oil = (2, 2, 2), (3, 2, 2)
     cells = _cells(chem, placements={fire: "fire", oil: "oil"}, temps={fire: 100.0, oil: 20.0}, burns={fire: 5})
     out = fire_jit(cells, jax.random.PRNGKey(KEY_BLOCKS_OIL), jnp.asarray(0, jnp.int32))
@@ -97,7 +94,6 @@ def test_rock_never_ignites_next_to_fire(chem: Chemistry, fire_jit) -> None:
 
 
 def test_run_tick_with_heat_and_fire_passes(chem: Chemistry, heat_fire_tick) -> None:
-    """The step runner accepts the heat and fire passes in sequence."""
     fire = (2, 2, 2)
     cells = _cells(chem, placements={fire: "fire"}, temps={fire: 100.0}, burns={fire: 20})
     out = heat_fire_tick(cells, jax.random.PRNGKey(0), 0)
@@ -131,7 +127,6 @@ def test_fire_stays_hot_while_burning_and_cools_after_burnout(chem: Chemistry, h
 
 
 def test_burning_wood_heats_neighbors(chem: Chemistry, heat_fire_tick) -> None:
-    """Burning wood warms itself and an adjacent water cell over 10 ticks."""
     wood, water = (3, 3, 3), (2, 3, 3)
     cells = _cells(
         chem,
@@ -203,13 +198,10 @@ def test_fire_pass_thermal_autoignition(chem: Chemistry, fire_jit) -> None:
 def test_water_evaporation_rises_and_condenses() -> None:
     """Warm water and air above 25 degrees make vapor that rises and condenses back.
 
-    The probe chemistry raises only the geothermal boundary to 40
-    degrees so the warm layer above the pool stays at or above the
-    catalog evaporation minimum of 25 degrees. The reaction, its
-    minimum, and the vapor condensation threshold are the shipped
-    catalog values. Key seed 1 was probed offline on this 8 cubed
-    grid: vapor first appears by tick 20 sampled every 5 ticks.
-    Fast sibling: test_heat_fire.py::test_phase_changes_at_thresholds (default).
+    The probe chemistry raises only the geothermal boundary to 40 degrees so the layer above the pool stays at or
+    above the catalog evaporation minimum of 25 degrees; the reaction and thresholds are the shipped values. Key seed
+    1 was probed offline on this 8 cubed grid: vapor first appears by tick 20 sampled every 5 ticks. Fast sibling:
+    test_heat_fire.py::test_phase_changes_at_thresholds.
     """
     chem = compile_catalog(geo_temp=40.0, sky_temp=20.0)
     water_id, vapor_id = _id(chem, "water"), _id(chem, "vapor")

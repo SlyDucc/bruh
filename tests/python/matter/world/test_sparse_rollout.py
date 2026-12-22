@@ -18,7 +18,6 @@ from evolutionary_neural_networks.matter.world import step_world
 @pytest.mark.slow
 @pytest.mark.parametrize(("capacity", "branch"), [(128, "selected"), (64, "mixed"), (1, "fallback")])
 def test_sparse_world_replay(chem, canonical_brain, capacity, branch, monkeypatch):
-    """Compare observations, action events, reward metrics and every state leaf after each tick."""
     calls = []
 
     def observe(fn, label):

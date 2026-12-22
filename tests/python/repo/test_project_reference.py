@@ -14,7 +14,6 @@ PACKAGE_PREFIX = "src/evolutionary_neural_networks"
 
 
 def _load_generator():
-    """Load the generator module from its file path."""
     spec = importlib.util.spec_from_file_location("gen_project_reference", GENERATOR_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -23,7 +22,6 @@ def _load_generator():
 
 
 def test_generated_cli_reference_is_current() -> None:
-    """The committed CLI reference matches a fresh render byte for byte."""
     generator = _load_generator()
     rendered = generator.render_cli_reference()
     assert CLI_REFERENCE_PATH.read_bytes() == rendered.encode("utf-8")

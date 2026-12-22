@@ -276,14 +276,10 @@ def test_step_world_lone_rock_lands_and_nudges(chem: Chemistry, canonical_logit_
 def test_falling_rock_landing_on_body_nudges_or_crushes(chem, canonical_logit_brain, canonical_step_logit) -> None:
     """Via `step_world`: a lone landed rock nudges up; a cube crushes.
 
-    Canonical logit step on the
-    8-cube replaces the slow eager step. `step_world` runs
-    `resolve_burial` after physics: the lone rock leaves air above,
-    so the body nudges to `y=2` unharmed; the 2x2x2 cube fills that
-    cell too, so the body stays trapped and takes crush_damage.
-    Pass rates on: support rate 1 runs every tick, so solids drop one cell
-    per step. The cube spans x,z in (4, 5), clear of the x=7/z=7
-    shell: it lands on step 2 and crushes on steps 2 and 3.
+    `step_world` runs `resolve_burial` after physics: the lone rock leaves air above, so the body nudges to `y=2`
+    unharmed; the 2x2x2 cube fills that cell too, so the body stays trapped and takes crush_damage. Support rate 1
+    runs every tick, so solids drop one cell per step. The cube spans x,z in (4, 5), clear of the x=7/z=7 shell: it
+    lands on step 2 and crushes on steps 2 and 3.
     """
     from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 
@@ -291,7 +287,6 @@ def test_falling_rock_landing_on_body_nudges_or_crushes(chem, canonical_logit_br
     genomes = jnp.zeros((2, 13), jnp.float32)
 
     def run_three_steps(placements: dict):
-        """Run one body under falling rock for three canonical world steps."""
         cells = _cells(chem, placements, size=(8, 8, 8))
         state = init_world(
             cfg,

@@ -27,7 +27,6 @@ _LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _make_sim(*, num_agents: int = 0, physics_ticks: int = 4, warmup: bool = False) -> SandboxSimulation:
-    """Build a small empty-preset sandbox simulation on CPU rules (no thread started)."""
     return SandboxSimulation(
         SandboxSimConfig(
             size_x=SMALL[0],
@@ -48,12 +47,10 @@ def _soil_id(sim) -> int:
 
 
 def _spawn_random(sim) -> None:
-    """Spawn one random agent at the centre of the small grid."""
     sim.control({"action": "spawn_agent", "kind": "random", "x": 4, "y": 4, "z": 4, "facing": 0})
 
 
 def _assert_fields_bit_equal(left, right) -> None:
-    """Assert every dataclass field of `left` and `right` is bit-equal (NaN-aware)."""
     for field in dataclasses.fields(left):
         a_value, b_value = getattr(left, field.name), getattr(right, field.name)
         if a_value is None or b_value is None:
@@ -95,11 +92,9 @@ def _release_yielded_edit(sim, fired: list) -> None:
 def sim_warmed(canonical_sandbox_sim):
     """The session canonical sim with physics and brain compiles paid in setup.
 
-    Setup spawns the random agent and steps once, so the yield test's
-    control and yielded steps run on cached fns. The shared sim is reset
-    here because earlier session tests may have dirtied it; the yield
-    test resets again before measuring (measured 6.5 s cold, 41 compiles, 1.9 s warm — each extra reset rebuilds the
-    preset scene with eager jnp ops, so setup pays exactly one).
+    Setup spawns the random agent and steps once, so the yield test's control and yielded steps run on cached fns.
+    Setup resets the shared sim exactly once, because earlier tests may have dirtied it and each reset rebuilds the
+    preset scene.
     """
     sim = canonical_sandbox_sim
     sim.reset_state(42)
@@ -111,13 +106,8 @@ def sim_warmed(canonical_sandbox_sim):
 def test_bodies_match_control_when_edit_yields_before_physics(sim_warmed) -> None:
     """An edit forcing a yield at the physics boundary must not lose the step's agent actions.
 
-    Uses the smallest grid that still yields (8 cubed, centre
-    spawn) with the fewest physics ticks that can yield (2), and
-    one sim reused for the control run. The warmed
-    module fixture pays the compiles in setup; the grid, spawn, tick
-    count, and bit-equality asserts are unchanged. Measured:
-    6.5 s cold, 41 compiles, 1.9 s warm — under the 3 s default cap once
-    the fixture's redundant final reset is gone.
+    Uses the smallest grid that still yields (8 cubed, centre spawn) with the fewest physics ticks that can yield (2),
+    and one sim reused for the control run.
     """
     sim = sim_warmed
     sim.reset_state(42)
@@ -165,7 +155,6 @@ def _post_control(base: str, cmd: dict) -> tuple[int, dict]:
 
 
 def _paint(sim, x: int, y: int, z: int, material: int, **extra) -> dict:
-    """Build one paint control command, with optional epoch placement fields."""
     return {"action": "edit", **extra, "edit": {"op": "paint", "x": x, "y": y, "z": z, "material": material}}
 
 
@@ -222,7 +211,6 @@ def test_jax_platforms_gpu_gets_memory_cap() -> None:
 
 
 def _fake_smi(monkeypatch, runner) -> None:
-    """Point the device probe at a fake `nvidia-smi` runner."""
     monkeypatch.setattr(device_mod.shutil, "which", lambda _name: "nvidia-smi")
     monkeypatch.setattr(device_mod.subprocess, "run", runner)
 
@@ -238,7 +226,6 @@ def test_probe_gpu_status_times_out_to_none(monkeypatch) -> None:
 
 
 def test_probe_gpu_status_honours_cuda_visible_devices(monkeypatch) -> None:
-    """Empty `CUDA_VISIBLE_DEVICES` hides all GPUs; listed ids restrict the probe to those GPUs."""
     calls: list = []
 
     def fake_run(cmd, **kwargs):
@@ -309,7 +296,6 @@ def test_warmup_starts_on_start_not_init_and_stop_joins() -> None:
 
 
 def test_matter_control_status_contract() -> None:
-    """`MatterSimulation.control` reports paused/running/compiling like the sandbox sim."""
     sim = MatterSimulation(MatterSimConfig(size_x=8, size_y=8, size_z=8, num_agents=2, seed=42))
     paused = sim.control({"action": "pause"})
     assert paused["status"] == "paused" and paused["paused"] is True

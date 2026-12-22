@@ -123,7 +123,6 @@ def _assert_cells_bit_equal(left, right) -> None:
 
 
 def _assert_cells_unchanged(cells, snap: dict) -> None:
-    """Assert cells still equals a snapshot taken before an edit."""
     for field in CELLS_FIELDS:
         np.testing.assert_array_equal(np.array(getattr(cells, field)), snap[field])
 
@@ -166,7 +165,6 @@ def _ray_grid(chem: Chemistry, size: int = SIZE, placements: dict | None = None)
 
 
 def _assert_hit(hit, coord: tuple, normal: tuple, adjacent, kind: str) -> None:
-    """Assert an exact ray hit: cell, face normal, adjacent cell, and kind."""
     assert hit is not None
     assert (hit["x"], hit["y"], hit["z"]) == coord
     assert tuple(hit["normal"]) == normal

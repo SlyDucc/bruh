@@ -1,12 +1,9 @@
 """Stage 3 tool/terrain-use task family and verified chain rollout (ADR 0013).
 
-Solo worlds on a rotated irrigation depth task: a rock basin of
-water behind a one-cell clay berm, a dry soil terrace holding one
-dry seed. The basin side and berm offset vary per seed, so no
-blind route can be memorized. Material names live only here.
-Fitness downstream is food plus survival only; the rollout also
-verifies the causal chain dig -> flood -> plant -> sprout with traced
-terrace and berm masks, under one compile for all orientations.
+Solo worlds on a rotated irrigation depth task. The basin side and berm offset vary per seed, so no blind route can be
+memorized. Material names live only here. Fitness downstream is food plus survival only; the rollout also verifies the
+causal chain dig -> flood -> plant -> sprout with traced terrace and berm masks, under one compile for all
+orientations.
 """
 
 from __future__ import annotations

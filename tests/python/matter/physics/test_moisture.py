@@ -28,7 +28,6 @@ def _mid(chem, name: str) -> int:
 
 
 def test_porous_absorption_capillary_wicking_and_impermeable_barrier(chem) -> None:
-    """Porous soil wicks moisture from water up to capacity while rock stays impermeable at zero."""
     cfg = Config(10, 6, 6)
     cells = initial_cells(cfg, chem)
     mat = np.asarray(cells.material).copy()
@@ -50,7 +49,6 @@ def test_porous_absorption_capillary_wicking_and_impermeable_barrier(chem) -> No
 
 
 def test_sand_dries_faster_than_clay_and_wet_wood_resists_fire(chem) -> None:
-    """Sand evaporates faster than clay, and wet wood resists ignition while drying next to fire."""
     cfg = Config(8, 6, 6)
     cells = initial_cells(cfg, chem)
     mat = np.asarray(cells.material).copy()
@@ -86,7 +84,6 @@ def test_sand_dries_faster_than_clay_and_wet_wood_resists_fire(chem) -> None:
 
 
 def test_seed_requires_light_and_moist_ground_and_rot_decays_to_air(chem) -> None:
-    """Seeds sprout on sunlit damp soil, not on dry soil, shade, or open water; rot ages into air."""
     cfg = Config(10, 8, 6)
     cells = initial_cells(cfg, chem)
     mat = np.asarray(cells.material).copy()
@@ -134,7 +131,6 @@ def test_seed_requires_light_and_moist_ground_and_rot_decays_to_air(chem) -> Non
 
 
 def test_moisture_darkens_sensed_rgb_without_breaking_dry_cells(chem) -> None:
-    """Wet cells darken RGB in patch and ray senses while dry cells stay unchanged."""
     cfg = Config(10, 8, 10)
     dry = initial_cells(cfg, chem)
     mat = np.asarray(dry.material).copy()

@@ -1,42 +1,29 @@
 #!/usr/bin/env python3
 """In-loop before/after benchmark for the exact step-speed changes.
 
-Reports, at Gate-5 size by default (64 worlds x 16 agents, 32x16x32,
-k=4 physics ticks), all timed inside one jit with a `fori_loop` over at
-least 40 calls and a median over reps:
+Reports, at Gate-5 size by default (64 worlds x 16 agents, 32x16x32, k=4 physics ticks), all timed inside one jit with
+a `fori_loop` over at least 40 calls and a median over reps:
 
-- `support_pass` ms/tick, new bit-packed path vs `_support_pass_reference`
-  when that reference exists in the support module.
-- 4-tick physics ms/step, static schedule vs a runtime-cond reference
-  (the reference passes a traced schedule to `run_tick`).
-- Full Gate-5 `run_steps` ms/step over `--steps` steps in one jit, new
-  static schedule vs the runtime-cond reference `step_world` scan,
-  measured in the same process.
-- Compile seconds (`lower().compile()`) for the Gate-5 functions before
-  (reference) and after (new), with a FLAG line when growth exceeds 50%.
-  Compile growth is a reported flag, not a failure.
+- `support_pass` ms/tick, bit-packed path vs `_support_pass_reference`.
+- 4-tick physics ms/step, static schedule vs a runtime-cond reference (the reference passes a traced schedule to
+  `run_tick`).
+- Full Gate-5 `run_steps` ms/step over `--steps` steps in one jit, static schedule vs the runtime-cond reference
+  `step_world` scan, measured in the same process.
+- Compile seconds (`lower().compile()`) for the Gate-5 functions, reference and new, with a FLAG line when growth
+  exceeds 50%. Compile growth is a reported flag, not a failure.
 - Projected generation minutes for `--target-gens` generations.
 
-Projection formula and assumptions: minutes = ms/step / 1000 *
-episode_steps * target_gens / 60, where ms/step is the full batched
-Gate-5 step time for `--worlds` worlds. This assumes one generation
-evaluates `--worlds` worlds for `--episode-steps` steps (historical Gate 5
-workload: 64 worlds = 256 agents / 16 per world x 4 seeds, 400 steps)
-and counts evaluation rollout time only, excluding selection,
-mutation, compilation, and host overhead, on this device.
+Projection: minutes = ms/step / 1000 * episode_steps * target_gens / 60, where ms/step is the full batched Gate-5 step
+time for `--worlds` worlds. This assumes one generation evaluates `--worlds` worlds for `--episode-steps` steps (64
+worlds = 256 agents / 16 per world x 4 seeds, 400 steps) and counts rollout time only, excluding selection, mutation,
+compilation, and host overhead.
 
-The reference paths pass traced schedules, so they keep the runtime
-`cond` behavior both before and after the static-schedule change; the
-new paths pass Python-int schedules, which take the static path when
-the super-step size S is at most 2 (`MAX_STATIC_SUPER_STEPS`)
-and the runtime-cond path for larger S. Before the static-schedule
-change, the new paths took the old path. On a tree without the change,
-new and reference therefore measure the same implementation.
+The reference paths pass traced schedules, which keep the runtime `cond`; the new paths pass Python-int schedules,
+which take the static path when the super-step size S is at most `MAX_STATIC_SUPER_STEPS` and the runtime-cond path
+for larger S.
 
-`--help` works without JAX (imports are lazy). `--smoke` shrinks every
-size for a quick CPU check. No server is started; port 8080 is never
-touched. For GPU runs, cap XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20;
-this script does not set that itself.
+`--help` works without JAX (imports are lazy). `--smoke` shrinks every size for a quick CPU check. For GPU runs, cap
+XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20; this script does not set that itself.
 """
 
 import argparse
@@ -135,7 +122,6 @@ def _physics_body_for(jax, run_tick, chem, key, worlds, ticks, static, rates):
 
 
 def _timed_passes(args, jax, chem, key, worlds, ticks, batched_cells, support_pass, support_ref, run_tick, rates):
-    """Time support and physics, new and reference, printing each result."""
     support_new_ms, support_new_s = _inloop_ms(
         jax, _support_body_for(jax, support_pass, chem, key, worlds), batched_cells, args.loop_calls, args.reps
     )
@@ -205,7 +191,6 @@ def _projected_minutes(ms_per_step, episode_steps, target_gens):
 
 
 def _build_bench_worlds(args, jax, jnp, np):
-    """Build stacked bench worlds, genomes, brain, config, and pass callables."""
     from evolutionary_neural_networks.brains.growing import GrowingBrain
     from evolutionary_neural_networks.brains.io import matter_brain_config
     from evolutionary_neural_networks.matter.cells import Config
@@ -283,7 +268,6 @@ def _bench_report(args, jax, bench, timings, report):
 
 
 def _run_gate5_timings(args, jax, jnp, bench):
-    """Time the passes and both Gate-5 rollouts, printing the Gate-5 lines."""
     chem, brain, cfg = bench["chem"], bench["brain"], bench["cfg"]
     worlds, ticks, key = bench["worlds"], bench["ticks"], bench["key"]
     stacked, genomes = bench["stacked"], bench["genomes"]

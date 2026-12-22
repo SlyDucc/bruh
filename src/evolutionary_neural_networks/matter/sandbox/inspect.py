@@ -38,7 +38,6 @@ def _neighbor_reactions(
     charge: np.ndarray,
     burn: np.ndarray,
 ) -> list[dict]:
-    """List every nonzero-chance reaction slot over the face neighbors."""
     chance_t = np.asarray(chem.chance, dtype=np.float32)
     prod_a = np.asarray(chem.prod_a)
     prod_b = np.asarray(chem.prod_b)

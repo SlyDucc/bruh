@@ -128,7 +128,6 @@ class _Editor:
 
 
 def _soil_floor(editor: _Editor) -> None:
-    """Fill the two interior layers above the bottom shell with soil."""
     editor.box(1, 1, 1, editor.grid.size_x - 2, 2, editor.grid.size_z - 2, "soil")
 
 

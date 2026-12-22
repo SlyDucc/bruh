@@ -52,7 +52,6 @@ def _ledge_x(meta) -> int:
 
 
 def test_build_step_up_cells_layout(chem: Chemistry) -> None:
-    """All sides and heights keep apron/lip air, orchard up, bricks near."""
     fruit = chem.names.index("fruit")
     brick = chem.names.index("brick")
     air = chem.names.index("air")

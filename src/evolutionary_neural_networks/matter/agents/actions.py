@@ -101,7 +101,6 @@ def _candidate(
     jump: jax.Array,
     grounded_start: jax.Array,
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Pick the climb, jump, gravity, or horizontal destination cell."""
     hx, hz = x + dx, z + dz
     shape = cells.material.shape
     blocked_by_matter = _inside(hx, y, hz, shape) & ~is_passable(_mat_at(cells, hx, y, hz), chem)
@@ -128,7 +127,6 @@ def _apply_move(
     *,
     active=None,
 ):
-    """Turn, then move, climb, jump, or fall for each selected body."""
     pos_i = bodies.pos[i]
     x, y, z = pos_i[..., 0], pos_i[..., 1], pos_i[..., 2]
     turn_step = jnp.where(logits_i[..., 0] > 0.33, 1, jnp.where(logits_i[..., 0] < -0.33, -1, 0))

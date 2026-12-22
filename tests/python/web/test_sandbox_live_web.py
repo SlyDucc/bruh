@@ -48,7 +48,6 @@ def _css_rules(css: str) -> list[tuple[str, str]]:
 
 
 def _assert_playbar_markup(html: str) -> None:
-    """#playbar sits in #panel3d with every control; header keeps none."""
     for name in (
         "matter/playbar.js",
         "matter/playbar_controller.js",
@@ -74,7 +73,6 @@ def _assert_playbar_markup(html: str) -> None:
 
 
 def _assert_playbar_hit_targets() -> None:
-    """Playbar hit targets are at least 40px tall."""
     rules = [b for s, b in _css_rules(_read("matter/viewer.css")) if ".playbar" in s]
     assert rules, "no .playbar rule in viewer.css"
     assert any(re.search(r"min-height:\s*40px", b) for b in rules), rules
@@ -88,7 +86,6 @@ def _assert_column_limit() -> None:
 
 
 def _assert_forbidden_tokens(html: str) -> None:
-    """Zero safety-forbidden tokens in every matter JS module and the page."""
     for path in sorted((WEB / "matter").rglob("*.js")):
         text = path.read_text()
         for forbidden in FORBIDDEN_TOKENS:
@@ -97,7 +94,6 @@ def _assert_forbidden_tokens(html: str) -> None:
 
 
 def _assert_no_hex_colors() -> None:
-    """CSS tokens only: no hex colors in the CSS files or the new JS modules."""
     for name in (
         "matter/viewer.css",
         "matter/sandbox/sandbox.css",
@@ -109,7 +105,6 @@ def _assert_no_hex_colors() -> None:
 
 
 def _assert_no_catalog_material_names() -> None:
-    """Zero hardcoded catalog material names, quoted, in the frontend and viewer Python scope."""
     chem = compile_catalog()
     quoted_scopes = [
         (n, _read(n), set())

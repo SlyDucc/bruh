@@ -130,7 +130,6 @@ def _flat_soil_canvas(grid: Config, chem: Chemistry) -> Canvas:
 
 
 def _scatter_equal(canvas: Canvas, rng: np.random.Generator, materials: tuple[str, ...], total: int) -> None:
-    """Scatter `total` single-cell blocks balanced across `materials` on free dry columns."""
     per_mat, rem = divmod(total, len(materials))
     for index, name in enumerate(materials):
         count = per_mat + (1 if index < rem else 0)

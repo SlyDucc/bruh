@@ -6,19 +6,11 @@ Run from the repository root with ``PYTHONPATH=src``:
     python scripts/bench_sandbox.py --breakdown
     python scripts/bench_sandbox.py --grid 12 12 12 --agents 8 --steps 50
 
-Defaults are CPU-safe and small (8x8x8, 0 agents). ``--breakdown`` also
-starts the HTTP server on the requested port, resumes the world, and
-reports live-edit and pause/resume/reset control latencies alongside the
-direct step timings, so a missed bar can be attributed to stepping,
-editing, or control handling.
+Defaults are CPU-safe and small (8x8x8, 0 agents). ``--breakdown`` also starts the HTTP server, resumes the world, and
+reports live-edit and pause/resume/reset latencies beside the direct step timings.
 
-Port 8080 is the viewer's default port and is always rejected, so
-benchmarks and tests use port 0 (ephemeral, the default) or any
-port >= 8090 to avoid colliding with a running viewer.
-
-Contract fields (``compile_count`` and friends) are reported when the
-simulation provides them; on a pre-contract tree the same timings print
-with ``n/a`` for telemetry that does not exist yet.
+Port 8080 is the viewer's default port and is always rejected; use port 0 (ephemeral, the default) or any port >=
+8090.
 """
 
 from __future__ import annotations
@@ -132,7 +124,6 @@ def _telemetry(status: dict, key: str) -> str:
 
 
 def _run_breakdown(sim, args: argparse.Namespace, rng: random.Random) -> None:
-    """Measure HTTP edit/control latencies against a running sim on the bench port."""
     from evolutionary_neural_networks.viewer.server import ViewerServer
 
     server = ViewerServer(("127.0.0.1", int(args.port)), sim, page="matter_viewer.html")
@@ -214,7 +205,6 @@ def _build_sim(args: argparse.Namespace):
 
 
 def _prepare_sim(sim, args: argparse.Namespace, rng: random.Random) -> None:
-    """Apply physics_ticks, spawn agents, and run the warm-up steps."""
     try:
         sim.control({"action": "set", "physics_ticks": int(args.physics_ticks)})
     except ValueError:
@@ -225,7 +215,6 @@ def _prepare_sim(sim, args: argparse.Namespace, rng: random.Random) -> None:
 
 
 def _measure_steps(sim, args: argparse.Namespace) -> list[float]:
-    """Time the measured step_once calls after warm-up."""
     step_ms: list[float] = []
     for _ in range(int(args.steps)):
         tick = time.perf_counter()
@@ -235,7 +224,6 @@ def _measure_steps(sim, args: argparse.Namespace) -> list[float]:
 
 
 def _print_benchmark_summary(args: argparse.Namespace, status_before: dict, status_after: dict, step_ms) -> None:
-    """Print grid/telemetry/compile-delta/step timing lines."""
     print(f"grid={list(args.grid)} agents={args.agents} preset={args.preset} physics_ticks={args.physics_ticks}")
     print(
         f"device={_telemetry(status_after, 'device')} "

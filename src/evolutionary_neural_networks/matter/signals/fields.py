@@ -32,7 +32,6 @@ MAX_DIFFUSE_COEFF = 1.0 / 6.0
 
 
 def _diffuse(field_f: jax.Array, decay: jax.Array, coeff: jax.Array) -> jax.Array:
-    """Decay and diffuse one coarse field, clamped at zero from below."""
     padded = jnp.pad(field_f, 1, mode="edge")
     neighbor_sum = functools.reduce(operator.add, (padded[neighbor] for neighbor in FACE_NEIGHBOR_SLICES))
     diffused = decay * (field_f + coeff * (neighbor_sum - 6.0 * field_f))

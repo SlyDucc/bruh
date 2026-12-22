@@ -242,7 +242,6 @@ def _to_options(args: argparse.Namespace) -> RunOptions:
 
 
 def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -> None:
-    """Phase 1A salience checkpoint chains into Phase 1B via --init-genome and replays cleanly."""
     from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome
     from evolutionary_neural_networks.matter.chemistry import compile_catalog
     from evolutionary_neural_networks.scenarios.evaluation import foraging as foraging_eval

@@ -17,7 +17,6 @@ pytestmark = pytest.mark.xdist_group("world")
 
 
 def _spawn_random(sim) -> None:
-    """Spawn one random agent at the centre of the 8-cubed canonical grid."""
     sim.control({"action": "spawn_agent", "kind": "random", "x": 4, "y": 4, "z": 4, "facing": 0})
 
 
@@ -52,7 +51,6 @@ def _restore_defaults(sim, getter) -> None:
 
 @pytest.mark.parametrize("agents", [0, 1])
 def test_one_physics_call_per_step(canonical_sandbox_sim, agents: int) -> None:
-    """A step runs all of its physics ticks in one compiled call, with or without living agents."""
     sim = canonical_sandbox_sim
     sim.reset_state(42)
     getter = sim._state.runner._get_physics_fn
@@ -71,7 +69,6 @@ def test_one_physics_call_per_step(canonical_sandbox_sim, agents: int) -> None:
 
 
 def test_frame_of_several_steps_publishes_one_snapshot(canonical_sandbox_sim) -> None:
-    """A frame of 4 steps encodes one snapshot (the last step) but keeps one history row per step."""
     sim = canonical_sandbox_sim
     sim.reset_state(42)
     getter = sim._state.runner._get_physics_fn

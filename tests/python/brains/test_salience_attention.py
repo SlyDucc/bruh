@@ -24,7 +24,6 @@ def _zero_obs(n_spatial=54, c_cell=10, n_scalar=16, reward=0.0):
 
 
 def test_salience_config_validation_and_shapes() -> None:
-    """Salience attention requires `retina=True` and 54 spatial cells, and compacts `n_in`."""
     with pytest.raises(ValueError, match="GROW_RETINA"):
         BrainConfig(retina=False, salience_far_heads=3)
     with pytest.raises(ValueError, match="GROW_RETINA_EVOLVE"):
@@ -65,7 +64,6 @@ def test_empty_sky_rays_stay_silent_even_with_nonzero_retinal_bias() -> None:
 
 
 def test_salience_tracks_left_vs_right_target_coordinate() -> None:
-    """Moving a high-salience stimulus from the left ray to the right ray flips attended yaw sign."""
     cfg = matter_brain_config(retina_out_channels=4, salience_far_heads=1, salience_near_heads=0)
     brain = GrowingBrain(cfg)
     key = jax.random.PRNGKey(2)
@@ -102,7 +100,6 @@ def test_salience_tracks_left_vs_right_target_coordinate() -> None:
 
 
 def test_salience_plasticity_and_learning_off_and_mutator() -> None:
-    """Far salience queries update under `M(t) != 0`, freeze under `learning_off`, and mutate cleanly."""
     cfg = matter_brain_config(retina_out_channels=4, salience_far_heads=3, salience_near_heads=2)
     brain = GrowingBrain(cfg)
     key = jax.random.PRNGKey(3)
@@ -177,7 +174,6 @@ def test_salience_patch_mode_attends_without_channel7_hit_flag() -> None:
 
 
 def test_crossover_pairs_salience_genes_with_retina_parent() -> None:
-    """`crossover_growing` keeps `ret_w0` and all `sal_*` leaves paired from the same parent."""
     cfg = matter_brain_config(retina_out_channels=4, salience_far_heads=3, salience_near_heads=2)
     brain = GrowingBrain(cfg)
     carry = brain.initialize_carry(jax.random.PRNGKey(0), None)
@@ -203,7 +199,6 @@ def test_crossover_pairs_salience_genes_with_retina_parent() -> None:
 
 
 def test_near_salience_masks_empty_air_and_self_while_tracking_matter_and_hazards() -> None:
-    """Near attention ignores cool empty air, occluded zeros, and own-body slot 13, but tracks matter and fire."""
     cfg = matter_brain_config(retina_out_channels=4, salience_far_heads=0, salience_near_heads=1)
     brain = GrowingBrain(cfg)
     carry = brain.initialize_carry(jax.random.PRNGKey(21), None)

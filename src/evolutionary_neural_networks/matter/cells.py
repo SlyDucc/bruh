@@ -47,7 +47,6 @@ class Config:
     tick_s: float = 0.05
 
     def __post_init__(self) -> None:
-        """Assert that every size is even and at least 4."""
         for name, size in (("size_x", self.size_x), ("size_y", self.size_y), ("size_z", self.size_z)):
             assert size >= 4, f"{name} must be at least 4, got {size}"
             assert size % 2 == 0, f"{name} must be even, got {size}"

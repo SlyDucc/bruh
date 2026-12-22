@@ -29,7 +29,6 @@ def _scope(*paths: str) -> dict[str, str]:
     ],
 )
 def test_scope_flags(paths: list[str], docs: str, test: str, package: str) -> None:
-    """Docs, templates, and repository tests skip the CPU suite; code and unknown paths do not."""
     assert _scope(*paths) == {"docs": docs, "test": test, "package": package}
 
 
@@ -81,7 +80,6 @@ def test_pull_request_scope_ignores_unrelated_main_changes(tmp_path: Path) -> No
 
 
 def test_pull_request_scope_keeps_its_own_code_changes(tmp_path: Path) -> None:
-    """A pull request that changes source code still runs the CPU suite and the package smoke test."""
     _pull_request_checkout(tmp_path, "src/pkg/new.py")
     assert _select(tmp_path, "pull_request") == {"docs": "false", "test": "true", "package": "true"}
 

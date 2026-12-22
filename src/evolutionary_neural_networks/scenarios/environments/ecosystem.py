@@ -1,25 +1,16 @@
 """Seeded ecosystem terrain for the matter world (ADR 0012, section 11).
 
-`build_ecosystem_cells` builds one deterministic world per seed. It
-starts from `initial_cells`, then fills a low-frequency heightfield,
-carves a pond, and places a sand dune, vegetation, a wood cluster,
-and a fire pocket near the pond. The same generator feeds the viewer
-demo terrain and the Gates 1 to 4 runner, so both see one ecosystem.
+`build_ecosystem_cells` builds one deterministic world per seed. The same generator feeds the viewer demo terrain and
+the Gates 1 to 4 runner, so both see one ecosystem. It works from an 8 by 8 by 8 grid up to the default 32 by 16 by 32
+grid, and placement never writes outside the interior or above a water cell.
 
-Materials are picked by catalog name through `material_id`, the one
-lookup helper in this module. It raises a clear error on a missing
-name, as in `viewer/matter_sim.py`. The generator works from an
-8 by 8 by 8 grid up to the default 32 by 16 by 32 grid. Small grids
-get smaller features, and placement never writes outside the
-interior or above a water cell.
+Materials are picked by catalog name through `material_id`, the one lookup helper in this module, which raises a clear
+error on a missing name.
 
-The soil floor is at least three cells thick (`y = 1..3`) away from
-the pond. This keeps the viewer pond contract: thick soil under the
-bank and open air above every water cell at tick zero. Rock appears
-as surface outcrops and as pond basin lining instead of a base row,
-so the three soil rows stay intact. Fire cells carry their catalog
-`burn_ticks`, and every cell starts at its material start
-temperature, as in `initial_cells`.
+The soil floor is at least three cells thick (`y = 1..3`) away from the pond. This keeps the viewer pond contract:
+thick soil under the bank and open air above every water cell at tick zero. Rock appears as surface outcrops and as
+pond basin lining instead of a base row, so the three soil rows stay intact. Fire cells carry their catalog
+`burn_ticks`, and every cell starts at its material start temperature.
 """
 
 from __future__ import annotations
@@ -46,7 +37,6 @@ def material_id(chem: Chemistry, name: str) -> int:
 
 
 def _pick(rng: np.random.Generator, candidates: list[tuple[int, int]], count: int) -> list[tuple[int, int]]:
-    """Pick up to `count` distinct seeded candidates in seeded order."""
     if count <= 0 or not candidates:
         return []
     order = rng.permutation(len(candidates))
@@ -95,7 +85,6 @@ class _Terrain:
 
 
 def _pond_center(rng: np.random.Generator, radius: int, size: int) -> int:
-    """Draw one pond center coordinate, relaxing the edge margin on tiny grids."""
     lo, hi = radius + 2, size - 2 - radius
     if hi <= lo:
         lo, hi = max(1, radius), size - radius
@@ -183,7 +172,6 @@ def build_ecosystem_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
 
 
 def _carve_pond(t: _Terrain, rng: np.random.Generator, top_lo: int, top_hi: int) -> None:
-    """Fill slope-clamped soil, then carve a level-surface bowl pond."""
     radius_x = int(rng.integers(max(1, t.size_x // 6), max(2, t.size_x // 4) + 1))
     radius_z = int(rng.integers(max(1, t.size_z // 6), max(2, t.size_z // 4) + 1))
     radius_x = max(1, min(radius_x, max(1, (t.size_x - 5) // 2)))
@@ -232,7 +220,6 @@ def _place_clay_rock(t: _Terrain, rng: np.random.Generator) -> list[tuple[int, i
 
 
 def _place_sand_dune(t: _Terrain, rng: np.random.Generator, outcrop_spots: list[tuple[int, int]]) -> None:
-    """Place a small sand mound on a land column away from the pond."""
     dune_spots = [(x, z) for x, z in outcrop_spots if t.pond_distance(x, z) >= 2]
     for x, z in _pick(rng, dune_spots, 1):
         t.occupied.add((x, z))
@@ -247,7 +234,6 @@ def _place_sand_dune(t: _Terrain, rng: np.random.Generator, outcrop_spots: list[
 
 
 def _place_wood_cluster(t: _Terrain, rng: np.random.Generator) -> set[tuple[int, int]]:
-    """Place the wood cluster near the pond bank, on the surface."""
     wood_count = int(np.clip(round(t.interior_cols() * 0.014), 2, 12))
     wood_cells: list[tuple[int, int]] = []
     for max_dist in (2, 3, 99):
@@ -369,7 +355,6 @@ def _soil_bank_columns(t: _Terrain, max_dist: int) -> list[tuple[int, int]]:
 
 
 def _place_vegetation(t: _Terrain, rng: np.random.Generator, wood_set: set) -> None:
-    """Place plant columns near the pond, then scatter seed and fruit nearby."""
     plant_count = int(np.clip(round(t.interior_cols() * 0.018), 2, 16))
     plant_spots: list[tuple[int, int]] = []
     for max_dist in (3, 5, 99):

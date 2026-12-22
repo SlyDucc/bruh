@@ -9,7 +9,6 @@ from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_popul
 
 
 def _tiny_pop():
-    """An (8, 4) population with a bias leaf, and fitness with a known top two."""
     rng = np.random.default_rng(7)
     genomes = {"w": rng.normal(size=(8, 4)).astype(np.float32), "b": rng.normal(size=(8,)).astype(np.float32)}
     fitness = jnp.asarray([0.0, 10.0, 2.0, 9.0, 1.0, 3.0, 4.0, 5.0], dtype=jnp.float32)

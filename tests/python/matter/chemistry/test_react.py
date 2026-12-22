@@ -158,7 +158,6 @@ def test_two_way_reaction_fires_in_reverse(chem: Chemistry, canonical_pass_jits)
 
 
 def test_two_way_reaction_fires_as_listed(chem: Chemistry, canonical_pass_jits) -> None:
-    """Fire before oil gives smoke and ash, as the catalog lists."""
     cells = _cells_with(chem, _pair_cells("fire", "oil"))
     out = canonical_pass_jits["react"](cells, jax.random.PRNGKey(KEY_LISTED_OIL), jnp.asarray(0, jnp.int32))
     expected = _expected_material(chem, _pair_cells("smoke", "ash"))
@@ -228,13 +227,8 @@ def _assert_vmap_matches_canonical(
 ) -> None:
     """Assert vmapped react matches the canonical jit per phase, bit for bit.
 
-    React must work on a traced phase (the pairing axis switch),
-    covered here beside the canonical jitted loop on the canonical
-    8-cube; phases, keys, and asserts are unchanged. The eager vmap
-    storms (2.4 s/139 compiles), so the default jits the vmap; the
-    slow sibling keeps the eager vmap over 0..7. The jitted vmap
-    covers all 8 phases 0..7, z offset bit included; the extra
-    lanes are cheap.
+    React must work on a traced phase (the pairing axis switch). The default jits the vmap over phases 0..7, z offset
+    bit included, because the eager vmap compiles one kernel per op; the slow sibling keeps the eager vmap.
     """
     cells = _cells_with(
         chem,
@@ -303,17 +297,11 @@ def test_react_fori_compile_time(chem: Chemistry) -> None:
 def test_two_way_reaction_single_draw_symmetric_rate(chem: Chemistry) -> None:
     """Fire+oil in both orders fires at the compiled p, with one draw.
 
-    Over 4000 seeded keys (prefix of the former 8000), each order
-    must match the compiled slot chance within 0.025 and match the
-    other within 0.025. Bound: each key is one Bernoulli(p) draw,
-    so the standard error is sqrt(p(1-p)/n); at p = 0.095 (2.0/s,
-    tick 0.05 s) and n = 4000 it is 0.0046, so 0.025 is 5.4 standard
-    errors. A second draw would bias the rate by p(1-p) = 0.086
-    (chance 1-(1-p)^2), over 13 standard errors past tolerance, so
-    a biased draw still fails. Same keys, same single draw, and a
-    mirrored slot with the same chance and limits make both fired
-    indicators identical, so the difference assert is exact. Jitted
-    on the canonical 8-cube (40.1 s).
+    Over 4000 seeded keys, each order must match the compiled slot chance within 0.025 and match the other within
+    0.025. Bound: each key is one Bernoulli(p) draw, so the standard error is sqrt(p(1-p)/n); at p = 0.095 (2.0/s,
+    tick 0.05 s) and n = 4000 it is 0.0046, so 0.025 is 5.4 standard errors. A second draw would bias the rate by
+    p(1-p) = 0.086, over 13 standard errors past tolerance. Same keys, one draw, and a mirrored slot with the same
+    chance and limits make both fired indicators identical, so the difference assert is exact.
     """
     fire_id = _name_id(chem, "fire")
     oil_id = _name_id(chem, "oil")

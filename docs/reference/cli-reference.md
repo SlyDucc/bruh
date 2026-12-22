@@ -96,13 +96,10 @@ usage: bench_sandbox.py [-h] [--grid X Y Z] [--agents AGENTS] [--agent-kinds AGE
 Benchmark the live sandbox simulation. Run from the repository root with ``PYTHONPATH=src``:
 python scripts/bench_sandbox.py python scripts/bench_sandbox.py --breakdown python
 scripts/bench_sandbox.py --grid 12 12 12 --agents 8 --steps 50 Defaults are CPU-safe and small
-(8x8x8, 0 agents). ``--breakdown`` also starts the HTTP server on the requested port, resumes the
-world, and reports live-edit and pause/resume/reset control latencies alongside the direct step
-timings, so a missed bar can be attributed to stepping, editing, or control handling. Port 8080 is
-the viewer's default port and is always rejected, so benchmarks and tests use port 0 (ephemeral,
-the default) or any port >= 8090 to avoid colliding with a running viewer. Contract fields
-(``compile_count`` and friends) are reported when the simulation provides them; on a pre-contract
-tree the same timings print with ``n/a`` for telemetry that does not exist yet.
+(8x8x8, 0 agents). ``--breakdown`` also starts the HTTP server, resumes the world, and reports
+live-edit and pause/resume/reset latencies beside the direct step timings. Port 8080 is the
+viewer's default port and is always rejected; use port 0 (ephemeral, the default) or any port >=
+8090.
 
 options:
   -h, --help            show this help message and exit
@@ -134,26 +131,22 @@ usage: bench_step_speed.py [-h] [--worlds WORLDS] [--agents AGENTS] [--grid X Y 
 
 In-loop before/after benchmark for the exact step-speed changes. Reports, at Gate-5 size by
 default (64 worlds x 16 agents, 32x16x32, k=4 physics ticks), all timed inside one jit with a
-`fori_loop` over at least 40 calls and a median over reps: - `support_pass` ms/tick, new bit-
-packed path vs `_support_pass_reference` when that reference exists in the support module. -
-4-tick physics ms/step, static schedule vs a runtime-cond reference (the reference passes a traced
-schedule to `run_tick`). - Full Gate-5 `run_steps` ms/step over `--steps` steps in one jit, new
-static schedule vs the runtime-cond reference `step_world` scan, measured in the same process. -
-Compile seconds (`lower().compile()`) for the Gate-5 functions before (reference) and after (new),
-with a FLAG line when growth exceeds 50%. Compile growth is a reported flag, not a failure. -
-Projected generation minutes for `--target-gens` generations. Projection formula and assumptions:
-minutes = ms/step / 1000 * episode_steps * target_gens / 60, where ms/step is the full batched
-Gate-5 step time for `--worlds` worlds. This assumes one generation evaluates `--worlds` worlds
-for `--episode-steps` steps (historical Gate 5 workload: 64 worlds = 256 agents / 16 per world x 4
-seeds, 400 steps) and counts evaluation rollout time only, excluding selection, mutation,
-compilation, and host overhead, on this device. The reference paths pass traced schedules, so they
-keep the runtime `cond` behavior both before and after the static-schedule change; the new paths
-pass Python-int schedules, which take the static path when the super-step size S is at most 2
-(`MAX_STATIC_SUPER_STEPS`) and the runtime-cond path for larger S. Before the static-schedule
-change, the new paths took the old path. On a tree without the change, new and reference therefore
-measure the same implementation. `--help` works without JAX (imports are lazy). `--smoke` shrinks
-every size for a quick CPU check. No server is started; port 8080 is never touched. For GPU runs,
-cap XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20; this script does not set that itself.
+`fori_loop` over at least 40 calls and a median over reps: - `support_pass` ms/tick, bit-packed
+path vs `_support_pass_reference`. - 4-tick physics ms/step, static schedule vs a runtime-cond
+reference (the reference passes a traced schedule to `run_tick`). - Full Gate-5 `run_steps`
+ms/step over `--steps` steps in one jit, static schedule vs the runtime-cond reference
+`step_world` scan, measured in the same process. - Compile seconds (`lower().compile()`) for the
+Gate-5 functions, reference and new, with a FLAG line when growth exceeds 50%. Compile growth is a
+reported flag, not a failure. - Projected generation minutes for `--target-gens` generations.
+Projection: minutes = ms/step / 1000 * episode_steps * target_gens / 60, where ms/step is the full
+batched Gate-5 step time for `--worlds` worlds. This assumes one generation evaluates `--worlds`
+worlds for `--episode-steps` steps (64 worlds = 256 agents / 16 per world x 4 seeds, 400 steps)
+and counts rollout time only, excluding selection, mutation, compilation, and host overhead. The
+reference paths pass traced schedules, which keep the runtime `cond`; the new paths pass Python-
+int schedules, which take the static path when the super-step size S is at most
+`MAX_STATIC_SUPER_STEPS` and the runtime-cond path for larger S. `--help` works without JAX
+(imports are lazy). `--smoke` shrinks every size for a quick CPU check. For GPU runs, cap
+XLA_PYTHON_CLIENT_MEM_FRACTION at 0.20; this script does not set that itself.
 
 options:
   -h, --help            show this help message and exit

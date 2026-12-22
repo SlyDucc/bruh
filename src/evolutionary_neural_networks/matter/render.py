@@ -134,7 +134,6 @@ def encode_agents(bodies: Bodies) -> dict:
 
 
 def _b64(arr: np.ndarray) -> str:
-    """Base64-encode a contiguous array as an ASCII string."""
     return base64.b64encode(np.ascontiguousarray(arr).tobytes()).decode("ascii")
 
 

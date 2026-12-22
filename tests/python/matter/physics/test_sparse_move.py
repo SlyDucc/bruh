@@ -18,7 +18,6 @@ def _compare(expected, actual):
 
 
 def test_sparse_replay(chem):
-    """Replay all offsets with quiet and dense worlds in the same batch."""
     quiet = initial_cells(Config(8, 8, 8), chem)
     dense = _random_field_cells(chem)
     cells = jax.tree.map(lambda a, b: jnp.stack([a, b, b]), quiet, dense)
@@ -33,7 +32,6 @@ def test_sparse_replay(chem):
 
 
 def test_sparse_overflow_by_one(chem):
-    """Force zero, exactly one, then two active blocks with capacity one."""
     quiet = initial_cells(Config(8, 8, 8), chem)
     cells = jax.tree.map(lambda a: jnp.stack([a, a]), quiet)
     keys = jax.random.split(jax.random.PRNGKey(42))

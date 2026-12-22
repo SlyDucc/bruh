@@ -1,11 +1,5 @@
 """Contract tests for communication stage C1.
 
-These tests are written first and must fail until slices B, C, and D
-land. They import the future APIs below and pin their exact shapes,
-values, and behaviour. The whole pre-existing suite passing unedited
-is the broader legacy guard for `signal_channels == 0`;
-the legacy test here also checks hand-computed values from raw cells.
-
 Pinned API:
 
 - `BodyConfig(signal_channels=0, allow_signal=True, allow_hear=True,`
@@ -90,13 +84,7 @@ def chem_c(chem: Chemistry) -> Chemistry:
 
 
 def _small_world(chem, cfg_body, placements, spawns, facing, size=8):
-    """Build a `size` cube world through `init_world` with chosen bodies.
-
-    The temperature gather is numpy (one host lookup,
-    no eager kernel per shape) and `init_world` runs under the cached
-    `_comm_helpers._init_world_jit`, so repeated pair worlds in a test
-    share one setup compile instead of an eager op storm.
-    """
+    """Build a `size` cube world through the cached jitted `init_world` with chosen bodies."""
     cells = initial_cells(Config(size, size, size), chem)
     material = np.array(cells.material)
     for coord, name in (placements or {}).items():
@@ -113,11 +101,8 @@ def _small_world(chem, cfg_body, placements, spawns, facing, size=8):
 def _pair_world(chem, cfg_body, size=8):
     """Return speaker/listener cells and bodies on rock floors.
 
-    Agent 0 (speaker) stands at `(size-2, 2, size-2)` facing `-x`;
-    agent 1 (listener) stands at `(size-3, 2, size-3)` facing `+x`,
-    so the speaker is diagonally forward-right of the listener.
-    Default size 8 puts them at distance `sqrt(8)`; size 6 at
-    distance `sqrt(2)` on a 216-cell grid instead of 512.
+    Agent 0 (speaker) stands at `(size-2, 2, size-2)` facing `-x`; agent 1 (listener) stands at `(size-3, 2, size-3)`
+    facing `+x`, so the speaker is diagonally forward-right of the listener, at distance `sqrt(2)`.
     """
     speaker = (size - 2, 2, size - 2)
     listener = (size - 3, 2, size - 3)
@@ -127,12 +112,10 @@ def _pair_world(chem, cfg_body, size=8):
 
 
 def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry) -> None:
-    """Legacy mode keeps 16/13, hand-computed scalars, sound, and costs.
+    """`signal_channels == 0` keeps 16/13, hand-computed scalars, sound, and costs.
 
-    Expected scalars, the fruit-ahead RGB, sound cells, and step
-    costs are computed here from raw cells and config constants, not
-    by calling the new code paths twice. Existing tests passing
-    unedited remain the broader bit-identical guard.
+    Expected scalars, the fruit-ahead RGB, sound cells, and step costs are computed here from raw cells and config
+    constants, not by calling the code under test twice.
     """
     cfg = BodyConfig()
     assert cfg.signal_channels == 0
@@ -179,11 +162,8 @@ def test_legacy_signal_channels_zero_is_unchanged(chem: Chemistry) -> None:
 def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry) -> None:
     """A two-channel vocal is heard attenuated, directional, never by self.
 
-    Footsteps write `cells.sound` but must not leak into the ear
-    scalars, which read only other bodies' stored `signal`.
-    The 8-cube version took 1.2 s / 50 compiles; this serving
-    uses the 6-cube pair world (216 vs 512 cells, speaker-listener
-    distance `sqrt(2)`), keeping every assert below.
+    Footsteps write `cells.sound` but must not leak into the ear scalars, which read only other bodies' stored
+    `signal`. The 6-cube pair world puts speaker and listener `sqrt(2)` apart.
     """
     cfg = BodyConfig(signal_channels=2)
     cells, bodies = _pair_world(chem, cfg, size=6)
@@ -215,13 +195,9 @@ def test_vocal_channel_attenuation_direction_and_self_exclusion(chem: Chemistry)
 def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry) -> None:
     """Mute stores and charges nothing; deaf stores but hears nothing.
 
-    Also pins the 0.2 deadband per channel: fully sub-threshold
-    vocals store zero and pay only the life cost, and a mixed vocal
-    stores and charges only its above-threshold channel. Runs
-    through the cached jitted passes on the 6-cube pair world (the
-    8-cube version took 3.9 s / 7 compiles at 512 cells;
-    the 216-cell cube keeps the same relative speaker/listener
-    geometry and every assert below, as in the vocal test).
+    Also pins the 0.2 deadband per channel: fully sub-threshold vocals store zero and pay only the life cost, and a
+    mixed vocal stores and charges only its above-threshold channel. The 6-cube pair world keeps the speaker/listener
+    geometry of the vocal test.
     """
     loud = _logits([{6: 0.9, 13: -0.5}, {}], width=14)
     mute_cfg = BodyConfig(signal_channels=2, allow_signal=False)
@@ -256,18 +232,9 @@ def test_mute_and_deaf_zero_all_signal_transfer(chem: Chemistry) -> None:
 def test_upgrade_genome_io_structure_and_errors(chem: Chemistry) -> None:
     """Fast sibling of the slow output-preservation test: structure, errors, one apply.
 
-    The slow sibling took 1.5 s / 69 compiles, most of them eager
-    brain applies. This serving pins the upgraded
-    `node_mask` shape and values plus the shrink and `h_max`
-    errors, and one apply comparison on the cached `_fresh_genome`
-    build (hidden max shrunk 8 to 4 for both servings; seeds
-    unchanged): with the four new scalar inputs zeroed the first
-    13 logits match the old genome, and driving the new inputs
-    leaves every output unchanged. That serving took 2.7 s / 140
-    compiles from the three unjitted `GrowingBrain.apply` calls
-    below; one jitted
-    comparison (old apply, new apply, driven apply in a single
-    graph) replaces them with one compile, same seeds and asserts.
+    Pins the upgraded `node_mask` shape and values and the shrink and `h_max` errors. One jitted comparison (old
+    apply, new apply, driven apply in one graph): with the four new scalar inputs zeroed the first 13 logits match the
+    old genome, and driving the new inputs leaves every output unchanged.
     """
     del chem
     old_cfg = matter_brain_config(scalar_inputs=16, n_outputs=13, GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=6)

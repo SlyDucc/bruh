@@ -64,7 +64,6 @@ def _below_moisture(moisture: jax.Array | None, material: jax.Array, chem: Chemi
 def _encode_slot_dirs(
     eligible: jax.Array, direction: jax.Array, dirs: frozenset[int], choice_key: jax.Array
 ) -> jax.Array:
-    """Encode eligible source cells into per-batch int8 codes."""
     code = jnp.full(eligible.shape, -1, dtype=jnp.int8)
     if UP in dirs:
         code = jnp.where(eligible & (direction == UP), jnp.int8(0), code)

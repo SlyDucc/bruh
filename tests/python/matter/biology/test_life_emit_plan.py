@@ -128,7 +128,6 @@ def test_emit_plan_is_full_for_traced_tables(chem: Chemistry) -> None:
 
 
 def test_planned_emits_match_full_loop_bit_for_bit(chem: Chemistry, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The planned path, the forced full loop, and the traced-table fallback agree over several keys."""
     traced = jax.jit(lambda cells, tables, key: life_pass(cells, chem.replace(**tables), key, 0))
     changed = 0
     for name, variant in _variants(chem).items():

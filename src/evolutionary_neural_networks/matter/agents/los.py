@@ -52,7 +52,6 @@ def _trace_ray_voxels(delta):
 
 
 def _classify_crossings(idx, events, crossings, voxels, edge_gates, vtx_gates):
-    """Write the edge and vertex gate rows for one cell from its crossings."""
     edge_idx = 0
     vtx_idx = 0
     for i, t in enumerate(events):

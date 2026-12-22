@@ -1,40 +1,19 @@
-"""Contract tests for slice 2 sandbox presets.
+"""Contract tests for the sandbox presets.
 
 The tests pin only these signatures:
 
 - `build_preset_scene(name, grid, chem, seed=42, max_agents=8)`
 - the `PRESET_NAMES` and `AGENT_KINDS` registry tuples
-- `make_sandbox_agent(kind, loaded_genome=None, loaded_brain_cfg=None)`
-  returning a `(brain, params)` pair whose brain obeys the
-  `GrowingBrain` duck interface (`initialize_carry` / `apply` /
-  `default_params`) that `matter.world.step_world` consumes, the
-  same interface the scripted agents in `matter/scripted/agents.py` and `matter/scripted/build.py` implement.
+- `make_sandbox_agent(kind, loaded_genome=None, loaded_brain_cfg=None)` returning a `(brain, params)` pair whose brain
+  obeys the duck interface (`initialize_carry` / `apply` / `default_params`) that `matter.world.step_world` consumes.
 
-The physics assertions stay tolerant in form (any catalog path that
-shows the named phenomenon counts) but real in substance: each
-starter cycle must contain its ingredients up front and must move
-material counts in the expected direction after 16 seeded physics ticks on a small grid.
+The physics assertions accept any catalog path that shows the named phenomenon: each starter cycle must contain its
+ingredients up front and must move material counts in the expected direction after 16 seeded physics ticks.
 
-Fast siblings: each starter cycle
-also has a fast sibling that steps one small grid with only the
-passes its phenomenon needs. The siblings step through the
-session `canonical_pass_jits` with
-the same per-pass key fold, phase, and rate gate `run_ticks`
-applies to a single-pass subset, so trajectories match the old
-eager subset stepper bit for bit. The fast siblings use the
-same seed (42) and the same assertions as the slow versions, but
-a smaller grid (8 cubed instead of 12) and a subset of passes,
-so their RNG stream and trajectory differ from the slow
-siblings. The original all-passes versions stay as slow tests.
-The plant guard shrinks to a few `support_pass` ticks on a
-three-cell column plus a fall-capable fruit-over-air control, and
-the registry fast sibling builds each kind and initialises it once on tiny inputs.
-
-The water sibling steps only the first heat
-tick, and the support siblings run one jitted `support_pass`
-instead of 94 and 80 eager backend compiles. The powder
-sibling steps one full 8-phase move cycle and the two
-builder applies run under one jit each instead of 99 eager compiles.
+Each starter cycle has a fast sibling with only the passes its phenomenon needs (8-cubed, except support collapse,
+which needs its 12-cubed length), stepped through
+`canonical_pass_jits` with the key fold, phase, and rate gate of `run_ticks`. The siblings use seed 42 and the same
+assertions, but their RNG stream and trajectory differ from the slow all-passes versions on the 12-cubed grid.
 """
 
 import dataclasses
@@ -180,10 +159,8 @@ def test_all_presets_build_cleanly_and_pass_scene_roundtrip(chem: Chemistry, tmp
 def _stepped_fast_cycle(name: str, chem: Chemistry, canonical_pass_jits, ticks: int = PHYSICS_TICKS):
     """Build starter cycle `name` on its fast grid and step `ticks` with its passes.
 
-    Steps the single needed pass through `canonical_pass_jits`, applying
-    the same rate gate, phase `(tick // rate) % 8`, and key fold
-    `tick * 16 + 0` that `run_ticks` applies to a one-pass subset, so
-    the trajectory matches the old eager subset stepper bit for bit.
+    Steps the single needed pass through `canonical_pass_jits` with the rate gate, phase `(tick // rate) % 8`, and key
+    fold `tick * 16 + 0` that `run_ticks` applies to a one-pass subset.
     """
     scene = build_preset_scene(name, FAST_GRID_BY_PRESET[name], chem, seed=SEED, max_agents=MAX_AGENTS)
     index = FAST_PASSES[name][0]
@@ -202,15 +179,10 @@ def _stepped_fast_cycle(name: str, chem: Chemistry, canonical_pass_jits, ticks: 
 def test_water_cycle_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
     """Fast sibling: one seeded heat tick turns the 130-degree pool to steam on an 8-cubed grid.
 
-    In 16 ticks the net phase counts return to
-    unchanged. Heat (rate 2) runs at tick 0, diffuses once, then
-    thresholds apply: the worst-cooled pool cell (bottom corner
-    over soil) lands near 126 degrees, above water's 100-degree
-    `temp_high`, so the pool becomes steam. Over eight heat runs
-    the steam cools below its 100-degree `temp_low` and returns to
-    water, while the vapor bank just above the pool is heated past
-    its 23-degree condensation point; the slow react evaporation
-    pass is also absent here. One tick keeps the evidence full.
+    One tick only, because over 16 ticks the net phase counts return to unchanged: the steam cools below its
+    100-degree `temp_low` while the vapor bank is heated past its 23-degree condensation point. After the first heat
+    run the worst-cooled pool cell (bottom corner over soil) is near 126 degrees, above water's 100-degree
+    `temp_high`.
     """
     scene, stepped = _stepped_fast_cycle("water_cycle", chem, canonical_pass_jits, ticks=1)
     check_water_cycle(chem, scene, stepped)
@@ -231,12 +203,8 @@ def test_plant_cycle_scene_exhibits_expected_physics(chem: Chemistry, canonical_
 def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
     """Fast sibling: the cantilever breaks on the first support tick on a 12-cubed grid.
 
-    `support_pass` is exact in one pass (three internal
-    relaxations, spans at most 3; key and phase ignored), and the
-    builder puts the beam past wood's span of 3 by design. The
-    grid stays 12 deep: at 8 cubed the clipped beam end touches
-    the shell wall, a distance-zero ground, and nothing breaks.
-    One jitted tick replaces the old 94 eager backend compiles.
+    `support_pass` is exact in one pass, and the builder puts the beam past wood's span of 3 by design. The grid must
+    stay 12 deep: at 8 cubed the clipped beam end touches the shell wall, a distance-zero ground, and nothing breaks.
     """
     scene = build_preset_scene(
         "support_collapse", _grid_for("support_collapse"), chem, seed=SEED, max_agents=MAX_AGENTS
@@ -251,10 +219,8 @@ def test_support_collapse_scene_exhibits_expected_physics(chem: Chemistry, canon
 def test_powder_flow_scene_exhibits_expected_physics(chem: Chemistry, canonical_pass_jits) -> None:
     """Fast sibling: powder falls within one full 8-phase move cycle on an 8-cubed grid.
 
-    Measured: 1.2 s with 0 compiles, pure execution of 16 move
-    ticks. Move rate is 1 and phase cycles 0..7, so 8 ticks pair
-    every pile cell belowward once; the pile bottom (y=4) sits over
-    air (y=3) above the soil top (y=2), so the centroid drops.
+    Move rate is 1 and phase cycles 0..7, so 8 ticks pair every pile cell belowward once; the pile bottom (y=4) sits
+    over air (y=3) above the soil top (y=2), so the centroid drops.
     """
     scene, stepped = _stepped_fast_cycle("powder_flow", chem, canonical_pass_jits, ticks=8)
     check_powder_flow(chem, scene, stepped)
@@ -287,7 +253,6 @@ def _obs() -> BrainObs:
 
 
 def _step_world_all_kinds(chem: Chemistry, physics_ticks: int) -> None:
-    """Step every scripted kind once through `step_world` on the smallest grid."""
     grid = Config(4, 4, 4)
     cfg = WorldConfig(grid=grid, max_agents=1, physics_ticks=physics_ticks)
     cells = initial_cells(grid, chem)
@@ -302,15 +267,10 @@ def _step_world_all_kinds(chem: Chemistry, physics_ticks: int) -> None:
 
 
 def test_agent_registry_builds_all_kinds(chem: Chemistry) -> None:
-    """Shrunk registry check: build and initialise each kind; apply only the builder kinds.
+    """Build and initialise each kind; apply only the builder kinds.
 
-    Applying every kind in this test cost 2.9 s and 123 backend
-    compiles (after-profile row). The six scripted kinds are
-    applied in `test_scripted.py::test_duck_interface_jitted_deterministic`,
-    so here every kind keeps its factory, duck-attribute, and
-    carry-init checks, and only `dam_builder` and `step_builder`
-    are applied, each under one jit (measured 1.6 s, 99 eager
-    compiles from those two applies). Slow siblings step every kind.
+    The six scripted kinds are applied in `test_scripted.py::test_duck_interface_jitted_deterministic`, so only
+    `dam_builder` and `step_builder` are applied here, each under one jit. Slow siblings step every kind.
     """
     for kind in REQUIRED_AGENT_KINDS:
         assert kind in AGENT_KINDS, f"required agent kind missing from AGENT_KINDS: {kind}"
@@ -354,15 +314,10 @@ def test_agent_registry_step_world_with_physics_all_kinds(chem: Chemistry) -> No
 
 
 def test_plant_on_soil_and_fruit_on_plant_do_not_fall(chem: Chemistry, canonical_pass_jits) -> None:
-    """Shrunk guard with a fall-capable control, under one jitted `support_pass`.
+    """Rooted plant and fruit stay put, with a fall-capable control.
 
-    The soil/plant/fruit column is rooted, so it must not move.
-    A lone fruit over air in a diagonal column is unsupported
-    (span 0) with lighter gas below, so the same ticks must drop
-    it; without that control the guard could never fail, because
-    plants and fruit only fall when fluid lies below them.
-    The layout, ticks, and assertions are unchanged; one jitted
-    `support_pass` replaces the old 80 eager backend compiles.
+    A lone fruit over air in a diagonal column is unsupported with lighter gas below, so the same ticks must drop it.
+    Without that control the guard could never fail, because plants and fruit only fall when fluid lies below them.
     """
     cells = initial_cells(Config(4, 6, 4), chem)
     material = np.array(cells.material)

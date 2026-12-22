@@ -158,7 +158,6 @@ def test_ray_pick_cut_face_target(chem: Chemistry) -> None:
 
 
 def test_ray_pick_goes_through_hidden_cells_to_the_cut_face(chem: Chemistry) -> None:
-    """A ray that comes from the hidden side hits the visible rock, not a hidden cell."""
     material, empty_mask = _ray_grid(chem, placements={(3, 3, 3): "rock", (6, 3, 3): "rock"})
     ray = ((SIZE + 2.0, 3.5, 3.5), (-1.0, 0.0, 0.0), material, empty_mask)
     _assert_hit(ray_pick_voxel(*ray, cut=(4, SIZE - 1, SIZE - 1)), (3, 3, 3), (1, 0, 0), (4, 3, 3), "voxel")
@@ -225,7 +224,6 @@ def test_inspect_cell_fields(chem: Chemistry) -> None:
 
 
 def test_inspect_cell_neighbor_reactions_and_bounds(chem: Chemistry) -> None:
-    """Hot neighbor reactions are eligible now; cold ones are not; shell corners stay inspectable."""
     cells, clay, fire, brick, slot = _hot_clay_cells(chem)
     info = inspect_cell(cells, chem, 3, 3, 3)
     hot = [r for r in info["reactions"] if (r["nx"], r["ny"], r["nz"]) == (4, 3, 3)]
@@ -295,7 +293,6 @@ def test_agent_vision_mask_occlusion_and_scalar(chem: Chemistry) -> None:
 
 
 def test_agent_vision_mask_dead_agent(chem: Chemistry) -> None:
-    """A dead agent slot reports alive False and an all-zero scalar."""
     size = 10  # fewer cells; every asserted coordinate below is unchanged
     wall = {(8, y, z): "rock" for y in range(4, 9) for z in range(4, 9)}
     cells = _modified(chem, size=size, materials=wall)
@@ -316,7 +313,6 @@ def test_agent_vision_mask_dead_agent(chem: Chemistry) -> None:
 
 
 def test_decode_action_logits_order_and_ties(chem: Chemistry) -> None:
-    """Pass and interact names follow actions order; decode maps the 13 logits in that order."""
     assert sandbox.PASS_NAMES == ("move", "support", "react", "heat", "fire", "charge", "life", "fields", "moisture")
     assert [name + "_pass" for name in sandbox.PASS_NAMES] == [p.__name__ for p in DEFAULT_PASSES]
     assert sandbox.INTERACT_NAMES == ("none", "eat", "pick_up", "place", "dig", "push")
@@ -337,7 +333,6 @@ def test_decode_action_logits_order_and_ties(chem: Chemistry) -> None:
 
 
 def test_sandbox_names_no_material(chem: Chemistry) -> None:
-    """Every matter/sandbox package module contains zero quoted catalog material names."""
     for module_path in sorted(Path(sandbox.__file__).parent.glob("*.py")):
         text = module_path.read_text()
         for name in chem.names:

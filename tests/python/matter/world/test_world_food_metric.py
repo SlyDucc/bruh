@@ -65,7 +65,6 @@ def _run_one(step_fn, chem, brain, placements, logits_pair, energy, health, aliv
 
 @pytest.mark.parametrize(("energy", "gain"), [(150.0, 0.0), (140.0, 10.0), (50.0, 59.65)])
 def test_fruit_energy_gain(chem, canonical_logit_brain, canonical_step_logit, energy, gain) -> None:
-    """Gross food stays at 60 while the gain accounts for life, eating and the cap."""
     zero = np.zeros(13, dtype=np.float32)
     _state, _genomes, new_state, metrics = _run_one(
         canonical_step_logit,

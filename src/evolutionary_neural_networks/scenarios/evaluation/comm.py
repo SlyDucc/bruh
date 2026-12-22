@@ -163,7 +163,6 @@ def setup(args: RunOptions, chem):
 
 
 def _eval_single(ctx, genome, schedules, with_random: bool = False, flip: bool = False) -> dict:
-    """Evaluate one listener genome under active/muted/deaf/knockout arms."""
     args = ctx.args
     w = len(schedules)
     scout = ScriptedScout(flip=True) if flip else ctx.scout_brain

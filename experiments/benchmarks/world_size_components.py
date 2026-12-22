@@ -55,7 +55,6 @@ def _median_ms(fn, args, reps: int) -> float:
 
 
 def _setup(args):
-    """Build the chemistry, brain, config, stacked ecosystem worlds, and genomes."""
     chem = compile_catalog()
     brain = GrowingBrain(matter_brain_config())
     config = WorldConfig(

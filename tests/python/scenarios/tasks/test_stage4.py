@@ -27,7 +27,6 @@ def chem() -> Chemistry:
 
 
 def _one_world(chem, cfg, brain, seed=0, side=0):
-    """Build one dam world and its starting state for `brain`."""
     cells, spawn, meta = build_building_cells(cfg.grid, chem, seed=seed, side=side)
     state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
     states = jax.tree.map(lambda x: x[None, ...], state)

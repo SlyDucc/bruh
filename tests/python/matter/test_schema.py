@@ -15,7 +15,6 @@ from evolutionary_neural_networks.matter.schema.base import UNSUPPORTED_BREAK, U
 
 
 def write_catalog(tmp_path: Path, files: dict[str, str]) -> Path:
-    """Write TOML text files into a temp catalog directory."""
     catalog_dir = Path(tempfile.mkdtemp(dir=tmp_path))
     for name, text in files.items():
         (catalog_dir / name).write_text(text)
@@ -25,17 +24,14 @@ def write_catalog(tmp_path: Path, files: dict[str, str]) -> Path:
 def material(
     name: str, extra: str = "", state: str = "solid", density: str = "1000.0", color: str = "[1, 2, 3]"
 ) -> str:
-    """Build one minimal material TOML record with valid required fields."""
     return f'[[material]]\nname = "{name}"\ncolor = {color}\nstate = "{state}"\ndensity = {density}\n{extra}'
 
 
 def air(extra: str = "") -> str:
-    """Build a minimal valid air record."""
     return material("air", extra, state="gas", density="1.0")
 
 
 def compile_error(tmp_path: Path, files: dict[str, str], *parts: str) -> None:
-    """Assert compilation fails with every part in the error message."""
     with pytest.raises(CatalogError) as excinfo:
         compile_catalog(write_catalog(tmp_path, files))
     message = str(excinfo.value)
@@ -44,14 +40,12 @@ def compile_error(tmp_path: Path, files: dict[str, str], *parts: str) -> None:
 
 
 def test_unknown_into_field(tmp_path: Path) -> None:
-    """Each into field rejects an unknown material name."""
     for field_name in ("break_into", "high_into", "low_into", "burn_into", "charged_into", "age_into"):
         files = {"a.toml": air() + material("water", f'{field_name} = "ghost"\n')}
         compile_error(tmp_path, files, "a.toml", "water", field_name, "ghost")
 
 
 def test_unknown_emit_product_and_need(tmp_path: Path) -> None:
-    """Emit rules reject an unknown product and an unknown need."""
     emit = '[[material.emit]]\nproduct = "ghost"\ndirection = "any"\nrate_per_s = 1.0\n'
     compile_error(tmp_path, {"a.toml": air(emit)}, "a.toml", "air", "emit.product", "ghost")
     need_emit = '[[material.emit]]\nproduct = "air"\ndirection = "up"\nrate_per_s = 1.0\nneed = "ghost"\n'
@@ -59,7 +53,6 @@ def test_unknown_emit_product_and_need(tmp_path: Path) -> None:
 
 
 def test_unknown_reaction_names(tmp_path: Path) -> None:
-    """Each reaction name field rejects an unknown material name."""
     base = {"a": '"air"', "b": '"water"', "prod_a": '"steam"', "prod_b": '"steam"'}
     for field_name in ("a", "b", "prod_a", "prod_b"):
         values = dict(base)
@@ -73,7 +66,6 @@ def test_unknown_reaction_names(tmp_path: Path) -> None:
 
 
 def test_missing_required_field(tmp_path: Path) -> None:
-    """Each required field fails when it is absent."""
     lines = {
         "name": 'name = "air"\n',
         "color": "color = [1, 2, 3]\n",
@@ -86,7 +78,6 @@ def test_missing_required_field(tmp_path: Path) -> None:
 
 
 def test_bad_state_and_bad_color(tmp_path: Path) -> None:
-    """A bad state string and a bad color each fail validation."""
     compile_error(tmp_path, {"a.toml": material("air", state="plasma", density="1.0")}, "a.toml", "air", "state")
     for color in ("[256, 0, 0]", "[1, 2]"):
         compile_error(
@@ -95,37 +86,31 @@ def test_bad_state_and_bad_color(tmp_path: Path) -> None:
 
 
 def test_duplicate_material_name(tmp_path: Path) -> None:
-    """A duplicate material name fails validation."""
     compile_error(tmp_path, {"a.toml": air() + material("air")}, "a.toml", "air", "name", "duplicate")
 
 
 def test_too_many_materials(tmp_path: Path) -> None:
-    """More than 256 materials fails validation."""
     records = air() + "".join(material(f"m{i}") for i in range(256))
     compile_error(tmp_path, {"a.toml": records}, "a.toml", "m255", "name", "256")
 
 
 def test_too_many_emit_rules(tmp_path: Path) -> None:
-    """More than 3 emit rules for one material fails validation."""
     emit = '[[material.emit]]\nproduct = "air"\ndirection = "any"\nrate_per_s = 1.0\n'
     compile_error(tmp_path, {"a.toml": air(emit * 4)}, "a.toml", "air", "emit", "E_MAX")
 
 
 def test_too_many_reactions_per_pair(tmp_path: Path) -> None:
-    """More than 2 reactions for one ordered pair fails validation."""
     reaction = '[[reaction]]\na = "air"\nb = "water"\nprod_a = "air"\nprod_b = "water"\nrate_per_s = 1.0\n'
     text = air() + material("water") + reaction * 3
     compile_error(tmp_path, {"a.toml": text}, "a.toml", "air", "reactions", "K_REACT")
 
 
 def test_air_must_be_first(tmp_path: Path) -> None:
-    """Air not first, and air missing, both fail validation."""
     compile_error(tmp_path, {"a.toml": material("rock") + air()}, "a.toml", "rock", "name", "air")
     compile_error(tmp_path, {"a.toml": material("rock")}, "a.toml", "rock", "name", "air")
 
 
 def test_good_catalog_compiles(tmp_path: Path) -> None:
-    """A small good catalog compiles with ids, shapes, and sentinels."""
     water_extra = 'viscosity = 0.001\ntemp_high = 100.0\nhigh_into = "steam"\ntemp_low = 0.0\nlow_into = "ice"\n'
     ice_extra = 'temp_high = 0.0\nhigh_into = "water"\n'
     reaction = (
@@ -159,7 +144,6 @@ def test_good_catalog_compiles(tmp_path: Path) -> None:
 
 
 def test_rate_to_chance_known_values() -> None:
-    """Rate conversion matches 1 - exp(-rate * tick) with clipping."""
     assert rate_to_chance(0.0, 0.05) == 0.0
     assert rate_to_chance(20.0, 0.05) == pytest.approx(1.0 - math.exp(-1.0))
     assert rate_to_chance(-5.0, 0.05) == 0.0
@@ -167,14 +151,12 @@ def test_rate_to_chance_known_values() -> None:
 
 
 def test_speed_to_cells_per_tick() -> None:
-    """Speed conversion matches speed * tick / cell size."""
     assert speed_to_cells_per_tick(0.25, 0.25, 0.05) == pytest.approx(0.05)
     assert speed_to_cells_per_tick(1.0, 0.25, 0.05) == pytest.approx(0.2)
     assert speed_to_cells_per_tick(0.0, 0.25, 0.05) == 0.0
 
 
 def test_spread_chance_monotonic_in_viscosity(tmp_path: Path) -> None:
-    """Spread chance falls as viscosity rises, and flammability converts."""
     thin = material("thin", "viscosity = 0.001\nflammability = 20.0\n", state="liquid")
     thick = material("thick", "viscosity = 1.0\n", state="liquid")
     chem = compile_catalog(write_catalog(tmp_path, {"a.toml": air() + thin + thick}))
@@ -184,7 +166,6 @@ def test_spread_chance_monotonic_in_viscosity(tmp_path: Path) -> None:
 
 
 def test_transparency_range(tmp_path: Path) -> None:
-    """Transparency above 1 or below 0 fails, naming file, material, and field."""
     compile_error(tmp_path, {"a.toml": air("transparency = 1.5\n")}, "a.toml", "air", "transparency")
     compile_error(tmp_path, {"a.toml": air("transparency = -0.1\n")}, "a.toml", "air", "transparency")
 
@@ -202,7 +183,6 @@ def test_heat_capacity_and_transparency_defaults(tmp_path: Path) -> None:
 
 
 def test_empty_tag_compiles_to_mask(tmp_path: Path) -> None:
-    """A material tagged empty sets its mask entry; untagged materials stay false."""
     text = air('tags = ["empty"]\n') + material("rock")
     chem = compile_catalog(write_catalog(tmp_path, {"a.toml": text}))
     assert bool(chem.empty[0])
@@ -210,7 +190,6 @@ def test_empty_tag_compiles_to_mask(tmp_path: Path) -> None:
 
 
 def test_unsupported_field_defaults_to_fall_and_validates_break_into(tmp_path: Path) -> None:
-    """Omitted unsupported falls; break needs break_into; unknown values fail."""
     chem = compile_catalog(write_catalog(tmp_path, {"a.toml": air() + material("rock")}))
     assert chem.unsupported.shape == (2,)
     assert int(chem.unsupported[0]) == UNSUPPORTED_FALL

@@ -100,7 +100,6 @@ def add_common_stage_args(
 def _add_tail_args(
     parser, grid_default, gens, seed, survival_weight, survival_position, init_genome, out_dir, smoke_help
 ):
-    """Add the trailing stage flags (grid through smoke) to `parser`."""
     parser.add_argument("--grid", nargs=3, type=int, default=grid_default, metavar=("X", "Y", "Z"))
     parser.add_argument("--gens", type=int, default=gens)
     parser.add_argument("--seed", type=int, default=seed)
