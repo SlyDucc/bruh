@@ -367,7 +367,7 @@ Conversion to block physics discards face motion.
 
 ### Sandbox starter agents
 
-`AGENT_KINDS` in `viewer/sandbox/presets.py` lists nine kinds.
+`AGENT_KINDS` in `viewer/sandbox/agent_kinds.py` lists nine kinds.
 Scripted kinds return a fresh brain with default parameters.
 The `genome` kind needs a loaded genome.
 It wraps the genome in a `GrowingBrain` with the loaded or default matter config.

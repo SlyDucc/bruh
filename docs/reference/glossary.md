@@ -99,7 +99,7 @@ Sandbox edits carry an epoch value.
 The server rejects an edit with a stale epoch.
 
 Status objects report the current epoch.
-See `viewer/sandbox/owner.py`.
+See `viewer/sandbox/state.py`.
 
 ## Gate
 

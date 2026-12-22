@@ -20,9 +20,9 @@ from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveFo
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, EnvironmentMix
 from evolutionary_neural_networks.scenarios.environments.patchwork import REGION_SIDE
-from evolutionary_neural_networks.scenarios.foraging_eval import HOLDOUT_SEED_BASE
-from evolutionary_neural_networks.scenarios.lifetime_eval import forage_world
-from evolutionary_neural_networks.scenarios.vision_ablation import (
+from evolutionary_neural_networks.scenarios.evaluation.foraging import HOLDOUT_SEED_BASE
+from evolutionary_neural_networks.scenarios.evaluation.lifetime import forage_world
+from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     ABLATION_MODES,
     format_ablation_table,
     run_vision_ablation,

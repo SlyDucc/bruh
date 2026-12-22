@@ -17,9 +17,6 @@ import math
 from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.scenarios import foraging_eval
-from evolutionary_neural_networks.scenarios import stage1_defaults as sizes
-from evolutionary_neural_networks.scenarios.competitive_eval import DEFAULT_EVAL_MODE, EVAL_MODES
 from evolutionary_neural_networks.scenarios.environments import (
     DEFAULT_ENVIRONMENT,
     ENVIRONMENTS,
@@ -27,17 +24,24 @@ from evolutionary_neural_networks.scenarios.environments import (
     SPAWN_LAYOUTS,
     EnvironmentMix,
 )
-from evolutionary_neural_networks.scenarios.foraging_eval import build_summary as _build_summary
-from evolutionary_neural_networks.scenarios.foraging_eval import evaluate_best as _evaluate_best
-from evolutionary_neural_networks.scenarios.foraging_eval import finalize as _finalize
-from evolutionary_neural_networks.scenarios.foraging_eval import train_step as _train_step
-from evolutionary_neural_networks.scenarios.selection import DEFAULT_LCB_WEIGHT, DEFAULT_SELECTION, SELECTION_MODES
-from evolutionary_neural_networks.scenarios.stage_cli import (
+from evolutionary_neural_networks.scenarios.evaluation import foraging as foraging_eval
+from evolutionary_neural_networks.scenarios.evaluation.competitive import DEFAULT_EVAL_MODE, EVAL_MODES
+from evolutionary_neural_networks.scenarios.evaluation.foraging import build_summary as _build_summary
+from evolutionary_neural_networks.scenarios.evaluation.foraging import evaluate_best as _evaluate_best
+from evolutionary_neural_networks.scenarios.evaluation.foraging import finalize as _finalize
+from evolutionary_neural_networks.scenarios.evaluation.foraging import train_step as _train_step
+from evolutionary_neural_networks.scenarios.evolution.selection import (
+    DEFAULT_LCB_WEIGHT,
+    DEFAULT_SELECTION,
+    SELECTION_MODES,
+)
+from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
+from evolutionary_neural_networks.scenarios.runner.stage_cli import (
     add_brain_option_args,
     add_common_stage_args,
     run_cli,
 )
-from evolutionary_neural_networks.scenarios.stage_runner import (
+from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
 )
