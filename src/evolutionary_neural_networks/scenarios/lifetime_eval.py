@@ -164,6 +164,10 @@ def build_summary(ctx, result, started):
         gens=args.gens,
         steps=args.steps,
         agents_per_world=args.agents_per_world,
+        color_periods=args.color_periods,
+        forage_steps=args.forage_steps,
+        forage_weight=args.forage_weight,
+        init_genome=str(args.init_genome) if args.init_genome else None,
         elapsed_s=round(time.perf_counter() - started, 1),
     )
     for prefix, row in (("best", result.best_payload), ("final", result.last_payload)):

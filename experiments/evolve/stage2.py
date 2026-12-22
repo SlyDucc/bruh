@@ -13,7 +13,7 @@ from evolutionary_neural_networks.scenarios.lifetime_eval import evaluate_best a
 from evolutionary_neural_networks.scenarios.lifetime_eval import format_row as _format_row
 from evolutionary_neural_networks.scenarios.lifetime_eval import setup as _setup
 from evolutionary_neural_networks.scenarios.lifetime_eval import train_step as _train_step
-from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
+from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, check_stage_args, run_cli
 from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
     StageSpec,
@@ -50,7 +50,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="classic runs the original single shift and learning-off comparison",
     )
     p.add_argument(
-        "--auto-grow", action="store_true", help="add 50% hidden slots after 80% of agents reach 90% occupancy"
+        "--auto-grow", action="store_true", help="add 50%% hidden slots after 80%% of agents reach 90%% occupancy"
     )
     p.add_argument("--growth-patience", type=int, default=10, help="consecutive saturated generations before growth")
     p.add_argument(
@@ -76,12 +76,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         if args.curriculum == "lifetime":
             args.color_periods, args.forage_steps, args.steps = 4, 20, 160
         args.physics_ticks = 1
-    if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
-        p.error("--pop must be a positive multiple of --agents-per-world")
-    if not 1 <= args.elites <= args.pop:
-        p.error("--elites must be from 1 to --pop")
-    if args.seeds < 1 or args.eval_seeds < 1 or args.eval_every < 1 or args.gens < 1 or args.steps < 1:
-        p.error("--seeds, --eval-seeds, --eval-every, --gens, and --steps must be 1 or more")
+    check_stage_args(p, args)
     if args.curriculum == "lifetime":
         if not 2 <= args.color_periods <= args.steps // 2 or args.forage_steps < 1:
             p.error("use at least two color periods, two steps per period and one foraging step")
