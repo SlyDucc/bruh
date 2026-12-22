@@ -97,17 +97,37 @@ on_signal() {
         echo "stopping after the current vast.ai call" >&2 || true
         return 0
     fi
-    hold=1
-    exit "$stopped"
+    finish "$stopped"
 }
 release_signals() {
     hold=0
-    [[ $stopped -eq 0 ]] || exit "$stopped"
+    [[ $stopped -eq 0 ]] || finish "$stopped"
+}
+# Clean up and exit. A signal handler calls this too and not `exit`, because an `exit` inside an `exit` that has just
+# begun skips the EXIT trap.
+finish() {
+    trap '' HUP INT QUIT TERM
+    set +e
+    local code=$1
+    destroy || { [[ $code -ne 0 ]] || code=1; }
+    rm -r "$work"
+    trap - EXIT
+    exit "$code"
+}
+# Run a command with a time limit in seconds. Unlike `timeout`, this never undoes `trap ''` in the caller.
+limit() {
+    python3 -c '
+import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+' "$@"
 }
 # Print the id of the box with the current label, or nothing.
 find_box() {
     local rows
-    rows=$(timeout 20 vastai show instances --raw < /dev/null)
+    rows=$(limit 20 vastai show instances --raw < /dev/null)
     python3 -c '
 import json, sys
 rows = json.loads(sys.argv[1])
@@ -119,15 +139,21 @@ print(next((r["id"] for r in rows if r.get("label") == sys.argv[2]), ""))
 # for two minutes. A new box can take a while to show up in the list.
 create_box() {
     local out id
-    out=$(timeout 180 vastai create instance "$1" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" --ssh \
-        --direct --label "$label" --raw \
-        --onstart-cmd "apt-get update && apt-get install -y git curl tmux rsync ca-certificates" < /dev/null)
-    id=$(python3 -c 'import json, sys; print(int(json.loads(sys.argv[1])["new_contract"]))' "$out" 2> /dev/null)
-    [[ -n "$id" ]] && { echo "$id"; return 0; }
-    echo "create gave no instance id: ${out:-no output}" >&2
-    if python3 -c 'import json, sys; sys.exit(json.loads(sys.argv[1])["success"] is not False)' "$out" 2> /dev/null; then
-        echo "vast.ai refused the offer, so no box was rented" >&2
-        return 1
+    if [[ ! -e "$work/asked-$label" ]]; then
+        : > "$work/asked-$label" || return 1
+        out=$(limit 180 vastai create instance "$1" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" \
+            --ssh --direct --label "$label" --raw \
+            --onstart-cmd "apt-get update && apt-get install -y git curl tmux rsync ca-certificates" \
+            < /dev/null 2> "$work/error")
+        id=$(python3 -c 'import json, sys; print(int(json.loads(sys.argv[1])["new_contract"]))' "$out" 2> /dev/null)
+        [[ -n "$id" ]] && { echo "$id"; return 0; }
+        out+=$(< "$work/error")
+        echo "create gave no instance id: ${out:-no output}" >&2
+        # The API answers a refused offer with `success: false` or an HTTP 4xx code.
+        if grep -qE '"success": false|"status_code": 4[0-9]{2}|Failed with error 4[0-9]{2}' <<< "$out"; then
+            echo "vast.ai refused the offer, so no box was rented" >&2
+            return 1
+        fi
     fi
     echo "looking for a box with the label $label" >&2
     for _ in $(seq 1 12); do
@@ -142,7 +168,7 @@ create_box() {
 destroy_box() {
     local out
     for _ in 1 2 3 4 5; do
-        out=$(echo y | timeout 60 vastai destroy instance "$1" 2>&1)
+        out=$(echo y | limit 60 vastai destroy instance "$1" 2>&1)
         [[ "$out" == *"destroying instance $1"* ]] && return 0
         sleep 5
     done
@@ -180,22 +206,31 @@ EOF
 # Destroy the current box and record its cost. Fail when the box may still run.
 destroy() {
     [[ -n "$instance" ]] || return 0
-    local gone=0
+    local gone=129
+    # A signal can end the subshell before its trap is set. Nothing is done by then, so start again.
+    while [[ $gone -gt 128 ]]; do
+        gone=0
+        end_rental || gone=$?
+    done
+    instance=""
+    return "$gone"
+}
+end_rental() {
     (
         trap '' HUP INT QUIT TERM
         set +e
+        [[ ! -e "$work/ended-$label" ]] || exit "$(< "$work/ended-$label")"
         echo "destroying instance $instance"
         destroy_box "$instance"
         gone=$?
         add_to_ledger
+        echo "$gone" > "$work/ended-$label"
         exit "$gone"
-    ) || gone=1
-    instance=""
-    return "$gone"
+    )
 }
 # A closed terminal or pipe makes each `echo` fail. That must not end the cleanup.
 trap '' PIPE
-trap 'code=$?; hold=1; set +e; destroy || { [[ $code -ne 0 ]] || code=1; }; rm -r "$work"; exit "$code"' EXIT
+trap 'finish $?' EXIT
 trap 'on_signal 129' HUP
 trap 'on_signal 130' INT
 trap 'on_signal 131' QUIT
@@ -214,9 +249,20 @@ for line in "${offers[@]}"; do
     printf -v start '%(%s)T' -1
     hold=1
     label="$tag-$start-$$-$offer"
-    echo "renting offer $offer. A stop during this call waits for its result, 10 minutes at most"
-    (trap '' HUP INT QUIT TERM; set +e; create_box "$offer") > "$work/id" || { release_signals; exit 1; }
-    read -r instance < "$work/id"
+    echo "renting offer $offer with the label $label. A stop during this call waits for its result, 10 minutes at most"
+    # A signal can end this subshell early, as in `destroy`. The next round then looks for a box with the label.
+    code=129
+    while [[ $code -gt 128 ]]; do
+        code=0
+        (trap '' HUP INT QUIT TERM; set +e; create_box "$offer") > "$work/id" || code=$?
+        [[ -e "$work/asked-$label" ]] || release_signals
+    done
+    [[ $code -eq 0 ]] || { release_signals; exit 1; }
+    # A signal can also interrupt `read`, so try twice.
+    read -r instance < "$work/id" || read -r instance < "$work/id" || {
+        echo "CHECK BY HAND: destroy a box with the label $label" >&2
+        exit 1
+    }
     release_signals
     echo "created instance $instance (offer $offer, \$$dph/h, $where)"
     host="" port=""

@@ -21,7 +21,7 @@ case "$1 $2" in
         while [[ "$1" != --label ]]; do shift; done
         echo "label $2" >> {calls}
         [[ -n "${{CREATE:-}}" && "$CREATE" != rented ]] || echo "$2" > {box}
-        [[ "${{CREATE:-}}" != refused ]] || {{ echo '{{"success": false}}'; exit 0; }}
+        [[ "${{CREATE:-}}" != refused ]] || {{ echo "Failed with error 400: no such ask" >&2; exit 1; }}
         [[ -z "${{CREATE:-}}" ]] || {{ echo "server error"; exit 1; }}
         echo '{{"new_contract": 77}}' ;;
     "show instance") echo '{{"actual_status": "loading"}}' ;;
@@ -109,6 +109,20 @@ def test_a_second_ctrl_c_during_the_cleanup_changes_nothing(box):
     assert ledger.read_text().count("| 77 (Test") == 1
 
 
+def test_ctrl_c_held_down_from_the_rental_on_leaks_nothing(box, tmp_path):
+    """A signal can also arrive between the start of the cleanup subshell and its trap."""
+    start, calls, ledger = box
+    with open(tmp_path / "output", "w") as output:
+        process = start(stdout=output, CREATE_S="0.1")
+    _wait_for(calls, "create instance")
+    while process.poll() is None:
+        os.killpg(process.pid, signal.SIGINT)
+        time.sleep(0.002)
+    made = calls.read_text().splitlines()
+    assert made.count("create instance") == made.count("destroy instance") == 1, (tmp_path / "output").read_text()
+    assert ledger.read_text().count("| 77 (Test") == 1
+
+
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGHUP])
 def test_a_closed_output_does_not_stop_the_cleanup(box, sig):
     """`| tee log` ends on Ctrl+C before the script does, and a closed terminal rejects each message."""
@@ -140,7 +154,8 @@ def test_a_failed_create_stops_and_says_if_a_box_can_exist(box, create, message)
     made = calls.read_text().splitlines()
     assert made.count("create instance") == 1
     label = next(line for line in made if line.startswith("label ")).removeprefix("label ")
-    assert (label in output.split("CHECK BY HAND")[-1]) == (create == "unclear")
+    last = output.strip().splitlines()[-1]
+    assert message in last and (label in last) == (create == "unclear")
 
 
 def test_a_failed_destroy_retries_and_rents_no_other_box(box):
