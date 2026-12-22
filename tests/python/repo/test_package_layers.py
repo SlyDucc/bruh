@@ -29,6 +29,8 @@ BRAINS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.brains.growing.config": 2,
     f"{ROOT_PKG}.brains.growing.step": 3,
     f"{ROOT_PKG}.brains.growing.synapses": 3,
+    f"{ROOT_PKG}.brains.growing.synapses_dense": 3,
+    f"{ROOT_PKG}.brains.growing.synapses_list": 3,
     f"{ROOT_PKG}.brains.growing.brain": 4,
     f"{ROOT_PKG}.brains.growing": 5,
     f"{ROOT_PKG}.brains.mutate": 6,
