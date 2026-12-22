@@ -163,7 +163,7 @@ Training mode adds these actions to `POST /api/control`.
 | `train` | `stage`, `seed`, `gens` | New job with a unique directory under `runs/` |
 | `stop_training` | `id` | Stop request for a job that this viewer started |
 | `unlimited` | `enabled` (boolean) | Sets unlimited playback for the current and subsequent replays |
-| `replay` | `id`, optional `generation` and `index` | Status of the new paused world |
+| `replay` | `id`, optional `generation`, `index`, and `follow` | Status of the new world. It is paused, or with `follow` it keeps the playback settings |
 | `metrics` | `id`, optional `offset` | History rows of the run from the byte `offset`: `rows`, `start`, and `next` |
 
 The stage names are `stage1`, `stage2`, `stage3`, `stage4`, `stage4_stepup`, and `comm`.
@@ -171,9 +171,17 @@ Optional fields for `train` include `device` (`cpu` or `cuda`), `fluid`, `smoke`
 For stages that accept an initial genome, set `from_run` to a run ID.
 This starts a new population from that checkpoint.
 
-The viewer scans `runs/` and `experiments/results/` for checkpoints and summaries.
-A command-line run can appear after its first checkpoint.
-New checkpoints include the stage and effective arguments for playback before the summary exists.
+The run list shows each training run of this checkout, from the viewer or the command line, in any output folder.
+It also shows remote runs while [`vast_batch.sh`](../how-to/run-on-vast-ai.md) copies them to `runs/`.
+At its start, a run writes `run.json` with its stage and arguments, and adds its folder to `.cache/run-index.txt`.
+Set `ENN_RUN_INDEX` to use another index file. The viewer also scans `runs/` and `experiments/results/`.
+A run with `--no-write` keeps no files, so the viewer cannot show it.
+
+A run is `running` while its process is alive on this computer, and `finished` after it writes its summary.
+A run that ended before its summary is `interrupted`.
+A run without `run.json`, or a copy of a run on another computer, shows `in progress or interrupted` and its last write.
+**Stop training** appears only for a run that this viewer started.
+The world of a run is available after the first evaluation, which saves the first checkpoint.
 A stop request keeps the last complete checkpoint.
 
 **Training progress** shows charts of the selected run by generation: fitness, food, survival, task success,
@@ -186,6 +194,9 @@ When `start` is 0, the rows replace the rows of earlier responses. The rows keep
 Choose a run and click **Load training world** to reconstruct a layout.
 The API counts generations and world indices from zero. The page numbers worlds from one.
 Playback uses the current code and the saved genome in each evolved slot of the first group.
+
+**Follow new checkpoints** is on by default. When the shown run saves a better genome, the page loads the world of
+that generation and continues to play it. A paused world does not change, also when you pause it during the load.
 
 **Unlimited playback** is on by default. The world continues past the training episode until you pause it.
 Clear the checkbox to pause at the episode limit. If playback has reached the limit, choose **Resume** after

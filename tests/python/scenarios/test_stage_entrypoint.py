@@ -82,7 +82,8 @@ def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, ca
     assert "gen=0 seed=7" in out
     assert "summary seed=7" in out
     original = {p.name: p.read_bytes() for p in run_dir.iterdir()}
-    assert original.keys() == {"history.jsonl", "best_genome.npz", "last_genome.npz", "population.npz", "summary.json"}
+    archives = {"best_genome.npz", "last_genome.npz", "population.npz"}
+    assert original.keys() == {"run.json", "history.jsonl", "summary.json"} | archives
     summary = json.loads((run_dir / "summary.json").read_text())
     assert summary["seed"] == 7 and summary["best_gen"] == 0
     assert summary["manifest"]["commit"] == "abc"
