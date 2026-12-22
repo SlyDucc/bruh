@@ -8,11 +8,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.agents.actions import apply_actions
-from evolutionary_neural_networks.matter.agents.bodies import apply_body_effects, resolve_burial
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_ticks
+from evolutionary_neural_networks.matter.world import act_step, alive_means, settle_step
 
 
 class SandboxRunner:
@@ -81,31 +80,20 @@ class SandboxRunner:
         return current, current_tick + int(n_ticks), False, yielded
 
     def _agent_jits(self) -> tuple:
-        """Jit sense, actions, and the fused effects-plus-metrics body once, under the counted wrapper."""
+        """Jit sense, actions, and the fused settle-plus-metrics body once, under the counted wrapper."""
         if self._state._agent_fns is None:
             chem, cfg = self._state._chem, self._state._body_cfg
 
-            def effects(bodies_1, cells_2, energy_before, health_before, expected_cost):
-                bodies_2, crush_dmg = resolve_burial(bodies_1, cells_2, chem, cfg)
-                bodies_3, reward_delta = apply_body_effects(
-                    bodies_2, cells_2, chem, cfg, energy_before, health_before, expected_cost, crush_dmg
+            def settle(bodies_1, cells_2, energy_before, health_before, expected_cost):
+                bodies_2, reward_delta = settle_step(
+                    bodies_1, cells_2, chem, cfg, energy_before, health_before, expected_cost
                 )
-                raw_eat = jnp.maximum(bodies_3.energy - energy_before + expected_cost, jnp.float32(0.0))
-                food_eaten = jnp.where(bodies_3.health < health_before, jnp.float32(0.0), raw_eat)
-                alive_count = bodies_3.alive.sum()
-                denom = jnp.maximum(alive_count.astype(jnp.float32), jnp.float32(1.0))
-                zero = jnp.float32(0.0)
-                metrics = (
-                    alive_count,
-                    jnp.where(bodies_3.alive, bodies_3.energy, zero).sum() / denom,
-                    jnp.where(bodies_3.alive, bodies_3.health, zero).sum() / denom,
-                )
-                return bodies_3, reward_delta, metrics, food_eaten
+                return bodies_2, reward_delta, alive_means(bodies_2)
 
             self._state._agent_fns = (
                 self._state.view._make_counted_jit(lambda c, b: sense_all(c, b, chem, cfg), "agents"),
-                self._state.view._make_counted_jit(lambda c, b, lg, k: apply_actions(c, b, lg, chem, cfg, k), "agents"),
-                self._state.view._make_counted_jit(effects, "agents"),
+                self._state.view._make_counted_jit(lambda c, b, lg, k: act_step(c, b, lg, chem, cfg, k), "agents"),
+                self._state.view._make_counted_jit(settle, "agents"),
             )
         return self._state._agent_fns
 
@@ -131,13 +119,11 @@ class SandboxRunner:
             self._state._step += 1
             self._state._rng_key = next_key
             return {"alive_count": 0, "energy_mean": None, "health_mean": None}
-        sense_fn, act_fn, effects_fn = self._agent_jits()
+        sense_fn, act_fn, settle_fn = self._agent_jits()
         spatial, scalar, aim = sense_fn(self._state._cells, self._state._bodies)
         stacked = self._state.brain_runner._brain_logits(alive, spatial, scalar, aim)
-        next_key, act_key, phys_key = jax.random.split(self._state._rng_key, 3)
-        energy_before = self._state._bodies.energy
-        health_before = self._state._bodies.health
-        cells_1, bodies_1, expected_cost = act_fn(self._state._cells, self._state._bodies, stacked, act_key)
+        acted = act_fn(self._state._cells, self._state._bodies, stacked, self._state._rng_key)
+        cells_1, bodies_1, expected_cost = acted.resolved
         if self._state._edits_waiting > 0:
             self._state._cells = cells_1
             self._state.update_bodies(bodies_1)
@@ -149,19 +135,18 @@ class SandboxRunner:
             bodies_1 = self._state._bodies
         self._state.update_bodies(bodies_1)
         cells_2, final_tick, aborted, _yielded = self._physics_loop_locked(
-            cells_1, phys_key, int(self._state._tick), int(self._state._physics_ticks)
+            cells_1, acted.physics_key, int(self._state._tick), int(self._state._physics_ticks)
         )
         if aborted:
             return None
-        bodies_3, reward_delta, metrics, _food_eaten = effects_fn(
-            self._state._bodies, cells_2, energy_before, health_before, expected_cost
+        bodies_2, reward_delta, (alive_count, energy_mean, health_mean) = settle_fn(
+            self._state._bodies, cells_2, acted.energy_before, acted.health_before, expected_cost
         )
-        alive_count, energy_mean, health_mean = metrics
         self._state._cells = cells_2
-        self._state.update_bodies(bodies_3, reward_delta)
+        self._state.update_bodies(bodies_2, reward_delta)
         self._state._tick = final_tick
         self._state._step += 1
-        self._state._rng_key = next_key
+        self._state._rng_key = acted.next_key
         return {"alive_count": alive_count, "energy_mean": energy_mean, "health_mean": health_mean}
 
     def step_once(self, publish: bool = True) -> bool:

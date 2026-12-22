@@ -12,14 +12,12 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
-from evolutionary_neural_networks.matter.agents.actions import apply_actions
-from evolutionary_neural_networks.matter.agents.bodies import apply_body_effects, compute_grounded, resolve_burial
+from evolutionary_neural_networks.matter.agents.bodies import compute_grounded
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.fluids.flow import refresh_flow
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
-from evolutionary_neural_networks.matter.world import WorldConfig, WorldState
+from evolutionary_neural_networks.matter.world import WorldConfig, resolve_step
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
     cells_from_material,
@@ -215,26 +213,8 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     logits = jnp.where(alive[:, None], jnp.stack([pad(act_s.logits), pad(act_l.logits)]), 0.0)
     next_s = jax.tree.map(lambda n_, o: jnp.where(alive[0], n_, o), next_s, c_s)
     next_l = jax.tree.map(lambda n_, o: jnp.where(alive[1], n_, o), next_l, c_l)
-    next_key, act_key, phys_key = jax.random.split(st.key, 3)
-    e_b, h_b = st.bodies.energy, st.bodies.health
-    cells1, bodies1, expected = apply_actions(st.cells, st.bodies, logits, chem, cfg.body, act_key)
-    food = jnp.where(bodies1.health < h_b, 0.0, jnp.maximum(bodies1.energy - e_b + expected, jnp.float32(0.0)))
-    rates = pass_rates_for_ticks(cfg.physics_ticks) if cfg.use_pass_rates else None
-    cells2 = run_ticks(
-        cells1, chem, phys_key, st.tick, cfg.physics_ticks, rates=rates, rate_tick=offset * cfg.physics_ticks
-    )
-    bodies2, crush = resolve_burial(bodies1, cells2, chem, cfg.body)
-    bodies3, reward = apply_body_effects(bodies2, cells2, chem, cfg.body, e_b, h_b, expected, crush)
-    new_state = WorldState(
-        cells=cells2,
-        bodies=bodies3,
-        brain_carry=st.brain_carry,
-        last_reward_delta=reward,
-        tick=st.tick + jnp.asarray(cfg.physics_ticks, jnp.int32),
-        step=st.step + jnp.asarray(1, jnp.int32),
-        key=next_key,
-    )
-    return new_state, next_s, next_l, food.astype(jnp.float32), bodies3.alive
+    nxt, food, _ = resolve_step(st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks)
+    return nxt, next_s, next_l, food, nxt.bodies.alive
 
 
 def _scan_update(

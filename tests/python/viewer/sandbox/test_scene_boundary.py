@@ -5,11 +5,14 @@ import threading
 import time
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.sandbox import load_scene
 from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, run_ticks
+from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, resolve_step
 from evolutionary_neural_networks.viewer.sandbox.sim import SandboxSimConfig, SandboxSimulation
 
 pytestmark = pytest.mark.xdist_group("world")
@@ -99,3 +102,37 @@ def test_export_does_not_starve_while_the_world_runs(sim) -> None:
             assert time.monotonic() - started < 10
     finally:
         sim.stop(timeout=10)
+
+
+def test_agent_step_matches_the_training_step(sim, chem, monkeypatch) -> None:
+    """A sandbox step gives the cells, bodies, reward and next key that `resolve_step` gives in training."""
+    sim.control({"action": "spawn_agent", "kind": "random", "x": 2, "y": 5, "z": 2})
+    state = sim._state
+    config = WorldConfig(
+        grid=Config(*state._cells.material.shape),
+        body=state._body_cfg,
+        max_agents=state._capacity,
+        physics_ticks=state._physics_ticks,
+    )
+    train_step = jax.jit(lambda world, logits: resolve_step(world, logits, None, chem, config)[0])
+    seen = []
+    brain_logits = state.brain_runner._brain_logits
+    monkeypatch.setattr(state.brain_runner, "_brain_logits", lambda *args: seen.append(brain_logits(*args)) or seen[-1])
+    for _ in range(3):
+        assert np.asarray(state._bodies.alive).any()
+        before = WorldState(
+            state._cells,
+            state._bodies,
+            None,
+            state._last_reward,
+            jnp.int32(state._tick),
+            jnp.int32(state._step),
+            state._rng_key,
+        )
+        assert sim.step_once()
+        expected = train_step(before, seen[-1])
+        _assert_same(
+            (state._cells, state._bodies, state._last_reward, state._rng_key),
+            (expected.cells, expected.bodies, expected.last_reward_delta, expected.key),
+        )
+        assert (state._tick, state._step) == (int(expected.tick), int(expected.step))
