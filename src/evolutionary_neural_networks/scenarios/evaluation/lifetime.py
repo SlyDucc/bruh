@@ -31,7 +31,7 @@ from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, 
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 
 # Both reward rules of a default generation (64 genomes, 4 agents per world, 4 seeds) fit in one launch.
-# On a GPU the step time depends mostly on the number of launches, not on the worlds in each launch.
+# Fewer launches repeat less fixed cost per step. Lower this if a large brain does not fit in device memory.
 MAX_WORLDS = 128
 
 

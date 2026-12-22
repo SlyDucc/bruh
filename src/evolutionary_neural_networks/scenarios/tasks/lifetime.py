@@ -104,10 +104,10 @@ def schedule_residues(cfg, backend=None) -> tuple[int | None, ...]:
     return tuple(i * cfg.physics_ticks % period for i in range(steps))
 
 
-def make_rollout(chem, brain, cfg, steps, residues=None):
-    """Record every meal of worlds that start at tick 0, in a single unbroken scan.
+def make_world_run(chem, brain, cfg, steps, residues=None):
+    """Return a function that runs one world from tick 0 and gives its final state and every meal.
 
-    The scan counter drives the pass rates. All worlds share it, so a pass that is not due does not run.
+    The scan counter drives the pass rates. Batched worlds share it, so a pass that is not due does not run.
     """
     pair = chemistry(chem)
     residues = schedule_residues(cfg) if residues is None else residues
@@ -136,6 +136,17 @@ def make_rollout(chem, brain, cfg, steps, residues=None):
         if tail:
             final, last = block(final, whole, residues[:tail])
             choices = jnp.concatenate([choices, last])
+        return final, choices
+
+    return one
+
+
+def make_rollout(chem, brain, cfg, steps, residues=None):
+    """Record every meal of a batch of worlds in a single unbroken scan."""
+    run = make_world_run(chem, brain, cfg, steps, residues)
+
+    def one(*inputs):
+        final, choices = run(*inputs)
         return choices, final.bodies.alive
 
     return jax.jit(jax.vmap(one))

@@ -118,7 +118,7 @@ def test_schedule_residues_cover_one_repeat_of_the_pass_rates(physics_ticks, res
     assert lifetime.schedule_residues(cfg, "gpu") == residues
 
 
-def test_shared_pass_schedule_keeps_every_choice():
+def test_shared_pass_schedule_keeps_states_and_choices():
     chem = compile_catalog()
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=4)
     brain = Eat()
@@ -131,12 +131,12 @@ def test_shared_pass_schedule_keeps_every_choice():
             lambda state, _: lifetime.transition(sites, state, genomes, brain, cfg, pair, plan), initial, length=17
         )
 
-    _, expected = jax.jit(jax.vmap(per_world_schedule))(*inputs)
-    assert np.any(expected)
+    expected = jax.jit(jax.vmap(per_world_schedule))(*inputs)
+    assert np.any(expected[1])
     for schedule in ((None,), lifetime.schedule_residues(cfg, "gpu")):
-        choices, alive = lifetime.make_rollout(chem, brain, cfg, 17, schedule)(*inputs)
-        np.testing.assert_array_equal(choices, expected)
-        assert alive.all()
+        # 17 steps leave a remainder after the two-step blocks of the accelerator schedule.
+        actual = jax.jit(jax.vmap(lifetime.make_world_run(chem, brain, cfg, 17, schedule)))(*inputs)
+        jax.tree.map(np.testing.assert_array_equal, actual, expected)
 
 
 def test_batched_rollout_skips_passes_that_are_not_due():
