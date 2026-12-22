@@ -381,7 +381,7 @@ def test_inplace_replay_switch_and_energy_chart() -> None:
     assert "createEnergyChart" in main_js
     chart_js = _read("matter/metrics_chart.js")
     assert "/api/history?since=" in chart_js
-    assert "energy_mean" in chart_js
+    assert all(key in chart_js for key in ("energy_mean", "health_mean", "alive_count"))
     assert "lineChart(" in chart_js
     assert "MAX_ROWS" in chart_js
     assert "slice(-MAX_ROWS)" in chart_js

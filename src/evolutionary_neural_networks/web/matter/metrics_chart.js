@@ -1,8 +1,11 @@
-// Poll `/api/history` for the active world and draw the mean agent energy chart on the Metrics page.
+// Poll `/api/history` for the active world and draw the agent charts on the Metrics page.
 import { lineChart } from "./line_chart.js";
 
 const STEP_AXIS = { unit: "step", short: "step" };
-const EMPTY_TEXT = "Run or step the world to record energy.";
+const EMPTY_TEXT = "Run or step the world to record agent values.";
+// One chart for each value, because the units differ.
+const CHARTS = [["Mean energy", "energy", "energy_mean"], ["Mean health", "health", "health_mean"],
+  ["Agents alive", "alive", "alive_count"]];
 const POLL_MS = 400;
 const MAX_ROWS = 2000; // Match the server's default history deque length (viewer/matter_sim.py).
 
@@ -12,7 +15,7 @@ export function createEnergyChart(container) {
 
   function render() {
     if (!container) return;
-    if (!rows.some(row => row.energy_mean != null)) {
+    if (!rows.some(row => CHARTS.some(([, , key]) => row[key] != null))) {
       container.className = "muted";
       container.textContent = EMPTY_TEXT;
       drawn = "empty";
@@ -22,9 +25,11 @@ export function createEnergyChart(container) {
     if (stamp === drawn) return;
     drawn = stamp;
     const steps = rows.map(row => row.step);
-    const values = rows.map(row => row.energy_mean ?? null);
     container.className = "";
-    container.replaceChildren(lineChart("Mean energy", steps, [{ name: "energy", values }], STEP_AXIS));
+    // A world without agents has a count, but no mean values.
+    const shown = CHARTS.filter(([, , key]) => rows.some(row => row[key] != null));
+    container.replaceChildren(...shown.map(([title, name, key]) => (
+      lineChart(title, steps, [{ name, values: rows.map(row => row[key] ?? null) }], STEP_AXIS))));
   }
 
   function clearTimer() {

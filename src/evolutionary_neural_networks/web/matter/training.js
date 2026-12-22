@@ -46,9 +46,22 @@ function renderRun(run, reset) {
 
 const monitor = createMonitor(request);
 
-function showRun(run, reset) {
+function drawProgress(run) {
+  monitor(run, $("compare").value || null).catch(error => { $("training-error").textContent = error.message; });
+}
+
+function showRun(run, reset, runs) {
   renderRun(run, reset);
-  monitor(run).catch(error => { $("training-error").textContent = error.message; });
+  // Only runs of one stage log the same values.
+  const others = run ? runs.filter(r => r.stage === run.stage && r.id !== run.id).map(r => r.id) : [];
+  const select = $("compare"), chosen = others.includes(select.value) ? select.value : "";
+  if (others.join() !== [...select.options].slice(1).map(o => o.value).join()) {
+    select.replaceChildren(new Option("No other run", ""), ...others.map(id => new Option(id, id)));
+  }
+  select.value = chosen;
+  select.onchange = () => drawProgress(run);
+  $("compare-label").hidden = !others.length;
+  drawProgress(run);
 }
 
 function renderReconstruction(info) {
@@ -167,7 +180,7 @@ export function initTraining(info, hooks = {}) {
     if (!status.paused) await switchWorld(); // A pause during the load keeps the old world.
   }
   let runs = [], sequence = 0, limitVersion = 0, changingLimit = false, switching = false;
-  select.onchange = () => showRun(runs[select.selectedIndex], true);
+  select.onchange = () => showRun(runs[select.selectedIndex], true, runs);
   async function refresh(preferred) {
     const seq = ++sequence, version = limitVersion;
     try {
@@ -194,7 +207,7 @@ export function initTraining(info, hooks = {}) {
       if (runs.some(r => r.id === id)) select.value = id;
       $("train").disabled = runs.some(r => r.owned && ["running", "stopping"].includes(r.state));
       const selected = runs[select.selectedIndex];
-      showRun(selected, old?.id !== selected?.id || old?.checkpoint == null);
+      showRun(selected, old?.id !== selected?.id || old?.checkpoint == null, runs);
       if (!old && current && current.id === selected?.id) {
         $("generation").value = current.generation;
         $("world-index").value = current.index;
