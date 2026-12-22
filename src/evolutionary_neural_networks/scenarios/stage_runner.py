@@ -130,6 +130,7 @@ class RunOptions:
     growth_patience: int = 10
     scale_connections: bool = False
     sparse_synapses: bool = False
+    mutation_effect: float = 0.0
     color_periods: int = 8
     forage_weight: float = 0.25
     forage_steps: int = 1200
@@ -215,9 +216,19 @@ def initial_population(brain, init_genome, pop: int, seed: int, mutate_fn, mut_s
     return jax.tree.map(lambda w, f: jnp.concatenate([w, f], axis=0), warm, fresh)
 
 
-def stage_context(args, brain, brain_cfg, init_genome, mix_fresh_frac: float = 0.0, **fields) -> SimpleNamespace:
-    """Return the context the stage hooks read: brain, mutator, starting population, and the stage's own `fields`."""
-    mutate = growing_mutator(brain_cfg, scale_connections=getattr(args, "scale_connections", False))
+def stage_context(
+    args, brain, brain_cfg, init_genome, mix_fresh_frac: float = 0.0, probe=None, **fields
+) -> SimpleNamespace:
+    """Return the context the stage hooks read: brain, mutator, starting population, and the stage's own `fields`.
+
+    `probe` holds the observations for `--mutation-effect` (see `mutation_probe.py`).
+    """
+    mutate = growing_mutator(
+        brain_cfg,
+        scale_connections=getattr(args, "scale_connections", False),
+        effect=getattr(args, "mutation_effect", 0.0),
+        probe=probe,
+    )
     population = getattr(args, "population", None)
     if population is None:
         genomes = initial_population(brain, init_genome, args.pop, args.seed, mutate, args.mut_std, mix_fresh_frac)

@@ -30,6 +30,7 @@ from evolutionary_neural_networks.scenarios.environments import (
     spread_spawns,
 )
 from evolutionary_neural_networks.scenarios.foraging_summary import build_summary, judge_pass
+from evolutionary_neural_networks.scenarios.mutation_probe import record_probe
 from evolutionary_neural_networks.scenarios.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.population import stage_start
 from evolutionary_neural_networks.scenarios.selection import foraging_rank_inputs, rank_scores
@@ -284,6 +285,7 @@ def setup(args: RunOptions, chem):
         brain,
         brain_cfg,
         init_genome,
+        probe=record_probe(chem, world_cfg.body) if args.mutation_effect else None,
         evaluator=evaluator,
         shared_evaluator=shared_evaluator,
         groups=groups,
