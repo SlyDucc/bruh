@@ -7,7 +7,7 @@ import pytest
 from _cells_move_helpers import _random_field_cells
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.passes.move import move_pass, sparse_move_batch
+from evolutionary_neural_networks.matter.physics.move import move_pass, sparse_move_batch
 
 pytestmark = pytest.mark.xdist_group("passes")
 

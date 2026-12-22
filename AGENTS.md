@@ -51,7 +51,7 @@ Skip ADR 0015 and `docs/log.md` unless a task asks for history.
 Discuss a new design in an issue with the `design` label before you write its ADR, and link the issue from the ADR.
 Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md`).
 
-### `matter/` layers (ADR 0012)
+### `matter/` layers (ADR 0012, ADR 0030)
 
 A module imports only its own layer or earlier layers. Passes never import other passes. The fluid solver in `fluids/` runs `move_pass` for powders.
 The test `tests/python/matter/test_import_layers.py` checks this order. When this table and the test disagree, follow the test.
@@ -60,7 +60,10 @@ The test `tests/python/matter/test_import_layers.py` checks this order. When thi
 | :--- | :--- | :--- |
 | 1 | `catalog/*.toml`, `schema/` (`base`, `reactions`, `records`, `materials`, `checks`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
 | 2 | `cells.py` | `Cells`, `FluidCells`, and `Config` state |
-| 3 | `passes/` (`charge`, `fields`, `fire`, `heat`, `life`, `moisture`, `move`, `react`, `support`) | Individual physics passes |
+| 3 | `physics/` (`charge`, `heat`, `moisture`, `move`, `support`) | Passes for gravity, structure, heat, charge, and moisture |
+| 3 | `chemistry/` (`react`, `fire`) | Passes for contact reactions and burning |
+| 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |
+| 3 | `signals/` (`fields`) | Pass for odor and sound |
 | 3 | `fluids/` (`flow`, `pressure`, `diffusion`, `parcels`, `column`, `pipe`) | Fluid solver (`flow_pass`) and its reference models |
 | 4 | `step.py` | Pass scheduler (`run_tick`) |
 | 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |

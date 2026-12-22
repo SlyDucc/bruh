@@ -14,18 +14,18 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.matter.biology.life import life_pass, stagger_ages
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.charge import CHARGE_RATE_PER_S, MAX_CHARGE_COEFF, charge_pass
-from evolutionary_neural_networks.matter.passes.fields import (
+from evolutionary_neural_networks.matter.physics.charge import CHARGE_RATE_PER_S, MAX_CHARGE_COEFF, charge_pass
+from evolutionary_neural_networks.matter.schema.base import ANY, DOWN, SELF, UP
+from evolutionary_neural_networks.matter.signals.fields import (
     DIFFUSE_RATE_PER_S,
     MAX_DIFFUSE_COEFF,
     ODOR_HALF_LIFE_S,
     SOUND_HALF_LIFE_S,
     fields_pass,
 )
-from evolutionary_neural_networks.matter.passes.life import life_pass, stagger_ages
-from evolutionary_neural_networks.matter.schema.base import ANY, DOWN, SELF, UP
 
 pytestmark = pytest.mark.xdist_group("passes")
 

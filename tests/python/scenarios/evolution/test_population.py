@@ -9,7 +9,7 @@ import jax
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome
+from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
@@ -129,3 +129,14 @@ def test_inherit_decay_of_a_saved_genome(tmp_path):
     warm = replace(args, init_genome=tmp_path / "best_genome.npz")
     for asked, used in ((None, True), (True, True), (False, False)):
         assert stage_start(replace(warm, inherit_decay=asked), matter_brain_config())[1].inherit_decay is used
+
+
+def test_resume_keeps_the_mutation_effect_limit(tmp_path):
+    """Archives from before the option do not list it, and they ran without a limit."""
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
+    genomes, config, state = _run(tmp_path / "old", args)
+    del state["arguments"]["mutation_effect"]
+    resume = replace(args, gens=2, resume_population=save_genome(tmp_path / "older.npz", genomes, config, state))
+    _run(tmp_path / "same", resume)
+    with pytest.raises(ValueError, match="mutation_effect"):
+        _run(tmp_path / "wrong", replace(resume, mutation_effect=0.5))

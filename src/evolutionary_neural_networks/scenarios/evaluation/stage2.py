@@ -12,6 +12,7 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_o
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.scripted import AdaptiveForager, FixedForager, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.scenarios.evolution.mutation_probe import record_probe
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
@@ -138,6 +139,7 @@ def setup(args: RunOptions, chem):
         brain,
         brain_cfg,
         init_genome,
+        probe=record_probe(chem, world_cfg.body) if args.mutation_effect else None,
         evaluator=evaluator,
         groups=groups,
         agents=agents,

@@ -1,21 +1,23 @@
-"""Import-layer test for the matter package (ADR 0012, section 9).
+"""Import-layer test for the matter package (ADR 0012, section 9, and ADR 0030).
 
-Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes/fluids, 4 step,
-5 agents, 6 world, 7 render/health/scripted. A name in the layer
-mapping covers a module file and a package directory, so a module can
-become a package with no edit here. A module
-may import its own layer and earlier layers, never a later layer.
-Passes never import other passes or `fluids`; the modules of one pass
-package may import each other. Layer 1 modules import no project
-module from a later layer and no other project package. Imports
-inside layer 1 (`chemistry` importing `schema`) are allowed, because
-both modules are in layer 1. The `brains` package counts as layer 5,
-so layer 6 (`world`) may import it. Future slices need no edit here:
-the mapping below already covers every module named in the ADR.
+Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes and fluids, 4 step,
+5 agents, 6 world, 7 render/health/scripted. The passes are in `physics/`,
+`biology/`, `signals/`, and `chemistry/` (`react` and `fire` only). A name in
+the layer mapping covers a module file and a package directory, and the
+longest name wins. A module may import its own layer and earlier layers,
+never a later layer. Passes never import other passes or `fluids`; the
+modules of one pass package may import each other. In `fluids/`, only
+`flow` imports a pass, and only `move`. Layer 1 modules import no project
+module from a later layer and no other project package. Imports inside
+layer 1 (`chemistry` importing `schema`) are allowed. The `brains` package
+counts as layer 5, so layer 6 (`world`) may import it.
 """
 
 import ast
+import importlib
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 MATTER_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter"
@@ -25,8 +27,13 @@ LAYER_BY_STEM = {
     "schema": 1,
     "chemistry": 1,
     "cells": 2,
-    "passes": 3,
+    "physics": 3,
+    "chemistry.react": 3,
+    "chemistry.fire": 3,
+    "biology": 3,
+    "signals": 3,
     "fluids": 3,
+    "passes": 3,
     "step": 4,
     "flow": 4,
     "agents": 5,
@@ -36,28 +43,46 @@ LAYER_BY_STEM = {
     "scripted": 7,
     "sandbox": 7,
 }
-# These files in passes/ only keep the old import paths of fluids/.
-FLUID_REEXPORTS = {"fluid.py", "pressure.py"}
+SUBJECTS = {"physics", "biology", "signals"}
+CHEMISTRY_PASSES = {"chemistry.react", "chemistry.fire"}
+# Old `matter.passes` path to its new module (ADR 0030, rule 8).
+OLD_PATHS = {
+    "charge": "physics.charge",
+    "fields": "signals.fields",
+    "fire": "chemistry.fire",
+    "heat": "physics.heat",
+    "moisture": "physics.moisture",
+    "move": "physics.move",
+    "pressure": "fluids.pressure",
+    "react": "chemistry.react",
+    "support": "physics.support",
+}
+
+
+def layer_in_matter(name: str) -> int | None:
+    """Return the layer of a dotted name inside matter, from its longest mapped prefix."""
+    parts = name.split(".")
+    for size in range(len(parts), 0, -1):
+        layer = LAYER_BY_STEM.get(".".join(parts[:size]))
+        if layer is not None:
+            return layer
+    return None
 
 
 def layer_of(path: Path) -> int:
     """Return the ADR layer of a matter module by directory and name."""
-    rel = path.relative_to(MATTER_DIR)
-    if len(rel.parts) == 1 and path.name == "__init__.py":
-        return 1
-    top = rel.parts[0] if len(rel.parts) > 1 else path.stem
-    if top in LAYER_BY_STEM:
-        return LAYER_BY_STEM[top]
-    raise AssertionError(f"unmapped matter module {rel}, add it to the layer mapping in this test")
+    name = dotted_name(path)[len(PACKAGE) :].strip(".")
+    layer = layer_in_matter(name) if name else 1
+    assert layer is not None, f"unmapped matter module {name}, add it to the layer mapping in this test"
+    return layer
 
 
 def layer_of_import(module: str) -> int | None:
     """Return the layer of an imported module, or None for external code."""
-    if module == PACKAGE or module.startswith(PACKAGE + "."):
-        rest = module[len(PACKAGE) :].strip(".")
-        if not rest:
-            return 1
-        return LAYER_BY_STEM.get(rest.split(".")[0], 99)
+    if module == PACKAGE:
+        return 1
+    if module.startswith(PACKAGE + "."):
+        return layer_in_matter(module[len(PACKAGE) + 1 :]) or 99
     if module == "evolutionary_neural_networks.brains" or module.startswith("evolutionary_neural_networks.brains."):
         return 5
     if module.startswith("evolutionary_neural_networks"):
@@ -65,25 +90,38 @@ def layer_of_import(module: str) -> int | None:
     return None
 
 
-def imports_of(path: Path) -> list[str]:
-    """Return absolute module names imported by one Python file."""
+def pass_of(module: str) -> str | None:
+    """Return the pass that a module belongs to, such as `physics.move`, or None."""
+    name = ".".join(module.removeprefix(PACKAGE + ".").split(".")[:2])
+    if name in CHEMISTRY_PASSES or ("." in name and name.split(".")[0] in SUBJECTS):
+        return name
+    return None
+
+
+def is_module(name: str) -> bool:
+    """Return whether a dotted name is a module file or package of matter."""
+    if not name.startswith(PACKAGE + "."):
+        return False
+    path = MATTER_DIR.joinpath(*name[len(PACKAGE) + 1 :].split("."))
+    return path.with_suffix(".py").is_file() or (path / "__init__.py").is_file()
+
+
+def imports_of(path: Path, source: str | None = None) -> list[str]:
+    """Return absolute module names imported by one Python file, with the submodules that `from` imports name."""
     rel = path.relative_to(MATTER_DIR)
-    package_parts = ["evolutionary_neural_networks", "matter"]
-    if str(rel.parent) != ".":
-        package_parts += list(rel.parent.parts)
+    package_parts = ["evolutionary_neural_networks", "matter", *rel.parent.parts]
     found: list[str] = []
-    for node in ast.walk(ast.parse(path.read_text())):
+    for node in ast.walk(ast.parse(path.read_text() if source is None else source)):
         if isinstance(node, ast.Import):
             found += [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                base = package_parts[: len(package_parts) - (node.level - 1)]
-                if node.module:
-                    found.append(".".join(base + node.module.split(".")))
-                else:
-                    found += [".".join(base + [alias.name]) for alias in node.names]
-            elif node.module:
-                found.append(node.module)
+            base = package_parts[: len(package_parts) - (node.level - 1)] if node.level else []
+            module = ".".join(base + (node.module.split(".") if node.module else []))
+            names = [f"{module}.{alias.name}" for alias in node.names]
+            if node.module:
+                found.append(module)
+                names = [name for name in names if is_module(name)]
+            found += names
     return found
 
 
@@ -96,28 +134,93 @@ def dotted_name(path: Path) -> str:
     return PACKAGE + ("." + ".".join(parts) if parts else "")
 
 
+def import_errors(path: Path, source: str | None = None) -> list[str]:
+    """Return the import rules that one matter module breaks."""
+    own = dotted_name(path)
+    own_layer, own_pass = layer_of(path), pass_of(own)
+    in_fluids = own.startswith(PACKAGE + ".fluids")
+    errors: list[str] = []
+    for module in imports_of(path, source):
+        layer, other_pass = layer_of_import(module), pass_of(module)
+        if layer is None:
+            continue
+        if layer > own_layer:
+            errors.append(f"{own} (layer {own_layer}) imports {module} (layer {layer})")
+        if own_pass and other_pass not in (None, own_pass):
+            errors.append(f"pass {own} imports another pass: {module}")
+        if own_pass and module.startswith((PACKAGE + ".fluids", PACKAGE + ".passes")):
+            errors.append(f"pass {own} imports {module}")
+        if (own_pass or in_fluids) and module.removeprefix(PACKAGE + ".") in SUBJECTS:
+            errors.append(f"{own} imports a whole subject folder, which can hide a pass: {module}")
+        if in_fluids and other_pass and (own, other_pass) != (PACKAGE + ".fluids.flow", "physics.move"):
+            errors.append(f"fluid module {own} imports a pass: {module}")
+    return errors
+
+
 def test_no_module_imports_a_later_layer() -> None:
     """Every matter module imports only its own layer and earlier layers."""
     modules = sorted(MATTER_DIR.rglob("*.py"))
     names = {path.name for path in modules}
     assert {"__init__.py", "materials.py", "compile.py"} <= names
-    for path in modules:
-        rel = path.relative_to(MATTER_DIR)
-        own_layer = layer_of(path)
-        for module in imports_of(path):
-            imported_layer = layer_of_import(module)
-            if imported_layer is None:
-                continue
-            assert imported_layer <= own_layer, f"{rel} (layer {own_layer}) imports {module} (layer {imported_layer})"
-            if own_layer == 1:
-                assert imported_layer == 1, f"layer 1 module {rel} imports {module}"
-            if rel.parts[0] == "passes" and module.startswith(PACKAGE + ".passes"):
-                own_pass = f"{PACKAGE}.passes.{rel.with_suffix('').parts[1]}"
-                assert module == own_pass or module.startswith(own_pass + "."), (
-                    f"pass {rel} imports another pass: {module}"
-                )
-            if rel.parts[0] == "passes" and rel.name not in FLUID_REEXPORTS:
-                assert not module.startswith(PACKAGE + ".fluids"), f"pass {rel} imports the fluid solver: {module}"
+    assert [error for path in modules for error in import_errors(path)] == []
+
+
+@pytest.mark.parametrize(
+    ("file", "source"),
+    [
+        ("cells.py", "from .chemistry import react"),
+        ("chemistry/__init__.py", "from . import fire"),
+        ("chemistry/tables.py", "from ..cells import Cells"),
+        ("physics/heat.py", "from .move import move_pass"),
+        ("physics/heat.py", "from . import move"),
+        ("physics/heat.py", "from ..chemistry.fire import fire_pass"),
+        ("physics/heat.py", "from ..biology import life"),
+        ("physics/heat.py", "from ..fluids import gas_diffusion_pass"),
+        ("physics/heat.py", "from ..passes import move"),
+        ("physics/heat.py", "from .. import biology"),
+        ("physics/heat.py", "from ..biology import life_pass"),
+        ("physics/heat.py", "from . import move_pass"),
+        ("biology/life/emit.py", "from ...signals.fields import fields_pass"),
+        ("fluids/flow.py", "from ..physics.heat import heat_pass"),
+        ("fluids/flow.py", "from ..physics import heat_pass"),
+        ("fluids/pipe.py", "from ..physics.move import move_pass"),
+    ],
+)
+def test_forbidden_import_is_found(file: str, source: str) -> None:
+    """The check finds each kind of import that the layer and pass rules stop."""
+    assert import_errors(MATTER_DIR / file, source)
+
+
+@pytest.mark.parametrize(
+    ("file", "source"),
+    [
+        ("chemistry/react.py", "from ..cells import Cells"),
+        ("chemistry/react.py", "from .tables import Chemistry"),
+        ("biology/life/emit.py", "from .plan import emit_plan"),
+        ("fluids/flow.py", "from ..physics.move import move_pass"),
+    ],
+)
+def test_allowed_import_passes(file: str, source: str) -> None:
+    """The check accepts imports that ADR 0030 allows."""
+    assert import_errors(MATTER_DIR / file, source) == []
+
+
+def test_old_pass_paths_reach_the_new_modules() -> None:
+    """Each old `matter.passes` path gives the new module or its public names."""
+    for old, new in OLD_PATHS.items():
+        assert importlib.import_module(f"{PACKAGE}.passes.{old}") is importlib.import_module(f"{PACKAGE}.{new}")
+    for old, new in {"life": "biology.life", "fluid": "fluids"}.items():
+        module, package = (importlib.import_module(f"{PACKAGE}.{name}") for name in (f"passes.{old}", new))
+        assert module.__all__ == package.__all__
+        for name in package.__all__:
+            assert getattr(module, name) is getattr(package, name)
+
+
+@pytest.mark.parametrize("path", ["life.emit", "fluid.pipe"])
+def test_old_pass_paths_stop_at_the_pass(path: str) -> None:
+    """A path below an old pass name fails and does not load a second copy of the module."""
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module(f"{PACKAGE}.passes.{path}")
 
 
 def test_layer_one_modules_exist() -> None:

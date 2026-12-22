@@ -39,7 +39,7 @@ def emit_plan(chem: Chemistry) -> tuple[SlotPlan, ...]:
     is strict. Directions and needs are read from those rows only.
     The plan is read from the tables of this call, so a `chem.replace`
     variant gets its own plan. Traced tables give the full plan.
-    `tests/python/matter/passes/test_life_emit_plan.py` compares the
+    `tests/python/matter/biology/test_life_emit_plan.py` compares the
     two plans bit for bit.
     """
     tables = (
