@@ -97,7 +97,7 @@ def _interact_scatter(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals, *, active=
     return _add_sound(cells, tx, ty, tz, jnp.float32(cfg.passive_dig_sound), dig_cond, active=active)
 
 
-def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last):
+def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, tmoist, slot_first, slot_last):
     """Apply energy, health, and inventory outcomes; return `(bodies, action_cost)`."""
     pickup_cond, place_cond, dig_cost, eat_cost, push_cond, eat_active, eat_inv = conds
     slot_chosen = jnp.where(pickup_cond, slot_first, slot_last)
@@ -115,6 +115,9 @@ def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn,
         inv_burn=bodies.inv_burn.at[i, slot_first].set(jnp.where(pickup_cond, tburn, bodies.inv_burn[i, slot_first])),
         inv_has=bodies.inv_has.at[i, slot_chosen].set(new_has),
     )
+    if bodies.inv_moisture is not None:
+        kept = jnp.where(pickup_cond, tmoist, bodies.inv_moisture[i, slot_first])
+        bodies = bodies.replace(inv_moisture=bodies.inv_moisture.at[i, slot_first].set(kept))
     push_cost = jnp.where(push_cond, jnp.float32(cfg.action_cost), jnp.float32(0.0))
     return bodies, dig_cost + eat_cost + push_cost
 
@@ -168,8 +171,9 @@ def _apply_interact(
     new_btemp = jnp.where(push_cond, ttemp, btemp)
     new_tcharge = jnp.where(zeroed | place_cond, jnp.zeros((), dtype=cells.charge.dtype), tcharge)
     new_bcharge = jnp.where(push_cond, tcharge, bcharge)
-    # The inventory has no moisture field, so a carried block dries out.
-    new_tmoist = jnp.where(zeroed | place_cond, jnp.uint8(0), tmoist)
+    # Bodies built by hand can leave the carried moisture out.
+    carried_moist = jnp.uint8(0) if bodies.inv_moisture is None else bodies.inv_moisture[i, slot_last]
+    new_tmoist = jnp.where(place_cond, carried_moist, jnp.where(zeroed, jnp.uint8(0), tmoist))
     new_bmoist = jnp.where(push_cond, tmoist, bmoist)
     new_bburn = jnp.where(push_cond, tburn, bburn)
     new_bage = jnp.where(push_cond, tage, bage)
@@ -177,6 +181,8 @@ def _apply_interact(
     bvals = (bcx, bcy, bcz, new_bmat, new_btemp, new_bburn, new_bage, new_bcharge, new_bmoist)
     cells = _interact_scatter(cells, cfg, tx, ty, tz, digging, tvals, bvals, active=active)
     conds = (pickup_cond, place_cond, dig_cost, eat_cost, push_cond, eat_active, eat_inv)
-    bodies, cost = _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, slot_first, slot_last)
+    bodies, cost = _interact_finish(
+        bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn, tmoist, slot_first, slot_last
+    )
     # Preserve actual success and material at resolution time, before the physics passes.
     return cells, bodies, cost, (dig_cond, place_cond, tcx, tcy, tcz, tmat, new_tmat)

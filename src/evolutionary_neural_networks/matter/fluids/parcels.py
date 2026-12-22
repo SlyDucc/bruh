@@ -1,5 +1,7 @@
 """Share fluid density, neighbor lookup and whole-parcel moves between the ADR 0020 models."""
 
+from functools import cache
+
 import jax
 import jax.numpy as jnp
 
@@ -16,16 +18,18 @@ def fluid_density(cells, chem):
     return jnp.where(fluid, effective_density(chem, cells.material, cells.temp), 0.0)
 
 
+@cache
 def face_neighbors(shape):
     """Use a self edge at the boundary so a search cannot cross the shell."""
     grid_size = shape[0] * shape[1] * shape[2]
-    grid = jnp.arange(grid_size).reshape(shape)
-    adjacent = []
-    for axis in range(3):
-        for offset in (-1, 1):
-            index = jnp.arange(shape[axis]) + offset
-            adjacent.append(jnp.take(grid, index, axis=axis, mode="clip"))
-    return jnp.stack(adjacent).reshape(6, grid_size)
+    with jax.ensure_compile_time_eval():  # A cached tracer would leak into later traces.
+        grid = jnp.arange(grid_size).reshape(shape)
+        adjacent = []
+        for axis in range(3):
+            for offset in (-1, 1):
+                index = jnp.arange(shape[axis]) + offset
+                adjacent.append(jnp.take(grid, index, axis=axis, mode="clip"))
+        return jnp.stack(adjacent).reshape(6, grid_size)
 
 
 def select_disjoint(ready):
