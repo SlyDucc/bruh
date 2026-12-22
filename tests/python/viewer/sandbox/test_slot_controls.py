@@ -38,10 +38,10 @@ def test_replacement_first_observation_and_neighbor_reward(sim, monkeypatch):
 
         return apply
 
-    monkeypatch.setattr(sim._state.runner, "_brain_logits_vmap", lambda *_: None)
-    monkeypatch.setattr(sim._state.runner, "_brain_apply", capture)
+    monkeypatch.setattr(sim._state.brain_runner, "_brain_logits_vmap", lambda *_: None)
+    monkeypatch.setattr(sim._state.brain_runner, "_brain_apply", capture)
     features = jnp.zeros((sim._state._capacity, 1))
-    sim._state.runner._brain_logits(sim._state._bodies.alive, features, features, features)
+    sim._state.brain_runner._brain_logits(sim._state._bodies.alive, features, features, features)
     assert observed == {0: 0.0, 1: 7.0}
 
 

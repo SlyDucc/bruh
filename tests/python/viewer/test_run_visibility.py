@@ -34,6 +34,12 @@ def test_each_stage_script_is_known_to_the_viewer():
     assert scripts == set(runs.STAGES)
 
 
+def test_run_index_is_in_this_checkout_by_default(monkeypatch):
+    """A wrong checkout path turns the index off without an error."""
+    monkeypatch.delenv("ENN_RUN_INDEX", raising=False)
+    assert run_record._index() == ROOT / ".cache/run-index.txt"
+
+
 def test_run_in_any_folder_is_listed_from_setup_to_summary(writer, tmp_path):
     folder = writer.directory
     writer.announce()
