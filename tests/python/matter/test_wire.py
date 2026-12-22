@@ -28,12 +28,13 @@ from evolutionary_neural_networks.matter.passes.fields import fields_pass
 from evolutionary_neural_networks.matter.passes.fire import fire_pass
 from evolutionary_neural_networks.matter.passes.heat import heat_pass
 from evolutionary_neural_networks.matter.passes.life import life_pass
+from evolutionary_neural_networks.matter.passes.moisture import moisture_pass
 from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.passes.react import react_pass
 from evolutionary_neural_networks.matter.passes.support import support_pass
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES, run_ticks
 
-_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
+_FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound", "moisture")
 
 
 @pytest.fixture(scope="module")
@@ -78,6 +79,7 @@ def test_default_passes_wire(chem: Chemistry) -> None:
         charge_pass,
         life_pass,
         fields_pass,
+        moisture_pass,
     )
     cells = _initial(chem)
     key = jax.random.PRNGKey(7)
@@ -143,7 +145,7 @@ def test_compile_lowering_stays_flat(chem: Chemistry) -> None:
 
 @pytest.mark.slow
 def test_pass_rates_schedule(chem: Chemistry) -> None:
-    """The default rates run life once in 8 ticks and match under jit.
+    """The default rates run life and moisture once in 8 ticks and match under jit.
 
     Material counts stay exact. The same key gives the same
     world bit for bit, in eager calls and under `jax.jit`. The
@@ -151,7 +153,7 @@ def test_pass_rates_schedule(chem: Chemistry) -> None:
     at 0, so the maximum age after 8 ticks is 1. With all rates
     equal to 1, the maximum age is 8.
     """
-    assert DEFAULT_PASS_RATES == (1, 1, 2, 2, 2, 2, 8, 2)
+    assert DEFAULT_PASS_RATES == (1, 1, 2, 2, 2, 2, 8, 2, 8)
     assert len(DEFAULT_PASS_RATES) == len(DEFAULT_PASSES)
     cells = _initial(chem)
     key = jax.random.PRNGKey(7)
