@@ -141,7 +141,8 @@ create_box() {
     local out id
     if [[ ! -e "$work/asked-$label" ]]; then
         : > "$work/asked-$label" || return 1
-        out=$(limit 180 vastai create instance "$1" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" \
+        # One try only: a retry after a lost answer gets a refusal, although the first try rented the box.
+        out=$(limit 180 vastai --retry 1 create instance "$1" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" \
             --ssh --direct --label "$label" --raw \
             --onstart-cmd "apt-get update && apt-get install -y git curl tmux rsync ca-certificates" \
             < /dev/null 2> "$work/error")

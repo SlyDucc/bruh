@@ -13,7 +13,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 OFFERS = json.dumps([{"id": i, "dph_total": 0.2, "geolocation": "Test"} for i in (1, 2, 3)])
 # The file `box` holds the label while box 77 is rented. CREATE and DESTROY choose a failure.
-VASTAI = """echo "$1 $2" >> {calls}
+VASTAI = """[[ "$1" != --retry ]] || {{ echo "retry $2" >> {calls}; shift 2; }}
+echo "$1 $2" >> {calls}
 case "$1 $2" in
     "search offers") echo '{offers}' ;;
     "create instance")
@@ -152,7 +153,7 @@ def test_a_failed_create_stops_and_says_if_a_box_can_exist(box, create, message)
     output = process.communicate(timeout=60)[0].decode()
     assert process.returncode == 1 and message in output, output
     made = calls.read_text().splitlines()
-    assert made.count("create instance") == 1
+    assert made.count("create instance") == made.count("retry 1") == 1
     label = next(line for line in made if line.startswith("label ")).removeprefix("label ")
     last = output.strip().splitlines()[-1]
     assert message in last and (label in last) == (create == "unclear")
