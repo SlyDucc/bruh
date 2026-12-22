@@ -55,8 +55,8 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `synapse_slots` | `GROW_SYNAPSE_SLOTS` | 0 | 0 | Synapse list size; 0 uses full matrices |
 | `candidates` | `GROW_CANDIDATES` | 32 | 32 | Candidate connections scored at a time |
 | `retina` | `GROW_RETINA` | `True` | `False` | Plastic retinal filter over the sensory grid |
-| `retina_evolve` | `GROW_RETINA_EVOLVE` | `False` | `False` | |
-| `retina_init_channels` | `GROW_RETINA_INIT_CHANNELS` | 2 | 2 | |
+| `retina_evolve` | `GROW_RETINA_EVOLVE` | `False` | `False` | Evolve the number of active retina channels and the plasticity of each |
+| `retina_init_channels` | `GROW_RETINA_INIT_CHANNELS` | 2 | 2 | Active retina channels at the start when `retina_evolve` is on |
 | `salience_far_heads` | `GROW_SALIENCE_FAR_HEADS` | 0 | 0 | Plastic WTA salience heads over the 27 far slots; 0 disables |
 | `salience_near_heads` | `GROW_SALIENCE_NEAR_HEADS` | 0 | 0 | Evolved WTA salience heads over the 27 near slots; 0 disables |
 | `salience_far_rays` | `GROW_SALIENCE_FAR_RAYS` | `True` | `True` | Treat far slots as 27 rays with proximity hit-gating; `False` uses 3x3x3 patch coords |
@@ -65,8 +65,8 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `mut_del_conn` | `GROW_MUT_DEL_CONN` | 0.15 | 0.15 | Chance per child to delete one connection |
 | `mut_add_neuron` | `GROW_MUT_ADD_NEURON` | 0.08 | 0.08 | Chance per child to split a connection |
 | `mut_del_neuron` | `GROW_MUT_DEL_NEURON` | 0.04 | 0.04 | Chance per child to delete one hidden neuron |
-| `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.04 | 0.04 | |
-| `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | |
+| `mut_add_retina` | `GROW_MUT_ADD_RETINA` | 0.04 | 0.04 | Chance per child to add one retina channel |
+| `mut_del_retina` | `GROW_MUT_DEL_RETINA` | 0.04 | 0.04 | Chance per child to delete one retina channel |
 
 <!-- generated:end brain-config -->
 
@@ -84,7 +84,7 @@ To test either mechanism, pass `GROW_LIFETIME_RIGL=True` or `GROW_PREDICTIVE=Tru
 The saved config records the selected flags.
 See [Agent loop and learning](../explanation/agent-loop-and-learning.md) for the difference between lifetime learning and evolution.
 
-`growing_mutator` in `brains/mutate.py` reads the four mutation fields from the config.
+`growing_mutator` in `brains/mutate.py` reads the six mutation fields from the config.
 
 `BrainConfig` checks its fields when you build it.
 Each field must have the type of its default, so a count must be an `int` and a flag must be a `bool`.
@@ -153,8 +153,8 @@ The frozen grid config lives in `matter/cells.py` as `Config`.
 
 <!-- generated:end grid-config -->
 
-`Cells` in `matter/cells.py` holds eight fields per world.
-Six fields have shape `(X, Y, Z)`.
+`Cells` in `matter/cells.py` holds ten fields per world.
+Eight fields have shape `(X, Y, Z)`.
 Two coarse fields have shape `(X//2, Y//2, Z//2)`.
 
 | Field | Content |
@@ -167,6 +167,8 @@ Two coarse fields have shape `(X//2, Y//2, Z//2)`.
 | `light` | Light per cell (`bfloat16`) |
 | `odor` | Coarse odor field at half resolution |
 | `sound` | Coarse sound field at half resolution |
+| `dig_progress` | Dig actions on an unbroken block (`uint8`) |
+| `moisture` | Stored water per cell from 0 to 255 (`uint8`) |
 
 `initial_cells` fills the interior with air.
 A bedrock shell covers all six outer faces.
@@ -263,7 +265,7 @@ It also holds temperature, grounded, inventory, alive, and signal arrays.
 
 ### Step passes and rates
 
-`matter/step.py` runs eight passes in a fixed order.
+`matter/step.py` runs nine passes in a fixed order.
 `DEFAULT_PASS_RATES` aligns with that order.
 
 <!-- generated:begin pass-table -->
@@ -343,7 +345,7 @@ Preset names come from `PRESET_NAMES` in `viewer/sandbox/presets.py`.
 
 `build_preset_scene` uses seed 42 and `max_agents` 8 by default.
 A built scene starts at tick and step zero.
-All eight passes start enabled at `DEFAULT_PASS_RATES`.
+All nine passes start enabled at `DEFAULT_PASS_RATES`.
 Physics ticks start at 4.
 Bodies start dead and empty.
 
@@ -382,5 +384,5 @@ It wraps the genome in a `GrowingBrain` with the loaded or default matter config
 | `genome` | `GrowingBrain` with a loaded genome |
 
 Pass names come from `PASS_NAMES` in `matter/sandbox/scene.py`.
-The names are `move`, `support`, `react`, `heat`, `fire`, `charge`, `life`, and `fields`.
+The names are `move`, `support`, `react`, `heat`, `fire`, `charge`, `life`, `fields`, and `moisture`.
 Interact names are `none`, `eat`, `pick_up`, `place`, `dig`, and `push`.

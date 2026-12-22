@@ -26,7 +26,7 @@ For each catalog number, read the [generated matter tables](../reference/matter-
 
 ## What one cell holds
 
-One cell holds eight fields (`matter/cells.py:Cells`).
+One cell holds ten fields (`matter/cells.py:Cells`).
 
 | Field | Shape | Holds |
 | :--- | :--- | :--- |
@@ -38,11 +38,13 @@ One cell holds eight fields (`matter/cells.py:Cells`).
 | `light` | full grid | Light level at the cell |
 | `odor` | half grid | Odor strength at half resolution |
 | `sound` | half grid | Sound strength at half resolution |
+| `dig_progress` | full grid | Dig actions on an unbroken block, `uint8` |
+| `moisture` | full grid | Stored water from 0 to 255, `uint8` |
 
 Full fields have shape `(X, Y, Z)`.
 The coarse fields `odor` and `sound` have shape `(X//2, Y//2, Z//2)`.
-Five fields travel with matter in swaps.
-The move pass carries `material`, `temp`, `charge`, `burn`, and `age`.
+Six fields travel with matter in swaps.
+The move pass carries `material`, `temp`, `charge`, `burn`, `age`, and `moisture`.
 Light, odor, and sound stay at their positions.
 Those three fields describe space, not matter.
 
@@ -125,7 +127,7 @@ The bedrock shell covers the edge in shipped worlds.
 ## Pass order and rates
 
 `DEFAULT_PASSES` in `matter/step.py` fixes one order.
-The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2)`.
+The schedule tuple `DEFAULT_PASS_RATES` gives `(1, 1, 2, 2, 2, 2, 8, 2, 8)`.
 Callers opt in to the schedule with `rates=DEFAULT_PASS_RATES`.
 The default `rates=None` runs every pass on every tick.
 A rate over 1 runs a pass only on ticks that divide by the rate.
@@ -142,6 +144,7 @@ A rate over 1 runs a pass only on ticks that divide by the rate.
 | 6 | `charge` | 2 | Charge diffusion in conductors |
 | 7 | `life` | 8 | Light, age, and emit rules |
 | 8 | `fields` | 2 | Odor and sound spread and decay |
+| 9 | `moisture` | 8 | Soaking, seepage, and drying in porous cells |
 
 Support runs every tick.
 A fall solid drops one cell per move tick.
@@ -213,6 +216,7 @@ A cell at `max_age` turns into `age_into`.
 Emit rules read a snapshot of post-age materials.
 A rule needs a temperature range and a chance draw.
 A rule can also need one material in 26 neighbors.
+It can need light, a material below, and moisture in that material.
 Writes never feed the need check in the same call.
 
 Up, down, and any writes target empty cells only.
@@ -225,11 +229,14 @@ Water turns to ice under 0 degrees.
 Fire and water react into steam.
 Fuels burn into ash or smoke.
 
-A plant grows only from a seed near water.
-Soil and mud cannot start plant life.
+A plant grows only from a seed.
+The seed needs light and soil below it with 10 percent moisture or more.
+Bare soil and mud cannot start plant life.
 
-Plant spreads seed and ages into fruit.
-Fruit ages into rot and rot into soil.
+A plant on moist ground grows fruit beside it and ages into rot.
+Fruit releases seeds and ages into rot.
+Rot ages into air.
+A seed that does not sprout also ages into air.
 Burning interrupts each life stage.
 
 ## Support and structure

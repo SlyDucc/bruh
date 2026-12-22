@@ -108,9 +108,8 @@ Pass `--out-dir` to choose a different folder.
 
 ## Common flags
 
-All stages share the core flags.
-The table shows Stage 1 defaults.
-Stage 3 and Stage 4 change some defaults.
+The first table shows the Stage 1 defaults of the shared flags. Other stages change some defaults.
+Comm has no `--agents-per-world`. The second table shows flags that only Stage 1 has, unless a row says otherwise.
 Run `--help` on the stage file for the full list.
 
 | Flag | Stage 1 default | Meaning |
@@ -128,6 +127,18 @@ Run `--help` on the stage file for the full list.
 | `--steps` | `4000` | Agent steps per episode |
 | `--physics-ticks` | `1` | Physics ticks per agent step |
 | `--fluid-flow` | off | Use [ADR 0020](../adr/0020-fluid-flow.md) face flow for training, baselines, and evaluation |
+| `--grid X Y Z` | `32 16 32` | Grid size |
+| `--gens` | `60` | Total generations, including any completed before a resume |
+| `--seed` | `0` | Master seed |
+| `--survival-weight` | `0.05` | Weight of the survival term in fitness |
+| `--out-dir` | `runs/stage1` | Result folder |
+| `--smoke` | off | Tiny CPU check in under 60 seconds |
+| `--no-write` | off | Print results and write no files |
+
+### Stage 1 flags
+
+| Flag | Default | Meaning |
+| :--- | :--- | :--- |
 | `--environment` | `ecosystem` | Environment type, or a comma list that world seeds cycle through ([ADR 0024](../adr/0024-environment-types-and-extended-worlds.md)) |
 | `--region-side` | `16` | Width in cells of each `patchwork` region; 8 or more |
 | `--region-biomes` | all | Comma list of biomes that `patchwork` regions draw from |
@@ -139,13 +150,18 @@ Run `--help` on the stage file for the full list.
 | `--with-knockout` | off | Also evaluate `learning_off` controls during validation and holdout (required for `stage1_pass`) |
 | `--eval-mode` | `clone` | `clone` tiles the candidate across groups; `shared` evaluates the full population together in one world per seed |
 | `--eval-grid X Y Z` | same as `--grid` | Grid size for `--eval-mode shared` |
-| `--grid X Y Z` | `32 16 32` | Grid size |
-| `--gens` | `60` | Total generations, including any completed before a resume |
-| `--seed` | `0` | Master seed |
-| `--survival-weight` | `0.05` | Weight of the survival term in fitness |
-| `--out-dir` | `runs/stage1` | Result folder |
-| `--smoke` | off | Tiny CPU check in under 60 seconds |
-| `--no-write` | off | Print results and write no files |
+| `--vision-rays` | off | 27 forward rays replace the pooled far cells. Stage 2 has it too |
+| `--vision-range` | `24` | Ray length in cells. Stage 2 has it too |
+| `--eat-cost` | `BodyConfig` value | Energy for each eat choice. Stage 2 has it too |
+| `--retina-channels` | `2` | Output channels of the retina |
+| `--evolve-retina` | off | Mutation can add, delete, and tune retina channels |
+| `--retina-init-channels` | `2` | Active channels at the start with `--evolve-retina` |
+| `--salience-far-heads` | `0` | Attention heads over the 27 far slots; `0` disables |
+| `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
+| `--no-salience-far-rays` | off | Read the far slots as patch cells and not as rays |
+| `--init-conns` | `16` | Random input to output connections in a new genome |
+
+### Stage 2 and Stage 4 options
 
 Stage 2 uses `--curriculum lifetime` by default.
 Set `--vision-rays`, `--vision-range`, and `--eat-cost` to match the Stage 1 run.
@@ -378,7 +394,7 @@ Pass `--full-adr` to `experiments/gates/gates.py` for 32 seeds and 10000 ticks.
 
 Gate 3 deletes every edible cell before it measures recovery.
 In the [life catalog](../../src/evolutionary_neural_networks/matter/catalog/life.toml), this deletes all seed, plant, fruit and rot cells.
-Only seeds produce plants. Only plants produce seeds and fruit.
+Only seeds produce plants, only plants produce fruit, and only fruit produces seeds.
 With this catalog, no food source remains after deletion.
 The gate can fail even when food grows in an intact world.
 

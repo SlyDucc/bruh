@@ -392,9 +392,9 @@ Snapshot and restore act on the full scene.
 
 ## Turn passes on and set rates
 
-The dock lists eight passes by name.
+The dock lists nine passes by name.
 The pass names are `move`, `support`, `react`, and `heat`.
-The next names are `fire`, `charge`, `life`, and `fields`.
+The next names are `fire`, `charge`, `life`, `fields`, and `moisture`.
 
 1. Tick a pass checkbox to turn the pass on or off.
 2. Set the rate input next to a pass to change its rate.

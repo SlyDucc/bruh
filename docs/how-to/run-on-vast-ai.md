@@ -16,7 +16,7 @@ stale_after: "2027-06-09"
 # How to run on a vast.ai box
 
 Use this guide to run a long evolution on a rented GPU.
-The pack script puts the committed code in one file. The box does not need access to the private GitHub repository.
+The pack script puts the committed code in one file. The box does not need access to GitHub.
 
 ## Prerequisites
 
@@ -31,8 +31,8 @@ The pack script puts the committed code in one file. The box does not need acces
    scripts/remote/pack.sh runs/stage1-run1
    ```
 
-   Packing a run folder copies its files. It does not restore the run state.
-   [ADR 0017](../adr/0017-shared-stage-runner.md) reserves exact resume for a future change.
+   Packing a run folder copies its files. To continue a saved population on the box, use `--resume-population`
+   ([Common flags](run-matter-evolution-stages.md#common-flags)).
 
 2. On vast.ai, rent a box with an image that has CUDA 12, for example the PyTorch or CUDA template.
    Choose 40 GB of disk or more.
