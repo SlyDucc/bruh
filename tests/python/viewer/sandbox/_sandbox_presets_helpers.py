@@ -241,8 +241,8 @@ def _assert_plant_guard_endstate(stepped, chem, material, fruit_coords, attached
     """Assert every plant column stayed rooted and no fruit fell in `stepped`."""
     plant_id, fruit_id, soil_id = _mid(chem, "plant"), _mid(chem, "fruit"), _mid(chem, "soil")
     after = np.asarray(stepped.cells.material)
-    # A seed can sprout during the run, so new plants are fine and lost ones are not.
-    assert int((after == plant_id).sum()) >= int((material == plant_id).sum()), "ecosystem: plants disappeared"
+    # A seed can sprout during the run, so new plants are fine, but each original plant cell must stay.
+    assert (after[material == plant_id] == plant_id).all(), "ecosystem: plants disappeared"
     lowest: dict[tuple[int, int], int] = {}
     for px, py, pz in np.argwhere(after == plant_id):
         key = (int(px), int(pz))
