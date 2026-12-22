@@ -41,9 +41,17 @@ export function syncTools(u) {
   u.inspectCard.hidden = tool !== "inspect";
   u.brushRow.hidden = ["inspect", "spawn", "box"].includes(tool);
   u.matRow.hidden = !["attach", "box"].includes(tool);
-  if (tool === "inspect") u.inspector.refresh();
-  else { u.state.visionCells = null; u.state.visionAim = null; }
+  if (tool === "inspect") { u.inspector.refresh(); inspectSelection(u); }
+  else u.inspector.clearAgent(); // Another agent can take the slot while this tool is not in use.
   for (const [name, btn] of u.toolButtons) btn.setAttribute("aria-pressed", String(u.state.tool === name));
+}
+// Show the cell and the agent that the person selected in any view or in the table.
+export function inspectSelection(u) {
+  const cell = u.ctx.getSelected();
+  if (!cell || u.state.tool !== "inspect") return;
+  u.inspector.inspectCell(cell.x, cell.y, cell.z);
+  if (cell.slot === undefined) u.inspector.clearAgent();
+  else u.inspector.inspectAgent(cell.slot);
 }
 export function syncBrush(u) {
   u.shapeBtn.textContent = `Brush: ${u.state.brushShape}`; u.radiusInput.value = String(u.state.brushRadius);
