@@ -1,5 +1,7 @@
 """One agent step: sense, apply brains, resolve actions, run physics, apply body effects (ADR 0012, layer 6)."""
 
+from typing import NamedTuple
+
 import jax
 import jax.numpy as jnp
 
@@ -18,13 +20,19 @@ def food_energy_gain(before: Bodies, after: Bodies, food_eaten: jax.Array) -> ja
     return jnp.where(before.alive & (food_eaten > 0), gain, jnp.float32(0.0))
 
 
-def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, before: Bodies) -> dict:
-    """Return per-step metrics with no Python control flow."""
+def alive_means(bodies: Bodies) -> tuple[jax.Array, jax.Array, jax.Array]:
+    """Return the living count, and the mean energy and health of the living (0 when none live)."""
     alive_count = bodies.alive.sum()
     denom = jnp.maximum(alive_count.astype(jnp.float32), jnp.float32(1.0))
     zero = jnp.float32(0.0)
     energy_mean = jnp.where(bodies.alive, bodies.energy, zero).sum() / denom
     health_mean = jnp.where(bodies.alive, bodies.health, zero).sum() / denom
+    return alive_count, energy_mean, health_mean
+
+
+def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, before: Bodies) -> dict:
+    """Return per-step metrics with no Python control flow."""
+    alive_count, energy_mean, health_mean = alive_means(bodies)
     return {
         "alive_count": alive_count,
         "energy_mean": energy_mean,
@@ -71,6 +79,74 @@ def _brain_actions(state, genomes, chem, brain, config, sense):
     return logits, brain_carry
 
 
+class ActedStep(NamedTuple):
+    """One step after the actions and before the physics, with the values that `settle_step` compares against."""
+
+    resolved: tuple
+    food_eaten: jax.Array
+    energy_before: jax.Array
+    health_before: jax.Array
+    physics_key: jax.Array
+    next_key: jax.Array
+
+
+def act_step(cells, bodies: Bodies, logits, chem: Chemistry, body_cfg, key, *, record_events=False) -> ActedStep:
+    """Split the step key and resolve the actions. `resolved` holds what `apply_actions` returns."""
+    next_key, act_key, physics_key = jax.random.split(key, 3)
+    resolved = apply_actions(cells, bodies, logits, chem, body_cfg, act_key, record_events=record_events)
+    _, acted, expected_cost = resolved[:3]
+    raw_eat = jnp.maximum(acted.energy - bodies.energy + expected_cost, jnp.float32(0.0))
+    food_eaten = jnp.where(acted.health < bodies.health, jnp.float32(0.0), raw_eat)
+    return ActedStep(resolved, food_eaten, bodies.energy, bodies.health, physics_key, next_key)
+
+
+def settle_step(bodies: Bodies, cells, chem: Chemistry, body_cfg, energy_before, health_before, expected_cost):
+    """Apply burial and body effects after the physics; return `(bodies, reward_delta)`."""
+    unburied, crush_dmg = resolve_burial(bodies, cells, chem, body_cfg)
+    return apply_body_effects(unburied, cells, chem, body_cfg, energy_before, health_before, expected_cost, crush_dmg)
+
+
+def resolve_step(
+    state: WorldState,
+    logits: jax.Array,
+    brain_carry,
+    chem: Chemistry,
+    config: WorldConfig,
+    rate_tick=None,
+    static_rate_mod=None,
+    *,
+    record_events=False,
+) -> tuple[WorldState, jax.Array, tuple]:
+    """Run one step from given logits; return `(state, food_eaten, resolved actions)`."""
+    acted = act_step(state.cells, state.bodies, logits, chem, config.body, state.key, record_events=record_events)
+    cells_1, bodies_1, expected_cost = acted.resolved[:3]
+    rates = pass_rates_for_ticks(config.physics_ticks) if config.use_pass_rates else None
+    cells_2 = run_ticks(
+        cells_1,
+        chem,
+        acted.physics_key,
+        state.tick,
+        config.physics_ticks,
+        passes=movement_passes(config.move_capacity),
+        rates=rates,
+        rate_tick=rate_tick,
+        static_sched_mod=static_rate_mod,
+    )
+    bodies_2, reward_delta = settle_step(
+        bodies_1, cells_2, chem, config.body, acted.energy_before, acted.health_before, expected_cost
+    )
+    new_state = WorldState(
+        cells=cells_2,
+        bodies=bodies_2,
+        brain_carry=brain_carry,
+        last_reward_delta=reward_delta,
+        tick=state.tick + jnp.asarray(config.physics_ticks, jnp.int32),
+        step=state.step + jnp.asarray(1, jnp.int32),
+        key=acted.next_key,
+    )
+    return new_state, acted.food_eaten, acted.resolved
+
+
 def advance_world(
     state: WorldState,
     genomes,
@@ -87,37 +163,9 @@ def advance_world(
 
     `sense` replaces the observation encoder, so a caller can change what brains see and keep the world rules.
     """
-    next_key, act_key, phys_key = jax.random.split(state.key, 3)
     logits, brain_carry = _brain_actions(state, genomes, chem, brain, config, sense)
-    energy_before, health_before = state.bodies.energy, state.bodies.health
-    resolved = apply_actions(state.cells, state.bodies, logits, chem, config.body, act_key, record_events=record_events)
-    cells_1, bodies_1, expected_cost = resolved[:3]
-    raw_eat = jnp.maximum(bodies_1.energy - energy_before + expected_cost, jnp.float32(0.0))
-    food_eaten = jnp.where(bodies_1.health < health_before, jnp.float32(0.0), raw_eat)
-    rates = pass_rates_for_ticks(config.physics_ticks) if config.use_pass_rates else None
-    cells_2 = run_ticks(
-        cells_1,
-        chem,
-        phys_key,
-        state.tick,
-        config.physics_ticks,
-        passes=movement_passes(config.move_capacity),
-        rates=rates,
-        rate_tick=rate_tick,
-        static_sched_mod=static_rate_mod,
-    )
-    bodies_2, crush_dmg = resolve_burial(bodies_1, cells_2, chem, config.body)
-    bodies_3, reward_delta = apply_body_effects(
-        bodies_2, cells_2, chem, config.body, energy_before, health_before, expected_cost, crush_dmg
-    )
-    new_state = WorldState(
-        cells=cells_2,
-        bodies=bodies_3,
-        brain_carry=brain_carry,
-        last_reward_delta=reward_delta,
-        tick=state.tick + jnp.asarray(config.physics_ticks, jnp.int32),
-        step=state.step + jnp.asarray(1, jnp.int32),
-        key=next_key,
+    new_state, food_eaten, resolved = resolve_step(
+        state, logits, brain_carry, chem, config, rate_tick, static_rate_mod, record_events=record_events
     )
     return new_state, food_eaten, logits, resolved
 
