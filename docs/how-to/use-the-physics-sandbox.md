@@ -281,7 +281,7 @@ Use the panel to delete an agent or clear all agents.
 
 Use the cut sliders on the **View** page to open the world.
 `Cut X`, `Cut Y`, and `Cut Z` hide cells past the cut index.
-You can then click cells inside the world.
+You can then click cells inside the world. The tools reach only the visible cells.
 A cut face counts as a surface for tools.
 You can attach on the first cell past a cut.
 
@@ -393,6 +393,8 @@ Use **Undo**, **Redo**, **Snapshot**, and **Restore** in the dock.
 Undo and redo act on edits. All cells that you change in one drag are one step.
 Undo restores only the cells that the edit changed. The other cells keep the result of the ticks since then.
 If an edited material moved since the edit, the moved material stays.
+Undo of a **Heat/Cool** edit restores the temperature only. Ice that became steam stays steam.
+**Restore**, **Reset**, a preset, and a loaded scene clear the undo and redo steps.
 Snapshot and restore act on the full scene.
 
 ## Turn passes on and set rates
