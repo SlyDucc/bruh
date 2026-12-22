@@ -16,18 +16,23 @@ from ...brains.io import BrainAction
 from .scoring import (
     _berm_candidates,
     _edible_scores,
+    _far_berm_scores,
     _far_liquid_scores,
+    _far_plant_scores,
     _far_seed_scores,
     _liquid_mask,
     _patches,
     _place_scores,
     _seed_scores,
 )
-from .steering import _MOVE, _NONE, _aim_choice, _make_logits, _move_toward, _steer
+from .steering import _MOVE, _NONE, _aim_choice, _make_logits, _seek, _steer
 
 __all__ = ["AdaptiveForager", "ChainAgent", "FixedForager", "RandomAgent", "ReactiveForager", "WaitNearWater"]
 
 _EAT, _PICK_UP, _PLACE, _DIG = 1, 2, 3, 4
+_FAR_SHARE = 0.02  # one cell in a full far block of 27 has a share of 0.037
+_STARVING = 0.35  # share of full health; a body loses health only after its energy is gone
+_WAIT = _make_logits(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, _NONE)
 _DEFAULT_RGB = jnp.asarray([[225.0, 80.0, 70.0], [70.0, 175.0, 80.0], [200.0, 170.0, 80.0]], dtype=jnp.float32) / 255.0
 
 
@@ -115,70 +120,71 @@ class ChainAgent:
             "timer": jnp.zeros((), jnp.int32),
             "key": key,
             "dug": jnp.zeros((), jnp.bool_),
+            "away": jnp.zeros((), jnp.int32),
         }
 
     def apply(self, params, carry, obs):
         """Run the phase state machine purely on the current observation."""
         params = _params_or_default(params, self)
-        near_cells, far_cells = _patches(obs)
-        key = carry["key"]
-        phase = carry["phase"]
-        timer = carry["timer"]
-        go = lambda sn, sf, act, tn, tf: _steer(sn, sf, near_cells, key, act, tn, tf)[0]  # noqa: E731
-        seed_logits = go(_seed_scores(near_cells), _far_seed_scores(far_cells), _PICK_UP, 0.15, 0.15)
-        far_liquid = _far_liquid_scores(far_cells)
-        berm_n = _berm_candidates(near_cells, jnp.max(far_liquid))
-        dig_phase, _dk, _di, acted_dig = _steer(berm_n, far_liquid, near_cells, key, _DIG, 0.5, 0.22)
-        dug = carry.get("dug", jnp.zeros((), jnp.bool_)) | (acted_dig & (phase == 1))
-        place_n = _place_scores(near_cells)
-        place_hit = _aim_choice(place_n, 0.5)[0]
-        liq = _liquid_mask(near_cells).reshape(3, 3, 3).astype(jnp.float32)
-        total = liq.sum() + jnp.float32(1e-6)
-        axis = jnp.asarray([0.0, 1.0, 2.0], dtype=jnp.float32)
-        cf = (liq.sum(axis=(1, 2)) * axis).sum() / total
-        cr = (liq.sum(axis=(0, 1)) * axis).sum() / total
-        tf = jnp.clip(1.0 + jnp.sign(1.0 - cf), 0.0, 2.0).astype(jnp.int32)
-        tr = jnp.clip(1.0 + jnp.sign(1.0 - cr), 0.0, 2.0).astype(jnp.int32)
-        away = _move_toward(near_cells, tf * 9 + 3 + tr, near_cells[22, 3] > 0.5, near_cells[22, 5] > 0.4, climb=False)
-        away_logits = _make_logits(away[0], away[1], away[2], away[3], 0.0, 0.0, 0.0, _NONE)
-        liquid_near = jnp.any(_liquid_mask(near_cells))
-        to_water = _steer(jnp.full((27,), -1.0, dtype=jnp.float32), far_liquid, near_cells, key, _NONE, 0.5, 0.22)[0]
-        plant_logits = jnp.where(
-            place_hit,
-            go(place_n, _place_scores(far_cells), _PLACE, 0.5, 0.5),
-            jnp.where(liquid_near, away_logits, to_water),
-        )
-        seed_proto = params.get("seed_rgb", _DEFAULT_RGB[2])
-        early_protos = jnp.concatenate([params["target_rgb"][:1], seed_proto[None, :]], axis=0)
-        late_protos = jnp.concatenate([params["target_rgb"], seed_proto[None, :]], axis=0)
-        edible_n = jnp.where(
-            timer > 220, _edible_scores(near_cells, late_protos), _edible_scores(near_cells, early_protos)
-        )
-        edible_f = jnp.where(
-            timer > 220,
-            _edible_scores(far_cells, late_protos, far=True),
-            _edible_scores(far_cells, early_protos, far=True),
-        )
-        harvest_logits, next_key, _i, _a = _steer(edible_n, edible_f, near_cells, key, _EAT, 0.65, 0.65)
-        logits = jnp.where(
-            phase == 0,
-            seed_logits,
-            jnp.where(phase == 1, dig_phase, jnp.where(phase == 2, plant_logits, harvest_logits)),
-        )
-        inv_has = obs.scalar[8] > 0.5
-        to_one = (phase == 0) & inv_has
-        to_two = (phase == 1) & ((dug & liquid_near) | (timer > 180))
-        to_three = (phase == 2) & (~inv_has | (timer > 160))
-        new_phase = jnp.where(
-            to_three, jnp.int32(3), jnp.where(to_two, jnp.int32(2), jnp.where(to_one, jnp.int32(1), phase))
-        )
-        new_timer = jnp.where(new_phase != phase, jnp.zeros((), jnp.int32), timer + 1)
-        new_carry = {"phase": new_phase, "timer": new_timer, "key": next_key, "dug": dug}
+        near, far = _patches(obs)
+        phase, timer = carry["phase"], carry["timer"]
+        next_key, key = jax.random.split(carry["key"])
+        fetch, _hit = _seek(_seed_scores(near), _far_seed_scores(far), near, key, _PICK_UP, 0.15, _FAR_SHARE)
+        dig, digging = _seek(_berm_candidates(near), _far_berm_scores(far), near, key, _DIG, 0.5, _FAR_SHARE)
+        # The gap opens a few steps before the water arrives.
+        dig = jnp.where(carry["dug"] & ~digging, _WAIT, dig)
+        plant, _hit = _seek(_place_scores(near), jnp.full((27,), -1.0), near, key, _PLACE, 0.5, 0.5)
+        harvest, away = _harvest(params, near, far, key, carry["away"], timer)
+        logits = jnp.stack([fetch, dig, plant, harvest])[phase]
+        dug = carry["dug"] | (digging & (phase == 1))
+        carries_seed = obs.scalar[8] > 0.5
+        logits = jnp.where(obs.scalar[1] < _STARVING, _last_bite(near, key, carries_seed, logits), logits)
+        flooded = dug & jnp.any(_liquid_mask(near))
+        done = jnp.stack([carries_seed, flooded | (timer > 180), ~carries_seed, jnp.zeros((), jnp.bool_)])[phase]
+        new_carry = {
+            "phase": phase + done.astype(jnp.int32),
+            "timer": jnp.where(done, jnp.zeros((), jnp.int32), timer + 1),
+            "key": next_key,
+            "dug": dug,
+            "away": away,
+        }
         return BrainAction(logits=logits), new_carry
 
     def default_params(self) -> dict:
-        """Return red and green prototypes, plus the seed prototype for late harvest."""
-        return {"target_rgb": _DEFAULT_RGB[:2], "seed_rgb": _DEFAULT_RGB[2]}
+        """Return the prototypes of ripe food and of the plant that bears it."""
+        return {"target_rgb": _DEFAULT_RGB[:2]}
+
+
+def _last_bite(near, key, carries_seed, logits):
+    """Return logits that eat the carried seed or the crop in reach, else the given logits.
+
+    A seed or a plant feeds a starving agent for longer than the crop needs to bear its next fruit.
+    """
+    crop_near = _edible_scores(near, _DEFAULT_RGB, sharp=True)
+    bite, hit = _seek(crop_near, jnp.full((27,), -1.0), near, key, _EAT, 0.65, 0.65)
+    # An eat aimed at the empty cell above takes the carried item.
+    from_hand = _make_logits(0.0, 0.0, 0.0, 0.0, _MOVE, 0.0, 0.0, _EAT)
+    return jnp.where(hit, bite, jnp.where(carries_seed, from_hand, logits))
+
+
+def _harvest(params, near, far, key, away, timer):
+    """Return `(logits, away)`: eat ripe food, else stay by the plant, which bears more fruit than it is worth eaten.
+
+    Water can carry the seed off before it sprouts. Rest while it grows, then look for the plant.
+    `away` counts the steps without the plant in view. The agent looks around before it leaves.
+    """
+    ripe_near = _edible_scores(near, params["target_rgb"][:1], sharp=True)
+    plant_near = _edible_scores(near, params["target_rgb"][1:], sharp=True)
+    plant_far = _far_plant_scores(far)
+    eat, hit = _seek(ripe_near, plant_far, near, key, _EAT, 0.65, _FAR_SHARE)
+    # Fruit on top of the plant is out of reach from the floor, and a body falls before it aims.
+    leap = _make_logits(0.0, 0.0, 0.0, _MOVE, 0.0, 0.0, 0.0, _EAT)
+    eat = jnp.where(~hit & (ripe_near[25] > 0.65), leap, eat)
+    away = jnp.where(jnp.max(plant_near) > 0.65, 0, away + 1)
+    look = _make_logits(_MOVE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, _NONE)
+    leaves = (away > 4) & ((timer > 60) | (jnp.max(plant_far) > _FAR_SHARE))
+    leaves = leaves | (jnp.max(ripe_near) > 0.65)
+    return jnp.where(leaves, eat, jnp.where(away == 0, _WAIT, look)), away
 
 
 class _CueForager:

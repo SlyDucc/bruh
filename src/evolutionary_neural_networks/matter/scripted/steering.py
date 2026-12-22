@@ -134,3 +134,20 @@ def _steer(
     chosen = _make_logits(turn, fwd, side, jump, pitch, yaw, zero, interact)
     plain = _make_logits(turn, fwd, side, jump, pitch, yaw, zero, _NONE)
     return jnp.where(hit, chosen, plain), next_key, aim_idx, hit
+
+
+def _seek(near_scores, far_scores, near_cells, key, interact: int, thr_near: float, thr_far: float):
+    """Steer to a scored cell, or patrol in straight lines while no cell scores; return `(logits, hit)`.
+
+    Straight lines cross a whole room on little energy, where the random walk of `_steer` stays near its start.
+    A patrol also turns at liquid, so it does not wade into a pool.
+    """
+    logits, _key, _index, hit = _steer(near_scores, far_scores, near_cells, key, interact, thr_near, thr_far)
+    found = (jnp.max(near_scores) > thr_near) | (jnp.max(far_scores) > thr_far)
+    u = jax.random.uniform(jax.random.fold_in(key, 1))
+    blocked = (near_cells[22, 3] <= 0.9) | (near_cells[22, 5] > 0.4)
+    side = jnp.where(u < 0.5, _MOVE, -_MOVE)
+    turn = jnp.where(blocked | (jnp.abs(u - 0.5) < 0.02), side, jnp.float32(0.0))
+    fwd = jnp.where(blocked, jnp.float32(0.0), _MOVE)
+    patrol = _make_logits(turn, fwd, 0.0, 0.0, 0.0, 0.0, 0.0, _NONE)
+    return jnp.where(found, logits, patrol), hit
