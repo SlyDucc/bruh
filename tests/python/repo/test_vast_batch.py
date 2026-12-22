@@ -12,6 +12,26 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 OFFERS = json.dumps([{"id": i, "dph_total": 0.2, "geolocation": "Test"} for i in (1, 2, 3)])
+# The file `box` holds the label while box 77 is rented. CREATE and DESTROY choose a failure.
+VASTAI = """echo "$1 $2" >> {calls}
+case "$1 $2" in
+    "search offers") echo '{offers}' ;;
+    "create instance")
+        python3 -c "import time; time.sleep(${{CREATE_S:-0}})"
+        while [[ "$1" != --label ]]; do shift; done
+        [[ "${{CREATE:-}}" == refused ]] || echo "$2" > {box}
+        [[ -z "${{CREATE:-}}" ]] || {{ echo "server error"; exit 1; }}
+        echo '{{"new_contract": 77}}' ;;
+    "show instance") echo '{{"actual_status": "loading"}}' ;;
+    "show instances")
+        [[ "${{LIST:-}}" != fails ]] || exit 1
+        [[ -f {box} ]] && echo "[{{\\"id\\": 77, \\"label\\": \\"$(cat {box})\\"}}]" || echo "[]" ;;
+    "destroy instance")
+        python3 -c "import time; time.sleep(${{DESTROY_S:-0}})"
+        [[ -z "${{DESTROY:-}}" ]] || {{ echo "server error"; exit 0; }}
+        mv {box} {box}.gone && echo "destroying instance 77." ;;
+esac
+"""
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 
 
@@ -32,22 +52,19 @@ def box(tmp_path):
     (tmp_path / "batch.txt").write_text("echo hi\n")
     _executable(remote / "pack.sh", f'echo "wrote {tmp_path}/x.tar.gz (1K)"\n')
     _executable(stubs / "sleep", "exec python3 -c 'import time; time.sleep(0.05)'\n")
-    _executable(
-        stubs / "vastai",
-        f"""echo "$1 $2" >> {calls}
-case "$1" in
-    search) echo '{OFFERS}' ;;
-    create) python3 -c "import time; time.sleep(${{CREATE_S:-0}})"; echo '{{"new_contract": 77}}' ;;
-    show) echo '{{"actual_status": "loading"}}' ;;
-esac
-""",
-    )
+    _executable(stubs / "vastai", VASTAI.format(calls=calls, box=tmp_path / "box", offers=OFFERS))
 
-    def start(**env):
+    def start(stdout=subprocess.PIPE, **env):
+        """Start the script in its own process group, as an interactive shell does."""
         path = f"{stubs}:{os.environ['PATH']}"
         command = ["bash", str(remote / "vast_batch.sh"), str(tmp_path / "batch.txt")]
         return subprocess.Popen(
-            command, env={**os.environ, "PATH": path, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            command,
+            env={**os.environ, "PATH": path, **env},
+            stdin=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
         )
 
     return start, calls, tmp_path / "repo/runs/vast-ledger.md"
@@ -60,17 +77,73 @@ def _wait_for(calls: Path, name: str) -> None:
         time.sleep(0.02)
 
 
-@pytest.mark.parametrize(("sig", "code"), [(signal.SIGTERM, 143), (signal.SIGINT, 130)])
+@pytest.mark.parametrize(("sig", "code"), [(signal.SIGTERM, 143), (signal.SIGINT, 130), (signal.SIGHUP, 129)])
 @pytest.mark.parametrize(("create_s", "seen"), [("0", "show instance"), ("0.5", "create instance")])
 def test_stop_signal_destroys_the_box_and_rents_no_other(box, sig, code, create_s, seen):
     start, calls, ledger = box
     process = start(CREATE_S=create_s)
     _wait_for(calls, seen)
-    process.send_signal(sig)
+    os.killpg(process.pid, sig)
     output = process.communicate(timeout=30)[0].decode()
     assert process.returncode == code, output
     made = calls.read_text().splitlines()
     assert made.count("create instance") == made.count("destroy instance") == 1, output
+    assert ledger.read_text().count("| 77 (Test") == 1
+
+
+def test_a_second_ctrl_c_during_the_cleanup_changes_nothing(box):
+    start, calls, ledger = box
+    process = start(DESTROY_S="0.5")
+    _wait_for(calls, "show instance")
+    os.killpg(process.pid, signal.SIGINT)
+    _wait_for(calls, "destroy instance")
+    for _ in range(8):
+        os.killpg(process.pid, signal.SIGINT)
+        time.sleep(0.1)
+    output = process.communicate(timeout=30)[0].decode()
+    assert process.returncode == 130, output
+    assert calls.read_text().count("create instance") == 1
+    assert ledger.read_text().count("| 77 (Test") == 1
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGHUP])
+def test_a_closed_output_does_not_stop_the_cleanup(box, sig):
+    """`| tee log` ends on Ctrl+C before the script does, and a closed terminal rejects each message."""
+    start, calls, ledger = box
+    process = start()
+    _wait_for(calls, "show instance")
+    process.stdout.close()
+    os.killpg(process.pid, sig)
+    process.wait(timeout=30)
+    assert calls.read_text().count("destroy instance") == 1
+    assert ledger.read_text().count("| 77 (Test") == 1
+
+
+def test_a_box_from_a_failed_create_is_found_by_its_label(box):
+    start, calls, _ = box
+    process = start(CREATE="fails after the rental")
+    _wait_for(calls, "show instance\n")
+    os.killpg(process.pid, signal.SIGTERM)
+    output = process.communicate(timeout=30)[0].decode()
+    assert calls.read_text().count("destroy instance") == 1, output
+
+
+@pytest.mark.parametrize(("listing", "message"), [("", "no box was rented"), ("fails", "CHECK BY HAND")])
+def test_a_refused_create_stops_and_says_if_a_box_can_exist(box, listing, message):
+    start, calls, _ = box
+    process = start(CREATE="refused", LIST=listing)
+    output = process.communicate(timeout=30)[0].decode()
+    assert process.returncode == 1 and message in output, output
+    assert calls.read_text().count("create instance") == 1
+
+
+def test_a_failed_destroy_retries_and_rents_no_other_box(box):
+    start, calls, ledger = box
+    process = start(DESTROY="fails")
+    output = process.communicate(timeout=60)[0].decode()
+    assert process.returncode == 1 and "DESTROY FAILED: destroy 77" in output, output
+    made = calls.read_text().splitlines()
+    assert (made.count("create instance"), made.count("destroy instance")) == (1, 5)
     assert ledger.read_text().count("| 77 (Test") == 1
 
 
