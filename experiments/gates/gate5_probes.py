@@ -14,7 +14,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.flow import flow_pass
+from evolutionary_neural_networks.matter.fluids.flow import flow_pass
 from evolutionary_neural_networks.matter.passes.move import idle_move_blocks
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import run_steps

@@ -49,7 +49,7 @@ Unknown API paths return 404 with error `not found`.
 | Rule | Value | Status on failure |
 | :--- | :--- | :--- |
 | Host header on loopback | `127.0.0.1`, `localhost`, or `[::1]` with port | 403 `forbidden host` |
-| Control body limit (`MAX_BODY`) | 4096 bytes | 400 `bad body length` |
+| Control body limit (`MAX_BODY`) | 128 KiB | 400 `bad body length` |
 | Scene body limit (`MAX_SCENE_BODY`) | 8 MiB | 413 `scene body too large` |
 | Control content type | `application/json` | 415 |
 | Control body shape | one JSON object | 400 |
@@ -141,12 +141,16 @@ Pass `--no-training` to hide it, or pass `--training` to force it on and start p
 The 3D view stays on the page, and one dock next to it shows one page at a time.
 Drag the vertical divider between the 3D view and the dock to resize the dock.
 Double-click the divider to reset its width.
+Charts on **Metrics** show the mean energy, the mean health, and the living agents over time.
 
-**View** shows the side and top views. **Metrics** shows the selected cell, the world summary, the simulation
-speed, and the agents table. **Training** shows **Experiments** and **Training progress** in training mode.
+**View** has the cut sliders, the outer shell, the overlay with its color scale, and the side and top views.
+**Metrics** shows the selected cell, the world summary, the simulation
+speed, and the agents table. Click an agent in the 3D view, the top view, or the table to select it. The selection
+moves with the agent. **Training** shows **Experiments** and **Training progress** in training mode.
 The sandbox adds the **Edit**, **Physics**, and **Help** pages.
 Add `--sandbox` to `--training` to get the edit pages and the **Training** page in one viewer.
 A replayed training world has no edit pages: the replay does not accept edits.
+Your editor or demo world stays paused in memory. Click **Leave training world** to go back to it.
 
 In **Experiments**, expand **New training run** to choose a task, device, seed, and generation count.
 **Tiny test** uses the two-generation smoke settings of the selected script.
@@ -161,7 +165,8 @@ Training mode adds these actions to `POST /api/control`.
 | `train` | `stage`, `seed`, `gens` | New job with a unique directory under `runs/` |
 | `stop_training` | `id` | Stop request for a job that this viewer started |
 | `unlimited` | `enabled` (boolean) | Sets unlimited playback for the current and subsequent replays |
-| `replay` | `id`, optional `generation` and `index` | Status of the new paused world |
+| `replay` | `id`, optional `generation`, `index`, and `follow` | Status of the new world. It is paused, or with `follow` it keeps the playback settings |
+| `leave_replay` | None | Status of the world that was open before the first replay |
 | `metrics` | `id`, optional `offset` | History rows of the run from the byte `offset`: `rows`, `start`, and `next` |
 
 The stage names are `stage1`, `stage2`, `stage3`, `stage4`, `stage4_stepup`, and `comm`.
@@ -169,15 +174,25 @@ Optional fields for `train` include `device` (`cpu` or `cuda`), `fluid`, `smoke`
 For stages that accept an initial genome, set `from_run` to a run ID.
 This starts a new population from that checkpoint.
 
-The viewer scans `runs/` and `experiments/results/` for checkpoints and summaries.
-A command-line run can appear after its first checkpoint.
-New checkpoints include the stage and effective arguments for playback before the summary exists.
+The run list shows each training run of this checkout, from the viewer or the command line, in any output folder.
+It also shows remote runs while [`vast_batch.sh`](../how-to/run-on-vast-ai.md) copies them to `runs/`.
+At its start, a run writes `run.json` with its stage and arguments, and adds its folder to `.cache/run-index.txt`.
+Set `ENN_RUN_INDEX` to use another index file. The viewer also scans `runs/` and `experiments/results/`.
+A run with `--no-write` keeps no files, so the viewer cannot show it.
+
+A run is `running` while its process is alive on this computer, and `finished` after it writes its summary.
+A run that ended before its summary is `interrupted`.
+A run without `run.json`, or a copy of a run on another computer, shows `in progress or interrupted` and its last write.
+**Stop training** appears only for a run that this viewer started.
+The world of a run is available after the first evaluation, which saves the first checkpoint.
 A stop request keeps the last complete checkpoint.
 
 **Training progress** shows charts of the selected run by generation: fitness, food, survival, task success,
 hidden neurons, and synapses. The data is the `history.jsonl` file of the run, which has one row for each generation.
 A chart appears only when the stage logs its values. The page gets new rows each 5 seconds, so the charts follow
 a run in progress. Move the pointer on a chart to read the values of one generation.
+Use **Compare with** to add a second run of the same stage. The page draws its lines dashed, each in the color of
+the same value in the selected run.
 For `metrics`, send the `next` value of the last response as `offset` to get only new rows.
 When `start` is 0, the rows replace the rows of earlier responses. The rows keep only finite numbers.
 
@@ -185,9 +200,14 @@ Choose a run and click **Load training world** to reconstruct a layout.
 The API counts generations and world indices from zero. The page numbers worlds from one.
 Playback uses the current code and the saved genome in each evolved slot of the first group.
 
+**Follow new checkpoints** is on by default. When the shown run saves a better genome, the page loads the world of
+that generation and continues to play it. A paused world does not change, also when you pause it during the load.
+
 **Unlimited playback** is on by default. The world continues past the training episode until you pause it.
-Clear the checkbox to pause at the episode limit. If playback has reached the limit, choose **Resume** after
-you turn unlimited playback on. This setting has no effect on training or scores.
+Clear the checkbox to pause at the episode limit. The status then shows `Episode ended`.
+Choose **Resume** to play the episode again, or turn unlimited playback on first to continue past the limit.
+This setting has no effect on training or scores. The `episode_steps` field of the status
+gives the limit, or `null` with unlimited playback on.
 
 Change the generation to view another layout with the same saved genome.
 Recorded settings take priority. The viewer estimates missing settings from stage defaults.
@@ -218,9 +238,9 @@ It adds undo depth, redo depth, snapshot flag, preset, and agent kinds.
 | `tick` | `n` from 1 to 64 | Queues physics ticks without agent steps |
 | `reset` | `seed` (optional) | Restarts the world with the given or current seed |
 | `set` | `steps_per_tick`, `max_tps`, `physics_ticks` (at least one) | Changes speed or physics ticks |
-| `edit` | `edit` object, `epoch` optional | Applies one sandbox edit |
-| `undo` | none | Restores the previous cells |
-| `redo` | none | Reapplies the undone cells |
+| `edit` | `edit` object; `epoch` and `edit.stroke` optional | Applies one sandbox edit |
+| `undo` | none | Restores the cells that the last edit changed |
+| `redo` | none | Reapplies the undone edit |
 | `snapshot` | none | Stores the current scene in memory |
 | `restore` | none | Restores the stored snapshot scene |
 | `passes` | `enabled`, `rates` | Sets pass toggles or rates by list or name map |
@@ -234,6 +254,7 @@ Pass maps use pass names as keys.
 Unknown pass names return 400.
 A stale edit epoch returns 400 with error `stale epoch`.
 Undo with an empty stack returns 400.
+Consecutive edits with the same `stroke` string make one undo step.
 Restore with no snapshot returns 400.
 
 ### Scene transfer

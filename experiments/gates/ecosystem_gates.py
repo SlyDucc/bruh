@@ -32,7 +32,7 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.flow import enable_flow
+from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.health import (
     check_move_conservation,
     cycles_complete,

@@ -24,7 +24,7 @@ from _comm_helpers import (
 
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, is_passable
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.flow import enable_flow
+from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.grid_ops import rot_point, rotate_grid, rotate_mask
 from evolutionary_neural_networks.scenarios.tasks.comm import (

@@ -8,9 +8,9 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.flow import _interface_head, _predict, enable_flow
-from evolutionary_neural_networks.matter.passes.fluid import _density
-from evolutionary_neural_networks.matter.passes.pressure import _incoming, project_velocity
+from evolutionary_neural_networks.matter.fluids.flow import _interface_head, _predict, enable_flow
+from evolutionary_neural_networks.matter.fluids.parcels import fluid_density
+from evolutionary_neural_networks.matter.fluids.pressure import _incoming, project_velocity
 
 
 def channel(chem):
@@ -33,7 +33,7 @@ def measure(chem):
         return project_velocity(cells, chem, predicted, cells.pressure_pa, count, interface_pa=interface)
 
     cells = channel(chem)
-    rho = _density(cells, chem)
+    rho = fluid_density(cells, chem)
     predicted = _predict(cells, chem, rho)
     interface = _interface_head(cells, chem, rho)
     print(f"water and air (kg/m³) {float(rho[1, 1, 16]):g} {float(rho[-2, 1, 16]):g}")

@@ -164,7 +164,7 @@ The separate test omits one operation at a time from the full solver.
 
 ### What changed in the simulation?
 
-The [movement tests](../../tests/python/matter/passes/test_flow.py) check the face solver at 0.125 m and 0.25 m.
+The [movement tests](../../tests/python/matter/fluids/test_flow.py) check the face solver at 0.125 m and 0.25 m.
 An isolated drop stays still on a level floor.
 An elevated reservoir drives water through a shallow horizontal channel.
 A filled U-shaped pipe settles with the two surfaces at most one cell apart.

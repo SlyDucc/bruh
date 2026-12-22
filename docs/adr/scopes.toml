@@ -29,12 +29,12 @@
   "tests/python/matter/world", "scripts/bench_step_speed.py",
 ]
 0020 = [
-  "src/evolutionary_neural_networks/matter/passes/fluid.py", "src/evolutionary_neural_networks/matter/flow.py",
+  "src/evolutionary_neural_networks/matter/fluids", "src/evolutionary_neural_networks/matter/passes/fluid.py",
+  "src/evolutionary_neural_networks/matter/passes/pressure.py", "src/evolutionary_neural_networks/matter/flow.py",
   "src/evolutionary_neural_networks/matter/cells.py", "src/evolutionary_neural_networks/matter/step.py",
   "src/evolutionary_neural_networks/matter/passes/move.py", "src/evolutionary_neural_networks/matter/world/state.py",
   "src/evolutionary_neural_networks/matter/sandbox/scene.py", "tests/python/matter/sandbox/test_sandbox_scene.py",
-  "tests/python/matter/passes/test_fluid.py", "tests/python/matter/passes/test_flow.py",
-  "tests/python/matter/passes/test_pipe_flow.py",
+  "tests/python/matter/fluids",
 ]
 0021 = ["AGENTS.md", "CONTRIBUTING.md", "docs/adr", "docs/how-to/add-an-adr.md", ".github", "tests/python/repo",
         "scripts/adr_context.py", "scripts/check_code_size.py"]
@@ -53,13 +53,14 @@
 ]
 0026 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0027 = [
-  "src/evolutionary_neural_networks/matter/flow.py", "tests/python/matter/passes/test_flow.py",
+  "src/evolutionary_neural_networks/matter/fluids/flow.py", "tests/python/matter/fluids/test_flow.py",
 ]
 0028 = ["src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents"]
 0029 = [
   "src/evolutionary_neural_networks/matter/cells.py",
   "src/evolutionary_neural_networks/matter/catalog",
   "src/evolutionary_neural_networks/matter/passes",
+  "src/evolutionary_neural_networks/matter/fluids",
   "src/evolutionary_neural_networks/matter/step.py",
   "src/evolutionary_neural_networks/matter/schema",
   "src/evolutionary_neural_networks/matter/chemistry",

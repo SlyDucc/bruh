@@ -227,21 +227,46 @@ function _packVisibleCell(ctx, index, x, y, z) {
 // cameraViewProj and the default-camera fit below so they cannot drift.
 export const CAMERA_FOV = Math.PI / 4;
 
+const CAMERA_MARGIN = 1.05;
+
+// The smallest distance, and the sideways shift, that keep all points inside one pair of frustum planes.
+// Each point has an offset from the target across the view and one along it (`depth`).
+function fitPlanes(points, tanHalf) {
+  let high = -Infinity, low = Infinity;
+  for (const { across, depth } of points) {
+    high = Math.max(high, across - tanHalf * depth);
+    low = Math.min(low, across + tanHalf * depth);
+  }
+  return { dist: (high - low) / (2 * tanHalf), shift: (high + low) / 2 };
+}
+
+// Fit the eight corners of the world box to the frame. The target moves off the box center, because
+// perspective makes the near corners reach farther from the center of the frame than the far corners.
 export function defaultCamera(shape, aspect) {
   const [sizeX, sizeY, sizeZ] = shape;
-  // Fit the whole world box by its bounding sphere: center at the box
-  // center, radius half the box diagonal. The eye distance must put the
-  // sphere inside the frustum, so asin(radius / dist) must stay within
-  // half the smaller of the vertical and horizontal fields of view. A
-  // 1.05 margin keeps the box comfortably inside the frame.
-  const radius = 0.5 * Math.sqrt(sizeX * sizeX + sizeY * sizeY + sizeZ * sizeZ);
-  const halfV = CAMERA_FOV / 2;
-  let half = halfV;
-  if (aspect && Number.isFinite(aspect) && aspect > 0) {
-    half = Math.min(halfV, Math.atan(Math.tan(halfV) * aspect));
+  const cam = { yaw: 0.72, pitch: 0.52, dist: 1, tx: sizeX / 2, ty: sizeY / 2, tz: sizeZ / 2 };
+  const { fwd, right, up } = cameraBasis(cam), tanHalf = Math.tan(CAMERA_FOV / 2);
+  const corners = [];
+  for (const x of [-cam.tx, cam.tx]) {
+    for (const y of [-cam.ty, cam.ty]) corners.push([x, y, -cam.tz], [x, y, cam.tz]);
   }
-  const dist = (radius / Math.sin(half)) * 1.05;
-  return { yaw: 0.72, pitch: 0.52, dist, tx: sizeX / 2, ty: sizeY / 2, tz: sizeZ / 2 };
+  const along = (axis) => corners.map((c) => ({ across: dot(c, axis), depth: dot(c, fwd) }));
+  const wide = fitPlanes(along(right), tanHalf * (aspect > 0 && Number.isFinite(aspect) ? aspect : 1));
+  const tall = fitPlanes(along(up), tanHalf);
+  cam.dist = Math.max(wide.dist, tall.dist) * CAMERA_MARGIN;
+  cam.tx += right[0] * wide.shift + up[0] * tall.shift;
+  cam.ty += right[1] * wide.shift + up[1] * tall.shift;
+  cam.tz += right[2] * wide.shift + up[2] * tall.shift;
+  cam.fit = { ...cam, aspect };
+  return cam;
+}
+
+// Fit the camera to a new frame, unless the person moved it.
+export function refitCamera(cam, shape, aspect) {
+  const { fit } = cam;
+  if (!fit || fit.aspect === aspect) return cam;
+  if (["yaw", "pitch", "dist", "tx", "ty", "tz"].some((key) => cam[key] !== fit[key])) return cam;
+  return { ...defaultCamera(shape, aspect), shapeKey: cam.shapeKey };
 }
 
 // Column-major matrix product a * b.
@@ -388,9 +413,12 @@ export function walkRay(origin, dir, shape, visit) {
   return null;
 }
 
-// First drawn cell hit by the ray, or null.
-export function pickVoxel(origin, dir, snap, info, opts) {
-  return walkRay(origin, dir, snap.shape, (cell) => (
-    isCellDrawn(snap, info, cell[0], cell[1], cell[2], opts) ? { x: cell[0], y: cell[1], z: cell[2] } : null
-  ));
+// First drawn agent or cell hit by the ray, or null. An agent hit also has its `slot`.
+// `agentAt(cell)` returns the agent that the ray hits in that cell (markers.js agentPicker).
+export function pickVoxel(origin, dir, snap, info, opts, agentAt = () => null) {
+  return walkRay(origin, dir, snap.shape, (cell) => {
+    const [x, y, z] = cell, agent = agentAt(cell);
+    if (agent) return { x, y, z, slot: agent.slot };
+    return isCellDrawn(snap, info, x, y, z, opts) ? { x, y, z } : null;
+  });
 }

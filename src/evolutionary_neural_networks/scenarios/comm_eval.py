@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -28,14 +29,13 @@ MAX_WORLDS = 256
 
 
 def _maybe_upgrade(genome: dict, loaded_cfg: BrainConfig, key):
-    """Upgrade a loaded genome to scalar 20 / actions 14 when shapes differ."""
-    old_n, old_out = loaded_cfg.scalar_inputs, loaded_cfg.n_outputs
-    hidden, conns = loaded_cfg.hidden_max, loaded_cfg.init_conns
-    new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=hidden, GROW_INIT_CONNS=conns)
-    if (old_n, old_out) == (20, 14):
-        return genome, new_cfg
-    old_cfg = matter_brain_config(scalar_inputs=old_n, n_outputs=old_out, GROW_HIDDEN_MAX=hidden, GROW_INIT_CONNS=conns)
-    return upgrade_genome_io(genome, old_cfg, new_cfg, key), new_cfg
+    """Widen a loaded genome to scalar 20 / actions 14, and keep every other saved brain setting."""
+    new_cfg = replace(loaded_cfg, scalar_inputs=20, n_outputs=14)
+    if new_cfg == loaded_cfg:
+        return genome, loaded_cfg
+    upgraded = upgrade_genome_io(genome, loaded_cfg, new_cfg, key)
+    # The upgrade template also holds packed synapses, which the brain builds itself from the saved leaves.
+    return {name: leaf for name, leaf in upgraded.items() if name in genome}, new_cfg
 
 
 class CommEvaluator:
@@ -238,17 +238,17 @@ def _arm_fields(prefix: str, arms: dict) -> dict:
 
 
 def build_summary(ctx, result, started: float):
-    """Return the Stage C1 summary dict and its final print line."""
+    """Return the Stage C1 summary dict and its final print line. All final arms score the saved best genome."""
     args = ctx.args
-    if result.last_best_single is None or result.best_payload is None:
+    if result.best_single is None or result.best_payload is None:
         raise RuntimeError("no evaluation ran")
     best_val = result.best_payload
-    final_arms = _eval_single(ctx, result.last_best_single, ctx.eval_schedules, with_random=True)
+    final_arms = _eval_single(ctx, result.best_single, ctx.eval_schedules, with_random=True)
     flip_fields: dict = {}
     if args.mode == "listener":
         for label, genome_f in (
-            ("plastic", result.last_best_single),
-            ("knockout", learning_off(result.last_best_single)),
+            ("plastic", result.best_single),
+            ("knockout", learning_off(result.best_single)),
         ):
             acc = _eval_single(ctx, genome_f, ctx.eval_schedules, flip=True)["active"]["trial_correct"].mean(axis=0)
             flip_fields[f"flip_trial_accuracy_{label}"] = [float(v) for v in acc]

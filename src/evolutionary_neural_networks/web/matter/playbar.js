@@ -2,6 +2,13 @@
 // staleness, and the in-page performance monitor. The helpers are
 // DOM-free so Node tests can import them; createPlaybarController
 // lives in playbar_controller.js and is re-exported here.
+export function statusText(st) {
+  const limit = st.episode_steps ?? null; // Null when the world has no episode limit.
+  const ended = limit !== null && st.paused && st.step >= limit;
+  return { phase: ended ? "Episode ended" : st.status,
+    step: `Step ${st.step}` + (limit !== null && st.step <= limit ? ` of ${limit}` : "") };
+}
+
 export function shouldFlushEdits(action) {
   return !["pause", "resume", "set", "edit", "reset"].includes(action);
 }

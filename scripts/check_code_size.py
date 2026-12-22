@@ -34,7 +34,7 @@ except ImportError:
     _spec.loader.exec_module(_js_scan)
 
 scan_js_text = _js_scan.scan_js_text
-js_header_ok = has_js_header = _js_scan.js_header_ok
+js_header_ok = _js_scan.js_header_ok
 
 
 @dataclass(frozen=True)
@@ -101,9 +101,6 @@ def scan_python_text(text):
         return _functions_from_tree(ast.parse(text))
     except SyntaxError:
         return []
-
-
-python_functions = scan_py_text = py_functions = scan_python_text
 
 
 def _py_header_ok_tree(tree):
