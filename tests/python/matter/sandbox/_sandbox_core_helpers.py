@@ -36,6 +36,7 @@ PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fie
 
 
 def _step_scene_canonical(scene, canonical_pass_jits, n_ticks: int):
+    """Step `scene` via canonical pass jits, replicating `step_scene_ticks` filtering and `run_tick` rules."""
     key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(int(scene.seed))
     rates = [int(r) for r in scene.pass_rates] + [1] * len(PASS_NAMES)
     on = scene.pass_enabled

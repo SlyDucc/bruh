@@ -10,7 +10,8 @@ The tests pin only these signatures:
 The physics assertions accept any catalog path that shows the named phenomenon: each starter cycle must contain its
 ingredients up front and must move material counts in the expected direction after 16 seeded physics ticks.
 
-Each starter cycle has a fast sibling on an 8-cubed grid with only the passes its phenomenon needs, stepped through
+Each starter cycle has a fast sibling with only the passes its phenomenon needs (8-cubed, except support collapse,
+which needs its 12-cubed length), stepped through
 `canonical_pass_jits` with the key fold, phase, and rate gate of `run_ticks`. The siblings use seed 42 and the same
 assertions, but their RNG stream and trajectory differ from the slow all-passes versions on the 12-cubed grid.
 """

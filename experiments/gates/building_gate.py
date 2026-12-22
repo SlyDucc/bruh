@@ -109,6 +109,7 @@ def _run_rollout(chem, grid: Config, seeds: int, steps: int, allow_place: bool, 
 
 
 def _food_total(metrics) -> jax.Array:
+    """Return food per world, shape `(worlds,)`: summed over steps, averaged over agents."""
     return metrics["food_eaten"].sum(axis=0).mean(axis=1)
 
 
