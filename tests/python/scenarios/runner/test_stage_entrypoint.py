@@ -82,7 +82,8 @@ def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, ca
     assert "gen=0 seed=7" in out
     assert "summary seed=7" in out
     original = {p.name: p.read_bytes() for p in run_dir.iterdir()}
-    assert original.keys() == {"history.jsonl", "best_genome.npz", "last_genome.npz", "population.npz", "summary.json"}
+    archives = {"best_genome.npz", "last_genome.npz", "population.npz"}
+    assert original.keys() == {"run.json", "history.jsonl", "summary.json"} | archives
     summary = json.loads((run_dir / "summary.json").read_text())
     assert summary["seed"] == 7 and summary["best_gen"] == 0
     assert summary["manifest"]["commit"] == "abc"
@@ -369,3 +370,20 @@ def test_population_options_take_one_starting_file(name):
             parse([flag, "population.npz", "--init-genome", "last_genome.npz"])
     with pytest.raises(SystemExit):
         parse(["--resume-population", "one.npz", "--init-population", "two.npz"])
+
+
+@pytest.mark.parametrize("name", STAGE_SCRIPTS)
+def test_stage_help_prints_every_flag(name, capsys) -> None:
+    """An unescaped percent sign in a help text makes argparse crash only when it prints the help."""
+    with pytest.raises(SystemExit) as stop:
+        _load_script(name).parse_args(["--help"])
+    assert stop.value.code == 0
+    assert "--out-dir" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["stage2", "stage3", "stage4", "stage4_stepup"])
+@pytest.mark.parametrize("flags", [["--pop", "0"], ["--elites", "0"], ["--seeds", "0"], ["--steps", "0"]])
+def test_stages_refuse_counts_out_of_range(name, flags) -> None:
+    with pytest.raises(SystemExit) as stop:
+        _load_script(name).parse_args(flags)
+    assert stop.value.code == 2

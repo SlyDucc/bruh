@@ -104,3 +104,15 @@ def _add_tail_args(
     parser.add_argument("--out-dir", type=Path, default=out_dir)
     parser.add_argument("--no-write", action="store_true")
     parser.add_argument("--smoke", action="store_true", help=smoke_help)
+
+
+def check_stage_args(parser: argparse.ArgumentParser, args: argparse.Namespace, *, solo_stage: str = "") -> None:
+    """Stop with a usage error when the shared counts are out of range. `solo_stage` names a one-agent stage."""
+    if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
+        parser.error("--pop must be a positive multiple of --agents-per-world")
+    if solo_stage and args.agents_per_world != 1:
+        parser.error(f"{solo_stage} is solo-only: --agents-per-world must be 1")
+    if not 1 <= args.elites <= args.pop:
+        parser.error("--elites must be from 1 to --pop")
+    if min(args.seeds, args.eval_seeds, args.eval_every, args.gens, args.steps) < 1:
+        parser.error("--seeds, --eval-seeds, --eval-every, --gens, and --steps must be 1 or more")

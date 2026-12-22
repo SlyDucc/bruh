@@ -42,7 +42,8 @@ function legend(series) {
     const item = document.createElement("li"), swatch = document.createElement("span");
     const value = document.createElement("b");
     swatch.className = "swatch";
-    swatch.style.background = `var(--s${i})`;
+    swatch.style.background = `var(--s${s.slot ?? i})`;
+    if (s.dashed) swatch.className += " dashed";
     item.append(swatch, s.name + " ", value);
     list.append(item);
     return value;
@@ -51,6 +52,7 @@ function legend(series) {
 }
 
 // `series` is [{ name, values }], each `values` aligned with `gens`, with null where a row has no value.
+// `dashed` and `slot` draw a series as the counterpart of the series with that color.
 // `axis` names the x-axis unit for aria labels, tick labels, and the hover readout.
 export function lineChart(title, gens, series, axis = { unit: "generation", short: "gen" }) {
   const figure = document.createElement("figure"), caption = document.createElement("figcaption");
@@ -71,8 +73,12 @@ export function lineChart(title, gens, series, axis = { unit: "generation", shor
   series.forEach((s, i) => {
     const points = gens.map((gen, j) => [gen, s.values[j]]).filter(point => point[1] != null);
     const path = points.map(([gen, value]) => `${x(gen).toFixed(1)},${y(value).toFixed(1)}`).join(" ");
-    if (points.length > 1) el("polyline", { points: path, stroke: `var(--s${i})`, class: "series" }, svg);
-    else if (points.length === 1) el("circle", { cx: x(points[0][0]), cy: y(points[0][1]), r: 3, fill: `var(--s${i})` }, svg);
+    const color = `var(--s${s.slot ?? i})`, kind = s.dashed ? "series dashed" : "series";
+    if (points.length > 1) el("polyline", { points: path, stroke: color, class: kind }, svg);
+    else if (points.length === 1) {
+      const fill = s.dashed ? { class: "series", stroke: color } : { fill: color }; // A ring marks the compared run.
+      el("circle", { cx: x(points[0][0]), cy: y(points[0][1]), r: 3, ...fill }, svg);
+    }
   });
   const [list, cells] = legend(series);
   const read = (index, hovering) => {

@@ -58,7 +58,7 @@ The test `tests/python/matter/test_import_layers.py` checks this order. When thi
 
 | Layer | Modules | Role |
 | :--- | :--- | :--- |
-| 1 | `catalog/*.toml`, `schema/` (`base`, `materials`, `reactions`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
+| 1 | `catalog/*.toml`, `schema/` (`base`, `reactions`, `records`, `materials`, `checks`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
 | 2 | `cells.py` | `Cells`, `FluidCells`, and `Config` state |
 | 3 | `passes/` (`charge`, `fields`, `fire`, `fluid`, `heat`, `life`, `move`, `pressure`, `react`, `support`) | Individual physics passes |
 | 4 | `step.py`, `flow.py` | Pass scheduler (`run_tick`) and fluid coordinator |

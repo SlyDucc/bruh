@@ -174,8 +174,11 @@ def test_allow_place_false_blocks_placement(chem: Chemistry) -> None:
 
 
 def _perf3_scene(chem):
-    """Build the nine-agent perf3 golden scene with one contested brick."""
-    cfg = BodyConfig(inventory_size=4)
+    """Build the nine-agent perf3 golden scene with one contested brick.
+
+    The golden predates the turn and eat costs of ADR 0028, so the scene sets both to zero.
+    """
+    cfg = BodyConfig(inventory_size=4, turn_cost=0.0, eat_cost=0.0)
     cells = initial_cells(Config(16, 10, 16), chem)
     names = chem.names
     mat = np.array(cells.material)

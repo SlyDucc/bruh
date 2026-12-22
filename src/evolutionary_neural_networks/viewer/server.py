@@ -27,7 +27,7 @@ STATIC_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
 }
-MAX_BODY = 4096
+MAX_BODY = 128 * 1024  # A batch of 512 brush edits, the largest that the page sends, is about 70 KiB.
 MAX_SCENE_BODY = 8 * 1024 * 1024
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 

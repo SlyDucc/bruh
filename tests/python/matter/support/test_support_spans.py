@@ -131,7 +131,9 @@ def test_ecosystem_wood_survives_support_pass(chem: Chemistry, support_jit) -> N
 
 @pytest.mark.slow
 def test_ecosystem_wood_survives_support_pass_all_seeds(chem: Chemistry, support_jit) -> None:
-    """Seeds 0..3 full grid stay wood-safe, and the fire pocket still burns.
+    """Seeds 0..3 full grid stay wood-safe, and the fire pocket still lights the wood beside it.
+
+    Wood burns for 200 ticks, so 50 ticks leave burning wood and no ash yet.
     Fast sibling: test_ecosystem_wood_survives_support_pass (default seed 0).
     """
     for seed in range(4):
@@ -139,7 +141,7 @@ def test_ecosystem_wood_survives_support_pass_all_seeds(chem: Chemistry, support
         assert after == before, seed
     seed1 = _wood_before_after(chem, 1, Config(16, 12, 16), support_jit)[2]
     rolled = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 50))(seed1, jax.random.PRNGKey(0))
-    assert len(_coords_of(rolled, chem, "fire")) + len(_coords_of(rolled, chem, "ash")) > 0
+    assert any(int(rolled.burn[site]) > 0 for site in _coords_of(rolled, chem, "wood"))
 
 
 def test_unsupported_solid_breaks_at_span(chem: Chemistry, support_jit) -> None:

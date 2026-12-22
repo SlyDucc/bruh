@@ -286,7 +286,7 @@ A genome holds brain structure and learning rule values.
 Mutation adds Gaussian noise to continuous leaves.
 Mutation also adds and deletes connections.
 Mutation adds, splits, and deletes hidden neurons.
-`mutate_growing` in `brains/mutate.py` holds these operations.
+`mutate_growing` in `brains/mutate/mutation.py` applies these operations.
 
 Crossover moves each hidden neuron as one unit.
 

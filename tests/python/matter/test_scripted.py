@@ -31,7 +31,7 @@ from evolutionary_neural_networks.matter.scripted import (
     ReactiveForager,
     WaitNearWater,
 )
-from evolutionary_neural_networks.matter.scripted.ops import (
+from evolutionary_neural_networks.matter.scripted.scoring import (
     _edible_scores,
     _far_liquid_scores,
     _far_seed_scores,

@@ -34,6 +34,7 @@ MOVED = {
     "chunked_rollout": "runner.chunked_rollout",
     "result_writer": "runner.result_writer",
     "run_manifest": "runner.run_manifest",
+    "run_record": "runner.run_record",
     "stage1_defaults": "runner.stage1_defaults",
     "stage_cli": "runner.stage_cli",
     "stage_runner": "runner.stage_runner",

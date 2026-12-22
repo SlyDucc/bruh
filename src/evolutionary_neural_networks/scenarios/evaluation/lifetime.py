@@ -30,6 +30,13 @@ from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, 
 from evolutionary_neural_networks.scenarios.tasks.stage2 import build_stage2_cells
 
 
+def forage_world(grid, smoke: bool) -> tuple[tuple[int, int, int], str]:
+    """Return the grid and environment mix of the foraging part. The stage grid is only the color choice arena."""
+    if smoke:
+        return tuple(grid), "ecosystem"
+    return (32, 16, 32), "arid,ecosystem,forest,highlands,wetland"
+
+
 def setup(args):
     if args.resume_population and "color_periods" not in args.population.state["arguments"]:
         raise ValueError("Use --init-population to discard the original Stage 2 fitness scores.")
@@ -37,8 +44,9 @@ def setup(args):
     init, config = stage_start(args, matter_brain_config())
     brain = GrowingBrain(config)
     cfg = world_config(args)
-    forage_cfg = world_config(replace(args, grid=args.grid if args.smoke else (32, 16, 32)))
-    worlds = EnvironmentMix.from_options("ecosystem" if args.smoke else "arid,ecosystem,forest,highlands,wetland")
+    forage_grid, environment = forage_world(args.grid, args.smoke)
+    forage_cfg = world_config(replace(args, grid=forage_grid))
+    worlds = EnvironmentMix.from_options(environment)
     ctx = stage_context(
         args,
         brain,
@@ -164,6 +172,10 @@ def build_summary(ctx, result, started):
         gens=args.gens,
         steps=args.steps,
         agents_per_world=args.agents_per_world,
+        color_periods=args.color_periods,
+        forage_steps=args.forage_steps,
+        forage_weight=args.forage_weight,
+        init_genome=str(args.init_genome) if args.init_genome else None,
         elapsed_s=round(time.perf_counter() - started, 1),
     )
     for prefix, row in (("best", result.best_payload), ("final", result.last_payload)):

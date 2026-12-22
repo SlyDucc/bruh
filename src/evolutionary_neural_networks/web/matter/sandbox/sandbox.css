@@ -89,11 +89,6 @@ body.dock-layout #view3d { max-height: none; aspect-ratio: auto; }
 .sb-mat-row:hover .sb-eye, .sb-mat-row:focus-within .sb-eye, .sb-eye.sb-eye-off { opacity: 1; }
 .sb-eye:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.sb-cut {
-  display: grid; grid-template-columns: auto 1fr auto; align-items: center;
-  gap: var(--space-1) var(--space-2); margin-bottom: var(--space-1); font-size: var(--text-sm);
-}
-
 .sb-pass-row {
   display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm);
   margin-bottom: var(--space-1);
