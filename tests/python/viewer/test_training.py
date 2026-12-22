@@ -181,6 +181,7 @@ def test_resume_plays_an_ended_episode_again():
     assert sim._reset_seed is not None and not sim.status()["paused"]
     assert sim.status()["episode_steps"] == 0
     sim._reset_seed, sim.unlimited = None, True
+    assert sim.status()["episode_steps"] is None
     sim.control({"action": "resume"})
     assert sim._reset_seed is None
 

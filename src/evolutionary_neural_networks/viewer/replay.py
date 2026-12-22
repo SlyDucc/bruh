@@ -194,7 +194,7 @@ class Replay(MatterSimulation):
         return not self.unlimited and self._step >= self.limit
 
     def _status_locked(self):
-        return {**super()._status_locked(), "episode_steps": self.limit}
+        return {**super()._status_locked(), "episode_steps": None if self.unlimited else self.limit}
 
     def reset_state(self, seed=None):
         with self._lock:
