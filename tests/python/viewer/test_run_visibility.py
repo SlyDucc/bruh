@@ -1,5 +1,6 @@
 """Every stage run is in the viewer list from its start, with its true state."""
 
+import errno
 import json
 import os
 import subprocess
@@ -159,3 +160,28 @@ def test_damaged_record_hides_only_its_run(writer, tmp_path):
     (broken / "run.json").write_text("{")
     assert list(runs.discover([tmp_path / "runs"])) == [str(writer.directory)]
     assert json.loads((writer.directory / "run.json").read_text())["arguments"]["grid"] == [8, 8, 8]
+
+
+def test_damaged_record_keeps_a_run_with_results(writer, tmp_path):
+    writer.announce()
+    writer.reserve()
+    writer.write_summary({"stage3_pass": False}, matter_brain_config())
+    (writer.directory / "run.json").write_text("")
+    with (tmp_path / "index.txt").open("ab") as stream:
+        stream.write(b"/runs/\xff\n")
+    item = runs.discover([])[str(writer.directory)]
+    assert item["stage"] == "stage3" and item["state"] == "finished"
+
+
+def test_run_of_a_wrapper_script_gets_its_stage_from_the_results(writer, monkeypatch):
+    monkeypatch.setattr(result_writer.sys, "argv", ["my_sweep.py"])
+    writer.announce()
+    writer.reserve()
+    writer.write_summary({"stage3_pass": False}, matter_brain_config())
+    assert runs.discover([])[str(writer.directory)]["stage"] == "stage3"
+
+
+def test_file_system_without_locks_does_not_stop_a_run(writer, monkeypatch):
+    monkeypatch.setattr(run_record.fcntl, "flock", Mock(side_effect=OSError(errno.ENOLCK, "No locks available")))
+    writer.announce()
+    assert runs.discover([])[str(writer.directory)]["state"] == "in progress or interrupted"

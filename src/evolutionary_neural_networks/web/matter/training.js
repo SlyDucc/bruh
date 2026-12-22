@@ -75,7 +75,21 @@ function renderReconstruction(info) {
   $("reconstruction").append(" Each evolved slot uses the saved genome. Play and pause affect playback only.");
 }
 
-function bindTraining(refresh, switchWorld) {
+// The server loads one world at a time, so a load that the person asks for waits for a followed one.
+export function createLoader(send) {
+  let last = Promise.resolve(), open = 0;
+  return {
+    busy: () => open > 0,
+    load(command) {
+      open += 1;
+      const answer = last.then(() => send("replay", command));
+      last = answer.catch(() => {}).then(() => { open -= 1; });
+      return answer;
+    },
+  };
+}
+
+function bindTraining(refresh, switchWorld, loader) {
   const tasks = {
     stage1: ["1 · Foraging", 60], stage2: ["2 · Adaptation", 150], stage3: ["3 · Digging", 200],
     stage4: ["4 · Dam building", 200], stage4_stepup: ["4 · Step up", 200], comm: ["Communication", 200],
@@ -130,7 +144,7 @@ function bindTraining(refresh, switchWorld) {
     $("load-world").disabled = true;
     $("load-world").textContent = "Loading world…";
     try {
-      await request("replay", {
+      await loader.load({
         id: $("runs").value, generation: $("generation").valueAsNumber, index: Number($("world-index").value),
       });
       await switchWorld();
@@ -145,7 +159,7 @@ function bindTraining(refresh, switchWorld) {
 }
 
 export function initTraining(info, hooks = {}) {
-  const select = $("runs");
+  const select = $("runs"), loader = createLoader(request);
   let activeInfo = info;
   let current = activeInfo.replay;
   renderReconstruction(activeInfo);
@@ -160,8 +174,9 @@ export function initTraining(info, hooks = {}) {
   // Replace the shown world when its run saves a better genome. A paused world stays, so a person can study it.
   async function follow() {
     const run = runs.find(r => r.id === current?.id);
+    if (loader.busy()) return;
     if (!$("follow").checked || !run || !(run.checkpoint > current.checkpoint) || !hooks.isPlaying?.()) return;
-    const status = await request("replay", { id: run.id, index: current.index, follow: true });
+    const status = await loader.load({ id: run.id, index: current.index, follow: true });
     if (!status.paused) await switchWorld(); // A pause during the load keeps the old world.
   }
   let runs = [], sequence = 0, limitVersion = 0, changingLimit = false, switching = false;
@@ -216,7 +231,7 @@ export function initTraining(info, hooks = {}) {
       unlimited.disabled = false;
     }
   };
-  bindTraining(refresh, switchWorld);
+  bindTraining(refresh, switchWorld, loader);
   void refresh();
   setInterval(() => refresh(), 5000);
 }
