@@ -1,6 +1,7 @@
 """Catalog schema for the material world (ADR 0012, section 2).
 
-The meaning of each field is in `docs/reference/matter-guide.md`. This module also fixes these details:
+The meaning of each field is in `docs/reference/matter-guide.md`. This module parses the records
+of `records.py`, and `checks.py` checks them against each other. The format has these details:
 
 - A catalog is a set of TOML files with `[[material]]` and `[[reaction]]` records. Files are read in sorted
   file-name order, records keep file order, and the first record must be `air` (material id 0).
@@ -16,8 +17,7 @@ The meaning of each field is in `docs/reference/matter-guide.md`. This module al
 from __future__ import annotations
 
 import tomllib
-from collections import Counter
-from dataclasses import dataclass, field, fields
+from dataclasses import fields
 from math import isfinite
 from pathlib import Path
 from typing import Any
@@ -47,7 +47,9 @@ from .base import (
     _opt_float,
     _opt_name,
 )
+from .checks import check_catalog
 from .reactions import EmitRule, ReactionRecord, _parse_emit, _parse_reaction
+from .records import INTO_FIELDS, Catalog, MaterialRecord
 
 __all__ = [
     "ANY",
@@ -74,7 +76,6 @@ __all__ = [
     "parse_catalog_files",
     "resolve_catalog_files",
 ]
-_INTO_FIELDS = ("break_into", "high_into", "low_into", "burn_into", "charged_into", "age_into")
 _FLOAT_FIELDS = (
     "mass",
     "viscosity",
@@ -92,62 +93,6 @@ _FLOAT_FIELDS = (
 )
 _INT_FIELDS = ("span", "burn_ticks", "max_age")
 _BOOL_FIELDS = ("conducts", "carryable", "edible", "submerges", "water_source")
-
-
-@dataclass(frozen=True)
-class MaterialRecord:
-    """One material record with every catalog field."""
-
-    name: str
-    color: tuple[int, int, int]
-    state: int
-    density: float
-    tags: tuple[str, ...] = ()
-    mass: float = 0.0
-    viscosity: float = 0.0
-    hardness: float = 0.0
-    dig_steps: int = 1
-    dig_energy: float = 0.5
-    edible: bool = False
-    submerges: bool = False
-    span: int = 0
-    break_into: str | None = None
-    unsupported: int = UNSUPPORTED_FALL
-    start_temp: float = 20.0
-    conductivity: float = 0.0
-    heat_capacity: float = 1000.0
-    transparency: float = 0.0
-    temp_high: float | None = None
-    high_into: str | None = None
-    temp_low: float | None = None
-    low_into: str | None = None
-    flammability: float = 0.0
-    burn_ticks: int = 0
-    burn_into: str | None = None
-    burn_heat: float = 0.0
-    conducts: bool = False
-    charged_into: str | None = None
-    emit: tuple[EmitRule, ...] = ()
-    max_age: int = 0
-    age_into: str | None = None
-    odor: float = 0.0
-    energy: float = 0.0
-    toxicity: float = 0.0
-    damage: float = 0.0
-    carryable: bool = False
-    water_capacity: float = 0.0
-    water_wicking: float = 0.0
-    water_source: bool = False
-    evap_rate: float = 0.0
-    source_file: str = field(default="", compare=False)
-
-
-@dataclass(frozen=True)
-class Catalog:
-    """A parsed and validated catalog."""
-
-    materials: tuple[MaterialRecord, ...]
-    reactions: tuple[ReactionRecord, ...]
 
 
 _MATERIAL_KEYS = {f.name for f in fields(MaterialRecord)} - {"source_file"}
@@ -185,7 +130,7 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
         _fail(file, name, "density", f"density must not be negative, got {density}")
     heat_capacity, transparency = _parse_thermal_fields(raw, file, name)
     floats, ints, bools = _parse_chem_flags(raw, file, name)
-    names = {k: _opt_name(raw, k, file, name) for k in _INTO_FIELDS}
+    names = {k: _opt_name(raw, k, file, name) for k in INTO_FIELDS}
     phases = {k: _opt_float(raw, k, file, name) for k in ("temp_high", "temp_low")}
     start_temp = _opt_float(raw, "start_temp", file, name)
     unsupported_raw = raw.get("unsupported", "fall")
@@ -258,66 +203,6 @@ def _parse_chem_flags(raw: Any, file: str, name: str) -> tuple[dict, dict, dict]
     return floats, ints, bools
 
 
-def _check_names(catalog: Catalog) -> None:
-    seen: dict[str, str] = {}
-    for position, material in enumerate(catalog.materials):
-        if position >= N_MAX:
-            _fail(material.source_file, material.name, "name", f"catalog has more than N_MAX={N_MAX} materials")
-        if material.name in seen:
-            _fail(
-                material.source_file,
-                material.name,
-                "name",
-                f"duplicate material name, first defined in {seen[material.name]}",
-            )
-        seen[material.name] = material.source_file
-    if not catalog.materials:
-        _fail("<catalog>", "<none>", "name", "catalog has no materials, first material must be 'air'")
-    first = catalog.materials[0]
-    if first.name != "air":
-        _fail(
-            first.source_file,
-            first.name,
-            "name",
-            "first material must be 'air' so air gets id 0, got '" + first.name + "'",
-        )
-
-
-def _check_references(catalog: Catalog) -> None:
-    names = {material.name for material in catalog.materials}
-    for material in catalog.materials:
-        for field_name in _INTO_FIELDS:
-            target = getattr(material, field_name)
-            if target is not None and target not in names:
-                _fail(material.source_file, material.name, field_name, f"unknown material '{target}'")
-        for rule in material.emit:
-            if rule.product not in names:
-                _fail(material.source_file, material.name, "emit.product", f"unknown material '{rule.product}'")
-            if rule.need is not None and rule.need not in names:
-                _fail(material.source_file, material.name, "emit.need", f"unknown material '{rule.need}'")
-            if rule.need_below is not None and rule.need_below not in names:
-                _fail(material.source_file, material.name, "emit.need_below", f"unknown material '{rule.need_below}'")
-    for reaction in catalog.reactions:
-        for field_name in ("a", "b", "prod_a", "prod_b"):
-            target = getattr(reaction, field_name)
-            if target not in names:
-                _fail(reaction.source_file, reaction.a, field_name, f"unknown material '{target}'")
-
-
-def _check_reaction_counts(catalog: Catalog) -> None:
-    counts: Counter[tuple[str, str]] = Counter()
-    for reaction in catalog.reactions:
-        pair = (reaction.a, reaction.b)
-        counts[pair] += 1
-        if counts[pair] > K_REACT:
-            _fail(
-                reaction.source_file,
-                reaction.a,
-                "reactions",
-                f"more than K_REACT={K_REACT} reactions for ordered pair {pair}",
-            )
-
-
 def resolve_catalog_files(dir_or_path: str | Path) -> tuple[Path, ...]:
     """Resolve a catalog directory or file to sorted TOML file paths."""
     path = Path(dir_or_path)
@@ -351,7 +236,5 @@ def parse_catalog_files(paths: Any) -> Catalog:
         for raw in data.get("reaction", []) + data.get("reactions", []):
             reactions.append(_parse_reaction(raw, file, len(reactions)))
     catalog = Catalog(tuple(materials), tuple(reactions))
-    _check_names(catalog)
-    _check_references(catalog)
-    _check_reaction_counts(catalog)
+    check_catalog(catalog)
     return catalog
