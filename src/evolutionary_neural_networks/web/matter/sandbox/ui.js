@@ -90,6 +90,7 @@ export function initSandbox(ctx) {
   return { state, inspector: u.inspector, setTool: (name) => setTool(u, name),
     setMaterial: (id) => applyMaterial(u, id), refreshGhost: () => refreshGhost(), flushEdits: editQueue.flush,
     dropPendingEdits: editQueue.dropPending, focusSearch, onSelection: () => inspectSelection(u),
+    onNewWorld: () => { u.inspector.clearAgent(); u.input.cancelBox(); },
     onSnapshot: () => { sandboxLive.onSnapshot(); u.inspector.refresh(); },
     onStatus: (status) => { syncPasses(u, status); return sandboxLive.onStatus(status); } };
 }

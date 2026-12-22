@@ -6,6 +6,7 @@ import json
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.matter.cells import clamp_moisture
 from evolutionary_neural_networks.matter.sandbox import apply_edit, load_scene
 from evolutionary_neural_networks.viewer.sandbox.edit_history import EditHistory
 from evolutionary_neural_networks.viewer.sandbox.settings import SandboxSimConfig
@@ -108,3 +109,55 @@ def _npy():
 def test_a_file_that_is_no_scene_gives_a_plain_error(sim, raw):
     with pytest.raises(ValueError, match="not a readable scene"):
         load_scene(io.BytesIO(raw), sim._state._chem)
+
+
+def test_undo_brings_back_the_moisture_that_a_tick_removed(sim):
+    owner = sim._state
+    soil = owner._chem.names.index("soil")
+    _edit(sim, 2, material=soil)
+    owner._cells = owner._cells.replace(moisture=owner._cells.moisture.at[2, 3, 3].set(90))
+    sim.control({"action": "edit", "edit": {"op": "erase", "x": 2, "y": 3, "z": 3}})
+    cells = owner._cells
+    owner._cells = cells.replace(moisture=clamp_moisture(cells.moisture, cells.material, owner._chem))
+    assert int(owner._cells.moisture[2, 3, 3]) == 0
+    sim.control({"action": "undo"})
+    assert _material(sim, 2) == soil and int(owner._cells.moisture[2, 3, 3]) == 90
+
+
+def test_restore_clears_the_edits_of_the_world_before_it(sim):
+    sim.control({"action": "snapshot"})
+    _edit(sim, 2)
+    _edit(sim, 3)
+    sim.control({"action": "undo"})
+    status = sim.control({"action": "restore"})
+    assert (status["undo_depth"], status["redo_depth"]) == (0, 0)
+
+
+def _damage(sim, **changes):
+    """Return the scene of `sim` as a file with some of its arrays replaced."""
+    with np.load(io.BytesIO(sim.export_scene_bytes())) as saved:
+        arrays = {**saved, **changes}
+    out = io.BytesIO()
+    np.savez(out, **arrays)
+    return out.getvalue()
+
+
+def test_a_damaged_scene_is_refused_and_keeps_the_world(sim):
+    raw = sim.export_scene_bytes()
+    packed = io.BytesIO()
+    np.savez_compressed(packed, material=np.arange(4096))
+    corrupt = bytearray(packed.getvalue())
+    corrupt[60:100] = b"\xff" * 40
+    cells = sim._state._cells
+    no_names = np.frombuffer(b"{}", dtype=np.uint8)
+    small = np.zeros((2, 2, 2), dtype=np.uint16)
+    for damaged, message in (
+        (bytes(corrupt), "not a readable scene"),
+        (_damage(sim, meta_json=no_names), "material names"),
+        (_damage(sim, temp=small), "field temp"),
+        (_damage(sim, pos=small), "field pos"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            sim.import_scene_bytes(damaged)
+    assert sim._state._cells is cells
+    sim.import_scene_bytes(raw)

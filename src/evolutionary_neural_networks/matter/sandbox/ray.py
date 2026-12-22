@@ -135,6 +135,17 @@ class _PickContext:
     show_shell: bool
 
 
+def _is_past(c: tuple[int, int, int], ctx: _PickContext) -> bool:
+    """Return whether the cut hides this cell."""
+    return any(c[a] > ctx.cut_lim[a] for a in range(3))
+
+
+def _comes_from_visible(c: tuple[int, int, int], nrm: tuple[int, int, int], ctx: _PickContext) -> bool:
+    """Return whether the ray came from a cell that the cut shows. A ray from outside goes on to the cut face."""
+    last = tuple(c[a] + nrm[a] for a in range(3))
+    return last != c and all(0 <= last[a] < ctx.shape[a] for a in range(3)) and not _is_past(last, ctx)
+
+
 def _evaluate_cell(ctx: _PickContext, c: tuple[int, int, int], nrm: tuple[int, int, int]) -> dict | None:
     """Return the hit for one visited cell, if it is a target."""
     mid = int(ctx.material[c[0], c[1], c[2]])
@@ -146,7 +157,7 @@ def _evaluate_cell(ctx: _PickContext, c: tuple[int, int, int], nrm: tuple[int, i
         return _hit_dict(c, nrm, ctx.shape, "voxel")
     if ctx.plane_axis >= 0 and c[ctx.plane_axis] == ctx.plane_index and shell_ok:
         return _hit_dict(c, nrm, ctx.shape, "plane")
-    if any(c[a] > ctx.cut_lim[a] for a in range(3)) and shell_ok:
+    if shell_ok and _is_past(c, ctx) and _comes_from_visible(c, nrm, ctx):
         return _hit_dict(c, nrm, ctx.shape, "cut")
     return None
 
@@ -204,8 +215,9 @@ def ray_pick_voxel(
     voxel hit when it lies inside the cut limits, passes the shell
     rule, and holds a drawn material. Amendment 2: the first plane
     cell reached before any voxel hit returns that cell with kind
-    plane. Amendment 3: the first cell past the cut boundary
-    reached before any hit returns that cell with kind cut. Every
+    plane. Amendment 3: when the ray leaves the visible cells through
+    the cut before any hit, the first cell past the cut has kind cut.
+    A ray that starts in the hidden cells goes on to the cut face. Every
     hit carries x, y, z, normal, adjacent, and kind.
     """
     org = _vec3(origin, "origin")

@@ -28,6 +28,9 @@ class _Patch:
             for name in _FIELDS
             if getattr(before, name) is not getattr(after, name)  # An edit shares the fields that it does not touch.
         }
+        if "material" in pairs and before.moisture is not None:
+            # An edit leaves the moisture, but the next tick fits it to the new material and so can remove it.
+            pairs["moisture"] = (np.asarray(before.moisture), np.asarray(after.moisture))
         changed = np.zeros(before.material.shape, dtype=bool)
         for old, new in pairs.values():
             changed |= old != new
