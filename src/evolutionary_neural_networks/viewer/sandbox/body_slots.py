@@ -13,8 +13,9 @@ def _widen_inventory(bodies: Bodies, size: int) -> Bodies:
     extra = size - int(bodies.inv_has.shape[1])
     if extra <= 0:
         return bodies
-    names = ("inv_mat", "inv_temp", "inv_age", "inv_burn", "inv_has")
-    return bodies.replace(**{name: jnp.pad(getattr(bodies, name), ((0, 0), (0, extra))) for name in names})
+    names = ("inv_mat", "inv_temp", "inv_age", "inv_burn", "inv_moisture", "inv_has")
+    fields = {name: getattr(bodies, name) for name in names if getattr(bodies, name) is not None}
+    return bodies.replace(**{name: jnp.pad(values, ((0, 0), (0, extra))) for name, values in fields.items()})
 
 
 def resize_bodies(bodies: Bodies, count: int, inventory_size: int) -> Bodies:

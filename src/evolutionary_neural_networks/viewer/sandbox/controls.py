@@ -175,8 +175,9 @@ class SandboxControls:
         arrays["inv_age"][slot] = 0
         arrays["inv_burn"][slot] = 0
         arrays["inv_has"][slot] = False
-        if "signal" in arrays:
-            arrays["signal"][slot] = 0
+        for optional in ("inv_moisture", "signal"):
+            if optional in arrays:
+                arrays[optional][slot] = 0
         bodies = self._state._bodies.replace(**{name: jnp.asarray(v, dtype=v.dtype) for name, v in arrays.items()})
         bodies = bodies.replace(grounded=compute_grounded(bodies, self._state._cells, self._state._chem))
         self._state._set_slot(bodies, slot, kind, (brain, params, self._state._new_carry(brain)))

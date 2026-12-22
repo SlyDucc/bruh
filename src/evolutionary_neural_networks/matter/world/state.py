@@ -75,6 +75,7 @@ def _initial_bodies(cells: Cells, chem: Chemistry, cfg: WorldConfig, spawn_pos) 
         inv_temp=jnp.zeros((count, cfg.body.inventory_size), jnp.bfloat16),
         inv_age=jnp.zeros((count, cfg.body.inventory_size), jnp.uint8),
         inv_burn=jnp.zeros((count, cfg.body.inventory_size), jnp.uint8),
+        inv_moisture=jnp.zeros((count, cfg.body.inventory_size), jnp.uint8),
         inv_has=jnp.zeros((count, cfg.body.inventory_size), jnp.bool_),
         alive=jnp.ones((count,), jnp.bool_),
         signal=jnp.zeros((count, signal_width(cfg.body)), jnp.float32),

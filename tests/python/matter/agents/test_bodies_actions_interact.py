@@ -364,6 +364,21 @@ def test_moisture_follows_a_pushed_block_and_leaves_an_emptied_cell(
     assert int(cells.moisture[3, 2, 3]) == 0 and int(cells.moisture[4, 2, 3]) == moved
 
 
+def test_carried_block_keeps_its_moisture(chem: Chemistry, canonical_pass_jits) -> None:
+    """Pick up stores the moisture of the block, and place writes it back once."""
+    site = (3, 2, 3)
+    cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", site: "clay"})
+    cells = cells.replace(moisture=cells.moisture.at[site].set(90))
+    bodies = _bodies([(2, 2, 3)]).replace(inv_moisture=jnp.zeros((1, 1), jnp.uint8))
+    runner = canonical_pass_jits["apply_actions"]
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PICK_UP]), chem, runner=runner)
+    assert _mat(cells, chem, site) == "air" and int(cells.moisture[site]) == 0
+    assert bool(bodies.inv_has[0, 0]) and int(bodies.inv_moisture[0, 0]) == 90
+    cells, bodies, _ = _run(cells, bodies, _logits([{}], [PLACE]), chem, runner=runner)
+    assert _mat(cells, chem, site) == "clay" and int(cells.moisture[site]) == 90
+    assert not bool(bodies.inv_has[0, 0]) and int(np.asarray(cells.moisture, dtype=np.int64).sum()) == 90
+
+
 def test_signal_and_threshold(chem: Chemistry, canonical_pass_jits) -> None:
     """A strong signal sounds and costs; a weak signal does neither."""
     cfg = BodyConfig()

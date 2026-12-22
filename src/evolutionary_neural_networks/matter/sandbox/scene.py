@@ -90,6 +90,7 @@ def empty_bodies(max_agents: int, cfg: BodyConfig) -> Bodies:
         inv_temp=jnp.zeros((count, inv), jnp.bfloat16),
         inv_age=jnp.zeros((count, inv), jnp.uint8),
         inv_burn=jnp.zeros((count, inv), jnp.uint8),
+        inv_moisture=jnp.zeros((count, inv), jnp.uint8),
         inv_has=jnp.zeros((count, inv), jnp.bool_),
         alive=jnp.zeros((count,), jnp.bool_),
     )
@@ -145,6 +146,8 @@ def save_scene(target: str | Path | BinaryIO, scene: Scene, chem: Chemistry) -> 
     for name in _BODIES_FIELDS:
         arrays[name] = _stored_array(getattr(scene.bodies, name))
     arrays["oxygen"] = _stored_array(scene.bodies.oxygen_fraction())
+    if scene.bodies.inv_moisture is not None:
+        arrays["inv_moisture"] = _stored_array(scene.bodies.inv_moisture)
     if scene.cells.dig_progress is not None:
         arrays["dig_progress"] = _stored_array(scene.cells.dig_progress)
     if scene.cells.moisture is not None:
@@ -212,6 +215,9 @@ def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray, chem
     moist = stored.get("moisture", np.zeros_like(material))
     if moist.shape != material.shape or moist.dtype != np.uint8:
         raise ValueError("invalid scene moisture")
+    inv_moist = stored.get("inv_moisture", np.zeros_like(inv_mat))
+    if inv_moist.shape != inv_mat.shape or inv_moist.dtype != np.uint8:
+        raise ValueError("invalid scene inv_moisture")
     cells = Cells(
         material=jnp.asarray(material, jnp.uint8),
         dig_progress=progress,
@@ -236,6 +242,7 @@ def _decode_fields(stored: dict, material: np.ndarray, inv_mat: np.ndarray, chem
         inv_temp=_bfloat16_field(stored["inv_temp"]),
         inv_age=jnp.asarray(stored["inv_age"], jnp.uint8),
         inv_burn=jnp.asarray(stored["inv_burn"], jnp.uint8),
+        inv_moisture=jnp.asarray(inv_moist),
         inv_has=jnp.asarray(stored["inv_has"], jnp.bool_),
         alive=jnp.asarray(stored["alive"], jnp.bool_),
     )
