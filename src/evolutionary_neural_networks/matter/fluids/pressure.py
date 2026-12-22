@@ -3,16 +3,14 @@
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.matter.cells import Cells, effective_density
+from evolutionary_neural_networks.matter.cells import Cells, effective_density, interior_mask
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.schema.base import GAS, LIQUID
 
 
 def _face_mobility(cells, chem):
     """Use the inertia of the two half cells that meet at each face."""
-    shape = cells.material.shape
-    coords = jnp.indices(shape)
-    interior = jnp.all((coords > 0) & (coords < jnp.array(shape)[:, None, None, None] - 1), axis=0)
+    interior = interior_mask(cells.material.shape)
     state = chem.state[cells.material]
     rho = effective_density(chem, cells.material, cells.temp)
     fluid = interior & ((state == LIQUID) | (state == GAS)) & (rho > 0)

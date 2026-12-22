@@ -3,7 +3,7 @@
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.matter.cells import Cells, FluidCells
+from evolutionary_neural_networks.matter.cells import Cells, FluidCells, interior_mask
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.fluids import parcels
 from evolutionary_neural_networks.matter.fluids.diffusion import gas_diffusion_pass
@@ -12,14 +12,9 @@ from evolutionary_neural_networks.matter.passes.move import move_pass
 from evolutionary_neural_networks.matter.schema.base import GAS, LIQUID
 
 
-def _shell(shape):
-    coords = jnp.indices(shape)
-    return jnp.any((coords == 0) | (coords == jnp.array(shape)[:, None, None, None] - 1), axis=0)
-
-
 def _hydrostatic(cells, chem, changed):
     """Load only contiguous segments below edits, with equal gas head at equal elevations."""
-    rho = jnp.where(_shell(cells.material.shape), 0.0, parcels.fluid_density(cells, chem))
+    rho = jnp.where(interior_mask(cells.material.shape), parcels.fluid_density(cells, chem), 0.0)
     gas = chem.state[cells.material] == GAS
     weight = rho * (parcels.GRAVITY_M_S2 * chem.cell_size_m)
     depth = rho.shape[1] - 2 - jnp.arange(rho.shape[1])
@@ -187,7 +182,7 @@ def _counterflow(cells, chem, reserved):
 def flow_pass(cells: FluidCells, chem: Chemistry, key, phase, *, iterations=16, paths=True, diffusivity_m2_s=2e-5):
     """Advance the full-grid reference. The optional switches support cost measurements."""
     powder_key, path_key, mix_key = jax.random.split(key, 3)
-    shell = _shell(cells.material.shape)
+    shell = ~interior_mask(cells.material.shape)
     powder = move_pass(cells, chem, powder_key, phase, powders_only=True, blocked=shell)
     reserved = (powder.material != cells.material) | shell
     rho = parcels.fluid_density(cells, chem)

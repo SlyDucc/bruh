@@ -8,6 +8,7 @@ construction is the one place in the physics layers that needs named materials.
 """
 
 from dataclasses import dataclass
+from functools import cache
 
 import flax.struct
 import jax
@@ -79,6 +80,13 @@ class Cells:
         if self.dig_progress is None:
             return self
         return self.replace(dig_progress=jnp.where(self.material == previous, self.dig_progress, jnp.uint8(0)))
+
+
+@cache
+def interior_mask(shape: tuple[int, int, int]) -> jax.Array:
+    """Return where a cell lies strictly inside the outer shell. The shape alone decides it, so it is built once."""
+    with jax.ensure_compile_time_eval():  # A cached tracer would leak into later traces.
+        return jnp.pad(jnp.ones(tuple(size - 2 for size in shape), jnp.bool_), 1)
 
 
 def clamp_moisture(moisture: jax.Array | None, material: jax.Array, chem: Chemistry) -> jax.Array | None:

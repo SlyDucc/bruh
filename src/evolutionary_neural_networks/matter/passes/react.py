@@ -69,7 +69,6 @@ def _tables(chem: Chemistry, first: jax.Array, second: jax.Array) -> tuple[jax.A
         chem.temp_hi[first, second],
         chem.charged_req[first, second],
         chem.burning_req[first, second],
-        chem.one_way[first, second],
     )
 
 
@@ -88,7 +87,7 @@ def _eligible(
     burn_2: jax.Array,
 ) -> jax.Array:
     """Return where a slot matches the limits and requirements of both cells."""
-    _, _, chance, temp_lo, temp_hi, charged_req, burning_req, _ = tables
+    _, _, chance, temp_lo, temp_hi, charged_req, burning_req = tables
     temp_ok = (
         (temp_lo <= temp_1[..., None])
         & (temp_1[..., None] <= temp_hi)
