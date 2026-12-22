@@ -121,10 +121,7 @@ class SandboxView:
         return self._state._loaded_genome is not None
 
     def _agent_kind_names(self) -> list[str]:
-        kinds = _registry_agent_kinds()
-        if self._has_genome and "genome" not in kinds:
-            kinds.append("genome")
-        return kinds
+        return [kind for kind in _registry_agent_kinds() if kind != "genome" or self._has_genome]
 
     def info(self) -> dict:
         """Return the fixed facts about this sandbox world for the page."""
@@ -194,8 +191,8 @@ class SandboxView:
             "error": self._state._error,
             "pass_enabled": [bool(v) for v in self._state._pass_enabled],
             "pass_rates": [int(v) for v in self._state._pass_rates],
-            "undo_depth": len(self._state._undo),
-            "redo_depth": len(self._state._redo),
+            "undo_depth": self._state._edits.undo_depth,
+            "redo_depth": self._state._edits.redo_depth,
             "has_snapshot": self._state._snapshot is not None,
             "preset": self._state._preset,
             "agent_kinds": self._agent_kind_names(),

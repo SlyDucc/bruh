@@ -17,6 +17,7 @@ from evolutionary_neural_networks.scenarios.environments import (
     patchwork_plan,
     region_bounds,
 )
+from evolutionary_neural_networks.scenarios.environments.biomes import BIOMES
 from evolutionary_neural_networks.scenarios.foraging_eval import spawn_pos
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 
@@ -134,6 +135,20 @@ def test_patchwork_region_side_and_biomes(chem) -> None:
     for bad in (("swamp", 16, ""), ("arid", 4, ""), ("arid", 16, "swamp")):
         with pytest.raises(ValueError):
             EnvironmentMix.from_options(*bad)
+
+
+def test_patchwork_keeps_the_cell_state_of_each_region(chem) -> None:
+    """Regions keep soil moisture, plant ages, and burn, because a seed sprouts only on moist soil."""
+    grid = Config(32, 16, 32)
+    cells = build_patchwork_cells(grid, chem, 3)
+    for region in patchwork_plan(grid, 3):
+        (x0, x1), (z0, z1) = region.span_x, region.span_z
+        alone = BIOMES[region.biome](Config(x1 - x0 + 2, 16, z1 - z0 + 2), chem, region.seed)
+        for name in ("material", "burn", "moisture", "age"):
+            got = np.asarray(getattr(cells, name))[x0:x1, :, z0:z1]
+            np.testing.assert_array_equal(got, np.asarray(getattr(alone, name))[1:-1, :, 1:-1], err_msg=name)
+    assert np.asarray(cells.moisture).any()
+    assert np.unique(np.asarray(cells.age)).size > 1
 
 
 def test_cluster_spawns_start_together_and_spread_is_unchanged(chem) -> None:

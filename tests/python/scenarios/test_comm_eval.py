@@ -6,11 +6,15 @@ from argparse import Namespace
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+import jax
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.scenarios import comm_eval
+from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.scenarios.stage_runner import StageResult
 
 SCHEDULES = [(10, 0, 0, 1), (20, 1, 1, 2)]
@@ -128,12 +132,15 @@ def test_build_summary_includes_flip_for_listener_and_omits_for_coev(monkeypatch
     calls = []
 
     def fake_eval_single(ctx, genome, schedules, with_random=False, flip=False):
+        assert genome == {"g": 2}, "the final arms must score the saved best genome"
         calls.append((with_random, flip))
         return arms
 
     monkeypatch.setattr(comm_eval, "_eval_single", fake_eval_single)
     monkeypatch.setattr(comm_eval, "learning_off", lambda g: g)
-    result = StageResult(best_payload=arms, last_payload=arms, best_gen=0, last_best_single={"g": 1})
+    result = StageResult(
+        best_payload=arms, last_payload=arms, best_gen=0, last_best_single={"g": 1}, best_single={"g": 2}
+    )
 
     for mode in ("listener", "coev"):
         calls.clear()
@@ -144,3 +151,28 @@ def test_build_summary_includes_flip_for_listener_and_omits_for_coev(monkeypatch
         assert ("flip_trial_accuracy_plastic" in summary) is (mode == "listener")
         assert calls == ([(True, False), (False, True), (False, True)] if mode == "listener" else [(True, False)])
         assert "comm_pass=True" in line
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        {},
+        {"retina_out_channels": 4},
+        {"retina_out_channels": 4, "retina_evolve": True},
+        {"salience_far_heads": 2, "salience_near_heads": 2},
+        {"mut_add_conn": 0.5},
+        {"synapse_levels": 15, "synapse_slots": 128},
+        {"scalar_inputs": 20, "n_outputs": 14, "mut_add_conn": 0.5},
+    ],
+    ids=lambda saved: "-".join(saved) or "default",
+)
+def test_warm_start_keeps_the_saved_brain_settings(saved) -> None:
+    """A genome from an earlier stage gets the two signal inputs and output, and keeps every other setting."""
+
+    def first(cfg):
+        return jax.tree.map(lambda x: np.asarray(x[0]), random_population(GrowingBrain(cfg), 1, 0))
+
+    loaded = matter_brain_config(**saved)
+    genome, cfg = comm_eval._maybe_upgrade(first(loaded), loaded, jax.random.PRNGKey(0))
+    assert cfg == matter_brain_config(**{**saved, "scalar_inputs": 20, "n_outputs": 14})
+    assert jax.tree.map(np.shape, genome) == jax.tree.map(np.shape, first(cfg))

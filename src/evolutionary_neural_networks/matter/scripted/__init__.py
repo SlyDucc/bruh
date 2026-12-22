@@ -1,7 +1,7 @@
 """Scripted baseline agents for the material world (ADR 0012, section 9).
 
 Layer 7 package: `agents` holds the foraging baselines, `build` the building agents, `comm` the scout and
-listener, and `ops` the shared scoring and steering primitives. Public agent names are re-exported here so
+listener, `scoring` the cell scores, and `steering` the aiming and movement. Public agent names are re-exported here so
 `matter.scripted` imports keep working.
 """
 
