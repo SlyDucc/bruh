@@ -11,6 +11,7 @@ from _comm_helpers import (
     _assert_rollout_outputs,
     _comm_rollout_jit,
     _counter_setup,
+    _CounterListener,
     _fresh_genome,
     _fruit_rgb,
     _make_chem,
@@ -24,7 +25,7 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.scripted.comm import ScriptedListener, ScriptedScout
+from evolutionary_neural_networks.matter.scripted.comm import ScriptedListener, ScriptedPeeker, ScriptedScout
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.tasks.comm import (
     EVAL_SEED_BASE,
@@ -32,7 +33,10 @@ from evolutionary_neural_networks.scenarios.tasks.comm import (
     VAL_SEED_BASE,
     build_comm_cells,
     food_side_draw,
+    make_comm_rollout,
+    prepare_trial_scan,
     signal_mutual_info_bits,
+    trial_context,
 )
 
 
@@ -57,6 +61,8 @@ def test_signal_mutual_info_bits_bounds() -> None:
     assert signal_mutual_info_bits(crossed, crossed_foods) == pytest.approx(0.0, abs=1e-6)
     silent = np.zeros((4, 2), dtype=np.float32)
     assert signal_mutual_info_bits(silent, foods) == pytest.approx(0.0, abs=1e-6)
+    per_trial = perfect.reshape(2, 2, 2)  # two worlds of two trials
+    assert signal_mutual_info_bits(per_trial, foods.reshape(2, 2)) == pytest.approx(1.0, abs=1e-6)
     for sig in (perfect, constant, crossed, silent):
         mi = signal_mutual_info_bits(sig, foods)
         assert 0.0 <= mi <= 1.0
@@ -144,9 +150,7 @@ def _run_comm(chem_c, setup, steps_per_trial: int, trials: int):
     The jitted rollout comes from the cached `_comm_helpers` wrapper,
     so a rerun in the same test reuses the one compiled graph.
     """
-    rollout = _comm_rollout_jit(
-        chem_c, setup["brain_listener"], setup["wcfg"], steps_per_trial, trials, setup["rng_keys"]
-    )
+    rollout = _comm_rollout_jit(chem_c, setup["brain_listener"], setup["wcfg"], steps_per_trial, trials)
     return rollout(
         setup["states"],
         setup["scout_genomes"],
@@ -154,6 +158,7 @@ def _run_comm(chem_c, setup, steps_per_trial: int, trials: int):
         setup["west"],
         setup["east"],
         setup["food0"],
+        setup["rng_keys"],
     )
 
 
@@ -337,3 +342,61 @@ def test_scripted_listener_reacts_to_heard_sign() -> None:
         assert float(logits[1]) > 0.3
         outs.append(logits)
     assert not np.array_equal(outs[0], outs[1])
+
+
+def _scripted_life(chem_c, listener, steps_per_trial: int, trials: int, **body):
+    """Run a scripted pair on four rotated 14-wide worlds and return the rollout outputs as arrays."""
+    wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2, **body), max_agents=2, physics_ticks=1)
+    built = [build_comm_cells(GRID_MIN, chem_c, seed=EVAL_SEED_BASE + w, side=w, food_side=w % 2) for w in range(4)]
+    states = []
+    for w, (cells, spawn, meta) in enumerate(built):
+        state = init_world(wcfg, chem_c, listener, jax.random.PRNGKey(w), spawn_pos=spawn, cells=cells)
+        facing = jnp.asarray(meta["init_facing"], dtype=jnp.int32)
+        states.append(state.replace(bodies=state.bodies.replace(facing=facing)))
+    scout = ScriptedScout()
+    out = make_comm_rollout(chem_c, scout, listener, wcfg, steps_per_trial=steps_per_trial, trials=trials)(
+        jax.tree.map(lambda *xs: jnp.stack(xs), *states),
+        tile_genome(scout.default_params(), 4),
+        tile_genome(listener.default_params(), 4),
+        jnp.asarray(np.stack([meta["west_mask"] for _c, _s, meta in built])),
+        jnp.asarray(np.stack([meta["east_mask"] for _c, _s, meta in built])),
+        jnp.asarray([meta["food_side"] for _c, _s, meta in built], dtype=jnp.int32),
+        jax.random.split(jax.random.PRNGKey(7), 4),
+    )
+    return [np.asarray(x) for x in out[:8]]
+
+
+@pytest.mark.slow
+def test_only_the_signal_beats_a_random_choice(chem_c: Chemistry) -> None:
+    """The listener eats in every trial. The peeker looks into both doorways and still picks a side at random."""
+    heard = _scripted_life(chem_c, ScriptedListener(), 40, 6)
+    peeked = _scripted_life(chem_c, ScriptedPeeker(), 40, 6)
+    assert heard[5].all() and (heard[6] > 1.0).all()
+    assert signal_mutual_info_bits(heard[2], heard[7]) == pytest.approx(1.0, abs=0.05)
+    # A choice blind to the food side is right in half of the 24 trials, with a standard deviation of 0.1.
+    assert 0.2 < peeked[5].mean() < 0.8
+    np.testing.assert_array_equal(peeked[5], peeked[6] > 1.0)
+
+
+def test_a_wrong_first_entry_ends_the_trial(chem_c: Chemistry) -> None:
+    """One step from inside each chamber: the empty one ends the trial unpaid, the food one keeps it open."""
+    brain = _CounterListener()
+    wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
+    cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=1, side=0, food_side=0)
+    state = init_world(wcfg, chem_c, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+    west, east = jnp.asarray(meta["west_mask"]), jnp.asarray(meta["east_mask"])
+    ctx = trial_context(chem_c, brain, brain, wcfg, steps_per_trial=5, trials=2)
+    init, scan_body, _total = prepare_trial_scan(
+        state, jnp.zeros(1), jnp.zeros(1), west, east, jnp.int32(0), jax.random.PRNGKey(1), ctx
+    )
+    step = jax.jit(scan_body)
+    material = np.asarray(cells.material)
+    for mask, ended in ((east, True), (west, False)):
+        x, z = next((x, z) for x, z in np.argwhere(np.asarray(mask)) if material[x, 1, z] == _mid(chem_c, "air"))
+        bodies = init[0].bodies
+        inside = init[0].replace(bodies=bodies.replace(pos=bodies.pos.at[1].set(jnp.asarray([x, 1, z]))))
+        after, _none = step((inside, *init[1:]), jnp.int32(0))
+        trial, correct = int(after[3]), bool(after[8])
+        assert (trial, correct) == ((1, False) if ended else (0, True))
+        np.testing.assert_array_equal(np.asarray(after[0].bodies.pos[1] == spawn[1]).all(), ended)
+        assert not np.asarray(after[10]).any()

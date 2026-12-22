@@ -125,7 +125,7 @@ class Replay(MatterSimulation):
         if stage == "stage4_stepup":
             self._chem = STEP_UP.rollout_chem(self._chem)
         if stage == "comm":
-            self._prepare_comm(genome, args, masks, (index + generation) % 2, index, groups, item["seeds"])
+            self._prepare_comm(genome, args, masks, (index + generation) % 2, key)
         self.control({"action": "pause"})
 
     def _prepare_lifetime(self, seed, periods):
@@ -165,14 +165,13 @@ class Replay(MatterSimulation):
 
         self._step_fn = advance
 
-    def _prepare_comm(self, genome, args, masks, food, index, groups, seeds):
+    def _prepare_comm(self, genome, args, masks, food, key):
         chem = self._chem
         scout = ScriptedScout() if args["mode"] == "listener" else self._brain
         scout_genome = scout.default_params() if isinstance(scout, ScriptedScout) else genome
         ctx = comm.trial_context(chem, scout, self._brain, self._world_cfg, self.limit, args["trials"])
         bodies = self.initial.bodies.replace(facing=jnp.asarray(masks["init_facing"], jnp.int32))
         self.initial = self.initial.replace(bodies=bodies)
-        key = jax.random.split(jax.random.PRNGKey(987654), seeds * groups)[index * groups]
         self._trial, transition, self.limit = comm.prepare_trial_scan(
             self.initial,
             scout_genome,

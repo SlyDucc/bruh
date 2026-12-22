@@ -52,21 +52,23 @@ def evaluator(monkeypatch):
         seen_cfgs.append(world_cfg)
         return _FakeState(cells=np.repeat(cells_batch, groups), bodies=_FakeBodies(facing=None))
 
-    def make_rollout(chem, scout, listener, cfg, steps_per_trial, trials, rng_keys):
+    def make_rollout(chem, scout, listener, cfg, steps_per_trial, trials):
         assert chem == "comm_chem" and steps_per_trial == 10 and trials == 2
-        compiled.append((len(rng_keys), id(scout), id(listener), cfg.body.allow_signal, cfg.body.allow_hear))
+        compiled.append((id(scout), id(listener), cfg.body.allow_signal, cfg.body.allow_hear))
 
-        def run(state, s_gen, l_gen, west, east, food0):
+        def run(state, s_gen, l_gen, west, east, food0, rng_keys):
             np.testing.assert_array_equal(west, state.cells)
             np.testing.assert_array_equal(east, state.cells // 10 - 1)
             np.testing.assert_array_equal(food0, state.cells // 10 - 1)
+            np.testing.assert_array_equal(rng_keys, np.repeat([1, 2], 2))  # genomes of one world share its food sides
             n = len(state.cells)
             scale = float(cfg.body.allow_signal and cfg.body.allow_hear)
             food = np.full(n, 2.0 + 4.0 * scale, dtype=np.float32)
             alive = np.full((n, 2), 10.0, dtype=np.float32)
-            sig = np.stack([food0, 1 - food0], axis=-1).astype(np.float32)
+            sides = np.stack([food0, 1 - food0], axis=-1)
+            sig = np.stack([sides, 1 - sides], axis=-1).astype(np.float32)
             tcorr = np.full((n, 2), scale > 0, dtype=bool)
-            return food, alive, sig, None, None, tcorr
+            return food, alive, sig, None, None, tcorr, None, sides
 
         return run
 
@@ -74,7 +76,9 @@ def evaluator(monkeypatch):
     monkeypatch.setattr(comm_eval.comm, "comm_chem", lambda c: "comm_chem")
     monkeypatch.setattr(comm_eval.comm, "build_comm_cells", build_cells)
     monkeypatch.setattr(comm_eval.comm, "make_comm_rollout", make_rollout)
-    monkeypatch.setattr(comm_eval.comm, "signal_mutual_info_bits", lambda sig, food0: 0.5)
+    monkeypatch.setattr(
+        comm_eval.comm, "signal_mutual_info_bits", lambda sig, sides: 0.5 * (sig[..., 0] == sides).all()
+    )
     monkeypatch.setattr(comm_eval.sc, "build_batched_states", states)
     return comm_eval.CommEvaluator("base", Config(14, 10, 14), steps=10, trials=2, physics_ticks=1), compiled, seen_cfgs
 
@@ -94,6 +98,19 @@ def test_comm_evaluator_reuses_configs_and_separates_causal_arms(evaluator):
     assert muted["food"] == deaf["food"] == 2.0
     assert active_1["choice_accuracy"] == 1.0 and muted["choice_accuracy"] == 0.0
     assert active_1["signal_mi_bits"] == 0.5 and active_1["alive_steps"] == 20.0
+
+
+def test_training_fitness_pays_for_correct_choices():
+    """Genomes that never reach a fruit still differ by their correct first entries."""
+    correct = np.array([[1, 1], [0, 1], [1, 0], [0, 0]], dtype=bool)  # two worlds of two genomes, two trials each
+    out = {"group_food": np.zeros(4), "alive": np.zeros((4, 2)), "trial_correct": correct}
+    args = Namespace(seed=0, seeds=2, pop=2, mode="coev", survival_weight=0.0, choice_weight=20.0)
+    ctx = SimpleNamespace(
+        args=args, brain=None, scout_brain=None, evaluator=SimpleNamespace(episode=lambda *_args: out)
+    )
+    fitness, row = comm_eval.train_step(ctx, 0, {"g": np.zeros((2, 1))})
+    np.testing.assert_allclose(fitness, [30.0, 10.0])
+    assert row["train_correct_frac"] == 0.5
 
 
 def test_checkpoint_key_and_judge_pass_bars():

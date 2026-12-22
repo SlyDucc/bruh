@@ -85,7 +85,7 @@ The script uses the default JAX platform.
 | Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
 | Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
-| Comm | `experiments/evolve/comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--val-seeds`, `--init-genome` |
+| Comm | `experiments/evolve/comm.py` | Listen or co-evolve a signal meaning | `--mode`, `--trials`, `--choice-weight`, `--val-seeds`, `--init-genome` |
 
 All stages accept `--init-genome FILE`.
 Pass `best_genome.npz` or `last_genome.npz` from the prior stage.
@@ -101,6 +101,10 @@ Comm accepts `--mode listener` or `--mode coev`.
 The default mode is `listener`.
 Comm defaults differ from the other stages.
 Comm uses `--steps 60`, `--trials 6`, `--physics-ticks 1`, and `--grid 16 10 16`.
+The fruit has no odor, and rock screens hide it from the doorways.
+Thus the listener gets the food side only from the signal.
+The first chamber that the listener enters decides the trial. A wrong choice ends the trial without food.
+`--choice-weight` adds 20 fitness for each correct choice. One fruit adds 60.
 Comm writes to `runs/comm-c1a-listener` in listener mode.
 Comm writes to `runs/comm-c1b-coev` in coev mode.
 

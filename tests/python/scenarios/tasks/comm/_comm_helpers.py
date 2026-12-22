@@ -168,12 +168,12 @@ def _init_world_jit(chem: Chemistry, wcfg: WorldConfig, brain):
 _ROLLOUT_JIT: dict = {}
 
 
-def _comm_rollout_jit(chem_c, brain_listener, wcfg, steps_per_trial: int, trials: int, rng_keys):
+def _comm_rollout_jit(chem_c, brain_listener, wcfg, steps_per_trial: int, trials: int):
     """Return the cached jitted comm rollout for one pinned configuration.
 
-    One graph per (catalog, listener brain, world config, steps, trials, rng keys), so reruns in a test reuse it.
+    One graph per (catalog, listener brain, world config, steps, trials), so reruns in a test reuse it.
     """
-    key = (id(chem_c), id(brain_listener), id(wcfg), steps_per_trial, trials, np.asarray(rng_keys).tobytes())
+    key = (id(chem_c), id(brain_listener), id(wcfg), steps_per_trial, trials)
     if key not in _ROLLOUT_JIT:
         _ROLLOUT_JIT[key] = make_comm_rollout(
             chem_c,
@@ -182,7 +182,6 @@ def _comm_rollout_jit(chem_c, brain_listener, wcfg, steps_per_trial: int, trials
             wcfg,
             steps_per_trial=steps_per_trial,
             trials=trials,
-            rng_keys=rng_keys,
         )
     return _ROLLOUT_JIT[key]
 
@@ -242,7 +241,7 @@ def _assert_rollout_outputs(out, worlds: int, steps_per_trial: int, trials: int)
     group_food, alive, scout_sig, correct, chose_any, t_correct, t_food, food_seq, _carry = out
     assert np.asarray(group_food).shape == (worlds,) and np.asarray(group_food).dtype == np.float32
     assert np.asarray(alive).shape == (worlds, 2) and np.asarray(alive).dtype == np.float32
-    assert np.asarray(scout_sig).shape == (worlds, 2) and np.asarray(scout_sig).dtype == np.float32
+    assert np.asarray(scout_sig).shape == (worlds, trials, 2) and np.asarray(scout_sig).dtype == np.float32
     assert np.asarray(correct).shape == (worlds,) and np.asarray(correct).dtype == np.bool_
     assert np.asarray(chose_any).shape == (worlds,) and np.asarray(chose_any).dtype == np.bool_
     assert np.asarray(t_correct).shape == (worlds, trials) and np.asarray(t_correct).dtype == np.bool_

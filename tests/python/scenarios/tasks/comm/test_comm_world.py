@@ -23,6 +23,7 @@ from _comm_helpers import (
 )
 
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, is_passable
+from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.world import WorldConfig
@@ -131,7 +132,7 @@ def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
     # Columns vs columns: fruit stacks several cells per column, so
     # comparing columns in-mask against total fruit cells would fail
     # even with perfect placement (11 cols vs 35 cells at 16x10x16).
-    assert int((fruit_cols & food_mask).sum()) == int(fruit_cols.sum()) >= 8
+    assert int((fruit_cols & food_mask).sum()) == int(fruit_cols.sum()) >= 6
     assert int((fruit_cols & other_mask).sum()) == 0
     passable = np.asarray(passable_fn(cells.material))
     assert all(bool(passable[tuple(pos)]) for pos in spawn)
@@ -347,3 +348,52 @@ def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, appl
         cur_cells, cur_bodies, _exp = apply_fn(cur_cells, cur_bodies, drive, jax.random.PRNGKey(6))
         assert int(cur_bodies.pos[1, 1]) <= 2
     assert int(cur_bodies.pos[1, 1]) in (1, 2)
+
+
+def _walkway_states(cells, chem_c, meta) -> tuple[np.ndarray, np.ndarray]:
+    """Return every `(positions, facings)` of the open space outside the chambers, up to the wall tops."""
+    size = GRID_MIN.size_x
+    masks = np.asarray(meta["west_mask"]) | np.asarray(meta["east_mask"])
+    baffle = int(np.argwhere(masks)[:, 1].max()) + 1
+    open_cells = np.asarray(is_passable(cells.material, chem_c)).copy()
+    open_cells[:, 6:] = False
+    open_cells[:, :, :baffle] = False
+    pos = np.argwhere(open_cells[: size - 1])
+    return np.repeat(pos, 4, axis=0), np.tile(np.arange(4), len(pos))
+
+
+def test_listener_senses_nothing_of_the_food_side_before_it_enters(chem_c: Chemistry) -> None:
+    """Every walkway and doorway view is the same with fruit in either chamber.
+
+    Otherwise a listener that looks in from a doorway earns the food without the signal.
+    """
+    fruit = _mid(chem_c, "fruit")
+    body = BodyConfig(signal_channels=2)
+    views = []
+    for food_side in (0, 1):
+        cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=3, side=0, food_side=food_side)
+        # The refill of a later trial adds the mirrored cells, so check the fullest chamber.
+        west, east = jnp.asarray(meta["west_mask"]), jnp.asarray(meta["east_mask"])
+        eligible, _chambers = _eligibility(cells.material == fruit, west, east)
+        chosen = eligible & (west, east)[food_side][:, None, :]
+        assert bool(jnp.all(is_passable(cells.material, chem_c)[chosen] | (cells.material == fruit)[chosen]))
+        cells = cells.replace(material=jnp.where(chosen, jnp.uint8(fruit), cells.material))
+        _wcfg, bodies = _comm_bodies(chem_c, cells, spawn, meta)
+        pos, facing = _walkway_states(cells, chem_c, meta)
+
+        def sense(at, turn, cells=cells, bodies=bodies):
+            moved = bodies.replace(pos=bodies.pos.at[1].set(at), facing=bodies.facing.at[1].set(turn))
+            return jax.tree.map(lambda x: x[1], sense_all(cells, moved, chem_c, body))
+
+        views.append((pos, jax.jit(jax.vmap(sense))(jnp.asarray(pos), jnp.asarray(facing))))
+    assert len(views[0][0]) > 400
+    np.testing.assert_array_equal(views[0][0], views[1][0])
+    for with_west, with_east in zip(views[0][1], views[1][1], strict=True):
+        np.testing.assert_array_equal(np.asarray(with_west), np.asarray(with_east))
+
+
+def test_comm_fruit_gives_no_airborne_cue(chem_c: Chemistry) -> None:
+    """Fruit odor and drifting seeds would reach the walkway from the food side."""
+    fruit = _mid(chem_c, "fruit")
+    assert float(chem_c.odor[fruit]) == 0.0
+    assert not np.any(np.asarray(chem_c.emit_chance[fruit]))

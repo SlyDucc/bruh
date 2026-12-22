@@ -26,9 +26,9 @@ Pinned API:
   `scenarios/tasks/comm.py`, plus constants `EVAL_SEED_BASE = 50000`,
   `VAL_SEED_BASE = 51000`, and `TRAIN_SEED_MOD = 10000`.
 - `make_comm_rollout(chem, brain_scout, brain_listener, cfg,`
-  `steps_per_trial=60, trials=6, rng_keys=...)` returns a jitted
+  `steps_per_trial=60, trials=6)` returns a jitted
   `run(states, scout_genomes, listener_genomes, west_masks,`
-  `east_masks, food_sides)` (multi-trial life). Genomes
+  `east_masks, food_sides, rng_keys)` (multi-trial life). Genomes
   carry a leading worlds axis per role. Trial 0 uses the passed
   `food_sides`; trial `t >= 1` redraws per world as
   `comm.food_side_draw(rng_keys[w], t)`. After each trial
