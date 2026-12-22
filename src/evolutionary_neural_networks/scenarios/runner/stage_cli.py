@@ -4,6 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.runner.result_writer import FileResultWriter
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageSpec, run_stage
 
@@ -21,7 +23,15 @@ def run_cli(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -
             raise ValueError("Population output count does not match this stage")
         if options.resume_population and saved.state.get("stage") != Path(sys.argv[0]).stem:
             raise ValueError("Resume a population in its original stage")
-    return run_stage(spec, options, FileResultWriter(args, argv))
+    return run_stage(spec, options, FileResultWriter(_record_brain_options(options, args), argv))
+
+
+def _record_brain_options(options: RunOptions, args: argparse.Namespace) -> argparse.Namespace:
+    """Replace an unset `--inherit-decay` with the setting that the run uses, so that its records match the brain."""
+    if getattr(args, "inherit_decay", False) is not None:
+        return args
+    _, config = stage_start(options, matter_brain_config())
+    return argparse.Namespace(**{**vars(args), "inherit_decay": config.inherit_decay})
 
 
 def add_common_stage_args(
@@ -109,7 +119,9 @@ def _add_tail_args(
 def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
     """Add the opt-in learning options of the brain."""
     parser.add_argument(
-        "--inherit-decay", action="store_true", help="decay weights toward their inherited values instead of zero"
+        "--inherit-decay",
+        action=argparse.BooleanOptionalAction,
+        help="decay weights toward their inherited values instead of zero (default: as in the starting file, else off)",
     )
 
 

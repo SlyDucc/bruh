@@ -1,5 +1,7 @@
 """Check decay toward inherited weights (`inherit_decay`) in the dense and sparse float brains."""
 
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -19,18 +21,19 @@ def _genome(**genes):
     return {**genome, **{name: jnp.full_like(genome[name], value) for name, value in genes.items()}}
 
 
-def _life(config, genome, rewards, slots=0):
-    """Return the logits of one life and the weights after each step."""
+def _life(config, genome, rewards, slots=0, field="w"):
+    """Return the logits of one life and one carry field (the weights by default) after each step."""
     brain = GrowingBrain(config, float_slots=slots)
     genome = brain.prepare(genome)
     shape = _dummy_obs(config)
+    aim = jnp.ones_like(shape.aim_features)
 
     def step(carry, now):
         t, reward = now
         spatial = jax.random.uniform(jax.random.fold_in(KEY, t), shape.spatial.shape)
-        obs = shape.replace(spatial=spatial, scalar=jnp.ones_like(shape.scalar), reward_delta=reward)
+        obs = shape.replace(spatial=spatial, scalar=jnp.ones_like(shape.scalar), aim_features=aim, reward_delta=reward)
         action, carry = brain.apply(genome, carry, obs)
-        return carry, (action.logits, carry["w"])
+        return carry, (action.logits, carry[field])
 
     steps = jnp.arange(len(rewards)), jnp.asarray(rewards, jnp.float32)
     return jax.jit(lambda carry: jax.lax.scan(step, carry, steps)[1])(brain.initialize_carry(KEY, None))
@@ -54,6 +57,22 @@ def test_learned_change_fades_back_to_inherited_weights():
     assert change[1] > 0.01
     np.testing.assert_allclose(change[2:12], change[1] * 0.9 ** np.arange(1, 11), rtol=1e-3)
     assert change[-1] < 0.001 * change[1]
+
+
+@pytest.mark.parametrize("retina", [{}, {"retina_evolve": True}])
+def test_retina_weights_fade_back_to_inherited_values(retina):
+    keep, fade = replace(KEEP, **retina), replace(FADE, **retina)
+    genome = GrowingBrain(fade).init(KEY, None, None)
+    genome["ret_log_decay"] = jnp.full_like(genome["ret_log_decay"], np.log(0.1))
+    genome["ret_logit_trace"] = jnp.full_like(genome["ret_logit_trace"], -20.0)
+    rewards = np.zeros(80)
+    np.testing.assert_array_equal(_life(keep, genome, rewards, field="ret_w")[1][-1], genome["ret_w0"])
+    np.testing.assert_allclose(
+        _life(fade, genome, rewards, field="ret_w")[1][-1], genome["ret_w0"] * 0.9**80, atol=1e-6
+    )
+    rewards[1] = 60.0
+    change = np.abs(_life(keep, genome, rewards, field="ret_w")[1] - genome["ret_w0"]).max(axis=(1, 2))
+    assert change[1] > 0.01 and change[-1] < 0.001 * change[1]
 
 
 @pytest.mark.parametrize("oja", [0.0, 0.1])

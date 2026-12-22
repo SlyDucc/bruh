@@ -135,7 +135,7 @@ class RunOptions:
     growth_patience: int = 10
     scale_connections: bool = False
     sparse_synapses: bool = False
-    inherit_decay: bool = False
+    inherit_decay: bool | None = None  # None keeps the setting of the starting genome or population
     color_periods: int = 8
     forage_weight: float = 0.25
     forage_steps: int = 1200

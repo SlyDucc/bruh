@@ -188,7 +188,7 @@ It also lets one rule transfer across positions.
 Each active connection learns with a three-factor rule.
 An eligibility trace holds recent pre and post activity.
 Decay shrinks weights toward zero.
-With `inherit_decay` on, decay moves weights toward their inherited values instead.
+With `inherit_decay` on, decay moves synapse and retina weights toward their inherited values instead.
 An Oja term limits runaway growth.
 
 ```text

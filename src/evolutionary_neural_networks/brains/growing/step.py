@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.growing.attention import update_salience_attention
-from evolutionary_neural_networks.brains.plasticity import M_SCALE, REPRODUCE_SIGNAL, W_MAX, _eligibility
+from evolutionary_neural_networks.brains.plasticity import M_SCALE, REPRODUCE_SIGNAL, W_MAX, _eligibility, decay_weights
 
 
 def _modulator_signal(carry: dict, obs) -> tuple[jnp.ndarray, jnp.ndarray]:
@@ -83,12 +83,14 @@ def _update_retina(brain, genome: dict, carry: dict, obs, started, m) -> dict:
     if brain.salience:
         return update_salience_attention(brain, genome, carry, obs, started, m)
     # Update the shared retinal weights from M(t) and the previous trace before viewing obs(t).
-    ret_w_prev = jnp.where(started, carry["ret_w"], jnp.clip(genome["ret_w0"], -W_MAX, W_MAX))
+    ret_w0 = jnp.clip(genome["ret_w0"], -W_MAX, W_MAX)
+    ret_w_prev = jnp.where(started, carry["ret_w"], ret_w0)
     ret_eta = jnp.exp(genome["ret_log_eta"])
     ret_decay = jnp.clip(jnp.exp(genome["ret_log_decay"]), 0.0, 1.0)
     ret_trace = jax.nn.sigmoid(genome["ret_logit_trace"])
     ret_dw = m * carry["ret_e"]
-    ret_w = jnp.clip((1.0 - ret_decay) * ret_w_prev + ret_eta * ret_dw, -W_MAX, W_MAX)
+    kept = decay_weights(ret_w_prev, ret_decay, ret_w0 if brain.inherit_decay else None)
+    ret_w = jnp.clip(kept + ret_eta * ret_dw, -W_MAX, W_MAX)
     ret_mask = (genome["ret_mask"] > 0.5).astype(jnp.float32) if "ret_mask" in genome else None
     if ret_mask is not None:
         ret_w = ret_w * ret_mask[None, :]
