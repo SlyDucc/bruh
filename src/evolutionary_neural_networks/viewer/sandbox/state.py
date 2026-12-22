@@ -95,6 +95,7 @@ class SandboxState:
         self._edits = EditHistory()
         self._snapshot = None
         self._brains: dict[int, tuple] = {}
+        self._changed_slots: set[int] = set()  # Slots with a new occupant since the current step began.
         self._reset_slots()
         self._rng_key = jax.random.PRNGKey(self._seed)
         self._pass_enabled: tuple[bool, ...] = (True,) * len(DEFAULT_PASSES)
@@ -219,6 +220,7 @@ class SandboxState:
         from evolutionary_neural_networks.matter.sandbox import load_scene
 
         scene = load_scene(io.BytesIO(bytes(raw)), self._chem, fluid_flow=self._config.fluid_flow)
+        self._check_agent_kinds(scene)
         with self._edit_lock():
             self._apply_scene_locked(scene, imported=True)
             self._edits.clear()
@@ -230,6 +232,16 @@ class SandboxState:
         self.publisher._publish_captured(captured)
         with self._wake:
             self._wake.notify_all()
+
+    def _check_agent_kinds(self, scene) -> None:
+        """Refuse a scene with a living agent that this sandbox cannot build, before it replaces the world."""
+        known = self.view._agent_kind_names()
+        alive = np.asarray(scene.bodies.alive, dtype=bool)[: self._capacity]
+        for kind, living in zip(scene.agent_kinds or (), alive, strict=False):
+            if living and kind == "genome" and not self.view._has_genome:
+                raise ValueError("the scene has a genome agent: start the sandbox with a genome to open it")
+            if living and kind and kind not in known:
+                raise ValueError(f"unknown agent kind in the scene: {kind!r}")
 
     def _make_scene(self):
         from evolutionary_neural_networks.matter.sandbox import Scene
@@ -370,6 +382,7 @@ class SandboxState:
         reward = self._last_reward.at[slot].set(0)
         self._bodies, self._last_reward = bodies, reward
         self._kinds[slot] = kind
+        self._changed_slots.add(slot)
         if entry is None:
             self._brains.pop(slot, None)
         else:

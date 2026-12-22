@@ -263,7 +263,7 @@ def test_sandbox_http_roundtrip_fast(sandbox_server) -> None:
     assert status == 200 and content_type == "application/octet-stream" and scene_bytes
     from evolutionary_neural_networks.viewer.server import MAX_SCENE_BODY
 
-    assert _post_scene(base, b"\x00" * (MAX_SCENE_BODY + 1)) >= 400
+    assert _post_scene(base, b"\x00" * (MAX_SCENE_BODY + 1)) == 413
     assert _post_control(base, {"action": "preset", "name": "empty", "seed": 7})[0] == 200
     _wait_status(base, "preset", "empty")
     assert _get_json(base, "/api/info")["shape"] == list(GRID)

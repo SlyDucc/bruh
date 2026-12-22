@@ -52,6 +52,7 @@ Unknown API paths return 404 with error `not found`.
 | Control body limit (`MAX_BODY`) | 128 KiB | 400 `bad body length` |
 | Scene body limit (`MAX_SCENE_BODY`) | 8 MiB | 413 `scene body too large` |
 | Control content type | `application/json` | 415 |
+| Scene content type | `application/octet-stream` | 415 |
 | Control body shape | one JSON object | 400 |
 
 ### Routes

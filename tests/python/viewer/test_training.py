@@ -207,6 +207,9 @@ def test_comm_replay_runs_the_trial_transition():
     sim.reset_state()
     sim.step_once()
     assert sim._trial is not None and json.loads(sim.state()[1])["step"] == 1
+    (row,) = sim.history()
+    assert row["step"] == 1 and row["alive_count"] == 2 and row["energy_mean"] > 0 and row["health_mean"] > 0
+    assert sim.status()["steps_per_sec"] > 0
     sim.limit = 1
     sim.unlimited = True
     sim.step_once()

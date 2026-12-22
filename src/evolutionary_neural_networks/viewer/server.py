@@ -84,6 +84,13 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_json({"error": "forbidden host"}, HTTPStatus.FORBIDDEN)
         return False
 
+    def _content_type_ok(self, expected: str) -> bool:
+        """Refuse other types: a page of another site can post plain types here, but not this one."""
+        if self.headers.get("Content-Type", "").split(";")[0].strip() == expected:
+            return True
+        self._send_json({"error": f"Content-Type must be {expected}"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        return False
+
     def do_GET(self):  # noqa: N802 - name from BaseHTTPRequestHandler
         if not self._host_ok():
             return
@@ -160,6 +167,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not hasattr(sim, "import_scene_bytes"):
             self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
             return
+        if not self._content_type_ok("application/octet-stream"):
+            return
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -199,8 +208,7 @@ class _Handler(BaseHTTPRequestHandler):
         if urlparse(self.path).path != "/api/control":
             self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
             return
-        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
-            self._send_json({"error": "Content-Type must be application/json"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        if not self._content_type_ok("application/json"):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))

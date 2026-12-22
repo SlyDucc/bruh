@@ -7,6 +7,7 @@ import urllib.request
 
 import pytest
 
+from evolutionary_neural_networks.viewer import server as viewer_server
 from evolutionary_neural_networks.viewer.server import ViewerServer
 
 
@@ -47,6 +48,12 @@ def server():
 def _clear_commands(server):
     """Reset the shared FakeSim's command log so tests stay order-independent."""
     server[0].sim.commands.clear()
+
+
+def _status(request) -> int:
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(request)
+    return e.value.code
 
 
 def _get(url: str):
@@ -97,3 +104,28 @@ def test_server_rejects_foreign_host_and_non_json_control(server) -> None:
         urllib.request.urlopen(req)
     assert e.value.code == 415
     assert srv.sim.commands == []
+
+
+def test_server_takes_a_scene_only_from_its_own_page(server, monkeypatch) -> None:
+    """A page of another site can post plain text here without a check by the browser, but not an octet stream."""
+    srv, base = server
+    scenes = []
+    monkeypatch.setattr(srv.sim, "import_scene_bytes", scenes.append, raising=False)
+
+    def post(content_type):
+        return urllib.request.Request(base + "/api/scene", data=b"scene", headers={"Content-Type": content_type})
+
+    assert _status(post("text/plain")) == 415 and scenes == []
+    with urllib.request.urlopen(post("application/octet-stream")) as answer:
+        assert answer.status == 200 and scenes == [b"scene"]
+    monkeypatch.setattr(viewer_server, "MAX_SCENE_BODY", 4)
+    assert _status(post("application/octet-stream")) == 413 and len(scenes) == 1
+
+
+def test_server_keeps_files_outside_the_page_folder_private(server, monkeypatch, tmp_path) -> None:
+    (tmp_path / "web").mkdir()
+    for path in ("private.css", "web/page.css"):
+        (tmp_path / path).write_text("x")
+    monkeypatch.setattr(viewer_server, "STATIC_DIR", tmp_path / "web")
+    assert _get(server[1] + "/page.css")[0] == 200
+    assert _status(server[1] + "/../private.css") == 404

@@ -1,5 +1,6 @@
 """Contract tests for headless sandbox edits: paint, erase, box, heat, charge, batch, shell safety."""
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from _sandbox_core_helpers import (
@@ -16,6 +17,7 @@ from _sandbox_core_helpers import (
 )
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.sandbox import (
     MAX_BRUSH_RADIUS,
     TEMP_MAX,
@@ -340,3 +342,26 @@ def test_single_field_edits_share_untouched_arrays(chem: Chemistry) -> None:
         for field in CELLS_FIELDS:
             if field not in (touched, "light", "odor", "sound"):
                 assert getattr(out, field) is getattr(base, field), (touched, field)
+
+
+@pytest.mark.parametrize("edit", [{"op": "paint", "x": 3, "y": 3, "z": 3}, {"op": "heat", "x": 3, "y": 3, "z": 3}])
+def test_an_edit_stops_the_flow_around_it(chem: Chemistry, edit: dict) -> None:
+    cells = enable_flow(_modified(chem), chem)
+    cells = cells.replace(
+        velocity_m_s=jnp.ones_like(cells.velocity_m_s), dig_progress=jnp.full_like(cells.dig_progress, 2)
+    )
+    change = {"material": _id(chem, "rock")} if edit["op"] == "paint" else {"temp": 500.0}
+    out = apply_edit(cells, edit | change, chem)
+    assert int(out.dig_progress[3, 3, 3]) == (0 if edit["op"] == "paint" else 2)
+    assert not np.any(out.velocity_m_s[:, 3, 3, 3]) and float(out.velocity_m_s[0, 2, 3, 3]) == 0
+    assert np.all(out.velocity_m_s[:, 6, 6, 6] == 1)
+
+
+def test_box_over_the_whole_grid_keeps_the_shell(chem: Chemistry) -> None:
+    corners = {f"{axis}{end}": end * (SIZE - 1) for axis in "xyz" for end in (0, 1)}
+    cells = _modified(chem)
+    out = np.array(apply_edit(cells, {"op": "box", "material": _id(chem, "clay"), **corners}, chem).material)
+    inside = (slice(1, -1),) * 3
+    assert np.all(out[inside] == _id(chem, "clay"))
+    out[inside] = np.asarray(cells.material)[inside]
+    np.testing.assert_array_equal(out, cells.material)

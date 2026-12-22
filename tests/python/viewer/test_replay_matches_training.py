@@ -1,0 +1,112 @@
+"""Check that a replayed world starts from the same state, settings and food rules as the training world it shows."""
+
+from argparse import Namespace
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
+from evolutionary_neural_networks.scenarios import stage_common
+from evolutionary_neural_networks.scenarios.evaluation import building
+from evolutionary_neural_networks.scenarios.evaluation.comm import CommEvaluator
+from evolutionary_neural_networks.scenarios.evaluation.stage2 import Stage2Evaluator
+from evolutionary_neural_networks.scenarios.tasks import comm, stage2
+from evolutionary_neural_networks.viewer import replay, runs
+
+ROOT = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
+SEED, SEEDS, GEN, INDEX = 5, 3, 1, 1
+OPTIONS = {
+    "stage2": dict(pop=8, agents_per_world=4, grid=[12, 8, 12], eat_cost=0.7),
+    "stage4": dict(pop=3, agents_per_world=1, bricks=3, breach_width=1),
+    "stage4_stepup": dict(pop=3, agents_per_world=1, bricks=5, ledge_height=2),
+}
+
+
+def _replay(stage, options, source="stage1-face-51acaae"):
+    item = runs.discover([ROOT])[str(ROOT / source)]
+    item = dict(item, stage=stage, options=options, seed=SEED, seeds=SEEDS, generation=GEN, fluid=True)
+    return replay.Replay(item, GEN, INDEX)
+
+
+def _assert_same(tree, batch, world):
+    """Check a world state against one world of a training batch."""
+    left, right = jax.tree.flatten_with_path(tree)[0], jax.tree.leaves(batch)
+    assert len(left) == len(right)
+    for (path, value), many in zip(left, right, strict=True):
+        assert jnp.array_equal(value, many[world]), jax.tree_util.keystr(path)
+
+
+def _assert_equal(left, right):
+    for one, other in zip(jax.tree.leaves(left), jax.tree.leaves(right), strict=True):
+        np.testing.assert_array_equal(one, other)
+
+
+def _training_schedule():
+    return stage_common.train_world_seeds(SEED, GEN, SEEDS, 10_000), stage_common.train_keys(SEED, GEN, SEEDS)
+
+
+def test_stage2_replay_starts_and_shifts_like_training(monkeypatch, chem):
+    options = OPTIONS["stage2"]
+    sim = _replay("stage2", options)
+    args = Namespace(**options, physics_ticks=4, fluid_flow=True)
+    assert sim._world_cfg == stage_common.world_config(args)
+    chem_a, chem_b = stage2.stage2_chems(chem)
+    seeds, keys = _training_schedule()
+    evaluator = Stage2Evaluator(chem_a, chem_b, sim._world_cfg, sim.limit)
+    schedules = [(seeds[i], keys[i], i % 2, 0) for i in range(SEEDS)]
+    states, *_ = evaluator._seed_worlds(schedules, sim._brain, groups=2)
+    _assert_same(sim.initial, states, INDEX * 2)
+
+    monkeypatch.setattr(replay, "step_world", lambda state, genomes, active, *args, **kwargs: active.energy)
+    shift = stage2.draw_shift_schedule(seeds[INDEX], sim.limit, INDEX % 2)[1]
+    # World 1 starts with the second food rule and changes to the first one at the shift.
+    for step, rule in ((shift - 1, chem_b), (shift, chem_a)):
+        energy = sim._step_fn(sim.initial.replace(step=jnp.int32(step)), None)
+        np.testing.assert_array_equal(energy, rule.energy)
+
+
+@pytest.mark.parametrize("stage, task", [("stage4", building.DAM), ("stage4_stepup", building.STEP_UP)])
+def test_building_replay_starts_like_training(chem, stage, task):
+    options = OPTIONS[stage]
+    sim = _replay(stage, options)
+    grid = replay.GRIDS.get(stage, (16, 10, 16))
+    args = Namespace(**options, grid=grid, steps=sim.limit, inventory_size=4, physics_ticks=4, fluid_flow=True)
+    evaluator = building.BuildingEvaluator(task, chem, args)
+    assert sim._world_cfg == evaluator._configs[True]
+    seeds, keys = _training_schedule()
+    schedules = [(seeds[i], i % 4, keys[i]) for i in range(SEEDS)]
+    states, *_ = evaluator._batch(schedules, sim._brain, options["pop"], True)
+    _assert_same(sim.initial, states, INDEX * options["pop"])
+    _assert_equal(sim._chem, evaluator._roll_chem)
+
+
+def test_comm_replay_starts_like_training(monkeypatch, chem):
+    pop, seen = 3, {}
+
+    def trial(state, scout, listener, west, east, food, key, ctx):
+        seen["replay"] = (state, west, east, food, key)
+        return None, lambda carry, step: (carry, step), 12
+
+    def rollout(*args, rng_keys, **kwargs):
+        def run(states, scouts, listeners, west, east, food):
+            seen["training"] = (states, west, east, food, rng_keys)
+            worlds = len(rng_keys)
+            return [np.zeros((worlds, 1))] * 9
+
+        return run
+
+    monkeypatch.setattr(comm, "prepare_trial_scan", trial)
+    monkeypatch.setattr(comm, "make_comm_rollout", rollout)
+    monkeypatch.setattr(comm, "signal_mutual_info_bits", lambda *_: 0.0)
+    sim = _replay("comm", dict(pop=pop, mode="listener", steps=6, trials=2), "comm-c1a-listener")
+    seeds, keys = _training_schedule()
+    schedules = [(seeds[i], i % 4, (i + GEN) % 2, keys[i]) for i in range(SEEDS)]
+    evaluator = CommEvaluator(chem, Config(16, 10, 16), 6, 2, 1, fluid_flow=True)
+    assert isinstance(sim._brain, GrowingBrain) and sim._world_cfg == evaluator._cfg()
+    evaluator.episode(schedules, pop, sim._brain, sim._brain, None, ScriptedScout(), None)
+    _assert_same(seen["replay"], seen["training"], INDEX * pop)
