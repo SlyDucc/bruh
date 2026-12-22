@@ -29,7 +29,7 @@ sources:
 
 ## Context
 
-Discuss this proposal in [issue 252](https://github.com/SlyDucc/bruh/issues/252).
+The design discussion is in [issue 252](https://github.com/SlyDucc/bruh/issues/252).
 
 After agents learn to forage, the default world is too small to ask more of them.
 The interior floor is 30 by 30 columns, and a body can cross it in 30 of its 400 steps.

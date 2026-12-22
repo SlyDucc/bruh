@@ -20,7 +20,7 @@ sources:
 # ADR 0026: Selection under noisy fitness
 
 - **Status:** Accepted
-- **Implementation:** Partial. Stage 1 has all four rules behind `--selection memory` (pull requests 256 and 257). `generation` stays the default. Pull request 283 changed the elite value in rules 2 and 4 from the mean score to the mean minus 0.15 divided by the square root of the score count (`--lcb-weight`). It also gives survival credit only to genomes that eat. By default, the holdout runs one time, on the final checkpoint, and `--with-knockout` adds the learning-off score. Not done: the paired Stage 1 runs in both modes (step 3) and the other stages (step 4).
+- **Implementation:** Partial. Stage 1 has all four rules behind `--selection memory` (pull requests 256 and 257). `generation` stays the default. Pull request 283 changed the elite value in rules 2 and 4 from the mean score to the mean minus 0.15 divided by the square root of the score count (`--lcb-weight`). It also gives survival credit only to genomes that eat. By default, the holdout runs one time, on the winning checkpoint, and `--with-knockout` adds the learning-off score. Not done: the paired Stage 1 runs in both modes (step 3) and the other stages (step 4).
 - **Date:** 2026-12-16
 - **Changes:** Adds selection rules to the shared runner of [ADR 0017](0017-shared-stage-runner.md) and to Stage 1 of [ADR 0013](0013-matter-evolution-curriculum.md).
   Uses the Stage 1 settings of [ADR 0022](0022-survival-costs.md).
@@ -28,7 +28,7 @@ sources:
 
 ## Context
 
-Discuss this proposal in [issue 253](https://github.com/SlyDucc/bruh/issues/253).
+The design discussion is in [issue 253](https://github.com/SlyDucc/bruh/issues/253).
 
 Stage 1 stopped improving.
 [Pull request 247](https://github.com/SlyDucc/bruh/pull/247) restarts seed 6001 from its generation 40 champion and records generations 43 through 169.
@@ -165,4 +165,4 @@ This record does not decide these related changes. Each needs its own measuremen
   The age of the oldest elite in the history shows this.
 - The holdout adds one more evaluation for each checkpoint.
 - Results from the two modes are not comparable by training fitness. Only the food on the same holdout worlds compares them.
-- No run has tested the new mode. The numbers in the context come from one seed, and step 3 can show that this decision is wrong.
+- No paired run has compared the new mode with the default mode. The numbers in the context come from one seed, and step 3 can show that this decision is wrong.
