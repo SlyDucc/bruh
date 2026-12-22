@@ -8,7 +8,7 @@ from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.fluids import parcels
 from evolutionary_neural_networks.matter.fluids.diffusion import gas_diffusion_pass
 from evolutionary_neural_networks.matter.fluids.pressure import project_velocity
-from evolutionary_neural_networks.matter.passes.move import move_pass
+from evolutionary_neural_networks.matter.physics.move import move_pass
 from evolutionary_neural_networks.matter.schema.base import GAS, LIQUID
 
 

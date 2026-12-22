@@ -1,6 +1,7 @@
 """Build stage command lines and translate validated arguments into run options."""
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -104,6 +105,22 @@ def _add_tail_args(
     parser.add_argument("--out-dir", type=Path, default=out_dir)
     parser.add_argument("--no-write", action="store_true")
     parser.add_argument("--smoke", action="store_true", help=smoke_help)
+
+
+def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
+    """Add the opt-in mutation effect limit."""
+    parser.add_argument(
+        "--mutation-effect",
+        type=float,
+        default=0.0,
+        help="shrink mutation noise until the action logits move by at most this root mean square (0 disables)",
+    )
+
+
+def check_brain_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Stop with a usage error when the mutation effect limit is not a finite number of 0 or more."""
+    if not math.isfinite(args.mutation_effect) or args.mutation_effect < 0.0:
+        parser.error("--mutation-effect must be finite and 0 or more")
 
 
 def check_stage_args(parser: argparse.ArgumentParser, args: argparse.Namespace, *, solo_stage: str = "") -> None:

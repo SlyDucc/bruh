@@ -10,7 +10,7 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain, pc_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.passes.support import _support_pass_reference, support_pass
+from evolutionary_neural_networks.matter.physics.support import _support_pass_reference, support_pass
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
 

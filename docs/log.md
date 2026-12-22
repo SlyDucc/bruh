@@ -366,6 +366,10 @@ Entries before 2026-12-15 record changes one at a time.
 
 - Accepted [ADR 0028](adr/0028-turn-and-eat-costs.md): turning costs 0.05 energy and each `eat` choice costs 0.1 energy. It amends the body costs of [ADR 0022](adr/0022-survival-costs.md).
 
+## 2026-12-21
+
+- Accepted [ADR 0030](adr/0030-group-passes-by-subject.md): folders named for subjects replace `matter/passes/`. It amends the module paths of [ADR 0012](adr/0012-material-world.md).
+
 ## 2026-12-22
 
 - Accepted [ADR 0025](adr/0025-shared-large-worlds.md) and [ADR 0026](adr/0026-selection-under-noisy-fitness.md). Both are partly built and opt-in. No code or default changed. The shared layouts are not in the Stage 1 runner yet, and `generation` stays the default selection mode until paired runs compare it with `memory`.

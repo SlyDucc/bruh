@@ -108,7 +108,7 @@ def test_gpu_inloop_support_and_physics_bars(chem, gate5) -> None:
     static per-tick schedule (`rate_tick` as a Python int offset), which
     is the static path after the schedule change.
     """
-    from evolutionary_neural_networks.matter.passes.support import support_pass
+    from evolutionary_neural_networks.matter.physics.support import support_pass
 
     stacked, _genomes, _brain, cfg = gate5
     worlds = int(stacked.cells.material.shape[0])

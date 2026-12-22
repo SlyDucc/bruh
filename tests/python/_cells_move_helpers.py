@@ -6,7 +6,7 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.passes.move import move_pass
+from evolutionary_neural_networks.matter.physics.move import move_pass
 
 KEY_VERTICAL = 0
 KEY_SIDEWAYS = 2

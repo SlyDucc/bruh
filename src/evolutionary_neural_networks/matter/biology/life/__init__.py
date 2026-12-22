@@ -4,7 +4,7 @@ The rules are in `docs/explanation/material-world-physics.md` ("Life and growth"
 details it fixes.
 
 The implementations live in the `step`, `light`, `aging`, `plan`, and `emit` submodules. This module only re-exports
-their public surface, so imports from `matter.passes.life` keep working.
+their public surface.
 """
 
 from .aging import stagger_ages
