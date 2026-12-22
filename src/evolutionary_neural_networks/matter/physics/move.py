@@ -135,7 +135,10 @@ def _permute_corners(
 
 
 def _movement_rules(mat, temp_c, chem, draws, gates, powders_only=False, blocked=None):
-    """Share the swap order between full grids and selected mirrored corners."""
+    """Share the swap order between full grids and selected mirrored corners.
+
+    The result only swaps cells, and solids stay (proof: tests/python/proofs/test_movement_proofs.py).
+    """
     ok_x, ok_y, ok_z = gates
     block_shape = mat[0].shape
     state = [chem.state[c] for c in mat]

@@ -69,7 +69,8 @@ def _fall_solids(cells: Cells, chem: Chemistry, falls: jax.Array) -> Cells:
     displaced row at the run top, and the cell itself elsewhere.
     Distinct runs shift inside disjoint row intervals, so the
     source map is a bijection of each column: every material and
-    payload multiset is conserved bit for bit. Only `material`,
+    payload multiset is conserved bit for bit
+    (proof: tests/python/proofs/test_support_proofs.py). Only `material`,
     `temp`, `charge`, `burn`, and `age` permute; `light`, `odor`,
     and `sound` stay at their grid positions.
     """
@@ -272,7 +273,8 @@ def _support_pass_bitpacked(cells: Cells, chem: Chemistry) -> Cells:
     three upward scans and cost-1 relaxations; after those rounds
     every reference distance is at most 3 or still `_INF`, so
     `span >= 3` (below `_INF`) reads `r3` exactly, and
-    `span >= _INF` is always supported.
+    `span >= _INF` is always supported. The flood and the step
+    each have a proof in tests/python/proofs/test_support_proofs.py.
     """
     material = cells.material
     is_solid = chem.state[material] == SOLID

@@ -112,6 +112,21 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest --runslow
 JAX_PLATFORMS=cpu .venv/bin/python -m pytest --runslow tests/python/matter/
 ```
 
+## Run the proofs
+
+The tests in `tests/python/proofs/` prove rules that hold for every input, such as "movement never loses matter".
+The Z3 solver looks for an input that breaks the rule in the program that JAX traces from the code.
+A proof covers the traced program, not the compiled one.
+[ADR 0027](../adr/0027-formal-verification.md) gives the method and its limits.
+
+```bash
+JAX_PLATFORMS=cpu .venv/bin/python -m pytest --runslow tests/python/proofs
+```
+
+- **A claim fails:** `counterexample` returns an input that breaks the rule. Fix the code, not the claim.
+- **The test reports an undecided claim:** The solver ran out of time. This result is not a proof.
+- **`NotImplementedError` names an operation:** Add its meaning to `_jaxpr_z3.py`, and check it in `test_translation.py`.
+
 ## Run tests on a GPU
 
 The suite chooses no tests by device.
