@@ -10,7 +10,7 @@ from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.physics.support import support_pass
 from evolutionary_neural_networks.matter.step import run_ticks
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 
 pytestmark = pytest.mark.xdist_group("passes")
 

@@ -171,7 +171,9 @@ def _target_flags(target: str) -> frozenset[str] | None:
             return _ast_flags(path)
         spec = importlib.util.spec_from_file_location(f"_doc_refs_{path.stem}", path)
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        # Python puts a script's own folder first on the path, so it can import the files beside it.
+        with mock.patch.object(sys, "path", [str(path.parent), *sys.path]):
+            spec.loader.exec_module(module)
     else:
         try:
             module = importlib.import_module(target)

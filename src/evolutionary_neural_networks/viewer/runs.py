@@ -12,7 +12,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 
-from evolutionary_neural_networks.scenarios import run_record
+from evolutionary_neural_networks.scenarios.runner import run_record
 
 STAGES = ("stage1", "stage2", "stage3", "stage4", "stage4_stepup", "comm")
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"

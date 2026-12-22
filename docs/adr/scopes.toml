@@ -11,11 +11,11 @@
 0001 = ["docs", "README.md", "AGENTS.md", "CONTRIBUTING.md", ".vale", ".vale.ini", "tests/python/repo"]
 0003 = ["src/evolutionary_neural_networks/brains", "tests/python/brains"]
 0006 = ["src/evolutionary_neural_networks/brains", "tests/python/brains"]
-0011 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+0011 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0012 = ["src/evolutionary_neural_networks/matter", "tests/python/matter"]
-0013 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+0013 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0015 = []
-0017 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+0017 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0018 = [
   "src/evolutionary_neural_networks/brains", "tests/python/brains",
   "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
@@ -41,15 +41,16 @@
   "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
   "src/evolutionary_neural_networks/matter/world", "tests/python/matter/world",
   "src/evolutionary_neural_networks/matter/catalog", "src/evolutionary_neural_networks/matter/cells.py",
-  "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve",
+  "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis",
 ]
-0024 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+0024 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0025 = [
   "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
   "src/evolutionary_neural_networks/matter/world", "tests/python/matter/world",
-  "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/gates",
+  "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis", "experiments/gates",
+  "experiments/benchmarks",
 ]
-0026 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
+0026 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0027 = [
   "src/evolutionary_neural_networks/matter/fluids/flow.py", "tests/python/matter/fluids/test_flow.py",
 ]

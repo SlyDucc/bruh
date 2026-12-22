@@ -45,7 +45,7 @@ def test_failed_batch_warns_once_and_uses_individual_slots(chem, caplog):
     alive = np.arange(state._capacity) < 2
     inputs = np.zeros(state._capacity)
     for _ in range(2):
-        logits = state.runner._brain_logits(alive, inputs, inputs, inputs)
+        logits = state.brain_runner._brain_logits(alive, inputs, inputs, inputs)
         np.testing.assert_array_equal(logits[:2], np.ones((2, 13)))
     state._brain_vmap_fns[key].assert_called_once()
     _assert_warning(caplog, "batched brain step failed", error)

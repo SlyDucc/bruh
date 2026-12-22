@@ -1,5 +1,7 @@
 """Scenario task families: terrain, gates, stages, comms, and building tasks."""
 
+from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells, material_id
+
 from .building import build_building_cells, dam_standing, make_building_rollout
 from .comm import (
     build_comm_cells,
@@ -8,7 +10,6 @@ from .comm import (
     make_comm_rollout,
     signal_mutual_info_bits,
 )
-from .ecosystem import build_ecosystem_cells, material_id
 from .scripted_tasks import (
     batched_params,
     build_adaptation_task,

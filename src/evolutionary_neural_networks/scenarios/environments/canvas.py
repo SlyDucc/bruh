@@ -9,7 +9,7 @@ import numpy as np
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.scenarios.tasks.ecosystem import material_id
+from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 
 __all__ = ["Canvas", "smooth_heights"]
 
