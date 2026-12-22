@@ -38,7 +38,6 @@ def _shell_is_bedrock(material: np.ndarray, bedrock: int) -> bool:
 @pytest.mark.parametrize("name", sorted(ENVIRONMENTS))
 @pytest.mark.parametrize("grid", GRIDS, ids=lambda g: f"{g.size_x}x{g.size_y}x{g.size_z}")
 def test_environment_builds_a_usable_world(chem, name, grid) -> None:
-    """Each type keeps its shell, holds food, leaves spawn room for 4 agents, and repeats per seed."""
     for seed in range(3):
         cells = build_environment_cells(name, grid, chem, seed)
         material = np.asarray(cells.material)
@@ -100,7 +99,6 @@ def test_mix_parsing_and_per_seed_choice() -> None:
 
 
 def test_highlands_lake_is_level_and_contained(chem) -> None:
-    """The lake has one flat surface, and no water column stands above a dry neighbor's ground."""
     water = chem.names.index("water")
     air = chem.names.index("air")
     found = 0
@@ -167,7 +165,6 @@ def test_cluster_spawns_start_together_and_spread_is_unchanged(chem) -> None:
 
 
 def test_flat_curriculum_environments_keep_level_floor_and_distractor_ratio(chem) -> None:
-    """`flat_forage` has only foods above level soil; `flat_distractors` adds 3x non-edible blocks."""
     grid = Config(32, 16, 32)
     soil = chem.names.index("soil")
     air = chem.names.index("air")

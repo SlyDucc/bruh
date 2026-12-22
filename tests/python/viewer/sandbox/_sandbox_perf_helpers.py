@@ -75,7 +75,6 @@ def _make_sim(
 
 
 def _assert_status_contract(status: dict, *, device: str | None = None) -> None:
-    """Assert every telemetry field added to `status()`."""
     expected = _expected_device() if device is None else device
     assert status.get("device") == expected, f"status device missing/wrong: {status.get('device')!r}"
     physics_ticks = status.get("physics_ticks")
@@ -109,7 +108,6 @@ def _p95_ms(values: list[float]) -> float:
 
 
 def _positions(rng: random.Random, size, count: int) -> list[tuple[int, int, int]]:
-    """Seeded distinct interior spawn cells."""
     xs = list(range(1, size[0] - 1))
     zs = list(range(1, size[2] - 1))
     cells = [(rng.choice(xs), max(1, size[1] // 2), rng.choice(zs)) for _ in range(count * 4)]
@@ -171,13 +169,9 @@ def _assert_bodies_equal(first: Bodies, second: Bodies) -> None:
 def _manual_reference(sim, steps: int, canonical_run_tick):
     """Cells/key/tick after `steps` steps, computed with the session `canonical_run_tick`.
 
-    Mirrors the contract rng discipline: each step splits ``rng`` into 3 and
-    physics consumes the third key for ``physics_ticks`` ticks from the
-    current tick. The canonical fixture captures `DEFAULT_PASSES` and
-    `DEFAULT_PASS_RATES`, so this reference is valid only when the sim runs
-    every pass at those rates (asserted from its public ``status()``).
-    Returns ``(cells, rng_key, tick)``; the caller must not step the sim
-    between capturing this reference's inputs and calling.
+    Each step splits ``rng`` into 3 and physics consumes the third key for ``physics_ticks`` ticks from the current
+    tick. Valid only when the sim runs every pass at `DEFAULT_PASS_RATES` (asserted from its public ``status()``).
+    Returns ``(cells, rng_key, tick)``; the caller must not step the sim between capturing the inputs and calling.
     """
     status = sim.status()
     assert [bool(v) for v in status["pass_enabled"]] == [True] * len(DEFAULT_PASS_RATES), (

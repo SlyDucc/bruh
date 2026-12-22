@@ -74,7 +74,6 @@ class SandboxState:
         self._build_initial_scene()
 
     def _init_runtime_fields(self, history_len: int) -> None:
-        """Initialise locks, counters, and world state containers (called from `__init__`)."""
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
         self._step_lock = threading.Lock()

@@ -162,15 +162,9 @@ def move_pass(
 ) -> Cells:
     """Return new cells with payload cells exchanged by gravity and flow rules.
 
-    The key is split into a mirror key and a sideways draw key.
-    The phase may be a Python int or a traced int32 scalar; the
-    block offset rolls with static shifts guarded by the offset
-    bits. `material`, `temp`, `charge`, `burn`, and `age` move
-    together. `light`, `odor`, and `sound` stay.
-
-    Swaps that would cross a toroidal wrap edge are gated off by
-    the `block_valid_axes` masks. Mirror the flat indices once so
-    all fields can share one source map after the swaps.
+    The key is split into a mirror key and a sideways draw key. The phase may be a Python int or a traced int32
+    scalar. `material`, `temp`, `charge`, `burn`, and `age` move together; `light`, `odor`, and `sound` stay. Swaps
+    that would cross a toroidal wrap edge are gated off by the `block_valid_axes` masks.
     """
     offset = block_offset(phase)
     ok_x, ok_y, ok_z = block_valid_axes(cells.material.shape, offset)

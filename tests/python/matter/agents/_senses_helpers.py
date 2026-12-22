@@ -35,7 +35,6 @@ def _cells(chem, placements=None, size=8) -> Cells:
 
 
 def _bodies(positions, facing=None, alive=None, inv=None) -> Bodies:
-    """Build bodies at fixed positions, with optional fields per body."""
     count = len(positions)
     bodies = Bodies(
         pos=jnp.asarray(positions, dtype=jnp.int32),
@@ -120,7 +119,6 @@ def _los_edge_flanks(pre, post, axes):
 
 
 def _los_fill_vertex_gate(vtx_gates, idx, vtx_idx, pre, post) -> None:
-    """Fill one vertex-gate slot with the six two-step paths through the cube."""
     for j, perm in enumerate(permutations(range(3))):
         p1 = list(pre)
         p1[perm[0]] = post[perm[0]]
@@ -132,14 +130,10 @@ def _los_fill_vertex_gate(vtx_gates, idx, vtx_idx, pre, post) -> None:
 def _reference_los_tables():
     """Exact rational segment-plane LOS tables, built independently here.
 
-    For each patch cell, the center-to-center segment from the eye at
-    (2, 4, 4) is walked with fractions.Fraction plane-crossing times.
-    Sub-interval midpoints give the interior voxels whose open interior
-    the segment traverses. An instant crossing exactly two planes gives
-    one edge gate (the two flanking voxels). An instant crossing all
-    three planes gives one vertex gate (the six two-step paths through
-    the surrounding 2 by 2 by 2 cube). Unused slots pad with flat 202,
-    the eye cell, which always reads see-through.
+    The segment from the eye at (2, 4, 4) to each patch cell is walked with `fractions.Fraction` crossing times. A
+    two-plane crossing gives one edge gate (the two flanking voxels); a three-plane crossing gives one vertex gate
+    (the six two-step paths through the 2 by 2 by 2 cube). Unused slots pad with flat 202, the eye cell, which always
+    reads see-through.
     """
     eye = (2, 4, 4)
     center = (Fraction(5, 2), Fraction(9, 2), Fraction(9, 2))
@@ -280,13 +274,10 @@ _LOS_SIZE = 12
 def _los_probe_scenes(chem: Chemistry, delta, blocker, runner=None):
     """Probe one patch cell's LOS in forward and reversed scenes via light.
 
-    Forward scene: observer at the origin facing +x, light only at the
-    target cell. Reversed scene: observer at the target cell facing
-    back (-x), light only at the origin cell. The single rock blocker
-    sits at the same world cell in both scenes. Returns the pair of
-    visibility booleans read from the light channel (near cells read
-    directly; far cells read the pooled block, which is nonzero only
-    when the one lit cell is visible).
+    Forward: observer at the origin facing +x, light only at the target cell. Reversed: observer at the target facing
+    -x, light only at the origin. The rock blocker sits at the same world cell in both. Returns the pair of visibility
+    booleans read from the light channel (far cells read the pooled block, nonzero only when the one lit cell is
+    visible).
     """
     origin = _LOS_ORIGIN
     target = tuple(origin[c] + delta[c] for c in range(3))

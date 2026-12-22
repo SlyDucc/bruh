@@ -50,7 +50,6 @@ def _setup(args):
 
 
 def _format_row(row: dict) -> str:
-    """Render one Stage 4 history row as its per-generation print line."""
     bit = (
         f" eval={row['eval_food_plastic']:.2f}/{row['eval_building_verified_frac']:.2f}"
         f"/{row['eval_food_no_place']:.2f}/{row['eval_food_knockout']:.2f}"

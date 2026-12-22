@@ -1,16 +1,11 @@
 """Generate the compiled matter reference from the catalog.
 
-The script compiles the catalog in
-`src/evolutionary_neural_networks/matter/catalog` with `compile_catalog`
-and writes `docs/reference/matter-materials.md`. Run it from the
-repository root with `PYTHONPATH=src`:
+Writes `docs/reference/matter-materials.md`. Run it from the repository root with `PYTHONPATH=src`:
 
     python scripts/gen_matter_reference.py
 
-`render` returns the file text. `main` writes that text to `--out`,
-or to the default path in this repository. Floats use six significant
-figures. Material id -1 means no material. Infinite temperature
-bounds stay as `inf` or `-inf`.
+Floats use six significant figures. Material id -1 means no material. Infinite temperature bounds stay as `inf` or
+`-inf`.
 """
 
 from __future__ import annotations
@@ -27,7 +22,6 @@ DEFAULT_OUT = ROOT / "docs" / "reference" / "matter-materials.md"
 
 
 def _load_helper(name: str):
-    """Load one helper module from the scripts folder beside this file."""
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

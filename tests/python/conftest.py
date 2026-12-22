@@ -19,7 +19,6 @@ __all__ = ["CACHE_DIR", "ROOT", "pytest_plugins"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    """Add the --runslow and --strict-duration options for the python tests."""
     parser.addoption("--runslow", action="store_true", help="run tests marked slow")
     parser.addoption("--strict-duration", action="store_true", help="fail non-slow tests over the fail limit")
 

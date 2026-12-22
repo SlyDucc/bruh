@@ -1,12 +1,8 @@
 """Step-up ledge building task family (ADR 0013 Stage 4 redesign).
 
-A solo physics-only building task: fruit sits on top of an
-undiggable rock plateau two or three cells high. The plateau top
-is unreachable without placing a carryable brick in the clear
-apron against the wall and climbing onto it. There is no shaping
-reward for placing itself; `place` pays only through reached
-fruit. The layout rotates by `side` quarter turns. Material names
-live only here.
+Fruit sits on an undiggable rock plateau two or three cells high, unreachable without placing a carryable brick in the
+clear apron against the wall and climbing onto it. There is no shaping reward for placing: `place` pays only through
+reached fruit. The layout rotates by `side` quarter turns. Material names live only here.
 """
 
 from __future__ import annotations
@@ -70,7 +66,6 @@ def _layout(grid: Config, chem: Chemistry, rng: np.random.Generator, ledge_heigh
 
 
 def _paint_canonical(material, chem: Chemistry, grid: Config, lay: dict) -> None:
-    """Paint the canonical (side 0) ledge layout into `material` in place."""
     n, ledge_x, top_y = grid.size_x, lay["ledge_x"], lay["top_y"]
     material[1:-1, 1:3, 1:-1] = material_id(chem, "soil")
     material[ledge_x : n - 1, 3:top_y, 1 : n - 1] = material_id(chem, "rock")
@@ -146,7 +141,6 @@ def _apron_solids(material, apron_mask, solid_mat):
 
 
 def _step_update(carry, offset, genomes, chem, brain, cfg, apron_mask, plateau_mask, solid_mat, top_y):
-    """Advance one scan step of the step-up rollout and update chain flags."""
     cur, food, alive, placed, reached, prev_inv, prev_solids = carry
     next_state, metrics = step_world(cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks)
     inv_now = next_state.bodies.inv_has[0].sum()

@@ -43,7 +43,6 @@ _WORLD_DEFAULTS = {
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse CLI arguments for counterfactual vision ablation."""
     parser = argparse.ArgumentParser(description=__doc__)
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--genome", type=Path, help="saved genome .npz checkpoint to evaluate")

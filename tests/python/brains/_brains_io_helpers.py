@@ -18,9 +18,8 @@ def _matter_cfg(**overrides):
 def _obs(key_int: int, reward_delta: float = 4.0, born: bool = False) -> BrainObs:
     """A seeded matter observation built in numpy, then transferred to jax once per leaf.
 
-    The seeded draws stay deterministic in `key_int`, so runs that must share
-    senses across reward deltas still see identical spatial, scalar, and aim
-    inputs; only the stream differs from the old eager jax draws.
+    The draws are deterministic in `key_int`, so runs that must share senses across reward deltas see identical
+    spatial, scalar, and aim inputs.
     """
     rng = np.random.default_rng(key_int)
     spatial = (0.5 * rng.standard_normal((54, 10))).astype(np.float32)

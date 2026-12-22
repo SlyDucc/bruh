@@ -43,6 +43,5 @@ def _missing(path: Path) -> list[str]:
 
 
 def test_living_docs_name_only_existing_repo_paths() -> None:
-    """Every backticked repo path in the README, the agent notes, and the living docs exists."""
     problems = [line for path in _living_docs() for line in _missing(path)]
     assert problems == [], "\n" + "\n".join(problems)

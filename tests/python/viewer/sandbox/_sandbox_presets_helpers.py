@@ -25,12 +25,7 @@ _SHELL_MASKS: dict[tuple[int, int, int], np.ndarray] = {}
 
 
 def apply_once_jitted(brain, params, carry, obs):
-    """Apply `brain` once under a single jit and return its action.
-
-    Eager ``apply`` calls compile one kernel per op (the two builder
-    kinds cost 99 compiles); one jit per
-    brain folds the whole apply into a single compile.
-    """
+    """Apply `brain` once under a single jit and return its action."""
     action, _carry = jax.jit(brain.apply)(params, carry, obs)
     return action
 
@@ -73,7 +68,6 @@ def _shell_mask(grid, chem) -> np.ndarray:
 
 
 def assert_shell_intact(material, grid, chem, label: str) -> None:
-    """Assert every shell cell of `grid` still holds bedrock."""
     shell = _shell_mask(grid, chem)
     got = np.asarray(material)[shell]
     assert bool(np.all(got == _mid(chem, "bedrock"))), label
@@ -97,7 +91,6 @@ def _assert_bits_equal(first, second, label: str) -> None:
 
 
 def assert_scene_roundtrip(scene, loaded, name: str) -> None:
-    """Assert a saved and reloaded scene matches the original field by field."""
     for field in CELLS_FIELDS:
         _assert_bits_equal(getattr(scene.cells, field), getattr(loaded.cells, field), f"{name}: cells.{field}")
     for field in BODIES_FIELDS:
@@ -119,7 +112,6 @@ def assert_scene_roundtrip(scene, loaded, name: str) -> None:
 
 
 def check_water_cycle(chem, scene, stepped) -> None:
-    """Assert the water cycle turned: evaporation, condensation, or freezing."""
     before = _counts(scene.cells.material, chem)
     after = _counts(stepped.cells.material, chem)
     assert _count(before, chem, "water") > 0, "water_cycle: no water placed"
@@ -136,7 +128,6 @@ def check_water_cycle(chem, scene, stepped) -> None:
 
 
 def check_fire_cycle(chem, scene, stepped) -> None:
-    """Assert the fire cycle ran: ash growth, smoke growth, or heat spread."""
     before = _counts(scene.cells.material, chem)
     after = _counts(stepped.cells.material, chem)
     assert _count(before, chem, "fire") > 0, "fire_cycle: no fire placed"
@@ -150,7 +141,6 @@ def check_fire_cycle(chem, scene, stepped) -> None:
 
 
 def check_plant_cycle(chem, scene, stepped) -> None:
-    """Assert the plant cycle turned: germination, seeding, or fruit."""
     before = _counts(scene.cells.material, chem)
     after = _counts(stepped.cells.material, chem)
     assert _count(before, chem, "seed") + _count(before, chem, "plant") > 0, "plant_cycle: no seed or plant placed"
@@ -164,7 +154,6 @@ def check_plant_cycle(chem, scene, stepped) -> None:
 
 
 def check_support_collapse(chem, scene, stepped) -> None:
-    """Assert a breakable placed solid broke into its `break_into` product."""
     before = _counts(scene.cells.material, chem)
     after = _counts(stepped.cells.material, chem)
     break_into = np.asarray(chem.break_into)
@@ -175,7 +164,6 @@ def check_support_collapse(chem, scene, stepped) -> None:
 
 
 def check_powder_flow(chem, scene, stepped) -> None:
-    """Assert some placed powder centroid strictly decreased in y."""
     from evolutionary_neural_networks.matter.schema.base import POWDER
 
     before = _counts(scene.cells.material, chem)
@@ -192,17 +180,11 @@ def check_powder_flow(chem, scene, stepped) -> None:
 def run_plant_guard(chem, grid, seed: int, max_agents: int, step_fn) -> None:
     """Assert rooted plants and attached fruit never fall from the ecosystem preset.
 
-    Plant (span 0)
-    directly above soil and fruit directly above a plant are
-    supported, so the solids-fall change must not move them while
-    rooted. Powder soil can slide out from under a plant column
-    in the move pass, after which the column legitimately falls
-    intact and re-grounds on the soil below. The guard therefore
-    pins end-state rootedness of every plant column and the
-    attached fruit staying on top of its column. The shipped
-    preset places its fruit on soil, never adjacent to a plant,
-    so one fruit is attached directly above the topmost plant.
-    `step_fn(scene)` returns the scene stepped by the caller ticks.
+    Plant directly above soil and fruit directly above a plant are supported. Powder soil can slide out from under a
+    plant column in the move pass, after which the column legitimately falls intact and re-grounds, so the guard pins
+    end-state rootedness of every plant column and the fruit staying on top of its column. The shipped preset places
+    its fruit on soil, so one fruit is attached above the topmost plant here. `step_fn(scene)` returns the scene
+    stepped by the caller ticks.
     """
     import jax.numpy as jnp
 
@@ -238,7 +220,6 @@ def run_plant_guard(chem, grid, seed: int, max_agents: int, step_fn) -> None:
 
 
 def _assert_plant_guard_endstate(stepped, chem, material, fruit_coords, attached, on_soil) -> None:
-    """Assert every plant column stayed rooted and no fruit fell in `stepped`."""
     plant_id, fruit_id, soil_id = _mid(chem, "plant"), _mid(chem, "fruit"), _mid(chem, "soil")
     after = np.asarray(stepped.cells.material)
     # A seed can sprout during the run, so new plants are fine, but each original plant cell must stay.

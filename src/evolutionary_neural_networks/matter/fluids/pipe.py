@@ -46,8 +46,6 @@ def _parents(neighbors, allowed, root):
 
 
 def _cycle_sources(ids, parents, end, gas_parents, outlet, start):
-    """Build the snapshot gather indices for both limbs of the closed loop."""
-
     def liquid(pair):
         sources, cell = pair
         return sources.at[cell].set(parents[cell]), parents[cell]

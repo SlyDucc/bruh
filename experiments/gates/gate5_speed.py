@@ -118,7 +118,6 @@ def _initial_states(world_cfg, chem, brain, n_worlds: int, agents: int):
 
 
 def _setup_run(args):
-    """Build the Gate 5 chem/brain/worlds and the jitted generation pieces."""
     groups = args.pop // args.agents_per_world
     worlds = groups * args.seeds
     chem = compile_catalog()
@@ -170,7 +169,6 @@ def _setup_run(args):
 
 
 def _time_generation(ctx, args):
-    """Run one warmup generation, then time `args.gens` more generations."""
     master = jax.random.PRNGKey(12345)
     master, warm_key = jax.random.split(master)
     genomes = ctx.genomes

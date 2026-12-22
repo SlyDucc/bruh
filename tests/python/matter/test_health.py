@@ -1,12 +1,7 @@
-"""Tests for the health metrics and cycle detectors (ADR 0012, slice 6b).
+"""Tests for the health metrics and cycle detectors (ADR 0012).
 
-Tests 1, 3, and 4 run eagerly on tiny 6 by 6 by 6 grids and stay fast.
-Test 2 carries the `slow` marker because the first move pass on a
-6 by 6 by 6 grid takes about 4 seconds to compile on this CPU host.
-Test 5 jits each vmapped `measure_health` and `measure_recovery`
-body once over two shared scenes. Slow tests run only with
-`--runslow`. Tests may name materials to look ids up. The module under
-test names none: every mask comes from catalog fields alone.
+Tests may name materials to look ids up. The module under test names none: every mask comes from catalog fields alone.
+Slow tests run only with `--runslow`.
 """
 
 import jax
@@ -49,9 +44,7 @@ _BASE_CELLS: dict = {}
 def _base_cells(chem: Chemistry, size: int) -> Cells:
     """Return the cached bare world of one cube size.
 
-    `initial_cells` runs eager jnp ops per call; the detectors build
-    many worlds per run. Callers copy the
-    fields into numpy before placing, so the cached leaves stay clean.
+    Callers copy the fields into numpy before placing, so the cached leaves stay clean.
     """
     key = (id(chem), size)
     cells = _BASE_CELLS.get(key)
@@ -107,12 +100,10 @@ def _masks(chem: Chemistry):
 
 
 def _detect(prev: Cells, nxt: Cells, chem: Chemistry, counts: CycleCounts, seen: jax.Array):
-    """Run one detector step with masks built from the catalog."""
     return detect_tick_cycles(prev, nxt, chem, _masks(chem), counts, seen)
 
 
 def test_health_masks_match_shipped_catalog(chem: Chemistry) -> None:
-    """Masks derived from catalog fields pick out the expected materials."""
     masks = build_health_masks(chem)
     assert _has(chem, masks.empty, "air") and not _has(chem, masks.empty, "water")
     for name in ("seed", "plant", "fruit", "rot"):
@@ -156,7 +147,6 @@ def test_move_conservation_on_tiny_grid(chem: Chemistry) -> None:
 
 
 def test_delete_edible_clears_all_edible_and_preserves_rest(chem: Chemistry) -> None:
-    """Deleting edible cells resets them and leaves all other cells alone."""
     cells = _cells_with(
         chem,
         {
@@ -203,7 +193,6 @@ def test_delete_edible_reloads_pressure_and_clears_affected_faces(chem):
 
 
 def test_cycle_detectors_water_fire_plant(chem: Chemistry) -> None:
-    """Synthetic one-tick transitions trigger each cycle stage exactly."""
     seen = jnp.asarray(False)
     # Liquid to its gas product in the same cell is one direct evaporation.
     counts, seen = _detect(
@@ -265,31 +254,12 @@ def test_cycle_detectors_water_fire_plant(chem: Chemistry) -> None:
 def test_measure_health_and_recovery_shapes(chem: Chemistry) -> None:
     """Vmapped health and recovery rollouts keep shapes and edible counts.
 
-    The experiments run `jit(vmap(measure_health/recovery))`, so
-    this test jits each vmap body once over the two shared scenes:
-    the batched shapes stay asserted verbatim
-    (per-window (2, 2), counts (2, len(names)), edible_start
-    [1, 2]), but no eager `disable_jit` op storm runs (21.3 s
-    and 584 compiles). The scan bodies unroll
-    one tick, so tick counts do not multiply compiles.
+    The experiments run `jit(vmap(measure_health/recovery))`, so each vmap body is jitted once over the two shared
+    scenes. Asserted: per-window (2, 2), counts (2, len(names)), edible_start [1, 2], finiteness and the recovery
+    identities; no post-rollout edible value is pinned.
 
-    The cost is rollout execution, not compiles (15.5 s / 7
-    compiles, 5.4 s warm). Window ticks drop
-    4 to 1, which keeps every asserted shape and the edible counts
-    while cutting ticks per scene from eight to two. Scenes stay
-    6 cubed: cell grid sizes must be even (cells.py), and every
-    placement (sand (1, 3, 1) included) is interior on 6 cubed.
-
-    Scenes shrink to 4 cubed (4.4 s warm), the smallest even cube
-    `Config` allows. The interior of a 4 cube is indices 1 to 2
-    per axis, so placements remap
-    inside it: water (3, 2, 2) to (1, 2, 2) (x = 3 is shell),
-    fruit (3, 3, 3) to (2, 1, 1), sand (1, 3, 1) to (1, 2, 1)
-    (y = 3 is shell). Every coordinate stays interior and
-    distinct per scene, so the edible counts stay [1, 2] by the
-    same interior read (`edible_count` slices `1:-1`); no assert
-    here pins a post-rollout edible value, only shapes, finiteness,
-    and the recovery identities.
+    Scenes are 4 cubed, the smallest even cube `Config` allows, so every placement must sit in the interior (indices 1
+    to 2 per axis) and be distinct per scene: `edible_count` reads the `1:-1` slice.
     """
     scenes = (
         _cells_with(chem, {(2, 2, 2): "seed", (1, 2, 2): "water"}, size=4),

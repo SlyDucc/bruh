@@ -106,10 +106,8 @@ def signal_width(cfg: BodyConfig) -> int:
 def signal_array(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
     """Return `bodies.signal` as an `(A, max(1, K))` float32 array.
 
-    A `None` store from a hand-built body reads as zeros, so legacy
-    call sites that never set the field keep working. A stored array
-    of a different width is truncated or zero-padded to the width
-    the config asks for, which keeps traces shaped by the config.
+    A `None` store reads as zeros. A stored array of a different width is truncated or zero-padded to the width the
+    config asks for, which keeps traces shaped by the config.
     """
     width = signal_width(cfg)
     count = int(bodies.pos.shape[0])
@@ -134,10 +132,7 @@ def is_passable(material: jax.Array, chem: Chemistry) -> jax.Array:
 def occupancy_mask(bodies: Bodies, shape: tuple[int, int, int]) -> jax.Array:
     """Return a `(X, Y, Z)` mask of cells with a living body.
 
-    Dead bodies mark nothing, because the mask takes the maximum
-    with each body's alive flag. One vectorized scatter replaces
-    the per-body loop; duplicate positions keep the max, exactly
-    as sequential updates did.
+    Dead bodies mark nothing; duplicate positions keep the maximum.
     """
     pos = bodies.pos
     return jnp.zeros(shape, dtype=jnp.bool_).at[pos[:, 0], pos[:, 1], pos[:, 2]].max(bodies.alive)

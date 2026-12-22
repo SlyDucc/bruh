@@ -301,7 +301,6 @@ def run_adaptation(chem, seeds: int, steps: int, shift: int, grid: Config, fluid
 
 
 def _print_gates(args, gate_a1, gate_depth, gate_c, passed, elapsed) -> None:
-    """Print the Slice 8 gate table for one completed run."""
     print(f"Slice 8 scripted gates ({'smoke' if args.smoke else 'full'}), {elapsed:.1f}s")
     a1_line = f"Gate A1 reachable interactions: {gate_a1['detectors_hit']}/7 ({gate_a1['fraction']:.1%})"
     print(f"{a1_line} {_verdict(gate_a1['pass'])}")
@@ -329,7 +328,6 @@ def _print_gates(args, gate_a1, gate_depth, gate_c, passed, elapsed) -> None:
 
 
 def _summary(args, gate_a1, gate_depth, gate_c, passed, elapsed) -> dict:
-    """Build the strict-JSON summary dictionary for one completed run."""
     return {
         "fluid_flow": args.fluid_flow,
         "mode": "smoke" if args.smoke else "full",

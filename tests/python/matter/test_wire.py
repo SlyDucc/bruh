@@ -1,17 +1,9 @@
-"""Tests for the wired default passes (ADR 0012, slice 6).
+"""Tests for the wired default passes (ADR 0012).
 
-The scenario is an 8 by 8 by 8 grid. The interior is mostly air,
-with a rock block and a few water cells. Every cell starts at 20
-degrees. No cell burns, no material emits, and no pair of placed
-materials reacts, so no pass can change a material count. Water
-falls and spreads by exchange, and the geothermal bottom row warms
-the lowest shell to 30 degrees, but both stay far from the water
-phase thresholds at 0 and 100 degrees. The test runs the default
-passes eagerly and under `jax.jit`, and checks material counts,
-finite fields, and bit-equal results. A full jit compile of all
-passes takes about 16 seconds on this CPU host. Lowering takes
-under 1 second. The first test calls the jitted function twice,
-so the second call reuses the compiled body.
+The scenario is an 8 by 8 by 8 grid of mostly air with a rock block and a few water cells, all at 20 degrees. No cell
+burns, no material emits, and no pair of placed materials reacts, so no pass can change a material count. The
+geothermal bottom row warms the lowest shell to 30 degrees, far from the water phase thresholds at 0 and 100. The
+default passes run eagerly and under `jax.jit` and must give bit-equal results.
 """
 
 import time
@@ -110,15 +102,9 @@ def _compile_seconds(fn, *args) -> tuple[float, float]:
 def test_compile_lowering_stays_flat(chem: Chemistry) -> None:
     """Lowering stays flat in the tick count for the scan and fori paths.
 
-    The full-compile bar is under 10 seconds. On this
-    CPU host the full 7-pass compile takes about 16 seconds. The
-    measured totals are 15.8 seconds for the fori path, 16.5
-    seconds for a scan with 2 ticks, and 17.2 seconds for a scan
-    with 16 ticks. Lowering takes about 0.35 seconds for each
-    graph. So this test asserts the lowering bar and the flat
-    full-compile time in the tick count. It records the totals
-    here and in the pull request. It does not assert a bar that
-    this host does not meet.
+    Only lowering (about 0.35 seconds per graph) and the flatness of the full compile in the tick count are asserted.
+    The full 7-pass compile takes about 16 seconds on a CPU host, so the 10 second full-compile bar is not asserted
+    here.
     """
     cells = _initial(chem)
     key = jax.random.PRNGKey(7)

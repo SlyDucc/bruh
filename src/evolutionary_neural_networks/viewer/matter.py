@@ -115,7 +115,6 @@ def _build_sandbox_sim(args: argparse.Namespace):
 
 
 def _build_matter_sim(args: argparse.Namespace):
-    """Build the plain matter simulation for `args`."""
     from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
 
     config = MatterSimConfig(

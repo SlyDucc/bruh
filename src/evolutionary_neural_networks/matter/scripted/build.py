@@ -1,14 +1,8 @@
 """Scripted building agents: the dam builder and the step builder.
 
-Layer 7, inside the `scripted` package: imports `agents` and `ops`
-only, names no material, and obeys the `GrowingBrain` duck interface
-`initialize_carry(key, obs)` / `apply(params, carry, obs)`. The dam
-agent collects terracotta bricks, seals the breach in the garden
-wall, then harvests the irrigated garden. The step agent collects
-terracotta bricks, places one in the clear apron against the gray
-wall, then climbs onto it and eats the red fruit above. Both expect
-a multi-slot inventory (`BodyConfig(inventory_size=4)` for the
-gates); with one slot they carry a single brick per trip.
+Layer 7, inside the `scripted` package: names no material and obeys the `GrowingBrain` duck interface
+`initialize_carry(key, obs)` / `apply(params, carry, obs)`. Both agents expect a multi-slot inventory
+(`BodyConfig(inventory_size=4)` for the gates); with one slot they carry a single brick per trip.
 """
 
 from __future__ import annotations

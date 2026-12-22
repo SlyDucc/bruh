@@ -36,7 +36,6 @@ class SandboxControls:
         return self._control_flag(cmd, action)
 
     def _control_flag(self, cmd: dict, action: str) -> dict:
-        """Queue one flag action (pause/resume/step/tick/set) for the loop thread."""
         with self._state._wake:
             if action == "pause":
                 self._state._paused = True

@@ -121,7 +121,6 @@ def _hydrate_moisture_jit(
     ground_saturation: jax.Array,
     key: jax.Array,
 ) -> jax.Array:
-    """Compiled ground seeding and `steps`-iteration capillary hydration loop."""
     is_ground = state[mat] == POWDER
     cap_u8 = jnp.clip(
         jnp.rint(water_capacity[mat].astype(jnp.float32) * ground_saturation * 255.0),

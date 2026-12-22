@@ -57,7 +57,6 @@ def idx(chem: object, name: str) -> int:
 
 
 def test_shipped_catalog_names_and_order() -> None:
-    """The shipped catalog has 24 materials in sorted-file order, air first."""
     chem = compile_catalog()
     assert chem.names == EXPECTED_NAMES
     assert chem.names[0] == "air"
@@ -65,7 +64,6 @@ def test_shipped_catalog_names_and_order() -> None:
 
 
 def test_shipped_catalog_shapes_and_dtypes() -> None:
-    """Compiled arrays have the expected shapes and dtypes."""
     chem = compile_catalog()
     n = len(chem.names)
     assert chem.color.shape == (n, 3)
@@ -83,7 +81,6 @@ def test_shipped_catalog_shapes_and_dtypes() -> None:
 
 
 def test_shipped_catalog_states_and_densities() -> None:
-    """States and density ordering are physically consistent."""
     chem = compile_catalog()
     assert int(chem.state[idx(chem, "rock")]) == SOLID
     assert int(chem.state[idx(chem, "sand")]) == POWDER
@@ -102,7 +99,6 @@ def test_shipped_catalog_states_and_densities() -> None:
 
 
 def test_shipped_catalog_phase_and_fire_fields() -> None:
-    """Phase thresholds, fire data, and seed energy are consistent."""
     chem = compile_catalog()
     water, ice, steam = idx(chem, "water"), idx(chem, "ice"), idx(chem, "steam")
     fire, smoke = idx(chem, "fire"), idx(chem, "smoke")
@@ -125,7 +121,6 @@ def test_shipped_catalog_phase_and_fire_fields() -> None:
 
 
 def test_shipped_catalog_reactions_and_sentinels() -> None:
-    """Shipped reactions compile as documented, with -1 and inf sentinels."""
     chem = compile_catalog()
     fire, water, oil, ash = idx(chem, "fire"), idx(chem, "water"), idx(chem, "oil"), idx(chem, "ash")
     steam, smoke, mud = idx(chem, "steam"), idx(chem, "smoke"), idx(chem, "mud")
@@ -155,7 +150,6 @@ def test_shipped_catalog_reactions_and_sentinels() -> None:
 
 
 def test_shipped_catalog_heat_and_light_fields() -> None:
-    """Heat capacity, transparency, and diffusivity match the catalog values."""
     chem = compile_catalog()
     water = idx(chem, "water")
     assert float(chem.heat_capacity[water]) == 4200.0
@@ -168,7 +162,6 @@ def test_shipped_catalog_heat_and_light_fields() -> None:
 
 
 def test_shipped_catalog_empty_mask() -> None:
-    """Only air is empty in the shipped catalog."""
     chem = compile_catalog()
     assert bool(chem.empty[idx(chem, "air")])
     for name in chem.names[1:]:
@@ -176,7 +169,6 @@ def test_shipped_catalog_empty_mask() -> None:
 
 
 def test_compile_scalars_and_defaults() -> None:
-    """tick, cell, speedup, geo, and sky scalars store the compile parameters."""
     chem = compile_catalog()
     assert chem.tick_s.shape == () and chem.tick_s.dtype == jnp.float32
     assert float(chem.tick_s) == pytest.approx(0.05)
@@ -193,7 +185,6 @@ def test_compile_scalars_and_defaults() -> None:
 
 
 def test_shipped_catalog_mirror_ok() -> None:
-    """`mirror_ok` is true only on reverse slots of two-way reactions."""
     chem = compile_catalog()
     n = len(chem.names)
     assert chem.mirror_ok.shape == (n, n, 2)
@@ -219,7 +210,6 @@ def test_shipped_catalog_mirror_ok() -> None:
 
 
 def test_shipped_catalog_unsupported_policies() -> None:
-    """Wood, brick, and glass break; the other named solids fall intact."""
     chem = compile_catalog()
     assert chem.unsupported.shape == (len(chem.names),)
     assert chem.unsupported.dtype == jnp.int8
@@ -248,7 +238,6 @@ def _assigns_catalog_dir(source: str) -> bool:
 
 
 def test_default_catalog_dir_and_implicit_loaders() -> None:
-    """`default_catalog_dir()`, `load_catalog()`, and `compile_catalog()` match explicit paths."""
     catalog_dir = default_catalog_dir()
     assert catalog_dir == DEFAULT_CATALOG_DIR
     assert catalog_dir.is_dir()
@@ -261,7 +250,6 @@ def test_default_catalog_dir_and_implicit_loaders() -> None:
 
 
 def test_no_duplicated_catalog_dir_paths() -> None:
-    """No Python module hardcodes the catalog path."""
     offenders: list[str] = []
     for root_name in _SCAN_ROOTS:
         root = _REPO_ROOT / root_name

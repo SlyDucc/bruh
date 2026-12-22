@@ -26,12 +26,7 @@ pytestmark = pytest.mark.xdist_group("passes")
 
 
 def _effects_jit(chem: Chemistry, cfg: BodyConfig):
-    """Return body effects jitted once.
-
-    The shared `_effects` helper calls `apply_body_effects` eagerly,
-    so every op in its graph compiles per call shape (213 compiles).
-    Zero extra damage stays the test premise.
-    """
+    """Return body effects jitted once. Zero extra damage stays the test premise."""
     return jax.jit(lambda b, c, eb, hb, ex: apply_body_effects(b, c, chem, cfg, eb, hb, ex, jnp.zeros_like(hb)))
 
 
@@ -69,14 +64,8 @@ def test_passable_and_occupancy(chem: Chemistry) -> None:
 def test_gravity_fall_land_and_blocked_move(chem: Chemistry, canonical_pass_jits) -> None:
     """A body falls onto rock, grounds, and cannot enter rock.
 
-    Two-step fall on the canonical 8 cube: the session
-    canonical apply-actions jit compiles this shape once and the
-    blocked-move step below reuses it.
-
-    The redundant eager `compute_grounded` recheck is gone;
-    grounded after landing is asserted on the jit step output
-    above, and `compute_grounded` still runs inside that jit
-    (2.5 s / 73 compiles).
+    Uses the canonical 8 cube so the session apply-actions jit compiles once for both parts. Grounding is asserted on
+    the jit step output; `compute_grounded` runs inside that jit.
     """
     cells = _cells(chem, {(3, 1, 3): "rock"}, size=8)
     bodies = _bodies([(3, 4, 3)])
@@ -97,14 +86,7 @@ def test_gravity_fall_land_and_blocked_move(chem: Chemistry, canonical_pass_jits
 def test_climb_ledge_and_jump_in_place(chem: Chemistry, canonical_pass_jits) -> None:
     """Jump plus forward climbs a ledge; jump alone rises one cell.
 
-    Un-slowed at the tiny size: one eager action
-    step on the 8 cube. This is the fast sibling for the slow
-    step-up curriculum gate in tests/python/test_step_up.py.
-
-    Both steps use the session canonical jit; the cold excess is
-    that jit first-use compile for the 2-body shape, shared
-    session-wide (1.3 s / 11 compiles, 0.3 s warm). No eager
-    subject call remains to cut in this test.
+    Fast sibling of the slow step-up curriculum gate in tests/python/test_step_up.py.
     """
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "rock", (5, 1, 5): "rock"})
     bodies = _bodies([(2, 2, 3), (5, 2, 5)])
@@ -127,12 +109,7 @@ def test_climb_ledge_and_jump_in_place(chem: Chemistry, canonical_pass_jits) -> 
 
 
 def test_wade_in_liquid(chem: Chemistry, canonical_pass_jits) -> None:
-    """A body in water is grounded and moves through water cells.
-
-    The eager `compute_grounded` precheck is dropped; grounded
-    after the water move is asserted on
-    the jit output below.
-    """
+    """A body in water is grounded and moves through water cells."""
     cells = _cells(chem, {(3, 1, 3): "water", (3, 2, 3): "water", (4, 2, 3): "water"})
     bodies = _bodies([(3, 2, 3)])
     _, bodies, _ = _run(
@@ -143,7 +120,6 @@ def test_wade_in_liquid(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_turn_and_side_move(chem: Chemistry, canonical_pass_jits) -> None:
-    """Turn applies before moving, charges turn_cost, and side intent follows the right basis."""
     cfg = BodyConfig()
     cells = _cells(chem, {(2, 1, 2): "rock", (4, 1, 4): "rock"})
     bodies = _bodies([(2, 2, 2), (4, 2, 4)], facing=[0, 1])
@@ -164,11 +140,7 @@ def test_turn_and_side_move(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_burial_nudge_and_crush(chem: Chemistry) -> None:
-    """Free space above nudges a buried body; trapped bodies crush.
-
-    `resolve_burial` runs under one local jit instead of eager
-    op-per-call (213 compiles).
-    """
+    """Free space above nudges a buried body; trapped bodies crush."""
     cells = _cells(
         chem,
         {(2, 1, 2): "rock", (2, 2, 2): "sand", (5, 1, 5): "rock", (5, 2, 5): "sand", (5, 3, 5): "sand"},

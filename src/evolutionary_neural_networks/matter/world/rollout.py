@@ -140,8 +140,6 @@ def _run_steps_static_traced(
 
 
 def _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count):
-    """Run steps with the plain scan or `fori_loop` and a traced schedule."""
-
     def scan_body(carry: WorldState, offset: jax.Array) -> tuple[WorldState, dict]:
         sched = (
             None if rate_start_tick is None else jnp.asarray(rate_start_tick, jnp.int32) + offset * config.physics_ticks

@@ -47,12 +47,7 @@ def chem_c(chem: Chemistry) -> Chemistry:
 
 
 def _comm_bodies(chem_c, cells, spawn, meta):
-    """Return comm bodies at spawn with meta facing through `init_world`.
-
-    The init runs under the cached
-    `_comm_helpers._init_world_jit` (one compile per shape) instead
-    of eager `init_world` ops on the 14 by 8 by 14 grid.
-    """
+    """Return comm bodies at spawn with meta facing through the cached jitted `init_world`."""
     wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
     state = _init_world_jit(chem_c, wcfg, _StubBrain())(
         cells, jnp.asarray(spawn, dtype=jnp.int32), jax.random.PRNGKey(0)
@@ -150,13 +145,9 @@ def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
 def _assert_rotation_matches_side0(chem_c, food_side) -> None:
     """Assert side `k` is side 0 rotated, same seed, for k = 1, 2, 3.
 
-    Same seed and `food_side` keep the canonical (pre-rotation)
-    layout identical, so the full material grid of side `k` must
-    equal the builder's own `rotate_grid` of side 0. That single
-    equality covers the glass row, the baffle, and the shaft step.
-    Masks, spawn, and `init_facing` rotate by the same
-    quarter turns through the builder's `rotate_mask`,
-    `rot_point`, and `_rot_facing` helpers.
+    Same seed and `food_side` keep the pre-rotation layout identical, so the full material grid of side `k` must equal
+    the builder's own `rotate_grid` of side 0; that one equality covers the glass row, the baffle, and the shaft step.
+    Masks, spawn, and `init_facing` rotate through the builder's `rotate_mask`, `rot_point`, and `_rot_facing`.
     """
     seed = 9100 + food_side
     base_cells, base_spawn, base_meta = build_comm_cells(GRID_MIN, chem_c, seed=seed, side=0, food_side=food_side)
@@ -233,24 +224,11 @@ def test_comm_builder_layout_all_rotations(chem_c: Chemistry) -> None:
 def test_comm_world_information_asymmetry_one_rotation(chem: Chemistry, chem_c: Chemistry) -> None:
     """Scout sees fruit through glass; listener sees none and cannot climb.
 
-    One rotation on the smallest grid through the cached jitted
-    passes. Visibility is pinned relative to a raw
-    fruit-to-air control: the scout sense must move toward fruit
-    colour while the listener sense stays bit-identical, which
-    holds for pooled far cells too. Glass digging is pinned by
-    hardness and a real dig attempt, and climb-back by repeated
-    jump-plus-forward actions from a chamber floor cell next to
-    the baffle wall (y must never regain 3). The builder-minimum
-    grid version took 2.0 s / 19 compiles; the serving
-    shrinks by reusing one `init_world` bodies build for the dig
-    check and by 4 (not 12) climb steps, keeping the glass-front
-    assert in `_assert_builder_layout`. That version took
-    1.6 s / 4 compiles; the eager `partial(is_passable, ...)` fn
-    (now the cached `_passable_jit`, as in the slow sibling) and
-    the jitted bodies init in `_comm_bodies` remove its remaining
-    eager setup compiles. Fast siblings: the
-    builder-layout test above (all rotations, layout only) and
-    the slow all-rotations test below.
+    Visibility is pinned relative to a raw fruit-to-air control: the scout sense must move toward fruit colour while
+    the listener sense stays bit-identical, which holds for pooled far cells too. Glass digging is pinned by hardness
+    and a real dig attempt, and climb-back by repeated jump-plus-forward actions from a chamber floor cell next to the
+    baffle wall (y must never regain 3). Siblings: the builder-layout test above (all rotations, layout only) and the
+    slow all-rotations test below.
     """
     fruit, glass = _chem_pins(chem, chem_c)
     cfg2 = BodyConfig(signal_channels=2)
@@ -287,7 +265,6 @@ def test_comm_world_information_asymmetry_all_rotations(chem: Chemistry, chem_c:
 
 
 def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, bodies0, glass, apply_fn, passable_fn) -> None:
-    """Digging at any accessible glass face leaves the glass in place."""
     material = np.asarray(cells.material)
     passable = np.asarray(passable_fn(cells.material))
     shape = material.shape
@@ -325,15 +302,10 @@ def _assert_glass_blocks_dig(chem_c, cells, spawn, meta, bodies0, glass, apply_f
 def _assert_listener_cannot_climb_back(chem_c, cells, spawn, meta, bodies0, apply_fn, passable_fn) -> None:
     """Jump-plus-forward from a chamber floor never regains walkway height.
 
-    The listener is placed on a food-chamber floor cell (standing
-    row y = 1) beside a non-passable wall toward the walkway spawn,
-    then driven with jump and forward for 4 action steps. Direct
-    `apply_actions` steps are used instead of a brain rollout so the
-    attempt is maximal and honest; y may bounce to 2 but never 3.
-    Four steps cover two full jump attempts: climb and jump resolve
-    in a single discrete +1y step (`matter/agents/actions.py`), so the
-    former 12 steps only repeated the same attempts (2.0 s /
-    19 compiles for this serving of eager applies).
+    The listener stands on a food-chamber floor cell (y = 1) beside a non-passable wall toward the walkway spawn and
+    is driven with jump and forward. Direct `apply_actions` steps are used instead of a brain rollout so the attempt
+    is maximal; y may bounce to 2 but never 3. Four steps cover two full jump attempts, because climb and jump resolve
+    in a single +1y step (`matter/agents/actions.py`).
     """
     material = np.asarray(cells.material)
     passable = np.asarray(passable_fn(cells.material))

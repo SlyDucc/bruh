@@ -158,7 +158,6 @@ def import_errors(path: Path, source: str | None = None) -> list[str]:
 
 
 def test_no_module_imports_a_later_layer() -> None:
-    """Every matter module imports only its own layer and earlier layers."""
     modules = sorted(MATTER_DIR.rglob("*.py"))
     names = {path.name for path in modules}
     assert {"__init__.py", "materials.py", "compile.py"} <= names
@@ -187,7 +186,6 @@ def test_no_module_imports_a_later_layer() -> None:
     ],
 )
 def test_forbidden_import_is_found(file: str, source: str) -> None:
-    """The check finds each kind of import that the layer and pass rules stop."""
     assert import_errors(MATTER_DIR / file, source)
 
 
@@ -206,7 +204,6 @@ def test_allowed_import_passes(file: str, source: str) -> None:
 
 
 def test_old_pass_paths_reach_the_new_modules() -> None:
-    """Each old `matter.passes` path gives the new module or its public names."""
     for old, new in OLD_PATHS.items():
         assert importlib.import_module(f"{PACKAGE}.passes.{old}") is importlib.import_module(f"{PACKAGE}.{new}")
     for old, new in {"life": "biology.life", "fluid": "fluids"}.items():
@@ -218,13 +215,11 @@ def test_old_pass_paths_reach_the_new_modules() -> None:
 
 @pytest.mark.parametrize("path", ["life.emit", "fluid.pipe"])
 def test_old_pass_paths_stop_at_the_pass(path: str) -> None:
-    """A path below an old pass name fails and does not load a second copy of the module."""
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module(f"{PACKAGE}.passes.{path}")
 
 
 def test_layer_one_modules_exist() -> None:
-    """Layer 1 has the schema and chemistry modules from slice 1."""
     assert (MATTER_DIR / "schema" / "__init__.py").is_file()
     assert (MATTER_DIR / "schema" / "base.py").is_file()
     assert (MATTER_DIR / "schema" / "materials.py").is_file()
@@ -236,7 +231,6 @@ def test_layer_one_modules_exist() -> None:
 
 
 def test_no_import_cycle_in_matter() -> None:
-    """The matter package import graph has no cycle."""
     modules = sorted(MATTER_DIR.rglob("*.py"))
     names = {dotted_name(path) for path in modules}
     graph: dict[str, set[str]] = {}

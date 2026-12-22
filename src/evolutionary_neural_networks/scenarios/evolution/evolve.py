@@ -1,20 +1,12 @@
 """One evolution step over a batched genome pytree.
 
-`evolve_population` reduces a population to its best genomes: the top
-`elites` by fitness pass through unchanged, and every remaining slot
-is a mutated child of a randomly picked elite. The genome pytree
-carries the population on its first axis, so the same code drives a
-plain float array in tests and a `GrowingBrain` genome pytree in the
-Gate 5 speed script.
+`evolve_population` keeps the top `elites` by fitness unchanged and fills every remaining slot with a mutated child of
+a randomly picked elite. The genome pytree carries the population on its first axis.
 
-The default mutation adds normal noise of size `mut_std` to every
-leaf, with one key per leaf. That is the same mutation as
-`brains.mutate.growing_mutator`, written here so this package does not pull in the
-arena-coupled search module. Callers whose genomes carry structure
-that plain noise would damage, such as binary masks, pass their own
-`mutate_fn` with the same `(key, genome, std)` shape.
-`evolve_with_elites` also returns which genomes it kept, for callers
-that carry state for each genome across generations (ADR 0026).
+The default mutation adds normal noise of size `mut_std` to every leaf, with one key per leaf. Callers whose genomes
+carry structure that plain noise would damage, such as binary masks, pass their own `mutate_fn` with the same `(key,
+genome, std)` shape. `evolve_with_elites` also returns which genomes it kept, for callers that carry state for each
+genome across generations (ADR 0026).
 """
 
 from __future__ import annotations

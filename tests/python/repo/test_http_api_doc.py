@@ -57,7 +57,6 @@ def test_code_routes_are_found() -> None:
 
 
 def test_http_doc_lists_exactly_the_server_routes() -> None:
-    """Every route in `viewer/server.py` has a doc row and every doc row has a route in the code."""
     code, doc = _code_routes(), _doc_routes()
     undocumented = sorted(code - doc)
     assert not undocumented, f"http-apis.md omits routes in server.py: {undocumented}"

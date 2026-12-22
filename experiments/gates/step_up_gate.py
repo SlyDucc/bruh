@@ -64,7 +64,6 @@ def _cfg(grid: Config, allow_place: bool) -> WorldConfig:
 
 
 def _worlds(chem, grid: Config, ledge_height: int, seeds: int):
-    """Build held-out worlds balanced over the four orientations."""
     built = [
         build_step_up_cells(grid, chem, seed=SEED_BASE + s, side=s % 4, ledge_height=ledge_height) for s in range(seeds)
     ]
@@ -76,7 +75,6 @@ def _worlds(chem, grid: Config, ledge_height: int, seeds: int):
 
 
 def _states(chem, agent, cfg: WorldConfig, cells_list, spawns):
-    """Start one fresh world per seed and stack them on a worlds axis."""
     states = [
         init_world(cfg, chem, agent, jax.random.PRNGKey(4000 + s), spawn_pos=spawns[s : s + 1], cells=cells)
         for s, cells in enumerate(cells_list)
@@ -104,7 +102,6 @@ def _evolved(path: pathlib.Path, worlds: int):
 def _run(
     chem_build, chem_roll, grid: Config, ledge_height: int, seeds: int, steps: int, agent, genomes, allow_place: bool
 ) -> dict:
-    """Run the step-up rollout for every seed with placing on or off."""
     cells_list, spawns, aprons, plateaus, top_y = _worlds(chem_build, grid, ledge_height, seeds)
     cfg = _cfg(grid, allow_place)
     states = _states(chem_build, agent, cfg, cells_list, spawns)

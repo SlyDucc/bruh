@@ -24,13 +24,9 @@ from _sandbox_perf_helpers import (
 def _start_running_sim(size=SMALL, chem=None):
     """Fresh sim of `size` under HTTP, started and resumed; caller stops it via _stop_server.
 
-    Fresh on purpose: `SandboxSimulation.start()` starts its loop thread
-    exactly once and `stop()` is permanent, so a started sim cannot be
-    the shared session sim. Size is the
-    canonical SMALL here; only the slow twin below uses MEDIUM. The
-    session catalog is passed in when available (measured
-    control_responses 1.4 s, latency_small 3.2 s cold) so the fresh sim
-    does not rebuild it with eager jnp ops.
+    Fresh on purpose: `SandboxSimulation.start()` starts its loop thread exactly once and `stop()` is permanent, so a
+    started sim cannot be the shared session sim. The session catalog is passed in when available so the sim does not
+    rebuild it.
     """
     sim = _make_sim(size, num_agents=0, max_tps=30.0, chem=chem)
     srv, base = _start_server(sim)
@@ -135,11 +131,8 @@ def test_control_responses_return_consistent_status_and_sync_reset(chem) -> None
 def test_edit_and_control_latency_while_running_cpu_small(chem) -> None:
     """Deterministic checks only: edits land, nothing drops, order holds.
 
-    Measured: 3.2 s cold, 2.7 s warm (execution, 1 compile).
-    Shrunk further: the SMALL (canonical 8-cubed) grid with 3 edits and
-    2 controls (one pause/resume pair) still proves landing, undo depth,
-    and order; the MEDIUM 20-edit/10-control run with the p95 bars stays
-    in the slow twin. The fresh started sim takes the session catalog.
+    The SMALL (canonical 8-cubed) grid with 3 edits and 2 controls (one pause/resume pair) proves landing, undo depth,
+    and order; the MEDIUM 20-edit/10-control run with the p95 bars is the slow twin.
     """
     sim, srv, base = _start_running_sim(SMALL, chem=chem)
     try:

@@ -26,12 +26,8 @@ def _paint_ms(sim) -> float:
 def _exercise_background_warmup(chem=None) -> tuple[float, float]:
     """Start warmup via start(), edit during it, then check the zero-mutation contract.
 
-    Edits repeat until the warmup ends. Returns the time of the slowest edit and of the whole warmup, in ms.
-    Stage-1 fix 8 moved warmup thread startup from __init__ into SandboxSimulation.start(), and stop() joins it.
-    The session catalog is passed in when available (measured
-    warmup_nonblocking 1.1 s cold and warm, so execution plus the fresh
-    sim's catalog build dominated; the background physics compile itself
-    is the contract under test and stays).
+    Edits repeat until the warmup ends. Returns the time of the slowest edit and of the whole warmup, in ms. The
+    warmup thread starts in `SandboxSimulation.start()` and `stop()` joins it.
     """
     sim = _make_sim(SMALL, num_agents=0, warmup=True, chem=chem)
     try:
@@ -65,7 +61,6 @@ def _exercise_background_warmup(chem=None) -> tuple[float, float]:
 
 
 def test_background_warmup_nonblocking_and_zero_extra_compiles(chem) -> None:
-    """warmup=True compiles in the background without mutating or blocking edits."""
     fields = SandboxSimConfig.__dataclass_fields__
     assert "warmup" in fields, "SandboxSimConfig missing warmup field"
     _exercise_background_warmup(chem=chem)  # the latency bar lives in the slow twin below

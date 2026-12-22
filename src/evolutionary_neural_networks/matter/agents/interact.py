@@ -125,7 +125,6 @@ def _interact_finish(bodies, cfg, i, conds, gain, tox, tmat, ttemp, tage, tburn,
 def _apply_interact(
     cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, *, active=None
 ):
-    """Resolve one body or a round with one scatter per field."""
     empty_u8 = empty_id.astype(jnp.uint8)
     tcx, tcy, tcz = _clip3(cells, tx, ty, tz)
     bx, by, bz = tx + ax, ty + ay, tz + az

@@ -114,7 +114,6 @@ def test_only_living_sources_emit_seeds_and_plants(chem: Chemistry) -> None:
 
 
 def test_seed_germinates_with_water_neighbor(chem: Chemistry, canonical_pass_jits) -> None:
-    """A seed on sunlit moist soil becomes a plant under the probed key, with age reset."""
     cells = _cells_with(chem, 8, {(3, 2, 3): "soil", (3, 3, 3): "seed"})
     cells = cells.replace(moisture=cells.moisture.at[3, 2, 3].set(jnp.uint8(120)))
     cells = _with_age(cells, {(3, 3, 3): 7})
@@ -124,7 +123,6 @@ def test_seed_germinates_with_water_neighbor(chem: Chemistry, canonical_pass_jit
 
 
 def test_seed_floating_over_water_stays_seed(chem: Chemistry, canonical_pass_jits) -> None:
-    """A seed directly over water does not germinate even with water adjacent."""
     cells = _cells_with(chem, 8, {(3, 2, 3): "water", (3, 3, 3): "seed", (4, 3, 3): "water"})
     out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(KEY_GERMINATE), jnp.asarray(0, jnp.int32))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "seed")
@@ -132,7 +130,6 @@ def test_seed_floating_over_water_stays_seed(chem: Chemistry, canonical_pass_jit
 
 
 def test_seed_without_water_neighbor_stays_seed(chem: Chemistry, canonical_pass_jits) -> None:
-    """The same probed key leaves a seed on soil with no water neighbor unchanged."""
     cells = _cells_with(chem, 8, {(3, 2, 3): "soil", (3, 3, 3): "seed"})
     out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(KEY_GERMINATE), jnp.asarray(0, jnp.int32))
     assert int(out.material[3, 3, 3]) == _name_id(chem, "seed")
@@ -140,7 +137,6 @@ def test_seed_without_water_neighbor_stays_seed(chem: Chemistry, canonical_pass_
 
 
 def test_age_chain_and_cap(chem: Chemistry, canonical_pass_jits) -> None:
-    """Plant and fruit age into rot at max age, and non-aging rock caps at 255."""
     plant_cap = int(chem.max_age[_name_id(chem, "plant")])
     fruit_cap = int(chem.max_age[_name_id(chem, "fruit")])
     cells = _cells_with(chem, 8, {(2, 2, 2): "plant", (3, 2, 2): "plant", (4, 2, 2): "fruit", (5, 2, 2): "rock"})
@@ -165,7 +161,6 @@ def test_rot_decomposes_into_soil_at_max_age(chem: Chemistry, canonical_pass_jit
 
 
 def test_light_column_shadow(chem: Chemistry, canonical_pass_jits) -> None:
-    """A solid at the top interior row gives 0.0 below it; a clear column is 1.0 throughout."""
     cells = _cells_with(chem, 8, {(3, 6, 3): "rock"})
     out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     column = np.array(out.light[3, :, 3]).astype(np.float32)
@@ -179,7 +174,6 @@ def test_light_column_shadow(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_light_water_attenuation(chem: Chemistry, canonical_pass_jits) -> None:
-    """Each water cell multiplies the light below it by its 0.8 transparency."""
     cells = _cells_with(chem, 8, {(3, 5, 3): "water", (3, 4, 3): "water"})
     out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     column = np.array(out.light[3, :, 3]).astype(np.float32)
@@ -188,7 +182,6 @@ def test_light_water_attenuation(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_emit_any_never_overwrites_rock(chem: Chemistry, canonical_pass_jits) -> None:
-    """A plant ringed by rock seeds nothing, whatever neighbor the draw picks."""
     plant = (3, 3, 3)
     faces = [(4, 3, 3), (2, 3, 3), (3, 4, 3), (3, 2, 3), (3, 3, 4), (3, 3, 2)]
     cells = _cells_with(chem, 8, {plant: "plant", **{face: "rock" for face in faces}})
@@ -198,7 +191,6 @@ def test_emit_any_never_overwrites_rock(chem: Chemistry, canonical_pass_jits) ->
 
 
 def test_plant_bears_fruit_and_fruit_spreads_seed_to_air(chem: Chemistry, life_jit4) -> None:
-    """Under the probed key a plant over moist soil bears fruit and a fruit emits a seed into air."""
     cells = _cells_with(chem, 4, {(1, 0, 1): "soil", (1, 1, 1): "plant"})
     cells = cells.replace(moisture=cells.moisture.at[1, 0, 1].set(jnp.uint8(120)))
     out = life_jit4(cells, jax.random.PRNGKey(KEY_SPREAD), jnp.asarray(0, jnp.int32))
@@ -215,7 +207,6 @@ def test_plant_bears_fruit_and_fruit_spreads_seed_to_air(chem: Chemistry, life_j
 
 
 def test_stagger_ages_bounds_and_non_aging_zero(chem: Chemistry) -> None:
-    """`stagger_ages` spreads aging cells below `max_fraction * max_age` and leaves non-aging cells at 0."""
     placements = {(x, 2, z): "plant" for x in range(1, 7) for z in range(1, 5)}
     placements[(1, 1, 1)] = "soil"
     placements[(2, 1, 1)] = "rock"
@@ -229,7 +220,6 @@ def test_stagger_ages_bounds_and_non_aging_zero(chem: Chemistry) -> None:
 
 
 def test_charge_spreads_along_conductors_only(chem: Chemistry, canonical_pass_jits) -> None:
-    """Charge 100 gives 85 to its cell and 15 to the next conductor; rock keeps its 50."""
     cells = _cells_with(chem, 8, {(2, 2, 2): "chargedmetal", (3, 2, 2): "chargedmetal", (4, 2, 2): "rock"})
     cells = _with_charge(cells, {(2, 2, 2): 100, (4, 2, 2): 50})
     out = canonical_pass_jits["charge"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
@@ -243,7 +233,6 @@ def test_charge_spreads_along_conductors_only(chem: Chemistry, canonical_pass_ji
 
 
 def test_charged_metal_transforms_when_charge_nonzero(chem: Chemistry, canonical_pass_jits) -> None:
-    """A metal cell with stored charge becomes chargedmetal and discharges to zero."""
     cells = _cells_with(chem, 8, {(3, 3, 3): "metal", (5, 3, 3): "metal"})
     cells = _with_charge(cells, {(3, 3, 3): 10})
     out = canonical_pass_jits["charge"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
@@ -253,7 +242,6 @@ def test_charged_metal_transforms_when_charge_nonzero(chem: Chemistry, canonical
 
 
 def test_fields_single_source_exact_then_diffuses(chem: Chemistry, canonical_pass_jits) -> None:
-    """One smoke cell pools odor 0.5/8 in tick one, then diffusion reaches neighbors."""
     cells = _cells_with(chem, 8, {(2, 2, 2): "smoke"})
     pooled = float(chem.odor[_name_id(chem, "smoke")]) / 8.0
     first = canonical_pass_jits["fields"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
@@ -270,7 +258,6 @@ def test_fields_single_source_exact_then_diffuses(chem: Chemistry, canonical_pas
 
 
 def test_fields_decay_without_sources(chem: Chemistry, canonical_pass_jits) -> None:
-    """A uniform coarse field decays by the half-life factor when no material adds odor."""
     cells = initial_cells(Config(8, 8, 8), chem)
     cells = cells.replace(
         odor=jnp.full(cells.odor.shape, 1.0, dtype=jnp.bfloat16),
@@ -307,7 +294,6 @@ def test_fields_halved_tick_matches_after_same_seconds() -> None:
 
 
 def test_emit_up_beats_down_into_same_empty(chem: Chemistry) -> None:
-    """Rock below emitting up beats wood above emitting down into one air cell."""
     tied = _emit_chem(chem, {"rock": ("seed", UP), "wood": ("plant", DOWN)})
     cells = _cells_with(tied, 8, {(3, 2, 3): "rock", (3, 4, 3): "wood"})
     out = jax.jit(lambda c, k: life_pass(c, tied, k, jnp.asarray(0, jnp.int32)))(cells, jax.random.PRNGKey(0))
@@ -324,7 +310,6 @@ def test_emit_any_plus_x_beats_minus_x(chem: Chemistry) -> None:
 
 
 def test_emit_self_runs_after_incoming_up(chem: Chemistry) -> None:
-    """An air cell with a self rule takes the incoming up write from below first."""
     tied = _emit_chem(chem, {"air": ("seed", SELF), "rock": ("plant", UP)})
     cells = _cells_with(tied, 8, {(3, 2, 3): "rock"})
     out = jax.jit(lambda c, k: life_pass(c, tied, k, jnp.asarray(0, jnp.int32)))(cells, jax.random.PRNGKey(0))
@@ -360,7 +345,6 @@ def test_life_fori_loop_compile_time_flat(chem: Chemistry) -> None:
 
 
 def test_charge_large_tick_stays_bounded_and_non_oscillatory() -> None:
-    """At large tick_s, the 1/6 cap keeps 6-neighbor charge diffusion inside [min, max]."""
     large_chem = compile_catalog(tick_s=0.2)
     cells = initial_cells(Config(8, 8, 8), large_chem)
     cm_id = _name_id(large_chem, "chargedmetal")
@@ -377,7 +361,6 @@ def test_charge_large_tick_stays_bounded_and_non_oscillatory() -> None:
 
 
 def test_fields_large_tick_stays_monotone() -> None:
-    """At large tick_s, the 1/6 cap keeps coarse diffusion above the decayed minimum."""
     large_chem = compile_catalog(tick_s=0.2)
     cells = initial_cells(Config(8, 8, 8), large_chem)
     odor = jnp.full(cells.odor.shape, 1.0, dtype=jnp.bfloat16).at[2, 2, 2].set(jnp.bfloat16(10.0))

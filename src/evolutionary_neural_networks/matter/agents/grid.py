@@ -13,13 +13,11 @@ def _inside(x: jax.Array, y: jax.Array, z: jax.Array, shape: tuple[int, int, int
 
 
 def _clip3(cells: Cells, x: jax.Array, y: jax.Array, z: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Clip cell coordinates into the grid for safe gathers and writes."""
     shape = cells.material.shape
     return jnp.clip(x, 0, shape[0] - 1), jnp.clip(y, 0, shape[1] - 1), jnp.clip(z, 0, shape[2] - 1)
 
 
 def _mat_at(cells: Cells, x: jax.Array, y: jax.Array, z: jax.Array) -> jax.Array:
-    """Gather the material id at clipped cell coordinates."""
     cx, cy, cz = _clip3(cells, x, y, z)
     return cells.material[cx, cy, cz]
 

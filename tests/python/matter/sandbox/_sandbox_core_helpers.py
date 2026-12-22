@@ -36,7 +36,6 @@ PASS_NAMES = ("move", "support", "react", "heat", "fire", "charge", "life", "fie
 
 
 def _step_scene_canonical(scene, canonical_pass_jits, n_ticks: int):
-    """Step `scene` via canonical pass jits, replicating `step_scene_ticks` filtering and `run_tick` rules."""
     key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(int(scene.seed))
     rates = [int(r) for r in scene.pass_rates] + [1] * len(PASS_NAMES)
     on = scene.pass_enabled
@@ -123,7 +122,6 @@ def _assert_cells_bit_equal(left, right) -> None:
 
 
 def _assert_cells_unchanged(cells, snap: dict) -> None:
-    """Assert cells still equals a snapshot taken before an edit."""
     for field in CELLS_FIELDS:
         np.testing.assert_array_equal(np.array(getattr(cells, field)), snap[field])
 
@@ -166,7 +164,6 @@ def _ray_grid(chem: Chemistry, size: int = SIZE, placements: dict | None = None)
 
 
 def _assert_hit(hit, coord: tuple, normal: tuple, adjacent, kind: str) -> None:
-    """Assert an exact ray hit: cell, face normal, adjacent cell, and kind."""
     assert hit is not None
     assert (hit["x"], hit["y"], hit["z"]) == coord
     assert tuple(hit["normal"]) == normal

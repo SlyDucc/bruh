@@ -22,7 +22,6 @@ def support_jit(chem: Chemistry):
 
 
 def test_vertical_wood_pillar_holds(chem: Chemistry, canonical_pass_jits) -> None:
-    """A wood pillar at `(3, y, 3)` holds via the interior floor alone (canonical 8-cube)."""
     cells = _support(_cells(chem, _pillar(3, 3, "wood"), size=(8, 8, 8)), canonical_pass_jits["support"])
     for y in (1, 2, 3):
         assert _mat(cells, chem, (3, y, 3)) == "wood"
@@ -65,13 +64,10 @@ def test_wood_roof_spans_six_and_breaks_at_seven(chem: Chemistry, support_jit) -
 def test_support_exact_alternating_staircase_and_downward_steps(chem: Chemistry, support_jit) -> None:
     """Exact span-3 distances: alternating up/side stairs and a downward hook.
 
-    Upward steps cost 0, side/down cost 1: the staircase
-    (3,3,4)->(3,4,4)->(4,4,4)->(4,5,4)->(5,5,4)->(5,6,4) off the
-    pillar top (2,3,4) reaches distance 3 and holds; one more step
-    to (6,6,4) reaches 4 and breaks. The hook (3,6,4)->(4,6,4)->
-    (4,5,4) reaches 3 and holds; (4,4,4) reaches 4 and breaks.
-    The 12 by 10 by 12 grid is kept (module jit): on an
-    8-cube the y=6 hook cells would gain a top-shell shortcut.
+    Upward steps cost 0, side/down cost 1: the staircase (3,3,4)->(3,4,4)->(4,4,4)->(4,5,4)->(5,5,4)->(5,6,4) off the
+    pillar top (2,3,4) reaches distance 3 and holds; one more step to (6,6,4) reaches 4 and breaks. The hook
+    (3,6,4)->(4,6,4)->(4,5,4) reaches 3 and holds; (4,4,4) reaches 4 and breaks. The grid must stay 12 by 10 by 12: on
+    an 8-cube the y=6 hook cells would gain a top-shell shortcut.
     """
     placements = _pillar(2, 4, "wood", top=3)
     staircase = [(3, 3, 4), (3, 4, 4), (4, 4, 4), (4, 5, 4), (5, 5, 4), (5, 6, 4)]
@@ -111,7 +107,6 @@ def test_brick_cantilever_breaks_beyond_span_two_to_clay(chem: Chemistry, canoni
 
 
 def test_floating_glass_breaks_to_sand(chem: Chemistry, canonical_pass_jits) -> None:
-    """Unsupported glass (span 1, no ground contact) breaks into sand."""
     cells = _support(_cells(chem, {(4, 5, 4): "glass"}, size=(8, 8, 8)), canonical_pass_jits["support"])
     assert _mat(cells, chem, (4, 5, 4)) == "sand"
 
@@ -124,7 +119,6 @@ def _wood_before_after(chem: Chemistry, seed: int, grid: Config, run):
 
 
 def test_ecosystem_wood_survives_support_pass(chem: Chemistry, support_jit) -> None:
-    """Seed 0 tiny grid: support breaks no wood."""
     before, after, _cells = _wood_before_after(chem, 0, Config(12, 10, 12), support_jit)
     assert after == before
 

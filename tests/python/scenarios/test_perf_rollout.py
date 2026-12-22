@@ -1,8 +1,7 @@
-"""Parity tests for perf-1 traced spawns and batched state building.
+"""Parity tests for traced spawns and batched state building.
 
-The sequential reference below is a frozen copy of the legacy per-seed
-stage builder (static spawn tuple, per-seed jit). The batched builder
-must match it leaf-for-leaf exactly.
+The sequential reference below is a frozen copy of the per-seed stage builder (static spawn tuple, per-seed jit). The
+batched builder must match it leaf-for-leaf exactly.
 """
 
 from dataclasses import replace
@@ -31,12 +30,7 @@ def chem() -> Chemistry:
 
 @pytest.fixture(scope="module")
 def seed_inputs(chem: Chemistry):
-    """Return the two-seed cells, spawns, and keys shared by both group cases.
-
-    `build_stage3_cells` is seeded per seed and side, so both
-    parametrizations already built these exact inputs; sharing the
-    module-scoped build keeps the bit-for-bit comparison unchanged.
-    """
+    """Return the two-seed cells, spawns, and keys shared by both group cases."""
     keys = jax.random.split(jax.random.PRNGKey(7), 2)
     cells_list, spawns = [], []
     for i in range(2):
@@ -67,11 +61,8 @@ def _numpy_stack(*trees):
 
 
 def _legacy_builder(cfg, chem, brain, groups: int):
-    """One jit implementing the frozen pre-perf per-seed builder for one group count.
-
-    The logic is the legacy builder verbatim (per-seed `init_world`, broadcast
-    or vmap stub carries); running it under a single jit replaces one eager
-    kernel compile per leaf and op with one compile per builder.
+    """One jit of the frozen per-seed builder for one group count (per-seed `init_world`, broadcast or vmap stub
+    carries).
     """
 
     @jax.jit
@@ -90,7 +81,6 @@ def _legacy_builder(cfg, chem, brain, groups: int):
 
 
 def _assert_same(a, b) -> None:
-    """Assert two pytrees have exactly equal leaves."""
     leaves_a = jax.tree.leaves(a)
     leaves_b = jax.tree.leaves(b)
     assert len(leaves_a) == len(leaves_b)
@@ -99,7 +89,6 @@ def _assert_same(a, b) -> None:
 
 
 def test_traced_spawn_init_and_reset_match_eager(chem: Chemistry) -> None:
-    """Jitted init_world/reset_bodies with traced spawn match the eager path."""
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
     brain = _StubBrain()
     cells, spawn, _meta = build_stage3_cells(GRID, chem, seed=5, side=0)

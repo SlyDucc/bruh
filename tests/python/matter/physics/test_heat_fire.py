@@ -1,20 +1,17 @@
-"""Tests for the heat and fire passes (ADR 0012, slice 4).
+"""Tests for the heat and fire passes (ADR 0012).
 
-Grids are the canonical 8x8x8. Placements sit in the interior, so no case touches
-the shell except the boundary row cases. The exact diffusion case
-fills the grid with bedrock and recomputes the result from the
-`diffusivity` array and the scalar compile parameters of the
-chemistry. The insulated case uses a probe chemistry with every
-diffusivity set to zero, because the shipped catalog has no zero
-diffusivity material. The clamp case fills the grid with air,
-whose raw pair share is above the 1/8 cap. The energy case puts
-one hot water cell in air and checks that `sum(cap * temp)` over
-the interior rows is conserved in one tick. The halving case runs
-the same water grid for 20 ticks at tick_s 0.05 and for 40 ticks
-at tick_s 0.025 and compares the final temperatures. The oil
-ignition key was picked by an offline probe: seed 83 draws below
-the oil flammability chance at the oil cell, and seed 0 draws
-above it.
+Grids are the canonical 8x8x8 with interior placements, except the boundary row cases. Why each case is built as it
+is:
+
+- Exact diffusion fills the grid with bedrock and recomputes the result from the `diffusivity` array and the scalar
+  compile parameters.
+- Insulated uses a probe chemistry with every diffusivity zero, because the shipped catalog has no zero diffusivity
+  material.
+- Clamp fills the grid with air, whose raw pair share is above the 1/8 cap.
+- Energy puts one hot water cell in air and checks `sum(cap * temp)` over the interior rows after one tick.
+- Halving compares 20 ticks at tick_s 0.05 with 40 ticks at tick_s 0.025.
+- Oil ignition keys come from an offline probe: seed 83 draws below the oil flammability chance at the oil cell, seed
+  0 above it.
 """
 
 import jax
@@ -36,7 +33,6 @@ def _cells(chem, **kwargs):
 
 
 def test_diffusion_exact_on_bedrock_grid(chem: Chemistry, canonical_pass_jits) -> None:
-    """One hot bedrock cell diffuses exactly as the formula predicts."""
     hot = (3, 3, 3)
     cells = _cells(chem, temps={hot: 100.0, (2, 2, 2): 20.0}, fill="bedrock")
     temp = np.full((8, 8, 8), 20.0, dtype=np.float32)
@@ -51,7 +47,6 @@ def test_diffusion_exact_on_bedrock_grid(chem: Chemistry, canonical_pass_jits) -
 
 
 def test_zero_diffusivity_keeps_interior_temperatures(chem: Chemistry) -> None:
-    """With every diffusivity at zero, interior temperatures do not move."""
     probe = chem.replace(diffusivity=jnp.zeros_like(chem.diffusivity))
     cells = _cells(chem, temps={(3, 3, 3): 100.0}, fill="bedrock")
     out = jax.jit(lambda c, k, ph: heat_pass(c, probe, k, ph))(cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
@@ -61,7 +56,6 @@ def test_zero_diffusivity_keeps_interior_temperatures(chem: Chemistry) -> None:
 
 
 def test_phase_changes_at_thresholds(chem: Chemistry, canonical_pass_jits) -> None:
-    """Ice melts, water boils, steam condenses, and rock stays rock."""
     ice, water, steam, rock = (1, 2, 2), (3, 2, 2), (2, 4, 3), (4, 4, 4)
     cells = _cells(
         chem,
@@ -107,7 +101,6 @@ def test_phase_thresholds_are_strict(chem: Chemistry) -> None:
 
 
 def test_boundary_rows_hold_geo_and_sky_temperatures(chem: Chemistry, canonical_pass_jits) -> None:
-    """The bottom row sits at the geothermal temperature and the top row at the sky temperature."""
     cells = _cells(chem)
     out = canonical_pass_jits["heat"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
     temp = np.array(out.temp, dtype=np.float32)

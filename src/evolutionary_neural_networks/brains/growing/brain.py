@@ -211,7 +211,6 @@ class GrowingBrain:
         return add_input_rules(params) if self.config.input_rules else params
 
     def _init_hormones_stdp(self, params):
-        """Optional hormone channels (zero-init) and the STDP coefficient for hormone/STDP genomes."""
         if self.n_hormones > 0:
             kh = self.n_hormones
             # Unlabeled slow hormone channels (ADR 0006): zero-init glands/receptors keep step-0 behavior clean.
@@ -293,7 +292,6 @@ class GrowingBrain:
         return packed
 
     def _size_cost(self, conn_mask, node_mask, genome=None, synapses=None):
-        """Metabolic size cost of the active wiring (see `synapses.size_cost`)."""
         return _size_cost(self, conn_mask, node_mask, genome, synapses)
 
     def apply(self, genome, carry, obs):

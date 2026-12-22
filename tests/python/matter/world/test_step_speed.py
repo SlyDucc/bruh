@@ -159,7 +159,6 @@ def test_run_steps_k5_takes_fallback(chem, brain, init_state, monkeypatch, refer
 
 
 def test_run_steps_k1_takes_static(chem, brain, init_state, monkeypatch) -> None:
-    """k=1 (scaled period=2, S=2) dispatches to `_run_steps_static_int` with super_steps=2."""
     mock = Mock(side_effect=AssertionError("static-int taken"))
     monkeypatch.setattr("evolutionary_neural_networks.matter.world.rollout._run_steps_static_int", mock)
     with pytest.raises(AssertionError, match="static-int taken"):
@@ -168,7 +167,6 @@ def test_run_steps_k1_takes_static(chem, brain, init_state, monkeypatch) -> None
 
 
 def test_run_steps_k4_still_takes_static(chem, brain, init_state, monkeypatch) -> None:
-    """k=4 (S=2) with int rate_start still dispatches to `_run_steps_static_int` once, super_steps=2."""
     mock = Mock(side_effect=AssertionError("static-int taken"))
     monkeypatch.setattr("evolutionary_neural_networks.matter.world.rollout._run_steps_static_int", mock)
     with pytest.raises(AssertionError, match="static-int taken"):
@@ -203,7 +201,6 @@ def test_run_steps_bit_exact_small_matrix(
 
 
 def _assert_canonical_one_step(chem, brain, cfg, ref_fn, label: str) -> None:
-    """Assert static `run_steps` n=1 rate 0 matches jitted `step_world` for one canonical-grid cfg."""
     state = init_world(cfg, chem, brain, jax.random.PRNGKey(0))
     genomes = jnp.zeros((2, 13), jnp.float32)
     static_fn = jax.jit(lambda s, g: run_steps(s, g, chem, brain, cfg, 1, rate_start_tick=0))
@@ -214,7 +211,6 @@ def _assert_canonical_one_step(chem, brain, cfg, ref_fn, label: str) -> None:
 
 
 def test_run_steps_canonical_grid_k4_one_step_matches_step_world(chem, canonical_logit_brain) -> None:
-    """Bit-exact on the canonical grid and logit brain at k=4 (S=2), n=1, rate 0."""
     ref_fn = jax.jit(lambda s, g: step_world(s, g, chem, canonical_logit_brain, CANONICAL_K4_CFG))
     _assert_canonical_one_step(chem, canonical_logit_brain, CANONICAL_K4_CFG, ref_fn, "canonical k=4 n=1")
 

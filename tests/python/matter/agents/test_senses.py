@@ -46,7 +46,6 @@ def test_compile_time(chem: Chemistry) -> None:
 
 
 def test_shapes_bounds_and_dead_zero(chem: Chemistry, canonical_pass_jits) -> None:
-    """Outputs have the set shapes, stay finite, and read zero when dead."""
     cells = _cells(chem, size=8)
     bodies = _bodies([(1, 2, 2), (2, 2, 2)], alive=[True, False])
     spatial, scalar, aim = canonical_pass_jits["sense_all"](cells, bodies)
@@ -91,7 +90,6 @@ def test_facing_rotation_invariance(chem: Chemistry, canonical_pass_jits) -> Non
 
 
 def test_near_and_far_pooling(chem: Chemistry, canonical_pass_jits) -> None:
-    """One ahead lands in the near cells; five ahead lands only in far cells."""
     bodies = _bodies([(2, 4, 4)], facing=[0])
     base, _, _ = canonical_pass_jits["sense_all"](_cells(chem), bodies)
     near_cell, _, _ = canonical_pass_jits["sense_all"](_cells(chem, {(3, 4, 4): "fruit"}), bodies)
@@ -105,7 +103,6 @@ def test_near_and_far_pooling(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_own_body_masking(chem: Chemistry, canonical_pass_jits) -> None:
-    """Own presence reads zero at center; a body ahead reads one."""
     bodies = _bodies([(3, 4, 4), (4, 4, 4)], facing=[0, 0])
     spatial, _, aim = canonical_pass_jits["sense_all"](_cells(chem), bodies)
     assert float(spatial[0, NEAR_CENTER, 9]) == 0.0
@@ -115,7 +112,6 @@ def test_own_body_masking(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_inventory_scalar(chem: Chemistry, canonical_pass_jits) -> None:
-    """A carried item sets the has flag and the carried property values."""
     fruit = _mid(chem, "fruit")
     cells = _cells(chem)
     carrying = _bodies([(3, 4, 4)], inv=[(fruit, 25.0, True)])
@@ -131,7 +127,6 @@ def test_inventory_scalar(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_scalar_fill_frac_and_top_slot_carried(chem: Chemistry, sense_inv3) -> None:
-    """Scalar 8 is the fill fraction; carried properties read the top filled slot."""
     bodies = Bodies(
         pos=jnp.asarray([[2, 2, 2]], dtype=jnp.int32),
         facing=jnp.zeros((1,), dtype=jnp.int32),

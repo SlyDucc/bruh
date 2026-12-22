@@ -57,7 +57,6 @@ def test_missing_and_corrupt_files(tmp_path: Path) -> None:
 
 
 def test_tile_genome_broadcasts() -> None:
-    """Tiling repeats one genome along axis 0 without changing its values."""
     genome = _genome(matter_brain_config(GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6, GROW_HORMONES=0))
     tiled = tile_genome(genome, 3)
     for key, value in genome.items():
@@ -69,7 +68,6 @@ def test_tile_genome_broadcasts() -> None:
 
 @pytest.mark.slow
 def test_matter_simulation_replays_genome(tmp_path: Path) -> None:
-    """A simulation built from a saved genome resets and steps on CPU."""
     brain_config = matter_brain_config(GROW_HIDDEN_MAX=8, GROW_INIT_CONNS=6, GROW_HORMONES=0)
     path = save_genome(tmp_path / "replay.npz", _genome(brain_config), brain_config)
     config = MatterSimConfig(size_x=8, size_y=8, size_z=8, num_agents=2, seed=0, genome_path=path)
@@ -200,7 +198,6 @@ def test_upgrade_genome_io_grows_hidden_max_preserving_rollout() -> None:
 
 
 def test_upgrade_genome_io_grows_hidden_max_for_synapse_list_brain() -> None:
-    """Raising `hidden_max` and `synapse_slots` on a list brain shifts `syn_src`/`syn_dst` cleanly."""
     old_cfg = matter_brain_config(
         GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=10, GROW_SYNAPSE_LEVELS=7, GROW_SYNAPSE_SLOTS=32, GROW_LIFETIME_RIGL=False
     )

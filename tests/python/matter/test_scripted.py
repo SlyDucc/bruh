@@ -1,18 +1,8 @@
-"""Tests for the scripted baseline agents (ADR 0012, slice 8).
+"""Tests for the scripted baseline agents (ADR 0012).
 
-Synthetic observations use the layout verified against `agents/senses.py`:
-near index `f * 9 + u * 3 + r` in `(forward, up, right)` order, so
-22 is one step ahead, 14 is right, 12 is left, 16 is above, and 10
-is below the body. The world rollout test is marked slow because
-one `run_steps` compile on CPU takes over ten seconds, as is the
-jit and vmap duck-interface test, whose fast sibling runs by
-default. The score sweeps below run as
-one jitted vmap, the world rollout keeps its own slow jitted
-`run_steps` on the session `chem` (scripted brain, 2 ticks: a
-non-canonical config), the default duck sibling runs one jitted
-init-plus-applies per kind, the
-stepwise behaviour tests below stay eager, and the compiled
-jit plus vmap path is proven by the slow sibling.
+Synthetic observations use the layout of `agents/senses.py`: near index `f * 9 + u * 3 + r` in `(forward, up, right)`
+order, so 22 is one step ahead, 14 is right, 12 is left, 16 is above, and 10 is below the body. The world rollout and
+the jit plus vmap duck-interface test are slow; the stepwise behaviour tests stay eager.
 """
 
 import jax
@@ -54,7 +44,6 @@ LIQUID = 2.0 / 3.0
 def _obs(
     cells: dict[int, tuple[tuple[float, float, float], float]] | None = None, reward: float = 0.0, inv: bool = False
 ):
-    """Build one observation of still air with the given near cells set."""
     spatial = np.zeros((54, 10), dtype=np.float32)
     spatial[:, :3] = AIR
     spatial[:, 3] = 1.0
@@ -83,7 +72,6 @@ def _interact_choice(logits) -> int:
 
 
 def _cells27(cells: dict[int, tuple[tuple[float, float, float], float]]) -> jax.Array:
-    """Build a 27-cell patch of still air with the given cells set."""
     arr = np.zeros((27, 10), dtype=np.float32)
     arr[:, :3] = AIR
     arr[:, 3] = 1.0
@@ -95,26 +83,10 @@ def _cells27(cells: dict[int, tuple[tuple[float, float, float], float]]) -> jax.
 def test_duck_interface_jitted_deterministic() -> None:
     """Fast sibling: every agent repeats deterministically under one jit per kind.
 
-    The former eager sibling took
-    2.8 s cold with 179 compiles, one kernel per eager op across
-    six kinds. Each `apply` is at
-    least 15 primitives and runs more than once, so it must call
-    `jax.jit`; default eager is only for trivial
-    under-10-op once helpers, which this is not. No conftest
-    canonical fixture fits: `canonical_step_logit` and
-    `canonical_pass_jits` compile world and pass steps, not a
-    scripted `BrainObs` apply, and the kinds carry heterogeneous
-    params and carries, so each kind gets one jitted apply called
-    twice (six compiles; two applies inside one jit could
-    be merged by XLA, which would hide a nondeterministic apply).
-    Every assert and seed
-    from the eager sibling is kept: seed 3, logits shape (13,),
-    exact repeat determinism, and carry-shape stability
-    (initial carry versus carry after one apply). Real eager
-    semantics stay covered by default in the stepwise tests
-    below (near layout, chain phases, adaptive flip, random
-    determinism) and for every kind in the slow sibling's eager
-    loop, a slow parity guard.
+    The kinds carry different params and carries, so each kind gets its own jitted apply, called twice. Two applies
+    inside one jit could be merged by XLA, which would hide a nondeterministic apply. Asserts: seed 3, logits shape
+    (13,), exact repeat, and the carry shape unchanged after one apply. Eager semantics are covered by the stepwise
+    tests below and by the slow sibling.
     """
     obs = _obs({22: (RED, 0.0)})
     for cls in AGENTS:
@@ -122,7 +94,6 @@ def test_duck_interface_jitted_deterministic() -> None:
         params = agent.default_params()
 
         def run(c, o, agent=agent, params=params):
-            """Apply once from the given carry."""
             return agent.apply(params, c, o)
 
         carry = agent.initialize_carry(jax.random.PRNGKey(3), None)
@@ -139,13 +110,9 @@ def test_duck_interface_jitted_deterministic() -> None:
 def test_duck_interface_jit_vmap_deterministic() -> None:
     """Every agent repeats deterministically; one shared compile covers jit and vmap.
 
-    The per-kind jit compiles are dropped: every kind is
-    checked eagerly (shape, determinism, carry shapes, vmapped carry
-    init), and a single jitted plus vmapped apply on one kind proves
-    the compiled path for all of them. Slow because the shared jit
-    and vmap compiles dominate (2.7 s, 146 compiles); its fast
-    sibling is
-    `test_duck_interface_jitted_deterministic` above.
+    Every kind is checked eagerly (shape, determinism, carry shapes, vmapped carry init), and one jitted plus vmapped
+    apply on one kind proves the compiled path. Slow because of the compiles; fast sibling:
+    `test_duck_interface_jitted_deterministic`.
     """
     obs = _obs({22: (RED, 0.0)})
     for cls in AGENTS:
@@ -180,7 +147,6 @@ def test_duck_interface_jit_vmap_deterministic() -> None:
 
 
 def test_near_layout_aims_match_senses() -> None:
-    """Ahead, side, above, and below cells aim with the senses layout."""
     agent = ReactiveForager()
     cases = {22: (0.0, 0.0), 14: (0.0, 0.9), 12: (0.0, -0.9), 16: (0.9, 0.0), 10: (-0.9, 0.0)}
     for index, (pitch, yaw) in cases.items():
@@ -206,7 +172,6 @@ def test_far_seed_scores_ignore_underground_warm_soil() -> None:
 
 
 def test_place_scores_fire_on_diagonal_liquid_neighbor() -> None:
-    """A diagonally adjacent (26-neighbor) water cell makes the air cell plantable."""
     batch = jnp.stack(
         [
             _cells27({19: (SOIL, POWDER), 20: (WATER, LIQUID)}),
@@ -219,7 +184,6 @@ def test_place_scores_fire_on_diagonal_liquid_neighbor() -> None:
 
 
 def test_chain_phase2_without_liquid_near_steers_toward_far_liquid() -> None:
-    """Phase 2 with no near liquid turns back toward far liquid, not away."""
     agent = ChainAgent()
     carry = agent.initialize_carry(jax.random.PRNGKey(0), None)
     carry["phase"] = jnp.int32(2)
@@ -252,7 +216,6 @@ def test_place_scores_fire_on_air_above_powder_next_to_liquid() -> None:
 
 
 def test_far_scores_pool_basin_and_seed_blocks() -> None:
-    """Pooled far blocks score liquid and food despite diluted mean state."""
     basin_rgb = tuple(((18 * w + 9 * r) / 27.0) for w, r in zip(WATER, (130 / 255, 130 / 255, 135 / 255), strict=True))
     cells = _cells27({5: (basin_rgb, 0.44), 4: (GOLD, 0.74)})
     gold = jnp.asarray([[*GOLD]], dtype=jnp.float32)
@@ -263,7 +226,6 @@ def test_far_scores_pool_basin_and_seed_blocks() -> None:
 
 
 def test_chain_agent_advances_only_after_pick_dig_see_place() -> None:
-    """Phase 1 needs a dig before seen water counts; phase 2 needs the drop."""
     agent = ChainAgent()
     params = agent.default_params()
     carry = agent.initialize_carry(jax.random.PRNGKey(0), None)
@@ -288,7 +250,6 @@ def test_chain_agent_advances_only_after_pick_dig_see_place() -> None:
 
 
 def test_adaptive_flips_after_negative_reward_fixed_does_not() -> None:
-    """One negative bite on the red cue flips the adaptive aim to the golden cue."""
     ahead_red = {22: (RED, 0.0), 14: (GOLD, 1.0 / 3.0)}
     adaptive = AdaptiveForager()
     carry = adaptive.initialize_carry(jax.random.PRNGKey(0), None)
@@ -312,7 +273,6 @@ def test_adaptive_flips_after_negative_reward_fixed_does_not() -> None:
 
 
 def test_random_agent_deterministic_for_fixed_seed() -> None:
-    """The random carry sequence repeats exactly for one seed, and differs for another seed."""
     agent = RandomAgent()
     obs = _obs()
     _a1, carry_a = agent.apply({}, agent.initialize_carry(jax.random.PRNGKey(7), None), obs)
@@ -336,7 +296,6 @@ def test_random_agent_deterministic_for_fixed_seed() -> None:
 
 @pytest.mark.slow
 def test_world_rollout_with_scripted_agent(chem: Chemistry) -> None:
-    """A scripted agent runs a jitted world rollout on a small grid."""
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=2, physics_ticks=2)
     cells = initial_cells(cfg.grid, chem)
     agent = ReactiveForager()

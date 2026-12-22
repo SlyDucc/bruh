@@ -91,7 +91,6 @@ def _strict_duration(config: pytest.Config) -> bool:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Reset the recorded durations at the start of a run."""
     _durations.clear()
     _violations.clear()
 
@@ -115,7 +114,6 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Write the duration report and print every test over the report threshold."""
     if _durations:
         _write_report()
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")

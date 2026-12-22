@@ -13,7 +13,6 @@ pytestmark = pytest.mark.xdist_group("passes")
 
 
 def test_activity_changes_with_phase_and_temperature(chem):
-    """A hot lower gas cell and a liquid across a shifted face both need work."""
     cells = _cells_with_fields(chem, 8, {(4, 2, 2): "water"})
     assert idle_move_blocks(cells, chem, 0)[1, 1, 1]
     assert not idle_move_blocks(cells, chem, 1)[1, 1, 1]
@@ -22,7 +21,6 @@ def test_activity_changes_with_phase_and_temperature(chem):
 
 
 def test_idle_blocks_preserve_payloads(chem, canonical_pass_jits):
-    """Check mixed solids, air, random matter and the shell under every offset."""
     cells = _random_field_cells(chem)
     cells = cells.replace(material=cells.material.at[:4].set(chem.names.index("rock")))
     mask = jax.jit(lambda c, phase: idle_move_blocks(c, chem, phase))
@@ -37,7 +35,6 @@ def test_idle_blocks_preserve_payloads(chem, canonical_pass_jits):
 
 
 def test_uniform_liquid_with_solid_corners(chem, canonical_pass_jits):
-    """Liquid temperature and distinct payloads do not cause a swap around rock."""
     cells = _random_field_cells(chem)
     material = cells.material.at[1:-1, 1:-1, 1:-1].set(chem.names.index("water"))
     cells = cells.replace(material=material.at[3, 3, 3].set(chem.names.index("rock")))

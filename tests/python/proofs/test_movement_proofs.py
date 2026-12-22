@@ -100,7 +100,6 @@ def _exchange(height: int):
 
 
 def _exchange_claims(height: int) -> list:
-    """Claim the lower pair wins, and every field follows the accepted pairs while the grid fields stay."""
     ready, accepted, changed, moved, fixed, in_range = _exchange(height)
     no = z3.BoolVal(False)
     below, above = [no, *accepted], [*accepted, no]
@@ -130,7 +129,6 @@ def test_proof_rejects_a_solver_that_never_exchanges(monkeypatch):
 
 @pytest.mark.parametrize("shape", [(4, 4, 4), (8, 6, 4)])
 def test_sparse_blocks_address_the_same_cells_and_edges(shape):
-    """Check every block, offset and corner of two worlds against the full-grid split."""
     cells = int(np.prod(shape))
     labels = jnp.arange(2 * cells, dtype=jnp.int32).reshape(2, *shape)
     blocks = jnp.arange(2 * cells // CORNERS)

@@ -48,12 +48,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _setup(args: RunOptions):
-    """Build Stage 3 brain/evaluator/baselines and the starting population."""
     return stage3_eval.setup(args, compile_catalog())
 
 
 def _format_row(row: dict) -> str:
-    """Render one Stage 3 history row as its per-generation print line."""
     eval_bit = (
         f" eval={row['eval_food_plastic']:.2f}/{row['eval_chain_frac']:.2f}/{row['eval_food_knockout']:.2f}"
         if "eval_food_plastic" in row

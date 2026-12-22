@@ -46,7 +46,6 @@ def _read(name: str) -> str:
 
 
 def test_frontend_files_exist() -> None:
-    """Frontend files exist."""
     for name in FRONTEND_FILES:
         assert (WEB / name).is_file(), name
 
@@ -279,7 +278,6 @@ def _sample_wire_payload() -> dict:
 
 
 def test_snapshot_wire_contract_matches_decode_js() -> None:
-    """`matter/render.py` snapshot, overlay, and agent keys match `web/matter/decode.js` 1-to-1."""
     decode = _read("matter/decode.js")
     payload = _sample_wire_payload()
 
@@ -304,7 +302,6 @@ def test_snapshot_wire_contract_matches_decode_js() -> None:
 
 
 def test_palette_wire_contract_matches_frontend() -> None:
-    """`palette_info` keys and `STATE_NAMES` arity match the frontend consumers."""
     chem = compile_catalog()
     palette = palette_info(chem)
     assert set(palette.keys()) == {"names", "colors", "states", "empty"}

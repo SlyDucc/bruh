@@ -160,7 +160,6 @@ def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
 
 
 def _parse_material_head(raw: Any, file: str, label: str) -> tuple[str, str, list]:
-    """Validate the name, state, and tags fields of one material record."""
     name, state_raw, tags_raw = raw["name"], raw["state"], raw.get("tags", [])
     if not isinstance(name, str) or not name:
         _fail(file, label, "name", f"expected a non-empty name, got {name!r}")
@@ -172,7 +171,6 @@ def _parse_material_head(raw: Any, file: str, label: str) -> tuple[str, str, lis
 
 
 def _parse_thermal_fields(raw: Any, file: str, name: str) -> tuple[float, float]:
-    """Parse and validate `heat_capacity` and `transparency` for one material."""
     heat_capacity = _as_float(raw.get("heat_capacity", 1000.0), file, name, "heat_capacity")
     if heat_capacity < 0.0:
         _fail(file, name, "heat_capacity", f"heat_capacity must not be negative, got {heat_capacity}")
@@ -183,7 +181,6 @@ def _parse_thermal_fields(raw: Any, file: str, name: str) -> tuple[float, float]
 
 
 def _parse_chem_flags(raw: Any, file: str, name: str) -> tuple[dict, dict, dict]:
-    """Parse and validate the float, int, and bool flag fields for one material."""
     floats = {k: _as_float(raw.get(k, 0.0), file, name, k) for k in _FLOAT_FIELDS}
     if not 0.0 <= floats["water_capacity"] <= 1.0:
         _fail(file, name, "water_capacity", f"expected 0 to 1, got {floats['water_capacity']}")

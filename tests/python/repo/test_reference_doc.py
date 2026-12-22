@@ -11,7 +11,6 @@ REFERENCE_PATH = ROOT / "docs" / "reference" / "matter-materials.md"
 
 
 def _load_generator():
-    """Load the generator module from its file path."""
     spec = importlib.util.spec_from_file_location("gen_matter_reference", GENERATOR_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -20,7 +19,6 @@ def _load_generator():
 
 
 def test_generated_reference_is_current() -> None:
-    """The committed reference matches a fresh render and lists every material."""
     generator = _load_generator()
     rendered = generator.render()
     assert REFERENCE_PATH.read_bytes() == rendered.encode("utf-8")

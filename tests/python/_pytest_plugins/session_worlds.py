@@ -63,7 +63,6 @@ class _LazyPassJits(dict):
     """Session pass jits by name; each name is built and compiled on first access only."""
 
     def __init__(self, chem):
-        """Store the session chem captured by every pass closure."""
         super().__init__()
         self._chem = chem
 

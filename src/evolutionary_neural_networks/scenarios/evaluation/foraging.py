@@ -217,7 +217,6 @@ def holdout_pairs(count: int) -> list[tuple[int, object]]:
 
 
 def _eval_mean_food(evaluator: ForagingEvaluator, brain, grouped_genomes, seed_keys) -> float:
-    """Mean per-agent episode food over seeds and agents for grouped genomes."""
     food, _alive = evaluator.episode(brain, grouped_genomes, seed_keys)
     return float(food.mean())
 

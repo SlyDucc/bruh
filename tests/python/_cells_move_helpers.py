@@ -48,7 +48,6 @@ def _shell_mask(size: int) -> np.ndarray:
 def _run_move(
     chem: Chemistry, size: int, placements: dict[tuple[int, int, int], str], seed: int, runner=None
 ) -> tuple[Cells, Cells]:
-    """Run one move pass at phase 0 with a fixed key seed, via `runner` when given."""
     cells = _cells_with(chem, size, placements)
     key = jax.random.PRNGKey(seed)
     if runner is None:

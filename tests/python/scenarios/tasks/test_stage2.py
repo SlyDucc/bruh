@@ -68,7 +68,6 @@ def test_stage2_chems_swap_cues_and_stop_fruit_rot(chem: Chemistry) -> None:
 
 
 def test_build_stage2_cells_balanced_deterministic_with_valid_spawns(chem: Chemistry) -> None:
-    """Cue counts balance, spawns sit empty on the standing row, seeds fix the layout."""
     grid = Config(20, 10, 20)
     cells, spawn = build_stage2_cells(grid, chem, seed=7, n_agents=4)
     material = np.asarray(cells.material)
@@ -89,7 +88,6 @@ def test_build_stage2_cells_balanced_deterministic_with_valid_spawns(chem: Chemi
 
 
 def test_build_stage2_cells_smoke_grid_default_per_cue(chem: Chemistry) -> None:
-    """The 8 by 8 by 8 smoke grid clips to four cells per cue."""
     cells, _spawn = build_stage2_cells(Config(8, 8, 8), chem, seed=0, n_agents=4)
     material = np.asarray(cells.material)
     assert int((material == chem.names.index("fruit")).sum()) == 4
@@ -97,7 +95,6 @@ def test_build_stage2_cells_smoke_grid_default_per_cue(chem: Chemistry) -> None:
 
 
 def test_draw_shift_schedule_deterministic_balanced_in_range() -> None:
-    """Schedules repeat per seed, pin polarity on request, and stay in range."""
     first = draw_shift_schedule(123, steps=100)
     assert first == draw_shift_schedule(123, steps=100)
     assert draw_shift_schedule(123, steps=100, polarity=1)[0] == 1
@@ -109,14 +106,7 @@ def test_draw_shift_schedule_deterministic_balanced_in_range() -> None:
 def test_rollout_flips_valence_at_traced_shift(chem: Chemistry) -> None:
     """Eating fruit pays 60 before the shift and 0 after it, reversed by polarity.
 
-    That version took 8.9 s / 14 compiles (warm 2.2 s), execution
-    over 4 steps x 2 worlds plus eager setup ops on the concrete
-    grid. Three steps are the minimum that still exercises both
-    sides of the shift at step 2 (offsets 0-1 pre, offset 2 post;
-    the old fourth step only repeated a forward move and the alive
-    count). The material is built in numpy (the same shell/air base
-    `initial_cells` produces) and cells plus `init_world` build
-    under one jit, so setup is one compile, not an eager storm.
+    Three steps are the minimum that exercises both sides of the shift at step 2 (offsets 0-1 before, offset 2 after).
     """
     chem_a, chem_b = stage2_chems(chem)
     # Smallest even cube keeping spawn (2, 3, 3) and fruit (3..4, 3, 3)
@@ -161,13 +151,8 @@ def test_rollout_flips_valence_at_traced_shift(chem: Chemistry) -> None:
 def test_init_population_from_genome_keeps_slot_zero_exact() -> None:
     """Slot 0 copies the genome; mutated slots keep shapes and binary masks binary.
 
-    Uses a tiny jitted brain
-    (`GROW_HIDDEN_MAX=4`, `GROW_INIT_CONNS=4`, `GROW_HORMONES=0`); the
-    slot-0 exactness check lives here only (the duplicate in
-    `test_stage3.py` was dropped). That version took 2.4 s /
-    18 compiles (warm 0.6 s); the observation is numpy-built and
-    the per-leaf finite check below is numpy, so the only compile
-    left is the one jitted init-plus-mutate graph.
+    Uses a tiny jitted brain (`GROW_HIDDEN_MAX=4`, `GROW_INIT_CONNS=4`, `GROW_HORMONES=0`). The slot-0 exactness check
+    lives only here.
     """
     cfg = matter_brain_config(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=4, GROW_HORMONES=0)
     brain = GrowingBrain(cfg)

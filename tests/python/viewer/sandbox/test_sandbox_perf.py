@@ -34,20 +34,8 @@ def _mixed_kinds() -> list[str]:
 def sim8(canonical_sandbox_sim):
     """The session canonical sim, warmed with mixed kinds; each test resets it first.
 
-    Setup pays the mixed-kind brain and physics compiles once in the
-    fixture setup phase; per-sim fn caches survive each test's
-    `reset_state`. The sim is never started, so `step_once` and
-    `control` run synchronously on the test thread.
-
-    Measured (sim8 SETUP 2.94 s on gw1): the discarded fixture
-    `_manual_reference` warm is gone. Its result was never read;
-    the only parity user of `sim8` (`test_single_tick_loop...`)
-    computes its own reference in the test body before capturing
-    the compile count, and the canonical tick is a separate jit
-    from the per-sim fns counted by `_compile_count`, so the
-    zero-recompile asserts are unaffected by reading. The two
-    warm `step_once` calls stay: they are what fills the per-sim
-    fn caches that survive `reset_state`.
+    The two warm `step_once` calls fill the per-sim fn caches, which survive each test's `reset_state`. The sim is
+    never started, so `step_once` and `control` run synchronously on the test thread.
     """
     sim = canonical_sandbox_sim
     _reset(sim)
@@ -61,12 +49,8 @@ def sim8(canonical_sandbox_sim):
 def sim_zero(canonical_sandbox_sim):
     """The session canonical sim reset to zero agents at one tick, for parity.
 
-    Setup pays the physics compile once, so the test call measures
-    parity only. Parity is computed from the warmed state; the shared
-    sim is reset here because other tests in this file (and session)
-    may have dirtied it since. The discarded fixture
-    `_manual_reference` warm is gone for the same reason as in
-    `sim8`; its only user computes its own reference in the test body.
+    Setup pays the physics compile once, so the test call measures parity only. The shared sim is reset here because
+    other tests may have dirtied it.
     """
     sim = canonical_sandbox_sim
     _reset(sim)
@@ -96,15 +80,9 @@ def _assert_zero_recompiles(sim, measured_steps: int, between=None, count_before
 def test_zero_recompiles_mixed_agents_edits_and_tick_counts(sim8) -> None:
     """Mixed agents, interleaved edits, and two tick counts never recompile.
 
-    Measured: 10.0 s cold, 16 compiles, 4.3 s warm (execution).
-    The module fixture already pays the mixed-kind warm-up steps in setup
-    and the per-sim fn caches survive `reset_state`, so this test needs no
-    warm-up steps of its own: one measured step at `physics_ticks=1` after
-    an edit, and one at `physics_ticks=4` (one measured step per tick
-    count still triggers any recompile, which happens on the first
-    step after a change). Two reactive agents keep the vmapped-brain path
-    in sandbox/brain_runner.py (a kind with at least 2 agents) exercised beside
-    six other kinds.
+    The fixture already warmed the caches, so one measured step per tick count is enough: a recompile happens on the
+    first step after a change. Two reactive agents keep the vmapped-brain path in sandbox/brain_runner.py (a kind with
+    at least 2 agents) exercised beside six other kinds.
     """
     _reset(sim8)
     assert _compile_count(sim8) >= 0
@@ -166,10 +144,8 @@ def test_zero_agent_fast_path_matches_full_path_bit_for_bit(sim_zero, canonical_
 def test_single_tick_loop_matches_run_ticks_bit_for_bit(sim8, canonical_run_tick) -> None:
     """Stepping at `physics_ticks=2` matches `run_ticks(..., 2)` bit-for-bit.
 
-    The reference is computed with the session canonical tick from the
-    warmed state; the sim reaches the same state through its single-tick
-    JIT loop. Uses one step (two ticks) at physics_ticks 2
-    on the shared warmed fixture.
+    The reference is computed with the session canonical tick from the warmed state; the sim reaches the same state
+    through its single-tick JIT loop.
     """
     _reset(sim8)
     sim8.control({"action": "set", "physics_ticks": 2})

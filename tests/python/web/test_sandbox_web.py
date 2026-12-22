@@ -1,22 +1,16 @@
 """Static contract checks for the 3D physics sandbox frontend.
 
-Covers the work plane, box drag-height, and ghost plane/cut
-features. Written failing-first: the sandbox files do not exist yet.
-
-Pinned marker substrings the slice-4 implementer must include:
-- sandbox/geom3d.js: "export function pickVoxelWithFace",
-  "export function packGhostInstances", "export function packSandboxVoxels",
-  "cutX", "hiddenMaterials", "plane" (pick opts carry the work plane).
-- sandbox/input3d.js: "shiftKey", "Alt" or "altKey", "contextmenu",
-  "DRAG_PX" (the 5px drag threshold, e.g. DRAG_PX = 5), "PageUp",
-  "PageDown", "boxHeight", "Escape", "pointermove", "view3d" (the 3D
-  canvas id it listens on; no "#side"/"#top" 2D canvas references).
+Pinned marker substrings:
+- sandbox/geom3d.js: "export function pickVoxelWithFace", "export function packGhostInstances", "export function
+  packSandboxVoxels", "cutX", "hiddenMaterials", "plane" (pick opts carry the work plane).
+- sandbox/input3d.js: "shiftKey", "Alt" or "altKey", "contextmenu", "DRAG_PX" (the 5px drag threshold), "PageUp",
+  "PageDown", "boxHeight", "Escape", "pointermove", "view3d" (the 3D canvas id it listens on; no "#side"/"#top" 2D
+  canvas references).
 - sandbox JS combined: "workPlane", "planeAxis", "planeIndex".
 - sandbox/inspect.js: "/api/cell", "/api/agent_senses".
 - matter_viewer.html: 'href="matter/sandbox/sandbox.css"'.
 
-No browser or server runs here; these are pure text checks plus one
-catalog compile, following test_matter_viewer_web.py.
+No browser or server runs here: text checks plus one catalog compile.
 """
 
 import re
@@ -66,7 +60,6 @@ def _combined_js(texts: dict[str, str]) -> str:
 
 
 def test_sandbox_web_files_exist() -> None:
-    """Every new sandbox file and every existing frontend file is present."""
     for name in SANDBOX_FILES:
         assert (WEB / name).is_file(), name
 
@@ -75,7 +68,6 @@ def test_sandbox_web_files_exist() -> None:
 
 
 def test_sandbox_web_files_within_120_columns() -> None:
-    """The new sandbox files and the touched HTML stay within the 120-column limit."""
     sandbox_texts = _sandbox_texts()
     html = _read("matter_viewer.html")
     for name in [*SANDBOX_FILES, "matter_viewer.html"]:
@@ -85,7 +77,6 @@ def test_sandbox_web_files_within_120_columns() -> None:
 
 
 def test_sandbox_web_safety_tokens_and_no_remote_urls() -> None:
-    """No forbidden tokens in sandbox JS/CSS, no remote URLs in HTML, and local script sources only."""
     sandbox_texts = _sandbox_texts()
     sandbox_js_texts = {name: sandbox_texts[name] for name in SANDBOX_JS}
     css = sandbox_texts["matter/sandbox/sandbox.css"]
@@ -103,7 +94,6 @@ def test_sandbox_web_safety_tokens_and_no_remote_urls() -> None:
 
 
 def test_sandbox_web_css_uses_tokens_only() -> None:
-    """Sandbox CSS carries no hex colors outside comments and uses var() tokens."""
     css = _sandbox_texts()["matter/sandbox/sandbox.css"]
     css_without_comments = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
     assert not re.search(r"#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z])", css_without_comments)
@@ -111,7 +101,6 @@ def test_sandbox_web_css_uses_tokens_only() -> None:
 
 
 def test_sandbox_web_no_hardcoded_material_names() -> None:
-    """Sandbox JS contains zero quoted catalog material names."""
     combined_js = _combined_js(_sandbox_texts())
     # Zero hardcoded catalog material names, quoted, in the sandbox JS.
     chem = compile_catalog()
@@ -121,7 +110,6 @@ def test_sandbox_web_no_hardcoded_material_names() -> None:
 
 
 def test_sandbox_web_geom_markers() -> None:
-    """Geom module carries the ray-pick, ghost/box packing, cut, hidden, and plane markers."""
     geom = _sandbox_texts()["matter/sandbox/geom3d.js"]
     for marker in (
         "export function pickVoxelWithFace",
@@ -156,14 +144,12 @@ def test_sandbox_web_input_markers() -> None:
 
 
 def test_sandbox_web_workplane_markers() -> None:
-    """Combined sandbox JS carries the work-plane state identifiers."""
     combined_js = _combined_js(_sandbox_texts())
     for marker in ("workPlane", "planeAxis", "planeIndex"):
         assert marker in combined_js, marker
 
 
 def test_sandbox_web_inspect_endpoints() -> None:
-    """Inspector module calls the cell and agent-senses endpoints."""
     inspect = _sandbox_texts()["matter/sandbox/inspect.js"]
     assert "/api/cell" in inspect
     assert "/api/agent_senses" in inspect

@@ -30,20 +30,13 @@ pytestmark = pytest.mark.xdist_group("passes")
 
 
 def _effects_jit(chem: Chemistry, cfg: BodyConfig):
-    """Return body effects jitted once.
-
-    The shared `_effects` helper calls `apply_body_effects` eagerly,
-    so every op in its graph compiles per call. Zero extra damage
-    stays the test premise, as in the helper.
-    """
+    """Return body effects jitted once. Zero extra damage stays the test premise, as in the helper."""
     return jax.jit(lambda b, c, eb, hb, ex: apply_body_effects(b, c, chem, cfg, eb, hb, ex, jnp.zeros_like(hb)))
 
 
 def _with_inv(bodies, entries):
     """Return `bodies` with slot-0 inventory from `entries`, built in numpy.
 
-    One transfer per inventory field replaces the helper's
-    five eager `.at.set` scatters per filled entry.
     Entries are `(mat_id, temp, age, burn, has)` tuples or `None`.
     """
     count = len(entries)
@@ -70,7 +63,6 @@ def _f32(values) -> jax.Array:
 
 
 def test_reward_walk_zero_and_eat_positive(chem: Chemistry, canonical_pass_jits) -> None:
-    """Walking gives a zero signal; eating fruit gives a positive one."""
     cfg = BodyConfig()
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock"}, size=8)
     bodies = _bodies([(2, 2, 3)], health=[100.0])
@@ -92,7 +84,6 @@ def test_reward_walk_zero_and_eat_positive(chem: Chemistry, canonical_pass_jits)
 
 
 def test_eat_variants(chem: Chemistry, canonical_pass_jits) -> None:
-    """Eat fruit and rot from cells, then food carried in inventory."""
     cells = _cells(
         chem,
         {(2, 1, 2): "rock", (3, 2, 2): "fruit", (2, 1, 5): "rock", (3, 2, 5): "rot"},
@@ -118,7 +109,6 @@ def test_eat_variants(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_pickup_and_place_conservation(chem: Chemistry, canonical_pass_jits) -> None:
-    """Pick up copies the payload; place writes it back exactly once."""
     cells = _cells(
         chem,
         {(2, 1, 3): "rock", (3, 2, 3): "sand"},
@@ -140,7 +130,6 @@ def test_pickup_and_place_conservation(chem: Chemistry, canonical_pass_jits) -> 
 
 
 def test_dig_success_and_blocked(chem: Chemistry, canonical_pass_jits) -> None:
-    """Only completed digs change the material. Rock resists every attempt."""
     cfg = BodyConfig()
     cells = _cells(
         chem,
@@ -204,7 +193,6 @@ def test_dig_interrupted(chem, canonical_pass_jits, name, hits, cost):
 
 
 def test_push_success_and_blocked(chem: Chemistry, canonical_pass_jits) -> None:
-    """Push moves light payloads; mass blocks rock and metal."""
     cfg = BodyConfig()
     cells = _cells(
         chem,
@@ -248,7 +236,6 @@ def test_push_success_and_blocked(chem: Chemistry, canonical_pass_jits) -> None:
 
 
 def test_interact_blocked_when_target_occupied_by_other(chem: Chemistry, canonical_pass_jits) -> None:
-    """Eat, dig, pickup, push, and place refuse a cell held by another body."""
     cfg = BodyConfig()
     # Eat: fruit under body B stays, and A gains no food energy.
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", (3, 2, 3): "fruit"})
@@ -308,7 +295,6 @@ def test_interact_blocked_when_target_occupied_by_other(chem: Chemistry, canonic
 
 
 def test_charge_cleared_on_place_eat_dig_pickup_and_moved_on_push(chem: Chemistry, canonical_pass_jits) -> None:
-    """Place, eat, dig, and pickup clear charge; push moves it without doubling."""
     # Place onto a charged empty cell yields a placed cell with no charge.
     cells = _with_charge(_cells(chem, {(2, 1, 3): "rock"}), {(3, 2, 3): 5})
     bodies = _with_inv(_bodies([(2, 2, 3)]), [(_mid(chem, "sand"), 20.0, 0, 0, True)])
@@ -365,7 +351,6 @@ def test_moisture_follows_a_pushed_block_and_leaves_an_emptied_cell(
 
 
 def test_carried_block_keeps_its_moisture(chem: Chemistry, canonical_pass_jits) -> None:
-    """Pick up stores the moisture of the block, and place writes it back once."""
     site = (3, 2, 3)
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 1, 3): "rock", site: "clay"})
     cells = cells.replace(moisture=cells.moisture.at[site].set(90))
@@ -380,7 +365,6 @@ def test_carried_block_keeps_its_moisture(chem: Chemistry, canonical_pass_jits) 
 
 
 def test_signal_and_threshold(chem: Chemistry, canonical_pass_jits) -> None:
-    """A strong signal sounds and costs; a weak signal does neither."""
     cfg = BodyConfig()
     cells = _cells(chem, {(2, 1, 3): "rock", (5, 1, 5): "rock"})
     bodies = _bodies([(2, 2, 3), (5, 2, 5)])

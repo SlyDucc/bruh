@@ -50,7 +50,6 @@ def _cells(chem, placements=None, temps=None, burns=None, ages=None, size=8) -> 
 
 
 def _bodies(positions, facing=None, energy=None, health=None, temps=None, alive=None, inv=None) -> Bodies:
-    """Build bodies at fixed positions, with optional per-body fields."""
     count = len(positions)
     bodies = Bodies(
         pos=jnp.asarray(positions, dtype=jnp.int32),
@@ -179,7 +178,6 @@ def _assert_bodies_equal(a: Bodies, b: Bodies) -> None:
 
 
 def _bodies_c3(positions) -> Bodies:
-    """Build bodies with three inventory slots, all empty."""
     count = len(positions)
     return Bodies(
         pos=jnp.asarray(positions, dtype=jnp.int32),

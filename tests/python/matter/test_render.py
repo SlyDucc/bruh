@@ -32,7 +32,6 @@ def chem() -> Chemistry:
 
 
 def _bodies(rock_id: int, inventory_size: int = 1) -> Bodies:
-    """Build three slots: alive with NaN energy, dead, alive with rounding."""
     count = 3
     inv_has = np.zeros((count, inventory_size), dtype=bool)
     inv_mat = np.zeros((count, inventory_size), dtype=np.uint8)
@@ -56,7 +55,6 @@ def _bodies(rock_id: int, inventory_size: int = 1) -> Bodies:
 
 
 def _state(chem: Chemistry, temp_at_212: float = 40.0) -> WorldState:
-    """Build a 4 by 4 by 4 world with known blocks, fields, and bodies."""
     cells = initial_cells(Config(4, 4, 4), chem)
     rock_id = chem.names.index("rock")
     sand_id = chem.names.index("sand")
@@ -91,7 +89,6 @@ def _decode(payload: str, shape: tuple[int, ...]) -> np.ndarray:
 
 
 def test_palette_info(chem: Chemistry) -> None:
-    """Palette lengths match, codes stay in range, and JSON stays strict."""
     info = palette_info(chem)
     count = len(chem.names)
     assert info["names"] == list(chem.names)
@@ -110,7 +107,6 @@ def test_palette_info(chem: Chemistry) -> None:
 
 
 def test_quantize_field_ranges() -> None:
-    """Quantize maps endpoints, handles flat and non-finite fields."""
     values, lo, hi = quantize_field(np.array([0.0, 1.0, 4.0]))
     assert (lo, hi) == (0.0, 4.0)
     assert values.dtype == np.uint8
@@ -141,7 +137,6 @@ def test_quantize_field_bfloat16_and_clamping() -> None:
 
 
 def test_top_view_ceiling_and_fallback() -> None:
-    """Top view ignores the ceiling row and falls back to y = 0."""
     material = np.zeros((2, 4, 2), dtype=np.uint8)
     material[:, 3, :] = 1
     material[0, 2, 0] = 1
@@ -159,7 +154,6 @@ def test_top_view_ceiling_and_fallback() -> None:
 
 
 def test_encode_snapshot_decode(chem: Chemistry) -> None:
-    """Snapshot payloads decode to the original fields at [z, y, x]."""
     state = _state(chem)
     snap = encode_snapshot(state, chem)
     json.dumps(snap, allow_nan=False)
@@ -205,7 +199,6 @@ def test_encode_snapshot_decode(chem: Chemistry) -> None:
 
 
 def test_encode_snapshot_agents(chem: Chemistry) -> None:
-    """Agents keep dead slots, sanitize NaN, and report the inventory."""
     snap = encode_snapshot(_state(chem), chem)
     agents = snap["agents"]
     json.dumps(agents, allow_nan=False)
@@ -225,7 +218,6 @@ def test_encode_snapshot_agents(chem: Chemistry) -> None:
 
 
 def test_encode_agents_empty_inventory() -> None:
-    """A zero-size inventory reports empty slots for every body."""
     bodies = _bodies(rock_id=1, inventory_size=0)
     agents = encode_agents(bodies)
     json.dumps(agents, allow_nan=False)
@@ -235,7 +227,6 @@ def test_encode_agents_empty_inventory() -> None:
 
 
 def test_encode_host_snapshot_negative_temp(chem: Chemistry) -> None:
-    """Negative temperatures extend the temp overlay lo bound below 0."""
     state = _state(chem, temp_at_212=-20.0)
     snap = encode_host_snapshot(0, 0, state.cells, state.bodies, np.asarray(chem.empty))
     temp = snap["overlays"]["temp"]
@@ -247,7 +238,6 @@ def test_encode_host_snapshot_negative_temp(chem: Chemistry) -> None:
 
 
 def test_metrics_row() -> None:
-    """Metrics rows convert NaN and Inf to None and stay strict JSON."""
     row = metrics_row(
         3,
         9,

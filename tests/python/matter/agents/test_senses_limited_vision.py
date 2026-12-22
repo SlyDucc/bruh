@@ -40,7 +40,6 @@ def test_limited_vision_wall_occludes_fruit(chem: Chemistry, canonical_pass_jits
     assert float(np.asarray(glass_wall[0][0, far_idx, 0])) != float(np.asarray(absent[0][0, far_idx, 0]))
 
     def with_signals(edits, bodies):
-        """Sense with real odor and sound set in the coarse cell behind the wall."""
         cells = _lv_world(chem, edits)
         cells = cells.replace(
             odor=cells.odor.at[5, 1, 4].set(jnp.bfloat16(3.0)),
@@ -62,7 +61,6 @@ def test_limited_vision_wall_occludes_fruit(chem: Chemistry, canonical_pass_jits
 
 
 def test_los_blocks_straight_ahead_blocker(chem: Chemistry, canonical_pass_jits) -> None:
-    """Rock at delta (1,0,0) occludes the fruit at delta (2,1,0)."""
     far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding rock and fruit cells
     rock_only = _lv_sense(chem, {(9, 3, 8): "rock"}, runner=canonical_pass_jits["sense_all"])
     blocked = _lv_sense(chem, {(9, 3, 8): "rock", (10, 4, 8): "fruit"}, runner=canonical_pass_jits["sense_all"])
@@ -76,7 +74,6 @@ def test_los_blocks_straight_ahead_blocker(chem: Chemistry, canonical_pass_jits)
 
 
 def test_los_blocks_corner_seam_leak(chem: Chemistry, canonical_pass_jits) -> None:
-    """Diagonal rock pair seals the corner seam; a baffle wall hides all behind it."""
     far_idx = 40  # far block (bf,bu,br)=(1,1,1) holding rocks and fruit cells
     pair = {(9, 4, 8): "rock", (9, 3, 9): "rock"}
     # Baseline seals the fruit cell with opaque rock instead of air: fruit is
@@ -133,11 +130,8 @@ _DELTAS = (
 def test_los_sees_floor_ahead_and_is_reversal_symmetric(chem: Chemistry, canonical_pass_jits, sense_los) -> None:
     """Floor ahead stays visible over the stance cell; LOS reverses on sampled deltas.
 
-    The full 729-delta sweep ran thousands of single sense calls,
-    so this representative handful covers every axis,
-    sign, near and far cells, diagonals, and blocker cases; the LOS
-    tables themselves are covered exactly by the reference tests in
-    test_senses.py.
+    The sampled deltas cover every axis, sign, near and far cells, diagonals, and blocker cases; the LOS tables
+    themselves are covered exactly by the reference tests in test_senses.py.
     """
     on_floor = _lv_sense(chem, {}, runner=canonical_pass_jits["sense_all"])
     no_floor = _lv_sense(
@@ -161,7 +155,6 @@ def test_los_sees_floor_ahead_and_is_reversal_symmetric(chem: Chemistry, canonic
 
 
 def test_limited_vision_transparency_threshold_reads_chem(chem: Chemistry) -> None:
-    """Visibility follows chem.transparency values, not material identity."""
     glass_id = chem.names.index("glass")
     rock_id = chem.names.index("rock")
     fruit_world = {(11, 3, 8): "fruit"}
@@ -184,7 +177,6 @@ def test_limited_vision_transparency_threshold_reads_chem(chem: Chemistry) -> No
 
 
 def test_limited_vision_behind_and_touch(chem: Chemistry, canonical_pass_jits) -> None:
-    """Behind cells lose visual channels; touch neighbors keep temp/presence."""
     cells = _lv_world(chem, {(7, 3, 8): "fruit", (6, 3, 8): "fruit"})
     cells = cells.replace(
         temp=cells.temp.at[7, 3, 8].set(jnp.bfloat16(60.0)),
@@ -203,7 +195,6 @@ def test_limited_vision_behind_and_touch(chem: Chemistry, canonical_pass_jits) -
 
 
 def test_limited_vision_aim_always_visible(chem: Chemistry, canonical_pass_jits) -> None:
-    """The aim cell reads fruit color even when ringed by opaque cells."""
     edits = {(9, 3, 8): "fruit", (9, 4, 8): "rock", (9, 2, 8): "rock", (9, 3, 7): "rock", (9, 3, 9): "rock"}
     _spatial, _scalar, aim = _lv_sense(chem, edits, runner=canonical_pass_jits["sense_all"])
     fruit_rgb = np.asarray(chem.color[chem.names.index("fruit")], dtype=np.float32) / 255.0
@@ -211,7 +202,6 @@ def test_limited_vision_aim_always_visible(chem: Chemistry, canonical_pass_jits)
 
 
 def test_senses_names_no_material(chem: Chemistry) -> None:
-    """agents/senses.py contains no quoted catalog material name."""
     repo_root = Path(__file__).resolve().parents[4]
     source = (repo_root / "src/evolutionary_neural_networks/matter/agents/senses.py").read_text()
     for name in chem.names:
@@ -243,7 +233,6 @@ def test_turn_reveals_cell_directly_behind(chem: Chemistry, canonical_pass_jits)
 
 
 def test_turn_toward_side_behind_cell_reveals_it(chem: Chemistry, canonical_pass_jits) -> None:
-    """Fruit behind and to the side hides at facing 0 and reveals at facing 1."""
     edits = {(7, 3, 9): "fruit"}
     behind_side = 5  # near (f, u, r) = (1, 4, 5): one back and one right
     ahead_side = 23  # near (f, u, r) = (3, 4, 5) at facing 1

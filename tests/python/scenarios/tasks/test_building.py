@@ -46,7 +46,6 @@ class _NoopBrain:
 
 
 def _obs(cells: dict[int, tuple[tuple[float, float, float], float]] | None = None, fill: float = 0.0):
-    """Build one observation of still air with the given near cells set."""
     spatial = np.zeros((54, 10), dtype=np.float32)
     spatial[:, :3] = AIR
     spatial[:, 3] = 1.0
@@ -70,7 +69,6 @@ def _interact_choice(logits) -> int:
 
 
 def test_build_building_cells_layout_all_sides(chem: Chemistry) -> None:
-    """Every orientation has 36 water, 4 bricks, a sealed-sill breach, and a pit."""
     water = chem.names.index("water")
     brick = chem.names.index("brick")
     rock = chem.names.index("rock")
@@ -102,7 +100,6 @@ def test_build_building_cells_layout_all_sides(chem: Chemistry) -> None:
 
 
 def test_build_building_cells_deterministic_and_min_grid(chem: Chemistry) -> None:
-    """Same seed rebuilds identical cells; the 14 by 8 by 14 grid works."""
     cells_a, spawn_a, _meta_a = build_building_cells(SMOKE_GRID, chem, seed=42, side=2)
     cells_b, spawn_b, _meta_b = build_building_cells(SMOKE_GRID, chem, seed=42, side=2)
     assert np.array_equal(np.asarray(cells_a.material), np.asarray(cells_b.material))
@@ -156,19 +153,8 @@ def _tiny_dam_states(chem: Chemistry, brain: _NoopBrain):
 def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
     """A brick-plugged breach stands; an open breach does not (noop brain).
 
-    The dam predicate runs on the real plugged/open layout, then one
-    jitted rollout step on a shared tiny grid checks the wiring: the
-    eager 14-grid rollout cost 865 compiles, one tiny jit compile
-    exercises the same production predicate and plumbing. That
-    version took 7.4 s / 27 compiles (warm 3.2 s); the real layout
-    was rebuilt identically inside the loop and `dam_standing` ran
-    eager, so it now builds once (same seed and side), plugs a copy
-    for the true case, and runs the predicate under one jit.
-    Measured (dam DESER, 21 compiles / 1.79 s warm): the tiny
-    setup now builds one bare `initial_cells` in numpy and copies
-    it per state instead of rebuilding eagerly per state; the
-    jitted `make_state`, `standing_jit`, and rollout already share
-    one compile each across both states.
+    The dam predicate runs under one jit on the real layout, built once and plugged in a copy for the true case. One
+    jitted rollout step on a shared tiny grid then checks that the rollout reports the same flags.
     """
     brain = _NoopBrain()
     _cells, _spawn, meta = build_building_cells(SMOKE_GRID, chem, seed=9200, side=0)
@@ -199,7 +185,6 @@ def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
 
 
 def test_dam_builder_scores() -> None:
-    """Brick and breach recognizers fire on their synthetic near cells."""
     brick_obs = _obs({22: (BRICK, 0.0)})
     near = brick_obs.spatial[:27]
     assert float(_brick_scores(near)[22]) > 0.15
@@ -211,7 +196,6 @@ def test_dam_builder_scores() -> None:
 
 
 def test_dam_builder_phases() -> None:
-    """Collect picks up bricks, seals at the breach, then harvests."""
     agent = DamBuilder()
     assert ReexportedDamBuilder is DamBuilder
     key = jax.random.PRNGKey(0)
@@ -229,7 +213,6 @@ def test_dam_builder_phases() -> None:
 
 
 def test_breach_width_and_brick_count(chem: Chemistry) -> None:
-    """Width 1 gives a one-cell breach; six bricks place six brick cells."""
     brick = chem.names.index("brick")
     for width, expected in ((1, 1), (2, 2)):
         cells, _spawn, meta = build_building_cells(GRID, chem, seed=9300, side=0, breach_width=width, n_bricks=6)
@@ -247,7 +230,6 @@ def test_breach_width_and_brick_count(chem: Chemistry) -> None:
 
 @pytest.mark.slow
 def test_single_breach_plug_keeps_water_out_of_pit(chem: Chemistry) -> None:
-    """One plugged width-1 breach cell stops all drainage over 500 ticks."""
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=4)
     brain = _NoopBrain()
     water = chem.names.index("water")

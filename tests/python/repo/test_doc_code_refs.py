@@ -230,7 +230,6 @@ def _prose_targets(page: str) -> list[str]:
 
 @pytest.mark.parametrize("page", PAGES)
 def test_backticked_python_paths_are_tracked(page: str) -> None:
-    """Every backticked `path.py` names a tracked file."""
     failures = []
     for number, span in _spans(page):
         if PATH_RE.fullmatch(span) and not _files_for(span):
@@ -240,7 +239,6 @@ def test_backticked_python_paths_are_tracked(page: str) -> None:
 
 @pytest.mark.parametrize("page", PAGES)
 def test_named_definitions_exist(page: str) -> None:
-    """Every `file.py:name`, `name in file.py`, `Class.field`, and dotted module reference resolves."""
     failures = []
     for number, line, fenced in _lines(page):
         if fenced:
@@ -259,7 +257,6 @@ def test_named_definitions_exist(page: str) -> None:
 
 @pytest.mark.parametrize("page", PAGES)
 def test_command_flags_exist(page: str) -> None:
-    """Every `--flag` in a command, a table row for a script, or backticked prose is a real option."""
     failures = []
     for number, target, flags in _page_commands(page):
         failures += _missing_flags(f"{page}:{number}", target, flags)
@@ -303,7 +300,6 @@ def _presets_section(page: str) -> list[tuple[int, str]]:
 
 @pytest.mark.parametrize("page", PRESET_PAGES)
 def test_preset_names_match_registry(page: str) -> None:
-    """The presets section lists exactly the registry names, and every `--preset NAME` is one of them."""
     registry = _registry_presets()
     listed = _presets_section(page)
     failures = [f"{page}:{n}: `{name}` is not in PRESET_NAMES" for n, name in listed if name not in registry]

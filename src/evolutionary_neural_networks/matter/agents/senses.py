@@ -26,8 +26,8 @@ SCALAR_INPUTS = 16
 def scalar_inputs_for(cfg: BodyConfig) -> int:
     """Return the scalar width for one body config.
 
-    Legacy configs read 16 scalars. Vocal configs append one heard
-    value per channel plus two facing-frame direction values.
+    16 without vocal channels. Vocal configs append one heard value per channel plus two facing-frame direction
+    values.
     """
     channels = int(cfg.signal_channels)
     if channels <= 0:
@@ -228,12 +228,8 @@ def _ear_scalars(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
 def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Return `(spatial, scalar, aim)` with shapes `(A,54,10)`, `(A,S)`, `(A,10)`.
 
-    `S` is 16 in legacy mode and `16 + K + 2` with vocal channels.
-
-    Native fields are padded once (compact dtypes; coarse fields at half
-    resolution). Each body slices its patch and builds only patch channels.
-    Visual channels obey limited vision (forward field of view plus
-    line-of-sight occlusion); odor, sound, and touch stay unmasked.
+    `S` is 16 without vocal channels and `16 + K + 2` with them. Visual channels obey limited vision (forward field of
+    view plus line-of-sight occlusion); odor, sound, and touch stay unmasked.
     """
     shape = cells.material.shape
     pads = (

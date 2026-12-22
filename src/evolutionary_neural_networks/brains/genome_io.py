@@ -174,7 +174,6 @@ def _embed_node_mat(name, old_arr, out, old_h: int, new_h: int, old_out: int):
 
 
 def _embed_pc(name, old_arr, out, old_h: int, new_h: int, old_out: int, old_n_in: int):
-    """Embed one predictive-coding leaf (`pc_P` or `pc_Q`) into `out`."""
     old_m = old_h + old_out
     if name == "pc_P":
         if old_arr.shape != (old_n_in, old_m):
@@ -201,7 +200,6 @@ def _embed_syn_index(name: str, old_arr, out, old_n_in: int, new_n_in: int, old_
 
 
 def _rebuild_genome(old_node, new_node, embed):
-    """Rebuild `new_node` leaves from `old_node`, embedding each leaf present in both."""
     built: dict = {}
     for leaf_name, new_val in new_node.items():
         if isinstance(new_val, dict):

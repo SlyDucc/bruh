@@ -51,7 +51,6 @@ def _fallen(height: int):
 
 
 def _carried(result: dict, temp: list) -> list:
-    """Claim that every payload comes from one source row, and that the grid fields stay in place."""
     source, rows = result["charge"], range(len(temp))
     claims = [value == source[i] for name in IDS for i, value in enumerate(result[name])]
     claims += [z3.ZeroExt(24, value) == source[i] for i, value in enumerate(result["material"])]
@@ -69,8 +68,6 @@ def test_falling_solids_match_the_reference_and_conserve_cells(height):
 
 
 def _flood(height: int) -> list:
-    """Compare the cells within distance `k` after the reference scan and after the packed flood."""
-
     def scan(distance, solid, k):
         return support._vertical_up(distance, solid) <= k
 

@@ -87,7 +87,6 @@ def test_ecosystem_default_grid_edible_at_least_15(chem) -> None:
 
 
 def test_ecosystem_terrain_slopes_and_level_pond(chem) -> None:
-    """Ground columns have at most 1-cell 8-neighbor slope and the pond surface is flat and rim-flush."""
     ground_ids = {material_id(chem, name) for name in ("soil", "clay", "rock")}
     water_id, oil_id = material_id(chem, "water"), material_id(chem, "oil")
     for seed in range(4):

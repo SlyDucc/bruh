@@ -12,7 +12,6 @@ WEB = Path(evolutionary_neural_networks.__file__).parent / "web"
 
 
 def test_owned_modules_exist_and_carry_headers() -> None:
-    """Owned modules exist and carry header comments."""
     names = (
         "matter/playbar.js",
         "matter/playbar_controller.js",

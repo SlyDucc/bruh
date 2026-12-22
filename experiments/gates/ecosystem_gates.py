@@ -106,7 +106,6 @@ def _chem_leaves(chem):
 
 
 def _chem_from_leaves(template, leaves):
-    """Rebuild a traced chemistry from `template` names and traced `leaves`."""
     return template.replace(**dict(zip(_CHEM_ARRAY_FIELDS, leaves, strict=True)))
 
 
@@ -192,7 +191,6 @@ def _gate2_block(report, args: argparse.Namespace, n_windows: int):
 
 
 def _gate3_block(rec) -> dict:
-    """Build the Gate 3 recovery result block."""
     ratios = _floats(rec.recovery_ratio)
     mean_ratio = float(np.mean(ratios)) if ratios else 0.0
     after_delete = [int(v) for v in np.asarray(rec.edible_after_delete).reshape(-1)]
@@ -208,7 +206,6 @@ def _gate3_block(rec) -> dict:
 
 
 def _gate4_block(report) -> dict:
-    """Build the Gate 4 cycles result block with per-cycle completion and event totals."""
     complete = cycles_complete(report.cycles)
     cycle_results = {}
     gate4_pass = True
@@ -228,7 +225,6 @@ def _gate4_block(report) -> dict:
 
 
 def _config_block(args: argparse.Namespace, n_windows: int, gate1_ticks: int, settle: int) -> dict:
-    """Build the run-configuration block of the gates result."""
     return {
         "seeds": int(args.seeds),
         "ticks": int(args.ticks),

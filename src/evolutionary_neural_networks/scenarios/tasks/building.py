@@ -1,13 +1,9 @@
 """Water-retention dam building task family (ADR 0012 Slice 9b).
 
-A solo physics-only building task: a walled western reservoir of
-water drains through a two-cell breach in the eastern garden wall
-into a deep pit unless the agent plugs it with carried bricks.
-Plugging the breach backs water up over the dry soil garden beds,
-which irrigates the seed planted there. There is no hand-coded
-shelter bonus; `place` pays only through water retention and the
-life pass. The layout rotates by `side` quarter turns so no blind
-route can be memorized. Material names live only here.
+A walled western reservoir drains through a two-cell breach in the eastern garden wall into a deep pit unless the
+agent plugs it with carried bricks; the backed-up water irrigates the seed in the garden beds. There is no hand-coded
+shelter bonus: `place` pays only through water retention and the life pass. The layout rotates by `side` quarter turns
+so no blind route can be memorized. Material names live only here.
 """
 
 from __future__ import annotations
@@ -75,7 +71,6 @@ def _layout(grid: Config, rng: np.random.Generator, n_bricks: int = 4) -> dict:
 
 
 def _paint_canonical(material, chem: Chemistry, n: int, lay: dict, breach_width: int) -> None:
-    """Paint the canonical (side 0) dam layout into `material` in place."""
     zc, east, zb = lay["zc"], lay["east"], lay["zb"]
     res_z0, res_z1 = lay["res_z0"], lay["res_z1"]
     soil = material_id(chem, "soil")
@@ -170,7 +165,6 @@ def _breach_bricks(material, breach_mask, brick_id):
 
 
 def _step_update(carry, offset, genomes, chem, brain, cfg, breach_mask, garden_mask, brick_id, water_id, threshold):
-    """Advance one scan step of the building rollout and update dam flags."""
     cur, food, alive, placed, retained, prev_bricks, prev_inv = carry
     next_state, metrics = step_world(cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks)
     row = next_state.cells.material[:, 3, :]

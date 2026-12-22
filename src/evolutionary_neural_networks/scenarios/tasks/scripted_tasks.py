@@ -1,15 +1,11 @@
 """Task builders and metric evaluators for the Slice 8 scripted gates.
 
-Material names live only in this module, through `material_id` from
-`scenarios.environments.ecosystem`. Builders return `(cells, spawn)` on a flat
-soil floor (soil at `y = 1..2`, standing row `y = 3`); the depth
-builder also returns placement metadata for the chain evaluator.
+Material names live only in this module, through `material_id`. Builders return `(cells, spawn)` on a flat soil floor
+(soil at `y = 1..2`, standing row `y = 3`); the depth builder also returns placement metadata for the chain evaluator.
 
-Rollouts run through `make_trace_fn`, one jitted scan of
-`matter.world.step_world` per agent and grid shape, reused across
-seeds. With `chem2` set, the scan swaps only the energy and
-toxicity tables at `shift_step`, which is the adaptation flip.
-Evaluators are pure numpy over the stacked trace arrays.
+Rollouts run through `make_trace_fn`, one jitted scan per agent and grid shape, reused across seeds. With `chem2` set,
+the scan swaps only the energy and toxicity tables at `shift_step`, which is the adaptation flip. Evaluators are pure
+numpy over the stacked trace arrays.
 """
 
 from __future__ import annotations
@@ -50,7 +46,6 @@ def _floor(grid: Config, chem: Chemistry) -> tuple[Cells, np.ndarray]:
 
 
 def _cells(base: Cells, material: np.ndarray, chem: Chemistry, burn: np.ndarray | None = None) -> Cells:
-    """Wrap a material array as cells with catalog start temperatures."""
     temp = chem.start_temp[jnp.asarray(material, jnp.uint8)].astype(jnp.bfloat16)
     cells = base.replace(material=jnp.asarray(material, jnp.uint8), temp=temp)
     if burn is not None:

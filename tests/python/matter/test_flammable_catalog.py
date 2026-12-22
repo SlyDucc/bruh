@@ -1,20 +1,13 @@
 """Tests for flammable wood, plant, and fruit in the shipped catalog.
 
-The grid is the smallest one, 4 by 4 by 4, because the probed
-keys below draw at 4-cube flat indices. One burning fire cell sits
-next to one target cell in the interior. The fire cell starts with a
-burn count of 255, the largest value the uint8 burn field can hold.
-That setup value lets the fire source outlast the ignition window.
-The fire material burns for only 20 ticks in the catalog. Wood catches
-with a per-tick chance of about 0.164 at the sweep-adopted catalog
-rate, so the mean wait is about 6 ticks.
+The grid is 4 by 4 by 4 because the probed keys below draw at 4-cube flat indices. One fire cell sits next to one
+target cell. The fire cell starts with burn count 255, the uint8 maximum, so the source outlasts the ignition window
+(fire burns only 20 ticks in the catalog; wood catches with a per-tick chance of about 0.164, a mean wait of about 6
+ticks).
 
-The seeds come from an offline probe. Seed 0, the first seed the probe
-tried, ignites the wood cell within 400 ticks under `run_ticks` with
-the fire pass only. At 400 ticks the wood cell has burned out to ash.
-Seed 204 ignites the wood cell in one `fire_pass` call, because its
-draw at the wood cell is below the wood per-tick chance. The same
-400 tick setup with a rock target never ignites.
+Seeds come from an offline probe. Seed 0 ignites the wood cell within 400 ticks under `run_ticks` with the fire pass
+only, and by tick 400 the wood is ash. Seed 204 ignites the wood cell in one `fire_pass` call. The same 400 tick setup
+with a rock target never ignites.
 """
 
 import math
@@ -61,7 +54,6 @@ def _cells(chem: Chemistry, target_name: str) -> Cells:
 
 
 def test_flammable_catalog_values(chem: Chemistry) -> None:
-    """Wood, plant, fruit, and seed compile to positive flammability and ash as the burn product."""
     ash = _id(chem, "ash")
     expected = {"wood": (3.582, 200), "plant": (7.164, 40), "fruit": (1.5, 20), "seed": (1.5, 10)}
     for name, (rate_per_s, burn_ticks) in expected.items():
@@ -74,18 +66,13 @@ def test_flammable_catalog_values(chem: Chemistry) -> None:
 
 @pytest.fixture(scope="module")
 def fire_step(chem: Chemistry):
-    """Return `fire_pass` jitted once for the 4-cube scenes, warmed in setup.
-
-    The eager single step paid 55 first-touch compiles; one jit
-    compile replaces them.
-    """
+    """Return `fire_pass` jitted once for the 4-cube scenes, warmed in setup."""
     step = jax.jit(lambda c, k: fire_pass(c, chem, k, 0))
     step(_cells(chem, "wood"), jax.random.PRNGKey(0))
     return step
 
 
 def test_wood_ignites_in_one_step_with_probed_key(chem: Chemistry, fire_step) -> None:
-    """Wood next to fire ignites in one step at the probed key and keeps its full burn count."""
     cells = _cells(chem, "wood")
     out = fire_step(cells, jax.random.PRNGKey(KEY_IGNITES_WOOD_IN_ONE_STEP))
     assert np.array(out.material)[TARGET] == _id(chem, "wood")

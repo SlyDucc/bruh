@@ -26,19 +26,16 @@ def _paint(cells: Cells, chem: Chemistry, boxes: list[tuple[tuple[slice, slice, 
 
 
 def build_empty(grid: Config, chem: Chemistry, seed: int) -> Cells:
-    """Build the empty preset: soil floor over air."""
     return build_empty_cells(grid, chem, seed)
 
 
 def build_pool(grid: Config, chem: Chemistry, seed: int) -> Cells:
-    """Build a still water pool, two cells deep, on the soil floor."""
     cells = build_empty_cells(grid, chem, seed)
     inner = slice(2, grid.size_x - 2), slice(3, 5), slice(2, grid.size_z - 2)
     return _paint(cells, chem, [(inner, "water")])
 
 
 def build_fire(grid: Config, chem: Chemistry, seed: int) -> Cells:
-    """Build the burning wood pile from the fire-cycle preset."""
     return build_fire_cycle_cells(grid, chem, seed)
 
 

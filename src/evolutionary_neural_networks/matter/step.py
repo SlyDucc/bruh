@@ -258,8 +258,6 @@ def _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_
 
 
 def _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates=False):
-    """Run traced ticks with a traced count as a `jax.lax.fori_loop`."""
-
     def body(index: jax.Array, carry: Cells) -> Cells:
         sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + index
         return run_tick(carry, chem, key, start_arr + index, passes, rates, rate_tick=sched, select_rates=select_rates)

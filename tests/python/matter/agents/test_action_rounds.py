@@ -20,7 +20,6 @@ def test_conflict_distance_includes_seven_floor_cells():
 
 
 def test_opposing_pushes_preserve_sand(chem):
-    """Bodies six cells apart can move and push two blocks into the same destination."""
     cells = _cells(chem, {(4, 1, 2): "sand", (6, 1, 2): "sand"}, size=16)
     bodies = _bodies([(2, 1, 2), (8, 1, 2)], facing=[0, 2])
     logits = _logits([{"move_forward": 1.0}] * 2, [PUSH, PUSH])

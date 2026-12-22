@@ -45,7 +45,6 @@ def _reference_run_ticks(cells, chem, key, start_tick, n_ticks, passes, rates, t
 
 
 def test_run_ticks_static_three_pass_two_ticks_bit_exact(chem) -> None:
-    """Bit-exact static 3-pass `run_ticks` n=2 vs scan reference (6.7 s cold, 1.2 s warm)."""
     cells, key = _demo_cells(chem), jax.random.PRNGKey(11)
     sub_passes, sub_rates = DEFAULT_PASSES[:3], DEFAULT_PASS_RATES[:3]
     new_fn = jax.jit(lambda c, k: run_ticks(c, chem, k, 0, 2, passes=sub_passes, rates=sub_rates, rate_tick=0))

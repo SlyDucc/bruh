@@ -44,7 +44,6 @@ def _rigl_params(genome: dict) -> dict:
 
 
 def _update_hormones(brain, genome: dict, carry: dict, started: jnp.ndarray, m, state_prev, eta, noise) -> dict:
-    """Slow hormone state and the effective modulator/gain/bias/plasticity signals for this step."""
     if brain.n_hormones == 0:
         return {"hormones": None, "eta_eff": eta, "noise_eff": noise, "h_gain": 1.0, "h_bias": 0.0, "m_col": m}
     # ADR 0006: unlabeled slow hormone channels released by active neurons + M(t) modulate gain/bias/plasticity.
@@ -192,7 +191,6 @@ def _recurrent_step(brain, x, state_prev, w, horm: dict, node_mask, retain, syn:
 
 
 def _update_traces(brain, genome: dict, started, state, state_prev, rec: dict, syn: dict, trace):
-    """Eligibility trace update on active connections, with the optional STDP term."""
     if brain.slots:
         rule = genome["abcde"][:, syn["dst"]]
         if brain.config.input_rules:
@@ -233,7 +231,6 @@ def _next_carry(
     energy,
     rng,
 ) -> dict:
-    """Next life carry from the final synapse state, with this step's size cost."""
     step_cost = brain._size_cost(
         syn["conn_mask"], node_mask_f, genome, jnp.abs(syn["lvl"]).sum() if brain.levels else None
     )
@@ -276,7 +273,6 @@ def _next_carry(
 
 
 def _carry_extras(brain, new_carry: dict, syn: dict, horm: dict, retina: dict, pc: dict) -> dict:
-    """Optional carry fields: dense RigL scores, hormones, retina state, and predictive-coding state."""
     if brain.dense_rigl:
         new_carry["grow_score"] = syn["grow_score"]
         new_carry["prune_age"] = syn["prune_age"]

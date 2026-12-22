@@ -1,14 +1,9 @@
 """Catalog sweep parameters for the matter Gates 2 to 4 sweep (ADR 0012).
 
-`SweepParams` holds the six swept values used by the sweep.
-`apply_sweep_params` folds them into a compiled `Chemistry` with one
-`replace` call, so the base chemistry stays unmodified and the
-sweep script can pass each candidate as a traced pytree argument to
-one compiled health and recovery function. Rate fields go through
-`rate_to_chance` with the base chemistry tick length, as the catalog
-compiler does. Flammability and burn heat are scale factors clipped
-to sane ranges. Material ids come from `material_id` in the
-ecosystem module, the one name lookup helper for scenarios.
+`apply_sweep_params` folds the six swept values into a compiled `Chemistry` with one `replace` call, so the base
+chemistry stays unmodified and each candidate can be a traced pytree argument to one compiled function. Rate fields go
+through `rate_to_chance` with the base chemistry tick length, as the catalog compiler does. Flammability and burn heat
+are scale factors clipped to sane ranges.
 """
 
 from __future__ import annotations

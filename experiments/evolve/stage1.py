@@ -157,7 +157,6 @@ def _add_vision_args(p: argparse.ArgumentParser) -> None:
 
 
 def _add_curriculum_args(p: argparse.ArgumentParser) -> None:
-    """Add opt-in Stage 1 curriculum flags (`--init-conns` and `--eat-cost`)."""
     p.add_argument(
         "--init-conns",
         type=int,
@@ -173,7 +172,6 @@ def _add_curriculum_args(p: argparse.ArgumentParser) -> None:
 
 
 def _validate_curriculum_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Validate `--init-conns` and `--eat-cost` flags."""
     if args.init_conns < 1:
         p.error("--init-conns must be 1 or more")
     if args.eat_cost is not None and (not math.isfinite(args.eat_cost) or args.eat_cost < 0.0):
@@ -181,7 +179,6 @@ def _validate_curriculum_args(p: argparse.ArgumentParser, args: argparse.Namespa
 
 
 def _validate_vision_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Validate `--vision-*`, `--*retina*`, and `--salience-*` flags."""
     if args.vision_range < 1:
         p.error("--vision-range must be 1 or more")
     if args.retina_channels < 1 or args.retina_init_channels < 1:
@@ -256,7 +253,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _setup(args: RunOptions):
-    """Build the Stage 1 brain, evaluator, baselines, and starting population."""
     return foraging_eval.setup(args, compile_catalog())
 
 
@@ -279,7 +275,6 @@ _OPTIONAL_ROW_FIELDS = (
 
 
 def _format_row(row: dict) -> str:
-    """Render one Stage 1 history row as its per-generation print line."""
     return (
         f"gen {row['gen']} elapsed={row['elapsed_s']:.1f}s food_mean={row['food_mean']:.3f} "
         f"food_best={row['food_best']:.3f} fitness_mean={row['fitness_mean']:.3f} "

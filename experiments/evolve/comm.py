@@ -55,12 +55,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _setup(args: RunOptions):
-    """Build Stage C1 brain/evaluator/schedules and the starting population."""
     return comm_eval.setup(args, compile_catalog())
 
 
 def _format_row(row: dict) -> str:
-    """Render one Stage C1 history row as its per-generation print line."""
     val_bit = f" val={row['val_food_active']:.2f}/{row['val_food_knockout']:.2f}" if "val_food_active" in row else ""
     return (
         f"gen {row['gen']} t={row['elapsed_s']:.1f}s food={row['food_mean']:.2f} best={row['food_best']:.2f} "

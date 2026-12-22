@@ -34,12 +34,10 @@ def chem() -> Chemistry:
 
 
 def _count(cells, chem: Chemistry, name: str) -> int:
-    """Count cells of one named material in a built grid."""
     return int((np.asarray(cells.material) == material_id(chem, name)).sum())
 
 
 def test_reachable_task_layout(chem: Chemistry) -> None:
-    """The sandbox holds every one-step target kind around an air spawn."""
     cells, spawn = build_reachable_task(Config(12, 10, 12), chem, 0)
     assert cells.material.shape == (12, 10, 12)
     assert spawn.shape == (1, 3)
@@ -53,7 +51,6 @@ def test_reachable_task_layout(chem: Chemistry) -> None:
 
 
 def test_depth_task_berm_terrace_setup(chem: Chemistry) -> None:
-    """The berm is clay under a rock cap, water two deep west, one dry seed east."""
     cells, spawn, meta = build_depth_task(Config(16, 12, 16), chem, 0)
     material = np.asarray(cells.material)
     assert cells.material.shape == (16, 12, 16)
@@ -106,7 +103,6 @@ def test_depth_task_rejects_tiny_grid(chem: Chemistry) -> None:
 
 
 def test_adaptation_task_and_phase_shift_setup(chem: Chemistry) -> None:
-    """Both cues scatter on the floor and the phases swap only their values."""
     cells, spawn = build_adaptation_task(Config(16, 10, 16), chem, 0)
     material = np.asarray(cells.material)
     assert int(material[tuple(spawn[0])]) == material_id(chem, "air")

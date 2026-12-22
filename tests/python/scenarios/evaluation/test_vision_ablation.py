@@ -37,7 +37,6 @@ def chem():
 
 
 def _world_with_front_fruit(chem):
-    """Build a small flat world with one agent facing a `fruit` cell directly in front."""
     grid = Config(10, 8, 10)
     base = initial_cells(grid, chem)
     mat = np.array(base.material)
@@ -54,7 +53,6 @@ def _world_with_front_fruit(chem):
 
 
 def test_ablate_observation_modes_transform_only_observations(chem) -> None:
-    """Each ablation mode alters sensing as specified (including clearing odor) without mutating world cells."""
     state, cfg, _ = _world_with_front_fruit(chem)
     # Seed non-zero odor to verify food_as_sand and food_as_air do not leak food odor through channel 7.
     state = state.replace(cells=state.cells.replace(odor=jnp.ones_like(state.cells.odor)))
@@ -93,7 +91,6 @@ def test_ablate_observation_modes_transform_only_observations(chem) -> None:
 
 
 def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> None:
-    """`normal` matches `step_world` food exactly; `food_as_air` and `blind` strictly reduce `ReactiveForager`."""
     cfg = WorldConfig(grid=Config(12, 10, 12), body=BodyConfig(), max_agents=2, physics_ticks=1, fluid_flow=False)
     worlds = EnvironmentMix.from_options("ecosystem")
     brain = ReactiveForager()
@@ -134,7 +131,6 @@ def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> Non
 
 @pytest.fixture(scope="module")
 def cli():
-    """Load the ablation script as a module."""
     path = ROOT / "experiments" / "analysis" / "vision_ablation.py"
     spec = importlib.util.spec_from_file_location("vision_ablation_cli", path)
     assert spec is not None and spec.loader is not None
@@ -144,7 +140,6 @@ def cli():
 
 
 def _record_runs(cli, monkeypatch) -> dict:
-    """Replace the rollouts with a stub that records the brain and world settings."""
     seen: dict = {}
 
     def fake_run(brain, _genome, _chem, world_cfg, worlds, **kwargs):
@@ -156,7 +151,6 @@ def _record_runs(cli, monkeypatch) -> dict:
 
 
 def test_cli_uses_the_settings_saved_with_the_genome(cli, tmp_path, monkeypatch) -> None:
-    """The saved run settings reach the ablation worlds, and an explicit flag wins over a saved setting."""
     config = matter_brain_config()
     genome = jax.tree.map(lambda x: np.asarray(x[0]), random_population(GrowingBrain(config), 1, 0))
     arguments = {
@@ -202,7 +196,6 @@ def test_cli_uses_the_foraging_world_of_the_lifetime_curriculum(cli, tmp_path, m
 
 
 def test_cli_names_defaults_and_gives_communication_genomes_two_agents(cli, tmp_path, monkeypatch, capsys) -> None:
-    """A communication run saves no agent count, and settings missing from the file are named."""
     config = dataclasses.replace(matter_brain_config(), scalar_inputs=20, n_outputs=14)
     seen = _saved_world(cli, tmp_path, monkeypatch, config, {"grid": [20, 10, 20], "agents_per_world": None})
     assert seen["world"].max_agents == 2
@@ -211,7 +204,6 @@ def test_cli_names_defaults_and_gives_communication_genomes_two_agents(cli, tmp_
 
 
 def test_cli_loads_saved_fixture_genome_and_prints_table(cli, capsys, monkeypatch) -> None:
-    """The CLI script loads a tracked `.npz` fixture genome without crashing."""
     fixture = ROOT / "tests" / "fixtures" / "runs" / "stage1-face-51acaae" / "best_genome.npz"
     code = cli.main(
         [

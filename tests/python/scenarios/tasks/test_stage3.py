@@ -43,7 +43,6 @@ class _NoopBrain:
 
 
 def _soil_water_adjacency(material: np.ndarray, chem: Chemistry) -> int:
-    """Count face-adjacent soil-water pairs without wraparound."""
     soil = material == chem.names.index("soil")
     water = material == chem.names.index("water")
     total = 0
@@ -58,7 +57,6 @@ def _soil_water_adjacency(material: np.ndarray, chem: Chemistry) -> int:
 
 
 def test_build_stage3_cells_all_sides_sealed_and_deterministic(chem: Chemistry) -> None:
-    """Every orientation seals soil from water, caps the berm, and rebuilds identically."""
     counts = []
     for side in range(4):
         cells, spawn, meta = build_stage3_cells(GRID, chem, seed=11, side=side)
@@ -95,14 +93,10 @@ def test_build_stage3_cells_all_sides_sealed_and_deterministic(chem: Chemistry) 
 def _tiny_flag_states(chem: Chemistry, brain: _NoopBrain):
     """Return dug/intact tiny worlds plus batched berm and terrace masks.
 
-    The grid is 4 by 6 by 4, so the berm cell (2, 3, 2) and the
-    terrace cell (1, 3, 1) are interior cells (the top shell is
-    y = 5), not shell cells. The whole y = 2 layer and every other
-    y = 3 cell are rock, so the intact berm clay (powder) has no
-    air diagonally below to slide into and the terrace water has
-    no rock-free neighbour to spread into; both stay put for the
-    rollout steps, which latch the flags. The body spawns at
-    y = 4 on the rock at y = 3 below it.
+    The grid is 4 by 6 by 4, so the berm cell (2, 3, 2) and the terrace cell (1, 3, 1) are interior (the top shell is
+    y = 5). The whole y = 2 layer and every other y = 3 cell are rock, so the intact berm clay has no air diagonally
+    below to slide into and the terrace water cannot spread; both stay put while the rollout latches the flags. The
+    body spawns at y = 4.
     """
     cfg = WorldConfig(grid=TINY_GRID, max_agents=1, physics_ticks=1)
     berm_mask = np.zeros((4, 4), dtype=bool)
@@ -257,9 +251,7 @@ def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
 def test_rollout_noop_agent_all_flags_false_slow(chem: Chemistry) -> None:
     """Slow tier: six steps on the full 12 by 8 by 12 layout stay false.
 
-    Fast sibling: `test_rollout_noop_agent_all_flags_false` above
-    (two steps at the builder-minimum height, same layout and
-    false asserts; the six-step version took 10.0 s, execution-bound).
+    Fast sibling: `test_rollout_noop_agent_all_flags_false` above (two steps at the builder-minimum height).
     """
     cfg = WorldConfig(grid=GRID, max_agents=1, physics_ticks=1)
     brain = _NoopBrain()
@@ -301,12 +293,7 @@ def test_passive_growth_is_not_agent_verified_slow(chem: Chemistry) -> None:
 
 
 def test_stage_common_helpers() -> None:
-    """Grouping and capacity metrics behave as documented.
-
-    The warm-start slot-0 exactness check that used to live here was
-    a duplicate of `test_stage2.py::test_init_population_from_genome_keeps_slot_zero_exact`
-    and is dropped; tiny jitted brain below.
-    """
+    """Grouping and capacity metrics behave as documented."""
     brain_cfg = matter_brain_config(GROW_HIDDEN_MAX=4, GROW_INIT_CONNS=4, GROW_HORMONES=0)
     brain = GrowingBrain(brain_cfg)
     # random_population jits internally: one compile instead of the

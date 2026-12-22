@@ -23,7 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load_helper(name: str):
-    """Load one helper module from the scripts folder beside this file."""
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -85,7 +84,6 @@ def _outputs() -> list[tuple[Path, str, str]]:
 
 
 def _report_stale(path: Path, committed: str, rendered: str) -> None:
-    """Print the first lines of the diff from the committed document to the fresh render."""
     diff = list(difflib.unified_diff(committed.splitlines(), rendered.splitlines(), lineterm="", n=0))
     print(f"{path.relative_to(ROOT)}: generated blocks are stale ({len(diff)} diff lines)")
     for line in diff[:20]:

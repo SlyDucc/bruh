@@ -133,7 +133,6 @@ assert.equal(body.children.length, 0);
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed.")
 @pytest.mark.parametrize("script", [CAMERA, VISIBILITY, DOCK, AGENTS], ids=["camera", "visibility", "dock", "agents"])
 def test_view_controls(tmp_path: Path, script: str) -> None:
-    """The camera frames the world, cuts and dock width stay set, and the agents table keeps its rows."""
     shutil.copytree(WEB, tmp_path / "web")
     (tmp_path / "web/package.json").write_text('{"type": "module"}', encoding="utf-8")
     (tmp_path / "web/check.js").write_text(script, encoding="utf-8")

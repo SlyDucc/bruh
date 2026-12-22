@@ -19,7 +19,6 @@ def _cells(chem: Chemistry, placements: dict, size: tuple[int, int, int] = (12, 
 
 
 def _support(cells: Cells, run) -> Cells:
-    """Run one support pass through the given jitted runner at key 0, phase 0."""
     return run(cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
 
 

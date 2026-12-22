@@ -177,12 +177,9 @@ _BATCH_BUILDERS: dict[tuple[object, WorldConfig, int, int], object] = {}
 def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, groups: int):
     """Build `(seeds * groups)` world states under one jit compile.
 
-    `cells_batch` is a stacked `Cells` pytree with a leading seeds axis,
-    `spawn_batch` has shape `(seeds, agents, 3)`, and `keys` has shape
-    `(seeds, 2)`. Spawn positions stay traced arrays, so no static-arg
-    recompilation happens per seed. The per-seed key splits and carry
-    replacement match the legacy per-seed stage builders exactly, so
-    batched states are bit-identical to sequential per-seed builds.
+    `cells_batch` is a stacked `Cells` pytree with a leading seeds axis, `spawn_batch` has shape `(seeds, agents, 3)`,
+    and `keys` has shape `(seeds, 2)`. Spawn positions stay traced arrays, so no recompilation happens per seed.
+    Batched states are bit-identical to sequential per-seed builds.
     """
     groups = int(groups)
     brain_key = (type(brain), brain.config, brain.slots) if type(brain) is GrowingBrain else id(brain)

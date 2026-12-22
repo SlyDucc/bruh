@@ -75,7 +75,6 @@ class _CounterListener:
 
 
 def _logits(specs, width):
-    """Build a `(A, width)` logit array from per-agent index maps."""
     arr = np.zeros((len(specs), width), dtype=np.float32)
     for i, spec in enumerate(specs):
         for index, value in spec.items():
@@ -156,13 +155,9 @@ _INIT_JIT: dict = {}
 def _init_world_jit(chem: Chemistry, wcfg: WorldConfig, brain):
     """Return a cached jitted `init_world` for one (catalog, config, brain type).
 
-    Eager `init_world` compiles one
-    kernel per op on the concrete grid (the counter rollout setup and
-    the comm pair worlds each paid several). With `cells` and
-    `spawn_pos` given, `init_world` is pure under jit (see
-    `matter.world.reset_bodies`), so one cached compile serves every
-    world of the same shape in a test. Brains used here are stateless
-    stubs, so the cache keys on the brain type, not the instance.
+    With `cells` and `spawn_pos` given, `init_world` is pure under jit (see `matter.world.reset_bodies`), so one
+    compile serves every world of the same shape. Brains used here are stateless stubs, so the cache keys on the brain
+    type, not the instance.
     """
     key = (id(chem), wcfg, type(brain))
     if key not in _INIT_JIT:
@@ -176,9 +171,7 @@ _ROLLOUT_JIT: dict = {}
 def _comm_rollout_jit(chem_c, brain_listener, wcfg, steps_per_trial: int, trials: int, rng_keys):
     """Return the cached jitted comm rollout for one pinned configuration.
 
-    One `make_comm_rollout` graph per (catalog, listener brain, world
-    config, steps, trials, rng keys): reruns in a test reuse the same
-    compiled rollout instead of recompiling.
+    One graph per (catalog, listener brain, world config, steps, trials, rng keys), so reruns in a test reuse it.
     """
     key = (id(chem_c), id(brain_listener), id(wcfg), steps_per_trial, trials, np.asarray(rng_keys).tobytes())
     if key not in _ROLLOUT_JIT:

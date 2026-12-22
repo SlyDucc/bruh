@@ -58,7 +58,6 @@ def _zero_metrics(count: int) -> dict:
 
 
 def _brain_actions(state, genomes, chem, brain, config, sense):
-    """Mask dead agents and freeze their carries."""
     alive = state.bodies.alive
     spatial, scalar, aim_feat = sense(state.cells, state.bodies, chem, config.body)
     obs = BrainObs(

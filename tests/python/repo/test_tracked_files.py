@@ -37,7 +37,6 @@ def test_rules_flag_each_violation(tmp_path: Path) -> None:
 
 
 def test_cli_exit_status(tmp_path: Path, monkeypatch) -> None:
-    """The command exits 1 for a violation and 0 for a clean path."""
     monkeypatch.setattr(CHECK, "ROOT", tmp_path)
     (tmp_path / "README.md").write_text("ok\n")
     (tmp_path / "blob.dat").write_bytes(b"a\0b")

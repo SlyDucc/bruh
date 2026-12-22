@@ -35,7 +35,6 @@ pytestmark = pytest.mark.xdist_group("passes")
 
 
 def _race_cells8(chem: Chemistry, target_name: str, target_y: int = 2):
-    """_race_cells placements on the canonical 8 cube."""
     placements = {(2, 1, 3): "rock", (3, 1, 3): "rock", (4, 1, 3): "rock"}
     placements[(3, target_y, 3)] = target_name
     if target_y == 3:
@@ -44,13 +43,7 @@ def _race_cells8(chem: Chemistry, target_name: str, target_y: int = 2):
 
 
 def test_race_same_move_target(chem: Chemistry, canonical_pass_jits) -> None:
-    """Two bodies moving into one cell: exactly one enters, fairly.
-
-    The seed-invariant cells, bodies,
-    and logits build once outside the loop; only the key varies.
-    Jitted calls never mutate their inputs, so all 10 seeds and
-    asserts stay identical.
-    """
+    """Two bodies moving into one cell: exactly one enters, fairly, over 10 seeds."""
     winners = set()
     cells = _race_cells8(chem, "air")
     bodies = _race_bodies()
@@ -96,12 +89,9 @@ def test_race_same_fruit_pickup_and_eat(chem: Chemistry, canonical_pass_jits) ->
 def test_actions_compile_time(chem: Chemistry) -> None:
     """Lowering stays under 3 seconds and compile ignores body count.
 
-    Timing splits trace plus HLO lowering from backend compile, as
-    in the move compile test. Lowering the 2 body graph on an 8 cube
-    must stay under 3 seconds. The ratio pair uses a 4 cube, which
-    no other test compiles, so both compiles are fresh: the 16 body
-    compile must stay within 1.5 times the 2 body compile, because
-    the loop body compiles once.
+    Lowering the 2 body graph on an 8 cube must stay under 3 seconds. The ratio pair uses a 4 cube, which no other
+    test compiles, so both compiles are fresh: the 16 body compile must stay within 1.5 times the 2 body compile,
+    because the loop body compiles once.
 
     Fast sibling: `test_race_same_move_target` (default canonical actions).
     """
@@ -129,13 +119,7 @@ def test_actions_compile_time(chem: Chemistry) -> None:
 
 
 def test_inventory_lifo_pickup_place_eat(chem: Chemistry) -> None:
-    """Three slots: pickup fills lowest empty; place and eat take the top filled.
-
-    The grid shrinks 8 cubed to 6 cubed (every placement still
-    fits, facing unchanged), which cuts the eager `_cells` setup
-    and the `_run_cfg` graph size (1.4 s / 9 compiles).
-    The one compile left is the cached inv-3 jit, built once.
-    """
+    """Three slots: pickup fills lowest empty; place and eat take the top filled."""
     cfg = BodyConfig(inventory_size=3)
     cells = _cells(chem, {(2, 1, 3): "rock", (3, 2, 3): "fruit", (2, 2, 4): "seed"}, size=6)
     bodies = _bodies_c3([(2, 2, 3)])
@@ -223,7 +207,6 @@ def _perf3_scene(chem):
 
 
 def _assert_perf3_step(cells, bodies, expected, t, golden) -> None:
-    """Assert one perf3 step matches the golden snapshot field by field."""
     got_map = {f"cells_{f}": getattr(cells, f) for f in ("material", "temp", "charge", "burn", "age", "sound")}
     got_map.update(
         {
@@ -258,16 +241,9 @@ def _assert_perf3_step(cells, bodies, expected, t, golden) -> None:
 def test_apply_actions_matches_perf3_golden_and_conflict_order(chem: Chemistry) -> None:
     """Collapsed scatters match the git-pinned snapshot, conflict winner included.
 
-    The 16 by 10 by 16 scene and golden stay pinned (non-canonical
-    grid and inventory, so a local jit compiles once instead of
-    the canonical apply-actions jit).
-
-    The pinned scene and golden shapes cannot shrink (3.2 s /
-    38 compiles), so this goes slow with its full 3-step
-    bit-exact asserts intact. Fast siblings:
-    `test_race_same_move_target` and
-    `test_race_same_fruit_pickup_and_eat` (default) cover conflict
-    order and fairness on the canonical cube.
+    Slow: the pinned 16 by 10 by 16 scene and golden cannot shrink, and the non-canonical grid and inventory need
+    their own jit. Fast siblings: `test_race_same_move_target` and `test_race_same_fruit_pickup_and_eat` cover
+    conflict order and fairness on the canonical cube.
     """
     # The reference predates ADR 0022 and uses a single 0.5-energy dig on soil.
     soil = _mid(chem, "soil")

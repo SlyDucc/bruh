@@ -28,7 +28,6 @@ pytestmark = pytest.mark.xdist_group("passes")
 
 
 def test_apply_edit_paint_resets_fields_and_keep_temp(chem: Chemistry) -> None:
-    """Paint r=0 resets temp to the material start temp and zeroes counters; keep_temp keeps temp."""
     assert MAX_BRUSH_RADIUS == 8
     assert TEMP_MIN == -200.0 and TEMP_MAX == 2000.0
     rock = _id(chem, "rock")
@@ -52,7 +51,6 @@ def test_apply_edit_paint_resets_fields_and_keep_temp(chem: Chemistry) -> None:
 
 
 def test_apply_edit_paint_cube_and_sphere_brush_footprints(chem: Chemistry) -> None:
-    """Cube and sphere brush footprints for r=0..3 match the exact cell sets."""
     clay = _id(chem, "clay")
     center = (3, 3, 3)
     # Cube and sphere footprints for r=0..3 match the exact cell sets.
@@ -117,7 +115,6 @@ def test_apply_edit_erase_sphere_brush_returns_to_empty(chem: Chemistry) -> None
 
 
 def test_apply_edit_box_volume_and_empty_material(chem: Chemistry) -> None:
-    """Box fills the inclusive volume in any corner order; material None or omitted erases."""
     rock, empty_id = _id(chem, "rock"), _empty_id(chem)
     # Box fills the inclusive volume, corner order does not matter.
     for corners in (((2, 2, 2), (4, 5, 3)), ((4, 5, 3), (2, 2, 2))):
@@ -143,7 +140,6 @@ def test_apply_edit_box_volume_and_empty_material(chem: Chemistry) -> None:
 
 
 def test_apply_edit_heat_set_delta_clamp_and_brush(chem: Chemistry) -> None:
-    """Heat sets or adds temp clamped to [TEMP_MIN, TEMP_MAX] and touches nothing else."""
     center = (3, 3, 3)
     tagged = dict(temps={center: 123.0}, charges={center: 55}, burns={center: 9}, ages={center: 7})
     # Heat: set and delta forms, clamping, and no other field changes.
@@ -170,7 +166,6 @@ def test_apply_edit_heat_set_delta_clamp_and_brush(chem: Chemistry) -> None:
 
 
 def test_apply_edit_charge_set_clamp_and_brush(chem: Chemistry) -> None:
-    """Charge sets charge clamped to [-127, 127] and touches nothing else."""
     center = (3, 3, 3)
     tagged = dict(temps={center: 123.0}, charges={center: 55}, burns={center: 9}, ages={center: 7})
     # Charge: set form, clamping to int8 range, no other field changes.
@@ -195,7 +190,6 @@ def test_apply_edit_charge_set_clamp_and_brush(chem: Chemistry) -> None:
 
 
 def test_apply_edit_batch_matches_sequential_and_applies_512(chem: Chemistry) -> None:
-    """Batch applies 1..512 sub-edits sequentially, exactly like one by one."""
     rock = _id(chem, "rock")
     center = (3, 3, 3)
     # Batch applies sub-edits sequentially, exactly like one by one.
@@ -314,7 +308,6 @@ def test_apply_edit_rejects_invalid_edits(chem: Chemistry) -> None:
 
 
 def test_edit_workspace_uploads_once_and_preserves_sequential_bfloat16(chem: Chemistry, monkeypatch) -> None:
-    """A batch finishes once, touches only edited fields, and rounds temp after every sub-edit."""
     base = _modified(chem, temps={(3, 3, 3): 20.0})
     subs = [{"op": "heat", "x": 3, "y": 3, "z": 3, "delta_temp": 0.1} for _ in range(37)]
     expected = base
@@ -338,7 +331,6 @@ def test_edit_workspace_uploads_once_and_preserves_sequential_bfloat16(chem: Che
 
 
 def test_single_field_edits_share_untouched_arrays(chem: Chemistry) -> None:
-    """Heat and charge edits do not copy or replace the other four editable arrays."""
     base = _modified(chem)
     for edit, touched in (
         ({"op": "heat", "x": 3, "y": 3, "z": 3, "temp": 80.0}, "temp"),

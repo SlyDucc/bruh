@@ -10,7 +10,6 @@ from _pytest_plugins.jax_cache import CACHE_DIR, env_enabled
 
 
 def test_movement_report():
-    """Exercise zero activity, exact capacity and fallback in one eight-phase cycle."""
     script = Path(__file__).resolve().parents[3] / "experiments/benchmarks/move_speed.py"
     args = "--grid 4 4 4 --worlds 1 --ticks 8 --scene dense --capacity 2 --compare-idle"
     env = {**os.environ, "JAX_PLATFORMS": "cpu"}
