@@ -326,6 +326,9 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bo
     meta = json.loads(bytes(np.asarray(stored["meta_json"], dtype=np.uint8)).decode("utf-8"))
     if not isinstance(meta, dict) or not isinstance(meta.get("material_names"), list):
         raise ValueError("the scene has no material names")
+    kinds, preset = meta.get("agent_kinds", []), meta.get("preset")
+    if not isinstance(kinds, list) or not isinstance(preset, str | None):
+        raise ValueError("invalid scene agent kinds or preset")
     _check_shapes(stored)
     stored_names = [str(n) for n in meta["material_names"]]
     material, inv_mat = _remap_materials(stored, chem, stored_names)
@@ -341,8 +344,8 @@ def load_scene(source: str | Path | BinaryIO, chem: Chemistry, *, fluid_flow: bo
         step=int(np.asarray(stored["step"]).item()),
         pass_enabled=tuple(bool(v) for v in np.asarray(stored["pass_enabled"]).reshape(-1)),
         pass_rates=tuple(int(v) for v in np.asarray(stored["pass_rates"]).reshape(-1)),
-        agent_kinds=tuple(str(k) for k in meta.get("agent_kinds", [])),
+        agent_kinds=tuple(str(k) for k in kinds),
         physics_ticks=int(np.asarray(stored["physics_ticks"]).item()),
         rng_key=rng_key,
-        preset=meta.get("preset"),
+        preset=preset,
     )
