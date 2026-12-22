@@ -5,7 +5,7 @@ Fixed shapes for JAX `vmap`/`jit`: `N_in` inputs (spatial channels through the p
 always-active outputs. All computational nodes read the full node vector through one weight matrix and
 update once per step; `node_mask`/`conn_mask` gate activity, updates, and noise. Each connection uses
 three-factor Hebbian plasticity with eligibility traces, decay, and Oja shrinkage (see `brains/plasticity.py`
-and the stage helpers in `step.py`/`synapses.py`). Hebbian RigL growth/pruning during life
+and the stage helpers in `step.py` and `synapses.py`). Hebbian RigL growth/pruning during life
 sprouts inactive synapses whose causal score `pre * post * M(t)` exceeds `exp(log_theta_grow)` and prunes
 weak synapses held under threshold. The world supplies `reward_delta` and `born`, so
 `M(t) = tanh(reward_delta / M_SCALE)`, or `REPRODUCE_SIGNAL` on a birth step.
@@ -44,7 +44,7 @@ from evolutionary_neural_networks.brains.growing.synapses import (
     _update_synapses,
 )
 from evolutionary_neural_networks.brains.growing.synapses import size_cost as _size_cost
-from evolutionary_neural_networks.brains.growing.synapses import synapse_list as _synapse_list
+from evolutionary_neural_networks.brains.growing.synapses_list import synapse_list as _synapse_list
 from evolutionary_neural_networks.brains.io import BrainAction, BrainConfig
 from evolutionary_neural_networks.brains.plasticity import INIT_WEIGHT_STD, OJA_START, RETAIN_MAX, W_MAX
 
@@ -276,7 +276,7 @@ class GrowingBrain:
         return jnp.sign(genome["w0"]) * mag * conn_mask
 
     def synapse_list(self, genome: dict) -> dict:
-        """The genome's active connections as a list of `slots` entries (see `synapses.synapse_list`)."""
+        """The genome's active connections as a list of `slots` entries (see `synapses_list.synapse_list`)."""
         return _synapse_list(self, genome)
 
     def prepare(self, genome: dict) -> dict:

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from _pytest_plugins.jax_cache import CACHE_DIR, ROOT, setup_jax_environment
 
 setup_jax_environment()
+os.environ["ENN_RUN_INDEX"] = os.devnull  # Test runs must not appear in the viewer of this checkout.
 
 pytest_plugins = [
     "_pytest_plugins.duration_gate",

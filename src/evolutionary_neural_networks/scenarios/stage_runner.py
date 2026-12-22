@@ -145,8 +145,9 @@ class RunOptions:
 
 
 class ResultWriter(Protocol):
-    """Reserve once, persist improvements immediately, and summarize at completion."""
+    """Announce before setup, reserve once, persist improvements immediately, and summarize at completion."""
 
+    def announce(self) -> None: ...
     def reserve(self) -> None: ...
     def append_row(self, row: dict) -> None: ...
     def save_checkpoint(self, genome: dict, config: BrainConfig, metadata: dict) -> None: ...
@@ -386,6 +387,7 @@ def run_stage(spec: StageSpec, args: RunOptions, writer: ResultWriter) -> int:
         known = "this stage supports" if args.selection in SELECTION_MODES else "choices:"
         raise ValueError(f"unsupported selection mode {args.selection!r}; {known} {', '.join(spec.selection_modes)}")
     started = time.perf_counter()
+    writer.announce()
     ctx = spec.setup(args)
     result = run_stage_loop(
         args=args,

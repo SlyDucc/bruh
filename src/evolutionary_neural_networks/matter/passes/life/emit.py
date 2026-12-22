@@ -1,28 +1,19 @@
-"""Life pass: light, age, and emit rules (ADR 0012, sections 2, 3, and 5).
+"""Emit rules: growth, seeds, and spread into empty neighbor cells (ADR 0012, section 3).
 
-The rules are in `docs/explanation/material-world-physics.md` ("Life and growth"). This module also fixes these details:
-
-- Light: the top shell row and the top interior row both store 1.0. The shell transparency never enters the product,
-  so a solid shell does not darken the row below it.
-- Age: capped at 255. A cell that reaches `max_age` with `age_into` set becomes `age_into` with age 0.
-- Emit: a rule with `need_below` also needs that material in the cell directly below (`-y`) in the snapshot. Writes
-  run slot by slot. Within a slot the direction order is up, down, any, then self. `any` draws one face neighbor per
-  cell, applied in the order +x, -x, +y, -y, +z, -z. A changed cell gets age 0 and burn 0. Targets outside the grid
-  are dropped, never wrapped. The block phase does not apply.
-- `_emit_plan` skips slots, direction batches, and need scans that the emit tables rule out. The skipped work cannot
-  write, and every slot keeps its own key, so the result is the same as running every slot.
+A rule with `need_below` also needs that material in the cell directly below (`-y`) in the snapshot. Writes run slot
+by slot. Within a slot the direction order is up, down, any, then self. `any` draws one face neighbor per cell,
+applied in the order +x, -x, +y, -y, +z, -z. A changed cell gets age 0 and burn 0. Targets outside the grid are
+dropped, never wrapped. The block phase does not apply.
 """
-
-from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells, clamp_moisture
-from ..chemistry import Chemistry
-from ..schema.base import ANY, DOWN, E_MAX, SELF, UP
+from ...cells import Cells
+from ...chemistry import Chemistry
+from ...schema.base import ANY, DOWN, E_MAX, SELF, UP
+from .plan import SlotPlan, emit_plan
 
-_AGE_CAP = 255
 _OFFSETS_26 = tuple(
     (dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1) if (dx, dy, dz) != (0, 0, 0)
 )
@@ -41,43 +32,6 @@ _PULL_SPECS = (
     (7, (0, 0, -1)),
 )
 _CODE_DIR = (UP, DOWN) + (ANY,) * len(_FACE_OFFSETS)
-_ALL_DIRS = frozenset((UP, DOWN, ANY, SELF))
-
-
-def _light(material: jax.Array, chem: Chemistry) -> jax.Array:
-    """Return light per cell, with sky entering at the top interior row.
-
-    The top shell row and the top interior row both have light 1.0.
-    Each row below multiplies the light of the row above by the
-    transparency of that row above. The product runs over interior
-    rows only, as a reversed cumulative product with transparency
-    shifted by one row, so the top shell transparency never applies.
-    """
-    transparency = chem.transparency[material].astype(jnp.float32)
-    y_size = int(material.shape[1])
-    ones = jnp.ones((int(material.shape[0]), 1, int(material.shape[2])), dtype=jnp.float32)
-    if y_size <= 2:
-        return jnp.broadcast_to(ones, material.shape).astype(jnp.bfloat16)
-    interior = transparency[:, 1:-1, :]
-    # cum[i] is the product of interior transparencies from row i to the top.
-    cum = jnp.cumprod(interior[:, ::-1, :], axis=1)[:, ::-1, :]
-    # Interior light shifts cum by one row: the top interior row gets 1.0.
-    light_interior = jnp.concatenate([cum[:, 1:, :], ones], axis=1)
-    # The bottom shell row multiplies the bottom interior row by its transparency.
-    light_bottom = cum[:, :1, :]
-    light = jnp.concatenate([light_bottom, light_interior, ones], axis=1)
-    return light.astype(jnp.bfloat16)
-
-
-def _age(material: jax.Array, age: jax.Array, chem: Chemistry) -> tuple[jax.Array, jax.Array]:
-    """Advance age by one (cap 255) and apply `age_into` at `max_age`."""
-    new_age = jnp.minimum(age.astype(jnp.int32) + 1, _AGE_CAP)
-    max_age = chem.max_age[material]
-    age_into = chem.age_into[material]
-    transform = (max_age > 0) & (new_age >= max_age) & (age_into >= 0)
-    new_material = jnp.where(transform, age_into, material.astype(jnp.int32)).astype(jnp.uint8)
-    new_age_u8 = jnp.where(transform, 0, new_age).astype(jnp.uint8)
-    return new_material, new_age_u8
 
 
 def _need_ok(padded_snap: jax.Array, need: jax.Array, shape: tuple[int, int, int]) -> jax.Array:
@@ -94,92 +48,6 @@ def _need_ok(padded_snap: jax.Array, need: jax.Array, shape: tuple[int, int, int
         neighbor = padded_snap[1 + dx : 1 + dx + sx, 1 + dy : 1 + dy + sy, 1 + dz : 1 + dz + sz]
         ok = ok | (neighbor == need)
     return ok
-
-
-def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
-    """Return new cells with fresh light, advanced age, and emit writes.
-
-    The key splits into one key per emit slot, and each slot key
-    splits into a chance draw and an any-direction choice draw.
-    The phase is unused, because no life rule is block based.
-
-    Each slot first encodes every source cell with one int8 code
-    for the batch it belongs to (0 up, 1 down, 2 to 7 any in face
-    order, 8 self, -1 ineligible). The codes and products are
-    padded once per slot. Each target then pulls the source one
-    step against the emit offset, so a source emitting to
-    `p + offset` lands at `p + offset`. Batches run in code order
-    and the first hit per cell wins, which matches applying one
-    write batch at a time in the same order.
-    """
-    light = _light(cells.material, chem)
-    snapshot, age = _age(cells.material, cells.age, chem)
-    cur_material, cur_age, cur_burn, cur_moisture = _apply_emits(cells, chem, key, snapshot, age, light)
-    new_mat = cur_material.astype(jnp.uint8)
-    return cells.replace(
-        material=new_mat,
-        age=cur_age,
-        burn=cur_burn,
-        light=light,
-        moisture=clamp_moisture(cur_moisture, new_mat, chem),
-    )
-
-
-class _SlotPlan(NamedTuple):
-    """The work one emit slot can need: index, directions, and active gates."""
-
-    slot: int
-    dirs: frozenset[int]
-    has_need: bool
-    has_need_below: bool
-    has_min_light: bool
-    has_need_moisture_below: bool
-    has_consume_moisture_below: bool
-
-
-def _full_plan() -> tuple[_SlotPlan, ...]:
-    """Return the plan that runs every slot, every direction, and all gates."""
-    return tuple(_SlotPlan(slot, _ALL_DIRS, True, True, True, True, True) for slot in range(E_MAX))
-
-
-def _emit_plan(chem: Chemistry) -> tuple[_SlotPlan, ...]:
-    """Return one `_SlotPlan` for each slot that can write.
-
-    A row can fire only when its product is set and its chance is
-    above 0, because the chance draw lies in [0, 1) and the compare
-    is strict. Directions and needs are read from those rows only.
-    The plan is read from the tables of this call, so a `chem.replace`
-    variant gets its own plan. Traced tables give the full plan.
-    `tests/python/matter/passes/test_life_emit_plan.py` compares the
-    two plans bit for bit.
-    """
-    tables = (
-        chem.emit_product,
-        chem.emit_dir,
-        chem.emit_chance,
-        chem.emit_need,
-        chem.emit_need_below,
-        chem.emit_min_light,
-        chem.emit_need_moisture_below,
-        chem.emit_consume_moisture_below,
-    )
-    if any(isinstance(table, jax.core.Tracer) for table in tables):
-        return _full_plan()
-    product, direction, chance, need, need_below, min_light, need_m, consume_m = jax.device_get(tables)
-    live = (product >= 0) & (chance > 0)
-    return tuple(
-        _SlotPlan(
-            slot,
-            frozenset(direction[live[:, slot], slot].tolist()),
-            bool((need[live[:, slot], slot] >= 0).any()),
-            bool((need_below[live[:, slot], slot] >= 0).any()),
-            bool((min_light[live[:, slot], slot] > 0).any()),
-            bool((need_m[live[:, slot], slot] > 0).any()),
-            bool((consume_m[live[:, slot], slot] > 0).any()),
-        )
-        for slot in range(E_MAX)
-        if live[:, slot].any()
-    )
 
 
 def _below_moisture(moisture: jax.Array | None, material: jax.Array, chem: Chemistry) -> jax.Array:
@@ -212,7 +80,7 @@ def _encode_slot_dirs(
 
 def _slot_codes(
     chem: Chemistry,
-    plan: _SlotPlan,
+    plan: SlotPlan,
     slot_key: jax.Array,
     snapshot_i: jax.Array,
     padded_snap: jax.Array,
@@ -290,11 +158,11 @@ def _consume_below_moisture(
     return jnp.maximum(moisture.astype(jnp.int32) - drain_below, 0).astype(jnp.uint8)
 
 
-def _apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age, light):
+def apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age, light):
     """Run the emit slots that can write, in slot order; return `(material, age, burn, moisture)`.
 
     Slots, direction batches, and need scans that cannot write for
-    the tables of this call are skipped (`_emit_plan`). Every slot
+    the tables of this call are skipped (`emit_plan`). Every slot
     keeps its own key from the one `E_MAX` split.
     """
     snapshot_i = snapshot.astype(jnp.int32)
@@ -308,7 +176,7 @@ def _apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age, l
     cur_moisture = cells.moisture
     written = jnp.zeros(snapshot.shape, dtype=bool)
     slot_keys = jax.random.split(key, E_MAX)
-    for plan in _emit_plan(chem):
+    for plan in emit_plan(chem):
         product, code = _slot_codes(
             chem, plan, slot_keys[plan.slot], snapshot_i, padded_snap, temp_f, light_f, below_moist_f
         )
@@ -331,17 +199,3 @@ def _apply_emits(cells: Cells, chem: Chemistry, key: jax.Array, snapshot, age, l
             )
         written = written | slot_taken
     return cur_material, cur_age, cur_burn, cur_moisture
-
-
-def stagger_ages(cells: Cells, chem: Chemistry, seed: int, max_fraction: float = 0.80) -> Cells:
-    """Assign seeded random initial ages in `[0, floor(max_fraction * max_age))` to aging cells.
-
-    Prevents starting cohorts placed at `age = 0` from aging and rotting in synchronized waves.
-    Non-aging materials (`max_age == 0`) keep `age = 0`.
-    """
-    cap = jnp.floor(chem.max_age[cells.material].astype(jnp.float32) * jnp.float32(max_fraction)).astype(jnp.int32)
-    key = jax.random.fold_in(jax.random.PRNGKey(int(seed)), 0x5A17)
-    # Draw in [0, 1) and scale per cell so every material uses its own `max_age` cap in one vector op.
-    scaled = jnp.floor(jax.random.uniform(key, cells.material.shape, dtype=jnp.float32) * cap.astype(jnp.float32))
-    age = jnp.where(cap > 1, scaled, jnp.float32(0.0)).astype(jnp.uint8)
-    return cells.replace(age=age)

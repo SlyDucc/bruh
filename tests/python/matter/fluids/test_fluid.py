@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from _cells_move_helpers import _cells_with_fields
 
-from evolutionary_neural_networks.matter.passes.fluid import column_flow_pass, initial_column_flow
+from evolutionary_neural_networks.matter.fluids.column import column_flow_pass, initial_column_flow
 
 pytestmark = pytest.mark.xdist_group("passes")
 

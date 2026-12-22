@@ -7,16 +7,25 @@ from tempfile import TemporaryDirectory
 
 from evolutionary_neural_networks.brains.genome_io import save_genome
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.scenarios.run_manifest import capture_run_environment, complete_run_manifest
+from evolutionary_neural_networks.scenarios import run_record
+from evolutionary_neural_networks.scenarios.run_manifest import (
+    capture_run_environment,
+    complete_run_manifest,
+    plain_arguments,
+)
 
 
-def _reserve_history(out_dir: Path) -> Path:
-    """Claim a fresh run before any checkpoint can replace existing results."""
-    history = out_dir / "history.jsonl"
+def _refuse_used(out_dir: Path) -> None:
     for name in ("history.jsonl", "best_genome.npz", "last_genome.npz", "population.npz", "summary.json"):
         path = out_dir / name
         if path.exists() or path.is_symlink():
             raise FileExistsError(f"Run file already exists: {path}. Choose a different --out-dir.")
+
+
+def _reserve_history(out_dir: Path) -> Path:
+    """Claim a fresh run before any checkpoint can replace existing results."""
+    _refuse_used(out_dir)
+    history = out_dir / "history.jsonl"
     # Two concurrent runs can both pass the checks. Only one can create history.
     history.touch(exist_ok=False)
     return history
@@ -30,6 +39,14 @@ class FileResultWriter:
         self.directory = None if args.no_write else Path(args.out_dir)
         self.environment = capture_run_environment(argv) if self.directory is not None else {}
         self.history: Path | None = None
+        self._record = None  # Open while the run is active (see `run_record`).
+
+    def announce(self) -> None:
+        """Show the run to the viewer before setup, which can take minutes."""
+        if self.directory is not None:
+            _refuse_used(self.directory)
+            record = {"stage": Path(sys.argv[0]).stem, "arguments": plain_arguments(self.args)}
+            self._record = run_record.announce(self.directory, record)
 
     def reserve(self) -> None:
         if self.directory is not None:

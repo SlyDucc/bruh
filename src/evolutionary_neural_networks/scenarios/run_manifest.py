@@ -64,6 +64,11 @@ def complete_run_manifest(environment: dict, args, brain_config: BrainConfig | d
     return {**environment, "config": json.loads(encoded), "config_sha256": hashlib.sha256(encoded.encode()).hexdigest()}
 
 
+def plain_arguments(args) -> dict:
+    """Return the CLI arguments as JSON values, in the form that the manifest records."""
+    return json.loads(json.dumps(vars(args), default=_json_value, allow_nan=False))
+
+
 def _json_value(value):
     """Encode supported non-JSON configuration values without hiding errors."""
     if isinstance(value, Path):

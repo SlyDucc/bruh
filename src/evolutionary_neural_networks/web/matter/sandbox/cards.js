@@ -1,4 +1,4 @@
-// Sandbox dock cards: tool, plane, material, visibility, simulation,
+// Sandbox dock cards: tool, plane, material, simulation,
 // inspector, and help builders shared by ui.js through one
 // state object. All dynamic text uses createElement and textContent.
 import { createInspector } from "./inspect.js";
@@ -41,7 +41,18 @@ export function syncTools(u) {
   u.inspectCard.hidden = tool !== "inspect";
   u.brushRow.hidden = ["inspect", "spawn", "box"].includes(tool);
   u.matRow.hidden = !["attach", "box"].includes(tool);
+  if (u.input) u.input.cancelBox(); // A box of the last tool must not take the next click.
+  if (tool === "inspect") { u.inspector.refresh(); inspectSelection(u); }
+  else u.inspector.clearAgent(); // Another agent can take the slot while this tool is not in use.
   for (const [name, btn] of u.toolButtons) btn.setAttribute("aria-pressed", String(u.state.tool === name));
+}
+// Show the cell and the agent that the person selected in any view or in the table.
+export function inspectSelection(u) {
+  const cell = u.ctx.getSelected();
+  if (!cell || u.state.tool !== "inspect") return;
+  u.inspector.inspectCell(cell.x, cell.y, cell.z);
+  if (cell.slot === undefined) u.inspector.clearAgent();
+  else u.inspector.inspectAgent(cell.slot);
 }
 export function syncBrush(u) {
   u.shapeBtn.textContent = `Brush: ${u.state.brushShape}`; u.radiusInput.value = String(u.state.brushRadius);
@@ -237,47 +248,6 @@ export function buildPaletteCard(u) {
   });
 }
 
-function _resetCuts(u) {
-  u.state.cutX = u.sizeX - 1; u.state.cutY = u.sizeY - 1; u.state.cutZ = u.sizeZ - 1;
-  u.state.showShell = false; if (u.shellEl) u.shellEl.checked = false; u.shellToggle.checked = false;
-  for (const c of u.cutControls) {
-    c.slider.value = String(u.state[c.key]); c.out.textContent = `${c.label} = ${u.state[c.key]} / ${c.size - 1}`;
-  }
-  u.ctx.requestDraw(); _refreshGhost(u);
-}
-
-export function buildVisibilityCard(u) {
-  const state = u.state;
-  const visCard = _card(u, "Visibility");
-  const cutDefs = [["Cut X", u.sizeX, "cutX"], ["Cut Y", u.sizeY, "cutY"], ["Cut Z", u.sizeZ, "cutZ"]];
-  for (const [label, size, key] of cutDefs) {
-    const wrap = makeEl("div", "sb-cut");
-    const slider = document.createElement("input");
-    slider.type = "range"; slider.min = "0"; slider.max = String(Math.max(0, size - 1));
-    slider.step = "1"; slider.value = String(state[key]); slider.setAttribute("aria-label", label);
-    const out = makeEl("span", "nums", `${label.split(" ")[1]} = ${state[key]} / ${size - 1}`);
-    wrap.appendChild(makeEl("span", "", label)); wrap.appendChild(slider);
-    wrap.appendChild(out);
-    visCard.appendChild(wrap);
-    slider.addEventListener("input", () => {
-      state[key] = Number(slider.value) || 0; out.textContent = `${label.split(" ")[1]} = ${state[key]} / ${size - 1}`;
-      u.ctx.requestDraw(); _refreshGhost(u); });
-    u.cutControls.push({ slider, out, key, size, label: label.split(" ")[1] });
-  }
-  const shellRow = _row(visCard);
-  const shellToggle = document.createElement("input");
-  shellToggle.type = "checkbox"; shellToggle.checked = state.showShell;
-  u.shellToggle = shellToggle;
-  const shellLabel = makeEl("label", "", "");
-  shellLabel.appendChild(shellToggle); shellLabel.appendChild(document.createTextNode(" Show shell"));
-  shellRow.appendChild(shellLabel);
-  shellToggle.addEventListener("change", () => {
-    state.showShell = shellToggle.checked; if (u.shellEl) u.shellEl.checked = state.showShell;
-    u.ctx.requestDraw(); _refreshGhost(u);
-  });
-  _button(shellRow, "Reset cuts", () => _resetCuts(u));
-}
-
 async function _saveScene(u) {
   await u.editQueue.flush();
   const res = await fetch("/api/scene");
@@ -287,14 +257,13 @@ async function _saveScene(u) {
   link.href = url; link.download = "scene.npz";
   document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
 }
-function _loadSceneFile(u, file) {
-  file.arrayBuffer().then(async (buf) => {
-    await u.editQueue.flush();
-    return fetch("/api/scene", {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf,
-    });
-  }).then((res) => { if (!res.ok) throw new Error("load failed"); u.sceneMsg.textContent = ""; })
-    .catch((e) => { u.sceneMsg.textContent = `load failed: ${e}`; });
+async function _loadSceneFile(u, file) {
+  const body = await file.arrayBuffer();
+  await u.editQueue.flush();
+  const res = await fetch("/api/scene", {
+    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
+  if (!res.ok) throw new Error((await res.json()).error);
+  u.lastPasses = null; // The next status poll fills the pass rows.
 }
 function _buildSceneRow(u, simCard) {
   const sceneRow = _row(simCard);
@@ -309,7 +278,9 @@ function _buildSceneRow(u, simCard) {
   sceneRow.appendChild(sceneMsg);
   fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0]; if (!file) return;
-    _loadSceneFile(u, file);
+    sceneMsg.textContent = "";
+    _loadSceneFile(u, file).catch((e) => { sceneMsg.textContent = `load failed: ${e.message}`; });
+    fileInput.value = ""; // The same file can load again.
   });
 }
 
@@ -345,7 +316,7 @@ export function buildSimulationCard(u) {
     passes.appendChild(passRowEl);
     passRefs.push({ check, rateInput });
   }
-  u.passRates = passRefs.map((r) => r.rateInput);
+  u.passRefs = passRefs;
   if (passRefs.length) {
     _button(passes, "Apply passes", () => u.ctx.post({
       action: "passes", enabled: passRefs.map((r) => r.check.checked),
@@ -354,18 +325,24 @@ export function buildSimulationCard(u) {
   _buildSceneRow(u, _card(u, "Scene files"));
 }
 
-// Follow rates that the server changed, for example with Ticks/step, but keep a value the user is typing.
-export function syncPassRates(u, status) {
-  const rates = status && status.pass_rates;
-  if (!Array.isArray(rates) || String(rates) === u.lastRates) return;
-  u.lastRates = String(rates);
-  u.passRates.forEach((input, index) => { input.value = String(rates[index]); });
+// Follow passes that the server changed, for example with Ticks/step, but keep a value the user is typing.
+export function syncPasses(u, status) {
+  const { pass_rates: rates, pass_enabled: enabled } = status || {};
+  if (!Array.isArray(rates) || !Array.isArray(enabled)) return;
+  const passes = `${rates}|${enabled}`;
+  if (passes === u.lastPasses) return;
+  u.lastPasses = passes;
+  u.passRefs.forEach(({ check, rateInput }, index) => {
+    rateInput.value = String(rates[index]); check.checked = enabled[index];
+  });
 }
 
 export function buildInspectorCard(u) {
   const inspectCard = u.inspectCard = _card(u, "Inspector");
   inspectCard.classList.add("sb-inspect");
   u.inspector = createInspector(inspectCard, {
+    stateNames: u.stateNames,
+    isOpen: () => u.state.tool === "inspect" && !document.hidden,
     onVision: (cells, aim) => { u.state.visionCells = cells; u.state.visionAim = aim; _refreshGhost(u); },
   });
   const refs = makeEl("details", "sb-refs");

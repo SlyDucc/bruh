@@ -20,7 +20,7 @@ import jax.numpy as jnp
 
 from .cells import Cells, FluidCells
 from .chemistry import Chemistry
-from .flow import flow_pass, refresh_flow
+from .fluids.flow import flow_pass, refresh_flow
 from .passes.charge import charge_pass
 from .passes.fields import fields_pass
 from .passes.fire import fire_pass
@@ -59,11 +59,12 @@ def pass_rates_for_ticks(physics_ticks: int, base_rates: tuple[int, ...] = DEFAU
 
     Keeps slower passes such as `life_pass` on the same per-agent-step cadence (every 2 steps)
     at 1, 2, or 3 ticks per step, while leaving 4 or more ticks bit-identical to `base_rates`.
+    With 0 ticks no pass runs, so the rates stay as they are.
     """
     ticks = int(physics_ticks)
-    if ticks >= _REFERENCE_PHYSICS_TICKS:
+    assert ticks >= 0
+    if ticks == 0 or ticks >= _REFERENCE_PHYSICS_TICKS:
         return base_rates
-    assert ticks >= 1
     return tuple(max(1, (rate * ticks) // _REFERENCE_PHYSICS_TICKS) for rate in base_rates)
 
 
