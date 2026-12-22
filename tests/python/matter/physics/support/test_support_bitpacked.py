@@ -25,7 +25,7 @@ import pytest
 
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.passes.support import _support_pass_reference, support_pass
+from evolutionary_neural_networks.matter.physics.support import _support_pass_reference, support_pass
 
 FIELDS = ("material", "temp", "charge", "burn", "age", "light", "odor", "sound")
 
@@ -40,7 +40,7 @@ def support_runners(chem: Chemistry):
 
 def _reference():
     """Return the preserved reference support pass from the support module."""
-    from evolutionary_neural_networks.matter.passes.support import _support_pass_reference
+    from evolutionary_neural_networks.matter.physics.support import _support_pass_reference
 
     return _support_pass_reference
 

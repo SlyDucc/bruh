@@ -20,7 +20,7 @@ sources:
 # ADR 0030: Group the physics passes by subject
 
 - **Status:** Accepted
-- **Implementation:** Not built. The passes are still in `matter/passes/`.
+- **Implementation:** Complete. `tests/python/matter/test_import_layers.py` checks the import rules and the old paths.
 - **Date:** 2026-12-21
 - **Changes:** Amends the module paths in sections 3 and 9 of [ADR 0012](0012-material-world.md), and organization rule 1 of [ADR 0009](0009-group-code-by-use.md) for these folders.
 - **Discussion:** [Issue 327](https://github.com/SlyDucc/bruh/issues/327)
@@ -68,12 +68,12 @@ The fluid solver goes in `matter/fluids/`, beside these folders. It holds `flow`
    | :--- | :--- |
    | `matter.passes.move`, `support`, `heat`, `charge`, `moisture` | The same name in `physics/` |
    | `matter.passes.react`, `fire` | The same name in `chemistry/` |
-   | `matter.passes.life` | The `biology/life/` package |
+   | `matter.passes.life` | The public names of the `biology/life/` package |
    | `matter.passes.fields` | `signals/fields.py` |
-   | `matter.passes.fluid` | The `fluids/` package. Its `__init__.py` file exports the public names of the old module |
+   | `matter.passes.fluid` | The public names of the `fluids/` package, which its `__init__.py` file exports |
    | `matter.passes.pressure` | `fluids/pressure.py` |
 
-   Longer paths, such as `matter.passes.life.emit`, are not supported. Code in this repository uses the new paths.
+   Longer paths, such as `matter.passes.life.emit`, are not supported and raise an import error. Code in this repository uses the new paths.
 9. **Tests mirror the new folders,** as rule 5 of ADR 0009 asks. A test of several subjects goes in the folder of the first pass in its name.
    For example, `test_heat_fire_burn.py` goes in `physics/` and `test_life_fields.py` goes in `biology/`.
    The support tests go in `physics/support/`. A test of the full tick, such as `test_reference_harness.py`, goes in `tests/python/matter/`.

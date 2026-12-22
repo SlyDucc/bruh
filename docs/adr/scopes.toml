@@ -23,16 +23,15 @@
   "src/evolutionary_neural_networks/viewer", "tests/python/viewer",
 ]
 0019 = [
-  "src/evolutionary_neural_networks/matter/passes/move.py", "src/evolutionary_neural_networks/matter/step.py",
+  "src/evolutionary_neural_networks/matter/physics/move.py", "src/evolutionary_neural_networks/matter/step.py",
   "src/evolutionary_neural_networks/matter/cells.py", "src/evolutionary_neural_networks/matter/world",
-  "tests/python/matter/passes/test_sparse_move.py", "tests/python/matter/passes/test_move_activity.py",
+  "tests/python/matter/physics/test_sparse_move.py", "tests/python/matter/physics/test_move_activity.py",
   "tests/python/matter/world", "scripts/bench_step_speed.py",
 ]
 0020 = [
-  "src/evolutionary_neural_networks/matter/fluids", "src/evolutionary_neural_networks/matter/passes/fluid.py",
-  "src/evolutionary_neural_networks/matter/passes/pressure.py", "src/evolutionary_neural_networks/matter/flow.py",
+  "src/evolutionary_neural_networks/matter/fluids", "src/evolutionary_neural_networks/matter/flow.py",
   "src/evolutionary_neural_networks/matter/cells.py", "src/evolutionary_neural_networks/matter/step.py",
-  "src/evolutionary_neural_networks/matter/passes/move.py", "src/evolutionary_neural_networks/matter/world/state.py",
+  "src/evolutionary_neural_networks/matter/physics/move.py", "src/evolutionary_neural_networks/matter/world/state.py",
   "src/evolutionary_neural_networks/matter/sandbox/scene.py", "tests/python/matter/sandbox/test_sandbox_scene.py",
   "tests/python/matter/fluids",
 ]
@@ -58,7 +57,9 @@
 0029 = [
   "src/evolutionary_neural_networks/matter/cells.py",
   "src/evolutionary_neural_networks/matter/catalog",
-  "src/evolutionary_neural_networks/matter/passes",
+  "src/evolutionary_neural_networks/matter/physics",
+  "src/evolutionary_neural_networks/matter/biology",
+  "src/evolutionary_neural_networks/matter/signals",
   "src/evolutionary_neural_networks/matter/fluids",
   "src/evolutionary_neural_networks/matter/step.py",
   "src/evolutionary_neural_networks/matter/schema",
@@ -68,8 +69,12 @@
   "tests/python/matter",
 ]
 0030 = [
-  "src/evolutionary_neural_networks/matter/passes", "src/evolutionary_neural_networks/matter/chemistry",
-  "src/evolutionary_neural_networks/matter/step.py", "tests/python/matter/passes",
+  "src/evolutionary_neural_networks/matter/physics", "src/evolutionary_neural_networks/matter/chemistry",
+  "src/evolutionary_neural_networks/matter/biology", "src/evolutionary_neural_networks/matter/signals",
+  "src/evolutionary_neural_networks/matter/fluids", "src/evolutionary_neural_networks/matter/passes.py",
+  "src/evolutionary_neural_networks/matter/step.py", "tests/python/matter/physics",
+  "tests/python/matter/chemistry", "tests/python/matter/biology",
+  "tests/python/matter/fluids", "tests/python/matter/test_reference_harness.py",
   "tests/python/matter/test_import_layers.py",
 ]
 

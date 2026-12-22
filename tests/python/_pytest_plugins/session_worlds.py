@@ -39,14 +39,14 @@ def _build_pass_jit(name: str, chem):
 
     from evolutionary_neural_networks.matter.agents.actions import apply_actions
     from evolutionary_neural_networks.matter.agents.senses import sense_all
-    from evolutionary_neural_networks.matter.passes.charge import charge_pass
-    from evolutionary_neural_networks.matter.passes.fields import fields_pass
-    from evolutionary_neural_networks.matter.passes.fire import fire_pass
-    from evolutionary_neural_networks.matter.passes.heat import heat_pass
-    from evolutionary_neural_networks.matter.passes.life import life_pass
-    from evolutionary_neural_networks.matter.passes.move import move_pass
-    from evolutionary_neural_networks.matter.passes.react import react_pass
-    from evolutionary_neural_networks.matter.passes.support import support_pass
+    from evolutionary_neural_networks.matter.biology.life import life_pass
+    from evolutionary_neural_networks.matter.chemistry.fire import fire_pass
+    from evolutionary_neural_networks.matter.chemistry.react import react_pass
+    from evolutionary_neural_networks.matter.physics.charge import charge_pass
+    from evolutionary_neural_networks.matter.physics.heat import heat_pass
+    from evolutionary_neural_networks.matter.physics.move import move_pass
+    from evolutionary_neural_networks.matter.physics.support import support_pass
+    from evolutionary_neural_networks.matter.signals.fields import fields_pass
 
     body_cfg = CANONICAL_WORLD_CFG.body
     if name == "sense_all":

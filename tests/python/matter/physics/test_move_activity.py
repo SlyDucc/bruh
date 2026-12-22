@@ -7,7 +7,7 @@ import pytest
 from _cells_move_helpers import _cells_with_fields, _random_field_cells
 
 from evolutionary_neural_networks.matter.cells import block_offset, to_corners
-from evolutionary_neural_networks.matter.passes.move import idle_move_blocks
+from evolutionary_neural_networks.matter.physics.move import idle_move_blocks
 
 pytestmark = pytest.mark.xdist_group("passes")
 

@@ -18,18 +18,18 @@ from collections.abc import Callable
 import jax
 import jax.numpy as jnp
 
+from .biology.life import life_pass
 from .cells import Cells, FluidCells
 from .chemistry import Chemistry
+from .chemistry.fire import fire_pass
+from .chemistry.react import react_pass
 from .fluids.flow import flow_pass, refresh_flow
-from .passes.charge import charge_pass
-from .passes.fields import fields_pass
-from .passes.fire import fire_pass
-from .passes.heat import heat_pass
-from .passes.life import life_pass
-from .passes.moisture import moisture_pass
-from .passes.move import move_pass, sparse_move_batch
-from .passes.react import react_pass
-from .passes.support import support_pass
+from .physics.charge import charge_pass
+from .physics.heat import heat_pass
+from .physics.moisture import moisture_pass
+from .physics.move import move_pass, sparse_move_batch
+from .physics.support import support_pass
+from .signals.fields import fields_pass
 
 Pass = Callable[[Cells, Chemistry, jax.Array, int | jax.Array], Cells]
 

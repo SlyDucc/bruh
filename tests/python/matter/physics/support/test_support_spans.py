@@ -8,7 +8,7 @@ from _support_helpers import _cells, _coords_of, _mat, _pillar, _support
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.passes.support import support_pass
+from evolutionary_neural_networks.matter.physics.support import support_pass
 from evolutionary_neural_networks.matter.step import run_ticks
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 

@@ -9,11 +9,11 @@ import pytest
 
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.agents.senses import build_property_grid, sense_all
+from evolutionary_neural_networks.matter.biology.life import life_pass
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.passes.fire import fire_pass
-from evolutionary_neural_networks.matter.passes.life import life_pass
-from evolutionary_neural_networks.matter.passes.moisture import hydrate_cells, moisture_pass
+from evolutionary_neural_networks.matter.chemistry.fire import fire_pass
+from evolutionary_neural_networks.matter.physics.moisture import hydrate_cells, moisture_pass
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
 from evolutionary_neural_networks.scenarios.tasks.ecosystem import build_ecosystem_cells
 

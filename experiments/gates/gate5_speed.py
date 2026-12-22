@@ -36,7 +36,7 @@ from evolutionary_neural_networks.matter.agents import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.fluids.flow import flow_pass
-from evolutionary_neural_networks.matter.passes.move import idle_move_blocks
+from evolutionary_neural_networks.matter.physics.move import idle_move_blocks
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios import stage1_defaults as sizes

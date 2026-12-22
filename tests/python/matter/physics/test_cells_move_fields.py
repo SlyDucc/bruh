@@ -27,7 +27,7 @@ from evolutionary_neural_networks.matter.cells import (
     to_corners,
 )
 from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.passes.move import move_pass
+from evolutionary_neural_networks.matter.physics.move import move_pass
 from evolutionary_neural_networks.matter.step import run_tick
 
 pytestmark = pytest.mark.xdist_group("passes")
