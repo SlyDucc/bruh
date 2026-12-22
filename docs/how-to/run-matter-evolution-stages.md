@@ -161,12 +161,29 @@ Run `--help` on the stage file for the full list.
 | `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
 | `--init-conns` | `16` | Random input to output connections in a new genome |
 | `--input-rules` | off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
+| `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
+
+### Separate learning rules by input
 
 With `--input-rules`, a neuron can learn differently from far sight, near sight, the aimed cell, the body, and other neurons.
 A genome or population from a run without the option starts with zero offsets, so its learning rule does not change at the start.
 You cannot turn the option on with `--resume-population`. Use `--init-population`.
 The option stays on in later stages, because the checkpoint saves it.
 See [Learning within one life](../explanation/agent-loop-and-learning.md#learning-within-one-life).
+
+### Limit the effect of mutation
+
+The same mutation noise changes the actions of a large network more than those of a small one.
+With `--mutation-effect`, each child gets the largest noise scale from 1, 1/2, down to 1/64 that stays within the limit.
+The effect is the root mean square change of the action logits between parent and child.
+Both brains see the same recorded observations, with learning on.
+A child gets the scale 1/64 when no scale stays within the limit.
+
+The limit covers only the noise. Mutation adds and deletes connections and neurons as before.
+No training run has tuned the value. Try `0.1` first.
+
+The limit runs all new children through the recorded steps at the same time, so mutation needs about three times the memory.
+With 256 children and 216 hidden slots, its working memory on a CPU rises from 0.69 GB to 1.87 GB.
 
 ### Stage 2 and Stage 4 options
 

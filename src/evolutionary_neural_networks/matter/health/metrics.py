@@ -7,7 +7,7 @@ import jax.numpy as jnp
 from ..cells import Cells
 from ..chemistry import Chemistry
 from ..flow import refresh_flow
-from ..passes.move import move_pass
+from ..physics.move import move_pass
 from ..schema.base import GAS, LIQUID, SELF
 from ..step import run_ticks
 

@@ -303,6 +303,7 @@ Mutation adds Gaussian noise to continuous leaves.
 Mutation also adds and deletes connections.
 Mutation adds, splits, and deletes hidden neurons.
 `mutate_growing` in `brains/mutate/mutation.py` applies these operations.
+The optional limit in `brains/mutate/effect.py` shrinks the noise of a child that acts too differently from its parent.
 
 Crossover moves each hidden neuron as one unit.
 

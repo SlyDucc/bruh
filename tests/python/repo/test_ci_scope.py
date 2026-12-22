@@ -23,7 +23,7 @@ def _scope(*paths: str) -> dict[str, str]:
         (["docs/reference/glossary.md", "AGENTS.md"], "true", "false", "false"),
         ([".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/task.md"], "false", "false", "false"),
         (["tests/python/repo/test_ci_scope.py", "docs/index.md"], "true", "false", "false"),
-        (["tests/python/matter/passes/test_reference_harness.py"], "false", "true", "false"),
+        (["tests/python/matter/test_reference_harness.py"], "false", "true", "false"),
         (["scripts/gen_project_reference.py"], "false", "true", "true"),
         ([".github/workflows/ci.yml"], "true", "true", "true"),
     ],

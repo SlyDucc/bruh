@@ -107,13 +107,13 @@ Body harm lives in `bodies.py:apply_body_effects` instead.
 
 Passes in step order:
 
-1. Move, rate 1 (`passes/move.py:move_pass`).
+1. Move, rate 1 (`physics/move.py:move_pass`).
    Cells swap inside 2 by 2 by 2 blocks under gravity and flow rules.
    Denser movable cells drop, powders and liquids slide diagonally down.
    By default, liquids and gases also swap sideways by spread chance.
    With `WorldConfig.fluid_flow=True`, the move pass uses the [face solver](#fluid-flow) for liquids and gases.
 
-2. Support, rate 1 (`passes/support.py:support_pass`).
+2. Support, rate 1 (`physics/support.py:support_pass`).
    The pass runs on every move tick and recomputes support distance each tick.
    A break solid breaks when support distance exceeds `span`.
    A broken cell takes `break_into` and resets age and burn.
@@ -125,36 +125,36 @@ Passes in step order:
    It stops on a solid, a powder, the floor, or a denser fluid under it.
    A landed block becomes supported on the next tick and stays put.
 
-3. React, rate 2 (`passes/react.py:react_pass`).
+3. React, rate 2 (`chemistry/react.py:react_pass`).
    Paired neighbor cells test catalog contact reactions.
    Temperature, charge, and burn gates limit each reaction slot.
    A changed cell resets age and burn to zero.
 
-4. Heat, rate 2 (`passes/heat.py:heat_pass`).
+4. Heat, rate 2 (`physics/heat.py:heat_pass`).
    Heat conducts between face neighbors by thermal diffusivity.
    The bottom row holds `geo_temp` and the top row holds `sky_temp`.
    Phase thresholds then change materials at high and low temperatures.
 
-5. Fire, rate 2 (`passes/fire.py:fire_pass`).
+5. Fire, rate 2 (`chemistry/fire.py:fire_pass`).
    Burning cells heat neighbors and heat themselves.
    A cell with `burn_ticks` ignites by a flammability draw when it touches a burning neighbor or sits at 300 degrees or more.
    Burned-out cells turn into `burn_into` or fall back to air.
 
-6. Charge, rate 2 (`passes/charge.py:charge_pass`).
+6. Charge, rate 2 (`physics/charge.py:charge_pass`).
    Charge diffuses only between conducting materials.
    Nonzero stored charge triggers `charged_into` and clears charge.
 
-7. Life, rate 8 (`passes/life/step.py:life_pass`).
+7. Life, rate 8 (`biology/life/step.py:life_pass`).
    Light recomputes from the top through each row transparency.
    Age rises by one tick and `age_into` fires at `max_age`.
    Emit rules write products into empty neighbor cells or self.
 
-8. Fields, rate 2 (`passes/fields.py:fields_pass`).
+8. Fields, rate 2 (`signals/fields.py:fields_pass`).
    Odor and sound decay and diffuse on the coarse grid.
    Material odor rates add fresh odor after diffusion.
    Sound gets no physics source in this pass.
 
-9. Moisture, rate 8 (`passes/moisture.py:moisture_pass`).
+9. Moisture, rate 8 (`physics/moisture.py:moisture_pass`).
    Porous cells soak up water from a source beside them, and faster from a source above.
    Moisture spreads between porous neighbors and dries at faces that touch air.
 
@@ -169,7 +169,7 @@ Default `start_temp` measures 20 degrees Celsius.
 
 Movement properties:
 
-- `state` chooses the move rules for a cell (`passes/move.py:move_pass`).
+- `state` chooses the move rules for a cell (`physics/move.py:move_pass`).
 
 - `density` sets swap order, with gas density scaled by temperature.
 
@@ -188,7 +188,7 @@ Emit writes and action clearing target empty-tagged materials.
 
 Support properties:
 
-- `span` sets the support distance a solid tolerates (`passes/support.py:support_pass`).
+- `span` sets the support distance a solid tolerates (`physics/support.py:support_pass`).
 
 - `unsupported` is `fall` or `break` and picks the unsupported action.
 
@@ -214,7 +214,7 @@ Reaction properties:
 
 - Contact reactions live in `chemistry/tables.py` tables with two slots per pair.
 
-- `passes/react.py:react_pass` checks temp, charge, and burn gates per slot.
+- `chemistry/react.py:react_pass` checks temp, charge, and burn gates per slot.
 
 - `rate_per_s` becomes a per-tick chance in the compiler.
 
@@ -228,7 +228,7 @@ Heat properties:
 
 - Diffusivity equals conductivity over density times heat capacity.
 
-- `passes/heat.py:heat_pass` moves heat by diffusivity each tick.
+- `physics/heat.py:heat_pass` moves heat by diffusivity each tick.
 
 - `temp_high` and `high_into` change a cell over the threshold.
 
@@ -240,7 +240,7 @@ Heat properties:
 
 Fire properties:
 
-- `flammability` gives the per-tick ignite chance (`passes/fire.py:fire_pass`).
+- `flammability` gives the per-tick ignite chance (`chemistry/fire.py:fire_pass`).
 
 - `burn_ticks` sets burn duration after ignition.
 
@@ -248,7 +248,7 @@ Fire properties:
 
 - `burn_heat` gives degrees per second to each burning neighbor.
 
-- A cell at 300 degrees or more can ignite without a burning neighbor (`passes/fire.py:AUTO_IGNITE_TEMP`).
+- A cell at 300 degrees or more can ignite without a burning neighbor (`chemistry/fire.py:AUTO_IGNITE_TEMP`).
 
 - A burned-out cell with no `burn_into` falls back to air.
 
@@ -256,7 +256,7 @@ Charge properties:
 
 - `conducts` lets charge diffuse into and out of a material.
 
-- `charged_into` fires at any nonzero stored charge (`passes/charge.py:charge_pass`).
+- `charged_into` fires at any nonzero stored charge (`physics/charge.py:charge_pass`).
 
 - `metal` conducts and turns into `chargedmetal` once charged.
 
@@ -266,9 +266,9 @@ Charge properties:
 
 Life and field properties:
 
-- `max_age` and `age_into` drive aging (`passes/life/aging.py:advance_age`).
+- `max_age` and `age_into` drive aging (`biology/life/aging.py:advance_age`).
 
-- `transparency` multiplies light down each column (`passes/life/light.py:column_light`).
+- `transparency` multiplies light down each column (`biology/life/light.py:column_light`).
 
 - Emit rules name `product`, `direction`, `need`, and temperature range.
 
@@ -283,7 +283,7 @@ Life and field properties:
 - `need_moisture_below` sets the moisture that an emit rule needs in the cell below, from 0 to 1.
   `consume_moisture_below` takes that much moisture from the cell when the rule fires.
 
-- `odor` adds odor at the material rate (`passes/fields.py:fields_pass`).
+- `odor` adds odor at the material rate (`signals/fields.py:fields_pass`).
 
 Water storage properties ([ADR 0029](../adr/0029-cell-moisture-and-plant-ecology.md)):
 

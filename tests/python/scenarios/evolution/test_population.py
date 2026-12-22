@@ -100,3 +100,14 @@ def test_input_rules_extend_older_starts_but_not_a_resume(tmp_path):
     genomes, saved, _ = _run(tmp_path / "single", single)
     assert saved.input_rules and genomes["rule_offset"].shape == (4, 5, 5, saved.hidden_max + saved.n_outputs)
     assert not np.any(genomes["rule_offset"][0]) and np.any(genomes["rule_offset"][1:])
+
+
+def test_resume_keeps_the_mutation_effect_limit(tmp_path):
+    """Archives from before the option do not list it, and they ran without a limit."""
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
+    genomes, config, state = _run(tmp_path / "old", args)
+    del state["arguments"]["mutation_effect"]
+    resume = replace(args, gens=2, resume_population=save_genome(tmp_path / "older.npz", genomes, config, state))
+    _run(tmp_path / "same", resume)
+    with pytest.raises(ValueError, match="mutation_effect"):
+        _run(tmp_path / "wrong", replace(resume, mutation_effect=0.5))

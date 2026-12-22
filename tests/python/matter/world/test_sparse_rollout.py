@@ -11,7 +11,7 @@ from _schedule_helpers import _assert_same_tree
 from test_world_step import CFG, _jitted_setup
 
 from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.passes import move
+from evolutionary_neural_networks.matter.physics import move
 from evolutionary_neural_networks.matter.world import step_world
 
 

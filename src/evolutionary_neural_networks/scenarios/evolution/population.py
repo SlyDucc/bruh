@@ -70,8 +70,8 @@ def _check_resume(state, args):
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
     # Archives from before an option existed do not list it. They ran with the option off.
-    saved = {**dict.fromkeys(_BRAIN_OPTIONS, False), **state["arguments"]}
-    for key, old in saved.items():
+    off = {**dict.fromkeys(_BRAIN_OPTIONS, False), "mutation_effect": 0.0}
+    for key, old in {**off, **state["arguments"]}.items():
         if key in ignored:
             continue
         current = getattr(args, key, None)

@@ -7,10 +7,10 @@ import pytest
 from _heat_fire_helpers import _cells, _id, _pool_cells
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.passes.fire import AUTO_IGNITE_TEMP, fire_pass
-from evolutionary_neural_networks.matter.passes.heat import heat_pass
-from evolutionary_neural_networks.matter.passes.move import move_pass
-from evolutionary_neural_networks.matter.passes.react import react_pass
+from evolutionary_neural_networks.matter.chemistry.fire import AUTO_IGNITE_TEMP, fire_pass
+from evolutionary_neural_networks.matter.chemistry.react import react_pass
+from evolutionary_neural_networks.matter.physics.heat import heat_pass
+from evolutionary_neural_networks.matter.physics.move import move_pass
 from evolutionary_neural_networks.matter.step import run_tick, run_ticks
 
 KEY_IGNITES_OIL = 83

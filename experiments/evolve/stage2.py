@@ -16,6 +16,7 @@ from evolutionary_neural_networks.scenarios.evaluation.lifetime import train_ste
 from evolutionary_neural_networks.scenarios.runner.stage_cli import (
     add_brain_option_args,
     add_common_stage_args,
+    check_brain_options,
     check_stage_args,
     run_cli,
 )
@@ -71,6 +72,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add_brain_option_args(p)
     args = p.parse_args(argv)
     _check_growth(p, args)
+    check_brain_options(p, args)
     if args.steps is None:
         args.steps = 4000 if args.curriculum == "lifetime" else 400
     if args.vision_range < 1 or (args.eat_cost is not None and (not math.isfinite(args.eat_cost) or args.eat_cost < 0)):
