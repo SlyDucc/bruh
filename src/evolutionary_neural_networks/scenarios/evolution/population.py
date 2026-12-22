@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_init_genome
-from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing import GrowingBrain, add_input_rules
 from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_with_elites
 from evolutionary_neural_networks.scenarios.stage_common import random_population
@@ -31,10 +31,21 @@ def population_state(gen, index, fitness, selection) -> dict:
     }
 
 
-def _with_brain_options(args, config: BrainConfig) -> BrainConfig:
-    """Set the brain options that the run asks for. An option at None keeps the saved setting."""
-    asked = getattr(args, "inherit_decay", None)
-    return config if asked is None else replace(config, inherit_decay=asked)
+BRAIN_OPTIONS = ("inherit_decay", "input_rules")
+
+
+def _with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None, BrainConfig]:
+    """Set the brain options that the run asks for. An option at None keeps the saved setting.
+
+    `genomes` is one genome, a batch, or None. It gains or loses the rule offsets to match the config.
+    """
+    asked = {name: getattr(args, name, None) for name in BRAIN_OPTIONS}
+    config = replace(config, **{name: value for name, value in asked.items() if value is not None})
+    if genomes is not None and config.input_rules:
+        genomes = add_input_rules(genomes)
+    elif genomes is not None:
+        genomes = {key: leaf for key, leaf in genomes.items() if key != "rule_offset"}
+    return genomes, config
 
 
 def stage_start(args, default_config):
@@ -42,8 +53,7 @@ def stage_start(args, default_config):
     saved = getattr(args, "population", None)
     if saved is not None:
         return None, saved.config
-    genome, config = load_init_genome(getattr(args, "init_genome", None), default_config)
-    return genome, _with_brain_options(args, config)
+    return _with_brain_options(args, *load_init_genome(getattr(args, "init_genome", None), default_config))
 
 
 def _check_resume(state, config, args):
@@ -61,10 +71,11 @@ def _check_resume(state, config, args):
         "out_dir",
         "no_write",
         "mix_fresh_frac",
-        "inherit_decay",  # The saved brain config holds it, also for archives from before the option.
+        *BRAIN_OPTIONS,  # The saved brain config holds them, also for archives from before an option.
     }
-    if _with_brain_options(args, config) != config:
-        raise ValueError("Changed inherit_decay on resume. Use --init-population to start a new curriculum.")
+    for name in BRAIN_OPTIONS:
+        if getattr(args, name, None) not in (None, getattr(config, name)):
+            raise ValueError(f"Changed {name} on resume. Use --init-population to start a new curriculum.")
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
     # Archives without this option ran with it off.
@@ -95,7 +106,7 @@ def load_population(path, args) -> Population:
             raise ValueError("Invalid population leaf shape or dtype")
     if not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
         raise ValueError("Population has masked output neurons")
-    return Population(genomes, _with_brain_options(args, config), state)
+    return Population(*_with_brain_options(args, genomes, config), state)
 
 
 class Evolution:

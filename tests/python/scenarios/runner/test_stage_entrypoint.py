@@ -101,25 +101,28 @@ def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, ca
 
 
 @pytest.mark.parametrize("name", ["stage1", "stage2"])
-def test_inherit_decay_flag_reaches_the_run_options(name):
+@pytest.mark.parametrize("option", ["inherit-decay", "input-rules"])
+def test_brain_option_flags_reach_the_run_options(name, option):
     parse = _load_script(name).parse_args
-    for flags, value in (([], None), (["--inherit-decay"], True), (["--no-inherit-decay"], False)):
-        assert parse(["--smoke", *flags]).inherit_decay is value
+    for flags, value in (([], None), ([f"--{option}"], True), ([f"--no-{option}"], False)):
+        assert getattr(parse(["--smoke", *flags]), option.replace("-", "_")) is value
 
 
+@pytest.mark.parametrize("option", ["inherit_decay", "input_rules"])
 @pytest.mark.parametrize(("asked", "recorded"), [(None, True), (False, False), (True, True)])
-def test_records_hold_the_inherit_decay_setting_in_use(tmp_path, monkeypatch, asked, recorded):
+def test_records_hold_the_brain_options_in_use(tmp_path, monkeypatch, option, asked, recorded):
     monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: {})
-    config = matter_brain_config(hidden_max=1, inherit_decay=True)
-    start = save_genome(tmp_path / "start.npz", {"w0": np.zeros(1)}, config)
+    config = matter_brain_config(hidden_max=1, **{option: True})
+    start = save_genome(tmp_path / "start.npz", {"w0": np.zeros(1), "node_mask": np.ones(14)}, config)
     parse, spec = _synthetic_spec()
     args = parse(["--out-dir", str(tmp_path / "run")])
-    args.init_genome, args.inherit_decay = start, asked
+    args.init_genome = start
+    setattr(args, option, asked)
     assert run_cli(spec, args, []) == 0
     record = json.loads((tmp_path / "run" / "run.json").read_text())
     summary = json.loads((tmp_path / "run" / "summary.json").read_text())
-    assert record["arguments"]["inherit_decay"] is recorded
-    assert summary["manifest"]["config"]["arguments"]["inherit_decay"] is recorded
+    assert record["arguments"][option] is recorded
+    assert summary["manifest"]["config"]["arguments"][option] is recorded
 
 
 @pytest.mark.parametrize("name", STAGE_SCRIPTS)

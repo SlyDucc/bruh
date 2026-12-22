@@ -222,6 +222,15 @@ When an optional module is off, the other learning mechanisms remain available.
 | Lifetime growth | off | RigL grows and prunes connections within a life |
 | Predictive coding | off | Hidden neurons predict the next input |
 | STDP | off | Trace adds a post-change times pre term |
+| Input rules | off | Each kind of input has its own offsets to `A` through `E` |
+
+By default, all connections into a neuron share its `A` through `E`.
+With `GROW_INPUT_RULES` on, the genome also holds `rule_offset`, one set of five offsets per neuron and kind of input.
+The five kinds are far sight, near sight, the aimed cell, body senses, and neurons.
+The trace of a connection uses the shared value plus the offset for the kind of its source.
+Only salience heads give the brain the aimed cell as an input, so its offsets have no effect without them.
+Offsets start at zero, and mutation changes them.
+The learning rate, trace, and decay stay shared.
 
 Hormone channels stay unlabeled.
 Neurons release hormones by evolved weights.

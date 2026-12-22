@@ -21,5 +21,9 @@ def decay_weights(w, decay, inherited=None):
 def _eligibility(abcde, pre, post, noise):
     """A post pre + B pre + C post + D + E noise pre, shape (n_out, n_in)."""
     a, b, c, d, e = (x[:, None] for x in abcde)
-    pre, post, noise = pre[None, :], post[:, None], noise[:, None]
+    return _eligibility_terms(a, b, c, d, e, pre[None, :], post[:, None], noise[:, None])
+
+
+def _eligibility_terms(a, b, c, d, e, pre, post, noise):
+    """The same sum for coefficients and signals that already broadcast against each other."""
     return a * post * pre + b * pre + c * post + d + e * noise * pre

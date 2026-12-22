@@ -6,7 +6,14 @@ import jax
 import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.growing.attention import update_salience_attention
-from evolutionary_neural_networks.brains.plasticity import M_SCALE, REPRODUCE_SIGNAL, W_MAX, _eligibility, decay_weights
+from evolutionary_neural_networks.brains.plasticity import (
+    M_SCALE,
+    REPRODUCE_SIGNAL,
+    W_MAX,
+    _eligibility,
+    _eligibility_terms,
+    decay_weights,
+)
 
 
 def _modulator_signal(carry: dict, obs) -> tuple[jnp.ndarray, jnp.ndarray]:
@@ -187,7 +194,10 @@ def _recurrent_step(brain, x, state_prev, w, horm: dict, node_mask, retain, syn:
 def _update_traces(brain, genome: dict, started, state, state_prev, rec: dict, syn: dict, trace):
     """Eligibility trace update on active connections, with the optional STDP term."""
     if brain.slots:
-        a, b, c, d, en = genome["abcde"][:, syn["dst"]]
+        rule = genome["abcde"][:, syn["dst"]]
+        if brain.config.input_rules:
+            rule = rule + genome["rule_offset"][brain.input_group[syn["src"]], :, syn["dst"]].T
+        a, b, c, d, en = rule
         post_s = state[syn["dst"]]
         elig = (
             a * post_s * rec["pre_s"] + b * rec["pre_s"] + c * post_s + d + en * rec["n_vec"][syn["dst"]] * rec["pre_s"]
@@ -196,7 +206,12 @@ def _update_traces(brain, genome: dict, started, state, state_prev, rec: dict, s
             d_post = (state - state_prev) * started.astype(jnp.float32)
             elig = elig + (genome["stdp_f"] * d_post)[syn["dst"]] * rec["pre_s"]
         return (trace * syn["e_prev"] + elig) * syn["on_f"]
-    elig = _eligibility(genome["abcde"], rec["pre"], state, rec["n_vec"])
+    if brain.config.input_rules:
+        # The shared rule of the target neuron plus the offset for this kind of input: `(5, m, n_nodes)`.
+        rule = genome["abcde"][:, :, None] + jnp.moveaxis(genome["rule_offset"][brain.input_group], 0, -1)
+        elig = _eligibility_terms(*rule, rec["pre"][None, :], state[:, None], rec["n_vec"][:, None])
+    else:
+        elig = _eligibility(genome["abcde"], rec["pre"], state, rec["n_vec"])
     if brain.stdp:
         # Local differential Hebbian / asymmetric STDP term: F_i * (post_i(t) - post_i(t-1)) * pre_j(t).
         d_post = (state - state_prev) * started.astype(jnp.float32)

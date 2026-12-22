@@ -161,7 +161,25 @@ Run `--help` on the stage file for the full list.
 | `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
 | `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
 | `--init-conns` | `16` | Random input to output connections in a new genome |
+| `--input-rules` | as in the starting file, else off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
+
+### Keep inherited weights
+
+A run with `--inherit-decay` saves the option in the brain config of each checkpoint.
+Later stages and the viewer then use it without the flag.
+To turn it off for a saved genome or population, pass `--no-inherit-decay`.
+A resumed run keeps the saved setting and refuses a different one.
+The option needs floating-point weights and fixed wiring during each life.
+
+### Separate learning rules by input
+
+With `--input-rules`, a neuron can learn differently from far sight, near sight, the aimed cell, the body, and other neurons.
+A genome or population from a run without the option starts with zero offsets, so its learning rule does not change at the start.
+Checkpoints save the option, so later stages use it without the flag.
+To turn it off, pass `--no-input-rules`. This removes the saved offsets.
+A resumed run keeps the saved setting and refuses a different one.
+See [Learning within one life](../explanation/agent-loop-and-learning.md#learning-within-one-life).
 
 ### Limit the effect of mutation
 
@@ -176,14 +194,6 @@ No training run has tuned the value. Try `0.1` first.
 
 The limit runs all new children through the recorded steps at the same time, so mutation needs about three times the memory.
 With 256 children and 216 hidden slots, its working memory on a CPU rises from 0.69 GB to 1.87 GB.
-
-### Keep inherited weights
-
-A run with `--inherit-decay` saves the option in the brain config of each checkpoint.
-Later stages and the viewer then use it without the flag.
-To turn it off for a saved genome or population, pass `--no-inherit-decay`.
-A resumed run keeps the saved setting and refuses a different one.
-The option needs floating-point weights and fixed wiring during each life.
 
 ### Stage 2 and Stage 4 options
 

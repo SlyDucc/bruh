@@ -83,6 +83,33 @@ def test_split_run_preserves_evolution(tmp_path, selection):
     assert not (tmp_path / "wrong").exists()
 
 
+def test_input_rules_extend_older_starts_but_not_a_resume(tmp_path):
+    """Older archives carry no offsets and no `input_rules` setting. A new run can add and remove the offsets."""
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
+    old, config, state = _run(tmp_path / "old", args)
+    assert "rule_offset" not in old and not config.input_rules
+    del state["arguments"]["input_rules"]
+    path = save_genome(tmp_path / "older.npz", old, config, state)
+    _run(tmp_path / "same", replace(args, gens=2, resume_population=path))
+    with pytest.raises(ValueError, match="input_rules"):
+        _run(tmp_path / "wrong", replace(args, gens=2, resume_population=path, input_rules=True))
+    batch, saved, _ = _run(tmp_path / "batch", replace(args, init_population=path, input_rules=True))
+    assert saved.input_rules and not np.any(batch["rule_offset"])
+    _equal(old, {k: v for k, v in batch.items() if k != "rule_offset"})
+    on = replace(args, init_population=tmp_path / "batch" / "population.npz")
+    assert _run(tmp_path / "kept", on)[1].input_rules
+    _run(tmp_path / "resumed", replace(args, gens=2, resume_population=on.init_population))
+    with pytest.raises(ValueError, match="input_rules"):
+        _run(tmp_path / "wrong", replace(args, gens=2, resume_population=on.init_population, input_rules=False))
+    removed, plain, _ = _run(tmp_path / "removed", replace(on, input_rules=False))
+    assert plain == config
+    _equal(old, removed)
+    single = replace(args, init_genome=tmp_path / "old" / "best_genome.npz", input_rules=True)
+    genomes, saved, _ = _run(tmp_path / "single", single)
+    assert saved.input_rules and genomes["rule_offset"].shape == (4, 5, 5, saved.hidden_max + saved.n_outputs)
+    assert not np.any(genomes["rule_offset"][0]) and np.any(genomes["rule_offset"][1:])
+
+
 def test_inherit_decay_follows_the_population(tmp_path):
     args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
     off, plain, _ = _run(tmp_path / "off", args)
