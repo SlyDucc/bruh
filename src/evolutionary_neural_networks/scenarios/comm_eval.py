@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -28,14 +29,13 @@ MAX_WORLDS = 256
 
 
 def _maybe_upgrade(genome: dict, loaded_cfg: BrainConfig, key):
-    """Upgrade a loaded genome to scalar 20 / actions 14 when shapes differ."""
-    old_n, old_out = loaded_cfg.scalar_inputs, loaded_cfg.n_outputs
-    hidden, conns = loaded_cfg.hidden_max, loaded_cfg.init_conns
-    new_cfg = matter_brain_config(scalar_inputs=20, n_outputs=14, GROW_HIDDEN_MAX=hidden, GROW_INIT_CONNS=conns)
-    if (old_n, old_out) == (20, 14):
-        return genome, new_cfg
-    old_cfg = matter_brain_config(scalar_inputs=old_n, n_outputs=old_out, GROW_HIDDEN_MAX=hidden, GROW_INIT_CONNS=conns)
-    return upgrade_genome_io(genome, old_cfg, new_cfg, key), new_cfg
+    """Widen a loaded genome to scalar 20 / actions 14, and keep every other saved brain setting."""
+    new_cfg = replace(loaded_cfg, scalar_inputs=20, n_outputs=14)
+    if new_cfg == loaded_cfg:
+        return genome, loaded_cfg
+    upgraded = upgrade_genome_io(genome, loaded_cfg, new_cfg, key)
+    # The upgrade template also holds packed synapses, which the brain builds itself from the saved leaves.
+    return {name: leaf for name, leaf in upgraded.items() if name in genome}, new_cfg
 
 
 class CommEvaluator:
