@@ -57,13 +57,15 @@ def _describe(directory):
     announced = directory / run_record.RECORD
     if any(p.is_symlink() for p in (checkpoint, summary, history, announced)):
         return None
-    record = json.loads(announced.read_text()) if announced.is_file() else {}
+    record = run_record.read(directory)
     data = json.loads(summary.read_text()) if summary.is_file() else {}
     meta = {}
     if checkpoint.is_file():
         with np.load(checkpoint, allow_pickle=False) as saved:
             meta = json.loads(str(saved["meta_json"]))["metadata"]
-    stage = record.get("stage") or _stage(data, meta)
+    stage = record.get("stage")
+    if stage not in STAGES:  # A wrapper script announces its own name.
+        stage = _stage(data, meta)
     if stage not in STAGES:
         return None
     args = (
@@ -103,11 +105,11 @@ def discover(roots):
     """List the runs below `roots`, and the announced runs in other folders."""
     results, seen = {}, set()
     for folder in _folders(roots):
-        real = folder.resolve()
-        if real in seen:
-            continue
-        seen.add(real)
         try:
+            real = folder.resolve()
+            if real in seen:
+                continue
+            seen.add(real)
             item = _describe(folder)
             if item:
                 results[item["id"]] = item
