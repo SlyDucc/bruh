@@ -45,6 +45,8 @@ class _Patch:
         arrays = {}
         for name, value in values.items():
             array = np.array(getattr(cells, name))
+            if name == "moisture":  # A cell that keeps its material also keeps what the ticks did to its moisture.
+                value = np.where(self.before["material"] != self.after["material"], value, array[self.index])
             array[self.index] = value
             arrays[name] = jnp.asarray(array)
         result = cells.replace(**arrays)

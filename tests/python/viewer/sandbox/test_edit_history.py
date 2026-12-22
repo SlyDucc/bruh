@@ -124,6 +124,17 @@ def test_undo_brings_back_the_moisture_that_a_tick_removed(sim):
     assert _material(sim, 2) == soil and int(owner._cells.moisture[2, 3, 3]) == 90
 
 
+def test_undo_keeps_the_moisture_of_a_cell_with_the_same_material(sim):
+    owner = sim._state
+    soil = owner._chem.names.index("soil")
+    _edit(sim, 2, material=soil)
+    owner._cells = owner._cells.replace(temp=owner._cells.temp.at[2, 3, 3].set(80))
+    _edit(sim, 2, material=soil)  # This edit changes only the temperature of the cell.
+    owner._cells = owner._cells.replace(moisture=owner._cells.moisture.at[2, 3, 3].set(70))
+    sim.control({"action": "undo"})
+    assert float(owner._cells.temp[2, 3, 3]) == 80 and int(owner._cells.moisture[2, 3, 3]) == 70
+
+
 def test_restore_clears_the_edits_of_the_world_before_it(sim):
     sim.control({"action": "snapshot"})
     _edit(sim, 2)
@@ -150,10 +161,13 @@ def test_a_damaged_scene_is_refused_and_keeps_the_world(sim):
     corrupt[60:100] = b"\xff" * 40
     cells = sim._state._cells
     no_names = np.frombuffer(b"{}", dtype=np.uint8)
+    names = json.dumps({"material_names": list(sim._state._chem.names), "agent_kinds": None}).encode()
+    no_kinds = np.frombuffer(names, dtype=np.uint8)
     small = np.zeros((2, 2, 2), dtype=np.uint16)
     for damaged, message in (
         (bytes(corrupt), "not a readable scene"),
         (_damage(sim, meta_json=no_names), "material names"),
+        (_damage(sim, meta_json=no_kinds), "agent kinds"),
         (_damage(sim, temp=small), "field temp"),
         (_damage(sim, pos=small), "field pos"),
     ):
