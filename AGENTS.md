@@ -63,7 +63,7 @@ The test `tests/python/matter/test_import_layers.py` checks this order. When thi
 | 3 | `passes/` (`charge`, `fields`, `fire`, `heat`, `life`, `moisture`, `move`, `react`, `support`) | Individual physics passes |
 | 3 | `fluids/` (`flow`, `pressure`, `diffusion`, `parcels`, `column`, `pipe`) | Fluid solver (`flow_pass`) and its reference models |
 | 4 | `step.py` | Pass scheduler (`run_tick`) |
-| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
+| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
 | 6 | `world/` (`state`, `step`, `rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
 | 7 | `render.py`, `health/` (`metrics`, `cycles`, `reports`), `sandbox/`, `scripted/` | Viewer encoding, health and cycle checks, headless sandbox, baselines |
 
