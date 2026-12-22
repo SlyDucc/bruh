@@ -39,9 +39,24 @@ def test_cycle_search_is_correct_for_every_small_graph(size):
     assert size == 1 or (found != np.arange(size)).any()
 
 
+@pytest.mark.parametrize("size", [17, 33, 1024])
+def test_cycle_search_follows_long_paths(size):
+    """A search that stops after a fixed number of hops passes every small graph, so check the longest paths."""
+    ids = np.arange(size)
+    dead_end = np.minimum(ids + 1, size - 1)
+    into_pair = np.where(ids == size - 1, size - 2, ids + 1)
+    ring = (ids + 1) % size
+    targets = np.stack([dead_end, into_pair, ring, np.maximum(ids - 1, 0)]).astype(np.int32)
+    found = np.asarray(jax.vmap(lambda target: _cycles(target, jnp.arange(size)))(targets))
+    np.testing.assert_array_equal(found, _parcels_after_cycles(targets))
+
+
 @pytest.mark.parametrize("shape", [(4, 4, 4), (8, 6, 4)])
 def test_blocks_and_reaction_pairs_rejoin_without_loss(shape):
-    """The code never reads a cell value to place it, so distinct labels cover every content of the grid."""
+    """The code never reads a cell value to place it, so distinct labels cover every content of the grid.
+
+    This is a round trip only. It does not show which cells share a block or a pair.
+    """
     labels = jnp.arange(np.prod(shape), dtype=jnp.int32).reshape(shape)
     for phase in range(8):
         offset = block_offset(phase)
@@ -65,6 +80,6 @@ def test_grid_rotation_moves_each_cell_to_its_rotated_point(side):
 
 @pytest.mark.parametrize("size", range(1, 7))
 def test_restore_order_undoes_every_placement(size):
-    genomes = np.arange(size)
+    fitness = np.arange(3 * size).reshape(3, size)  # Callers pass one row for each world seed.
     for order in itertools.permutations(range(size)):
-        np.testing.assert_array_equal(restore_order(genomes[list(order)], np.array(order)), genomes)
+        np.testing.assert_array_equal(restore_order(fitness[:, list(order)], np.array(order)), fitness)

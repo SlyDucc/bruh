@@ -10,7 +10,7 @@ import pytest
 from _cells_move_helpers import _cells_with_fields
 
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.fluids.flow import _cycles, enable_flow, refresh_flow
+from evolutionary_neural_networks.matter.fluids.flow import _cycles, _transport, enable_flow, refresh_flow
 from evolutionary_neural_networks.matter.physics.heat import heat_pass
 from evolutionary_neural_networks.matter.physics.move import move_pass
 from evolutionary_neural_networks.matter.sandbox import Scene, apply_edit, empty_bodies, load_scene, save_scene
@@ -235,3 +235,20 @@ def test_scene_rejects_missing_motion(chem):
     buf.seek(0)
     with pytest.raises(ValueError, match="displacement"):
         load_scene(buf, chem)
+
+
+def test_transport_carries_parcels_in_the_flow_direction(chem):
+    # Positive displacement points toward the next cell, and negative displacement toward the previous one.
+    cells = _pipe(chem)
+    ids = jnp.arange(cells.material.size, dtype=jnp.int32).reshape(cells.material.shape)
+    pending = jnp.zeros((3, *ids.shape))
+    pending = pending.at[0, 1, 1, 1].set(1).at[2, 2, 1, 1].set(1).at[0, 1, 1, 2].set(-1).at[2, 1, 1, 1].set(-1)
+    still = jnp.zeros(ids.shape, bool)
+    spill = jnp.zeros(pending.shape, bool)
+    moved, changed = _transport(cells.replace(charge=ids), pending, spill, still, jax.random.PRNGKey(0))
+    ring = [(1, 1, 1), (2, 1, 1), (2, 1, 2), (1, 1, 2)]
+    expected = ids
+    for source, target in zip(ring, ring[1:] + ring[:1], strict=True):
+        expected = expected.at[target].set(ids[source])
+    np.testing.assert_array_equal(moved.charge, expected)
+    np.testing.assert_array_equal(changed, expected != ids)

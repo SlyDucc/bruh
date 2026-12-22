@@ -144,4 +144,4 @@ A change to the traversal still needs the same comparison and a separate speed m
 - The graph count grows as `n^n`. Seven vertices describe this experiment only.
 - A model and its reference can share a wrong assumption. Review the example and the negative control together.
 - Revisit this decision after the first optimized implementation or a change to indexing or scatter semantics.
-  Compare defects found, review effort and test cost before extending the method.
+  Compare defects found, review effort and test cost before extending the method or adding a CI requirement.
