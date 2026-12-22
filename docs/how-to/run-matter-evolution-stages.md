@@ -160,6 +160,13 @@ Run `--help` on the stage file for the full list.
 | `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
 | `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
 | `--init-conns` | `16` | Random input to output connections in a new genome |
+| `--input-rules` | off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
+
+With `--input-rules`, a neuron can learn differently from far sight, near sight, the aimed cell, the body, and other neurons.
+A genome or population from a run without the option starts with zero offsets, so its learning rule does not change at the start.
+You cannot turn the option on with `--resume-population`. Use `--init-population`.
+The option stays on in later stages, because the checkpoint saves it.
+See [Learning within one life](../explanation/agent-loop-and-learning.md#learning-within-one-life).
 
 ### Stage 2 and Stage 4 options
 

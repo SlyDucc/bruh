@@ -106,6 +106,15 @@ def _add_tail_args(
     parser.add_argument("--smoke", action="store_true", help=smoke_help)
 
 
+def add_brain_option_args(parser: argparse.ArgumentParser) -> None:
+    """Add the opt-in learning options of the brain."""
+    parser.add_argument(
+        "--input-rules",
+        action="store_true",
+        help="let each neuron learn differently from far sight, near sight, the aimed cell, the body, and neurons",
+    )
+
+
 def check_stage_args(parser: argparse.ArgumentParser, args: argparse.Namespace, *, solo_stage: str = "") -> None:
     """Stop with a usage error when the shared counts are out of range. `solo_stage` names a one-agent stage."""
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:

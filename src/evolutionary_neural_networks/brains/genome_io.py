@@ -100,6 +100,7 @@ def load_archive(path: Path, *, defaults: BrainConfig | None = None) -> tuple[di
 _NODE_VECTOR_LEAVES = ("node_mask", "retain", "oja", "stdp_f", "log_unit")
 _NODE_MATRIX_LEAVES = (
     "abcde",
+    "rule_offset",
     "hormone_emit",
     "hormone_rec_gain",
     "hormone_rec_bias",
@@ -165,11 +166,11 @@ def _embed_node_vec(name, old_arr, out, old_h: int, new_h: int, old_out: int):
 def _embed_node_mat(name, old_arr, out, old_h: int, new_h: int, old_out: int):
     """Embed one per-node matrix leaf, shifting output columns from `old_h:` to `new_h:`."""
     old_m = old_h + old_out
-    if old_arr.ndim != 2 or old_arr.shape[1] != old_m or old_arr.shape[0] > out.shape[0]:
+    if old_arr.ndim != out.ndim or old_arr.shape[-1] != old_m or old_arr.shape[0] > out.shape[0]:
         raise ValueError(f"{name} shape {old_arr.shape} does not match old/new config")
     rows = old_arr.shape[0]
-    out = out.at[:rows, :old_h].set(old_arr[:, :old_h])
-    return out.at[:rows, new_h : new_h + old_out].set(old_arr[:, old_h:old_m])
+    out = out.at[:rows, ..., :old_h].set(old_arr[..., :old_h])
+    return out.at[:rows, ..., new_h : new_h + old_out].set(old_arr[..., old_h:old_m])
 
 
 def _embed_pc(name, old_arr, out, old_h: int, new_h: int, old_out: int, old_n_in: int):

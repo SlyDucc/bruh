@@ -59,6 +59,7 @@ class BrainConfig:
     salience_near_heads: int = 0
     salience_far_rays: bool = True
     predictive: bool = False
+    input_rules: bool = False
     mut_add_conn: float = 0.25
     mut_del_conn: float = 0.15
     mut_add_neuron: float = 0.08

@@ -24,6 +24,8 @@ from evolutionary_neural_networks.brains.growing.attention import (
 )
 from evolutionary_neural_networks.brains.growing.config import (
     UNIT_START,
+    add_input_rules,
+    input_groups,
 )
 from evolutionary_neural_networks.brains.growing.step import (
     _modulator_signal,
@@ -90,6 +92,7 @@ class GrowingBrain:
         self.n_out = len(self.out_logits)
         self.m = self.h_max + self.n_out
         self.n_nodes = self.n_in + self.m
+        self.input_group = input_groups(config) if config.input_rules else None
         self.init_conns = config.init_conns
         self.cost_synapse = config.cost_synapse
         self.cost_neuron = config.cost_neuron
@@ -204,7 +207,7 @@ class GrowingBrain:
         if self.levels:
             # Unit size of each target neuron: weight = level * unit. `w0` stays the float starting value.
             params["log_unit"] = jnp.full((self.m,), jnp.log(UNIT_START), jnp.float32)
-        return params
+        return add_input_rules(params) if self.config.input_rules else params
 
     def _init_hormones_stdp(self, params):
         """Optional hormone channels (zero-init) and the STDP coefficient for hormone/STDP genomes."""

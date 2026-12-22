@@ -32,7 +32,11 @@ from evolutionary_neural_networks.scenarios.foraging_eval import evaluate_best a
 from evolutionary_neural_networks.scenarios.foraging_eval import finalize as _finalize
 from evolutionary_neural_networks.scenarios.foraging_eval import train_step as _train_step
 from evolutionary_neural_networks.scenarios.selection import DEFAULT_LCB_WEIGHT, DEFAULT_SELECTION, SELECTION_MODES
-from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
+from evolutionary_neural_networks.scenarios.stage_cli import (
+    add_brain_option_args,
+    add_common_stage_args,
+    run_cli,
+)
 from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
     StageSpec,
@@ -206,7 +210,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         gens=60,
         init_genome=True,
         out_dir=Path("runs/stage1"),
-        after_physics=(_add_environment_args, _add_selection_args, _add_vision_args, _add_curriculum_args),
+        after_physics=(
+            _add_environment_args,
+            _add_selection_args,
+            _add_vision_args,
+            _add_curriculum_args,
+            add_brain_option_args,
+        ),
     )
     p.set_defaults(food_metric="food_energy_gain")
     args = p.parse_args(argv)

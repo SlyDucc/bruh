@@ -9,7 +9,7 @@ import jax
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome
+from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.scenarios.population import stage_start
@@ -81,3 +81,22 @@ def test_split_run_preserves_evolution(tmp_path, selection):
     with pytest.raises(ValueError, match="population.npz"):
         _run(tmp_path / "wrong", replace(args, init_population=first / "last_genome.npz"))
     assert not (tmp_path / "wrong").exists()
+
+
+def test_input_rules_extend_older_starts_but_not_a_resume(tmp_path):
+    """Archives from before the option carry no offsets and no `input_rules` argument."""
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=2)
+    old, config, state = _run(tmp_path / "old", args)
+    assert "rule_offset" not in old and not config.input_rules
+    del state["arguments"]["input_rules"]
+    path = save_genome(tmp_path / "older.npz", old, config, state)
+    _run(tmp_path / "same", replace(args, gens=2, resume_population=path))
+    with pytest.raises(ValueError, match="input_rules"):
+        _run(tmp_path / "wrong", replace(args, gens=2, resume_population=path, input_rules=True))
+    batch, saved, _ = _run(tmp_path / "batch", replace(args, init_population=path, input_rules=True))
+    assert saved.input_rules and not np.any(batch["rule_offset"])
+    _equal(old, {k: v for k, v in batch.items() if k != "rule_offset"})
+    single = replace(args, init_genome=tmp_path / "old" / "best_genome.npz", input_rules=True)
+    genomes, saved, _ = _run(tmp_path / "single", single)
+    assert saved.input_rules and genomes["rule_offset"].shape == (4, 5, 5, saved.hidden_max + saved.n_outputs)
+    assert not np.any(genomes["rule_offset"][0]) and np.any(genomes["rule_offset"][1:])

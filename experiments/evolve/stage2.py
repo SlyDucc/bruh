@@ -13,7 +13,12 @@ from evolutionary_neural_networks.scenarios.lifetime_eval import evaluate_best a
 from evolutionary_neural_networks.scenarios.lifetime_eval import format_row as _format_row
 from evolutionary_neural_networks.scenarios.lifetime_eval import setup as _setup
 from evolutionary_neural_networks.scenarios.lifetime_eval import train_step as _train_step
-from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, check_stage_args, run_cli
+from evolutionary_neural_networks.scenarios.stage_cli import (
+    add_brain_option_args,
+    add_common_stage_args,
+    check_stage_args,
+    run_cli,
+)
 from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
     StageSpec,
@@ -63,6 +68,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--vision-rays", action="store_true")
     p.add_argument("--vision-range", type=int, default=24)
     p.add_argument("--eat-cost", type=float)
+    add_brain_option_args(p)
     args = p.parse_args(argv)
     _check_growth(p, args)
     if args.steps is None:

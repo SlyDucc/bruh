@@ -61,6 +61,7 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `salience_near_heads` | `GROW_SALIENCE_NEAR_HEADS` | 0 | 0 | Evolved WTA salience heads over the 27 near slots; 0 disables |
 | `salience_far_rays` | `GROW_SALIENCE_FAR_RAYS` | `True` | `True` | Treat far slots as 27 rays with proximity hit-gating; `False` uses 3x3x3 patch coords |
 | `predictive` | `GROW_PREDICTIVE` | `False` | `False` | Predictive coding and homeostasis (ADR 0004) |
+| `input_rules` | `GROW_INPUT_RULES` | `False` | `False` | Separate learning rule offsets for each kind of input |
 | `mut_add_conn` | `GROW_MUT_ADD_CONN` | 0.25 | 0.25 | Chance per child to add one connection |
 | `mut_del_conn` | `GROW_MUT_DEL_CONN` | 0.15 | 0.15 | Chance per child to delete one connection |
 | `mut_add_neuron` | `GROW_MUT_ADD_NEURON` | 0.08 | 0.08 | Chance per child to split a connection |

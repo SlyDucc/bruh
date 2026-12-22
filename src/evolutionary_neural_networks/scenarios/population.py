@@ -1,13 +1,13 @@
 """Transfer a final cohort or continue selection from its last evaluated generation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_init_genome
-from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.growing import GrowingBrain, add_input_rules
 from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.scenarios.evolve import evolve_with_elites
 from evolutionary_neural_networks.scenarios.stage_common import random_population
@@ -31,12 +31,24 @@ def population_state(gen, index, fitness, selection) -> dict:
     }
 
 
+_BRAIN_OPTIONS = ("input_rules",)
+
+
+def with_brain_options(args, genomes, config):
+    """Turn on the requested learning options for a genome, a batch, or `None`. A saved option stays on."""
+    asked = {name: True for name in _BRAIN_OPTIONS if getattr(args, name, False)}
+    config = replace(config, **asked)
+    if genomes is not None and config.input_rules:
+        genomes = add_input_rules(genomes)
+    return genomes, config
+
+
 def stage_start(args, default_config):
     """Use the saved brain layout for both batched and single-genome starts."""
     saved = getattr(args, "population", None)
     if saved is not None:
         return None, saved.config
-    return load_init_genome(getattr(args, "init_genome", None), default_config)
+    return with_brain_options(args, *load_init_genome(getattr(args, "init_genome", None), default_config))
 
 
 def _check_resume(state, args):
@@ -57,7 +69,9 @@ def _check_resume(state, args):
     }
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
-    for key, old in state["arguments"].items():
+    # Archives from before an option existed do not list it. They ran with the option off.
+    saved = {**dict.fromkeys(_BRAIN_OPTIONS, False), **state["arguments"]}
+    for key, old in saved.items():
         if key in ignored:
             continue
         current = getattr(args, key, None)
@@ -84,7 +98,7 @@ def load_population(path, args) -> Population:
             raise ValueError("Invalid population leaf shape or dtype")
     if not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
         raise ValueError("Population has masked output neurons")
-    return Population(genomes, config, state)
+    return Population(*with_brain_options(args, genomes, config), state)
 
 
 class Evolution:
