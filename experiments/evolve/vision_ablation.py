@@ -21,6 +21,7 @@ from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, SPAWN_LAYOUTS, EnvironmentMix
 from evolutionary_neural_networks.scenarios.environments.patchwork import REGION_SIDE
 from evolutionary_neural_networks.scenarios.foraging_eval import HOLDOUT_SEED_BASE
+from evolutionary_neural_networks.scenarios.lifetime_eval import forage_world
 from evolutionary_neural_networks.scenarios.vision_ablation import (
     ABLATION_MODES,
     format_ablation_table,
@@ -83,14 +84,24 @@ def _load_target(args: argparse.Namespace):
     return GrowingBrain(saved.brain), saved.genome, saved.body, saved.arguments
 
 
-def _resolve(args: argparse.Namespace, saved: dict) -> argparse.Namespace:
-    """Fill each world setting without a flag from `saved`, else from the script default."""
-    values = {}
+def _resolve(args: argparse.Namespace, saved: dict, body: BodyConfig) -> argparse.Namespace:
+    """Fill each world setting without a flag from `saved`, else from the script default, and name the defaults."""
+    if saved.get("curriculum") == "lifetime":
+        grid, environment = forage_world(saved["grid"], saved.get("smoke", False))
+        saved = {**saved, "grid": grid, "environment": environment}
+    if body.signal_channels > 1:  # The communication stage has one scout and one listener, and saves no count.
+        saved = {**saved, "agents_per_world": saved.get("agents_per_world") or 2}
+    values, missing = {}, []
     for name, default in _WORLD_DEFAULTS.items():
         value = getattr(args, name)
         if value is None:
             value = saved.get(name)
-        values[name] = default if value is None else value
+        if value is None:
+            value = default
+            missing.append(name)
+        values[name] = value
+    if args.genome and missing:
+        print(f"not saved with the genome, using defaults: {', '.join(missing)}")
     return argparse.Namespace(**{**vars(args), **values})
 
 
@@ -99,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     chem = compile_catalog()
     brain, genome, body, saved = _load_target(args)
-    args = _resolve(args, saved)
+    args = _resolve(args, saved, body)
     flags = {name: getattr(args, name) for name in ("vision_rays", "vision_range", "eat_cost")}
     world_cfg = WorldConfig(
         grid=Config(*args.grid),

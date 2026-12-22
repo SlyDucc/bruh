@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 from pathlib import Path
 
@@ -181,6 +182,32 @@ def test_cli_uses_the_settings_saved_with_the_genome(cli, tmp_path, monkeypatch)
     assert cli.main(["--genome", path, *flags]) == 0
     assert (seen["body"].vision_rays, seen["body"].eat_cost, seen["spawn"]) == (False, 0.2, "spread")
     assert (seen["world"].physics_ticks, seen["world"].fluid_flow) == (3, False)
+
+
+def _saved_world(cli, tmp_path, monkeypatch, config, arguments) -> dict:
+    """Return the world settings that the script picks for a fresh genome saved with `arguments`."""
+    genome = jax.tree.map(lambda x: np.asarray(x[0]), random_population(GrowingBrain(config), 1, 0))
+    path = str(save_genome(tmp_path / "genome.npz", genome, config, {"arguments": arguments}))
+    seen = _record_runs(cli, monkeypatch)
+    assert cli.main(["--genome", path]) == 0
+    return seen
+
+
+def test_cli_uses_the_foraging_world_of_the_lifetime_curriculum(cli, tmp_path, monkeypatch) -> None:
+    """The saved Stage 2 grid is the color choice arena, so the ablation takes the foraging grid and biomes."""
+    saved = {"curriculum": "lifetime", "grid": [20, 10, 20], "smoke": False, "agents_per_world": 4}
+    seen = _saved_world(cli, tmp_path, monkeypatch, matter_brain_config(), saved)
+    assert seen["world"].grid == Config(32, 16, 32) and seen["world"].max_agents == 4
+    assert seen["mix"] == EnvironmentMix.from_options("arid,ecosystem,forest,highlands,wetland")
+
+
+def test_cli_names_defaults_and_gives_communication_genomes_two_agents(cli, tmp_path, monkeypatch, capsys) -> None:
+    """A communication run saves no agent count, and settings missing from the file are named."""
+    config = dataclasses.replace(matter_brain_config(), scalar_inputs=20, n_outputs=14)
+    seen = _saved_world(cli, tmp_path, monkeypatch, config, {"grid": [20, 10, 20], "agents_per_world": None})
+    assert seen["world"].max_agents == 2
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("not saved"))
+    assert "environment" in line and "grid" not in line and "agents_per_world" not in line
 
 
 def test_cli_loads_saved_fixture_genome_and_prints_table(cli, capsys, monkeypatch) -> None:
