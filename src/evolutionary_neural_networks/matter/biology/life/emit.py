@@ -11,6 +11,7 @@ import jax.numpy as jnp
 
 from ...cells import Cells
 from ...chemistry import Chemistry
+from ...draws import randint, uniform
 from ...schema.base import ANY, DOWN, E_MAX, SELF, UP
 from .plan import SlotPlan, emit_plan
 
@@ -71,7 +72,7 @@ def _encode_slot_dirs(
     if DOWN in dirs:
         code = jnp.where(eligible & (direction == DOWN), jnp.int8(1), code)
     if ANY in dirs:
-        choice = jax.random.randint(choice_key, eligible.shape, 0, len(_FACE_OFFSETS))
+        choice = randint(choice_key, eligible.shape, 0, len(_FACE_OFFSETS))
         code = jnp.where(eligible & (direction == ANY), (choice + 2).astype(jnp.int8), code)
     if SELF in dirs:
         code = jnp.where(eligible & (direction == SELF), jnp.int8(8), code)
@@ -113,7 +114,7 @@ def _slot_codes(
         eligible
         & (temp_f >= chem.emit_temp_lo[snapshot_i, slot])
         & (temp_f <= chem.emit_temp_hi[snapshot_i, slot])
-        & (jax.random.uniform(chance_key, snapshot_i.shape) < chem.emit_chance[snapshot_i, slot])
+        & (uniform(chance_key, snapshot_i.shape) < chem.emit_chance[snapshot_i, slot])
     )
     return product, _encode_slot_dirs(eligible, direction, plan.dirs, choice_key)
 

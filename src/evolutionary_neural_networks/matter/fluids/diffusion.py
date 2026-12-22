@@ -5,6 +5,7 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.matter.cells import Cells, block_offset, from_corners, interior_mask
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.draws import randint, uniform
 from evolutionary_neural_networks.matter.fluids.parcels import gather_parcels
 from evolutionary_neural_networks.matter.schema.base import GAS
 
@@ -31,7 +32,7 @@ def gas_diffusion_pass(
 
     offset_key, axis_key, exchange_key = jax.random.split(key, 3)
     offset = block_offset(jax.random.randint(offset_key, (), 0, 8))
-    axes = jax.random.randint(axis_key, tuple(n // 2 for n in shape), 0, 3)
+    axes = randint(axis_key, tuple(n // 2 for n in shape), 0, 3)
     axis = from_corners((axes,) * 8, offset).ravel()
     coordinate = coords.reshape(3, -1)[axis, ids]
     lower = (coordinate % 2) == jnp.stack(offset)[axis]
@@ -41,7 +42,7 @@ def gas_diffusion_pass(
 
     # Both endpoints use the draw at the lower coordinate to keep the exchange atomic.
     chance = jnp.clip(6 * diffusivity_m2_s * chem.tick_s / chem.cell_size_m**2, 0.0, 1.0)
-    draw = jax.random.uniform(exchange_key, material.shape)
+    draw = uniform(exchange_key, material.shape)
     exchange = eligible & (draw[jnp.minimum(ids, partner)] < chance)
     sources = jnp.where(exchange, partner, ids)
 

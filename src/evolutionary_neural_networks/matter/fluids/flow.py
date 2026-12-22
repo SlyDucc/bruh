@@ -5,6 +5,7 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.matter.cells import Cells, FluidCells, interior_mask
 from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.draws import uniform
 from evolutionary_neural_networks.matter.fluids import parcels
 from evolutionary_neural_networks.matter.fluids.diffusion import gas_diffusion_pass
 from evolutionary_neural_networks.matter.fluids.pressure import project_velocity
@@ -152,7 +153,7 @@ def _transport(cells, pending, spill, reserved, key):
     free = ~reserved.ravel()
     score = jnp.where(free & free[neighbors], score, 0.0)
     best = jnp.max(score, axis=0)
-    tie = jax.random.uniform(key, score.shape)
+    tie = uniform(key, score.shape)
     choice = jnp.argmax(jnp.where(score == best, tie, -1.0), axis=0)
     target = jnp.where(best >= 1, neighbors[choice, ids], ids)
     sources = _cycles(target, ids)

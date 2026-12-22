@@ -17,6 +17,7 @@ import jax.numpy as jnp
 
 from ..cells import Cells, block_offset, block_valid_axes, effective_density, from_corners, to_corners
 from ..chemistry import Chemistry
+from ..draws import uniform
 from ..schema.base import GAS, LIQUID, POWDER, SOLID
 
 _VERTICAL = ((2, 0), (3, 1), (6, 4), (7, 5))
@@ -176,7 +177,7 @@ def move_pass(
     ok_x, ok_y, ok_z = block_valid_axes(cells.material.shape, offset)
     block_shape = tuple(int(size) // 2 for size in cells.material.shape)
     mirror_key, sideways_key = jax.random.split(key, 2)
-    mirror_bit = jax.random.uniform(mirror_key, block_shape) < 0.5
+    mirror_bit = uniform(mirror_key, block_shape) < 0.5
     indices = jnp.arange(cells.material.size, dtype=jnp.int32).reshape(cells.material.shape)
     mirrored = _mirror_corners(to_corners(indices, offset), mirror_bit)
 
@@ -186,7 +187,7 @@ def move_pass(
 
     mat = corners(cells.material)
     temp_c = corners(cells.temp)
-    draws = jax.random.uniform(sideways_key, (8, *block_shape))
+    draws = uniform(sideways_key, (8, *block_shape))
     if blocked is not None:
         blocked = corners(blocked)
     perm_idx = _movement_rules(mat, temp_c, chem, draws, (ok_x, ok_y, ok_z), powders_only, blocked)
@@ -244,7 +245,7 @@ def _selected_draws(keys, shape, ids):
 
     def draws(key):
         mirror_key, sideways_key = jax.random.split(key)
-        return jax.random.uniform(mirror_key, shape) < 0.5, jax.random.uniform(sideways_key, (8, *shape))
+        return uniform(mirror_key, shape) < 0.5, uniform(sideways_key, (8, *shape))
 
     mirrors, sideways = jax.vmap(draws)(keys)
     return mirrors.ravel()[ids], jnp.moveaxis(sideways, 1, 0).reshape(8, -1)[:, ids]

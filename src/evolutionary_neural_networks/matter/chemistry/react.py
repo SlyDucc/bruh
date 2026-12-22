@@ -23,6 +23,7 @@ import jax.numpy as jnp
 
 from ..cells import Cells, block_offset, block_valid_axes, from_corners, to_corners
 from ..chemistry import Chemistry
+from ..draws import uniform
 
 
 def _select_pairs(corners: tuple[jax.Array, ...], axis: jax.Array) -> tuple[jax.Array, jax.Array]:
@@ -159,7 +160,7 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
     pair_shape = mat_1.shape
     slot_count = int(chem.chance.shape[2])
     key_a = jax.random.split(key, 2)[0]
-    draws_a = jax.random.uniform(key_a, pair_shape + (slot_count,))
+    draws_a = uniform(key_a, pair_shape + (slot_count,))
     limits = (temp_1, temp_2, charge_1, charge_2, burn_1, burn_2)
     ok_x, ok_y, ok_z = block_valid_axes(cells.material.shape, offset)
     pair_valid = jnp.where(axis == 0, ok_x, jnp.where(axis == 1, ok_y, ok_z))[..., None, None]

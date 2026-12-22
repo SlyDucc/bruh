@@ -60,6 +60,7 @@ The test `tests/python/matter/test_import_layers.py` checks this order. When thi
 | :--- | :--- | :--- |
 | 1 | `catalog/*.toml`, `schema/` (`base`, `reactions`, `records`, `materials`, `checks`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
 | 2 | `cells.py` | `Cells`, `FluidCells`, and `Config` state |
+| 2 | `draws.py` | Random draws for whole grids, equal to `jax.random` |
 | 3 | `physics/` (`charge`, `heat`, `moisture`, `move`, `support`) | Passes for gravity, structure, heat, charge, and moisture |
 | 3 | `chemistry/` (`react`, `fire`) | Passes for contact reactions and burning |
 | 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |

@@ -1,6 +1,6 @@
 """Import-layer test for the matter package (ADR 0012, section 9, and ADR 0030).
 
-Layers: 1 catalog/schema/chemistry, 2 cells, 3 passes and fluids, 4 step,
+Layers: 1 catalog/schema/chemistry, 2 cells/draws, 3 passes and fluids, 4 step,
 5 agents, 6 world, 7 render/health/scripted. The passes are in `physics/`,
 `biology/`, `signals/`, and `chemistry/` (`react` and `fire` only). A name in
 the layer mapping covers a module file and a package directory, and the
@@ -27,6 +27,7 @@ LAYER_BY_STEM = {
     "schema": 1,
     "chemistry": 1,
     "cells": 2,
+    "draws": 2,
     "physics": 3,
     "chemistry.react": 3,
     "chemistry.fire": 3,

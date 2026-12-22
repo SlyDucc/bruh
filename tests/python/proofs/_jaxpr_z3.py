@@ -231,7 +231,8 @@ class Translator:
 
 def translate(function, *inputs: Symbols) -> tuple[list, list]:
     """Trace `function` and return its outputs as Z3 arrays, with the conditions that keep lookups in range."""
-    closed = jax.make_jaxpr(function)(*(jax.ShapeDtypeStruct(x.terms.shape, x.dtype) for x in inputs))
+    # JAX reuses the trace of a function object. A new lambda keeps a planted bug from meeting the old trace.
+    closed = jax.make_jaxpr(lambda *x: function(*x))(*(jax.ShapeDtypeStruct(x.terms.shape, x.dtype) for x in inputs))
     translator = Translator()
     outputs = translator.run(closed, [x.terms for x in inputs])
     return outputs, [condition for condition in translator.in_range if not ops.z3.is_true(condition)]

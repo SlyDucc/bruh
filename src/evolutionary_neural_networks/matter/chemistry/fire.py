@@ -20,6 +20,7 @@ import jax.numpy as jnp
 
 from ..cells import FACE_NEIGHBOR_SLICES, Cells
 from ..chemistry import Chemistry
+from ..draws import uniform
 
 MAX_BURN_TEMP = 1000.0
 AUTO_IGNITE_TEMP = 300.0
@@ -50,7 +51,7 @@ def fire_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     heated_temp = jnp.where(self_active, self_heated, temp_with_nbrs)
 
     burning_neighbor = _neighbor_sum(burning_start.astype(jnp.float32)) > 0
-    draws = jax.random.uniform(key, cells.material.shape)
+    draws = uniform(key, cells.material.shape)
     hot_enough = cells.temp.astype(jnp.float32) >= jnp.float32(AUTO_IGNITE_TEMP)
     moist_f = (
         jnp.zeros_like(heated_temp)

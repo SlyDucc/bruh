@@ -11,6 +11,7 @@ import jax.numpy as jnp
 
 from ..cells import FACE_NEIGHBOR_SLICES, Cells
 from ..chemistry import Chemistry
+from ..draws import uniform
 from ..schema.base import POWDER
 
 _MAX_PAIR_SHARE = 0.125
@@ -23,16 +24,17 @@ _INV_255 = 1.0 / 255.0
 def _neighbor_flags(
     pad_mat: jax.Array, src_tbl: jax.Array, empty_tbl: jax.Array
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Return `(has_src, src_above, exposed)` from one edge-padded uint8 material grid."""
-    first = pad_mat[FACE_NEIGHBOR_SLICES[0]]
-    has_src = src_tbl[first]
-    exposed = empty_tbl[first]
+    """Return `(has_src, src_above, exposed)` from one edge-padded uint8 material grid.
+
+    Each cell looks up both flags once and packs them into one byte, so the six neighbors need no lookup of their
+    own (proof: tests/python/proofs/test_moisture_proofs.py).
+    """
+    flags = (src_tbl.astype(jnp.uint8) | (empty_tbl.astype(jnp.uint8) << 1))[pad_mat]
+    around = flags[FACE_NEIGHBOR_SLICES[0]]
     for sl in FACE_NEIGHBOR_SLICES[1:]:
-        nbr = pad_mat[sl]
-        has_src = has_src | src_tbl[nbr]
-        exposed = exposed | empty_tbl[nbr]
-    src_above = src_tbl[pad_mat[FACE_NEIGHBOR_SLICES[_UP_NEIGHBOR_IDX]]]
-    return has_src, src_above, exposed
+        around = around | flags[sl]
+    above = flags[FACE_NEIGHBOR_SLICES[_UP_NEIGHBOR_IDX]]
+    return (around & 1) != 0, (above & 1) != 0, (around & 2) != 0
 
 
 def _diffuse_moisture(
@@ -52,7 +54,7 @@ def _stochastic_u8(values: jax.Array, key: jax.Array) -> jax.Array:
     scaled = jnp.clip(values * 255.0, 0.0, 255.0)
     lo = jnp.floor(scaled)
     frac = scaled - lo
-    bump = (jax.random.uniform(key, scaled.shape) < frac).astype(jnp.float32)
+    bump = (uniform(key, scaled.shape) < frac).astype(jnp.float32)
     return jnp.clip(lo + bump, 0.0, 255.0).astype(jnp.uint8)
 
 
