@@ -1,4 +1,4 @@
-// Sandbox dock cards: tool, plane, material, visibility, simulation,
+// Sandbox dock cards: tool, plane, material, simulation,
 // inspector, and help builders shared by ui.js through one
 // state object. All dynamic text uses createElement and textContent.
 import { createInspector } from "./inspect.js";
@@ -246,47 +246,6 @@ export function buildPaletteCard(u) {
     const match = paletteCard.querySelector(".sb-mat-row:not([hidden]) .sb-mat-pick");
     if (match) { match.click(); match.focus(); }
   });
-}
-
-function _resetCuts(u) {
-  u.state.cutX = u.sizeX - 1; u.state.cutY = u.sizeY - 1; u.state.cutZ = u.sizeZ - 1;
-  u.state.showShell = false; if (u.shellEl) u.shellEl.checked = false; u.shellToggle.checked = false;
-  for (const c of u.cutControls) {
-    c.slider.value = String(u.state[c.key]); c.out.textContent = `${c.label} = ${u.state[c.key]} / ${c.size - 1}`;
-  }
-  u.ctx.requestDraw(); _refreshGhost(u);
-}
-
-export function buildVisibilityCard(u) {
-  const state = u.state;
-  const visCard = _card(u, "Visibility");
-  const cutDefs = [["Cut X", u.sizeX, "cutX"], ["Cut Y", u.sizeY, "cutY"], ["Cut Z", u.sizeZ, "cutZ"]];
-  for (const [label, size, key] of cutDefs) {
-    const wrap = makeEl("div", "sb-cut");
-    const slider = document.createElement("input");
-    slider.type = "range"; slider.min = "0"; slider.max = String(Math.max(0, size - 1));
-    slider.step = "1"; slider.value = String(state[key]); slider.setAttribute("aria-label", label);
-    const out = makeEl("span", "nums", `${label.split(" ")[1]} = ${state[key]} / ${size - 1}`);
-    wrap.appendChild(makeEl("span", "", label)); wrap.appendChild(slider);
-    wrap.appendChild(out);
-    visCard.appendChild(wrap);
-    slider.addEventListener("input", () => {
-      state[key] = Number(slider.value) || 0; out.textContent = `${label.split(" ")[1]} = ${state[key]} / ${size - 1}`;
-      u.ctx.requestDraw(); _refreshGhost(u); });
-    u.cutControls.push({ slider, out, key, size, label: label.split(" ")[1] });
-  }
-  const shellRow = _row(visCard);
-  const shellToggle = document.createElement("input");
-  shellToggle.type = "checkbox"; shellToggle.checked = state.showShell;
-  u.shellToggle = shellToggle;
-  const shellLabel = makeEl("label", "", "");
-  shellLabel.appendChild(shellToggle); shellLabel.appendChild(document.createTextNode(" Show shell"));
-  shellRow.appendChild(shellLabel);
-  shellToggle.addEventListener("change", () => {
-    state.showShell = shellToggle.checked; if (u.shellEl) u.shellEl.checked = state.showShell;
-    u.ctx.requestDraw(); _refreshGhost(u);
-  });
-  _button(shellRow, "Reset cuts", () => _resetCuts(u));
 }
 
 async function _saveScene(u) {

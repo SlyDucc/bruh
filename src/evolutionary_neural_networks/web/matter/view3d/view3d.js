@@ -11,6 +11,7 @@ import {
   cameraRay,
   cameraViewProj,
   defaultCamera,
+  refitCamera,
   makeScratch,
   packInstances,
   pickVoxel,
@@ -102,6 +103,7 @@ function _drawFrame(s) {
   const gl = s.gl;
   const frameStart = performance.now();
   const aspect = _ensureSize(s);
+  s.cam = refitCamera(s.cam, s.snap.shape, aspect);
   const { vp } = cameraViewProj(s.cam, aspect, false);
   gl.useProgram(s.prog);
   gl.uniformMatrix4fv(s.uViewProj, false, vp);
@@ -206,8 +208,7 @@ function _pickAt(s, clientX, clientY) {
   if (!s.snap || !s.info) return;
   const ray = _rayAt(s, clientX, clientY);
   if (!ray) return;
-  const opts = { showShell: s.opts.showShell, cutY: s.opts.cutY, cutZ: s.opts.cutZ };
-  const hit = pickVoxel(ray.origin, ray.dir, s.snap, s.info, opts, agentPicker(ray.origin, ray.dir, s.snap, opts));
+  const hit = pickVoxel(ray.origin, ray.dir, s.snap, s.info, s.opts, agentPicker(ray.origin, ray.dir, s.snap, s.opts));
   if (hit && s.callbacks && s.callbacks.onPick) s.callbacks.onPick(hit);
 }
 
