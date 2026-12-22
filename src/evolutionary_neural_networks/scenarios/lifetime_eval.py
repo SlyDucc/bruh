@@ -13,6 +13,7 @@ from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.capacity import Capacity
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.foraging_eval import ForagingEvaluator
+from evolutionary_neural_networks.scenarios.mutation_probe import record_probe
 from evolutionary_neural_networks.scenarios.population import stage_start
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
@@ -52,6 +53,7 @@ def setup(args):
         brain,
         config,
         init,
+        probe=record_probe(chem, cfg.body) if args.mutation_effect else None,
         chem=chem,
         cfg=cfg,
         run=make_rollout(chem, brain, cfg, args.steps),

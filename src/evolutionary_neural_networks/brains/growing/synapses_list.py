@@ -67,6 +67,7 @@ def setup_list(brain, genome: dict, carry: dict, started: jnp.ndarray, node_mask
             conn_mask=on_f,
             lvl=None,
             w_prev=jnp.where(started, carry["w"], syn["w0"]),
+            w_born=syn["w0"],
             e_prev=carry["syn_e"],
         )
     unit_all = brain._unit(genome)

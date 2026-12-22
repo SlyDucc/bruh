@@ -45,6 +45,34 @@ def synapse_count(carry: dict) -> jnp.ndarray:
     return carry["conn_mask"].sum()
 
 
+# Kinds of input that can each have their own learning rule: far sight, near sight, the aimed cell, body, and neurons.
+INPUT_GROUPS = 5
+_FAR, _NEAR, _AIM, _BODY, _NEURON = range(INPUT_GROUPS)
+_NEAR_CELLS = 27  # the 3x3x3 patch around the body comes first in `BrainObs.spatial`
+
+
+def input_groups(config) -> jnp.ndarray:
+    """The input group of each source node `(n_nodes,)`, in the order that the brain concatenates its inputs."""
+    c_ret = config.retina_out_channels
+    if config.salience_far_heads or config.salience_near_heads:
+        head = 4 + c_ret
+        sizes = [(_FAR, config.salience_far_heads * head), (_NEAR, config.salience_near_heads * head), (_AIM, c_ret)]
+    else:
+        width = c_ret if config.retina else config.spatial_channels
+        near = min(_NEAR_CELLS, config.spatial_cells)
+        sizes = [(_NEAR, near * width), (_FAR, (config.spatial_cells - near) * width)]
+    sizes += [(_BODY, config.scalar_inputs), (_NEURON, config.hidden_max + config.n_outputs)]
+    return jnp.concatenate([jnp.full((size,), group, jnp.int32) for group, size in sizes])
+
+
+def add_input_rules(genomes: dict) -> dict:
+    """Give one genome or a batch zero rule offsets, so that it learns exactly as before until mutation moves them."""
+    if "rule_offset" in genomes:
+        return genomes
+    *batch, m = jnp.shape(genomes["node_mask"])
+    return {**genomes, "rule_offset": jnp.zeros((*batch, INPUT_GROUPS, 5, m), jnp.float32)}
+
+
 _HORMONE_NODE_KEYS = (
     "hormone_emit",
     "hormone_rec_gain",

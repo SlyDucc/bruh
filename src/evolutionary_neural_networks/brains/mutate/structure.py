@@ -103,6 +103,8 @@ def add_neuron(rng, params: dict, p_add: float, n_out: int = N_ACTIONS) -> dict:
             out[hk] = jnp.where(do_it, out[hk].at[:, h_new].set(0.0), out[hk])
     if "stdp_f" in out:
         out["stdp_f"] = jnp.where(do_it, out["stdp_f"].at[h_new].set(0.0), out["stdp_f"])
+    if "rule_offset" in out:
+        out["rule_offset"] = jnp.where(do_it, out["rule_offset"].at[..., h_new].set(0.0), out["rule_offset"])
     if "log_unit" in out:
         # A free slot's unit drifts under mutation while unused; a new neuron starts from the fresh unit.
         fresh = out["log_unit"].at[h_new].set(jnp.log(UNIT_START))
@@ -139,6 +141,8 @@ def del_neuron(rng, params: dict, p_del: float, n_out: int = N_ACTIONS) -> dict:
             out[hk] = jnp.where(do_it, out[hk].at[:, h_del].set(0.0), out[hk])
     if "stdp_f" in out:
         out["stdp_f"] = jnp.where(do_it, out["stdp_f"].at[h_del].set(0.0), out["stdp_f"])
+    if "rule_offset" in out:
+        out["rule_offset"] = jnp.where(do_it, out["rule_offset"].at[..., h_del].set(0.0), out["rule_offset"])
     return out
 
 

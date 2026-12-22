@@ -57,8 +57,8 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
             child[k] = jnp.where(take_edge, v2, v1)
         elif k in ("node_mask", "retain", "oja", "stdp_f", "log_unit"):
             child[k] = jnp.where(take_m, v2, v1)
-        elif k == "abcde" or k in _HORMONE_NODE_KEYS:
-            child[k] = jnp.where(take_m[None, :], v2, v1)
+        elif k in ("abcde", "rule_offset") or k in _HORMONE_NODE_KEYS:
+            child[k] = jnp.where(take_m, v2, v1)
         elif k in _HORMONE_CHAN_KEYS and take_hrm is not None:
             child[k] = jnp.where(take_hrm, v2, v1)
         elif k in ("ret_w0", "ret_mask") or k.startswith("sal_"):

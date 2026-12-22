@@ -10,6 +10,7 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.growing.config import enforce_masks
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
+from evolutionary_neural_networks.brains.mutate.effect import effect_scale
 from evolutionary_neural_networks.brains.mutate.structure import (
     add_connection,
     add_neuron,
@@ -39,6 +40,7 @@ def mutate_growing(
     std: float,
     *,
     scale_connections: bool = False,
+    noise_scale=None,
     p_add_conn: float = 0.25,
     p_del_conn: float = 0.15,
     p_add_neuron: float = 0.08,
@@ -51,14 +53,19 @@ def mutate_growing(
     """Mutates a single `growing` genome: continuous Gaussian noise plus structural connection/neuron mutations.
 
     Binary masks (`conn_mask`, `node_mask`, `ret_mask`) are never given Gaussian noise; they change only through
-    structural mutations. Works cleanly under `jax.vmap` and `jax.jit`.
+    structural mutations. Works cleanly under `jax.vmap` and `jax.jit`. `noise_scale(params, noise)` can shrink the
+    noise of one child (see `effect.py`). It never touches the structural edits.
     """
     k_cont, k_add_c, k_del_c, k_add_n, k_del_n, k_add_r, k_del_r = jax.random.split(rng, 7)
     mask_keys = ("conn_mask", "node_mask", "ret_mask")
     cont = {k: v for k, v in params.items() if k not in mask_keys}
     leaves, treedef = jax.tree.flatten(cont)
     keys = jax.random.split(k_cont, len(leaves))
-    noisy = [x + jax.random.normal(k, x.shape) * std for x, k in zip(leaves, keys, strict=True)]
+    noise = [jax.random.normal(k, x.shape) * std for x, k in zip(leaves, keys, strict=True)]
+    if noise_scale is not None:
+        scale = noise_scale(params, jax.tree.unflatten(treedef, noise))
+        noise = [n * scale for n in noise]
+    noisy = [x + n for x, n in zip(leaves, noise, strict=True)]
     out = {**jax.tree.unflatten(treedef, noisy), **{k: params[k] for k in mask_keys if k in params}}
     out = enforce_masks(out, n_out=n_out, n_spatial=n_spatial)
     out = add_retina_channel(k_add_r, out, p_add_retina, n_spatial=n_spatial)
@@ -74,8 +81,12 @@ def mutate_growing(
     return out
 
 
-def growing_mutator(config: BrainConfig, *, scale_connections: bool = False):
-    """Returns a `(rng, params, std) -> params` mutation hook for matter `GrowingBrain` genomes."""
+def growing_mutator(config: BrainConfig, *, scale_connections: bool = False, effect: float = 0.0, probe=None):
+    """Returns a `(rng, params, std) -> params` mutation hook for matter `GrowingBrain` genomes.
+
+    A positive `effect` limits how far the noise can move the action logits on the `probe` observations.
+    """
+    noise_scale = effect_scale(config, probe, effect) if effect else None
     p_add_c = config.mut_add_conn
     p_del_c = config.mut_del_conn
     p_add_n = config.mut_add_neuron
@@ -91,6 +102,7 @@ def growing_mutator(config: BrainConfig, *, scale_connections: bool = False):
             params,
             std,
             scale_connections=scale_connections,
+            noise_scale=noise_scale,
             p_add_conn=p_add_c,
             p_del_conn=p_del_c,
             p_add_neuron=p_add_n,

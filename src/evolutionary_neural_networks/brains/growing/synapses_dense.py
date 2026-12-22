@@ -39,6 +39,7 @@ def setup_dense(brain, genome: dict, carry: dict, started: jnp.ndarray, node_mas
         "unit_s": None,
         "lvl_prev": lvl_prev,
         "w_prev": w_prev,
+        "w_born": jnp.clip(genome["w0"], -W_MAX, W_MAX) * conn_mask if brain.config.inherit_decay else None,
         "e_prev": carry["e"] * conn_mask,
         "node_mask_b": node_mask_b,
         "lvl": lvl_prev,
@@ -85,7 +86,10 @@ def update_dense(brain, carry, started, prep: dict, rigl: dict, horm: dict, deca
     else:
         slot_idx = None
         lvl = None
-        w = jnp.clip((1.0 - decay) * w_prev + horm["eta_eff"] * horm["m_col"] * e_prev, -W_MAX, W_MAX) * conn_mask
+        kept = (1.0 - decay) * w_prev
+        if brain.config.inherit_decay:
+            kept = kept + decay * prep["w_born"]
+        w = jnp.clip(kept + horm["eta_eff"] * horm["m_col"] * e_prev, -W_MAX, W_MAX) * conn_mask
     return {
         **prep,
         "conn_mask_b": conn_mask_b,

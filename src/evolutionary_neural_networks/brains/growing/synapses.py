@@ -31,6 +31,8 @@ def _update_synapses(brain, genome, carry, started, prep: dict, rigl: dict, horm
         if brain.n_hormones:
             mod = mod[prep["dst"], 0]
         delta = horm["eta_eff"] * mod * prep["e_prev"]
+        if brain.config.inherit_decay:
+            delta = delta + decay * prep["w_born"]
         w = jnp.clip((1.0 - decay) * prep["w_prev"] + delta, -W_MAX, W_MAX)
         return {**prep, "w": w * prep["on_f"]}
     if brain.slots:
