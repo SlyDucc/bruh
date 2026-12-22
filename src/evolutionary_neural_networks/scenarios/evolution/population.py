@@ -1,6 +1,6 @@
 """Transfer a final cohort or continue selection from its last evaluated generation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
@@ -31,15 +31,22 @@ def population_state(gen, index, fitness, selection) -> dict:
     }
 
 
+def _with_brain_options(args, config: BrainConfig) -> BrainConfig:
+    """Set the brain options that the run asks for. An option at None keeps the saved setting."""
+    asked = getattr(args, "inherit_decay", None)
+    return config if asked is None else replace(config, inherit_decay=asked)
+
+
 def stage_start(args, default_config):
     """Use the saved brain layout for both batched and single-genome starts."""
     saved = getattr(args, "population", None)
     if saved is not None:
         return None, saved.config
-    return load_init_genome(getattr(args, "init_genome", None), default_config)
+    genome, config = load_init_genome(getattr(args, "init_genome", None), default_config)
+    return genome, _with_brain_options(args, config)
 
 
-def _check_resume(state, args):
+def _check_resume(state, config, args):
     if type(state.get("gen")) is not int or not 0 <= state["gen"] < args.gens - 1:
         raise ValueError("--gens must exceed the number of completed generations")
     scores = np.asarray(state.get("fitness"), dtype=np.float32)
@@ -54,7 +61,10 @@ def _check_resume(state, args):
         "out_dir",
         "no_write",
         "mix_fresh_frac",
+        "inherit_decay",  # The saved brain config holds it, also for archives from before the option.
     }
+    if _with_brain_options(args, config) != config:
+        raise ValueError("Changed inherit_decay on resume. Use --init-population to start a new curriculum.")
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
     # Archives without this option ran with it off.
@@ -76,7 +86,7 @@ def load_population(path, args) -> Population:
     if state["arguments"].get("pop") != args.pop:
         raise ValueError("Set --pop to the saved population size")
     if args.resume_population is not None:
-        _check_resume(state, args)
+        _check_resume(state, config, args)
     expected = jax.eval_shape(lambda: random_population(GrowingBrain(config), args.pop, 0))
     if jax.tree.structure(expected) != jax.tree.structure(genomes):
         raise ValueError("Population leaves do not match the saved brain")
@@ -85,7 +95,7 @@ def load_population(path, args) -> Population:
             raise ValueError("Invalid population leaf shape or dtype")
     if not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
         raise ValueError("Population has masked output neurons")
-    return Population(genomes, config, state)
+    return Population(genomes, _with_brain_options(args, config), state)
 
 
 class Evolution:

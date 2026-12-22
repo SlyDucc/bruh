@@ -153,6 +153,7 @@ Run `--help` on the stage file for the full list.
 | `--vision-rays` | off | 27 forward rays replace the pooled far cells. Stage 2 has it too |
 | `--vision-range` | `24` | Ray length in cells. Stage 2 has it too |
 | `--eat-cost` | `BodyConfig` value | Energy for each eat choice. Stage 2 has it too |
+| `--inherit-decay` | as in the starting file, else off | Synapse and retina weights decay toward their inherited values and not toward zero. Stage 2 has it too |
 | `--retina-channels` | `2` | Output channels of the retina |
 | `--evolve-retina` | off | Mutation can add, delete, and tune retina channels |
 | `--retina-init-channels` | `2` | Active channels at the start with `--evolve-retina` |
@@ -175,6 +176,14 @@ No training run has tuned the value. Try `0.1` first.
 
 The limit runs all new children through the recorded steps at the same time, so mutation needs about three times the memory.
 With 256 children and 216 hidden slots, its working memory on a CPU rises from 0.69 GB to 1.87 GB.
+
+### Keep inherited weights
+
+A run with `--inherit-decay` saves the option in the brain config of each checkpoint.
+Later stages and the viewer then use it without the flag.
+To turn it off for a saved genome or population, pass `--no-inherit-decay`.
+A resumed run keeps the saved setting and refuses a different one.
+The option needs floating-point weights and fixed wiring during each life.
 
 ### Stage 2 and Stage 4 options
 
