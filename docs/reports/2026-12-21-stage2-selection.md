@@ -12,11 +12,14 @@ stale_after: "2027-06-22"
 
 # Stage 2 selection, mutation, and training time
 
-Scoring 16 finalists a second time raised mean color accuracy from **56.49% to 59.04%** at equal evaluation cost.
-Changing the eat connections and their learning rule together helped when the experiment chose the inputs and output.
-Random targets lost that advantage.
+Scoring 16 finalists a second time raised mean color accuracy from 56.49% to 59.04% at equal evaluation cost.
+The mean covers three seeds, one with almost no gain.
+Fresh samples for the eight elites scored 1.35 points below the baseline.
 
-The full-world run used finalist selection and standard mutation.
+Changing the eat connections and their learning rule together averaged higher than separate edits or random targets.
+With three seeds, the 95% intervals for both comparisons include zero.
+
+The full-world run used finalist selection and the standard mutation strategy.
 It stopped after generation 41, too early to tell whether the color result transfers to foraging.
 
 ## How did the selection methods compare?
@@ -25,9 +28,14 @@ The [P2H task](2026-12-21-p2h.md) asks a stationary agent to accept or decline f
 A palette contains two colors and eight combinations of cue, feedback, and query.
 Always eating gives 50% accuracy. Learning stayed on throughout.
 
-Each search started from P2F and used 64 candidates, eight elites, and 100 updates.
+Each search started from P2F, the evolved genome with 38 connections to the eat output that P2H also started from.
+Each used 64 candidates, eight elites, and 100 updates.
 Within a seed, strategies shared the starting population, training palettes, and standard mutation keys.
 P2I spent 768 candidate–palette evaluations per round in each strategy.
+
+Standard mutation adds Gaussian noise to the continuous parameters and keeps the structural edits.
+P2H used a standard deviation of 0.035.
+The Stage 2 runner defaults to 0.05. The values for P2I through P2K and seed 24 are not recorded here.
 
 | P2I strategy | First sample | Fresh sample | Eligible for selection |
 | --- | ---: | ---: | --- |
@@ -56,24 +64,37 @@ Each study tested 512 palettes per distribution. Compare rows within each study 
 | P2K paired edits | 65.99% | 63.38% | 60.11% | 63.16% | 60.95% | 58.54% |
 | P2K random targets | 55.42% | 55.91% | 59.28% | 56.87% | 55.62% | 54.79% |
 
-P2I finalists beat the baseline on all three ordinary tests, by only 0.05 percentage points on seed 43.
+The next table gives paired differences on ordinary palettes, in percentage points.
+The intervals use a t distribution over three seeds. They describe the spread between seeds, not between palettes.
+
+| Comparison | Seed 41 | Seed 42 | Seed 43 | Mean | 95% interval |
+| --- | ---: | ---: | ---: | ---: | --- |
+| P2I finalists minus baseline | +3.03 | +4.56 | +0.05 | +2.55 | −3.2 to +8.2 |
+| P2J paired minus separate edits | +6.49 | +2.66 | +4.59 | +4.58 | −0.2 to +9.3 |
+| P2K paired edits minus random targets | +10.57 | +7.47 | +0.83 | +6.29 | −6.1 to +18.7 |
+
+All nine differences are positive, but every interval includes zero. Three seeds cannot show how often the gains repeat.
 No checkpoint got all eight decisions right on any test palette.
-Three seeds give limited evidence about how often the gains repeat.
 
 P2J and P2K kept finalist selection. Both reused the P2I finalist checkpoints as controls.
 
 P2J replaced all inputs to the eat output with four visual features of the item in front of the agent.
 It drew new weights and reset the learning rule for that output.
 Each generation applied both edits to the same 14 offspring or one edit each to two separate groups of 14.
-The paired edits beat separate edits by 4.58 percentage points on ordinary palettes.
 
-P2K tested the P2J paired checkpoints again and trained a new group with random targets.
+Separate edits therefore changed 28 offspring per generation, and paired edits changed 14.
+The difference between them can reflect that count as well as the pairing.
+
+P2K tested the P2J paired checkpoints again on new palettes. It did not repeat the paired search.
+Only the group with random targets was new.
 Each paired edit chose an active neuron and one of 15 consecutive groups of four inputs.
 Only **7 of 4,200** edits chose the P2J combination, with 2, 3, and 2 hits across the seeds.
 This comparison changes both the choice of target and how often evolution tries that target.
+It cannot show which of the two caused the difference.
 
 ## What happened in the full world?
 
+P2C is an earlier Stage 2 lifetime run with seed 22. The experiment record gives its command.
 Seed 24 started from the best P2C checkpoint at generation 430.
 It ran 42 of 1,000 planned generations. Seeds 25 and 26 never started.
 
@@ -90,10 +111,14 @@ Coverage measures how often agents made follow-up choices under both rules.
 Every ten generations the leader faced the same eight validation seeds, 20000 through 20007.
 The runner used these scores to choose checkpoints. No independent final test followed.
 
+The Stage 2 lifetime evaluation always starts at seed 20000, and P2C also used eight validation seeds.
+The same eight worlds therefore probably chose the generation 0 checkpoint, which can raise its score.
+The highest mean fitness, 0.428 at generation 10, is the best of five checks and does not show a gain.
+
 | Generation | Memory | Coverage | Fraction alive | Mean fitness |
 | ---: | ---: | ---: | ---: | ---: |
 | 0 | 0.301 | 0.926 | 0.405 | 0.402 |
-| 10 | 0.341 | 0.934 | 0.350 | **0.428** |
+| 10 | 0.341 | 0.934 | 0.350 | 0.428 |
 | 20 | 0.313 | 0.949 | 0.390 | 0.410 |
 | 30 | 0.291 | 0.805 | 0.338 | 0.375 |
 | 40 | 0.307 | 0.902 | 0.403 | 0.408 |
@@ -102,6 +127,9 @@ The runner used these scores to choose checkpoints. No independent final test fo
 
 The table gives mean seconds per generation from the `generation_s` field for generations 2 through 41.
 It excludes startup and separates the four generations that also ran validation.
+
+In the PR 323 runner, the field also leaves out the history write and the step that breeds the next generation.
+The seed 24 script is not in the repository, so its exact timing boundary is unknown.
 
 | Run | Ordinary (36) | With validation (4) |
 | --- | ---: | ---: |
@@ -115,7 +143,8 @@ Two seconds per generation remains a target. Neither run measured a speedup to t
 
 ## Experiment record
 
-P2I through P2K and seed 24 used the [PR 323 source][source].
+P2I through P2K and seed 24 used the brain and world code from the [PR 323 source][source].
+That commit has no code for finalist selection, paired edits, or random targets. Untracked study scripts added them.
 These commands need the original experiment scripts, checkpoints, and result files.
 A clean checkout lacks those artifacts. Set `PYTHONPATH` to the `src` directory from that revision.
 
@@ -136,6 +165,7 @@ The tables use `test-{novel,tied,uniform}.npz` and P2K uses `edits-{41,42,43}.np
 
 The timing rows use `history.jsonl` in `runs/p2c-lifetime-500g-s22/` and `runs/stage2-finalists-1000g-s24/`.
 The latter directory holds the generation 10 checkpoint in `best_genome.npz`.
+The eating cost, vision, physics tick, and capacity growth settings of seed 24 are not recorded here.
 The P2C `summary.json` records the following command at commit `144c357` with local changes.
 
 ```bash
