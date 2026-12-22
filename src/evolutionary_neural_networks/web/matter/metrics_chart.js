@@ -26,7 +26,9 @@ export function createEnergyChart(container) {
     drawn = stamp;
     const steps = rows.map(row => row.step);
     container.className = "";
-    container.replaceChildren(...CHARTS.map(([title, name, key]) => (
+    // A world without agents has a count, but no mean values.
+    const shown = CHARTS.filter(([, , key]) => rows.some(row => row[key] != null));
+    container.replaceChildren(...shown.map(([title, name, key]) => (
       lineChart(title, steps, [{ name, values: rows.map(row => row[key] ?? null) }], STEP_AXIS))));
   }
 

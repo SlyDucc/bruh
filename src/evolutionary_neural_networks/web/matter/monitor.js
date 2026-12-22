@@ -87,9 +87,16 @@ function compared(rows, otherRows) {
   return { gens, joined };
 }
 
-function render(rows, run, otherRows) {
+// Say why a chosen run is not on the charts.
+function gap(rows, otherRows) {
+  if (!otherRows.length) return " · the compared run has no logged generations yet";
+  if (inOrder(rows) && inOrder(otherRows)) return "";
+  return " · these runs cannot share the charts, because one of them started again in the same folder";
+}
+
+function render(rows, run, otherRows, comparing = false) {
   const empty = run ? "This run has no logged generations yet." : "Choose a run to see its progress.";
-  $("monitor-summary").textContent = rows.length ? summary(rows, run) : empty;
+  $("monitor-summary").textContent = rows.length ? summary(rows, run) + (comparing ? gap(rows, otherRows) : "") : empty;
   // A run that started again in the same folder repeats generation numbers. The row order then gives the x axis.
   const ordered = inOrder(rows);
   if (rows.length && otherRows.length && ordered && inOrder(otherRows)) {
@@ -120,12 +127,12 @@ export function createMonitor(request) {
   const main = createFeed(request), other = createFeed(request);
   let drawn = null;
   return async function update(run, otherId = null) {
-    if ((run?.id ?? null) !== main.id) render([], run, []);
+    if ((run?.id ?? null) !== main.id) { render([], run, []); drawn = null; }
     await Promise.all([main.load(run?.id ?? null), other.load(otherId)]);
     if (!run || run.id !== main.id || otherId !== other.id) return;
     // A redraw drops the hover readout, so draw only when the rows or the run state changed.
     const stamp = [main.id, main.offset, run.state, other.id, other.offset].join();
-    if (stamp !== drawn) render(main.rows, run, other.rows);
+    if (stamp !== drawn) render(main.rows, run, other.rows, otherId !== null);
     drawn = stamp;
   };
 }

@@ -39,6 +39,21 @@ await update(run, "b");
 assert.deepEqual(offsets, ["a0", "b0", "a2", "b2"]);
 assert.deepEqual(charts.find((c) => c.title === "Fitness").series[0].values, [1, 2, 3, null]);
 
+const text = () => page["monitor-summary"].textContent;
+history.c = [];
+await update(run, "c");
+assert.match(text(), /3 generations logged.*compared run has no logged generations/);
+history.d = [{ gen: 0, fitness_best: 1 }, { gen: 0, fitness_best: 2 }];
+await update(run, "d");
+assert.match(text(), /started again/);
+
+const before = charts; // Switch to another run and back, before the other run has an answer.
+const away = update({ id: "b", state: "running", gens: 9 }, "d");
+assert.equal(charts.length, 0);
+await Promise.all([away, update(run, "d")]);
+assert.deepEqual(charts, before);
+assert.match(text(), /3 generations logged/);
+
 await update(run, null);
 assert.equal(charts.find((c) => c.title === "Fitness").series.length, 1);
 await update(undefined, null);
