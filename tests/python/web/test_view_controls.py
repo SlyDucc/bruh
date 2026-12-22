@@ -1,4 +1,4 @@
-"""Run the visibility, camera, and dock modules in Node, with a stub page, and check the view controls."""
+"""Run the visibility, camera, dock, and agents table modules in Node, with a stub page."""
 
 import shutil
 import subprocess
@@ -102,11 +102,38 @@ assert.equal(dock.style["--dock-width"], "500px");
 """
 )
 
+AGENTS = """
+import assert from "node:assert/strict";
+class Node {
+  constructor() { this.children = []; this.listeners = {}; this.textContent = ""; }
+  addEventListener(name, run) { this.listeners[name] = run; }
+  appendChild(child) { child.parent = this; this.children.push(child); }
+  remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); }
+}
+globalThis.document = { createElement: () => new Node() };
+const { createAgentsTable } = await import("./agents_table.js");
+const body = new Node(), picked = [];
+const table = createAgentsTable(body, (agent) => picked.push(agent));
+const texts = (agent) => [String(agent.slot), String(agent.x)];
+const before = [{ slot: 0, x: 1 }, { slot: 1, x: 5 }], after = [{ slot: 0, x: 2 }, { slot: 1, x: 6 }];
+table.update(before, before[0], texts);
+const [first, second] = body.children, cell = second.children[1];
+table.update(after, after[1], texts);
+assert.ok(body.children[0] === first && body.children[1] === second && second.children[1] === cell);
+assert.equal(second.children.length, 2);
+assert.equal(cell.textContent, "6");
+assert.deepEqual([first.className, second.className], ["", "selected"]);
+second.listeners.click();
+assert.equal(picked[0], after[1]);
+table.update([], null, texts);
+assert.equal(body.children.length, 0);
+"""
+
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed.")
-@pytest.mark.parametrize("script", [CAMERA, VISIBILITY, DOCK], ids=["camera", "visibility", "dock"])
+@pytest.mark.parametrize("script", [CAMERA, VISIBILITY, DOCK, AGENTS], ids=["camera", "visibility", "dock", "agents"])
 def test_view_controls(tmp_path: Path, script: str) -> None:
-    """The camera frames the whole world, the cuts stay for a world of one size, and the dock keeps its set width."""
+    """The camera frames the world, cuts and dock width stay set, and the agents table keeps its rows."""
     shutil.copytree(WEB, tmp_path / "web")
     (tmp_path / "web/package.json").write_text('{"type": "module"}', encoding="utf-8")
     (tmp_path / "web/check.js").write_text(script, encoding="utf-8")

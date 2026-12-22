@@ -10,6 +10,7 @@ import { initSandbox } from "./sandbox/ui.js";
 import { createPlaybarController } from "./playbar.js";
 import { createEnergyChart } from "./metrics_chart.js";
 import { createVisibility } from "./visibility.js";
+import { createAgentsTable } from "./agents_table.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -21,6 +22,7 @@ const els = {
   playbarEl: $("playbar"), perfToggle: $("perf-toggle"), compileBanner: $("compile-banner"), perfPanel: $("perf-panel"),
 };
 
+const agentsTable = createAgentsTable(els.agents, select);
 let info = null, snap = null, version = -1, status = null, view3d = null, sandbox = null, playbar = null;
 let energyChart = null, visibility = null;
 let refreshingState = false, refreshAgain = false, stateSeq = 0, appliedStateSeq = 0;
@@ -183,27 +185,19 @@ function renderWorld() {
   addRow(els.world, "Seed", String(status ? status.seed : info.seed));
 }
 
-function renderAgentsTable() {
-  els.agents.replaceChildren();
-  if (!snap) return;
-  const current = selectedAgent();
-  for (const agent of snap.agents) {
-    const row = document.createElement("tr");
-    if (agent === current) row.className = "selected";
-    const cells = [
-      String(agent.slot),
-      agent.alive ? "alive" : "dead",
-      `(${agent.x}, ${agent.y}, ${agent.z})`,
-      FACING_LABELS[agent.facing] || String(agent.facing),
-      fmt(agent.energy, 1),
-      fmt(agent.health, 1),
-      carryName(agent),
-    ];
-    for (const text of cells) row.appendChild(makeEl("td", "", text));
-    row.addEventListener("click", () => select(agent));
-    els.agents.appendChild(row);
-  }
+function agentCells(agent) {
+  return [
+    String(agent.slot),
+    agent.alive ? "alive" : "dead",
+    `(${agent.x}, ${agent.y}, ${agent.z})`,
+    FACING_LABELS[agent.facing] || String(agent.facing),
+    fmt(agent.energy, 1),
+    fmt(agent.health, 1),
+    carryName(agent),
+  ];
 }
+
+function renderAgentsTable() { agentsTable.update(snap ? snap.agents : [], selectedAgent(), agentCells); }
 
 function renderPanels() {
   renderCell();
