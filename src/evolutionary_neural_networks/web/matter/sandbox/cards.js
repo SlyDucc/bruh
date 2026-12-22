@@ -304,10 +304,7 @@ async function _loadSceneFile(u, file) {
   const res = await fetch("/api/scene", {
     method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
   if (!res.ok) throw new Error((await res.json()).error);
-  const info = await (await fetch("/api/info", { cache: "no-store" })).json();
-  // The cards and the camera fit one grid size. The next status poll updates everything else.
-  if (String(info.shape) !== String(u.info.shape)) location.reload();
-  u.lastPasses = null;
+  u.lastPasses = null; // The next status poll fills the pass rows.
 }
 function _buildSceneRow(u, simCard) {
   const sceneRow = _row(simCard);

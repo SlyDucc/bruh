@@ -327,6 +327,8 @@ async function fetchState(v) {
   if (seq < appliedStateSeq) return false;
   appliedStateSeq = seq; version = nextVersion;
   snap = decodeSnapshot(raw);
+  // The sandbox cards and the camera fit one grid size, and a reset, preset, or scene can bring another one.
+  if (sandbox && String(snap.shape) !== String(info.shape)) { location.reload(); return false; }
   updateCueColors(raw.step);
   followSelectedAgent();
   draw();
@@ -408,7 +410,7 @@ async function init() {
       onStatusApplied: (st) => {
         if (status && st.epoch !== status.epoch) { // A new world.
           selected = null; renderCell(); renderAgentsTable(); draw();
-          if (sandbox) sandbox.inspector.clearAgent();
+          if (sandbox) sandbox.onNewWorld();
         }
         status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });
   wireTheme();
