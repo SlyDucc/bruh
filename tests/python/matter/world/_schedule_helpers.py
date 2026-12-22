@@ -26,15 +26,16 @@ def _assert_same_tree(first, second, label: str) -> None:
         np.testing.assert_array_equal(first_raw, second_raw, err_msg=f"{label}: leaf {index}")
 
 
-def _count_primitives(jaxpr, counts: dict) -> dict:
-    """Count every primitive in a jaxpr, recursing into nested sub-jaxprs (scan bodies included)."""
+def _count_primitives(jaxpr, counts: dict, times: int = 1) -> dict:
+    """Count every primitive run by a jaxpr, with nested sub-jaxprs. A scan body counts once for each iteration."""
     for eqn in jaxpr.eqns:
-        counts[eqn.primitive.name] = counts.get(eqn.primitive.name, 0) + 1
+        counts[eqn.primitive.name] = counts.get(eqn.primitive.name, 0) + times
+        inner = times * eqn.params["length"] if eqn.primitive.name == "scan" else times
         stack = list(eqn.params.values())
         while stack:
             value = stack.pop()
             if hasattr(value, "eqns"):
-                _count_primitives(value, counts)
+                _count_primitives(value, counts, inner)
             elif isinstance(value, dict):
                 stack.extend(value.values())
             elif isinstance(value, (list, tuple)):

@@ -2,23 +2,33 @@
 
 from __future__ import annotations
 
+import dataclasses
+import importlib.util
+from pathlib import Path
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.genome_io import save_genome
+from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
+from evolutionary_neural_networks.scenarios.stage_common import random_population
 from evolutionary_neural_networks.scenarios.vision_ablation import (
     ABLATION_MODES,
     ablate_observation,
     format_ablation_table,
     run_vision_ablation,
 )
+
+ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture(scope="module")
@@ -122,19 +132,87 @@ def test_normal_mode_matches_step_world_and_hides_food_for_reactive(chem) -> Non
         assert mode in table
 
 
-def test_cli_loads_saved_fixture_genome_and_prints_table(capsys, monkeypatch) -> None:
-    """The CLI script loads a tracked `.npz` fixture genome via `load_genome` without crashing."""
-    import importlib.util
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[3]
-    cli_path = root / "experiments" / "evolve" / "vision_ablation.py"
-    spec = importlib.util.spec_from_file_location("vision_ablation_cli", cli_path)
+@pytest.fixture(scope="module")
+def cli():
+    """Load the ablation script as a module."""
+    path = ROOT / "experiments" / "evolve" / "vision_ablation.py"
+    spec = importlib.util.spec_from_file_location("vision_ablation_cli", path)
     assert spec is not None and spec.loader is not None
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    fixture = root / "tests" / "fixtures" / "runs" / "stage1-face-51acaae" / "best_genome.npz"
+
+def _record_runs(cli, monkeypatch) -> dict:
+    """Replace the rollouts with a stub that records the brain and world settings."""
+    seen: dict = {}
+
+    def fake_run(brain, _genome, _chem, world_cfg, worlds, **kwargs):
+        seen.update(brain=brain, world=world_cfg, body=world_cfg.body, mix=worlds, spawn=kwargs["spawn"])
+        return {}
+
+    monkeypatch.setattr(cli, "run_vision_ablation", fake_run)
+    return seen
+
+
+def test_cli_uses_the_settings_saved_with_the_genome(cli, tmp_path, monkeypatch) -> None:
+    """The saved run settings reach the ablation worlds, and an explicit flag wins over a saved setting."""
+    config = matter_brain_config()
+    genome = jax.tree.map(lambda x: np.asarray(x[0]), random_population(GrowingBrain(config), 1, 0))
+    arguments = {
+        "vision_rays": True,
+        "vision_range": 12,
+        "eat_cost": 0.0,
+        "physics_ticks": 1,
+        "fluid_flow": True,
+        "grid": [12, 10, 12],
+        "agents_per_world": 2,
+        "environment": "arid,patchwork",
+        "region_side": 8,
+        "region_biomes": "arid",
+        "spawn": "cluster",
+    }
+    path = str(save_genome(tmp_path / "genome.npz", genome, config, {"arguments": arguments}))
+    seen = _record_runs(cli, monkeypatch)
+    assert cli.main(["--genome", path]) == 0
+    body = BodyConfig(vision_rays=True, vision_range=12, eat_cost=0.0)
+    assert seen["world"] == WorldConfig(Config(12, 10, 12), body, max_agents=2, physics_ticks=1, fluid_flow=True)
+    assert seen["mix"] == EnvironmentMix.from_options("arid,patchwork", 8, "arid") and seen["spawn"] == "cluster"
+    flags = ["--no-vision-rays", "--eat-cost", "0.2", "--physics-ticks", "3", "--no-fluid-flow", "--spawn", "spread"]
+    assert cli.main(["--genome", path, *flags]) == 0
+    assert (seen["body"].vision_rays, seen["body"].eat_cost, seen["spawn"]) == (False, 0.2, "spread")
+    assert (seen["world"].physics_ticks, seen["world"].fluid_flow) == (3, False)
+
+
+def _saved_world(cli, tmp_path, monkeypatch, config, arguments) -> dict:
+    """Return the world settings that the script picks for a fresh genome saved with `arguments`."""
+    genome = jax.tree.map(lambda x: np.asarray(x[0]), random_population(GrowingBrain(config), 1, 0))
+    path = str(save_genome(tmp_path / "genome.npz", genome, config, {"arguments": arguments}))
+    seen = _record_runs(cli, monkeypatch)
+    assert cli.main(["--genome", path]) == 0
+    return seen
+
+
+def test_cli_uses_the_foraging_world_of_the_lifetime_curriculum(cli, tmp_path, monkeypatch) -> None:
+    """The saved Stage 2 grid is the color choice arena, so the ablation takes the foraging grid and biomes."""
+    saved = {"curriculum": "lifetime", "grid": [20, 10, 20], "smoke": False, "agents_per_world": 4}
+    seen = _saved_world(cli, tmp_path, monkeypatch, matter_brain_config(), saved)
+    assert seen["world"].grid == Config(32, 16, 32) and seen["world"].max_agents == 4
+    assert seen["mix"] == EnvironmentMix.from_options("arid,ecosystem,forest,highlands,wetland")
+
+
+def test_cli_names_defaults_and_gives_communication_genomes_two_agents(cli, tmp_path, monkeypatch, capsys) -> None:
+    """A communication run saves no agent count, and settings missing from the file are named."""
+    config = dataclasses.replace(matter_brain_config(), scalar_inputs=20, n_outputs=14)
+    seen = _saved_world(cli, tmp_path, monkeypatch, config, {"grid": [20, 10, 20], "agents_per_world": None})
+    assert seen["world"].max_agents == 2
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("not saved"))
+    assert "environment" in line and "grid" not in line and "agents_per_world" not in line
+
+
+def test_cli_loads_saved_fixture_genome_and_prints_table(cli, capsys, monkeypatch) -> None:
+    """The CLI script loads a tracked `.npz` fixture genome without crashing."""
+    fixture = ROOT / "tests" / "fixtures" / "runs" / "stage1-face-51acaae" / "best_genome.npz"
     code = cli.main(
         [
             "--genome",
@@ -159,13 +237,7 @@ def test_cli_loads_saved_fixture_genome_and_prints_table(capsys, monkeypatch) ->
     assert code == 0
     out = capsys.readouterr().out
     assert "normal" in out and "blind" in out
-    seen: dict = {}
-
-    def fake_run(brain, _genome, _chem, world_cfg, _worlds, **_kwargs):
-        seen["brain"], seen["body"] = brain, world_cfg.body
-        return {}
-
-    monkeypatch.setattr(cli, "run_vision_ablation", fake_run)
+    seen = _record_runs(cli, monkeypatch)
     assert cli.main(["--scripted", "reactive", "--vision-rays", "--vision-range", "20", "--eat-cost", "1.5"]) == 0
     assert isinstance(seen["brain"], ReactiveForager) and seen["brain"]._vision_rays is True
     assert (seen["body"].vision_rays, seen["body"].vision_range, seen["body"].eat_cost) == (

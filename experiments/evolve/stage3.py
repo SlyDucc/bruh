@@ -15,7 +15,7 @@ from evolutionary_neural_networks.scenarios import stage3_eval
 from evolutionary_neural_networks.scenarios.stage3_eval import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.stage3_eval import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.stage3_eval import train_step as _train_step
-from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, run_cli
+from evolutionary_neural_networks.scenarios.stage_cli import add_common_stage_args, check_stage_args, run_cli
 from evolutionary_neural_networks.scenarios.stage_runner import (
     RunOptions,
     StageSpec,
@@ -43,14 +43,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.seeds, args.eval_seeds, args.eval_every = 2, 2, 1
         args.steps, args.gens, args.grid = 20, 2, [12, 8, 12]
         args.physics_ticks = 1
-    if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
-        p.error("--pop must be a positive multiple of --agents-per-world")
-    if args.agents_per_world != 1:
-        p.error("Stage 3 is solo-only: --agents-per-world must be 1")
-    if not 1 <= args.elites <= args.pop:
-        p.error("--elites must be from 1 to --pop; --seeds/--eval-seeds/--eval-every/--gens/--steps must be 1 or more")
-    if args.seeds < 1 or args.eval_seeds < 1 or args.eval_every < 1 or args.gens < 1 or args.steps < 1:
-        p.error("--seeds, --eval-seeds, --eval-every, --gens, and --steps must be 1 or more")
+    check_stage_args(p, args, solo_stage="Stage 3")
     return args
 
 

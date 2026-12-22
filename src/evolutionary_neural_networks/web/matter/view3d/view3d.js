@@ -11,12 +11,13 @@ import {
   cameraRay,
   cameraViewProj,
   defaultCamera,
+  refitCamera,
   makeScratch,
   packInstances,
   pickVoxel,
 } from "./geom.js";
 import { parseColor } from "./color.js";
-import { packMarkers } from "./markers.js";
+import { agentPicker, packMarkers } from "./markers.js";
 import { createDynamicBuffers, createProgram, makeStaticBuffer } from "./gl.js";
 
 const VERT = `#version 300 es
@@ -102,6 +103,7 @@ function _drawFrame(s) {
   const gl = s.gl;
   const frameStart = performance.now();
   const aspect = _ensureSize(s);
+  s.cam = refitCamera(s.cam, s.snap.shape, aspect);
   const { vp } = cameraViewProj(s.cam, aspect, false);
   gl.useProgram(s.prog);
   gl.uniformMatrix4fv(s.uViewProj, false, vp);
@@ -206,8 +208,8 @@ function _pickAt(s, clientX, clientY) {
   if (!s.snap || !s.info) return;
   const ray = _rayAt(s, clientX, clientY);
   if (!ray) return;
-  const hit = pickVoxel(ray.origin, ray.dir, s.snap, s.info, { showShell: s.opts.showShell, cutY: s.opts.cutY, cutZ: s.opts.cutZ });
-  if (hit && s.callbacks && s.callbacks.onPick) s.callbacks.onPick(hit.x, hit.y, hit.z);
+  const hit = pickVoxel(ray.origin, ray.dir, s.snap, s.info, s.opts, agentPicker(ray.origin, ray.dir, s.snap, s.opts));
+  if (hit && s.callbacks && s.callbacks.onPick) s.callbacks.onPick(hit);
 }
 
 function _setGhost(s, packed) {

@@ -8,8 +8,9 @@ const TOOL_KEYS = { t: "attach", "1": "attach", r: "erase", "2": "erase", b: "bo
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function _pickOpts(s) {
   const planeAxis = s.state.planeAxis, planeIndex = s.state.planeIndex;
-  return { showShell: s.state.showShell, cutX: s.state.cutX, cutY: s.state.cutY, cutZ: s.state.cutZ,
-    hiddenMaterials: s.state.hiddenMaterials, plane: s.state.workPlaneOn ? {axis:planeAxis, index:planeIndex} : null };
+  return { ...s.ctx.visibility, hiddenMaterials: s.state.hiddenMaterials,
+    agents: s.state.tool === "inspect" && !(s.drag && s.drag.mode !== "edit"),
+    plane: s.state.workPlaneOn ? {axis:planeAxis, index:planeIndex} : null };
 }
 function _hitAt(s, clientX, clientY) {
   const snap = s.ctx.snap(), info = s.ctx.info(); if (!snap || !info) return null;
@@ -23,7 +24,7 @@ function _effTool(s) {
 }
 function _targetCell(hit, tool) {
   if (!hit) return null; if (tool === "attach" || tool === "spawn") return hit.adjacent || [hit.x, hit.y, hit.z];
-  return [hit.x, hit.y, hit.z];
+  return hit.kind === "cut" ? null : [hit.x, hit.y, hit.z]; // The cut hides this cell.
 }
 function _anchorNormal(s, hit) {
   if (hit && (hit.normal[0] || hit.normal[1] || hit.normal[2])) return hit.normal.slice();
@@ -63,9 +64,9 @@ function _refreshGhost(s) {
   s.view.setGhost(packGhostInstances(pv, info));
 }
 function _brushFields(s) { return { brush_size: s.state.brushRadius, brush_shape: s.state.brushShape,
-    include_shell: Boolean(s.state.showShell) }; }
+    include_shell: s.ctx.visibility.showShell }; }
 function _editAt(s, op, c, extra) { s.ctx.postEdit(Object.assign({ op, x: c[0], y: c[1], z: c[2] },
-    extra || {}, _brushFields(s))); }
+    extra || {}, _brushFields(s)), s.drag && s.drag.stroke); }
 function _applyToolAt(s, hit) {
   if (!hit) return;
   const { tool, cool } = _effTool(s);
@@ -90,6 +91,7 @@ function _applyStroke(s, hit) {
 }
 function _pickMaterialAt(s, hit) {
   const snap = s.ctx.snap(), info = s.ctx.info(); if (!hit || !snap || !info) return;
+  if (hit.kind === "cut") return;
   const matId = materialAt(snap, hit.x, hit.y, hit.z), empty = info.palette && info.palette.empty;
   if (matId >= 0 && !(empty && empty[matId])) s.ctx.onPickMaterial(matId);
 }
@@ -99,14 +101,15 @@ function _commitBox(s) {
   const bc = _boxCoords(s, s.boxState), lim = [snap.shape[0] - 1, snap.shape[1] - 1, snap.shape[2] - 1];
   const keys = ["x0", "y0", "z0", "x1", "y1", "z1"], axes = [0, 1, 2, 0, 1, 2];
   keys.forEach((k, i) => { bc[k] = clamp(bc[k], 0, lim[axes[i]]); });
-  const edit = Object.assign({ op: "box", include_shell: Boolean(s.state.showShell) }, bc);
+  const edit = Object.assign({ op: "box", include_shell: s.ctx.visibility.showShell }, bc);
   if (!s.boxState.erase) edit.material = s.state.materialId; s.ctx.postEdit(edit);
 }
 function _boxPointerDown(s, hit) {
   if (s.boxState && s.boxState.phase === "height") { _commitBox(s); s.boxState = null; s.boxHeight = 1; return; }
   if (!hit) return;
   const erase = s.shiftDown;
-  const anchor = erase ? [hit.x, hit.y, hit.z] : (hit.adjacent || [hit.x, hit.y, hit.z]);
+  const anchor = _targetCell(hit, erase ? "erase" : "attach");
+  if (!anchor) return;
   s.boxState = { phase: "footprint", a: anchor.slice(), b: anchor.slice(),
     normal: _anchorNormal(s, hit), erase, lockY: 0 };
   s.boxHeight = 1;
@@ -123,7 +126,6 @@ function _setPlaneAxis(s, axis) {
 function _onPointerDown(s, ev) {
   try { s.canvas.setPointerCapture(ev.pointerId); } catch (e) { /* capture is best effort */ }
   s.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-  if (!s.boxState || s.boxState.phase !== "height") s.lastHit = _hitAt(s, ev.clientX, ev.clientY);
   if (s.pointers.size === 2) {
     const pts = [...s.pointers.values()];
     s.pinch = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
@@ -135,7 +137,9 @@ function _onPointerDown(s, ev) {
   else if (ev.button === 1) mode = "pan";
   else if (ev.button === 0) mode = ev.altKey&&ev.shiftKey ? "pan" : ev.altKey ? "orbit" : s.spaceDown ? "pan" : "edit";
   s.drag = { mode, button: ev.button, alt: Boolean(ev.altKey), startX: ev.clientX, startY: ev.clientY,
-    lastX: ev.clientX, lastY: ev.clientY, pendingX: 0, pendingY: 0, strokeKey: "" };
+    lastX: ev.clientX, lastY: ev.clientY, pendingX: 0, pendingY: 0, strokeKey: "",
+    stroke: `${Date.now()}-${Math.random()}` };
+  if (!s.boxState || s.boxState.phase !== "height") s.lastHit = _hitAt(s, ev.clientX, ev.clientY);
   if (mode === "edit") {
     const { tool } = _effTool(s);
     if (tool === "box") _boxPointerDown(s, s.lastHit);
@@ -144,7 +148,8 @@ function _onPointerDown(s, ev) {
   _refreshGhost(s);
 }
 function _onPointerMove(s, ev) {
-  if (s.boxState && s.boxState.phase === "height") {
+  const camera = Boolean(s.pinch) || Boolean(s.drag && s.drag.mode !== "edit");
+  if (s.boxState && s.boxState.phase === "height" && !camera) {
     const axis = s.boxState.normal[0] !== 0 ? 0 : s.boxState.normal[1] !== 0 ? 1 : 2;
     const snap = s.ctx.snap(), maxCells = snap ? snap.shape[axis] : 64;
     let h = 1 - Math.round((ev.clientY - s.boxState.lockY) / 10);
@@ -166,6 +171,7 @@ function _onPointerMove(s, ev) {
   s.drag.lastX = ev.clientX; s.drag.lastY = ev.clientY;
   const travel = Math.hypot(ev.clientX - s.drag.startX, ev.clientY - s.drag.startY);
   if (s.drag.mode === "orbit" || s.drag.mode === "pan") {
+    if (s.boxState) s.boxState.lockY += dy; // Camera drags must not change the box height.
     if (s.spaceDown && s.drag.mode === "pan") s.spaceDragged = true;
     s.drag.pendingX += dx; s.drag.pendingY += dy;
     if (travel >= DRAG_PX) {
@@ -184,18 +190,20 @@ function _endPointer(s, ev) {
   const travel = Math.hypot(ev.clientX - s.drag.startX, ev.clientY - s.drag.startY);
   const shortClick = travel < DRAG_PX, hit = s.lastHit;
   if (shortClick && (s.drag.mode === "orbit" || s.drag.mode === "pan")) {
-    if (s.drag.button === 2 && hit) _editAt(s, "erase", [hit.x, hit.y, hit.z]);
+    if (s.boxState) { /* An open box takes no erase or material pick. */ }
+    else if (s.drag.button === 2 && _targetCell(hit, "erase")) _editAt(s, "erase", _targetCell(hit, "erase"));
     else if (s.drag.button === 1 || (s.drag.button === 0 && s.drag.alt)) _pickMaterialAt(s, hit);
   } else if (s.drag.mode === "edit") {
     const { tool } = _effTool(s);
     if (tool === "box" && s.boxState && s.boxState.phase === "footprint") {
       Object.assign(s.boxState, { phase: "height", lockY: ev.clientY }); s.boxHeight = 1;
     }
-    else if (shortClick && tool === "inspect" && hit) { s.ctx.onSelect(hit.x, hit.y, hit.z); s.ctx.onInspect(hit); }
+    else if (shortClick && tool === "inspect" && hit) s.ctx.onSelect(hit);
     else if (shortClick && tool === "spawn") _applyToolAt(s, hit);
   } s.drag = null; _refreshGhost(s);
 }
-function _onPointerCancel(s, ev) { s.pointers.delete(ev.pointerId); s.pinch = null; s.drag = null; }
+function _onPointerCancel(s, ev) { s.pointers.delete(ev.pointerId); s.pinch = null; s.drag = null;
+  if (s.boxState && s.boxState.phase === "footprint") _cancelBox(s); }
 function _onWheel(s, ev) {
   ev.preventDefault(); if (ev.shiftKey) _movePlane(s, ev.deltaY < 0 ? 1 : -1); // Shift+wheel: work plane
   else s.view.zoomBy(Math.exp(ev.deltaY * 0.001));

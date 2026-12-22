@@ -157,6 +157,14 @@ def test_ray_pick_cut_face_target(chem: Chemistry) -> None:
     _assert_hit(hit, (2, 3, 3), (-1, 0, 0), (1, 3, 3), "voxel")
 
 
+def test_ray_pick_goes_through_hidden_cells_to_the_cut_face(chem: Chemistry) -> None:
+    """A ray that comes from the hidden side hits the visible rock, not a hidden cell."""
+    material, empty_mask = _ray_grid(chem, placements={(3, 3, 3): "rock", (6, 3, 3): "rock"})
+    ray = ((SIZE + 2.0, 3.5, 3.5), (-1.0, 0.0, 0.0), material, empty_mask)
+    _assert_hit(ray_pick_voxel(*ray, cut=(4, SIZE - 1, SIZE - 1)), (3, 3, 3), (1, 0, 0), (4, 3, 3), "voxel")
+    assert ray_pick_voxel(*ray, cut=(2, SIZE - 1, SIZE - 1)) is None
+
+
 def _hot_clay_cells(chem: Chemistry):
     """Return clay/fire cells at 800 degrees plus catalog ids and the clay-fire slot."""
     clay, fire, brick = _id(chem, "clay"), _id(chem, "fire"), _id(chem, "brick")

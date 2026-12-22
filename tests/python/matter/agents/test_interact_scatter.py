@@ -10,7 +10,7 @@ from evolutionary_neural_networks.matter.agents.interact import _interact_scatte
 from evolutionary_neural_networks.matter.agents.signals import _add_sound
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 
-FIELDS = ("material", "temp", "burn", "age", "charge")
+FIELDS = ("material", "temp", "burn", "age", "charge", "moisture")
 
 
 def _chained(cells, cfg, tx, ty, tz, dig_cond, tvals, bvals):

@@ -378,13 +378,14 @@ def test_synapse_levels_slots_and_list_parity() -> None:
 
 
 def test_brain_io_validation_and_legacy_key_tolerance() -> None:
-    """`BRAIN_IO` defaults to matter, rejects other values, and ignores legacy keys."""
+    """`BRAIN_IO` defaults to matter, rejects other values, and ignores legacy keys with a warning."""
     cfg, _brain, _genome, _obs0 = _make()
     assert cfg.n_outputs == 13
     cfg = cfg.to_dict()
     no_io = {k: v for k, v in cfg.items() if k != "BRAIN_IO"}
     assert GrowingBrain(BrainConfig.from_dict(no_io)).matter
     legacy = {**no_io, "GROW_SOCIAL": True, "WATER_BODIES": 2, "MESSAGE_SIZE": 4}
-    assert GrowingBrain(BrainConfig.from_dict(legacy)).brain_io == "matter"
+    with pytest.warns(UserWarning, match="GROW_SOCIAL, MESSAGE_SIZE, WATER_BODIES"):
+        assert GrowingBrain(BrainConfig.from_dict(legacy)).brain_io == "matter"
     with pytest.raises(ValueError, match="BRAIN_IO"):
         BrainConfig.from_dict({**cfg, "BRAIN_IO": "jaxlife"})
