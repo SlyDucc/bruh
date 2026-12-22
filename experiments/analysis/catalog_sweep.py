@@ -13,7 +13,7 @@ strict JSON. It never modifies `matter/catalog/*.toml`.
 run in progress finishes and the script still prints and saves.
 Use `--smoke` for a tiny CPU check (3 runs, 2 seeds, 100 ticks, a
 50 tick window, and an 8 by 8 by 8 grid, the smallest ecosystem grid). Run with the package on
-`PYTHONPATH`, for example `PYTHONPATH=src python experiments/gates/sweep.py --smoke`.
+`PYTHONPATH`, for example `PYTHONPATH=src python experiments/analysis/catalog_sweep.py --smoke`.
 """
 
 from __future__ import annotations

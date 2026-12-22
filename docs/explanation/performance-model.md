@@ -187,7 +187,7 @@ Repeat them on the same revision before comparing agents.
 ### Repeat the measurements
 
 Run each command in sequence with the CUDA environment active.
-The [component script](../../experiments/gates/flow_components.py) prints CSV output.
+The [component script](../../experiments/benchmarks/flow_components.py) prints CSV output.
 
 ```bash
 export JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false
@@ -195,7 +195,7 @@ export JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false
   --physics-ticks 4 --out block.json
 .venv/bin/python experiments/gates/gate5_speed.py --gens 5 --pop 256 --agents-per-world 16 --elites 32 --steps 400 \
   --physics-ticks 4 --fluid-flow --out face.json
-.venv/bin/python experiments/gates/flow_components.py > components.csv
+.venv/bin/python experiments/benchmarks/flow_components.py > components.csv
 ```
 
 ## Host copies stall the device

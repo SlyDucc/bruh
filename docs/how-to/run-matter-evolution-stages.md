@@ -319,13 +319,13 @@ The table gives the curriculum pass bars, not a claim that all stages pass or ha
 ## Replay the Stage 1 face flow evaluation
 
 The [training summary](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-face-51acaae/summary.json) records the configuration and the selected generation.
-The [replay script](../../experiments/stage1_face_holdout.py) loads the saved genome from generation 40.
+The [replay script](../../experiments/analysis/stage1_face_holdout.py) loads the saved genome from generation 40.
 It uses the same 32 new layouts and random keys for all four conditions.
 Each score averages food across eight agents in one world.
 The script reads the archived run. Restore it first with `git archive aaebe89 experiments/results/stage1-face-51acaae | tar -x`.
 
 ```bash
-XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 timeout 30m .venv/bin/python experiments/stage1_face_holdout.py > replay.json
+XLA_PYTHON_CLIENT_MEM_FRACTION=0.20 timeout 30m .venv/bin/python experiments/analysis/stage1_face_holdout.py > replay.json
 ```
 
 Compare `by_seed` in the output with the [recorded scores](https://github.com/SlyDucc/bruh/blob/aaebe895828195e8bbaa5b15289045745421bada/experiments/results/stage1-face-51acaae/holdout.json).
@@ -365,16 +365,16 @@ Pass `--no-write` to print the report and skip the file.
 
 The ADR 0012 gate scripts check world health and scripted skills.
 Use the same solver for the gates and the stage.
-For face flow, add `--fluid-flow` to `gates.py`, `scripted_gates.py`, `gate5_speed.py`, and the stage command.
+For face flow, add `--fluid-flow` to `ecosystem_gates.py`, `scripted_gates.py`, `gate5_speed.py`, and the stage command.
 All four use block movement by default.
 
-Run `experiments/gates/gates.py` with `--smoke` for a tiny CPU check.
+Run `experiments/gates/ecosystem_gates.py` with `--smoke` for a tiny CPU check.
 Run `experiments/gates/scripted_gates.py` with `--smoke` for a tiny CPU check.
 Both scripts accept `--out FILE` and `--no-write`.
-`experiments/gates/gates.py` writes `matter_gates.json` in `experiments/results/` by default.
+`experiments/gates/ecosystem_gates.py` writes `matter_gates.json` in `experiments/results/` by default.
 `experiments/gates/scripted_gates.py` writes `matter_scripted_gates.json` in `experiments/results/` by default.
 
-Pass `--full-adr` to `experiments/gates/gates.py` for 32 seeds and 10000 ticks.
+Pass `--full-adr` to `experiments/gates/ecosystem_gates.py` for 32 seeds and 10000 ticks.
 
 Gate 3 deletes every edible cell before it measures recovery.
 In the [life catalog](../../src/evolutionary_neural_networks/matter/catalog/life.toml), this deletes all seed, plant, fruit and rot cells.

@@ -128,7 +128,7 @@ def test_cli_loads_saved_fixture_genome_and_prints_table(capsys, monkeypatch) ->
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[3]
-    cli_path = root / "experiments" / "evolve" / "vision_ablation.py"
+    cli_path = root / "experiments" / "analysis" / "vision_ablation.py"
     spec = importlib.util.spec_from_file_location("vision_ablation_cli", cli_path)
     assert spec is not None and spec.loader is not None
     cli = importlib.util.module_from_spec(spec)

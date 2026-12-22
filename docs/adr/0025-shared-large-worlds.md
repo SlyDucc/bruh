@@ -120,7 +120,7 @@ The pull request for step 2 proposes the allowed difference from the measured ru
 
 The default path resolves one body at a time.
 Set `BodyConfig.parallel_actions` to `True` to run rounds.
-Both `experiments/gates/gate5_speed.py` and `experiments/gates/world_size_components.py` accept `--parallel-actions`.
+Both `experiments/gates/gate5_speed.py` and `experiments/benchmarks/world_size_components.py` accept `--parallel-actions`.
 The test in `tests/python/matter/agents/test_action_rounds.py` compares the outputs of both paths byte for byte.
 
 ### More floor for each body

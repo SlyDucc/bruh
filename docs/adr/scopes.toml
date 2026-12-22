@@ -48,7 +48,7 @@
 0025 = [
   "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
   "src/evolutionary_neural_networks/matter/world", "tests/python/matter/world",
-  "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/gates",
+  "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/gates", "experiments/benchmarks",
 ]
 0026 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve"]
 0027 = [
