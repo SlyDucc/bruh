@@ -37,12 +37,14 @@ _FACING = {(1, 0): 0, (0, 1): 1, (-1, 0): 2, (0, -1): 3}
 def comm_chem(chem: Chemistry) -> Chemistry:
     """Return the chemistry with undiggable glass, and fruit that never rots, smells or drops seeds.
 
-    Odor and drifting seeds would tell the listener the food side."""
+    Odor and drifting seeds would tell the listener the food side. So would ground heat, because it passes
+    through fruit and air at different rates. The ground is therefore as warm as the sky."""
     fruit = material_id(chem, "fruit")
     return chem.replace(
         max_age=chem.max_age.at[fruit].set(0),
         odor=chem.odor.at[fruit].set(0.0),
         emit_chance=chem.emit_chance.at[fruit].set(0.0),
+        geo_temp=chem.sky_temp,
         hardness=chem.hardness.at[material_id(chem, "glass")].set(80.0),
     )
 
@@ -187,27 +189,25 @@ class _CommCtx:
 
 
 def _eligibility(fruit0, west, east):
-    """Return `(elig, any3)`: refill-eligible fruit cells and chamber mask3d.
-
-    Eligible cells are the first trial's fruit and its mirror image in the other chamber."""
+    """Return the refill cells: the first trial's fruit and its mirror image in the other chamber."""
     split_x = jnp.any(west, axis=1) != jnp.any(east, axis=1)
-    flipped = jnp.where(jnp.any(split_x), jnp.flip(fruit0, axis=0), jnp.flip(fruit0, axis=2))
-    any3 = jnp.broadcast_to((west | east)[:, None, :], fruit0.shape)
-    return fruit0 | flipped, any3
+    return fruit0 | jnp.where(jnp.any(split_x), jnp.flip(fruit0, axis=0), jnp.flip(fruit0, axis=2))
 
 
-def _trial_reset(st, side_new, ctx, template, spawn_pos, init_facing, elig, any3, west, east):
-    """Reset bodies to spawn and refill fruit for `side_new`; carries persist."""
-    chosen3 = jnp.broadcast_to(jnp.where(side_new == 0, west, east)[:, None, :], elig.shape)
-    mat = jnp.where((st.cells.material == ctx.fruit_id) & any3, jnp.uint8(ctx.air_id), st.cells.material)
+def _trial_reset(st, side_new, ctx, start, elig, west, east):
+    """Return `st` with the cells and bodies of `start`, and fruit only on `side_new`; brain carries persist.
+
+    The whole grid resets, so nothing that an agent moved, such as carried fruit, helps it in a later trial."""
+    chosen3 = jnp.where(side_new == 0, west, east)[:, None, :]
+    mat = jnp.where(start.cells.material == ctx.fruit_id, jnp.uint8(ctx.air_id), start.cells.material)
     mat = jnp.where(elig & chosen3, jnp.uint8(ctx.fruit_id), mat)
-    temp = jnp.where(any3, ctx.chem.start_temp[mat].astype(jnp.bfloat16), st.cells.temp)
-    cells = st.cells.replace(material=mat, temp=temp, age=jnp.where(any3, jnp.zeros_like(st.cells.age), st.cells.age))
-    cells = refresh_flow(cells, ctx.chem, (mat != st.cells.material) | (temp != st.cells.temp))
-    fresh = template.replace(pos=spawn_pos, facing=init_facing, alive=jnp.ones_like(template.alive))
-    if hasattr(template, "signal"):
-        fresh = fresh.replace(signal=jnp.zeros_like(template.signal))
-    return st.replace(cells=cells, bodies=fresh.replace(grounded=compute_grounded(fresh, cells, ctx.chem)))
+    changed = mat != start.cells.material
+    temp = jnp.where(changed, ctx.chem.start_temp[mat].astype(jnp.bfloat16), start.cells.temp)
+    cells = start.cells.replace(material=mat, temp=temp)
+    cells = refresh_flow(cells, ctx.chem, changed)
+    return st.replace(
+        cells=cells, bodies=start.bodies.replace(grounded=compute_grounded(start.bodies, cells, ctx.chem))
+    )
 
 
 def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
@@ -227,9 +227,7 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     return nxt, next_s, next_l, food, nxt.bodies.alive
 
 
-def _scan_update(
-    carry, offset, ctx, genome_s, genome_l, rng_key, west, east, elig, any3, template, spawn_pos, init_facing
-):
+def _scan_update(carry, offset, ctx, genome_s, genome_l, rng_key, west, east, elig, start):
     """Advance one scan step; seal choice at entry and reset ended trials."""
     cur, c_s, c_l, tidx, sit, side, acc, chosen, correct, tf, tc, tch, seq, alive_sum, sig_sum, sig_n = carry
     nxt, c_s, c_l, food, alive_now = _comm_step(cur, c_s, c_l, offset, genome_s, genome_l, ctx)
@@ -253,7 +251,7 @@ def _scan_update(
     nclip = jnp.clip(nidx, 0, ctx.trials - 1)
     seq = seq.at[nclip].set(jnp.where(take, drawn, seq[nclip]))
     side_next = jnp.where(take, drawn, side)
-    reset = lambda st: _trial_reset(st, side_next, ctx, template, spawn_pos, init_facing, elig, any3, west, east)  # noqa: E731
+    reset = lambda st: _trial_reset(st, side_next, ctx, start, elig, west, east)  # noqa: E731
     nxt = jax.lax.cond(end, reset, lambda st: st, nxt)
     zero_b = jnp.zeros((), jnp.bool_)
     tidx2, sit2 = jnp.where(end, nidx, tidx), jnp.where(end, jnp.int32(0), sit + 1)
@@ -277,12 +275,10 @@ def prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ct
     """Share the initial carry and trial transition between evaluation and playback."""
     if int(state.bodies.pos.shape[0]) != 2:
         raise ValueError("comm rollout needs exactly 2 agents (scout, listener)")
-    spawn_pos, init_facing = state.bodies.pos, state.bodies.facing
-    template = state.bodies  # fresh bodies at spawn: zero inventory, full energy/health
     carry_s = ctx.brain_scout.initialize_carry(jax.random.split(state.key, 2)[1], None)
     carry_l = jax.tree.map(lambda x: x[1], state.brain_carry)
     fruit0 = state.cells.material == ctx.fruit_id
-    elig, any3 = _eligibility(fruit0, west, east)
+    elig = _eligibility(fruit0, west, east)
     side0 = food0.astype(jnp.int32)
     zero_b = jnp.zeros((), jnp.bool_)
     zf, zb = jnp.zeros((ctx.trials,), jnp.float32), jnp.zeros((ctx.trials,), jnp.bool_)
@@ -308,9 +304,7 @@ def prepare_trial_scan(state, genome_s, genome_l, west, east, food0, rng_key, ct
     total = ctx.steps_per_trial * ctx.trials
 
     def scan_body(carry, offset):
-        return _scan_update(
-            carry, offset, ctx, genome_s, genome_l, rng_key, west, east, elig, any3, template, spawn_pos, init_facing
-        )
+        return _scan_update(carry, offset, ctx, genome_s, genome_l, rng_key, west, east, elig, state)
 
     return init, scan_body, total
 

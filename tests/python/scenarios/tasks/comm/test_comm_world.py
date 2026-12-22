@@ -26,7 +26,7 @@ from evolutionary_neural_networks.matter.agents.bodies import BodyConfig, is_pas
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.fluids.flow import enable_flow
-from evolutionary_neural_networks.matter.world import WorldConfig
+from evolutionary_neural_networks.matter.world import WorldConfig, step_world
 from evolutionary_neural_networks.scenarios.tasks.comm import (
     _CommCtx,
     _eligibility,
@@ -57,47 +57,39 @@ def _comm_bodies(chem_c, cells, spawn, meta):
     return wcfg, bodies
 
 
-def test_trial_reset_reloads_pressure_and_only_clears_incident_motion(chem_c):
+def test_trial_reset_restores_the_room_with_fruit_on_the_new_side(chem_c):
+    """Carried fruit, moved soil, heat and motion from one trial must not reach the next."""
     cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=7, side=0, food_side=0)
     west, east = jnp.asarray(meta["west_mask"]), jnp.asarray(meta["east_mask"])
     fruit, air = _mid(chem_c, "fruit"), _mid(chem_c, "air")
     cfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, fluid_flow=True)
     brain = _StubBrain()
     ctx = _CommCtx(chem_c, brain, brain, cfg, steps_per_trial=2, trials=2, n_sig=2, fruit_id=fruit, air_id=air)
-    # A temperature-only edit above the fruit also changes the load below it.
-    x, z = np.argwhere(meta["west_mask"])[0]
-    warm = cells.replace(temp=cells.temp.at[x, 6, z].set(80))
-    state = _init_world_jit(chem_c, cfg, brain)(warm, jnp.asarray(spawn), jax.random.PRNGKey(7))
-    before = state.cells
+    start = _init_world_jit(chem_c, cfg, brain)(cells, jnp.asarray(spawn), jax.random.PRNGKey(7))
     motion = ("velocity_m_s", "displacement", "exchange_m_s", "exchange_displacement")
+    x, _y, z = spawn[1]  # the listener leaves a fruit on the walkway and digs the soil beside it
+    used = start.cells.replace(
+        material=start.cells.material.at[x, 3, z].set(fruit).at[x + 1, 2, z].set(air),
+        temp=start.cells.temp + 5,
+        **{name: jnp.full_like(getattr(start.cells, name), 0.25) for name in motion},
+    )
 
     @jax.jit
-    def reset(st):
-        eligible, chambers = _eligibility(st.cells.material == fruit, west, east)
-        moving = st.cells.replace(**{name: jnp.full_like(getattr(st.cells, name), 0.25) for name in motion})
-        bodies = st.bodies
-        return _trial_reset(
-            st.replace(cells=moving), 1, ctx, bodies, bodies.pos, bodies.facing, eligible, chambers, west, east
-        ).cells
+    def reset(state):
+        eligible = _eligibility(start.cells.material == fruit, west, east)
+        return _trial_reset(state, 1, ctx, start, eligible, west, east)
 
-    after = reset(state)
-    changed = np.asarray((before.material != after.material) | (before.temp != after.temp))
-    assert changed[x, 6, z] and before.material[x, 6, z] == after.material[x, 6, z]
-    assert not jnp.any((after.material == fruit) & west[:, None, :])
-    assert jnp.any((after.material == fruit) & east[:, None, :])
+    after = reset(start.replace(cells=used, bodies=start.bodies.replace(pos=start.bodies.pos + 1))).cells
+    was_fruit, is_fruit = np.asarray(start.cells.material == fruit), np.asarray(after.material == fruit)
+    np.testing.assert_array_equal(is_fruit, was_fruit[::-1])
+    np.testing.assert_array_equal(
+        np.asarray(after.material)[~(was_fruit | is_fruit)], np.asarray(start.cells.material)[~(was_fruit | is_fruit)]
+    )
     rebuilt = enable_flow(cells.replace(material=after.material, temp=after.temp), chem_c)
-    assert jnp.any(before.pressure_pa != rebuilt.pressure_pa)
-    np.testing.assert_array_equal(after.pressure_pa, rebuilt.pressure_pa)
-    for axis in range(3):
-        low, high = [slice(None)] * 3, [slice(None)] * 3
-        low[axis], high[axis] = slice(None, -1), slice(1, None)
-        touched = changed[tuple(low)] | changed[tuple(high)]
-        expected = np.where(touched, 0.0, 0.25)
-        for field in (after.velocity_m_s, after.displacement):
-            np.testing.assert_array_equal(field[axis][tuple(low)], expected)
-        if axis == 1:
-            np.testing.assert_array_equal(after.exchange_m_s, expected)
-            np.testing.assert_array_equal(after.exchange_displacement, expected)
+    assert jnp.any(start.cells.pressure_pa != rebuilt.pressure_pa)
+    for name in ("temp", "pressure_pa", *motion):
+        np.testing.assert_array_equal(getattr(after, name), getattr(rebuilt, name))
+    np.testing.assert_array_equal(after.temp, chem_c.start_temp[after.material])
 
 
 def _assert_builder_layout(chem_c, fruit, side, food_side, passable_fn):
@@ -365,7 +357,8 @@ def _walkway_states(cells, chem_c, meta) -> tuple[np.ndarray, np.ndarray]:
 def test_listener_senses_nothing_of_the_food_side_before_it_enters(chem_c: Chemistry) -> None:
     """Every walkway and doorway view is the same with fruit in either chamber.
 
-    Otherwise a listener that looks in from a doorway earns the food without the signal.
+    Otherwise a listener that looks in from a doorway, or reads the ground heat, earns the food without the signal.
+    The check runs after the 60 physics steps of one default trial.
     """
     fruit = _mid(chem_c, "fruit")
     body = BodyConfig(signal_channels=2)
@@ -374,11 +367,17 @@ def test_listener_senses_nothing_of_the_food_side_before_it_enters(chem_c: Chemi
         cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=3, side=0, food_side=food_side)
         # The refill of a later trial adds the mirrored cells, so check the fullest chamber.
         west, east = jnp.asarray(meta["west_mask"]), jnp.asarray(meta["east_mask"])
-        eligible, _chambers = _eligibility(cells.material == fruit, west, east)
+        eligible = _eligibility(cells.material == fruit, west, east)
         chosen = eligible & (west, east)[food_side][:, None, :]
         assert bool(jnp.all(is_passable(cells.material, chem_c)[chosen] | (cells.material == fruit)[chosen]))
         cells = cells.replace(material=jnp.where(chosen, jnp.uint8(fruit), cells.material))
-        _wcfg, bodies = _comm_bodies(chem_c, cells, spawn, meta)
+        wcfg, bodies = _comm_bodies(chem_c, cells, spawn, meta)
+        # Heat, light and odor need physics steps to spread from the fruit.
+        idle = _init_world_jit(chem_c, wcfg, _StubBrain())(cells, jnp.asarray(spawn), jax.random.PRNGKey(0))
+        step = jax.jit(lambda state, wcfg=wcfg: step_world(state, {}, chem_c, _StubBrain(), wcfg)[0])
+        for _ in range(60):
+            idle = step(idle)
+        cells = idle.cells
         pos, facing = _walkway_states(cells, chem_c, meta)
 
         def sense(at, turn, cells=cells, bodies=bodies):

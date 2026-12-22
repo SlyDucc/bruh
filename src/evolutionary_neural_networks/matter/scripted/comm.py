@@ -142,6 +142,9 @@ class ScriptedListener:
             ((want > 0) & (obs.spatial[14, 3] <= 0.5) & (obs.spatial[17, 3] > 0.5))
             | ((want < 0) & (obs.spatial[12, 3] <= 0.5) & (obs.spatial[15, 3] > 0.5))
         )
+        # In a corner with no fruit in reach, one step back out brings the next column into the near patch.
+        walled = jnp.where(want > 0, obs.spatial[14, 3] <= 0.5, obs.spatial[12, 3] <= 0.5)
+        nav_side = jnp.where(ahead_solid & walled & ~side_step, -nav_side, nav_side)
         nav_fwd = jnp.where(step_up, _MOVE, nav_fwd)
         nav_side = jnp.where(step_up, zero, nav_side)
         nav_jump = jnp.where(step_up | side_step, _MOVE, zero)
