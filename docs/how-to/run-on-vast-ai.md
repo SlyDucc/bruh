@@ -107,8 +107,9 @@ The script does these steps:
 - If a box reports an error or does not start in 8 minutes, it destroys that box and tries the next offer (up to 3).
 - It destroys the box and stops when the batch ends, also after an error, Ctrl+C, a stop signal, or a closed terminal.
 - If vast.ai does not confirm that the box is gone, it tries 5 times, prints `DESTROY FAILED` with the box number, and rents no other box.
-  Then destroy that box on the **Instances** page.
-- Each box has a label with the batch name. If the rent command fails or hangs, the script uses the label to find the box.
+  Then make sure on the **Instances** page that the box is gone.
+- Each box has a label with the batch name. If the rent command fails or hangs, the script looks for the label for 2 minutes.
+  If it finds no box, it prints `CHECK BY HAND` with the label. Look for that label on the **Instances** page.
 - It adds the hours and the cost to the ledger (`--ledger`, default `runs/vast-ledger.md`). It creates the ledger when it is missing.
   The budget check does not count batches that still run.
   The spent money is the total of all rows, so raise `--budget` or start a new ledger when the total comes near the limit.

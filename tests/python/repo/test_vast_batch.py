@@ -19,12 +19,13 @@ case "$1 $2" in
     "create instance")
         python3 -c "import time; time.sleep(${{CREATE_S:-0}})"
         while [[ "$1" != --label ]]; do shift; done
-        [[ "${{CREATE:-}}" == refused ]] || echo "$2" > {box}
+        echo "label $2" >> {calls}
+        [[ -n "${{CREATE:-}}" && "$CREATE" != rented ]] || echo "$2" > {box}
+        [[ "${{CREATE:-}}" != refused ]] || {{ echo '{{"success": false}}'; exit 0; }}
         [[ -z "${{CREATE:-}}" ]] || {{ echo "server error"; exit 1; }}
         echo '{{"new_contract": 77}}' ;;
     "show instance") echo '{{"actual_status": "loading"}}' ;;
     "show instances")
-        [[ "${{LIST:-}}" != fails ]] || exit 1
         [[ -f {box} ]] && echo "[{{\\"id\\": 77, \\"label\\": \\"$(cat {box})\\"}}]" || echo "[]" ;;
     "destroy instance")
         python3 -c "import time; time.sleep(${{DESTROY_S:-0}})"
@@ -77,7 +78,9 @@ def _wait_for(calls: Path, name: str) -> None:
         time.sleep(0.02)
 
 
-@pytest.mark.parametrize(("sig", "code"), [(signal.SIGTERM, 143), (signal.SIGINT, 130), (signal.SIGHUP, 129)])
+@pytest.mark.parametrize(
+    ("sig", "code"), [(signal.SIGTERM, 143), (signal.SIGINT, 130), (signal.SIGHUP, 129), (signal.SIGQUIT, 131)]
+)
 @pytest.mark.parametrize(("create_s", "seen"), [("0", "show instance"), ("0.5", "create instance")])
 def test_stop_signal_destroys_the_box_and_rents_no_other(box, sig, code, create_s, seen):
     start, calls, ledger = box
@@ -121,27 +124,30 @@ def test_a_closed_output_does_not_stop_the_cleanup(box, sig):
 
 def test_a_box_from_a_failed_create_is_found_by_its_label(box):
     start, calls, _ = box
-    process = start(CREATE="fails after the rental")
+    process = start(CREATE="rented")
     _wait_for(calls, "show instance\n")
     os.killpg(process.pid, signal.SIGTERM)
     output = process.communicate(timeout=30)[0].decode()
     assert calls.read_text().count("destroy instance") == 1, output
 
 
-@pytest.mark.parametrize(("listing", "message"), [("", "no box was rented"), ("fails", "CHECK BY HAND")])
-def test_a_refused_create_stops_and_says_if_a_box_can_exist(box, listing, message):
+@pytest.mark.parametrize(("create", "message"), [("refused", "no box was rented"), ("unclear", "CHECK BY HAND")])
+def test_a_failed_create_stops_and_says_if_a_box_can_exist(box, create, message):
     start, calls, _ = box
-    process = start(CREATE="refused", LIST=listing)
-    output = process.communicate(timeout=30)[0].decode()
+    process = start(CREATE=create)
+    output = process.communicate(timeout=60)[0].decode()
     assert process.returncode == 1 and message in output, output
-    assert calls.read_text().count("create instance") == 1
+    made = calls.read_text().splitlines()
+    assert made.count("create instance") == 1
+    label = next(line for line in made if line.startswith("label ")).removeprefix("label ")
+    assert (label in output.split("CHECK BY HAND")[-1]) == (create == "unclear")
 
 
 def test_a_failed_destroy_retries_and_rents_no_other_box(box):
     start, calls, ledger = box
     process = start(DESTROY="fails")
     output = process.communicate(timeout=60)[0].decode()
-    assert process.returncode == 1 and "DESTROY FAILED: destroy 77" in output, output
+    assert process.returncode == 1 and "DESTROY FAILED: make sure that 77 is gone" in output, output
     made = calls.read_text().splitlines()
     assert (made.count("create instance"), made.count("destroy instance")) == (1, 5)
     assert ledger.read_text().count("| 77 (Test") == 1
@@ -154,6 +160,7 @@ def test_failed_starts_try_three_offers_and_all_reach_the_ledger(box):
     assert process.returncode == 1, output
     made = calls.read_text().splitlines()
     assert made.count("create instance") == made.count("destroy instance") == 3
+    assert len({line for line in made if line.startswith("label ")}) == 3
     assert ledger.read_text().count("| 77 (Test") == 3
 
 

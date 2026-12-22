@@ -83,8 +83,8 @@ tarball=$(scripts/remote/pack.sh "${extra[@]}" | sed -n 's/^wrote \(\S*\) .*/\1/
 
 instance=""
 start=$(date +%s)
-# The label finds a box again when `create` fails after the rental.
-label="$tag-$(date +%s)-$$"
+# Each rental gets its own label, which finds the box again when `create` fails after the rental.
+label=""
 # A signal while a box is rented or destroyed waits until the instance id is known or the box is gone. The
 # subshells that do this work ignore signals, because Ctrl+C reaches every process of the terminal.
 hold=0 stopped=0
@@ -101,18 +101,19 @@ release_signals() {
     hold=0
     [[ $stopped -eq 0 ]] || exit "$stopped"
 }
-# Print the ids of the boxes with this label, or `any` for all boxes. Fail when vast.ai gives no list.
-list_boxes() {
+# Print the id of the box with the current label, or nothing.
+find_box() {
     local rows
-    rows=$(timeout 60 vastai show instances --raw < /dev/null) || return 1
+    rows=$(timeout 20 vastai show instances --raw < /dev/null)
     python3 -c '
 import json, sys
 rows = json.loads(sys.argv[1])
 rows = rows.get("instances", []) if isinstance(rows, dict) else rows
-print(*(r["id"] for r in rows if sys.argv[2] in ("any", r.get("label"))), sep="\n")
-' "$rows" "$1" 2> /dev/null
+print(next((r["id"] for r in rows if r.get("label") == sys.argv[2]), ""))
+' "$rows" "$label" 2> /dev/null
 }
-# Rent an offer and print the instance id. `create` can fail or hang after the rental, so then look for the label.
+# Rent an offer and print the instance id. `create` can fail or hang after the rental, so then look for the label
+# for two minutes. A new box can take a while to show up in the list.
 create_box() {
     local out id
     out=$(timeout 180 vastai create instance "$1" --image nvidia/cuda:12.8.1-runtime-ubuntu24.04 --disk "$disk" --ssh \
@@ -121,27 +122,28 @@ create_box() {
     id=$(python3 -c 'import json, sys; print(int(json.loads(sys.argv[1])["new_contract"]))' "$out" 2> /dev/null)
     [[ -n "$id" ]] && { echo "$id"; return 0; }
     echo "create gave no instance id: ${out:-no output}" >&2
-    local listed=0
-    for _ in 1 2 3; do
-        sleep 5
-        id=$(list_boxes "$label") && listed=1
-        [[ -n "$id" ]] && { echo "${id%%$'\n'*}"; return 0; }
-    done
-    if [[ $listed -eq 1 ]]; then echo "no box was rented" >&2; else
-        echo "CHECK BY HAND: vast.ai gave no list of boxes. Destroy a box with the label $label" >&2
+    if python3 -c 'import json, sys; sys.exit(json.loads(sys.argv[1])["success"] is not False)' "$out" 2> /dev/null; then
+        echo "vast.ai refused the offer, so no box was rented" >&2
+        return 1
     fi
+    echo "looking for a box with the label $label" >&2
+    for _ in $(seq 1 12); do
+        sleep 10
+        id=$(find_box)
+        [[ -n "$id" ]] && { echo "$id"; return 0; }
+    done
+    echo "CHECK BY HAND: a box can still be running. Destroy a box with the label $label" >&2
     return 1
 }
-# `vastai destroy` can report an error and still exit with 0, so look for its success message or a missing box.
+# `vastai destroy` can report an error and still exit with 0, so only its success message counts.
 destroy_box() {
-    local out ids
+    local out
     for _ in 1 2 3 4 5; do
         out=$(echo y | timeout 60 vastai destroy instance "$1" 2>&1)
         [[ "$out" == *"destroying instance $1"* ]] && return 0
-        ids=$(list_boxes any) && ! grep -qx "$1" <<< "$ids" && return 0
         sleep 5
     done
-    echo "DESTROY FAILED: destroy $1 by hand. vast.ai said: $out" >&2
+    echo "DESTROY FAILED: make sure that $1 is gone. vast.ai said: $out" >&2
     return 1
 }
 add_to_ledger() {
@@ -177,7 +179,7 @@ destroy() {
     [[ -n "$instance" ]] || return 0
     local gone=0
     (
-        trap '' HUP INT TERM
+        trap '' HUP INT QUIT TERM
         set +e
         echo "destroying instance $instance"
         destroy_box "$instance"
@@ -193,6 +195,7 @@ trap '' PIPE
 trap 'code=$?; hold=1; set +e; destroy || { [[ $code -ne 0 ]] || code=1; }; exit "$code"' EXIT
 trap 'on_signal 129' HUP
 trap 'on_signal 130' INT
+trap 'on_signal 131' QUIT
 trap 'on_signal 143' TERM
 
 # Try up to 3 offers, cheapest first. A host that reports an error, or does not start in 8 minutes, is destroyed
@@ -207,7 +210,9 @@ for line in "${offers[@]}"; do
     read -r offer dph where <<< "$line"
     start=$(date +%s)
     hold=1
-    instance=$(trap '' HUP INT TERM; set +e; create_box "$offer") || { release_signals; exit 1; }
+    label="$tag-$(date +%s)-$$-$offer"
+    echo "renting offer $offer. A stop during this call waits for its result, 10 minutes at most"
+    instance=$(trap '' HUP INT QUIT TERM; set +e; create_box "$offer") || { release_signals; exit 1; }
     release_signals
     echo "created instance $instance (offer $offer, \$$dph/h, $where)"
     host="" port=""
