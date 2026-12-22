@@ -196,7 +196,7 @@ function _endPointer(s, ev) {
     if (tool === "box" && s.boxState && s.boxState.phase === "footprint") {
       Object.assign(s.boxState, { phase: "height", lockY: ev.clientY }); s.boxHeight = 1;
     }
-    else if (shortClick && tool === "inspect" && hit) { s.ctx.onSelect(hit); s.ctx.onInspect(hit); }
+    else if (shortClick && tool === "inspect" && hit) s.ctx.onSelect(hit);
     else if (shortClick && tool === "spawn") _applyToolAt(s, hit);
   } s.drag = null; _refreshGhost(s);
 }
