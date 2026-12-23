@@ -1,4 +1,4 @@
-"""Check the lifetime world rules: matched cues, gradual refills, the health floor, and the color schedule."""
+"""Check the lifetime world rules: matched cues, gradual refills, the constant body, and the color schedule."""
 
 from types import SimpleNamespace
 
@@ -51,19 +51,25 @@ def test_refills_are_balanced_and_skip_the_agents(chem):
     assert 0.4 < counts[0] / counts.sum() < 0.6
 
 
-def test_poison_cannot_kill(chem, monkeypatch):
-    before = SimpleNamespace(health=jnp.array([3.0, 9.0]), alive=jnp.array([True, True]))
-    after = _Record(health=jnp.array([-22.0, 9.0]), alive=jnp.array([False, True]))
+def test_a_meal_shows_only_in_the_reward(chem, monkeypatch):
+    held = dict(health=jnp.array([3.0, 9.0, 9.0]), energy=jnp.array([50.0, 50.0, 50.0]), alive=jnp.ones(3, bool))
+    before = SimpleNamespace(**held)
+    after = _Record(
+        health=jnp.array([-22.0, 9.5, 9.0]),
+        energy=jnp.array([49.0, 109.0, 49.0]),
+        alive=jnp.array([False, True, True]),
+    )
     state = SimpleNamespace(step=jnp.int32(0), tick=jnp.int32(0), bodies=before)
     nxt = _Record(bodies=after, cells=None)
-    monkeypatch.setattr(lifetime, "advance_world", lambda *_, **__: (nxt, jnp.zeros(2), None, (None, after)))
+    food = jnp.array([0.0, 60.0, 0.0])
+    monkeypatch.setattr(lifetime, "advance_world", lambda *_, **__: (nxt, food, None, (None, after)))
     monkeypatch.setattr(lifetime, "replenish", lambda sites, state, chem: None)
     plan = (jnp.zeros(1, jnp.int32), jnp.zeros(1, bool), jnp.zeros((1, 2, 3), jnp.uint8))
     final, choice = lifetime.transition(None, state, None, None, None, lifetime.chemistry(chem), plan)
-    np.testing.assert_array_equal(final.bodies.health, [1.0, 9.0])
-    assert final.bodies.alive.all()
-    np.testing.assert_array_equal(choice, [-1, 0])
-    np.testing.assert_array_equal(final.last_reward_delta, [-25.0, 0.0])
+    for name, value in held.items():
+        np.testing.assert_array_equal(getattr(final.bodies, name), value)
+    np.testing.assert_array_equal(choice, [-1, 1, 0])
+    np.testing.assert_array_equal(final.last_reward_delta, [-25.0, 60.0, 0.0])
 
 
 @pytest.mark.parametrize("residues", [(None,), (0, 4)])

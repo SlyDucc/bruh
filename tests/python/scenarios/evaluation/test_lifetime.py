@@ -100,6 +100,29 @@ def test_continuous_survival_and_feedback_across_recoloring():
     np.testing.assert_array_equal(carry[1:, 0, 1], np.cumsum(rewards[:-1, 0]))
 
 
+class BodyReflex:
+    """Walk and bite, and turn while the body feels hurt. It ignores the reward and has no memory."""
+
+    def initialize_carry(self, key, obs=None):
+        return jnp.zeros(())
+
+    def apply(self, params, carry, obs):
+        turn = jnp.where(obs.scalar[1] < 0.99, 1.0, 0.0)  # health
+        return BrainAction(logits=jnp.zeros(13).at[jnp.array([0, 1, 8])].set(jnp.stack([turn, 1.0, 1.0]))), carry
+
+
+def test_a_reflex_on_the_body_senses_cannot_tell_the_rules_apart():
+    chem = compile_catalog()
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=1, physics_ticks=1)
+    brain = BodyReflex()
+    states, genomes, starts, rules, colors = batched_worlds(cfg, chem, brain)
+    run = jax.jit(jax.vmap(lifetime.make_world_run(chem, brain, cfg, 17)))
+    _, choices = run(states, genomes, starts, rules, colors)
+    _, swapped = run(states, genomes, starts, ~rules, colors)
+    assert np.count_nonzero(choices) > 1
+    np.testing.assert_array_equal(choices, -swapped)
+
+
 def batched_worlds(cfg, chem, brain):
     """Return the rollout inputs of two worlds with different cells, keys and color plans."""
     states, plans = [], []
