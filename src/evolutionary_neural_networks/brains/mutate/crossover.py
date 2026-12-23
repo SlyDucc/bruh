@@ -61,14 +61,15 @@ def _merge_leaves(rng, p1_clean: dict, p2_clean: dict, n_out: int) -> dict:
             child[k] = jnp.where(take_m, v2, v1)
         elif k in _HORMONE_CHAN_KEYS and take_hrm is not None:
             child[k] = jnp.where(take_hrm, v2, v1)
-        elif k in ("ret_w0", "ret_mask") or k.startswith("sal_"):
+        elif k.startswith("sal_") or (k.startswith("ret_") and jnp.ndim(v1) > 0):
+            # Genes with one value per retina channel stay with the filter of that channel.
             child[k] = jnp.where(take_ret, v2, v1)
         elif jnp.ndim(v1) == 0:
             coin = jax.random.bernoulli(sc_keys[sc_idx], 0.5)
             sc_idx += 1
             child[k] = jnp.where(coin, v2, v1)
         else:
-            child[k] = v1
+            raise ValueError(f"crossover has no rule for genome leaf {k!r}")
     return child
 
 
@@ -79,6 +80,7 @@ def crossover_growing(
     *,
     overlap_min: float = 0.3,
     n_out: int = N_ACTIONS,
+    n_spatial: int = 54,
 ) -> dict:
     """Neuron-atomic sexual crossover between two `growing` genomes (compatible with `jax.vmap` / `jax.jit`).
 
@@ -91,14 +93,14 @@ def crossover_growing(
     - Direct `input -> output` edges recombine uniformly per edge; output node parameters and `out -> out`
       edges follow a per-output coin. Masks are enforced and inactive `w0` zeroed.
     """
-    p1_clean = enforce_masks(p1, n_out=n_out)
+    p1_clean = enforce_masks(p1, n_out=n_out, n_spatial=n_spatial)
     p1_clean = {**p1_clean, "w0": p1_clean["w0"] * p1_clean["conn_mask"]}
-    p2_clean = enforce_masks(p2, n_out=n_out)
+    p2_clean = enforce_masks(p2, n_out=n_out, n_spatial=n_spatial)
     p2_clean = {**p2_clean, "w0": p2_clean["w0"] * p2_clean["conn_mask"]}
 
     compat = _overlap_ok(p1_clean, p2_clean, overlap_min)
     child = _merge_leaves(rng, p1_clean, p2_clean, n_out)
-    child = enforce_masks(child, n_out=n_out)
+    child = enforce_masks(child, n_out=n_out, n_spatial=n_spatial)
     child = {**child, "w0": child["w0"] * child["conn_mask"]}
     use_child = compat & (child["conn_mask"].sum() >= 1.0)
     return jax.tree.map(lambda c, a: jnp.where(use_child, c, a), child, p1_clean)
@@ -106,9 +108,9 @@ def crossover_growing(
 
 def growing_crosser(config: BrainConfig, *, overlap_min: float = 0.3):
     """Returns a `(rng, p1, p2) -> child` crossover hook for matter `GrowingBrain` genomes."""
-    n_out = config.n_outputs
+    n_out, n_spatial = config.n_outputs, config.spatial_cells
 
     def _cross(rng, p1, p2):
-        return crossover_growing(rng, p1, p2, overlap_min=overlap_min, n_out=n_out)
+        return crossover_growing(rng, p1, p2, overlap_min=overlap_min, n_out=n_out, n_spatial=n_spatial)
 
     return _cross
