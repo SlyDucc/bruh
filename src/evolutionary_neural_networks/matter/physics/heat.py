@@ -14,6 +14,9 @@ The rules are in `docs/explanation/material-world-physics.md` ("Heat and fire").
   parameters, so this pass names no material for them.
 - Phase changes read the temperature after the boundary rows are set. The thresholds are strict and the high check
   runs first, so ice and water at 0 degrees stay as they are. A changed cell resets `burn` and `age` to zero.
+- The result is stored as bfloat16 with stochastic rounding. The spacing of bfloat16 is 0.5 degrees at 90 degrees, but
+  water in air loses about 0.02 degrees per tick, so nearest rounding would keep it hot forever
+  (`test_hot_solids_and_liquids_cool_in_air`).
 """
 
 import jax
@@ -28,15 +31,27 @@ from ..chemistry import Chemistry
 _MAX_PAIR_SHARE = 0.125
 
 
+def _store_temp(temp: jax.Array, key: jax.Array) -> jax.Array:
+    """Round float32 to bfloat16 up or down at random, so that the mean stays exact.
+
+    A bfloat16 is the top half of a float32, so a uniform 16-bit draw carries into it with the chance of the
+    dropped fraction. A value that bfloat16 holds exactly never changes. One key draw starts a multiply-xorshift
+    hash of the cell index, because a full `jax.random` draw per cell costs several times as much.
+    """
+    index = jnp.arange(temp.size, dtype=jnp.uint32).reshape(temp.shape)
+    mixed = (index + jax.random.bits(key, (), jnp.uint32)) * jnp.uint32(0x9E3779B1)
+    draws = ((mixed ^ (mixed >> 15)) * jnp.uint32(0x85EBCA6B)) >> 16
+    bits = jax.lax.bitcast_convert_type(temp, jnp.uint32) + draws
+    return jax.lax.bitcast_convert_type((bits >> 16).astype(jnp.uint16), jnp.bfloat16)
+
+
 def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
     """Return new cells with heat diffused and phase changes applied.
 
-    The key and the phase are unused. Diffusion needs no randomness
-    and no 2x2x2 block pattern, so both stay in the signature only
-    to keep one uniform pass interface. The result is deterministic
-    for a fixed input.
+    The key only draws the rounding of the stored temperature. The phase
+    is unused, because diffusion needs no 2x2x2 block pattern.
     """
-    del key, phase
+    del phase
     temp = cells.temp.astype(jnp.float32)
     cap = chem.density[cells.material].astype(jnp.float32) * chem.heat_capacity[cells.material].astype(jnp.float32)
     conductivity = chem.diffusivity[cells.material].astype(jnp.float32) * cap
@@ -71,7 +86,7 @@ def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     new_mat = new_material.astype(cells.material.dtype)
     return cells.replace(
         material=new_mat,
-        temp=new_temp.astype(cells.temp.dtype),
+        temp=_store_temp(new_temp, key),
         burn=jnp.where(changed, 0, cells.burn).astype(cells.burn.dtype),
         age=jnp.where(changed, 0, cells.age).astype(cells.age.dtype),
         moisture=None if cells.moisture is None else jnp.where(changed, jnp.uint8(0), cells.moisture),

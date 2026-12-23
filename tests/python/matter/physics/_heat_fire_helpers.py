@@ -1,5 +1,6 @@
 """Shared builders for the heat and fire test modules."""
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -47,9 +48,9 @@ def _cells(
     return cells
 
 
-def _expected_diffusion(cells: Cells, chem: Chemistry) -> np.ndarray:
-    """Recompute the heat formula from the chemistry arrays and return float temperatures."""
-    temp = cells.temp.astype(jnp.float32)
+def _expected_diffusion(cells: Cells, chem: Chemistry, temp: jax.Array | None = None) -> jax.Array:
+    """Recompute the heat formula from the chemistry arrays; return float32 temperatures before storage."""
+    temp = cells.temp.astype(jnp.float32) if temp is None else temp
     cap = chem.density[cells.material].astype(jnp.float32) * chem.heat_capacity[cells.material].astype(jnp.float32)
     conductivity = chem.diffusivity[cells.material].astype(jnp.float32) * cap
     factor = chem.heat_speedup * chem.tick_s / (chem.cell_size_m**2)
@@ -80,7 +81,7 @@ def _expected_diffusion(cells: Cells, chem: Chemistry) -> np.ndarray:
     new_temp = temp + delta
     new_temp = new_temp.at[:, 0, :].set(chem.geo_temp)
     new_temp = new_temp.at[:, -1, :].set(chem.sky_temp)
-    return np.array(new_temp.astype(jnp.bfloat16), dtype=np.float32)
+    return new_temp
 
 
 def _interior_energy(cells: Cells, chem: Chemistry) -> float:

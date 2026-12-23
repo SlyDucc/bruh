@@ -3,8 +3,8 @@
 Grids are the canonical 8x8x8 with interior placements, except the boundary row cases. Why each case is built as it
 is:
 
-- Exact diffusion fills the grid with bedrock and recomputes the result from the `diffusivity` array and the scalar
-  compile parameters.
+- Diffusion mixes materials and recomputes the result from the `diffusivity` array and the scalar compile parameters.
+  Storage rounds at random, so each cell must hold one of the two bfloat16 values around the exact result.
 - Insulated uses a probe chemistry with every diffusivity zero, because the shipped catalog has no zero diffusivity
   material.
 - Clamp fills the grid with air, whose raw pair share is above the 1/8 cap.
@@ -22,7 +22,7 @@ from _heat_fire_helpers import _cells as _cells_at_size
 from _heat_fire_helpers import _expected_diffusion, _id, _interior_energy
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.physics.heat import heat_pass
+from evolutionary_neural_networks.matter.physics.heat import _store_temp, heat_pass
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -32,18 +32,60 @@ def _cells(chem, **kwargs):
     return _cells_at_size(chem, size=8, **kwargs)
 
 
-def test_diffusion_exact_on_bedrock_grid(chem: Chemistry, canonical_pass_jits) -> None:
-    hot = (3, 3, 3)
-    cells = _cells(chem, temps={hot: 100.0, (2, 2, 2): 20.0}, fill="bedrock")
-    temp = np.full((8, 8, 8), 20.0, dtype=np.float32)
-    temp[hot] = 100.0
-    cells = cells.replace(temp=jnp.asarray(temp, dtype=jnp.bfloat16))
+def _step(temp: np.ndarray, toward: float) -> np.ndarray:
+    """Return the next bfloat16 value in one direction for each temperature."""
+    return np.nextafter(temp.astype(jnp.bfloat16), np.asarray(toward, dtype=jnp.bfloat16)).astype(np.float32)
+
+
+def test_diffusion_matches_formula_across_materials(chem: Chemistry, canonical_pass_jits) -> None:
+    rng = np.random.default_rng(0)
+    cells = _cells(chem)
+    names = [_id(chem, name) for name in ("bedrock", "rock", "soil", "wood", "metal")]
+    cells = cells.replace(
+        material=jnp.asarray(rng.choice(names, cells.material.shape), jnp.uint8),
+        temp=jnp.asarray(rng.uniform(-50.0, 900.0, cells.temp.shape), jnp.bfloat16),
+    )
+    expected = np.asarray(_expected_diffusion(cells, chem))
     out = canonical_pass_jits["heat"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
-    expected = _expected_diffusion(cells, chem)
-    assert np.array_equal(np.array(out.temp, dtype=np.float32), expected)
-    result = np.array(out.temp, dtype=np.float32)
-    assert result[hot] < 100.0
-    assert result[2, 3, 3] > 20.0
+    stored = np.asarray(out.temp, dtype=np.float32)
+    assert np.all((_step(stored, -np.inf) < expected) & (expected < _step(stored, np.inf)))
+    assert np.any(np.abs(stored - np.asarray(cells.temp, dtype=np.float32)) > 1.0)
+
+
+def test_stored_temperature_rounds_without_bias() -> None:
+    """The mean of many stored copies matches the float32 value, and exact bfloat16 values never move."""
+    for value in (20.03, 90.4, -33.1, 600.7):
+        stored = np.asarray(_store_temp(jnp.full((40000,), value), jax.random.PRNGKey(1)), dtype=np.float32)
+        low, high = np.unique(stored)
+        assert low < value < high and high == _step(low, np.inf)
+        assert stored.mean() == pytest.approx(value, abs=0.02 * float(high - low))
+    exact = jnp.asarray([0.0, 20.0, 90.5, -33.0, 1000.0], jnp.float32)
+    for seed in range(20):
+        np.testing.assert_array_equal(_store_temp(exact, jax.random.PRNGKey(seed)).astype(jnp.float32), exact)
+
+
+@pytest.mark.parametrize(("name", "start"), [("water", 90.0), ("rock", 500.0), ("metal", 900.0)])
+def test_hot_solids_and_liquids_cool_in_air(chem: Chemistry, name: str, start: float) -> None:
+    """A lone hot cell in air follows the float32 cooling curve, though each tick moves less than one bfloat16 step.
+
+    Random rounding scatters single runs around the curve, so the mean of 32 runs is compared.
+    """
+    hot, ticks = (3, 3, 3), 3000
+    cells = _cells(chem, placements={hot: name}, temps={hot: start})
+
+    def stored_run(key):
+        def body(tick, carry):
+            return heat_pass(carry, chem, jax.random.fold_in(key, tick), 0)
+
+        return jax.lax.fori_loop(0, ticks, body, cells).temp[hot].astype(jnp.float32)
+
+    def exact_run(temp):
+        return jax.lax.fori_loop(0, ticks, lambda _, t: _expected_diffusion(cells, chem, t), temp)[hot]
+
+    exact = float(jax.jit(exact_run)(cells.temp.astype(jnp.float32)))
+    assert exact < 0.85 * start
+    runs = np.asarray(jax.jit(jax.vmap(stored_run))(jax.random.split(jax.random.PRNGKey(0), 32)))
+    assert runs.mean() == pytest.approx(exact, rel=0.03)
 
 
 def test_zero_diffusivity_keeps_interior_temperatures(chem: Chemistry) -> None:
@@ -98,6 +140,27 @@ def test_phase_thresholds_are_strict(chem: Chemistry) -> None:
     assert material[ice_above] == _id(chem, "water")
     assert material[water_at] == _id(chem, "water")
     assert material[water_below] == _id(chem, "ice")
+
+
+def test_phase_change_needs_a_product_and_dries_only_changed_cells(chem: Chemistry) -> None:
+    """The high rule wins when both limits hold, and a limit without a product changes nothing."""
+    rock, sand, soil, clay, wood = (_id(chem, name) for name in ("rock", "sand", "soil", "clay", "wood"))
+    probe = chem.replace(
+        diffusivity=jnp.zeros_like(chem.diffusivity),
+        temp_high=chem.temp_high.at[jnp.asarray([rock, sand, soil])].set(10.0),
+        temp_low=chem.temp_low.at[jnp.asarray([rock, sand, clay])].set(30.0),
+        high_into=chem.high_into.at[sand].set(wood),
+        low_into=chem.low_into.at[sand].set(rock).at[clay].set(rock),
+    )
+    placed = {(1, 2, 2): "rock", (2, 2, 2): "sand", (3, 2, 2): "soil", (4, 2, 2): "clay", (5, 2, 2): "wood"}
+    cells = _cells(probe, placements=placed, burns=dict.fromkeys(placed, 3), ages=dict.fromkeys(placed, 7))
+    cells = cells.replace(moisture=jnp.full_like(cells.moisture, 50))
+    out = heat_pass(cells, probe, jax.random.PRNGKey(0), 0)
+    row = (slice(1, 6), 2, 2)
+    np.testing.assert_array_equal(out.material[row], [rock, wood, soil, rock, wood])
+    np.testing.assert_array_equal(out.moisture[row], [50, 0, 50, 0, 50])
+    np.testing.assert_array_equal(out.burn[row], [3, 0, 3, 0, 3])
+    np.testing.assert_array_equal(out.age[row], [7, 0, 7, 0, 7])
 
 
 def test_boundary_rows_hold_geo_and_sky_temperatures(chem: Chemistry, canonical_pass_jits) -> None:

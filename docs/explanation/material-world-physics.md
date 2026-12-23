@@ -177,7 +177,9 @@ The heat pass conducts heat between six face neighbors.
 Pair conductivity uses a harmonic mean.
 A symmetric cap limits each pair share.
 The cap keeps at least 25 percent of a cell heat after six neighbors.
-Total heat stays conserved away from boundary rows.
+Diffusion conserves total heat away from boundary rows.
+Storage rounds each temperature up or down at random.
+The mean stays exact, so a hot block in air cools although each tick moves less than one stored step.
 The bottom row `y = 0` holds geothermal temperature.
 
 The top row `y = Y - 1` holds sky temperature.
@@ -212,7 +214,7 @@ A clear air column keeps light 1.0.
 A solid layer gives 0.0 under it.
 
 Age rises by one tick per life run.
-A cell at `max_age` turns into `age_into`.
+A cell at `max_age` turns into `age_into` and stops burning.
 Emit rules read a snapshot of post-age materials.
 A rule needs a temperature range and a chance draw.
 A rule can also need one material in 26 neighbors.
