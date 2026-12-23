@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import BrainObs
+from evolutionary_neural_networks.matter.agents.senses import _mat_table, sense_all
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
     ChainAgent,
@@ -22,13 +23,22 @@ from evolutionary_neural_networks.matter.scripted import (
     WaitNearWater,
 )
 from evolutionary_neural_networks.matter.scripted.scoring import (
+    _BERM,
+    _PLANT,
+    _ROOM,
+    _SEED,
+    _WATER,
     _edible_scores,
+    _far_berm_scores,
     _far_liquid_scores,
+    _far_plant_scores,
     _far_seed_scores,
+    _liquid_mask,
     _place_scores,
 )
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.tasks.scripted_tasks import batched_params
+from evolutionary_neural_networks.scenarios.tasks.stage3 import build_stage3_cells, make_stage3_rollout
 
 AGENTS = (RandomAgent, ReactiveForager, WaitNearWater, ChainAgent, AdaptiveForager, FixedForager)
 RED = (225 / 255, 80 / 255, 70 / 255)
@@ -37,6 +47,7 @@ AIR = (170 / 255, 200 / 255, 235 / 255)
 WATER = (40 / 255, 100 / 255, 220 / 255)
 SOIL = (110 / 255, 80 / 255, 50 / 255)
 CLAY = (180 / 255, 120 / 255, 90 / 255)
+DAMP_SOIL = tuple(value * 0.85 for value in SOIL)
 POWDER = 1.0 / 3.0
 LIQUID = 2.0 / 3.0
 
@@ -50,6 +61,7 @@ def _obs(
     for index, (rgb, state) in (cells or {}).items():
         spatial[index] = (rgb[0], rgb[1], rgb[2], state, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     scalar = np.zeros((16,), dtype=np.float32)
+    scalar[1] = 1.0
     scalar[8] = 1.0 if inv else 0.0
     scalar[15] = 1.0
     return BrainObs(
@@ -158,61 +170,124 @@ def test_near_layout_aims_match_senses() -> None:
         assert logits[5] == pytest.approx(yaw, abs=0.01), index
 
 
-def test_far_seed_scores_ignore_underground_warm_soil() -> None:
-    """Underground (du == -1) far blocks never score, even when warm soil."""
-    warm_soil = (0.37, 0.29, 0.22)
-    underground = (0, 1, 2, 9, 19, 20)
-    patches = [_cells27({index: (warm_soil, POWDER)}) for index in underground]
-    patches.append(_cells27({4: (warm_soil, POWDER)}))
-    # One jitted vmap over the sweep; same indexes and thresholds.
-    scores = jax.jit(jax.vmap(_far_seed_scores))(jnp.stack(patches))
-    for row, index in enumerate(underground):
-        assert float(scores[row, index]) == -1.0, index
-    assert float(scores[len(underground), 4]) > 0.15
+def _far_block(*parts: tuple[tuple[float, ...], int]) -> np.ndarray:
+    """Return the mean channels of one far block from `(prototype, cell count)` parts."""
+    total = sum(count for _proto, count in parts)
+    block = np.zeros((10,), dtype=np.float32)
+    block[:5] = sum(np.asarray(proto) * count for proto, count in parts) / total
+    return block
 
 
-def test_place_scores_fire_on_diagonal_liquid_neighbor() -> None:
-    batch = jnp.stack(
-        [
-            _cells27({19: (SOIL, POWDER), 20: (WATER, LIQUID)}),
-            _cells27({19: (SOIL, POWDER)}),
-        ]
-    )
-    scores = jax.jit(jax.vmap(_place_scores))(batch)
-    assert float(scores[0, 22]) > 0.5
-    assert float(scores[1, 22]) < 0.0
+def test_scoring_prototypes_match_the_catalog() -> None:
+    chem = compile_catalog()
+    table = np.asarray(_mat_table(chem))
+    names = ("air", "soil", "rock", "bedrock", "water", "clay", "seed", "plant")
+    for name, proto in zip(names, (*_ROOM, _WATER, _BERM, _SEED, _PLANT), strict=True):
+        np.testing.assert_allclose(proto, table[chem.names.index(name)], atol=1e-3, err_msg=name)
 
 
-def test_chain_phase2_without_liquid_near_steers_toward_far_liquid() -> None:
+def test_far_scores_return_the_share_of_one_cell_among_sky_and_soil() -> None:
+    """One target cell in a block of 27 scores its share; the same block without it scores zero."""
+    sky, soil, stone, shell = _ROOM
+    cases = ((_far_berm_scores, _BERM), (_far_seed_scores, _SEED), (_far_plant_scores, _PLANT))
+    for score, target in cases:
+        cells = np.zeros((27, 10), dtype=np.float32)
+        cells[4] = _far_block((sky, 16), (soil, 8), (stone, 2), (target, 1))
+        cells[5] = _far_block((sky, 16), (soil, 8), (stone, 2), (shell, 1))
+        cells[1] = _far_block((target, 1))  # below body level
+        shares = np.asarray(score(jnp.asarray(cells)))
+        assert shares[4] == pytest.approx(1 / 27, abs=1e-3), score.__name__
+        assert shares[5] == pytest.approx(0.0, abs=1e-3), score.__name__
+        assert shares[1] == -1.0 and shares[7] == -1.0, score.__name__
+
+
+def test_chain_agent_sees_and_digs_a_berm_that_hides_the_water() -> None:
+    """The sealed Stage 3 basin shows no water, so the dig must not wait for it."""
+    chem = compile_catalog()
+    cfg = WorldConfig(grid=Config(16, 10, 16), max_agents=1, physics_ticks=1)
     agent = ChainAgent()
-    carry = agent.initialize_carry(jax.random.PRNGKey(0), None)
-    carry["phase"] = jnp.int32(2)
-    # Far block 4 (behind, body level) holds pooled water; near patch is all air.
-    obs = _obs({31: (WATER, 0.44)}, inv=True)
-    action, _carry = agent.apply(agent.default_params(), carry, obs)
-    logits = np.asarray(action.logits)
-    assert float(logits[0]) > 0.5
-    assert float(logits[1]) == pytest.approx(0.0, abs=0.01)
+    cells, _spawn, meta = build_stage3_cells(cfg.grid, chem, seed=30000, side=0)
+    berm_x, _y, berm_z = (int(v) for v in meta["berm"][4])
+    material = jnp.where(cells.material == chem.names.index("seed"), chem.names.index("air"), cells.material)
+    cells = cells.replace(material=material)
+    sense = jax.jit(lambda bodies: sense_all(cells, bodies, chem, cfg.body))
+    for distance in (1, 4):
+        spawn = np.asarray([[berm_x + distance, 3, berm_z]], dtype=np.int32)
+        bodies = init_world(cfg, chem, agent, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells).bodies
+        spatial, _scalar, _aim = sense(bodies.replace(facing=jnp.asarray([2], jnp.int32)))
+        assert not np.asarray(_liquid_mask(spatial[0, :27])).any()
+        carry = agent.initialize_carry(jax.random.PRNGKey(0), None) | {"phase": jnp.int32(1)}
+        action, after = agent.apply(agent.default_params(), carry, _obs(inv=True).replace(spatial=spatial[0]))
+        if distance == 1:
+            assert _interact_choice(action.logits) == 4 and bool(after["dug"])
+        else:
+            assert float(np.max(_far_berm_scores(spatial[0, 27:]))) > 0.02
+            assert float(action.logits[1]) > 0.5 and _interact_choice(action.logits) == 0
 
 
-def test_place_scores_fire_on_air_above_powder_next_to_liquid() -> None:
-    """An air cell above soil with diagonal water is plantable; face-adjacent water is not.
+@pytest.mark.slow
+def test_chain_agent_digs_and_floods_stage3_worlds_slow() -> None:
+    """Every side of the Stage 3 room gets a dug berm and a flooded terrace.
 
-    The A2 trace shows a seed placed in a face-adjacent
-    inflow cell sinking below the standing row on the same step, so
-    only diagonally wetted cells fire.
+    Fast sibling: `test_chain_agent_sees_and_digs_a_berm_that_hides_the_water`.
     """
+    chem = compile_catalog()
+    cfg = WorldConfig(grid=Config(16, 10, 16), max_agents=1, physics_ticks=4)
+    agent = ChainAgent()
+    states, berms, terraces = [], [], []
+    for side in range(4):
+        cells, spawn, meta = build_stage3_cells(cfg.grid, chem, seed=50000 + side, side=side)
+        states.append(init_world(cfg, chem, agent, jax.random.PRNGKey(side), spawn_pos=spawn, cells=cells))
+        berms.append(meta["berm_mask"])
+        terraces.append(meta["terrace_mask"])
+    genomes = jax.tree.map(lambda x: jnp.broadcast_to(x, (4, 1) + x.shape), agent.default_params())
+    rollout = make_stage3_rollout(chem, agent, cfg, 200)
+    out = rollout(jax.tree.map(lambda *xs: jnp.stack(xs), *states), genomes, jnp.stack(berms), jnp.stack(terraces))
+    assert np.asarray(out[2]).all(), "berm dug"
+    assert np.asarray(out[3]).all(), "water on the terrace"
+
+
+def test_place_scores_need_air_above_damp_soil() -> None:
     batch = jnp.stack(
         [
-            _cells27({19: (SOIL, POWDER), 23: (WATER, LIQUID)}),
-            _cells27({19: (SOIL, POWDER), 20: (WATER, LIQUID)}),
+            _cells27({19: (DAMP_SOIL, POWDER)}),
             _cells27({19: (SOIL, POWDER)}),
+            _cells27({19: (DAMP_SOIL, POWDER), 22: (WATER, LIQUID)}),
         ]
     )
-    scores = jax.jit(jax.vmap(_place_scores))(batch)
-    assert float(scores[0, 22]) < 0.0
-    assert float(scores[1, 22]) > 0.5
-    assert float(scores[2, 22]) < 0.0
+    scores = np.asarray(jax.jit(jax.vmap(_place_scores))(batch))[:, 22]
+    assert scores[0] > 0.5 and (scores[1:] < 0.0).all()
+
+
+def test_chain_agent_turns_at_water_while_it_looks_for_a_planting_spot() -> None:
+    agent = ChainAgent()
+    carry = agent.initialize_carry(jax.random.PRNGKey(0), None) | {"phase": jnp.int32(2)}
+    action, _carry = agent.apply(agent.default_params(), carry, _obs({22: (WATER, LIQUID)}, inv=True))
+    assert abs(float(action.logits[0])) > 0.5
+    assert float(action.logits[1]) == pytest.approx(0.0, abs=0.01)
+
+
+def test_chain_harvest_guards_the_plant_and_eats_only_its_fruit() -> None:
+    agent = ChainAgent()
+    carry = agent.initialize_carry(jax.random.PRNGKey(0), None) | {"phase": jnp.int32(3)}
+    green = tuple(_PLANT[:3])
+    guard, _carry = agent.apply(agent.default_params(), carry, _obs({22: (green, 0.0)}))
+    assert not np.asarray(guard.logits[:7]).any() and _interact_choice(guard.logits) == 0
+    side, _carry = agent.apply(agent.default_params(), carry, _obs({22: (green, 0.0), 14: (RED, 0.0)}))
+    assert _eat_wins(side.logits) and float(side.logits[5]) > 0.5
+    top, _carry = agent.apply(agent.default_params(), carry, _obs({22: (green, 0.0), 25: (RED, 0.0)}))
+    assert _eat_wins(top.logits) and float(top.logits[3]) > 0.5 and float(top.logits[1]) == 0.0
+
+
+def test_starving_chain_agent_eats_the_carried_seed() -> None:
+    agent = ChainAgent()
+    carry = agent.initialize_carry(jax.random.PRNGKey(0), None) | {"phase": jnp.int32(2)}
+    for health, eats in ((1.0, False), (0.2, True)):
+        obs = _obs(inv=True)
+        obs = obs.replace(scalar=obs.scalar.at[1].set(health))
+        action, _carry = agent.apply(agent.default_params(), carry, obs)
+        assert _eat_wins(action.logits) == eats
+        assert (float(action.logits[4]) > 0.5) == eats
 
 
 def test_far_scores_pool_basin_and_seed_blocks() -> None:
@@ -220,7 +295,6 @@ def test_far_scores_pool_basin_and_seed_blocks() -> None:
     cells = _cells27({5: (basin_rgb, 0.44), 4: (GOLD, 0.74)})
     gold = jnp.asarray([[*GOLD]], dtype=jnp.float32)
     assert float(jax.jit(_far_liquid_scores)(cells)[5]) > 0.22
-    assert float(jax.jit(_far_seed_scores)(cells)[4]) > 0.15
     assert float(jax.jit(lambda c: _edible_scores(c, gold, far=True))(cells)[4]) > 0.65
     assert float(jax.jit(lambda c: _edible_scores(c, gold))(cells)[4]) < 0.0
 
@@ -235,7 +309,7 @@ def test_chain_agent_advances_only_after_pick_dig_see_place() -> None:
     assert int(carry["phase"]) == 1
     _a, carry = agent.apply(params, carry, _obs({16: (WATER, LIQUID)}, inv=True))
     assert int(carry["phase"]) == 1 and not bool(carry["dug"])
-    dig_obs = _obs({22: (CLAY, POWDER), 27: (WATER, 0.5)}, inv=True)
+    dig_obs = _obs({22: (CLAY, POWDER)}, inv=True)
     action, carry = agent.apply(params, carry, dig_obs)
     assert _interact_choice(action.logits) == 4
     assert int(carry["phase"]) == 1 and bool(carry["dug"])
@@ -243,7 +317,7 @@ def test_chain_agent_advances_only_after_pick_dig_see_place() -> None:
     assert int(carry["phase"]) == 2
     _a, carry = agent.apply(params, carry, _obs(inv=True))
     assert int(carry["phase"]) == 2
-    place_obs = _obs({19: (SOIL, POWDER), 20: (WATER, LIQUID)}, inv=False)
+    place_obs = _obs({19: (DAMP_SOIL, POWDER)}, inv=False)
     action, carry = agent.apply(params, carry, place_obs)
     assert _interact_choice(action.logits) == 3
     assert int(carry["phase"]) == 3
