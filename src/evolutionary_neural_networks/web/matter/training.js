@@ -24,7 +24,7 @@ function renderRun(run, reset) {
     $("run-progress").textContent = "Start a run to see its progress here.";
     return;
   }
-  const details = [run.state, run.stage, "seed " + run.seed];
+  const details = [run.state, run.stage, run.brain + " brain", "seed " + run.seed];
   if (run.state.includes("interrupted")) details.push("last write " + new Date(run.updated * 1000).toLocaleString());
   if (run.generation != null) {
     details.push(`generation ${run.generation} of ${run.gens - 1}`);

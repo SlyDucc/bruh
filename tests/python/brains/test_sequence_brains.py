@@ -10,7 +10,7 @@ import pytest
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import ARCHITECTURES, BrainConfig, BrainObs, matter_brain_config
-from evolutionary_neural_networks.brains.registry import learning_off, make_brain, make_mutator, network_size
+from evolutionary_neural_networks.brains.registry import controls, learning_off, make_brain, make_mutator, network_size
 from evolutionary_neural_networks.brains.sequence.cores import Transformer, make_core
 
 KEY = jax.random.PRNGKey(5)
@@ -129,19 +129,36 @@ def test_lstm_and_gru_steps_match_their_equations():
     for name in ("gru", "lstm"):
         core = make_core(name, 2)
         w = {k: np.asarray(v, np.float64) / np.sqrt(5) for k, v in core.init(KEY, 3).items()}
+        bias = {k: v * np.sqrt(5) for k, v in w.items() if k.startswith("b_")}
         h, cell, state = np.zeros(2), np.zeros(2), core.state()
         for _ in range(3):
             out, state = core.step(core.init(KEY, 3), state, jnp.asarray(x, jnp.float32))
             seen = np.concatenate([x, h])
             if name == "gru":
-                z = sigmoid(w["w_update"] @ seen)
+                z = sigmoid(w["w_update"] @ seen + bias["b_update"])
                 new = np.tanh(w["w_state"] @ np.concatenate([x, sigmoid(w["w_reset"] @ seen) * h]))
                 h = (1 - z) * h + z * new
             else:
-                keep = sigmoid(w["w_forget"] @ seen + 1)
+                keep = sigmoid(w["w_forget"] @ seen + bias["b_forget"])
                 cell = keep * cell + sigmoid(w["w_input"] @ seen) * np.tanh(w["w_state"] @ seen)
                 h = sigmoid(w["w_output"] @ seen) * np.tanh(cell)
             np.testing.assert_allclose(out, h, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("architecture", "steps"), [("gru", 25), ("lstm", 25), ("transformer", 25), ("gru_memory", 200)]
+)
+def test_a_fresh_brain_still_holds_a_reward_after(architecture, steps):
+    """Selection can only build on a trace that reaches the next meal, which is often more than 10 steps away."""
+    brain = make_brain(matter_brain_config(architecture=architecture))
+    genomes = jax.vmap(lambda k: brain.init(k, None, None))(jax.random.split(KEY, 24))
+    genomes["log_noise"] = jnp.full(24, -60.0)
+    pulse = jnp.where(jnp.arange(steps + 6) == 5, 15.0, 0.0)
+    good, bad = (
+        jax.vmap(lambda g, r=reward: _live(brain, g, _senses(steps + 6, r))[1][-1])(genomes)
+        for reward in (pulse, -pulse)
+    )
+    assert np.median(np.sqrt(np.mean((good - bad) ** 2, axis=1))) > 1e-3
 
 
 def test_reward_memory_learns_which_cell_pays_and_keeps_it():
@@ -161,7 +178,12 @@ def test_reward_memory_learns_which_cell_pays_and_keeps_it():
 
     good, bad = predictions(genome)
     assert good > 0.2 and bad < -0.2
-    assert predictions(learning_off(genome)) == [0.0, 0.0]
+    parts = controls(genome)
+    assert parts.keys() == {"learning_off", "memory_off"} and controls(_brain("gru")[1]).keys() == {"learning_off"}
+    assert all(predictions(part) == [0.0, 0.0] for part in parts.values())
+    # Without the memory, the core still carries activity.
+    carry, _ = _live(brain, parts["memory_off"], senses)
+    assert parts["memory_off"]["keep"] == 1.0 and np.any(carry["core"]["h"] != 0.0)
 
 
 def replace_senses(senses, aim):
@@ -169,13 +191,14 @@ def replace_senses(senses, aim):
 
 
 @pytest.mark.parametrize("architecture", SEQUENCE)
-def test_mutation_changes_every_inherited_number_but_not_the_control_switch(architecture):
+def test_mutation_changes_every_inherited_number_but_not_the_control_switches(architecture):
     brain, genome = _brain(architecture)
     child = make_mutator(brain.config)(KEY, genome, 0.05)
-    assert child["keep"] == 1.0 and child.keys() == genome.keys()
-    for name in genome.keys() - {"keep"}:
+    switches = {"keep", "write"} & genome.keys()
+    assert all(child[name] == 1.0 for name in switches) and child.keys() == genome.keys()
+    for name in genome.keys() - switches:
         assert np.all(child[name] != genome[name]), name
-    moved = np.concatenate([np.ravel(child[k] - genome[k]) for k in genome if k != "keep"])
+    moved = np.concatenate([np.ravel(child[k] - genome[k]) for k in genome if k not in switches])
     assert np.std(moved) == pytest.approx(0.05, rel=0.05)
     probe = jax.tree.map(lambda x: x[None], _senses(6, 4.0))
     held = make_mutator(brain.config, effect=1e-9, probe=probe)(KEY, genome, 0.05)

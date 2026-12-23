@@ -59,10 +59,11 @@ def _describe(directory):
         return None
     record = run_record.read(directory)
     data = json.loads(summary.read_text()) if summary.is_file() else {}
-    meta = {}
+    meta, brain = {}, {}
     if checkpoint.is_file():
         with np.load(checkpoint, allow_pickle=False) as saved:
-            meta = json.loads(str(saved["meta_json"]))["metadata"]
+            header = json.loads(str(saved["meta_json"]))
+        meta, brain = header["metadata"], header.get("brain_config", {})
     stage = record.get("stage")
     if stage not in STAGES:  # A wrapper script announces its own name.
         stage = _stage(data, meta)
@@ -78,6 +79,7 @@ def _describe(directory):
         "id": str(directory),
         "updated": max(p.stat().st_mtime for p in (summary, history, checkpoint, announced) if p.is_file()),
         "stage": stage,
+        "brain": brain.get("architecture") or options.get("architecture") or "growing",
         "state": _state(directory, data),
         "checkpoint": meta.get("gen"),
         "legacy": not args,

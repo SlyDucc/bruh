@@ -1,7 +1,8 @@
 """Compare finished runs of one stage that differ only in brain and seed, and print a Markdown table.
 
-Example: `python experiments/analysis/compare_brains.py runs/brains/* --metric best_eval_memory_score`.
-It refuses runs that used other settings or code, because such a difference can explain a score.
+Example: `python experiments/analysis/compare_brains.py runs/brains/* --metric final_holdout_memory_score`.
+It refuses runs with other settings, uncommitted or other code, or another kind of device, because such a difference
+can explain a score.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ def load_run(folder: Path, metric: str) -> dict:
         numeric = sorted(key for key, value in summary.items() if isinstance(value, int | float))
         raise ValueError(f"{folder} has no number {metric!r}; choices: {', '.join(numeric)}")
     manifest = summary["manifest"]
+    if not manifest["commit"] or manifest["dirty"]:
+        raise ValueError(f"{folder} did not run from committed code, so its code is unknown")
     genome, config, meta = load_genome(folder / "best_genome.npz")
     brain = make_brain(config)
     connections, hidden = network_size(genome, config.n_outputs)
@@ -45,7 +48,12 @@ def load_run(folder: Path, metric: str) -> dict:
         "connections": int(connections),
         "hidden": int(hidden),
         "state": _numbers(jax.eval_shape(lambda: brain.initialize_carry(jax.random.PRNGKey(0), None))),
-        "settings": {**settings, "stage": meta["stage"], "commit": manifest["commit"], "dirty": manifest["dirty"]},
+        "settings": {
+            **settings,
+            "stage": meta["stage"],
+            "commit": manifest["commit"],
+            "device": sorted({device["kind"] for device in manifest["devices"]}),
+        },
     }
 
 

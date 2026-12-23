@@ -148,7 +148,8 @@ def test_first_scores_cover_every_landscape_equally(run_seed):
     assert np.bincount(firsts).tolist() == [2] * 5
 
 
-def test_holdout_scores_the_saved_checkpoint_with_the_brain_of_its_size(scored):
+def test_holdout_scores_the_saved_checkpoint_with_the_brain_of_its_size(scored, monkeypatch):
+    monkeypatch.setattr(lifetime, "controls", lambda genome: {"learning_off": {**genome, "x": genome["x"] * 0}})
     small, grown = (GrowingBrain(matter_brain_config(hidden_max=size), float_slots=64) for size in (4, 6))
     ctx = SimpleNamespace(args=_options(agents_per_world=2, holdout_seeds=3), brain=grown)
     rebuilt = []
@@ -158,9 +159,10 @@ def test_holdout_scores_the_saved_checkpoint_with_the_brain_of_its_size(scored):
     result = StageResult({}, {}, 0, champion, best_single=genome, best_meta={"float_slots": 64})
     final = lifetime.finalize(ctx, result, None)
     assert rebuilt == [(small.config, 64), (grown.config, 64)]
-    assert [seeds for _, seeds, _ in scored] == [[31_000, 31_001, 31_002]] * 2
+    assert [seeds for _, seeds, _ in scored] == [[31_000, 31_001, 31_002]] * 3
     outcome = final.holdout_outcome
     assert (outcome["final_holdout_fitness_mean"], outcome["holdout_fitness_mean"]) == (2.0, 1.0)
+    assert outcome["final_holdout_learning_off_fitness_mean"] == 0.0
     rebuilt.clear()
     lifetime.finalize(
         ctx,

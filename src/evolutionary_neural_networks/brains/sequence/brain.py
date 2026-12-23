@@ -12,7 +12,8 @@ from evolutionary_neural_networks.brains.plasticity import INIT_WEIGHT_STD, modu
 from evolutionary_neural_networks.brains.sequence.cores import linear, make_core
 from evolutionary_neural_networks.brains.sequence.memory import init_memory, memory_state, update_memory
 
-FROZEN_LEAVES = ("keep",)  # the switch of the learning-off control, which mutation never changes
+FROZEN_LEAVES = ("keep", "write")  # the switches of the controls, which mutation never changes
+SIGNAL_GAIN = 12.0  # `linear` divides by about this much, which would hide one signal among 110 cell inputs
 
 
 class SequenceBrain:
@@ -43,7 +44,7 @@ class SequenceBrain:
         }
 
     def init(self, rng, carry, obs):
-        """A random genome. Every leaf except `keep` holds numbers that mutation can change."""
+        """A random genome. Every leaf except `FROZEN_LEAVES` holds numbers that mutation can change."""
         c = self.config
         k_core, k_cell, k_out, k_memory = jax.random.split(rng, 4)
         genome = {
@@ -54,7 +55,9 @@ class SequenceBrain:
             "log_noise": jnp.asarray(math.log(0.2), jnp.float32),  # the start value of `GrowingBrain`
             "keep": jnp.ones((), jnp.float32),
         }
-        return {**genome, **init_memory(k_memory, c.spatial_channels)} if self.memory else genome
+        if self.memory:
+            genome.update(init_memory(k_memory, c.spatial_channels), write=jnp.ones((), jnp.float32))
+        return genome
 
     def prepare(self, genome: dict) -> dict:
         """There is no wiring to pack."""
@@ -67,12 +70,12 @@ class SequenceBrain:
         keep = genome["keep"]
         cells = jnp.concatenate([obs.spatial, obs.aim_features[None]])
         encoded = jnp.tanh(cells @ genome["w_cell"].T / math.sqrt(cells.shape[-1])).reshape(-1)
-        inputs = [encoded, obs.scalar, keep * carry["y"], (keep * m)[None], jnp.ones((1,), jnp.float32)]
+        inputs = [encoded, obs.scalar, keep * carry["y"], SIGNAL_GAIN * (keep * m)[None], jnp.ones((1,), jnp.float32)]
         state = {"started": jnp.asarray(True, jnp.bool_), "rng": rng}
         if self.memory:
-            predicted, memory = update_memory(genome, carry, obs.aim_features, m, started, keep)
+            predicted, memory = update_memory(genome, carry, obs.aim_features, m, started, keep * genome["write"])
             state.update(memory)
-            inputs.append(predicted[None])
+            inputs.append(SIGNAL_GAIN * predicted[None])
         # A newborn's core is all zeros, so zeros clear it.
         before = jax.tree.map(lambda leaf: jnp.where(keep > 0.0, leaf, jnp.zeros_like(leaf)), carry["core"])
         out, state["core"] = self.core.step(genome, before, jnp.concatenate(inputs))
@@ -88,6 +91,11 @@ def sequence_learning_off(genome: dict) -> dict:
     inherited memory, and exploration noise stay.
     """
     return {**genome, "keep": jnp.zeros_like(genome["keep"])}
+
+
+def memory_off(genome: dict) -> dict:
+    """The `gru_memory` genome (or batch) that never writes its reward memory. The core keeps its activity."""
+    return {**genome, "write": jnp.zeros_like(genome["write"])}
 
 
 def sequence_size(genomes: dict) -> tuple[jnp.ndarray, jnp.ndarray]:

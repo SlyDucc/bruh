@@ -8,7 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.brains.registry import make_brain
+from evolutionary_neural_networks.brains.registry import controls, make_brain
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, holdout_pairs
@@ -197,6 +197,8 @@ def finalize(ctx, result, writer):
         return {f"{prefix}_{k}": v for k, v in row.items()}
 
     outcome = score(result.last_best_single, "final_holdout")
+    for name, genome in controls(result.last_best_single).items():
+        outcome.update(score(genome, f"final_holdout_{name}"))
     last = ctx.brain
     config = last.config
     if config.architecture == "growing":

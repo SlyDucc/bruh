@@ -22,6 +22,12 @@ def _normal(key, shapes: dict) -> dict:
     return {name: jax.random.normal(k, shape) for k, (name, shape) in zip(keys, shapes.items(), strict=True)}
 
 
+def _slow_gate(units: int):
+    """Gate biases that let the units keep a value for 2 to 200 steps (Tallec and Ollivier, 2018,
+    https://arxiv.org/abs/1804.11188). They are apart from the weights, so that mutation can reach other times."""
+    return jnp.log(jnp.geomspace(2.0, 200.0, units) - 1.0)
+
+
 class Gru:
     """Gated recurrent units (Cho and others, 2014, https://arxiv.org/abs/1406.1078)."""
 
@@ -30,7 +36,8 @@ class Gru:
 
     def init(self, key, n_in: int) -> dict:
         shape = (self.units, n_in + self.units)
-        return _normal(key, {"w_update": shape, "w_reset": shape, "w_state": shape})
+        weights = _normal(key, {"w_update": shape, "w_reset": shape, "w_state": shape})
+        return {**weights, "b_update": -_slow_gate(self.units)}
 
     def state(self) -> dict:
         return {"h": jnp.zeros((self.units,), jnp.float32)}
@@ -38,7 +45,7 @@ class Gru:
     def step(self, w: dict, state: dict, x):
         h = state["h"]
         seen = jnp.concatenate([x, h])
-        update = jax.nn.sigmoid(linear(w["w_update"], seen))
+        update = jax.nn.sigmoid(linear(w["w_update"], seen) + w["b_update"])
         reset = jax.nn.sigmoid(linear(w["w_reset"], seen))
         proposal = jnp.tanh(linear(w["w_state"], jnp.concatenate([x, reset * h])))
         h = (1.0 - update) * h + update * proposal
@@ -53,15 +60,15 @@ class Lstm:
 
     def init(self, key, n_in: int) -> dict:
         shape = (self.units, n_in + self.units)
-        return _normal(key, {"w_forget": shape, "w_input": shape, "w_output": shape, "w_state": shape})
+        weights = _normal(key, {"w_forget": shape, "w_input": shape, "w_output": shape, "w_state": shape})
+        return {**weights, "b_forget": _slow_gate(self.units)}
 
     def state(self) -> dict:
         return {"h": jnp.zeros((self.units,), jnp.float32), "cell": jnp.zeros((self.units,), jnp.float32)}
 
     def step(self, w: dict, state: dict, x):
         seen = jnp.concatenate([x, state["h"]])
-        # The usual shift of 1 lets a fresh genome keep its cells.
-        forget = jax.nn.sigmoid(linear(w["w_forget"], seen) + 1.0)
+        forget = jax.nn.sigmoid(linear(w["w_forget"], seen) + w["b_forget"])
         write = jax.nn.sigmoid(linear(w["w_input"], seen))
         cell = forget * state["cell"] + write * jnp.tanh(linear(w["w_state"], seen))
         h = jax.nn.sigmoid(linear(w["w_output"], seen)) * jnp.tanh(cell)

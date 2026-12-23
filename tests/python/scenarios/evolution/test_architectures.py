@@ -15,6 +15,7 @@ from evolutionary_neural_networks.viewer import runs
 from evolutionary_neural_networks.viewer.replay import Replay
 
 ROOT = Path(__file__).resolve().parents[4]
+STATE = {"commit": "a", "dirty": False, "devices": [{"kind": "cpu"}]}
 
 
 def _script(path):
@@ -36,13 +37,14 @@ def _run(stage, folder, *flags):
 
 def test_stage_run_can_resume_replay_and_change_no_brain(stage3, tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["stage3.py"])
-    monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: {"commit": "a", "dirty": False})
+    monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: STATE)
     first = _run(stage3, tmp_path / "runs/first", "--architecture", "gru_memory")
     genome, config, _ = load_genome(first / "best_genome.npz")
     assert config.architecture == "gru_memory" and genome["keep"] == 1.0
 
     item = runs.discover([tmp_path / "runs"])[str(first)]
     assert item["options"]["architecture"] == "gru_memory"
+    assert item["brain"] == "gru_memory"
     sim = Replay(item, None, 0)
     sim.reset_state()
     sim.step_once()
@@ -72,6 +74,13 @@ def test_stage_run_can_resume_replay_and_change_no_brain(stage3, tmp_path, monke
         and row["genome"] == sum(int(jnp.size(leaf)) for leaf in jax.tree.leaves(genome))
     )
 
+    record = json.loads((first / "summary.json").read_text())
+    for state in ({"commit": "a", "dirty": True}, {"commit": None, "dirty": None}):
+        record["manifest"].update(state)
+        (first / "summary.json").write_text(json.dumps(record))
+        with pytest.raises(ValueError, match="committed code"):
+            compare.load_run(first, "best_eval_food_plastic")
+
 
 def test_comparison_refuses_unequal_runs():
     compare = _script("analysis/compare_brains.py")
@@ -83,6 +92,10 @@ def test_comparison_refuses_unequal_runs():
     even = [run("gru", 1, 0.4), run("growing", 0, 0.1), run("gru", 0, 0.2), run("growing", 1, 0.3)]
     compare.check_fair(even)
     assert "| gru | 0.300 | 0: 0.200, 1: 0.400 | 10 | 5 | 2 | 7 | 1.00 |" in compare.table(even, "food")
+    on_gpu = run("lstm", 0, 0.1)
+    on_gpu["settings"]["device"] = ["gpu"]
+    with pytest.raises(ValueError, match="differ in device"):
+        compare.check_fair([*even, on_gpu])
     with pytest.raises(ValueError, match="differ in pop"):
         compare.check_fair([*even, run("lstm", 0, 0.1, pop=9)])
     for uneven in (even[:3], [*even, run("gru", 1, 0.5)]):
