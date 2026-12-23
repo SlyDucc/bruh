@@ -38,8 +38,8 @@ A scripted agent ran in 64 Stage 3 worlds for 500 steps.
 | Result | Worlds |
 | :--- | ---: |
 | Dug the berm and flooded the terrace | 63 |
-| Placed a seed | 51 |
-| The placed seed sprouted in any cell | 32 |
+| Placed a seed | 52 |
+| The placed seed sprouted in any cell | 29 |
 | The placed seed sprouted in the same cell | 2 |
 
 The Stage 3 pass needs a verified chain in at least half of the worlds.
@@ -60,7 +60,7 @@ A placement still needs an earlier dig, a flooded terrace, and a target cell on 
 
 ## Alternatives considered
 
-- **Keep the same-cell rule:** It is simple, but it rejects 30 of the 32 real chains in the table.
+- **Keep the same-cell rule:** It is simple, but it rejects 27 of the 29 real chains in the table.
 - **Credit each new plant after a placement:** It also credits a plant from a seed that the agent did not place.
 - **Give each seed an identity in the world state:** It is exact with many seeds, but each world then carries a field for one task.
 
