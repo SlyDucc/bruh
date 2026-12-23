@@ -1,6 +1,6 @@
 """Cell aging: the age step of each tick and the staggered starting ages (ADR 0012, section 2).
 
-Age is capped at 255. A cell that reaches `max_age` with `age_into` set becomes `age_into` with age 0.
+Age is capped at 255. A cell that reaches `max_age` with `age_into` set becomes `age_into` with age 0 and burn 0.
 """
 
 import jax
@@ -12,15 +12,17 @@ from ...chemistry import Chemistry
 _AGE_CAP = 255
 
 
-def advance_age(material: jax.Array, age: jax.Array, chem: Chemistry) -> tuple[jax.Array, jax.Array]:
-    """Advance age by one (cap 255) and apply `age_into` at `max_age`."""
-    new_age = jnp.minimum(age.astype(jnp.int32) + 1, _AGE_CAP)
+def advance_age(cells: Cells, chem: Chemistry) -> tuple[jax.Array, jax.Array, jax.Array]:
+    """Advance age by one (cap 255) and apply `age_into` at `max_age`; return `(material, age, burn)`."""
+    material = cells.material
+    new_age = jnp.minimum(cells.age.astype(jnp.int32) + 1, _AGE_CAP)
     max_age = chem.max_age[material]
     age_into = chem.age_into[material]
     transform = (max_age > 0) & (new_age >= max_age) & (age_into >= 0)
     new_material = jnp.where(transform, age_into, material.astype(jnp.int32)).astype(jnp.uint8)
     new_age_u8 = jnp.where(transform, 0, new_age).astype(jnp.uint8)
-    return new_material, new_age_u8
+    new_burn = jnp.where(transform, jnp.uint8(0), cells.burn)
+    return new_material, new_age_u8, new_burn
 
 
 def stagger_ages(cells: Cells, chem: Chemistry, seed: int, max_fraction: float = 0.80) -> Cells:

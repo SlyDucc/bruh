@@ -18,6 +18,7 @@ from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, reset_bodies, run_steps, step_world
 from evolutionary_neural_networks.matter.world.rollout import _run_steps_static_int
+from evolutionary_neural_networks.matter.world.step import alive_means, food_energy_gain
 
 pytestmark = pytest.mark.xdist_group("worldstep")  # own group: no fixtures shared with "world"
 
@@ -113,11 +114,29 @@ def test_init_world_defaults(chem, canonical_brain) -> None:
     assert bool(np.all((pos[:, 0] >= 1) & (pos[:, 0] <= 6) & (pos[:, 2] >= 1) & (pos[:, 2] <= 6)))
     passable = np.asarray(is_passable(state.cells.material[pos[:, 0], pos[:, 1], pos[:, 2]], chem))
     assert bool(np.all(passable))
-    assert bool(np.all(state.bodies.alive))
+    assert bool(np.all(state.bodies.alive)) and bool(np.all(state.bodies.grounded))
+    alone = init_world(replace(CFG, max_agents=1), chem, canonical_brain, jax.random.PRNGKey(0))
+    assert alone.bodies.pos.tolist() == [[4, 1, 1]]  # The middle of the 36 floor cells in x, z order.
     assert float(state.tick) == 0.0 and float(state.step) == 0.0
     assert state.last_reward_delta.shape == (2,)
     assert bool(jnp.all(state.last_reward_delta == 0.0))
     assert state.brain_carry["state"].shape == (2, canonical_brain.m)
+
+
+def test_metrics_count_only_the_living(chem, canonical_brain) -> None:
+    state = init_world(CFG, chem, canonical_brain, jax.random.PRNGKey(0))
+    bodies = state.bodies.replace(
+        alive=jnp.asarray([True, False]), energy=jnp.asarray([30.0, 50.0]), health=jnp.asarray([40.0, 70.0])
+    )
+    assert [float(value) for value in alive_means(bodies)] == [1.0, 30.0, 40.0]
+    assert [float(value) for value in alive_means(bodies.replace(alive=jnp.zeros(2, bool)))] == [0.0, 0.0, 0.0]
+    both = bodies.replace(alive=jnp.ones(2, bool))
+    assert [float(value) for value in alive_means(both)] == [2.0, 40.0, 55.0]
+    fed = both.replace(energy=both.energy + 5.0)
+    np.testing.assert_array_equal(food_energy_gain(both, fed, jnp.asarray([9.0, 9.0])), [5.0, 5.0])
+    np.testing.assert_array_equal(food_energy_gain(bodies, fed, jnp.asarray([9.0, 9.0])), [5.0, 0.0])
+    np.testing.assert_array_equal(food_energy_gain(both, fed, jnp.asarray([0.0, 9.0])), [0.0, 5.0])
+    np.testing.assert_array_equal(food_energy_gain(fed, both, jnp.asarray([9.0, 9.0])), [0.0, 0.0])
 
 
 def test_rollout_jit_matches_loop_and_is_deterministic(

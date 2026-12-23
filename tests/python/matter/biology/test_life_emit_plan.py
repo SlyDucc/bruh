@@ -141,8 +141,6 @@ def test_planned_emits_match_full_loop_bit_for_bit(chem: Chemistry, monkeypatch:
             _assert_same(planned, full, f"{name} key {seed} forced full loop")
             _assert_same(planned, traced(cells, tables, key), f"{name} key {seed} traced tables")
             if name != "dead":
-                changed += int(
-                    np.sum(np.asarray(planned.material) != np.asarray(advance_age(cells.material, cells.age, chem)[0]))
-                )
+                changed += int(np.sum(np.asarray(planned.material) != np.asarray(advance_age(cells, chem)[0])))
     # The comparison is vacuous unless emit writes happen.
     assert changed > 100
