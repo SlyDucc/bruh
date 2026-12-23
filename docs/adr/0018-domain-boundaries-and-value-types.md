@@ -27,7 +27,7 @@ stale_after: "2027-06-14"
 
 # ADR 0018: typed brain configuration, edge I/O, one sandbox owner, and agent action events
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by ADR 0031
 - **Date:** 2026-12-14
 - **Changes:** Adds rules on top of [ADR 0016](0016-package-import-layers.md) and [ADR 0017](0017-shared-stage-runner.md). It does not change the package import table.
 
