@@ -6,8 +6,6 @@ import time
 
 import numpy as np
 
-from evolutionary_neural_networks.scenarios.evaluation.competitive import DEFAULT_EVAL_MODE
-
 _COMPETITION_META_KEYS = (
     "eval_alive_frac",
     "eval_competitive_rank",
@@ -75,7 +73,7 @@ def build_summary(ctx, result, started: float):
         "stage1_pass": stage1_pass,
         "judged_checkpoint": "best",
         "controls_measured": ["plastic", "learning_off"] if saved_eval_knockout is not None else ["plastic"],
-        "eval_mode": getattr(args, "eval_mode", DEFAULT_EVAL_MODE),
+        "eval_mode": args.eval_mode,
         "best_gen": int(result.best_gen),
         "eval_food_plastic": saved_eval_plastic,
         "eval_food_knockout": saved_eval_knockout,
@@ -93,7 +91,7 @@ def build_summary(ctx, result, started: float):
         "agents_per_world": args.agents_per_world,
         "gens": args.gens,
         "steps": args.steps,
-        "init_genome": str(args.init_genome) if getattr(args, "init_genome", None) else None,
+        "init_genome": str(args.init_genome) if args.init_genome else None,
         "elapsed_s": round(time.perf_counter() - started, 1),
         **ctx.baseline_timings,
     }

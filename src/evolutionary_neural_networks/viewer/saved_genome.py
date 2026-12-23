@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from evolutionary_neural_networks.brains.genome_io import load_genome
@@ -10,6 +10,7 @@ from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.matter.agents.actions import n_actions_for
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.agents.senses import SCALAR_INPUTS, scalar_inputs_for
+from evolutionary_neural_networks.scenarios.stage_common import sensing_body
 
 
 @dataclass(frozen=True)
@@ -26,14 +27,9 @@ class SavedGenome:
 
 def _body_config(brain: BrainConfig, arguments: dict) -> BodyConfig:
     """Build the training body. The brain widths give the signal channels, which no stage option records."""
-    fields: dict = {"signal_channels": max(0, brain.scalar_inputs - SCALAR_INPUTS - 2)}
-    if arguments.get("vision_rays"):
-        fields.update(vision_rays=True, vision_range=int(arguments.get("vision_range", BodyConfig.vision_range)))
-    if arguments.get("eat_cost") is not None:
-        fields["eat_cost"] = float(arguments["eat_cost"])
+    body = replace(sensing_body(arguments), signal_channels=max(0, brain.scalar_inputs - SCALAR_INPUTS - 2))
     if arguments.get("inventory_size") is not None:
-        fields["inventory_size"] = int(arguments["inventory_size"])
-    body = BodyConfig(**fields)
+        body = replace(body, inventory_size=int(arguments["inventory_size"]))
     if (brain.scalar_inputs, brain.n_outputs) != (scalar_inputs_for(body), n_actions_for(body)):
         raise ValueError(f"no body has {brain.scalar_inputs} scalar inputs and {brain.n_outputs} outputs")
     return body

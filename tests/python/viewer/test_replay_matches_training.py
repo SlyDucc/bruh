@@ -12,15 +12,23 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.scenarios import stage_common
+from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation import building
 from evolutionary_neural_networks.scenarios.evaluation.comm import CommEvaluator
+from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
 from evolutionary_neural_networks.scenarios.evaluation.stage2 import Stage2Evaluator
+from evolutionary_neural_networks.scenarios.evaluation.stage3 import Stage3Evaluator
+from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import comm, stage2
 from evolutionary_neural_networks.viewer import replay, runs
 
 ROOT = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
 SEED, SEEDS, GEN, INDEX = 5, 3, 1, 1
 OPTIONS = {
+    "stage1": dict(
+        pop=8, agents_per_world=4, grid=[16, 10, 16], environment="patchwork", region_side=8, spawn="cluster"
+    ),
+    "stage3": dict(pop=3, agents_per_world=1),
     "stage2": dict(pop=8, agents_per_world=4, grid=[12, 8, 12], eat_cost=0.7),
     "stage4": dict(pop=3, agents_per_world=1, bricks=3, breach_width=1),
     "stage4_stepup": dict(pop=3, agents_per_world=1, bricks=5, ledge_height=2),
@@ -48,6 +56,24 @@ def _assert_equal(left, right):
 
 def _training_schedule():
     return stage_common.train_world_seeds(SEED, GEN, SEEDS, 10_000), stage_common.train_keys(SEED, GEN, SEEDS)
+
+
+def test_stage1_replay_starts_like_training(chem):
+    options = OPTIONS["stage1"]
+    sim = _replay("stage1", options)
+    worlds = EnvironmentMix.from_options("patchwork", options["region_side"], "")
+    evaluator = ForagingEvaluator(chem, sim._world_cfg, sim.limit, worlds, options["spawn"])
+    states = evaluator._seed_worlds(list(zip(*_training_schedule(), strict=True)), sim._brain, groups=2)
+    _assert_same(sim.initial, states, INDEX * 2)
+
+
+def test_stage3_replay_starts_like_training(chem):
+    sim = _replay("stage3", OPTIONS["stage3"])
+    seeds, keys = _training_schedule()
+    schedules = [(seeds[i], i % 4, keys[i]) for i in range(SEEDS)]
+    evaluator = Stage3Evaluator(chem, sim._world_cfg, sim.limit)
+    states, *_ = evaluator._seed_worlds(schedules, sim._brain, groups=OPTIONS["stage3"]["pop"])
+    _assert_same(sim.initial, states, INDEX * OPTIONS["stage3"]["pop"])
 
 
 def test_stage2_replay_starts_and_shifts_like_training(monkeypatch, chem):
@@ -86,7 +112,7 @@ def test_finalist_worlds_replay_like_training(chem, index, groups):
 def test_building_replay_starts_like_training(chem, stage, task):
     options = OPTIONS[stage]
     sim = _replay(stage, options)
-    grid = replay.GRIDS.get(stage, (16, 10, 16))
+    grid = STAGES[stage].defaults["grid"]
     args = Namespace(**options, grid=grid, steps=sim.limit, inventory_size=4, physics_ticks=4, fluid_flow=True)
     evaluator = building.BuildingEvaluator(task, chem, args)
     assert sim._world_cfg == evaluator._configs[True]

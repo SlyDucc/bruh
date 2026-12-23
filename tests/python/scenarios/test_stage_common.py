@@ -9,6 +9,7 @@ import pytest
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig
@@ -53,6 +54,12 @@ def test_world_config_takes_every_world_option():
     assert (config.grid.size_x, config.grid.size_y, config.grid.size_z) == (8, 10, 12)
     assert (config.max_agents, config.physics_ticks, config.fluid_flow) == (3, 2, True)
     assert config.body.eat_cost == 0.5
+
+
+def test_the_body_takes_the_vision_and_eating_options():
+    body = stage_common.sensing_body({"vision_rays": True, "vision_range": 9, "eat_cost": 0.5, "pop": 4})
+    assert body == BodyConfig(vision_rays=True, vision_range=9, eat_cost=0.5)
+    assert stage_common.sensing_body({"eat_cost": None}) == BodyConfig()
 
 
 def test_state_builder_follows_the_chemistry(monkeypatch):

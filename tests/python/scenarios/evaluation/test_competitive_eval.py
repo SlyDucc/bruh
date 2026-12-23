@@ -153,6 +153,7 @@ def test_shared_mode_evaluate_best_and_end_holdout_retain_winning_population(mon
         run_knockout=True,
         holdout_every_eval=False,
         eval_mode="shared",
+        init_genome=None,
     )
     ctx = SimpleNamespace(
         args=args,

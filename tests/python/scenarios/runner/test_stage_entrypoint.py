@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import sys
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,6 +57,7 @@ def _synthetic_spec():
         )
 
     return parse_args, StageSpec(
+        name="stage1",
         setup=setup,
         train_step=lambda ctx, gen, genomes: (np.array([1.0]), {"seed": ctx.args.seed}),
         evaluate_best=lambda ctx, gen, best, genomes: CheckpointOutcome(
@@ -72,6 +74,7 @@ def _synthetic_spec():
 
 def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: {"commit": "abc", "command": argv or []})
+    monkeypatch.setattr(sys, "argv", ["my_sweep.py"])  # The script name must not become the stage name.
     parse, spec = _synthetic_spec()
 
     def run_stage(spec, argv):
@@ -86,6 +89,7 @@ def test_run_stage_lifecycle_writes_outputs_and_guards_existing_dir(tmp_path, ca
     archives = {"best_genome.npz", "last_genome.npz", "population.npz"}
     assert original.keys() == {"run.json", "history.jsonl", "summary.json"} | archives
     summary = json.loads((run_dir / "summary.json").read_text())
+    assert json.loads((run_dir / "run.json").read_text())["stage"] == spec.name
     assert summary["seed"] == 7 and summary["best_gen"] == 0
     assert summary["manifest"]["commit"] == "abc"
     assert summary["manifest"]["config"]["arguments"]["seed"] == 7
@@ -324,6 +328,7 @@ def test_only_stages_that_opt_in_accept_the_memory_mode():
     assert _load_script("stage1").STAGE.selection_modes == ("generation", "memory")
     assert _load_script("stage2").STAGE.selection_modes == ("generation",)
     spec = StageSpec(
+        name="stage1",
         setup=lambda args: pytest.fail("setup must not run"),
         train_step=None,
         evaluate_best=None,

@@ -18,9 +18,7 @@ from pathlib import Path
 
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments import (
-    DEFAULT_ENVIRONMENT,
     ENVIRONMENTS,
-    REGION_SIDE,
     SPAWN_LAYOUTS,
     EnvironmentMix,
 )
@@ -35,7 +33,7 @@ from evolutionary_neural_networks.scenarios.evolution.selection import (
     DEFAULT_SELECTION,
     SELECTION_MODES,
 )
-from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
+from evolutionary_neural_networks.scenarios.runner.stage1_defaults import MEMORY_HOLDOUT_SEEDS
 from evolutionary_neural_networks.scenarios.runner.stage_cli import (
     add_brain_option_args,
     add_common_stage_args,
@@ -46,23 +44,20 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
 )
+from evolutionary_neural_networks.scenarios.stages import STAGES
+
+DEFINITION = STAGES["stage1"]
 
 
 def _add_environment_args(p: argparse.ArgumentParser) -> None:
     """Add the ADR 0024 world flags: environment mix, patchwork regions, and spawn layout."""
     p.add_argument(
         "--environment",
-        default=DEFAULT_ENVIRONMENT,
         help=f"environment type or comma list that seeds cycle through; choices: {', '.join(sorted(ENVIRONMENTS))}",
     )
-    p.add_argument("--region-side", type=int, default=REGION_SIDE, help="patchwork region width in cells")
-    p.add_argument("--region-biomes", default="", help="comma list of biomes for patchwork regions (default: all)")
-    p.add_argument(
-        "--spawn", choices=SPAWN_LAYOUTS, default="spread", help="spread agents over the map or start them together"
-    )
-
-
-MEMORY_HOLDOUT_SEEDS = sizes.MEMORY_HOLDOUT_SEEDS
+    p.add_argument("--region-side", type=int, help="patchwork region width in cells")
+    p.add_argument("--region-biomes", help="comma list of biomes for patchwork regions (default: all)")
+    p.add_argument("--spawn", choices=SPAWN_LAYOUTS, help="spread agents over the map or start them together")
 
 
 def _add_selection_args(p: argparse.ArgumentParser) -> None:
@@ -199,18 +194,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     add_common_stage_args(
         p,
-        pop=sizes.POP,
-        agents_per_world=sizes.AGENTS_PER_WORLD,
-        elites=sizes.ELITES,
-        seeds=sizes.SEEDS,
-        eval_seeds=sizes.EVAL_SEEDS,
-        steps=sizes.STEPS,
-        physics_ticks=sizes.PHYSICS_TICKS,
-        survival_weight=0.05,
+        DEFINITION.defaults,
         survival_position="after_seed",
-        grid=list(sizes.GRID),
-        gens=60,
-        init_genome=True,
         out_dir=Path("runs/stage1"),
         after_physics=(
             _add_environment_args,
@@ -220,13 +205,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             add_brain_option_args,
         ),
     )
-    p.set_defaults(food_metric="food_energy_gain")
     args = p.parse_args(argv)
     if args.smoke:
-        args.pop, args.agents_per_world, args.elites = 8, 4, 2
-        args.seeds, args.eval_seeds, args.eval_every = 1, 1, 1
-        args.steps, args.gens, args.grid = 20, 2, [8, 8, 8]
-        args.physics_ticks = 1
+        vars(args).update(DEFINITION.smoke)
     if args.holdout_seeds is None:
         memory_default = 1 if args.smoke else MEMORY_HOLDOUT_SEEDS
         args.holdout_seeds = memory_default if args.selection == "memory" else 0
@@ -286,6 +267,7 @@ def _format_row(row: dict) -> str:
 
 
 STAGE = StageSpec(
+    name=DEFINITION.id,
     setup=_setup,
     train_step=_train_step,
     evaluate_best=_evaluate_best,

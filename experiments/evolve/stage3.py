@@ -20,6 +20,9 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
 )
+from evolutionary_neural_networks.scenarios.stages import STAGES
+
+DEFINITION = STAGES["stage3"]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -27,22 +30,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     add_common_stage_args(
         p,
-        pop=64,
-        agents_per_world=1,
-        eval_seeds=8,
-        steps=500,
-        physics_ticks=4,
-        survival_weight=0.005,
-        grid=[16, 10, 16],
-        gens=200,
+        DEFINITION.defaults,
         out_dir=Path("runs/stage3"),
     )
     args = p.parse_args(argv)
     if args.smoke:
-        args.pop, args.agents_per_world, args.elites = 4, 1, 2
-        args.seeds, args.eval_seeds, args.eval_every = 2, 2, 1
-        args.steps, args.gens, args.grid = 20, 2, [12, 8, 12]
-        args.physics_ticks = 1
+        vars(args).update(DEFINITION.smoke)
     check_stage_args(p, args, solo_stage="Stage 3")
     return args
 
@@ -67,6 +60,7 @@ def _format_row(row: dict) -> str:
 
 
 STAGE = StageSpec(
+    name=DEFINITION.id,
     setup=_setup,
     train_step=_train_step,
     evaluate_best=_evaluate_best,

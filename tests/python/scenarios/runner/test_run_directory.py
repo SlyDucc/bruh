@@ -18,7 +18,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
 
 def _run(path, seed, no_write=False):
     args = Namespace(out_dir=path, no_write=no_write, seed=seed, gens=1, eval_every=1, elites=1, mut_std=0)
-    writer = FileResultWriter(args)
+    writer = FileResultWriter(args, "stage1")
     _loop(writer, seed)
     writer.write_summary({"seed": seed}, matter_brain_config())
 
@@ -71,7 +71,7 @@ def test_interruption_preserves_improvement(tmp_path):
         def append_row(self, row):
             raise InterruptedError
 
-    writer = Interrupted(Namespace(out_dir=tmp_path, no_write=False))
+    writer = Interrupted(Namespace(out_dir=tmp_path, no_write=False), "stage1")
     with pytest.raises(InterruptedError):
         _loop(writer, 7)
     genome, config, metadata = load_genome(tmp_path / "best_genome.npz")
@@ -107,10 +107,10 @@ def test_in_memory_writer_observes_improvement_before_history():
 def test_only_one_of_two_runs_claims_the_history(tmp_path, monkeypatch):
     """Two runs that start together can both find an empty folder."""
     monkeypatch.setattr(result_writer, "_refuse_used", lambda out_dir: None)
-    _loop(FileResultWriter(Namespace(out_dir=tmp_path, no_write=False)), 1)
+    _loop(FileResultWriter(Namespace(out_dir=tmp_path, no_write=False), "stage1"), 1)
     original = (tmp_path / "history.jsonl").read_bytes()
     with pytest.raises(FileExistsError):
-        _loop(FileResultWriter(Namespace(out_dir=tmp_path, no_write=False)), 2)
+        _loop(FileResultWriter(Namespace(out_dir=tmp_path, no_write=False), "stage1"), 2)
     assert (tmp_path / "history.jsonl").read_bytes() == original
 
 

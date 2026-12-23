@@ -146,6 +146,7 @@ def test_a_final_champion_with_a_dead_output_is_not_saved():
 def test_the_summary_reads_the_finalized_result():
     context = SimpleNamespace(genomes=_genomes(), mutate=lambda key, genome, std: genome, brain_cfg=None, h_max=2)
     spec = StageSpec(
+        name="stage1",
         setup=lambda args: context,
         train_step=lambda ctx, gen, genomes: (np.array(STEADY), {}),
         evaluate_best=lambda ctx, gen, *_: CheckpointOutcome({}, (gen,), None, {}),

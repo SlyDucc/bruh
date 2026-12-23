@@ -1,4 +1,4 @@
-"""Run the world loader of the Training page in Node, and check that it sends one load at a time."""
+"""Run the world loader and the new run form of the Training page in Node."""
 
 import shutil
 import subprocess
@@ -35,11 +35,46 @@ await turn();
 assert.equal(loader.busy(), false);
 """
 
+FORM = """
+import assert from "node:assert/strict";
+const elements = {};
+const element = (id) => ({
+  id, options: [], append() {}, replaceChildren() {},
+  add(o) { this.options.push(o); this.value ??= o.value; },
+});
+globalThis.document = { querySelector: () => element(), getElementById: (id) => (elements[id] ??= element(id)) };
+globalThis.Option = class { constructor(text, value) { Object.assign(this, { text, value }); } };
+globalThis.fetch = () => new Promise(() => {});
+for (const id of ["coev", "warm-label"]) document.getElementById(id).parentElement = {};
+const { initTraining } = await import("./training.js");
+const stage = { id: "a", title: "A", gens: 90, smoke_gens: 3, warm_start: false, coev: false };
+initTraining({ stages: [stage, { ...stage, id: "b", gens: 7, warm_start: true, coev: true }] });
+assert.deepEqual([elements.gens.value, elements["warm-label"].hidden], [90, true]);
+elements.task.value = "b";
+elements.task.onchange();
+const shown = [elements.gens.value, elements["warm-label"].hidden, elements.coev.parentElement.hidden];
+assert.deepEqual(shown, [7, false, false]);
+elements.smoke.checked = true;
+elements.smoke.onchange();
+assert.equal(elements.gens.value, 3);
+process.exit(0);
+"""
+
+
+def _run_in_node(tmp_path: Path, script: str) -> None:
+    shutil.copytree(WEB, tmp_path / "web")
+    (tmp_path / "web/package.json").write_text('{"type": "module"}', encoding="utf-8")
+    (tmp_path / "web/check.js").write_text(script, encoding="utf-8")
+    subprocess.run(["node", "check.js"], cwd=tmp_path / "web", check=True, timeout=30)
+
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed.")
 def test_a_chosen_world_waits_for_a_followed_one(tmp_path: Path) -> None:
     """A load that a person asks for is not lost while the page follows a run, also when that load fails."""
-    shutil.copytree(WEB, tmp_path / "web")
-    (tmp_path / "web/package.json").write_text('{"type": "module"}', encoding="utf-8")
-    (tmp_path / "web/check.js").write_text(SCRIPT, encoding="utf-8")
-    subprocess.run(["node", "check.js"], cwd=tmp_path / "web", check=True, timeout=30)
+    _run_in_node(tmp_path, SCRIPT)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed.")
+def test_the_new_run_form_shows_the_choices_of_the_stage(tmp_path: Path) -> None:
+    """The first stage counts too: the page selects it without a change event."""
+    _run_in_node(tmp_path, FORM)

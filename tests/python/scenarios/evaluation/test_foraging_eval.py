@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from argparse import Namespace
 from types import SimpleNamespace
 
 import numpy as np
@@ -135,8 +134,12 @@ def test_required_control_failure_stops_setup(failed_control):
         foraging._baselines(BrokenControl(), 2, SEED_PAIRS)
 
 
+def _summary_options():
+    return RunOptions(seed=3, pop=8, agents_per_world=4, gens=2, steps=20, eval_every=1, elites=1, mut_std=0.0)
+
+
 def test_build_summary_handles_zero_random_and_best_checkpoint():
-    args = Namespace(seed=3, pop=8, agents_per_world=4, gens=2, steps=20)
+    args = _summary_options()
     ctx = SimpleNamespace(
         args=args, random_food=0.0, random_name="local-random", reactive_food=1.2, baseline_timings={"baseline_s": 2.0}
     )
@@ -354,7 +357,7 @@ def test_holdout_score_is_reported_and_never_decides_the_checkpoint(monkeypatch,
 
 
 def test_build_summary_reports_unverified_pass_when_knockout_skipped():
-    args = Namespace(seed=3, pop=8, agents_per_world=4, gens=2, steps=20)
+    args = _summary_options()
     ctx = SimpleNamespace(
         args=args,
         random_food=1.0,
@@ -382,7 +385,7 @@ def test_build_summary_reports_unverified_pass_when_knockout_skipped():
 
 
 def test_build_summary_reports_the_holdout_of_the_best_and_final_checkpoints():
-    args = Namespace(seed=3, pop=8, agents_per_world=4, gens=2, steps=20)
+    args = _summary_options()
     ctx = SimpleNamespace(
         args=args,
         random_food=1.0,

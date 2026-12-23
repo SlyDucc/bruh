@@ -25,7 +25,7 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
 def _run(path, args):
     initial, config = stage_start(args, matter_brain_config())
     ctx = stage_context(args, GrowingBrain(config), config, initial)
-    writer = FileResultWriter(Namespace(**asdict(args), out_dir=path, no_write=False))
+    writer = FileResultWriter(Namespace(**asdict(args), out_dir=path, no_write=False), "stage1")
     scores = np.array([0.0, 0.2, 0.6, 1.0], dtype=np.float32)
     run_stage_loop(
         args=args,
