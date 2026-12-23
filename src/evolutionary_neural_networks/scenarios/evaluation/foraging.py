@@ -11,8 +11,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import learning_off, make_brain
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import (
@@ -261,7 +261,7 @@ def setup(args: RunOptions, chem):
         init_conns=int(getattr(args, "init_conns", 16)),
     )
     init_genome, brain_cfg = stage_start(args, default_brain_cfg)
-    brain = GrowingBrain(brain_cfg)
+    brain = make_brain(brain_cfg)
     world_cfg = world_config(args)
     worlds = EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)
     evaluator = ForagingEvaluator(chem, world_cfg, args.steps, worlds, args.spawn)

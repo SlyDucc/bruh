@@ -8,8 +8,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import learning_off, make_brain
 from evolutionary_neural_networks.matter.scripted import ChainAgent, RandomAgent, ReactiveForager, WaitNearWater
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
@@ -138,7 +138,7 @@ def _baselines(args: RunOptions, evaluator: Stage3Evaluator, agents: int, eval_s
 def setup(args: RunOptions, chem):
     """Build Stage 3 brain/evaluator/baselines and the starting population."""
     init_genome, brain_cfg = stage_start(args, matter_brain_config())
-    brain = GrowingBrain(brain_cfg)
+    brain = make_brain(brain_cfg)
     world_cfg = world_config(args)
     evaluator = Stage3Evaluator(chem, world_cfg, args.steps)
     groups = args.pop // args.agents_per_world

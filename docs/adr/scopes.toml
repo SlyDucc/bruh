@@ -81,6 +81,11 @@
   "tests/python/matter/test_import_layers.py",
 ]
 0031 = ["src/evolutionary_neural_networks/scenarios/tasks/stage3.py", "tests/python/scenarios/tasks/test_stage3.py"]
+0033 = [
+  "src/evolutionary_neural_networks/brains", "tests/python/brains",
+  "src/evolutionary_neural_networks/scenarios/evolution/population.py", "tests/python/scenarios/evolution/test_architectures.py",
+  "src/evolutionary_neural_networks/scenarios/runner/stage_cli.py", "experiments/analysis/compare_brains.py",
+]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

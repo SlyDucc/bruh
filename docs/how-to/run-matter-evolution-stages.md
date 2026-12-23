@@ -165,6 +165,7 @@ Run `--help` on the stage file for the full list.
 | `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
 | `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
 | `--init-conns` | `16` | Random input to output connections in a new genome |
+| `--architecture` | as in the starting file, else `growing` | Brain of a new population. Every stage has it |
 | `--input-rules` | as in the starting file, else off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
 
@@ -198,6 +199,31 @@ No training run has tuned the value. Try `0.1` first.
 
 The limit runs all new children through the recorded steps at the same time, so mutation needs about three times the memory.
 With 256 children and 216 hidden slots, its working memory on a CPU rises from 0.69 GB to 1.87 GB.
+
+### Compare brains
+
+Every stage can evolve another brain with `--architecture`: `gru`, `gru_memory`, `lstm`, or `transformer`.
+[ADR 0033](../adr/0033-comparison-brains.md) describes them and is still a proposal.
+A saved genome or population keeps its brain, and a run that asks for a different one stops.
+
+Run each brain with the same options and the same seeds.
+Commit your changes first, because the comparison needs runs from the same code.
+
+```bash
+for brain in growing gru gru_memory lstm transformer; do
+  for seed in 0 1 2; do
+    python experiments/evolve/stage2.py --architecture $brain --seed $seed --out-dir runs/brains/$brain-$seed
+  done
+done
+JAX_PLATFORMS=cpu python experiments/analysis/compare_brains.py runs/brains/* --metric best_eval_memory_score
+```
+
+The table shows the score of each seed, the size of each brain, and the run time.
+The script stops when two runs differ in another option, in the code, or in their seeds.
+Selection reads the Stage 2 evaluation score, so it is too high for every brain.
+Three seeds show only large differences.
+
+The options `--inherit-decay`, `--input-rules`, `--evolve-retina`, `--auto-grow`, `--scale-connections`, `--sparse-synapses`, and the salience heads work only with the growing brain.
 
 ### Stage 2 and Stage 4 options
 

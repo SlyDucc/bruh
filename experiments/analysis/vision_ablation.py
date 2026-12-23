@@ -12,7 +12,7 @@ from pathlib import Path
 
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -80,7 +80,7 @@ def _load_target(args: argparse.Namespace):
     if args.scripted == "random":
         return RandomAgent(), jnp.zeros((), jnp.float32), BodyConfig(), {}
     saved = load_saved_genome(args.genome)
-    return GrowingBrain(saved.brain), saved.genome, saved.body, saved.arguments
+    return make_brain(saved.brain), saved.genome, saved.body, saved.arguments
 
 
 def _resolve(args: argparse.Namespace, saved: dict, body: BodyConfig) -> argparse.Namespace:

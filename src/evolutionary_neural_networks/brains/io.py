@@ -1,4 +1,4 @@
-"""Matter brain I/O: `GrowingBrain` reads a `BrainObs` and returns a `BrainAction`."""
+"""Matter brain I/O: each brain reads a `BrainObs` and returns a `BrainAction`."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from dataclasses import dataclass, fields
 import flax.struct
 import jax
 
+ARCHITECTURES = ("growing", "gru", "gru_memory", "lstm", "transformer")
 N_ACTIONS = 13  # 7 senses/aims/signal + 6 interact choices (none, eat, pick up, place, dig, push)
 
 
@@ -35,6 +36,8 @@ class BrainConfig:
     """Complete brain settings. Bare defaults retain the original growing brain semantics."""
 
     brain_io: str = "matter"
+    architecture: str = "growing"
+    sequence_units: int = 0
     spatial_cells: int = 54
     spatial_channels: int = 10
     scalar_inputs: int = 16
@@ -86,6 +89,7 @@ class BrainConfig:
         if self.inherit_decay and (self.synapse_levels or self.lifetime_rigl):
             raise ValueError("GROW_INHERIT_DECAY excludes GROW_SYNAPSE_LEVELS and GROW_LIFETIME_RIGL")
         self._validate_salience()
+        self._validate_architecture()
 
     def _validate_salience(self):
         if not (self.salience_far_heads or self.salience_near_heads):
@@ -98,6 +102,15 @@ class BrainConfig:
             raise ValueError("GROW_SALIENCE_*_HEADS requires BRAIN_SPATIAL_CELLS == 54")
         if self.spatial_channels < 8:
             raise ValueError("GROW_SALIENCE_*_HEADS requires BRAIN_SPATIAL_CHANNELS >= 8")
+
+    def _validate_architecture(self):
+        if self.architecture not in ARCHITECTURES:
+            raise ValueError(f"GROW_ARCHITECTURE must be one of {', '.join(ARCHITECTURES)}")
+        if self.architecture == "growing":
+            return
+        on = [name for name in _GROWING_ONLY if getattr(self, name)]
+        if on:
+            raise ValueError(f"the {self.architecture} brain has no {', '.join(on)}")
 
     def _validate_field(self, name, default):
         value = getattr(self, name)
@@ -136,6 +149,19 @@ class BrainConfig:
 
     def to_dict(self) -> dict:
         return {key: getattr(self, name) for key, name in _FIELDS.items()}
+
+
+# Options that change how `GrowingBrain` works, so asking for one with another brain is a mistake.
+_GROWING_ONLY = (
+    "inherit_decay",
+    "input_rules",
+    "retina_evolve",
+    "salience_far_heads",
+    "salience_near_heads",
+    "synapse_levels",
+    "predictive",
+    "stdp",
+)
 
 
 def _saved_key(name):

@@ -42,6 +42,8 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 
 | Field | Saved key | Matter config | `BrainConfig` default | Meaning |
 | :--- | :--- | :--- | :--- | :--- |
+| `architecture` | `GROW_ARCHITECTURE` | `growing` | `growing` | Brain to build: `growing`, `gru`, `gru_memory`, `lstm`, or `transformer` (ADR 0033) |
+| `sequence_units` | `GROW_SEQUENCE_UNITS` | 0 | 0 | Units of a brain that is not `growing`; 0 uses the size of its kind |
 | `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Fixed hidden neuron slots for JAX batching |
 | `init_conns` | `GROW_INIT_CONNS` | 16 | 8 | Active input to output connections at birth |
 | `cost_synapse` | `GROW_COST_SYNAPSE` | 0.0 | 0.0 | Energy cost per step per active synapse |

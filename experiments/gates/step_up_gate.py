@@ -23,8 +23,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
-from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -93,7 +93,7 @@ def _scripted_genomes(agent, worlds: int):
 def _evolved(path: pathlib.Path, worlds: int):
     """Load one evolved genome as a tiled brain and `(worlds, 1, ...)` genomes."""
     genome, loaded_cfg, _meta = load_genome(path, defaults=matter_brain_config())
-    brain = GrowingBrain(loaded_cfg)
+    brain = make_brain(loaded_cfg)
     tiled = tile_genome(genome, worlds)
     genomes = jax.tree.map(lambda x: x.reshape((worlds, 1) + x.shape[1:]), tiled)
     return brain, genomes

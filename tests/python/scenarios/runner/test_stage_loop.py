@@ -161,7 +161,7 @@ def test_the_summary_reads_the_finalized_result():
 
 def test_mutation_options_reach_the_mutator(monkeypatch):
     seen = {}
-    monkeypatch.setattr(stage_runner, "growing_mutator", lambda config, **options: seen.update(options))
+    monkeypatch.setattr(stage_runner, "make_mutator", lambda config, **options: seen.update(options))
     monkeypatch.setattr(stage_runner, "initial_population", lambda *args: None)
     args = SimpleNamespace(pop=4, seed=0, mut_std=0.1, scale_connections=True, mutation_effect=0.5)
     stage_runner.stage_context(args, None, SimpleNamespace(hidden_max=2), None, probe="probe")

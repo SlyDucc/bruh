@@ -125,7 +125,7 @@ def test_both_baselines_run_in_every_validation_world():
 
 def test_setup_wires_the_worlds_of_each_phase(monkeypatch):
     monkeypatch.setattr(foraging, "ForagingEvaluator", _Worlds)
-    monkeypatch.setattr(foraging, "GrowingBrain", lambda config: None)
+    monkeypatch.setattr(foraging, "make_brain", lambda config: None)
     monkeypatch.setattr(foraging, "_baselines", lambda *args: (1.0, "random", 2.0))
     monkeypatch.setattr(foraging, "stage_context", lambda *args, **fields: SimpleNamespace(**fields))
     args = _options(pop=16, agents_per_world=4, eval_seeds=3, eval_mode="shared", grid=(8, 8, 8), fluid_flow=True)

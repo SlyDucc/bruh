@@ -21,8 +21,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
-from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter import render
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Cells, Config
@@ -84,9 +84,9 @@ class MatterSimulation:
         if brain is not None:
             self._brain = brain
         elif saved is not None:
-            self._brain = GrowingBrain(saved.brain)
+            self._brain = make_brain(saved.brain)
         else:
-            self._brain = GrowingBrain(matter_brain_config())
+            self._brain = make_brain(matter_brain_config())
         self._world_cfg = WorldConfig(
             grid=Config(config.size_x, config.size_y, config.size_z),
             body=BodyConfig() if saved is None else saved.body,

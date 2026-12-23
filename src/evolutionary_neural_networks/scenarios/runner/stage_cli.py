@@ -5,7 +5,7 @@ import math
 import sys
 from pathlib import Path
 
-from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.io import ARCHITECTURES, matter_brain_config
 from evolutionary_neural_networks.scenarios.evolution.population import BRAIN_OPTIONS, stage_start
 from evolutionary_neural_networks.scenarios.runner.result_writer import FileResultWriter
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageSpec, run_stage
@@ -111,6 +111,11 @@ def _add_tail_args(
         start.add_argument("--init-population", type=Path, help="start generation zero from all saved genomes")
         start.add_argument(
             "--resume-population", type=Path, help="continue a population up to --gens total generations"
+        )
+        parser.add_argument(
+            "--architecture",
+            choices=ARCHITECTURES,
+            help="brain of a new population (default: as in the starting file, else growing)",
         )
     parser.add_argument("--out-dir", type=Path, default=out_dir)
     parser.add_argument("--no-write", action="store_true")

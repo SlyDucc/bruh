@@ -7,8 +7,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
@@ -47,7 +47,7 @@ def setup(args):
         raise ValueError("Use --init-population to discard the original Stage 2 fitness scores.")
     chem = compile_catalog()
     init, config = stage_start(args, matter_brain_config())
-    brain = GrowingBrain(config)
+    brain = make_brain(config)
     cfg = world_config(args)
     forage_grid, environment = forage_world(args.grid, args.smoke)
     forage_cfg = world_config(replace(args, grid=forage_grid))
