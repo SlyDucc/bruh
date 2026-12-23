@@ -49,7 +49,7 @@ max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
 
-# Not covered yet: tests/, which has about 800 findings.
+# Not covered yet: tests/, which has about 600 findings.
 [tool.ty.src]
 include = ["src", "scripts", "experiments"]
 
