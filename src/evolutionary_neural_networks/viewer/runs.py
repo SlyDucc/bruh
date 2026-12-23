@@ -91,7 +91,7 @@ def _describe(directory):
         "options": options,
         "generation": row.get("gen"),
         "gens": options.get("gens"),
-        "seeds": options.get("seeds", STAGES[stage].defaults["seeds"]),
+        "seeds": options.get("seeds", STAGES[stage].defaults["seeds"]) + options.get("finalist_seeds", 0),
         "fitness": fitness if fitness is not None and math.isfinite(fitness) else None,
         "seed": options.get("seed", STAGES[stage].defaults["seed"]),
         "fluid": options.get("fluid_flow", False),

@@ -35,6 +35,7 @@ __all__ = [
     "single_grouped",
     "train_keys",
     "train_world_seeds",
+    "train_worlds",
     "world_config",
 ]
 
@@ -141,6 +142,18 @@ def train_world_seeds(seed: int, gen: int, seeds: int, mod: int) -> list[int]:
 def train_keys(seed: int, gen: int, seeds: int) -> list[jax.Array]:
     """Return one PRNG key per train world of generation `gen`."""
     return list(jax.random.split(jax.random.PRNGKey(seed + _TRAIN_KEY_STRIDE * gen), seeds))
+
+
+def train_worlds(seed: int, gen: int, seeds: int, finalist_seeds: int, mod: int) -> list[tuple[int, jax.Array]]:
+    """Return the `(world seed, key)` pairs of a generation: `seeds` for the population, then the finalist worlds.
+
+    The world seed decides the landscape type, by its remainder. Without the rotation, 2 + 8 worlds would give the
+    population the same two of five types in every generation.
+    """
+    total = seeds + finalist_seeds
+    worlds = list(zip(train_world_seeds(seed, gen, total, mod), train_keys(seed, gen, total), strict=True))
+    shift = gen * seeds % total
+    return worlds[shift:] + worlds[:shift]
 
 
 def eval_keys(seed: int, count: int) -> list[jax.Array]:

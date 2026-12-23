@@ -56,9 +56,9 @@ class Stage:
         renamed = {"steps": saved["steps_per_trial"]} if "steps_per_trial" in saved else {}
         return {**self.defaults, **self.estimates, **renamed, **saved}
 
-    def groups(self, options: Mapping) -> int:
-        """Return the number of worlds that the population fills for each train seed."""
-        return options["pop"] if self.clones else options["pop"] // options["agents_per_world"]
+    def groups(self, options: Mapping, genomes: int) -> int:
+        """Return the number of worlds that `genomes` genomes fill for each train seed."""
+        return genomes if self.clones else genomes // options["agents_per_world"]
 
 
 def _foraging_layout(grid, chem, options, seed, index, gen):

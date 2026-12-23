@@ -115,6 +115,9 @@ class RunOptions:
     selection: str = DEFAULT_SELECTION
     lcb_weight: float = DEFAULT_LCB_WEIGHT
     holdout_seeds: int = 0
+    # Finalist selection scores the best `finalists` genomes again on `finalist_seeds` new worlds. 0 turns it off.
+    finalists: int = 0
+    finalist_seeds: int = 0
     run_knockout: bool = False
     holdout_every_eval: bool = False
     eval_mode: str = "clone"

@@ -13,7 +13,7 @@ from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import alive_means, init_world, step_world
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
 from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD
-from evolutionary_neural_networks.scenarios.stage_common import train_keys, train_world_seeds
+from evolutionary_neural_networks.scenarios.stage_common import train_worlds
 from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2
 from evolutionary_neural_networks.viewer.matter_sim import MatterSimConfig, MatterSimulation
@@ -47,8 +47,8 @@ class Replay(MatterSimulation):
         logged = args["gens"] - 1 if item.get("generation") is None else item["generation"]
         generation = integer(generation, "generation", 0, max(logged, meta["gen"]))
         index = integer(index, "world", 0, item["seeds"] - 1)
-        seed = train_world_seeds(item["seed"], generation, item["seeds"], TRAIN_SEED_MOD)[index]
-        key = train_keys(item["seed"], generation, item["seeds"])[index]
+        extra = args.get("finalist_seeds", 0)
+        seed, key = train_worlds(item["seed"], generation, item["seeds"] - extra, extra, TRAIN_SEED_MOD)[index]
         brain = GrowingBrain(brain_cfg, float_slots=meta.get("float_slots", 0))
         if meta.get("float_slots"):
             genome = brain.prepare(genome)
@@ -68,7 +68,10 @@ class Replay(MatterSimulation):
         cfg = self._world_cfg
         cells, spawn, masks = definition.layout(cfg.grid, self._chem, args, seed, index, generation)
         state = init_world(cfg, self._chem, self._brain, key, spawn_pos=spawn, cells=cells)
-        self.initial = _group_state(state, key, self._brain, cfg.max_agents, definition.groups(args))
+        # The worlds after the first `seeds` hold only the finalists, so fewer groups share their random keys.
+        genomes = args["finalists"] if args.get("finalists") and index >= args["seeds"] else args["pop"]
+        groups = definition.groups(args, genomes)
+        self.initial = _group_state(state, key, self._brain, cfg.max_agents, groups)
         self._genomes = tile_genome(genome, cfg.max_agents)
         if stage == "stage2" and args["curriculum"] == "lifetime":
             self._prepare_lifetime(seed, args["color_periods"])

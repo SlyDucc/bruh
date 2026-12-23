@@ -18,9 +18,11 @@ from evolutionary_neural_networks.scenarios.evolution.selection import (
     MIN_FORAGING_FOOD,
     GenerationSelection,
     MemorySelection,
+    finalist_fitness,
     foraging_rank_inputs,
     make_selection,
     rank_scores,
+    top_genomes,
 )
 from evolutionary_neural_networks.scenarios.runner.stage_runner import CheckpointOutcome, RunOptions, run_stage_loop
 
@@ -343,3 +345,20 @@ def test_run_times_of_an_evaluation_appear_only_in_the_row_that_ran_it():
     """A reused evaluation keeps its scores in the row but does not repeat the run times of an earlier generation."""
     rows, _seen = _run_loop("memory", SCORES)
     assert [row.get("eval_run_gen") for row in rows] == [0, None, 2]
+
+
+def test_top_genomes_match_the_elites_of_evolution():
+    scores = np.array([1.0, 3.0, 2.0, 3.0, 0.0], np.float32)
+    assert top_genomes(scores, 3).tolist() == [1, 3, 2]
+    _, elites = evolve_with_elites({"w": jnp.zeros((5, 1))}, scores, jax.random.PRNGKey(0), 3, 0.0)
+    assert elites.tolist() == [1, 3, 2]
+
+
+def test_finalists_pool_every_world_equally_and_outrank_the_rest():
+    """Genome 0 leads on 2 lucky worlds. It drops to the worst finalist, and still beats genome 3 at its old score."""
+    first = np.array([9.0, 6.0, 5.0, 4.0])
+    finalists = np.array([2, 0, 1])
+    fitness = finalist_fitness(first, np.array([5.0, -1.0, 6.0]), finalists, (2, 8))
+    np.testing.assert_allclose(fitness[:3], [1.0, 6.0, 5.0])
+    assert fitness[3] < fitness[0] and np.isfinite(fitness).all()
+    assert top_genomes(fitness, 3).tolist() == [1, 2, 0]

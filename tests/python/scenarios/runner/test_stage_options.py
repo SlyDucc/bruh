@@ -26,6 +26,11 @@ def _script(name):
         *((name, ["--pop", "66", "--agents-per-world", "4"], "multiple") for name in ("stage1", "stage2")),
         *((name, ["--agents-per-world", "2"], "solo-only") for name in ("stage3", "stage4", "stage4_stepup")),
         *(("stage2", ["--forage-weight", weight], "--forage-weight") for weight in ("0", "-1", "nan")),
+        *(("stage2", ["--finalists", count], "--finalists") for count in ("4", "18", "68", "-4")),
+        ("stage2", ["--finalist-seeds", "8"], "--finalists"),
+        ("stage2", ["--finalists", "16", "--finalist-seeds", "0"], "--finalists"),
+        ("stage2", ["--finalists", "16", "--curriculum", "classic"], "--curriculum lifetime"),
+        ("stage2", ["--holdout-seeds", "-1"], "--holdout-seeds"),
     ],
 )
 def test_bad_counts_are_usage_errors(name, flags, message, capsys):
@@ -40,6 +45,10 @@ def test_defaults_that_decide_the_score():
     assert (args.survival_weight, args.food_metric) == (0.05, "food_energy_gain")
     assert stage2_script.parse_args([]).steps == 4000
     assert stage2_script.parse_args(["--curriculum", "classic"]).steps == 400
+    options = stage2_script.parse_args([])
+    assert (options.finalists, options.finalist_seeds, options.holdout_seeds) == (0, 0, 0)
+    options = stage2_script.parse_args(["--seeds", "2", "--finalists", "16"])
+    assert options.pop * options.seeds + options.finalists * options.finalist_seeds == 64 * 4
     assert _script("stage4").parse_args([]).mix_fresh_frac == 0.0
     assert _script("stage4_stepup").parse_args([]).mix_fresh_frac == 0.5
 

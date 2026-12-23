@@ -74,7 +74,7 @@ def test_stage_main_writes_manifest(name, tmp_path, monkeypatch):
     monkeypatch.setattr(
         module,
         "STAGE",
-        replace(module.STAGE, setup=lambda args: ctx, build_summary=lambda *args: ({"score": 1}, "done")),
+        replace(module.STAGE, setup=lambda args: ctx, build_summary=lambda *_: ({"score": 1}, "done"), finalize=None),
     )
     original = module.parse_args
 
