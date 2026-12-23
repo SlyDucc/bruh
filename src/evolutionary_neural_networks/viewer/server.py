@@ -60,7 +60,7 @@ def _int_param(query: dict, name: str, default: int) -> int:
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server: ViewerServer
+    server: ViewerServer  # ty: ignore[incompatible-mutable-override]
 
     def log_message(self, format, *args):  # noqa: A002 - signature from BaseHTTPRequestHandler
         pass

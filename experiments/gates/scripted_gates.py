@@ -29,7 +29,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.cells import Cells, Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
@@ -152,7 +152,7 @@ def make_chain_trace_fn(agent, cfg, chem, n_steps: int, meta: dict):
     return jax.jit(run)
 
 
-def find_failing_seeds(chem, cfg, grid, seeds: int, steps: int) -> list[tuple[int, dict, object, object, dict]]:
+def find_failing_seeds(chem, cfg, grid, seeds: int, steps: int) -> list[tuple[int, dict, Cells, np.ndarray, dict]]:
     """Return one water-missing and one placed-missing failing seed, when present."""
     agent = ChainAgent()
     classify = make_trace_fn(agent, cfg, chem, steps, record=True)

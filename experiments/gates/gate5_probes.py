@@ -9,6 +9,7 @@ import json
 import math
 import time
 from dataclasses import replace
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -102,7 +103,7 @@ def compare_movement(ctx, args):
     genomes = ctx.genomes
     master = jax.random.PRNGKey(12345)
     paths = {"full": ctx.eval_gen, "sparse": sparse}
-    results = {}
+    results: dict[str, dict[str, Any]] = {}
     compiled = {}
     for n in range(args.gens + 1):
         master, key = jax.random.split(master)

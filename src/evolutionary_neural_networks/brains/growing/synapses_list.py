@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import jax
 import jax.numpy as jnp
+from jax.core import Tracer
 
 from evolutionary_neural_networks.brains.growing.config import (
     GROW_SAMPLE_FLOOR,
@@ -27,7 +27,7 @@ def synapse_list(brain, genome: dict) -> dict:
     src_b = jnp.concatenate([inputs, node_b])
     mask = (genome["conn_mask"] > 0.5) & node_b[:, None] & src_b[None, :]
     active = mask.sum()
-    if not isinstance(active, jax.core.Tracer) and int(active) > brain.slots:
+    if not isinstance(active, Tracer) and int(active) > brain.slots:
         raise ValueError(f"active synapses ({int(active)}) exceed GROW_SYNAPSE_SLOTS ({brain.slots})")
     (flat,) = jnp.nonzero(mask.reshape(-1), size=brain.slots, fill_value=-1)
     on = flat >= 0

@@ -18,8 +18,7 @@ def _public_names(name: str, package: ModuleType) -> ModuleType:
     submodules under the old path. A plain module makes that import fail.
     """
     module = ModuleType(f"{__name__}.{name}", package.__doc__)
-    module.__all__ = package.__all__
-    vars(module).update({public: getattr(package, public) for public in package.__all__})
+    vars(module).update({"__all__": package.__all__} | {public: getattr(package, public) for public in package.__all__})
     return module
 
 

@@ -34,19 +34,21 @@ def _computer() -> str:
 def _claim(stream) -> bool:
     """Lock a new record. A viewer check holds the lock for an instant, so one refusal does not prove a second run."""
     for _ in range(20):
-        if _lock(stream, fcntl.LOCK_EX) is not False:
+        if _lock(stream, shared=False) is not False:
             return True
         time.sleep(0.05)
     return False
 
 
-def _lock(stream, kind: int) -> bool | None:
-    """Take the lock of an open record, or return None when the file system has no locks.
+def _lock(stream, *, shared: bool) -> bool | None:
+    """Take the lock of an open record, or return None when the computer or the file system has no locks.
 
     The system drops the lock when the process ends, also after a crash.
     """
+    if fcntl is None:
+        return None
     try:
-        fcntl.flock(stream, kind | fcntl.LOCK_NB)
+        fcntl.flock(stream, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
     except BlockingIOError:
         return False
     except OSError:
@@ -61,7 +63,7 @@ def announce(directory: Path, record: dict):
         raise FileExistsError(f"Run file is a symbolic link: {path}. Choose a different --out-dir.")
     directory.mkdir(parents=True, exist_ok=True)
     stream = path.open("a+")
-    if fcntl is not None and not _claim(stream):
+    if not _claim(stream):
         stream.close()
         raise FileExistsError(f"Another run uses this folder: {directory}. Choose a different --out-dir.")
     stream.truncate(0)
@@ -109,7 +111,7 @@ def is_active(directory: Path) -> bool | None:
     if fcntl is None or not path.is_file():
         return None
     with path.open() as stream:
-        free = _lock(stream, fcntl.LOCK_SH)  # A network mount accepts only a shared lock on a file opened to read.
+        free = _lock(stream, shared=True)  # A network mount accepts only a shared lock on a file opened to read.
         if not free:
             return None if free is None else True
         return False if read(directory).get("computer") == _computer() else None

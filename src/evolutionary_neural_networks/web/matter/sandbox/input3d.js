@@ -124,7 +124,7 @@ function _setPlaneAxis(s, axis) {
   s.ctx.onPlaneChange(); _refreshGhost(s);
 }
 function _onPointerDown(s, ev) {
-  try { s.canvas.setPointerCapture(ev.pointerId); } catch (e) { /* capture is best effort */ }
+  try { s.canvas.setPointerCapture(ev.pointerId); } catch { /* capture is best effort */ }
   s.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
   if (s.pointers.size === 2) {
     const pts = [...s.pointers.values()];

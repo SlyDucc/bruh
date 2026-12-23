@@ -8,13 +8,14 @@ initialisation, and single step stages.
 
 import dataclasses
 import math
+from collections.abc import Iterable
 
 import numpy as np
 
 from .edits import _is_shell
 
 
-def _vec3(value: object, name: str) -> tuple[float, float, float]:
+def _vec3(value: Iterable[float], name: str) -> tuple[float, float, float]:
     """Return a finite float triple or raise ValueError."""
     try:
         items = tuple(float(v) for v in value)
@@ -25,7 +26,7 @@ def _vec3(value: object, name: str) -> tuple[float, float, float]:
     return items
 
 
-def _hit_dict(cell: tuple[int, int, int], normal: tuple[int, int, int], shape, kind: str) -> dict:
+def _hit_dict(cell: tuple[int, ...], normal: tuple[int, ...], shape, kind: str) -> dict:
     """Build a ray hit dict with the entered-face adjacent rule."""
     adjacent = None
     if normal != (0, 0, 0):
@@ -36,7 +37,7 @@ def _hit_dict(cell: tuple[int, int, int], normal: tuple[int, int, int], shape, k
 
 
 def _intersect_bounds(
-    org: tuple[float, float, float], dirv: tuple[float, float, float], shape: tuple[int, int, int]
+    org: tuple[float, float, float], dirv: tuple[float, float, float], shape: tuple[int, ...]
 ) -> tuple[float, float, int] | None:
     """Return slab entry and exit t with the entry axis, or None on a miss.
 
@@ -70,14 +71,14 @@ class _DdaState:
     step: list[int]
     t_delta: list[float]
     t_max: list[float]
-    normal: tuple[int, int, int]
+    normal: tuple[int, ...]
     t_exit_rel: float
 
 
 def _init_dda(
     org: tuple[float, float, float],
     dirv: tuple[float, float, float],
-    shape: tuple[int, int, int],
+    shape: tuple[int, ...],
     t_enter: float,
     t_exit: float,
     enter_axis: int,
@@ -100,7 +101,7 @@ def _init_dda(
             t_delta[a] = -1.0 / dirv[a]
             t_max[a] = (cell[a] - start[a]) / dirv[a]
     if inside:
-        normal: tuple[int, int, int] = (0, 0, 0)
+        normal: tuple[int, ...] = (0, 0, 0)
     else:
         n = [0, 0, 0]
         n[enter_axis] = -step[enter_axis]
@@ -128,25 +129,25 @@ class _PickContext:
     material: np.ndarray
     empty: np.ndarray
     hidden: np.ndarray | None
-    shape: tuple[int, int, int]
-    cut_lim: tuple[int, int, int]
+    shape: tuple[int, ...]
+    cut_lim: tuple[int, ...]
     plane_axis: int
     plane_index: int
     show_shell: bool
 
 
-def _is_past(c: tuple[int, int, int], ctx: _PickContext) -> bool:
+def _is_past(c: tuple[int, ...], ctx: _PickContext) -> bool:
     """Return whether the cut hides this cell."""
     return any(c[a] > ctx.cut_lim[a] for a in range(3))
 
 
-def _comes_from_visible(c: tuple[int, int, int], nrm: tuple[int, int, int], ctx: _PickContext) -> bool:
+def _comes_from_visible(c: tuple[int, ...], nrm: tuple[int, ...], ctx: _PickContext) -> bool:
     """Return whether the ray came from a cell that the cut shows. A ray from outside goes on to the cut face."""
     last = tuple(c[a] + nrm[a] for a in range(3))
     return last != c and all(0 <= last[a] < ctx.shape[a] for a in range(3)) and not _is_past(last, ctx)
 
 
-def _evaluate_cell(ctx: _PickContext, c: tuple[int, int, int], nrm: tuple[int, int, int]) -> dict | None:
+def _evaluate_cell(ctx: _PickContext, c: tuple[int, ...], nrm: tuple[int, ...]) -> dict | None:
     """Return the hit for one visited cell, if it is a target."""
     mid = int(ctx.material[c[0], c[1], c[2]])
     drawn = 0 <= mid < ctx.empty.size and not bool(ctx.empty[mid])
@@ -166,8 +167,8 @@ def _pick_context(
     mat: np.ndarray,
     empty: np.ndarray,
     hidden: np.ndarray | None,
-    shape: tuple[int, int, int],
-    cut_lim: tuple[int, int, int],
+    shape: tuple[int, ...],
+    cut_lim: tuple[int, ...],
     plane_axis: int,
     plane_index: int,
     show_shell: bool,

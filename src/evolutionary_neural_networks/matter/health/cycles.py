@@ -19,14 +19,14 @@ class CycleCounts:
     one tick into a running total.
     """
 
-    evap: jax.Array = 0
-    condense: jax.Array = 0
-    ignitions: jax.Array = 0
-    burnouts: jax.Array = 0
-    post_fire_growth: jax.Array = 0
-    sprouts: jax.Array = 0
-    seed_emits: jax.Array = 0
-    maturations: jax.Array = 0
+    evap: jax.Array | int = 0
+    condense: jax.Array | int = 0
+    ignitions: jax.Array | int = 0
+    burnouts: jax.Array | int = 0
+    post_fire_growth: jax.Array | int = 0
+    sprouts: jax.Array | int = 0
+    seed_emits: jax.Array | int = 0
+    maturations: jax.Array | int = 0
 
     def add(self, other: CycleCounts) -> CycleCounts:
         """Return the fieldwise sum of this total and one tick of events."""

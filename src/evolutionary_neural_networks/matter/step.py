@@ -13,10 +13,11 @@ updates", "Pass order and rates"). This module also fixes these details:
 """
 
 import math
-from collections.abc import Callable
+from typing import Protocol, cast
 
 import jax
 import jax.numpy as jnp
+from jax.core import Tracer
 
 from .biology.life import life_pass
 from .cells import Cells, FluidCells
@@ -31,7 +32,14 @@ from .physics.move import move_pass, sparse_move_batch
 from .physics.support import support_pass
 from .signals.fields import fields_pass
 
-Pass = Callable[[Cells, Chemistry, jax.Array, int | jax.Array], Cells]
+
+class Pass(Protocol):
+    """A physics pass: one tick of one kind of change."""
+
+    __name__: str
+
+    def __call__(self, cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array, /) -> Cells: ...
+
 
 # ADR 0012 section 3 order.
 DEFAULT_PASSES: tuple[Pass, ...] = (
@@ -95,7 +103,7 @@ def movement_passes(capacity: int | None) -> tuple[Pass, ...]:
 
         return single(cells, key, phase)
 
-    move._is_move_pass = True  # type: ignore[attr-defined]
+    move._is_move_pass = True  # ty: ignore[missing-attribute]
     return (move, *DEFAULT_PASSES[1:])
 
 
@@ -179,7 +187,7 @@ def run_tick(
     original = previous = cells.material
     for idx, pass_fn in enumerate(passes):
         if isinstance(cells, FluidCells) and _is_move_pass(pass_fn):
-            pass_fn = flow_pass
+            pass_fn = cast(Pass, flow_pass)
         rate = 1 if rates is None else rates[idx]
         if not traced_rates and rate == 1:
             key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
@@ -213,7 +221,7 @@ def _gated_pass(cells, chem, pass_fn, key_i, pass_phase, run_now, select_rates: 
 
 def _is_traced(cells: Cells) -> bool:
     """Return whether the cells hold tracers, as under `jax.jit` or `vmap`."""
-    return isinstance(cells.material, jax.core.Tracer)
+    return isinstance(cells.material, Tracer)
 
 
 def _is_static_ticks(n_ticks, rates, base_mod) -> bool:
@@ -302,7 +310,7 @@ def run_ticks(
     """
     start_arr = jnp.asarray(start_tick, jnp.int32)
     if not _is_traced(cells):
-        for step_index in range(int(n_ticks)):  # type: ignore[arg-type]
+        for step_index in range(int(n_ticks)):
             sched = None if rate_tick is None else jnp.asarray(rate_tick, jnp.int32) + step_index
             cells = run_tick(
                 cells, chem, key, start_arr + step_index, passes, rates, rate_tick=sched, select_rates=select_rates
@@ -311,6 +319,6 @@ def run_ticks(
     base_mod = _static_sched_mod(static_sched_mod, rate_tick, start_tick)
     if _is_static_ticks(n_ticks, rates, base_mod):
         return _run_ticks_static(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, base_mod)
-    if isinstance(n_ticks, jax.core.Tracer):
+    if isinstance(n_ticks, Tracer):
         return _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)
     return _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)

@@ -11,7 +11,7 @@ dependencies = ["jax>=0.12", "numpy>=2.0", "flax>=0.12", "ml-dtypes>=0.5"]
 
 [project.optional-dependencies]
 cuda = ["jax[cuda12]>=0.12"]
-dev = ["pytest", "pytest-xdist", "ruff", "filelock", "z3-solver"]
+dev = ["pytest", "pytest-xdist", "ruff", "ty==1.5.0", "filelock", "z3-solver"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -48,3 +48,10 @@ select = ["E", "F", "W", "I", "B", "UP", "C901"]
 max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
+
+# Not covered yet: tests/, which has about 800 findings.
+[tool.ty.src]
+include = ["src", "scripts", "experiments"]
+
+[tool.ty.terminal]
+error-on-warning = true

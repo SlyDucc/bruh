@@ -7,6 +7,7 @@ write, and every slot keeps its own key, so the result is the same as running ev
 from typing import NamedTuple
 
 import jax
+from jax.core import Tracer
 
 from ...chemistry import Chemistry
 from ...schema.base import ANY, DOWN, E_MAX, SELF, UP
@@ -52,7 +53,7 @@ def emit_plan(chem: Chemistry) -> tuple[SlotPlan, ...]:
         chem.emit_need_moisture_below,
         chem.emit_consume_moisture_below,
     )
-    if any(isinstance(table, jax.core.Tracer) for table in tables):
+    if any(isinstance(table, Tracer) for table in tables):
         return full_plan()
     product, direction, chance, need, need_below, min_light, need_m, consume_m = jax.device_get(tables)
     live = (product >= 0) & (chance > 0)

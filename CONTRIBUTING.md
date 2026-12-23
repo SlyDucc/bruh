@@ -19,6 +19,8 @@ Start each command from the repository root:
 ```bash
 JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup
 .venv/bin/ruff format --check . && .venv/bin/ruff check .
+.venv/bin/ty check
+npx --yes oxlint@1.99.0 src
 .venv/bin/python scripts/check_code_size.py --require-empty
 .venv/bin/python scripts/check_tracked_files.py
 JAX_PLATFORMS=cpu .venv/bin/python scripts/gen_project_reference.py --check
@@ -29,6 +31,7 @@ vale README.md AGENTS.md CONTRIBUTING.md docs
 The default test suite runs on the CPU only, because bit-exact tests fail on a GPU.
 Run `vale` only when you edit documentation.
 [Vale](https://vale.sh/docs/install) is not a Python package.
+The JavaScript lint needs Node.js, which supplies `npx`.
 
 ## Continuous integration
 
