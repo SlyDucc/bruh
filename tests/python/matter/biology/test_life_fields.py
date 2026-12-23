@@ -150,6 +150,19 @@ def test_age_chain_and_cap(chem: Chemistry, canonical_pass_jits) -> None:
     assert int(out.material[5, 2, 2]) == _name_id(chem, "rock") and int(out.age[5, 2, 2]) == 255
 
 
+def test_cell_that_ages_out_stops_burning(chem: Chemistry, canonical_pass_jits) -> None:
+    """Rot and air cannot burn, so a burning cell that ages into them must not keep its burn ticks."""
+    old = {(2, 2, 2): "plant", (4, 2, 2): "seed", (6, 2, 2): "fruit"}
+    cells = _cells_with(chem, 8, {**old, (2, 4, 2): "plant"})
+    cells = _with_age(cells, {coord: int(chem.max_age[_name_id(chem, name)]) - 1 for coord, name in old.items()})
+    cells = cells.replace(burn=jnp.where(chem.burn_ticks[cells.material] > 0, jnp.uint8(9), cells.burn))
+    out = canonical_pass_jits["life"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
+    for coord, name in old.items():
+        assert int(out.material[coord]) == _name_id(chem, "air" if name == "seed" else "rot")
+        assert int(out.burn[coord]) == 0
+    assert int(out.burn[2, 4, 2]) == 9
+
+
 def test_rot_decomposes_into_soil_at_max_age(chem: Chemistry, canonical_pass_jits) -> None:
     """Rot one tick below its cap stays rot; rot at the cap returns to air with age 0 (ADR 0029)."""
     rot_cap = int(chem.max_age[_name_id(chem, "rot")])
@@ -230,6 +243,26 @@ def test_charge_spreads_along_conductors_only(chem: Chemistry, canonical_pass_ji
     assert int(out.charge[3, 2, 2]) == neighbor_expected
     assert int(out.charge[4, 2, 2]) == 50
     assert int(out.material[4, 2, 2]) == _name_id(chem, "rock")
+
+
+def test_charge_rounds_to_nearest_for_both_signs(chem: Chemistry, canonical_pass_jits) -> None:
+    rng = np.random.default_rng(0)
+    cells = initial_cells(Config(8, 8, 8), chem)
+    shape = cells.material.shape
+    kinds = [_name_id(chem, name) for name in ("water", "chargedmetal", "rock")]
+    material = rng.choice(kinds, shape, p=[0.5, 0.4, 0.1])
+    charge = rng.integers(-127, 128, shape)
+    cells = cells.replace(material=jnp.asarray(material, jnp.uint8), charge=jnp.asarray(charge, jnp.int8))
+    out = canonical_pass_jits["charge"](cells, jax.random.PRNGKey(0), jnp.asarray(0, jnp.int32))
+    conducts = np.asarray(chem.conducts)[material]
+    coeff = min(CHARGE_RATE_PER_S * float(chem.tick_s), MAX_CHARGE_COEFF)
+    expected = charge.astype(float)
+    for cell in np.argwhere(conducts):
+        for step in np.vstack((np.eye(3, dtype=int), -np.eye(3, dtype=int))):
+            near = tuple(cell + step)
+            if min(near) >= 0 and max(near) < 8 and conducts[near]:
+                expected[tuple(cell)] += coeff * (charge[near] - int(charge[tuple(cell)]))
+    assert np.max(np.abs(np.asarray(out.charge) - expected)) <= 0.5 + 1e-4
 
 
 def test_charged_metal_transforms_when_charge_nonzero(chem: Chemistry, canonical_pass_jits) -> None:
