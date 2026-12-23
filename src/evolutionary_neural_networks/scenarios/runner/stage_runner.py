@@ -128,6 +128,7 @@ class RunOptions:
     mix_fresh_frac: float = 0.0
     mode: str = "listener"
     trials: int = 1
+    choice_weight: float = 0.0
     val_seeds: int = 1
     pre_weight: float = 0.0
     curriculum: str = "classic"

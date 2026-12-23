@@ -61,10 +61,9 @@ class CommEvaluator:
     def _cfg(self, allow_signal: bool = True, allow_hear: bool = True) -> WorldConfig:
         return self._configs[(bool(allow_signal), bool(allow_hear))]
 
-    def _rollout(self, worlds: int, scout, listener, allow_signal: bool, allow_hear: bool):
-        key = (worlds, id(scout), id(listener), allow_signal, allow_hear)
+    def _rollout(self, scout, listener, allow_signal: bool, allow_hear: bool):
+        key = (id(scout), id(listener), allow_signal, allow_hear)
         if key not in self._rollouts:
-            keys = jax.random.split(jax.random.PRNGKey(987_654), worlds)
             self._rollouts[key] = comm.make_comm_rollout(
                 self._chem,
                 scout,
@@ -72,14 +71,15 @@ class CommEvaluator:
                 self._cfg(allow_signal, allow_hear),
                 steps_per_trial=self._steps,
                 trials=self._trials,
-                rng_keys=keys,
             )
         return self._rollouts[key]
 
     def episode(
         self, scheds, groups, b_state, l_brain, l_gen, s_brain, s_gen, allow_signal=True, allow_hear=True
     ) -> dict:
-        """Evaluate flat per-world genomes; return means plus per-world arrays."""
+        """Evaluate flat per-world genomes; return means plus per-world arrays.
+
+        Each schedule key draws the food sides of its world, so every genome of one world gets the same sides."""
         built = [comm.build_comm_cells(self._grid, self._chem, int(s[0]), int(s[1]), int(s[2])) for s in scheds]
         cells_batch = jax.tree.map(lambda *xs: jnp.stack(xs), *[b[0] for b in built])
         spawn_batch = jnp.asarray(np.stack([b[1] for b in built]), jnp.int32)
@@ -95,8 +95,8 @@ class CommEvaluator:
 
         west, east = rep([b[2]["west_mask"] for b in built]), rep([b[2]["east_mask"] for b in built])
         food0 = jnp.asarray(np.repeat([int(s[2]) for s in scheds], groups), jnp.int32)
-        out = self._rollout(len(scheds) * groups, s_brain, l_brain, allow_signal, allow_hear)(
-            states, s_gen, l_gen, west, east, food0
+        out = self._rollout(s_brain, l_brain, allow_signal, allow_hear)(
+            states, s_gen, l_gen, west, east, food0, jnp.repeat(keys, groups, axis=0)
         )
         food = np.asarray(out[0], dtype=np.float32)
         alive = np.asarray(out[1], dtype=np.float32)
@@ -106,7 +106,7 @@ class CommEvaluator:
             food=float(food.mean()),
             alive_steps=float(alive.sum(axis=1).mean()),
             choice_accuracy=float(tcorr.astype(np.float64).mean()),
-            signal_mi_bits=comm.signal_mutual_info_bits(np.asarray(out[2]), np.asarray(food0)),
+            signal_mi_bits=comm.signal_mutual_info_bits(np.asarray(out[2]), np.asarray(out[7])),
         )
         return res
 
@@ -197,10 +197,13 @@ def train_step(ctx, gen: int, genomes):
     )
     food_per = train_out["group_food"].reshape(args.seeds, args.pop).mean(axis=0)
     alive_per = train_out["alive"].sum(axis=1).reshape(args.seeds, args.pop).mean(axis=0)
-    fitness = food_per + args.survival_weight * alive_per
+    # Few new genomes reach the fruit, so a correct first entry also counts. Without the signal it is a coin toss.
+    correct_per = train_out["trial_correct"].sum(axis=1).reshape(args.seeds, args.pop).mean(axis=0)
+    fitness = food_per + args.choice_weight * correct_per + args.survival_weight * alive_per
     row = {
         "food_mean": float(food_per.mean()),
         "food_best": float(food_per.max()),
+        "train_correct_frac": float(train_out["trial_correct"].mean()),
         "fitness_mean": float(fitness.mean()),
     }
     return fitness, row

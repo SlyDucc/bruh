@@ -1,6 +1,6 @@
-"""Scripted scout and listener for the communication task.
+"""Scripted scout, listener and signal-blind peeker for the communication task.
 
-Layer 7: imports `brains.io` only and names no material. Both agents obey the
+Layer 7: imports `brains.io` only and names no material. The agents obey the
 `GrowingBrain` duck interface `initialize_carry(key, obs)` /
 `apply(params, carry, obs) -> (BrainAction, new_carry)` and plug into
 `matter.world` under `jax.jit`/`jax.vmap` with 14 logits.
@@ -20,11 +20,11 @@ import jax.numpy as jnp
 
 from ...brains.io import BrainAction
 
-__all__ = ["ScriptedListener", "ScriptedScout"]
+__all__ = ["ScriptedListener", "ScriptedPeeker", "ScriptedScout"]
 
 _MOVE, _SCAN_FWD, _NONE, _EAT = jnp.float32(0.9), jnp.float32(0.5), -1, 1
 _RED = jnp.asarray([225.0, 80.0, 70.0], dtype=jnp.float32) / 255.0
-_SEEN, _SCAN_MARGIN = 0.6, 0.1  # far-block dilution caps the column sum gap near 0.2
+_SEEN, _SCAN_MARGIN = 0.6, 0.03  # pooling dilutes the fruit columns to a redness gap near 0.1
 
 
 def _make_logits(turn, fwd, side, jump, pitch, yaw, signal0, signal1, interact: int) -> jax.Array:
@@ -48,15 +48,15 @@ def _red_scores(cells: jax.Array, target: jax.Array) -> jax.Array:
     return jnp.where(ok, prox, jnp.float32(-1.0))
 
 
-def _side_totals(obs, target: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
-    """Return `(left_max, right_max, left_sum, right_sum)` over near and far halves."""
-    near = _red_scores(obs.spatial[:27], target).reshape(3, 3, 3)
-    far = _red_scores(obs.spatial[27:], target).reshape(3, 3, 3)
-    far = far.at[:, 0, :].set(-1.0)  # below-body far row is settling-ground noise, not a target
-    left = jnp.concatenate([near[:, :, 0].reshape(-1), far[:, :, 0].reshape(-1)])
-    right = jnp.concatenate([near[:, :, 2].reshape(-1), far[:, :, 2].reshape(-1)])
-    positive = lambda half: jnp.maximum(half, jnp.float32(0.0))  # noqa: E731
-    return left.max(), right.max(), positive(left).sum(), positive(right).sum()
+def _side_redness(obs, target: jax.Array) -> tuple[jax.Array, jax.Array]:
+    """Return the summed `(left, right)` color along the hue of the target, over near and far halves.
+
+    Gray rock and glass have no hue, so only the target in a pooled block counts, not the walls around it.
+    """
+    hue = target - target.mean()
+    red = jnp.maximum(obs.spatial[:, :3] @ (hue / jnp.linalg.norm(hue)), 0.0).reshape(2, 3, 3, 3)
+    red = red.at[1, :, 0, :].set(0.0)  # below-body far row is settling-ground noise, not a target
+    return red[..., 0].sum(), red[..., 2].sum()
 
 
 class ScriptedScout:
@@ -75,11 +75,8 @@ class ScriptedScout:
 
     def apply(self, params, carry, obs):
         """Emit the two-channel call for the side with the red target."""
-        left_max, right_max, left_sum, right_sum = _side_totals(obs, _target_rgb(params))
-        see_left = ((left_max > _SEEN) & (left_max > right_max + 0.05)) | (left_sum > right_sum + _SCAN_MARGIN)
-        see_right = ((right_max > _SEEN) & (right_max > left_max + 0.05)) | (right_sum > left_sum + _SCAN_MARGIN)
-        emit_left = see_left & (~see_right | (left_sum >= right_sum))
-        emit_right = see_right & (~see_left | (right_sum > left_sum))
+        left, right = _side_redness(obs, _target_rgb(params))
+        emit_left, emit_right = left > right + _SCAN_MARGIN, right > left + _SCAN_MARGIN
         sign = jnp.float32(-1.0) if self.flip else jnp.float32(1.0)
         zero = jnp.float32(0.0)
         ch0 = jnp.where(emit_left, _MOVE * sign, jnp.where(emit_right, -_MOVE * sign, zero))
@@ -145,6 +142,9 @@ class ScriptedListener:
             ((want > 0) & (obs.spatial[14, 3] <= 0.5) & (obs.spatial[17, 3] > 0.5))
             | ((want < 0) & (obs.spatial[12, 3] <= 0.5) & (obs.spatial[15, 3] > 0.5))
         )
+        # In a corner with no fruit in reach, one step back out brings the next column into the near patch.
+        walled = jnp.where(want > 0, obs.spatial[14, 3] <= 0.5, obs.spatial[12, 3] <= 0.5)
+        nav_side = jnp.where(ahead_solid & walled & ~side_step, -nav_side, nav_side)
         nav_fwd = jnp.where(step_up, _MOVE, nav_fwd)
         nav_side = jnp.where(step_up, zero, nav_side)
         nav_jump = jnp.where(step_up | side_step, _MOVE, zero)
@@ -161,3 +161,37 @@ class ScriptedListener:
 
     def default_params(self) -> dict:
         return {"target_rgb": _RED}
+
+
+class ScriptedPeeker(ScriptedListener):
+    """Ignores the signal and looks for the red target from a doorway before it enters.
+
+    With no red in view it backs out and looks in at the other doorway. After two empty looks it enters.
+    A task that needs the signal pays this agent no more than a random choice of side.
+    """
+
+    def initialize_carry(self, key, obs=None):
+        """Add the empty looks so far and the steps left of the move to the other doorway."""
+        zero = jnp.zeros((), jnp.int32)
+        return {**super().initialize_carry(key, obs), "looks": zero, "leaving": zero}
+
+    def apply(self, params, carry, obs):
+        """Act as the listener does without a signal, except while looking in or changing doorways."""
+        deaf = obs.replace(scalar=obs.scalar.at[16:].set(0.0))
+        solid = obs.spatial[:27, 3] <= 0.5
+        # Floor below, free cells ahead and ahead-below, and a door post on one side.
+        doorway = solid[10] & ~solid[22] & ~solid[19] & (solid[12] | solid[14])
+        red = _red_scores(obs.spatial[27:], _target_rgb(params)).max() > _SEEN
+        looking = doorway & (carry["leaving"] == 0)
+        leave = looking & ~red & (carry["looks"] < 2)
+        side = jnp.where(leave, -carry["side"], carry["side"])
+        action, moved = super().apply(params, {"key": carry["key"], "side": side}, deaf)
+
+        zero = jnp.float32(0.0)
+        back = _make_logits(zero, -_MOVE, zero, zero, zero, zero, zero, zero, _NONE)
+        strafe = _make_logits(zero, zero, moved["side"] * _MOVE, zero, zero, zero, zero, zero, _NONE)
+        # The strafe has to clear the doorway just left, which is two cells wide.
+        logits = jnp.where(leave, back, jnp.where(carry["leaving"] > 0, strafe, action.logits))
+        looks = jnp.where(leave, carry["looks"] + 1, jnp.where(looking, 0, carry["looks"]))
+        leaving = jnp.where(leave, 2, jnp.maximum(carry["leaving"] - 1, 0))
+        return BrainAction(logits=logits), {**moved, "looks": looks, "leaving": leaving}

@@ -1,7 +1,8 @@
 """Run the communication Gate-First check.
 
 The scripted scout/listener pair must beat its muted and deaf
-ablations on held-out rotated seeds (50000..50007) before any
+ablations, and a peeker that ignores the signal and looks into both
+doorways, on held-out rotated seeds (50000..50007) before any
 evolution starts. Prints the gate bar and writes JSON to
 `experiments/results/matter_comm_gate.json`. This script only
 reports PASS or FAIL.
@@ -72,7 +73,7 @@ def _run_arm(
         food_list.append(food_side)
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
     rng_keys = jax.random.split(jax.random.PRNGKey(777), seeds)
-    rollout = make_comm_rollout(chem_c, scout, listener, cfg, steps_per_trial=steps, trials=1, rng_keys=rng_keys)
+    rollout = make_comm_rollout(chem_c, scout, listener, cfg, steps_per_trial=steps, trials=1)
     out = rollout(
         states,
         tile_genome(scout.default_params(), seeds),
@@ -80,6 +81,7 @@ def _run_arm(
         jnp.asarray(np.stack(west_list)),
         jnp.asarray(np.stack(east_list)),
         jnp.asarray(food_list, dtype=jnp.int32),
+        rng_keys,
     )
     jax.block_until_ready(out[0])
     rows = [
@@ -90,7 +92,7 @@ def _run_arm(
             "food": float(np.asarray(out[0])[i]),
             "chose_correct": bool(np.asarray(out[3])[i]),
             "chose_any": bool(np.asarray(out[4])[i]),
-            "scout_sig_mean": np.asarray(out[2])[i].tolist(),
+            "scout_sig_mean": np.asarray(out[2])[i, 0].tolist(),
         }
         for i in range(seeds)
     ]
@@ -105,7 +107,11 @@ def _run_arm(
 def main(argv: list[str] | None = None) -> int:
     """Run every gate arm, print the bar, and write JSON."""
     args = parse_args(argv)
-    from evolutionary_neural_networks.matter.scripted.comm import ScriptedListener, ScriptedScout  # noqa: PLC0415
+    from evolutionary_neural_networks.matter.scripted.comm import (  # noqa: PLC0415
+        ScriptedListener,
+        ScriptedPeeker,
+        ScriptedScout,
+    )
 
     started = time.perf_counter()
     chem_c = comm_chem(compile_catalog())
@@ -115,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         "active": _run_arm(chem_c, grid, args.seeds, args.steps, scout, listener, True, True),
         "muted": _run_arm(chem_c, grid, args.seeds, args.steps, scout, listener, False, True),
         "deaf": _run_arm(chem_c, grid, args.seeds, args.steps, scout, listener, True, False),
+        "peeker": _run_arm(chem_c, grid, args.seeds, args.steps, scout, ScriptedPeeker(), True, True),
         "random": _run_arm(chem_c, grid, args.seeds, args.steps, scout, RandomAgent(), True, True),
     }
     for name, arm in arms.items():
@@ -127,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     bar = {
         "active_food_at_least_1.5x_muted": bool(active["food"] >= 1.5 * arms["muted"]["food"] and active["food"] > 0),
         "active_food_at_least_1.5x_deaf": bool(active["food"] >= 1.5 * arms["deaf"]["food"] and active["food"] > 0),
+        "active_food_at_least_1.5x_peeker": bool(active["food"] >= 1.5 * arms["peeker"]["food"] and active["food"] > 0),
         "choice_accuracy_at_least_0.85": bool(active["choice_accuracy"] >= 0.85),
         "signal_mi_bits_at_least_0.70": bool(active["signal_mi_bits"] >= 0.70),
     }
@@ -139,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         "scripted_active_food": active["food"],
         "scripted_muted_food": arms["muted"]["food"],
         "scripted_deaf_food": arms["deaf"]["food"],
+        "scripted_peeker_food": arms["peeker"]["food"],
         "random_food": arms["random"]["food"],
         "choice_accuracy_active": active["choice_accuracy"],
         "signal_mi_bits": active["signal_mi_bits"],

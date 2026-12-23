@@ -35,7 +35,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         smoke_help="tiny CPU check",
         before_pop=(lambda parser: parser.add_argument("--mode", choices=("listener", "coev"), default="listener"),),
         before_eval_seeds=(lambda parser: parser.add_argument("--val-seeds", type=int, default=8),),
-        after_steps=(lambda parser: parser.add_argument("--trials", type=int, default=6),),
+        after_steps=(
+            lambda parser: parser.add_argument("--trials", type=int, default=6),
+            lambda parser: parser.add_argument(
+                "--choice-weight",
+                type=float,
+                default=20.0,
+                help="fitness for each trial whose first chamber entry is correct; one fruit gives 60",
+            ),
+        ),
         after_physics=(lambda parser: parser.add_argument("--mix-fresh-frac", type=float, default=0.5),),
     )
     args = p.parse_args(argv)
