@@ -54,6 +54,7 @@ A plant that appears when the only loose seed goes is the sprout of that seed.
 - Start to follow a seed when a placement counts and no other loose seed exists.
 - Credit the sprout when the followed seed goes and the number of plants increases in the same step.
 - Forget the seed when it goes without a new plant. An agent can eat it or pick it up, or it can grow too old.
+- Forget the seed when the age of the only loose seed falls. A loose seed never gets younger, so a new seed took its place in the same step.
 - Forget the seed when a second loose seed exists, because the source of a new plant is then unknown.
 
 A placement still needs an earlier dig, a flooded terrace, and a target cell on the terrace.
@@ -73,6 +74,6 @@ A placement still needs an earlier dig, a flooded terrace, and a target cell on 
 
 ### Negative and risks
 
-- New `chain_verified` scores do not compare directly with earlier runs. Food and fitness do not change.
+- New `chain_verified` scores do not compare directly with earlier runs, and the pass result and the saved best checkpoint can change. Food and fitness do not change.
 - The rule depends on the catalog. Review it if a material other than a seed can become a plant.
-- The rule gives no credit when a second seed exists before the first sprout. The Stage 3 world starts with one seed.
+- The rule gives no credit when a second seed exists before the first sprout. The same-cell rule could give credit there. The Stage 3 world starts with one seed.

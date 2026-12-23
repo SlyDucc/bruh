@@ -91,16 +91,19 @@ def build_stage3_cells(
 def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress):
     """Credit a berm dig, new terrace water, a later seed placement and its subsequent sprout.
 
+    `before` and `after` are the `Cells` on both sides of one world step.
+
     Actions precede physics. Flooding can follow the dig in the same step, but
     placement needs water in the previous carry.
 
     Follow the placed seed when matter moves it, while it is the only loose seed in the world. Every new plant grows
     from a seed, so the plant that replaces it is its sprout. Forget a seed that goes without a new plant, or that
-    a second loose seed joins (ADR 0031).
+    a second loose seed joins. A loose seed never gets younger, so a lower age means that a new seed took its place in
+    the same step (ADR 0031).
     """
     dug, wet, placed, sprouted, pending = progress
     dig, place, x, y, z, original, deposited = events
-    prior, row = before[:, 3, :], after[:, 3, :]
+    prior, row = before.material[:, 3, :], after.material[:, 3, :]
     water = material_id(chem, "water")
     seed = material_id(chem, "seed")
     plant = material_id(chem, "plant")
@@ -108,10 +111,12 @@ def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress)
     dug = dug | jnp.any(dig & earth & (y == 3) & berm_mask[x, z])
     flooded = jnp.any(terrace_mask & (prior != water) & (row == water))
     qualified = wet & place & (deposited == seed) & (y == 3) & terrace_mask[x, z]
-    loose, left = jnp.sum(before == seed), jnp.sum(after == seed)
-    grew = jnp.sum(after == plant) > jnp.sum(before == plant)
+    was_seed, is_seed = before.material == seed, after.material == seed
+    loose, left = jnp.sum(was_seed), jnp.sum(is_seed)
+    grew = jnp.sum(after.material == plant) > jnp.sum(before.material == plant)
+    same = jnp.max(after.age * is_seed) >= jnp.max(before.age * was_seed)
     sprouted = sprouted | (pending & (loose == 1) & (left == 0) & grew)
-    pending = (pending | (jnp.any(qualified) & (loose == 0))) & (left == 1)
+    pending = (pending | (jnp.any(qualified) & (loose == 0))) & (left == 1) & same
     return dug, wet | (dug & flooded), placed | jnp.any(qualified), sprouted, pending
 
 
@@ -125,8 +130,8 @@ def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
                 cur, genomes, chem, brain, cfg, rate_tick=offset * cfg.physics_ticks, record_events=True
             )
             progress = stage3_flags(
-                cur.cells.material,
-                nxt.cells.material,
+                cur.cells,
+                nxt.cells,
                 chem,
                 berm_mask,
                 terrace_mask,
