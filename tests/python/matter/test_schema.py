@@ -11,7 +11,14 @@ from evolutionary_neural_networks.matter.chemistry import (
     rate_to_chance,
     speed_to_cells_per_tick,
 )
-from evolutionary_neural_networks.matter.schema.base import UNSUPPORTED_BREAK, UNSUPPORTED_FALL, CatalogError
+from evolutionary_neural_networks.matter.schema.base import (
+    E_MAX,
+    K_REACT,
+    UNSUPPORTED_BREAK,
+    UNSUPPORTED_FALL,
+    UP,
+    CatalogError,
+)
 
 
 def write_catalog(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -43,6 +50,15 @@ def test_unknown_into_field(tmp_path: Path) -> None:
     for field_name in ("break_into", "high_into", "low_into", "burn_into", "charged_into", "age_into"):
         files = {"a.toml": air() + material("water", f'{field_name} = "ghost"\n')}
         compile_error(tmp_path, files, "a.toml", "water", field_name, "ghost")
+
+
+def test_tick_counts_must_fit_the_cell_counters(tmp_path: Path) -> None:
+    for field_name in ("burn_ticks", "max_age"):
+        for value in (-1, 256):
+            files = {"a.toml": air() + material("wood", f"{field_name} = {value}\n")}
+            compile_error(tmp_path, files, "a.toml", "wood", field_name, "0 to 255")
+        chem = compile_catalog(write_catalog(tmp_path, {"a.toml": air() + material("wood", f"{field_name} = 255\n")}))
+        assert int(getattr(chem, field_name)[1]) == 255
 
 
 def test_unknown_emit_product_and_need(tmp_path: Path) -> None:
@@ -103,6 +119,52 @@ def test_too_many_reactions_per_pair(tmp_path: Path) -> None:
     reaction = '[[reaction]]\na = "air"\nb = "water"\nprod_a = "air"\nprod_b = "water"\nrate_per_s = 1.0\n'
     text = air() + material("water") + reaction * 3
     compile_error(tmp_path, {"a.toml": text}, "a.toml", "air", "reactions", "K_REACT")
+
+
+def test_records_at_every_limit_compile(tmp_path: Path) -> None:
+    emit = '[[material.emit]]\nproduct = "air"\ndirection = 0\nchance_per_s = 0\nmin_light = 1.0\n'
+    reaction = '[[reaction]]\na = "air"\nb = "wood"\nprod_a = "air"\nprod_b = "wood"\nrate_per_s = 0\n'
+    text = air() + material("wood", "dig_steps = 255\ndig_energy = 51\nspan = 2.0\n" + emit * E_MAX, density="0.0")
+    chem = compile_catalog(write_catalog(tmp_path, {"a.toml": text + reaction * K_REACT}))
+    assert int(chem.dig_steps[1]) == 255 and float(chem.dig_cost[1]) == pytest.approx(0.2)
+    assert int(chem.span[1]) == 2 and float(chem.diffusivity[1]) == 0.0
+    assert (chem.emit_product[1] == 0).all() and (chem.emit_dir[1] == UP).all() and (chem.emit_min_light[1] == 1).all()
+    assert (chem.prod_a[0, 1] == 0).all() and (chem.prod_b[0, 1] == 1).all()
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("mass", "true"),
+        ("mass", '"heavy"'),
+        ("span", "true"),
+        ("span", "1.5"),
+        ("span", "-1"),
+        ("conducts", "1"),
+        ("burn_into", '""'),
+        ("burn_into", "3"),
+        ("density", "-1.0"),
+        ("dig_steps", "0"),
+        ("dig_steps", "256"),
+        ("dig_energy", "0"),
+        ("dig_energy", "inf"),
+        ("water_capacity", "1.1"),
+        ("evap_rate", "-0.1"),
+    ],
+)
+def test_bad_material_values_name_the_field(tmp_path: Path, field_name: str, value: str) -> None:
+    text = "".join(line + "\n" for line in material("wood").splitlines() if not line.startswith(field_name))
+    compile_error(tmp_path, {"a.toml": air() + text + f"{field_name} = {value}\n"}, "a.toml", "wood", field_name)
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [("direction", "4"), ("direction", "true"), ("direction", '"left"'), ("rate_per_s", "-1"), ("min_light", "1.1")],
+)
+def test_bad_emit_values_name_the_field(tmp_path: Path, field_name: str, value: str) -> None:
+    rule = {"product": '"air"', "rate_per_s": "1.0", field_name: value}
+    emit = "[[material.emit]]\n" + "".join(f"{key} = {setting}\n" for key, setting in rule.items())
+    compile_error(tmp_path, {"a.toml": air(emit)}, "a.toml", "air", f"emit.{field_name}")
 
 
 def test_air_must_be_first(tmp_path: Path) -> None:
