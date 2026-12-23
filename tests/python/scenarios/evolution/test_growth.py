@@ -34,7 +34,7 @@ def _run(path, args):
     ctx = stage_context(args, GrowingBrain(config), config, initial)
     if args.resume_population is None:
         ctx.genomes["node_mask"] = ctx.genomes["node_mask"].at[:, :4].set(1)
-    writer = FileResultWriter(Namespace(**asdict(args), out_dir=path, no_write=False))
+    writer = FileResultWriter(Namespace(**asdict(args), out_dir=path, no_write=False), "stage1")
     changes = []
     capacity = Capacity(args, config, changes.append)
     run_stage_loop(

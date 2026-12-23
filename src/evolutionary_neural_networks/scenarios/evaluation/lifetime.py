@@ -126,7 +126,7 @@ def score_choices(choices, starts):
 
 def measure(ctx, genomes, seeds, keys):
     args = ctx.args
-    if getattr(args, "sparse_synapses", False):
+    if args.sparse_synapses:
         genomes = _pack(ctx.brain, genomes)
     choices, starts = paired_choices(ctx, genomes, seeds, keys)
     memory, coverage = score_choices(choices, starts)
@@ -162,7 +162,7 @@ def evaluate_best(ctx, gen, best_single, genomes):
     scores, row = measure(ctx, batch, seeds, eval_keys(args.seed, args.eval_seeds))
     metrics = {f"eval_{k}": v for k, v in row.items()}
     meta = dict(gen=gen, seed=args.seed, **metrics)
-    if getattr(args, "sparse_synapses", False):
+    if args.sparse_synapses:
         meta["float_slots"] = ctx.brain.slots
     return CheckpointOutcome(metrics, (float(scores.mean()),), metrics, meta)
 

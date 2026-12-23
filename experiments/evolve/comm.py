@@ -18,6 +18,9 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
 )
+from evolutionary_neural_networks.scenarios.stages import STAGES
+
+DEFINITION = STAGES["comm"]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -25,35 +28,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Stage C1 communication evolution.")
     add_common_stage_args(
         p,
-        agents_per_world=None,
-        steps=60,
+        DEFINITION.defaults,
         steps_help="steps per trial",
-        physics_ticks=1,
-        mut_std=0.06,
-        survival_weight=0.005,
         out_dir=None,
         smoke_help="tiny CPU check",
-        before_pop=(lambda parser: parser.add_argument("--mode", choices=("listener", "coev"), default="listener"),),
-        before_eval_seeds=(lambda parser: parser.add_argument("--val-seeds", type=int, default=8),),
+        before_pop=(lambda parser: parser.add_argument("--mode", choices=DEFINITION.modes),),
+        before_eval_seeds=(lambda parser: parser.add_argument("--val-seeds", type=int),),
         after_steps=(
-            lambda parser: parser.add_argument("--trials", type=int, default=6),
+            lambda parser: parser.add_argument("--trials", type=int),
             lambda parser: parser.add_argument(
                 "--choice-weight",
                 type=float,
-                default=20.0,
                 help="fitness for each trial whose first chamber entry is correct; one fruit gives 60",
             ),
         ),
-        after_physics=(lambda parser: parser.add_argument("--mix-fresh-frac", type=float, default=0.5),),
+        after_physics=(lambda parser: parser.add_argument("--mix-fresh-frac", type=float),),
     )
     args = p.parse_args(argv)
     if args.out_dir is None:
         name = "comm-c1a-listener" if args.mode == "listener" else "comm-c1b-coev"
         args.out_dir = Path("runs") / name
     if args.smoke:
-        args.pop, args.elites, args.seeds, args.val_seeds, args.eval_seeds, args.eval_every = 4, 2, 2, 2, 2, 1
-        args.steps, args.trials, args.gens, args.grid = 20, 2, 2, [14, 10, 14]
-        args.out_dir = args.out_dir.with_name(args.out_dir.name + "-smoke")
+        vars(args).update(DEFINITION.smoke)
+        args.out_dir = args.out_dir.with_name(args.out_dir.name + DEFINITION.smoke_suffix)
     counts_ok = min(args.seeds, args.val_seeds, args.eval_seeds, args.eval_every, args.gens, args.steps, args.trials)
     if args.pop < 1 or not 1 <= args.elites <= args.pop or counts_ok < 1 or not 0.0 <= args.mix_fresh_frac <= 1.0:
         p.error("--pop/--elites/counts/--mix-fresh-frac out of range")
@@ -75,6 +72,7 @@ def _format_row(row: dict) -> str:
 
 
 STAGE = StageSpec(
+    name=DEFINITION.id,
     setup=_setup,
     train_step=_train_step,
     evaluate_best=_evaluate_best,

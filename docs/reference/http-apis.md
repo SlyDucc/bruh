@@ -112,6 +112,7 @@ The plain matter mode has no cell or scene routes.
 It returns top layout, cell size, tick length, physics ticks, agent count, and seed.
 It returns max steps per tick and max tps.
 It returns overlays, state names, and the material palette.
+In training mode it also returns `stages`, with the name and the choices of each stage for a new run.
 Matter overlays are `temp`, `light`, `odor`, and `sound`.
 Matter state names are `solid`, `powder`, `liquid`, and `gas`.
 

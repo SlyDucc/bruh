@@ -24,6 +24,9 @@ from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     RunOptions,
     StageSpec,
 )
+from evolutionary_neural_networks.scenarios.stages import CLASSIC_STEPS, STAGES
+
+DEFINITION = STAGES["stage2"]
 
 
 def _check_growth(p, args):
@@ -38,21 +41,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     add_common_stage_args(
         p,
-        pop=64,
-        agents_per_world=4,
-        eval_seeds=8,
-        steps=None,
-        physics_ticks=4,
-        survival_weight=0.005,
-        grid=[20, 10, 20],
-        gens=150,
+        DEFINITION.defaults,
         out_dir=Path("runs/stage2"),
         after_steps=(lambda parser: parser.add_argument("--pre-weight", type=float, default=0.25),),
     )
     p.add_argument(
         "--curriculum",
         choices=("lifetime", "classic"),
-        default="lifetime",
         help="classic runs the original single shift and learning-off comparison",
     )
     p.add_argument(
@@ -63,27 +58,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--scale-connections", action="store_true", help="scale connection edits above 64 active hidden neurons"
     )
     p.add_argument("--sparse-synapses", action="store_true", help="pack floating-point synapses for lifetime rollouts")
-    p.add_argument("--color-periods", type=int, default=8)
+    p.add_argument("--color-periods", type=int)
     p.add_argument("--forage-steps", type=int, default=1200)
     p.add_argument("--forage-weight", type=float, default=0.25)
     p.add_argument("--vision-rays", action="store_true")
     p.add_argument("--vision-range", type=int, default=24)
     p.add_argument("--eat-cost", type=float)
     add_brain_option_args(p)
+    p.set_defaults(steps=None)  # The curriculum decides.
     args = p.parse_args(argv)
     _check_growth(p, args)
     check_brain_options(p, args)
     if args.steps is None:
-        args.steps = 4000 if args.curriculum == "lifetime" else 400
+        args.steps = DEFINITION.defaults["steps"] if args.curriculum == "lifetime" else CLASSIC_STEPS
     if args.vision_range < 1 or (args.eat_cost is not None and (not math.isfinite(args.eat_cost) or args.eat_cost < 0)):
         p.error("use a positive vision range and a finite nonnegative eating cost")
     if args.smoke:
-        args.pop, args.agents_per_world, args.elites = 8, 4, 2
-        args.seeds, args.eval_seeds, args.eval_every = 2, 2, 1
-        args.steps, args.gens, args.grid = 20, 2, [8, 8, 8]
+        vars(args).update(DEFINITION.smoke)
         if args.curriculum == "lifetime":
             args.color_periods, args.forage_steps, args.steps = 4, 20, 160
-        args.physics_ticks = 1
     check_stage_args(p, args)
     if args.curriculum == "lifetime":
         if not 2 <= args.color_periods <= args.steps // 2 or args.forage_steps < 1:
@@ -112,6 +105,7 @@ def _classic_format_row(row: dict) -> str:
 
 
 STAGE = StageSpec(
+    name=DEFINITION.id,
     setup=_setup,
     train_step=_train_step,
     evaluate_best=_evaluate_best,
@@ -126,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.curriculum == "lifetime":
         return run_cli(STAGE, args, argv)
     classic = StageSpec(
+        name=DEFINITION.id,
         setup=_classic_setup,
         train_step=stage2_eval.train_step,
         evaluate_best=stage2_eval.evaluate_best,

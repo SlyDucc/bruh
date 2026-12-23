@@ -14,6 +14,9 @@ from evolutionary_neural_networks.scenarios.runner.stage_cli import add_common_s
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     StageSpec,
 )
+from evolutionary_neural_networks.scenarios.stages import STAGES
+
+DEFINITION = STAGES["stage4_stepup"]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -21,24 +24,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     add_common_stage_args(
         p,
-        mut_std=0.06,
-        steps=300,
-        grid=[14, 10, 14],
+        DEFINITION.defaults,
         out_dir=Path("runs/stage4-stepup-h2"),
         after_physics=(
-            lambda parser: parser.add_argument("--inventory-size", type=int, default=4),
-            lambda parser: parser.add_argument("--ledge-height", type=int, choices=(2, 3), default=2),
-            lambda parser: parser.add_argument("--bricks", type=int, default=14),
-            lambda parser: parser.add_argument("--mix-fresh-frac", type=float, default=0.5),
+            lambda parser: parser.add_argument("--inventory-size", type=int),
+            lambda parser: parser.add_argument("--ledge-height", type=int, choices=(2, 3)),
+            lambda parser: parser.add_argument("--bricks", type=int),
+            lambda parser: parser.add_argument("--mix-fresh-frac", type=float),
         ),
     )
     args = p.parse_args(argv)
     if args.smoke:
-        args.pop, args.agents_per_world, args.elites = 4, 1, 2
-        args.seeds, args.eval_seeds, args.eval_every = 2, 2, 1
-        args.steps, args.gens, args.grid = 20, 2, [12, 10, 12]
-        args.physics_ticks = 1
-        args.out_dir = args.out_dir.with_name(args.out_dir.name + "-smoke")
+        vars(args).update(DEFINITION.smoke)
+        args.out_dir = args.out_dir.with_name(args.out_dir.name + DEFINITION.smoke_suffix)
     check_stage_args(p, args, solo_stage="Stage 4")
     if args.bricks < 1 or not 0.0 <= args.mix_fresh_frac <= 1.0:
         p.error("--bricks must be 1 or more and --mix-fresh-frac must lie in [0, 1]")
@@ -67,6 +65,7 @@ def _format_row(row: dict) -> str:
 
 
 STAGE = StageSpec(
+    name=DEFINITION.id,
     setup=_setup,
     train_step=_train_step,
     evaluate_best=_evaluate_best,

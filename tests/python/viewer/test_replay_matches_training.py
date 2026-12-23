@@ -15,6 +15,7 @@ from evolutionary_neural_networks.scenarios import stage_common
 from evolutionary_neural_networks.scenarios.evaluation import building
 from evolutionary_neural_networks.scenarios.evaluation.comm import CommEvaluator
 from evolutionary_neural_networks.scenarios.evaluation.stage2 import Stage2Evaluator
+from evolutionary_neural_networks.scenarios.stages import STAGES
 from evolutionary_neural_networks.scenarios.tasks import comm, stage2
 from evolutionary_neural_networks.viewer import replay, runs
 
@@ -74,7 +75,7 @@ def test_stage2_replay_starts_and_shifts_like_training(monkeypatch, chem):
 def test_building_replay_starts_like_training(chem, stage, task):
     options = OPTIONS[stage]
     sim = _replay(stage, options)
-    grid = replay.GRIDS.get(stage, (16, 10, 16))
+    grid = STAGES[stage].defaults["grid"]
     args = Namespace(**options, grid=grid, steps=sim.limit, inventory_size=4, physics_ticks=4, fluid_flow=True)
     evaluator = building.BuildingEvaluator(task, chem, args)
     assert sim._world_cfg == evaluator._configs[True]

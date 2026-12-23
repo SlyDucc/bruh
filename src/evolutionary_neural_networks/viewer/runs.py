@@ -13,8 +13,8 @@ from zipfile import BadZipFile
 import numpy as np
 
 from evolutionary_neural_networks.scenarios.runner import run_record
+from evolutionary_neural_networks.scenarios.stages import STAGES, stage_from_summary
 
-STAGES = ("stage1", "stage2", "stage3", "stage4", "stage4_stepup", "comm")
 SCRIPTS = Path(__file__).resolve().parents[3] / "experiments/evolve"
 
 
@@ -24,12 +24,19 @@ def integer(value, name, low, high):
     return value
 
 
-def _stage(summary, metadata):
-    if "mode" in summary:
-        return "comm"
-    if "ledge_height" in summary:
-        return "stage4_stepup"
-    return next((s for s in STAGES if f"{s}_pass" in summary), metadata.get("stage"))
+def choices():
+    """Return what the page needs to offer each stage as a new run."""
+    return [
+        {
+            "id": stage.id,
+            "title": stage.title,
+            "gens": stage.defaults["gens"],
+            "smoke_gens": stage.smoke["gens"],
+            "warm_start": stage.warm_start,
+            "coev": "coev" in stage.modes,
+        }
+        for stage in STAGES.values()
+    ]
 
 
 def _latest(history):
@@ -64,8 +71,8 @@ def _describe(directory):
         with np.load(checkpoint, allow_pickle=False) as saved:
             meta = json.loads(str(saved["meta_json"]))["metadata"]
     stage = record.get("stage")
-    if stage not in STAGES:  # A wrapper script announces its own name.
-        stage = _stage(data, meta)
+    if stage not in STAGES:  # An old record can hold the name of a wrapper script.
+        stage = stage_from_summary(data) or meta.get("stage")
     if stage not in STAGES:
         return None
     args = (
@@ -84,9 +91,9 @@ def _describe(directory):
         "options": options,
         "generation": row.get("gen"),
         "gens": options.get("gens"),
-        "seeds": options.get("seeds", 4),
+        "seeds": options.get("seeds", STAGES[stage].defaults["seeds"]),
         "fitness": fitness if fitness is not None and math.isfinite(fitness) else None,
-        "seed": options.get("seed", 0),
+        "seed": options.get("seed", STAGES[stage].defaults["seed"]),
         "fluid": options.get("fluid_flow", False),
     }
 
@@ -119,21 +126,21 @@ def discover(roots):
 
 
 def _command(cmd):
-    stage = cmd.get("stage")
-    if stage not in STAGES:
+    stage = STAGES.get(cmd.get("stage"))
+    if stage is None:
         raise ValueError("Choose an evolution stage")
     device = cmd.get("device", "cpu")
     if device not in ("cpu", "cuda"):
         raise ValueError("Choose CPU or CUDA")
     seed = integer(cmd.get("seed"), "seed", 0, 2**32 - 1)
     gens = integer(cmd.get("gens"), "generations", 1, 2**31 - 1)
-    script = SCRIPTS / f"{stage}.py"
+    script = SCRIPTS / f"{stage.id}.py"
     if not script.is_file():
         raise ValueError("Training requires a source checkout with experiments/evolve")
     argv = [sys.executable, "-u", str(script), "--seed", str(seed), "--gens", str(gens)]
     if cmd.get("fluid") is True:
         argv.append("--fluid-flow")
-    if stage == "comm" and cmd.get("coev") is True:
+    if "coev" in stage.modes and cmd.get("coev") is True:
         argv.extend(["--mode", "coev"])
     if cmd.get("smoke") is True:
         argv.append("--smoke")
@@ -180,29 +187,30 @@ class Runs:
         source = cmd.get("from_run")
         if source is not None:
             item = self.catalog().get(source) if isinstance(source, str) else None
-            if not item or item.get("checkpoint") is None or cmd["stage"] == "stage1":
+            if not item or item.get("checkpoint") is None or not STAGES[cmd["stage"]].warm_start:
                 raise ValueError("Choose a saved checkpoint and a task that accepts an initial genome")
             argv.extend(["--init-genome", str(Path(source) / "best_genome.npz")])
         with self.lock:
             self._poll()
             if any(proc.returncode is None for proc, _ in self.jobs.values()):
                 raise ValueError("A viewer training run is already active")
-            stage = cmd["stage"]
+            stage = STAGES[cmd["stage"]]
             root = self.roots[0]
             if root.is_symlink():
                 raise ValueError("Choose a local runs directory")
             root.mkdir(exist_ok=True, parents=True)
-            folder = Path(tempfile.mkdtemp(prefix=f"{stage}-s{cmd['seed']}-", dir=root))
+            folder = Path(tempfile.mkdtemp(prefix=f"{stage.id}-s{cmd['seed']}-", dir=root))
             output = folder / "train"
             smoke = "--smoke" in argv
             # Placeholder name until the first checkpoint; `catalog` then uses the folder that `discover` finds.
-            name = str(folder / "train-smoke" if smoke and stage in ("comm", "stage4_stepup") else output)
+            name = str(output) + (stage.smoke_suffix if smoke else "")
             env = dict(os.environ, JAX_PLATFORMS=device, XLA_PYTHON_CLIENT_PREALLOCATE="false")
             with (folder / "train.log").open("xb") as log:
                 proc = subprocess.Popen(
                     argv + ["--out-dir", str(output)], stdout=log, stderr=subprocess.STDOUT, env=env
                 )
-            item = dict(id=name, stage=stage, state="running", seed=cmd["seed"], gens=2 if smoke else cmd["gens"])
+            gens = stage.smoke["gens"] if smoke else cmd["gens"]
+            item = dict(id=name, stage=stage.id, state="running", seed=cmd["seed"], gens=gens)
             self.jobs[name] = proc, item
             return item.copy()
 

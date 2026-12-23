@@ -23,7 +23,6 @@ from evolutionary_neural_networks.scenarios.environments import (
     spread_spawns,
 )
 from evolutionary_neural_networks.scenarios.evaluation.competitive import (
-    DEFAULT_EVAL_MODE,
     evaluate_shared_population,
     find_candidate_index,
     shared_world_config,
@@ -252,13 +251,13 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
 def setup(args: RunOptions, chem):
     """Build the Stage 1 brain, evaluator, baselines, and starting population."""
     default_brain_cfg = matter_brain_config(
-        retina_out_channels=int(getattr(args, "retina_channels", 2)),
-        retina_evolve=bool(getattr(args, "evolve_retina", False)),
-        retina_init_channels=int(getattr(args, "retina_init_channels", 2)),
-        salience_far_heads=int(getattr(args, "salience_far_heads", 0)),
-        salience_near_heads=int(getattr(args, "salience_near_heads", 0)),
-        salience_far_rays=bool(getattr(args, "salience_far_rays", True)),
-        init_conns=int(getattr(args, "init_conns", 16)),
+        retina_out_channels=args.retina_channels,
+        retina_evolve=args.evolve_retina,
+        retina_init_channels=args.retina_init_channels,
+        salience_far_heads=args.salience_far_heads,
+        salience_near_heads=args.salience_near_heads,
+        salience_far_rays=args.salience_far_rays,
+        init_conns=args.init_conns,
     )
     init_genome, brain_cfg = stage_start(args, default_brain_cfg)
     brain = GrowingBrain(brain_cfg)
@@ -361,8 +360,8 @@ def train_step(ctx, gen: int, genomes):
 def _score_worlds(ctx, gen: int, best_single, genomes, pairs, *, phase: str, prefix: str, candidate_idx=None):
     """Score a candidate (or full population in shared mode) on `pairs`, returning `(metrics, timings)`."""
     args = ctx.args
-    run_knockout = bool(getattr(args, "run_knockout", False))
-    if getattr(args, "eval_mode", DEFAULT_EVAL_MODE) == "shared":
+    run_knockout = args.run_knockout
+    if args.eval_mode == "shared":
         idx = find_candidate_index(genomes, best_single) if candidate_idx is None else candidate_idx
         runner = ctx.shared_evaluator
         return _timed(
@@ -375,8 +374,8 @@ def _score_worlds(ctx, gen: int, best_single, genomes, pairs, *, phase: str, pre
                 pairs,
                 run_seed=args.seed,
                 gen=gen,
-                survival_weight=getattr(args, "survival_weight", 0.0),
-                steps=getattr(args, "steps", 1),
+                survival_weight=args.survival_weight,
+                steps=args.steps,
                 candidate_idx=idx,
                 run_knockout=run_knockout,
                 prefix=prefix,
@@ -404,7 +403,7 @@ def evaluate_best(ctx, gen: int, best_single, genomes):
     eval_plastic = foods["eval_food_plastic"]
     eval_knockout = foods.get("eval_food_knockout")
     payload: tuple = (eval_plastic, eval_knockout)
-    if ctx.holdout_pairs and getattr(args, "holdout_every_eval", False):
+    if ctx.holdout_pairs and args.holdout_every_eval:
         holdout, holdout_timings = _score_worlds(
             ctx, gen, best_single, genomes, ctx.holdout_pairs, phase="holdout", prefix="holdout"
         )
@@ -412,7 +411,7 @@ def evaluate_best(ctx, gen: int, best_single, genomes):
         timings.update(holdout_timings)
         payload = (eval_plastic, eval_knockout, holdout["holdout_food_plastic"], holdout.get("holdout_food_knockout"))
     controls = ["plastic", "learning_off"] if eval_knockout is not None else ["plastic"]
-    eval_mode = getattr(args, "eval_mode", DEFAULT_EVAL_MODE)
+    eval_mode = args.eval_mode
     meta = {
         "gen": gen,
         **foods,

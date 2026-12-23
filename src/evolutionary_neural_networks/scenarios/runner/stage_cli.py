@@ -2,7 +2,7 @@
 
 import argparse
 import math
-import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
@@ -22,9 +22,9 @@ def run_cli(spec: StageSpec, args: argparse.Namespace, argv: list[str] | None) -
     if saved is not None:
         if saved.config.n_outputs != spec.n_out:
             raise ValueError("Population output count does not match this stage")
-        if options.resume_population and saved.state.get("stage") != Path(sys.argv[0]).stem:
+        if options.resume_population and saved.state.get("stage") != spec.name:
             raise ValueError("Resume a population in its original stage")
-    return run_stage(spec, options, FileResultWriter(_record_brain_options(options, args), argv))
+    return run_stage(spec, options, FileResultWriter(_record_brain_options(options, args), spec.name, argv))
 
 
 def _record_brain_options(options: RunOptions, args: argparse.Namespace) -> argparse.Namespace:
@@ -38,24 +38,11 @@ def _record_brain_options(options: RunOptions, args: argparse.Namespace) -> argp
 
 def add_common_stage_args(
     parser: argparse.ArgumentParser,
+    defaults: Mapping,
     *,
-    pop: int = 64,
-    agents_per_world: int | None = 1,
-    elites: int = 8,
-    mut_std: float = 0.05,
-    seeds: int = 4,
-    eval_seeds: int = 8,
-    eval_every: int = 10,
-    steps: int = 400,
+    out_dir: Path | None,
     steps_help: str | None = None,
-    physics_ticks: int = 4,
-    survival_weight: float | None = 0.005,
     survival_position: str = "pre_physics",
-    grid: list[int] | None = None,
-    gens: int = 200,
-    seed: int = 0,
-    init_genome: bool = True,
-    out_dir: Path | None = Path("runs/stage"),
     smoke_help: str = "tiny CPU check in under 60 seconds",
     before_pop: tuple = (),
     before_eval_seeds: tuple = (),
@@ -64,54 +51,46 @@ def add_common_stage_args(
 ) -> argparse.ArgumentParser:
     """Add the stage scripts' shared flags to `parser` in help order.
 
-    Each script passes its differing defaults explicitly and shares the
-    rest, so every CLI default stays byte-identical. The `before_*`/`after_*` hooks add a script's
-    own flags (for example `--mode` or `--inventory-size`) at the exact
-    position that script has always shown them in `--help`.
+    `defaults` are the option defaults of the stage (`scenarios.stages`). They also apply to each flag that a script
+    adds without its own default. The `before_*`/`after_*` hooks add a script's own flags (for example `--mode` or
+    `--inventory-size`) at the exact position that script has always shown them in `--help`.
     """
-    grid_default = [16, 10, 16] if grid is None else grid
+    parser.set_defaults(**defaults)
     for add in before_pop:
         add(parser)
-    parser.add_argument("--pop", type=int, default=pop)
-    if agents_per_world is not None:
-        parser.add_argument("--agents-per-world", type=int, default=agents_per_world)
-    parser.add_argument("--elites", type=int, default=elites)
-    parser.add_argument("--mut-std", type=float, default=mut_std)
-    parser.add_argument("--seeds", type=int, default=seeds)
+    parser.add_argument("--pop", type=int)
+    if "agents_per_world" in defaults:
+        parser.add_argument("--agents-per-world", type=int)
+    parser.add_argument("--elites", type=int)
+    parser.add_argument("--mut-std", type=float)
+    parser.add_argument("--seeds", type=int)
     for add in before_eval_seeds:
         add(parser)
-    parser.add_argument("--eval-seeds", type=int, default=eval_seeds)
-    parser.add_argument("--eval-every", type=int, default=eval_every)
-    parser.add_argument("--steps", type=int, default=steps, help=steps_help)
+    parser.add_argument("--eval-seeds", type=int)
+    parser.add_argument("--eval-every", type=int)
+    parser.add_argument("--steps", type=int, help=steps_help)
     for add in after_steps:
         add(parser)
-    if survival_weight is not None and survival_position == "pre_physics":
-        parser.add_argument("--survival-weight", type=float, default=survival_weight)
-    parser.add_argument("--physics-ticks", type=int, default=physics_ticks)
+    if survival_position == "pre_physics":
+        parser.add_argument("--survival-weight", type=float)
+    parser.add_argument("--physics-ticks", type=int)
     parser.add_argument("--fluid-flow", action="store_true", help="use the ADR 0020 face solver")
     for add in after_physics:
         add(parser)
-    _add_tail_args(
-        parser, grid_default, gens, seed, survival_weight, survival_position, init_genome, out_dir, smoke_help
-    )
+    _add_tail_args(parser, survival_position, out_dir, smoke_help)
     return parser
 
 
-def _add_tail_args(
-    parser, grid_default, gens, seed, survival_weight, survival_position, init_genome, out_dir, smoke_help
-):
-    parser.add_argument("--grid", nargs=3, type=int, default=grid_default, metavar=("X", "Y", "Z"))
-    parser.add_argument("--gens", type=int, default=gens)
-    parser.add_argument("--seed", type=int, default=seed)
-    if survival_weight is not None and survival_position == "after_seed":
-        parser.add_argument("--survival-weight", type=float, default=survival_weight)
-    if init_genome:
-        start = parser.add_mutually_exclusive_group()
-        start.add_argument("--init-genome", type=Path, default=None)
-        start.add_argument("--init-population", type=Path, help="start generation zero from all saved genomes")
-        start.add_argument(
-            "--resume-population", type=Path, help="continue a population up to --gens total generations"
-        )
+def _add_tail_args(parser, survival_position, out_dir, smoke_help):
+    parser.add_argument("--grid", nargs=3, type=int, metavar=("X", "Y", "Z"))
+    parser.add_argument("--gens", type=int)
+    parser.add_argument("--seed", type=int)
+    if survival_position == "after_seed":
+        parser.add_argument("--survival-weight", type=float)
+    start = parser.add_mutually_exclusive_group()
+    start.add_argument("--init-genome", type=Path, default=None)
+    start.add_argument("--init-population", type=Path, help="start generation zero from all saved genomes")
+    start.add_argument("--resume-population", type=Path, help="continue a population up to --gens total generations")
     parser.add_argument("--out-dir", type=Path, default=out_dir)
     parser.add_argument("--no-write", action="store_true")
     parser.add_argument("--smoke", action="store_true", help=smoke_help)

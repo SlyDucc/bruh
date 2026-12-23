@@ -52,7 +52,13 @@ def test_forage_survival_affects_fitness_and_checkpoint(monkeypatch):
     alive = np.array([[[0, 100]]])
     ctx = SimpleNamespace(
         args=SimpleNamespace(
-            color_periods=1, forage_steps=100, forage_weight=0.25, agents_per_world=2, eval_seeds=1, seed=7
+            color_periods=1,
+            forage_steps=100,
+            forage_weight=0.25,
+            agents_per_world=2,
+            eval_seeds=1,
+            seed=7,
+            sparse_synapses=False,
         ),
         brain=None,
         forage=SimpleNamespace(episode=lambda *args: (alive, alive)),
