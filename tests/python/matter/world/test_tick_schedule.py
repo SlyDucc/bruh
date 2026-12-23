@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
+from evolutionary_neural_networks.matter.signals.fields import fields_pass
 from evolutionary_neural_networks.matter.step import (
     DEFAULT_PASS_RATES,
     movement_passes,
@@ -89,6 +90,25 @@ def test_every_path_follows_the_written_schedule(chem, start, ticks, rate_tick) 
 def test_every_pass_runs_on_every_tick_without_rates(chem) -> None:
     out = run_ticks(initial_cells(Config(8, 8, 8), chem), chem, KEY, 6, 4, PROBES)
     assert _log(out) == _expected_log(6, 4, None, rates=(1,) * len(PROBES))
+
+
+def test_slow_passes_do_not_scale_their_rates(chem) -> None:
+    """A pass at rate 2 makes the same change in 8 ticks as 4 runs at rate 1 (ADR 0032)."""
+    cells = initial_cells(Config(8, 8, 8), chem)
+    cells = cells.replace(odor=jnp.ones_like(cells.odor))
+    slow = run_ticks(cells, chem, KEY, 0, 8, passes=(fields_pass,), rates=(2,))
+    fast = run_ticks(cells, chem, KEY, 0, 4, passes=(fields_pass,), rates=(1,))
+    np.testing.assert_array_equal(np.asarray(slow.odor, np.float32), np.asarray(fast.odor, np.float32))
+
+    seen = []
+
+    def log_chemistry(state, chemistry, key, phase):
+        seen.append(chemistry)
+        return state
+
+    run_ticks(cells, chem, KEY, 0, 16, passes=(log_chemistry,) * 2, rates=(1, 8))
+    assert seen
+    assert all(tables is chem for tables in seen)
 
 
 def test_a_changed_site_loses_its_dig_progress(chem) -> None:
