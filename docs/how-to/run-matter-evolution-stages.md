@@ -210,6 +210,8 @@ One lifetime lasts 4,000 steps by default.
 The agent stays alive even after repeated toxic meals or starvation.
 Empty food sites refill over time.
 The agent receives positive feedback for food and negative feedback for poison.
+Its health and energy stay constant, so only the feedback tells the agent which color was food.
+A good score does not prove that the brain stores the color. An agent can also keep it in the way it faces or in a carried cue.
 
 The default `--color-periods 8` gives eight color pairs in one life.
 The colors change at random intervals.
@@ -251,6 +253,8 @@ Stage 4 adds `--inventory-size` with default `4`.
 Stage 4 adds `--breach-width` with choices `1` and `2` and default `2`.
 Stage 4 adds `--bricks` with default `4`.
 Step-Up adds `--ledge-height` with choices `2` and `3` and default `2`.
+In Step-Up, the fruit drops no seeds, and the agent cannot dig or push the floor soil or the bricks.
+Thus the agent gets no food without a placed brick.
 
 Every `--grid` size must stay even and at least 4.
 
