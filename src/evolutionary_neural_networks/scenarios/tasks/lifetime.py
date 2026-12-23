@@ -69,7 +69,10 @@ def food_sites(cells, chem):
 
 
 def transition(sites, state, genomes, brain, cfg, pair, plan, rate_tick=None, static_rate_mod=None):
-    """Protect the agent from death while preserving a distinct signal for every meal.
+    """Give a distinct reward for every meal, and leave no other trace of it in the body.
+
+    Health and energy stay constant. The agent senses both, so they would show for many steps whether the last
+    meals were poison, and a fixed reflex could pick the safe color without any memory. This also prevents death.
 
     A batched rollout must pass a `rate_tick` that all worlds share. The default is the tick of the world,
     and `vmap` over it makes every pass run on every tick.
@@ -82,8 +85,8 @@ def transition(sites, state, genomes, brain, cfg, pair, plan, rate_tick=None, st
     poisoned = resolved[1].health < state.bodies.health
     # Movement cost cancellation leaves small rounding errors even with no meal.
     choice = jnp.where(poisoned, -1, jnp.where(food > 0.01, 1, 0))
-    bodies = nxt.bodies.replace(health=jnp.maximum(nxt.bodies.health, 1.0), alive=state.bodies.alive)
-    # At the health floor and energy ceiling net body changes can hide the outcome.
+    held = state.bodies
+    bodies = nxt.bodies.replace(health=held.health, energy=held.energy, alive=held.alive)
     reward = jnp.where(poisoned, resolved[1].health - state.bodies.health, jnp.where(choice > 0, food, 0.0))
     nxt = nxt.replace(bodies=bodies, last_reward_delta=reward, cells=replenish(sites, nxt, chem))
     return nxt, choice
