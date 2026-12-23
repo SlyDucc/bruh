@@ -257,6 +257,45 @@ def test_inspect_cell_neighbor_reactions_and_bounds(chem: Chemistry) -> None:
             inspect_cell(cells, chem, *coord)
 
 
+@pytest.mark.parametrize("wrong", ["temp", "charge", "burn"])
+@pytest.mark.parametrize("cell", [(3, 3, 3), (4, 3, 3)])
+def test_a_reaction_needs_heat_charge_and_burning_in_both_cells(chem: Chemistry, wrong: str, cell: tuple) -> None:
+    pair = (_id(chem, "clay"), _id(chem, "fire"))
+    # The catalog has no reaction that needs all three.
+    chem = chem.replace(charged_req=chem.charged_req.at[pair].set(1), burning_req=chem.burning_req.at[pair].set(1))
+    both = ((3, 3, 3), (4, 3, 3))
+    fields = {name: dict.fromkeys(both, value) for name, value in (("temp", 800.0), ("charge", 1), ("burn", 1))}
+
+    def eligible():
+        cells = _modified(
+            chem,
+            materials=dict(zip(both, ("clay", "fire"), strict=True)),
+            temps=fields["temp"],
+            charges=fields["charge"],
+            burns=fields["burn"],
+        )
+        (reaction,) = [r for r in inspect_cell(cells, chem, 3, 3, 3)["reactions"] if r["dir"] == (1, 0, 0)]
+        return reaction["eligible_now"]
+
+    assert eligible()
+    fields[wrong][cell] = 0
+    assert not eligible()
+
+
+@pytest.mark.parametrize("facing, wall", [(1, (4, 4, 6)), (2, (2, 4, 4)), (3, (4, 4, 2))])
+def test_agent_vision_mask_turns_with_the_body(chem: Chemistry, facing: int, wall: tuple) -> None:
+    """A block two cells ahead hides the cell behind it, in the frame of the body."""
+    cfg = BodyConfig()
+    bodies = empty_bodies(1, cfg)
+    bodies = bodies.replace(pos=bodies.pos.at[0].set(4), facing=bodies.facing.at[0].set(facing))
+    seen = [
+        agent_vision_mask(_modified(chem, size=10, materials=blocks), bodies, chem, cfg, 0)["visible_cells"]
+        for blocks in ({}, {wall: "rock"})
+    ]
+    assert seen[0][5, 4, 4] and not seen[1][5, 4, 4]
+    assert seen[1][3, 4, 4] and seen[1][4, 4, 4]
+
+
 def test_agent_vision_mask_occlusion_and_scalar(chem: Chemistry) -> None:
     """Vision mask shape, occlusion by a rock wall, and the 16-value scalar matching senses."""
     size = 10  # fewer cells; every asserted coordinate below is unchanged

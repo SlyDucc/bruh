@@ -145,7 +145,7 @@ def test_build_summary_handles_zero_random_and_best_checkpoint():
     assert summary["stage1_pass"] is True
     assert summary["best_gen"] == 0
     assert summary["eval_food_plastic"] == 4.0
-    assert summary["final_eval_food_plastic"] == 2.0
+    assert (summary["best_eval_food_plastic"], summary["final_eval_food_plastic"]) == (4.0, 2.0)
     assert summary["ratio_vs_random"] == "inf"
     assert summary["knockout_ratio"] == pytest.approx(0.25)
     assert summary["baseline_s"] == 2.0

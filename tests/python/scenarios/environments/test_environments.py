@@ -82,6 +82,7 @@ def test_patchwork_plan_is_seeded_and_checks_biomes() -> None:
     assert len(plan) == 16
     assert plan == patchwork_plan(grid, 3)
     assert len({region.biome for region in plan}) > 1
+    assert len({region.seed for region in plan}) == 16
     assert {region.biome for region in patchwork_plan(grid, 3, ("arid",))} == {"arid"}
     with pytest.raises(ValueError, match="unknown"):
         patchwork_plan(grid, 3, ("swamp",))

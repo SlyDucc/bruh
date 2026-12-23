@@ -138,13 +138,17 @@ def test_survival_fields_round_trip_and_legacy_defaults(chem):
     scene = _mixed_scene(chem)
     scene = dataclasses.replace(
         scene,
-        cells=scene.cells.replace(dig_progress=scene.cells.dig_progress.at[5, 5, 5].set(2)),
+        cells=scene.cells.replace(
+            dig_progress=scene.cells.dig_progress.at[5, 5, 5].set(2),
+            moisture=scene.cells.moisture.at[2, 2, 2].set(9),
+        ),
         bodies=scene.bodies.replace(oxygen=scene.bodies.oxygen.at[0].set(0.25)),
     )
     output = io.BytesIO()
     save_scene(output, scene, chem)
     restored = load_scene(io.BytesIO(output.getvalue()), chem)
     np.testing.assert_array_equal(restored.cells.dig_progress, scene.cells.dig_progress)
+    np.testing.assert_array_equal(restored.cells.moisture, scene.cells.moisture)
     np.testing.assert_array_equal(restored.bodies.oxygen, scene.bodies.oxygen)
     old = _npz_dict(output.getvalue())
     del old["oxygen"], old["dig_progress"], old["inv_moisture"]

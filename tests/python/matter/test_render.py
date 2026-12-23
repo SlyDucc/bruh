@@ -226,6 +226,25 @@ def test_encode_agents_empty_inventory() -> None:
     assert agents["alive"] == [True, False, True]
 
 
+def test_encode_agents_shows_the_top_item_the_count_and_the_oxygen() -> None:
+    bodies = _bodies(rock_id=1, inventory_size=3)
+    bodies = bodies.replace(
+        inv_has=jnp.asarray([[True, True, False], [False] * 3, [True] * 3]),
+        inv_mat=jnp.asarray([[1, 2, 9], [9, 9, 9], [3, 4, 5]], dtype=jnp.uint8),
+        oxygen=jnp.asarray([0.25, 0.0, 1.0], dtype=jnp.float32),
+    )
+    agents = encode_agents(bodies)
+    assert (agents["inv_count"], agents["inv_mat"][0], agents["inv_mat"][2]) == ([2, 0, 3], 2, 5)
+    assert agents["oxygen"] == [0.25, 0.0, 1.0]
+
+
+def test_top_view_rows_run_along_z(chem: Chemistry) -> None:
+    state = _state(chem)
+    cells = state.cells.replace(material=state.cells.material.at[2, 2, 1].set(chem.names.index("sand")))
+    snap = encode_host_snapshot(0, 0, cells, state.bodies, np.asarray(chem.empty))
+    assert _decode(snap["top_y"], (4, 4))[1:3, 1:3].tolist() == [[2, 2], [0, 2]]
+
+
 def test_encode_host_snapshot_negative_temp(chem: Chemistry) -> None:
     state = _state(chem, temp_at_212=-20.0)
     snap = encode_host_snapshot(0, 0, state.cells, state.bodies, np.asarray(chem.empty))

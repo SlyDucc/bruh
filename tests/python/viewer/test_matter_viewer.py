@@ -240,8 +240,27 @@ def test_reset_with_unhashable_brain(chem):
 
     config = MatterSimConfig(size_x=8, size_y=8, size_z=8, num_agents=2)
     sim = MatterSimulation(config, chem=chem, brain=CustomBrain())
-    sim.reset_state()
+    sim.reset_state(7)
     assert sim._genomes.shape == (2, 2)
+    assert sim.info()["seed"] == sim.status()["seed"] == 7
+
+
+def test_a_command_ends_the_batch_and_each_step_click_runs_one_batch(chem, monkeypatch) -> None:
+    sim = MatterSimulation(MatterSimConfig(steps_per_tick=3), chem=chem, brain=StubBrain())
+    queued = []
+
+    def step_once():
+        queued.append(sim._pending_steps)
+        if len(queued) == 1:  # Two clicks while the first batch of the running world is not complete.
+            sim.control({"action": "step"})
+            sim.control({"action": "step"})
+        sim._stop = len(queued) == 7
+
+    monkeypatch.setattr(sim, "reset_state", lambda seed: None)
+    monkeypatch.setattr(sim, "step_once", step_once)
+    sim.start()
+    sim._thread.join(10)
+    assert not sim._thread.is_alive() and queued == [0, 1, 1, 1, 0, 0, 0]
 
 
 @pytest.mark.slow  # the first jitted world step compiles for over 10 s on CPU

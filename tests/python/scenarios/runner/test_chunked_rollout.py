@@ -1,5 +1,6 @@
 """Check that chunked rollouts with an early stop match one full `run_steps` rollout bit for bit."""
 
+import flax.struct
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -245,3 +246,35 @@ def test_repeated_compaction_keeps_bucket_shapes_and_drops_padding():
         np.testing.assert_array_equal(genomes["tag"], states + 10)
         placed = chunked_rollout._place_chunk(6, original, genomes)
         np.testing.assert_array_equal(placed["tag"], expected)
+
+
+def test_chunk_starts_and_step_counts_with_dying_worlds(chem, monkeypatch):
+    """The food of a chunk is its start tick, and world `i` dies after chunk `i`."""
+
+    @flax.struct.dataclass
+    class States:
+        bodies: BodiesLeft
+
+    def run(state, genome, chem, brain, cfg, length, rate_start_tick, rate_start_mod):
+        left = state.bodies.left - 1
+        food = jnp.zeros((length, 1), jnp.float32).at[0].set(rate_start_tick)
+        return States(BodiesLeft(left)), {"food_energy_gain": food, "alive": jnp.ones((length, 1), jnp.float32)}
+
+    monkeypatch.setattr(chunked_rollout, "run_steps", run)
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=1, physics_ticks=4)
+    rollout = ChunkedRollout(chem, cfg, 15, chunk_steps=5, compact_sizes=(1,))
+    food, _alive = rollout.food_alive(object(), States(BodiesLeft(jnp.array([[1], [9]]))), jnp.zeros((2, 1)))
+    np.testing.assert_array_equal(food, [[0], [0 + 20 + 40]])
+    assert rollout.take_stats()["steps_run"] == 2 * 5 + 5 + 5
+    assert _schedule_residue(cfg, 1, backend="gpu") == 4
+
+
+@flax.struct.dataclass
+class BodiesLeft:
+    """Bodies that live for `left` more chunks."""
+
+    left: jax.Array
+
+    @property
+    def alive(self):
+        return self.left > 0

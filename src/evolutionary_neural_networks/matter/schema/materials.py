@@ -113,6 +113,13 @@ def _check_span(file: str, name: str, span: int) -> None:
         _fail(file, name, "span", f"span must not be negative, got {span}")
 
 
+def _check_counters(file: str, name: str, ints: dict[str, int]) -> None:
+    """Raise CatalogError for a tick count that the uint8 cell counters cannot hold."""
+    for key in ("burn_ticks", "max_age"):
+        if not 0 <= ints[key] <= 255:
+            _fail(file, name, key, f"expected 0 to 255 ticks, got {ints[key]}")
+
+
 def _parse_material(raw: Any, file: str, index: int) -> MaterialRecord:
     material = raw.get("name") if isinstance(raw, dict) else None
     label = material if isinstance(material, str) and material else f"<material {index}>"
@@ -189,6 +196,7 @@ def _parse_chem_flags(raw: Any, file: str, name: str) -> tuple[dict, dict, dict]
             _fail(file, name, key, f"expected nonnegative finite value, got {floats[key]}")
     ints = {k: _as_int(raw.get(k, 0), file, name, k) for k in _INT_FIELDS}
     _check_span(file, name, ints["span"])
+    _check_counters(file, name, ints)
     steps = _as_int(raw.get("dig_steps", 1), file, name, "dig_steps")
     energy = _as_float(raw.get("dig_energy", 0.5), file, name, "dig_energy")
     if not 1 <= steps <= 255:

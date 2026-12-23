@@ -5,6 +5,7 @@ Gate 3 checks edible recovery after deletion. Gate 4 checks the
 water, fire, and plant cycles. All four run under one `jax.vmap`
 over seeds on the default JAX device. The script prints a summary
 table and writes strict JSON. It does not modify the catalog.
+It exits with 1 when a gate fails.
 
 Gate 2 pass rule: after the settle windows, the median activity is
 inside the activity band, is positive, and at least half of the
@@ -315,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
         print(f"wrote {args.out}")
-    return 0
+    return 0 if result["all_pass"] else 1
 
 
 if __name__ == "__main__":

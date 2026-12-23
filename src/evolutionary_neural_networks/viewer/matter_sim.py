@@ -173,7 +173,7 @@ class MatterSimulation:
             "tick_s": float(self._world_cfg.grid.tick_s),
             "physics_ticks": int(self._world_cfg.physics_ticks),
             "num_agents": int(cfg.num_agents),
-            "seed": int(cfg.seed),
+            "seed": int(self._seed),
             "max_steps_per_tick": MAX_STEPS_PER_TICK,
             "max_tps": float(cfg.max_tps),
             "overlays": list(render.OVERLAY_NAMES),
@@ -251,6 +251,9 @@ class MatterSimulation:
         new_state, metrics = self._ensure_step_fn()(self._state, self._genomes)
         self._state = new_state
         self._publish(new_state, jax.device_get(metrics))
+        self._record_speed(started)
+
+    def _record_speed(self, started: float) -> None:
         rate = 1.0 / max(time.perf_counter() - started, 1e-6)
         with self._lock:
             self._compiled = True

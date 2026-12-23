@@ -21,8 +21,10 @@ def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cell
     a time in the same order.
     """
     light = column_light(cells.material, chem)
-    snapshot, age = advance_age(cells.material, cells.age, chem)
-    cur_material, cur_age, cur_burn, cur_moisture = apply_emits(cells, chem, key, snapshot, age, light)
+    snapshot, age, burn = advance_age(cells, chem)
+    cur_material, cur_age, cur_burn, cur_moisture = apply_emits(
+        cells.replace(burn=burn), chem, key, snapshot, age, light
+    )
     new_mat = cur_material.astype(jnp.uint8)
     return cells.replace(
         material=new_mat,

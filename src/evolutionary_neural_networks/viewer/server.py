@@ -84,6 +84,17 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_json({"error": "forbidden host"}, HTTPStatus.FORBIDDEN)
         return False
 
+    def _content_type_ok(self, expected: str, body: int = 0) -> bool:
+        """Refuse other types, after `body` bytes of the request are read.
+
+        A page of another site can post plain types here, but not this one.
+        """
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() == expected:
+            return True
+        self._drain(body)
+        self._send_json({"error": f"Content-Type must be {expected}"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        return False
+
     def do_GET(self):  # noqa: N802 - name from BaseHTTPRequestHandler
         if not self._host_ok():
             return
@@ -147,6 +158,14 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             self._send_json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
 
+    def _drain(self, remaining: int) -> None:
+        """Read the rest of a refused body, because a client that still sends does not see the answer."""
+        while remaining > 0:
+            chunk = self.rfile.read(min(remaining, 65536))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
     def _sandbox_scene_get(self, sim) -> None:
         if not hasattr(sim, "export_scene_bytes"):
             self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
@@ -167,13 +186,10 @@ class _Handler(BaseHTTPRequestHandler):
         if length < 0:
             self._send_json({"error": "bad body length"}, HTTPStatus.BAD_REQUEST)
             return
+        if not self._content_type_ok("application/octet-stream", length):
+            return
         if length > MAX_SCENE_BODY:
-            remaining = length
-            while remaining > 0:
-                chunk = self.rfile.read(min(remaining, 65536))
-                if not chunk:
-                    break
-                remaining -= len(chunk)
+            self._drain(length)
             self._send_json({"error": "scene body too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             return
         try:
@@ -199,8 +215,7 @@ class _Handler(BaseHTTPRequestHandler):
         if urlparse(self.path).path != "/api/control":
             self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
             return
-        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
-            self._send_json({"error": "Content-Type must be application/json"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        if not self._content_type_ok("application/json"):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))

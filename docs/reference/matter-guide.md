@@ -146,7 +146,7 @@ Passes in step order:
 
 7. Life, rate 8 (`biology/life/step.py:life_pass`).
    Light recomputes from the top through each row transparency.
-   Age rises by one tick and `age_into` fires at `max_age`.
+   Age rises by one on each run and `age_into` fires at `max_age`. The new cell does not burn.
    Emit rules write products into empty neighbor cells or self.
 
 8. Fields, rate 2 (`signals/fields.py:fields_pass`).
@@ -242,7 +242,7 @@ Fire properties:
 
 - `flammability` gives the per-tick ignite chance (`chemistry/fire.py:fire_pass`).
 
-- `burn_ticks` sets burn duration after ignition.
+- `burn_ticks` sets burn duration after ignition, from 0 to 255 fire pass runs.
 
 - `burn_into` names the burned-out product.
 
@@ -266,7 +266,7 @@ Charge properties:
 
 Life and field properties:
 
-- `max_age` and `age_into` drive aging (`biology/life/aging.py:advance_age`).
+- `max_age`, from 0 to 255 life pass runs, and `age_into` drive aging (`biology/life/aging.py:advance_age`).
 
 - `transparency` multiplies light down each column (`biology/life/light.py:column_light`).
 

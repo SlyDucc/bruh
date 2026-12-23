@@ -192,7 +192,8 @@ def run_tick(
             cells = pass_fn(cells, chem, key_i, pass_phase)
         else:
             key_i = jax.random.fold_in(key, tick_arr * 16 + idx)
-            pass_phase = (sched_arr // rate) % 8
+            # Traced rates can hold 1, and a pass with rate 1 follows the tick, not the schedule.
+            pass_phase = jnp.where(rate == 1, phase, (sched_arr // rate) % 8)
             cells = _gated_pass(cells, chem, pass_fn, key_i, pass_phase, (sched_arr % rate) == 0, select_rates)
         # Store each pass result once, because XLA CPU otherwise recomputes one pass inside every reader
         # in the next pass. Batched coarse fields then also round as an eager tick does.

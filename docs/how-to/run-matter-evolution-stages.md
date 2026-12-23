@@ -429,6 +429,7 @@ All four use block movement by default.
 Run `experiments/gates/ecosystem_gates.py` with `--smoke` for a tiny CPU check.
 Run `experiments/gates/scripted_gates.py` with `--smoke` for a tiny CPU check.
 Both scripts accept `--out FILE` and `--no-write`.
+Both scripts exit with 1 when a gate fails.
 `experiments/gates/ecosystem_gates.py` writes `matter_gates.json` in `experiments/results/` by default.
 `experiments/gates/scripted_gates.py` writes `matter_scripted_gates.json` in `experiments/results/` by default.
 

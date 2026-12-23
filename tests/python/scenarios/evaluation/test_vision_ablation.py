@@ -22,6 +22,7 @@ from evolutionary_neural_networks.matter.world import WorldConfig, init_world, s
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.vision_ablation import (
     ABLATION_MODES,
+    _reduce_mode,
     ablate_observation,
     format_ablation_table,
     run_vision_ablation,
@@ -255,3 +256,10 @@ def test_run_vision_ablation_validates_inputs(chem) -> None:
         run_vision_ablation(brain, genome, chem, cfg, seeds=(0,), steps=5, modes=("normal", "bogus"))
     with pytest.raises(ValueError, match="seeds"):
         run_vision_ablation(brain, genome, chem, cfg, seeds=(), steps=5)
+
+
+def test_reduction_counts_starved_agents_and_choices_per_living_step() -> None:
+    food, alive = [[0.0, 0.5], [0.5, 40.0]], [[10, 0], [30, 40]]
+    summary = _reduce_mode("normal", food, alive, [[11, 1], [30, 40]], [[1, 0], [0, 40]])
+    assert (summary.mean_food, summary.median_food, summary.zero_food_frac) == (10.25, 0.5, 0.75)
+    assert (summary.mean_alive, summary.eat_rate) == (20.0, 0.5)

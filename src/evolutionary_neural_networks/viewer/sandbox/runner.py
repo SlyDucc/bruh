@@ -120,6 +120,7 @@ class SandboxRunner:
             self._state._rng_key = next_key
             return {"alive_count": 0, "energy_mean": None, "health_mean": None}
         sense_fn, act_fn, settle_fn = self._agent_jits()
+        self._state._changed_slots.clear()
         spatial, scalar, aim = sense_fn(self._state._cells, self._state._bodies)
         stacked = self._state.brain_runner._brain_logits(alive, spatial, scalar, aim)
         acted = act_fn(self._state._cells, self._state._bodies, stacked, self._state._rng_key)
@@ -142,6 +143,8 @@ class SandboxRunner:
         bodies_2, reward_delta, (alive_count, energy_mean, health_mean) = settle_fn(
             self._state._bodies, cells_2, acted.energy_before, acted.health_before, expected_cost
         )
+        for slot in self._state._changed_slots:  # An edit during the step: the reward compares two different agents.
+            reward_delta = reward_delta.at[slot].set(0)
         self._state._cells = cells_2
         self._state.update_bodies(bodies_2, reward_delta)
         self._state._tick = final_tick
