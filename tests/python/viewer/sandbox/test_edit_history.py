@@ -93,6 +93,24 @@ def test_genome_agents_need_a_genome(sim):
     assert "genome" not in sim.info()["agent_kinds"]
 
 
+@pytest.mark.parametrize(("kind", "message"), [("genome", "start the sandbox with a genome"), ("alien", "alien")])
+def test_a_scene_with_an_agent_that_cannot_run_is_refused(sim, kind, message):
+    sim.control({"action": "spawn_agent", "kind": "random", "x": 3, "y": 3, "z": 3})
+    owner = sim._state
+    owner._kinds[0] = kind
+    raw = sim.export_scene_bytes()
+    owner._kinds[0] = "random"
+    cells = owner._cells
+    with pytest.raises(ValueError, match=message):
+        sim.import_scene_bytes(raw)
+    assert owner._cells is cells
+    owner._kinds[0] = kind
+    # A dead agent keeps its kind, but it does not run again.
+    owner._bodies = owner._bodies.replace(alive=owner._bodies.alive.at[0].set(False))
+    sim.import_scene_bytes(sim.export_scene_bytes())
+    assert not owner._bodies.alive.any()
+
+
 def test_the_server_takes_the_largest_batch_of_the_page():
     edit = {"op": "paint", "x": 100, "y": 100, "z": 100, "material": 10, "brush_size": 0, "brush_shape": "sphere"}
     batch = {"op": "batch", "epoch": 1000, "stroke": "x" * 64, "edits": [{**edit, "include_shell": False}] * 512}
@@ -133,6 +151,22 @@ def test_undo_keeps_the_moisture_of_a_cell_with_the_same_material(sim):
     owner._cells = owner._cells.replace(moisture=owner._cells.moisture.at[2, 3, 3].set(70))
     sim.control({"action": "undo"})
     assert float(owner._cells.temp[2, 3, 3]) == 80 and int(owner._cells.moisture[2, 3, 3]) == 70
+
+
+def test_undo_after_simulation_brings_back_digging_and_stops_the_flow(sim):
+    owner = sim._state
+    cells = owner._cells.replace(dig_progress=owner._cells.dig_progress.at[2, 3, 3].set(2))
+    owner._cells = cells
+    _edit(sim, 2)
+    if owner._fluid_flow:
+        cells = owner._cells
+        owner._cells = cells.replace(velocity_m_s=cells.velocity_m_s + 1)
+    else:
+        owner._cells = owner._cells.replace(age=owner._cells.age + 0)
+    sim.control({"action": "undo"})
+    assert int(owner._cells.dig_progress[2, 3, 3]) == 2
+    if owner._fluid_flow:
+        assert not np.any(owner._cells.velocity_m_s[:, 2, 3, 3]) and np.all(owner._cells.velocity_m_s[:, 5, 5, 5] == 1)
 
 
 def test_restore_clears_the_edits_of_the_world_before_it(sim):

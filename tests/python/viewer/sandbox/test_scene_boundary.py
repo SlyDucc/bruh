@@ -89,6 +89,89 @@ def test_physics_matches_the_training_schedule(sim, chem, ticks) -> None:
     assert sim.status()["compile_count"] == compiled
 
 
+def _edit_during_step(sim, monkeypatch, edit, *, at_physics=False) -> None:
+    """Run `edit` in the next step, where the step lets waiting edits in: after the actions, or before the physics."""
+    state, calls = sim._state, []
+
+    def run_edit():
+        calls.append(None)
+        if len(calls) == 1 + at_physics:
+            state._edits_waiting = 0
+            edit()
+
+    monkeypatch.setattr(state, "_yield_step_lock", run_edit)
+    state._edits_waiting = 1
+
+
+@pytest.mark.parametrize("at_physics", [False, True])
+def test_an_edit_or_reset_during_a_step(sim, chem, monkeypatch, at_physics) -> None:
+    """The step keeps an edit that comes in, and a reset ends the step without a trace."""
+    state, bedrock = sim._state, chem.names.index("bedrock")
+    sim.control({"action": "clear_agents"})
+    sim.control({"action": "spawn_agent", "kind": "random", "x": 2, "y": 5, "z": 2})
+
+    def paint():
+        state._cells = state._cells.replace(material=state._cells.material.at[5, 1, 5].set(bedrock))
+
+    _edit_during_step(sim, monkeypatch, paint, at_physics=at_physics)
+    assert sim.step_once()
+    assert int(state._cells.material[5, 1, 5]) == bedrock
+
+    _edit_during_step(sim, monkeypatch, lambda: state._reset_locked(5), at_physics=at_physics)
+    rows = len(sim.history())
+    assert rows and not sim.step_once()
+    status = sim.status()
+    assert (status["step"], status["tick"], status["seed"]) == (0, 0, 5) and not sim.history()
+    assert not np.asarray(state._bodies.alive).any()
+    _assert_same(state._cells, state._preset_scene("plant_cycle", state._grid, 5).cells)
+
+    monkeypatch.setattr(state, "_preset", None)  # A reset of a world without a preset has its own code.
+    _edit_during_step(sim, monkeypatch, lambda: state._reset_locked(6))
+    assert not sim.step_once() and sim.status()["step"] == 0
+
+
+def test_each_step_without_agents_draws_new_random_numbers(sim) -> None:
+    sim.control({"action": "clear_agents"})
+    keys = [np.asarray(sim._state._rng_key)]
+    for _ in range(2):
+        sim.step_once()
+        keys.append(np.asarray(sim._state._rng_key))
+    assert len({tuple(key) for key in keys}) == 3
+    tick = sim.status()["tick"]
+    sim._state.runner._physics_once(3)
+    assert sim.status()["tick"] == tick + 3
+    assert tuple(np.asarray(sim._state._rng_key)) not in {tuple(key) for key in keys}
+
+
+def test_agent_spawned_during_a_step_gets_no_reward_from_the_body_before_it(sim, monkeypatch) -> None:
+    state = sim._state
+    slot = 1
+    bodies = state._bodies
+    state._bodies = bodies.replace(energy=bodies.energy.at[slot].set(5.0), health=bodies.health.at[slot].set(0.0))
+    sim.control({"action": "spawn_agent", "kind": "random", "slot": 0, "x": 2, "y": 5, "z": 2})
+
+    spawn = {"kind": "random", "slot": slot, "x": 5, "y": 5, "z": 5}
+    _edit_during_step(sim, monkeypatch, lambda: state.controls._apply_spawn(spawn))
+    assert sim.step_once()
+    assert bool(state._bodies.alive[slot]) and float(state._bodies.energy[slot]) > 5.0
+    assert float(state._last_reward[slot]) == 0.0 and float(state._last_reward[0]) != 0.0
+    sim.step_once()
+    assert float(state._last_reward[slot]) != 0.0  # From the next step on, the agent learns from its own body.
+
+
+def test_restore_drops_the_metrics_of_the_steps_after_the_snapshot(sim) -> None:
+    sim.control({"action": "snapshot"})
+    step = sim.status()["step"]
+    for _ in range(2):
+        sim.step_once()
+    assert sim.history()[-1]["step"] == step + 2
+    epoch = sim.status()["epoch"]
+    assert sim.control({"action": "restore"})["epoch"] == epoch + 1  # The page drops its selection and its charts.
+    assert sim.history()[-1]["step"] == step
+    sim.step_once()
+    assert [row["step"] for row in sim.history(step - 1)] == [step, step + 1]
+
+
 def test_export_does_not_starve_while_the_world_runs(sim) -> None:
     sim.control({"action": "set", "max_tps": 60.0})
     sim.start()

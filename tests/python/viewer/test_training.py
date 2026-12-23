@@ -207,6 +207,12 @@ def test_comm_replay_runs_the_trial_transition():
     sim.reset_state()
     sim.step_once()
     assert sim._trial is not None and json.loads(sim.state()[1])["step"] == 1
+    (row,) = sim.history()
+    assert row["step"] == 1 and row["alive_count"] == 2
+    bodies = sim._carry[0].bodies
+    for name in ("energy", "health"):
+        assert row[f"{name}_mean"] == pytest.approx(float(getattr(bodies, name).mean()))
+    assert sim._sps > 0  # The status rounds the speed, so a slow first compile reads 0 there.
     sim.limit = 1
     sim.unlimited = True
     sim.step_once()

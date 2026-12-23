@@ -398,6 +398,7 @@ async function init() {
       onStatusApplied: (st) => {
         if (status && st.epoch !== status.epoch) { // A new world.
           selected = null; renderCell(); renderAgentsTable(); draw();
+          if (energyChart) energyChart.reset(); // A restore can go back to an earlier step.
           if (sandbox) sandbox.onNewWorld();
         }
         status = st; renderWorld(); if (sandbox && sandbox.onStatus) sandbox.onStatus(st); } });

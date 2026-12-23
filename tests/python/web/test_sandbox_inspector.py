@@ -22,6 +22,11 @@ globalThis.document = { createElement: () => new Node() };
 const agent = { alive: true, x: 4 };
 let open = 0, most = 0, requests = 0;
 globalThis.fetch = async (url) => {
+  const cell = /x=(\\d)/.exec(url);
+  if (cell) { // The answer for cell 1 takes longer than the answer for cell 2.
+    await wait(cell[1] === "1" ? 30 : 0);
+    return { ok: true, json: async () => ({ x: Number(cell[1]), y: 0, z: 0, material_name: "sand" }) };
+  }
   requests += 1;
   if (!/slot=2$/.test(url)) return { ok: false, json: async () => ({ error: "no such slot" }) };
   open += 1; most = Math.max(most, open);
@@ -37,6 +42,9 @@ const root = new Node();
 const inspector = createInspector(root, {
   stateNames: [], isOpen: () => true, onVision: (cells, aim) => { seen = { cells, aim }; } });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+await Promise.all([inspector.inspectCell(1, 0, 0), inspector.inspectCell(2, 0, 0)]);
+assert.equal(root.children[1].children[1].textContent, "(2, 0, 0)");
 
 await inspector.inspectAgent(2);
 assert.deepEqual(seen, { cells: [[5, 1, 1]], aim: [5, 1, 1] });

@@ -1,5 +1,6 @@
 """Reconstruct one training layout with the saved champion in each evolved slot."""
 
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from evolutionary_neural_networks.brains.genome_io import load_genome, tile_geno
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
-from evolutionary_neural_networks.matter.world import init_world, step_world
+from evolutionary_neural_networks.matter.world import alive_means, init_world, step_world
 from evolutionary_neural_networks.scenarios.environments import DEFAULT_ENVIRONMENT, REGION_SIDE, EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.building import DAM, STEP_UP
 from evolutionary_neural_networks.scenarios.evaluation.foraging import TRAIN_SEED_MOD, spawn_pos
@@ -33,6 +34,10 @@ def _replay_options(stage, saved):
     if stage == "comm":
         defaults.update(mode="listener", trials=6, steps=saved.get("steps_per_trial", 60))
     return defaults | saved
+
+
+def _living_metrics(bodies):
+    return dict(zip(("alive_count", "energy_mean", "health_mean"), alive_means(bodies), strict=True))
 
 
 def _layout(stage, cfg, chem, args, seed, index, gen):
@@ -142,10 +147,7 @@ class Replay(MatterSimulation):
         @jax.jit
         def advance(state, genomes):
             nxt, _ = lifetime.transition(sites, state, genomes, self._brain, self._world_cfg, pair, plan)
-            bodies = nxt.bodies
-            return nxt, dict(
-                alive_count=bodies.alive.sum(), energy_mean=bodies.energy.mean(), health_mean=bodies.health.mean()
-            )
+            return nxt, _living_metrics(nxt.bodies)
 
         self._step_fn = advance
 
@@ -208,8 +210,10 @@ class Replay(MatterSimulation):
             if self._trial is None:
                 super().step_once()
             else:
+                started = time.perf_counter()
                 self._carry, _ = self._transition(self._carry, jnp.int32(self._step))
-                self._publish(self._carry[0], None)
-                self._compiled = True
+                world = self._carry[0]
+                self._publish(world, jax.device_get(_living_metrics(world.bodies)))
+                self._record_speed(started)
         if self._episode_ended():
             self.control({"action": "pause"})
