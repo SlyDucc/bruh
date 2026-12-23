@@ -34,6 +34,8 @@ A brain with fixed weights that can also keep a reward for later gives the plast
 
 A stage can evolve another brain when the run asks for it with `--architecture`, or starts from a genome of that brain.
 `GrowingBrain` stays the default.
+Other brains are only for comparison within a stage.
+The curriculum still goes on from `GrowingBrain` genomes, and only a new ADR can let another brain take its place.
 
 | Name | Core | What can change in life |
 | :--- | :--- | :--- |

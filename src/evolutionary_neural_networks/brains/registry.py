@@ -11,7 +11,6 @@ from evolutionary_neural_networks.brains.mutate.effect import noise_scale
 from evolutionary_neural_networks.brains.sequence import (
     FROZEN_LEAVES,
     SequenceBrain,
-    memory_off,
     sequence_learning_off,
     sequence_size,
 )
@@ -52,12 +51,6 @@ def _is_growing(genome: dict) -> bool:
 def learning_off(genome: dict) -> dict:
     """The genome (or batch) with everything off that its brain learns with during life (ADR 0013)."""
     return growing.learning_off(genome) if _is_growing(genome) else sequence_learning_off(genome)
-
-
-def controls(genome: dict) -> dict:
-    """Return `{name: genome}` for each part of learning during life that this genome can run without."""
-    found = {"learning_off": learning_off(genome)}
-    return {**found, "memory_off": memory_off(genome)} if "write" in genome else found
 
 
 def network_size(genomes: dict, n_out: int = N_ACTIONS):

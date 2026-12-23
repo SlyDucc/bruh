@@ -225,10 +225,9 @@ It also stops when a run used uncommitted changes.
 Do not compare `best_eval_memory_score`. It is the best of many checks on the worlds that chose the checkpoint, so it favors a brain with erratic scores.
 Five seeds show only a difference of about twice the spread between seeds.
 
-A holdout also scores the last champion with parts of its learning off.
-The fields start with `final_holdout_learning_off_` and, for `gru_memory`, `final_holdout_memory_off_`.
-The second one stops only the writes to the reward memory.
-A brain that scores as well without a part does not use it.
+For `gru_memory`, the holdout also scores the last champion without writes to its reward memory.
+These fields start with `final_holdout_memory_off_`.
+A champion that scores as well without the writes does not use its reward memory.
 
 The same `--mut-std` does not move all brains equally far.
 One mutation of a fresh genome moves the actions of the transformer about 2.5 to 3 times as far as those of the others.

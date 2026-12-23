@@ -27,7 +27,7 @@ class SequenceBrain:
 
     def __init__(self, config: BrainConfig):
         self.config = config
-        self.core = make_core(config.architecture, config.sequence_units)
+        self.core = make_core(config.architecture)
         self.memory = config.architecture == "gru_memory"
         cells = (config.spatial_cells + 1) * config.retina_out_channels
         # Encoded cells, body senses, last action, learning signal, a constant 1, and the predicted signal.

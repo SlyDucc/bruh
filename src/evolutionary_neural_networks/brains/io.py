@@ -38,7 +38,6 @@ class BrainConfig:
 
     brain_io: str = "matter"
     architecture: str = "growing"
-    sequence_units: int = 0
     spatial_cells: int = 54
     spatial_channels: int = 10
     scalar_inputs: int = 16

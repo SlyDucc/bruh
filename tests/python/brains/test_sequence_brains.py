@@ -10,7 +10,8 @@ import pytest
 from evolutionary_neural_networks.brains.genome_io import load_genome, save_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import ARCHITECTURES, BrainConfig, BrainObs, matter_brain_config
-from evolutionary_neural_networks.brains.registry import controls, learning_off, make_brain, make_mutator, network_size
+from evolutionary_neural_networks.brains.registry import learning_off, make_brain, make_mutator, network_size
+from evolutionary_neural_networks.brains.sequence import memory_off
 from evolutionary_neural_networks.brains.sequence.cores import Transformer, make_core
 
 KEY = jax.random.PRNGKey(5)
@@ -178,12 +179,11 @@ def test_reward_memory_learns_which_cell_pays_and_keeps_it():
 
     good, bad = predictions(genome)
     assert good > 0.2 and bad < -0.2
-    parts = controls(genome)
-    assert parts.keys() == {"learning_off", "memory_off"} and controls(_brain("gru")[1]).keys() == {"learning_off"}
-    assert all(predictions(part) == [0.0, 0.0] for part in parts.values())
+    no_memory = memory_off(genome)
+    assert predictions(learning_off(genome)) == predictions(no_memory) == [0.0, 0.0]
     # Without the memory, the core still carries activity.
-    carry, _ = _live(brain, parts["memory_off"], senses)
-    assert parts["memory_off"]["keep"] == 1.0 and np.any(carry["core"]["h"] != 0.0)
+    carry, _ = _live(brain, no_memory, senses)
+    assert no_memory["keep"] == 1.0 and np.any(carry["core"]["h"] != 0.0)
 
 
 def replace_senses(senses, aim):
@@ -220,7 +220,7 @@ def test_unknown_or_unsupported_brains_are_refused():
     with pytest.raises(ValueError, match="connections"):
         make_mutator(config, scale_connections=True)
     with pytest.raises(ValueError, match="multiple of 4"):
-        make_brain(replace(config, architecture="transformer", sequence_units=6))
+        make_core("transformer", 6)
     _, genome = _brain("lstm")
     with pytest.raises(ValueError, match="lstm genome"):
         upgrade_genome_io(genome, config, replace(config, scalar_inputs=20), KEY)
