@@ -82,7 +82,9 @@
 ]
 0032 = [
   "src/evolutionary_neural_networks/matter/step.py", "src/evolutionary_neural_networks/matter/catalog",
-  "src/evolutionary_neural_networks/matter/chemistry", "tests/python/matter/world/test_tick_schedule.py",
+  "src/evolutionary_neural_networks/matter/physics", "src/evolutionary_neural_networks/matter/chemistry",
+  "src/evolutionary_neural_networks/matter/biology", "src/evolutionary_neural_networks/matter/signals",
+  "tests/python/matter/world/test_tick_schedule.py",
 ]
 
 # Rejected as the default. The predictive-coding implementation still exists.

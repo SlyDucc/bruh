@@ -167,7 +167,8 @@ Missing `*_into` fields mean no change and missing thresholds mean infinity.
 Default `heat_capacity` measures 1000 joules per kilogram per kelvin.
 Default `start_temp` measures 20 degrees Celsius.
 
-A pass that skips ticks does not scale the chance, so a pass with rate 2 acts at half the catalog rate.
+A pass that skips ticks does not scale the chance, so a pass with rate 2 acts at half the speed of a run on every tick.
+Contact reactions are slower again, because `react` tries each pair of touching cells on only 1 or 2 of each 8 runs.
 
 Movement properties:
 

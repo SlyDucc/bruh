@@ -47,8 +47,8 @@ DEFAULT_PASSES: tuple[Pass, ...] = (
 )
 
 # ADR 0032 rates, in DEFAULT_PASSES order. Each run makes the change for
-# one tick, so a pass with rate 8 acts at 1/8 of its catalog rate. This
-# schedule is opt-in: callers pass it as rates=DEFAULT_PASS_RATES.
+# one tick, so a pass with rate 8 acts 8 times slower. This schedule is
+# opt-in: callers pass it as rates=DEFAULT_PASS_RATES.
 # Support runs every tick so unsupported solids fall one cell per
 # move tick and re-support with no lag.
 DEFAULT_PASS_RATES: tuple[int, ...] = (1, 1, 2, 2, 2, 2, 8, 2, 8)
