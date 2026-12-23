@@ -248,7 +248,7 @@ def test_stage1_curriculum_chaining_salience_and_replay(tmp_path, monkeypatch) -
     from evolutionary_neural_networks.viewer import runs
     from evolutionary_neural_networks.viewer.replay import Replay
 
-    monkeypatch.setattr(foraging_eval, "_baselines", lambda *_a, **_k: (0.0, "stub", 0.0))
+    monkeypatch.setattr(foraging_eval, "_baselines", lambda *_a, **_k: (0.0, "stub", 0.0, 0.0))
     stage1, chem = _load_script("stage1"), compile_catalog()
     argv_a = [
         "--smoke",

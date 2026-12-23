@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from argparse import Namespace
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evaluation import stage3
 from evolutionary_neural_networks.scenarios.runner.stage_runner import StageResult
@@ -33,14 +35,15 @@ def evaluator(monkeypatch):
         return np.repeat(cells_batch, groups)
 
     def make_rollout(chem, brain, world_cfg, steps):
-        assert chem == "chem" and world_cfg == cfg and steps == 10
+        no_dig = replace(cfg, body=replace(cfg.body, dig_strength=-1.0))
+        assert chem == "chem" and world_cfg in (cfg, no_dig) and steps == 10
         compiled.append(id(brain))
 
         def run(state, genomes, berm, terrace):
             launches.append(len(state))
             np.testing.assert_array_equal(berm, state)
             np.testing.assert_array_equal(terrace, state // 10 - 1)
-            food = genomes + state[:, None]
+            food = genomes + state[:, None] * (world_cfg == cfg)
             alive = np.full_like(genomes, 10.0)
             ones = np.ones(len(state), dtype=np.float32)
             zeros = np.zeros(len(state), dtype=np.float32)
@@ -81,6 +84,19 @@ def test_paired_evaluation_matches_single_and_reuses_rollout(evaluator):
     assert len(compiled) == 1
     assert ev["food"] == 17.0 and ko["food"] == 15.0
     assert ev["berm_dug"] == 15.0 and ev["water_in_terrace"] == 0.5 and ev["chain_verified"] == 1.0
+
+
+def test_no_dig_arm_has_its_own_rollout(evaluator):
+    runner, launches, compiled = evaluator
+    brain, genomes = object(), np.array([[1], [3]], dtype=np.float32)
+    assert runner.episode_worlds(brain, genomes, SCHEDULES)["food"] == 17.0
+    assert runner.episode_worlds(brain, genomes, SCHEDULES, allow_dig=False)["food"] == 2.0
+    assert launches == [2, 2] and len(compiled) == 2
+
+
+def test_no_block_is_soft_enough_for_the_no_dig_body():
+    evaluator = stage3.Stage3Evaluator(None, WorldConfig(grid=Config(12, 8, 12), max_agents=1), steps=1)
+    assert np.min(compile_catalog().hardness) > evaluator._no_dig_cfg.body.dig_strength
 
 
 def test_baselines_smoke_and_real_paths():
@@ -138,11 +154,13 @@ def test_build_summary_judges_best_checkpoint():
         "chain_verified": 0.8,
     }
     ko = {**best_ev, "food": 2.0, "chain_verified": 0.0}
+    no_dig = {**ko, "food": 5.0}
     final_ev = {**best_ev, "food": 1.0, "chain_verified": 0.0}
-    result = StageResult(best_payload=(best_ev, ko), last_payload=(final_ev, ko), best_gen=0, last_best_single=None)
+    best, last = (best_ev, ko, no_dig), (final_ev, ko, no_dig)
+    result = StageResult(best_payload=best, last_payload=last, best_gen=0, last_best_single=None)
     summary, line = stage3.build_summary(ctx, result, started=0.0)
     assert summary["stage3_pass"] is True
-    assert summary["best_gen"] == 0
+    assert summary["best_gen"] == 0 and summary["best_eval_food_no_dig"] == 5.0
     assert summary["ratio_vs_reactive"] == pytest.approx(1.5)
     assert summary["ratio_vs_wait"] == pytest.approx(1.5)
     assert "stage3_pass=True" in line and "best_food=6.000" in line

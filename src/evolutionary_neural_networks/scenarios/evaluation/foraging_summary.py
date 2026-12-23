@@ -19,11 +19,11 @@ _COMPETITION_META_KEYS = (
 __all__ = ["build_summary", "judge_pass"]
 
 
-def judge_pass(best_food: float, best_knockout: float | None, random_food: float) -> bool | None:
-    """Stage 1 pass bar, judged on the best checkpoint; returns None when learning-off was skipped."""
+def judge_pass(best_food: float, best_knockout: float | None, random_food: float, blind_food: float) -> bool | None:
+    """Stage 1 pass bar (ADR 0034), judged on the best checkpoint; returns None when learning-off was skipped."""
     if best_knockout is None:
         return None
-    return bool(best_food > 0 and best_food >= 3.0 * random_food and best_knockout < best_food)
+    return bool(best_food >= 3.0 * random_food and best_food > max(0.0, blind_food, best_knockout))
 
 
 def _holdout_fields(result, holdout_pairs_list) -> tuple[dict, str]:
@@ -67,7 +67,7 @@ def build_summary(ctx, result, started: float):
     saved_eval_plastic, saved_eval_knockout = result.best_payload[:2]
     last_eval_plastic, last_eval_knockout = result.last_payload[:2]
     ratio = saved_eval_plastic / ctx.random_food if ctx.random_food > 0 else float("inf")
-    stage1_pass = judge_pass(saved_eval_plastic, saved_eval_knockout, ctx.random_food)
+    stage1_pass = judge_pass(saved_eval_plastic, saved_eval_knockout, ctx.random_food, ctx.blind_food)
     ko_ratio = (
         saved_eval_knockout / saved_eval_plastic if saved_eval_knockout is not None and saved_eval_plastic > 0 else None
     )
@@ -85,6 +85,7 @@ def build_summary(ctx, result, started: float):
         "final_eval_food_knockout": last_eval_knockout,
         "random_food": ctx.random_food,
         "random_baseline": ctx.random_name,
+        "blind_food": ctx.blind_food,
         "reactive_food": ctx.reactive_food,
         "ratio_vs_random": ratio if np.isfinite(ratio) else "inf",
         "knockout_ratio": ko_ratio,
@@ -103,7 +104,7 @@ def build_summary(ctx, result, started: float):
     ko_part = "" if saved_eval_knockout is None else f" eval_knockout={saved_eval_knockout:.3f}"
     line = (
         f"stage1_pass={pass_text} eval_plastic={saved_eval_plastic:.3f}{ko_part} "
-        f"random={ctx.random_food:.3f} ratio_vs_random={summary['ratio_vs_random']}"
+        f"random={ctx.random_food:.3f} blind={ctx.blind_food:.3f} ratio_vs_random={summary['ratio_vs_random']}"
     )
     holdout_fields, holdout_suffix = _holdout_fields(result, getattr(ctx, "holdout_pairs", ()))
     summary.update(holdout_fields)
