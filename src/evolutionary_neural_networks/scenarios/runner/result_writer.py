@@ -1,7 +1,6 @@
 """Persist one stage run and record its original command and environment."""
 
 import json
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -34,8 +33,9 @@ def _reserve_history(out_dir: Path) -> Path:
 class FileResultWriter:
     """Capture provenance before setup and claim the directory before the first generation."""
 
-    def __init__(self, args, argv=None):
+    def __init__(self, args, stage: str, argv=None):
         self.args = args
+        self.stage = stage
         self.directory = None if args.no_write else Path(args.out_dir)
         self.environment = capture_run_environment(argv) if self.directory is not None else {}
         self.history: Path | None = None
@@ -45,7 +45,7 @@ class FileResultWriter:
         """Show the run to the viewer before setup, which can take minutes."""
         if self.directory is not None:
             _refuse_used(self.directory)
-            record = {"stage": Path(sys.argv[0]).stem, "arguments": plain_arguments(self.args)}
+            record = {"stage": self.stage, "arguments": plain_arguments(self.args)}
             self._record = run_record.announce(self.directory, record)
 
     def reserve(self) -> None:
@@ -70,7 +70,7 @@ class FileResultWriter:
         if self.directory is not None:
             if hasattr(self.args, "grid"):
                 arguments = complete_run_manifest(self.environment, self.args, config)["config"]["arguments"]
-                metadata = {**metadata, "stage": Path(sys.argv[0]).stem, "arguments": arguments}
+                metadata = {**metadata, "stage": self.stage, "arguments": arguments}
             # A reader or stop request can arrive while NumPy writes the new archive.
             with TemporaryDirectory(dir=self.directory) as tmp:
                 path = save_genome(Path(tmp) / "checkpoint.npz", genome, config, metadata)

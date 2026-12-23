@@ -74,9 +74,8 @@ def test_reject_user_paths_and_invalid_commands(tmp_path):
 
 def test_live_checkpoint_and_partial_history(tmp_path, monkeypatch):
     monkeypatch.setattr(result_writer, "capture_run_environment", lambda _: {})
-    monkeypatch.setattr(result_writer.sys, "argv", ["experiments/evolve/stage2.py"])
     args = Namespace(out_dir=tmp_path, no_write=False, grid=[8, 8, 8], seed=4, gens=10, seeds=2, fluid_flow=True)
-    writer = result_writer.FileResultWriter(args)
+    writer = result_writer.FileResultWriter(args, "stage2")
     writer.reserve()
     writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(), {"gen": 0})
     writer.append_row({"gen": 1, "fitness_best": 2.5})
@@ -137,6 +136,7 @@ def test_info_during_replay_load(monkeypatch):
             "seed": 1,
             "revision": 0,
             "training": True,
+            "stages": runs.choices(),
             "replay": None,
         }
         with pytest.raises(ValueError, match="Another world is loading"):
@@ -147,7 +147,8 @@ def test_info_during_replay_load(monkeypatch):
     with ThreadPoolExecutor() as pool:
         viewer.control(cmd)
     assert new.unlimited is True
-    assert viewer.info() == {"seed": 2, "revision": 1, "training": True, "replay": new.details}
+    info = viewer.info()
+    assert (info["seed"], info["revision"], info["replay"]) == (2, 1, new.details)
 
 
 def test_leave_replay_returns_to_the_first_world(monkeypatch):
@@ -224,12 +225,11 @@ def test_job_matches_checkpoint_with_another_output_name(monkeypatch, tmp_path):
     process.poll.return_value = None
     monkeypatch.setattr(runs.subprocess, "Popen", Mock(return_value=process))
     monkeypatch.setattr(result_writer, "capture_run_environment", lambda _: {})
-    monkeypatch.setattr(result_writer.sys, "argv", ["experiments/evolve/stage2.py"])
     manager = runs.Runs(tmp_path, tmp_path / "missing")
     job = manager.launch(dict(stage="stage2", seed=1, gens=4))
     folder = Path(job["id"]).parent / "renamed"
     args = Namespace(out_dir=folder, no_write=False, grid=[8, 8, 8], seed=1, gens=4, seeds=2, fluid_flow=False)
-    writer = result_writer.FileResultWriter(args)
+    writer = result_writer.FileResultWriter(args, "stage2")
     writer.reserve()
     writer.save_checkpoint({"weights": np.ones(1)}, matter_brain_config(), {"gen": 0})
     catalog = manager.catalog()

@@ -24,9 +24,8 @@ ROOT = Path(__file__).resolve().parents[3]
 def writer(tmp_path, monkeypatch):
     monkeypatch.setenv("ENN_RUN_INDEX", str(tmp_path / "index.txt"))
     monkeypatch.setattr(result_writer, "capture_run_environment", lambda _: {})
-    monkeypatch.setattr(result_writer.sys, "argv", ["experiments/evolve/stage3.py"])
     args = Namespace(out_dir=tmp_path / "far/away", no_write=False, grid=[8, 8, 8], seed=4, gens=10, seeds=2)
-    return result_writer.FileResultWriter(args)
+    return result_writer.FileResultWriter(args, "stage3")
 
 
 def test_each_stage_script_is_known_to_the_viewer():
@@ -58,12 +57,12 @@ def test_run_in_any_folder_is_listed_from_setup_to_summary(writer, tmp_path):
 def test_second_run_cannot_announce_in_a_used_folder(writer):
     writer.announce()
     with pytest.raises(FileExistsError, match="Another run"):
-        result_writer.FileResultWriter(writer.args).announce()
+        result_writer.FileResultWriter(writer.args, "stage3").announce()
     writer._record.close()
     writer.announce()  # A run that ended before its first result leaves the folder free.
     writer.reserve()
     with pytest.raises(FileExistsError, match="history.jsonl"):
-        result_writer.FileResultWriter(writer.args).announce()
+        result_writer.FileResultWriter(writer.args, "stage3").announce()
 
 
 def test_record_lock_ends_with_its_process(tmp_path):
@@ -179,8 +178,8 @@ def test_damaged_record_keeps_a_run_with_results(writer, tmp_path):
     assert item["stage"] == "stage3" and item["state"] == "finished"
 
 
-def test_run_of_a_wrapper_script_gets_its_stage_from_the_results(writer, monkeypatch):
-    monkeypatch.setattr(result_writer.sys, "argv", ["my_sweep.py"])
+def test_run_of_a_wrapper_script_gets_its_stage_from_the_results(writer):
+    writer.stage = "my_sweep"  # Old runs recorded the name of the script that started them.
     writer.announce()
     writer.reserve()
     writer.write_summary({"stage3_pass": False}, matter_brain_config())

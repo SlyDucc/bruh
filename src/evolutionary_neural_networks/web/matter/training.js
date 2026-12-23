@@ -89,23 +89,21 @@ export function createLoader(send) {
   };
 }
 
-function bindTraining(refresh, switchWorld, loader) {
-  const tasks = {
-    stage1: ["1 · Foraging", 60], stage2: ["2 · Adaptation", 150], stage3: ["3 · Digging", 200],
-    stage4: ["4 · Dam building", 200], stage4_stepup: ["4 · Step up", 200], comm: ["Communication", 200],
-  };
-  for (const [id, [name]] of Object.entries(tasks)) $("task").add(new Option(name, id));
+function bindTraining(stages, refresh, switchWorld, loader) {
+  for (const { id, title } of stages) $("task").add(new Option(title, id));
+  const chosen = () => stages.find(stage => stage.id === $("task").value);
   $("device").add(new Option("CPU", "cpu"));
   $("device").add(new Option("CUDA", "cuda"));
   $("task").onchange = () => {
-    if (!$("smoke").checked) $("gens").value = tasks[$("task").value][1];
-    $("warm-label").hidden = $("task").value === "stage1";
-    $("coev").parentElement.hidden = $("task").value !== "comm";
+    if (!$("smoke").checked) $("gens").value = chosen().gens;
+    $("warm-label").hidden = !chosen().warm_start;
+    $("coev").parentElement.hidden = !chosen().coev;
   };
   $("smoke").onchange = () => {
     $("gens").disabled = $("smoke").checked;
-    $("gens").value = $("smoke").checked ? 2 : tasks[$("task").value][1];
+    $("gens").value = $("smoke").checked ? chosen().smoke_gens : chosen().gens;
   };
+  $("task").onchange();
   $("trainer").onsubmit = async event => {
     event.preventDefault();
     $("train").disabled = true;
@@ -231,7 +229,7 @@ export function initTraining(info, hooks = {}) {
       unlimited.disabled = false;
     }
   };
-  bindTraining(refresh, switchWorld, loader);
+  bindTraining(info.stages, refresh, switchWorld, loader);
   void refresh();
   setInterval(() => refresh(), 5000);
 }

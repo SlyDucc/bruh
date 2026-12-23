@@ -7,7 +7,7 @@ network capacity metrics. Nothing here imports `experiments/`.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 
 import jax
 import jax.numpy as jnp
@@ -31,6 +31,7 @@ __all__ = [
     "repeat_seeds",
     "run_chunked",
     "run_paired",
+    "sensing_body",
     "single_grouped",
     "train_keys",
     "train_world_seeds",
@@ -116,19 +117,17 @@ def run_paired(rollout, states, genomes_a, genomes_b, extras: Iterable = ()) -> 
     return tuple(x[:half] for x in out), tuple(x[half:] for x in out)
 
 
+def sensing_body(options: Mapping) -> BodyConfig:
+    """Return the body with the vision and eating options of a run. A missing or unset option keeps the body default."""
+    names = ("vision_rays", "vision_range", "eat_cost")
+    return BodyConfig(**{name: options[name] for name in names if options.get(name) is not None})
+
+
 def world_config(args) -> WorldConfig:
     """Return the per-world config of a stage run from its grid, agents, physics ticks, and fluid flow options."""
-    body_kwargs: dict = {
-        "vision_rays": bool(getattr(args, "vision_rays", False)),
-        "vision_range": int(getattr(args, "vision_range", 24)),
-    }
-    eat_cost = getattr(args, "eat_cost", None)
-    if eat_cost is not None:
-        body_kwargs["eat_cost"] = float(eat_cost)
-    body = BodyConfig(**body_kwargs)
     return WorldConfig(
         grid=Config(args.grid[0], args.grid[1], args.grid[2]),
-        body=body,
+        body=sensing_body(vars(args)),
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
         fluid_flow=args.fluid_flow,

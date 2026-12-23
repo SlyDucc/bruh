@@ -5,7 +5,7 @@ from zipfile import BadZipFile
 
 from evolutionary_neural_networks.viewer.metrics import read_rows
 from evolutionary_neural_networks.viewer.replay import Replay
-from evolutionary_neural_networks.viewer.runs import Runs, integer
+from evolutionary_neural_networks.viewer.runs import Runs, choices, integer
 
 
 class TrainingViewer:
@@ -40,6 +40,7 @@ class TrainingViewer:
             return {
                 **self.sim.info(),
                 "training": True,
+                "stages": choices(),
                 "revision": self.revision,
                 "replay": getattr(self.sim, "details", None),
             }

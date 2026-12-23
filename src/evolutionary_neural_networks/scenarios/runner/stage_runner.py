@@ -170,12 +170,14 @@ class ResultWriter(Protocol):
 
 @dataclass(frozen=True)
 class StageSpec:
-    """Immutable stage definition consumed by `run_stage` (ADR 0017).
+    """The functions of one stage, consumed by `run_stage` (ADR 0017).
 
+    `name` is the id of the stage in `scenarios.stages`. Saved runs record it.
     `selection_modes` lists the modes the stage supports. The `memory` mode needs a
     `train_step` that returns rank scores (ADR 0026), so a stage must opt in to it.
     """
 
+    name: str
     setup: Callable[[RunOptions], Any]
     train_step: Callable[[Any, int, Any], tuple[np.ndarray, dict]]
     evaluate_best: Callable[[Any, int, Any, Any], CheckpointOutcome]

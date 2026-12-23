@@ -1,7 +1,6 @@
 """Check how the stage scripts turn a command line into run options, and which runs they refuse."""
 
 import importlib.util
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -58,7 +57,7 @@ def _started(monkeypatch, module, argv, population=None):
     """Return the stage spec and the options that a command line starts."""
     started = []
     monkeypatch.setattr(stage_cli, "run_stage", lambda spec, options, writer: started.append((spec, options)) or 0)
-    monkeypatch.setattr(stage_cli, "FileResultWriter", lambda args, argv: None)
+    monkeypatch.setattr(stage_cli, "FileResultWriter", lambda args, stage, argv: None)
     monkeypatch.setattr(stage_cli, "_record_brain_options", lambda options, args: args)
     monkeypatch.setattr(stage_cli.RunOptions, "population", population)
     module.main(argv)
@@ -87,7 +86,6 @@ def test_building_scripts_set_up_their_own_task(monkeypatch, name, task):
 
 def test_a_population_starts_only_where_it_fits(monkeypatch):
     module = _script("stage2")
-    monkeypatch.setattr(sys, "argv", ["experiments/evolve/stage2.py"])
     outputs = module.STAGE.n_out
 
     def start(flag, stage, n_outputs):

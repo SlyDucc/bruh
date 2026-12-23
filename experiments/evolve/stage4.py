@@ -17,6 +17,9 @@ from evolutionary_neural_networks.scenarios.runner.stage_cli import add_common_s
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     StageSpec,
 )
+from evolutionary_neural_networks.scenarios.stages import STAGES
+
+DEFINITION = STAGES["stage4"]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -24,21 +27,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     add_common_stage_args(
         p,
-        steps=500,
+        DEFINITION.defaults,
         out_dir=Path("runs/stage4"),
         after_physics=(
-            lambda parser: parser.add_argument("--inventory-size", type=int, default=4),
-            lambda parser: parser.add_argument("--breach-width", type=int, choices=(1, 2), default=2),
-            lambda parser: parser.add_argument("--bricks", type=int, default=4),
-            lambda parser: parser.add_argument("--mix-fresh-frac", type=float, default=0.0),
+            lambda parser: parser.add_argument("--inventory-size", type=int),
+            lambda parser: parser.add_argument("--breach-width", type=int, choices=(1, 2)),
+            lambda parser: parser.add_argument("--bricks", type=int),
+            lambda parser: parser.add_argument("--mix-fresh-frac", type=float),
         ),
     )
     args = p.parse_args(argv)
     if args.smoke:
-        args.pop, args.agents_per_world, args.elites = 4, 1, 2
-        args.seeds, args.eval_seeds, args.eval_every = 2, 2, 1
-        args.steps, args.gens, args.grid = 20, 2, [14, 8, 14]
-        args.physics_ticks = 1
+        vars(args).update(DEFINITION.smoke)
     check_stage_args(p, args, solo_stage="Stage 4")
     if args.bricks < 1 or not 0.0 <= args.mix_fresh_frac <= 1.0:
         p.error("--bricks must be 1 or more and --mix-fresh-frac must lie in [0, 1]")
@@ -66,6 +66,7 @@ def _format_row(row: dict) -> str:
 
 
 STAGE = StageSpec(
+    name=DEFINITION.id,
     setup=_setup,
     train_step=_train_step,
     evaluate_best=_evaluate_best,
