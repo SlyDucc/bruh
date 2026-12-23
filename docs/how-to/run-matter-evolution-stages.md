@@ -272,11 +272,15 @@ Both forms run 256 pairs of genome and world seed in each generation.
 The two scores run one after the other, so a generation can take longer on a GPU at the same cost.
 In `history.jsonl`, `fitness_finalist_mean` is the mean score of the finalists on the new worlds only.
 The field `finalist_swaps` counts the parents that the second score changed.
-The two forms compute `fitness_best` from different numbers of worlds, so do not compare it between them.
+The field `fitness_best` reads high in both forms, because the same scores choose the best genome.
+With finalists, it still includes the score that chose them. Do not compare it between the two forms.
+Each generation rotates which worlds come first, so that the first score covers all landscape types over time.
 
-With `--holdout-seeds N`, a lifetime run scores the winning checkpoint on N holdout worlds after selection ends.
+With `--holdout-seeds N`, a lifetime run scores two genomes on N holdout worlds after selection ends.
 Selection never reads these worlds, and they are the same for all runs.
-Compare `holdout_fitness_mean` and `holdout_memory_score` in `summary.json`.
+In `summary.json`, the `holdout_` fields belong to the best checkpoint and the `final_holdout_` fields to the last champion.
+To compare two forms of selection, use `final_holdout_fitness_mean` and `final_holdout_memory_score`.
+If `best_gen` is 0, the best checkpoint can be the starting genome and shows nothing about selection.
 
 ## Check the contribution of hormones
 

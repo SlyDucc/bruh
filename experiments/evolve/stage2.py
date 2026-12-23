@@ -43,7 +43,7 @@ def _add_selection_args(p):
     )
     p.add_argument("--finalist-seeds", type=int, help="new worlds for each finalist (default: 8 with --finalists)")
     p.add_argument(
-        "--holdout-seeds", type=int, default=0, help="holdout worlds for the winning checkpoint after selection ends"
+        "--holdout-seeds", type=int, default=0, help="holdout worlds for the best checkpoint and the last champion"
     )
 
 

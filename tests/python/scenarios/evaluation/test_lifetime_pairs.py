@@ -11,7 +11,7 @@ from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.scenarios.evaluation import lifetime
 from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageResult
-from evolutionary_neural_networks.scenarios.stage_common import train_keys, train_world_seeds
+from evolutionary_neural_networks.scenarios.stage_common import train_keys, train_world_seeds, train_worlds
 
 STEPS, SEEDS, GROUPS, AGENTS = 4, (3, 5), 3, 2
 
@@ -133,11 +133,19 @@ def test_finalists_run_on_new_worlds_and_supply_every_elite(scored):
     fitness, row = lifetime.train_step(SimpleNamespace(args=args), 5, {"x": jnp.arange(8.0)})
     (_, before, keys_before), (ids, after, keys_after) = scored
     assert ids.shape == (2, 2) and sorted(ids.reshape(-1)) == [4, 5, 6, 7]
-    assert before + after == train_world_seeds(7, 5, 8, 10_000) and len(set(before + after)) == 8
-    np.testing.assert_array_equal(np.concatenate([keys_before, keys_after]), train_keys(7, 5, 8))
+    worlds = dict(zip(train_world_seeds(7, 5, 8, 10_000), train_keys(7, 5, 8), strict=True))
+    assert len(before) == 2 and sorted(before + after) == sorted(worlds)
+    for seed, key in zip(before + after, np.concatenate([keys_before, keys_after]), strict=True):
+        np.testing.assert_array_equal(key, worlds[seed])
     np.testing.assert_allclose(fitness, [0, 1, 2, 3, 4 + 10 * 6 / 8, 5, 6, 7])
     # Genome 4 takes the place of genome 6 beside genome 7.
     assert (row["fitness_best"], row["fitness_finalist_mean"], row["finalist_swaps"]) == (11.5, 8.0, 1)
+
+
+@pytest.mark.parametrize("run_seed", [0, 3000, 6001])
+def test_first_scores_cover_every_landscape_equally(run_seed):
+    firsts = [seed % 5 for gen in range(5) for seed, _ in train_worlds(run_seed, gen, 2, 8, 10_000)[:2]]
+    assert np.bincount(firsts).tolist() == [2] * 5
 
 
 def test_holdout_scores_the_saved_checkpoint_with_the_brain_of_its_size(scored):
@@ -146,16 +154,18 @@ def test_holdout_scores_the_saved_checkpoint_with_the_brain_of_its_size(scored):
     rebuilt = []
     ctx.capacity = SimpleNamespace(rebuild=lambda brain: rebuilt.append((brain.config, brain.slots)))
     genome = {"x": np.ones(1), "node_mask": np.ones(small.m)}
-    result = StageResult({}, {}, 0, None, best_single=genome, best_meta={"float_slots": 64})
+    champion = {"x": np.full(1, 2.0), "node_mask": np.ones(grown.m)}
+    result = StageResult({}, {}, 0, champion, best_single=genome, best_meta={"float_slots": 64})
     final = lifetime.finalize(ctx, result, None)
     assert rebuilt == [(small.config, 64), (grown.config, 64)]
-    assert scored[0][1] == [31_000, 31_001, 31_002]
-    assert final.holdout_outcome == {"holdout_fitness_mean": 1.0, "holdout_fitness_best": 1.0}
+    assert [seeds for _, seeds, _ in scored] == [[31_000, 31_001, 31_002]] * 2
+    outcome = final.holdout_outcome
+    assert (outcome["final_holdout_fitness_mean"], outcome["holdout_fitness_mean"]) == (2.0, 1.0)
     rebuilt.clear()
     lifetime.finalize(
         ctx,
         StageResult(
-            {}, {}, 0, None, best_single={**genome, "node_mask": np.ones(grown.m)}, best_meta={"float_slots": 64}
+            {}, {}, 0, champion, best_single={**genome, "node_mask": np.ones(grown.m)}, best_meta={"float_slots": 64}
         ),
         None,
     )

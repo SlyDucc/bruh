@@ -76,7 +76,7 @@ def test_finalist_worlds_replay_like_training(chem, index, groups):
     item = runs.discover([ROOT])[str(ROOT / "stage1-face-51acaae")]
     item = dict(item, stage="stage2", options=options, seed=SEED, seeds=3, generation=GEN, fluid=True)
     sim = replay.Replay(item, GEN, index)
-    seeds, keys = _training_schedule()
+    seeds, keys = zip(*stage_common.train_worlds(SEED, GEN, 1, 2, 10_000), strict=True)
     evaluator = Stage2Evaluator(*stage2.stage2_chems(chem), sim._world_cfg, sim.limit)
     states, *_ = evaluator._seed_worlds([(seeds[index], keys[index], 0, 0)], sim._brain, groups=groups)
     _assert_same(sim.initial, states, 0)
