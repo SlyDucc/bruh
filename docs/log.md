@@ -376,4 +376,4 @@ Entries before 2026-12-15 record changes one at a time.
 
 ## 2026-12-23
 
-- Accepted [ADR 0031](adr/0031-pass-rates-do-not-scale-chances.md): a physics pass that skips ticks does not scale its rates. It replaces section 4, point 4 of [ADR 0012](adr/0012-material-world.md). No simulation result changes.
+- Accepted [ADR 0032](adr/0032-pass-rates-do-not-scale-chances.md): a physics pass that skips ticks does not scale its rates. It replaces section 4, point 4 of [ADR 0012](adr/0012-material-world.md). No simulation result changes.

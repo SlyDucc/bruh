@@ -1,6 +1,6 @@
 ---
 type: ADR
-title: "0031: slower passes do not scale their rates"
+title: "0032: slower passes do not scale their rates"
 description: "Records that each run of a physics pass makes the change for one tick, so a pass that skips ticks acts slower than its catalog rate."
 status: accepted
 tags:
@@ -13,11 +13,11 @@ generated:
 stale_after: "2027-06-23"
 sources:
   - id: design-issue
-    title: "Design issue 375: ADR 0031: slower passes do not scale their rates"
+    title: "Design issue 375: ADR 0032: slower passes do not scale their rates"
     resource: https://github.com/SlyDucc/bruh/issues/375
 ---
 
-# ADR 0031: Slower passes do not scale their rates
+# ADR 0032: Slower passes do not scale their rates
 
 - **Status:** Accepted
 - **Implementation:** Complete. The code already works this way. `tests/python/matter/world/test_tick_schedule.py` checks the schedule and the rates.

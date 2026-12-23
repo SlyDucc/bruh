@@ -93,7 +93,7 @@ def test_every_pass_runs_on_every_tick_without_rates(chem) -> None:
 
 
 def test_slow_passes_do_not_scale_their_rates(chem) -> None:
-    """A pass at rate 2 makes the same change in 8 ticks as 4 runs at rate 1 (ADR 0031)."""
+    """A pass at rate 2 makes the same change in 8 ticks as 4 runs at rate 1 (ADR 0032)."""
     cells = initial_cells(Config(8, 8, 8), chem)
     cells = cells.replace(odor=jnp.ones_like(cells.odor))
     slow = run_ticks(cells, chem, KEY, 0, 8, passes=(fields_pass,), rates=(2,))
