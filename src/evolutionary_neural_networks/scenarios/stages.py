@@ -30,8 +30,11 @@ class Stage:
 
     `id` names the script in `experiments/evolve/` and the stage in saved runs, so it must not change.
     `summary_key` finds the stage of a run that did not save it (see `stage_from_summary`).
-    `estimates` replace `defaults` for saved runs that did not record an option.
+    `estimates` replace `defaults` for saved runs that did not record an option. When you change or add a default,
+    put the value that older runs used in `estimates`, or their replays change without an error.
     `layout(grid, chem, options, seed, index, gen)` returns the cells, spawns, and masks of train world `index`.
+    Replays use `body` and `layout`. The evaluators build the same worlds themselves, and
+    `tests/python/viewer/test_replay_matches_training.py` compares the two.
     """
 
     id: str

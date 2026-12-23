@@ -103,6 +103,7 @@ function bindTraining(stages, refresh, switchWorld, loader) {
     $("gens").disabled = $("smoke").checked;
     $("gens").value = $("smoke").checked ? chosen().smoke_gens : chosen().gens;
   };
+  $("task").onchange();
   $("trainer").onsubmit = async event => {
     event.preventDefault();
     $("train").disabled = true;

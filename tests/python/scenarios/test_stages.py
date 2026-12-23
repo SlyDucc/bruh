@@ -25,8 +25,9 @@ def test_the_command_line_uses_the_definition(stage):
 
 
 def test_old_runs_keep_the_settings_of_their_time():
-    assert STAGES["stage1"].settings({})["steps"] == 400
-    assert STAGES["stage2"].settings({})["curriculum"] == "classic"
+    foraging, adaptation = STAGES["stage1"].settings({}), STAGES["stage2"].settings({})
+    assert (foraging["agents_per_world"], foraging["steps"], foraging["physics_ticks"]) == (8, 400, 4)
+    assert (adaptation["curriculum"], adaptation["steps"]) == ("classic", 400)
     assert STAGES["comm"].settings({"steps_per_trial": 33})["steps"] == 33
     assert STAGES["comm"].settings({"steps_per_trial": 33, "steps": 9})["steps"] == 9
 
