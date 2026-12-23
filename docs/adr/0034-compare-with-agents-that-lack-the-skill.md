@@ -35,11 +35,13 @@ The food parts of two bars in [ADR 0013](0013-matter-evolution-curriculum.md) do
 Stage 1 teaches an agent to find food with its senses. Its bar is 3 times the food of a random agent.
 `BlindForager` uses no sense. It walks forward, turns at random, and bites at each step.
 
-| Agent, mean of the 4 Stage 1 evaluation worlds | Food | Times random |
-| :--- | ---: | ---: |
-| `RandomAgent` | 12.2 | 1.0 |
-| `ReactiveForager` | 32.8 | 2.7 |
-| `BlindForager` | 46.3 | 3.8 |
+The table gives the food on the 4 Stage 1 evaluation worlds, with 16 copies of each world.
+
+| Agent | Mean food | Times random | Lowest and highest copy |
+| :--- | ---: | ---: | ---: |
+| `RandomAgent` | 16.1 | 1.0 | 4.8 to 30.6 |
+| `ReactiveForager` | 41.1 | 2.6 | 22.6 to 62.7 |
+| `BlindForager` | 66.7 | 4.1 | 30.7 to 113.8 |
 
 Stage 3 teaches an agent to dig a berm and grow food on wet soil.
 Its food bar is 1.3 times the reactive agent, which is 39.0 in the 8 evaluation worlds.
@@ -55,10 +57,13 @@ Its food bar is 1.3 times the reactive agent, which is 39.0 in the 8 evaluation 
 
 Add one control to each bar, on the same evaluation worlds:
 
-- **Stage 1:** the evolved agent must also eat more than `BlindForager`.
+- **Stage 1:** the evolved agent must also eat more than `BlindForager`. Both use the same number of copies of each world, because one copy is too noisy.
 - **Stage 3:** the evolved agent must also eat more than the same genome with a body that cannot dig.
 
 The Stage 3 control sets `dig_strength` below the hardness of every material. The senses and actions of the agent stay the same.
+This control runs only when the agent meets every other condition. Otherwise it cannot change the result, and the run records `null`.
+
+With `--eval-mode shared`, the evolved agent shares one world with the whole population, but `BlindForager` runs in worlds of the normal group size.
 
 ## Alternatives considered
 
@@ -76,5 +81,6 @@ The Stage 3 control sets `dig_strength` below the hardness of every material. Th
 ### Negative and risks
 
 - Earlier pass results do not compare directly with new ones. In Stage 3, the saved best checkpoint can also change, because a checkpoint that passes ranks first. Fitness does not change.
-- Stage 1 runs one more baseline before training. Stage 3 runs one more rollout at each evaluation.
+- Stage 1 runs one more baseline before training. Stage 3 runs one more rollout at each evaluation that meets the other conditions. The GPU time is not measured.
+- The random baseline still uses one copy of each world, so the limit of 3 times random stays noisy.
 - The controls need more food, not a set margin. A small lead on a few worlds can be chance, so compare holdout worlds before you claim a skill.

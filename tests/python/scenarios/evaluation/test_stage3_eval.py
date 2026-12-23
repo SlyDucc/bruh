@@ -154,13 +154,15 @@ def test_build_summary_judges_best_checkpoint():
         "chain_verified": 0.8,
     }
     ko = {**best_ev, "food": 2.0, "chain_verified": 0.0}
-    no_dig = {**ko, "food": 5.0}
     final_ev = {**best_ev, "food": 1.0, "chain_verified": 0.0}
-    best, last = (best_ev, ko, no_dig), (final_ev, ko, no_dig)
+    best, last = (best_ev, ko, 5.0), (final_ev, ko, None)
     result = StageResult(best_payload=best, last_payload=last, best_gen=0, last_best_single=None)
     summary, line = stage3.build_summary(ctx, result, started=0.0)
     assert summary["stage3_pass"] is True
-    assert summary["best_gen"] == 0 and summary["best_eval_food_no_dig"] == 5.0
+    assert summary["best_gen"] == 0 and (summary["best_eval_food_no_dig"], summary["final_eval_food_no_dig"]) == (
+        5.0,
+        None,
+    )
     assert summary["ratio_vs_reactive"] == pytest.approx(1.5)
     assert summary["ratio_vs_wait"] == pytest.approx(1.5)
     assert "stage3_pass=True" in line and "best_food=6.000" in line

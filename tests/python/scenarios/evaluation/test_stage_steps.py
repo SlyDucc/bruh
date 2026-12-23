@@ -86,10 +86,16 @@ def test_stage2_evaluation_keeps_both_phases_of_both_arms(monkeypatch):
     assert tuple(outcome.row_updates[name] for name in names) == outcome.payload
 
 
-def test_stage3_evaluation_scores_three_arms(monkeypatch):
-    outcome = _evaluate(monkeypatch, stage3, _ctx())
-    assert [arm["food"] for arm in outcome.payload] == [17.0, 10.0, 7.0]
-    assert outcome.row_updates["eval_food_no_dig"] == 7.0
+@pytest.mark.parametrize(("reactive_food", "no_dig_food"), [(1.0, 7.0), (17.0, None)])
+def test_stage3_runs_the_no_dig_control_only_when_it_decides(monkeypatch, reactive_food, no_dig_food):
+    ctx = _ctx()
+    ctx.baselines["reactive_food"] = reactive_food
+    outcome = _evaluate(monkeypatch, stage3, ctx)
+    ev, ko, measured = outcome.payload
+    assert (ev["food"], ko["food"], measured) == (17.0, 10.0, no_dig_food)
+    assert outcome.row_updates["eval_food_no_dig"] == no_dig_food
+    assert outcome.key == (no_dig_food is not None, 17.0)
+    assert len(ctx.evaluator.calls) == (2 if no_dig_food is None else 3)
 
 
 def test_building_evaluation_scores_three_arms(monkeypatch):

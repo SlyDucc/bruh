@@ -13,14 +13,15 @@ Assumed signatures (matching each stage's eval values):
 
 - Stage 1 evaluator: ``checkpoint_key(eval_food_plastic)`` and
   ``judge_pass(best_food, best_knockout, random_food, blind_food)`` with pass bar
-  ``best_food > 0 and best_food >= 3.0 * random_food and best_knockout < best_food``.
+  ``best_food >= 3.0 * random_food and best_food > max(0.0, blind_food, best_knockout)``.
 - Stage 2 evaluator: ``checkpoint_key(eval_post_plastic)`` and
   ``judge_pass(best_post, best_knockout_post, random_post)`` with pass bar
   ``best_post > 0 and best_post >= 1.5 * best_knockout_post and best_post >= 3.0 * random_post``.
-- Stage 3 evaluator: ``checkpoint_key(ev, ko, baselines)`` and
-  ``judge_pass(ev, ko, no_dig, baselines)`` where the first three are evaluator
-  summary dicts and ``baselines`` carries ``reactive_food``/``wait_food``.
-  Key is ``(judge_pass(ev, ko, no_dig, baselines), ev["food"])``.
+- Stage 3 evaluator: ``checkpoint_key(ev, ko, no_dig_food, baselines)`` and
+  ``judge_pass(ev, ko, no_dig_food, baselines)`` where ``ev``/``ko`` are evaluator
+  summary dicts, ``no_dig_food`` is None when that control did not run, and
+  ``baselines`` carries ``reactive_food``/``wait_food``.
+  Key is ``(judge_pass(ev, ko, no_dig_food, baselines), ev["food"])``.
 - shared Stage 4 evaluator: ``checkpoint_key(ev, no_place, ko)`` and
   ``judge_pass(ev, no_place, ko)`` with evaluator summary dicts. Key is
   ``(judge_pass(ev, no_place, ko), ev["building_verified"] >= 0.5, ev["food"])``.
@@ -109,7 +110,7 @@ def test_stage3_checkpoint_order() -> None:
     }
     passing3 = _stage3_ev(food=6.0, chain_verified=0.6)
     ko3 = _stage3_ev(food=2.0, chain_verified=0.0)
-    no_dig3 = _stage3_ev(food=5.0, chain_verified=0.0)
+    no_dig3 = 5.0
     high_food_failing3 = _stage3_ev(food=20.0, chain_verified=0.4)
     ko_blocked3 = _stage3_ev(food=6.0, chain_verified=0.6)
     ko_blocked3_ko = _stage3_ev(food=6.0, chain_verified=0.6)
@@ -169,9 +170,10 @@ def test_pass_bars_include_their_edges() -> None:
         (12.9, 0.5, 1.0, 10.0, 1.0, False),
         (13.0, 0.49, 10.0, 10.0, 1.0, False),
         (13.0, 0.5, 10.0, 10.0, 13.0, False),
+        (13.0, 0.5, 10.0, 10.0, None, False),
     ):
         baselines = {"reactive_food": reactive, "wait_food": wait}
-        assert stage3_eval.judge_pass(_stage3_ev(food, chain), ko, _stage3_ev(no_dig, 0.0), baselines) is passes
+        assert stage3_eval.judge_pass(_stage3_ev(food, chain), ko, no_dig, baselines) is passes
     denied, off = _stage4_ev(10.0, 100.0, 0.0), _stage4_ev(1.0, 1.0, 0.0)
     for food, verified, passes in ((15.0, 0.5, True), (14.9, 0.5, False), (15.0, 0.49, False)):
         assert building_eval.judge_pass(_stage4_ev(food, 100.0, verified), denied, off) is passes

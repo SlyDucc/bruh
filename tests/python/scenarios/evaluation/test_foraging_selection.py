@@ -115,12 +115,13 @@ def test_all_baselines_run_in_every_validation_world():
     pairs, calls = [(10_000, 0), (10_001, 0), (10_002, 0)], []
 
     def episode(brain, genomes, seed_keys):
-        calls.append((type(brain).__name__, seed_keys))
+        copies = len(genomes["target_rgb"] if isinstance(genomes, dict) else genomes)
+        calls.append((type(brain).__name__, copies, seed_keys))
         return np.array([[len(calls)]]), None
 
-    random_food, _name, blind_food, reactive_food = foraging._baselines(SimpleNamespace(episode=episode), 2, pairs)
+    random_food, _name, blind_food, reactive_food = foraging._baselines(SimpleNamespace(episode=episode), 2, 16, pairs)
     assert (random_food, blind_food, reactive_food) == (1.0, 2.0, 3.0)
-    assert calls == [("RandomAgent", pairs), ("BlindForager", pairs), ("ReactiveForager", pairs)]
+    assert calls == [("RandomAgent", 1, pairs), ("BlindForager", 16, pairs), ("ReactiveForager", 1, pairs)]
 
 
 def test_setup_wires_the_worlds_of_each_phase(monkeypatch):

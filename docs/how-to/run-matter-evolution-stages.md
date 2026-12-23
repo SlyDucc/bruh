@@ -392,7 +392,8 @@ The difference measures the contribution of in-life learning, not the contributi
 A high food score alone does not show that the agent learns during its life.
 
 The curriculum pass bars come from [ADR 0013](../adr/0013-matter-evolution-curriculum.md).
-[ADR 0034](../adr/0034-compare-with-agents-that-lack-the-skill.md) adds the blind and no-dig controls:
+[ADR 0034](../adr/0034-compare-with-agents-that-lack-the-skill.md) adds the blind and no-dig controls.
+The no-dig control runs only when the genome meets every other Stage 3 condition. Otherwise `eval_food_no_dig` is `null`.
 
 | Stage | Acceptance criteria |
 | :--- | :--- |

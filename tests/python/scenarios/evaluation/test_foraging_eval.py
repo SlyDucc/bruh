@@ -119,7 +119,7 @@ def test_reactive_baseline_receives_one_group_of_agent_parameters():
                 return np.full((len(pairs), 1, 2), 3.0), None
             return np.ones((len(pairs), 1, 2)), None
 
-    random, _, blind, reactive = foraging._baselines(Recorder(), 2, SEED_PAIRS)
+    random, _, blind, reactive = foraging._baselines(Recorder(), 2, 3, SEED_PAIRS)
     assert (random, blind, reactive) == (1.0, 1.0, 3.0)
 
 
@@ -132,7 +132,7 @@ def test_required_control_failure_stops_setup(failed_control):
             return np.ones((len(seed_keys), 1, 2)), None
 
     with pytest.raises(RuntimeError, match=f"{failed_control} failed"):
-        foraging._baselines(BrokenControl(), 2, SEED_PAIRS)
+        foraging._baselines(BrokenControl(), 2, 3, SEED_PAIRS)
 
 
 def test_build_summary_handles_zero_random_and_best_checkpoint():

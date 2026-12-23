@@ -104,21 +104,28 @@ class Stage3Evaluator:
         return self._summarize(out_a), self._summarize(out_b)
 
 
-def judge_pass(ev: dict, ko: dict, no_dig: dict, baselines: dict) -> bool:
-    """Stage 3 pass bar (ADR 0034), judged on the best checkpoint metrics."""
+def _meets_other_conditions(ev: dict, ko: dict, baselines: dict) -> bool:
+    """Every condition of the Stage 3 pass bar except the no-dig control."""
     return bool(
         ev["food"] > 0
         and ev["food"] >= 1.3 * baselines["reactive_food"]
         and ev["food"] >= 1.3 * baselines["wait_food"]
         and ev["food"] > ko["food"]
-        and ev["food"] > no_dig["food"]
         and ev["chain_verified"] >= 0.5
     )
 
 
-def checkpoint_key(ev: dict, ko: dict, no_dig: dict, baselines: dict) -> tuple[bool, float]:
+def judge_pass(ev: dict, ko: dict, no_dig_food: float | None, baselines: dict) -> bool:
+    """Stage 3 pass bar (ADR 0034), judged on the best checkpoint metrics.
+
+    `no_dig_food` is None when the no-dig control did not run, which never passes.
+    """
+    return _meets_other_conditions(ev, ko, baselines) and no_dig_food is not None and ev["food"] > no_dig_food
+
+
+def checkpoint_key(ev: dict, ko: dict, no_dig_food: float | None, baselines: dict) -> tuple[bool, float]:
     """Selection key for the saved best checkpoint; higher wins, ties keep the earlier checkpoint."""
-    return (judge_pass(ev, ko, no_dig, baselines), float(ev["food"]))
+    return (judge_pass(ev, ko, no_dig_food, baselines), float(ev["food"]))
 
 
 def _baselines(args: RunOptions, evaluator: Stage3Evaluator, agents: int, eval_schedules) -> dict:
@@ -189,18 +196,23 @@ def train_step(ctx, gen: int, genomes):
 
 
 def evaluate_best(ctx, gen: int, best_single, genomes):
-    """Score the generation's best genome on eval seeds: plastic, with learning off, and without digging."""
+    """Score the generation's best genome plastic vs knockout on eval seeds.
+
+    The no-dig control runs only when it decides the pass result.
+    """
     args = ctx.args
     worlds = single_grouped(best_single, ctx.agents, args.eval_seeds)
     ko_worlds = single_grouped(learning_off(best_single), ctx.agents, args.eval_seeds)
     ev, ko = ctx.evaluator.episode_worlds_pair(ctx.brain, worlds, ko_worlds, ctx.eval_schedules)
-    no_dig = ctx.evaluator.episode_worlds(ctx.brain, worlds, ctx.eval_schedules, allow_dig=False)
+    no_dig_food = None
+    if _meets_other_conditions(ev, ko, ctx.baselines):
+        no_dig_food = ctx.evaluator.episode_worlds(ctx.brain, worlds, ctx.eval_schedules, allow_dig=False)["food"]
     meta = {
         "gen": gen,
         "eval_food_plastic": ev["food"],
         "eval_chain_frac": ev["chain_verified"],
         "eval_food_knockout": ko["food"],
-        "eval_food_no_dig": no_dig["food"],
+        "eval_food_no_dig": no_dig_food,
         "seed": args.seed,
     }
     return CheckpointOutcome(
@@ -212,10 +224,10 @@ def evaluate_best(ctx, gen: int, best_single, genomes):
             "eval_growth_frac": ev["irrigated_growth"],
             "eval_food_knockout": ko["food"],
             "eval_knockout_chain_frac": ko["chain_verified"],
-            "eval_food_no_dig": no_dig["food"],
+            "eval_food_no_dig": no_dig_food,
         },
-        key=checkpoint_key(ev, ko, no_dig, ctx.baselines),
-        payload=(ev, ko, no_dig),
+        key=checkpoint_key(ev, ko, no_dig_food, ctx.baselines),
+        payload=(ev, ko, no_dig_food),
         checkpoint_meta=meta,
     )
 
@@ -236,7 +248,7 @@ def build_summary(ctx, result, started: float):
         "best_gen": int(result.best_gen),
         "final_eval_food_plastic": final_ev["food"],
         "final_eval_food_knockout": final_ko["food"],
-        "final_eval_food_no_dig": final_no_dig["food"],
+        "final_eval_food_no_dig": final_no_dig,
         "final_eval_chain_frac": final_ev["chain_verified"],
         "final_eval_knockout_chain_frac": final_ko["chain_verified"],
         "final_berm_dug_frac": final_ev["berm_dug"],
@@ -247,7 +259,7 @@ def build_summary(ctx, result, started: float):
         "best_eval_food_plastic": best_ev["food"],
         "best_eval_chain_frac": best_ev["chain_verified"],
         "best_eval_food_knockout": best_ko["food"],
-        "best_eval_food_no_dig": best_no_dig["food"],
+        "best_eval_food_no_dig": best_no_dig,
         "best_eval_knockout_chain_frac": best_ko["chain_verified"],
         "best_berm_dug_frac": best_ev["berm_dug"],
         "best_water_frac": best_ev["water_in_terrace"],
@@ -268,7 +280,7 @@ def build_summary(ctx, result, started: float):
     }
     line = (
         f"stage3_pass={stage3_pass} best_food={best_ev['food']:.3f} best_ko={best_ko['food']:.3f} "
-        f"best_no_dig={best_no_dig['food']:.3f} "
+        f"best_no_dig={'not run' if best_no_dig is None else f'{best_no_dig:.3f}'} "
         f"final_food={final_ev['food']:.3f} final_ko={final_ko['food']:.3f} "
         f"chain={best_ev['chain_verified']:.3f} reactive={reactive_food:.3f} wait={wait_food:.3f} "
         f"random={ctx.baselines['random_food']:.3f} chain_agent={ctx.baselines['chain_agent_food']:.3f}"
