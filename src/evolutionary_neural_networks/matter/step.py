@@ -46,7 +46,8 @@ DEFAULT_PASSES: tuple[Pass, ...] = (
     moisture_pass,
 )
 
-# ADR 0012 section 4 point 4 rates, in DEFAULT_PASSES order. This
+# ADR 0031 rates, in DEFAULT_PASSES order. Each run makes the change for
+# one tick, so a pass with rate 8 acts at 1/8 of its catalog rate. This
 # schedule is opt-in: callers pass it as rates=DEFAULT_PASS_RATES.
 # Support runs every tick so unsupported solids fall one cell per
 # move tick and re-support with no lag.

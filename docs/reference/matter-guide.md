@@ -167,6 +167,8 @@ Missing `*_into` fields mean no change and missing thresholds mean infinity.
 Default `heat_capacity` measures 1000 joules per kilogram per kelvin.
 Default `start_temp` measures 20 degrees Celsius.
 
+A pass that skips ticks does not scale the chance, so a pass with rate 2 acts at half the catalog rate.
+
 Movement properties:
 
 - `state` chooses the move rules for a cell (`physics/move.py:move_pass`).

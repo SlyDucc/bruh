@@ -132,6 +132,9 @@ Callers opt in to the schedule with `rates=DEFAULT_PASS_RATES`.
 The default `rates=None` runs every pass on every tick.
 A rate over 1 runs a pass only on ticks that divide by the rate.
 
+Each run makes the change for one tick, so a pass with rate 8 acts at one eighth of its catalog rate.
+[ADR 0031](../adr/0031-pass-rates-do-not-scale-chances.md) gives the reason.
+
 `WorldConfig` in `matter/world/state.py` passes the schedule by default.
 
 | Order | Pass | Rate | Role |

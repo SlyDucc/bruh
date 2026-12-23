@@ -373,3 +373,7 @@ Entries before 2026-12-15 record changes one at a time.
 ## 2026-12-22
 
 - Accepted [ADR 0025](adr/0025-shared-large-worlds.md) and [ADR 0026](adr/0026-selection-under-noisy-fitness.md). Both are partly built and opt-in. No code or default changed. The shared layouts are not in the Stage 1 runner yet, and `generation` stays the default selection mode until paired runs compare it with `memory`.
+
+## 2026-12-23
+
+- Accepted [ADR 0031](adr/0031-pass-rates-do-not-scale-chances.md): a physics pass that skips ticks does not scale its rates. It replaces section 4, point 4 of [ADR 0012](adr/0012-material-world.md). No simulation result changes.

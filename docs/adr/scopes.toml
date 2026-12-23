@@ -80,6 +80,10 @@
   "tests/python/matter/fluids", "tests/python/matter/test_reference_harness.py",
   "tests/python/matter/test_import_layers.py",
 ]
+0031 = [
+  "src/evolutionary_neural_networks/matter/step.py", "src/evolutionary_neural_networks/matter/catalog",
+  "src/evolutionary_neural_networks/matter/chemistry", "tests/python/matter/world/test_tick_schedule.py",
+]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]
