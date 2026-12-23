@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import BrainAction
+from evolutionary_neural_networks.matter.agents.actions import apply_actions
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
@@ -73,6 +74,35 @@ def test_build_step_up_cells_layout(chem: Chemistry) -> None:
             sx, sy, sz = (int(v) for v in spawn[0])
             assert sy == 3 and material[sx, 3, sz] != brick
             assert material[sx, 2, sz] == chem.names.index("soil")
+
+
+def test_fruit_on_the_ledge_drops_no_seeds(chem: Chemistry) -> None:
+    fruit = chem.names.index("fruit")
+    assert np.any(chem.emit_chance[fruit])
+    assert not np.any(step_up_chem(chem).emit_chance[fruit])
+
+
+@pytest.mark.parametrize("ledge_task", [False, True])
+def test_floor_soil_cannot_become_a_step(chem: Chemistry, ledge_task: bool) -> None:
+    """A body in a pit can push ordinary soil up into the apron, and can dig ordinary soil."""
+    cells, _spawn, meta = build_step_up_cells(GRID, chem, seed=7300, side=0, n_bricks=1)
+    apron = _ledge_x(meta) - 1
+    air, soil = chem.names.index("air"), chem.names.index("soil")
+    cells = cells.replace(
+        material=cells.material.at[apron - 2, 1:4, 8].set(air).at[apron - 1, 3, 8].set(air),
+        dig_progress=jnp.full_like(cells.material, 100),
+    )
+    cfg = WorldConfig(grid=GRID, body=BodyConfig(allow_place=False), max_agents=1)
+    rules = step_up_chem(chem) if ledge_task else chem
+    key = jax.random.PRNGKey(0)
+    state = init_world(cfg, chem, _ClimbBrain(), key, spawn_pos=np.array([[apron - 2, 1, 8]]), cells=cells)
+    bodies = state.bodies.replace(facing=jnp.zeros(1, jnp.int32))
+    push_up = jnp.zeros((1, 13)).at[0, jnp.array([4, 5, 12])].set(jnp.array([0.9, 0.3, 0.9]))
+    dig = jnp.zeros((1, 13)).at[0, 11].set(0.9)
+    pushed = apply_actions(state.cells, bodies, push_up, rules, cfg.body, key)[0].material
+    dug = apply_actions(state.cells, bodies, dig, rules, cfg.body, key)[0].material
+    assert (pushed[apron, 3, 8] == soil) == (not ledge_task)
+    assert (dug[apron - 1, 1, 8] == soil) == ledge_task
 
 
 @pytest.mark.slow

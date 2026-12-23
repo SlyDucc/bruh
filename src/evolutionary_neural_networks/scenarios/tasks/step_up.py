@@ -28,13 +28,18 @@ __all__ = ["build_step_up_cells", "make_step_up_rollout", "step_up_chem"]
 
 
 def step_up_chem(chem: Chemistry) -> Chemistry:
-    """Return the chemistry with fruit that never ages out.
+    """Return the chemistry with lasting, seedless fruit and floor soil as firm as the ledge.
 
-    Elevated orchard fruit keeps `max_age = 0` for the whole
-    episode, so reached fruit stays edible at any step.
+    Without `place` no food may be in reach. Seeds of the fruit would fall to the near floor, and a body in a pit
+    could push soft soil up into the apron as a step.
     """
-    fruit_id = material_id(chem, "fruit")
-    return chem.replace(max_age=chem.max_age.at[fruit_id].set(0))
+    fruit, soil, rock = (material_id(chem, name) for name in ("fruit", "soil", "rock"))
+    return chem.replace(
+        max_age=chem.max_age.at[fruit].set(0),
+        emit_chance=chem.emit_chance.at[fruit].set(0.0),
+        hardness=chem.hardness.at[soil].set(chem.hardness[rock]),
+        mass=chem.mass.at[soil].set(chem.mass[rock]),
+    )
 
 
 def _layout(grid: Config, chem: Chemistry, rng: np.random.Generator, ledge_height: int, n_bricks: int) -> dict:
