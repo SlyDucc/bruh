@@ -34,7 +34,7 @@ def _conducting_delta(charge_f: jax.Array, conducts: jax.Array) -> jax.Array:
     return delta
 
 
-def charge_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
+def charge_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with diffused charge and charged transforms applied.
 
     The key and the phase are unused, because diffusion and the

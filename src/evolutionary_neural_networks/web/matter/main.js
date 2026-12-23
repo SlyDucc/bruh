@@ -7,7 +7,7 @@ import { createView3D } from "./view3d/view3d.js";
 import { initTraining } from "./training.js";
 import { createDock } from "./dock.js";
 import { initSandbox } from "./sandbox/ui.js";
-import { createPlaybarController } from "./playbar.js";
+import { createPlaybarController } from "./playbar_controller.js";
 import { createEnergyChart } from "./metrics_chart.js";
 import { createVisibility } from "./visibility.js";
 import { createAgentsTable } from "./agents_table.js";
@@ -340,14 +340,14 @@ async function refreshStateNow() {
       refreshAgain = false;
       if (await fetchState(-1) && sandbox && sandbox.refreshGhost) sandbox.refreshGhost();
     } while (refreshAgain);
-  } catch (e) { els.status.textContent = "disconnected"; }
+  } catch { els.status.textContent = "disconnected"; }
   finally { refreshingState = false; }
 }
 
 async function pollState() {
   try {
     await fetchState(version);
-  } catch (e) {
+  } catch {
     els.status.textContent = "disconnected";
   }
   setTimeout(pollState, 60);
@@ -409,7 +409,7 @@ async function init() {
   if (!view3d.supported) { els.view3dCanvas.hidden = true; els.cuts.hidden = true; els.fallback3d.hidden = false; }
   try {
     info = await (await fetch("/api/info")).json();
-  } catch (e) {
+  } catch {
     els.status.textContent = "disconnected";
     return;
   }

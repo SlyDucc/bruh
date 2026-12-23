@@ -110,10 +110,11 @@ class MemorySelection:
         self._lcb_weight = float(lcb_weight)
         if not math.isfinite(self._lcb_weight) or self._lcb_weight < 0.0:
             raise ValueError(f"lcb_weight must be finite and 0 or more, got {lcb_weight}")
-        self._total: np.ndarray | None = None
-        self._count: np.ndarray | None = None
+        # Empty until the first scores or a restored population.
+        self._total = np.zeros(0, np.float64)
+        self._count = np.zeros(0, np.int64)
+        self._ids = np.zeros(0, np.int64)
         self._means: np.ndarray | None = None
-        self._ids: np.ndarray | None = None
         self._next_id = 0
 
     def observe(self, fitness) -> tuple[np.ndarray, dict]:
@@ -126,7 +127,7 @@ class MemorySelection:
         scores = np.asarray(fitness, np.float64)
         if not ((scores >= 0.0) & (scores <= 1.0)).all():
             raise ValueError("the memory selection mode needs rank scores from 0 to 1; the stage returned raw fitness")
-        if self._total is None:
+        if not self._ids.size:
             self._total = np.zeros(scores.shape, np.float64)
             self._count = np.zeros(scores.shape, np.int64)
             self._ids = self._new_ids(len(scores))
@@ -185,7 +186,7 @@ class MemorySelection:
 
     def population_identity(self) -> tuple[int, ...] | None:
         """Return the tuple of current genome identities so shared-world caches detect opponent changes."""
-        return None if self._ids is None else tuple(int(i) for i in self._ids)
+        return tuple(int(i) for i in self._ids) if self._ids.size else None
 
     def advance(self, elite_idx) -> None:
         """Carry the memory of the genomes at `elite_idx` to slots `0..elites-1`; empty the child slots."""

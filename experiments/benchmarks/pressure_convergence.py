@@ -70,7 +70,8 @@ def main():
 
             water = _column(model, length, False)
             solve = jax.jit(project).lower(*water, jnp.int32(0)).compile()
-            memory = solve.memory_analysis().temp_size_in_bytes
+            analysis = solve.memory_analysis()
+            memory = None if analysis is None else analysis.temp_size_in_bytes
             for fluid, inputs in (("water", water), ("water-air", _column(model, length, True))):
                 for count in (0, 16, 64, 256, 1024, 4096, 16384, 65536):
                     row = _measure(solve, inputs, count, spacing)

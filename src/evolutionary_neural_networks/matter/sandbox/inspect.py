@@ -28,7 +28,7 @@ def _req_ok(req: int, is_true: bool) -> bool:
 
 def _neighbor_reactions(
     chem: Chemistry,
-    shape: tuple[int, int, int],
+    shape: tuple[int, ...],
     cx: int,
     cy: int,
     cz: int,

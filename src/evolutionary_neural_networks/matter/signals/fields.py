@@ -46,7 +46,7 @@ def _pool_odor(material: jax.Array, chem: Chemistry, coarse_shape: tuple[int, ..
     return blocked.mean(axis=(1, 3, 5))
 
 
-def fields_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
+def fields_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with decayed odor and sound and fresh odor sources.
 
     The key and the phase are unused, because the update is

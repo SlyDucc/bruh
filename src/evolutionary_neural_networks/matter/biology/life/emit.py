@@ -34,7 +34,7 @@ _PULL_SPECS = (
 _CODE_DIR = (UP, DOWN) + (ANY,) * len(_FACE_OFFSETS)
 
 
-def _need_ok(padded_snap: jax.Array, need: jax.Array, shape: tuple[int, int, int]) -> jax.Array:
+def _need_ok(padded_snap: jax.Array, need: jax.Array, shape: tuple[int, ...]) -> jax.Array:
     """Return where no need is set or a 26-neighbor holds the needed material.
 
     `padded_snap` is the snapshot padded by one cell of -1 on every

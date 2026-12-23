@@ -187,11 +187,13 @@ def run_steps(
     """
     count = int(state.bodies.pos.shape[0])
     static_start = isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool)
-    if config.use_pass_rates and (static_start or (rate_start_tick is not None and rate_start_mod is not None)):
+    if static_start:
+        rate_start_mod = rate_start_tick
+    if config.use_pass_rates and rate_start_tick is not None and rate_start_mod is not None:
         period = rate_cycle_period(pass_rates_for_ticks(config.physics_ticks))
         ticks_per_step = int(config.physics_ticks)
         super_steps = period // math.gcd(period, ticks_per_step)
-        rate_start = int(rate_start_tick) if static_start else int(rate_start_mod) % period
+        rate_start = int(rate_start_mod) % period
         rate_start_arr = jnp.asarray(rate_start_tick, jnp.int32)
         if super_steps <= MAX_STATIC_SUPER_STEPS:
             static_count = isinstance(n_steps, int) and not isinstance(n_steps, bool)

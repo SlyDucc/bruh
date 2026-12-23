@@ -34,7 +34,7 @@ def _neighbor_sum(values: jax.Array) -> jax.Array:
     return total
 
 
-def fire_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
+def fire_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells after one tick of heating, spread, and burn-down."""
     del phase
     material = cells.material

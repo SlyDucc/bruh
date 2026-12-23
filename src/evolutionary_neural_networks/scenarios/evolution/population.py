@@ -106,7 +106,9 @@ def load_population(path, args) -> Population:
             raise ValueError("Invalid population leaf shape or dtype")
     if not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
         raise ValueError("Population has masked output neurons")
-    return Population(*_with_brain_options(args, genomes, config), state)
+    genomes, config = _with_brain_options(args, genomes, config)
+    assert genomes is not None
+    return Population(genomes, config, state)
 
 
 class Evolution:

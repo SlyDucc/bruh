@@ -174,7 +174,7 @@ async function pollStatusOnce(state, schedule = true) {
   const sentSeq = state.controlSeq;
   try {
     onPollStatus(state, await (await fetch("/api/status")).json(), sentSeq);
-  } catch (e) { if (state.els.status) state.els.status.textContent = "disconnected"; }
+  } catch { if (state.els.status) state.els.status.textContent = "disconnected"; }
   if (!schedule || state.deps.autoPoll === false) return;
   const st = state.control.getStatus();
   const delay = st.compile_state === "warming" || st.compile_state === "compiling" ? 200 : 500;

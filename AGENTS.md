@@ -135,5 +135,12 @@ Each language keeps its tooling in its own section. Delete a section when you de
   macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 - Run programs as `python -m evolutionary_neural_networks.<module>`. Use absolute imports and do not change `sys.path`.
 - Style: PEP 8, 120 columns. Check with `ruff format --check . && ruff check .`.
+- Types: `ty check` covers `src/`, `scripts/`, and `experiments/`. Settings are in `pyproject.toml`.
+  When code is right and the checker is wrong, ignore one line with the rule name: `# ty: ignore[rule-name]`.
 - Test: `JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup` (warm target under 60 s, cold target about 4 min or less, peak about 6 GB or less; reasons in ADR 0021).
   A plain `.venv/bin/python -m pytest` with no `-n` flag works exactly as before.
+
+### JavaScript
+
+- Code: ES modules in `src/evolutionary_neural_networks/web/`. There is no build step and no `package.json`.
+- Lint: `npx --yes oxlint@1.99.0 src`, with the rules in `.oxlintrc.json`. It needs Node.js.

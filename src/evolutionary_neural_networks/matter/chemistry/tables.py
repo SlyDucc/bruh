@@ -35,8 +35,7 @@ def spread_chance(viscosity: float, tick_s: float) -> float:
     return rate_to_chance(rate, tick_s)
 
 
-@flax.struct.dataclass
-class Chemistry:
+class Chemistry(flax.struct.PyTreeNode):
     """Compiled catalog data as JAX arrays indexed by material id.
 
     `flammability` holds a per-tick chance converted from the catalog
