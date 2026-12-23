@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass, fields
+from typing import Any
 
 import flax.struct
 import jax
@@ -187,7 +188,7 @@ def matter_brain_config(
     **overrides,
 ) -> BrainConfig:
     """Build matter settings, accepting established uppercase experiment options."""
-    values = dict(
+    values: dict[str, Any] = dict(
         spatial_cells=spatial_cells,
         spatial_channels=spatial_channels,
         scalar_inputs=scalar_inputs,

@@ -87,7 +87,7 @@ def top_view(material: np.ndarray, empty_mask: np.ndarray) -> tuple[np.ndarray, 
     return top_material.astype(np.uint8, copy=False), top_y
 
 
-def _rounded_floats(values: np.ndarray) -> list[float]:
+def _rounded_floats(values: np.ndarray | jax.Array) -> list[float]:
     """Return finite floats rounded to 2 decimals; non-finite become 0.0."""
     arr = np.asarray(values, dtype=np.float64)
     arr = np.where(np.isfinite(arr), arr, 0.0)

@@ -45,7 +45,7 @@ def _store_temp(temp: jax.Array, key: jax.Array) -> jax.Array:
     return jax.lax.bitcast_convert_type((bits >> 16).astype(jnp.uint16), jnp.bfloat16)
 
 
-def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
+def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with heat diffused and phase changes applied.
 
     The key only draws the rounding of the stored temperature. The phase

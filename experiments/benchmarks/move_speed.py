@@ -66,10 +66,11 @@ def _compile(cells, chem, capacity, ticks, skip_idle):
 
     start = time.perf_counter()
     run = jax.jit(lambda state: jax.lax.scan(tick, state, jnp.arange(ticks))).lower(cells).compile()
+    memory = run.memory_analysis()
     report = {
         "capacity": capacity,
         "compile_s": time.perf_counter() - start,
-        "temporary_bytes": run.memory_analysis().temp_size_in_bytes,
+        "temporary_bytes": None if memory is None else memory.temp_size_in_bytes,
         "samples_us_per_tick": [],
     }
     return run, report

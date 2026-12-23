@@ -1,5 +1,5 @@
 name: Static checks
-description: Check Python style, code size and generated references.
+description: Check Python style and types, JavaScript, code size and generated references.
 runs:
   using: composite
   steps:
@@ -7,6 +7,8 @@ runs:
       run: |
         .venv/bin/ruff format --check .
         .venv/bin/ruff check .
+        .venv/bin/ty check
+        npx --yes oxlint@1.99.0 src
         .venv/bin/python scripts/check_code_size.py --require-empty
         .venv/bin/python scripts/check_tracked_files.py
         .venv/bin/python scripts/gen_project_reference.py --check

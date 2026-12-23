@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -34,7 +36,7 @@ def resize_bodies(bodies: Bodies, count: int, inventory_size: int) -> Bodies:
             values = values[:count]
         return jnp.asarray(values, dtype=values.dtype)
 
-    fields = {
+    fields: dict[str, Any] = {
         name: None if getattr(bodies, name) is None else fix(getattr(bodies, name))
         for name in Bodies.__dataclass_fields__
     }

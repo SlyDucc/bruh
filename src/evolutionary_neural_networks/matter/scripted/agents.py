@@ -190,6 +190,15 @@ def _harvest(params, near, far, key, away, timer):
 class _CueForager:
     """Shared steering for two-cue foragers; subclasses pick the cue rule."""
 
+    def _cue_scores(
+        self, carry, obs, params, near_cells, far_cells
+    ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+        """Return `(near_scores, far_scores, val_a, val_b)`."""
+        raise NotImplementedError
+
+    def _next_carry(self, next_key, val_a, val_b, ate_a, ate_b) -> dict:
+        raise NotImplementedError
+
     def apply(self, params, carry, obs):
         """Steer to the chosen cue, eat when aimed, and tag which cue was eaten."""
         params = _params_or_default(params, self)

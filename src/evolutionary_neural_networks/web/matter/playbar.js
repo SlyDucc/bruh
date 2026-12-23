@@ -1,7 +1,7 @@
 // Bottom playbar pure helpers: optimistic control state, poll
 // staleness, and the in-page performance monitor. The helpers are
 // DOM-free so Node tests can import them; createPlaybarController
-// lives in playbar_controller.js and is re-exported here.
+// lives in playbar_controller.js.
 export function statusText(st) {
   const limit = st.episode_steps ?? null; // Null when the world has no episode limit.
   const ended = limit !== null && st.paused && st.step >= limit;
@@ -81,4 +81,3 @@ export function createControlState(initialStatus = null) {
 export function fmt(x, digits = 2) {
   return x === null || x === undefined || !Number.isFinite(Number(x)) ? "–" : Number(x).toFixed(digits);
 }
-export { createPlaybarController } from "./playbar_controller.js";

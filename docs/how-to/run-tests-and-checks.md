@@ -155,13 +155,25 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest tests/python/web
    .venv/bin/ruff format --check . && .venv/bin/ruff check .
    ```
 
-2. Lint the documentation:
+2. Check the Python types in `src/`, `scripts/`, and `experiments/`:
+
+   ```bash
+   .venv/bin/ty check
+   ```
+
+3. Lint the JavaScript. This command needs Node.js:
+
+   ```bash
+   npx --yes oxlint@1.99.0 src
+   ```
+
+4. Lint the documentation:
 
    ```bash
    vale README.md AGENTS.md CONTRIBUTING.md docs
    ```
 
-3. Check the one-job limits:
+5. Check the one-job limits:
 
    ```bash
    .venv/bin/python scripts/check_code_size.py --require-empty

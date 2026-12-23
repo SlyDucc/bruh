@@ -28,8 +28,7 @@ class WorldConfig:
     fluid_flow: bool = False
 
 
-@flax.struct.dataclass
-class WorldState:
+class WorldState(flax.struct.PyTreeNode):
     """Full state of one world. `brain_carry` holds one carry per agent."""
 
     cells: Cells

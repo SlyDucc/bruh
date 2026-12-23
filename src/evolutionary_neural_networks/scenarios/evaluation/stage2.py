@@ -89,7 +89,7 @@ class Stage2Evaluator:
         return tuple(out.reshape(shape) for out in run_chunked(self._rollout(brain), inputs, MAX_WORLDS))
 
     @staticmethod
-    def _means(out) -> tuple[float, float, float]:
+    def _means(out) -> tuple[float, ...]:
         return tuple(float(np.asarray(x).mean()) for x in out)
 
     def episode_worlds(self, brain, world_genomes, schedules):

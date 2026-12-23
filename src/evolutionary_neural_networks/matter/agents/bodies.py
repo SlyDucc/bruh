@@ -61,8 +61,7 @@ class BodyConfig:
     vision_range: int = 24
 
 
-@flax.struct.dataclass
-class Bodies:
+class Bodies(flax.struct.PyTreeNode):
     """Fixed-count body state. `pos` is `(A, 3)` with `(x, y, z)`.
 
     `facing` is in 0..3 (0 = +x, 1 = +z, 2 = -x, 3 = -z). Inventory
@@ -129,7 +128,7 @@ def is_passable(material: jax.Array, chem: Chemistry) -> jax.Array:
     return (state == LIQUID) | (state == GAS)
 
 
-def occupancy_mask(bodies: Bodies, shape: tuple[int, int, int]) -> jax.Array:
+def occupancy_mask(bodies: Bodies, shape: tuple[int, ...]) -> jax.Array:
     """Return a `(X, Y, Z)` mask of cells with a living body.
 
     Dead bodies mark nothing; duplicate positions keep the maximum.

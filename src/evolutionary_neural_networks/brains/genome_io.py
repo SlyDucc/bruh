@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -52,7 +53,7 @@ def save_genome(path: Path, genome: dict, brain_config: BrainConfig, metadata: d
     path.parent.mkdir(parents=True, exist_ok=True)
     flat = _flatten(genome)
     meta = {"brain_config": brain_config.to_dict(), "leaf_keys": sorted(flat), "metadata": metadata or {}}
-    arrays = {"meta_json": np.asarray(json.dumps(meta))}
+    arrays: dict[str, Any] = {"meta_json": np.asarray(json.dumps(meta))}
     for key, value in flat.items():
         arrays[f"leaf__{key}"] = np.asarray(value)
     np.savez(path, **arrays)

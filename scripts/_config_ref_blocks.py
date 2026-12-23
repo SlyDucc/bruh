@@ -30,7 +30,7 @@ CHEMISTRY_CONSTANTS = ("SPREAD_RATE_REF", "SPREAD_RATE_MAX_PER_S")
 SENSES_CONSTANTS = ("SPATIAL_CELLS", "SPATIAL_CHANNELS", "SCALAR_INPUTS", "PATCH_SIZE", "HALO", "OPAQUE_THRESHOLD")
 
 
-def field_defaults(cls: type) -> dict[str, Any]:
+def field_defaults(cls: type[Any]) -> dict[str, Any]:
     """Return each dataclass field default in field order, or `REQUIRED` when the field has none."""
     out: dict[str, Any] = {}
     for field in dataclasses.fields(cls):

@@ -46,7 +46,7 @@ def add_common_stage_args(
     seeds: int = 4,
     eval_seeds: int = 8,
     eval_every: int = 10,
-    steps: int = 400,
+    steps: int | None = 400,
     steps_help: str | None = None,
     physics_ticks: int = 4,
     survival_weight: float | None = 0.005,

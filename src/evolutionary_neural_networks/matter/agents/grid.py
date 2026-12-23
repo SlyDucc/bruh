@@ -7,7 +7,7 @@ from ..cells import Cells
 from .bodies import Bodies
 
 
-def _inside(x: jax.Array, y: jax.Array, z: jax.Array, shape: tuple[int, int, int]) -> jax.Array:
+def _inside(x: jax.Array, y: jax.Array, z: jax.Array, shape: tuple[int, ...]) -> jax.Array:
     """Return where a cell is strictly inside the outer shell."""
     return (x >= 1) & (x <= shape[0] - 2) & (y >= 1) & (y <= shape[1] - 2) & (z >= 1) & (z <= shape[2] - 2)
 

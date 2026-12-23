@@ -52,8 +52,7 @@ class Config:
             assert size % 2 == 0, f"{name} must be even, got {size}"
 
 
-@flax.struct.dataclass
-class Cells:
+class Cells(flax.struct.PyTreeNode):
     """All cell fields of one world (ADR 0012, section 5).
 
     `material` is a material id per cell. `temp` is temperature per
@@ -82,7 +81,7 @@ class Cells:
 
 
 @cache
-def interior_mask(shape: tuple[int, int, int]) -> jax.Array:
+def interior_mask(shape: tuple[int, ...]) -> jax.Array:
     """Return where a cell lies strictly inside the outer shell. The shape alone decides it, so it is built once."""
     with jax.ensure_compile_time_eval():  # A cached tracer would leak into later traces.
         return jnp.pad(jnp.ones(tuple(size - 2 for size in shape), jnp.bool_), 1)
@@ -108,9 +107,7 @@ def block_offset(phase: int | jax.Array) -> tuple[jax.Array, jax.Array, jax.Arra
     return (masked & 1, (masked >> 1) & 1, (masked >> 2) & 1)
 
 
-def block_valid_axes(
-    shape: tuple[int, int, int], offset: tuple[jax.Array, jax.Array, jax.Array]
-) -> tuple[jax.Array, jax.Array, jax.Array]:
+def block_valid_axes(shape: tuple[int, ...], offset: tuple[jax.Array, jax.Array, jax.Array]) -> tuple[jax.Array, ...]:
     """Return per-axis masks of blocks whose pairs stay off the wrap edge.
 
     Along axis `a` with `B = shape[a] // 2`, the mask has shape

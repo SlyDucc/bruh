@@ -68,7 +68,7 @@ class Scene:
     pass_rates: tuple
     agent_kinds: tuple
     physics_ticks: int = 4
-    rng_key: object = None
+    rng_key: jax.Array | None = None
     preset: str | None = None
 
 
@@ -291,7 +291,7 @@ def _check_shapes(stored: dict[str, np.ndarray]) -> None:
     grid, slots, items = stored["material"].shape, stored["alive"].shape, stored["inv_mat"].shape
     if len(grid) != 3 or 0 in grid or len(slots) != 1 or items[:1] != slots:
         raise ValueError("invalid scene grid or agent slots")
-    expected = dict.fromkeys(_CELLS_FIELDS, grid)
+    expected: dict[str, tuple[int, ...]] = dict.fromkeys(_CELLS_FIELDS, grid)
     expected["odor"] = expected["sound"] = tuple(size // 2 for size in grid)
     expected |= {name: items if name.startswith("inv_") else slots for name in _BODIES_FIELDS}
     expected["pos"] = (*slots, 3)

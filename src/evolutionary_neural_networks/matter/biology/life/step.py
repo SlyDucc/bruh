@@ -10,7 +10,7 @@ from .emit import apply_emits
 from .light import column_light
 
 
-def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
+def life_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with fresh light, advanced age, and emit writes.
 
     The key splits into one key per emit slot, and each slot key splits into a chance draw and an any-direction choice
