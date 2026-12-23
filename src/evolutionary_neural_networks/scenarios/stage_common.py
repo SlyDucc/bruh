@@ -7,7 +7,7 @@ network capacity metrics. Nothing here imports `experiments/`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 import jax
 import jax.numpy as jnp
@@ -107,7 +107,7 @@ def run_chunked(rollout, inputs: tuple, max_worlds: int) -> tuple[np.ndarray, ..
     return tuple(np.concatenate(column) for column in zip(*parts, strict=True))
 
 
-def run_paired(rollout, states, genomes_a, genomes_b, extras: tuple = ()) -> tuple[tuple, tuple]:
+def run_paired(rollout, states, genomes_a, genomes_b, extras: Iterable = ()) -> tuple[tuple, tuple]:
     """Run two genome sets on the same worlds in one launch; return the outputs of each set."""
     both_states, both_extras = jax.tree.map(lambda x: jnp.concatenate([x, x], axis=0), (states, tuple(extras)))
     genomes = jax.tree.map(lambda a, b: jnp.concatenate([a, b], axis=0), genomes_a, genomes_b)
@@ -172,7 +172,7 @@ def capacity_metrics(genomes, h_max: int, n_out: int = N_ACTIONS) -> dict:
     return metrics
 
 
-_BATCH_BUILDERS: dict[tuple[object, WorldConfig, int, int], object] = {}
+_BATCH_BUILDERS: dict[tuple[object, WorldConfig, int, int], Callable] = {}
 
 
 def build_batched_states(cfg, chem, brain, cells_batch, spawn_batch, keys, groups: int):

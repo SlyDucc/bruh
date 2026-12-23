@@ -71,7 +71,7 @@ def _brush(edit: dict) -> tuple[int, str]:
     return int(radius), shape_name
 
 
-def _is_shell(cell: tuple[int, int, int], shape: tuple[int, int, int]) -> bool:
+def _is_shell(cell: tuple[int, ...], shape: tuple[int, ...]) -> bool:
     """Return where a cell sits on the outer shell of the grid."""
     return any(cell[a] == 0 or cell[a] == shape[a] - 1 for a in range(3))
 
@@ -87,8 +87,8 @@ def _brush_offsets(radius: int, shape_name: str) -> np.ndarray:
 
 
 def _brush_index(
-    center: tuple[int, int, int], radius: int, shape_name: str, shape: tuple[int, int, int], include_shell: bool
-) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    center: tuple[int, int, int], radius: int, shape_name: str, shape: tuple[int, ...], include_shell: bool
+) -> tuple[np.ndarray, ...] | None:
     """Return numpy index arrays for the in-bounds brush cells, or None when empty."""
     if radius == 0:
         if not include_shell and _is_shell(center, shape):
@@ -171,7 +171,7 @@ def _paint_region(work: _EditWorkspace, index, target: int, keep_temp: bool) -> 
     work.field("charge")[index] = 0
 
 
-def _center(edit: dict, shape: tuple[int, int, int]) -> tuple[int, int, int]:
+def _center(edit: dict, shape: tuple[int, ...]) -> tuple[int, int, int]:
     """Return the validated brush center of an edit."""
     return (
         _coord_field(edit, "x", shape[0]),

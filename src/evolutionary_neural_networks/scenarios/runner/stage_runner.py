@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
@@ -188,13 +188,13 @@ class StageSpec:
 class _TrainStep(Protocol):
     """Map one generation's genomes to `(fitness, history row metrics)`."""
 
-    def __call__(self, gen: int, genomes) -> tuple[np.ndarray, dict]: ...
+    def __call__(self, gen: int, genomes, /) -> tuple[np.ndarray, dict]: ...
 
 
 class _EvaluateBest(Protocol):
     """Score the generation's best genome on held-out eval seeds."""
 
-    def __call__(self, gen: int, best_single, genomes) -> CheckpointOutcome: ...
+    def __call__(self, gen: int, best_single, genomes, /) -> CheckpointOutcome: ...
 
 
 class _FormatRow(Protocol):
@@ -279,15 +279,16 @@ class _CandidateEvaluation:
     def __init__(self, evaluate_best: _EvaluateBest):
         self._evaluate_best = evaluate_best
         self._identity = None
-        self._outcome = None
+        self._outcome: CheckpointOutcome | None = None
         self.fresh = False
 
     def __call__(self, gen: int, best_single, genomes, identity) -> CheckpointOutcome:
-        self.fresh = identity is None or identity != self._identity
-        if self.fresh:
-            self._outcome = self._evaluate_best(gen, best_single, genomes)
-        self._identity = identity
-        return self._outcome
+        outcome = self._outcome if identity is not None and identity == self._identity else None
+        self.fresh = outcome is None
+        if outcome is None:
+            outcome = self._evaluate_best(gen, best_single, genomes)
+        self._identity, self._outcome = identity, outcome
+        return outcome
 
 
 class _Checkpoints:
@@ -302,32 +303,20 @@ class _Checkpoints:
         self, gen: int, best_single, outcome: CheckpointOutcome, *, genomes=None, best_idx: int | None = None
     ) -> None:
         """Record the evaluation of generation `gen`, and save `best_single` if its key is a new best."""
-        prev = self.result
+        result = replace(self.result, last_payload=outcome.payload, last_best_single=best_single)
         if self._best_key is None or outcome.key > self._best_key:
             self._best_key = outcome.key
             _save_checkpoint(self._writer, best_single, self.brain_cfg, outcome.checkpoint_meta, self._n_out)
-            best_fields = {
-                "best_payload": outcome.payload,
-                "best_gen": gen,
-                "best_single": jax.tree.map(np.asarray, best_single),
-                "best_genomes": None if genomes is None else jax.tree.map(np.asarray, genomes),
-                "best_idx": best_idx,
-                "best_meta": dict(outcome.checkpoint_meta),
-            }
-        else:
-            best_fields = {
-                "best_payload": prev.best_payload,
-                "best_gen": prev.best_gen,
-                "best_single": prev.best_single,
-                "best_genomes": prev.best_genomes,
-                "best_idx": prev.best_idx,
-                "best_meta": prev.best_meta,
-            }
-        self.result = StageResult(
-            last_payload=outcome.payload,
-            last_best_single=best_single,
-            **best_fields,
-        )
+            result = replace(
+                result,
+                best_payload=outcome.payload,
+                best_gen=gen,
+                best_single=jax.tree.map(np.asarray, best_single),
+                best_genomes=None if genomes is None else jax.tree.map(np.asarray, genomes),
+                best_idx=best_idx,
+                best_meta=dict(outcome.checkpoint_meta),
+            )
+        self.result = result
 
 
 def run_stage_loop(

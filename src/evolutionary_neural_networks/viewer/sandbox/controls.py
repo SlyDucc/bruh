@@ -35,7 +35,7 @@ class SandboxControls:
             return self._control_reset(cmd)
         return self._control_flag(cmd, action)
 
-    def _control_flag(self, cmd: dict, action: str) -> dict:
+    def _control_flag(self, cmd: dict, action: str | None) -> dict:
         with self._state._wake:
             if action == "pause":
                 self._state._paused = True

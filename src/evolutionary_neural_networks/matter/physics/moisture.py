@@ -84,7 +84,7 @@ def _step_moisture(
     return _stochastic_u8(moist, key)
 
 
-def moisture_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int) -> Cells:
+def moisture_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells after source soaking, conservative wicking, and surface evaporation."""
     del phase
     if cells.moisture is None:

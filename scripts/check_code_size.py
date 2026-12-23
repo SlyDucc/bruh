@@ -30,6 +30,7 @@ try:
 except ImportError:
     _path = Path(__file__).with_name("_js_size_scan.py")
     _spec = importlib.util.spec_from_file_location("_js_size_scan", _path)
+    assert _spec is not None and _spec.loader is not None
     _js_scan = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_js_scan)
 

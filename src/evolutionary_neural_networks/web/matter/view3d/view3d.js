@@ -254,7 +254,7 @@ function _onWheel(s, ev) {
 }
 function _onPointerDown(s, ev) {
   if (s.sandboxOn) return;
-  try { s.canvas.setPointerCapture(ev.pointerId); } catch (e) { /* capture is best effort */ }
+  try { s.canvas.setPointerCapture(ev.pointerId); } catch { /* capture is best effort */ }
   s.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
   if (s.pointers.size === 1) {
     s.lastX = ev.clientX;
@@ -305,7 +305,7 @@ export function createView3D(canvas, callbacks) {
   let gl = null;
   try {
     gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
-  } catch (e) {
+  } catch {
     gl = null;
   }
   if (!gl) return { supported: false };

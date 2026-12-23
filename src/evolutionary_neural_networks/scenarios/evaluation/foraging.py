@@ -150,7 +150,9 @@ class ForagingEvaluator:
             return rollout(states, genomes)
         return run_chunked(rollout, (states, genomes), MAX_WORLDS)
 
-    def episode(self, brain, grouped_genomes, seed_keys: list[tuple[int, object]], slot_orders=None, *, next_seeds=()):
+    def episode(
+        self, brain, grouped_genomes, seed_keys: list[tuple[int, jax.Array]], slot_orders=None, *, next_seeds=()
+    ):
         """Return `(food, alive_steps)` arrays of shape `(seeds, groups, agents)`.
 
         `slot_orders` holds one permutation for each seed: agent slot `k` starts at spawn cell `order[k]`.

@@ -70,14 +70,14 @@ class _Entry:
             self.before = self.after = None
 
     def undo(self, cells: Cells, chem: Chemistry) -> Cells:
-        if cells is self.after:
+        if self.before is not None and cells is self.after:
             return self.before
         for patch in reversed(self.patches):
             cells = patch.write(cells, patch.before, chem)
         return cells
 
     def redo(self, cells: Cells, chem: Chemistry) -> Cells:
-        if cells is self.before:
+        if self.after is not None and cells is self.before:
             return self.after
         for patch in self.patches:
             cells = patch.write(cells, patch.after, chem)

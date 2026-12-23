@@ -29,10 +29,10 @@ def _rss_mb() -> float:
         return int(handle.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**20
 
 
-def _on_duration(event, duration, **_kwargs):
+def _on_duration(event, duration_secs, **_kwargs):
     """Accumulate JAX compile seconds and compile counts from monitoring events."""
     if "backend_compile" in event or event.endswith("/compile_duration") or "jaxpr_to_mlir" in event:
-        _compile["s"] += duration
+        _compile["s"] += duration_secs
         if "backend_compile" in event:
             _compile["n"] += 1
 

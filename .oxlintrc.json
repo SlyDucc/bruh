@@ -1,0 +1,13 @@
+{
+  "plugins": ["eslint", "oxc", "import"],
+  "categories": { "correctness": "error" },
+  "env": { "browser": true, "es2024": true },
+  "rules": {
+    "no-undef": "error",
+    "no-redeclare": "error",
+    "no-self-compare": "error",
+    "import/named": "error",
+    "import/no-cycle": "error",
+    "import/no-self-import": "error"
+  }
+}

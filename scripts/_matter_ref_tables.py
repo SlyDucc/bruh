@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from typing import Any
 
 from evolutionary_neural_networks.matter.chemistry import Chemistry
@@ -72,7 +73,7 @@ def _req(value: Any) -> str:
     return {-1: "any", 0: "false", 1: "true"}[code]
 
 
-def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
+def _table(header: tuple[str, ...], rows: Iterable[tuple[str, ...]]) -> list[str]:
     lines = ["| " + " | ".join(header) + " |", "|" + " :--- |" * len(header)]
     lines.extend("| " + " | ".join(row) + " |" for row in rows)
     return lines
