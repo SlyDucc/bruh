@@ -81,7 +81,7 @@ The script uses the default JAX platform.
 | Stage | Script | Task | Extra flags |
 | :--- | :--- | :--- | :--- |
 | Stage 1 | `experiments/evolve/stage1.py` | Forage in a seeded ecosystem world | None |
-| Stage 2 | `experiments/evolve/stage2.py` | Learn food colors during one life | `--color-periods`, `--forage-weight` |
+| Stage 2 | `experiments/evolve/stage2.py` | Learn food colors during one life | `--color-periods`, `--forage-weight`, `--finalists` |
 | Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
 | Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
@@ -149,7 +149,7 @@ Run `--help` on the stage file for the full list.
 | `--spawn` | `spread` | `spread` places agents evenly over the map; `cluster` starts each world's agents together at a seeded place |
 | `--selection` | `generation` | `generation` sorts by the fitness of each generation; `memory` uses rank scores, a fitness memory for elites, and random placement ([ADR 0026](../adr/0026-selection-under-noisy-fitness.md)) |
 | `--lcb-weight` | `0.15` | Uncertainty penalty `mean - w/sqrt(count)` for `--selection memory` elites (`0` disables) |
-| `--holdout-seeds` | `0`, or `8` with `--selection memory` | Holdout worlds evaluated once on the winning checkpoint after selection ends. No selection step reads this score |
+| `--holdout-seeds` | `0`, or `8` with `--selection memory` | Holdout worlds evaluated once on the winning checkpoint after selection ends. No selection step reads this score. Stage 2 has it too, with default `0` |
 | `--holdout-every-eval` | off | Score holdout worlds on each fresh validation checkpoint instead of only at the end |
 | `--with-knockout` | off | Also evaluate `learning_off` controls during validation and holdout (required for `stage1_pass`) |
 | `--eval-mode` | `clone` | `clone` tiles the candidate across groups; `shared` evaluates the full population together in one world per seed |
@@ -279,6 +279,34 @@ Stage 4 adds `--bricks` with default `4`.
 Step-Up adds `--ledge-height` with choices `2` and `3` and default `2`.
 
 Every `--grid` size must stay even and at least 4.
+
+### Score the best genomes again
+
+A few worlds give a noisy score, so a lucky genome can become a parent.
+With `--finalists 16`, a lifetime run scores the best 16 genomes again on new worlds.
+Only finalists can become parents. Their fitness is the mean over all their worlds.
+`--finalist-seeds` sets the number of new worlds, with default `8`.
+
+Use two first worlds to keep the cost of the default settings.
+Both forms run 256 pairs of genome and world seed in each generation.
+
+| Selection | Flags | Cost |
+| :--- | :--- | :--- |
+| One score | `--seeds 4` | 64 × 4 |
+| Finalists | `--seeds 2 --finalists 16 --finalist-seeds 8` | 64 × 2 + 16 × 8 |
+
+The two scores run one after the other, so a generation can take longer on a GPU at the same cost.
+In `history.jsonl`, `fitness_finalist_mean` is the mean score of the finalists on the new worlds only.
+The field `finalist_swaps` counts the parents that the second score changed.
+The field `fitness_best` reads high in both forms, because the same scores choose the best genome.
+With finalists, it still includes the score that chose them. Do not compare it between the two forms.
+Each generation rotates which worlds come first, so that the first score covers all landscape types over time.
+
+With `--holdout-seeds N`, a lifetime run scores two genomes on N holdout worlds after selection ends.
+Selection never reads these worlds, and they are the same for all runs.
+In `summary.json`, the `holdout_` fields belong to the best checkpoint and the `final_holdout_` fields to the last champion.
+To compare two forms of selection, use `final_holdout_fitness_mean` and `final_holdout_memory_score`.
+If `best_gen` is 0, the best checkpoint can be the starting genome and shows nothing about selection.
 
 ## Check the contribution of hormones
 

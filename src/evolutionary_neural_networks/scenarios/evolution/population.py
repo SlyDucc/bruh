@@ -81,8 +81,8 @@ def _check_resume(state, config, args):
             raise ValueError(f"Changed {name} on resume. Use --init-population to start a new curriculum.")
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
-    # Archives without this option ran with it off.
-    for key, old in {"mutation_effect": 0.0, **state["arguments"]}.items():
+    # Archives without these options ran with them off.
+    for key, old in {"mutation_effect": 0.0, "finalists": 0, "finalist_seeds": 0, **state["arguments"]}.items():
         if key in ignored:
             continue
         current = getattr(args, key, None)
