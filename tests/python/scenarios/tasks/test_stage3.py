@@ -208,7 +208,7 @@ def test_placement_order_material_and_cell_identity(chem):
     empty = jnp.zeros((4, 6, 4), jnp.uint8)
     wet = empty.at[1, 3, 1].set(water)
     seeded = wet.at[2, 3, 2].set(seed)
-    initial = (True, False, False, False, jnp.zeros_like(mask))
+    initial = (True, False, False, False, False)
 
     def advance(progress, before, after, material=seed, place=True, height=3):
         events = tuple(jnp.array([v]) for v in (False, place, 2, height, 2, 0, material))
@@ -223,6 +223,33 @@ def test_placement_order_material_and_cell_identity(chem):
     assert not advance(placed, seeded, seeded.at[1, 3, 2].set(plant), place=False)[3]
     removed = advance(placed, seeded, wet, place=False)
     assert not advance(removed, seeded, seeded.at[2, 3, 2].set(plant), place=False)[3]
+
+
+def test_checker_follows_a_placed_seed_that_moves(chem):
+    """The one loose seed stays credited in any cell; a second seed makes the source of a plant unknown."""
+    seed, plant, water = (chem.names.index(n) for n in ("seed", "plant", "water"))
+    mask = jnp.ones((4, 4), bool)
+    wet = jnp.zeros((4, 6, 4), jnp.uint8).at[1, 3, 1].set(water)
+    placed = wet.at[2, 3, 2].set(seed)
+    moved = wet.at[1, 4, 2].set(seed)
+    sprout = wet.at[1, 3, 2].set(plant)
+    second = placed.at[1, 3, 3].set(seed)
+
+    def run(frames, start=(True, True, False, False, False)):
+        progress = start
+        for index, (before, after) in enumerate(zip(frames, frames[1:], strict=False)):
+            events = tuple(jnp.array([v]) for v in (False, index == 0, 2, 3, 2, 0, seed))
+            progress = stage3_flags(before, after, chem, mask, mask, events, progress)
+        return bool(progress[3])
+
+    assert run([wet, placed, moved, moved, sprout])
+    assert not run([wet, placed, moved, wet, sprout])
+    assert not run([wet, placed, moved, wet])
+    assert not run([wet, placed, second, placed, sprout])
+    other = wet.at[1, 3, 3].set(seed)
+    assert not run([other, second, second, placed, sprout])
+    old_plant = moved.at[3, 3, 3].set(plant)
+    assert not run([wet, placed, old_plant, wet.at[3, 3, 2].set(plant)])
 
 
 def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:

@@ -92,7 +92,11 @@ def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress)
     """Credit a berm dig, new terrace water, a later seed placement and its subsequent sprout.
 
     Actions precede physics. Flooding can follow the dig in the same step, but
-    placement needs water in the previous carry. Forget a removed or moved seed.
+    placement needs water in the previous carry.
+
+    Follow the placed seed when matter moves it, while it is the only loose seed in the world. Every new plant grows
+    from a seed, so the plant that replaces it is its sprout. Forget a seed that goes without a new plant, or that
+    a second loose seed joins (ADR 0031).
     """
     dug, wet, placed, sprouted, pending = progress
     dig, place, x, y, z, original, deposited = events
@@ -104,9 +108,10 @@ def stage3_flags(before, after, chem, berm_mask, terrace_mask, events, progress)
     dug = dug | jnp.any(dig & earth & (y == 3) & berm_mask[x, z])
     flooded = jnp.any(terrace_mask & (prior != water) & (row == water))
     qualified = wet & place & (deposited == seed) & (y == 3) & terrace_mask[x, z]
-    targets = jnp.zeros_like(terrace_mask).at[x, z].max(qualified)
-    sprouted = sprouted | jnp.any(pending & (prior == seed) & (row == plant))
-    pending = (pending | targets) & (row == seed)
+    loose, left = jnp.sum(before == seed), jnp.sum(after == seed)
+    grew = jnp.sum(after == plant) > jnp.sum(before == plant)
+    sprouted = sprouted | (pending & (loose == 1) & (left == 0) & grew)
+    pending = (pending | (jnp.any(qualified) & (loose == 0))) & (left == 1)
     return dug, wet | (dug & flooded), placed | jnp.any(qualified), sprouted, pending
 
 
@@ -133,7 +138,7 @@ def make_stage3_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
             return (nxt, food, alive, progress), None
 
         zero = jnp.zeros(state.bodies.alive.shape, jnp.float32)
-        initial = (False, False, False, False, jnp.zeros_like(terrace_mask))
+        initial = (False,) * 5
         (_, food, alive, progress), _ = jax.lax.scan(
             scan_body, (state, zero, zero, initial), jnp.arange(int(steps), dtype=jnp.int32), unroll=1
         )
