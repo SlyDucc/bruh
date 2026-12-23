@@ -28,17 +28,18 @@ __all__ = ["build_step_up_cells", "make_step_up_rollout", "step_up_chem"]
 
 
 def step_up_chem(chem: Chemistry) -> Chemistry:
-    """Return the chemistry with lasting, seedless fruit and floor soil as firm as the ledge.
+    """Return the chemistry with lasting, seedless fruit, and soil and bricks as firm as the ledge.
 
-    Without `place` no food may be in reach. Seeds of the fruit would fall to the near floor, and a body in a pit
-    could push soft soil up into the apron as a step.
+    Without `place` no food may be in reach. Seeds of the fruit would fall to the near floor. A body could push
+    soft soil from a pit up into the apron as a step, or dig a brick into clay and push the clay there.
     """
-    fruit, soil, rock = (material_id(chem, name) for name in ("fruit", "soil", "rock"))
+    fruit, rock = material_id(chem, "fruit"), material_id(chem, "rock")
+    firm = jnp.asarray([material_id(chem, "soil"), material_id(chem, "brick")])
     return chem.replace(
         max_age=chem.max_age.at[fruit].set(0),
         emit_chance=chem.emit_chance.at[fruit].set(0.0),
-        hardness=chem.hardness.at[soil].set(chem.hardness[rock]),
-        mass=chem.mass.at[soil].set(chem.mass[rock]),
+        hardness=chem.hardness.at[firm].set(chem.hardness[rock]),
+        mass=chem.mass.at[firm].set(chem.mass[rock]),
     )
 
 

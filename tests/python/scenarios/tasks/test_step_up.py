@@ -82,6 +82,17 @@ def test_fruit_on_the_ledge_drops_no_seeds(chem: Chemistry) -> None:
     assert not np.any(step_up_chem(chem).emit_chance[fruit])
 
 
+def test_nothing_on_the_near_floor_can_be_dug_or_pushed(chem: Chemistry) -> None:
+    """Dug bricks become clay, which is light enough to push into the apron and climb."""
+    cells, _spawn, _meta = build_step_up_cells(GRID, chem, seed=7300)
+    present = {chem.names[i] for i in np.unique(cells.material)} - {"air", "fruit"}
+    assert {"soil", "brick", "rock"} <= present
+    rules, body = step_up_chem(chem), BodyConfig()
+    for name in present:
+        i = chem.names.index(name)
+        assert rules.hardness[i] > body.dig_strength and rules.mass[i] > body.push_strength, name
+
+
 @pytest.mark.parametrize("ledge_task", [False, True])
 def test_floor_soil_cannot_become_a_step(chem: Chemistry, ledge_task: bool) -> None:
     """A body in a pit can push ordinary soil up into the apron, and can dig ordinary soil."""
