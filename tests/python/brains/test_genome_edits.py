@@ -91,14 +91,17 @@ def test_added_neuron_splits_one_link_and_starts_fresh():
     """The unused slot holds drifted genes, so each one must be reset. The new path keeps the strength of the link."""
     config = _config()
     genome = _genome(config)
+    genome["w0"] = genome["w0"].at[:, ::2].multiply(0.1)  # weights on both sides of 1, where the gain floor ends
     n_in, slot = GrowingBrain(config).n_in, 1
+    gains = set()
     for child in _children(lambda k, g: add_neuron(k, g, 1.0, OUT), genome):
         ((dst, src),) = _links(genome) - _links(child)
         assert _links(child) - _links(genome) == {(slot, src), (dst, n_in + slot)}
         assert child["w0"][dst, src] == 0
         w_in, w_out, old = child["w0"][slot, src], child["w0"][dst, n_in + slot], float(genome["w0"][dst, src])
         np.testing.assert_allclose(w_in * w_out, np.clip(old, -16, 16), rtol=1e-5)
-        assert 0.25 <= w_in <= max(0.25, abs(old) / 4 + 1e-6) and abs(w_out) <= 4
+        assert w_in == pytest.approx(max(0.25, abs(old) / 4)) and abs(w_out) <= 4
+        gains.add(float(w_in))
         expected = dict.fromkeys(NODE_GENES + HORMONE_NODE_GENES, 0.0)
         expected |= dict(node_mask=1.0, oja=0.1, log_unit=np.log(0.25))
         for name, value in expected.items():
@@ -106,6 +109,7 @@ def test_added_neuron_splits_one_link_and_starts_fresh():
             others = np.delete(np.arange(H + OUT), slot)
             np.testing.assert_array_equal(child[name][..., others], genome[name][..., others], err_msg=name)
         assert _changed(genome, child) == {*expected, "conn_mask", "w0"}
+    assert 0.25 in gains and len(gains) > 1
     full = _genome(config, hidden=(1, 1, 1, 1))
     assert not any(_changed(full, child) for child in _children(lambda k, g: add_neuron(k, g, 1.0, OUT), full))
 
@@ -317,21 +321,30 @@ def test_widening_a_packed_list_gives_the_list_of_the_wide_genome():
         np.testing.assert_array_equal(packed[name][on], expected[name][on], err_msg=name)
 
 
+PLAIN_RETINA = dict(retina_evolve=False)
+SALIENCE = dict(spatial_cells=54, spatial_channels=10, salience_far_heads=1, salience_near_heads=1, **PLAIN_RETINA)
+
+
 @pytest.mark.parametrize(
-    ("change", "message"),
+    ("base", "change", "message"),
     [
-        (dict(hidden_max=H - 1), "h_max shrinks"),
-        (dict(scalar_inputs=2), "n_in shrinks"),
-        (dict(n_outputs=OUT - 1), "n_out shrinks"),
-        (dict(spatial_cells=CELLS + 1), "spatial_cells"),
-        (dict(retina_out_channels=CHANNELS + 1), "retina_out_channels"),
+        ({}, dict(hidden_max=H - 1), "h_max shrinks"),
+        ({}, dict(scalar_inputs=2), "n_in shrinks"),
+        ({}, dict(n_outputs=OUT - 1), "n_out shrinks"),
+        ({}, dict(spatial_cells=CELLS + 1), "another spatial_cells"),
+        ({}, dict(retina_out_channels=CHANNELS + 1), "another retina_out_channels"),
+        (PLAIN_RETINA, dict(retina=False), "another retina$"),
+        (PLAIN_RETINA, dict(spatial_channels=5), "another spatial_channels"),
+        (SALIENCE, dict(salience_far_heads=2), "another salience_far_heads"),
+        (SALIENCE, dict(salience_near_heads=2), "another salience_near_heads"),
+        (SALIENCE, dict(salience_far_rays=False), "another salience_far_rays"),
     ],
 )
-def test_widening_refuses_layouts_that_would_rewire_the_senses(change, message):
+def test_widening_refuses_layouts_that_would_rewire_the_senses(base, change, message):
     """More sight inputs would push the scalar senses to later columns, so old links would read the wrong sense."""
-    config = _config()
+    config = _config(**base)
     with pytest.raises(ValueError, match=message):
-        upgrade_genome_io(_genome(config), config, _config(**change), jax.random.PRNGKey(0))
+        upgrade_genome_io(_genome(config), config, _config(**{**base, **change}), jax.random.PRNGKey(0))
 
 
 def test_nested_leaves_empty_files_and_populations(tmp_path):

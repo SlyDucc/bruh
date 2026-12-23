@@ -117,6 +117,7 @@ _SIGHT_FIELDS = (
     "retina_out_channels",
     "salience_far_heads",
     "salience_near_heads",
+    "salience_far_rays",
 )
 
 

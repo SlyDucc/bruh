@@ -66,6 +66,8 @@ def _wild_genome(config, seed):
     genome["ret_logit_trace"] = rng.normal(0, 1, genome["ret_logit_trace"].shape)
     for name in [name for name in genome if name.startswith("sal_")]:
         genome[name] = rng.normal(0, 2.0, genome[name].shape)
+        if "temp" in name:
+            genome[name][0] = np.log(40.0)  # past the cap of 12
     genome["log_decay"], genome["log_eta"], genome["log_noise"] = np.log(0.08), np.log(0.25), np.log(0.4)
     if config.inherit_decay and seed == 1:
         genome["log_decay"] = np.log(1.5)  # more than a full step back to the inherited weights
