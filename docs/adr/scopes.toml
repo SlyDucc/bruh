@@ -86,6 +86,7 @@
   "src/evolutionary_neural_networks/matter/physics", "src/evolutionary_neural_networks/matter/chemistry",
   "src/evolutionary_neural_networks/matter/biology", "src/evolutionary_neural_networks/matter/signals",
   "tests/python/matter/world/test_tick_schedule.py",
+]
 0033 = [
   "src/evolutionary_neural_networks/brains", "tests/python/brains",
   "src/evolutionary_neural_networks/scenarios/evolution/population.py", "tests/python/scenarios/evolution/test_architectures.py",
