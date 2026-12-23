@@ -153,6 +153,21 @@ class ChunkedRollout:
         alive = jnp.concatenate(alives, axis=1).sum(axis=1)
         return np.asarray(food, dtype=np.float32), np.asarray(alive, dtype=np.float32)
 
+    def _program(self, brain, length: int, residue: int | None):
+        """Return the uncompiled chunk `(states, genomes, start_tick) -> (states, metrics)` for a batch of worlds."""
+        chem, cfg = self._chem, self._cfg
+
+        def chunk(states, genomes, start_tick):
+            def one(state, genome):
+                final, stacked = run_steps(
+                    state, genome, chem, brain, cfg, length, rate_start_tick=start_tick, rate_start_mod=residue
+                )
+                return final, {"food_energy_gain": stacked["food_energy_gain"], "alive": stacked["alive"]}
+
+            return jax.vmap(one)(states, genomes)
+
+        return chunk
+
     def _executable(self, brain, length: int, start_step: int, states, genomes):
         """Return the compiled chunk for this brain, length, schedule residue and input shapes.
 
@@ -164,17 +179,7 @@ class ChunkedRollout:
         shapes = tuple((leaf.shape, str(leaf.dtype)) for leaf in jax.tree.leaves((states, genomes)))
         key = (id(brain), length, residue, shapes)
         if key not in self._compiled:
-            chem, cfg = self._chem, self._cfg
-
-            def chunk(states, genomes, start_tick):
-                def one(state, genome):
-                    final, stacked = run_steps(
-                        state, genome, chem, brain, cfg, length, rate_start_tick=start_tick, rate_start_mod=residue
-                    )
-                    return final, {"food_energy_gain": stacked["food_energy_gain"], "alive": stacked["alive"]}
-
-                return jax.vmap(one)(states, genomes)
-
+            chunk = self._program(brain, length, residue)
             started = time.perf_counter()
             start_tick = jnp.zeros((), jnp.int32)
             self._compiled[key] = (brain, jax.jit(chunk).lower(states, genomes, start_tick).compile())

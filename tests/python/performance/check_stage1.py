@@ -30,6 +30,11 @@ def inputs(cfg, chem, brain):
     return state, genomes
 
 
+def require_cpu():
+    if jax.config.jax_platforms != "cpu":
+        raise SystemExit("Run with JAX_PLATFORMS=cpu")
+
+
 def cost(fn, *args):
     executable = jax.jit(fn).lower(*args).compile()
     report = executable.cost_analysis()
@@ -173,8 +178,7 @@ def workload():
 
 
 def main():
-    if jax.default_backend() != "cpu":
-        raise ValueError("Run with JAX_PLATFORMS=cpu")
+    require_cpu()
     workload()
     args, cfg, chem, brain = stage1_world()
     state, genomes = inputs(cfg, chem, brain)

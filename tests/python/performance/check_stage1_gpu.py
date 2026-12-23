@@ -1,15 +1,15 @@
-"""Count the GPU launches of a Stage 1 step from its compiled GPU program, on a computer without a GPU."""
+"""Count the GPU launches of a Stage 1 training step from its compiled GPU program, on a computer without a GPU."""
 
 import re
 from pathlib import Path
 
 import jax
-from check_stage1 import BUDGET, check, inputs, stage1_world
+import jax.numpy as jnp
+from check_stage1 import BUDGET, check, inputs, require_cpu, stage1_world
 from jax.experimental import topologies
 from jax.sharding import make_single_device_sharding
 
-from evolutionary_neural_networks.matter.step import pass_rates_for_ticks, rate_cycle_period
-from evolutionary_neural_networks.matter.world import run_steps
+from evolutionary_neural_networks.scenarios.runner.chunked_rollout import ChunkedRollout, _schedule_residue
 
 HERE = Path(__file__).resolve().parent
 # These instructions only name or view memory. Every other instruction starts work on the GPU.
@@ -66,13 +66,15 @@ def compile_for_gpu(fn, *args) -> str:
 
 
 def main():
+    require_cpu()
     args, cfg, chem, brain = stage1_world()
     worlds = BUDGET["holdout"]["worlds_per_launch"]
     batch = jax.tree.map(lambda x: jax.ShapeDtypeStruct((worlds, *x.shape), x.dtype), inputs(cfg, chem, brain))
-    # The slower passes skip steps, so only a whole cycle of the pass rates shows the mean step.
-    steps = rate_cycle_period(pass_rates_for_ticks(args.physics_ticks))
-    run = jax.vmap(lambda state, genomes: run_steps(state, genomes, chem, brain, cfg, steps, rate_start_tick=0))
-    check("gpu", launches_per_step=launches(*computations(compile_for_gpu(run, *batch))) / steps)
+    rollout = ChunkedRollout(chem, cfg, args.steps)
+    # A different pass schedule applies on a CPU backend, so ask for the GPU one.
+    program = rollout._program(brain, rollout._chunk, _schedule_residue(cfg, 0, backend="gpu"))
+    hlo = compile_for_gpu(program, *batch, jax.ShapeDtypeStruct((), jnp.int32))
+    check("gpu", launches_per_step=launches(*computations(hlo)) / rollout._chunk)
 
 
 if __name__ == "__main__":
