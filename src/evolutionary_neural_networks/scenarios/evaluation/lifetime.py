@@ -11,10 +11,12 @@ from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
-from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator
+from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, holdout_pairs
 from evolutionary_neural_networks.scenarios.evolution.capacity import Capacity
 from evolutionary_neural_networks.scenarios.evolution.mutation_probe import record_probe
+from evolutionary_neural_networks.scenarios.evolution.placement import population_order
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
+from evolutionary_neural_networks.scenarios.evolution.selection import finalist_fitness, top_genomes
 from evolutionary_neural_networks.scenarios.runner.stage_runner import CheckpointOutcome, stage_context
 from evolutionary_neural_networks.scenarios.stage_common import (
     build_batched_states,
@@ -23,8 +25,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     repeat_seeds,
     run_chunked,
     single_grouped,
-    train_keys,
-    train_world_seeds,
+    train_worlds,
     world_config,
 )
 from evolutionary_neural_networks.scenarios.tasks.lifetime import make_rollout, schedule
@@ -149,10 +150,24 @@ def measure(ctx, genomes, seeds, keys):
 
 
 def train_step(ctx, gen, genomes):
+    """Score the population on `seeds` worlds, then the finalists on `finalist_seeds` new worlds."""
     a = ctx.args
-    seeds = train_world_seeds(a.seed, gen, a.seeds, 10000)
+    seeds, keys = zip(*train_worlds(a.seed, gen, a.seeds, a.finalist_seeds, 10000), strict=True)
     batch = grouped(genomes, a.pop // a.agents_per_world, a.agents_per_world)
-    return measure(ctx, batch, seeds, train_keys(a.seed, gen, a.seeds))
+    first, row = measure(ctx, batch, seeds[: a.seeds], keys[: a.seeds])
+    if not a.finalists:
+        return first, row
+    # In rank order the best genomes would compete with each other for food in one world.
+    finalists = top_genomes(first, a.finalists)[population_order(a.seed, gen, a.finalists)]
+    batch = grouped(
+        jax.tree.map(lambda x: x[finalists], genomes), a.finalists // a.agents_per_world, a.agents_per_world
+    )
+    second, _ = measure(ctx, batch, seeds[a.seeds :], keys[a.seeds :])
+    fitness = finalist_fitness(first, second, finalists, (a.seeds, a.finalist_seeds))
+    swaps = np.setdiff1d(top_genomes(fitness, a.elites), top_genomes(first, a.elites)).size
+    # The new worlds did not choose the finalists, so their mean has no selection bias.
+    row.update(fitness_best=float(fitness.max()), fitness_finalist_mean=float(second.mean()), finalist_swaps=int(swaps))
+    return fitness, row
 
 
 def evaluate_best(ctx, gen, best_single, genomes):
@@ -165,6 +180,33 @@ def evaluate_best(ctx, gen, best_single, genomes):
     if getattr(args, "sparse_synapses", False):
         meta["float_slots"] = ctx.brain.slots
     return CheckpointOutcome(metrics, (float(scores.mean()),), metrics, meta)
+
+
+def finalize(ctx, result, writer):
+    """Score the saved checkpoint and the last champion on the holdout worlds (ADR 0026 rule 4).
+
+    Validation can keep the starting genome as the checkpoint. Only the last champion then shows what selection did.
+    """
+    args = ctx.args
+    if not args.holdout_seeds:
+        return result
+    seeds, keys = zip(*holdout_pairs(args.holdout_seeds), strict=True)
+
+    def score(genome, prefix):
+        _, row = measure(ctx, single_grouped(genome, args.agents_per_world, 1), seeds, keys)
+        return {f"{prefix}_{k}": v for k, v in row.items()}
+
+    outcome = score(result.last_best_single, "final_holdout")
+    last = ctx.brain
+    hidden = result.best_single["node_mask"].shape[-1] - last.config.n_outputs
+    best = GrowingBrain(replace(last.config, hidden_max=hidden), float_slots=result.best_meta.get("float_slots", 0))
+    changed = (best.config, best.slots) != (last.config, last.slots)
+    if changed:  # The brain grew after this checkpoint.
+        ctx.capacity.rebuild(best)
+    outcome.update(score(result.best_single, "holdout"))
+    if changed:
+        ctx.capacity.rebuild(last)
+    return replace(result, holdout_outcome=outcome)
 
 
 def build_summary(ctx, result, started):
@@ -186,7 +228,12 @@ def build_summary(ctx, result, started):
     )
     for prefix, row in (("best", result.best_payload), ("final", result.last_payload)):
         data.update({prefix + "_" + k: v for k, v in row.items()})
-    return data, f"stage2_pass=unverified best_gen={result.best_gen} memory={data['best_eval_memory_score']:.3f}"
+    line = f"stage2_pass=unverified best_gen={result.best_gen} memory={data['best_eval_memory_score']:.3f}"
+    if result.holdout_outcome:
+        data.update(result.holdout_outcome, holdout_seeds=args.holdout_seeds)
+        line += f" holdout_fitness={data['holdout_fitness_mean']:.3f}"
+        line += f" final_holdout_fitness={data['final_holdout_fitness_mean']:.3f}"
+    return data, line
 
 
 def format_row(row):

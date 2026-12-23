@@ -84,7 +84,7 @@ def _describe(directory):
         "options": options,
         "generation": row.get("gen"),
         "gens": options.get("gens"),
-        "seeds": options.get("seeds", 4),
+        "seeds": options.get("seeds", 4) + options.get("finalist_seeds", 0),
         "fitness": fitness if fitness is not None and math.isfinite(fitness) else None,
         "seed": options.get("seed", 0),
         "fluid": options.get("fluid_flow", False),
