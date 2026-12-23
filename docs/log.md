@@ -373,3 +373,7 @@ Entries before 2026-12-15 record changes one at a time.
 ## 2026-12-22
 
 - Accepted [ADR 0025](adr/0025-shared-large-worlds.md) and [ADR 0026](adr/0026-selection-under-noisy-fitness.md). Both are partly built and opt-in. No code or default changed. The shared layouts are not in the Stage 1 runner yet, and `generation` stays the default selection mode until paired runs compare it with `memory`.
+
+## 2026-12-23
+
+- Accepted [ADR 0031](adr/0031-follow-a-planted-seed.md): the Stage 3 checker follows a planted seed that water moves. It amends rule 4 of [ADR 0018](adr/0018-domain-boundaries-and-value-types.md).

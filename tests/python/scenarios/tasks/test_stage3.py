@@ -202,17 +202,23 @@ def test_scripted_dig_flood_placement_and_later_sprout(scripted_flags):
     np.testing.assert_array_equal(scripted_flags[3], [True, True, False, False, False, False])
 
 
+def _cells(chem, material, age=0):
+    """Return cells with the given materials and one age everywhere."""
+    base = initial_cells(TINY_GRID, chem)
+    return base.replace(material=material, age=jnp.full_like(base.age, age))
+
+
 def test_placement_order_material_and_cell_identity(chem):
     seed, plant, water, clay = (chem.names.index(n) for n in ("seed", "plant", "water", "clay"))
     mask = jnp.ones((4, 4), bool)
     empty = jnp.zeros((4, 6, 4), jnp.uint8)
     wet = empty.at[1, 3, 1].set(water)
     seeded = wet.at[2, 3, 2].set(seed)
-    initial = (True, False, False, False, jnp.zeros_like(mask))
+    initial = (True, False, False, False, False)
 
     def advance(progress, before, after, material=seed, place=True, height=3):
         events = tuple(jnp.array([v]) for v in (False, place, 2, height, 2, 0, material))
-        return stage3_flags(before, after, chem, mask, mask, events, progress)
+        return stage3_flags(_cells(chem, before), _cells(chem, after), chem, mask, mask, events, progress)
 
     flood = advance(initial, empty, wet)
     assert flood[1] and not flood[2]
@@ -223,6 +229,37 @@ def test_placement_order_material_and_cell_identity(chem):
     assert not advance(placed, seeded, seeded.at[1, 3, 2].set(plant), place=False)[3]
     removed = advance(placed, seeded, wet, place=False)
     assert not advance(removed, seeded, seeded.at[2, 3, 2].set(plant), place=False)[3]
+
+
+def test_checker_follows_a_placed_seed_that_moves(chem):
+    """The one loose seed stays credited in any cell; a second seed or a younger seed makes the source unknown."""
+    seed, plant, water = (chem.names.index(n) for n in ("seed", "plant", "water"))
+    mask = jnp.ones((4, 4), bool)
+    wet = jnp.zeros((4, 6, 4), jnp.uint8).at[1, 3, 1].set(water)
+    placed = wet.at[2, 3, 2].set(seed)
+    moved = wet.at[1, 4, 2].set(seed)
+    sprout = wet.at[1, 3, 2].set(plant)
+    second = placed.at[1, 3, 3].set(seed)
+
+    def run(frames, ages=(0, 0, 0, 0, 0)):
+        progress = (True, True, False, False, False)
+        frames = [_cells(chem, frame, age) for frame, age in zip(frames, ages, strict=False)]
+        for index, (before, after) in enumerate(zip(frames, frames[1:], strict=False)):
+            events = tuple(jnp.array([v]) for v in (False, index == 0, 2, 3, 2, 0, seed))
+            progress = stage3_flags(before, after, chem, mask, mask, events, progress)
+        return bool(progress[3])
+
+    assert run([wet, placed, moved, moved, sprout])
+    assert not run([wet, placed, moved, wet, sprout])
+    assert not run([wet, placed, moved, wet])
+    assert not run([wet, placed, second, placed, sprout])
+    other = wet.at[1, 3, 3].set(seed)
+    assert not run([other, second, second, placed, sprout])
+    assert not run([other, placed, moved, moved, sprout])
+    assert run([wet, placed, moved, moved, sprout], ages=(0, 4, 8, 12, 0))
+    assert not run([wet, placed, moved, other, sprout], ages=(0, 4, 8, 3, 0))
+    old_plant = moved.at[3, 3, 3].set(plant)
+    assert not run([wet, placed, old_plant, wet.at[3, 3, 2].set(plant)])
 
 
 def test_rollout_noop_agent_all_flags_false(chem: Chemistry) -> None:
