@@ -6,9 +6,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.scenarios.evaluation import lifetime
-from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions
+from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions, StageResult
+from evolutionary_neural_networks.scenarios.stage_common import train_keys, train_world_seeds
 
 STEPS, SEEDS, GROUPS, AGENTS = 4, (3, 5), 3, 2
 
@@ -98,3 +101,64 @@ def test_classic_scores_do_not_resume_as_lifetime_scores(setup):
     args = SimpleNamespace(resume_population="old.npz", population=SimpleNamespace(state={"arguments": {}}))
     with pytest.raises(ValueError, match="--init-population"):
         setup[0](args)
+
+
+@pytest.fixture
+def scored(monkeypatch):
+    """Record each scoring launch. A genome scores its own value, plus the bonus of its index in later launches."""
+    calls = []
+
+    def measure(ctx, genomes, seeds, keys):
+        ids = np.asarray(genomes["x"])
+        calls.append((ids, list(seeds), np.asarray(keys)))
+        fitness = ids.reshape(-1) + (0.0 if len(calls) == 1 else 10.0 * (ids.reshape(-1) == 4))
+        return fitness, {"fitness_mean": float(fitness.mean()), "fitness_best": float(fitness.max())}
+
+    monkeypatch.setattr(lifetime, "measure", measure)
+    return calls
+
+
+def test_default_selection_scores_the_population_once(scored):
+    args = _options(seed=7, pop=8, agents_per_world=2, elites=2, seeds=3)
+    fitness, row = lifetime.train_step(SimpleNamespace(args=args), 5, {"x": jnp.arange(8.0)})
+    ((ids, seeds, keys),) = scored
+    assert ids.shape == (4, 2) and seeds == train_world_seeds(7, 5, 3, 10_000)
+    np.testing.assert_array_equal(keys, train_keys(7, 5, 3))
+    np.testing.assert_array_equal(fitness, np.arange(8.0))
+    assert set(row) == {"fitness_mean", "fitness_best"}
+
+
+def test_finalists_run_on_new_worlds_and_supply_every_elite(scored):
+    args = _options(seed=7, pop=8, agents_per_world=2, elites=2, seeds=2, finalists=4, finalist_seeds=6)
+    fitness, row = lifetime.train_step(SimpleNamespace(args=args), 5, {"x": jnp.arange(8.0)})
+    (_, before, keys_before), (ids, after, keys_after) = scored
+    assert ids.shape == (2, 2) and sorted(ids.reshape(-1)) == [4, 5, 6, 7]
+    assert before + after == train_world_seeds(7, 5, 8, 10_000) and len(set(before + after)) == 8
+    np.testing.assert_array_equal(np.concatenate([keys_before, keys_after]), train_keys(7, 5, 8))
+    np.testing.assert_allclose(fitness, [0, 1, 2, 3, 4 + 10 * 6 / 8, 5, 6, 7])
+    # Genome 4 takes the place of genome 6 beside genome 7.
+    assert (row["fitness_best"], row["fitness_finalist_mean"], row["finalist_swaps"]) == (11.5, 8.0, 1)
+
+
+def test_holdout_scores_the_saved_checkpoint_with_the_brain_of_its_size(scored):
+    small, grown = (GrowingBrain(matter_brain_config(hidden_max=size), float_slots=64) for size in (4, 6))
+    ctx = SimpleNamespace(args=_options(agents_per_world=2, holdout_seeds=3), brain=grown)
+    rebuilt = []
+    ctx.capacity = SimpleNamespace(rebuild=lambda brain: rebuilt.append((brain.config, brain.slots)))
+    genome = {"x": np.ones(1), "node_mask": np.ones(small.m)}
+    result = StageResult({}, {}, 0, None, best_single=genome, best_meta={"float_slots": 64})
+    final = lifetime.finalize(ctx, result, None)
+    assert rebuilt == [(small.config, 64), (grown.config, 64)]
+    assert scored[0][1] == [31_000, 31_001, 31_002]
+    assert final.holdout_outcome == {"holdout_fitness_mean": 1.0, "holdout_fitness_best": 1.0}
+    rebuilt.clear()
+    lifetime.finalize(
+        ctx,
+        StageResult(
+            {}, {}, 0, None, best_single={**genome, "node_mask": np.ones(grown.m)}, best_meta={"float_slots": 64}
+        ),
+        None,
+    )
+    assert not rebuilt
+    ctx.args = _options(agents_per_world=2)
+    assert lifetime.finalize(ctx, result, None) is result

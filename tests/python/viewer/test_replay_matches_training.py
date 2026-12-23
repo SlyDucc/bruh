@@ -70,6 +70,18 @@ def test_stage2_replay_starts_and_shifts_like_training(monkeypatch, chem):
         np.testing.assert_array_equal(energy, rule.energy)
 
 
+@pytest.mark.parametrize("index, groups", [(0, 4), (2, 2)])
+def test_finalist_worlds_replay_like_training(chem, index, groups):
+    options = dict(OPTIONS["stage2"], pop=16, seeds=1, finalists=8, finalist_seeds=2)
+    item = runs.discover([ROOT])[str(ROOT / "stage1-face-51acaae")]
+    item = dict(item, stage="stage2", options=options, seed=SEED, seeds=3, generation=GEN, fluid=True)
+    sim = replay.Replay(item, GEN, index)
+    seeds, keys = _training_schedule()
+    evaluator = Stage2Evaluator(*stage2.stage2_chems(chem), sim._world_cfg, sim.limit)
+    states, *_ = evaluator._seed_worlds([(seeds[index], keys[index], 0, 0)], sim._brain, groups=groups)
+    _assert_same(sim.initial, states, 0)
+
+
 @pytest.mark.parametrize("stage, task", [("stage4", building.DAM), ("stage4_stepup", building.STEP_UP)])
 def test_building_replay_starts_like_training(chem, stage, task):
     options = OPTIONS[stage]

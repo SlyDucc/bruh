@@ -122,7 +122,9 @@ class Replay(MatterSimulation):
         cfg = self._world_cfg
         cells, spawn, masks = _layout(stage, cfg, self._chem, args, seed, index, generation)
         state = init_world(cfg, self._chem, self._brain, key, spawn_pos=spawn, cells=cells)
-        groups = args["pop"] if stage == "comm" else args["pop"] // cfg.max_agents
+        # The worlds after the first `seeds` hold only the finalists, so fewer groups share their random keys.
+        genomes = args["finalists"] if args.get("finalists") and index >= args["seeds"] else args["pop"]
+        groups = genomes if stage == "comm" else genomes // cfg.max_agents
         self.initial = _group_state(state, key, self._brain, cfg.max_agents, groups)
         self._genomes = tile_genome(genome, cfg.max_agents)
         if stage == "stage2" and args.get("curriculum") == "lifetime":

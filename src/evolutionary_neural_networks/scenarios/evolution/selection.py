@@ -22,9 +22,11 @@ __all__ = [
     "SELECTION_MODES",
     "GenerationSelection",
     "MemorySelection",
+    "finalist_fitness",
     "foraging_rank_inputs",
     "make_selection",
     "rank_scores",
+    "top_genomes",
 ]
 
 
@@ -38,6 +40,25 @@ def foraging_rank_inputs(
     food_arr = np.asarray(food, dtype=np.float64)
     alive_arr = np.asarray(alive, dtype=np.float64)
     return np.where(food_arr >= float(min_food), food_arr + float(survival_weight) * alive_arr, 0.0)
+
+
+def top_genomes(fitness: np.ndarray, count: int) -> np.ndarray:
+    """Return the indices of the `count` highest scores, best first. Ties keep the earlier index, as evolution does."""
+    return np.argsort(-np.asarray(fitness), kind="stable")[:count]
+
+
+def finalist_fitness(first: np.ndarray, second: np.ndarray, finalists: np.ndarray, seeds: tuple[int, int]):
+    """Pool two scores of the finalists by their world counts, and rank every other genome below them.
+
+    `first` has shape `(pop,)` and `second` has the scores of the genomes `finalists`, each a mean over the
+    matching count in `seeds`. The other genomes keep their first score up to just below the worst finalist,
+    because a lucky score on a few worlds must not displace a genome with more evidence.
+    """
+    before, after = seeds
+    pooled = ((first[finalists] * before + second * after) / (before + after)).astype(np.float32)
+    fitness = np.minimum(first.astype(np.float32), np.nextafter(pooled.min(), np.float32(-np.inf)))
+    fitness[finalists] = pooled
+    return fitness
 
 
 def rank_scores(fitness_by_seed: np.ndarray) -> np.ndarray:
