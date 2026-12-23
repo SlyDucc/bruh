@@ -151,6 +151,35 @@ def test_the_reach_gate_needs_four_fifths_of_the_interactions(monkeypatch, hits,
     assert gate.run_gate_a1(None, 2, 3)["pass"] is passes
 
 
+@pytest.mark.parametrize("failed", [None, "a1", "a2", "b", "c"])
+def test_scripted_gates_exit_with_the_verdict(monkeypatch, failed):
+    gate = _script(monkeypatch, "gates/scripted_gates.py")
+    monkeypatch.setattr(gate, "compile_catalog", lambda: None)
+    monkeypatch.setattr(gate, "run_gate_a1", lambda *args: {"pass": failed != "a1"})
+    monkeypatch.setattr(gate, "run_depth", lambda *args: {"gate_a2_pass": failed != "a2", "gate_b_pass": failed != "b"})
+    monkeypatch.setattr(gate, "run_adaptation", lambda *args: {"pass": failed != "c"})
+    for name in ("_print_gates", "_summary"):
+        monkeypatch.setattr(gate, name, lambda *args: None)
+    assert gate.main(["--smoke", "--no-write"]) == (0 if failed is None else 1)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"), [({}, 0), ({"food": 14.0}, 1), ({"choice_accuracy": 0.8}, 1), ({"signal_mi_bits": 0.6}, 1)]
+)
+def test_comm_gate_bar(monkeypatch, change, code):
+    gate = _script(monkeypatch, "gates/comm_gate.py")
+    for name in ("compile_catalog", "comm_chem"):
+        monkeypatch.setattr(gate, name, lambda *args: None)
+    control = {"food": 10.0, "choice_accuracy": 0.5, "signal_mi_bits": 0.0, "rows": []}
+    active = {"food": 15.0, "choice_accuracy": 0.85, "signal_mi_bits": 0.7, "rows": [], **change}
+
+    def run(chem, grid, seeds, steps, scout, listener, signal, hear):
+        return active if signal and hear and type(listener).__name__ == "ScriptedListener" else control
+
+    monkeypatch.setattr(gate, "_run_arm", run)
+    assert gate.main(["--no-write"]) == code
+
+
 def test_the_speed_gate_projects_the_target_run(monkeypatch):
     gate = _script(monkeypatch, "gates/gate5_speed.py")
     monkeypatch.setattr(gate, "emit_report", lambda args, report: report)

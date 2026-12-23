@@ -111,6 +111,18 @@ def test_end_holdout_scores_and_saves_the_best_checkpoint(monkeypatch, mode):
     assert meta["gen"] == 4 and meta["holdout_food_plastic"] == FOOD[:, 2].mean()
 
 
+def test_both_baselines_run_in_every_validation_world():
+    pairs, calls = [(10_000, 0), (10_001, 0), (10_002, 0)], []
+
+    def episode(brain, genomes, seed_keys):
+        calls.append((type(brain).__name__, seed_keys))
+        return np.array([[len(calls)]]), None
+
+    random_food, _name, reactive_food = foraging._baselines(SimpleNamespace(episode=episode), 2, pairs)
+    assert (random_food, reactive_food) == (1.0, 2.0)
+    assert calls == [("RandomAgent", pairs), ("ReactiveForager", pairs)]
+
+
 def test_setup_wires_the_worlds_of_each_phase(monkeypatch):
     monkeypatch.setattr(foraging, "ForagingEvaluator", _Worlds)
     monkeypatch.setattr(foraging, "GrowingBrain", lambda config: None)

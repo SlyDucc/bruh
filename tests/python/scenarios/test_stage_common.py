@@ -41,6 +41,12 @@ def test_capacity_metrics_count_only_the_hidden_neurons():
     assert metrics["synapses_max"] == 35
 
 
+def test_a_brain_is_near_its_cap_at_nine_tenths():
+    genomes = {"node_mask": np.ones((2, 12)), "conn_mask": np.ones((2, 12, 14))}
+    genomes["node_mask"][0, 0] = genomes["node_mask"][1, :2] = 0
+    assert stage_common.capacity_metrics(genomes, h_max=10, n_out=2)["hidden_near_cap_frac"] == 0.5
+
+
 def test_world_config_takes_every_world_option():
     args = SimpleNamespace(grid=(8, 10, 12), agents_per_world=3, physics_ticks=2, fluid_flow=True, eat_cost=0.5)
     config = stage_common.world_config(args)

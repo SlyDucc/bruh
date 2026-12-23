@@ -72,7 +72,8 @@ def test_damaged_populations_do_not_start(tmp_path, saved):
     masked = {**genomes, "node_mask": genomes["node_mask"].copy()}
     masked["node_mask"][2, -1] = 0
     short = {**genomes, "w0": genomes["w0"][:, :-1]}
-    for changed, message in ((masked, "masked output"), (short, "leaf shape")):
+    half = {**genomes, "w0": genomes["w0"].astype(np.float16)}
+    for changed, message in ((masked, "masked output"), (short, "leaf shape"), (half, "dtype")):
         with pytest.raises(ValueError, match=message):
             _load(tmp_path, changed, config, state, "init_population")
 
@@ -111,6 +112,16 @@ def test_growth_starts_a_new_count_of_full_generations():
     neurons, sources = 6 + 13, capacity.width
     assert sources == GrowingBrain(capacity.config).n_nodes
     assert row["synapse_density"] == pytest.approx(16 / (neurons * sources))
+
+
+def test_four_fifths_of_full_brains_count_towards_growth():
+    capacity, _brains = _capacity(sparse_synapses=False)
+    capacity.prepare(_genomes(16))
+    streaks = []
+    for fraction in (0.8, 0.8, 0.79):
+        capacity.observe({"hidden_near_cap_frac": fraction, "synapses_mean": 16.0})
+        streaks.append(capacity.streak)
+    assert streaks == [1, 2, 0]
 
 
 def test_sparse_slots_never_shrink_within_a_run_or_its_continuation():
