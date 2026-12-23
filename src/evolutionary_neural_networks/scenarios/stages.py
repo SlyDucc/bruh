@@ -98,7 +98,7 @@ _SHARED = {
     "eval_every": 10,
     "physics_ticks": 4,
     "survival_weight": 0.005,
-    "grid": (16, 10, 16),
+    "grid": [16, 10, 16],
     "gens": 200,
     "seed": 0,
 }
@@ -114,7 +114,7 @@ _SOLO_SMOKE = {
     "gens": 2,
     "physics_ticks": 1,
 }
-_GROUP_SMOKE = {**_SOLO_SMOKE, "pop": 8, "agents_per_world": 4, "grid": (8, 8, 8)}
+_GROUP_SMOKE = {**_SOLO_SMOKE, "pop": 8, "agents_per_world": 4, "grid": [8, 8, 8]}
 
 _DEFINITIONS = (
     Stage(
@@ -131,7 +131,7 @@ _DEFINITIONS = (
             "steps": stage1_defaults.STEPS,
             "physics_ticks": stage1_defaults.PHYSICS_TICKS,
             "survival_weight": 0.05,
-            "grid": stage1_defaults.GRID,
+            "grid": list(stage1_defaults.GRID),
             "gens": 60,
             "environment": DEFAULT_ENVIRONMENT,
             "region_side": REGION_SIDE,
@@ -152,7 +152,7 @@ _DEFINITIONS = (
             **_SHARED,
             "agents_per_world": 4,
             "steps": 4000,
-            "grid": (20, 10, 20),
+            "grid": [20, 10, 20],
             "gens": 150,
             "curriculum": "lifetime",
             "color_periods": 8,
@@ -166,7 +166,7 @@ _DEFINITIONS = (
         title="3 · Digging",
         summary_key="stage3_pass",
         defaults=_SOLO,
-        smoke={**_SOLO_SMOKE, "grid": (12, 8, 12)},
+        smoke={**_SOLO_SMOKE, "grid": [12, 8, 12]},
         layout=_digging_layout,
     ),
     Stage(
@@ -174,7 +174,7 @@ _DEFINITIONS = (
         title="4 · Dam building",
         summary_key="stage4_pass",
         defaults={**_SOLO, "inventory_size": 4, "breach_width": 2, "bricks": 4, "mix_fresh_frac": 0.0},
-        smoke={**_SOLO_SMOKE, "grid": (14, 8, 14)},
+        smoke={**_SOLO_SMOKE, "grid": [14, 8, 14]},
         layout=partial(_building_layout, DAM),
         body=_building_body,
     ),
@@ -186,13 +186,13 @@ _DEFINITIONS = (
             **_SOLO,
             "mut_std": 0.06,
             "steps": 300,
-            "grid": (14, 10, 14),
+            "grid": [14, 10, 14],
             "inventory_size": 4,
             "ledge_height": 2,
             "bricks": 14,
             "mix_fresh_frac": 0.5,
         },
-        smoke={**_SOLO_SMOKE, "grid": (12, 10, 12)},
+        smoke={**_SOLO_SMOKE, "grid": [12, 10, 12]},
         layout=partial(_building_layout, STEP_UP),
         body=_building_body,
         smoke_suffix="-smoke",
@@ -223,7 +223,7 @@ _DEFINITIONS = (
             "steps": 20,
             "trials": 2,
             "gens": 2,
-            "grid": (14, 10, 14),
+            "grid": [14, 10, 14],
         },
         layout=_comm_layout,
         body=_comm_body,
