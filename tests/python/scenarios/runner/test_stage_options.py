@@ -1,0 +1,93 @@
+"""Check how the stage scripts turn a command line into run options, and which runs they refuse."""
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from evolutionary_neural_networks.scenarios.evaluation import building, foraging, stage2
+from evolutionary_neural_networks.scenarios.runner import stage_cli
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+def _script(name):
+    spec = importlib.util.spec_from_file_location(f"options_{name}", ROOT / f"experiments/evolve/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("name", "flags", "message"),
+    [
+        *((name, ["--elites", "65"], "--elites") for name in ("stage1", "stage2", "stage3", "stage4", "stage4_stepup")),
+        *((name, ["--pop", "66", "--agents-per-world", "4"], "multiple") for name in ("stage1", "stage2")),
+        *((name, ["--agents-per-world", "2"], "solo-only") for name in ("stage3", "stage4", "stage4_stepup")),
+        *(("stage2", ["--forage-weight", weight], "--forage-weight") for weight in ("0", "-1", "nan")),
+    ],
+)
+def test_bad_counts_are_usage_errors(name, flags, message, capsys):
+    with pytest.raises(SystemExit) as stop:
+        _script(name).parse_args(flags)
+    assert stop.value.code == 2 and message in capsys.readouterr().err
+
+
+def test_defaults_that_decide_the_score():
+    stage1, stage2_script = _script("stage1"), _script("stage2")
+    args = stage1.parse_args([])
+    assert (args.survival_weight, args.food_metric) == (0.05, "food_energy_gain")
+    assert stage2_script.parse_args([]).steps == 4000
+    assert stage2_script.parse_args(["--curriculum", "classic"]).steps == 400
+    assert _script("stage4").parse_args([]).mix_fresh_frac == 0.0
+    assert _script("stage4_stepup").parse_args([]).mix_fresh_frac == 0.5
+
+
+def _started(monkeypatch, module, argv, population=None):
+    """Return the stage spec and the options that a command line starts."""
+    started = []
+    monkeypatch.setattr(stage_cli, "run_stage", lambda spec, options, writer: started.append((spec, options)) or 0)
+    monkeypatch.setattr(stage_cli, "FileResultWriter", lambda args, argv: None)
+    monkeypatch.setattr(stage_cli, "_record_brain_options", lambda options, args: args)
+    monkeypatch.setattr(stage_cli.RunOptions, "population", population)
+    module.main(argv)
+    return started[0]
+
+
+def test_stage1_starts_with_its_final_holdout_and_hashable_grids(monkeypatch):
+    argv = ["--grid", "16", "10", "16", "--eval-grid", "32", "10", "32"]
+    spec, options = _started(monkeypatch, _script("stage1"), argv)
+    assert spec.finalize is foraging.finalize
+    assert (options.grid, options.eval_grid) == ((16, 10, 16), (32, 10, 32))
+
+
+def test_classic_stage2_uses_the_classic_evaluator(monkeypatch):
+    spec, _options = _started(monkeypatch, _script("stage2"), ["--curriculum", "classic"])
+    assert (spec.train_step, spec.evaluate_best) == (stage2.train_step, stage2.evaluate_best)
+    assert spec.build_summary is stage2.build_summary
+
+
+@pytest.mark.parametrize(("name", "task"), [("stage4", building.DAM), ("stage4_stepup", building.STEP_UP)])
+def test_building_scripts_set_up_their_own_task(monkeypatch, name, task):
+    module = _script(name)
+    monkeypatch.setattr(building, "setup", lambda args, chem, task: task)
+    assert module._setup(None) is task
+
+
+def test_a_population_starts_only_where_it_fits(monkeypatch):
+    module = _script("stage2")
+    monkeypatch.setattr(sys, "argv", ["experiments/evolve/stage2.py"])
+    outputs = module.STAGE.n_out
+
+    def start(flag, stage, n_outputs):
+        population = SimpleNamespace(config=SimpleNamespace(n_outputs=n_outputs), state={"stage": stage})
+        return _started(monkeypatch, module, [flag, "population.npz"], population)
+
+    start("--resume-population", "stage2", outputs)
+    start("--init-population", "stage1", outputs)
+    with pytest.raises(ValueError, match="original stage"):
+        start("--resume-population", "stage1", outputs)
+    with pytest.raises(ValueError, match="output count"):
+        start("--init-population", "comm", outputs + 1)

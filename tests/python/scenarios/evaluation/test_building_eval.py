@@ -32,7 +32,7 @@ def evaluator(request, monkeypatch):
         return seed, np.zeros((1, 3)), {task.masks[0]: seed, task.masks[1]: side, "top_y": 6}
 
     def states(cfg, chem, brain, cells, spawn, keys, groups):
-        assert cfg.fluid_flow
+        assert cfg.fluid_flow and cfg.body.inventory_size == 4
         assert chem == "base"
         np.testing.assert_array_equal(keys, [1, 2])
         return np.repeat(cells, groups)
