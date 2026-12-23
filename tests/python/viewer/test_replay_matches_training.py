@@ -92,10 +92,10 @@ def test_comm_replay_starts_like_training(monkeypatch, chem):
         seen["replay"] = (state, west, east, food, key)
         return None, lambda carry, step: (carry, step), 12
 
-    def rollout(*args, rng_keys, **kwargs):
-        def run(states, scouts, listeners, west, east, food):
-            seen["training"] = (states, west, east, food, rng_keys)
-            worlds = len(rng_keys)
+    def rollout(*args, rng_keys=None, **kwargs):
+        def run(states, scouts, listeners, west, east, food, keys=rng_keys):
+            seen["training"] = (states, west, east, food, keys)
+            worlds = len(keys)
             return [np.zeros((worlds, 1))] * 9
 
         return run

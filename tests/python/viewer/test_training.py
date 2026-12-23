@@ -212,7 +212,7 @@ def test_comm_replay_runs_the_trial_transition():
     bodies = sim._carry[0].bodies
     for name in ("energy", "health"):
         assert row[f"{name}_mean"] == pytest.approx(float(getattr(bodies, name).mean()))
-    assert sim.status()["steps_per_sec"] > 0
+    assert sim._sps > 0  # The status rounds the speed, so a slow first compile reads 0 there.
     sim.limit = 1
     sim.unlimited = True
     sim.step_once()
