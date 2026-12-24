@@ -184,6 +184,10 @@ def test_reward_memory_learns_which_cell_pays_and_keeps_it():
     # Without the memory, the core still carries activity.
     carry, _ = _live(brain, no_memory, senses)
     assert no_memory["keep"] == 1.0 and np.any(carry["core"]["h"] != 0.0)
+    # Extreme mutated log_write values must not underflow or overflow into NaNs.
+    for extreme in (-100.0, 100.0):
+        carry, logits = _live(brain, {**genome, "log_write": jnp.asarray(extreme, jnp.float32)}, _senses(4, 0.0))
+        assert np.all(np.isfinite(carry["memory"])) and np.all(np.isfinite(logits))
 
 
 def replace_senses(senses, aim):

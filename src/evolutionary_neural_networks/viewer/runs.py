@@ -86,7 +86,7 @@ def _describe(directory):
         "id": str(directory),
         "updated": max(p.stat().st_mtime for p in (summary, history, checkpoint, announced) if p.is_file()),
         "stage": stage,
-        "brain": brain.get("architecture") or options.get("architecture") or "growing",
+        "brain": brain.get("GROW_ARCHITECTURE") or options.get("architecture") or "growing",
         "state": _state(directory, data),
         "checkpoint": meta.get("gen"),
         "legacy": not args,

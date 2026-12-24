@@ -36,7 +36,8 @@ def update_memory(genome: dict, carry: dict, aim, m, started, writes):
     """
     memory = jnp.where(started, carry["memory"], genome["memory0"])
     # Living costs a little energy on every step. The write strength keeps that from erasing real outcomes.
-    strength = m**2 / (m**2 + jnp.exp(2.0 * genome["log_write"]))
+    threshold_sq = jnp.exp(2.0 * jnp.clip(genome["log_write"], -15.0, 15.0))
+    strength = m**2 / (m**2 + threshold_sq)
     error = m - memory @ carry["cue"]
     memory = memory + writes * jax.nn.sigmoid(genome["logit_rate"]) * strength * error * carry["cue"]
     # The constant input lets evolution center the colors, which are never negative.

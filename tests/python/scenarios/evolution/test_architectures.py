@@ -45,6 +45,11 @@ def test_stage_run_can_resume_replay_and_change_no_brain(stage3, tmp_path, monke
     item = runs.discover([tmp_path / "runs"])[str(first)]
     assert item["options"]["architecture"] == "gru_memory"
     assert item["brain"] == "gru_memory"
+    # In-progress warm-started runs have no summary.json yet, so the brain comes from best_genome.npz.
+    in_progress = tmp_path / "in_progress/run"
+    in_progress.mkdir(parents=True)
+    (in_progress / "best_genome.npz").write_bytes((first / "best_genome.npz").read_bytes())
+    assert runs.discover([tmp_path / "in_progress"])[str(in_progress)]["brain"] == "gru_memory"
     sim = Replay(item, None, 0)
     sim.reset_state()
     sim.step_once()
