@@ -54,6 +54,7 @@ from evolutionary_neural_networks.scenarios.stage_common import (
     single_grouped,
     train_keys,
     train_world_seeds,
+    train_worlds,
     world_config,
 )
 
@@ -195,13 +196,29 @@ class ForagingEvaluator:
         groups = int(jax.tree.leaves(grouped_a)[0].shape[0])
         plastic, knockout = [], []
         for part in _seed_slices(len(seed_keys), 2 * groups):
-            a, b = self._paired_food(brain, grouped_a, grouped_b, groups, seed_keys[part])
+            a, _a_alive, b = self._paired_food_alive(brain, grouped_a, grouped_b, groups, seed_keys[part])
             plastic.append(a)
             knockout.append(b)
         return float(np.concatenate(plastic).mean()), float(np.concatenate(knockout).mean())
 
-    def _paired_food(self, brain, grouped_a, grouped_b, groups, seed_keys):
-        """Return both conditions' food arrays so a short final batch has the correct weight."""
+    def episode_pair_food_alive(self, brain, grouped_a, grouped_b, seed_keys) -> tuple[float, float, np.ndarray]:
+        """Return `(mean_food_a, mean_food_b, alive_a)` evaluated one seed batch at a time."""
+        groups = int(jax.tree.leaves(grouped_a)[0].shape[0])
+        plastic, knockout, alives = [], [], []
+        for part in _seed_slices(len(seed_keys), 2 * groups):
+            a, a_alive, b = self._paired_food_alive(brain, grouped_a, grouped_b, groups, seed_keys[part])
+            plastic.append(a)
+            knockout.append(b)
+            alives.append(a_alive)
+        shape = (len(seed_keys), groups, int(self._cfg.max_agents))
+        return (
+            float(np.concatenate(plastic).mean()),
+            float(np.concatenate(knockout).mean()),
+            np.concatenate(alives).reshape(shape),
+        )
+
+    def _paired_food_alive(self, brain, grouped_a, grouped_b, groups, seed_keys):
+        """Return both conditions' food arrays and condition A's alive steps for one seed batch."""
         seeds = len(seed_keys)
         states = self._seed_worlds(seed_keys, brain, groups)
         both_states = jax.tree.map(lambda x: jnp.concatenate([x, x], axis=0), states)
@@ -209,9 +226,9 @@ class ForagingEvaluator:
         genomes = jax.tree.map(
             lambda a, b: jnp.concatenate([a, b], axis=0), repeat_seeds(grouped_a, seeds), repeat_seeds(grouped_b, seeds)
         )
-        food, _alive = self._food_alive(brain, both_states, genomes)
+        food, alive = self._food_alive(brain, both_states, genomes)
         half = seeds * groups
-        return food[:half], food[half:]
+        return food[:half], alive[:half], food[half:]
 
 
 def holdout_pairs(count: int) -> list[tuple[int, object]]:
@@ -341,9 +358,7 @@ def _placed_episode(ctx, gen: int, genomes, train_pairs, **options):
 def _train_step_race(ctx, gen: int, genomes):
     """Screen on `args.seeds` worlds, then race elites and top children on `args.finalist_seeds` fresh worlds."""
     args = ctx.args
-    total_seeds = args.seeds + args.finalist_seeds
-    seeds = train_world_seeds(args.seed, gen, total_seeds, TRAIN_SEED_MOD)
-    pairs = list(zip(seeds, train_keys(args.seed, gen, total_seeds), strict=True))
+    pairs = train_worlds(args.seed, gen, args.seeds, args.finalist_seeds, TRAIN_SEED_MOD)
     screen_pairs, fin_pairs = pairs[: args.seeds], pairs[args.seeds :]
 
     def run_both():
@@ -368,7 +383,7 @@ def _non_race_fitness(ctx, args, genomes, food, alive):
     if getattr(args, "food_weight", 1.0) == 1.0 and getattr(args, "neuron_cost", 0.0) == 0.0:
         return food_per, alive_per, food_per + args.survival_weight * alive_per
     _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
-    scores = stage1_score_matrix(food, alive, hidden, args).mean(axis=0)
+    scores = stage1_score_matrix(food, alive, np.asarray(hidden, dtype=np.float64), args).mean(axis=0)
     return food_per, alive_per, scores
 
 
@@ -437,15 +452,27 @@ def _score_worlds(ctx, gen: int, best_single, genomes, pairs, *, phase: str, pre
         )
     eval_groups = getattr(args, "eval_groups", None) or ctx.groups
     plastic_single = single_grouped(best_single, args.agents_per_world, eval_groups)
+    alive_metric = getattr(args, "checkpoint_metric", "food") == "alive"
     if run_knockout:
         knockout_single = single_grouped(learning_off(best_single), args.agents_per_world, eval_groups)
+        if alive_metric:
+            (plastic, knockout, alive), timings = _timed(
+                ctx.evaluator,
+                phase,
+                lambda: ctx.evaluator.episode_pair_food_alive(ctx.brain, plastic_single, knockout_single, pairs),
+            )
+            return {
+                f"{prefix}_food_plastic": plastic,
+                f"{prefix}_food_knockout": knockout,
+                **survival_stats(alive, args.steps, prefix),
+            }, timings
         (plastic, knockout), timings = _timed(
             ctx.evaluator,
             phase,
             lambda: ctx.evaluator.episode_pair_mean(ctx.brain, plastic_single, knockout_single, pairs),
         )
         return {f"{prefix}_food_plastic": plastic, f"{prefix}_food_knockout": knockout}, timings
-    if getattr(args, "checkpoint_metric", "food") == "alive":
+    if alive_metric:
         (food, alive), timings = _timed(
             ctx.evaluator, phase, lambda: ctx.evaluator.episode(ctx.brain, plastic_single, pairs)
         )

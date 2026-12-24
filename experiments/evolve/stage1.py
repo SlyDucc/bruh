@@ -268,10 +268,16 @@ def _validate_race_args(p: argparse.ArgumentParser, args: argparse.Namespace) ->
     if args.finalists > 0:
         if args.selection != "generation":
             p.error("--finalists requires --selection generation")
+        if args.resume_population is not None:
+            p.error("--finalists does not support --resume-population; use --init-population instead")
         if args.finalists <= args.elites or args.finalists > args.pop:
             p.error("--finalists must be greater than --elites and at most --pop")
         if args.finalists % args.agents_per_world:
             p.error("--finalists must be a multiple of --agents-per-world")
+    _validate_eval_args(p, args)
+
+
+def _validate_eval_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.min_swap_worlds < 1:
         p.error("--min-swap-worlds must be 1 or more")
     if not math.isfinite(args.champ_se_gate) or args.champ_se_gate < 0.0:

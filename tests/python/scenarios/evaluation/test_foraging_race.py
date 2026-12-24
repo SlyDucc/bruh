@@ -5,18 +5,22 @@ from __future__ import annotations
 import importlib.util
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
+from evolutionary_neural_networks.scenarios.evaluation import foraging
 from evolutionary_neural_networks.scenarios.evaluation.foraging_race import (
     apply_mutation_overrides,
     stage1_score_matrix,
     survival_stats,
 )
-from evolutionary_neural_networks.scenarios.stage_common import sensing_body
+from evolutionary_neural_networks.scenarios.stage_common import sensing_body, train_worlds
 
 STAGE1_PATH = Path(__file__).resolve().parents[4] / "experiments/evolve/stage1.py"
 _SPEC = importlib.util.spec_from_file_location("stage1_cli_test", STAGE1_PATH)
@@ -176,3 +180,63 @@ def test_stage1_cli_validates_speed_flags():
         stage1.parse_args(["--eval-groups", "0"])
     with pytest.raises(SystemExit):
         stage1.parse_args(["--skip-baselines", "--with-knockout"])
+    with pytest.raises(SystemExit):
+        stage1.parse_args(["--finalists", "16", "--finalist-seeds", "8", "--resume-population", "pop.npz"])
+
+
+def test_train_step_race_rotates_worlds_to_match_replay(monkeypatch):
+    seen = {}
+
+    def fake_placed(ctx, gen, genomes, screen_pairs):
+        seen["screen"] = screen_pairs
+        return np.ones((len(screen_pairs), 1, 2), dtype=np.float32), np.full((len(screen_pairs), 1, 2), 10.0)
+
+    def fake_race(ctx, gen, genomes, fin_pairs, food, alive):
+        seen["fin"] = fin_pairs
+        return np.zeros(2, dtype=np.float32), {"champ_age": 1}
+
+    monkeypatch.setattr(foraging, "_placed_episode", fake_placed)
+    monkeypatch.setattr(foraging, "run_stage1_race", fake_race)
+    args = Namespace(seed=5, seeds=2, finalist_seeds=3, steps=20)
+    stats = {"steps_planned": 0, "steps_run": 0, "compile_s": 0.0}
+    ctx = SimpleNamespace(args=args, evaluator=SimpleNamespace(take_stats=lambda: stats), paired_race=object())
+    foraging.train_step(ctx, gen=1, genomes=None)
+    expected = train_worlds(5, 1, 2, 3, foraging.TRAIN_SEED_MOD)
+    assert [s for s, _ in seen["screen"]] == [s for s, _ in expected[:2]]
+    assert [s for s, _ in seen["fin"]] == [s for s, _ in expected[2:]]
+
+
+def test_evaluate_best_alive_metric_works_with_knockout(monkeypatch):
+    class FakeEvaluator:
+        def take_stats(self):
+            return {"steps_planned": 0, "steps_run": 0, "compile_s": 0.0}
+
+        def episode_pair_food_alive(self, brain, plastic, knockout, pairs):
+            return 12.0, 4.0, np.full((len(pairs), 1, 2), 300.0, dtype=np.float32)
+
+    monkeypatch.setattr(foraging, "learning_off", lambda g: g)
+    args = Namespace(
+        seed=0,
+        steps=1000,
+        agents_per_world=2,
+        eval_mode="clone",
+        eval_groups=1,
+        run_knockout=True,
+        holdout_every_eval=False,
+        checkpoint_metric="alive",
+    )
+    single = {"node_mask": jnp.ones((2,))}
+    ctx = SimpleNamespace(
+        args=args,
+        brain=None,
+        evaluator=FakeEvaluator(),
+        groups=2,
+        eval_pairs=[(10_000, jax.random.PRNGKey(0)), (10_001, jax.random.PRNGKey(1))],
+        holdout_pairs=(),
+        random_food=2.0,
+    )
+    outcome = foraging.evaluate_best(ctx, gen=0, best_single=single, genomes=None)
+    assert outcome.row_updates["eval_food_plastic"] == 12.0
+    assert outcome.row_updates["eval_food_knockout"] == 4.0
+    assert outcome.row_updates["eval_alive_frac"] == pytest.approx(0.3)
+    assert outcome.key == (pytest.approx(0.3),)
