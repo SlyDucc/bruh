@@ -134,6 +134,11 @@ def _add_race_args(p: argparse.ArgumentParser) -> None:
         help="fresh worlds per generation used only to compare finalists without screen bias",
     )
     p.add_argument(
+        "--paired-gate",
+        action="store_true",
+        help="apply the cumulative paired-SE champion gate directly to the single training rollout (no screen pass)",
+    )
+    p.add_argument(
         "--champ-se-gate",
         type=float,
         default=DEFAULT_CHAMP_SE_GATE,
@@ -265,6 +270,10 @@ def _validate_race_args(p: argparse.ArgumentParser, args: argparse.Namespace) ->
         p.error("--finalists and --finalist-seeds must be 0 or more")
     if (args.finalists > 0) != (args.finalist_seeds > 0):
         p.error("--finalists and --finalist-seeds must both be set to enable paired racing")
+    if args.paired_gate and args.finalists > 0:
+        p.error("--paired-gate cannot be combined with --finalists")
+    if args.paired_gate and args.selection != "generation":
+        p.error("--paired-gate requires --selection generation")
     if args.finalists > 0:
         if args.selection != "generation":
             p.error("--finalists requires --selection generation")

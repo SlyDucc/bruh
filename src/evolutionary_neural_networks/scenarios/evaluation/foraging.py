@@ -29,6 +29,7 @@ from evolutionary_neural_networks.scenarios.evaluation.competitive import (
 )
 from evolutionary_neural_networks.scenarios.evaluation.foraging_race import (
     apply_mutation_overrides,
+    run_stage1_paired,
     run_stage1_race,
     stage1_score_matrix,
     survival_stats,
@@ -327,7 +328,7 @@ def setup(args: RunOptions, chem):
         baseline_timings=baseline_timings,
         paired_race=(
             PairedRace(args.elites, args.min_swap_worlds, args.champ_se_gate)
-            if args.finalists > 0 and args.finalist_seeds > 0
+            if (args.finalists > 0 and args.finalist_seeds > 0) or getattr(args, "paired_gate", False)
             else None
         ),
     )
@@ -356,17 +357,32 @@ def _placed_episode(ctx, gen: int, genomes, train_pairs, **options):
 
 
 def _train_step_race(ctx, gen: int, genomes):
-    """Screen on `args.seeds` worlds, then race elites and top children on `args.finalist_seeds` fresh worlds."""
+    """Run paired-SE gated Stage 1: single rollout (`--paired-gate`) or two-stage finalist racing."""
     args = ctx.args
-    pairs = train_worlds(args.seed, gen, args.seeds, args.finalist_seeds, TRAIN_SEED_MOD)
-    screen_pairs, fin_pairs = pairs[: args.seeds], pairs[args.seeds :]
+    two_stage = getattr(args, "finalist_seeds", 0) > 0 and not getattr(args, "paired_gate", False)
+    if two_stage:
+        pairs = train_worlds(args.seed, gen, args.seeds, args.finalist_seeds, TRAIN_SEED_MOD)
+        screen_pairs, fin_pairs = pairs[: args.seeds], pairs[args.seeds :]
+        options = {}
+    else:
+        seeds = train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)
+        screen_pairs = list(zip(seeds, train_keys(args.seed, gen, args.seeds), strict=True))
+        fin_pairs = []
+        options = (
+            {"next_seeds": train_world_seeds(args.seed, gen + 1, args.seeds, TRAIN_SEED_MOD)}
+            if jax.default_backend() == "gpu" and gen + 1 < args.gens
+            else {}
+        )
 
-    def run_both():
-        food, alive = _placed_episode(ctx, gen, genomes, screen_pairs)
-        fitness, race_row = run_stage1_race(ctx, gen, genomes, fin_pairs, food, alive)
+    def run_step():
+        food, alive = _placed_episode(ctx, gen, genomes, screen_pairs, **options)
+        if two_stage:
+            fitness, race_row = run_stage1_race(ctx, gen, genomes, fin_pairs, food, alive)
+        else:
+            fitness, race_row = run_stage1_paired(ctx, genomes, food, alive)
         return food, alive, fitness, race_row
 
-    (food, alive, fitness, race_row), timings = _timed(ctx.evaluator, "train", run_both)
+    (food, alive, fitness, race_row), timings = _timed(ctx.evaluator, "train", run_step)
     row = {
         "food_mean": float(food.mean()),
         "food_best": float(food.mean(axis=0).max()),

@@ -120,6 +120,7 @@ class RunOptions:
     # Finalist selection scores the best `finalists` genomes again on `finalist_seeds` new worlds. 0 turns it off.
     finalists: int = 0
     finalist_seeds: int = 0
+    paired_gate: bool = False
     champ_se_gate: float = 2.5
     min_swap_worlds: int = 96
     checkpoint_metric: str = "food"

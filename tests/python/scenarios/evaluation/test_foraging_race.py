@@ -181,6 +181,53 @@ def test_stage1_cli_validates_speed_flags():
     with pytest.raises(SystemExit):
         stage1.parse_args(["--skip-baselines", "--with-knockout"])
     with pytest.raises(SystemExit):
+        stage1.parse_args(["--paired-gate", "--finalists", "16", "--finalist-seeds", "8"])
+    with pytest.raises(SystemExit):
+        stage1.parse_args(["--paired-gate", "--selection", "memory"])
+
+
+def test_stage1_single_rollout_paired_gate_smoke_cpu():
+    rc = stage1.main(
+        [
+            "--pop",
+            "8",
+            "--agents-per-world",
+            "4",
+            "--elites",
+            "2",
+            "--seeds",
+            "2",
+            "--paired-gate",
+            "--min-swap-worlds",
+            "4",
+            "--eval-seeds",
+            "1",
+            "--eval-every",
+            "1",
+            "--eval-groups",
+            "1",
+            "--skip-baselines",
+            "--gens",
+            "2",
+            "--steps",
+            "10",
+            "--grid",
+            "8",
+            "8",
+            "8",
+            "--food-weight",
+            "2.0",
+            "--survival-weight",
+            "1.0",
+            "--neuron-cost",
+            "2.0",
+            "--checkpoint-metric",
+            "alive",
+            "--no-write",
+        ]
+    )
+    assert rc == 0
+    with pytest.raises(SystemExit):
         stage1.parse_args(["--finalists", "16", "--finalist-seeds", "8", "--resume-population", "pop.npz"])
 
 

@@ -15,6 +15,7 @@ from evolutionary_neural_networks.scenarios.stage_common import grouped
 __all__ = [
     "apply_mutation_overrides",
     "placed_subset",
+    "run_stage1_paired",
     "run_stage1_race",
     "stage1_score_matrix",
     "survival_stats",
@@ -77,6 +78,29 @@ def survival_stats(alive: np.ndarray, steps: int, prefix: str) -> dict:
         f"{prefix}_alive_p50": float(np.median(per_seed)),
         f"{prefix}_alive_p90": float(np.percentile(per_seed, 90)),
     }
+
+
+def run_stage1_paired(ctx, genomes, food, alive):
+    """Update the cumulative paired-SE gate directly from a single full-population rollout."""
+    args = ctx.args
+    _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
+    hidden_arr = np.asarray(hidden, dtype=np.float64).reshape(-1)
+    scores = stage1_score_matrix(food, alive, hidden_arr, args)
+    food_m = np.asarray(food, dtype=np.float64).reshape(scores.shape)
+    surv_m = np.asarray(alive, dtype=np.float64).reshape(scores.shape) / float(args.steps)
+    fitness, race_metrics = ctx.paired_race.observe(scores, np.arange(args.pop, dtype=np.int64), args.pop)
+    metrics = {
+        "fitness_mean": float(scores.mean()),
+        "fitness_best": float(scores.mean(axis=0).max()),
+        "alive_champ": float(surv_m[:, 0].mean()),
+        "alive_elites": float(surv_m[:, 1 : args.elites].mean()) if args.elites > 1 else float(surv_m[:, 0].mean()),
+        "alive_children": float(surv_m[:, args.elites :].mean()),
+        "food_champ": float(food_m[:, 0].mean()),
+        "food_children": float(food_m[:, args.elites :].mean()),
+        "neuron_cost_mean": float(getattr(args, "neuron_cost", 0.0) * hidden_arr.mean()),
+        **race_metrics,
+    }
+    return fitness, metrics
 
 
 def run_stage1_race(ctx, gen: int, genomes, fin_pairs, screen_food, screen_alive):
