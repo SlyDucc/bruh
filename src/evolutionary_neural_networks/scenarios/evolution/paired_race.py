@@ -76,7 +76,12 @@ class PairedRace:
         return updated, means, ses, ts
 
     def _choose_elites(
-        self, finalists: np.ndarray, updated: list[PairedStats], means: list[float], ts: list[float]
+        self,
+        finalists: np.ndarray,
+        updated: list[PairedStats],
+        means: list[float],
+        ses: list[float],
+        ts: list[float],
     ) -> tuple[list[int], bool, int]:
         counts = np.asarray([s[0] for s in updated])
         ts_arr = np.asarray(ts)
@@ -89,7 +94,17 @@ class PairedRace:
             self.stats = [(0, 0.0, 0.0)] * max(self._elites - 1, 0)
             self.champ_age = 1
             return new_elites, True, win_rel
-        ranked = sorted(range(len(updated)), key=lambda k: -means[k])[: self._elites - 1]
+        # Reserve half of challenger elite slots by LCB so steady contenders survive noisy small-seed spikes
+        # long enough to reach `min_swap_worlds`, while the remaining slots stay open to promising newcomers.
+        slots = self._elites - 1
+        n_proven = slots // 2
+        lcb = [means[k] - 0.5 * ses[k] for k in range(len(updated))]
+        proven = sorted(range(len(updated)), key=lambda k: -lcb[k])[:n_proven]
+        chosen = set(proven)
+        explorers = sorted((k for k in range(len(updated)) if k not in chosen), key=lambda k: -means[k])[
+            : slots - len(proven)
+        ]
+        ranked = proven + explorers
         new_elites = [int(finalists[0])] + [int(finalists[k + 1]) for k in ranked]
         self.stats = [updated[k] for k in ranked]
         self.champ_age += 1
@@ -102,7 +117,7 @@ class PairedRace:
         if arr.ndim != 2 or arr.shape[1] != len(idx) or len(idx) <= self._elites:
             raise ValueError(f"Expected scores (worlds, len(finalists)>{self._elites}), got {arr.shape}")
         updated, means, ses, ts = self._collect_deltas(arr)
-        new_elites, swapped, report_rel = self._choose_elites(idx, updated, means, ts)
+        new_elites, swapped, report_rel = self._choose_elites(idx, updated, means, ses, ts)
         fitness = np.zeros(int(pop), dtype=np.float32)
         for rank_i, genome_idx in enumerate(new_elites):
             fitness[genome_idx] = np.float32(100.0 - rank_i)

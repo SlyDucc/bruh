@@ -99,6 +99,41 @@ def test_paired_race_swaps_and_resets_after_cumulative_evidence():
     assert race.stats == [(0, 0.0, 0.0), (0, 0.0, 0.0)]
 
 
+def test_paired_race_retains_steady_contender_over_noisy_newcomer():
+    race = PairedRace(elites=5, min_swap_worlds=96, champ_se_gate=2.5)
+    # Build up steady evidence (n=20) on contender 1 while leaving slots 2..4 weak.
+    finalists = np.array([0, 1, 2, 3, 4, 8, 9], dtype=np.int64)
+    steady = np.column_stack(
+        [
+            np.zeros(20),
+            np.full(20, 0.10) + np.tile([0.01, -0.01], 10),
+            np.full(20, -0.10),
+            np.full(20, -0.15),
+            np.full(20, -0.20),
+            np.full(20, -0.25),
+            np.full(20, -0.30),
+        ]
+    )
+    race.observe(steady, finalists, pop=12)
+    # Newcomer 8 gets a noisy 4-world mean above contender 1's steady mean (+0.14 vs +0.10) with huge SE.
+    noisy = np.array(
+        [
+            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, 0.64],
+            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, -0.36],
+            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, 0.64],
+            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, -0.36],
+        ]
+    )
+    remapped = np.array([0, 1, 2, 3, 4, 10, 11], dtype=np.int64)
+    fitness, metrics = race.observe(noisy, remapped, pop=12)
+    assert metrics["champ_swapped"] == 0
+    elites = list(np.argsort(-fitness, kind="stable")[:5])
+    # Slot 0 stays champ, slot 1 retains steady contender 1 by LCB, newcomer 11 still gets an explorer slot.
+    assert elites[0] == 0
+    assert elites[1] == 1
+    assert 11 in elites[1:]
+
+
 def test_paired_race_validation():
     with pytest.raises(ValueError, match="min_swap_worlds"):
         PairedRace(elites=2, min_swap_worlds=0)
