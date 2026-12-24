@@ -151,6 +151,17 @@ def _add_race_args(p: argparse.ArgumentParser) -> None:
         default="food",
         help="metric used to rank validation checkpoints (default: %(default)s)",
     )
+    p.add_argument(
+        "--eval-groups",
+        type=int,
+        default=None,
+        help="world groups per seed during clone validation/holdout (default: pop/agents_per_world; 1 is faster)",
+    )
+    p.add_argument(
+        "--skip-baselines",
+        action="store_true",
+        help="skip random/reactive startup baselines (cannot be combined with --with-knockout)",
+    )
 
 
 def _add_vision_args(p: argparse.ArgumentParser) -> None:
@@ -265,6 +276,10 @@ def _validate_race_args(p: argparse.ArgumentParser, args: argparse.Namespace) ->
         p.error("--min-swap-worlds must be 1 or more")
     if not math.isfinite(args.champ_se_gate) or args.champ_se_gate < 0.0:
         p.error("--champ-se-gate must be finite and 0 or more")
+    if args.eval_groups is not None and args.eval_groups < 1:
+        p.error("--eval-groups must be 1 or more")
+    if args.skip_baselines and args.run_knockout:
+        p.error("--skip-baselines cannot be combined with --with-knockout")
 
 
 def _validate_vision_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:

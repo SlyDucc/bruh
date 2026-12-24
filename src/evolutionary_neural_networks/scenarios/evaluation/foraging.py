@@ -286,10 +286,13 @@ def setup(args: RunOptions, chem):
     groups = args.pop // args.agents_per_world
     keys = eval_keys(args.seed, args.eval_seeds)
     eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], keys, strict=True))
-    baselines, baseline_timings = _timed(
-        evaluator, "baseline", lambda: _baselines(evaluator, args.agents_per_world, eval_pairs)
-    )
-    random_food, random_name, reactive_food = baselines
+    if getattr(args, "skip_baselines", False):
+        random_food, random_name, reactive_food, baseline_timings = None, "skipped", None, {}
+    else:
+        baselines, baseline_timings = _timed(
+            evaluator, "baseline", lambda: _baselines(evaluator, args.agents_per_world, eval_pairs)
+        )
+        random_food, random_name, reactive_food = baselines
     return stage_context(
         args,
         brain,
@@ -342,8 +345,13 @@ def _train_step_race(ctx, gen: int, genomes):
     seeds = train_world_seeds(args.seed, gen, total_seeds, TRAIN_SEED_MOD)
     pairs = list(zip(seeds, train_keys(args.seed, gen, total_seeds), strict=True))
     screen_pairs, fin_pairs = pairs[: args.seeds], pairs[args.seeds :]
-    (food, alive), timings = _timed(ctx.evaluator, "train", lambda: _placed_episode(ctx, gen, genomes, screen_pairs))
-    fitness, race_row = run_stage1_race(ctx, gen, genomes, fin_pairs, food, alive)
+
+    def run_both():
+        food, alive = _placed_episode(ctx, gen, genomes, screen_pairs)
+        fitness, race_row = run_stage1_race(ctx, gen, genomes, fin_pairs, food, alive)
+        return food, alive, fitness, race_row
+
+    (food, alive, fitness, race_row), timings = _timed(ctx.evaluator, "train", run_both)
     row = {
         "food_mean": float(food.mean()),
         "food_best": float(food.mean(axis=0).max()),
@@ -427,9 +435,10 @@ def _score_worlds(ctx, gen: int, best_single, genomes, pairs, *, phase: str, pre
                 prefix=prefix,
             ),
         )
-    plastic_single = single_grouped(best_single, args.agents_per_world, ctx.groups)
+    eval_groups = getattr(args, "eval_groups", None) or ctx.groups
+    plastic_single = single_grouped(best_single, args.agents_per_world, eval_groups)
     if run_knockout:
-        knockout_single = single_grouped(learning_off(best_single), args.agents_per_world, ctx.groups)
+        knockout_single = single_grouped(learning_off(best_single), args.agents_per_world, eval_groups)
         (plastic, knockout), timings = _timed(
             ctx.evaluator,
             phase,

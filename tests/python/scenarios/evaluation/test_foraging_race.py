@@ -162,7 +162,17 @@ def test_stage1_paired_race_smoke_cpu():
             "0.01",
             "--checkpoint-metric",
             "alive",
+            "--eval-groups",
+            "1",
+            "--skip-baselines",
             "--no-write",
         ]
     )
     assert rc == 0
+
+
+def test_stage1_cli_validates_speed_flags():
+    with pytest.raises(SystemExit):
+        stage1.parse_args(["--eval-groups", "0"])
+    with pytest.raises(SystemExit):
+        stage1.parse_args(["--skip-baselines", "--with-knockout"])

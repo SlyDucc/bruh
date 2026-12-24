@@ -126,6 +126,8 @@ class RunOptions:
     run_knockout: bool = False
     holdout_every_eval: bool = False
     eval_mode: str = "clone"
+    eval_groups: int | None = None
+    skip_baselines: bool = False
     eval_grid: tuple[int, int, int] | None = None
     grid: tuple[int, int, int] = (16, 10, 16)
     survival_weight: float = 0.0
