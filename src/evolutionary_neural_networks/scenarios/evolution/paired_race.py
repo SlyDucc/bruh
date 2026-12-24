@@ -82,10 +82,16 @@ class PairedRace:
         means: list[float],
         ses: list[float],
         ts: list[float],
+        batch_worlds: int,
     ) -> tuple[list[int], bool, int]:
         counts = np.asarray([s[0] for s in updated])
         ts_arr = np.asarray(ts)
-        eligible = np.where((counts >= self._min_swap_worlds) & (ts_arr > self._champ_se_gate))[0]
+        # Allow a regular swap at `min_swap_worlds`, or a fast-track swap only on overwhelming evidence.
+        fast_min = min(self._min_swap_worlds, max(16, int(batch_worlds)))
+        eligible = np.where(
+            ((counts >= self._min_swap_worlds) & (ts_arr > self._champ_se_gate))
+            | ((counts >= fast_min) & (ts_arr > max(4.5, self._champ_se_gate + 2.0)))
+        )[0]
         if len(eligible) > 0:
             win_rel = int(eligible[np.argmax(ts_arr[eligible])])
             champ = int(finalists[win_rel + 1])
@@ -94,12 +100,13 @@ class PairedRace:
             self.stats = [(0, 0.0, 0.0)] * max(self._elites - 1, 0)
             self.champ_age = 1
             return new_elites, True, win_rel
-        # Reserve half of challenger elite slots by LCB so steady contenders survive noisy small-seed spikes
-        # long enough to reach `min_swap_worlds`, while the remaining slots stay open to promising newcomers.
+        # Reserve half of challenger elite slots for the longest-running positive contenders (LCB > 0),
+        # so noisy newcomers cannot reset sample counts before reaching `min_swap_worlds`.
         slots = self._elites - 1
         n_proven = slots // 2
         lcb = [means[k] - 0.5 * ses[k] for k in range(len(updated))]
-        proven = sorted(range(len(updated)), key=lambda k: -lcb[k])[:n_proven]
+        positive = [k for k in range(len(updated)) if lcb[k] > 0.0]
+        proven = sorted(positive, key=lambda k: (updated[k][0], lcb[k]), reverse=True)[:n_proven]
         chosen = set(proven)
         explorers = sorted((k for k in range(len(updated)) if k not in chosen), key=lambda k: -means[k])[
             : slots - len(proven)
@@ -117,7 +124,7 @@ class PairedRace:
         if arr.ndim != 2 or arr.shape[1] != len(idx) or len(idx) <= self._elites:
             raise ValueError(f"Expected scores (worlds, len(finalists)>{self._elites}), got {arr.shape}")
         updated, means, ses, ts = self._collect_deltas(arr)
-        new_elites, swapped, report_rel = self._choose_elites(idx, updated, means, ses, ts)
+        new_elites, swapped, report_rel = self._choose_elites(idx, updated, means, ses, ts, arr.shape[0])
         fitness = np.zeros(int(pop), dtype=np.float32)
         for rank_i, genome_idx in enumerate(new_elites):
             fitness[genome_idx] = np.float32(100.0 - rank_i)

@@ -106,7 +106,7 @@ def test_paired_race_retains_steady_contender_over_noisy_newcomer():
     steady = np.column_stack(
         [
             np.zeros(20),
-            np.full(20, 0.10) + np.tile([0.01, -0.01], 10),
+            np.full(20, 0.10) + np.tile([0.15, -0.15], 10),
             np.full(20, -0.10),
             np.full(20, -0.15),
             np.full(20, -0.20),
@@ -115,23 +115,43 @@ def test_paired_race_retains_steady_contender_over_noisy_newcomer():
         ]
     )
     race.observe(steady, finalists, pop=12)
-    # Newcomer 8 gets a noisy 4-world mean above contender 1's steady mean (+0.14 vs +0.10) with huge SE.
+    # Newcomer 11 gets an absurdly lucky 4-world mean (+0.50 with small SE) so even its LCB beats 1's;
+    # proven slot retention by sample count (n=24 > n=4) must still keep steady contender 1 alive.
     noisy = np.array(
         [
-            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, 0.64],
-            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, -0.36],
-            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, 0.64],
-            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, -0.36],
+            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, 0.52],
+            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, 0.48],
+            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, 0.51],
+            [0.0, 0.10, -0.2, -0.2, -0.2, -0.3, 0.49],
         ]
     )
     remapped = np.array([0, 1, 2, 3, 4, 10, 11], dtype=np.int64)
     fitness, metrics = race.observe(noisy, remapped, pop=12)
     assert metrics["champ_swapped"] == 0
     elites = list(np.argsort(-fitness, kind="stable")[:5])
-    # Slot 0 stays champ, slot 1 retains steady contender 1 by LCB, newcomer 11 still gets an explorer slot.
+    # Slot 0 stays champ, slot 1 retains steady contender 1 by sample count, newcomer 11 still gets an explorer slot.
     assert elites[0] == 0
     assert elites[1] == 1
     assert 11 in elites[1:]
+
+
+def test_paired_race_fast_track_swaps_on_overwhelming_evidence():
+    race = PairedRace(elites=3, min_swap_worlds=96, champ_se_gate=2.5)
+    finalists = np.array([0, 1, 2, 7, 8], dtype=np.int64)
+    scores = np.column_stack(
+        [
+            np.zeros(16),
+            np.full(16, 0.5) + np.tile([0.02, -0.02], 8),
+            np.full(16, -0.1),
+            np.full(16, -0.2),
+            np.full(16, -0.3),
+        ]
+    )
+    fitness, metrics = race.observe(scores, finalists, pop=10)
+    assert metrics["champ_swapped"] == 1
+    assert metrics["race_best_n"] == 16
+    assert metrics["race_best_t"] > 4.5
+    assert int(np.argmax(fitness)) == 1
 
 
 def test_paired_race_validation():
