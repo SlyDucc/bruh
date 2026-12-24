@@ -11,7 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
+from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off, network_size
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig
@@ -27,8 +27,15 @@ from evolutionary_neural_networks.scenarios.evaluation.competitive import (
     find_candidate_index,
     shared_world_config,
 )
+from evolutionary_neural_networks.scenarios.evaluation.foraging_race import (
+    apply_mutation_overrides,
+    run_stage1_race,
+    stage1_score_matrix,
+    survival_stats,
+)
 from evolutionary_neural_networks.scenarios.evaluation.foraging_summary import build_summary, judge_pass
 from evolutionary_neural_networks.scenarios.evolution.mutation_probe import record_probe
+from evolutionary_neural_networks.scenarios.evolution.paired_race import PairedRace
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.evolution.population import stage_start
 from evolutionary_neural_networks.scenarios.evolution.selection import foraging_rank_inputs, rank_scores
@@ -262,9 +269,12 @@ def setup(args: RunOptions, chem):
         init_conns=args.init_conns,
     )
     init_genome, brain_cfg = stage_start(args, default_brain_cfg)
+    brain_cfg = apply_mutation_overrides(brain_cfg, args)
     brain = GrowingBrain(brain_cfg)
     world_cfg = world_config(args)
-    worlds = EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)
+    worlds = EnvironmentMix.from_options(
+        args.environment, args.region_side, args.region_biomes, extra_food_density=args.extra_food_density
+    )
     evaluator = ForagingEvaluator(chem, world_cfg, args.steps, worlds, args.spawn)
     shared_evaluator = (
         ForagingEvaluator(
@@ -295,6 +305,11 @@ def setup(args: RunOptions, chem):
         random_name=random_name,
         reactive_food=reactive_food,
         baseline_timings=baseline_timings,
+        paired_race=(
+            PairedRace(args.elites, args.min_swap_worlds, args.champ_se_gate)
+            if args.finalists > 0 and args.finalist_seeds > 0
+            else None
+        ),
     )
 
 
@@ -320,6 +335,35 @@ def _placed_episode(ctx, gen: int, genomes, train_pairs, **options):
     return tuple(restore_order(x.reshape(shape[0], -1), order).reshape(shape) for x in (food, alive))
 
 
+def _train_step_race(ctx, gen: int, genomes):
+    """Screen on `args.seeds` worlds, then race elites and top children on `args.finalist_seeds` fresh worlds."""
+    args = ctx.args
+    total_seeds = args.seeds + args.finalist_seeds
+    seeds = train_world_seeds(args.seed, gen, total_seeds, TRAIN_SEED_MOD)
+    pairs = list(zip(seeds, train_keys(args.seed, gen, total_seeds), strict=True))
+    screen_pairs, fin_pairs = pairs[: args.seeds], pairs[args.seeds :]
+    (food, alive), timings = _timed(ctx.evaluator, "train", lambda: _placed_episode(ctx, gen, genomes, screen_pairs))
+    fitness, race_row = run_stage1_race(ctx, gen, genomes, fin_pairs, food, alive)
+    row = {
+        "food_mean": float(food.mean()),
+        "food_best": float(food.mean(axis=0).max()),
+        "alive_frac": float((alive.mean(axis=0) / args.steps).mean()),
+        **race_row,
+        **timings,
+    }
+    return fitness, row
+
+
+def _non_race_fitness(ctx, args, genomes, food, alive):
+    food_per = food.mean(axis=0).reshape(-1)
+    alive_per = alive.mean(axis=0).reshape(-1)
+    if getattr(args, "food_weight", 1.0) == 1.0 and getattr(args, "neuron_cost", 0.0) == 0.0:
+        return food_per, alive_per, food_per + args.survival_weight * alive_per
+    _conns, hidden = network_size(genomes, n_out=ctx.brain_cfg.n_outputs)
+    scores = stage1_score_matrix(food, alive, hidden, args).mean(axis=0)
+    return food_per, alive_per, scores
+
+
 def train_step(ctx, gen: int, genomes):
     """Run one Stage 1 generation; return `(fitness, history row metrics)`.
 
@@ -327,6 +371,8 @@ def train_step(ctx, gen: int, genomes):
     rank score of each genome across the train seeds. The row keeps the food energy gain and unranked fitness.
     """
     args = ctx.args
+    if getattr(ctx, "paired_race", None) is not None:
+        return _train_step_race(ctx, gen, genomes)
     memory_mode = args.selection == "memory"
     train_seeds = train_world_seeds(args.seed, gen, args.seeds, TRAIN_SEED_MOD)
     train_pairs = list(zip(train_seeds, train_keys(args.seed, gen, args.seeds), strict=True))
@@ -342,9 +388,7 @@ def train_step(ctx, gen: int, genomes):
         (food, alive), timings = _timed(
             ctx.evaluator, "train", lambda: ctx.evaluator.episode(ctx.brain, grouped_genomes, train_pairs, **options)
         )
-    food_per = food.mean(axis=0).reshape(-1)
-    alive_per = alive.mean(axis=0).reshape(-1)
-    fitness = food_per + args.survival_weight * alive_per
+    food_per, alive_per, fitness = _non_race_fitness(ctx, args, genomes, food, alive)
     row = {
         "food_mean": float(food_per.mean()),
         "food_best": float(food_per.max()),
@@ -392,6 +436,11 @@ def _score_worlds(ctx, gen: int, best_single, genomes, pairs, *, phase: str, pre
             lambda: ctx.evaluator.episode_pair_mean(ctx.brain, plastic_single, knockout_single, pairs),
         )
         return {f"{prefix}_food_plastic": plastic, f"{prefix}_food_knockout": knockout}, timings
+    if getattr(args, "checkpoint_metric", "food") == "alive":
+        (food, alive), timings = _timed(
+            ctx.evaluator, phase, lambda: ctx.evaluator.episode(ctx.brain, plastic_single, pairs)
+        )
+        return {f"{prefix}_food_plastic": float(food.mean()), **survival_stats(alive, args.steps, prefix)}, timings
     plastic, timings = _timed(
         ctx.evaluator, phase, lambda: _eval_mean_food(ctx.evaluator, ctx.brain, plastic_single, pairs)
     )
@@ -422,8 +471,9 @@ def evaluate_best(ctx, gen: int, best_single, genomes):
         "random_food": ctx.random_food,
         "seed": args.seed,
     }
+    score_key = foods["eval_alive_frac"] if getattr(args, "checkpoint_metric", "food") == "alive" else eval_plastic
     return CheckpointOutcome(
-        row_updates=foods, key=checkpoint_key(eval_plastic), payload=payload, checkpoint_meta=meta, timings=timings
+        row_updates=foods, key=checkpoint_key(score_key), payload=payload, checkpoint_meta=meta, timings=timings
     )
 
 

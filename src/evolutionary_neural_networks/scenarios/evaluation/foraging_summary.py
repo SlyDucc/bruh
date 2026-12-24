@@ -8,6 +8,10 @@ import numpy as np
 
 _COMPETITION_META_KEYS = (
     "eval_alive_frac",
+    "eval_alive_steps",
+    "eval_alive_std",
+    "eval_alive_p50",
+    "eval_alive_p90",
     "eval_competitive_rank",
     "eval_pop_food_mean",
     "eval_pop_food_best",

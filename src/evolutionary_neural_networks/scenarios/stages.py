@@ -62,7 +62,12 @@ class Stage:
 
 
 def _foraging_layout(grid, chem, options, seed, index, gen):
-    worlds = EnvironmentMix.from_options(options["environment"], options["region_side"], options["region_biomes"])
+    worlds = EnvironmentMix.from_options(
+        options["environment"],
+        options["region_side"],
+        options["region_biomes"],
+        extra_food_density=options.get("extra_food_density", 0.0),
+    )
     cells = worlds.build(grid, chem, seed)
     return cells, spawn_pos(cells, chem, options["agents_per_world"], options["spawn"], seed), {}
 
