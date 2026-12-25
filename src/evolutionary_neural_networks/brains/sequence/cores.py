@@ -1,7 +1,8 @@
 """The part of a sequence brain that carries activity from step to step: a GRU, an LSTM, or a transformer.
 
 Each core has `units` outputs, `init(key, n_in)` for its inherited weights, `state()` for a newborn, which is all
-zeros, and `step(weights, state, x) -> (output, state)`.
+zeros, and `step(weights, state, x) -> (output, state)`. `output_std` is the starting spread of the weights that read
+its outputs.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ import math
 
 import jax
 import jax.numpy as jnp
+
+from evolutionary_neural_networks.brains.plasticity import INIT_WEIGHT_STD
 
 
 def linear(weights, x):
@@ -22,6 +25,10 @@ def _normal(key, shapes: dict) -> dict:
     return {name: jax.random.normal(k, shape) for k, (name, shape) in zip(keys, shapes.items(), strict=True)}
 
 
+# Gated units change little from step to step. With weights as small as `INIT_WEIGHT_STD`, noise hides what they see.
+GATED_OUTPUT_STD = 0.5
+
+
 def _slow_gate(units: int):
     """Gate biases that let the units keep a value for 2 to 200 steps (Tallec and Ollivier, 2018,
     https://arxiv.org/abs/1804.11188). They are apart from the weights, so that mutation can reach other times."""
@@ -30,6 +37,8 @@ def _slow_gate(units: int):
 
 class Gru:
     """Gated recurrent units (Cho and others, 2014, https://arxiv.org/abs/1406.1078)."""
+
+    output_std = GATED_OUTPUT_STD
 
     def __init__(self, units: int):
         self.units = units
@@ -54,6 +63,8 @@ class Gru:
 
 class Lstm:
     """Long short-term memory with a forget gate (Gers and others, 2000)."""
+
+    output_std = GATED_OUTPUT_STD
 
     def __init__(self, units: int):
         self.units = units
@@ -90,6 +101,7 @@ class Transformer:
 
     WINDOW = 256
     HEADS = 4
+    output_std = INIT_WEIGHT_STD  # normalized outputs are already strong
 
     def __init__(self, units: int):
         if units % self.HEADS:

@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import jax
@@ -9,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome
+from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
 from evolutionary_neural_networks.scenarios.runner import result_writer
 from evolutionary_neural_networks.viewer import runs
 from evolutionary_neural_networks.viewer.replay import Replay
@@ -85,6 +86,22 @@ def test_stage_run_can_resume_replay_and_change_no_brain(stage3, tmp_path, monke
         (first / "summary.json").write_text(json.dumps(record))
         with pytest.raises(ValueError, match="committed code"):
             compare.load_run(first, "best_eval_food_plastic")
+
+
+def test_comparison_treats_inherited_decay_as_another_brain(stage3, tmp_path, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["stage3.py"])
+    monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: STATE)
+    compare = _script("analysis/compare_brains.py")
+    plain, decay = _run(stage3, tmp_path / "plain"), tmp_path / "decay"
+    # Stage 3 has no option for it, so write the files that a Stage 2 run with `--inherit-decay` saves.
+    genome, config, meta = load_genome(plain / "best_genome.npz")
+    save_genome(decay / "best_genome.npz", genome, replace(config, inherit_decay=True), meta)
+    record = json.loads((plain / "summary.json").read_text())
+    record["manifest"]["config"]["arguments"]["inherit_decay"] = True
+    (decay / "summary.json").write_text(json.dumps(record))
+    both = [compare.load_run(folder, "best_eval_food_plastic") for folder in (plain, decay)]
+    assert [run["brain"] for run in both] == ["growing", "growing --inherit-decay"]
+    compare.check_fair(both)
 
 
 def test_comparison_refuses_unequal_runs():

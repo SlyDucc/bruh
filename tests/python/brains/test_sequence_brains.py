@@ -162,6 +162,20 @@ def test_a_fresh_brain_still_holds_a_reward_after(architecture, steps):
     assert np.median(np.sqrt(np.mean((good - bad) ** 2, axis=1))) > 1e-3
 
 
+@pytest.mark.parametrize("architecture", SEQUENCE)
+def test_sight_moves_the_actions_of_a_fresh_brain(architecture):
+    """Selection needs agents that act on their senses, so exploration noise (0.2) must not hide what they see."""
+    brain = make_brain(matter_brain_config(architecture=architecture))
+    genomes = jax.vmap(lambda k: brain.init(k, None, None))(jax.random.split(KEY, 64))
+    genomes["log_noise"] = jnp.full(64, -60.0)
+    now, other = _senses(40), _senses(40, key=jax.random.PRNGKey(9))
+    first, second = (
+        jax.vmap(lambda g, seen=seen: _live(brain, g, seen)[1])(genomes)
+        for seen in (now, now.replace(spatial=other.spatial, aim_features=other.aim_features))
+    )
+    assert np.median(np.sqrt(np.mean((first - second) ** 2, axis=(1, 2)))) > 0.02
+
+
 def test_reward_memory_learns_which_cell_pays_and_keeps_it():
     brain, genome = _brain("gru_memory")
     colors = jnp.asarray([[0.9, 0.1, 0.1], [0.1, 0.1, 0.9]])
