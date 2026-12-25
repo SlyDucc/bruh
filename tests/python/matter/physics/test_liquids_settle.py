@@ -1,4 +1,4 @@
-"""Check that liquids flow to a nearby drop and then rest (ADR 0035)."""
+"""Check that liquids flow to a nearby drop and then rest (ADR 0036)."""
 
 import jax
 import jax.numpy as jnp

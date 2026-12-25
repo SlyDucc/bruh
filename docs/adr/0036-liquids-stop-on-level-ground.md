@@ -1,6 +1,6 @@
 ---
 type: ADR
-title: "0035: liquids stop on level ground"
+title: "0036: liquids stop on level ground"
 description: "Lets a liquid in block movement go sideways only toward a drop that is near, so that puddles and pools come to rest."
 status: proposed
 tags:
@@ -13,11 +13,11 @@ generated:
 stale_after: "2027-06-25"
 sources:
   - id: design-issue
-    title: "Design issue 395: ADR 0035: liquids stop on level ground"
+    title: "Design issue 395: ADR 0036: liquids stop on level ground"
     resource: https://github.com/SlyDucc/bruh/issues/395
 ---
 
-# ADR 0035: Liquids stop on level ground
+# ADR 0036: Liquids stop on level ground
 
 - **Status:** Proposed
 - **Implementation:** Complete in `matter/physics/move.py`. `tests/python/matter/physics/test_liquids_settle.py` checks the rules.
@@ -65,6 +65,7 @@ The spread chance of the liquid still sets its speed.
 ### Negative and risks
 
 - A wide pool can keep steps one cell high on its surface.
+- A thin layer of water on a floor does not drain fully through an opening. Only water within 8 cells of the drop flows out.
 - Water still does not level through a pipe, and it still leaks between solid cells that touch only at an edge.
 - The search adds work to each tick. In the Stage 1 cost checks, a training step has 2.8% more GPU launches and 39% more CPU arithmetic. GPU time is not measured.
 - Results change for the same seed, and fewer plants live away from the water, because stray water no longer wets the land.

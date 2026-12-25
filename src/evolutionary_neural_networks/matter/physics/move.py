@@ -33,7 +33,7 @@ from ..schema.base import GAS, LIQUID, POWDER, SOLID
 _VERTICAL = ((2, 0), (3, 1), (6, 4), (7, 5))
 _SIDEWAYS = ((0, 4), (1, 5), (2, 6), (3, 7), (0, 1), (2, 3), (4, 5), (6, 7))
 
-# How many cells away a liquid can find a drop. A film wider than this keeps its middle (ADR 0035).
+# How many cells away a liquid can find a drop. A film wider than this keeps its middle (ADR 0036).
 DROP_REACH = 8
 _BLOCKED = 255
 _LEVEL_FACES = tuple(FACE_NEIGHBOR_SLICES[i] for i in (0, 1, 4, 5))
@@ -207,7 +207,7 @@ def _movement_rules(mat, temp_c, chem, draws, gates, powders_only=False, blocked
     state, eff, moved, perm = (list(registers) for registers in jax.lax.optimization_barrier((state, eff, moved, perm)))
     if not powders_only:
         _sideways(mat, state, eff, spread, moved, perm, draws, downhill, ok_x, ok_z)
-        # Gases go last: warm air rises on every tick, and would hold back the water beside it (ADR 0035).
+        # Gases go last: warm air rises on every tick, and would hold back the water beside it (ADR 0036).
         _vertical(state, eff, moved, perm, ok_y, gases=True)
         _sideways(mat, state, eff, spread, moved, perm, draws, None, ok_x, ok_z)
     return jnp.stack(perm, axis=-1)
