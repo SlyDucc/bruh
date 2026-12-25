@@ -34,13 +34,13 @@ XLA computes each cell on each tick.
 It draws random numbers for cells that cannot use them.
 
 The table gives the time of one step for 16 worlds of 32 x 16 x 32 cells with 4 agents, on 4 cores of a 2.1 GHz Xeon.
-A step also includes the senses, brains, and actions.
+A step also includes the senses, brains, and actions. The brains use the packed synapse lists of the training stages.
 The Rust column runs the physics and the senses in Rust, and the rest in JAX.
 
 | Physics ticks per step | JAX | Rust |
 | ---: | ---: | ---: |
-| 1 | 52.2 ms | 6.1 ms |
-| 4 | 117.5 ms | 8.9 ms |
+| 1 | 45.9 ms | 3.1 ms |
+| 4 | 98.7 ms | 4.2 ms |
 
 ## Decision
 
@@ -51,6 +51,7 @@ Add a Rust library for the CPU that holds the same passes, the same fluid solver
 - **Same random numbers:** Each JAX draw depends only on its key and its cell index. Rust computes the same draw, and only for a cell that needs it.
 - **Skipped work:** Rust skips a cell only if the pass cannot change it, as in ADR 0019.
 - **No copies between the two:** XLA calls Rust through its C interface for custom calls and passes its own arrays. A Python callback copies every field two times on each step.
+- **Threads that stay alive:** The library keeps one thread per CPU core. A thread looks for the next call for 2 ms and then sleeps, because waking it can take longer than a call.
 - **Opt-in:** `--rust-physics` selects the library. Each computer builds it with Cargo. A library that is older than its source files is refused.
 
 ## Alternatives considered
@@ -69,6 +70,7 @@ Quiet worlds cost less than busy worlds.
 ### Negative and risks
 
 Each physics rule exists twice.
+The waiting threads use CPU time between the calls of a rollout.
 A compiled JAX rollout fuses some multiply and add operations.
 Its last bit thus differs from both Rust and uncompiled JAX in a few values.
 The pressure of the fluid solver matches JAX exactly only at XLA optimization level 0, which the tests use. With the default level it differs by up to 0.001 Pa in 17,000 Pa.

@@ -117,13 +117,17 @@ fn burn_cell(world: &mut World, chem: &Chem, key: Key, cell: usize, exposure: Ex
 }
 
 pub fn run(world: &mut World, chem: &Chem, key: Key, _phase: u32) {
-    let flames = Flames::read(world, chem);
     let hot = |temp: u16| to_f32(temp) >= AUTO_IGNITE_TEMP;
+    let burns = world.burn.iter().fold(0, |any, &burn| any | burn) != 0;
+    if !burns && world.temp.iter().fold(0, |count, &temp| count + hot(temp) as u32) == 0 {
+        return;
+    }
+    let flames = Flames::read(world, chem);
     for x in 0..world.nx {
         for y in 0..world.ny {
             let row = world.at(x, y, 0);
             let lit = flames.near_row(world, x, y);
-            if !lit && !world.temp[row..row + world.nz].iter().fold(false, |any, &temp| any | hot(temp)) {
+            if !lit && world.temp[row..row + world.nz].iter().fold(0, |count, &temp| count + hot(temp) as u32) == 0 {
                 continue;
             }
             for z in 0..world.nz {

@@ -66,6 +66,20 @@ impl World<'_> {
     }
 }
 
+/// Return `table[material]` for each cell. The wide table lets the compiler read many cells at once.
+pub fn classify(material: &[u8], table: &[u8; 256]) -> Vec<u8> {
+    let table = table.map(u32::from);
+    let mut out = vec![0; material.len()];
+    out.iter_mut().zip(material).for_each(|(class, &id)| *class = table[id as usize] as u8);
+    out
+}
+
+/// Return whether any byte is not zero.
+#[inline]
+pub fn any_set(row: &[u8]) -> bool {
+    row.iter().fold(0, |any, &value| any | value) != 0
+}
+
 /// Flat index steps to the next cell on each axis.
 pub fn strides([_, ny, nz]: [usize; 3]) -> [usize; 3] {
     [ny * nz, nz, 1]

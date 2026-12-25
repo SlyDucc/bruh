@@ -6,7 +6,7 @@
 
 use crate::bf16::to_f32;
 use crate::chem::{effective_density, Chem, GAS, LIQUID, POWDER, SOLID};
-use crate::grid::World;
+use crate::grid::{classify, World};
 use crate::rng::Key;
 
 const UNSUPPORTED_FALL: i32 = 0;
@@ -68,26 +68,20 @@ pub fn run(world: &mut World, chem: &Chem, _key: Key, _phase: u32) {
 
 /// Return the solid cells and the powder cells as bits.
 fn pack_states(world: &World, chem: &Chem, grid: Layout) -> [Vec<u64>; 2] {
-    let is = |state| chem.state.map(|own| (own == state) as u64);
-    let (is_solid, is_powder) = (is(SOLID), is(POWDER));
+    let class =
+        classify(world.material, &chem.state.map(|state| (state == SOLID) as u8 | ((state == POWDER) as u8) << 1));
+    // The product collects the lowest bit of each of the eight bytes in the top byte.
+    let collect = |bytes: u64| ((bytes & 0x0101_0101_0101_0101).wrapping_mul(0x0102_0408_1020_4080)) >> 56;
     let mut solid = vec![0; grid.words()];
     let mut powder = vec![0; grid.words()];
-    let rows = world.material.chunks_exact(grid.nz);
     let words = solid.chunks_exact_mut(grid.width).zip(powder.chunks_exact_mut(grid.width));
-    for (row, (solid, powder)) in rows.zip(words) {
-        for (start, cells) in row.chunks(8).enumerate() {
-            let (word, shift) = (start / 8, start % 8 * 8);
-            let one_material = cells.iter().fold(true, |same, &id| same & (id == cells[0]));
-            if one_material {
-                let run = (1u64 << cells.len()) - 1;
-                solid[word] |= (run * is_solid[cells[0] as usize]) << shift;
-                powder[word] |= (run * is_powder[cells[0] as usize]) << shift;
-                continue;
-            }
-            for (z, &id) in cells.iter().enumerate() {
-                solid[word] |= is_solid[id as usize] << (shift + z);
-                powder[word] |= is_powder[id as usize] << (shift + z);
-            }
+    for (row, (solid, powder)) in class.chunks_exact(grid.nz).zip(words) {
+        for (group, cells) in row.chunks(8).enumerate() {
+            let mut bytes = [0; 8];
+            bytes[..cells.len()].copy_from_slice(cells);
+            let (bytes, shift) = (u64::from_le_bytes(bytes), group % 8 * 8);
+            solid[group / 8] |= collect(bytes) << shift;
+            powder[group / 8] |= collect(bytes >> 1) << shift;
         }
     }
     [solid, powder]

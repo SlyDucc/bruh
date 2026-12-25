@@ -26,74 +26,95 @@ fn share_table(chem: &Chem) -> PairTable {
     })
 }
 
-/// Return the temperatures after conduction and the boundary rows.
-fn conduct(world: &World, chem: &Chem) -> Vec<f32> {
-    let share = chem.heat_share.get_or_init(|| share_table(chem));
-    let shape @ [nx, ny, nz] = [world.nx, world.ny, world.nz];
-    let temp: Vec<f32> = world.temp.iter().map(|&bits| to_f32(bits)).collect();
-    let mut warmed = vec![0.0; temp.len()];
-    let mut rows = Rows::new(shape, world.material, &temp);
-    for x in 0..nx {
-        for y in 0..ny {
-            let start = world.at(x, y, 0);
-            let row = start..start + nz;
-            let out = &mut warmed[row.clone()];
-            if y == 0 || y == ny - 1 {
-                out.fill(if y == 0 { chem.geo_temp } else { chem.sky_temp });
-                continue;
-            }
-            rows.add_gains(out, share, x, y);
-            for (value, &old) in out.iter_mut().zip(&temp[row]) {
-                *value = flush(old + *value);
-            }
-        }
-    }
-    warmed
+/// The temperatures at which each material changes, or infinities.
+struct Limits {
+    high: [f32; 256],
+    low: [f32; 256],
 }
 
-/// Change the cells past a threshold of their material; the high threshold comes first.
-fn change_phases(world: &mut World, chem: &Chem, temp: &[f32]) {
-    let limit = |into: i32, value: f32, never: f32| if into >= 0 { value } else { never };
-    let high: [f32; 256] = std::array::from_fn(|m| limit(chem.high_into[m], chem.temp_high[m], f32::INFINITY));
-    let low: [f32; 256] = std::array::from_fn(|m| limit(chem.low_into[m], chem.temp_low[m], f32::NEG_INFINITY));
-    for (row, temps) in temp.chunks_exact(world.nz).enumerate() {
-        let start = row * world.nz;
-        let materials = &world.material[start..start + world.nz];
-        let passed = |(&m, &t): (&u8, &f32)| (t > high[m as usize]) | (t < low[m as usize]);
-        if !materials.iter().zip(temps).fold(false, |any, cell| any | passed(cell)) {
-            continue;
+impl Limits {
+    fn new(chem: &Chem) -> Self {
+        let limit = |into: i32, value: f32, never: f32| if into >= 0 { value } else { never };
+        Self {
+            high: std::array::from_fn(|m| limit(chem.high_into[m], chem.temp_high[m], f32::INFINITY)),
+            low: std::array::from_fn(|m| limit(chem.low_into[m], chem.temp_low[m], f32::NEG_INFINITY)),
         }
-        for (index, &t) in (start..).zip(temps) {
-            let m = world.material[index] as usize;
-            let into = if t > high[m] {
-                chem.high_into[m]
-            } else if t < low[m] {
-                chem.low_into[m]
-            } else {
-                continue;
-            };
-            world.material[index] = into as u8;
-            world.burn[index] = 0;
-            world.age[index] = 0;
-            if let Some(moisture) = world.moisture.as_deref_mut() {
-                moisture[index] = 0;
-            }
+    }
+
+    /// Return whether a cell of a row passed a threshold. `inside` is the material that fills it between the ends.
+    #[inline]
+    fn passed(&self, materials: &[u8], temps: &[f32], inside: Option<u8>) -> bool {
+        let over = |m: u8, t: f32| (t > self.high[m as usize]) | (t < self.low[m as usize]);
+        let Some(m) = inside else {
+            return materials.iter().zip(temps).fold(false, |any, (&m, &t)| any | over(m, t));
+        };
+        let last = temps.len() - 1;
+        let (high, low) = (self.high[m as usize], self.low[m as usize]);
+        over(materials[0], temps[0])
+            | over(materials[last], temps[last])
+            | (temps[1..last].iter().fold(0, |count, &t| count + ((t > high) | (t < low)) as u32) > 0)
+    }
+}
+
+/// Change the cells of a row past a threshold of their material; the high threshold comes first.
+fn change_phases(world: &mut World, chem: &Chem, limits: &Limits, start: usize, temps: &[f32]) {
+    for (index, &t) in (start..).zip(temps) {
+        let m = world.material[index] as usize;
+        let into = if t > limits.high[m] {
+            chem.high_into[m]
+        } else if t < limits.low[m] {
+            chem.low_into[m]
+        } else {
+            continue;
+        };
+        world.material[index] = into as u8;
+        world.burn[index] = 0;
+        world.age[index] = 0;
+        if let Some(moisture) = world.moisture.as_deref_mut() {
+            moisture[index] = 0;
         }
     }
 }
 
 /// Round to bfloat16 up or down at random, so that the mean stays exact; one hash of the cell index gives the draw.
-fn store(out: &mut [u16], temp: &[f32], key: Key) {
-    let offset = bits(key, 0);
+#[inline]
+fn store(out: &mut [u16], temp: &[f32], first: u32) {
     for ((index, out), &value) in (0u32..).zip(out).zip(temp) {
-        let mixed = index.wrapping_add(offset).wrapping_mul(0x9E37_79B1);
+        let mixed = first.wrapping_add(index).wrapping_mul(0x9E37_79B1);
         let draw = (mixed ^ (mixed >> 15)).wrapping_mul(0x85EB_CA6B) >> 16;
         *out = (value.to_bits().wrapping_add(draw) >> 16) as u16;
     }
 }
 
 pub fn run(world: &mut World, chem: &Chem, key: Key, _phase: u32) {
-    let temp = conduct(world, chem);
-    change_phases(world, chem, &temp);
-    store(world.temp, &temp, key);
+    let share = chem.heat_share.get_or_init(|| share_table(chem));
+    let limits = Limits::new(chem);
+    let offset = bits(key, 0);
+    let shape @ [nx, ny, nz] = [world.nx, world.ny, world.nz];
+    let temp: Vec<f32> = world.temp.iter().map(|&bits| to_f32(bits)).collect();
+    let mut warmed = vec![0.0; nz];
+    // The neighbors of a row read its old material, so the phase changes wait until the end.
+    let mut changes = Vec::new();
+    let mut rows = Rows::new(shape, world.material, &temp);
+    for x in 0..nx {
+        for y in 0..ny {
+            let row = x * ny + y;
+            let cells = row * nz..(row + 1) * nz;
+            if y == 0 || y == ny - 1 {
+                warmed.fill(if y == 0 { chem.geo_temp } else { chem.sky_temp });
+            } else {
+                rows.gains(&mut warmed, share, x, y);
+                for (value, &old) in warmed.iter_mut().zip(&temp[cells.clone()]) {
+                    *value = flush(old + *value);
+                }
+            }
+            if limits.passed(&world.material[cells.clone()], &warmed, rows.inside(row)) {
+                changes.push((cells.start, warmed.clone()));
+            }
+            store(&mut world.temp[cells.clone()], &warmed, offset.wrapping_add(cells.start as u32));
+        }
+    }
+    for (start, temps) in changes {
+        change_phases(world, chem, &limits, start, &temps);
+    }
 }

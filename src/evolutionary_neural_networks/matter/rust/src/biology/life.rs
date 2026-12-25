@@ -4,7 +4,7 @@
 
 use crate::bf16::{from_f32, to_f32};
 use crate::chem::{Chem, E_MAX};
-use crate::grid::World;
+use crate::grid::{any_set, classify, World};
 use crate::rng::{split, uniform, Key, RandInt};
 
 /// Emit directions of `schema/base.py`.
@@ -25,27 +25,37 @@ fn store_light(world: &mut World, chem: &Chem) {
     let one = from_f32(1.0);
     let interior = ny - 2;
     let padding = interior.next_multiple_of(PRODUCT_RUN) - interior;
+    let dims = classify(world.material, &chem.transparency.map(|share| (share != 1.0) as u8));
     let mut above = vec![1.0f32; nz];
     let mut run = vec![1.0f32; nz];
-    for (light, material) in world.light.chunks_exact_mut(ny * nz).zip(world.material.chunks_exact(ny * nz)) {
+    let mut lit = vec![1; nz];
+    let planes = world.material.chunks_exact(ny * nz).zip(dims.chunks_exact(ny * nz));
+    for (light, (material, dims)) in world.light.chunks_exact_mut(ny * nz).zip(planes) {
         light[interior * nz..].fill(one);
         above.fill(1.0);
         run.fill(1.0);
+        lit.fill(1);
         for from_top in 0..interior {
             if (padding + from_top) % PRODUCT_RUN == 0 {
                 above.iter_mut().zip(&mut run).for_each(|(above, run)| *above *= std::mem::replace(run, 1.0));
             }
-            let y = interior - from_top;
-            let (lit, row) = (&mut light[(y - 1) * nz..y * nz], &material[y * nz..(y + 1) * nz]);
-            let mut dark = true;
-            for (((light, material), run), above) in lit.iter_mut().zip(row).zip(&mut run).zip(&above) {
-                *run *= chem.transparency[*material as usize];
-                let value = above * *run;
-                *light = from_f32(value);
-                dark &= value == 0.0;
+            let row = (interior - from_top) * nz;
+            let (below, own) = light[row - nz..row + nz].split_at_mut(nz);
+            // A clear cell keeps the product, and a product of zero stays zero.
+            if dims[row..row + nz].iter().zip(&lit).fold(0, |any, (dim, lit)| any | dim & lit) == 0 {
+                below.copy_from_slice(own);
+                continue;
             }
-            if dark {
-                light[..(y - 1) * nz].fill(0);
+            for (run, &id) in run.iter_mut().zip(&material[row..row + nz]) {
+                *run *= chem.transparency[id as usize];
+            }
+            let shares = above.iter().zip(&run);
+            for ((light, lit), (above, run)) in below.iter_mut().zip(&mut lit).zip(shares) {
+                *light = from_f32(above * run);
+                *lit = (above * run != 0.0) as u8;
+            }
+            if !any_set(&lit) {
+                light[..row - nz].fill(0);
                 break;
             }
         }
@@ -54,29 +64,35 @@ fn store_light(world: &mut World, chem: &Chem) {
 
 /// Add one tick of age, apply `age_into`, and return the cells whose new material can emit.
 fn advance_age(world: &mut World, chem: &Chem) -> Vec<usize> {
-    const NEVER: u16 = 256;
-    let mut limit = [NEVER; 256];
-    let mut emits = [false; 256];
+    const AGES: u8 = 1;
+    const EMITS: u8 = 2;
+    let mut kinds = [0; 256];
     for material in 0..chem.n {
         if chem.max_age[material] > 0 && chem.age_into[material] >= 0 {
-            limit[material] = chem.max_age[material].min(NEVER as i32) as u16;
+            kinds[material] |= AGES;
         }
         let mut slots = material * E_MAX..(material + 1) * E_MAX;
-        emits[material] = slots.any(|slot| chem.emit_product[slot] >= 0 && chem.emit_chance[slot] > 0.0);
+        if slots.any(|slot| chem.emit_product[slot] >= 0 && chem.emit_chance[slot] > 0.0) {
+            kinds[material] |= EMITS;
+        }
     }
     let mut emitters = Vec::new();
-    for cell in 0..world.cell_count() {
-        let age = world.age[cell].saturating_add(1);
-        world.age[cell] = age;
-        let mut material = world.material[cell] as usize;
-        if age as u16 >= limit[material] {
-            material = chem.age_into[material] as usize;
-            world.material[cell] = material as u8;
-            world.age[cell] = 0;
-            world.burn[cell] = 0;
+    world.age.iter_mut().for_each(|age| *age = age.saturating_add(1));
+    for (row, classes) in classify(world.material, &kinds).chunks_exact(world.nz).enumerate() {
+        if !any_set(classes) {
+            continue;
         }
-        if emits[material] {
-            emitters.push(cell);
+        for (cell, &class) in (row * world.nz..).zip(classes).filter(|(_, &class)| class != 0) {
+            let mut material = world.material[cell] as usize;
+            if class & AGES != 0 && world.age[cell] as i32 >= chem.max_age[material] {
+                material = chem.age_into[material] as usize;
+                world.material[cell] = material as u8;
+                world.age[cell] = 0;
+                world.burn[cell] = 0;
+            }
+            if kinds[material] & EMITS != 0 {
+                emitters.push(cell);
+            }
         }
     }
     emitters
@@ -185,8 +201,8 @@ fn apply_emits(world: &mut World, chem: &Chem, key: Key, emitters: &[usize]) {
 fn clamp_moisture(world: &mut World, chem: &Chem) {
     let Some(moisture) = world.moisture.as_deref_mut() else { return };
     let capacity = chem.water_capacity.map(|share| (share * 255.0).round_ties_even().clamp(0.0, 255.0) as u8);
-    for (moisture, &material) in moisture.iter_mut().zip(world.material.iter()) {
-        *moisture = (*moisture).min(capacity[material as usize]);
+    for (moisture, capacity) in moisture.iter_mut().zip(classify(world.material, &capacity)) {
+        *moisture = (*moisture).min(capacity);
     }
 }
 

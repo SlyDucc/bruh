@@ -5,7 +5,7 @@
 
 use crate::bf16::to_f32;
 use crate::chem::{Chem, K_REACT};
-use crate::grid::{block_offset, World};
+use crate::grid::{block_offset, classify, World};
 use crate::rng::{split, uniform, Key};
 
 /// First corner of the 4 pairs for each pairing axis; corner `(dx << 2) | (dy << 1) | dz`.
@@ -58,6 +58,28 @@ fn convert(world: &mut World, cell: usize, product: i32) {
     }
 }
 
+/// Return for each material the bits of the partners it reacts with as the first cell, and its own bit as the second.
+///
+/// Eight bits serve all partners, so a shared bit can only add candidates.
+fn partner_bits(chem: &Chem) -> [[u8; 256]; 2] {
+    let (mut wants, mut offers) = ([0; 256], [0; 256]);
+    let reacts = |first: usize, second: usize| {
+        let pair = (first * chem.n + second) * K_REACT;
+        chem.chance[pair..pair + K_REACT].iter().any(|&chance| chance > 0.0)
+    };
+    let mut bit = 1u8;
+    for (second, offer) in offers.iter_mut().enumerate().take(chem.n) {
+        for first in (0..chem.n).filter(|&first| reacts(first, second)) {
+            wants[first] |= bit;
+            *offer = bit;
+        }
+        if *offer != 0 {
+            bit = bit.rotate_left(1);
+        }
+    }
+    [wants, offers]
+}
+
 pub fn run(world: &mut World, chem: &Chem, key: Key, phase: u32) {
     let axis = phase as usize % 3;
     let offset = block_offset(phase);
@@ -68,27 +90,34 @@ pub fn run(world: &mut World, chem: &Chem, key: Key, phase: u32) {
     let mut stop = blocks;
     stop[axis] -= offset[axis];
     let step = [4, 2, 1][axis];
-    let reactive: Vec<bool> =
-        chem.chance.as_chunks::<K_REACT>().0.iter().map(|slots| slots.iter().any(|&c| c > 0.0)).collect();
-    // A division for each pair would dominate the pass.
-    let wrapped = |z: usize| if z >= size[2] { z - size[2] } else { z };
+    // A reaction changes only the two cells of its pair, and no other pair of this pass reads them.
+    let [wants, offers] = partner_bits(chem).map(|table| classify(world.material, &table));
+    let row_bits = |cells: &[u8]| -> Vec<u8> {
+        cells.chunks_exact(size[2]).map(|row| row.iter().fold(0, |bits, &cell| bits | cell)).collect()
+    };
+    let (row_wants, row_offers) = (row_bits(&wants), row_bits(&offers));
+    // Divisions would dominate the pass.
+    let wrapped = |at: usize, axis: usize| if at >= size[axis] { at - size[axis] } else { at };
     for bx in 0..stop[0] {
         for by in 0..stop[1] {
             for (p, &corner) in FIRST[axis].iter().enumerate() {
                 let row = |corner: usize| {
-                    let x = (2 * bx + offset[0] + (corner >> 2)) % size[0];
-                    let y = (2 * by + offset[1] + ((corner >> 1) & 1)) % size[1];
-                    (world.at(x, y, 0), offset[2] + (corner & 1))
+                    let x = wrapped(2 * bx + offset[0] + (corner >> 2), 0);
+                    let y = wrapped(2 * by + offset[1] + ((corner >> 1) & 1), 1);
+                    (x * size[1] + y, offset[2] + (corner & 1))
                 };
                 let (row_1, dz_1) = row(corner);
                 let (row_2, dz_2) = row(corner + step);
+                if row_wants[row_1] & row_offers[row_2] == 0 {
+                    continue;
+                }
                 for bz in 0..stop[2] {
-                    let cells = [row_1 + wrapped(2 * bz + dz_1), row_2 + wrapped(2 * bz + dz_2)];
-                    let [a, b] = cells.map(|cell| world.material[cell] as usize);
-                    let pair = a * chem.n + b;
-                    if !reactive[pair] {
+                    let cells = [(row_1, dz_1), (row_2, dz_2)].map(|(row, dz)| row * size[2] + wrapped(2 * bz + dz, 2));
+                    if wants[cells[0]] & offers[cells[1]] == 0 {
                         continue;
                     }
+                    let [a, b] = cells.map(|cell| world.material[cell] as usize);
+                    let pair = a * chem.n + b;
                     let draw = ((bx * blocks[1] + by) * blocks[2] + bz) * 4 + p;
                     if let Some(k) = fired_slot(world, chem, pair, cells, key, draw) {
                         convert(world, cells[0], chem.prod_a[pair * K_REACT + k]);

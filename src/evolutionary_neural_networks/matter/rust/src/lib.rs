@@ -8,6 +8,7 @@ pub mod ffi;
 pub mod fluids;
 pub mod grid;
 pub mod physics;
+mod pool;
 pub mod rng;
 pub mod sight;
 pub mod signals;

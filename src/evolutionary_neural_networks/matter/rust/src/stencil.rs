@@ -50,88 +50,142 @@ impl PairTable {
     }
 }
 
-/// One row along z: its materials, its values, and the one material that fills it inside the shell, if any.
-#[derive(Clone, Copy)]
-pub struct Row<'a> {
-    materials: &'a [u8],
-    values: &'a [f32],
-    inside: Option<u8>,
-}
-
-/// The rows of a material grid and a value grid of one shape, with buffers for the neighbors along z.
+/// The rows of a material grid and a value grid of one shape, with buffers for one row.
 pub struct Rows<'a> {
     shape: [usize; 3],
     materials: &'a [u8],
     values: &'a [f32],
+    /// The one material that fills a row inside the shell, if any.
     inside: Vec<Option<u8>>,
-    shifted_materials: [Vec<u8>; 2],
-    shifted_values: [Vec<f32>; 2],
+    /// The own materials and values with one more cell at each end, which repeats the border cell.
+    padded_materials: Vec<u8>,
+    padded_values: Vec<f32>,
+    shares: [Shares; 6],
 }
 
 impl<'a> Rows<'a> {
     pub fn new(shape: [usize; 3], materials: &'a [u8], values: &'a [f32]) -> Self {
         let nz = shape[2];
-        let inside = |row: &[u8]| {
-            let differs = row[1..nz - 1].iter().fold(0, |any, &m| any | (m ^ row[1]));
-            (differs == 0).then_some(row[1])
-        };
         Self {
             shape,
             materials,
             values,
             inside: materials.chunks_exact(nz).map(inside).collect(),
-            shifted_materials: [vec![0; nz], vec![0; nz]],
-            shifted_values: [vec![0.0; nz], vec![0.0; nz]],
+            padded_materials: vec![0; nz + 2],
+            padded_values: vec![0.0; nz + 2],
+            shares: std::array::from_fn(|_| Shares { values: vec![0.0; nz], filled_for: None }),
         }
     }
 
-    fn row(&self, start: usize) -> Row<'a> {
-        let nz = self.shape[2];
-        let cells = start..start + nz;
-        Row { materials: &self.materials[cells.clone()], values: &self.values[cells], inside: self.inside[start / nz] }
-    }
-
-    /// Add `share * (neighbor value - own value)` over the 6 neighbors to each cell of row `(x, y)`.
+    /// The one material that fills row `row` inside the shell, if any.
     #[inline]
-    pub fn add_gains(&mut self, gain: &mut [f32], share: &PairTable, x: usize, y: usize) {
-        let own = self.row((x * self.shape[1] + y) * self.shape[2]);
-        for side in side_rows(self.shape, x, y) {
-            add_gain(gain, share, own, self.row(side));
+    pub fn inside(&self, row: usize) -> Option<u8> {
+        self.inside[row]
+    }
+
+    /// Write the sum of `share * (neighbor value - own value)` over the 6 neighbors for each cell of row `(x, y)`.
+    #[inline]
+    pub fn gains(&mut self, gain: &mut [f32], share: &PairTable, x: usize, y: usize) {
+        let nz = self.shape[2];
+        let row = x * self.shape[1] + y;
+        let own = &self.materials[row * nz..][..nz];
+        let here = &self.values[row * nz..][..nz];
+        let sides = side_rows(self.shape, x, y);
+        pad(own, &mut self.padded_materials);
+        pad(here, &mut self.padded_values);
+        let (materials, values) = (&self.padded_materials, &self.padded_values);
+        let others = [&materials[2..], &materials[..nz]];
+        for (side, shares) in self.shares.iter_mut().enumerate() {
+            let (other, other_inside) = match sides.get(side) {
+                Some(&start) => (&self.materials[start..][..nz], self.inside[start / nz]),
+                None => (others[side - 4], self.inside[row]),
+            };
+            shares.fill(share, [own, other], [self.inside[row], other_inside]);
         }
-        let ([material_up, material_down], [up, down]) = (&mut self.shifted_materials, &mut self.shifted_values);
-        shift_row(own.materials, material_up, material_down);
-        shift_row(own.values, up, down);
-        for (materials, values) in [(material_up, up), (material_down, down)] {
-            add_gain(gain, share, own, Row { materials, values, inside: own.inside });
+        let [a, b, c, d] = sides.map(|start| &self.values[start..][..nz]);
+        let (up, down) = (&values[2..][..nz], &values[..nz]);
+        let [share_a, share_b, share_c, share_d, share_up, share_down] =
+            self.shares.each_ref().map(|row| &row.values[..nz]);
+        let gain = &mut gain[..nz];
+        for z in 0..nz {
+            let mut sum = share_a[z] * (a[z] - here[z]);
+            sum += share_b[z] * (b[z] - here[z]);
+            sum += share_c[z] * (c[z] - here[z]);
+            sum += share_d[z] * (d[z] - here[z]);
+            sum += share_up[z] * (up[z] - here[z]);
+            sum += share_down[z] * (down[z] - here[z]);
+            gain[z] = sum;
         }
     }
 }
 
-/// Add the gain from one neighbor row. A row pair with equal values adds zero, so it is skipped.
+/// Return the one material that fills a row along z inside the shell, if any.
 #[inline]
-fn add_gain(gain: &mut [f32], share: &PairTable, own: Row, other: Row) {
-    if own.values == other.values {
+pub fn inside(row: &[u8]) -> Option<u8> {
+    let differs = row[1..row.len() - 1].iter().fold(0, |any, &m| any | (m ^ row[1]));
+    (differs == 0).then_some(row[1])
+}
+
+/// Write `table[m]` for each material `m` of a row. One value fits most rows between the shell cells.
+#[inline]
+pub fn look_up<T: Copy>(table: &[T; 256], row: &[u8], inside: Option<u8>, out: &mut [T]) {
+    if let Some(m) = inside {
+        let last = row.len() - 1;
+        out.fill(table[m as usize]);
+        out[0] = table[row[0] as usize];
+        out[last] = table[row[last] as usize];
         return;
     }
-    let pairs = own.materials.iter().zip(other.materials);
-    let gaps = own.values.iter().zip(other.values).map(|(here, there)| there - here);
-    let (Some(m), Some(other_m)) = (own.inside, other.inside) else {
-        for ((gain, (&m, &other_m)), gap) in gain.iter_mut().zip(pairs).zip(gaps) {
-            *gain += share.get(m, other_m) * gap;
+    out.iter_mut().zip(row).for_each(|(out, &m)| *out = table[m as usize]);
+}
+
+/// Return whether `test` holds for a material of a row.
+#[inline]
+pub fn any_material(row: &[u8], test: impl Fn(u8) -> bool) -> bool {
+    match inside(row) {
+        Some(m) => test(m) || test(row[0]) || test(row[row.len() - 1]),
+        None => row.iter().any(|&m| test(m)),
+    }
+}
+
+/// Copy `row` to the middle of `padded` and repeat its border cells at both ends.
+#[inline]
+fn pad<T: Copy>(row: &[T], padded: &mut [T]) {
+    let last = row.len() - 1;
+    padded[1..last + 2].copy_from_slice(row);
+    padded[0] = row[0];
+    padded[last + 2] = row[last];
+}
+
+/// The share of each pair of two rows.
+struct Shares {
+    values: Vec<f32>,
+    /// The materials that decide `values` when one pair fills both rows inside the shell: that pair and the four ends.
+    /// The next row often has the same, and then its shares stand already.
+    filled_for: Option<[u8; 6]>,
+}
+
+impl Shares {
+    /// Look up the shares of two rows, given the material that fills each row inside the shell.
+    #[inline]
+    fn fill(&mut self, share: &PairTable, [own, other]: [&[u8]; 2], inside: [Option<u8>; 2]) {
+        let [Some(m), Some(other_m)] = inside else {
+            self.filled_for = None;
+            for (out, (&m, &other_m)) in self.values.iter_mut().zip(own.iter().zip(other)) {
+                *out = share.get(m, other_m);
+            }
+            return;
+        };
+        let last = own.len() - 1;
+        let pairs = Some([m, other_m, own[0], other[0], own[last], other[last]]);
+        if self.filled_for == pairs {
+            return;
         }
-        return;
-    };
-    // One share fits all cells but the outer two at each end, where the shell can be on either side of the pair.
-    let last = gain.len() - 1;
-    let ends = [0, 1, last - 1, last].map(|z| {
-        let gap = other.values[z] - own.values[z];
-        (z, gain[z] + share.get(own.materials[z], other.materials[z]) * gap)
-    });
-    let share = share.get(m, other_m);
-    for (gain, gap) in gain.iter_mut().zip(gaps) {
-        *gain += share * gap;
-    }
-    for (z, value) in ends {
-        gain[z] = value;
+        self.filled_for = pairs;
+        self.values.fill(share.get(m, other_m));
+        // A shifted row holds a shell cell one place further in.
+        for z in [0, 1, last - 1, last] {
+            self.values[z] = share.get(own[z], other[z]);
+        }
     }
 }

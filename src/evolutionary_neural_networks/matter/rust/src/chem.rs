@@ -178,12 +178,18 @@ impl Chem {
     }
 }
 
+/// Density of a gas whose table density is `density`.
+#[inline(always)]
+pub fn warm_density(density: f32, temp: f32) -> f32 {
+    density * (293.15 / (temp.max(-200.0) + 273.15))
+}
+
 /// Density of a cell; a gas gets lighter as it warms, with the temperature clamped to at least -200 degrees.
 #[inline(always)]
 pub fn effective_density(chem: &Chem, material: u8, temp: f32) -> f32 {
     let density = chem.density[material as usize];
     if chem.state[material as usize] == GAS {
-        density * (293.15 / (temp.max(-200.0) + 273.15))
+        warm_density(density, temp)
     } else {
         density
     }

@@ -1,12 +1,11 @@
 //! The handlers that XLA calls: arrays in, worlds split over threads, arrays out.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
-use std::thread::available_parallelism;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::chem::Chem;
 use crate::grid::{Flow, World};
+use crate::pool::share_worlds;
 use crate::sight::{sense, Optics, Rays, Scene, SightLines};
 use crate::step::{run_ticks, Schedule, PASSES};
 use crate::xla::{handle, Array, Call, CallFrame, Element};
@@ -95,6 +94,32 @@ impl<'a> Fields<'a> {
     }
 }
 
+/// The tables of the last call, and the arrays they came from.
+struct Unpacked {
+    n: usize,
+    ints: Vec<i32>,
+    /// Bits, so that a NaN equals itself.
+    floats: Vec<u32>,
+    chem: Arc<Chem>,
+}
+
+/// Unpack the chemistry, or return the tables of the last call when the arrays are the same. Unpacking and the pair
+/// tables take longer than some passes.
+fn unpack_cached(n: usize, ints: &[i32], floats: &[f32]) -> Result<Arc<Chem>, String> {
+    static LAST: Mutex<Option<Unpacked>> = Mutex::new(None);
+    let same = |last: &Unpacked| {
+        last.n == n && last.ints == ints && last.floats.iter().copied().eq(floats.iter().map(|value| value.to_bits()))
+    };
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(last) = last.as_ref().filter(|last| same(last)) {
+        return Ok(last.chem.clone());
+    }
+    let chem = Arc::new(Chem::unpack(n, ints, floats).ok_or("the chemistry tables have a wrong size")?);
+    let floats = floats.iter().map(|value| value.to_bits()).collect();
+    *last = Some(Unpacked { n, ints: ints.to_vec(), floats, chem: chem.clone() });
+    Ok(chem)
+}
+
 /// Run physics ticks. `run_native_ticks` in `native.py` lists the arrays.
 ///
 /// # Safety
@@ -109,7 +134,7 @@ pub unsafe extern "C" fn matter_run_ticks(frame: *mut CallFrame) -> *mut c_void 
         let (ticks, materials) = (call.input::<i32>(0)?.shared()?[0], call.input::<i32>(0)?.shared()?[0]);
         let (passes, rates) = (call.input::<i32>(1)?.shared()?, call.input::<i32>(1)?.shared()?);
 
-        let chem = Chem::unpack(materials as usize, ints, floats).ok_or("the chemistry tables have a wrong size")?;
+        let chem = unpack_cached(materials as usize, ints, floats)?;
         let shape: [usize; 3] = fields.material.after.core();
         if shape.iter().any(|&size| size < 4 || size % 2 != 0) {
             return Err(format!("the grid sizes must be even and at least 4, not {shape:?}"));
@@ -186,23 +211,4 @@ pub unsafe extern "C" fn matter_sense(frame: *mut CallFrame) -> *mut c_void {
         });
         Ok(())
     })
-}
-
-/// Call `work` one time for each world, on all CPU cores that this process may use.
-fn share_worlds(worlds: usize, work: impl Fn(usize) + Sync) {
-    let next = AtomicUsize::new(0);
-    let take = || loop {
-        let index = next.fetch_add(1, Ordering::Relaxed);
-        if index >= worlds {
-            return;
-        }
-        work(index);
-    };
-    let threads = available_parallelism().map_or(1, |count| count.get());
-    std::thread::scope(|scope| {
-        for _ in 1..threads.min(worlds) {
-            scope.spawn(take);
-        }
-        take();
-    });
 }

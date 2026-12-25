@@ -5,8 +5,8 @@
 //! set of separate swaps and can be written while later rules read the registers.
 
 use crate::bf16::to_f32;
-use crate::chem::{effective_density, Chem, GAS, LIQUID, POWDER, SOLID};
-use crate::grid::{block_offset, World};
+use crate::chem::{effective_density, warm_density, Chem, GAS, LIQUID, POWDER, SOLID};
+use crate::grid::{any_set, block_offset, classify, World};
 use crate::rng::{split, uniform, Key};
 
 const VERTICAL: [(usize, usize); 4] = [(2, 0), (3, 1), (6, 4), (7, 5)];
@@ -30,45 +30,142 @@ struct Place {
     inside: [bool; 3],
 }
 
+/// Which blocks of one row of blocks along z hold two or more movable materials. A block with one movable material
+/// can change only by the rise of a warm gas.
+struct Mixed {
+    /// The smallest and the largest movable material over the four cells at one z. The first entry repeats at the end
+    /// for the wrapped pair.
+    low: Vec<u8>,
+    high: Vec<u8>,
+    blocks: Vec<bool>,
+}
+
+impl Mixed {
+    fn new(nz: usize) -> Self {
+        Self { low: vec![0; nz + 1], high: vec![0; nz + 1], blocks: vec![false; nz / 2] }
+    }
+
+    /// Fill `blocks` for the blocks over `rows`. `solid` holds 255 for a solid cell.
+    fn read(&mut self, material: &[u8], solid: &[u8], rows: [usize; 4], offset: usize) {
+        let nz = 2 * self.blocks.len();
+        let (low, high) = (&mut self.low[..nz], &mut self.high[..nz]);
+        low.fill(255);
+        high.fill(0);
+        for row in rows {
+            let cells = material[row..row + nz].iter().zip(&solid[row..row + nz]);
+            for ((low, high), (&id, &solid)) in low.iter_mut().zip(&mut *high).zip(cells) {
+                *low = (*low).min(id | solid);
+                *high = (*high).max(id & !solid);
+            }
+        }
+        (self.low[nz], self.high[nz]) = (self.low[0], self.high[0]);
+        let line = offset..offset + nz;
+        let pairs = self.low[line.clone()].as_chunks::<2>().0.iter().zip(self.high[line].as_chunks::<2>().0);
+        for (mixed, (low, high)) in self.blocks.iter_mut().zip(pairs) {
+            *mixed = high[0].max(high[1]) > low[0].min(low[1]);
+        }
+    }
+
+    /// Write 1 to `out` for each cell along z whose block is not mixed.
+    fn fill_single(&self, offset: usize, out: &mut [u8]) {
+        let last = out.len() - 1;
+        let (wrapped, line) = out[..].split_at_mut(offset);
+        for (cells, &mixed) in line.chunks_mut(2).zip(&self.blocks) {
+            cells.fill(!mixed as u8);
+        }
+        wrapped.fill(!self.blocks[last / 2] as u8);
+    }
+}
+
+/// Swap two rows of values where `$swaps` is 1. The exclusive or keeps the loop free of branches, so it vectorizes.
+macro_rules! swap_where {
+    ($values:expr, $kind:ty, [$first:ident, $second:ident], $swaps:ident) => {
+        let (head, tail) = $values.split_at_mut($second);
+        let rows = head[$first..$first + $swaps.len()].iter_mut().zip(&mut tail[..$swaps.len()]);
+        for ((a, b), &swap) in rows.zip(&*$swaps) {
+            let change = (*a ^ *b) * swap as $kind;
+            *a ^= change;
+            *b ^= change;
+        }
+    };
+}
+
+/// Swap the pairs of one gas in the rows `below` and `above` where the lower cell is lighter and `open` is 1.
+/// `gas_density` holds NaN for other matter, so no comparison with it succeeds.
+fn rise(
+    world: &mut World,
+    gas_density: &[f32; 256],
+    [below, above]: [usize; 2],
+    open: &mut [u8],
+    density: &mut [Vec<f32>; 2],
+    blocked: Option<&[bool]>,
+) {
+    let nz = open.len();
+    for (density, row) in density.iter_mut().zip([below, above]) {
+        let cells = world.material[row..row + nz].iter().zip(&world.temp[row..row + nz]);
+        for (density, (&id, &temp)) in density.iter_mut().zip(cells) {
+            *density = warm_density(gas_density[id as usize], to_f32(temp));
+        }
+    }
+    let ids = world.material[below..below + nz].iter().zip(&world.material[above..above + nz]);
+    let [lower, upper] = density;
+    for ((open, (id, id_above)), (lower, upper)) in open.iter_mut().zip(ids).zip(lower.iter().zip(upper)) {
+        *open &= (id == id_above) as u8 & (lower < upper) as u8;
+    }
+    if !any_set(open) {
+        return;
+    }
+    if let Some(blocked) = blocked {
+        for (z, open) in open.iter_mut().enumerate() {
+            *open &= !(blocked[below + z] | blocked[above + z]) as u8;
+        }
+    }
+    swap_where!(world.temp, u16, [below, above], open);
+    swap_where!(world.charge, i8, [below, above], open);
+    swap_where!(world.burn, u8, [below, above], open);
+    swap_where!(world.age, u8, [below, above], open);
+    if let Some(moisture) = world.moisture.as_deref_mut() {
+        swap_where!(moisture, u8, [below, above], open);
+    }
+}
+
 /// Swap cells inside the blocks of `phase`. `powders_only` keeps the swaps that involve a powder and drops the
 /// sideways rule. A cell with `blocked` set never moves; the slice has one entry per cell.
 pub fn exchange(world: &mut World, chem: &Chem, key: Key, phase: u32, powders_only: bool, blocked: Option<&[bool]>) {
     let [ox, oy, oz] = block_offset(phase);
     let (nx, ny, nz) = (world.nx, world.ny, world.nz);
     let draws = Draws { mirror: split(key, 0), sideways: split(key, 1), blocks: world.cell_count() / 8 };
-    let mut block = 0;
-    for x in (ox..nx + ox).step_by(2) {
-        for y in (oy..ny + oy).step_by(2) {
+    // Every cell belongs to one block, so a swap never changes the class of a cell that is read later.
+    let solid = classify(world.material, &chem.state.map(|state| if state == SOLID { 255 } else { 0 }));
+    let mut gas_density = [f32::NAN; 256];
+    for (id, density) in gas_density.iter_mut().enumerate().filter(|&(id, _)| chem.state[id] == GAS) {
+        *density = chem.density[id];
+    }
+    let mut mixed = Mixed::new(nz);
+    let mut open = vec![0; nz];
+    let mut density = [vec![0.0; nz], vec![0.0; nz]];
+    for bx in 0..nx / 2 {
+        for by in 0..ny / 2 {
+            let (x, y) = (2 * bx + ox, 2 * by + oy);
             let (x1, y1) = ((x + 1) % nx, (y + 1) % ny);
             let rows = [world.at(x, y, 0), world.at(x, y1, 0), world.at(x1, y, 0), world.at(x1, y1, 0)];
-            for z in (oz..nz + oz).step_by(2) {
-                let z1 = if z + 1 == nz { 0 } else { z + 1 };
-                let cells = std::array::from_fn(|i| rows[i >> 1] + if i & 1 == 0 { z } else { z1 });
-                let place = Place { block, cells, inside: [x + 1 < nx, y + 1 < ny, z + 1 < nz] };
-                block += 1;
-                let material = place.cells.map(|cell| world.material[cell]);
-                if u64::from_ne_bytes(material) != u64::from_ne_bytes([material[0]; 8]) {
-                    settle_block(world, chem, &draws, place, material, powders_only, blocked);
-                } else if chem.state[material[0] as usize] == GAS && place.inside[1] && !powders_only {
-                    rise(world, chem, &place, material[0], blocked);
+            mixed.read(world.material, &solid, rows, oz);
+            if !powders_only && y + 1 < ny {
+                for pair in [[rows[0], rows[1]], [rows[2], rows[3]]] {
+                    mixed.fill_single(oz, &mut open);
+                    rise(world, &gas_density, pair, &mut open, &mut density, blocked);
                 }
             }
-        }
-    }
-}
-
-/// Swap the vertical pairs of a block of one gas, the only change that such a block allows.
-#[inline]
-fn rise(world: &mut World, chem: &Chem, place: &Place, gas: u8, blocked: Option<&[bool]>) {
-    for (upper, lower) in VERTICAL {
-        let (above, below) = (place.cells[upper], place.cells[lower]);
-        let (cool, warm) = (to_f32(world.temp[above]), to_f32(world.temp[below]));
-        // Density falls with temperature, so most pairs need no division.
-        if warm > cool
-            && effective_density(chem, gas, warm) < effective_density(chem, gas, cool)
-            && !blocked.is_some_and(|blocked| blocked[above] || blocked[below])
-        {
-            world.swap_matter(above, below);
+            for (bz, _) in mixed.blocks.iter().enumerate().filter(|(_, &mixed)| mixed) {
+                let z = 2 * bz + oz;
+                let z1 = if z + 1 == nz { 0 } else { z + 1 };
+                let place = Place {
+                    block: (bx * (ny / 2) + by) * (nz / 2) + bz,
+                    cells: std::array::from_fn(|i| rows[i >> 1] + if i & 1 == 0 { z } else { z1 }),
+                    inside: [x + 1 < nx, y + 1 < ny, z + 1 < nz],
+                };
+                settle_block(world, chem, &draws, place, powders_only, blocked);
+            }
         }
     }
 }
@@ -159,16 +256,12 @@ fn settle_block(
     chem: &Chem,
     draws: &Draws,
     place: Place,
-    material: [u8; 8],
     powders_only: bool,
     blocked: Option<&[bool]>,
 ) {
-    if is_idle(world, chem, &place.cells, &material) {
-        return;
-    }
     let flip = if uniform(draws.mirror, place.block) < 0.5 { 5 } else { 0 };
     let cells: [usize; 8] = std::array::from_fn(|i| place.cells[i ^ flip]);
-    let material: [u8; 8] = std::array::from_fn(|i| material[i ^ flip]);
+    let material: [u8; 8] = cells.map(|cell| world.material[cell]);
     let mut block = Block {
         state: material.map(|id| chem.state[id as usize]),
         density: std::array::from_fn(|i| effective_density(chem, material[i], to_f32(world.temp[cells[i]]))),
@@ -185,22 +278,4 @@ fn settle_block(
     if !powders_only {
         block.spread(chem, draws, place.block);
     }
-}
-
-/// Return whether all movable corners hold one material at one density, so that no rule can start a swap.
-#[inline]
-fn is_idle(world: &World, chem: &Chem, cells: &[usize; 8], material: &[u8; 8]) -> bool {
-    let mut first = None;
-    for (&id, &cell) in material.iter().zip(cells) {
-        let state = chem.state[id as usize];
-        if state == SOLID {
-            continue;
-        }
-        // The temperature changes the density of a gas only.
-        let kind = (id, if state == GAS { world.temp[cell] } else { 0 });
-        if *first.get_or_insert(kind) != kind {
-            return false;
-        }
-    }
-    true
 }
