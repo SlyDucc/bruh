@@ -34,21 +34,23 @@ XLA computes each cell on each tick.
 It draws random numbers for cells that cannot use them.
 
 The table gives the time of one step for 16 worlds of 32 x 16 x 32 cells with 4 agents, on 4 cores of a 2.1 GHz Xeon.
-A step also includes the senses, brains, and actions, which stay in JAX.
+A step also includes the senses, brains, and actions.
+The Rust column runs the physics and the senses in Rust, and the rest in JAX.
 
-| Physics ticks per step | JAX physics | Rust physics |
+| Physics ticks per step | JAX | Rust |
 | ---: | ---: | ---: |
-| 1 | 39.0 ms | 8.1 ms |
-| 4 | 89.2 ms | 10.2 ms |
+| 1 | 52.2 ms | 6.1 ms |
+| 4 | 117.5 ms | 8.9 ms |
 
 ## Decision
 
-Add a Rust library for the CPU that holds the same passes and the same fluid solver.
+Add a Rust library for the CPU that holds the same passes, the same fluid solver, and the grid part of the senses.
 
 - **Reference:** The JAX passes stay the reference and the only physics on a GPU. A change to a JAX pass also changes the Rust pass.
 - **Same result:** Rust gives the same cells as the JAX passes, bit for bit, when JAX runs them one operation at a time. Tests compare each pass and whole ticks.
 - **Same random numbers:** Each JAX draw depends only on its key and its cell index. Rust computes the same draw, and only for a cell that needs it.
 - **Skipped work:** Rust skips a cell only if the pass cannot change it, as in ADR 0019.
+- **No copies between the two:** XLA calls Rust through its C interface for custom calls and passes its own arrays. A Python callback copies every field two times on each step.
 - **Opt-in:** `--rust-physics` selects the library. Each computer builds it with Cargo.
 
 ## Alternatives considered
@@ -70,5 +72,6 @@ Each physics rule exists twice.
 A compiled JAX rollout fuses some multiply and add operations.
 Its last bit thus differs from both Rust and uncompiled JAX in a few values.
 Scores of the two engines can thus drift apart in long runs, so compare runs that use the same engine.
-The library depends on the random number method of JAX. It stops with an error if the JAX settings for that method change.
+The library reads the C structs of XLA, which keeps an old version of them working for at least 12 months.
+It also depends on the random number method of JAX. It stops with an error if the JAX settings for that method change.
 A computer without a Rust toolchain cannot use the option.

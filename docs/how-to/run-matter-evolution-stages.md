@@ -131,7 +131,7 @@ Run `--help` on the stage file for the full list.
 | `--steps` | `4000` | Agent steps per episode |
 | `--physics-ticks` | `1` | Physics ticks per agent step |
 | `--fluid-flow` | off | Use [ADR 0020](../adr/0020-fluid-flow.md) face flow for training, baselines, and evaluation |
-| `--rust-physics` | off | Run the physics in the [Rust CPU library](../reference/matter-guide.md#rust-physics-on-the-cpu). Build it first |
+| `--rust-physics` | off | Run the physics and the senses in the [Rust CPU library](../reference/matter-guide.md#rust-physics-on-the-cpu). Build it first |
 | `--grid X Y Z` | `32 16 32` | Grid size |
 | `--gens` | `60` | Total generations, including any completed before a resume |
 | `--seed` | `0` | Master seed |

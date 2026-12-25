@@ -92,7 +92,7 @@ They measure the base pass, the pass with pressure iterations, and the full pass
 
 ## Rust physics on the CPU
 
-The Rust library in `matter/rust/` runs the same passes as JAX, for the CPU only ([ADR 0037](../adr/0037-rust-cpu-physics.md)).
+The Rust library in `matter/rust/` runs the same passes and senses as JAX, for the CPU only ([ADR 0037](../adr/0037-rust-cpu-physics.md)).
 Install Rust with [rustup](https://rustup.rs), then build the library one time on each computer:
 
 ```bash
@@ -107,6 +107,7 @@ A compiled JAX rollout rounds a few float values differently in the last bit, so
 The library uses one thread for each CPU core and skips cells that a pass cannot change.
 
 When you change a rule in a JAX pass, change the Rust pass of the same name too.
+For a change to the senses, change `matter/rust/src/sight.rs`.
 The tests in `tests/python/matter/native/` compare the two.
 
 ## How one tick runs

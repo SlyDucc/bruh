@@ -214,7 +214,7 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     """Advance one comm tick with scout/listener brains; return food and alive."""
     chem, cfg = ctx.chem, ctx.cfg
     alive = st.bodies.alive
-    spatial, scalar, aim = sense_all(st.cells, st.bodies, chem, cfg.body)
+    spatial, scalar, aim = sense_all(st.cells, st.bodies, chem, cfg.body, rust=cfg.rust_physics)
     obs = BrainObs(spatial, scalar, aim, st.last_reward_delta, jnp.zeros((2,), jnp.bool_))
     act_s, next_s = ctx.brain_scout.apply(genome_s, c_s, jax.tree.map(lambda x: x[0], obs))
     act_l, next_l = ctx.brain_listener.apply(genome_l, c_l, jax.tree.map(lambda x: x[1], obs))

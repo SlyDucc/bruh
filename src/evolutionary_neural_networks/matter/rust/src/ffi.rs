@@ -1,150 +1,203 @@
-//! The C interface: raw array pointers in, worlds split over threads.
+//! The handlers that XLA calls: arrays in, worlds split over threads, arrays out.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::available_parallelism;
 
 use crate::chem::Chem;
 use crate::grid::{Flow, World};
+use crate::sight::{sense, Optics, Rays, Scene, SightLines};
 use crate::step::{run_ticks, Schedule, PASSES};
+use crate::xla::{handle, Array, Call, CallFrame, Element};
 
-const BAD_INPUT: i32 = 1;
-const PANICKED: i32 = 2;
-
-/// Pointers to C-ordered arrays with the world as the first axis. The field order is the one in `native.py`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Batch {
-    pub worlds: usize,
-    pub nx: usize,
-    pub ny: usize,
-    pub nz: usize,
-    pub material: *mut u8,
-    pub temp: *mut u16,
-    pub charge: *mut i8,
-    pub burn: *mut u8,
-    pub age: *mut u8,
-    pub light: *mut u16,
-    pub odor: *mut u16,
-    pub sound: *mut u16,
-    /// Null when the world has no such field.
-    pub dig_progress: *mut u8,
-    /// Null when the world has no such field.
-    pub moisture: *mut u8,
-    /// The five flow arrays are null together when the block solver moves the fluids.
-    pub pressure_pa: *mut f32,
-    pub velocity_m_s: *mut f32,
-    pub displacement: *mut f32,
-    pub exchange_m_s: *mut f32,
-    pub exchange_displacement: *mut f32,
-    /// Two words per world.
-    pub keys: *const u32,
-    /// One value per world.
-    pub start_ticks: *const i32,
-    /// One value per world.
-    pub rate_ticks: *const i32,
-    pub ticks: i32,
-    pub passes: *const i32,
-    pub rates: *const i32,
-    pub pass_count: usize,
-    pub materials: usize,
-    pub ints: *const i32,
-    pub int_count: usize,
-    pub floats: *const f32,
-    pub float_count: usize,
-    pub threads: usize,
+/// One cell field: the array to read and the array to write.
+struct Field<'a, T> {
+    before: Array<'a, T>,
+    after: Array<'a, T>,
 }
 
-// SAFETY: each thread takes different worlds, so no two threads touch the same array elements.
-unsafe impl Sync for Batch {}
-
-impl Batch {
-    fn valid(&self, passes: &[i32], rates: &[i32]) -> bool {
-        let even = [self.nx, self.ny, self.nz].iter().all(|&size| size >= 4 && size % 2 == 0);
-        even && rates.iter().all(|&rate| rate >= 1)
-            && passes.iter().all(|&pass| (0..PASSES.len() as i32).contains(&pass))
+impl<'a, T: Element> Field<'a, T> {
+    /// Copy world `index` to the output and return it.
+    ///
+    /// SAFETY: call this one time for each world.
+    unsafe fn load(&self, index: usize) -> &'a mut [T] {
+        let world = self.after.world_mut(index);
+        world.copy_from_slice(self.before.world(&self.after, index));
+        world
     }
 
-    /// SAFETY: the arrays must hold `worlds` worlds, and no other `World` for `index` may be alive.
-    unsafe fn world(&self, index: usize) -> World<'_> {
-        unsafe fn part<'a, T>(start: *mut T, index: usize, len: usize) -> &'a mut [T] {
-            from_raw_parts_mut(start.add(index * len), len)
-        }
-        let cells = self.nx * self.ny * self.nz;
-        let optional = |start: *mut u8| (!start.is_null()).then(|| part(start, index, cells));
+    /// `load` for a field that the world may not have. Python passes such a field with zero cells.
+    unsafe fn load_optional(&self, index: usize) -> Option<&'a mut [T]> {
+        Some(self.load(index)).filter(|world| !world.is_empty())
+    }
+}
+
+/// Every cell field, in the order of `CELL_FIELDS` and `FLOW_FIELDS` in `native.py`.
+struct Fields<'a> {
+    material: Field<'a, u8>,
+    temp: Field<'a, u16>,
+    charge: Field<'a, i8>,
+    burn: Field<'a, u8>,
+    age: Field<'a, u8>,
+    light: Field<'a, u16>,
+    odor: Field<'a, u16>,
+    sound: Field<'a, u16>,
+    dig_progress: Field<'a, u8>,
+    moisture: Field<'a, u8>,
+    pressure_pa: Field<'a, f32>,
+    velocity_m_s: Field<'a, f32>,
+    displacement: Field<'a, f32>,
+    exchange_m_s: Field<'a, f32>,
+    exchange_displacement: Field<'a, f32>,
+}
+
+macro_rules! take_fields {
+    ($call:ident, $($name:ident: $rank:literal),*) => {{
+        $(let $name = $call.output($rank)?;)*
+        Fields { $($name: Field { before: $call.input($rank)?, after: $name }),* }
+    }};
+}
+
+impl<'a> Fields<'a> {
+    fn take(call: &mut Call<'a>) -> Result<Self, String> {
+        Ok(take_fields!(
+            call, material: 3, temp: 3, charge: 3, burn: 3, age: 3, light: 3, odor: 3, sound: 3, dig_progress: 3,
+            moisture: 3, pressure_pa: 3, velocity_m_s: 4, displacement: 4, exchange_m_s: 3, exchange_displacement: 3
+        ))
+    }
+
+    /// SAFETY: call this one time for each world.
+    unsafe fn world(&self, index: usize) -> World<'a> {
+        let [nx, ny, nz] = self.material.after.core();
         World {
-            nx: self.nx,
-            ny: self.ny,
-            nz: self.nz,
-            material: part(self.material, index, cells),
-            temp: part(self.temp, index, cells),
-            charge: part(self.charge, index, cells),
-            burn: part(self.burn, index, cells),
-            age: part(self.age, index, cells),
-            light: part(self.light, index, cells),
-            odor: part(self.odor, index, cells / 8),
-            sound: part(self.sound, index, cells / 8),
-            dig_progress: optional(self.dig_progress),
-            moisture: optional(self.moisture),
-            flow: (!self.pressure_pa.is_null()).then(|| {
-                let faces = self.nx * (self.ny - 1) * self.nz;
-                Flow {
-                    pressure_pa: part(self.pressure_pa, index, cells),
-                    velocity_m_s: part(self.velocity_m_s, index, 3 * cells),
-                    displacement: part(self.displacement, index, 3 * cells),
-                    exchange_m_s: part(self.exchange_m_s, index, faces),
-                    exchange_displacement: part(self.exchange_displacement, index, faces),
-                }
+            nx,
+            ny,
+            nz,
+            material: self.material.load(index),
+            temp: self.temp.load(index),
+            charge: self.charge.load(index),
+            burn: self.burn.load(index),
+            age: self.age.load(index),
+            light: self.light.load(index),
+            odor: self.odor.load(index),
+            sound: self.sound.load(index),
+            dig_progress: self.dig_progress.load_optional(index),
+            moisture: self.moisture.load_optional(index),
+            flow: self.pressure_pa.load_optional(index).map(|pressure_pa| Flow {
+                pressure_pa,
+                velocity_m_s: self.velocity_m_s.load(index),
+                displacement: self.displacement.load(index),
+                exchange_m_s: self.exchange_m_s.load(index),
+                exchange_displacement: self.exchange_displacement.load(index),
             }),
         }
     }
 }
 
-/// Run the ticks of every world in place. Return 0, or a nonzero code when the input is bad or a pass panicked.
+/// Run physics ticks. `run_native_ticks` in `native.py` lists the arrays.
 ///
 /// # Safety
 ///
-/// Every pointer must reach an array of the size that `Batch` documents, and nothing else may use the arrays
-/// during the call.
+/// Only XLA may call this.
 #[no_mangle]
-pub unsafe extern "C" fn matter_run_ticks(batch: *const Batch) -> i32 {
-    let batch = &*batch;
-    let passes = from_raw_parts(batch.passes, batch.pass_count);
-    let rates = from_raw_parts(batch.rates, batch.pass_count);
-    let ints = from_raw_parts(batch.ints, batch.int_count);
-    let floats = from_raw_parts(batch.floats, batch.float_count);
-    let Some(chem) = Chem::unpack(batch.materials, ints, floats) else { return BAD_INPUT };
-    if !batch.valid(passes, rates) {
-        return BAD_INPUT;
-    }
+pub unsafe extern "C" fn matter_run_ticks(frame: *mut CallFrame) -> *mut c_void {
+    handle(frame, |mut call| {
+        let fields = Fields::take(&mut call)?;
+        let (ints, floats) = (call.input::<i32>(1)?.shared()?, call.input::<f32>(1)?.shared()?);
+        let (keys, starts, rate_ticks) = (call.input::<u32>(1)?, call.input::<i32>(0)?, call.input::<i32>(0)?);
+        let (ticks, materials) = (call.input::<i32>(0)?.shared()?[0], call.input::<i32>(0)?.shared()?[0]);
+        let (passes, rates) = (call.input::<i32>(1)?.shared()?, call.input::<i32>(1)?.shared()?);
+
+        let chem = Chem::unpack(materials as usize, ints, floats).ok_or("the chemistry tables have a wrong size")?;
+        let shape: [usize; 3] = fields.material.after.core();
+        if shape.iter().any(|&size| size < 4 || size % 2 != 0) {
+            return Err(format!("the grid sizes must be even and at least 4, not {shape:?}"));
+        }
+        if passes.len() != rates.len() || rates.iter().any(|&rate| rate < 1) {
+            return Err("each pass needs a rate of at least 1".into());
+        }
+        if passes.iter().any(|&pass| !(0..PASSES.len() as i32).contains(&pass)) {
+            return Err(format!("the pass numbers {passes:?} are not all in the pass table"));
+        }
+        let after = &fields.material.after;
+        share_worlds(after.worlds(), |index| {
+            let schedule = Schedule {
+                passes,
+                rates,
+                start_tick: starts.world(after, index)[0],
+                rate_tick: rate_ticks.world(after, index)[0],
+                ticks,
+            };
+            let key = keys.world(after, index);
+            // SAFETY: `share_worlds` gives each world one time.
+            run_ticks(&mut unsafe { fields.world(index) }, &chem, [key[0], key[1]], &schedule);
+        });
+        Ok(())
+    })
+}
+
+/// Fill the view of every body. `native_sight` in `agents/native_sight.py` lists the arrays.
+///
+/// # Safety
+///
+/// Only XLA may call this.
+#[no_mangle]
+pub unsafe extern "C" fn matter_sense(frame: *mut CallFrame) -> *mut c_void {
+    handle(frame, |mut call| {
+        let (spatial, aim) = (call.output::<f32>(3)?, call.output::<f32>(2)?);
+        let material = call.input::<u8>(3)?;
+        let [temp, light, odor, sound] =
+            [call.input::<u16>(3)?, call.input::<u16>(3)?, call.input::<u16>(3)?, call.input::<u16>(3)?];
+        let (moisture, features) = (call.input::<u8>(3)?, call.input::<f32>(2)?);
+        let (position, facing, alive) = (call.input::<i32>(2)?, call.input::<i32>(1)?, call.input::<u8>(1)?);
+        let (transparent, empty) = (call.input::<u8>(1)?.shared()?, call.input::<u8>(1)?.shared()?);
+        let (temp_table, tanh_table) = (call.input::<f32>(1)?.shared()?, call.input::<f32>(1)?.shared()?);
+        let (interior, edges, vertices) = (call.input::<i32>(1)?, call.input::<i32>(1)?, call.input::<i32>(1)?);
+        let (offsets, proximity) = (call.input::<i32>(4)?.shared()?, call.input::<f32>(1)?.shared()?);
+        let optics = Optics {
+            lines: SightLines::new(interior.shared()?, edges.shared()?, vertices.shared()?),
+            rays: (!proximity.is_empty()).then_some(Rays { offsets, proximity }),
+            transparent,
+            empty,
+            temp: temp_table,
+            tanh: tanh_table,
+        };
+        share_worlds(spatial.worlds(), |index| {
+            let scene = Scene {
+                shape: material.core(),
+                material: material.world(&spatial, index),
+                temp: temp.world(&spatial, index),
+                light: light.world(&spatial, index),
+                odor: odor.world(&spatial, index),
+                sound: sound.world(&spatial, index),
+                moisture: Some(moisture.world(&spatial, index)).filter(|world| !world.is_empty()),
+                features: features.world(&spatial, index),
+                position: position.world(&spatial, index),
+                facing: facing.world(&spatial, index),
+                alive: alive.world(&spatial, index),
+            };
+            // SAFETY: `share_worlds` gives each world one time.
+            unsafe { sense(&scene, &optics, spatial.world_mut(index), aim.world_mut(index)) };
+        });
+        Ok(())
+    })
+}
+
+/// Call `work` one time for each world, on all CPU cores that this process may use.
+fn share_worlds(worlds: usize, work: impl Fn(usize) + Sync) {
     let next = AtomicUsize::new(0);
-    let work = || loop {
+    let take = || loop {
         let index = next.fetch_add(1, Ordering::Relaxed);
-        if index >= batch.worlds {
+        if index >= worlds {
             return;
         }
-        let key = [*batch.keys.add(2 * index), *batch.keys.add(2 * index + 1)];
-        let schedule = Schedule {
-            passes,
-            rates,
-            start_tick: *batch.start_ticks.add(index),
-            rate_tick: *batch.rate_ticks.add(index),
-            ticks: batch.ticks,
-        };
-        run_ticks(&mut batch.world(index), &chem, key, &schedule);
+        work(index);
     };
-    let threads = batch.threads.clamp(1, batch.worlds.max(1));
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        std::thread::scope(|scope| {
-            for _ in 1..threads {
-                scope.spawn(work);
-            }
-            work();
-        })
-    }));
-    if outcome.is_ok() {
-        0
-    } else {
-        PANICKED
-    }
+    let threads = available_parallelism().map_or(1, |count| count.get());
+    std::thread::scope(|scope| {
+        for _ in 1..threads.min(worlds) {
+            scope.spawn(take);
+        }
+        take();
+    });
 }

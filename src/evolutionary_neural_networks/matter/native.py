@@ -11,14 +11,13 @@ import ctypes
 import os
 import subprocess
 import sys
-from functools import cache, partial
+from functools import cache
 from pathlib import Path
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 
-from .cells import Cells, FluidCells
+from .cells import Cells
 from .chemistry import Chemistry
 
 CRATE_DIR = Path(__file__).resolve().parent / "rust"
@@ -93,25 +92,6 @@ _FIELD_DTYPES = {
 _FACE_VECTORS = ("velocity_m_s", "displacement")
 
 
-class _Batch(ctypes.Structure):
-    """The `Batch` struct of rust/src/ffi.rs."""
-
-    _fields_ = [
-        *((name, ctypes.c_size_t) for name in ("worlds", "nx", "ny", "nz")),
-        *((name, ctypes.c_void_p) for name in (*CELL_FIELDS, *FLOW_FIELDS, "keys", "start_ticks", "rate_ticks")),
-        ("ticks", ctypes.c_int32),
-        ("passes", ctypes.c_void_p),
-        ("rates", ctypes.c_void_p),
-        ("pass_count", ctypes.c_size_t),
-        ("materials", ctypes.c_size_t),
-        ("ints", ctypes.c_void_p),
-        ("int_count", ctypes.c_size_t),
-        ("floats", ctypes.c_void_p),
-        ("float_count", ctypes.c_size_t),
-        ("threads", ctypes.c_size_t),
-    ]
-
-
 def build_library() -> Path:
     """Compile the Rust crate for the CPU of this computer and return the library path."""
     env = {**os.environ, "RUSTFLAGS": os.environ.get("RUSTFLAGS", "-C target-cpu=native")}
@@ -125,73 +105,31 @@ def is_available() -> bool:
 
 
 @cache
-def _entry_point():
+def _register(name: str) -> None:
     if not LIBRARY.exists():
         raise RuntimeError(
             f"The Rust physics library is not built ({LIBRARY}). Install Rust (https://rustup.rs), then run "
             "python -m evolutionary_neural_networks.matter.native"
         )
-    function = ctypes.CDLL(str(LIBRARY)).matter_run_ticks
-    function.argtypes, function.restype = [ctypes.POINTER(_Batch)], ctypes.c_int32
-    return function
+    handler = getattr(ctypes.CDLL(str(LIBRARY)), name)
+    jax.ffi.register_ffi_target(name, jax.ffi.pycapsule(handler), platform="cpu")
+
+
+def call_library(name: str, outputs, *inputs):
+    """Call one handler of rust/src/ffi.rs and return arrays with the shapes and dtypes of `outputs`.
+
+    XLA passes its arrays to Rust without a copy. Under `vmap`, an input that all worlds share gets batch axes of
+    size 1.
+    """
+    if jax.default_backend() != "cpu":
+        raise RuntimeError("the Rust physics runs on the CPU only; set JAX_PLATFORMS=cpu")
+    _register(name)
+    shapes = jax.tree.map(lambda value: jax.ShapeDtypeStruct(value.shape, value.dtype), outputs)
+    return jax.ffi.ffi_call(name, shapes, vmap_method="expand_dims")(*inputs)
 
 
 def _pack(chem: Chemistry, names: tuple[str, ...], dtype) -> jax.Array:
     return jnp.concatenate([jnp.ravel(getattr(chem, name)).astype(dtype) for name in names])
-
-
-def _flat_worlds(value, batch: tuple[int, ...], core_ndim: int) -> np.ndarray:
-    """Return a writable C-ordered copy with one leading world axis."""
-    array = np.asarray(value)
-    core = array.shape[array.ndim - core_ndim :]
-    return np.array(np.broadcast_to(array, (*batch, *core)), order="C").reshape(-1, *core)
-
-
-def _first(value, core_ndim: int) -> np.ndarray:
-    """Drop the batch axes of a value that every world shares."""
-    array = np.asarray(value)
-    if any(size != 1 for size in array.shape[: array.ndim - core_ndim]):
-        raise ValueError("the Rust physics needs one chemistry and one schedule for all worlds of a batch")
-    return np.ascontiguousarray(array.reshape(array.shape[array.ndim - core_ndim :]))
-
-
-def _call(
-    passes: tuple[int, ...], materials: int, cells: dict, tables: tuple, key, start_tick, rate_tick, ticks, rates
-):
-    """Run the Rust ticks on NumPy arrays and return the new fields with the batch axes of the inputs."""
-    material = np.asarray(cells["material"])
-    leading = [material.shape[:-3], np.shape(key)[:-1], np.shape(start_tick), np.shape(rate_tick)]
-    batch = np.broadcast_shapes(*leading)
-    fields = {name: _flat_worlds(value, batch, 3 + (name in _FACE_VECTORS)) for name, value in cells.items()}
-    keys = _flat_worlds(key, batch, 1).astype(np.uint32)
-    starts, scheds = (_flat_worlds(value, batch, 0).astype(np.int32) for value in (start_tick, rate_tick))
-    ints, floats = (_first(table, 1) for table in tables)
-    pass_ids, rate_values = np.asarray(passes, np.int32), _first(rates, 1).astype(np.int32)
-    worlds, nx, ny, nz = fields["material"].shape
-    request = _Batch(
-        worlds=worlds,
-        nx=nx,
-        ny=ny,
-        nz=nz,
-        **{name: array.ctypes.data for name, array in fields.items()},
-        keys=keys.ctypes.data,
-        start_ticks=starts.ctypes.data,
-        rate_ticks=scheds.ctypes.data,
-        ticks=int(_first(ticks, 0).item()),
-        passes=pass_ids.ctypes.data,
-        rates=rate_values.ctypes.data,
-        pass_count=len(pass_ids),
-        materials=materials,
-        ints=ints.ctypes.data,
-        int_count=ints.size,
-        floats=floats.ctypes.data,
-        float_count=floats.size,
-        threads=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1,
-    )
-    code = _entry_point()(ctypes.byref(request))
-    if code != 0:
-        raise RuntimeError(f"The Rust physics failed with code {code} (rust/src/ffi.rs lists the codes)")
-    return {name: array.reshape(*batch, *array.shape[1:]) for name, array in fields.items()}
 
 
 def run_native_ticks(cells: Cells, chem: Chemistry, key, start_tick, n_ticks, passes, rates, rate_tick) -> Cells:
@@ -203,35 +141,31 @@ def run_native_ticks(cells: Cells, chem: Chemistry, key, start_tick, n_ticks, pa
     """
     if not jax.config.jax_threefry_partitionable or not jax.config.jax_legacy_random_uniform:
         raise RuntimeError("the Rust physics copies the default JAX random streams; restore the default JAX settings")
-    if jax.default_backend() != "cpu":
-        raise RuntimeError("the Rust physics runs on the CPU only; set JAX_PLATFORMS=cpu")
-    _entry_point()
-    names = CELL_FIELDS + FLOW_FIELDS if isinstance(cells, FluidCells) else CELL_FIELDS
-    fields = {name: getattr(cells, name) for name in names if getattr(cells, name) is not None}
-    wrong = [name for name, value in fields.items() if value.dtype != _FIELD_DTYPES[name]]
+    fields = {name: getattr(cells, name, None) for name in CELL_FIELDS + FLOW_FIELDS}
+    wrong = [name for name, value in fields.items() if value is not None and value.dtype != _FIELD_DTYPES[name]]
     if wrong:
         raise TypeError(f"the Rust physics cannot read the dtype of {wrong}")
-    raw = {
-        name: jax.lax.bitcast_convert_type(value, jnp.uint16) if value.dtype == jnp.bfloat16 else value
+    # Rust reads a field with zero cells as a field that the world does not have.
+    arrays = [
+        jnp.zeros((0,) * (3 + (name in _FACE_VECTORS)), _FIELD_DTYPES[name]) if value is None else value
         for name, value in fields.items()
-    }
-    result = jax.pure_callback(
-        partial(_call, tuple(int(index) for index in passes), len(chem.names)),
-        raw,
-        raw,
-        (_pack(chem, INT_TABLES, jnp.int32), _pack(chem, FLOAT_TABLES, jnp.float32)),
+    ]
+    result = call_library(
+        "matter_run_ticks",
+        arrays,
+        *arrays,
+        _pack(chem, INT_TABLES, jnp.int32),
+        _pack(chem, FLOAT_TABLES, jnp.float32),
         jax.random.key_data(key) if jnp.issubdtype(key.dtype, jax.dtypes.prng_key) else key,
         jnp.asarray(start_tick, jnp.int32),
         jnp.asarray(rate_tick, jnp.int32),
         jnp.asarray(n_ticks, jnp.int32),
+        jnp.int32(len(chem.names)),
+        jnp.asarray(passes, jnp.int32),
         jnp.asarray(rates, jnp.int32),
-        vmap_method="expand_dims",
     )
     return cells.replace(
-        **{
-            name: jax.lax.bitcast_convert_type(value, jnp.bfloat16) if fields[name].dtype == jnp.bfloat16 else value
-            for name, value in result.items()
-        }
+        **{name: after for (name, before), after in zip(fields.items(), result, strict=True) if before is not None}
     )
 
 

@@ -16,6 +16,7 @@ from ..chemistry import Chemistry
 from .actions import _basis_jax
 from .bodies import Bodies, BodyConfig, occupancy_mask, signal_array
 from .los import _EYE_FLAT, PATCH_SIZE, _lazy_jax, los_visible
+from .native_sight import native_sight
 from .rays import cast_rays_all
 
 SPATIAL_CELLS = 54
@@ -225,12 +226,47 @@ def _ear_scalars(bodies: Bodies, cfg: BodyConfig) -> jax.Array:
     return ears.astype(jnp.float32)
 
 
-def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) -> tuple[jax.Array, jax.Array, jax.Array]:
+def sense_all(
+    cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig, *, rust: bool = False
+) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Return `(spatial, scalar, aim)` with shapes `(A,54,10)`, `(A,S)`, `(A,10)`.
 
     `S` is 16 without vocal channels and `16 + K + 2` with them. Visual channels obey limited vision (forward field of
-    view plus line-of-sight occlusion); odor, sound, and touch stay unmasked.
+    view plus line-of-sight occlusion); odor, sound, and touch stay unmasked. `rust` reads the grid in the Rust CPU
+    library (ADR 0037).
     """
+    spatial, scalar, aim = (_sense_rust if rust else _sense_jax)(cells, bodies, chem, cfg)
+    if int(cfg.signal_channels) >= 1:
+        scalar = jnp.concatenate([scalar, _ear_scalars(bodies, cfg)], axis=1).astype(jnp.float32)
+    return spatial, scalar, aim
+
+
+def _body_fields(bodies: Bodies) -> tuple:
+    """Return the per-body fields in the order that `_scalar_vector` reads."""
+    return (
+        bodies.pos,
+        bodies.facing,
+        bodies.energy,
+        bodies.health,
+        bodies.body_temp,
+        bodies.grounded,
+        bodies.inv_mat,
+        bodies.inv_temp,
+        bodies.inv_has,
+        bodies.alive,
+        bodies.oxygen_fraction(),
+    )
+
+
+def _sense_rust(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig):
+    transparent = chem.transparency > OPAQUE_THRESHOLD
+    ray_range = int(cfg.vision_range) if cfg.vision_rays else 0
+    spatial, aim = native_sight(cells, bodies, _mat_table(chem), transparent, chem.empty, ray_range)
+    scalar = jax.vmap(lambda body: _scalar_vector(body, chem, cfg))(_body_fields(bodies))
+    return spatial, jnp.where(bodies.alive[:, None], scalar, jnp.float32(0.0)), aim
+
+
+def _sense_jax(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig):
     shape = cells.material.shape
     pads = (
         jnp.pad(cells.material, HALO, mode="constant", constant_values=0),
@@ -245,24 +281,9 @@ def sense_all(cells: Cells, bodies: Bodies, chem: Chemistry, cfg: BodyConfig) ->
         else jnp.pad(cells.moisture, HALO, mode="constant", constant_values=jnp.uint8(0)),
     )
     table = _mat_table(chem)
-    agent = (
-        bodies.pos,
-        bodies.facing,
-        bodies.energy,
-        bodies.health,
-        bodies.body_temp,
-        bodies.grounded,
-        bodies.inv_mat,
-        bodies.inv_temp,
-        bodies.inv_has,
-        bodies.alive,
-        bodies.oxygen_fraction(),
-    )
     sense = lambda one: _sense_one(pads, table, one, chem, cfg)  # noqa: E731
-    spatial, scalar, aim = jax.vmap(sense)(agent)
+    spatial, scalar, aim = jax.vmap(sense)(_body_fields(bodies))
     if cfg.vision_rays:
         rays = cast_rays_all(cells, bodies, chem, table, cfg.vision_range)
         spatial = jnp.concatenate([spatial[:, :27, :], rays], axis=1)
-    if int(cfg.signal_channels) >= 1:
-        scalar = jnp.concatenate([scalar, _ear_scalars(bodies, cfg)], axis=1).astype(jnp.float32)
     return spatial, scalar, aim

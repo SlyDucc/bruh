@@ -38,5 +38,5 @@ def test_wrong_inputs_are_refused(chem) -> None:
     cells = random_cells(chem, GRID, 1)
     with pytest.raises(TypeError, match="material"):
         run_rust_ticks(cells.replace(material=cells.material.astype(jnp.int32)), chem, KEY, 0, 1)
-    with pytest.raises(Exception, match="failed with code 1"):
+    with pytest.raises(Exception, match="rate of at least 1"):
         run_rust_ticks(cells, chem, KEY, 0, 1, rates=(0,) * len(DEFAULT_PASS_RATES))

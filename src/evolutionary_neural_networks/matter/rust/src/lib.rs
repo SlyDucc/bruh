@@ -9,6 +9,8 @@ pub mod fluids;
 pub mod grid;
 pub mod physics;
 pub mod rng;
+pub mod sight;
 pub mod signals;
 pub mod stencil;
 pub mod step;
+mod xla;

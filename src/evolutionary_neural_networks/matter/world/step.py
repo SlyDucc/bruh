@@ -1,5 +1,6 @@
 """One agent step: sense, apply brains, resolve actions, run physics, apply body effects (ADR 0012, layer 6)."""
 
+from functools import partial
 from typing import NamedTuple
 
 import jax
@@ -163,12 +164,14 @@ def advance_world(
     static_rate_mod=None,
     *,
     record_events=False,
-    sense=sense_all,
+    sense=None,
 ) -> tuple[WorldState, jax.Array, jax.Array, tuple]:
     """Resolve actions before physics; return `(state, food_eaten, logits, resolved actions)`.
 
     `sense` replaces the observation encoder, so a caller can change what brains see and keep the world rules.
     """
+    if sense is None:
+        sense = partial(sense_all, rust=config.rust_physics)
     logits, brain_carry = _brain_actions(state, genomes, chem, brain, config, sense)
     new_state, food_eaten, resolved = resolve_step(
         state, logits, brain_carry, chem, config, rate_tick, static_rate_mod, record_events=record_events

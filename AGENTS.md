@@ -65,9 +65,9 @@ The test `tests/python/matter/test_import_layers.py` checks this order. When thi
 | 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |
 | 3 | `signals/` (`fields`) | Pass for odor and sound |
 | 3 | `fluids/` (`flow`, `pressure`, `diffusion`, `parcels`, `column`, `pipe`) | Fluid solver (`flow_pass`) and its reference models |
-| 3 | `native.py`, `rust/` | The same passes in Rust for the CPU (ADR 0037) |
+| 3 | `native.py`, `rust/` | The same passes and senses in Rust for the CPU (ADR 0037) |
 | 4 | `step.py` | Pass scheduler (`run_tick`) |
-| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
+| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `native_sight`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
 | 6 | `world/` (`state`, `step`, `rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
 | 7 | `render.py`, `health/` (`metrics`, `cycles`, `reports`), `sandbox/`, `scripted/` | Viewer encoding, health and cycle checks, headless sandbox, baselines |
 
@@ -148,7 +148,7 @@ Each language keeps its tooling in its own section. Delete a section when you de
 
 ### Rust
 
-- Code: the crate `src/evolutionary_neural_networks/matter/rust/`, called from `matter/native.py`. It has no dependencies.
+- Code: the crate `src/evolutionary_neural_networks/matter/rust/`, called from `matter/native.py` and `matter/agents/native_sight.py`. It has no dependencies.
 - Build: `.venv/bin/python -m evolutionary_neural_networks.matter.native`. Run it again after each change to the crate.
-- A change to a JAX pass also changes the Rust pass of the same name (`docs/adr/0037-rust-cpu-physics.md`, proposed).
+- A change to a JAX pass also changes the Rust pass of the same name, and a change to the senses also changes `rust/src/sight.rs` (`docs/adr/0037-rust-cpu-physics.md`, proposed).
 - Check in the crate folder: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --release`.

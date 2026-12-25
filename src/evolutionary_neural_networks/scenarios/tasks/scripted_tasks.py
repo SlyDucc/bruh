@@ -216,7 +216,7 @@ def make_trace_fn(
                 toxicity=jnp.where(use_first, chem.toxicity, chem2.toxicity),
             )
         next_state, metrics = step_world(state, genomes, active, agent, cfg)
-        spatial, scalar, aim = sense_all(state.cells, state.bodies, active, cfg.body)
+        spatial, scalar, aim = sense_all(state.cells, state.bodies, active, cfg.body, rust=cfg.rust_physics)
         obs = BrainObs(
             spatial=spatial,
             scalar=scalar,
