@@ -1,14 +1,15 @@
 """Run the ADR 0012 Slice 9b building gate (water-retention dam).
 
-The gate checks three things over balanced seeds (four orientations
+The gate checks four things over balanced seeds (four orientations
 each). First, `DamBuilder` with placing allowed eats at least 1.5
 times the food of the same agent with placing denied (or survives
 1.5 times as long). Second, the dam verifies in at least half the
 worlds: solids fill the whole breach late in the run and water is
-left behind it at the end. Third, persistence pays: a second
-life started in the world the builder left behind, with a plain
-forager that cannot place, eats more than a forager starting in a
-fresh undammed world.
+left behind it at the end. Third, most worlds lose their water
+without a dam, because water that stays anyway proves nothing.
+Fourth, persistence pays: a second life started in the world the
+builder left behind, with a plain forager that cannot place, eats
+more than a forager starting in a fresh undammed world.
 
 Use `--smoke` for a tiny CPU check (2 seeds, 60 steps, small grid).
 Run with `PYTHONPATH=src python experiments/gates/building_gate.py --smoke`.
@@ -109,8 +110,8 @@ def _run_rollout(chem, grid: Config, seeds: int, steps: int, allow_place: bool, 
 
 
 def _food_total(metrics) -> jax.Array:
-    """Return food per world, shape `(worlds,)`: summed over steps, averaged over agents."""
-    return metrics["food_eaten"].sum(axis=0).mean(axis=1)
+    """Sum food over steps and average it over agents: `(worlds, steps, agents)` to `(worlds,)`."""
+    return metrics["food_eaten"].sum(axis=1).mean(axis=1)
 
 
 def _run_carryover(chem, grid: Config, seeds: int, steps: int, worlds) -> dict:
@@ -174,7 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         placed_on["food"] >= 1.5 * placed_off["food"] or placed_on["alive_steps"] >= 1.5 * placed_off["alive_steps"]
     )
     verified_pass = bool(placed_on["building_verified"] >= 0.5)
-    passed = bool(food_pass and verified_pass and carryover["pass"])
+    drain_pass = bool(placed_off["water_retained"] < 0.5)
+    passed = bool(food_pass and verified_pass and drain_pass and carryover["pass"])
     print(f"Slice 9b building gate ({'smoke' if args.smoke else 'full'}), {elapsed:.1f}s")
     food_line = (
         f"Food: place {placed_on['food']:.1f} vs no-place {placed_off['food']:.1f}; "
@@ -186,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         f"retained {placed_on['water_retained']:.1%}, placed {placed_on['placed']:.1%})"
     )
     print(f"{dam_line} {_verdict(verified_pass)}")
+    print(f"Water kept without a dam: {placed_off['water_retained']:.1%} {_verdict(drain_pass)}")
     carry_line = f"Carryover life 2 food: {carryover['life2_food']:.1f} vs fresh {carryover['fresh_reactive_food']:.1f}"
     print(f"{carry_line} {_verdict(carryover['pass'])}")
     print(f"Overall: {_verdict(passed)}")

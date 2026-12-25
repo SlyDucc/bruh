@@ -27,7 +27,7 @@ from evolutionary_neural_networks.scenarios.tasks.grid_ops import (
 
 __all__ = ["build_building_cells", "dam_standing", "make_building_rollout"]
 
-# With both breach cells shut from the start, at least 28 of the 36 water cells stay behind the dam for 500 steps.
+# With both breach cells shut from the start, at least 27 of the 36 water cells stay behind the dam for 500 steps.
 RETAINED_SHARE = 0.25
 
 
