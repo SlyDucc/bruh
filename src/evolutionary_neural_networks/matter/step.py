@@ -22,14 +22,15 @@ from jax.core import Tracer
 from .biology.life import life_pass
 from .cells import Cells, FluidCells
 from .chemistry import Chemistry
-from .chemistry.fire import fire_pass
-from .chemistry.react import react_pass
+from .chemistry.fire import cuda_fire_pass, fire_pass
+from .chemistry.react import cuda_react_pass, react_pass
 from .fluids.flow import flow_pass, refresh_flow
-from .physics.charge import charge_pass
-from .physics.heat import heat_pass
+from .physics.charge import charge_pass, cuda_charge_pass
+from .physics.heat import cuda_heat_pass, heat_pass
 from .physics.moisture import moisture_pass
 from .physics.move import move_pass, sparse_move_batch
-from .physics.support import support_pass
+from .physics.move.cuda import cuda_move_pass
+from .physics.support import cuda_support_pass, support_pass
 from .signals.fields import fields_pass
 
 
@@ -77,14 +78,31 @@ def pass_rates_for_ticks(physics_ticks: int, base_rates: tuple[int, ...] = DEFAU
     return tuple(max(1, (rate * ticks) // _REFERENCE_PHYSICS_TICKS) for rate in base_rates)
 
 
-def movement_passes(capacity: int | None, *, cuda_move: bool = False) -> tuple[Pass, ...]:
-    """Keep full-grid JAX as the default for training and the sandbox."""
-    if cuda_move:
-        if capacity is not None:
-            raise ValueError("CUDA movement and sparse movement are mutually exclusive")
-        from .physics.move.cuda import cuda_move_pass
+_CUDA_IMPLEMENTATIONS: dict[str, tuple[Pass, Pass]] = {
+    "move": (move_pass, cuda_move_pass),
+    "support": (support_pass, cuda_support_pass),
+    "react": (react_pass, cuda_react_pass),
+    "heat": (heat_pass, cuda_heat_pass),
+    "fire": (fire_pass, cuda_fire_pass),
+    "charge": (charge_pass, cuda_charge_pass),
+}
+CUDA_PASSES = tuple(_CUDA_IMPLEMENTATIONS)
 
-        return (cuda_move_pass, *DEFAULT_PASSES[1:])
+
+def configured_passes(capacity: int | None, cuda_passes: tuple[str, ...] = ()) -> tuple[Pass, ...]:
+    """Substitute selected implementations without changing pass indices, random keys, or rates."""
+    if not cuda_passes:
+        return movement_passes(capacity)
+    if unknown := set(cuda_passes).difference(CUDA_PASSES):
+        raise ValueError(f"Unknown CUDA passes: {sorted(unknown)}")
+    if capacity is not None and "move" in cuda_passes:
+        raise ValueError("CUDA movement and sparse movement are mutually exclusive")
+    replacements = dict(_CUDA_IMPLEMENTATIONS[name] for name in cuda_passes)
+    return tuple(replacements.get(fn, fn) for fn in movement_passes(capacity))
+
+
+def movement_passes(capacity: int | None) -> tuple[Pass, ...]:
+    """Keep full-grid JAX as the default for training and the sandbox."""
     if capacity is None:
         return DEFAULT_PASSES
     if capacity < 1:

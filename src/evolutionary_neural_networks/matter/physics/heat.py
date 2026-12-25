@@ -45,6 +45,23 @@ def _store_temp(temp: jax.Array, key: jax.Array) -> jax.Array:
     return jax.lax.bitcast_convert_type((bits >> 16).astype(jnp.uint16), jnp.bfloat16)
 
 
+def _heat_properties(chem: Chemistry, material):
+    cap = chem.density[material].astype(jnp.float32) * chem.heat_capacity[material].astype(jnp.float32)
+    conductivity = chem.diffusivity[material].astype(jnp.float32) * cap
+    factor = chem.heat_speedup * chem.tick_s / (chem.cell_size_m**2)
+    return cap, conductivity, factor
+
+
+def _pair_share(cap, conductivity, neighbor_cap, neighbor_conductivity, factor):
+    k_sum = conductivity + neighbor_conductivity
+    k_pair = jnp.where(
+        k_sum > 0.0, 2.0 * conductivity * neighbor_conductivity / jnp.where(k_sum > 0.0, k_sum, 1.0), 0.0
+    )
+    g_raw = k_pair * factor
+    g_eff = jnp.minimum(g_raw, _MAX_PAIR_SHARE * jnp.minimum(cap, neighbor_cap))
+    return jnp.where(cap > 0.0, g_eff / jnp.where(cap > 0.0, cap, 1.0), 0.0)
+
+
 def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with heat diffused and phase changes applied.
 
@@ -53,11 +70,7 @@ def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Ar
     """
     del phase
     temp = cells.temp.astype(jnp.float32)
-    cap = chem.density[cells.material].astype(jnp.float32) * chem.heat_capacity[cells.material].astype(jnp.float32)
-    conductivity = chem.diffusivity[cells.material].astype(jnp.float32) * cap
-    # Dimensionless factor from the compile scalars. The scalars stay
-    # as arrays here, so the pass also works under `jax.jit`.
-    factor = chem.heat_speedup * chem.tick_s / (chem.cell_size_m**2)
+    cap, conductivity, factor = _heat_properties(chem, cells.material)
     padded_temp = jnp.pad(temp, 1, mode="edge")
     padded_conductivity = jnp.pad(conductivity, 1, mode="edge")
     padded_cap = jnp.pad(cap, 1, mode="edge")
@@ -66,15 +79,27 @@ def heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Ar
         neighbor_temp = padded_temp[neighbor]
         neighbor_conductivity = padded_conductivity[neighbor]
         neighbor_cap = padded_cap[neighbor]
-        k_sum = conductivity + neighbor_conductivity
-        k_pair = jnp.where(
-            k_sum > 0.0, 2.0 * conductivity * neighbor_conductivity / jnp.where(k_sum > 0.0, k_sum, 1.0), 0.0
-        )
-        g_raw = k_pair * factor
-        g_eff = jnp.minimum(g_raw, _MAX_PAIR_SHARE * jnp.minimum(cap, neighbor_cap))
-        share = jnp.where(cap > 0.0, g_eff / jnp.where(cap > 0.0, cap, 1.0), 0.0)
+        share = _pair_share(cap, conductivity, neighbor_cap, neighbor_conductivity, factor)
         delta = delta + share * (neighbor_temp - temp)
-    new_temp = temp + delta
+    return _finish_heat(cells, chem, key, temp + delta)
+
+
+def cuda_heat_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
+    """Look up per-material heat shares in CUDA and apply the reference phase and rounding rules."""
+    del phase
+    cap, conductivity, factor = _heat_properties(chem, slice(None))
+    # Keep division on the GPU like the grid-dependent reference. Host constant folding changes the
+    # last bit of some shares and can flip stochastic rounding (test_heat_batched_replay).
+    cap, conductivity = jax.lax.optimization_barrier((cap, conductivity))
+    shares = _pair_share(cap[:, None], conductivity[:, None], cap[None, :], conductivity[None, :], factor)
+    diffuse = jax.ffi.ffi_call(
+        "enn_heat", jax.ShapeDtypeStruct(cells.temp.shape, jnp.float32), vmap_method="broadcast_all"
+    )
+    return _finish_heat(cells, chem, key, diffuse(cells.material, cells.temp, shares))
+
+
+def _finish_heat(cells: Cells, chem: Chemistry, key: jax.Array, new_temp: jax.Array) -> Cells:
+    """Compare phase thresholds before stochastic rounding, including at the two fixed boundaries."""
     new_temp = new_temp.at[:, 0, :].set(chem.geo_temp)
     new_temp = new_temp.at[:, -1, :].set(chem.sky_temp)
 

@@ -99,7 +99,7 @@ def test_matter_blocks_list_every_field_default(block: str, cls: type) -> None:
         if field.default is dataclasses.MISSING:
             assert f"| `{field.name}` | " in text, f"{block} has no row for `{field.name}`"
         else:
-            cell = f"`{field.default}`" if isinstance(field.default, bool | None) else repr(field.default)
+            cell = f"`{field.default}`" if isinstance(field.default, bool | tuple | None) else repr(field.default)
             assert f"| `{field.name}` | {cell} |" in text, f"{block} row `{field.name}` differs from {cell}"
 
 

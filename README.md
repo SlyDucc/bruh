@@ -28,36 +28,41 @@ Without `uv`, use plain `pip`: `python3.12 -m venv .venv && .venv/bin/pip instal
 The commands assume Linux or WSL and the `.venv/bin/` folder.
 macOS works for the CPU install. The NVIDIA install has no macOS test yet.
 
-### CUDA movement
+### CUDA physics
 
-JAX is the default physics engine and the reference for the optional CUDA movement kernels.
+JAX is the default physics engine and the reference for the optional CUDA kernels.
+You can choose movement, structural support, contact reactions, heat, fire, and charge separately.
+JAX supplies the random draws and runs the other passes.
+
 CUDA searches for downhill paths and chooses cell swaps. JAX applies the swaps.
 When a horizontal plane has more than 1,024 cells (`X × Z`), JAX searches for paths and CUDA chooses swaps.
+JAX handles support when the grid has more than 32 rows along the Y axis.
 
 Install the NVIDIA GPU Python dependencies first.
 The build needs CMake 3.24 or later, a C++20 compiler, and the CUDA Toolkit with `nvcc`.
 The project tested this build with CUDA Toolkit 12.9.
 
 Build the library from the repository root.
-The tests compare movement and complete ticks with JAX on the same GPU.
+The tests compare individual passes and complete ticks with JAX on the same GPU.
 
 ```bash
-cmake -S src/evolutionary_neural_networks/matter/physics/move -B build/cuda \
+cmake -S src/evolutionary_neural_networks/matter -B build/physics \
   -DPython_EXECUTABLE="$PWD/.venv/bin/python" -DCMAKE_CUDA_ARCHITECTURES=native -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cuda
-ENN_CUDA_LIBRARY="$PWD/build/cuda/libenn_move.so" JAX_PLATFORMS=cuda \
-  .venv/bin/python -m pytest tests/python/matter/test_cuda_move.py
+cmake --build build/physics
+ENN_CUDA_LIBRARY="$PWD/build/physics/libenn_physics.so" JAX_PLATFORMS=cuda \
+  .venv/bin/python -m pytest tests/python/matter/test_cuda_*.py
 ```
 
-Run each benchmark first with JAX and then with `--cuda-move`.
+Use `--cuda` to run all available kernels. Add `--cuda-passes react` to choose only contact reactions.
+With `--compare`, the profiler checks the output against JAX and alternates the timing order.
 The profiler times each pass separately and measures complete scheduled ticks without agents.
-Gate 5 measures full generations with agents.
+Gate 5 measures full generations with agents. With `--compare`, it checks fitness before each population update.
 
 ```bash
 JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py
-JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py --cuda-move build/cuda/libenn_move.so
+JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/profile_physics.py --compare --cuda build/physics/libenn_physics.so
 JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py
-JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py --cuda-move build/cuda/libenn_move.so
+JAX_PLATFORMS=cuda .venv/bin/python experiments/gates/gate5_speed.py --compare --cuda build/physics/libenn_physics.so
 ```
 
 ## Run the 3D physics sandbox

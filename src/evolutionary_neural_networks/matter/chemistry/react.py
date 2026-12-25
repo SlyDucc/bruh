@@ -148,8 +148,7 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
     tables_a = _tables(chem, mat_1, mat_2)
     pair_shape = mat_1.shape
     slot_count = int(chem.chance.shape[2])
-    key_a = jax.random.split(key, 2)[0]
-    draws_a = jax.random.uniform(key_a, pair_shape + (slot_count,))
+    draws_a = _reaction_draws(key, pair_shape, slot_count)
     limits = (temp_1, temp_2, charge_1, charge_2, burn_1, burn_2)
     ok_x, ok_y, ok_z = block_valid_axes(cells.material.shape, offset)
     pair_valid = jnp.where(axis == 0, ok_x, jnp.where(axis == 1, ok_y, ok_z))[..., None, None]
@@ -157,6 +156,11 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
     fired = jnp.zeros(pair_shape, dtype=bool)
     new_1, new_2, fired = _fire_first(tables_a[0], tables_a[1], tables_a[2], eligible_a, draws_a, fired, mat_1, mat_2)
     material = from_corners(_merge_pairs(new_1, new_2, axis), offset).astype(cells.material.dtype)
+    return _apply_products(cells, material)
+
+
+def _apply_products(cells: Cells, material: jax.Array) -> Cells:
+    """Reset counters and moisture only for sites whose material changed."""
     changed = material != cells.material
     return cells.replace(
         material=material,
@@ -164,3 +168,31 @@ def react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.A
         burn=jnp.where(changed, 0, cells.burn),
         moisture=None if cells.moisture is None else jnp.where(changed, jnp.uint8(0), cells.moisture),
     )
+
+
+def _reaction_draws(key, pair_shape, slot_count):
+    """Preserve the original draw for each pair and slot in both implementations."""
+    return jax.random.uniform(jax.random.split(key, 2)[0], pair_shape + (slot_count,))
+
+
+def cuda_react_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
+    """Choose the first eligible reaction on each shifted pair using CUDA."""
+    pair_shape = (*(size // 2 for size in cells.material.shape), 4)
+    draws = _reaction_draws(key, pair_shape, chem.chance.shape[-1])
+    call = jax.ffi.ffi_call("enn_react", jax.ShapeDtypeStruct.like(cells.material), vmap_method="broadcast_all")
+    material = call(
+        cells.material,
+        cells.temp,
+        cells.charge,
+        cells.burn,
+        jnp.asarray(phase, jnp.int32),
+        draws,
+        chem.prod_a,
+        chem.prod_b,
+        chem.chance,
+        chem.temp_lo,
+        chem.temp_hi,
+        chem.charged_req,
+        chem.burning_req,
+    )
+    return _apply_products(cells, material)

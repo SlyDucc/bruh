@@ -70,8 +70,8 @@ def _fall_solids(cells: Cells, chem: Chemistry, falls: jax.Array) -> Cells:
     Distinct runs shift inside disjoint row intervals, so the
     source map is a bijection of each column: every material and
     payload multiset is conserved bit for bit
-    (proof: tests/python/proofs/test_support_proofs.py). Only `material`,
-    `temp`, `charge`, `burn`, and `age` permute; `light`, `odor`,
+    (proof: tests/python/proofs/test_support_proofs.py). The material,
+    temperature, charge, burn, age and moisture permute; `light`, `odor`,
     and `sound` stay at their grid positions.
     """
     material = cells.material
@@ -230,8 +230,8 @@ def _fall_solids_bitpacked(cells: Cells, chem: Chemistry, falls: jax.Array) -> C
     upward flood marks every cell of a dropping run, and the
     displaced source row (run bottom minus one) comes from the
     highest zero bit of `drops_w` below each cell, which exists
-    because a dropping bottom is at `y >= 2`. Only `material`,
-    `temp`, `charge`, `burn`, and `age` permute.
+    because a dropping bottom is at `y >= 2`. The material,
+    temperature, charge, burn, age and moisture permute.
     """
     material = cells.material
     state = chem.state[material]
@@ -247,6 +247,13 @@ def _fall_solids_bitpacked(cells: Cells, chem: Chemistry, falls: jax.Array) -> C
     can_drop_w = _pack_columns(can_drop)
     f1, f2, f4, f8 = _run_masks(falls_w, size_y)
     drops_w = _upward_flood_u32(can_drop_w, f1, f2, f4, f8, falls_w)
+    return _apply_drops(cells, drops_w)
+
+
+def _apply_drops(cells: Cells, drops_w: jax.Array) -> Cells:
+    """Permute the payload of each dropping run and its displaced fluid cell."""
+    size_y = int(cells.material.shape[1])
+    index_y = jnp.arange(size_y, dtype=jnp.int32)[None, :, None]
     drops = _unpack_columns(drops_w, size_y)
     drops_above = _unpack_columns(drops_w >> jnp.uint32(1), size_y)
     below_mask = ((jnp.uint32(1) << jnp.arange(size_y, dtype=jnp.uint32)) - jnp.uint32(1))[None, :, None]
@@ -311,15 +318,18 @@ def _support_pass_bitpacked(cells: Cells, chem: Chemistry) -> Cells:
     unsupported_solid = interior & is_solid & ~supported
     breaks = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_BREAK) & (chem.break_into[material] >= 0)
     falls = unsupported_solid & (chem.unsupported[material] == UNSUPPORTED_FALL)
-    break_target = chem.break_into[material].astype(jnp.uint8)
-    new_mat = jnp.where(breaks, break_target, material)
-    broken_cells = cells.replace(
-        material=new_mat,
+    return _fall_solids_bitpacked(_apply_breaks(cells, chem, breaks), chem, falls)
+
+
+def _apply_breaks(cells: Cells, chem: Chemistry, breaks: jax.Array) -> Cells:
+    """Reset the payload of cells that break before any falls."""
+    target = chem.break_into[cells.material].astype(jnp.uint8)
+    return cells.replace(
+        material=jnp.where(breaks, target, cells.material),
         age=jnp.where(breaks, jnp.uint8(0), cells.age),
         burn=jnp.where(breaks, jnp.uint8(0), cells.burn),
         moisture=None if cells.moisture is None else jnp.where(breaks, jnp.uint8(0), cells.moisture),
     )
-    return _fall_solids_bitpacked(broken_cells, chem, falls)
 
 
 def support_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
@@ -331,3 +341,39 @@ def support_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax
     if int(cells.material.shape[1]) > 32:
         return _support_pass_reference(cells, chem, key, phase)
     return _support_pass_bitpacked(cells, chem)
+
+
+def _support_flags(cells: Cells, chem: Chemistry) -> jax.Array:
+    """Encode the material properties and drop test as one byte per cell for support.cu."""
+    solid = chem.state == SOLID
+    can_break = solid & (chem.unsupported == UNSUPPORTED_BREAK) & (chem.break_into >= 0) & (chem.span < _INF)
+    can_fall = solid & (chem.unsupported == UNSUPPORTED_FALL) & (chem.span < _INF)
+    flags = (
+        solid.astype(jnp.uint8)
+        | ((chem.state == POWDER).astype(jnp.uint8) << 1)
+        | (can_break.astype(jnp.uint8) << 2)
+        | (can_fall.astype(jnp.uint8) << 3)
+        | ((chem.span == 0).astype(jnp.uint8) << 4)
+        | ((chem.span == 1).astype(jnp.uint8) << 5)
+        | ((chem.span == 2).astype(jnp.uint8) << 6)
+    )
+    # Keep density comparisons in JAX. The kernel excludes intact solids after it knows which cells broke.
+    material = cells.material
+    product = jnp.where(can_break[material], chem.break_into[material].astype(jnp.uint8), material)
+    fluid = (chem.state[product] == GAS) | (chem.state[product] == LIQUID)
+    density = effective_density(chem, product, cells.temp)
+    lighter = fluid[:, :-1, :] & (density[:, :-1, :] < density[:, 1:, :])
+    below = jnp.pad(lighter, ((0, 0), (1, 0), (0, 0)))
+    return flags[material] | (below.astype(jnp.uint8) << 7)
+
+
+def cuda_support_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
+    """Compute support and fall masks on CUDA and use the reference permutation for their payloads."""
+    nx, ny, nz = cells.material.shape
+    if ny > 32:
+        return support_pass(cells, chem, key, phase)
+    columns = jax.ShapeDtypeStruct((nx, nz), jnp.uint32)
+    call = jax.ffi.ffi_call("enn_support", (columns, columns), vmap_method="broadcast_all")
+    breaks, drops = call(_support_flags(cells, chem))
+    broken = _apply_breaks(cells, chem, _unpack_columns(breaks, ny))
+    return _apply_drops(broken, drops)

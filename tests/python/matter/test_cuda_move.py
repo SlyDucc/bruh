@@ -1,8 +1,5 @@
 """Replay CUDA movement and whole ticks against the JAX reference on the same GPU (ADR 0019)."""
 
-import os
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -13,7 +10,7 @@ from _reference_scenes_helpers import SCENES, build_dense
 
 from evolutionary_neural_networks.matter.cells import Config, block_offset, initial_cells
 from evolutionary_neural_networks.matter.physics.move import DROP_REACH, _downhill, move_pass
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, movement_passes
+from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, configured_passes
 
 pytestmark = pytest.mark.xdist_group("passes")
 
@@ -21,20 +18,16 @@ pytestmark = pytest.mark.xdist_group("passes")
 def test_cuda_is_explicit_and_excludes_sparse_movement():
     from evolutionary_neural_networks.matter.physics.move.cuda import cuda_move_pass
 
-    assert movement_passes(None) is DEFAULT_PASSES
-    assert movement_passes(None, cuda_move=True) == (cuda_move_pass, *DEFAULT_PASSES[1:])
+    assert configured_passes(None) is DEFAULT_PASSES
+    assert configured_passes(None, ("move",)) == (cuda_move_pass, *DEFAULT_PASSES[1:])
     with pytest.raises(ValueError, match="sparse"):
-        movement_passes(16, cuda_move=True)
+        configured_passes(16, ("move",))
 
 
 @pytest.fixture(scope="module")
-def cuda():
-    library = os.environ.get("ENN_CUDA_LIBRARY")
-    if not library or jax.default_backend() != "gpu":
-        pytest.skip("set ENN_CUDA_LIBRARY and JAX_PLATFORMS=cuda to replay CUDA movement")
+def cuda(cuda_library):
     from evolutionary_neural_networks.matter.physics.move import cuda
 
-    cuda.register_cuda(Path(library))
     return cuda
 
 
@@ -112,5 +105,5 @@ def test_mixed_batch_replay(cuda, chem):
     cells = jax.tree.map(lambda *arrays: jnp.stack(arrays), *scenes)
     key = jax.random.PRNGKey(18)
     assert_pass_matches_reference(cuda.cuda_move_pass, move_pass, cells, chem, key, batched=True, scene="mixed")
-    passes = movement_passes(None, cuda_move=True)
+    passes = configured_passes(None, ("move",))
     assert_ticks_match_reference(passes, cells, chem, key, batched=True, scene="mixed")

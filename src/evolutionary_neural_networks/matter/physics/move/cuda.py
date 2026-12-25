@@ -1,8 +1,5 @@
 """Run the opt-in CUDA movement kernels with the reference catalog, random draws and payload exchange."""
 
-import ctypes
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -10,23 +7,6 @@ import numpy as np
 from ...cells import Cells, block_offset, effective_density
 from ...chemistry import Chemistry
 from . import DROP_REACH, _downhill, downhill_weights, exchange_payload, movement_draws
-
-_library: ctypes.CDLL | None = None
-
-
-def register_cuda(path: Path) -> None:
-    """Register one library before tracing and keep its handler pointers alive."""
-    global _library
-    path = Path(path).resolve(strict=True)
-    if _library is not None:
-        if _library._name != str(path):
-            raise ValueError("A different CUDA movement library is already registered")
-        return
-    library = ctypes.CDLL(str(path))
-    targets = {"enn_downhill": library.enn_downhill, "enn_move": library.enn_move}
-    for name, symbol in targets.items():
-        jax.ffi.register_ffi_target(name, jax.ffi.pycapsule(symbol), platform="CUDA")
-    _library = library
 
 
 def cuda_downhill(weights, phase, reach):
@@ -37,8 +17,6 @@ def cuda_downhill(weights, phase, reach):
 
 def cuda_move_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Use CUDA for the block permutation and for the downhill search on planes that fit one block."""
-    if _library is None:
-        raise RuntimeError("Call register_cuda(path) before selecting CUDA movement")
     shape = cells.material.shape
     phase = jnp.asarray(phase, jnp.int32)
     if shape[0] * shape[2] <= 1024:

@@ -34,6 +34,10 @@ def _conducting_delta(charge_f: jax.Array, conducts: jax.Array) -> jax.Array:
     return delta
 
 
+def _coefficient(chem: Chemistry) -> jax.Array:
+    return jnp.minimum(jnp.float32(CHARGE_RATE_PER_S) * chem.tick_s, jnp.float32(MAX_CHARGE_COEFF))
+
+
 def charge_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
     """Return new cells with diffused charge and charged transforms applied.
 
@@ -42,7 +46,7 @@ def charge_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.
     """
     charge_f = cells.charge.astype(jnp.float32)
     conducts = chem.conducts[cells.material]
-    coeff = jnp.minimum(jnp.float32(CHARGE_RATE_PER_S) * chem.tick_s, jnp.float32(MAX_CHARGE_COEFF))
+    coeff = _coefficient(chem)
     diffused = jnp.where(conducts, charge_f + coeff * _conducting_delta(charge_f, conducts), charge_f)
     charge_new = jnp.clip(jnp.rint(diffused), _CHARGE_MIN, _CHARGE_MAX).astype(jnp.int8)
     charged_into = chem.charged_into[cells.material]
@@ -50,3 +54,11 @@ def charge_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.
     new_material = jnp.where(transform, charged_into, cells.material.astype(jnp.int32)).astype(jnp.uint8)
     new_charge = jnp.where(transform, jnp.int8(0), charge_new).astype(jnp.int8)
     return cells.replace(material=new_material, charge=new_charge)
+
+
+def cuda_charge_pass(cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array) -> Cells:
+    """Diffuse charge and apply catalog transformations on the same CUDA stream as the surrounding JAX passes."""
+    outputs = (jax.ShapeDtypeStruct.like(cells.material), jax.ShapeDtypeStruct.like(cells.charge))
+    call = jax.ffi.ffi_call("enn_charge", outputs, vmap_method="broadcast_all")
+    material, charge = call(cells.material, cells.charge, chem.conducts, chem.charged_into, _coefficient(chem))
+    return cells.replace(material=material, charge=charge)

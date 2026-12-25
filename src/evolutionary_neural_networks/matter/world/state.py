@@ -26,7 +26,7 @@ class WorldConfig:
     persist_world: bool = False
     move_capacity: int | None = None
     fluid_flow: bool = False
-    cuda_move: bool = False
+    cuda_passes: tuple[str, ...] = ()
 
 
 class WorldState(flax.struct.PyTreeNode):

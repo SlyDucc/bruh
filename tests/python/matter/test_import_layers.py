@@ -27,6 +27,7 @@ LAYER_BY_STEM = {
     "schema": 1,
     "chemistry": 1,
     "cells": 2,
+    "cuda": 2,
     "physics": 3,
     "chemistry.react": 3,
     "chemistry.fire": 3,

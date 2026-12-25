@@ -59,7 +59,7 @@ The test `tests/python/matter/test_import_layers.py` checks this order. When thi
 | Layer | Modules | Role |
 | :--- | :--- | :--- |
 | 1 | `catalog/*.toml`, `schema/` (`base`, `reactions`, `records`, `materials`, `checks`), `chemistry/` (`tables`, `compile`) | Material definitions and compiled JAX tables |
-| 2 | `cells.py` | `Cells`, `FluidCells`, and `Config` state |
+| 2 | `cells.py`, `cuda.py` | `Cells`, `FluidCells`, and `Config` state and optional CUDA registration |
 | 3 | `physics/` (`charge`, `heat`, `moisture`, `move/`, `support`) | Passes for gravity, structure, heat, charge, and moisture |
 | 3 | `chemistry/` (`react`, `fire`) | Passes for contact reactions and burning |
 | 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |
@@ -140,10 +140,10 @@ Each language keeps its tooling in its own section. Delete a section when you de
 - Test: `JAX_PLATFORMS=cpu .venv/bin/python -m pytest -n 3 --dist loadgroup` (warm target under 60 s, cold target about 4 min or less, peak about 6 GB or less; reasons in ADR 0021).
   A plain `.venv/bin/python -m pytest` with no `-n` flag works exactly as before.
 
-### CUDA movement
+### CUDA physics
 
-- The optional C++20 and CUDA code lives in `src/evolutionary_neural_networks/matter/physics/move/` (ADR 0002).
-- See [CUDA movement](README.md#cuda-movement) for the CMake build, GPU tests against JAX, and benchmarks (ADR 0019).
+- The optional C++20 and CUDA code lives next to each pass in `matter/chemistry/` and `matter/physics/` (ADR 0002).
+- See [CUDA physics](README.md#cuda-physics) for the CMake build, GPU tests against JAX, and benchmarks (ADR 0019).
 
 ### JavaScript
 
