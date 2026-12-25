@@ -362,9 +362,9 @@ def test_careful_forager_turns_at_a_gap_and_walks_on_solid_floor() -> None:
         assert float(beside.logits[2]) == 0.0
 
 
-@pytest.mark.parametrize("level", [False, True])
-def test_blind_forager_ignores_every_sense(level) -> None:
-    agent = BlindForager(level=level)
+@pytest.mark.parametrize("patrol", [False, True])
+def test_blind_forager_ignores_every_sense(patrol) -> None:
+    agent = BlindForager(patrol=patrol)
     carry = agent.initialize_carry(jax.random.PRNGKey(7), None)
     for _step in range(3):
         dark, next_carry = agent.apply({}, carry, _obs())

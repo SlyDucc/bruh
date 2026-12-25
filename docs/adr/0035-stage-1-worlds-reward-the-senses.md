@@ -36,10 +36,10 @@ The number after ± is the standard error over the worlds.
 
 | Scripted agent | `ecosystem` | `sinkholes` |
 | :--- | ---: | ---: |
-| `RandomAgent` | 13.1 ± 3.6 | 10.2 ± 3.1 |
-| `BlindForager`, jumps and bites at the floor | 50.5 ± 9.4 | 15.6 ± 3.6 |
-| `BlindForager(level=True)`, long straight walks | 28.1 ± 7.1 | 65.8 ± 12.4 |
-| `CarefulForager`, sees food and gaps | 48.2 ± 9.3 | 206.1 ± 17.6 |
+| `RandomAgent` | 13.1 ± 3.6 | 16.4 ± 3.9 |
+| `BlindForager`, jumps and bites at the floor | 50.5 ± 9.4 | 28.2 ± 5.7 |
+| `BlindForager(patrol=True)`, long lines with timed turns | 40.8 ± 10.0 | 66.2 ± 10.5 |
+| `CarefulForager`, sees food and gaps | 48.2 ± 9.3 | 231.8 ± 9.9 |
 
 In `ecosystem`, the senses bring no more food.
 Four agents share 900 columns of ground, and each agent can walk about 150 steps on its first energy.
@@ -51,6 +51,7 @@ Add the environment type `sinkholes` and make it the Stage 1 default.
 
 - The ground is level soil, and food stands on 3% of the columns.
 - Rock holes cover about 6% of the ground. Each hole is 2 by 2 cells wide and 3 cells deep.
+- Some holes touch the outer walls. Without them, an agent that circles the outer columns on a timer eats without looking.
 - A body climbs one cell and cannot dig rock. An agent that walks into a hole starves there.
 - The survival costs of [ADR 0022](0022-survival-costs.md) and [ADR 0028](0028-turn-and-eat-costs.md) do not change.
 
@@ -63,7 +64,7 @@ Other stages keep their worlds. Saved Stage 1 runs that did not record a world t
 
 ## Alternatives considered
 
-- **Sparse food without holes:** The better blind walk still found most of the food on level ground.
+- **Sparse food without holes:** A blind walk still found most of the food on level ground.
 - **Rocks and wood between the food:** They block the agents with senses as much as the blind agents.
 - **A higher cost for `eat`:** It changes the body in each stage, not only the Stage 1 world.
 - **A larger grid:** It gives each agent more ground to search, but each step costs more time.
@@ -72,7 +73,7 @@ Other stages keep their worlds. Saved Stage 1 runs that did not record a world t
 
 ### Positive
 
-- An agent that looks at the floor and at food eats about 3 times as much as the best blind agent.
+- An agent that looks at the floor and at food eats about 3.5 times as much as the best blind agent that the gate runs.
 - The skill grows in steps. Turning away from a gap pays before the agent can steer to food.
 
 ### Negative and risks

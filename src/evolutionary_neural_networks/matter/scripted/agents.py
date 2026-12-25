@@ -67,26 +67,39 @@ class RandomAgent:
 
 
 class BlindForager:
-    """Walk, turn at random and bite at every step without any sense, to show how much food needs no skill.
+    """Walk and bite at every step without any sense, to show how much food needs no skill.
 
-    `level=True` never jumps and seldom turns. It eats more on level ground, and the default eats more on hills.
+    The default turns at random and jumps, which suits hills. `patrol=True` walks long lines on a timer and also bites
+    to the right, which suits level ground.
     """
 
-    def __init__(self, *, level: bool = False):
-        self._level = bool(level)
+    def __init__(self, *, patrol: bool = False):
+        self._patrol = bool(patrol)
 
     def initialize_carry(self, key, obs=None):
         return {"key": key, "step": jnp.zeros((), jnp.int32)}
 
     def apply(self, params, carry, obs):
-        """Bite ahead on level ground, or ahead, below and from a jump in turn."""
+        """Return the action of this step, which depends only on the key and the step count."""
         next_key, key = jax.random.split(carry["key"])
-        u, phase = jax.random.uniform(key), 0 if self._level else carry["step"] % 3
-        rate = 0.02 if self._level else 0.05
-        turn = jnp.where(u < rate, _MOVE, jnp.where(u < 2 * rate, -_MOVE, 0.0))
-        pitch, jump = jnp.where(phase == 1, -_MOVE, 0.0), jnp.where(phase == 2, _MOVE, 0.0)
-        logits = _make_logits(turn, _MOVE, 0.0, jump, pitch, 0.0, 0.0, _EAT)
+        logits = self._patrol_logits(carry["step"]) if self._patrol else self._roam_logits(key, carry["step"])
         return BrainAction(logits=logits), {"key": next_key, "step": carry["step"] + 1}
+
+    @staticmethod
+    def _roam_logits(key, step):
+        """Bite ahead, below and from a jump in turn."""
+        u, phase = jax.random.uniform(key), step % 3
+        turn = jnp.where(u < 0.05, _MOVE, jnp.where(u < 0.1, -_MOVE, 0.0))
+        pitch, jump = jnp.where(phase == 1, -_MOVE, 0.0), jnp.where(phase == 2, _MOVE, 0.0)
+        return _make_logits(turn, _MOVE, 0.0, jump, pitch, 0.0, 0.0, _EAT)
+
+    @staticmethod
+    def _patrol_logits(step):
+        """Walk and bite ahead, then stand and bite to the right. Turn right every 90 steps."""
+        stands = step % 2 == 1
+        turn = jnp.where(step % 90 == 89, _MOVE, 0.0)
+        fwd, yaw = jnp.where(stands, 0.0, _MOVE), jnp.where(stands, _MOVE, 0.0)
+        return _make_logits(turn, fwd, 0.0, 0.0, 0.0, yaw, 0.0, _EAT)
 
     def default_params(self) -> dict:
         return {}

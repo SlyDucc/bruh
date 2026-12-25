@@ -28,7 +28,7 @@ BLIND_FACTOR, RANDOM_FACTOR = 1.5, 3.0
 AGENTS = {
     "random": RandomAgent(),
     "blind": BlindForager(),
-    "level": BlindForager(level=True),
+    "patrol": BlindForager(patrol=True),
     "careful": CarefulForager(),
 }
 
@@ -73,8 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     for name, worlds in food.items():
         error = worlds.std(ddof=1) / len(worlds) ** 0.5 if len(worlds) > 1 else float("nan")
         print(f"{name:8s} food {worlds.mean():6.1f} (standard error {error:.1f})")
-    random, blind, level, careful = (float(food[name].mean()) for name in AGENTS)
-    blind = max(blind, level)
+    random, blind, patrol, careful = (float(food[name].mean()) for name in AGENTS)
+    blind = max(blind, patrol)
     passed = careful > 0.0 and careful >= BLIND_FACTOR * blind and careful >= RANDOM_FACTOR * random
     print(f"{args.environment}: senses pay = {passed}")
     return 0 if passed else 1

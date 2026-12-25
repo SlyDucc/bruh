@@ -160,12 +160,15 @@ def build_flat_distractors_cells(grid: Config, chem: Chemistry, seed: int) -> Ce
 
 
 def _sinkholes(canvas: Canvas, rng: np.random.Generator, share: float) -> np.ndarray:
-    """Return an `(X, Z)` mask of 2 by 2 holes on about `share` of the area, two or more cells apart past their rims."""
+    """Return an `(X, Z)` mask of 2 by 2 holes on about `share` of the area, three or more cells apart.
+
+    Holes also touch the outer walls. Otherwise the outer columns are a safe lane that an agent can circle blindly.
+    """
     size, gap = 2, 3
     holes = np.zeros_like(canvas.wet)
-    corners = [(x, z) for x, z in canvas.columns() if x > 1 and z > 1]
-    corners = [(x, z) for x, z in corners if x + size < canvas.grid.size_x - 1 and z + size < canvas.grid.size_z - 1]
-    left = _count(canvas, share / size**2, 1, 64)
+    end_x, end_z = canvas.grid.size_x - 1, canvas.grid.size_z - 1
+    corners = [(x, z) for x, z in canvas.columns() if x + size <= end_x and z + size <= end_z]
+    left = _count(canvas, share / size**2, 1, canvas.area())
     for index in rng.permutation(len(corners)):
         x, z = corners[int(index)]
         if left == 0:
@@ -194,7 +197,7 @@ def build_sinkhole_cells(grid: Config, chem: Chemistry, seed: int) -> Cells:
         canvas.material[:, top - depth + 1 : top + 1][holes[:, None].repeat(depth, axis=1)] = canvas.id("air")
         canvas.material[:, top - depth + 1][holes] = canvas.id("water")
         canvas.wet |= holes
-    _scatter_equal(canvas, rng, ("plant", "fruit", "seed"), _count(canvas, 0.03, 3, 48))
+    _scatter_equal(canvas, rng, ("plant", "fruit", "seed"), _count(canvas, 0.03, 3, canvas.area()))
     return _finish(canvas, chem, seed, steps=0, saturation=0.45)
 
 

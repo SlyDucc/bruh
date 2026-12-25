@@ -274,7 +274,7 @@ def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, groups: int,
     random_food = _eval_mean_food(evaluator, RandomAgent(), random_grouped, eval_pairs)
     blind_grouped = jnp.zeros((groups, agents_per_world), jnp.float32)
     blind_food = max(
-        _eval_mean_food(evaluator, BlindForager(level=level), blind_grouped, eval_pairs) for level in (False, True)
+        _eval_mean_food(evaluator, BlindForager(patrol=patrol), blind_grouped, eval_pairs) for patrol in (False, True)
     )
     cfg = getattr(evaluator, "_cfg", None)
     reactive = ReactiveForager(vision_rays=bool(getattr(getattr(cfg, "body", None), "vision_rays", False)))

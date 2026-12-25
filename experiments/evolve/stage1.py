@@ -1,6 +1,6 @@
 """Stage 1 foraging evolution in the material world (ADR 0013).
 
-Evolves plastic `GrowingBrain` genomes on seeded ecosystem worlds.
+Evolves plastic `GrowingBrain` genomes on seeded worlds, `sinkholes` by default (ADR 0035).
 Fitness per genome is mean episode food energy gain plus a survival term, reduced
 over the train seeds. The population splits into consecutive groups
 of `--agents-per-world` genomes sharing one world per train seed, so
