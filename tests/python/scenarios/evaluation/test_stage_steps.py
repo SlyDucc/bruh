@@ -26,15 +26,15 @@ class _Evaluator:
             return FOOD, 10 * FOOD, 100 + FOOD
         return SOLO_FOOD, 100 + SOLO_FOOD, np.ones((4, 4, 6))
 
-    def _result(self, genomes, place=True):
-        self.calls.append((float(genomes["tag"].max()), place))
-        food = float(genomes["tag"].max()) + 10 * place
+    def _result(self, genomes, allowed=True):
+        self.calls.append((float(genomes["tag"].max()), allowed))
+        food = float(genomes["tag"].max()) + 10 * allowed
         if isinstance(self.task, str):
             return food, food + 0.5, 1.0
         return {name: food for name in (*stage3.FLAG_NAMES, *_BUILDING_FIELDS)}
 
-    def episode_worlds(self, brain, genomes, schedules, allow_place=True):
-        return self._result(genomes, allow_place)
+    def episode_worlds(self, brain, genomes, schedules, allow_place=True, allow_dig=True):
+        return self._result(genomes, allow_place and allow_dig)
 
     def episode_worlds_pair(self, brain, genomes, knockout, schedules):
         return self._result(genomes), self._result(knockout)
@@ -86,9 +86,16 @@ def test_stage2_evaluation_keeps_both_phases_of_both_arms(monkeypatch):
     assert tuple(outcome.row_updates[name] for name in names) == outcome.payload
 
 
-def test_stage3_evaluation_scores_the_genome_and_its_knockout(monkeypatch):
-    outcome = _evaluate(monkeypatch, stage3, _ctx())
-    assert [arm["food"] for arm in outcome.payload] == [17.0, 10.0]
+@pytest.mark.parametrize(("reactive_food", "no_dig_food"), [(1.0, 7.0), (17.0, None)])
+def test_stage3_runs_the_no_dig_control_only_when_it_decides(monkeypatch, reactive_food, no_dig_food):
+    ctx = _ctx()
+    ctx.baselines["reactive_food"] = reactive_food
+    outcome = _evaluate(monkeypatch, stage3, ctx)
+    ev, ko, measured = outcome.payload
+    assert (ev["food"], ko["food"], measured) == (17.0, 10.0, no_dig_food)
+    assert outcome.row_updates["eval_food_no_dig"] == no_dig_food
+    assert outcome.key == (no_dig_food is not None, 17.0)
+    assert len(ctx.evaluator.calls) == (2 if no_dig_food is None else 3)
 
 
 def test_building_evaluation_scores_three_arms(monkeypatch):

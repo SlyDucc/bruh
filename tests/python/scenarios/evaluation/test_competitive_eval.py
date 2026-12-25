@@ -166,6 +166,7 @@ def test_shared_mode_evaluate_best_and_end_holdout_retain_winning_population(mon
         holdout_pairs=foraging.holdout_pairs(2),
         random_food=1.0,
         random_name="random",
+        blind_food=1.0,
         reactive_food=2.0,
         baseline_timings={},
     )

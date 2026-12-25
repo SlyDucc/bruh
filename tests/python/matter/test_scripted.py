@@ -16,6 +16,7 @@ from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
+    BlindForager,
     ChainAgent,
     FixedForager,
     RandomAgent,
@@ -344,6 +345,17 @@ def test_adaptive_flips_after_negative_reward_fixed_does_not() -> None:
     logits = np.asarray(second.logits)
     assert _eat_wins(logits)
     assert float(logits[5]) == pytest.approx(0.0, abs=0.01)
+
+
+def test_blind_forager_ignores_every_sense() -> None:
+    agent = BlindForager()
+    carry = agent.initialize_carry(jax.random.PRNGKey(7), None)
+    for _step in range(3):
+        dark, next_carry = agent.apply({}, carry, _obs())
+        lit, _ = agent.apply({}, carry, _obs({22: (RED, 0.0)}, reward=-20.0))
+        np.testing.assert_array_equal(np.asarray(dark.logits), np.asarray(lit.logits))
+        assert _eat_wins(np.asarray(dark.logits))
+        carry = next_carry
 
 
 def test_random_agent_deterministic_for_fixed_seed() -> None:

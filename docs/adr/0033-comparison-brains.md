@@ -2,7 +2,7 @@
 type: ADR
 title: "0033: other brains as comparisons"
 description: "Lets a stage evolve a GRU, LSTM, transformer, or GRU with a reward memory beside the default growing brain, under equal conditions."
-status: proposed
+status: accepted
 tags:
   - architecture
   - evolution
@@ -18,7 +18,8 @@ sources:
 
 # ADR 0033: Other brains as comparisons
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Implementation:** Complete. See `brains/registry.py` and `brains/sequence/`.
 - **Date:** 2026-12-23
 - **Changes:** Amends rules 1 and 3 of [ADR 0013](0013-matter-evolution-curriculum.md) for runs that ask for another brain. The rules stay the same for `GrowingBrain`.
 

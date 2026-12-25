@@ -118,11 +118,11 @@ def test_reactive_baseline_receives_one_group_of_agent_parameters():
                 return np.full((len(pairs), 1, 2), 3.0), None
             return np.ones((len(pairs), 1, 2)), None
 
-    random, _, reactive = foraging._baselines(Recorder(), 2, SEED_PAIRS)
-    assert (random, reactive) == (1.0, 3.0)
+    random, _, blind, reactive = foraging._baselines(Recorder(), 2, 3, SEED_PAIRS)
+    assert (random, blind, reactive) == (1.0, 1.0, 3.0)
 
 
-@pytest.mark.parametrize("failed_control", ["RandomAgent", "ReactiveForager"])
+@pytest.mark.parametrize("failed_control", ["RandomAgent", "BlindForager", "ReactiveForager"])
 def test_required_control_failure_stops_setup(failed_control):
     class BrokenControl:
         def episode(self, brain, grouped_genomes, seed_keys):
@@ -131,7 +131,7 @@ def test_required_control_failure_stops_setup(failed_control):
             return np.ones((len(seed_keys), 1, 2)), None
 
     with pytest.raises(RuntimeError, match=f"{failed_control} failed"):
-        foraging._baselines(BrokenControl(), 2, SEED_PAIRS)
+        foraging._baselines(BrokenControl(), 2, 3, SEED_PAIRS)
 
 
 def _summary_options():
@@ -141,7 +141,12 @@ def _summary_options():
 def test_build_summary_handles_zero_random_and_best_checkpoint():
     args = _summary_options()
     ctx = SimpleNamespace(
-        args=args, random_food=0.0, random_name="local-random", reactive_food=1.2, baseline_timings={"baseline_s": 2.0}
+        args=args,
+        random_food=0.0,
+        random_name="local-random",
+        blind_food=3.0,
+        reactive_food=1.2,
+        baseline_timings={"baseline_s": 2.0},
     )
     result = StageResult(best_payload=(4.0, 1.0), last_payload=(2.0, 2.0), best_gen=0, last_best_single=None)
     summary, line = foraging.build_summary(ctx, result, started=0.0)
@@ -151,7 +156,7 @@ def test_build_summary_handles_zero_random_and_best_checkpoint():
     assert (summary["best_eval_food_plastic"], summary["final_eval_food_plastic"]) == (4.0, 2.0)
     assert summary["ratio_vs_random"] == "inf"
     assert summary["knockout_ratio"] == pytest.approx(0.25)
-    assert summary["baseline_s"] == 2.0
+    assert summary["baseline_s"] == 2.0 and summary["blind_food"] == 3.0
     assert "stage1_pass=True" in line and "ratio_vs_random=inf" in line
 
 
@@ -362,6 +367,7 @@ def test_build_summary_reports_unverified_pass_when_knockout_skipped():
         args=args,
         random_food=1.0,
         random_name="local-random",
+        blind_food=0.0,
         reactive_food=1.2,
         holdout_pairs=[(31_000, 0)] * 2,
         baseline_timings={},
@@ -390,6 +396,7 @@ def test_build_summary_reports_the_holdout_of_the_best_and_final_checkpoints():
         args=args,
         random_food=1.0,
         random_name="local-random",
+        blind_food=0.0,
         reactive_food=1.2,
         holdout_pairs=[(31_000, 0)] * 2,
         baseline_timings={},

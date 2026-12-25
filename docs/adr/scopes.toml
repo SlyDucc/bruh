@@ -92,6 +92,12 @@
   "src/evolutionary_neural_networks/scenarios/evolution/population.py", "tests/python/scenarios/evolution/test_architectures.py",
   "src/evolutionary_neural_networks/scenarios/runner/stage_cli.py", "experiments/analysis/compare_brains.py",
 ]
+0034 = [
+  "src/evolutionary_neural_networks/scenarios/evaluation/foraging.py", "src/evolutionary_neural_networks/scenarios/evaluation/foraging_summary.py",
+  "src/evolutionary_neural_networks/scenarios/evaluation/stage3.py", "src/evolutionary_neural_networks/matter/scripted/agents.py",
+  "tests/python/scenarios/evaluation/test_stage_checkpoints.py",
+  "tests/python/scenarios/evaluation/test_stage3_eval.py",
+]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

@@ -48,7 +48,7 @@ def test_stage_passes_the_limit_and_probe(flags, monkeypatch):
         raise _Reached(effect, probe)
 
     monkeypatch.setattr(stage_runner, "make_mutator", mutator)
-    monkeypatch.setattr(foraging, "_baselines", lambda *_: (0.0, "", 0.0))
+    monkeypatch.setattr(foraging, "_baselines", lambda *_: (0.0, "", 0.0, 0.0))
     monkeypatch.setattr(stage2, "_baselines", lambda *_: (0.0, 0.0, {}))
     with pytest.raises(_Reached) as reached:
         _stage(flags[0]).main(["--smoke", "--no-write", "--mutation-effect", "0.1", *flags[1:]])

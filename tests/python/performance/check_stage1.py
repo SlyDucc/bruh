@@ -30,6 +30,11 @@ def inputs(cfg, chem, brain):
     return state, genomes
 
 
+def require_cpu():
+    if jax.config.jax_platforms != "cpu":
+        raise SystemExit("Run with JAX_PLATFORMS=cpu")
+
+
 def cost(fn, *args):
     executable = jax.jit(fn).lower(*args).compile()
     report = executable.cost_analysis()
@@ -37,12 +42,13 @@ def cost(fn, *args):
 
 
 def check(section, **metrics):
+    tolerance = BUDGET[section].get("tolerance", BUDGET["tolerance"])
     for name, value in metrics.items():
         baseline = BUDGET[section][name]
-        limit = baseline * (1 + BUDGET["tolerance"])
+        limit = baseline * (1 + tolerance)
         print(f"{section}.{name} = {value} (baseline {baseline}, limit {limit:g})", flush=True)
         if not 0 <= value <= limit:
-            raise ValueError(f"{section}.{name} = {value} exceeds the CPU budget of {limit:g}")
+            raise ValueError(f"{section}.{name} = {value} exceeds the budget of {limit:g}")
 
 
 def actions(cfg, chem, state):
@@ -138,11 +144,26 @@ def scheduled_ticks(args):
     return training, validation, holdout, total
 
 
+def stage1_args(argv=()):
+    return runpy.run_path(str(HERE.parents[2] / "experiments/evolve/stage1.py"))["parse_args"](list(argv))
+
+
+def stage1_world():
+    """Return the default Stage 1 options with their world configuration, chemistry and brain."""
+    args = stage1_args()
+    cfg = WorldConfig(
+        grid=Config(*args.grid),
+        max_agents=args.agents_per_world,
+        physics_ticks=args.physics_ticks,
+        fluid_flow=args.fluid_flow,
+    )
+    return args, cfg, compile_catalog(), GrowingBrain(matter_brain_config())
+
+
 def workload():
-    parse = runpy.run_path(str(HERE.parents[2] / "experiments/evolve/stage1.py"))["parse_args"]
-    args = parse([])
+    args = stage1_args()
     training, validation, holdout, total = scheduled_ticks(args)
-    _, _, memory_holdout, memory_total = scheduled_ticks(parse(["--selection", "memory"]))
+    _, _, memory_holdout, memory_total = scheduled_ticks(stage1_args(["--selection", "memory"]))
     groups = args.pop // args.agents_per_world
     print(f"grid cells={math.prod(args.grid)}, agents={args.pop}, steps={args.steps}, groups={groups}")
     check(
@@ -154,21 +175,12 @@ def workload():
         run_world_ticks=total,
         memory_run_world_ticks=memory_total,
     )
-    return args
 
 
 def main():
-    if jax.default_backend() != "cpu":
-        raise ValueError("Run with JAX_PLATFORMS=cpu")
-    args = workload()
-    chem = compile_catalog()
-    brain = GrowingBrain(matter_brain_config())
-    cfg = WorldConfig(
-        grid=Config(*args.grid),
-        max_agents=args.agents_per_world,
-        physics_ticks=args.physics_ticks,
-        fluid_flow=args.fluid_flow,
-    )
+    require_cpu()
+    workload()
+    args, cfg, chem, brain = stage1_world()
     state, genomes = inputs(cfg, chem, brain)
     accessed, flops = actions(cfg, chem, state)
     check("actions", bytes=accessed, flops=flops)
