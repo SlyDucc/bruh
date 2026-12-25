@@ -98,9 +98,10 @@ def build_comm_cells(
     n = grid.size_x
     (cx, gz, z0, z1, bz, wx0, wx1, ex0, ex1, bx0, bx1, bz0, bz1, door_w, door_e, col_w, col_e) = _layout(grid)
     material = np.array(initial_cells(grid, chem).material)
-    soil, rock, air = material_id(chem, "soil"), material_id(chem, "rock"), material_id(chem, "air")
+    rock, air = material_id(chem, "rock"), material_id(chem, "air")
     fruit = material_id(chem, "fruit")
-    material[1:-1, 1:3, 1:-1] = soil
+    # The listener could push a soft floor into steps, climb the baffle, and look down at the fruit.
+    material[1:-1, 1:3, 1:-1] = rock
     material[wx0 : wx1 + 1, 1:3, z0 : z1 + 1] = air
     material[ex0 : ex1 + 1, 1:3, z0 : z1 + 1] = air
     material[cx - 1 : cx + 1, 1:6, z0 : z1 + 1] = rock
@@ -117,7 +118,6 @@ def build_comm_cells(
         # Shaft floor at y=2: the listener drops off it into the chamber,
         # but from the chamber floor the 2-high step (shaft fill plus
         # walkway floor) cannot be jumped or climbed.
-        # It is solid down to the bedrock, so that walkway soil cannot slide under it.
         material[d0 : d1 + 1, 1:3, bz] = rock
     material[bx0 - 1, 3:6, bz0 : bz1 + 1] = rock
     material[bx1 + 1, 3:6, bz0 : bz1 + 1] = rock
