@@ -384,7 +384,7 @@ def test_masks_and_size_count_only_links_between_active_nodes():
         dict(retina_evolve=True),
         dict(retina=True, retina_evolve=True, retina_init_channels=3),
         dict(mut_add_conn=float("nan")),
-        dict(cost_synapse=float("inf")),
+        dict(mut_del_conn=float("inf")),
     ],
 )
 def test_config_refuses_settings_that_do_not_work_together(bad):

@@ -278,10 +278,9 @@ Predictive coding has a different status.
 The code retains `GROW_PREDICTIVE` for experiments.
 This result does not reject predictive learning in general or establish its value in the 3D world.
 
-Size costs stay configurable.
-Synapse, neuron, and hormone weights each hold a cost.
-Matter defaults set each size cost to zero.
-Experiments set nonzero costs to test economy pressure.
+A larger brain costs an agent no energy.
+`experiments/evolve/stage1.py` can subtract a cost for each active hidden neuron from the fitness score (`--neuron-cost`).
+The default is zero.
 
 ## Messages and carried items
 

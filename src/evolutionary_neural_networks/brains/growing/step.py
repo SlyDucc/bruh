@@ -217,19 +217,14 @@ def _next_carry(
     pc: dict,
     rec: dict,
     node_mask_b,
-    node_mask_f,
     energy,
     rng,
 ) -> dict:
-    step_cost = brain._size_cost(
-        syn["conn_mask"], node_mask_f, genome, jnp.abs(syn["lvl"]).sum() if brain.levels else None
-    )
     new_carry = {
         "node_mask": node_mask_b,
         "state": rec["state"],
         "last_pre": rec["pre"],
         "last_energy": energy,
-        "last_cost": step_cost,
         "started": jnp.asarray(True, jnp.bool_),
         "rng": rng,
     }

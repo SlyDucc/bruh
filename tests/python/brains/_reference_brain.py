@@ -220,15 +220,6 @@ class ReferenceBrain:
                 fresh += self.g["stdp_f"][i] * (post - before[i]) * pre
             s[1] = keep * s[1] + fresh
 
-    def _cost(self):
-        size = sum(abs(s[0]) if self.c.synapse_levels else 1 for s in self.syn.values())
-        cost = self.c.cost_synapse * size + self.c.cost_neuron * self.node[: self.c.hidden_max].sum()
-        for name, gene in self.g.items() if self.c.hormones else ():
-            if name.startswith("hormone_") and name != "hormone_logit_decay":
-                used = gene[:, self.node] if gene.ndim == 2 else gene
-                cost += self.c.cost_hormone * (np.abs(used) > 0.05).sum()
-        return cost
-
     def step(self, obs, turn=0):
         """Advance one step and return the logits. `turn` is the step count that picks the candidate to review."""
         m = (1.0 if obs.born else np.tanh(float(obs.reward_delta) / 8)) * self.started
@@ -264,7 +255,7 @@ class ReferenceBrain:
         w, e, on = (np.zeros((self.m, self.n_nodes)) for _ in range(3))
         for (i, j), s in self.syn.items():
             w[i, j], e[i, j], on[i, j] = s[0], s[1], 1
-        out = dict(w=w, e=e, on=on, state=self.state, last_pre=self.pre, last_cost=self._cost())
+        out = dict(w=w, e=e, on=on, state=self.state, last_pre=self.pre)
         out |= dict(ret_w=self.ret_w, ret_e=self.ret_e)
         if self.c.salience_far_heads:
             out |= dict(sal_q_far=self.query, sal_eq_far=self.query_e)

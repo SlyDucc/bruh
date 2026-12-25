@@ -6,7 +6,6 @@ from evolutionary_neural_networks.brains.growing.config import (
     _HORMONE_NODE_KEYS,
     _HORMONE_ZERO_KEYS,
     GROW_SAMPLE_FLOOR,
-    HORMONE_WEIGHT_THRESH,
     NEW_CONN_STD,
     UNIT_START,
     _fmix32,
@@ -14,7 +13,6 @@ from evolutionary_neural_networks.brains.growing.config import (
     add_input_rules,
     enforce_masks,
     hash_uniform,
-    hormone_weight_count,
     hormones_off,
     learning_off,
     network_size,
@@ -23,13 +21,11 @@ from evolutionary_neural_networks.brains.growing.config import (
     retina_off,
     stdp_off,
     stochastic_round,
-    synapse_count,
     upgrade_genome,
 )
 
 __all__ = [
     "GROW_SAMPLE_FLOOR",
-    "HORMONE_WEIGHT_THRESH",
     "NEW_CONN_STD",
     "UNIT_START",
     "GrowingBrain",
@@ -41,7 +37,6 @@ __all__ = [
     "add_input_rules",
     "enforce_masks",
     "hash_uniform",
-    "hormone_weight_count",
     "hormones_off",
     "learning_off",
     "network_size",
@@ -50,6 +45,5 @@ __all__ = [
     "retina_off",
     "stdp_off",
     "stochastic_round",
-    "synapse_count",
     "upgrade_genome",
 ]

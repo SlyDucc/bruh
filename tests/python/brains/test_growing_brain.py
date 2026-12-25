@@ -6,6 +6,8 @@ RigL, and discrete synapse levels all run (and switch off) in matter mode.
 
 from __future__ import annotations
 
+import warnings
+
 import flax
 import jax
 import jax.numpy as jnp
@@ -375,5 +377,9 @@ def test_brain_io_validation_and_legacy_key_tolerance() -> None:
     legacy = {**no_io, "GROW_SOCIAL": True, "WATER_BODIES": 2, "MESSAGE_SIZE": 4}
     with pytest.warns(UserWarning, match="GROW_SOCIAL, MESSAGE_SIZE, WATER_BODIES"):
         assert GrowingBrain(BrainConfig.from_dict(legacy)).brain_io == "matter"
+    retired = {"GROW_COST_SYNAPSE": 0.0002, "GROW_COST_NEURON": 0.0, "GROW_COST_HORMONE": 0.0}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert BrainConfig.from_dict({**cfg, **retired}).to_dict() == cfg
     with pytest.raises(ValueError, match="BRAIN_IO"):
         BrainConfig.from_dict({**cfg, "BRAIN_IO": "jaxlife"})
