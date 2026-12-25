@@ -9,6 +9,7 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
 from evolutionary_neural_networks.brains.registry import make_brain
+from evolutionary_neural_networks.matter import native
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import alive_means, init_world, step_world
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
@@ -59,7 +60,12 @@ class Replay(MatterSimulation):
         self.details = dict(id=item["id"], generation=generation, index=index, checkpoint=meta["gen"])
         self.limit = args["steps"]
         self.unlimited = False
-        self._world_cfg = replace(self._world_cfg, fluid_flow=item["fluid"], body=definition.body(args))
+        self._world_cfg = replace(
+            self._world_cfg,
+            fluid_flow=item["fluid"],
+            rust_physics=args.get("rust_physics", False) and native.is_available(),
+            body=definition.body(args),
+        )
         self._trial = None
         if stage == "comm":
             self._chem = comm.comm_chem(self._chem)

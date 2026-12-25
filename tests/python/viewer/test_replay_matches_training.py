@@ -81,7 +81,7 @@ def test_stage3_replay_starts_like_training(chem):
 def test_stage2_replay_starts_and_shifts_like_training(monkeypatch, chem):
     options = OPTIONS["stage2"]
     sim = _replay("stage2", options)
-    args = Namespace(**options, physics_ticks=4, fluid_flow=True)
+    args = Namespace(**options, physics_ticks=4, fluid_flow=True, rust_physics=False)
     assert sim._world_cfg == stage_common.world_config(args)
     chem_a, chem_b = stage2.stage2_chems(chem)
     seeds, keys = _training_schedule()
@@ -150,7 +150,9 @@ def test_building_replay_starts_like_training(chem, stage, task):
     options = OPTIONS[stage]
     sim = _replay(stage, options)
     grid = STAGES[stage].defaults["grid"]
-    args = Namespace(**options, grid=grid, steps=sim.limit, inventory_size=4, physics_ticks=4, fluid_flow=True)
+    args = Namespace(
+        **options, grid=grid, steps=sim.limit, inventory_size=4, physics_ticks=4, fluid_flow=True, rust_physics=False
+    )
     evaluator = building.BuildingEvaluator(task, chem, args)
     assert sim._world_cfg == evaluator._configs[True]
     seeds, keys = _training_schedule()

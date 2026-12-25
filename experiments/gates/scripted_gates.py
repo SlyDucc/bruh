@@ -111,7 +111,7 @@ def make_chain_trace_fn(agent, cfg, chem, n_steps: int, meta: dict):
     plant_id = material_id(chem, "plant")
 
     def scan_body(state, offset):
-        next_state, _, logits, _ = advance_world(state, genomes, chem, agent, cfg)
+        next_state, logits, _ = advance_world(state, genomes, chem, agent, cfg)
         near_cells = sense_all(state.cells, state.bodies, chem, cfg.body)[0][0, :27]
         mat = next_state.cells.material
         region = mat[x0:x1, y, z0:z1]

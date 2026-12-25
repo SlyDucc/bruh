@@ -212,9 +212,9 @@ def make_trace_fn(
                 energy=jnp.where(use_first, chem.energy, chem2.energy),
                 toxicity=jnp.where(use_first, chem.toxicity, chem2.toxicity),
             )
-        next_state, food, logits, _ = advance_world(state, genomes, active, agent, cfg)
+        next_state, logits, acted = advance_world(state, genomes, active, agent, cfg)
         hist = {
-            "food": food,
+            "food": acted.food_eaten,
             "inv_has": next_state.bodies.inv_has[:, 0],
             "logits": logits,
             "pos": next_state.bodies.pos,

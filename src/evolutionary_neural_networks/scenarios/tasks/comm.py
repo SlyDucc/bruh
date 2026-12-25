@@ -215,7 +215,7 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     """Advance one comm tick with scout/listener brains; return food and alive."""
     chem, cfg = ctx.chem, ctx.cfg
     alive = st.bodies.alive
-    obs = observations(sense_all(st.cells, st.bodies, chem, cfg.body), st.last_reward_delta)
+    obs = observations(sense_all(st.cells, st.bodies, chem, cfg.body, rust=cfg.rust_physics), st.last_reward_delta)
     scout = brain_step(ctx.brain_scout, cfg.body)
     listener = brain_step(ctx.brain_listener, cfg.body)
     act_s, next_s = scout(genome_s, c_s, jax.tree.map(lambda x: x[0], obs))
@@ -227,8 +227,8 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     logits = jnp.where(alive[:, None], jnp.stack([scout_logits, act_l.logits]), 0.0)
     next_s = jax.tree.map(lambda n_, o: jnp.where(alive[0], n_, o), next_s, c_s)
     next_l = jax.tree.map(lambda n_, o: jnp.where(alive[1], n_, o), next_l, c_l)
-    nxt, food, _ = resolve_step(st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks)
-    return nxt, next_s, next_l, food, nxt.bodies.alive
+    nxt, acted = resolve_step(st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks)
+    return nxt, next_s, next_l, acted.food_eaten, nxt.bodies.alive
 
 
 def _scan_update(carry, offset, ctx, genome_s, genome_l, rng_key, west, east, elig, start):

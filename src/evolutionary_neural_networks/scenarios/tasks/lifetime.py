@@ -125,7 +125,7 @@ def transition(sites, state, genomes, brain, cfg, pair, plan, rate_tick=None, st
     """
     chem = active_chemistry(pair, plan, state.step)
     rate_tick = state.tick if rate_tick is None else rate_tick
-    nxt, food, _, resolved = advance_world(
+    nxt, _, acted = advance_world(
         state,
         genomes,
         chem,
@@ -135,12 +135,13 @@ def transition(sites, state, genomes, brain, cfg, pair, plan, rate_tick=None, st
         static_rate_mod=static_rate_mod,
         can_act=state.rest == 0 if meal_rest else None,
     )
-    poisoned = resolved[1].health < state.bodies.health
+    food = acted.food_eaten
+    poisoned = acted.health < state.bodies.health
     # Movement cost cancellation leaves small rounding errors even with no meal.
     choice = jnp.where(poisoned, -1, jnp.where(food > 0.01, 1, 0))
     held = state.bodies
     bodies = nxt.bodies.replace(health=held.health, energy=held.energy, alive=held.alive)
-    reward = jnp.where(poisoned, resolved[1].health - state.bodies.health, jnp.where(choice > 0, food, 0.0))
+    reward = jnp.where(poisoned, acted.health - state.bodies.health, jnp.where(choice > 0, food, 0.0))
     nxt = nxt.replace(bodies=bodies, last_reward_delta=reward)
     if meal_rest:
         ate = choice != 0

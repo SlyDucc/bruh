@@ -183,7 +183,7 @@ def test_food_reductions_sum_each_life():
 def test_trace_changes_the_chemistry_at_the_shift_step(chem, monkeypatch):
     def step(state, genomes, active, agent, cfg):
         food = active.energy[chem.names.index("fruit")][None]
-        return state, food, jnp.broadcast_to(food[:, None] / 60, (1, 13)), ()
+        return state, jnp.broadcast_to(food[:, None] / 60, (1, 13)), SimpleNamespace(food_eaten=food)
 
     monkeypatch.setattr(scripted_tasks, "advance_world", step)
 

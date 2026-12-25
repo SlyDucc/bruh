@@ -32,6 +32,9 @@ where = ["src"]
     "web/matter/*.css",
     "web/matter/*/*.js",
     "web/matter/*/*.css",
+    "matter/rust/Cargo.*",
+    "matter/rust/src/*.rs",
+    "matter/rust/src/*/*.rs",
 ]
 
 [tool.pytest.ini_options]

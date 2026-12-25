@@ -96,6 +96,10 @@
 0036 = [
   "tests/python/matter/physics",
 ]
+0037 = [
+  "src/evolutionary_neural_networks/matter/rust", "src/evolutionary_neural_networks/matter/native.py",
+  "tests/python/matter/native",
+]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

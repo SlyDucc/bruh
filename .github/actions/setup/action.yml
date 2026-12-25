@@ -12,4 +12,5 @@ runs:
         uv sync --locked --extra dev
         lscpu
         .venv/bin/python -VV
+        .venv/bin/python -m evolutionary_neural_networks.matter.native
         uv pip list

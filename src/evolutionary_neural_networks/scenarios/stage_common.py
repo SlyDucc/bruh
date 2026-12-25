@@ -120,13 +120,14 @@ def sensing_body(options: Mapping) -> BodyConfig:
 
 
 def world_config(args) -> WorldConfig:
-    """Return the per-world config of a stage run from its grid, agents, physics ticks, and fluid flow options."""
+    """Return the per-world config of a stage run from its grid, agents, physics ticks, and physics engine options."""
     return WorldConfig(
         grid=Config(args.grid[0], args.grid[1], args.grid[2]),
         body=sensing_body(vars(args)),
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
         fluid_flow=args.fluid_flow,
+        rust_physics=args.rust_physics,
     )
 
 

@@ -16,7 +16,11 @@ from ..flow import enable_flow
 
 @dataclass(frozen=True)
 class WorldConfig:
-    """Frozen world constants: grid, body constants, and step counts."""
+    """Frozen world constants: grid, body constants, step counts, and the physics engine.
+
+    `rust_physics` runs the world (senses, actions, physics and body effects) in the Rust CPU library, which has no use
+    for `move_capacity`. The brains run in JAX.
+    """
 
     grid: Config
     body: BodyConfig = field(default_factory=BodyConfig)
@@ -27,6 +31,11 @@ class WorldConfig:
     move_capacity: int | None = None
     fluid_flow: bool = False
     cuda_passes: tuple[str, ...] = ()
+    rust_physics: bool = False
+
+    def __post_init__(self):
+        if self.rust_physics and self.cuda_passes:
+            raise ValueError("rust_physics runs every pass on the CPU, so it takes no cuda_passes")
 
 
 class WorldState(flax.struct.PyTreeNode):

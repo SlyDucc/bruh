@@ -11,7 +11,17 @@ from ..agents import Bodies, apply_body_effects, resolve_burial
 from ..agents.actions import apply_actions
 from ..agents.senses import sense_all
 from .brain_io import brain_actions, observations
+from .native_step import native_step
 from .state import WorldConfig, WorldState
+
+
+class Acted(NamedTuple):
+    """What the actions of one step did, before its physics."""
+
+    food_eaten: jax.Array
+    health: jax.Array
+    # The arrays of `apply_actions`, or `None` when the caller did not ask for events.
+    events: tuple | None
 
 
 def food_energy_gain(before: Bodies, after: Bodies, food_eaten: jax.Array) -> jax.Array:
@@ -30,16 +40,17 @@ def alive_means(bodies: Bodies) -> tuple[jax.Array, jax.Array, jax.Array]:
     return alive_count, energy_mean, health_mean
 
 
-def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, before: Bodies) -> dict:
-    """Return per-step metrics with no Python control flow."""
+def step_metrics(state: WorldState, acted: Acted, before: WorldState) -> dict:
+    """Return the metrics of the step from `before` to `state`."""
+    bodies = state.bodies
     alive_count, energy_mean, health_mean = alive_means(bodies)
     return {
         "alive_count": alive_count,
         "energy_mean": energy_mean,
         "health_mean": health_mean,
-        "reward_delta": reward_delta,
-        "food_eaten": food_eaten,
-        "food_energy_gain": food_energy_gain(before, bodies, food_eaten),
+        "reward_delta": state.last_reward_delta,
+        "food_eaten": acted.food_eaten,
+        "food_energy_gain": food_energy_gain(before.bodies, bodies, acted.food_eaten),
         "alive": bodies.alive,
     }
 
@@ -84,6 +95,28 @@ def settle_step(bodies: Bodies, cells, chem: Chemistry, body_cfg, energy_before,
     return apply_body_effects(unburied, cells, chem, body_cfg, energy_before, health_before, expected_cost, crush_dmg)
 
 
+def _resolve_jax(state, logits, chem: Chemistry, config: WorldConfig, rates, rate_tick, static_rate_mod, record_events):
+    """Return `(cells, bodies, reward_delta, next key, Acted)` after one step."""
+    step = act_step(state.cells, state.bodies, logits, chem, config.body, state.key, record_events=record_events)
+    cells, bodies, expected_cost, *events = step.resolved
+    cells = run_ticks(
+        cells,
+        chem,
+        step.physics_key,
+        state.tick,
+        config.physics_ticks,
+        passes=configured_passes(config.move_capacity, config.cuda_passes),
+        rates=rates,
+        rate_tick=rate_tick,
+        static_sched_mod=static_rate_mod,
+    )
+    acted = Acted(step.food_eaten, bodies.health, events[0] if events else None)
+    bodies, reward = settle_step(
+        bodies, cells, chem, config.body, step.energy_before, step.health_before, expected_cost
+    )
+    return cells, bodies, reward, step.next_key, acted
+
+
 def resolve_step(
     state: WorldState,
     logits: jax.Array,
@@ -94,35 +127,26 @@ def resolve_step(
     static_rate_mod=None,
     *,
     record_events=False,
-) -> tuple[WorldState, jax.Array, tuple]:
-    """Run one step from given logits; return `(state, food_eaten, resolved actions)`."""
-    acted = act_step(state.cells, state.bodies, logits, chem, config.body, state.key, record_events=record_events)
-    cells_1, bodies_1, expected_cost = acted.resolved[:3]
+) -> tuple[WorldState, Acted]:
+    """Run one step from given logits, with the engine that the config selects."""
     rates = pass_rates_for_ticks(config.physics_ticks) if config.use_pass_rates else None
-    cells_2 = run_ticks(
-        cells_1,
-        chem,
-        acted.physics_key,
-        state.tick,
-        config.physics_ticks,
-        passes=configured_passes(config.move_capacity, config.cuda_passes),
-        rates=rates,
-        rate_tick=rate_tick,
-        static_sched_mod=static_rate_mod,
-    )
-    bodies_2, reward_delta = settle_step(
-        bodies_1, cells_2, chem, config.body, acted.energy_before, acted.health_before, expected_cost
-    )
+    if config.rust_physics:
+        result = native_step(state, logits, chem, config, rates, rate_tick)
+        *result, food_eaten, health, events = result
+        acted = Acted(food_eaten, health, events if record_events else None)
+    else:
+        *result, acted = _resolve_jax(state, logits, chem, config, rates, rate_tick, static_rate_mod, record_events)
+    cells, bodies, reward_delta, next_key = result
     new_state = WorldState(
-        cells=cells_2,
-        bodies=bodies_2,
+        cells=cells,
+        bodies=bodies,
         brain_carry=brain_carry,
         last_reward_delta=reward_delta,
         tick=state.tick + jnp.asarray(config.physics_ticks, jnp.int32),
         step=state.step + jnp.asarray(1, jnp.int32),
-        key=acted.next_key,
+        key=next_key,
     )
-    return new_state, acted.food_eaten, acted.resolved
+    return new_state, acted
 
 
 def advance_world(
@@ -136,20 +160,20 @@ def advance_world(
     *,
     record_events=False,
     can_act=None,
-) -> tuple[WorldState, jax.Array, jax.Array, tuple]:
-    """Resolve actions before physics; return `(state, food_eaten, logits, resolved actions)`.
+) -> tuple[WorldState, jax.Array, Acted]:
+    """Resolve actions before physics; return `(state, logits, what the actions did)`.
 
     `can_act` is an optional `(A,)` mask. An agent outside it still senses and updates its brain, but does nothing.
     """
-    senses = sense_all(state.cells, state.bodies, chem, config.body)
+    senses = sense_all(state.cells, state.bodies, chem, config.body, rust=config.rust_physics)
     obs = observations(senses, state.last_reward_delta)
     logits, brain_carry = brain_actions(
         brain, config.body, genomes, state.brain_carry, obs, state.bodies.alive, can_act
     )
-    new_state, food_eaten, resolved = resolve_step(
+    new_state, acted = resolve_step(
         state, logits, brain_carry, chem, config, rate_tick, static_rate_mod, record_events=record_events
     )
-    return new_state, food_eaten, logits, resolved
+    return new_state, logits, acted
 
 
 def step_world(
@@ -164,10 +188,10 @@ def step_world(
     record_events=False,
 ) -> tuple[WorldState, dict]:
     """Run one agent step and return its metrics. Only event-aware callers receive action arrays."""
-    new_state, food_eaten, _logits, resolved = advance_world(
+    new_state, _logits, acted = advance_world(
         state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events
     )
-    metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, state.bodies)
+    metrics = step_metrics(new_state, acted, state)
     if record_events:
-        metrics["action_events"] = resolved[3]
+        metrics["action_events"] = acted.events
     return new_state, metrics

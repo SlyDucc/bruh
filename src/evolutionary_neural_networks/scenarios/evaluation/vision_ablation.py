@@ -113,9 +113,9 @@ def _ablation_step(
     obs = observations(senses, state.last_reward_delta)
     alive = state.bodies.alive
     logits, carry = brain_actions(brain, config.body, genomes, state.brain_carry, obs, alive)
-    next_state, food_eaten, _ = resolve_step(state, logits, carry, chem, config, rate_tick=state.tick)
+    next_state, acted = resolve_step(state, logits, carry, chem, config, rate_tick=state.tick)
     eat_choice = ((jnp.argmax(logits[:, 7:13], axis=-1) == _INTERACT_EAT) & alive).astype(jnp.float32)
-    gain = food_energy_gain(state.bodies, next_state.bodies, food_eaten)
+    gain = food_energy_gain(state.bodies, next_state.bodies, acted.food_eaten)
     return next_state, (gain, next_state.bodies.alive.astype(jnp.float32), alive.astype(jnp.float32), eat_choice)
 
 

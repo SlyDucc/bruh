@@ -36,6 +36,7 @@ LAYER_BY_STEM = {
     "biology": 3,
     "signals": 3,
     "fluids": 3,
+    "native": 3,
     "passes": 3,
     "step": 4,
     "flow": 4,

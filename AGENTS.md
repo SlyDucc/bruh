@@ -68,9 +68,10 @@ A module imports only its own layer or earlier layers. See `tests/python/matter/
 | 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |
 | 3 | `signals/` (`fields`) | Pass for odor and sound |
 | 3 | `fluids/` (`flow`, `pressure`, `diffusion`, `parcels`, `column`, `pipe`) | Fluid solver (`flow_pass`) and its reference models |
+| 3 | `native.py`, `rust/` | The same passes, senses and actions in Rust for the CPU (ADR 0037) |
 | 4 | `step.py` | Pass scheduler (`run_tick`) |
-| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
-| 6 | `world/` (`state`, `step`, `rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
+| 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `native_sight`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
+| 6 | `world/` (`state`, `step`, `rollout`, `native_step`, `split_rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps`, `SplitRollout` |
 | 7 | `render.py`, `health/` (`metrics`, `cycles`, `reports`), `sandbox/`, `scripted/` | Viewer encoding, health and cycle checks, headless sandbox, baselines |
 
 ## Documentation
@@ -152,3 +153,10 @@ Each language keeps its tooling in its own section. Delete a section when you de
 
 - Code: ES modules in `src/evolutionary_neural_networks/web/`. There is no build step and no `package.json`.
 - Lint: `npx --yes oxlint@1.99.0 src`, with the rules in `.oxlintrc.json`. It needs Node.js.
+
+### Rust
+
+- Code: the crate `src/evolutionary_neural_networks/matter/rust/`, called from `matter/native.py`, `matter/agents/native_sight.py` and `matter/world/native_step.py`. It has no dependencies.
+- Build: `.venv/bin/python -m evolutionary_neural_networks.matter.native`. Run it again after each change to the crate.
+- A new `matter_physics` version that changes a JAX pass also changes the Rust pass of the same name, and a change to the senses, the actions or the body effects also changes `rust/src/agents/` (`docs/adr/0037-rust-cpu-physics.md`, proposed).
+- Check in the crate folder: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --release`.

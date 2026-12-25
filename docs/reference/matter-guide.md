@@ -93,6 +93,33 @@ Gate 5 reports peak device bytes when the backend supplies them.
 The three movement times in `movement_s_base_pressure_full` use the initial batch after compilation.
 They measure the base pass, the pass with pressure iterations, and the full pass with path selection, in seconds.
 
+## Rust physics on the CPU
+
+The Rust library in `matter/rust/` runs the same senses, actions, physics and body effects as JAX, for the CPU only ([ADR 0037](../adr/0037-rust-cpu-physics.md)).
+The brains stay in JAX.
+Install Rust with [rustup](https://rustup.rs), then build the library one time on each computer:
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.matter.native
+```
+
+Add `--rust-physics` to a stage command, or set `WorldConfig.rust_physics=True`. It does not work together with `cuda_passes`.
+Build the library again after you change a file in `matter/rust/src/`.
+
+The library gives the same cells as the JAX passes when JAX runs them one operation at a time.
+A compiled JAX rollout rounds a few float values differently in the last bit, so long runs of the two engines can drift apart.
+The library uses one thread for each CPU core and skips cells that a pass cannot change.
+A thread looks for the next call for 2 ms before it sleeps. This makes one run faster, and two runs at the same time on one computer slower.
+
+On a computer with a GPU, Stage 1 keeps the brains on the GPU and the world on the CPU.
+Each step moves the senses to the GPU and the action logits back.
+This is slower than JAX alone on the GPU, by 4 to 17 times in the measurements of ADR 0037. Leave out `--rust-physics` on such a computer.
+The other stages run each rollout as one program, which cannot use two devices. Set `JAX_PLATFORMS=cpu` to use `--rust-physics` with them.
+
+The JAX passes come from the `matter_physics` package. When you raise its version and a pass has a new rule, change the Rust pass of the same name too.
+For a change to the senses, the actions or the body effects, change `matter/rust/src/agents/`.
+The tests in `tests/python/matter/native/` compare the two.
+
 ## How one tick runs
 
 `matter_physics/step.py:run_tick` runs the passes in `DEFAULT_PASSES` order.
