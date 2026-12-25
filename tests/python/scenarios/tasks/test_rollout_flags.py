@@ -69,7 +69,7 @@ def _span(steps, first, last):
     return np.isin(np.arange(steps + 1), np.arange(first + 1, last + 2))
 
 
-STEPS = 20  # The breach must stay shut for the last 4 steps.
+STEPS = 20  # The breach must stay shut for the last 10 steps.
 
 
 @pytest.mark.parametrize(
@@ -78,8 +78,8 @@ STEPS = 20  # The breach must stay shut for the last 4 steps.
         # Each case changes one part of a dam that verifies. The flags are (placed, standing, retained, verified).
         ({}, (1, 1, 1, 1)),
         ({"second": None}, (1, 0, 1, 0)),  # one brick leaves half of the breach open
-        ({"second": (16, 19)}, (1, 1, 1, 1)),
-        ({"second": (17, 19)}, (1, 0, 1, 0)),  # shut too late
+        ({"second": (10, 19)}, (1, 1, 1, 1)),
+        ({"second": (11, 19)}, (1, 0, 1, 0)),  # shut too late
         ({"second": (5, 18)}, (1, 0, 1, 0)),  # the dam is gone at the end
         ({"filler": "water"}, (1, 0, 1, 0)),  # water in the breach is not a dam
         ({"filler": "soil"}, (1, 0, 1, 0)),  # soil is a powder, and water sinks through it

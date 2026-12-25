@@ -194,14 +194,15 @@ def make_building_rollout(chem: Chemistry, brain, cfg: WorldConfig, steps: int):
 
     Takes `(states, genomes, breach_masks, pit_masks)` with a leading worlds axis and returns `(food, alive_steps,
     placed, dam_standing, water_retained, building_verified)`. Food and alive steps have shape `(worlds, agents)`; the
-    rest have shape `(worlds,)`. `dam_standing` needs every breach cell shut for the last fifth of the steps, because
-    one open cell drains the reservoir. `water_retained` needs `RETAINED_SHARE` of the first water outside the pit at
-    the end, because a dam that shuts after the water is gone holds nothing. `building_verified` needs both.
+    rest have shape `(worlds,)`. `dam_standing` needs every breach cell shut for the last half of the steps: one open
+    cell drains the reservoir, but water can stay for a while, so a breach shut late proves little. `water_retained`
+    needs `RETAINED_SHARE` of the first water outside the pit at the end, because a dam that shuts after the water is
+    gone holds nothing. `building_verified` needs both.
     """
     steps = int(steps)
     brick_id = material_id(chem, "brick")
     water_id = material_id(chem, "water")
-    hold_steps = max(steps // 5, 1)
+    hold_steps = max(steps // 2, 1)
 
     def one_world(state, genomes, breach_mask, pit_mask):
         def scan_body(carry, offset):
