@@ -6,7 +6,8 @@ import argparse
 import math
 from pathlib import Path
 
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from matter_physics.chemistry import compile_catalog
+
 from evolutionary_neural_networks.scenarios.evaluation import stage2 as stage2_eval
 from evolutionary_neural_networks.scenarios.evaluation.lifetime import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.evaluation.lifetime import evaluate_best as _evaluate_best

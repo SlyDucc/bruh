@@ -7,10 +7,10 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _native_helpers import assert_same_cells, random_cells
+from matter_physics.cells import Config
+from matter_physics.fluids.flow import enable_flow
 
 from evolutionary_neural_networks.matter.agents import Bodies, BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.native import FLOW_FIELDS
 from evolutionary_neural_networks.matter.world import WorldConfig, WorldState, resolve_step
 
@@ -204,3 +204,8 @@ def test_a_world_without_dig_progress_gets_it(chem) -> None:
     )
     assert_same_cells(actual.cells, expected.cells)
     np.testing.assert_array_equal(actual.bodies.oxygen, expected.bodies.oxygen)
+
+
+def test_rust_physics_refuses_cuda_passes():
+    with pytest.raises(ValueError, match="takes no cuda_passes"):
+        WorldConfig(grid=GRID, rust_physics=True, cuda_passes=("move",))

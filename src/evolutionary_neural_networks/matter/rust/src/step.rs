@@ -1,4 +1,4 @@
-//! The tick scheduler: pass order, rates, keys and phases, as `run_tick` in `matter/step.py`.
+//! The tick scheduler: pass order, rates, keys and phases, as `run_tick` in `matter_physics/step.py`.
 
 use crate::chem::Chem;
 use crate::grid::World;

@@ -1,4 +1,4 @@
-//! Random exchange of unlike gas parcels inside 2x2x2 blocks (`matter/fluids/diffusion.py`).
+//! Random exchange of unlike gas parcels inside 2x2x2 blocks (`matter_physics/fluids/diffusion.py`).
 
 use crate::chem::{Chem, GAS};
 use crate::grid::{block_offset, strides, World};

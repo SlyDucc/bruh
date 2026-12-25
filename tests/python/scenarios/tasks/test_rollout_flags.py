@@ -8,7 +8,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from evolutionary_neural_networks.brains.io import BrainAction
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.tasks import building, scripted_tasks, stage2, step_up
 
@@ -182,18 +181,11 @@ def test_food_reductions_sum_each_life():
 
 
 def test_trace_changes_the_chemistry_at_the_shift_step(chem, monkeypatch):
-    class Agent:
-        def default_params(self):
-            return {}
-
-        def apply(self, params, carry, obs):
-            return BrainAction(logits=jnp.zeros(13)), carry
-
     def step(state, genomes, active, agent, cfg):
-        return state, {"food_eaten": active.energy[chem.names.index("fruit")][None]}
+        food = active.energy[chem.names.index("fruit")][None]
+        return state, jnp.broadcast_to(food[:, None] / 60, (1, 13)), SimpleNamespace(food_eaten=food)
 
-    monkeypatch.setattr(scripted_tasks, "step_world", step)
-    monkeypatch.setattr(scripted_tasks, "sense_all", lambda *args, rust: (jnp.zeros((1, 54, 10)),) * 3)
+    monkeypatch.setattr(scripted_tasks, "advance_world", step)
 
     @flax.struct.dataclass
     class State:
@@ -203,11 +195,12 @@ def test_trace_changes_the_chemistry_at_the_shift_step(chem, monkeypatch):
         last_reward_delta: jax.Array
 
     first, second = scripted_tasks.phase_chems(chem)
-    cfg = SimpleNamespace(max_agents=1, body=None, rust_physics=False)
-    trace = scripted_tasks.make_trace_fn(Agent(), cfg, first, 4, {"x": jnp.zeros(1)}, chem2=second, shift_step=2)
+    cfg = SimpleNamespace(max_agents=1, body=None)
+    trace = scripted_tasks.make_trace_fn(object(), cfg, first, 4, {"x": jnp.zeros(1)}, chem2=second, shift_step=2)
     body = _Bodies(jnp.zeros((1, 3), jnp.int32), jnp.zeros((1, 1), jnp.bool_), jnp.ones(1, jnp.bool_))
     hist, _final = trace(State(jnp.zeros(1), body, jnp.zeros(1), jnp.zeros(1)))
     np.testing.assert_array_equal(hist["food"][:, 0], [60, 60, 0, 0])
+    np.testing.assert_array_equal(hist["logits"][:, 0, 0], [1, 1, 0, 0])
 
 
 def _life(steps=2, **changes):

@@ -8,11 +8,11 @@ from functools import cache
 
 import jax
 import jax.numpy as jnp
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
+from matter_physics.schema.base import LIQUID
 
-from ..cells import Cells
-from ..chemistry import Chemistry
 from ..flow import refresh_flow
-from ..schema.base import LIQUID
 from .bodies import Bodies, BodyConfig, is_passable, signal_array
 from .grid import _inside, _mat_at, _occupied_by_other
 from .interact import _apply_interact
@@ -231,6 +231,9 @@ def apply_actions(
 ):
     """Resolve actions sequentially or in parallel rounds, preserving drawn order for conflicting bodies."""
     count = int(bodies.pos.shape[0])
+    expected_shape = (count, n_actions_for(cfg))
+    if logits.shape != expected_shape or logits.dtype != jnp.float32:
+        raise ValueError(f"expected logits {expected_shape} float32, got {logits.shape} {logits.dtype}")
     bodies = bodies.replace(signal=signal_array(bodies, cfg))
     order = jax.random.permutation(key, count)
     empty_id = jnp.argmax(chem.empty).astype(jnp.int32)

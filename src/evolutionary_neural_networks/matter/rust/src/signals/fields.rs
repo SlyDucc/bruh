@@ -1,4 +1,4 @@
-//! Fields pass: diffusion and decay of odor and sound at half resolution, as `signals/fields.py`.
+//! Fields pass: diffusion and decay of odor and sound at half resolution, as `matter_physics/signals/fields.py`.
 
 use crate::bf16::{from_f32, to_f32};
 use crate::chem::Chem;

@@ -12,9 +12,9 @@ import math
 
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
 
-from ..cells import Cells
-from ..chemistry import Chemistry
 from ..flow import refresh_flow
 
 MAX_BRUSH_RADIUS: int = 8

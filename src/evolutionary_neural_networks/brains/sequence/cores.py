@@ -131,7 +131,8 @@ class Transformer:
             linear(w[name], normal).reshape(self.HEADS, -1) for name in ("w_query", "w_key", "w_value")
         )
         slot = state["count"] % self.WINDOW
-        keys, values = state["keys"].at[slot].set(key), state["values"].at[slot].set(value)
+        keys = state["keys"].at[slot].set(key.astype(state["keys"].dtype))
+        values = state["values"].at[slot].set(value.astype(state["values"].dtype))
         age = (slot - jnp.arange(self.WINDOW)) % self.WINDOW
         scores = jnp.einsum("thd,hd->ht", keys, query) / math.sqrt(key.shape[-1])
         scores = scores - jnp.exp(w["log_recency"])[:, None] * age

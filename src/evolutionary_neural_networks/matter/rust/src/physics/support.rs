@@ -1,4 +1,4 @@
-//! Support pass: unsupported solids break or fall, as `physics/support.py`.
+//! Support pass: unsupported solids break or fall, as `matter_physics/physics/support.py`.
 //!
 //! A set of cells is one bit per cell, in 64-bit words along z, so one operation moves support for 64 columns.
 //! Support distance counts the sideways and hanging steps from bearing ground. Upward steps cost nothing. No span

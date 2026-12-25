@@ -30,10 +30,10 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Config
+from matter_physics.chemistry import Chemistry, compile_catalog
+from matter_physics.fluids.flow import enable_flow
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.health import (
     check_move_conservation,
     cycles_complete,

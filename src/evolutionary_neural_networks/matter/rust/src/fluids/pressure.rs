@@ -1,4 +1,4 @@
-//! Project face velocities so that each fluid cell keeps its volume (`matter/fluids/pressure.py`).
+//! Project face velocities so that each fluid cell keeps its volume (`matter_physics/fluids/pressure.py`).
 //!
 //! Faces that touch the shell or a solid stay closed, so every loop covers only the cells inside the shell.
 

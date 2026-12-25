@@ -1,4 +1,4 @@
-//! One tick of pressure, buoyancy, whole-parcel transport and gas diffusion (`matter/fluids/flow.py`).
+//! One tick of pressure, buoyancy, whole-parcel transport and gas diffusion (`matter_physics/fluids/flow.py`).
 
 use crate::bf16::to_f32;
 use crate::chem::{Chem, GAS, LIQUID};

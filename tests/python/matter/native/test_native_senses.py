@@ -5,10 +5,10 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _native_helpers import random_cells
+from matter_physics.cells import Config
 
 from evolutionary_neural_networks.matter.agents import Bodies, BodyConfig
 from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Config
 
 GRID = Config(16, 12, 20)
 BODIES = 16

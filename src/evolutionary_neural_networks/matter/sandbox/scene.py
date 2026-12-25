@@ -15,12 +15,12 @@ from typing import BinaryIO
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells, FluidCells
+from matter_physics.chemistry import Chemistry
+from matter_physics.step import DEFAULT_PASSES, run_ticks
 
 from ..agents.bodies import Bodies, BodyConfig
-from ..cells import Cells, FluidCells
-from ..chemistry import Chemistry
 from ..flow import enable_flow
-from ..step import DEFAULT_PASSES, run_ticks
 from .edits import _is_int
 
 # Derived from the pass functions so this file quotes no catalog

@@ -1,4 +1,4 @@
-//! Move pass: gravity and flow by exchange inside 2x2x2 blocks, as `physics/move.py`.
+//! Move pass: gravity and flow by exchange inside 2x2x2 blocks, as `matter_physics/physics/move/`.
 //!
 //! Corner `i` of a block has the inner offsets `(dx, dy, dz)` in its bits, high to low. The mirror reverses the inner
 //! x and z axes, which sends corner `i` to `i ^ 5`. Every cell moves at most once per call, so a block's result is a

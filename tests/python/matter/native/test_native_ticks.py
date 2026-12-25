@@ -5,14 +5,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _native_helpers import assert_same_cells, random_cells, rust_ticks
+from matter_physics.cells import Config
+from matter_physics.fluids.flow import enable_flow
+from matter_physics.step import DEFAULT_PASS_RATES, run_ticks
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter import native
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.native import FLOW_FIELDS
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, run_ticks
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 

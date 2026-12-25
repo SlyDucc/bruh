@@ -1,4 +1,4 @@
-//! Heating, spread, burn-down and drying by fire, as `matter/chemistry/fire.py`.
+//! Heating, spread, burn-down and drying by fire, as `matter_physics/chemistry/fire.py`.
 //!
 //! Only cells that burn, touch a burning cell, or are at least `AUTO_IGNITE_TEMP` can change, so the pass visits the
 //! rows that hold such cells.

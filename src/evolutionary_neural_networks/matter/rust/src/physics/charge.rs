@@ -1,4 +1,4 @@
-//! Charge pass: diffusion through conductors and charged transforms, as `physics/charge.py`.
+//! Charge pass: diffusion through conductors and charged transforms, as `matter_physics/physics/charge.py`.
 
 use crate::chem::Chem;
 use crate::grid::World;

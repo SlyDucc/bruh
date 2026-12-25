@@ -2,11 +2,12 @@
 
 import jax
 import jax.numpy as jnp
+from matter_physics.chemistry import Chemistry
 
 from ..agents.senses import sense_all
-from ..chemistry import Chemistry
+from .brain_io import brain_actions, observations
 from .state import WorldConfig, WorldState
-from .step import resolve_step, step_metrics, think
+from .step import resolve_step, step_metrics
 
 
 class SplitRollout:
@@ -22,7 +23,7 @@ class SplitRollout:
 
         def look(world):
             view = sense_all(world.cells, world.bodies, chem, config.body, rust=True)
-            return view, world.last_reward_delta, world.bodies.alive
+            return observations(view, world.last_reward_delta), world.bodies.alive
 
         def turn(world, logits, rate_tick):
             after, acted = resolve_step(world, logits, None, chem, config, rate_tick=rate_tick)
@@ -30,7 +31,9 @@ class SplitRollout:
 
         self._look = jax.jit(jax.vmap(look))
         self._turn = jax.jit(jax.vmap(turn, in_axes=(0, 0, None)))
-        self._think = jax.jit(jax.vmap(lambda genomes, carry, seen: think(brain, genomes, carry, *seen)))
+        self._think = jax.jit(
+            jax.vmap(lambda genomes, carry, seen: brain_actions(brain, config.body, genomes, carry, *seen))
+        )
 
     def run(self, states: WorldState, genomes, n_steps: int, start_tick) -> tuple[WorldState, dict]:
         """Return the final states and the metrics of `run_steps` with shape `(worlds, steps, ...)`.

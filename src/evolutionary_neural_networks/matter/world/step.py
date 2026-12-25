@@ -1,17 +1,16 @@
 """One agent step: sense, apply brains, resolve actions, run physics, apply body effects (ADR 0012, layer 6)."""
 
-from functools import partial
 from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+from matter_physics.chemistry import Chemistry
+from matter_physics.step import configured_passes, pass_rates_for_ticks, run_ticks
 
-from ...brains.io import BrainObs
 from ..agents import Bodies, apply_body_effects, resolve_burial
 from ..agents.actions import apply_actions
 from ..agents.senses import sense_all
-from ..chemistry import Chemistry
-from ..step import movement_passes, pass_rates_for_ticks, run_ticks
+from .brain_io import brain_actions, observations
 from .native_step import native_step
 from .state import WorldConfig, WorldState
 
@@ -69,29 +68,6 @@ def _zero_metrics(count: int) -> dict:
     }
 
 
-def think(brain, genomes, brain_carry, view: tuple, reward_delta: jax.Array, alive: jax.Array):
-    """Return `(logits, next carry)` of all agents of one world from the `(spatial, scalar, aim)` arrays of the senses.
-
-    Dead agents get zero logits and keep their carry.
-    """
-    spatial, scalar, aim_features = view
-    obs = BrainObs(
-        spatial=spatial,
-        scalar=scalar,
-        aim_features=aim_features,
-        reward_delta=reward_delta,
-        born=jnp.zeros_like(alive),
-    )
-    actions, new_carry = jax.vmap(brain.apply)(genomes, brain_carry, obs)
-    logits = jnp.where(alive[:, None], actions.logits, jnp.zeros_like(actions.logits))
-
-    def freeze(new, old):
-        cond = alive.reshape((-1,) + (1,) * (new.ndim - 1))
-        return jnp.where(cond, new, old)
-
-    return logits, jax.tree.map(freeze, new_carry, brain_carry)
-
-
 class ActedStep(NamedTuple):
     """One step after the actions and before the physics, with the values that `settle_step` compares against."""
 
@@ -129,7 +105,7 @@ def _resolve_jax(state, logits, chem: Chemistry, config: WorldConfig, rates, rat
         step.physics_key,
         state.tick,
         config.physics_ticks,
-        passes=movement_passes(config.move_capacity),
+        passes=configured_passes(config.move_capacity, config.cuda_passes),
         rates=rates,
         rate_tick=rate_tick,
         static_sched_mod=static_rate_mod,
@@ -183,20 +159,17 @@ def advance_world(
     static_rate_mod=None,
     *,
     record_events=False,
-    sense=None,
     can_act=None,
 ) -> tuple[WorldState, jax.Array, Acted]:
     """Resolve actions before physics; return `(state, logits, what the actions did)`.
 
-    `sense` replaces the observation encoder, so a caller can change what brains see and keep the world rules.
     `can_act` is an optional `(A,)` mask. An agent outside it still senses and updates its brain, but does nothing.
     """
-    if sense is None:
-        sense = partial(sense_all, rust=config.rust_physics)
-    view = sense(state.cells, state.bodies, chem, config.body)
-    logits, brain_carry = think(brain, genomes, state.brain_carry, view, state.last_reward_delta, state.bodies.alive)
-    if can_act is not None:
-        logits = jnp.where(can_act[:, None], logits, jnp.zeros_like(logits))
+    senses = sense_all(state.cells, state.bodies, chem, config.body, rust=config.rust_physics)
+    obs = observations(senses, state.last_reward_delta)
+    logits, brain_carry = brain_actions(
+        brain, config.body, genomes, state.brain_carry, obs, state.bodies.alive, can_act
+    )
     new_state, acted = resolve_step(
         state, logits, brain_carry, chem, config, rate_tick, static_rate_mod, record_events=record_events
     )

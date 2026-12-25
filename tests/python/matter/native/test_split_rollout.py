@@ -4,10 +4,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from matter_physics.cells import Config
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.world import SplitRollout, WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.runner.chunked_rollout import ChunkedRollout
 from evolutionary_neural_networks.scenarios.stage_common import random_population

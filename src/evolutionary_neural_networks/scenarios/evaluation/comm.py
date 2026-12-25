@@ -8,12 +8,12 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Config
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome, upgrade_genome_io
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
 from evolutionary_neural_networks.brains.registry import learning_off, make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import WorldConfig

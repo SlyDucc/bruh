@@ -5,8 +5,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _native_helpers import assert_same_cells, native_pass, random_cells, reference_pass
+from matter_physics.cells import Config
 
-from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.native import run_native_ticks
 
 pytestmark = pytest.mark.xdist_group("native")

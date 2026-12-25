@@ -3,11 +3,11 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells, Config
+from matter_physics.chemistry import Chemistry
+from matter_physics.step import DEFAULT_PASSES
 
-from evolutionary_neural_networks.matter.cells import Cells, Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.native import CELL_FIELDS, run_native_ticks
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
 
 
 def random_cells(chem: Chemistry, grid: Config, seed: int, *, patchy: bool = False) -> Cells:

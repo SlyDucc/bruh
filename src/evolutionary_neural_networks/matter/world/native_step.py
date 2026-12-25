@@ -2,9 +2,10 @@
 
 import jax
 import jax.numpy as jnp
+from matter_physics.chemistry import Chemistry
+from matter_physics.step import DEFAULT_PASSES
 
 from ..agents.bodies import Bodies, BodyConfig, signal_array
-from ..chemistry import Chemistry
 from ..native import (
     CELL_FIELDS,
     FLOW_FIELDS,
@@ -16,7 +17,6 @@ from ..native import (
     plan_inputs,
     replace_fields,
 )
-from ..step import DEFAULT_PASSES
 
 # The order of `BodyFields` in rust/src/ffi/turn.rs.
 BODY_FIELDS = (

@@ -1,4 +1,4 @@
-//! Heat pass: conduction, boundary temperatures and phase changes, as `physics/heat.py`.
+//! Heat pass: conduction, boundary temperatures and phase changes, as `matter_physics/physics/heat.py`.
 
 use crate::bf16::to_f32;
 use crate::chem::Chem;

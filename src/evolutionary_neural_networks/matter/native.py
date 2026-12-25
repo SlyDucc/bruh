@@ -17,14 +17,13 @@ from pathlib import Path
 
 import jax
 import jax.numpy as jnp
-
-from .cells import Cells
-from .chemistry import Chemistry
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
 
 CRATE_DIR = Path(__file__).resolve().parent / "rust"
-_LIBRARY_NAMES = {"darwin": "libmatter_physics.dylib", "win32": "matter_physics.dll"}
-LIBRARY = CRATE_DIR / "target" / "release" / _LIBRARY_NAMES.get(sys.platform, "libmatter_physics.so")
-_SOURCE_HASH = LIBRARY.with_name("matter_physics.sha256")
+_LIBRARY_NAMES = {"darwin": "libmatter_rust.dylib", "win32": "matter_rust.dll"}
+LIBRARY = CRATE_DIR / "target" / "release" / _LIBRARY_NAMES.get(sys.platform, "libmatter_rust.so")
+_SOURCE_HASH = LIBRARY.with_name("matter_rust.sha256")
 
 # `Chem::unpack` in rust/src/chem.rs reads the tables in this order.
 INT_TABLES = (

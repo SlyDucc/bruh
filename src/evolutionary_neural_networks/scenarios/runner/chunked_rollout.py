@@ -7,8 +7,8 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, rate_cycle_period
 
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, rate_cycle_period
 from evolutionary_neural_networks.matter.world import SplitRollout, WorldConfig, run_steps
 
 # About 20 host checks for a 4,000-step episode; each check waits for the chunk to finish.

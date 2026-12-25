@@ -1,4 +1,4 @@
-//! Moisture pass: soaking, capillary diffusion and surface drying, as `physics/moisture.py`.
+//! Moisture pass: soaking, capillary diffusion and surface drying, as `matter_physics/physics/moisture.py`.
 
 use crate::bf16::to_f32;
 use crate::chem::Chem;

@@ -5,12 +5,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from _native_helpers import assert_same_cells, random_cells
+from matter_physics.cells import Config, initial_cells, interior_mask
+from matter_physics.fluids.flow import enable_flow
+from matter_physics.physics.move import move_pass
+from matter_physics.step import run_tick
 
-from evolutionary_neural_networks.matter.cells import Config, initial_cells, interior_mask
-from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.native import FLOW_FIELDS, run_native_ticks
-from evolutionary_neural_networks.matter.physics.move import move_pass
-from evolutionary_neural_networks.matter.step import run_tick
 
 pytestmark = pytest.mark.xdist_group("native_flow")
 

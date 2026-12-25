@@ -10,9 +10,9 @@ and 27 far cells pooled by 3 by 3 by 3 means, plus a 16-value scalar vector. Dea
 
 import jax
 import jax.numpy as jnp
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
 
-from ..cells import Cells
-from ..chemistry import Chemistry
 from .actions import _basis_jax
 from .bodies import Bodies, BodyConfig, occupancy_mask, signal_array
 from .los import _EYE_FLAT, PATCH_SIZE, _lazy_jax, los_visible
@@ -22,6 +22,11 @@ from .rays import cast_rays_all
 SPATIAL_CELLS = 54
 SPATIAL_CHANNELS = 10
 SCALAR_INPUTS = 16
+
+
+def signal_channels_for(scalar_inputs: int) -> int:
+    """Vocal observations append the channels and two direction values to the body senses."""
+    return max(0, scalar_inputs - SCALAR_INPUTS - 2)
 
 
 def scalar_inputs_for(cfg: BodyConfig) -> int:

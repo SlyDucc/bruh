@@ -23,7 +23,8 @@ Read the files that the smoke check writes.
 
 ## Prerequisites
 
-- Python 3.12 and `uv` on your machine.
+- Git, Python 3.12, and `uv` on your machine.
+  Git fetches the [physics package](https://github.com/SlyDucc/matter-physics) during installation.
 - Install [Vale](https://vale.sh/docs/install) only if you plan to edit documentation.
 
 ## Steps

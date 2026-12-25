@@ -9,8 +9,8 @@ from functools import cache
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells
 
-from ..cells import Cells
 from ..native import call_library, optional_array
 from .bodies import Bodies
 from .los import _build_los_tables

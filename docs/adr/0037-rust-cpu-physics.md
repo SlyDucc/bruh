@@ -46,7 +46,7 @@ The Rust column runs the senses, actions and physics in Rust, and the brains in 
 
 Add a Rust library for the CPU that holds the same passes, the same fluid solver, the grid part of the senses, the actions, and the body effects.
 
-- **Reference:** The JAX code stays the reference and the only physics on a GPU. A change to a JAX rule also changes the Rust rule.
+- **Reference:** The JAX code stays the reference. The Rust library does not run on a GPU. A new version of the physics package that changes a JAX rule also changes the Rust rule.
 - **Brains stay in JAX:** They run on the GPU when there is one. Stage 1 then runs one program on each device per step, and moves only the senses, the rewards and the action logits between them. The other stages run a rollout as one program, so they need `JAX_PLATFORMS=cpu` with this option.
 - **Same result:** Rust gives the same worlds as JAX, bit for bit, when JAX runs them one operation at a time. Tests compare each pass, whole ticks and whole steps. The energy cost of several voices is an exception, which can differ in the last bit.
 - **Same random numbers:** Each JAX draw depends only on its key and its cell index. Rust computes the same draw, and only for a cell that needs it.

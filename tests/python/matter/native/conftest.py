@@ -4,9 +4,9 @@ import shutil
 
 import pytest
 from filelock import FileLock
+from matter_physics.chemistry import Chemistry, compile_catalog
 
 from evolutionary_neural_networks.matter import native
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -1,4 +1,4 @@
-//! Contact reactions between ordered cell pairs inside 2x2x2 blocks, as `matter/chemistry/react.py`.
+//! Contact reactions between ordered cell pairs inside 2x2x2 blocks, as `matter_physics/chemistry/react.py`.
 //!
 //! The pairing axis is `phase % 3`. A pair across the wrap edge of that axis never reacts. A draw happens only for a
 //! slot that can fire, because the draw of a slot depends on its flat index alone.

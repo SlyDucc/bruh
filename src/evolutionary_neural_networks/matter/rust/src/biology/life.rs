@@ -7,7 +7,7 @@ use crate::chem::{Chem, E_MAX};
 use crate::grid::{any_set, classify, World};
 use crate::rng::{split, uniform, Key, RandInt};
 
-/// Emit directions of `schema/base.py`.
+/// Emit directions of `matter_physics/schema/base.py`.
 const UP: i32 = 0;
 const DOWN: i32 = 1;
 const ANY: i32 = 2;

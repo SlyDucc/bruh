@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
 
 from evolutionary_neural_networks.matter.agents.bodies import is_passable
-from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
 
 __all__ = ["SPAWN_LAYOUTS", "cluster_spawns", "safe_spawn_cells", "safe_spawn_spots", "spread_spawns"]
 
