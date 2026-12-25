@@ -108,7 +108,9 @@ class RunOptions:
     salience_far_rays: bool = True
     init_conns: int = 16
     eat_cost: float | None = None
+    initial_energy: float | None = None
     environment: str = "ecosystem"
+    extra_food_density: float = 0.0
     region_side: int = 16
     region_biomes: str = ""
     spawn: str = "spread"
@@ -118,12 +120,24 @@ class RunOptions:
     # Finalist selection scores the best `finalists` genomes again on `finalist_seeds` new worlds. 0 turns it off.
     finalists: int = 0
     finalist_seeds: int = 0
+    paired_gate: bool = False
+    champ_se_gate: float = 2.5
+    min_swap_worlds: int = 96
+    checkpoint_metric: str = "food"
     run_knockout: bool = False
     holdout_every_eval: bool = False
     eval_mode: str = "clone"
+    eval_groups: int | None = None
+    skip_baselines: bool = False
     eval_grid: tuple[int, int, int] | None = None
     grid: tuple[int, int, int] = (16, 10, 16)
     survival_weight: float = 0.0
+    food_weight: float = 1.0
+    neuron_cost: float = 0.0
+    mut_add_conn: float | None = None
+    mut_del_conn: float | None = None
+    mut_add_neuron: float | None = None
+    mut_del_neuron: float | None = None
     init_genome: Path | None = None
     init_population: Path | None = None
     resume_population: Path | None = None

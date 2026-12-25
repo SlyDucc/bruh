@@ -8,6 +8,10 @@ import numpy as np
 
 _COMPETITION_META_KEYS = (
     "eval_alive_frac",
+    "eval_alive_steps",
+    "eval_alive_std",
+    "eval_alive_p50",
+    "eval_alive_p90",
     "eval_competitive_rank",
     "eval_pop_food_mean",
     "eval_pop_food_best",
@@ -64,8 +68,12 @@ def build_summary(ctx, result, started: float):
         raise RuntimeError("no evaluation ran")
     saved_eval_plastic, saved_eval_knockout = result.best_payload[:2]
     last_eval_plastic, last_eval_knockout = result.last_payload[:2]
-    ratio = saved_eval_plastic / ctx.random_food if ctx.random_food > 0 else float("inf")
-    stage1_pass = judge_pass(saved_eval_plastic, saved_eval_knockout, ctx.random_food, ctx.blind_food)
+    if ctx.random_food is None:  # --skip-baselines runs neither the random nor the blind control
+        ratio = None
+        stage1_pass = None
+    else:
+        ratio = saved_eval_plastic / ctx.random_food if ctx.random_food > 0 else float("inf")
+        stage1_pass = judge_pass(saved_eval_plastic, saved_eval_knockout, ctx.random_food, ctx.blind_food)
     ko_ratio = (
         saved_eval_knockout / saved_eval_plastic if saved_eval_knockout is not None and saved_eval_plastic > 0 else None
     )
@@ -85,7 +93,7 @@ def build_summary(ctx, result, started: float):
         "random_baseline": ctx.random_name,
         "blind_food": ctx.blind_food,
         "reactive_food": ctx.reactive_food,
-        "ratio_vs_random": ratio if np.isfinite(ratio) else "inf",
+        "ratio_vs_random": (ratio if np.isfinite(ratio) else "inf") if ratio is not None else None,
         "knockout_ratio": ko_ratio,
         "seed": args.seed,
         "pop": args.pop,
@@ -100,9 +108,12 @@ def build_summary(ctx, result, started: float):
         summary.update({k: result.best_meta[k] for k in _COMPETITION_META_KEYS if k in result.best_meta})
     pass_text = "unverified" if stage1_pass is None else str(stage1_pass)
     ko_part = "" if saved_eval_knockout is None else f" eval_knockout={saved_eval_knockout:.3f}"
+    random_text, blind_text = (
+        "skipped" if food is None else f"{food:.3f}" for food in (ctx.random_food, ctx.blind_food)
+    )
     line = (
         f"stage1_pass={pass_text} eval_plastic={saved_eval_plastic:.3f}{ko_part} "
-        f"random={ctx.random_food:.3f} blind={ctx.blind_food:.3f} ratio_vs_random={summary['ratio_vs_random']}"
+        f"random={random_text} blind={blind_text} ratio_vs_random={summary['ratio_vs_random']}"
     )
     holdout_fields, holdout_suffix = _holdout_fields(result, getattr(ctx, "holdout_pairs", ()))
     summary.update(holdout_fields)

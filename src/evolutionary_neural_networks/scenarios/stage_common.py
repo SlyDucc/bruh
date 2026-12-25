@@ -119,8 +119,8 @@ def run_paired(rollout, states, genomes_a, genomes_b, extras: Iterable = ()) -> 
 
 
 def sensing_body(options: Mapping) -> BodyConfig:
-    """Return the body with the vision and eating options of a run. A missing or unset option keeps the body default."""
-    names = ("vision_rays", "vision_range", "eat_cost")
+    """Return the body with the vision, eating, and energy options of a run; unset options keep defaults."""
+    names = ("vision_rays", "vision_range", "eat_cost", "initial_energy")
     return BodyConfig(**{name: options[name] for name in names if options.get(name) is not None})
 
 

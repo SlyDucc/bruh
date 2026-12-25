@@ -28,6 +28,10 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging import build_sum
 from evolutionary_neural_networks.scenarios.evaluation.foraging import evaluate_best as _evaluate_best
 from evolutionary_neural_networks.scenarios.evaluation.foraging import finalize as _finalize
 from evolutionary_neural_networks.scenarios.evaluation.foraging import train_step as _train_step
+from evolutionary_neural_networks.scenarios.evolution.paired_race import (
+    DEFAULT_CHAMP_SE_GATE,
+    DEFAULT_MIN_SWAP_WORLDS,
+)
 from evolutionary_neural_networks.scenarios.evolution.selection import (
     DEFAULT_LCB_WEIGHT,
     DEFAULT_SELECTION,
@@ -58,6 +62,12 @@ def _add_environment_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--region-side", type=int, help="patchwork region width in cells")
     p.add_argument("--region-biomes", help="comma list of biomes for patchwork regions (default: all)")
     p.add_argument("--spawn", choices=SPAWN_LAYOUTS, help="spread agents over the map or start them together")
+    p.add_argument(
+        "--extra-food-density",
+        type=float,
+        default=0.0,
+        help="extra dry-ground food cells per interior column added after each biome builds (0 disables)",
+    )
 
 
 def _add_selection_args(p: argparse.ArgumentParser) -> None:
@@ -106,6 +116,57 @@ def _add_selection_args(p: argparse.ArgumentParser) -> None:
         default=None,
         metavar=("X", "Y", "Z"),
         help="grid size for shared-world validation (default: same as --grid)",
+    )
+
+
+def _add_race_args(p: argparse.ArgumentParser) -> None:
+    """Add opt-in unbiased fresh-world paired finalist racing and checkpoint metric flags."""
+    p.add_argument(
+        "--finalists",
+        type=int,
+        default=0,
+        help="fresh-world paired race size (elites + top children); 0 disables",
+    )
+    p.add_argument(
+        "--finalist-seeds",
+        type=int,
+        default=0,
+        help="fresh worlds per generation used only to compare finalists without screen bias",
+    )
+    p.add_argument(
+        "--paired-gate",
+        action="store_true",
+        help="apply the cumulative paired-SE champion gate directly to the single training rollout (no screen pass)",
+    )
+    p.add_argument(
+        "--champ-se-gate",
+        type=float,
+        default=DEFAULT_CHAMP_SE_GATE,
+        help="cumulative paired t threshold required to replace slot 0 (default: %(default)s)",
+    )
+    p.add_argument(
+        "--min-swap-worlds",
+        type=int,
+        default=DEFAULT_MIN_SWAP_WORLDS,
+        help="paired worlds a challenger needs to replace slot 0; it needs only 16, or one generation of worlds "
+        "if that is more, when its t is above both 4.5 and --champ-se-gate + 2 (default: %(default)s)",
+    )
+    p.add_argument(
+        "--checkpoint-metric",
+        choices=("food", "alive"),
+        default="food",
+        help="metric used to rank validation checkpoints (default: %(default)s)",
+    )
+    p.add_argument(
+        "--eval-groups",
+        type=int,
+        default=None,
+        help="world groups per seed during clone validation/holdout (default: pop/agents_per_world; 1 is faster)",
+    )
+    p.add_argument(
+        "--skip-baselines",
+        action="store_true",
+        help="skip random/blind/reactive startup baselines (cannot be combined with --with-knockout)",
     )
 
 
@@ -164,6 +225,28 @@ def _add_curriculum_args(p: argparse.ArgumentParser) -> None:
         default=None,
         help="override BodyConfig.eat_cost energy per eat attempt (default: ADR 0028 BodyConfig default)",
     )
+    p.add_argument(
+        "--initial-energy",
+        type=float,
+        default=None,
+        help="override BodyConfig.initial_energy starting energy (default: BodyConfig default)",
+    )
+    p.add_argument(
+        "--food-weight",
+        type=float,
+        default=1.0,
+        help="weight on food energy gain in Stage 1 fitness (0 normalizes survival by --steps)",
+    )
+    p.add_argument(
+        "--neuron-cost",
+        type=float,
+        default=0.0,
+        help="fitness cost subtracted per active hidden neuron in Stage 1 (default: 0)",
+    )
+    p.add_argument("--mut-add-conn", type=float, default=None, help="override BrainConfig.mut_add_conn")
+    p.add_argument("--mut-del-conn", type=float, default=None, help="override BrainConfig.mut_del_conn")
+    p.add_argument("--mut-add-neuron", type=float, default=None, help="override BrainConfig.mut_add_neuron")
+    p.add_argument("--mut-del-neuron", type=float, default=None, help="override BrainConfig.mut_del_neuron")
 
 
 def _validate_curriculum_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
@@ -171,6 +254,52 @@ def _validate_curriculum_args(p: argparse.ArgumentParser, args: argparse.Namespa
         p.error("--init-conns must be 1 or more")
     if args.eat_cost is not None and (not math.isfinite(args.eat_cost) or args.eat_cost < 0.0):
         p.error("--eat-cost must be finite and 0 or more")
+    if args.initial_energy is not None and (not math.isfinite(args.initial_energy) or args.initial_energy <= 0.0):
+        p.error("--initial-energy must be finite and greater than 0")
+    if not math.isfinite(args.food_weight) or args.food_weight < 0.0:
+        p.error("--food-weight must be finite and 0 or more")
+    if not math.isfinite(args.neuron_cost) or args.neuron_cost < 0.0:
+        p.error("--neuron-cost must be finite and 0 or more")
+    if args.selection == "memory" and (args.food_weight != 1.0 or args.neuron_cost != 0.0):
+        p.error("--food-weight and --neuron-cost require --selection generation")
+    for name in ("mut_add_conn", "mut_del_conn", "mut_add_neuron", "mut_del_neuron"):
+        value = getattr(args, name)
+        if value is not None and (not math.isfinite(value) or not 0.0 <= value <= 1.0):
+            p.error(f"--{name.replace('_', '-')} must be between 0 and 1")
+
+
+def _validate_race_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.finalists < 0 or args.finalist_seeds < 0:
+        p.error("--finalists and --finalist-seeds must be 0 or more")
+    if (args.finalists > 0) != (args.finalist_seeds > 0):
+        p.error("--finalists and --finalist-seeds must both be set to enable paired racing")
+    if args.paired_gate and args.finalists > 0:
+        p.error("--paired-gate cannot be combined with --finalists")
+    if args.paired_gate and args.selection != "generation":
+        p.error("--paired-gate requires --selection generation")
+    if args.paired_gate and args.pop <= args.elites:
+        p.error("--paired-gate requires --pop greater than --elites")
+    if (args.paired_gate or args.finalists > 0) and args.resume_population is not None:
+        p.error("--paired-gate and --finalists do not support --resume-population; use --init-population instead")
+    if args.finalists > 0:
+        if args.selection != "generation":
+            p.error("--finalists requires --selection generation")
+        if args.finalists <= args.elites or args.finalists > args.pop:
+            p.error("--finalists must be greater than --elites and at most --pop")
+        if args.finalists % args.agents_per_world:
+            p.error("--finalists must be a multiple of --agents-per-world")
+    _validate_eval_args(p, args)
+
+
+def _validate_eval_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.min_swap_worlds < 1:
+        p.error("--min-swap-worlds must be 1 or more")
+    if not math.isfinite(args.champ_se_gate) or args.champ_se_gate < 0.0:
+        p.error("--champ-se-gate must be finite and 0 or more")
+    if args.eval_groups is not None and args.eval_groups < 1:
+        p.error("--eval-groups must be 1 or more")
+    if args.skip_baselines and args.run_knockout:
+        p.error("--skip-baselines cannot be combined with --with-knockout")
 
 
 def _validate_vision_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
@@ -200,6 +329,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         after_physics=(
             _add_environment_args,
             _add_selection_args,
+            _add_race_args,
             _add_vision_args,
             _add_curriculum_args,
             add_brain_option_args,
@@ -218,7 +348,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.pop < 1 or args.agents_per_world < 1 or args.pop % args.agents_per_world:
         p.error("--pop must be a positive multiple of --agents-per-world")
     try:
-        EnvironmentMix.from_options(args.environment, args.region_side, args.region_biomes)
+        EnvironmentMix.from_options(
+            args.environment, args.region_side, args.region_biomes, extra_food_density=args.extra_food_density
+        )
     except ValueError as err:
         p.error(str(err))
     if not 1 <= args.elites <= args.pop:
@@ -229,6 +361,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--eval-grid dimensions must be even and at least 4")
     _validate_vision_args(p, args)
     _validate_curriculum_args(p, args)
+    _validate_race_args(p, args)
     check_brain_options(p, args)
     return args
 
@@ -242,6 +375,13 @@ _OPTIONAL_ROW_FIELDS = (
     ("retina_max", "ret_max", ".0f"),
     ("elite_scores_mean", "elite_scores", ".1f"),
     ("elite_age_max", "elite_age", "d"),
+    ("alive_champ", "champ", ".4f"),
+    ("alive_elites", "el", ".4f"),
+    ("alive_children", "ch", ".4f"),
+    ("champ_age", "champ_age", "d"),
+    ("champ_swapped", "swap", "d"),
+    ("race_best_n", "race_n", "d"),
+    ("race_best_t", "race_t", "+.2f"),
     ("train_s", "train_s", ".1f"),
     ("train_steps_frac", "train_steps", ".2f"),
     ("eval_food_plastic", "eval_plastic", ".3f"),

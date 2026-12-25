@@ -168,6 +168,24 @@ Run `--help` on the stage file for the full list.
 | `--architecture` | as in the starting file, else `growing` | Brain of a new population. Every stage has it |
 | `--input-rules` | as in the starting file, else off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
+| `--initial-energy` | `BodyConfig` value | Energy of each agent at the start of an episode |
+| `--extra-food-density` | `0` | Extra food cells on dry ground per interior column. Scores with it do not compare with scores without it |
+| `--food-weight` | `1` | Weight of food energy in fitness. With `0`, survival counts as a fraction of `--steps`. Needs `--selection generation` |
+| `--neuron-cost` | `0` | Fitness cost of each active hidden neuron. Needs `--selection generation` |
+| `--mut-add-conn`, `--mut-del-conn`, `--mut-add-neuron`, `--mut-del-neuron` | brain config values | Chance of each structural mutation |
+| `--finalists`, `--finalist-seeds` | `0` | Compare the elites and the best children with the champion on new worlds |
+| `--paired-gate` | off | Compare all genomes with the champion on the training worlds, with no second round |
+| `--champ-se-gate` | `2.5` | Paired t value that a challenger needs to replace the champion |
+| `--min-swap-worlds` | `96` | Worlds that a challenger needs to replace the champion. Very strong evidence needs fewer |
+| `--checkpoint-metric` | `food` | `food` or `alive`: the score that picks the best checkpoint |
+| `--eval-groups` | `--pop` / `--agents-per-world` | Copies of each world in `clone` validation. `1` is faster and noisier, so do not use it to judge `stage1_pass` |
+| `--skip-baselines` | off | Skip the random, blind, and scripted baselines. Cannot be used with `--with-knockout` |
+
+### Protect the champion
+
+By default, one lucky generation can replace the best genome.
+With `--paired-gate` or `--finalists`, the champion keeps its place until a challenger beats it on the same worlds over many generations.
+Both options need `--selection generation` and refuse `--resume-population`, because the saved population does not hold the evidence.
 
 ### Keep inherited weights
 
