@@ -86,6 +86,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument("--sparse-synapses", action="store_true", help="pack floating-point synapses for lifetime rollouts")
     p.add_argument("--color-periods", type=int)
+    p.add_argument(
+        "--meal-rest", type=int, help="steps an agent cannot act after a meal; 0 leaves it in place and free to act"
+    )
     p.add_argument("--forage-steps", type=int, default=1200)
     p.add_argument("--forage-weight", type=float, default=0.25)
     p.add_argument("--vision-rays", action="store_true")
@@ -104,7 +107,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.smoke:
         vars(args).update(DEFINITION.smoke)
         if args.curriculum == "lifetime":
-            args.color_periods, args.forage_steps, args.steps = 4, 20, 160
+            args.color_periods, args.meal_rest, args.forage_steps, args.steps = 4, 2, 20, 160
         if args.finalists:
             args.finalists, args.finalist_seeds = 4, 2
         args.holdout_seeds = min(args.holdout_seeds, 2)
@@ -113,6 +116,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.curriculum == "lifetime":
         if not 2 <= args.color_periods <= args.steps // 2 or args.forage_steps < 1:
             p.error("use at least two color periods, two steps per period and one foraging step")
+        if not 0 <= args.meal_rest < args.steps // (2 * args.color_periods):
+            p.error("--meal-rest must be 0 or more and shorter than the shortest color period")
         if not math.isfinite(args.forage_weight) or args.forage_weight <= 0:
             p.error("--forage-weight must be finite and positive")
     return args

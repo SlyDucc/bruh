@@ -57,8 +57,9 @@ def _zero_metrics(count: int) -> dict:
     }
 
 
-def _brain_actions(state, genomes, chem, brain, config, sense):
+def _brain_actions(state, genomes, chem, brain, config, sense, can_act):
     alive = state.bodies.alive
+    acting = alive if can_act is None else alive & can_act
     spatial, scalar, aim_feat = sense(state.cells, state.bodies, chem, config.body)
     obs = BrainObs(
         spatial=spatial,
@@ -68,7 +69,7 @@ def _brain_actions(state, genomes, chem, brain, config, sense):
         born=jnp.zeros_like(alive),
     )
     actions_out, new_carry_raw = jax.vmap(brain.apply)(genomes, state.brain_carry, obs)
-    logits = jnp.where(alive[:, None], actions_out.logits, jnp.zeros_like(actions_out.logits))
+    logits = jnp.where(acting[:, None], actions_out.logits, jnp.zeros_like(actions_out.logits))
 
     def freeze(new, old):
         cond = alive.reshape((-1,) + (1,) * (new.ndim - 1))
@@ -157,12 +158,14 @@ def advance_world(
     *,
     record_events=False,
     sense=sense_all,
+    can_act=None,
 ) -> tuple[WorldState, jax.Array, jax.Array, tuple]:
     """Resolve actions before physics; return `(state, food_eaten, logits, resolved actions)`.
 
     `sense` replaces the observation encoder, so a caller can change what brains see and keep the world rules.
+    `can_act` is an optional `(A,)` mask. An agent outside it still senses and updates its brain, but does nothing.
     """
-    logits, brain_carry = _brain_actions(state, genomes, chem, brain, config, sense)
+    logits, brain_carry = _brain_actions(state, genomes, chem, brain, config, sense, can_act)
     new_state, food_eaten, resolved = resolve_step(
         state, logits, brain_carry, chem, config, rate_tick, static_rate_mod, record_events=record_events
     )

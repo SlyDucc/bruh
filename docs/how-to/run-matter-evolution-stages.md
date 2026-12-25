@@ -81,7 +81,7 @@ The script uses the default JAX platform.
 | Stage | Script | Task | Extra flags |
 | :--- | :--- | :--- | :--- |
 | Stage 1 | `experiments/evolve/stage1.py` | Forage in a seeded ecosystem world | None |
-| Stage 2 | `experiments/evolve/stage2.py` | Learn food colors during one life | `--color-periods`, `--forage-weight`, `--finalists` |
+| Stage 2 | `experiments/evolve/stage2.py` | Learn food colors during one life | `--color-periods`, `--meal-rest`, `--finalists` |
 | Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
 | Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
@@ -265,7 +265,20 @@ The agent stays alive even after repeated toxic meals or starvation.
 Empty food sites refill over time.
 The agent receives positive feedback for food and negative feedback for poison.
 Its health and energy stay constant, so only the feedback tells the agent which color was food.
-A good score does not prove that the brain stores the color. An agent can also keep it in the way it faces or in a carried cue.
+
+An agent that eats wakes on a random free cell, with a random facing.
+For the next `--meal-rest` steps (default `16`), it senses the world but cannot act.
+It feels the reward only in the first of these steps.
+It also cannot carry, dig or push anything in this task.
+Thus the way it faces, its place and the objects around it cannot keep the answer.
+
+A brain with no memory makes the same moves in both worlds of a pair, and its memory score is exactly zero.
+A brain needs to keep the color and the reward for the full rest.
+After the rest, the body can again hold the answer until the next meal.
+
+With `--meal-rest 0`, the agent stays in place and can act at once.
+An agent can then score with no memory in the brain, because it can turn or drop a carried cue when it feels poison.
+Scores with different `--meal-rest` values do not compare.
 
 The default `--color-periods 8` gives eight color pairs in one life.
 The colors change at random intervals.
