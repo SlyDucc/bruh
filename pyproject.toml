@@ -51,6 +51,10 @@ extend-exclude = ["vendor"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "C901", "SLF001"]
 
+[tool.ruff.lint.isort]
+# Previous matter imports resolve through package aliases, so file discovery misses them.
+known-first-party = ["evolutionary_neural_networks"]
+
 [tool.ruff.lint.mccabe]
 max-complexity = 12
 
