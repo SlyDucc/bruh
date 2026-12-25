@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   workflow_dispatch:
@@ -77,6 +77,20 @@ jobs:
           uv sync --locked --extra dev --extra gpu-count
           .venv/bin/python tests/python/performance/check_stage1_gpu.py
 
+  agent-io:
+    name: Agent I/O (JAX x64)
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      JAX_ENABLE_X64: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Check all brain architectures with 64-bit math
+        run: .venv/bin/python -m pytest -q -W error::FutureWarning tests/python/matter/world/test_brain_io.py
+
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -124,7 +138,7 @@ jobs:
 
   summary:
     name: CI summary
-    needs: [changes, lint, docs, cost, test, package-smoke]
+    needs: [changes, lint, docs, cost, agent-io, test, package-smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -140,7 +154,8 @@ jobs:
           jobs = json.loads(os.environ["RESULTS"])
           scope = jobs["changes"]["outputs"]
           expected = {"changes": "success", "lint": "success"}
-          for job, key in [("docs", "docs"), ("cost", "test"), ("test", "test"), ("package-smoke", "package")]:
+          selected = {"docs": "docs", "cost": "test", "agent-io": "test", "test": "test", "package-smoke": "package"}
+          for job, key in selected.items():
               expected[job] = {"true": "success", "false": "skipped"}[scope[key]]
           for job, result in expected.items():
               actual = jobs[job]["result"]
