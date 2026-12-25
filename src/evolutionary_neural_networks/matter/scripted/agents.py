@@ -27,7 +27,15 @@ from .scoring import (
 )
 from .steering import _MOVE, _NONE, _aim_choice, _make_logits, _seek, _steer
 
-__all__ = ["AdaptiveForager", "ChainAgent", "FixedForager", "RandomAgent", "ReactiveForager", "WaitNearWater"]
+__all__ = [
+    "AdaptiveForager",
+    "BlindForager",
+    "ChainAgent",
+    "FixedForager",
+    "RandomAgent",
+    "ReactiveForager",
+    "WaitNearWater",
+]
 
 _EAT, _PICK_UP, _PLACE, _DIG = 1, 2, 3, 4
 _FAR_SHARE = 0.02  # one cell in a full far block of 27 has a share of 0.037
@@ -51,6 +59,25 @@ class RandomAgent:
         next_key, step_key = jax.random.split(carry["key"])
         logits = jax.random.uniform(step_key, (13,), dtype=jnp.float32) * 2.0 - 1.0
         return BrainAction(logits=logits), {"key": next_key}
+
+    def default_params(self) -> dict:
+        return {}
+
+
+class BlindForager:
+    """Walk, turn at random and bite at every step without any sense, to show how much food needs no skill."""
+
+    def initialize_carry(self, key, obs=None):
+        return {"key": key, "step": jnp.zeros((), jnp.int32)}
+
+    def apply(self, params, carry, obs):
+        """Bite ahead, below and from a jump in turn."""
+        next_key, key = jax.random.split(carry["key"])
+        u, phase = jax.random.uniform(key), carry["step"] % 3
+        turn = jnp.where(u < 0.05, _MOVE, jnp.where(u < 0.1, -_MOVE, 0.0))
+        pitch, jump = jnp.where(phase == 1, -_MOVE, 0.0), jnp.where(phase == 2, _MOVE, 0.0)
+        logits = _make_logits(turn, _MOVE, 0.0, jump, pitch, 0.0, 0.0, _EAT)
+        return BrainAction(logits=logits), {"key": next_key, "step": carry["step"] + 1}
 
     def default_params(self) -> dict:
         return {}

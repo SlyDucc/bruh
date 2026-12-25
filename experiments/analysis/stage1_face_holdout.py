@@ -64,7 +64,8 @@ def summarize(scores, generation, fluid_flow):
         "best_gen": generation,
         "fluid_flow": fluid_flow,
         "means": means,
-        "stage1_pass": judge_pass(means["plastic"], means["learning_off"], means["random"]),
+        # The replay checks the recorded verdict, which predates the blind control of ADR 0034.
+        "stage1_pass": judge_pass(means["plastic"], means["learning_off"], means["random"], blind_food=0.0),
         "wins": int((delta > 0).sum()),
         "mean_gain": float(delta.mean()),
         "gain_bootstrap_95": np.percentile(samples, [2.5, 97.5]).tolist(),

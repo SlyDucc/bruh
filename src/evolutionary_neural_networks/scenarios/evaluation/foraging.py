@@ -13,7 +13,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import matter_brain_config
-from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
+from evolutionary_neural_networks.matter.scripted import BlindForager, RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import (
     SPAWN_LAYOUTS,
@@ -239,15 +239,20 @@ def _timed(evaluator: ForagingEvaluator, phase: str, run):
     }
 
 
-def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, eval_pairs):
-    """Run both curriculum controls before starting evolution."""
+def _baselines(evaluator: ForagingEvaluator, agents_per_world: int, groups: int, eval_pairs):
+    """Run the random, blind and reactive controls before starting evolution.
+
+    The blind control uses `groups` copies of each world, like the evolved genome: one copy is too noisy for a pass bar.
+    """
     random_grouped = jnp.zeros((1, agents_per_world), jnp.float32)
     random_food = _eval_mean_food(evaluator, RandomAgent(), random_grouped, eval_pairs)
+    blind_grouped = jnp.zeros((groups, agents_per_world), jnp.float32)
+    blind_food = _eval_mean_food(evaluator, BlindForager(), blind_grouped, eval_pairs)
     cfg = getattr(evaluator, "_cfg", None)
     reactive = ReactiveForager(vision_rays=bool(getattr(getattr(cfg, "body", None), "vision_rays", False)))
     params = single_grouped(reactive.default_params(), agents_per_world, 1)
     reactive_food = _eval_mean_food(evaluator, reactive, params, eval_pairs)
-    return random_food, "matter.scripted.RandomAgent", reactive_food
+    return random_food, "matter.scripted.RandomAgent", blind_food, reactive_food
 
 
 def setup(args: RunOptions, chem):
@@ -277,9 +282,9 @@ def setup(args: RunOptions, chem):
     keys = eval_keys(args.seed, args.eval_seeds)
     eval_pairs = list(zip([EVAL_SEED_BASE + i for i in range(args.eval_seeds)], keys, strict=True))
     baselines, baseline_timings = _timed(
-        evaluator, "baseline", lambda: _baselines(evaluator, args.agents_per_world, eval_pairs)
+        evaluator, "baseline", lambda: _baselines(evaluator, args.agents_per_world, groups, eval_pairs)
     )
-    random_food, random_name, reactive_food = baselines
+    random_food, random_name, blind_food, reactive_food = baselines
     return stage_context(
         args,
         brain,
@@ -293,6 +298,7 @@ def setup(args: RunOptions, chem):
         holdout_pairs=holdout_pairs(args.holdout_seeds),
         random_food=random_food,
         random_name=random_name,
+        blind_food=blind_food,
         reactive_food=reactive_food,
         baseline_timings=baseline_timings,
     )
