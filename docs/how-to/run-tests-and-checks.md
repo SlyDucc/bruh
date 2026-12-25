@@ -127,6 +127,16 @@ JAX_PLATFORMS=cpu .venv/bin/python -m pytest --runslow tests/python/proofs
 - **The test reports an undecided claim:** The solver ran out of time. This result is not a proof.
 - **`NotImplementedError` names an operation:** Add its meaning to `_jaxpr_z3.py`, and check it in `test_translation.py`.
 
+## Check the Rust physics
+
+The tests in `tests/python/matter/native/` build the library and compare it with the JAX passes.
+They skip on a computer without Cargo.
+Run the Rust checks from `src/evolutionary_neural_networks/matter/rust/`:
+
+```bash
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --release
+```
+
 ## Run tests on a GPU
 
 The suite chooses no tests by device.

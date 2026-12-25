@@ -49,10 +49,12 @@ def test_a_brain_is_near_its_cap_at_nine_tenths():
 
 
 def test_world_config_takes_every_world_option():
-    args = SimpleNamespace(grid=(8, 10, 12), agents_per_world=3, physics_ticks=2, fluid_flow=True, eat_cost=0.5)
+    args = SimpleNamespace(
+        grid=(8, 10, 12), agents_per_world=3, physics_ticks=2, fluid_flow=True, rust_physics=True, eat_cost=0.5
+    )
     config = stage_common.world_config(args)
     assert (config.grid.size_x, config.grid.size_y, config.grid.size_z) == (8, 10, 12)
-    assert (config.max_agents, config.physics_ticks, config.fluid_flow) == (3, 2, True)
+    assert (config.max_agents, config.physics_ticks, config.fluid_flow, config.rust_physics) == (3, 2, True, True)
     assert config.body.eat_cost == 0.5
 
 

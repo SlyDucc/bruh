@@ -10,7 +10,7 @@ from ..agents import Bodies, apply_body_effects, resolve_burial
 from ..agents.actions import apply_actions
 from ..agents.senses import sense_all
 from ..chemistry import Chemistry
-from ..step import movement_passes, pass_rates_for_ticks, run_ticks
+from ..step import movement_passes, pass_rates_for_ticks, run_rust_ticks, run_ticks
 from .state import WorldConfig, WorldState
 
 
@@ -105,6 +105,24 @@ def settle_step(bodies: Bodies, cells, chem: Chemistry, body_cfg, energy_before,
     return apply_body_effects(unburied, cells, chem, body_cfg, energy_before, health_before, expected_cost, crush_dmg)
 
 
+def _run_physics(cells, chem: Chemistry, config: WorldConfig, key, tick, rate_tick, static_rate_mod):
+    """Run the physics ticks of one step with the engine that the config selects."""
+    rates = pass_rates_for_ticks(config.physics_ticks) if config.use_pass_rates else None
+    if config.rust_physics:
+        return run_rust_ticks(cells, chem, key, tick, config.physics_ticks, rates=rates, rate_tick=rate_tick)
+    return run_ticks(
+        cells,
+        chem,
+        key,
+        tick,
+        config.physics_ticks,
+        passes=movement_passes(config.move_capacity),
+        rates=rates,
+        rate_tick=rate_tick,
+        static_sched_mod=static_rate_mod,
+    )
+
+
 def resolve_step(
     state: WorldState,
     logits: jax.Array,
@@ -119,18 +137,7 @@ def resolve_step(
     """Run one step from given logits; return `(state, food_eaten, resolved actions)`."""
     acted = act_step(state.cells, state.bodies, logits, chem, config.body, state.key, record_events=record_events)
     cells_1, bodies_1, expected_cost = acted.resolved[:3]
-    rates = pass_rates_for_ticks(config.physics_ticks) if config.use_pass_rates else None
-    cells_2 = run_ticks(
-        cells_1,
-        chem,
-        acted.physics_key,
-        state.tick,
-        config.physics_ticks,
-        passes=movement_passes(config.move_capacity),
-        rates=rates,
-        rate_tick=rate_tick,
-        static_sched_mod=static_rate_mod,
-    )
+    cells_2 = _run_physics(cells_1, chem, config, acted.physics_key, state.tick, rate_tick, static_rate_mod)
     bodies_2, reward_delta = settle_step(
         bodies_1, cells_2, chem, config.body, acted.energy_before, acted.health_before, expected_cost
     )

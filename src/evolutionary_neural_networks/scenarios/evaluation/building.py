@@ -130,6 +130,7 @@ class BuildingEvaluator:
                 max_agents=1,
                 physics_ticks=args.physics_ticks,
                 fluid_flow=args.fluid_flow,
+                rust_physics=args.rust_physics,
             )
             for place in (True, False)
         }

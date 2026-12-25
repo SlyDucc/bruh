@@ -16,7 +16,10 @@ from ..flow import enable_flow
 
 @dataclass(frozen=True)
 class WorldConfig:
-    """Frozen world constants: grid, body constants, and step counts."""
+    """Frozen world constants: grid, body constants, step counts, and the physics engine.
+
+    `rust_physics` runs the passes in the Rust CPU library, which has no use for `move_capacity`.
+    """
 
     grid: Config
     body: BodyConfig = field(default_factory=BodyConfig)
@@ -26,6 +29,7 @@ class WorldConfig:
     persist_world: bool = False
     move_capacity: int | None = None
     fluid_flow: bool = False
+    rust_physics: bool = False
 
 
 class WorldState(flax.struct.PyTreeNode):

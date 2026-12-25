@@ -1,5 +1,5 @@
 name: Static checks
-description: Check Python style and types, JavaScript, code size and generated references.
+description: Check Python style and types, JavaScript, Rust, code size and generated references.
 runs:
   using: composite
   steps:
@@ -13,3 +13,9 @@ runs:
         .venv/bin/python scripts/check_tracked_files.py
         .venv/bin/python scripts/gen_project_reference.py --check
         .venv/bin/python scripts/gen_config_reference.py --check
+    - shell: bash
+      working-directory: src/evolutionary_neural_networks/matter/rust
+      run: |
+        cargo fmt --check
+        cargo clippy --all-targets -- -D warnings
+        cargo test --release

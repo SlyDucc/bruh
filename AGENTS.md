@@ -65,6 +65,7 @@ The test `tests/python/matter/test_import_layers.py` checks this order. When thi
 | 3 | `biology/` (`life/`) | Pass for plant growth, age, and light |
 | 3 | `signals/` (`fields`) | Pass for odor and sound |
 | 3 | `fluids/` (`flow`, `pressure`, `diffusion`, `parcels`, `column`, `pipe`) | Fluid solver (`flow_pass`) and its reference models |
+| 3 | `native.py`, `rust/` | The same passes in Rust for the CPU (ADR 0037) |
 | 4 | `step.py` | Pass scheduler (`run_tick`) |
 | 5 | `agents/` (`bodies`, `grid`, `actions`, `interact`, `senses`, `rays`, `los`, `signals`) | Rigid bodies, action resolution, facing patch encoder, line of sight, sounds |
 | 6 | `world/` (`state`, `step`, `rollout`) | `WorldConfig`, `WorldState`, `step_world`, `run_steps` |
@@ -144,3 +145,10 @@ Each language keeps its tooling in its own section. Delete a section when you de
 
 - Code: ES modules in `src/evolutionary_neural_networks/web/`. There is no build step and no `package.json`.
 - Lint: `npx --yes oxlint@1.99.0 src`, with the rules in `.oxlintrc.json`. It needs Node.js.
+
+### Rust
+
+- Code: the crate `src/evolutionary_neural_networks/matter/rust/`, called from `matter/native.py`. It has no dependencies.
+- Build: `.venv/bin/python -m evolutionary_neural_networks.matter.native`. Run it again after each change to the crate.
+- A change to a JAX pass also changes the Rust pass of the same name (`docs/adr/0037-rust-cpu-physics.md`, proposed).
+- Check in the crate folder: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --release`.

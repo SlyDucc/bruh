@@ -20,6 +20,7 @@ def evaluator(request, monkeypatch):
         inventory_size=4,
         physics_ticks=1,
         fluid_flow=True,
+        rust_physics=False,
         bricks=4,
         breach_width=1,
         ledge_height=3,

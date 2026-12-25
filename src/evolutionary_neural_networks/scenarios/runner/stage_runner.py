@@ -98,6 +98,7 @@ class RunOptions:
     steps: int = 1
     physics_ticks: int = 1
     fluid_flow: bool = False
+    rust_physics: bool = False
     vision_rays: bool = False
     vision_range: int = 24
     retina_channels: int = 2

@@ -1,0 +1,74 @@
+---
+type: ADR
+title: "0037: run the CPU physics in Rust"
+description: "Adds a Rust library that gives the same cells as the JAX passes and skips cells that a pass cannot change."
+status: proposed
+tags:
+  - architecture
+  - matter
+  - performance
+generated:
+  by: human+agent
+  at: "2026-12-25T07:00:00Z"
+stale_after: "2027-06-25"
+sources:
+  - id: design-issue
+    title: "Design issue 400: ADR 0037: run the CPU physics in Rust"
+    resource: https://github.com/SlyDucc/bruh/issues/400
+---
+
+# ADR 0037: Run the CPU physics in Rust
+
+- **Status:** Proposed
+- **Implementation:** Complete behind `--rust-physics` (config `rust_physics`), which is off by default. See `matter/native.py` and `matter/rust/`.
+- **Date:** 2026-12-25
+- **Changes:** Adds a CPU path to the pass scheduler of [ADR 0012](0012-material-world.md). It follows the skip rules of [ADR 0019](0019-physics-work-scheduling.md).
+- **Discussion:** [Issue 400](https://github.com/SlyDucc/bruh/issues/400)
+
+## Context
+
+Discuss this decision in [issue 400](https://github.com/SlyDucc/bruh/issues/400).
+
+On a CPU, physics takes most of a training step.
+XLA computes each cell on each tick.
+It draws random numbers for cells that cannot use them.
+
+The table gives the time of one step for 16 worlds of 32 x 16 x 32 cells with 4 agents, on 4 cores of a 2.1 GHz Xeon.
+A step also includes the senses, brains, and actions, which stay in JAX.
+
+| Physics ticks per step | JAX physics | Rust physics |
+| ---: | ---: | ---: |
+| 1 | 39.0 ms | 8.1 ms |
+| 4 | 89.2 ms | 10.2 ms |
+
+## Decision
+
+Add a Rust library for the CPU that holds the same passes and the same fluid solver.
+
+- **Reference:** The JAX passes stay the reference and the only physics on a GPU. A change to a JAX pass also changes the Rust pass.
+- **Same result:** Rust gives the same cells as the JAX passes, bit for bit, when JAX runs them one operation at a time. Tests compare each pass and whole ticks.
+- **Same random numbers:** Each JAX draw depends only on its key and its cell index. Rust computes the same draw, and only for a cell that needs it.
+- **Skipped work:** Rust skips a cell only if the pass cannot change it, as in ADR 0019.
+- **Opt-in:** `--rust-physics` selects the library. Each computer builds it with Cargo.
+
+## Alternatives considered
+
+- **Tune the JAX passes more.** XLA still visits the full grid, because its array shapes are fixed.
+- **Add sparse JAX passes with a fixed capacity.** Each pass needs its own block list and overflow path. Selection costs time on busy worlds.
+- **Replace the JAX passes.** Training on a GPU would lose its physics.
+
+## Consequences
+
+### Positive
+
+Training steps on a CPU take less time, and rollouts compile faster because XLA no longer compiles the passes.
+Quiet worlds cost less than busy worlds.
+
+### Negative and risks
+
+Each physics rule exists twice.
+A compiled JAX rollout fuses some multiply and add operations.
+Its last bit thus differs from both Rust and uncompiled JAX in a few values.
+Scores of the two engines can thus drift apart in long runs, so compare runs that use the same engine.
+The library depends on the random number method of JAX. It stops with an error if the JAX settings for that method change.
+A computer without a Rust toolchain cannot use the option.

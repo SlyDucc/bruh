@@ -90,6 +90,25 @@ Gate 5 reports peak device bytes when the backend supplies them.
 The three movement times in `movement_s_base_pressure_full` use the initial batch after compilation.
 They measure the base pass, the pass with pressure iterations, and the full pass with path selection, in seconds.
 
+## Rust physics on the CPU
+
+The Rust library in `matter/rust/` runs the same passes as JAX, for the CPU only ([ADR 0037](../adr/0037-rust-cpu-physics.md)).
+Install Rust with [rustup](https://rustup.rs), then build the library one time on each computer:
+
+```bash
+.venv/bin/python -m evolutionary_neural_networks.matter.native
+```
+
+Add `--rust-physics` to a stage command, or set `WorldConfig.rust_physics=True`.
+Build the library again after you change a file in `matter/rust/src/`.
+
+The library gives the same cells as the JAX passes when JAX runs them one operation at a time.
+A compiled JAX rollout rounds a few float values differently in the last bit, so long runs of the two engines can drift apart.
+The library uses one thread for each CPU core and skips cells that a pass cannot change.
+
+When you change a rule in a JAX pass, change the Rust pass of the same name too.
+The tests in `tests/python/matter/native/` compare the two.
+
 ## How one tick runs
 
 `step.py:run_tick` runs the passes in `DEFAULT_PASSES` order. The schedule tuple `DEFAULT_PASS_RATES` gives <!-- generated:begin pass-rates -->`(1, 1, 2, 2, 2, 2, 8, 2, 8)`<!-- generated:end pass-rates -->. A direct call to `run_tick` or `run_ticks` uses `rates=None` by default, so every pass runs on every tick. `WorldConfig.use_pass_rates` defaults to `True`, so world steps use the schedule. A rate over 1 runs a pass only on ticks that divide by the rate. 

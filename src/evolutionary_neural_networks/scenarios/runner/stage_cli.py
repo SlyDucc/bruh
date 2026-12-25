@@ -75,6 +75,7 @@ def add_common_stage_args(
         parser.add_argument("--survival-weight", type=float)
     parser.add_argument("--physics-ticks", type=int)
     parser.add_argument("--fluid-flow", action="store_true", help="use the ADR 0020 face solver")
+    parser.add_argument("--rust-physics", action="store_true", help="run the physics in the Rust CPU library")
     for add in after_physics:
         add(parser)
     _add_tail_args(parser, survival_position, out_dir, smoke_help)
