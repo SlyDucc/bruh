@@ -1,7 +1,7 @@
-"""Python side of the Rust CPU physics in `matter/rust/`: build, load, and call it from JAX code.
+"""Python side of the Rust CPU world in `matter/rust/`: build, load, and call it from JAX code.
 
-- `run_native_ticks` works eagerly and under `jax.jit`, `vmap`, and `scan`. A batch of worlds is one Rust call, which
-  splits the worlds over the CPU cores.
+- `call_library` works eagerly and under `jax.jit`, `vmap`, and `scan`. A batch of worlds is one Rust call, which splits
+  the worlds over the CPU cores. `world/native_step.py` and `agents/native_sight.py` use it.
 - The Rust passes give the same cells as the JAX passes, bit for bit, and skip cells that a pass cannot change
   (ADR 0019).
 - The library is a local build output. `python -m evolutionary_neural_networks.matter.native` builds it with Cargo.
@@ -113,9 +113,15 @@ def build_library() -> Path:
     return LIBRARY
 
 
+def _runs_on_cpu() -> bool:
+    """Return whether JAX places new work on the CPU. `jax.default_device` overrules the default backend."""
+    device = jax.config.jax_default_device
+    return (jax.default_backend() if device is None else getattr(device, "platform", device)) == "cpu"
+
+
 def is_available() -> bool:
     """Return whether this process can run the Rust physics: an up-to-date library and JAX on the CPU."""
-    return _is_built() and jax.default_backend() == "cpu"
+    return _is_built() and _runs_on_cpu()
 
 
 @cache
@@ -130,20 +136,64 @@ def _register(name: str) -> None:
 
 
 def call_library(name: str, outputs, *inputs):
-    """Call one handler of rust/src/ffi.rs and return arrays with the shapes and dtypes of `outputs`.
+    """Call one handler of rust/src/ffi/ and return arrays with the shapes and dtypes of the pytree `outputs`.
 
     XLA passes its arrays to Rust without a copy. Under `vmap`, an input that all worlds share gets batch axes of
     size 1.
     """
-    if jax.default_backend() != "cpu":
-        raise RuntimeError("the Rust physics runs on the CPU only; set JAX_PLATFORMS=cpu")
+    if not _runs_on_cpu():
+        raise RuntimeError(
+            "the Rust world runs on the CPU, and only Stage 1 keeps its brains on another device; set JAX_PLATFORMS=cpu"
+        )
     _register(name)
-    shapes = jax.tree.map(lambda value: jax.ShapeDtypeStruct(value.shape, value.dtype), outputs)
-    return jax.ffi.ffi_call(name, shapes, vmap_method="expand_dims")(*inputs)
+    leaves, structure = jax.tree.flatten(outputs)
+    shapes = [jax.ShapeDtypeStruct(value.shape, value.dtype) for value in leaves]
+    return structure.unflatten(jax.ffi.ffi_call(name, shapes, vmap_method="expand_dims")(*inputs))
 
 
 def _pack(chem: Chemistry, names: tuple[str, ...], dtype) -> jax.Array:
     return jnp.concatenate([jnp.ravel(getattr(chem, name)).astype(dtype) for name in names])
+
+
+def optional_array(value, rank: int, dtype) -> jax.Array:
+    """Return `value`, or an array with no elements, which Rust reads as a field that the world does not have."""
+    return jnp.zeros((0,) * rank, dtype) if value is None else value
+
+
+def cell_inputs(cells: Cells) -> list[jax.Array]:
+    """Return every cell field in the order of `Fields` in rust/src/ffi/mod.rs."""
+    fields = {name: getattr(cells, name, None) for name in CELL_FIELDS + FLOW_FIELDS}
+    wrong = [name for name, value in fields.items() if value is not None and value.dtype != _FIELD_DTYPES[name]]
+    if wrong:
+        raise TypeError(f"the Rust physics cannot read the dtype of {wrong}")
+    return [optional_array(value, 3 + (name in _FACE_VECTORS), _FIELD_DTYPES[name]) for name, value in fields.items()]
+
+
+def replace_fields(tree, names: tuple[str, ...], values):
+    """Return `tree` with new values for the named fields that it has."""
+    return tree.replace(
+        **{name: value for name, value in zip(names, values, strict=True) if getattr(tree, name, None) is not None}
+    )
+
+
+def chem_inputs(chem: Chemistry) -> tuple[jax.Array, ...]:
+    """Return the chemistry tables that the physics reads. They must be the same for every world of a batch."""
+    return _pack(chem, INT_TABLES, jnp.int32), _pack(chem, FLOAT_TABLES, jnp.float32), jnp.int32(len(chem.names))
+
+
+def plan_inputs(start_tick, rate_tick, n_ticks, passes, rates) -> tuple[jax.Array, ...]:
+    """Return the schedule in the order of `Plan` in rust/src/ffi/mod.rs."""
+    return tuple(jnp.asarray(value, jnp.int32) for value in (start_tick, rate_tick, n_ticks, passes, rates))
+
+
+def key_words(key) -> jax.Array:
+    """Return the two words of a threefry key, and refuse random streams that Rust does not copy."""
+    if not jax.config.jax_threefry_partitionable or not jax.config.jax_legacy_random_uniform:
+        raise RuntimeError("the Rust physics copies the default JAX random streams; restore the default JAX settings")
+    key = jax.random.key_data(key) if jnp.issubdtype(key.dtype, jax.dtypes.prng_key) else key
+    if key.shape != (2,):
+        raise ValueError("the Rust physics needs a threefry2x32 key")
+    return key
 
 
 def run_native_ticks(cells: Cells, chem: Chemistry, key, start_tick, n_ticks, passes, rates, rate_tick) -> Cells:
@@ -153,37 +203,10 @@ def run_native_ticks(cells: Cells, chem: Chemistry, key, start_tick, n_ticks, pa
     The schedule rules are those of `matter.step.run_tick`. The chemistry, `n_ticks`, and `rates` must be the same
     for every world of a `vmap` batch.
     """
-    if not jax.config.jax_threefry_partitionable or not jax.config.jax_legacy_random_uniform:
-        raise RuntimeError("the Rust physics copies the default JAX random streams; restore the default JAX settings")
-    key = jax.random.key_data(key) if jnp.issubdtype(key.dtype, jax.dtypes.prng_key) else key
-    if key.shape != (2,):
-        raise ValueError("the Rust physics needs a threefry2x32 key")
-    fields = {name: getattr(cells, name, None) for name in CELL_FIELDS + FLOW_FIELDS}
-    wrong = [name for name, value in fields.items() if value is not None and value.dtype != _FIELD_DTYPES[name]]
-    if wrong:
-        raise TypeError(f"the Rust physics cannot read the dtype of {wrong}")
-    # Rust reads a field with zero cells as a field that the world does not have.
-    arrays = [
-        jnp.zeros((0,) * (3 + (name in _FACE_VECTORS)), _FIELD_DTYPES[name]) if value is None else value
-        for name, value in fields.items()
-    ]
-    result = call_library(
-        "matter_run_ticks",
-        arrays,
-        *arrays,
-        _pack(chem, INT_TABLES, jnp.int32),
-        _pack(chem, FLOAT_TABLES, jnp.float32),
-        key,
-        jnp.asarray(start_tick, jnp.int32),
-        jnp.asarray(rate_tick, jnp.int32),
-        jnp.asarray(n_ticks, jnp.int32),
-        jnp.int32(len(chem.names)),
-        jnp.asarray(passes, jnp.int32),
-        jnp.asarray(rates, jnp.int32),
-    )
-    return cells.replace(
-        **{name: after for (name, before), after in zip(fields.items(), result, strict=True) if before is not None}
-    )
+    arrays, words = cell_inputs(cells), key_words(key)
+    plan = plan_inputs(start_tick, rate_tick, n_ticks, passes, rates)
+    result = call_library("matter_run_ticks", arrays, *arrays, *chem_inputs(chem), *plan, words)
+    return replace_fields(cells, CELL_FIELDS + FLOW_FIELDS, result)
 
 
 if __name__ == "__main__":

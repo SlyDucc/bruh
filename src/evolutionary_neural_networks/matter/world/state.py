@@ -18,7 +18,8 @@ from ..flow import enable_flow
 class WorldConfig:
     """Frozen world constants: grid, body constants, step counts, and the physics engine.
 
-    `rust_physics` runs the passes and the senses in the Rust CPU library, which has no use for `move_capacity`.
+    `rust_physics` runs the world (senses, actions, physics and body effects) in the Rust CPU library, which has no use
+    for `move_capacity`. The brains run in JAX.
     """
 
     grid: Config

@@ -1,4 +1,4 @@
-"""Python side of `rust/src/sight.rs`: the grid part of `senses.sense_all` for the CPU (ADR 0037).
+"""Python side of `rust/src/agents/sight.rs`: the grid part of `senses.sense_all` for the CPU (ADR 0037).
 
 A bfloat16 has 65,536 bit patterns, so JAX computes its tanh values once for all of them, and Rust reads that table.
 Both engines then use the same tanh.
@@ -11,7 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from ..cells import Cells
-from ..native import call_library
+from ..native import call_library, optional_array
 from .bodies import Bodies
 from .los import _build_los_tables
 from .rays import _ray_offsets_np
@@ -51,8 +51,7 @@ def native_sight(
         cells.light,
         cells.odor,
         cells.sound,
-        # Rust reads a field with zero cells as a field that the world does not have.
-        jnp.zeros((0, 0, 0), jnp.uint8) if cells.moisture is None else cells.moisture,
+        optional_array(cells.moisture, 3, jnp.uint8),
         features,
         bodies.pos,
         bodies.facing,

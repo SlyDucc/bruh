@@ -70,6 +70,34 @@ def test_react_matches_in_every_phase(chem, patchy) -> None:
         assert _changed(cells, _compare(REACT, cells, _busy_reactions(chem, tick), tick, tick), "material") > 5
 
 
+def test_a_change_of_only_the_reaction_products_is_seen(chem) -> None:
+    """Rust keeps the tables of the last call. The two catalogs differ in no float table."""
+    cells = random_cells(chem, GRID, 3)
+    first = _busy_reactions(chem, 3)
+    second = first.replace(prod_a=jnp.where(first.prod_a >= 0, (first.prod_a + 1) % len(chem.names), first.prod_a))
+    results = [_compare(REACT, cells, rules, 3) for rules in (first, second)]
+    assert _changed(*results, "material") > 0
+
+
+def test_a_cell_that_ages_into_an_emitter_emits_in_the_same_tick(chem) -> None:
+    air, seed_id, plant, fruit = (chem.names.index(name) for name in ("air", "seed", "plant", "fruit"))
+    rules = chem.replace(
+        age_into=chem.age_into.at[seed_id].set(plant),
+        max_age=chem.max_age.at[seed_id].set(5),
+        emit_product=jnp.full_like(chem.emit_product, -1).at[plant].set(fruit),
+        emit_chance=jnp.zeros_like(chem.emit_chance).at[plant].set(1.0),
+        emit_need=jnp.full_like(chem.emit_need, -1),
+        emit_need_below=jnp.full_like(chem.emit_need_below, -1),
+        emit_min_light=jnp.zeros_like(chem.emit_min_light),
+        emit_need_moisture_below=jnp.zeros_like(chem.emit_need_moisture_below),
+    )
+    cells = random_cells(chem, GRID, 2)
+    material = jnp.full_like(cells.material, air).at[2:10:3, 3, 2:14:3].set(seed_id)
+    cells = cells.replace(material=material, age=jnp.full_like(cells.age, 9), temp=jnp.full_like(cells.temp, 20.0))
+    after = _compare(LIFE, cells, rules, 2)
+    assert int((after.material == fruit).sum()) > 0
+
+
 def test_react_matches_with_the_shipped_catalog(chem) -> None:
     fired = 0
     for tick in range(8):

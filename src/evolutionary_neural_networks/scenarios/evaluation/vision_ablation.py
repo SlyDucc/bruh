@@ -112,11 +112,9 @@ def _ablation_step(
         return ablate_observation(cells, bodies, chem, body_cfg, mode_id, sand_id, air_id, const_far_feat)
 
     alive = state.bodies.alive
-    next_state, food_eaten, logits, _ = advance_world(
-        state, genomes, chem, brain, config, rate_tick=state.tick, sense=sense
-    )
+    next_state, logits, acted = advance_world(state, genomes, chem, brain, config, rate_tick=state.tick, sense=sense)
     eat_choice = ((jnp.argmax(logits[:, 7:13], axis=-1) == _INTERACT_EAT) & alive).astype(jnp.float32)
-    gain = food_energy_gain(state.bodies, next_state.bodies, food_eaten)
+    gain = food_energy_gain(state.bodies, next_state.bodies, acted.food_eaten)
     return next_state, (gain, next_state.bodies.alive.astype(jnp.float32), alive.astype(jnp.float32), eat_choice)
 
 

@@ -53,6 +53,14 @@ def random_cells(chem: Chemistry, grid: Config, seed: int, *, patchy: bool = Fal
     )
 
 
+def rust_ticks(cells: Cells, chem: Chemistry, key, start_tick, n_ticks, rates=None, rate_tick=None) -> Cells:
+    """Run `run_ticks` with `DEFAULT_PASSES` in Rust."""
+    indices = tuple(range(len(DEFAULT_PASSES)))
+    rates = (1,) * len(indices) if rates is None else rates
+    rate_tick = start_tick if rate_tick is None else rate_tick
+    return run_native_ticks(cells, chem, key, start_tick, n_ticks, indices, rates, rate_tick)
+
+
 def native_pass(index: int, cells: Cells, chem: Chemistry, key, tick: int) -> Cells:
     """Run one Rust pass for one tick. `reference_pass` with the same arguments must give the same cells."""
     return run_native_ticks(cells, chem, key, tick, 1, (index,), (1,), tick)

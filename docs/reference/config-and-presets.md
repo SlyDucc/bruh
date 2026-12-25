@@ -217,7 +217,7 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 | `persist_world` | `False` | Keep cells across body resets when true |
 | `move_capacity` | `None` | Maximum active movement blocks across a batch |
 | `fluid_flow` | `False` | Use the full grid for pressure and fluid transport ([ADR 0020](../adr/0020-fluid-flow.md)) |
-| `rust_physics` | `False` | Run the passes and the senses in the Rust CPU library ([ADR 0037](../adr/0037-rust-cpu-physics.md)) |
+| `rust_physics` | `False` | Run the senses, actions, physics and body effects in the Rust CPU library ([ADR 0037](../adr/0037-rust-cpu-physics.md)) |
 
 <!-- generated:end world-config -->
 

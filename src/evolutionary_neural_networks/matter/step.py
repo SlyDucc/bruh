@@ -25,7 +25,6 @@ from .chemistry import Chemistry
 from .chemistry.fire import fire_pass
 from .chemistry.react import react_pass
 from .fluids.flow import flow_pass, refresh_flow
-from .native import run_native_ticks
 from .physics.charge import charge_pass
 from .physics.heat import heat_pass
 from .physics.moisture import moisture_pass
@@ -324,20 +323,3 @@ def run_ticks(
     if isinstance(n_ticks, Tracer):
         return _run_ticks_fori(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)
     return _run_ticks_scan(cells, chem, key, start_arr, n_ticks, passes, rates, rate_tick, select_rates)
-
-
-def run_rust_ticks(
-    cells: Cells,
-    chem: Chemistry,
-    key: jax.Array,
-    start_tick: int | jax.Array,
-    n_ticks: int | jax.Array,
-    rates: tuple[int, ...] | jax.Array | None = None,
-    rate_tick: int | jax.Array | None = None,
-) -> Cells:
-    """Run `run_ticks` with `DEFAULT_PASSES` in the Rust CPU library."""
-    indices = tuple(range(len(DEFAULT_PASSES)))
-    rates = (1,) * len(indices) if rates is None else rates
-    return run_native_ticks(
-        cells, chem, key, start_tick, n_ticks, indices, rates, start_tick if rate_tick is None else rate_tick
-    )

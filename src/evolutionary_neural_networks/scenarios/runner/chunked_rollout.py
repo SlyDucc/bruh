@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, rate_cycle_period
-from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
+from evolutionary_neural_networks.matter.world import SplitRollout, WorldConfig, run_steps
 
 # About 20 host checks for a 4,000-step episode; each check waits for the chunk to finish.
 CHUNK_STEPS = 200
@@ -102,6 +102,9 @@ class ChunkedRollout:
             raise ValueError(f"compact_sizes must be positive, got {compact_sizes}")
         self._compact_sizes = tuple(sorted({int(size) for size in compact_sizes}))
         self._compiled: dict = {}
+        # The Rust world runs on the CPU. When JAX has another device, the brains stay there.
+        self._splits = cfg.rust_physics and jax.default_backend() != "cpu"
+        self._split_rollouts: dict = {}
         self.compile_s = 0.0
         self.steps_run = 0
         self.steps_planned = 0
@@ -127,7 +130,10 @@ class ChunkedRollout:
         active_orig = np.arange(worlds, dtype=np.int32)
         while done < self._steps:
             length = min(self._chunk, self._steps - done)
-            run = self._executable(brain, length, done, states, genomes)
+            if self._splits:
+                run = self._split_run(brain, length)
+            else:
+                run = self._executable(brain, length, done, states, genomes)
             states, metrics = run(states, genomes, jnp.asarray(done * self._cfg.physics_ticks, jnp.int32))
             if batch_size < worlds:
                 metrics = _place_chunk(worlds, active_orig, metrics)
@@ -143,6 +149,9 @@ class ChunkedRollout:
                 break
             target = _pick_bucket(live_count, batch_size, self._compact_sizes)
             if target < batch_size:
+                if self._splits:
+                    # One gather runs on one device.
+                    states, genomes = jax.device_put((states, genomes), jax.devices()[0])
                 states, genomes, active_orig = _compact_batch(states, genomes, alive_world, active_orig, target, worlds)
                 batch_size = target
         self.steps_planned += worlds * self._steps
@@ -152,6 +161,17 @@ class ChunkedRollout:
         food = jnp.concatenate(foods, axis=1).sum(axis=1)
         alive = jnp.concatenate(alives, axis=1).sum(axis=1)
         return np.asarray(food, dtype=np.float32), np.asarray(alive, dtype=np.float32)
+
+    def _split_run(self, brain, length: int):
+        """Return `(states, genomes, start_tick) -> (states, metrics)` with the brains and the worlds on two devices.
+
+        JAX compiles its programs in the first call, so `compile_s` does not count them.
+        """
+        if id(brain) not in self._split_rollouts:
+            # Keep the brain, so that its `id` cannot pass to another brain.
+            self._split_rollouts[id(brain)] = (brain, SplitRollout(self._chem, brain, self._cfg))
+        rollout = self._split_rollouts[id(brain)][1]
+        return lambda states, genomes, start_tick: rollout.run(states, genomes, length, int(start_tick))
 
     def _program(self, brain, length: int, residue: int | None):
         """Return the uncompiled chunk `(states, genomes, start_tick) -> (states, metrics)` for a batch of worlds."""

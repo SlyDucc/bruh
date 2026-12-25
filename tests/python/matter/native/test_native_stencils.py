@@ -48,6 +48,29 @@ def test_layers_and_a_lone_charge_match_jax(index: int, chem) -> None:
     assert_same_cells(native_pass(index, cells, chem, key, 2), reference_pass(index, cells, chem, key, 2))
 
 
+@pytest.mark.parametrize("index", CHANGED)
+@pytest.mark.parametrize("end", (0, -1))
+def test_rows_that_differ_only_at_one_end_match_jax(index: int, end: int, chem) -> None:
+    """A row of one material still needs a look at its first and last cell. The length is not a multiple of 8."""
+    grid = Config(12, 8, 12)
+    cells, key = random_cells(chem, grid, 6), jax.random.PRNGKey(4)
+    calm = cells.replace(
+        material=jnp.full_like(cells.material, chem.names.index("air")),
+        temp=jnp.full_like(cells.temp, 20.0),
+        moisture=jnp.zeros_like(cells.moisture),
+    )
+    names = ("material", "temp", "moisture")
+    cells = calm.replace(
+        **{name: getattr(calm, name).at[:, :, end].set(getattr(cells, name)[:, :, 5]) for name in names}
+    )
+    assert_same_cells(native_pass(index, cells, chem, key, 1), reference_pass(index, cells, chem, key, 1))
+
+
+def test_moisture_of_a_row_length_that_is_no_multiple_of_8_matches_jax(chem) -> None:
+    cells, key = random_cells(chem, Config(12, 8, 12), 7), jax.random.PRNGKey(6)
+    assert_same_cells(native_pass(MOISTURE, cells, chem, key, 0), reference_pass(MOISTURE, cells, chem, key, 0))
+
+
 @pytest.mark.parametrize("index", (HEAT, CHARGE, FIELDS))
 @pytest.mark.parametrize("tick_s", (0.02, 0.5, 3.0))
 def test_other_tick_lengths_match_jax(index: int, tick_s: float, chem) -> None:

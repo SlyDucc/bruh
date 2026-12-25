@@ -98,7 +98,6 @@ fn rise(
     [below, above]: [usize; 2],
     open: &mut [u8],
     density: &mut [Vec<f32>; 2],
-    blocked: Option<&[bool]>,
 ) {
     let nz = open.len();
     for (density, row) in density.iter_mut().zip([below, above]) {
@@ -115,11 +114,6 @@ fn rise(
     if !any_set(open) {
         return;
     }
-    if let Some(blocked) = blocked {
-        for (z, open) in open.iter_mut().enumerate() {
-            *open &= !(blocked[below + z] | blocked[above + z]) as u8;
-        }
-    }
     swap_where!(world.temp, u16, [below, above], open);
     swap_where!(world.charge, i8, [below, above], open);
     swap_where!(world.burn, u8, [below, above], open);
@@ -130,7 +124,8 @@ fn rise(
 }
 
 /// Swap cells inside the blocks of `phase`. `powders_only` keeps the swaps that involve a powder and drops the
-/// sideways rule. A cell with `blocked` set never moves; the slice has one entry per cell.
+/// sideways rule. Callers pass `blocked` only with `powders_only`: a cell with it set never
+/// moves, and the slice has one entry per cell.
 pub fn exchange(world: &mut World, chem: &Chem, key: Key, phase: u32, powders_only: bool, blocked: Option<&[bool]>) {
     let [ox, oy, oz] = block_offset(phase);
     let (nx, ny, nz) = (world.nx, world.ny, world.nz);
@@ -153,7 +148,7 @@ pub fn exchange(world: &mut World, chem: &Chem, key: Key, phase: u32, powders_on
             if !powders_only && y + 1 < ny {
                 for pair in [[rows[0], rows[1]], [rows[2], rows[3]]] {
                     mixed.fill_single(oz, &mut open);
-                    rise(world, &gas_density, pair, &mut open, &mut density, blocked);
+                    rise(world, &gas_density, pair, &mut open, &mut density);
                 }
             }
             for (bz, _) in mixed.blocks.iter().enumerate().filter(|(_, &mixed)| mixed) {
