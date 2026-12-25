@@ -13,6 +13,7 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
+from evolutionary_neural_networks.brains.io import BrainConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
@@ -29,7 +30,8 @@ def evaluate():
     summary = json.loads((RUN / "summary.json").read_text())
     args = summary["manifest"]["config"]["arguments"]
     genome, config, info = load_genome(RUN / "best_genome.npz")
-    if info["gen"] != summary["best_gen"] or config.to_dict() != summary["manifest"]["config"]["brain"]:
+    recorded = BrainConfig.from_dict(summary["manifest"]["config"]["brain"])
+    if info["gen"] != summary["best_gen"] or config != recorded:
         raise ValueError("Checkpoint does not match the recorded training run")
     agents = args["agents_per_world"]
     world = WorldConfig(
