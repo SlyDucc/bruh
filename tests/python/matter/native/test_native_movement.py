@@ -73,6 +73,28 @@ def test_liquids_look_for_a_drop_like_jax(chem, reference):
     assert min(moved) > 10
 
 
+def test_a_liquid_sees_a_drop_as_far_away_as_in_jax(chem, reference):
+    """Each row along z holds one water cell on a stone floor, 1 to 12 cells away from a hole."""
+    cells = random_cells(chem, Config(14, 8, 16), 4)
+    names = {name: chem.names.index(name) for name in ("air", "rock", "water")}
+    material = np.full(cells.material.shape, names["air"], np.uint8)
+    material[:, :3] = names["rock"]
+    # Walls keep each drop inside its row.
+    material[::2] = names["rock"]
+    for x, distance in zip(range(1, 14, 2), (1, 4, 7, 8, 9, 10, 12), strict=True):
+        material[x, 1:3, 14] = names["air"]
+        material[x, 3, 14 - distance] = names["water"]
+    rules = chem.replace(spread_chance=jnp.ones_like(chem.spread_chance))
+    cells = cells.replace(material=jnp.asarray(material))
+    left = set()
+    for tick in range(8):
+        actual = native_pass(MOVE, cells, rules, KEY, tick)
+        expected = DEFAULT_PASSES[MOVE](cells, rules, jax.random.fold_in(KEY, tick * 16), tick % 8)
+        assert_same_cells(actual, expected.clear_changed_sites(cells.material), f"tick={tick}")
+        left |= set(np.argwhere(np.asarray(actual.material != cells.material))[:, 0].tolist())
+    assert left == {1, 3, 5, 7}, "a drop is in reach up to 8 cells away"
+
+
 def test_move_matches_in_warm_air(chem, reference):
     """Blocks of one gas move no material, only heat, and temperatures close together can share one density."""
     cells = random_cells(chem, GRID, 2)
