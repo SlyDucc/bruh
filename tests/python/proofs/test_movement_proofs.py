@@ -23,10 +23,10 @@ FIXED = ("light", "odor", "sound")
 def _block(powders_only: bool):
     """Translate one block. Eight cells hold at most eight materials, so tables with eight rows cover every case."""
 
-    def rules(material, temp, state, density, spread, draws, gates, blocked):
+    def rules(material, temp, state, density, spread, draws, gates, blocked, downhill):
         chem = types.SimpleNamespace(state=state, density=density, spread_chance=spread)
         return move._movement_rules(
-            tuple(material), tuple(temp), chem, draws, tuple(gates), powders_only, list(blocked)
+            tuple(material), tuple(temp), chem, draws, tuple(gates), powders_only, list(blocked), tuple(downhill)
         )
 
     material = symbols("material", (CORNERS, 1), np.uint8)
@@ -43,6 +43,7 @@ def _block(powders_only: bool):
         symbols("draws", (CORNERS, 1), np.float32),
         gates,
         blocked,
+        symbols("downhill", (CORNERS, 1), np.uint8),
     )
     known = [z3.ULT(cell, CORNERS) for cell in material.flat]
     return types.SimpleNamespace(

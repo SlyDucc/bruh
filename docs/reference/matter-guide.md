@@ -110,7 +110,8 @@ Passes in step order:
 1. Move, rate 1 (`physics/move.py:move_pass`).
    Cells swap inside 2 by 2 by 2 blocks under gravity and flow rules.
    Denser movable cells drop, powders and liquids slide diagonally down.
-   By default, liquids and gases also swap sideways by spread chance.
+   By default, a liquid also moves sideways by spread chance toward a drop at most 8 cells away, and rests on level ground.
+   Gases mix sideways by spread chance.
    With `WorldConfig.fluid_flow=True`, the move pass uses the [face solver](#fluid-flow) for liquids and gases.
 
 2. Support, rate 1 (`physics/support.py:support_pass`).
