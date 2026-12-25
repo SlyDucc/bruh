@@ -38,12 +38,13 @@ A cell moves at most once in each tick. The moving air thus holds back the water
 
 ## Decision
 
-Keep block movement as the default, and change two rules.
+Keep block movement as the default, and change these rules.
 
 1. **A liquid goes sideways only toward a drop.** A drop is a cell at the same height that is lighter than the liquid and has a lighter cell below it.
    The liquid must reach the drop through cells that are lighter than the liquid. It takes a shortest path.
 2. **The search stops after 8 cells.** `DROP_REACH` sets this limit. A liquid with no drop in reach stays in its place.
-3. **Swaps between two gas cells go last in each tick.** Liquids and powders move first.
+3. **Liquids move before gases in each tick.** Cells that sink go first, then liquids slide and spread.
+   Warm air rises next, then powders slide, and gases mix last. Rising air thus still holds back powders, as before.
 
 The rules apply to each liquid in the catalog and name no material.
 The spread chance of the liquid still sets its speed.
@@ -54,6 +55,7 @@ The spread chance of the liquid still sets its speed.
 - **Decrease the spread chance of water:** The same motion continues at a lower speed.
 - **Stop the search after 4 cells:** This costs less, but a wall of water 8 cells high kept a difference of 5 cells. With 8 cells the difference was 2.
 - **Keep the order of the gas swaps:** With rule 1 alone, the wall of water did not fall in 800 ticks.
+- **Let powders slide before warm air rises:** Heaps then slide more often. Ecosystem worlds kept 296 plant cells instead of 494.
 
 ## Consequences
 
@@ -67,14 +69,14 @@ The spread chance of the liquid still sets its speed.
 - A wide pool can keep steps one cell high on its surface.
 - A thin layer of water on a floor does not drain fully through an opening. Only water within 8 cells of the drop flows out.
 - Water still does not level through a pipe, and it still leaks between solid cells that touch only at an edge.
-- The search adds work to each tick. In the Stage 1 cost checks, a training step has 2.8% more GPU launches and 39% more CPU arithmetic. GPU time is not measured.
-- Results change for the same seed, and fewer plants live away from the water, because stray water no longer wets the land.
-  The table gives the plant cells after 4,000 ticks, as the sum of 8 worlds of 32 by 16 by 32 cells for each type.
+- The search adds work to each tick. In the Stage 1 cost checks, a training step has 3.1% more GPU launches and 39% more CPU arithmetic. With 4 ticks in each step, which Stages 2 to 4 use, it has 10.0% more GPU launches. GPU time is not measured.
+- Results change for the same seed, and fewer plants live away from the water. Stray water used to wet the land, and settled water does not.
+  The table gives the plant cells after 4,000 ticks, as the sum of 16 worlds of 32 by 16 by 32 cells for each type.
 
   | World type | Before | After |
   | :--- | ---: | ---: |
-  | Ecosystem | 258 | 185 |
-  | Wetland | 1206 | 1244 |
-  | Arid | 79 | 54 |
-  | Forest | 703 | 437 |
-  | Highlands | 140 | 92 |
+  | Ecosystem | 527 | 494 |
+  | Wetland | 2330 | 2001 |
+  | Arid | 163 | 114 |
+  | Forest | 1262 | 781 |
+  | Highlands | 304 | 210 |

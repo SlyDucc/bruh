@@ -92,21 +92,19 @@ def _diagonal(
     ok_x: jax.Array,
     ok_y: jax.Array,
     ok_z: jax.Array,
-    powders_only=False,
+    slider: int,
 ) -> None:
-    """Rule (b): an unsupported powder or liquid slides diagonally down."""
+    """Rule (b): an unsupported cell of the `slider` state (powder or liquid) slides diagonally down."""
     for upper in (2, 3, 6, 7):
         below = upper ^ 2
         supported = ~((state[below] != SOLID) & (eff[below] < eff[upper]))
-        is_source = (state[upper] == POWDER) | (state[upper] == LIQUID)
-        if powders_only:
-            is_source = state[upper] == POWDER
+        is_source = state[upper] == slider
         dx = (upper >> 2) & 1
         dz = upper & 1
         targets = (((dx ^ 1) << 2) | dz, (dx << 2) | (dz ^ 1), ((dx ^ 1) << 2) | (dz ^ 1))
         gates = (ok_y & ok_x, ok_y & ok_z, ok_y & ok_x & ok_z)
         for target, gate in zip(targets, gates, strict=True):
-            do = is_source & supported & (state[upper] != SOLID) & ((state[target] == GAS) | (state[target] == LIQUID))
+            do = is_source & supported & ((state[target] == GAS) | (state[target] == LIQUID))
             do = do & (eff[target] < eff[upper]) & ~moved[upper] & ~moved[target] & gate
             _swap(do, upper, target, moved, perm)
             # A later source can stand above this target even though the target cannot move again.
@@ -203,12 +201,16 @@ def _movement_rules(mat, temp_c, chem, draws, gates, powders_only=False, blocked
     moved = list(blocked) if blocked is not None else [jnp.zeros(block_shape, dtype=bool) for _ in range(8)]
     perm = [jnp.full(block_shape, i, dtype=jnp.uint8) for i in range(8)]
     _vertical(state, eff, moved, perm, ok_y, powders_only)
-    _diagonal(state, eff, moved, perm, ok_x, ok_y, ok_z, powders_only)
-    state, eff, moved, perm = (list(registers) for registers in jax.lax.optimization_barrier((state, eff, moved, perm)))
     if not powders_only:
+        _diagonal(state, eff, moved, perm, ok_x, ok_y, ok_z, LIQUID)
+        registers = jax.lax.optimization_barrier((state, eff, moved, perm))
+        state, eff, moved, perm = (list(register) for register in registers)
         _sideways(mat, state, eff, spread, moved, perm, draws, downhill, ok_x, ok_z)
-        # Gases go last: warm air rises on every tick, and would hold back the water beside it (ADR 0036).
+        # Warm air rises on every tick and holds back what is beside it. The liquids go first, so that a wall of
+        # water falls. The powders go later, so that heaps slide no more often than they need to (ADR 0036).
         _vertical(state, eff, moved, perm, ok_y, gases=True)
+    _diagonal(state, eff, moved, perm, ok_x, ok_y, ok_z, POWDER)
+    if not powders_only:
         _sideways(mat, state, eff, spread, moved, perm, draws, None, ok_x, ok_z)
     return jnp.stack(perm, axis=-1)
 

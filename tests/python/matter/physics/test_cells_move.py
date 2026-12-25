@@ -131,6 +131,15 @@ def test_rising_warm_air_does_not_hold_back_water(chem: Chemistry, canonical_pas
     )
 
 
+def test_rising_warm_air_holds_back_a_powder(chem: Chemistry, canonical_pass_jits) -> None:
+    """Without this order, heaps slide more often and ecosystem worlds lose plants (ADR 0036)."""
+    cells = _cells_with(chem, 8, {(3, 3, 3): "sand", (3, 2, 3): "rock", (2, 2, 2): "rock", (3, 2, 2): "rock"})
+    cells = cells.replace(temp=cells.temp.at[2, 2, 3].set(200).at[2, 3, 3].set(0))
+    out = canonical_pass_jits["move"](cells, jax.random.PRNGKey(KEY_VERTICAL), jnp.asarray(0, jnp.int32))
+    np.testing.assert_array_equal(np.array(out.material), np.array(cells.material))
+    assert float(out.temp[2, 3, 3]) == 200
+
+
 def test_conservation_over_eight_ticks(chem: Chemistry, canonical_pass_jits, canonical_run_tick) -> None:
     """Eight move ticks keep each material count exact; all passes keep the shell.
 

@@ -156,8 +156,9 @@ Life runs least often.
 Growth and aging change slowly next to falling sand.
 
 The move pass sorts swaps in a fixed order.
-Vertical swaps run first, then diagonal slides, then sideways swaps of liquids.
-Swaps between two gas cells run last, so moving air does not hold back water.
+Denser cells sink first. Then liquids slide diagonally and spread sideways, and warm gas rises.
+Powders slide diagonally after that, and gases mix sideways last.
+Moving air thus does not hold back water.
 A liquid moves sideways only toward a drop at most 8 cells away.
 Without a drop in reach it rests.
 [ADR 0036](../adr/0036-liquids-stop-on-level-ground.md) gives the reason.
