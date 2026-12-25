@@ -7,10 +7,10 @@ import jax.numpy as jnp
 from matter_physics.chemistry import Chemistry
 from matter_physics.step import configured_passes, pass_rates_for_ticks, run_ticks
 
-from ...brains.io import BrainObs
 from ..agents import Bodies, apply_body_effects, resolve_burial
 from ..agents.actions import apply_actions
 from ..agents.senses import sense_all
+from .brain_io import brain_actions, check_motor_batch, observations
 from .state import WorldConfig, WorldState
 
 
@@ -57,28 +57,6 @@ def _zero_metrics(count: int) -> dict:
     }
 
 
-def _brain_actions(state, genomes, chem, brain, config, sense, can_act):
-    alive = state.bodies.alive
-    acting = alive if can_act is None else alive & can_act
-    spatial, scalar, aim_feat = sense(state.cells, state.bodies, chem, config.body)
-    obs = BrainObs(
-        spatial=spatial,
-        scalar=scalar,
-        aim_features=aim_feat,
-        reward_delta=state.last_reward_delta,
-        born=jnp.zeros_like(alive),
-    )
-    actions_out, new_carry_raw = jax.vmap(brain.apply)(genomes, state.brain_carry, obs)
-    logits = jnp.where(acting[:, None], actions_out.logits, jnp.zeros_like(actions_out.logits))
-
-    def freeze(new, old):
-        cond = alive.reshape((-1,) + (1,) * (new.ndim - 1))
-        return jnp.where(cond, new, old)
-
-    brain_carry = jax.tree.map(freeze, new_carry_raw, state.brain_carry)
-    return logits, brain_carry
-
-
 class ActedStep(NamedTuple):
     """One step after the actions and before the physics, with the values that `settle_step` compares against."""
 
@@ -92,6 +70,7 @@ class ActedStep(NamedTuple):
 
 def act_step(cells, bodies: Bodies, logits, chem: Chemistry, body_cfg, key, *, record_events=False) -> ActedStep:
     """Split the step key and resolve the actions. `resolved` holds what `apply_actions` returns."""
+    check_motor_batch(logits, body_cfg, bodies.alive.shape[0])
     next_key, act_key, physics_key = jax.random.split(key, 3)
     resolved = apply_actions(cells, bodies, logits, chem, body_cfg, act_key, record_events=record_events)
     _, acted, expected_cost = resolved[:3]
@@ -157,15 +136,17 @@ def advance_world(
     static_rate_mod=None,
     *,
     record_events=False,
-    sense=sense_all,
     can_act=None,
 ) -> tuple[WorldState, jax.Array, jax.Array, tuple]:
     """Resolve actions before physics; return `(state, food_eaten, logits, resolved actions)`.
 
-    `sense` replaces the observation encoder, so a caller can change what brains see and keep the world rules.
     `can_act` is an optional `(A,)` mask. An agent outside it still senses and updates its brain, but does nothing.
     """
-    logits, brain_carry = _brain_actions(state, genomes, chem, brain, config, sense, can_act)
+    senses = sense_all(state.cells, state.bodies, chem, config.body)
+    obs = observations(senses, state.last_reward_delta)
+    logits, brain_carry = brain_actions(
+        brain, config.body, genomes, state.brain_carry, obs, state.bodies.alive, can_act
+    )
     new_state, food_eaten, resolved = resolve_step(
         state, logits, brain_carry, chem, config, rate_tick, static_rate_mod, record_events=record_events
     )

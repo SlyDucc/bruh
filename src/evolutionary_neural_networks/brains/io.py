@@ -9,6 +9,7 @@ from typing import Any
 
 import flax.struct
 import jax
+import jax.numpy as jnp
 
 ARCHITECTURES = ("growing", "gru", "gru_memory", "lstm", "transformer")
 N_ACTIONS = 13  # 7 senses/aims/signal + 6 interact choices (none, eat, pick up, place, dig, push)
@@ -23,6 +24,17 @@ class BrainObs:
     aim_features: jax.Array  # (C_cell,) property channels of the aimed voxel (local trace cell)
     reward_delta: jax.Array  # () net energy and health change from the last step, supplied by the world
     born: jax.Array  # () True on the birth step
+
+    @classmethod
+    def zeros(cls, config: BrainConfig) -> BrainObs:
+        """Build a single observation for initialization, including any vocal inputs."""
+        return cls(
+            spatial=jnp.zeros((config.spatial_cells, config.spatial_channels), jnp.float32),
+            scalar=jnp.zeros((config.scalar_inputs,), jnp.float32),
+            aim_features=jnp.zeros((config.spatial_channels,), jnp.float32),
+            reward_delta=jnp.zeros((), jnp.float32),
+            born=jnp.zeros((), jnp.bool_),
+        )
 
 
 @flax.struct.dataclass
