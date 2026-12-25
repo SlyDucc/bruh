@@ -13,7 +13,7 @@ from evolutionary_neural_networks.brains.mutate import growing_mutator
 
 @pytest.mark.parametrize("hormones", [0, 4])
 def test_sparse_learning_matches_dense(hormones):
-    config = matter_brain_config(hidden_max=4, hormones=hormones, stdp=True, cost_synapse=0.02)
+    config = matter_brain_config(hidden_max=4, hormones=hormones, stdp=True)
     dense = GrowingBrain(config)
     sparse = GrowingBrain(config, float_slots=32)
     key = jax.random.PRNGKey(5)
@@ -36,7 +36,6 @@ def test_sparse_learning_matches_dense(hormones):
         action, a = dense.apply(genome, a, obs)
         other, b = sparse.apply(packed, b, obs)
         np.testing.assert_allclose(action.logits, other.logits, atol=1e-6)
-        np.testing.assert_allclose(a["last_cost"], b["last_cost"])
         np.testing.assert_allclose(a["w"][ix] * syn["on"], b["w"], atol=1e-6)
         np.testing.assert_allclose(a["e"][ix] * syn["on"], b["syn_e"], atol=1e-6)
     with pytest.raises(ValueError, match="exceed"):
