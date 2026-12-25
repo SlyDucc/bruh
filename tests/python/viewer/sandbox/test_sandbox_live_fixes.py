@@ -62,30 +62,30 @@ def _assert_fields_bit_equal(left, right) -> None:
 
 
 def _install_physics_yield_hook(sim, fired: list) -> None:
-    """Wrap the physics getter so the first physics run marks one edit waiting (a yield before physics)."""
-    real_getter = sim._state.runner._get_physics_fn
+    """Wrap the physics run so the first one marks one edit waiting (a yield before physics)."""
+    real_run = sim._runner._run_physics
 
-    def wrapped(shape):
+    def wrapped(*args):
         if not fired:
             fired.append(True)
-            with sim._state._wake:
-                sim._state._edits_waiting += 1
-        return real_getter(shape)
+            with sim._gate._guard:
+                sim._gate._edits_waiting += 1
+        return real_run(*args)
 
-    sim._state.runner._get_physics_fn = wrapped
+    sim._runner._run_physics = wrapped
 
 
 def _release_yielded_edit(sim, fired: list) -> None:
     """Drop the synthetic waiting edit once the step thread yields the step lock to it."""
     while not fired:
         time.sleep(0.001)
-    sim._state._step_lock.acquire()
+    sim._gate._step_lock.acquire()
     try:
-        with sim._state._wake:
-            sim._state._edits_waiting -= 1
-            sim._state._wake.notify_all()
+        with sim._gate._guard:
+            sim._gate._edits_waiting -= 1
+            sim._gate._guard.notify_all()
     finally:
-        sim._state._step_lock.release()
+        sim._gate._step_lock.release()
 
 
 @pytest.fixture(scope="module")
@@ -111,7 +111,7 @@ def test_bodies_match_control_when_edit_yields_before_physics(sim_warmed) -> Non
     """
     sim = sim_warmed
     sim.reset_state(42)
-    # build_preset_scene/_apply_scene_locked reset physics_ticks to 4 in init.
+    # build_preset_scene/_apply_scene reset physics_ticks to 4 in init.
     sim.control({"action": "set", "physics_ticks": 2})
     _spawn_random(sim)
     assert sim.status()["physics_ticks"] == 2
@@ -126,7 +126,7 @@ def test_bodies_match_control_when_edit_yields_before_physics(sim_warmed) -> Non
     assert sim.status()["physics_ticks"] == 2
     _spawn_random(sim)
     fired: list = []
-    original_getter = sim._state.runner._get_physics_fn
+    original_run = sim._runner._run_physics
     _install_physics_yield_hook(sim, fired)
     releaser = threading.Thread(target=_release_yielded_edit, args=(sim, fired), daemon=True)
     try:
@@ -135,7 +135,7 @@ def test_bodies_match_control_when_edit_yields_before_physics(sim_warmed) -> Non
         releaser.join(timeout=30)
     finally:
         # The session sim is shared: never leak the yield hook to later tests.
-        sim._state.runner._get_physics_fn = original_getter
+        sim._runner._run_physics = original_run
     assert fired and not releaser.is_alive()
     assert bool(np.asarray(sim._state._bodies.alive)[0]) and bool(np.asarray(control_bodies.alive)[0])
     _assert_fields_bit_equal(control_bodies, sim._state._bodies)
@@ -249,17 +249,17 @@ def test_history_row_survives_stale_snapshot_publish(canonical_sandbox_sim) -> N
     sim = canonical_sandbox_sim
     sim.reset_state(42)
     soil = _soil_id(sim)
-    with sim._state._step_lock:
-        metrics = sim._state.runner._agent_step_locked()
-        stale = sim._state.publisher._capture_publish(metrics)
+    with sim._gate._step_lock:
+        metrics = sim._runner._step_locked()
+        stale = sim._publisher.capture(metrics)
     assert metrics is not None
     sim.control({"action": "edit", "edit": {"op": "paint", "x": 2, "y": 5, "z": 2, "material": soil}})
     _, snapshot_before = sim.state(-1)
-    sim._state.publisher._publish_captured(stale)
+    sim._publisher.publish(stale)
     assert [row["step"] for row in sim.history(-1)] == [1]
     _, snapshot_after = sim.state(-1)
     assert snapshot_after == snapshot_before
-    sim._state.publisher._publish_captured(stale)
+    sim._publisher.publish(stale)
     assert [row["step"] for row in sim.history(-1)] == [1]
 
 
@@ -276,12 +276,12 @@ def _wait_until(predicate, what: str) -> None:
 def test_warmup_starts_on_start_not_init_and_stop_joins() -> None:
     """Warmup starts in `start()` (after a scene import) and `stop()` joins the warmup thread."""
     sim = _make_sim(warmup=True)
-    assert sim._state._warmup_thread is None
+    assert sim._warmup_thread is None
     assert sim.status()["compile_state"] == "idle"
     sim.import_scene_bytes(sim.export_scene_bytes())
-    assert sim._state._warmup_thread is None
+    assert sim._warmup_thread is None
     sim.start()
-    warmup_thread = sim._state._warmup_thread
+    warmup_thread = sim._warmup_thread
     try:
         assert warmup_thread is not None
 

@@ -1,266 +1,184 @@
-"""Applies viewer control commands to the sandbox simulation."""
+"""Applies page commands and scene files to the sandbox simulation."""
 
 from __future__ import annotations
 
-import jax.numpy as jnp
-import numpy as np
+import io
+import threading
 
-from evolutionary_neural_networks.matter.agents.bodies import Bodies, compute_grounded
 from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.viewer.limits import MAX_SEED, check_int
+from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene
+from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
+from evolutionary_neural_networks.viewer.sandbox.publish import Capture, SandboxPublisher
+from evolutionary_neural_networks.viewer.sandbox.run_control import RunControl
+from evolutionary_neural_networks.viewer.sandbox.settings import MAX_PHYSICS_TICKS
+from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
+from evolutionary_neural_networks.viewer.sandbox.step_gate import StepGate
+from evolutionary_neural_networks.viewer.sandbox.view import SandboxView
 
-MAX_PHYSICS_TICKS = 16
 MAX_TICKS_PER_COMMAND = 64
 
 
-_MUTATION_ACTIONS = frozenset(
-    {"undo", "redo", "snapshot", "restore", "passes", "preset", "spawn_agent", "remove_agent", "clear_agents"}
-)
-
-
 class SandboxControls:
-    """Control dispatch and synchronous world mutations for `SandboxSimulation`."""
+    """Check each page command, then apply it: run flags wait for the loop, world changes publish now."""
 
-    def __init__(self, state):
+    def __init__(
+        self,
+        state: SandboxState,
+        gate: StepGate,
+        run: RunControl,
+        publisher: SandboxPublisher,
+        view: SandboxView,
+        guard: threading.Condition,
+        *,
+        fluid_flow: bool | None = None,
+    ):
         self._state = state
+        self._gate = gate
+        self._run = run
+        self._publisher = publisher
+        self._view = view
+        self._guard = guard
+        self._fluid_flow = fluid_flow  # The solver that opened scene files must use. None keeps the saved one.
+        self._flags = {
+            "pause": lambda cmd: run.pause(),
+            "resume": lambda cmd: run.resume(),
+            "step": lambda cmd: run.request_step(),
+            "tick": lambda cmd: run.request_ticks(check_int(cmd.get("n", 1), 1, MAX_TICKS_PER_COMMAND, "n")),
+            "set": self._apply_set,
+        }
+        self._mutations = {
+            "edit": self._apply_edit,
+            "undo": lambda cmd: state.undo(),
+            "redo": lambda cmd: state.redo(),
+            "restore": self._apply_restore,
+            "preset": self._apply_preset,
+            "spawn_agent": self._apply_spawn,
+            "remove_agent": lambda cmd: state.remove_agent(cmd.get("slot")),
+            "clear_agents": lambda cmd: state.clear_agents(),
+        }
 
     def control(self, cmd: dict) -> dict:
-        """Apply one page command. Flag actions queue for the loop; world mutations publish now."""
+        """Apply one page command and return the new status."""
         action = cmd.get("action")
-        if action == "edit":
-            return self._control_edit(cmd)
-        if action in _MUTATION_ACTIONS:
-            return self._control_mutation(cmd, action)
-        if action == "reset":
+        if action in self._mutations:
+            with self._gate.edit():
+                self._mutations[action](cmd)
+                captured = self._publisher.capture()
+            self._publisher.publish(captured)
+        elif action == "passes":
+            with self._gate.edit():
+                self._state.set_passes(cmd.get("enabled"), cmd.get("rates"))
+        elif action == "snapshot":
+            with self._gate.boundary():
+                self._state.save_snapshot()
+        elif action == "reset":
             return self._control_reset(cmd)
-        return self._control_flag(cmd, action)
+        elif action not in self._flags:
+            raise ValueError(f"unknown action: {action!r}")
+        with self._guard:
+            if action in self._flags:
+                self._flags[action](cmd)
+            return self._changed_status()
 
-    def _control_flag(self, cmd: dict, action: str | None) -> dict:
-        with self._state._wake:
-            if action == "pause":
-                self._state._paused = True
-                if self._state._status not in ("error", "stopped"):
-                    self._state._status = "paused"
-            elif action == "resume":
-                self._state._paused = False
-                self._state._pending_steps = 0
-                if self._state._status not in ("error", "stopped"):
-                    self._state._status = "running" if self._state._compiled else "compiling"
-            elif action == "step":
-                self._state._paused = True
-                self._state._pending_steps += 1
-            elif action == "tick":
-                self._state._pending_ticks += check_int(cmd.get("n", 1), 1, MAX_TICKS_PER_COMMAND, "n")
-            elif action == "set":
-                self._state._apply_set(cmd)
-            else:
-                raise ValueError(f"unknown action: {action!r}")
-            self._state._control_gen += 1
-            self._state._wake.notify_all()
-            return self._state.view._status_locked()
+    def _changed_status(self) -> dict:
+        self._run.notify_change()
+        return self._view.status()
 
     def _control_reset(self, cmd: dict) -> dict:
-        """Reset the world synchronously under the edit lock and return the fresh status."""
-        seed = check_int(cmd.get("seed", self._state._seed), 0, MAX_SEED, "seed")
-        with self._state._edit_lock():
-            captured = self._state._reset_locked(seed)
-            self._state.publisher._publish_captured(captured)
-            with self._state._wake:
-                if self._state._status not in ("error", "stopped"):
-                    self._state._status = (
-                        "paused" if self._state._paused else ("running" if self._state._compiled else "compiling")
-                    )
-                self._state._control_gen += 1
-                self._state._wake.notify_all()
-                return self._state.view._status_locked()
+        """Reset the world and return the fresh status before the loop can step it."""
+        seed = check_int(cmd.get("seed", self._state.seed), 0, MAX_SEED, "seed")
+        with self._gate.edit():
+            self._publisher.publish(self._reset_world(seed))
+            with self._guard:
+                self._run.refresh_status()
+                return self._changed_status()
 
-    def _control_edit(self, cmd: dict) -> dict:
+    def reset_state(self, seed: int | None = None) -> None:
+        """Build a fresh world from `seed` (default: the current seed) and publish it synchronously."""
+        seed = check_int(self._state.seed if seed is None else seed, 0, MAX_SEED, "seed")
+        with self._gate.edit():
+            self._publisher.publish(self._reset_world(seed))
+        self._run.notify_change()
+
+    def _reset_world(self, seed: int) -> Capture:
+        self._state.reset(seed)
+        self._publisher.start_epoch()
+        return self._publisher.capture(on_host=True)
+
+    def _apply_set(self, cmd: dict) -> None:
+        """Check all fields before any change."""
+        steps = tps = ticks = None
+        if "steps_per_tick" in cmd:
+            steps = check_int(cmd["steps_per_tick"], 1, MAX_STEPS_PER_TICK, "steps_per_tick")
+        if "max_tps" in cmd:
+            tps = check_tps(cmd["max_tps"])
+        if "physics_ticks" in cmd:
+            ticks = check_int(cmd["physics_ticks"], 1, MAX_PHYSICS_TICKS, "physics_ticks")
+        if steps is None and tps is None and ticks is None:
+            raise ValueError("set needs steps_per_tick and/or max_tps and/or physics_ticks")
+        self._run.set_speed(steps, tps)
+        if ticks is not None:
+            self._state.set_physics_ticks(ticks)
+
+    def _apply_edit(self, cmd: dict) -> None:
         edit = cmd.get("edit")
         if not isinstance(edit, dict):
             raise ValueError("edit must be an object")
-        from evolutionary_neural_networks.matter.sandbox import apply_edit
-
         epoch = cmd.get("epoch", edit.get("epoch"))
         stroke = edit.get("stroke")
         if stroke is not None and not (isinstance(stroke, str) and 0 < len(stroke) <= 64):
             raise ValueError("stroke must be a string of 1 to 64 characters")
-        clean_edit = {k: v for k, v in edit.items() if k not in ("epoch", "stroke")}
-        with self._state._edit_lock():
-            if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch < self._state._epoch:
-                raise ValueError("stale epoch")
-            new_cells = apply_edit(self._state._cells, clean_edit, self._state._chem)
-            self._state._edits.record(self._state._cells, new_cells, stroke)
-            self._state._cells = new_cells
-            captured = self._state.publisher._capture_publish(None)
-        self._state.publisher._publish_captured(captured)
-        with self._state._wake:
-            self._state._control_gen += 1
-            self._state._wake.notify_all()
-            return self._state.view._status_locked()
+        if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch < self._publisher.epoch:
+            raise ValueError("stale epoch")
+        self._state.edit_cells({k: v for k, v in edit.items() if k not in ("epoch", "stroke")}, stroke)
 
-    def _control_mutation(self, cmd: dict, action: str) -> dict:
-        # A snapshot saves the whole scene, so it must not enter a half-finished step.
-        lock = self._state._step_boundary if action == "snapshot" else self._state._edit_lock
-        with lock():
-            captured = _MUTATION_HANDLERS[action](self, cmd)
-        if captured is not None:
-            self._state.publisher._publish_captured(captured)
-        with self._state._wake:
-            self._state._control_gen += 1
-            self._state._wake.notify_all()
-            return self._state.view._status_locked()
-
-    @staticmethod
-    def _parse_pass_value(value, current: tuple, names: list[str], label: str) -> list:
-        def check(item):
-            if label == "enabled":
-                if not isinstance(item, bool):
-                    raise ValueError("enabled entries must be booleans")
-                return bool(item)
-            return check_int(item, 1, 2**31 - 1, "rate")
-
-        if isinstance(value, dict):
-            out = list(current)
-            for name, item in value.items():
-                if name not in names:
-                    raise ValueError(f"unknown pass: {name!r}")
-                out[names.index(name)] = check(item)
-            return out
-        if isinstance(value, (list, tuple)):
-            if len(value) != len(names):
-                raise ValueError(f"{label} must have {len(names)} entries aligned with pass_names")
-            return [check(item) for item in value]
-        raise ValueError(f"{label} must be a list or an object keyed by pass name")
-
-    def _apply_spawn(self, cmd: dict) -> None:
-        kind = cmd.get("kind")
-        if not isinstance(kind, str) or not kind:
-            raise ValueError("spawn_agent needs a kind")
-        if kind not in self._state.view._agent_kind_names():
-            raise ValueError(f"unknown agent kind: {kind!r}")
-        shape = tuple(int(s) for s in np.asarray(self._state._cells.material).shape)
-        pos = []
-        for axis, label in enumerate(("x", "y", "z")):
-            value = check_int(cmd.get(label), 0, shape[axis] - 1, label)
-            pos.append(value)
-        facing = check_int(cmd.get("facing", 0), 0, 3, "facing")
-        alive = np.asarray(self._state._bodies.alive, dtype=bool)
-        if cmd.get("slot") is not None:
-            slot = check_int(cmd["slot"], 0, self._state._capacity - 1, "slot")
-            if alive[slot]:
-                raise ValueError(f"agent slot {slot} is occupied")
-        else:
-            free = np.nonzero(~alive)[0]
-            if len(free) == 0:
-                raise ValueError("no free agent slot")
-            slot = int(free[0])
-        brain, params = self._state._make_agent(kind)
-        cfg = self._state._body_cfg
-        arrays = {
-            name: np.array(value)
-            for name in Bodies.__dataclass_fields__
-            if (value := getattr(self._state._bodies, name)) is not None
-        }
-        arrays["pos"][slot] = pos
-        arrays["facing"][slot] = facing
-        arrays["alive"][slot] = True
-        arrays["energy"][slot] = cfg.initial_energy
-        arrays["health"][slot] = cfg.max_health
-        arrays["oxygen"][slot] = 1.0
-        arrays["body_temp"][slot] = cfg.initial_temp
-        arrays["grounded"][slot] = False
-        arrays["inv_mat"][slot] = 0
-        arrays["inv_temp"][slot] = 0
-        arrays["inv_age"][slot] = 0
-        arrays["inv_burn"][slot] = 0
-        arrays["inv_has"][slot] = False
-        for optional in ("inv_moisture", "signal"):
-            if optional in arrays:
-                arrays[optional][slot] = 0
-        bodies = self._state._bodies.replace(**{name: jnp.asarray(v, dtype=v.dtype) for name, v in arrays.items()})
-        bodies = bodies.replace(grounded=compute_grounded(bodies, self._state._cells, self._state._chem))
-        self._state._set_slot(bodies, slot, kind, (brain, params, self._state._new_carry(brain)))
+    def _apply_restore(self, cmd: dict) -> None:
+        self._state.restore_snapshot()
+        self._publisher.start_epoch(keep_until_step=self._state.step)
 
     def _apply_preset(self, cmd: dict) -> None:
         name = cmd.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError("preset needs a name")
-        seed = check_int(cmd.get("seed", self._state._seed), 0, MAX_SEED, "seed")
-        grid = self._state._grid
+        seed = check_int(cmd.get("seed", self._state.seed), 0, MAX_SEED, "seed")
+        grid = self._state.grid
         if cmd.get("grid") is not None:
             raw = cmd["grid"]
             if not isinstance(raw, (list, tuple)) or len(raw) != 3:
                 raise ValueError("grid must be [X, Y, Z]")
             grid = Config(*[check_int(v, 4, 2**31 - 1, "grid size") for v in raw])
-        self._state._apply_scene_locked(self._state._preset_scene(name, grid, seed), preset=name)
-        self._state._edits.clear()
-        self._state._snapshot = None
-        with self._state._lock:
-            self._state._history.clear()
-            self._state._epoch += 1
+        self._state.load_preset(name, grid, seed)
+        self._publisher.start_epoch()
 
+    def _apply_spawn(self, cmd: dict) -> None:
+        kind = cmd.get("kind")
+        if not isinstance(kind, str) or not kind:
+            raise ValueError("spawn_agent needs a kind")
+        if kind not in self._state.agent_kinds():
+            raise ValueError(f"unknown agent kind: {kind!r}")
+        x, y, z = (
+            check_int(cmd.get(label), 0, size - 1, label) for label, size in zip("xyz", self._state.shape, strict=True)
+        )
+        facing = check_int(cmd.get("facing", 0), 0, 3, "facing")
+        self._state.spawn_agent(kind, (x, y, z), facing, cmd.get("slot"))
 
-def _mutate_undo(sim, cmd: dict):
-    sim._state._cells = sim._state._edits.undo(sim._state._cells, sim._state._chem)
-    return sim._state.publisher._capture_publish(None)
+    # ----- scene files -----
 
+    def export_scene_bytes(self) -> bytes:
+        """Serialize the current scene to `.npz` bytes."""
+        with self._gate.boundary():
+            scene = self._state.scene()
+        buf = io.BytesIO()
+        save_scene(buf, scene, self._state.chem)
+        return buf.getvalue()
 
-def _mutate_redo(sim, cmd: dict):
-    sim._state._cells = sim._state._edits.redo(sim._state._cells, sim._state._chem)
-    return sim._state.publisher._capture_publish(None)
-
-
-def _mutate_snapshot(sim, cmd: dict):
-    sim._state._snapshot = sim._state._make_scene()
-    return None
-
-
-def _mutate_restore(sim, cmd: dict):
-    if sim._state._snapshot is None:
-        raise ValueError("no snapshot to restore")
-    sim._state._apply_scene_locked(sim._state._snapshot)
-    sim._state._edits.clear()  # Those edits belong to the world before the restore.
-    with sim._state._lock:
-        rows = [row for row in sim._state._history if row["step"] <= sim._state._step]
-        sim._state._history.clear()
-        sim._state._history.extend(rows)
-        sim._state._epoch += 1  # The slots can hold other agents, so the page must drop its selection.
-    return sim._state.publisher._capture_publish(None)
-
-
-def _mutate_passes(sim, cmd: dict):
-    sim._state._apply_passes(cmd)
-    return None
-
-
-def _mutate_preset(sim, cmd: dict):
-    sim._apply_preset(cmd)
-    return sim._state.publisher._capture_publish(None)
-
-
-def _mutate_spawn(sim, cmd: dict):
-    sim._apply_spawn(cmd)
-    return sim._state.publisher._capture_publish(None)
-
-
-def _mutate_remove(sim, cmd: dict):
-    sim._state._apply_remove(cmd)
-    return sim._state.publisher._capture_publish(None)
-
-
-def _mutate_clear_agents(sim, cmd: dict):
-    sim._state._apply_clear_agents()
-    return sim._state.publisher._capture_publish(None)
-
-
-_MUTATION_HANDLERS = {
-    "undo": _mutate_undo,
-    "redo": _mutate_redo,
-    "snapshot": _mutate_snapshot,
-    "restore": _mutate_restore,
-    "passes": _mutate_passes,
-    "preset": _mutate_preset,
-    "spawn_agent": _mutate_spawn,
-    "remove_agent": _mutate_remove,
-    "clear_agents": _mutate_clear_agents,
-}
+    def import_scene_bytes(self, raw: bytes) -> None:
+        """Replace the current world with a `.npz` scene and publish it."""
+        scene = load_scene(io.BytesIO(bytes(raw)), self._state.chem, fluid_flow=self._fluid_flow)
+        with self._gate.edit():
+            self._state.import_scene(scene)
+            self._publisher.start_epoch()
+            captured = self._publisher.capture()
+        self._publisher.publish(captured)
+        with self._guard:
+            self._guard.notify_all()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import threading
 import time
 
 import jax
@@ -12,13 +14,37 @@ from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, run_ticks
 from evolutionary_neural_networks.matter.world import act_step, alive_means, settle_step
+from evolutionary_neural_networks.viewer.sandbox.brain_runner import SandboxBrainRunner
+from evolutionary_neural_networks.viewer.sandbox.compile_tracker import CompileTracker
+from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher
+from evolutionary_neural_networks.viewer.sandbox.run_control import RunControl
+from evolutionary_neural_networks.viewer.sandbox.state import SandboxState
+from evolutionary_neural_networks.viewer.sandbox.step_gate import StepGate
+
+logger = logging.getLogger(__name__)
 
 
 class SandboxRunner:
-    """Physics tick loop and step engine for `SandboxSimulation`."""
+    """Step engine for `SandboxSimulation`. It owns the compiled physics and agent functions."""
 
-    def __init__(self, state):
+    def __init__(
+        self,
+        state: SandboxState,
+        gate: StepGate,
+        run: RunControl,
+        compiles: CompileTracker,
+        brains: SandboxBrainRunner,
+        publisher: SandboxPublisher,
+    ):
         self._state = state
+        self._gate = gate
+        self._run = run
+        self._compiles = compiles
+        self._brains = brains
+        self._publisher = publisher
+        self._physics_fns: dict = {}
+        self._physics_fns_lock = threading.Lock()  # The warmup thread and a step can ask for the same function.
+        self._agent_fns: tuple | None = None
 
     def _get_physics_fn(self, shape):
         """Return the counted physics jit `fn(cells, key, start_tick, n_ticks, rates)` for one `(passes, shape)`.
@@ -28,61 +54,66 @@ class SandboxRunner:
         to looping `run_tick`, and changing `physics_ticks` or a rate never recompiles. On a GPU the pass rates
         gate by select instead of `lax.cond` (same cells, no device-to-host round trip per pass).
         """
-        shape_key = tuple(int(s) for s in shape)
-        cache_key = (self._state._pass_enabled, shape_key)
-        with self._state._fn_lock:
-            fn = self._state._phys_fns.get(cache_key)
+        enabled = self._state.pass_enabled
+        cache_key = (enabled, tuple(int(s) for s in shape))
+        with self._physics_fns_lock:
+            fn = self._physics_fns.get(cache_key)
             if fn is None:
-                passes = tuple(p for p, on in zip(DEFAULT_PASSES, self._state._pass_enabled, strict=False) if on)
-                chem = self._state._chem
+                passes = tuple(p for p, on in zip(DEFAULT_PASSES, enabled, strict=False) if on)
+                chem = self._state.chem
                 select = jax.default_backend() == "gpu"
 
                 def run(c, k, t, n, rates):
                     return run_ticks(c, chem, k, t, n, passes=passes, rates=rates, select_rates=select)
 
-                fn = self._state.view._make_counted_jit(run, "physics")
-                self._state._phys_fns[cache_key] = fn
+                fn = self._compiles.jit(run, "physics")
+                self._physics_fns[cache_key] = fn
         return fn
 
     def _enabled_rates(self) -> jnp.ndarray:
         """Return the rates of the enabled passes, in the pass order of `_get_physics_fn`."""
-        pairs = zip(self._state._pass_rates, self._state._pass_enabled, strict=True)
+        pairs = zip(self._state.pass_rates, self._state.pass_enabled, strict=True)
         return jnp.asarray([rate for rate, on in pairs if on], jnp.int32)
 
-    def _physics_loop_locked(self, cells: Cells, key, tick: int, n_ticks: int):
-        """Run `n_ticks` physics ticks in one device call, yielding first to any waiting edit. Step lock held.
+    def warm_up(self) -> None:
+        """Compile and dry-run the physics for one tick in the background without touching the world."""
+        cells = self._state.cells
+        self._compiles.begin_warmup("physics")
+        try:
+            fn = self._get_physics_fn(cells.material.shape)
+            key = jax.random.PRNGKey(self._state.seed)
+            out = fn(cells, key, jnp.asarray(0, jnp.int32), jnp.asarray(1, jnp.int32), self._enabled_rates())
+            jax.block_until_ready(out)
+        except Exception:
+            logger.warning("sandbox physics warmup failed; compile state reset to idle", exc_info=True)
+            self._compiles.abandon_warmup()
 
-        Returns `(cells, final_tick, aborted, yielded)`. A waiting edit gets the
-        step lock before the physics call, on the cells committed so far, so it
-        applies to this step's physics; `aborted` means the scene generation
-        changed during the yield (reset, preset, restore, or import) and the
-        caller must not commit its stale state.
+    def _let_edits_in(self, cells: Cells) -> Cells | None:
+        """Let waiting edits change the `cells` of the unfinished step. Step lock held.
+
+        Returns the cells to go on with, or None when another world replaced this one (reset, preset, restore, or
+        import), so the caller must not commit its stale state.
         """
-        fn = self._get_physics_fn(cells.material.shape)
-        current = cells
-        current_tick = int(tick)
-        yielded = False
-        if int(n_ticks) <= 0:
-            return current, current_tick, False, yielded
-        if self._state._edits_waiting > 0:
-            self._state._cells = current
-            self._state._tick = current_tick
-            gen = self._state._scene_gen
-            self._state._yield_step_lock()
-            yielded = True
-            if self._state._scene_gen != gen:
-                return current, current_tick, True, yielded
-            current = self._state._cells
-            current_tick = int(self._state._tick)
-            fn = self._get_physics_fn(current.material.shape)  # the edit may have changed the enabled passes
-        start, count = jnp.asarray(current_tick, jnp.int32), jnp.asarray(int(n_ticks), jnp.int32)
-        current = fn(current, key, start, count, self._enabled_rates())
-        return current, current_tick + int(n_ticks), False, yielded
+        if not self._gate.edit_waiting:
+            return cells
+        self._state.store_cells(cells)
+        scene_gen = self._state.scene_gen
+        self._gate.yield_inside_step()
+        return self._state.cells if self._state.scene_gen == scene_gen else None
+
+    def _run_physics(self, cells: Cells, key, n_ticks: int) -> Cells | None:
+        """Run `n_ticks` physics ticks in one device call, after any waiting edit. None means aborted."""
+        current = self._let_edits_in(cells)
+        if current is None:
+            return None
+        fn = self._get_physics_fn(current.material.shape)  # After the edits: they can change the enabled passes.
+        start, count = jnp.asarray(self._state.tick, jnp.int32), jnp.asarray(n_ticks, jnp.int32)
+        return fn(current, key, start, count, self._enabled_rates())
 
     def _agent_jits(self) -> tuple:
         """Jit sense, actions, and the fused settle-plus-metrics body once, under the counted wrapper."""
-        if self._state._agent_fns is None:
-            chem, cfg = self._state._chem, self._state._body_cfg
+        if self._agent_fns is None:
+            chem, cfg = self._state.chem, self._state.body_cfg
 
             def settle(bodies_1, cells_2, energy_before, health_before, expected_cost):
                 bodies_2, reward_delta = settle_step(
@@ -90,66 +121,49 @@ class SandboxRunner:
                 )
                 return bodies_2, reward_delta, alive_means(bodies_2)
 
-            self._state._agent_fns = (
-                self._state.view._make_counted_jit(lambda c, b: sense_all(c, b, chem, cfg), "agents"),
-                self._state.view._make_counted_jit(lambda c, b, lg, k: act_step(c, b, lg, chem, cfg, k), "agents"),
-                self._state.view._make_counted_jit(settle, "agents"),
+            self._agent_fns = (
+                self._compiles.jit(lambda c, b: sense_all(c, b, chem, cfg), "agents"),
+                self._compiles.jit(lambda c, b, lg, k: act_step(c, b, lg, chem, cfg, k), "agents"),
+                self._compiles.jit(settle, "agents"),
             )
-        return self._state._agent_fns
+        return self._agent_fns
 
-    def _agent_step_locked(self) -> dict | None:
-        """One agent step (sense, brains, actions, physics, effects). Step lock held; None means aborted.
+    def _step_locked(self) -> dict | None:
+        """One agent step. Step lock held. Returns its metrics, or None when a scene change aborted it."""
+        alive = np.asarray(self._state.bodies.alive, dtype=bool)
+        return self._agent_step(alive) if alive.any() else self._empty_step()
 
-        With no living agents this is the physics-only fast path: the same
-        `split(rng, 3)` discipline, but sense, actions, burial, and body
-        effects never compile or run. With agents, edits preempt right after
-        the action pass and before the physics call; a scene change during a
-        yield aborts the step without committing stale state.
-        """
-        alive = np.asarray(self._state._bodies.alive, dtype=bool)
-        if not alive.any():
-            next_key, _discard, phys_key = jax.random.split(self._state._rng_key, 3)
-            cells, final_tick, aborted, _yielded = self._physics_loop_locked(
-                self._state._cells, phys_key, int(self._state._tick), int(self._state._physics_ticks)
-            )
-            if aborted:
-                return None
-            self._state._cells = cells
-            self._state._tick = final_tick
-            self._state._step += 1
-            self._state._rng_key = next_key
-            return {"alive_count": 0, "energy_mean": None, "health_mean": None}
-        sense_fn, act_fn, settle_fn = self._agent_jits()
-        self._state._changed_slots.clear()
-        spatial, scalar, aim = sense_fn(self._state._cells, self._state._bodies)
-        stacked = self._state.brain_runner._brain_logits(alive, spatial, scalar, aim)
-        acted = act_fn(self._state._cells, self._state._bodies, stacked, self._state._rng_key)
-        cells_1, bodies_1, expected_cost = acted.resolved
-        if self._state._edits_waiting > 0:
-            self._state._cells = cells_1
-            self._state.update_bodies(bodies_1)
-            gen = self._state._scene_gen
-            self._state._yield_step_lock()
-            if self._state._scene_gen != gen:
-                return None
-            cells_1 = self._state._cells
-            bodies_1 = self._state._bodies
-        self._state.update_bodies(bodies_1)
-        cells_2, final_tick, aborted, _yielded = self._physics_loop_locked(
-            cells_1, acted.physics_key, int(self._state._tick), int(self._state._physics_ticks)
-        )
-        if aborted:
+    def _empty_step(self) -> dict | None:
+        """Step a world with no living agents: the same key split, but no agent code compiles or runs."""
+        ticks = self._state.physics_ticks
+        next_key, _discard, physics_key = jax.random.split(self._state.rng_key, 3)
+        cells = self._run_physics(self._state.cells, physics_key, ticks)
+        if cells is None:
             return None
-        bodies_2, reward_delta, (alive_count, energy_mean, health_mean) = settle_fn(
-            self._state._bodies, cells_2, acted.energy_before, acted.health_before, expected_cost
+        self._state.finish_step(cells, ticks, next_key)
+        return {"alive_count": 0, "energy_mean": None, "health_mean": None}
+
+    def _agent_step(self, alive: np.ndarray) -> dict | None:
+        """Sense, think, act, run physics, and settle. Edits can come in after the actions and before the physics."""
+        state = self._state
+        sense_fn, act_fn, settle_fn = self._agent_jits()
+        state.begin_step()
+        spatial, scalar, aim = sense_fn(state.cells, state.bodies)
+        logits = self._brains.logits(alive, spatial, scalar, aim)
+        acted = act_fn(state.cells, state.bodies, logits, state.rng_key)
+        cells, bodies, expected_cost = acted.resolved
+        state.store_bodies(bodies)
+        cells = self._let_edits_in(cells)
+        if cells is None:
+            return None
+        ticks = state.physics_ticks
+        cells = self._run_physics(cells, acted.physics_key, ticks)
+        if cells is None:
+            return None
+        bodies, rewards, (alive_count, energy_mean, health_mean) = settle_fn(
+            state.bodies, cells, acted.energy_before, acted.health_before, expected_cost
         )
-        for slot in self._state._changed_slots:  # An edit during the step: the reward compares two different agents.
-            reward_delta = reward_delta.at[slot].set(0)
-        self._state._cells = cells_2
-        self._state.update_bodies(bodies_2, reward_delta)
-        self._state._tick = final_tick
-        self._state._step += 1
-        self._state._rng_key = acted.next_key
+        state.finish_step(cells, ticks, acted.next_key, (bodies, rewards))
         return {"alive_count": alive_count, "energy_mean": energy_mean, "health_mean": health_mean}
 
     def step_once(self, publish: bool = True) -> bool:
@@ -162,34 +176,24 @@ class SandboxRunner:
         newer scene snapshot stands.
         """
         started = time.perf_counter()
-        with self._state._step_lock:
-            metrics = self._agent_step_locked()
-            captured = None if metrics is None else self._state.publisher._capture_publish(metrics)
+        with self._gate.hold():
+            metrics = self._step_locked()
+            captured = None if metrics is None else self._publisher.capture(metrics)
         if captured is not None:
             if publish:
-                self._state.publisher._publish_captured(captured)
+                self._publisher.publish(captured)
             else:
-                self._state.publisher._record_metrics_captured(captured)
-        elapsed = time.perf_counter() - started
-        rate = 1.0 / max(elapsed, 1e-6)
-        with self._state._lock:
-            self._state._compiled = True
-            self._state._last_step_ms = round(elapsed * 1000.0, 1)
-            self._state._sps = 0.8 * self._state._sps + 0.2 * rate if self._state._sps else rate
+                self._publisher.record_metrics(captured)
+        self._run.record_step(time.perf_counter() - started)
         return metrics is not None
 
-    def _physics_once(self, n_ticks: int) -> None:
+    def run_ticks_once(self, n_ticks: int) -> None:
         """Run `n_ticks` physics-only ticks synchronously (step counter unchanged) and publish."""
-        with self._state._step_lock:
-            next_key, phys_key = jax.random.split(self._state._rng_key, 2)
-            cells, final_tick, aborted, _yielded = self._physics_loop_locked(
-                self._state._cells, phys_key, int(self._state._tick), int(n_ticks)
-            )
-            captured = None
-            if not aborted:
-                self._state._cells = cells
-                self._state._tick = final_tick
-                self._state._rng_key = next_key
-                captured = self._state.publisher._capture_publish(None)
-        if captured is not None:
-            self._state.publisher._publish_captured(captured)
+        with self._gate.hold():
+            next_key, physics_key = jax.random.split(self._state.rng_key, 2)
+            cells = self._run_physics(self._state.cells, physics_key, n_ticks)
+            if cells is None:
+                return
+            self._state.finish_physics(cells, n_ticks, next_key)
+            captured = self._publisher.capture()
+        self._publisher.publish(captured)
