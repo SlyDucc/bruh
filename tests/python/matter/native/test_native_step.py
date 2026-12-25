@@ -75,9 +75,12 @@ def _logits(seed: int, body: BodyConfig) -> jax.Array:
     return jnp.asarray(logits, jnp.float32)
 
 
-def _assert_same_step(chem, seed: int, body: BodyConfig, atol: float = 0.0, **config) -> tuple:
+def _assert_same_step(chem, seed: int, body: BodyConfig, atol: float = 0.0, change=None, **config) -> tuple:
+    """`change` maps the random `(state, logits)` to others."""
     config, state = _state(chem, seed, body, **config)
     logits = _logits(seed, body)
+    if change is not None:
+        state, logits = change(state, logits)
     results = [
         resolve_step(state, logits, None, chem, replace(config, rust_physics=rust), record_events=True)
         for rust in (False, True)
@@ -127,6 +130,43 @@ def test_voices_match_jax(chem, body) -> None:
     """XLA rounds the sum over the voices in another way, which moves the energy by a last bit."""
     for seed in range(4):
         _assert_same_step(chem, seed, body, atol=1e-5)
+
+
+def test_equal_and_threshold_logits_match_jax(chem) -> None:
+    """Equal interaction logits mean no interaction, and equal walk logits mean forward."""
+    levels = np.asarray([0.0, 0.2, 0.25, 0.33, 1.0], np.float32)
+
+    def tie(state, logits):
+        rng = np.random.default_rng(int(state.tick))
+        drawn = rng.choice(np.concatenate([levels, -levels]), logits.shape)
+        drawn[::4, 7:] = 0
+        return state, jnp.asarray(drawn)
+
+    for seed in range(6):
+        _assert_same_step(chem, seed, BodyConfig(dig_strength=1000.0), change=tie)
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_a_body_behind_a_block_stops_a_push(chem, blocked) -> None:
+    air, sand = chem.names.index("air"), chem.names.index("sand")
+
+    def line_up(state, logits):
+        """Body 0 faces +x with sand ahead. Body 1 stands behind the sand when `blocked`."""
+        alive = jnp.arange(BODIES) < 2
+        pos = jnp.ones_like(state.bodies.pos).at[0].set(jnp.asarray([2, 1, 3]))
+        pos = pos.at[1].set(jnp.asarray([4, 1, 3 if blocked else 5]))
+        bodies = state.bodies.replace(
+            pos=pos,
+            facing=jnp.zeros_like(state.bodies.facing),
+            health=jnp.full_like(state.bodies.health, 100.0),
+            alive=alive,
+        )
+        material = state.cells.material.at[1:-1, 1:-1, 1:-1].set(air).at[3, 1, 3].set(sand)
+        push = jnp.zeros_like(logits).at[0, 12].set(1.0)
+        return state.replace(bodies=bodies, cells=state.cells.replace(material=material)), push
+
+    _, acted = _assert_same_step(chem, 0, BodyConfig(push_strength=1000.0), change=line_up)
+    assert int(acted.events[-1][0]) == (sand if blocked else air)
 
 
 def test_fluid_steps_match_jax(chem) -> None:
