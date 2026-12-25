@@ -130,6 +130,30 @@ def test_an_edit_or_reset_during_a_step(sim, chem, monkeypatch, at_physics) -> N
     assert not sim.step_once() and sim.status()["step"] == 0
 
 
+def test_new_physics_ticks_wait_for_the_whole_step(sim, chem, monkeypatch) -> None:
+    """A `set` that comes in before the physics must not give the step new rates with its old tick count."""
+    sim.control({"action": "reset", "seed": 7})
+    sim.control({"action": "set", "physics_ticks": 4})
+    state, gate = sim._state, sim._gate
+    key = jax.random.split(state._rng_key, 3)[2]
+    expected = run_ticks(state._cells, chem, key, state._tick, 4, rates=pass_rates_for_ticks(4))
+    run_physics, threads = sim._runner._run_physics, []
+
+    def set_then_run(*args):
+        threads.append(threading.Thread(target=sim.control, args=({"action": "set", "physics_ticks": 1},)))
+        threads[0].start()
+        _wait_for(lambda: gate._boundary_waiting or gate._edits_waiting or state._physics_ticks == 1)
+        gate._edits_waiting += 1  # Another edit makes the step release its lock before the physics.
+        threading.Timer(0.05, lambda: setattr(gate, "_edits_waiting", gate._edits_waiting - 1)).start()
+        return run_physics(*args)
+
+    monkeypatch.setattr(sim._runner, "_run_physics", set_then_run)
+    assert sim.step_once()
+    threads[0].join(30)
+    _assert_same(state._cells, expected)
+    assert state._pass_rates == pass_rates_for_ticks(1) and sim.status()["physics_ticks"] == 1
+
+
 def test_each_step_without_agents_draws_new_random_numbers(sim) -> None:
     sim.control({"action": "clear_agents"})
     keys = [np.asarray(sim._state._rng_key)]

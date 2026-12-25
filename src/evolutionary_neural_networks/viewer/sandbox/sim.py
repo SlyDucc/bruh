@@ -46,7 +46,7 @@ class SandboxSimulation:
     def __init__(self, config: SandboxSimConfig, *, chem: Chemistry | None = None, history_len: int = 2000):
         """Build the initial scene. No compile, no thread start."""
         steps_per_tick = check_int(config.steps_per_tick, 1, MAX_STEPS_PER_TICK, "steps_per_tick")
-        guard = threading.Condition()  # One reentrant lock for all parts, so that a status shows one moment.
+        guard = threading.Condition()  # One reentrant lock for the run, compile, and publish fields.
         self._state = SandboxState(config, chem=chem)
         self._gate = StepGate(guard)
         self._run = RunControl(guard, steps_per_tick, check_tps(config.max_tps))

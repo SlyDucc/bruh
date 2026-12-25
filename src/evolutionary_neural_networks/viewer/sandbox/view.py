@@ -87,7 +87,10 @@ class SandboxView:
         }
 
     def status(self) -> dict:
-        """Return the current run status for the page, all from one moment."""
+        """Return the current run status for the page.
+
+        The run and compile fields are from one moment. The world fields can be from the middle of a step commit.
+        """
         with self._guard:
             return {
                 **self._run.status(),

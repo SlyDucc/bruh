@@ -44,7 +44,6 @@ class SandboxControls:
             "resume": lambda cmd: run.resume(),
             "step": lambda cmd: run.request_step(),
             "tick": lambda cmd: run.request_ticks(check_int(cmd.get("n", 1), 1, MAX_TICKS_PER_COMMAND, "n")),
-            "set": self._apply_set,
         }
         self._mutations = {
             "edit": self._apply_edit,
@@ -71,6 +70,8 @@ class SandboxControls:
         elif action == "snapshot":
             with self._gate.boundary():
                 self._state.save_snapshot()
+        elif action == "set":
+            self._apply_set(cmd)
         elif action == "reset":
             return self._control_reset(cmd)
         elif action not in self._flags:
@@ -116,9 +117,11 @@ class SandboxControls:
             ticks = check_int(cmd["physics_ticks"], 1, MAX_PHYSICS_TICKS, "physics_ticks")
         if steps is None and tps is None and ticks is None:
             raise ValueError("set needs steps_per_tick and/or max_tps and/or physics_ticks")
-        self._run.set_speed(steps, tps)
         if ticks is not None:
-            self._state.set_physics_ticks(ticks)
+            # An edit can enter a step that has read its tick count but not its rates, and mix the two.
+            with self._gate.boundary():
+                self._state.set_physics_ticks(ticks)
+        self._run.set_speed(steps, tps)
 
     def _apply_edit(self, cmd: dict) -> None:
         edit = cmd.get("edit")
