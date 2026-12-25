@@ -98,6 +98,7 @@
   "tests/python/scenarios/evaluation/test_stage_checkpoints.py",
   "tests/python/scenarios/evaluation/test_stage3_eval.py",
 ]
+0035 = ["src/evolutionary_neural_networks/matter/physics/move.py", "tests/python/matter/physics"]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

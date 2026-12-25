@@ -156,7 +156,11 @@ Life runs least often.
 Growth and aging change slowly next to falling sand.
 
 The move pass sorts swaps in a fixed order.
-Vertical swaps run first, then diagonal slides, then sideways swaps.
+Vertical swaps run first, then diagonal slides, then sideways swaps of liquids.
+Swaps between two gas cells run last, so moving air does not hold back water.
+A liquid moves sideways only toward a drop at most 8 cells away.
+Without a drop in reach it rests.
+[ADR 0035](../adr/0035-liquids-stop-on-level-ground.md) gives the reason.
 A seeded bit mirrors inner `x` and `z` axes per block.
 Mirroring deletes a fixed direction bias inside each axis.
 Gas density scales with temperature.
