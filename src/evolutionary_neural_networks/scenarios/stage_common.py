@@ -48,7 +48,8 @@ _EVAL_KEY_OFFSET = 999_983
 
 def _init_genomes(brain, keys: jax.Array):
     """Return one fresh genome per key."""
-    obs = BrainObs.zeros(getattr(brain, "config", None) or BrainConfig())
+    config = getattr(brain, "config", None)
+    obs = BrainObs.zeros(config if isinstance(config, BrainConfig) else BrainConfig())
     return jax.vmap(lambda k: brain.init(k, brain.initialize_carry(k, None), obs))(keys)
 
 

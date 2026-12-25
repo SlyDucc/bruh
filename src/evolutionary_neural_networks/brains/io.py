@@ -44,6 +44,19 @@ class BrainAction:
     logits: jax.Array  # (N_out,)
 
 
+def brain_result(logits: jax.Array, carry, updated):
+    """Keep motor outputs and recurrent state at their declared precision when JAX enables 64-bit math."""
+    if jax.config.x64_enabled:
+        # Random draws can promote a float32 update to float64. A scan needs matching carry types on every step.
+        def restore(old, new):
+            return new.astype(jnp.float32) if old.dtype == jnp.float32 and new.dtype == jnp.float64 else new
+
+        updated = jax.tree.map(restore, carry, updated)
+        if logits.dtype == jnp.float64:
+            logits = logits.astype(jnp.float32)
+    return BrainAction(logits=logits), updated
+
+
 @dataclass(frozen=True)
 class BrainConfig:
     """Complete brain settings. Bare defaults retain the original growing brain semantics."""

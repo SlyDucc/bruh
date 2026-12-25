@@ -157,9 +157,9 @@ def _top_package(dotted: str) -> str | None:
     return dotted.split(".")[1]
 
 
-def _imports_of(path: Path) -> list[str]:
+def _imports_of(path: Path, root: Path = PKG_DIR) -> list[str]:
     """Return absolute imported module names for one Python file under `PKG_DIR`."""
-    rel = path.relative_to(PKG_DIR)
+    rel = path.relative_to(root)
     pkg_parts = [ROOT_PKG] + ([] if str(rel.parent) == "." else list(rel.parent.parts))
     found: list[str] = []
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -172,6 +172,8 @@ def _imports_of(path: Path) -> list[str]:
                     found.append(".".join(base + node.module.split(".")))
                 else:
                     found.extend(".".join(base + [alias.name]) for alias in node.names)
+            elif node.module == ROOT_PKG:
+                found.extend(f"{ROOT_PKG}.{alias.name}" for alias in node.names)
             elif node.module:
                 found.append(node.module)
     return found
@@ -188,6 +190,12 @@ def _ancestors(name: str) -> set[str]:
     """Return all strict dotted ancestor package names of `name`."""
     parts = name.split(".")
     return {".".join(parts[:i]) for i in range(1, len(parts))}
+
+
+def test_root_imports_resolve_to_the_named_packages(tmp_path):
+    path = tmp_path / "brain.py"
+    path.write_text(f"from {ROOT_PKG} import matter as physics, viewer", encoding="utf-8")
+    assert _imports_of(path, tmp_path) == [f"{ROOT_PKG}.matter", f"{ROOT_PKG}.viewer"]
 
 
 def test_old_module_paths_resolve_to_the_moved_module() -> None:

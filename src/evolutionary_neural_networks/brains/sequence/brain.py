@@ -7,7 +7,7 @@ import math
 import jax
 import jax.numpy as jnp
 
-from evolutionary_neural_networks.brains.io import BrainAction, BrainConfig
+from evolutionary_neural_networks.brains.io import BrainConfig, brain_result
 from evolutionary_neural_networks.brains.plasticity import INIT_WEIGHT_STD, modulator_signal
 from evolutionary_neural_networks.brains.sequence.cores import linear, make_core
 from evolutionary_neural_networks.brains.sequence.memory import init_memory, memory_state, update_memory
@@ -88,7 +88,7 @@ class SequenceBrain:
         out, state["core"] = self.core.step(genome, before, jnp.concatenate(inputs))
         noise = jnp.exp(genome["log_noise"]) * jax.random.normal(k_noise, carry["y"].shape)
         state["y"] = jnp.tanh(linear(genome["w_out"], jnp.append(out, 1.0)) + noise)
-        return BrainAction(logits=state["y"]), state
+        return brain_result(state["y"], carry, state)
 
 
 def sequence_learning_off(genome: dict) -> dict:

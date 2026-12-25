@@ -29,11 +29,6 @@ def _check(name, array, shape, dtype=jnp.float32):
         raise ValueError(f"expected {name} {shape} {jnp.dtype(dtype)}, got {array.shape} {array.dtype}")
 
 
-def check_motor_batch(logits, body: BodyConfig, count: int) -> None:
-    """Direct callers of resolve_step supply actions without running a brain."""
-    _check("logits", logits, (count, n_actions_for(body)))
-
-
 def brain_step(brain, body: BodyConfig):
     """Return one agent's checked apply function. Shape and dtype checks run when JAX traces it."""
     config = getattr(brain, "config", None)

@@ -15,11 +15,13 @@ from evolutionary_neural_networks.brains.io import (
     matter_brain_config,
 )
 from evolutionary_neural_networks.brains.registry import make_brain
-from evolutionary_neural_networks.matter.agents import BodyConfig
+from evolutionary_neural_networks.matter.agents import BodyConfig, apply_actions
+from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.scripted import RandomAgent
+from evolutionary_neural_networks.matter.world import WorldConfig, act_step, init_world
 from evolutionary_neural_networks.matter.world.brain_io import (
     brain_actions,
     brain_step,
-    check_motor_batch,
     observations,
 )
 
@@ -41,6 +43,29 @@ def test_every_architecture_keeps_its_action_and_memory(architecture, channels, 
     checked, direct = jax.jit(step)(jax.random.PRNGKey(4))
     assert checked[0].logits.shape == (outputs,)
     jax.tree.map(np.testing.assert_array_equal, checked, direct)
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURES)
+def test_x64_brain_can_repeat_steps_with_the_same_io(architecture):
+    with jax.enable_x64(True):
+        config = matter_brain_config(architecture=architecture)
+        brain = make_brain(config)
+        apply = brain_step(brain, BodyConfig())
+        obs = BrainObs.zeros(config)
+
+        def rollout(key):
+            carry = brain.initialize_carry(key, None)
+            genome = brain.init(key, carry, obs)
+
+            def step(state, _):
+                action, updated = apply(genome, state, obs)
+                return updated, action.logits
+
+            return jax.lax.scan(step, carry, None, length=2)
+
+        _, logits = jax.eval_shape(rollout, jax.random.PRNGKey(4))
+        assert logits.shape == (2, 13)
+        assert logits.dtype == jnp.float32
 
 
 class _Echo:
@@ -76,8 +101,19 @@ def test_wrong_width_is_rejected_before_motor_resolution(width):
     obs = BrainObs.zeros(BrainConfig(scalar_inputs=20, n_outputs=14))
     with pytest.raises(ValueError, match="logits"):
         jax.eval_shape(brain_step(_Echo(), body), jnp.zeros(width), None, obs)
-    with pytest.raises(ValueError, match="logits"):
-        check_motor_batch(jnp.zeros((2, width)), body, 2)
+
+
+@pytest.mark.parametrize(
+    "shape,dtype", [((1, 13), jnp.float32), ((1, 15), jnp.float32), ((2, 14), jnp.float32), ((1, 14), jnp.int32)]
+)
+def test_motor_entry_points_reject_invalid_batches(chem, shape, dtype):
+    body = BodyConfig(signal_channels=2)
+    cfg = WorldConfig(Config(4, 4, 4), body=body, max_agents=1)
+    state = init_world(cfg, chem, RandomAgent(), jax.random.PRNGKey(0))
+    logits = jnp.zeros(shape, dtype)
+    for resolve in (apply_actions, act_step):
+        with pytest.raises(ValueError, match="expected logits"):
+            resolve(state.cells, state.bodies, logits, chem, body, state.key)
 
 
 def test_incompatible_inputs_fail_before_the_brain_runs():

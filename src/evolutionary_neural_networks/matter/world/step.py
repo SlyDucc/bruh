@@ -10,7 +10,7 @@ from matter_physics.step import configured_passes, pass_rates_for_ticks, run_tic
 from ..agents import Bodies, apply_body_effects, resolve_burial
 from ..agents.actions import apply_actions
 from ..agents.senses import sense_all
-from .brain_io import brain_actions, check_motor_batch, observations
+from .brain_io import brain_actions, observations
 from .state import WorldConfig, WorldState
 
 
@@ -70,7 +70,6 @@ class ActedStep(NamedTuple):
 
 def act_step(cells, bodies: Bodies, logits, chem: Chemistry, body_cfg, key, *, record_events=False) -> ActedStep:
     """Split the step key and resolve the actions. `resolved` holds what `apply_actions` returns."""
-    check_motor_batch(logits, body_cfg, bodies.alive.shape[0])
     next_key, act_key, physics_key = jax.random.split(key, 3)
     resolved = apply_actions(cells, bodies, logits, chem, body_cfg, act_key, record_events=record_events)
     _, acted, expected_cost = resolved[:3]
