@@ -39,8 +39,8 @@ The Rust column runs the senses, actions and physics in Rust, and the brains in 
 
 | Physics ticks per step | JAX | Rust |
 | ---: | ---: | ---: |
-| 1 | 94.0 ms | 4.1 ms |
-| 4 | 271 ms | 6.7 ms |
+| 1 | 88 ms | 4.7 ms |
+| 4 | 274 ms | 8.4 ms |
 
 ## Decision
 
