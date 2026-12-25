@@ -42,7 +42,7 @@ def _wait_for(condition) -> None:
 def test_save_during_a_step_waits_for_the_whole_step(sim, chem, monkeypatch, save) -> None:
     """The save starts after the agents act, and an edit makes the step release its lock before physics."""
     state = sim._state
-    act = state.runner._agent_jits()[1]
+    act = sim._runner._agent_jits()[1]
     saved, threads = [], []
 
     def run_save():
@@ -58,11 +58,11 @@ def test_save_during_a_step_waits_for_the_whole_step(sim, chem, monkeypatch, sav
         for target in (run_save, lambda: sim.control({"action": "edit", "edit": edit})):
             threads.append(threading.Thread(target=target))
             threads[-1].start()
-        _wait_for(lambda: state._boundary_waiting and state._edits_waiting)
+        _wait_for(lambda: sim._gate._boundary_waiting and sim._gate._edits_waiting)
         return result
 
-    sense, _, effects = state._agent_fns
-    monkeypatch.setattr(state, "_agent_fns", (sense, act_then_save, effects))
+    sense, _, effects = sim._runner._agent_fns
+    monkeypatch.setattr(sim._runner, "_agent_fns", (sense, act_then_save, effects))
     step = sim.status()["step"]
     assert sim.step_once()
     for thread in threads:
@@ -91,16 +91,16 @@ def test_physics_matches_the_training_schedule(sim, chem, ticks) -> None:
 
 def _edit_during_step(sim, monkeypatch, edit, *, at_physics=False) -> None:
     """Run `edit` in the next step, where the step lets waiting edits in: after the actions, or before the physics."""
-    state, calls = sim._state, []
+    gate, calls = sim._gate, []
 
     def run_edit():
         calls.append(None)
         if len(calls) == 1 + at_physics:
-            state._edits_waiting = 0
+            gate._edits_waiting = 0
             edit()
 
-    monkeypatch.setattr(state, "_yield_step_lock", run_edit)
-    state._edits_waiting = 1
+    monkeypatch.setattr(gate, "yield_inside_step", run_edit)
+    gate._edits_waiting = 1
 
 
 @pytest.mark.parametrize("at_physics", [False, True])
@@ -117,7 +117,7 @@ def test_an_edit_or_reset_during_a_step(sim, chem, monkeypatch, at_physics) -> N
     assert sim.step_once()
     assert int(state._cells.material[5, 1, 5]) == bedrock
 
-    _edit_during_step(sim, monkeypatch, lambda: state._reset_locked(5), at_physics=at_physics)
+    _edit_during_step(sim, monkeypatch, lambda: sim._controls._reset_world(5), at_physics=at_physics)
     rows = len(sim.history())
     assert rows and not sim.step_once()
     status = sim.status()
@@ -126,8 +126,32 @@ def test_an_edit_or_reset_during_a_step(sim, chem, monkeypatch, at_physics) -> N
     _assert_same(state._cells, state._preset_scene("plant_cycle", state._grid, 5).cells)
 
     monkeypatch.setattr(state, "_preset", None)  # A reset of a world without a preset has its own code.
-    _edit_during_step(sim, monkeypatch, lambda: state._reset_locked(6))
+    _edit_during_step(sim, monkeypatch, lambda: sim._controls._reset_world(6))
     assert not sim.step_once() and sim.status()["step"] == 0
+
+
+def test_new_physics_ticks_wait_for_the_whole_step(sim, chem, monkeypatch) -> None:
+    """A `set` that comes in before the physics must not give the step new rates with its old tick count."""
+    sim.control({"action": "reset", "seed": 7})
+    sim.control({"action": "set", "physics_ticks": 4})
+    state, gate = sim._state, sim._gate
+    key = jax.random.split(state._rng_key, 3)[2]
+    expected = run_ticks(state._cells, chem, key, state._tick, 4, rates=pass_rates_for_ticks(4))
+    run_physics, threads = sim._runner._run_physics, []
+
+    def set_then_run(*args):
+        threads.append(threading.Thread(target=sim.control, args=({"action": "set", "physics_ticks": 1},)))
+        threads[0].start()
+        _wait_for(lambda: gate._boundary_waiting or gate._edits_waiting or state._physics_ticks == 1)
+        gate._edits_waiting += 1  # Another edit makes the step release its lock before the physics.
+        threading.Timer(0.05, lambda: setattr(gate, "_edits_waiting", gate._edits_waiting - 1)).start()
+        return run_physics(*args)
+
+    monkeypatch.setattr(sim._runner, "_run_physics", set_then_run)
+    assert sim.step_once()
+    threads[0].join(30)
+    _assert_same(state._cells, expected)
+    assert state._pass_rates == pass_rates_for_ticks(1) and sim.status()["physics_ticks"] == 1
 
 
 def test_each_step_without_agents_draws_new_random_numbers(sim) -> None:
@@ -138,7 +162,7 @@ def test_each_step_without_agents_draws_new_random_numbers(sim) -> None:
         keys.append(np.asarray(sim._state._rng_key))
     assert len({tuple(key) for key in keys}) == 3
     tick = sim.status()["tick"]
-    sim._state.runner._physics_once(3)
+    sim._runner.run_ticks_once(3)
     assert sim.status()["tick"] == tick + 3
     assert tuple(np.asarray(sim._state._rng_key)) not in {tuple(key) for key in keys}
 
@@ -151,7 +175,7 @@ def test_agent_spawned_during_a_step_gets_no_reward_from_the_body_before_it(sim,
     sim.control({"action": "spawn_agent", "kind": "random", "slot": 0, "x": 2, "y": 5, "z": 2})
 
     spawn = {"kind": "random", "slot": slot, "x": 5, "y": 5, "z": 5}
-    _edit_during_step(sim, monkeypatch, lambda: state.controls._apply_spawn(spawn))
+    _edit_during_step(sim, monkeypatch, lambda: sim._controls._apply_spawn(spawn))
     assert sim.step_once()
     assert bool(state._bodies.alive[slot]) and float(state._bodies.energy[slot]) > 5.0
     assert float(state._last_reward[slot]) == 0.0 and float(state._last_reward[0]) != 0.0
@@ -199,8 +223,8 @@ def test_agent_step_matches_the_training_step(sim, chem, monkeypatch) -> None:
     )
     train_step = jax.jit(lambda world, logits: resolve_step(world, logits, None, chem, config)[0])
     seen = []
-    brain_logits = state.brain_runner._brain_logits
-    monkeypatch.setattr(state.brain_runner, "_brain_logits", lambda *args: seen.append(brain_logits(*args)) or seen[-1])
+    brain_logits = sim._brains.logits
+    monkeypatch.setattr(sim._brains, "logits", lambda *args: seen.append(brain_logits(*args)) or seen[-1])
     for _ in range(3):
         assert np.asarray(state._bodies.alive).any()
         before = WorldState(

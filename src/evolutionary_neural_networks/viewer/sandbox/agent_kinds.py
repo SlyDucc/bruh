@@ -40,6 +40,11 @@ _AGENT_FACTORIES: dict[str, Any] = {
 }
 
 
+def available_kinds(has_genome: bool) -> list[str]:
+    """Return the kinds that a sandbox can spawn. Only a loaded genome gives the `"genome"` kind."""
+    return [kind for kind in AGENT_KINDS if kind != "genome" or has_genome]
+
+
 def make_sandbox_agent(
     kind: str,
     loaded_genome: Any = None,
