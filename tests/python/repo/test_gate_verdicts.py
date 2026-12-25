@@ -100,6 +100,17 @@ def test_step_up_gate_bar(monkeypatch, tmp_path, change, code):
 
 
 @pytest.mark.parametrize(
+    ("careful", "blind", "level", "random", "code"),
+    [(90, 60, 9, 30, 0), (89, 60, 9, 20, 1), (89, 9, 60, 20, 1), (90, 40, 9, 31, 1), (0, 0, 0, 0, 1)],
+)
+def test_foraging_gate_bar(monkeypatch, careful, blind, level, random, code):
+    gate = _script(monkeypatch, "gates/foraging_gate.py")
+    food = {"random": random, "blind": blind, "level": level, "careful": careful}
+    monkeypatch.setattr(gate, "measure", lambda args: {name: np.array([v, v]) for name, v in food.items()})
+    assert gate.main([]) == code
+
+
+@pytest.mark.parametrize(
     ("verified", "food", "life2", "code"),
     [(0.5, 15.0, 2.0, 0), (0.4, 15.0, 2.0, 1), (0.5, 14.0, 2.0, 1), (0.5, 15.0, 1.0, 1)],
 )

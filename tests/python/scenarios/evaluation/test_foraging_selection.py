@@ -120,8 +120,9 @@ def test_all_baselines_run_in_every_validation_world():
         return np.array([[len(calls)]]), None
 
     random_food, _name, blind_food, reactive_food = foraging._baselines(SimpleNamespace(episode=episode), 2, 16, pairs)
-    assert (random_food, blind_food, reactive_food) == (1.0, 2.0, 3.0)
-    assert calls == [("RandomAgent", 1, pairs), ("BlindForager", 16, pairs), ("ReactiveForager", 1, pairs)]
+    assert (random_food, blind_food, reactive_food) == (1.0, 3.0, 4.0)
+    blind = ("BlindForager", 16, pairs)
+    assert calls == [("RandomAgent", 1, pairs), blind, blind, ("ReactiveForager", 1, pairs)]
 
 
 def test_setup_wires_the_worlds_of_each_phase(monkeypatch):

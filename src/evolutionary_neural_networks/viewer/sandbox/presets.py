@@ -28,7 +28,7 @@ from evolutionary_neural_networks.viewer.sandbox.agent_kinds import AGENT_KINDS 
 from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent as make_sandbox_agent
 
 # Environment types from ADR 0024 that the sandbox shows as presets; "ecosystem" has its own entry.
-ENVIRONMENT_PRESETS: tuple[str, ...] = ("wetland", "arid", "forest", "highlands", "patchwork")
+ENVIRONMENT_PRESETS: tuple[str, ...] = ("wetland", "arid", "forest", "highlands", "patchwork", "sinkholes")
 
 PRESET_NAMES: tuple[str, ...] = (
     "empty",
@@ -46,6 +46,7 @@ PRESET_NAMES: tuple[str, ...] = (
     "forest",
     "highlands",
     "patchwork",
+    "sinkholes",
 )
 
 

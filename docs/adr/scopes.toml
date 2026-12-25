@@ -98,6 +98,11 @@
   "tests/python/scenarios/evaluation/test_stage_checkpoints.py",
   "tests/python/scenarios/evaluation/test_stage3_eval.py",
 ]
+0035 = [
+  "src/evolutionary_neural_networks/scenarios/environments", "src/evolutionary_neural_networks/scenarios/stages.py",
+  "src/evolutionary_neural_networks/scenarios/evaluation/foraging.py", "src/evolutionary_neural_networks/matter/scripted/agents.py",
+  "experiments/gates/foraging_gate.py", "tests/python/scenarios/environments",
+]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

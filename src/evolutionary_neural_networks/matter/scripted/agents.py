@@ -17,6 +17,7 @@ from .scoring import (
     _berm_candidates,
     _edible_scores,
     _far_berm_scores,
+    _far_food_scores,
     _far_liquid_scores,
     _far_plant_scores,
     _far_seed_scores,
@@ -25,11 +26,12 @@ from .scoring import (
     _place_scores,
     _seed_scores,
 )
-from .steering import _MOVE, _NONE, _aim_choice, _make_logits, _seek, _steer
+from .steering import _MOVE, _NONE, _aim_choice, _make_logits, _seek, _steer, _stop_at_gap
 
 __all__ = [
     "AdaptiveForager",
     "BlindForager",
+    "CarefulForager",
     "ChainAgent",
     "FixedForager",
     "RandomAgent",
@@ -65,16 +67,23 @@ class RandomAgent:
 
 
 class BlindForager:
-    """Walk, turn at random and bite at every step without any sense, to show how much food needs no skill."""
+    """Walk, turn at random and bite at every step without any sense, to show how much food needs no skill.
+
+    `level=True` never jumps and seldom turns. It eats more on level ground, and the default eats more on hills.
+    """
+
+    def __init__(self, *, level: bool = False):
+        self._level = bool(level)
 
     def initialize_carry(self, key, obs=None):
         return {"key": key, "step": jnp.zeros((), jnp.int32)}
 
     def apply(self, params, carry, obs):
-        """Bite ahead, below and from a jump in turn."""
+        """Bite ahead on level ground, or ahead, below and from a jump in turn."""
         next_key, key = jax.random.split(carry["key"])
-        u, phase = jax.random.uniform(key), carry["step"] % 3
-        turn = jnp.where(u < 0.05, _MOVE, jnp.where(u < 0.1, -_MOVE, 0.0))
+        u, phase = jax.random.uniform(key), 0 if self._level else carry["step"] % 3
+        rate = 0.02 if self._level else 0.05
+        turn = jnp.where(u < rate, _MOVE, jnp.where(u < 2 * rate, -_MOVE, 0.0))
         pitch, jump = jnp.where(phase == 1, -_MOVE, 0.0), jnp.where(phase == 2, _MOVE, 0.0)
         logits = _make_logits(turn, _MOVE, 0.0, jump, pitch, 0.0, 0.0, _EAT)
         return BrainAction(logits=logits), {"key": next_key, "step": carry["step"] + 1}
@@ -107,6 +116,25 @@ class ReactiveForager:
             vision_rays=self._vision_rays,
         )
         return BrainAction(logits=logits), {"key": next_key}
+
+    def default_params(self) -> dict:
+        return {"target_rgb": _DEFAULT_RGB}
+
+
+class CarefulForager:
+    """Use the senses for food and for the floor: walk to food in view, bite only food, and turn away from a gap."""
+
+    def initialize_carry(self, key, obs=None):
+        return {"key": key}
+
+    def apply(self, params, carry, obs):
+        """Seek the nearest food, or patrol in straight lines while none is in view, and never step off an edge."""
+        params = _params_or_default(params, self)
+        near, far = _patches(obs)
+        next_key, key = jax.random.split(carry["key"])
+        near_scores = _edible_scores(near, params["target_rgb"], sharp=True)
+        logits, _hit = _seek(near_scores, _far_food_scores(far), near, key, _EAT, 0.65, _FAR_SHARE)
+        return BrainAction(logits=_stop_at_gap(logits, near, jax.random.fold_in(key, 2))), {"key": next_key}
 
     def default_params(self) -> dict:
         return {"target_rgb": _DEFAULT_RGB}

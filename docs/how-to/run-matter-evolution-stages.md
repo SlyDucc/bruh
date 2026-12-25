@@ -80,7 +80,7 @@ The script uses the default JAX platform.
 
 | Stage | Script | Task | Extra flags |
 | :--- | :--- | :--- | :--- |
-| Stage 1 | `experiments/evolve/stage1.py` | Forage in a seeded ecosystem world | None |
+| Stage 1 | `experiments/evolve/stage1.py` | Forage between sinkholes on open ground | None |
 | Stage 2 | `experiments/evolve/stage2.py` | Learn food colors during one life | `--color-periods`, `--forage-weight`, `--finalists` |
 | Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
 | Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
@@ -143,7 +143,7 @@ Run `--help` on the stage file for the full list.
 
 | Flag | Default | Meaning |
 | :--- | :--- | :--- |
-| `--environment` | `ecosystem` | Environment type, or a comma list that world seeds cycle through ([ADR 0024](../adr/0024-environment-types-and-extended-worlds.md)) |
+| `--environment` | `sinkholes` | Environment type, or a comma list that world seeds cycle through ([ADR 0024](../adr/0024-environment-types-and-extended-worlds.md), [ADR 0035](../adr/0035-stage-1-worlds-reward-the-senses.md)). Runs that did not record it used `ecosystem` |
 | `--region-side` | `16` | Width in cells of each `patchwork` region; 8 or more |
 | `--region-biomes` | all | Comma list of biomes that `patchwork` regions draw from |
 | `--spawn` | `spread` | `spread` places agents evenly over the map; `cluster` starts each world's agents together at a seeded place |
@@ -413,6 +413,7 @@ By default Stage 1 skips `learning_off` controls during routine training, sets `
 Pass `--with-knockout` to measure both conditions and compute the `stage1_pass` verdict.
 The Stage 1 summary also carries `random_food`, `blind_food`, `reactive_food`, and `ratio_vs_random`.
 The blind baseline walks and bites without any sense.
+Run `python experiments/gates/foraging_gate.py --environment NAME` to check that a scripted agent with senses eats 1.5 times as much as the blind baseline in a world type.
 Stage 1 stops before training if a baseline fails.
 
 With `--selection memory`, each Stage 1 history row also carries `elite_scores_mean` and `elite_age_max`.

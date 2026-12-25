@@ -190,3 +190,23 @@ def test_flat_curriculum_environments_keep_level_floor_and_distractor_ratio(chem
     for name in ("flat_forage", "flat_distractors"):
         tiny = build_environment_cells(name, Config(4, 4, 4), chem, 0)
         assert len(spawn_pos(tiny, chem, 1)) == 1
+
+
+def test_sinkholes_hold_a_body_and_leave_level_ground_to_walk_on(chem) -> None:
+    grid = Config(32, 16, 32)
+    rock, water, air = (chem.names.index(n) for n in ("rock", "water", "air"))
+    for seed in range(3):
+        cells = build_environment_cells("sinkholes", grid, chem, seed)
+        material = np.asarray(cells.material)
+        holes = material[:, 2] == water
+        assert holes.sum() >= 40
+        # Each hole is three cells deep, and rock on all sides stops a body that climbs or digs.
+        assert (material[:, 3:6].transpose(0, 2, 1)[holes] == air).all()
+        rim = np.zeros_like(holes)
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                rim |= np.roll(holes, (dx, dz), axis=(0, 1))
+        assert (material[:, 1:5].transpose(0, 2, 1)[rim & ~holes] == rock).all()
+        ground = ~holes[1:-1, 1:-1]
+        assert (material[1:-1, 4, 1:-1][ground] != air).all()
+        assert not any(holes[x, z] for x, _y, z in spawn_pos(cells, chem, 4))

@@ -158,7 +158,7 @@ def test_stage1_survival_defaults():
 
 def test_stage1_environment_flag():
     parse = _load_script("stage1").parse_args
-    assert parse([]).environment == "ecosystem"
+    assert parse([]).environment == "sinkholes"
     assert parse(["--environment", "wetland,arid"]).environment == "wetland,arid"
     custom = parse(["--environment", "patchwork", "--region-side", "8", "--region-biomes", "arid,forest"])
     assert (custom.region_side, custom.region_biomes, custom.spawn) == (8, "arid,forest", "spread")

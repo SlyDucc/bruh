@@ -79,6 +79,18 @@ def _move_toward(cells, index, ahead_passable, ahead_hot, climb: bool = True):
     return turn, fwd, side, jump
 
 
+def _stop_at_gap(logits, near_cells, key):
+    """Turn where the given logits step off an edge, and turn in place of each step to the side.
+
+    The cell below a side step can be out of view, so only the way ahead is safe to judge.
+    """
+    turn, fwd, side = logits[0], logits[1], logits[2]
+    turn, fwd = jnp.where(side != 0.0, side, turn), jnp.where(side != 0.0, 0.0, fwd)
+    gap = (near_cells[22, 3] > 0.9) & (near_cells[19, 3] > 0.9) & (fwd > 0.0)
+    away = jnp.where(jax.random.uniform(key) < 0.8, _MOVE, -_MOVE)
+    return logits.at[:3].set(jnp.stack([jnp.where(gap, away, turn), jnp.where(gap, 0.0, fwd), jnp.float32(0.0)]))
+
+
 def _ray_move_toward(near_cells, ray_idx, ahead_passable, ahead_hot):
     """Sidestep toward wide-angle ray hits (avoiding 90-degree diagonal livelock); walk forward for centered hits."""
     pitch = ray_idx // 9

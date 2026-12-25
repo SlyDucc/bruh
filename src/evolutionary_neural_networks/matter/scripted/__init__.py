@@ -8,6 +8,7 @@ listener, `scoring` the cell scores, and `steering` the aiming and movement. Pub
 from .agents import (
     AdaptiveForager,
     BlindForager,
+    CarefulForager,
     ChainAgent,
     FixedForager,
     RandomAgent,
@@ -20,6 +21,7 @@ from .comm import ScriptedListener, ScriptedScout
 __all__ = [
     "AdaptiveForager",
     "BlindForager",
+    "CarefulForager",
     "ChainAgent",
     "DamBuilder",
     "FixedForager",

@@ -17,7 +17,7 @@ _ROOM = ((0.667, 0.784, 0.922, 1.0, 0.079), (0.431, 0.314, 0.196, 0.333, 0.709))
 _ROOM += ((0.510, 0.510, 0.529, 0.0, 0.790), (0.235, 0.235, 0.255, 0.0, 0.852))
 _WATER = (0.157, 0.392, 0.863, 0.667, 0.691)
 _BERM, _SEED = (0.706, 0.471, 0.353, 0.333, 0.724), (0.784, 0.667, 0.314, 0.333, 0.680)
-_PLANT = (0.275, 0.686, 0.314, 0.0, 0.669)
+_PLANT, _FRUIT = (0.275, 0.686, 0.314, 0.0, 0.669), (0.882, 0.314, 0.275, 0.0, 0.680)
 
 
 def _share_weights(target: tuple[float, ...], room: tuple[tuple[float, ...], ...]) -> np.ndarray:
@@ -28,7 +28,7 @@ def _share_weights(target: tuple[float, ...], room: tuple[tuple[float, ...], ...
 
 # The berm stays shut until the first dig, so no water is in view while the agent looks for it.
 _BERM_WEIGHTS, _SEED_WEIGHTS = _share_weights(_BERM, _ROOM), _share_weights(_SEED, (*_ROOM, _WATER))
-_PLANT_WEIGHTS = _share_weights(_PLANT, (*_ROOM, _WATER))
+_PLANT_WEIGHTS, _FRUIT_WEIGHTS = (_share_weights(food, (*_ROOM, _WATER)) for food in (_PLANT, _FRUIT))
 
 
 def _patches(obs) -> tuple[jax.Array, jax.Array]:
@@ -87,6 +87,12 @@ def _far_seed_scores(cells: jax.Array) -> jax.Array:
 
 def _far_plant_scores(cells: jax.Array) -> jax.Array:
     return _far_share(cells, _PLANT_WEIGHTS)
+
+
+def _far_food_scores(cells: jax.Array) -> jax.Array:
+    """Return the share of the most common food in each body-level far block; other blocks get -1."""
+    shares = [_far_share(cells, weights) for weights in (_FRUIT_WEIGHTS, _PLANT_WEIGHTS, _SEED_WEIGHTS)]
+    return jnp.max(jnp.stack(shares), axis=0)
 
 
 def _seed_scores(cells: jax.Array) -> jax.Array:
