@@ -113,6 +113,7 @@ A thread looks for the next call for 2 ms before it sleeps. This makes one run f
 
 On a computer with a GPU, Stage 1 keeps the brains on the GPU and the world on the CPU.
 Each step moves the senses to the GPU and the action logits back.
+This is slower than JAX alone on the GPU, by 4 to 17 times in the measurements of ADR 0037. Leave out `--rust-physics` on such a computer.
 The other stages run each rollout as one program, which cannot use two devices. Set `JAX_PLATFORMS=cpu` to use `--rust-physics` with them.
 
 The JAX passes come from the `matter_physics` package. When you raise its version and a pass has a new rule, change the Rust pass of the same name too.

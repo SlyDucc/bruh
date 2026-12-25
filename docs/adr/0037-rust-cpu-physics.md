@@ -72,7 +72,16 @@ Quiet worlds cost less than busy worlds.
 
 Each physics rule exists twice.
 The waiting threads use CPU time between the calls of a rollout, so two runs at the same time on one computer slow each other down.
-The split between a GPU and the CPU adds two moves per step. Its speed on a GPU is not measured.
+The split between a GPU and the CPU adds two moves per step.
+It is the slowest choice on a computer with a GPU. The table gives the time of one step before the settling rule of ADR 0036:
+
+| Physics ticks per step | Worlds | JAX on the GPU | Rust on the CPU | Rust with the brains on the GPU |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 16 | 0.59 ms | 3.14 ms | 10.26 ms |
+| 1 | 64 | 1.49 ms | 8.88 ms | 13.24 ms |
+| 4 | 16 | 0.99 ms | 3.63 ms | 8.68 ms |
+| 4 | 64 | 3.16 ms | 9.70 ms | 11.68 ms |
+
 A compiled JAX rollout fuses some multiply and add operations.
 Its last bit thus differs from both Rust and uncompiled JAX in a few values.
 The pressure of the fluid solver matches JAX exactly only at XLA optimization level 0, which the tests use. With the default level it differs by up to 0.001 Pa in 17,000 Pa.
