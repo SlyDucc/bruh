@@ -15,10 +15,10 @@ BODIES = 16
 
 
 def _crowd(rng) -> Bodies:
-    """Return bodies close together, some at the border, in all facings, and some dead."""
+    """Return bodies close together, some next to and inside the outer shell, in all facings, and some dead."""
     zeros = jnp.zeros((BODIES, 1), jnp.uint8)
     pos = rng.integers((1, 1, 1), (9, 11, 9), (BODIES, 3))
-    pos[:2] = (GRID.size_x - 2, 1, GRID.size_z - 2), (1, 1, 1)
+    pos[:4] = (14, 1, 18), (1, 1, 1), (0, 0, 0), (GRID.size_x - 1, GRID.size_y - 1, GRID.size_z - 1)
     return Bodies(
         pos=jnp.asarray(pos, jnp.int32),
         facing=jnp.arange(BODIES) % 4,

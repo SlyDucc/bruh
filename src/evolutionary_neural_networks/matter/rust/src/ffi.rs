@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use std::thread::available_parallelism;
 
 use crate::chem::Chem;
@@ -136,6 +137,9 @@ pub unsafe extern "C" fn matter_run_ticks(frame: *mut CallFrame) -> *mut c_void 
     })
 }
 
+/// The line-of-sight tables, which are the same for every call.
+static LINES: OnceLock<SightLines> = OnceLock::new();
+
 /// Fill the view of every body. `native_sight` in `agents/native_sight.py` lists the arrays.
 ///
 /// # Safety
@@ -153,9 +157,10 @@ pub unsafe extern "C" fn matter_sense(frame: *mut CallFrame) -> *mut c_void {
         let (transparent, empty) = (call.input::<u8>(1)?.shared()?, call.input::<u8>(1)?.shared()?);
         let (temp_table, tanh_table) = (call.input::<f32>(1)?.shared()?, call.input::<f32>(1)?.shared()?);
         let (interior, edges, vertices) = (call.input::<i32>(1)?, call.input::<i32>(1)?, call.input::<i32>(1)?);
+        let (interior, edges, vertices) = (interior.shared()?, edges.shared()?, vertices.shared()?);
         let (offsets, proximity) = (call.input::<i32>(4)?.shared()?, call.input::<f32>(1)?.shared()?);
         let optics = Optics {
-            lines: SightLines::new(interior.shared()?, edges.shared()?, vertices.shared()?),
+            lines: LINES.get_or_init(|| SightLines::new(interior, edges, vertices)),
             rays: (!proximity.is_empty()).then_some(Rays { offsets, proximity }),
             transparent,
             empty,

@@ -74,7 +74,7 @@ pub struct Rays<'a> {
 
 /// Values that all worlds share. The tanh tables have one entry for each bfloat16 bit pattern.
 pub struct Optics<'a> {
-    pub lines: SightLines,
+    pub lines: &'a SightLines,
     pub rays: Option<Rays<'a>>,
     pub transparent: &'a [u8],
     pub empty: &'a [u8],
@@ -196,6 +196,7 @@ fn sense_patch(scene: &Scene, optics: &Optics, body: usize, out: &mut [f32], aim
     let mut sums = [[0.0f32; CHANNELS]; RAYS];
     let mut counts = [[0.0f32; CHANNELS]; RAYS];
     let (near, far) = out.split_at_mut(RAYS * CHANNELS);
+    near.fill(0.0);
     for f in 0..SIDE {
         for u in 0..SIDE {
             for r in 0..SIDE {
@@ -203,7 +204,7 @@ fn sense_patch(scene: &Scene, optics: &Optics, body: usize, out: &mut [f32], aim
                 if !patch.inside[at] {
                     continue;
                 }
-                let mask = patch.mask(&optics.lines, [f, u, r]);
+                let mask = patch.mask(optics.lines, [f, u, r]);
                 let block = (f / 3 * 3 + u / 3) * 3 + r / 3;
                 let seen: [f32; CHANNELS] =
                     std::array::from_fn(|channel| if mask[channel] { patch.values[at][channel] } else { 0.0 });

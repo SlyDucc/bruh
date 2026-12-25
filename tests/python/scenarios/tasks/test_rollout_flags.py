@@ -180,7 +180,7 @@ def test_trace_changes_the_chemistry_at_the_shift_step(chem, monkeypatch):
         return state, {"food_eaten": active.energy[chem.names.index("fruit")][None]}
 
     monkeypatch.setattr(scripted_tasks, "step_world", step)
-    monkeypatch.setattr(scripted_tasks, "sense_all", lambda *args: (jnp.zeros((1, 54, 10)),) * 3)
+    monkeypatch.setattr(scripted_tasks, "sense_all", lambda *args, rust: (jnp.zeros((1, 54, 10)),) * 3)
 
     @flax.struct.dataclass
     class State:
@@ -190,7 +190,7 @@ def test_trace_changes_the_chemistry_at_the_shift_step(chem, monkeypatch):
         last_reward_delta: jax.Array
 
     first, second = scripted_tasks.phase_chems(chem)
-    cfg = SimpleNamespace(max_agents=1, body=None)
+    cfg = SimpleNamespace(max_agents=1, body=None, rust_physics=False)
     trace = scripted_tasks.make_trace_fn(Agent(), cfg, first, 4, {"x": jnp.zeros(1)}, chem2=second, shift_step=2)
     body = _Bodies(jnp.zeros((1, 3), jnp.int32), jnp.zeros((1, 1), jnp.bool_), jnp.ones(1, jnp.bool_))
     hist, _final = trace(State(jnp.zeros(1), body, jnp.zeros(1), jnp.zeros(1)))

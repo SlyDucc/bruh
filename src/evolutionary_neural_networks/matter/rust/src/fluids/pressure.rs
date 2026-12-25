@@ -40,7 +40,8 @@ struct Solver {
 }
 
 impl Solver {
-    /// Write the velocity under `pressure`. `FUSED` rounds once per multiply-add, as the compiled JAX loop does.
+    /// Write the velocity under `pressure`. `FUSED` rounds once per multiply-add, as JAX does
+    /// in its 16-step loop at XLA optimization level 0. Higher levels round some steps in another way.
     fn correct<const FUSED: bool>(&self, pressure: &[f32], velocity: &mut Faces) {
         let len = self.shape[2] - 2;
         for (axis, stride) in strides(self.shape).into_iter().enumerate() {

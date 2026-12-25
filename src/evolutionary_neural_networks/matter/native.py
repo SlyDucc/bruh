@@ -8,6 +8,7 @@
 """
 
 import ctypes
+import hashlib
 import os
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from .chemistry import Chemistry
 CRATE_DIR = Path(__file__).resolve().parent / "rust"
 _LIBRARY_NAMES = {"darwin": "libmatter_physics.dylib", "win32": "matter_physics.dll"}
 LIBRARY = CRATE_DIR / "target" / "release" / _LIBRARY_NAMES.get(sys.platform, "libmatter_physics.so")
+_SOURCE_HASH = LIBRARY.with_name("matter_physics.sha256")
 
 # `Chem::unpack` in rust/src/chem.rs reads the tables in this order.
 INT_TABLES = (
@@ -92,24 +94,36 @@ _FIELD_DTYPES = {
 _FACE_VECTORS = ("velocity_m_s", "displacement")
 
 
+def _source_hash() -> str:
+    """Return one hash of the files that Cargo compiles."""
+    files = [CRATE_DIR / "Cargo.toml", CRATE_DIR / "Cargo.lock", *sorted((CRATE_DIR / "src").rglob("*.rs"))]
+    return hashlib.sha256(b"".join(file.read_bytes() for file in files)).hexdigest()
+
+
+def _is_built() -> bool:
+    """Return whether the library exists and comes from the current source files."""
+    return LIBRARY.exists() and _SOURCE_HASH.exists() and _SOURCE_HASH.read_text() == _source_hash()
+
+
 def build_library() -> Path:
     """Compile the Rust crate for the CPU of this computer and return the library path."""
     env = {**os.environ, "RUSTFLAGS": os.environ.get("RUSTFLAGS", "-C target-cpu=native")}
     subprocess.run(["cargo", "build", "--release", "--locked"], cwd=CRATE_DIR, env=env, check=True)
+    _SOURCE_HASH.write_text(_source_hash())
     return LIBRARY
 
 
 def is_available() -> bool:
-    """Return whether this process can run the Rust physics: a built library and JAX on the CPU."""
-    return LIBRARY.exists() and jax.default_backend() == "cpu"
+    """Return whether this process can run the Rust physics: an up-to-date library and JAX on the CPU."""
+    return _is_built() and jax.default_backend() == "cpu"
 
 
 @cache
 def _register(name: str) -> None:
-    if not LIBRARY.exists():
+    if not _is_built():
         raise RuntimeError(
-            f"The Rust physics library is not built ({LIBRARY}). Install Rust (https://rustup.rs), then run "
-            "python -m evolutionary_neural_networks.matter.native"
+            f"The Rust physics library is missing or older than its source files ({LIBRARY}). "
+            "Install Rust (https://rustup.rs), then run python -m evolutionary_neural_networks.matter.native"
         )
     handler = getattr(ctypes.CDLL(str(LIBRARY)), name)
     jax.ffi.register_ffi_target(name, jax.ffi.pycapsule(handler), platform="cpu")
@@ -141,6 +155,9 @@ def run_native_ticks(cells: Cells, chem: Chemistry, key, start_tick, n_ticks, pa
     """
     if not jax.config.jax_threefry_partitionable or not jax.config.jax_legacy_random_uniform:
         raise RuntimeError("the Rust physics copies the default JAX random streams; restore the default JAX settings")
+    key = jax.random.key_data(key) if jnp.issubdtype(key.dtype, jax.dtypes.prng_key) else key
+    if key.shape != (2,):
+        raise ValueError("the Rust physics needs a threefry2x32 key")
     fields = {name: getattr(cells, name, None) for name in CELL_FIELDS + FLOW_FIELDS}
     wrong = [name for name, value in fields.items() if value is not None and value.dtype != _FIELD_DTYPES[name]]
     if wrong:
@@ -156,7 +173,7 @@ def run_native_ticks(cells: Cells, chem: Chemistry, key, start_tick, n_ticks, pa
         *arrays,
         _pack(chem, INT_TABLES, jnp.int32),
         _pack(chem, FLOAT_TABLES, jnp.float32),
-        jax.random.key_data(key) if jnp.issubdtype(key.dtype, jax.dtypes.prng_key) else key,
+        key,
         jnp.asarray(start_tick, jnp.int32),
         jnp.asarray(rate_tick, jnp.int32),
         jnp.asarray(n_ticks, jnp.int32),
