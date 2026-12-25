@@ -50,14 +50,21 @@ class SequenceBrain:
         genome = {
             **self.core.init(k_core, self.n_in),
             "w_cell": jax.random.normal(k_cell, (c.retina_out_channels, c.spatial_channels)),
-            # Small output weights: a fresh agent explores with its noise, not with one fixed random habit.
-            "w_out": INIT_WEIGHT_STD * jax.random.normal(k_out, (c.n_outputs, self.core.units + 1)),
+            "w_out": self._output_weights(k_out),
             "log_noise": jnp.asarray(math.log(0.2), jnp.float32),  # the start value of `GrowingBrain`
             "keep": jnp.ones((), jnp.float32),
         }
         if self.memory:
             genome.update(init_memory(k_memory, c.spatial_channels), write=jnp.ones((), jnp.float32))
         return genome
+
+    def _output_weights(self, key):
+        """Random output weights, small enough that a fresh agent explores with its noise and not with one habit.
+
+        The weight of the constant input stays smallest, because it only adds a habit.
+        """
+        spread = jnp.append(jnp.full((self.core.units,), self.core.output_std), INIT_WEIGHT_STD)
+        return spread * jax.random.normal(key, (self.config.n_outputs, spread.size))
 
     def prepare(self, genome: dict) -> dict:
         """There is no wiring to pack."""

@@ -228,15 +228,20 @@ Run each brain with the same options and the same seeds.
 Commit your changes first, because the comparison needs runs from the same code.
 
 ```bash
-for brain in growing gru gru_memory lstm transformer; do
-  for seed in 0 3000 6000 9000 12000; do
+for seed in 0 3000 6000 9000 12000; do
+  for brain in growing gru gru_memory lstm transformer; do
     python experiments/evolve/stage2.py --architecture $brain --seed $seed --holdout-seeds 32 \
       --out-dir runs/brains/$brain-$seed
   done
+  python experiments/evolve/stage2.py --architecture growing --inherit-decay --seed $seed --holdout-seeds 32 \
+    --out-dir runs/brains/growing-inherit-decay-$seed
 done
 JAX_PLATFORMS=cpu python experiments/analysis/compare_brains.py runs/brains/* --metric final_holdout_memory_score
 ```
 
+The sixth brain is `growing` with `--inherit-decay`.
+Without that option, the synapse and sight weights of the growing brain decay toward zero during a life.
+The option changes both, so a difference between the two growing brains does not come from sight alone.
 The table shows the score of each seed, the size of each brain, and the run time.
 The script stops when two runs differ in another option, in the code, in the kind of device, or in their seeds.
 It also stops when a run used uncommitted changes.
@@ -248,7 +253,7 @@ These fields start with `final_holdout_memory_off_`.
 A champion that scores as well without the writes does not use its reward memory.
 
 The same `--mut-std` does not move all brains equally far.
-One mutation of a fresh genome moves the actions of the transformer about 2.5 to 3 times as far as those of the others.
+One mutation of a fresh genome moves the actions of the transformer about 1.5 to 3 times as far as those of the others.
 For a check of this effect, repeat the comparison with one `--mutation-effect` value for all brains.
 
 The options `--inherit-decay`, `--input-rules`, `--evolve-retina`, `--auto-grow`, `--scale-connections`, `--sparse-synapses`, and the salience heads work only with the growing brain.
