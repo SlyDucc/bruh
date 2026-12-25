@@ -231,6 +231,9 @@ def apply_actions(
 ):
     """Resolve actions sequentially or in parallel rounds, preserving drawn order for conflicting bodies."""
     count = int(bodies.pos.shape[0])
+    expected_shape = (count, n_actions_for(cfg))
+    if logits.shape != expected_shape or logits.dtype != jnp.float32:
+        raise ValueError(f"expected logits {expected_shape} float32, got {logits.shape} {logits.dtype}")
     bodies = bodies.replace(signal=signal_array(bodies, cfg))
     order = jax.random.permutation(key, count)
     empty_id = jnp.argmax(chem.empty).astype(jnp.int32)

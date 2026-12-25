@@ -7,9 +7,9 @@ from pathlib import Path
 
 from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.matter.agents.actions import n_actions_for
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.agents.senses import SCALAR_INPUTS, scalar_inputs_for
+from evolutionary_neural_networks.matter.agents.senses import signal_channels_for
+from evolutionary_neural_networks.matter.world.brain_io import check_brain_config
 from evolutionary_neural_networks.scenarios.stage_common import sensing_body
 
 
@@ -27,11 +27,10 @@ class SavedGenome:
 
 def _body_config(brain: BrainConfig, arguments: dict) -> BodyConfig:
     """Build the training body. The brain widths give the signal channels, which no stage option records."""
-    body = replace(sensing_body(arguments), signal_channels=max(0, brain.scalar_inputs - SCALAR_INPUTS - 2))
+    body = replace(sensing_body(arguments), signal_channels=signal_channels_for(brain.scalar_inputs))
     if arguments.get("inventory_size") is not None:
         body = replace(body, inventory_size=int(arguments["inventory_size"]))
-    if (brain.scalar_inputs, brain.n_outputs) != (scalar_inputs_for(body), n_actions_for(body)):
-        raise ValueError(f"no body has {brain.scalar_inputs} scalar inputs and {brain.n_outputs} outputs")
+    check_brain_config(brain, body)
     return body
 
 

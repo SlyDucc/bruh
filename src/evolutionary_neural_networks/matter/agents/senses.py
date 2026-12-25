@@ -23,6 +23,11 @@ SPATIAL_CHANNELS = 10
 SCALAR_INPUTS = 16
 
 
+def signal_channels_for(scalar_inputs: int) -> int:
+    """Vocal observations append the channels and two direction values to the body senses."""
+    return max(0, scalar_inputs - SCALAR_INPUTS - 2)
+
+
 def scalar_inputs_for(cfg: BodyConfig) -> int:
     """Return the scalar width for one body config.
 

@@ -21,11 +21,12 @@ from matter_physics.chemistry import compile_catalog
 from matter_physics.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
+from evolutionary_neural_networks.brains.io import matter_brain_config
 from evolutionary_neural_networks.matter.agents import BodyConfig, apply_body_effects, resolve_burial
 from evolutionary_neural_networks.matter.agents.actions import apply_actions, n_actions_for
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
+from evolutionary_neural_networks.matter.world.brain_io import brain_step, observations
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos
 from evolutionary_neural_networks.scenarios.stage_common import random_population
@@ -78,9 +79,8 @@ def _agent_parts(chem, brain, config, states, genomes):
     spatial, scalar, aim = sense(states)
 
     def think(state, genome, spatial_w, scalar_w, aim_w):
-        born = jnp.zeros_like(state.bodies.alive)
-        obs = BrainObs(spatial_w, scalar_w, aim_w, reward_delta=state.last_reward_delta, born=born)
-        return jax.vmap(brain.apply)(genome, state.brain_carry, obs)
+        obs = observations((spatial_w, scalar_w, aim_w), state.last_reward_delta)
+        return jax.vmap(brain_step(brain, config.body))(genome, state.brain_carry, obs)
 
     def act(state):
         logits = jax.random.normal(state.key, (count, n_actions_for(config.body)))
