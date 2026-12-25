@@ -54,26 +54,30 @@ def _select(repo: Path, event: str, base: str = "") -> dict[str, str]:
     return dict(line.split("=", 1) for line in out.stdout.split())
 
 
-def _pull_request_checkout(repo: Path, pr_path: str) -> str:
-    """Build a merge checkout like GitHub's: main gains a code change after the PR branch starts.
+def _pull_request_checkout(repo: Path, pr_path: str, target: str = "main") -> str:
+    """Build a merge checkout where the target gains a code change after the PR branch starts.
 
     Return the stale base SHA that the pull request event can still report (issue 203).
     """
     _git(repo, "init", "-q", "-b", "main")
     _commit(repo, "src/pkg/core.py", "x = 1\n")
+    if target != "main":
+        _git(repo, "checkout", "-q", "-b", target)
+        _commit(repo, "src/pkg/feature.py", "y = 1\n")
     stale_base = _commit(repo, "docs/index.md", "# Docs\n")
     _git(repo, "checkout", "-q", "-b", "pr")
     _commit(repo, pr_path, "changed\n")
-    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", target)
     _commit(repo, "src/pkg/core.py", "x = 2\n")
-    _git(repo, "checkout", "-q", "--detach", "main")
+    _git(repo, "checkout", "-q", "--detach", target)
     _git(repo, "merge", "-q", "--no-ff", "--no-edit", "pr")
     return stale_base
 
 
-def test_pull_request_scope_ignores_unrelated_main_changes(tmp_path: Path) -> None:
-    """A docs-only pull request skips the CPU suite even when main moved on with code changes."""
-    stale_base = _pull_request_checkout(tmp_path, "docs/how-to/guide.md")
+@pytest.mark.parametrize("target", ["main", "feat/parent"])
+def test_pull_request_scope_ignores_unrelated_base_changes(tmp_path: Path, target: str) -> None:
+    """A docs-only pull request skips the CPU suite even when its target gained code changes."""
+    stale_base = _pull_request_checkout(tmp_path, "docs/how-to/guide.md", target)
     expected = {"docs": "true", "test": "false", "package": "false"}
     assert _select(tmp_path, "pull_request", stale_base) == expected
     assert _select(tmp_path, "pull_request") == expected
