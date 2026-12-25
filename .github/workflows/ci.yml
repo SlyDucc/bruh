@@ -72,6 +72,10 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Check optimized Stage 1 CPU costs
         run: .venv/bin/python tests/python/performance/check_stage1.py
+      - name: Check Stage 1 GPU launches
+        run: |
+          uv sync --locked --extra dev --extra gpu-count
+          .venv/bin/python tests/python/performance/check_stage1_gpu.py
 
   test:
     needs: changes

@@ -11,6 +11,8 @@ dependencies = ["jax>=0.12", "numpy>=2.0", "flax>=0.12", "ml-dtypes>=0.5"]
 
 [project.optional-dependencies]
 cuda = ["jax[cuda12]>=0.12"]
+# The GPU compiler without the CUDA runtime: it counts GPU launches on a computer that has no GPU.
+gpu-count = ["jax-cuda12-plugin>=0.12", "nvidia-cuda-nvcc-cu12"]
 dev = ["pytest", "pytest-xdist", "ruff", "ty==1.5.0", "filelock", "z3-solver"]
 
 [tool.setuptools.packages.find]

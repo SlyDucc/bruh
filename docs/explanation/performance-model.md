@@ -56,6 +56,22 @@ The holdout check traces the batch sizes for 32 seeds with small placeholder inp
 It compiles the largest rollout shape with the Stage 1 brain.
 The memory estimate covers one launch. Use a device run to measure peak GPU memory.
 The viewer and checkpoint tests check reuse on small CPU worlds.
+
+A second check counts the GPU launches of one Stage 1 step.
+Each launch has a fixed cost, so many small launches make a step slow.
+The check compiles the training rollout of 64 worlds for an A100 and counts the kernels, copies, and library calls in the GPU program.
+It needs the GPU compiler, but no GPU:
+
+```bash
+uv sync --locked --extra dev --extra gpu-count
+JAX_PLATFORMS=cpu .venv/bin/python tests/python/performance/check_stage1_gpu.py
+```
+
+The count does not show how long a launch takes. Use a device run to measure time.
+A new JAX version can change the count without a change to the simulation.
+In that case, measure `main` with the new version, and set `launches_per_step` in the budgets file in the upgrade pull request.
+The owner reviews the new value.
+
 See [issue 278](https://github.com/SlyDucc/bruh/issues/278).
 
 ## Verified generation numbers
