@@ -40,11 +40,15 @@ def _validate_gate(min_swap_worlds: int, champ_se_gate: float) -> None:
 
 
 class PairedRace:
-    """Protect slot 0 with a cumulative paired-SE gate on fresh finalist worlds.
+    """Protect slot 0 with a cumulative paired-SE gate.
 
-    Incumbent elites (`0..elites-1`) and newly screened challengers (`elites:`) are scored
-    on the same fresh worlds. Screening worlds never enter these deltas, avoiding winner's
-    curse between challengers and incumbents. Returning descending sentinel scores lets
+    Incumbent elites (`0..elites-1`) and challengers (`elites:`) are scored on the same worlds.
+    With `--finalists`, screening worlds never enter these deltas, which avoids winner's curse.
+    With `--paired-gate`, the training worlds that pick a child also count for it.
+
+    A challenger replaces slot 0 after `min_swap_worlds` worlds when t is above `champ_se_gate`.
+    It can replace it earlier, after `max(16, worlds per generation)` worlds, when t is above
+    `max(4.5, champ_se_gate + 2)`. Returning descending sentinel scores lets
     `evolve_with_elites` preserve `[champion, slot1..slot_{elites-1}]` in exact order.
     """
 

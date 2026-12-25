@@ -24,7 +24,7 @@ stale_after: "2027-06-10"
 
 # ADR 0013: evolution curriculum in the material world
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by [ADR 0034](0034-compare-with-agents-that-lack-the-skill.md)
 - **Date:** 2026-12-10
 - **Changes:** Connects [ADR 0011](0011-intelligence-roadmap.md) to [ADR 0012](0012-material-world.md). Replaces ad-hoc JaxLife training runs with a staged curriculum in `matter/`.
 

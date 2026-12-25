@@ -111,22 +111,23 @@ def test_end_holdout_scores_and_saves_the_best_checkpoint(monkeypatch, mode):
     assert meta["gen"] == 4 and meta["holdout_food_plastic"] == FOOD[:, 2].mean()
 
 
-def test_both_baselines_run_in_every_validation_world():
+def test_all_baselines_run_in_every_validation_world():
     pairs, calls = [(10_000, 0), (10_001, 0), (10_002, 0)], []
 
     def episode(brain, genomes, seed_keys):
-        calls.append((type(brain).__name__, seed_keys))
+        copies = len(genomes["target_rgb"] if isinstance(genomes, dict) else genomes)
+        calls.append((type(brain).__name__, copies, seed_keys))
         return np.array([[len(calls)]]), None
 
-    random_food, _name, reactive_food = foraging._baselines(SimpleNamespace(episode=episode), 2, pairs)
-    assert (random_food, reactive_food) == (1.0, 2.0)
-    assert calls == [("RandomAgent", pairs), ("ReactiveForager", pairs)]
+    random_food, _name, blind_food, reactive_food = foraging._baselines(SimpleNamespace(episode=episode), 2, 16, pairs)
+    assert (random_food, blind_food, reactive_food) == (1.0, 2.0, 3.0)
+    assert calls == [("RandomAgent", 1, pairs), ("BlindForager", 16, pairs), ("ReactiveForager", 1, pairs)]
 
 
 def test_setup_wires_the_worlds_of_each_phase(monkeypatch):
     monkeypatch.setattr(foraging, "ForagingEvaluator", _Worlds)
     monkeypatch.setattr(foraging, "GrowingBrain", lambda config: None)
-    monkeypatch.setattr(foraging, "_baselines", lambda *args: (1.0, "random", 2.0))
+    monkeypatch.setattr(foraging, "_baselines", lambda *args: (1.0, "random", 2.0, 3.0))
     monkeypatch.setattr(foraging, "stage_context", lambda *args, **fields: SimpleNamespace(**fields))
     args = _options(pop=16, agents_per_world=4, eval_seeds=3, eval_mode="shared", grid=(8, 8, 8), fluid_flow=True)
     ctx = foraging.setup(replace(args, eval_grid=(16, 10, 16), holdout_seeds=2), "chem")

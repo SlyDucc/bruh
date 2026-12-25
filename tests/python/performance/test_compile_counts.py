@@ -68,7 +68,7 @@ def test_viewer_reuses_step():
 
 
 def test_training_and_checkpoint_share_rollout(monkeypatch):
-    monkeypatch.setattr(foraging_eval, "_baselines", lambda *args: (0.0, "stub", 0.0))
+    monkeypatch.setattr(foraging_eval, "_baselines", lambda *args: (0.0, "stub", 0.0, 0.0))
     args = RunOptions(
         seed=0,
         gens=2,

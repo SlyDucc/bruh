@@ -56,6 +56,28 @@ def stage_start(args, default_config):
     return _with_brain_options(args, *load_init_genome(getattr(args, "init_genome", None), default_config))
 
 
+# Archives without these options ran with these values.
+_OPTIONS_OFF = {
+    "mutation_effect": 0.0,
+    "finalists": 0,
+    "finalist_seeds": 0,
+    "initial_energy": None,
+    "extra_food_density": 0.0,
+    "food_weight": 1.0,
+    "neuron_cost": 0.0,
+    "mut_add_conn": None,
+    "mut_del_conn": None,
+    "mut_add_neuron": None,
+    "mut_del_neuron": None,
+    "paired_gate": False,
+    "champ_se_gate": 2.5,
+    "min_swap_worlds": 96,
+    "checkpoint_metric": "food",
+    "eval_groups": None,
+    "skip_baselines": False,
+}
+
+
 def _check_resume(state, config, args):
     if type(state.get("gen")) is not int or not 0 <= state["gen"] < args.gens - 1:
         raise ValueError("--gens must exceed the number of completed generations")
@@ -78,8 +100,7 @@ def _check_resume(state, config, args):
             raise ValueError(f"Changed {name} on resume. Use --init-population to start a new curriculum.")
     if state["arguments"].get("food_metric") != args.food_metric:
         raise ValueError("Food metric changed. Use --init-population to discard old fitness and selection memory.")
-    # Archives without these options ran with them off.
-    for key, old in {"mutation_effect": 0.0, "finalists": 0, "finalist_seeds": 0, **state["arguments"]}.items():
+    for key, old in {**_OPTIONS_OFF, **state["arguments"]}.items():
         if key in ignored:
             continue
         current = getattr(args, key, None)

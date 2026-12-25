@@ -148,7 +148,8 @@ def _add_race_args(p: argparse.ArgumentParser) -> None:
         "--min-swap-worlds",
         type=int,
         default=DEFAULT_MIN_SWAP_WORLDS,
-        help="minimum accumulated fresh paired worlds before a challenger can replace slot 0 (default: %(default)s)",
+        help="paired worlds a challenger needs to replace slot 0; it needs only 16, or one generation of worlds "
+        "if that is more, when its t is above both 4.5 and --champ-se-gate + 2 (default: %(default)s)",
     )
     p.add_argument(
         "--checkpoint-metric",
@@ -165,7 +166,7 @@ def _add_race_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--skip-baselines",
         action="store_true",
-        help="skip random/reactive startup baselines (cannot be combined with --with-knockout)",
+        help="skip random/blind/reactive startup baselines (cannot be combined with --with-knockout)",
     )
 
 
@@ -259,6 +260,8 @@ def _validate_curriculum_args(p: argparse.ArgumentParser, args: argparse.Namespa
         p.error("--food-weight must be finite and 0 or more")
     if not math.isfinite(args.neuron_cost) or args.neuron_cost < 0.0:
         p.error("--neuron-cost must be finite and 0 or more")
+    if args.selection == "memory" and (args.food_weight != 1.0 or args.neuron_cost != 0.0):
+        p.error("--food-weight and --neuron-cost require --selection generation")
     for name in ("mut_add_conn", "mut_del_conn", "mut_add_neuron", "mut_del_neuron"):
         value = getattr(args, name)
         if value is not None and (not math.isfinite(value) or not 0.0 <= value <= 1.0):
@@ -274,11 +277,13 @@ def _validate_race_args(p: argparse.ArgumentParser, args: argparse.Namespace) ->
         p.error("--paired-gate cannot be combined with --finalists")
     if args.paired_gate and args.selection != "generation":
         p.error("--paired-gate requires --selection generation")
+    if args.paired_gate and args.pop <= args.elites:
+        p.error("--paired-gate requires --pop greater than --elites")
+    if (args.paired_gate or args.finalists > 0) and args.resume_population is not None:
+        p.error("--paired-gate and --finalists do not support --resume-population; use --init-population instead")
     if args.finalists > 0:
         if args.selection != "generation":
             p.error("--finalists requires --selection generation")
-        if args.resume_population is not None:
-            p.error("--finalists does not support --resume-population; use --init-population instead")
         if args.finalists <= args.elites or args.finalists > args.pop:
             p.error("--finalists must be greater than --elites and at most --pop")
         if args.finalists % args.agents_per_world:

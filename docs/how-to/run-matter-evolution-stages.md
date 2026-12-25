@@ -167,6 +167,24 @@ Run `--help` on the stage file for the full list.
 | `--init-conns` | `16` | Random input to output connections in a new genome |
 | `--input-rules` | as in the starting file, else off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
+| `--initial-energy` | `BodyConfig` value | Energy of each agent at the start of an episode |
+| `--extra-food-density` | `0` | Extra food cells on dry ground per interior column. Scores with it do not compare with scores without it |
+| `--food-weight` | `1` | Weight of food energy in fitness. With `0`, survival counts as a fraction of `--steps`. Needs `--selection generation` |
+| `--neuron-cost` | `0` | Fitness cost of each active hidden neuron. Needs `--selection generation` |
+| `--mut-add-conn`, `--mut-del-conn`, `--mut-add-neuron`, `--mut-del-neuron` | brain config values | Chance of each structural mutation |
+| `--finalists`, `--finalist-seeds` | `0` | Compare the elites and the best children with the champion on new worlds |
+| `--paired-gate` | off | Compare all genomes with the champion on the training worlds, with no second round |
+| `--champ-se-gate` | `2.5` | Paired t value that a challenger needs to replace the champion |
+| `--min-swap-worlds` | `96` | Worlds that a challenger needs to replace the champion. Very strong evidence needs fewer |
+| `--checkpoint-metric` | `food` | `food` or `alive`: the score that picks the best checkpoint |
+| `--eval-groups` | `--pop` / `--agents-per-world` | Copies of each world in `clone` validation. `1` is faster and noisier, so do not use it to judge `stage1_pass` |
+| `--skip-baselines` | off | Skip the random, blind, and scripted baselines. Cannot be used with `--with-knockout` |
+
+### Protect the champion
+
+By default, one lucky generation can replace the best genome.
+With `--paired-gate` or `--finalists`, the champion keeps its place until a challenger beats it on the same worlds over many generations.
+Both options need `--selection generation` and refuse `--resume-population`, because the saved population does not hold the evidence.
 
 ### Keep inherited weights
 
@@ -357,8 +375,9 @@ You cannot resume those scores with `--resume-population`.
 The Stage 1 summary carries `stage1_pass`, `controls_measured`, `eval_mode`, `eval_food_plastic`, and `eval_food_knockout`.
 By default Stage 1 skips `learning_off` controls during routine training, sets `eval_food_knockout` and `stage1_pass` to `null`, and records `controls_measured` as `["plastic"]`.
 Pass `--with-knockout` to measure both conditions and compute the `stage1_pass` verdict.
-The Stage 1 summary also carries `random_food`, `reactive_food`, and `ratio_vs_random`.
-Stage 1 stops before training if either baseline fails.
+The Stage 1 summary also carries `random_food`, `blind_food`, `reactive_food`, and `ratio_vs_random`.
+The blind baseline walks and bites without any sense.
+Stage 1 stops before training if a baseline fails.
 
 With `--selection memory`, each Stage 1 history row also carries `elite_scores_mean` and `elite_age_max`.
 These fields give the mean number of scores in the memory of the elites and the age in generations of the oldest elite.
@@ -390,13 +409,15 @@ Keep the inherited weights, masks, recurrence, and exploration noise in the cont
 The difference measures the contribution of in-life learning, not the contribution of inherited behavior.
 A high food score alone does not show that the agent learns during its life.
 
-The curriculum pass bars come from [ADR 0013](../adr/0013-matter-evolution-curriculum.md):
+The curriculum pass bars come from [ADR 0013](../adr/0013-matter-evolution-curriculum.md).
+[ADR 0034](../adr/0034-compare-with-agents-that-lack-the-skill.md) adds the blind and no-dig controls.
+The no-dig control runs only when the genome meets every other Stage 3 condition. Otherwise `eval_food_no_dig` is `null`.
 
 | Stage | Acceptance criteria |
 | :--- | :--- |
-| 1. Forage | Food at least 3 times random; plastic beats learning-off. |
+| 1. Forage | Food at least 3 times random and more than the blind baseline; plastic beats learning-off. |
 | 2. Forage under change | Post-shift food at least 1.5 times learning-off and 3 times random. |
-| 3. Tool and terrain use | Food at least 1.3 times both the reactive and wait-near-water baselines; verified interaction chain; plastic beats learning-off. |
+| 3. Tool and terrain use | Food at least 1.3 times both the reactive and wait-near-water baselines; more food than the same genome with digging off; verified interaction chain; plastic beats learning-off. |
 | 4. Building | Food or survival at least 1.5 times the no-place control; plastic beats learning-off. |
 | 5. Cooperation | Group food per agent at least 1.5 times solo evaluation; plastic beats learning-off. |
 | 6. Communication | Active signal group food at least 1.5 times muted group food; plastic beats learning-off. |

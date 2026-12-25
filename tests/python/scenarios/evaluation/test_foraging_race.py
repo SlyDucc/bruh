@@ -20,6 +20,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging_race import (
     stage1_score_matrix,
     survival_stats,
 )
+from evolutionary_neural_networks.scenarios.runner.stage_runner import RunOptions
 from evolutionary_neural_networks.scenarios.stage_common import sensing_body, train_worlds
 
 STAGE1_PATH = Path(__file__).resolve().parents[4] / "experiments/evolve/stage1.py"
@@ -186,6 +187,48 @@ def test_stage1_cli_validates_speed_flags():
         stage1.parse_args(["--paired-gate", "--selection", "memory"])
 
 
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--paired-gate", "--resume-population", "pop.npz"], "do not support --resume-population"),
+        (["--finalists", "16", "--finalist-seeds", "8", "--resume-population", "pop.npz"], "do not support"),
+        (["--paired-gate", "--pop", "8", "--elites", "8"], "--pop greater than --elites"),
+        (["--selection", "memory", "--food-weight", "2"], "require --selection generation"),
+        (["--selection", "memory", "--neuron-cost", "1"], "require --selection generation"),
+    ],
+)
+def test_stage1_cli_refuses_options_that_would_be_ignored(capsys, argv, message):
+    with pytest.raises(SystemExit):
+        stage1.parse_args(argv)
+    assert message in capsys.readouterr().err
+
+
+def test_skipped_baselines_leave_the_controls_empty(monkeypatch):
+    monkeypatch.setattr(foraging, "_baselines", lambda *_: pytest.fail("baselines ran"))
+    ctx = stage1._setup(
+        RunOptions(
+            seed=0,
+            gens=1,
+            eval_every=1,
+            elites=1,
+            mut_std=0.05,
+            pop=4,
+            agents_per_world=2,
+            steps=2,
+            eval_seeds=1,
+            grid=(8, 8, 8),
+            skip_baselines=True,
+        )
+    )
+    assert ctx.random_food is None and ctx.blind_food is None and ctx.reactive_food is None
+    result = SimpleNamespace(
+        last_payload=(1.0, None), best_payload=(1.0, None), best_gen=0, best_meta=None, holdout_outcome=None
+    )
+    summary, line = foraging.build_summary(ctx, result, 0.0)
+    assert summary["stage1_pass"] is None and summary["blind_food"] is None and summary["ratio_vs_random"] is None
+    assert "random=skipped blind=skipped" in line
+
+
 def test_stage1_single_rollout_paired_gate_smoke_cpu():
     rc = stage1.main(
         [
@@ -227,8 +270,6 @@ def test_stage1_single_rollout_paired_gate_smoke_cpu():
         ]
     )
     assert rc == 0
-    with pytest.raises(SystemExit):
-        stage1.parse_args(["--finalists", "16", "--finalist-seeds", "8", "--resume-population", "pop.npz"])
 
 
 def test_train_step_race_rotates_worlds_to_match_replay(monkeypatch):

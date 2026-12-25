@@ -121,6 +121,35 @@ def test_an_older_archive_does_not_resume_with_finalists(tmp_path):
         _run(tmp_path / "wrong", replace(args, gens=2, resume_population=path, finalists=2, finalist_seeds=8))
 
 
+def test_an_older_archive_keeps_the_values_of_newer_options(tmp_path):
+    args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
+    old, config, state = _run(tmp_path / "old", args)
+    changed = {
+        "initial_energy": 50.0,
+        "extra_food_density": 0.03,
+        "food_weight": 2.0,
+        "neuron_cost": 1.0,
+        "mut_add_conn": 0.9,
+        "mut_del_conn": 0.9,
+        "mut_add_neuron": 0.9,
+        "mut_del_neuron": 0.9,
+        "paired_gate": True,
+        "champ_se_gate": 1.0,
+        "min_swap_worlds": 8,
+        "checkpoint_metric": "alive",
+        "eval_groups": 1,
+        "skip_baselines": True,
+    }
+    for name in changed:
+        del state["arguments"][name]
+    path = save_genome(tmp_path / "older.npz", old, config, state)
+    resumed = replace(args, gens=2, resume_population=path)
+    _run(tmp_path / "same", resumed)
+    for name, value in changed.items():
+        with pytest.raises(ValueError, match=f"Changed {name} on resume"):
+            _run(tmp_path / "wrong", replace(resumed, **{name: value}))
+
+
 def test_inherit_decay_follows_the_population(tmp_path):
     args = RunOptions(pop=4, seed=7, gens=1, elites=2, mut_std=0.1, eval_every=1)
     off, plain, _ = _run(tmp_path / "off", args)
