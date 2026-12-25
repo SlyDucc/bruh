@@ -1,141 +1,224 @@
-"""Own sandbox runtime state and commit validated scene, slot and pass changes."""
+"""Owns the sandbox world: cells, bodies, agent slots, random key, pass settings, and undo history."""
 
 from __future__ import annotations
 
-import contextlib
-import io
-import threading
-import time
-from collections import deque
+from typing import Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
-from evolutionary_neural_networks.matter.cells import Config, FluidCells, initial_cells
+from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, compute_grounded
+from evolutionary_neural_networks.matter.cells import Cells, Config, FluidCells, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.fluids.flow import enable_flow
-from evolutionary_neural_networks.matter.sandbox import empty_bodies
+from evolutionary_neural_networks.matter.sandbox import PASS_NAMES, Scene, apply_edit, empty_bodies
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
-from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
-from evolutionary_neural_networks.viewer.sandbox.body_slots import resize_bodies
-from evolutionary_neural_networks.viewer.sandbox.brain_runner import SandboxBrainRunner
-from evolutionary_neural_networks.viewer.sandbox.controls import MAX_PHYSICS_TICKS, SandboxControls
+from evolutionary_neural_networks.viewer.limits import MAX_SEED, check_int
+from evolutionary_neural_networks.viewer.sandbox.body_slots import place_body, resize_bodies
 from evolutionary_neural_networks.viewer.sandbox.edit_history import EditHistory
-from evolutionary_neural_networks.viewer.sandbox.loop import SandboxLoop
-from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher
-from evolutionary_neural_networks.viewer.sandbox.runner import SandboxRunner
 from evolutionary_neural_networks.viewer.sandbox.settings import (
     DEFAULT_CAPACITY_FLOOR,
     DEFAULT_PHYSICS_TICKS,
+    MAX_PHYSICS_TICKS,
     SandboxSimConfig,
 )
-from evolutionary_neural_networks.viewer.sandbox.view import SandboxView, _pass_names
 from evolutionary_neural_networks.viewer.saved_genome import load_saved_genome, resolve_physics_ticks
 
 
-class SandboxState:
-    """Own the scene and the agent lifecycle under the step lock."""
+class SlotBrain(NamedTuple):
+    """The brain of one agent slot."""
 
-    def __init__(
-        self,
-        config: SandboxSimConfig,
-        *,
-        chem: Chemistry | None = None,
-        history_len: int = 2000,
-    ):
-        """Store the config and catalog, build the initial scene. No compile, no thread start."""
-        self._config = config
+    kind: str
+    brain: Any
+    params: Any
+    carry: Any
+
+
+class SandboxState:
+    """The one owner of the world. Other modules read its properties and change it through its methods.
+
+    It knows nothing of threads: callers hold the step lock of `StepGate` around each change.
+    """
+
+    def __init__(self, config: SandboxSimConfig, *, chem: Chemistry | None = None):
+        """Build the preset or empty initial scene. No compile."""
         saved = None if config.genome_path is None else load_saved_genome(config.genome_path)
         saved_flow = None if saved is None else saved.fluid_flow
+        self._config = config
         self._fluid_flow = bool(saved_flow if config.fluid_flow is None else config.fluid_flow)
         self._chem = chem if chem is not None else compile_catalog(config.catalog_dir)
-        self._empty_mask = np.asarray(self._chem.empty, dtype=bool)
         self._body_cfg = BodyConfig() if saved is None else saved.body
         self._loaded_genome = None if saved is None else saved.genome
         self._loaded_cfg = None if saved is None else saved.brain
         self._grid = Config(config.size_x, config.size_y, config.size_z)
         self._capacity = max(int(config.num_agents), DEFAULT_CAPACITY_FLOOR)
-        self._steps_per_tick = check_int(config.steps_per_tick, 1, MAX_STEPS_PER_TICK, "steps_per_tick")
-        self._max_tps = check_tps(config.max_tps)
-        self._seed = check_int(config.seed, 0, MAX_SEED, "seed")
         ticks = resolve_physics_ticks(config.physics_ticks, saved, DEFAULT_PHYSICS_TICKS)
         self._start_ticks = self._physics_ticks = check_int(ticks, 1, MAX_PHYSICS_TICKS, "physics_ticks")
-        self._device = "gpu" if jax.default_backend() in ("gpu", "cuda", "rocm") else "cpu"
-
-        self._init_runtime_fields(history_len)
-        self.view = SandboxView(self)
-        self.runner = SandboxRunner(self)
-        self.brain_runner = SandboxBrainRunner(self)
-        self.controls = SandboxControls(self)
-        self.publisher = SandboxPublisher(self)
-        self.loop = SandboxLoop(self)
-        self._build_initial_scene()
-
-    def _init_runtime_fields(self, history_len: int) -> None:
-        self._lock = threading.Lock()
-        self._wake = threading.Condition(self._lock)
-        self._step_lock = threading.Lock()
-        self._paused = True
-        self._reset_seed: int | None = None
-        self._pending_steps = 0
-        self._pending_ticks = 0
-        self._stop = False
-        self._status = "starting"
-        self._error: str | None = None
-        self._step = 0
-        self._tick = 0
-        self._epoch = 0
-        self._control_gen = 0
-        self._sps = 0.0
-        self._version = 0
-        self._snapshot_json = b""
-        self._history: deque[dict] = deque(maxlen=history_len)
-        self._edits = EditHistory()
-        self._snapshot = None
-        self._brains: dict[int, tuple] = {}
-        self._changed_slots: set[int] = set()  # Slots with a new occupant since the current step began.
-        self._reset_slots()
-        self._rng_key = jax.random.PRNGKey(self._seed)
         self._pass_enabled: tuple[bool, ...] = (True,) * len(DEFAULT_PASSES)
         self._pass_rates: tuple[int, ...] = pass_rates_for_ticks(self._physics_ticks)
-        self._preset: str | None = None
-        self._phys_fns: dict = {}
-        self._agent_fns: tuple | None = None
-        self._brain_fns: dict = {}
-        self._brain_vmap_fns: dict = {}
-        self._brain_vmap_bad: set = set()
-        self._fn_lock = threading.Lock()
-        self._edits_waiting = 0
-        self._boundary_waiting = 0
-        self._mid_step = False
-        self._compiled = False
         self._scene_gen = 0
-        self._pub_seq = 0
-        self._pub_published_seq = 0
-        self._compile_count = 0
-        self._compile_state = "idle"
-        self._compile_label = ""
-        self._compile_started: float | None = None
-        self._last_step_ms = 0.0
+        self._preset: str | None = None
+        self._edits = EditHistory()
+        self._snapshot: Scene | None = None
+        self._brains: dict[int, tuple] = {}
+        self._changed_slots: set[int] = set()  # Slots with a new occupant since the current step began.
 
-    def _prepare_cells(self, cells):
+        seed = check_int(config.seed, 0, MAX_SEED, "seed")
+        if config.preset is not None:
+            self._apply_scene(self._preset_scene(config.preset, self._grid, seed))
+        else:
+            self._apply_empty(seed)
+
+    # ----- reads -----
+
+    @property
+    def chem(self) -> Chemistry:
+        return self._chem
+
+    @property
+    def body_cfg(self) -> BodyConfig:
+        return self._body_cfg
+
+    @property
+    def grid(self) -> Config:
+        """The grid that the sandbox started with. A preset or an import can have another shape."""
+        return self._grid
+
+    @property
+    def capacity(self) -> int:
+        return self._capacity
+
+    @property
+    def cells(self) -> Cells:
+        return self._cells
+
+    @property
+    def bodies(self) -> Bodies:
+        return self._bodies
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return tuple(int(size) for size in self._cells.material.shape)
+
+    @property
+    def seed(self) -> int:
+        return self._seed
+
+    @property
+    def step(self) -> int:
+        return self._step
+
+    @property
+    def tick(self) -> int:
+        return self._tick
+
+    @property
+    def rng_key(self) -> jax.Array:
+        return self._rng_key
+
+    @property
+    def physics_ticks(self) -> int:
+        return self._physics_ticks
+
+    @property
+    def pass_enabled(self) -> tuple[bool, ...]:
+        return self._pass_enabled
+
+    @property
+    def pass_rates(self) -> tuple[int, ...]:
+        return self._pass_rates
+
+    @property
+    def last_reward(self) -> jax.Array:
+        """The reward of each slot from the last step, shape `(capacity,)`."""
+        return self._last_reward
+
+    @property
+    def scene_gen(self) -> int:
+        """A count that grows when another world replaces this one. A step that sees it change must not commit."""
+        return self._scene_gen
+
+    @property
+    def has_genome(self) -> bool:
+        return self._loaded_genome is not None
+
+    def agent_kinds(self) -> list[str]:
+        """Return the agent kinds that this sandbox can spawn."""
+        # Loads on first use: the module pulls in the brain packages.
+        from evolutionary_neural_networks.viewer.sandbox.agent_kinds import available_kinds
+
+        return available_kinds(self.has_genome)
+
+    def status(self) -> dict:
+        """Return the world fields of the page status."""
+        return {
+            "step": self._step,
+            "tick": self._tick,
+            "seed": self._seed,
+            "physics_ticks": self._physics_ticks,
+            "pass_enabled": list(self._pass_enabled),
+            "pass_rates": list(self._pass_rates),
+            "undo_depth": self._edits.undo_depth,
+            "redo_depth": self._edits.redo_depth,
+            "has_snapshot": self._snapshot is not None,
+            "preset": self._preset,
+            "agent_kinds": self.agent_kinds(),
+        }
+
+    # ----- whole scenes -----
+
+    def scene(self) -> Scene:
+        """Return the current world as a scene that can be saved or restored."""
+        return Scene(
+            cells=self._cells,
+            bodies=self._bodies,
+            seed=self._seed,
+            tick=self._tick,
+            step=self._step,
+            pass_enabled=self._pass_enabled,
+            pass_rates=self._pass_rates,
+            agent_kinds=tuple(kind or "" for kind in self._kinds),
+            physics_ticks=self._physics_ticks,
+            rng_key=self._rng_key,
+            preset=self._preset,
+        )
+
+    def import_scene(self, scene: Scene) -> None:
+        """Replace the world with a loaded scene, and take over its fluid solver."""
+        self._check_agent_kinds(scene)
+        self._apply_scene(scene, imported=True)
+        self._forget_past()
+
+    def load_preset(self, name: str, grid: Config, seed: int) -> None:
+        self._apply_scene(self._preset_scene(name, grid, seed), preset=name)
+        self._forget_past()
+
+    def reset(self, seed: int) -> None:
+        """Build the current preset, or the empty world, again from `seed`."""
+        if self._preset is not None:
+            self._apply_scene(self._preset_scene(self._preset, Config(*self.shape), seed))
+        else:
+            self._apply_empty(seed)
+        self._forget_past()
+
+    def save_snapshot(self) -> None:
+        self._snapshot = self.scene()
+
+    def restore_snapshot(self) -> None:
+        if self._snapshot is None:
+            raise ValueError("no snapshot to restore")
+        self._apply_scene(self._snapshot)
+        self._edits.clear()  # Those edits belong to the world before the restore.
+
+    def _forget_past(self) -> None:
+        self._edits.clear()
+        self._snapshot = None
+
+    def _prepare_cells(self, cells: Cells) -> Cells:
         return enable_flow(cells, self._chem) if self._fluid_flow else cells
 
-    def _build_initial_scene(self) -> None:
-        """Build the preset or empty initial scene and the sim thread handle (called from `__init__`)."""
-        if self._config.preset is not None:
-            self._apply_scene_locked(self._preset_scene(self._config.preset, self._grid, self._seed))
-        else:
-            self._cells = self._prepare_cells(initial_cells(self._grid, self._chem))
-            self._bodies = empty_bodies(self._capacity, self._body_cfg)
-
-        self._thread = threading.Thread(target=self.loop.run, name="sandbox-sim", daemon=True)
-        self._warmup_thread: threading.Thread | None = None
-        self._want_warmup = bool(self._config.warmup)
-
-    def _preset_scene(self, name: str, grid: Config, seed: int):
+    def _preset_scene(self, name: str, grid: Config, seed: int) -> Scene:
         """Build preset `name` at the physics ticks this sandbox started with."""
         from evolutionary_neural_networks.viewer.sandbox.presets import build_preset_scene
 
@@ -143,125 +226,17 @@ class SandboxState:
             name, grid, self._chem, seed=seed, max_agents=self._capacity, physics_ticks=self._start_ticks
         )
 
-    # ----- lock and yield primitives (any thread) -----
-
-    @contextlib.contextmanager
-    def _edit_lock(self):
-        """Hold the step lock for a page edit; the loop yields to waiting edits between steps."""
-        with self._lock:
-            self._edits_waiting += 1
-        try:
-            self._step_lock.acquire()
-        finally:
-            with self._wake:
-                self._edits_waiting -= 1
-                self._wake.notify_all()
-        try:
-            yield
-        finally:
-            self._step_lock.release()
-
-    @contextlib.contextmanager
-    def _step_boundary(self):
-        """Hold the step lock between two whole steps.
-
-        `_edit_lock` can enter a step between its actions and its physics, when the bodies have acted but the
-        cells, tick, and rng key are still from the step before.
-        """
-        with self._lock:
-            self._boundary_waiting += 1
-        try:
-            self._step_lock.acquire()
-            while self._mid_step:
-                self._step_lock.release()
-                time.sleep(0.001)
-                self._step_lock.acquire()
-        finally:
-            with self._wake:
-                self._boundary_waiting -= 1
-                self._wake.notify_all()
-        try:
-            yield
-        finally:
-            self._step_lock.release()
-
-    def _yield_to_edits(self) -> None:
-        """Between steps, let threads that wait for the step lock go first, so a running world stays editable."""
-        with self._wake:
-            while (self._edits_waiting or self._boundary_waiting) and not self._stop:
-                self._wake.wait(0.05)
-
-    def _yield_step_lock(self) -> None:
-        """Release the step lock inside a step, let waiting edits run, then reacquire it. Caller holds it on entry."""
-        self._mid_step = True
-        self._step_lock.release()
-        try:
-            with self._wake:
-                while self._edits_waiting and not self._stop:
-                    self._wake.wait(0.05)
-        finally:
-            self._step_lock.acquire()
-            self._mid_step = False
-
-    # ----- sandbox reads -----
-
-    def export_scene_bytes(self) -> bytes:
-        """Serialize the current scene to `.npz` bytes (slice 1 `save_scene`)."""
-        from evolutionary_neural_networks.matter.sandbox import save_scene
-
-        with self._step_boundary():
-            scene = self._make_scene()
-        buf = io.BytesIO()
-        save_scene(buf, scene, self._chem)
-        return buf.getvalue()
-
-    def import_scene_bytes(self, raw: bytes) -> None:
-        """Replace the current world with a `.npz` scene from `load_scene` and publish it."""
-        from evolutionary_neural_networks.matter.sandbox import load_scene
-
-        scene = load_scene(io.BytesIO(bytes(raw)), self._chem, fluid_flow=self._config.fluid_flow)
-        self._check_agent_kinds(scene)
-        with self._edit_lock():
-            self._apply_scene_locked(scene, imported=True)
-            self._edits.clear()
-            self._snapshot = None
-            with self._lock:
-                self._history.clear()
-                self._epoch += 1
-            captured = self.publisher._capture_publish(None)
-        self.publisher._publish_captured(captured)
-        with self._wake:
-            self._wake.notify_all()
-
-    def _check_agent_kinds(self, scene) -> None:
+    def _check_agent_kinds(self, scene: Scene) -> None:
         """Refuse a scene with a living agent that this sandbox cannot build, before it replaces the world."""
-        known = self.view._agent_kind_names()
+        known = self.agent_kinds()
         alive = np.asarray(scene.bodies.alive, dtype=bool)[: self._capacity]
         for kind, living in zip(scene.agent_kinds or (), alive, strict=False):
-            if living and kind == "genome" and not self.view._has_genome:
+            if living and kind == "genome" and not self.has_genome:
                 raise ValueError("the scene has a genome agent: start the sandbox with a genome to open it")
             if living and kind and kind not in known:
                 raise ValueError(f"unknown agent kind in the scene: {kind!r}")
 
-    def _make_scene(self):
-        from evolutionary_neural_networks.matter.sandbox import Scene
-
-        return Scene(
-            cells=self._cells,
-            bodies=self._bodies,
-            seed=int(self._seed),
-            tick=int(self._tick),
-            step=int(self._step),
-            pass_enabled=tuple(bool(v) for v in self._pass_enabled),
-            pass_rates=tuple(int(v) for v in self._pass_rates),
-            agent_kinds=tuple(kind or "" for kind in self._kinds),
-            physics_ticks=int(self._physics_ticks),
-            rng_key=self._rng_key,
-            preset=self._preset,
-        )
-
-    def _apply_scene_locked(self, scene, preset: str | None = None, *, imported: bool = False) -> None:
-        """Adopt a slice 1 `Scene` as the current world. Call with the step lock held (or in `__init__`)."""
+    def _apply_scene(self, scene: Scene, preset: str | None = None, *, imported: bool = False) -> None:
         bodies = resize_bodies(scene.bodies, self._capacity, self._body_cfg.inventory_size)
         seed, tick, step = int(scene.seed), int(scene.tick), int(scene.step)
         enabled = [bool(v) for v in (scene.pass_enabled or ())]
@@ -279,82 +254,87 @@ class SandboxState:
         if 1 <= ticks <= MAX_PHYSICS_TICKS:
             self._physics_ticks = ticks
         self._scene_gen += 1
-        self._rng_key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(self._seed)
-        kinds = [kind or None for kind in (scene.agent_kinds or ())]
-        self._reset_slots(kinds)
+        self._rng_key = scene.rng_key if scene.rng_key is not None else jax.random.PRNGKey(seed)
+        self._reset_slots([kind or None for kind in (scene.agent_kinds or ())])
         self._preset = preset if preset is not None else scene.preset
 
-    # ----- stepping -----
+    def _apply_empty(self, seed: int) -> None:
+        self._cells = self._prepare_cells(initial_cells(self._grid, self._chem))
+        self._bodies = empty_bodies(self._capacity, self._body_cfg)
+        self._seed, self._tick, self._step = seed, 0, 0
+        self._rng_key = jax.random.PRNGKey(seed)
+        self._reset_slots()
+        self._scene_gen += 1
 
-    def _reset_slots(self, kinds: list[str | None] | None = None) -> None:
-        """Reset all agent state outside the bodies when clearing or loading a scene."""
-        self._kinds = ((kinds or []) + [None] * self._capacity)[: self._capacity]
-        self._brains.clear()
-        self._last_reward = jnp.zeros((self._capacity,), jnp.float32)
+    # ----- page edits -----
 
-    def reset_state(self, seed: int | None = None) -> None:
-        """Build a fresh world from `seed` (default: the current seed) and publish it synchronously."""
-        seed = check_int(self._seed if seed is None else seed, 0, MAX_SEED, "seed")
-        with self._edit_lock():
-            captured = self._reset_locked(seed)
-            self.publisher._publish_captured(captured)
-        with self._wake:
-            self._control_gen += 1
-            self._wake.notify_all()
+    def edit_cells(self, edit: dict, stroke: str | None) -> None:
+        """Apply one brush edit and add it to the undo history. Edits of one `stroke` undo together."""
+        cells = apply_edit(self._cells, edit, self._chem)
+        self._edits.record(self._cells, cells, stroke)
+        self._cells = cells
 
-    def _reset_locked(self, seed: int):
-        """Reset the world under the step lock and capture its host publish. Returns the capture."""
-        if self._preset is not None:
-            grid = Config(*[int(s) for s in np.asarray(self._cells.material).shape])
-            self._apply_scene_locked(self._preset_scene(self._preset, grid, seed))
+    def undo(self) -> None:
+        self._cells = self._edits.undo(self._cells, self._chem)
+
+    def redo(self) -> None:
+        self._cells = self._edits.redo(self._cells, self._chem)
+
+    def set_passes(self, enabled=None, rates=None) -> None:
+        """Change pass flags and rates together. Each is a full list, a dict by pass name, or None to keep it."""
+        new_enabled = self._pass_enabled if enabled is None else _pass_values(enabled, self._pass_enabled, "enabled")
+        new_rates = self._pass_rates if rates is None else _pass_values(rates, self._pass_rates, "rates")
+        self._pass_enabled, self._pass_rates = new_enabled, new_rates
+
+    def set_physics_ticks(self, ticks: int) -> None:
+        check_int(ticks, 1, MAX_PHYSICS_TICKS, "physics_ticks")
+        if self._pass_rates == pass_rates_for_ticks(self._physics_ticks):  # Keep rates that the page changed.
+            self._pass_rates = pass_rates_for_ticks(ticks)
+        self._physics_ticks = ticks
+
+    # ----- agent slots -----
+
+    def spawn_agent(self, kind: str, pos: tuple[int, int, int], facing: int, slot: int | None = None) -> None:
+        """Put a new agent in `slot`, or in the first free slot."""
+        alive = np.asarray(self._bodies.alive, dtype=bool)
+        if slot is not None:
+            check_int(slot, 0, self._capacity - 1, "slot")
+            if alive[slot]:
+                raise ValueError(f"agent slot {slot} is occupied")
         else:
-            self._cells = self._prepare_cells(initial_cells(self._grid, self._chem))
-            self._bodies = empty_bodies(self._capacity, self._body_cfg)
-            self._seed = seed
-            self._tick = 0
-            self._step = 0
-            self._rng_key = jax.random.PRNGKey(seed)
-            self._reset_slots()
-            self._scene_gen += 1
-        self._edits.clear()
-        self._snapshot = None
-        with self._lock:
-            self._history.clear()
-            self._epoch += 1
-        return self.publisher._capture_publish(None, from_host=True)
+            free = np.nonzero(~alive)[0]
+            if len(free) == 0:
+                raise ValueError("no free agent slot")
+            slot = int(free[0])
+        brain, params = self._make_agent(kind)
+        bodies = place_body(self._bodies, slot, pos, facing, self._body_cfg)
+        bodies = bodies.replace(grounded=compute_grounded(bodies, self._cells, self._chem))
+        self._set_slot(bodies, slot, kind, (brain, params, self._new_carry(brain)))
 
-    def _apply_passes(self, cmd: dict) -> None:
-        names = _pass_names()
-        enabled, rates = self._pass_enabled, self._pass_rates
-        if "enabled" in cmd and cmd["enabled"] is not None:
-            enabled = tuple(self.controls._parse_pass_value(cmd["enabled"], enabled, names, "enabled"))
-        if "rates" in cmd and cmd["rates"] is not None:
-            rates = tuple(self.controls._parse_pass_value(cmd["rates"], rates, names, "rates"))
-        self._pass_enabled, self._pass_rates = enabled, rates
+    def remove_agent(self, slot: int) -> None:
+        check_int(slot, 0, self._capacity - 1, "slot")
+        self._set_slot(self._bodies.replace(alive=self._bodies.alive.at[slot].set(False)), slot, None, None)
 
-    def _apply_set(self, cmd: dict) -> None:
-        """Validate and store the `set` command fields. Caller holds `_wake`."""
-        steps = (
-            check_int(cmd["steps_per_tick"], 1, MAX_STEPS_PER_TICK, "steps_per_tick")
-            if "steps_per_tick" in cmd
-            else None
-        )
-        tps = check_tps(cmd["max_tps"]) if "max_tps" in cmd else None
-        ticks = (
-            check_int(cmd["physics_ticks"], 1, MAX_PHYSICS_TICKS, "physics_ticks") if "physics_ticks" in cmd else None
-        )
-        if steps is None and tps is None and ticks is None:
-            raise ValueError("set needs steps_per_tick and/or max_tps and/or physics_ticks")
-        if steps is not None:
-            self._steps_per_tick = steps
-        if tps is not None:
-            self._max_tps = tps
-        if ticks is not None:
-            if self._pass_rates == pass_rates_for_ticks(self._physics_ticks):  # Keep rates that the page changed.
-                self._pass_rates = pass_rates_for_ticks(ticks)
-            self._physics_ticks = ticks
+    def clear_agents(self) -> None:
+        self._bodies = self._bodies.replace(alive=jnp.zeros((self._capacity,), dtype=bool))
+        self._reset_slots()
 
-    def _make_agent(self, kind: str):
+    def living_brains(self, alive: np.ndarray) -> dict[int, SlotBrain]:
+        """Return the brain of each living slot. A loaded scene has bodies without brains, which are built here."""
+        brains = {}
+        for slot in np.flatnonzero(alive).tolist():
+            kind = self._kinds[slot] or "random"
+            if slot not in self._brains:
+                brain, params = self._make_agent(kind)
+                self._brains[slot] = (brain, params, self._new_carry(brain))
+            brains[slot] = SlotBrain(kind, *self._brains[slot])
+        return brains
+
+    def update_carry(self, slot: int, carry) -> None:
+        brain, params, _ = self._brains[slot]
+        self._brains[slot] = (brain, params, carry)
+
+    def _make_agent(self, kind: str) -> tuple:
         from evolutionary_neural_networks.viewer.sandbox.agent_kinds import make_sandbox_agent
 
         return make_sandbox_agent(kind, self._loaded_genome, self._loaded_cfg, self._body_cfg.vision_rays)
@@ -365,22 +345,15 @@ class SandboxState:
         self._rng_key = next_key
         return carry
 
-    def _ensure_brain(self, slot: int) -> tuple:
-        entry = self._brains.get(slot)
-        if entry is None:
-            kind = self._kinds[slot] or "random"
-            brain, params = self._make_agent(kind)
-            entry = (brain, params, self._new_carry(brain))
-            self._brains[slot] = entry
-        return entry
+    def _reset_slots(self, kinds: list[str | None] | None = None) -> None:
+        """Reset all agent state outside the bodies when clearing or loading a scene."""
+        self._kinds = ((kinds or []) + [None] * self._capacity)[: self._capacity]
+        self._brains.clear()
+        self._last_reward = jnp.zeros((self._capacity,), jnp.float32)
 
     def _set_slot(self, bodies: Bodies, slot: int, kind: str | None, entry: tuple | None) -> None:
         """Start a fresh reward history whenever a slot changes occupants."""
-        check_int(slot, 0, self._capacity - 1, "slot")
-        if (kind is None) != (entry is None):
-            raise ValueError("slot kind and brain must change together")
-        reward = self._last_reward.at[slot].set(0)
-        self._bodies, self._last_reward = bodies, reward
+        self._bodies, self._last_reward = bodies, self._last_reward.at[slot].set(0)
         self._kinds[slot] = kind
         self._changed_slots.add(slot)
         if entry is None:
@@ -388,26 +361,71 @@ class SandboxState:
         else:
             self._brains[slot] = entry
 
-    def _apply_remove(self, cmd: dict) -> None:
-        slot = check_int(cmd.get("slot"), 0, self._capacity - 1, "slot")
-        alive = np.array(self._bodies.alive, dtype=bool)
-        alive[slot] = False
-        self._set_slot(self._bodies.replace(alive=jnp.asarray(alive)), slot, None, None)
+    # ----- stepping -----
 
-    def _apply_clear_agents(self) -> None:
-        alive = np.zeros((self._capacity,), dtype=bool)
-        self._bodies = self._bodies.replace(alive=jnp.asarray(alive))
-        self._reset_slots()
+    def begin_step(self) -> None:
+        """Start to record which slots change occupants during this step."""
+        self._changed_slots.clear()
 
-    def update_carry(self, slot, carry):
-        brain, params, _ = self._brains[slot]
-        self._brains[slot] = (brain, params, carry)
+    def store_cells(self, cells: Cells) -> None:
+        """Store the cells of an unfinished step, so that a waiting edit applies to them."""
+        self._cells = cells
 
-    def update_bodies(self, bodies, rewards=None):
+    def store_bodies(self, bodies: Bodies) -> None:
+        """Store the bodies of an unfinished step."""
         if bodies.alive.shape != (self._capacity,):
             raise ValueError("unexpected number of body slots")
-        if rewards is not None and rewards.shape != bodies.alive.shape:
-            raise ValueError("reward count must match body slots")
         self._bodies = bodies
-        if rewards is not None:
+
+    def finish_physics(self, cells: Cells, ticks: int, next_key: jax.Array) -> None:
+        """Commit `ticks` physics ticks and the random key for the next step."""
+        self._cells = cells
+        self._tick += ticks
+        self._rng_key = next_key
+
+    def finish_step(
+        self,
+        cells: Cells,
+        ticks: int,
+        next_key: jax.Array,
+        settled: tuple[Bodies, jax.Array] | None = None,
+    ) -> None:
+        """Commit one agent step. `settled` holds the bodies and rewards `(capacity,)`, or None without agents.
+
+        A slot that changed occupants during the step gets no reward, because it would compare two different agents.
+        """
+        if settled is not None:
+            bodies, rewards = settled
+            if rewards.shape != (self._capacity,):
+                raise ValueError("reward count must match body slots")
+            self.store_bodies(bodies)
+            for slot in self._changed_slots:
+                rewards = rewards.at[slot].set(0)
             self._last_reward = rewards
+        self.finish_physics(cells, ticks, next_key)
+        self._step += 1
+
+
+def _pass_values(value, current: tuple, label: str) -> tuple:
+    """Return the validated flags (`label` "enabled") or rates of all passes, in `PASS_NAMES` order."""
+
+    def check(item):
+        if label != "enabled":
+            return check_int(item, 1, 2**31 - 1, "rate")
+        if not isinstance(item, bool):
+            raise ValueError("enabled entries must be booleans")
+        return item
+
+    names = list(PASS_NAMES)
+    if isinstance(value, dict):
+        out = list(current)
+        for name, item in value.items():
+            if name not in names:
+                raise ValueError(f"unknown pass: {name!r}")
+            out[names.index(name)] = check(item)
+        return tuple(out)
+    if isinstance(value, (list, tuple)):
+        if len(value) != len(names):
+            raise ValueError(f"{label} must have {len(names)} entries aligned with pass_names")
+        return tuple(check(item) for item in value)
+    raise ValueError(f"{label} must be a list or an object keyed by pass name")

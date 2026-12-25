@@ -44,7 +44,6 @@ from evolutionary_neural_networks.brains.growing.synapses import (
     _setup_synapses,
     _update_synapses,
 )
-from evolutionary_neural_networks.brains.growing.synapses import size_cost as _size_cost
 from evolutionary_neural_networks.brains.growing.synapses_list import synapse_list as _synapse_list
 from evolutionary_neural_networks.brains.io import BrainAction, BrainConfig
 from evolutionary_neural_networks.brains.plasticity import (
@@ -100,19 +99,15 @@ class GrowingBrain:
         self.n_nodes = self.n_in + self.m
         self.input_group = input_groups(config) if config.input_rules else None
         self.init_conns = config.init_conns
-        self.cost_synapse = config.cost_synapse
-        self.cost_neuron = config.cost_neuron
-        self.cost_hormone = config.cost_hormone
 
     def initialize_carry(self, rng, input_shape):
-        """A newborn's state: zero weights, traces, growth scores, prune ages, node states, and cost tracker."""
+        """A newborn's state: zero weights, traces, growth scores, prune ages, and node states."""
         m, n_nodes = self.m, self.n_nodes
         carry = {
             "node_mask": jnp.zeros((m,), jnp.bool_),
             "state": jnp.zeros((m,), jnp.float32),
             "last_pre": jnp.zeros((n_nodes,), jnp.float32),
             "last_energy": jnp.zeros((), jnp.float32),
-            "last_cost": jnp.zeros((), jnp.float32),
             "started": jnp.zeros((), jnp.bool_),
             "rng": rng,
         }
@@ -296,9 +291,6 @@ class GrowingBrain:
             del packed["w0"], packed["conn_mask"]
         return packed
 
-    def _size_cost(self, conn_mask, node_mask, genome=None, synapses=None):
-        return _size_cost(self, conn_mask, node_mask, genome, synapses)
-
     def apply(self, genome, carry, obs):
         """One matter step: modulator, synapse update, recurrent step, Oja/homeostasis, traces, pruning, carry."""
         eta = jnp.exp(genome["log_eta"])
@@ -337,7 +329,5 @@ class GrowingBrain:
 
         # The world handles metabolic/action costs and supplies the exact reward_delta next step.
         action = BrainAction(logits=rec["y"])
-        new_carry = _next_carry(
-            self, genome, carry, syn, horm, retina, pc, rec, node_mask_b, node_mask, carry["last_energy"], rng
-        )
+        new_carry = _next_carry(self, genome, carry, syn, horm, retina, pc, rec, node_mask_b, carry["last_energy"], rng)
         return action, new_carry

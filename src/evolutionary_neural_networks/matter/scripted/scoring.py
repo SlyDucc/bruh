@@ -48,6 +48,22 @@ def _edible_scores(
     return jnp.where(ok, prox + 0.25 * cells[:, 7], jnp.float32(-1.0))
 
 
+def _brick_scores(cells: jax.Array, far: bool = False) -> jax.Array:
+    """Score terracotta solids: warm, red-dominant, not too bright."""
+    red, green, blue = cells[:, 0], cells[:, 1], cells[:, 2]
+    warm = (red > green + 0.15) & (red > blue + 0.25) & (red < 0.78)
+    if far:
+        ok = warm & (cells[:, 3] < 0.98) & (cells[:, 5] <= 0.4)
+    else:
+        ok = warm & (cells[:, 3] < 0.1) & (cells[:, 5] <= 0.4)
+    return jnp.where(ok, red - blue, jnp.float32(-1.0))
+
+
+def _food_scores(cells: jax.Array, protos: jax.Array, far: bool = False) -> jax.Array:
+    """Score food, but never a brick: terracotta is close to the red fruit prototype."""
+    return jnp.where(_brick_scores(cells, far) > 0.15, jnp.float32(-1.0), _edible_scores(cells, protos, far))
+
+
 def _liquid_mask(cells: jax.Array) -> jax.Array:
     return (jnp.abs(cells[:, 3] - _LIQUID_STATE) < 0.1) & (cells[:, 2] > cells[:, 0] + 0.15)
 
@@ -99,14 +115,6 @@ def _seed_scores(cells: jax.Array) -> jax.Array:
     ok = _powder_mask(cells) & (cells[:, 5] <= 0.4)
     golden = (cells[:, 0] - cells[:, 2]) + (cells[:, 1] - cells[:, 2]) - 1.5 * cells[:, 2]
     return jnp.where(ok, golden, jnp.float32(-1.0))
-
-
-def _dilate26(mask27: jax.Array) -> jax.Array:
-    """Dilate a 27-cell mask to all 26 neighbors via the 27 shifted padded views."""
-    pad = jnp.pad(mask27.reshape(3, 3, 3).astype(jnp.int32), 1)
-    windows = (pad[i : i + 3, j : j + 3, k : k + 3] for i in range(3) for j in range(3) for k in range(3))
-    count = sum(windows, start=jnp.int32(0))
-    return (count > 0).reshape(27)
 
 
 def _place_scores(cells: jax.Array) -> jax.Array:

@@ -76,6 +76,7 @@ _OPTIONS_OFF = {
     "champ_se_gate": 2.5,
     "min_swap_worlds": 96,
     "checkpoint_metric": "food",
+    "meal_rest": 0,
     "eval_groups": None,
     "skip_baselines": False,
 }

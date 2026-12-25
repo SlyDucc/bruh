@@ -45,9 +45,6 @@ It accepts the saved keys as overrides, so older experiment scripts still work.
 | `architecture` | `GROW_ARCHITECTURE` | `growing` | `growing` | Brain to build: `growing`, `gru`, `gru_memory`, `lstm`, or `transformer` (ADR 0033) |
 | `hidden_max` | `GROW_HIDDEN_MAX` | 64 | 64 | Fixed hidden neuron slots for JAX batching |
 | `init_conns` | `GROW_INIT_CONNS` | 16 | 8 | Active input to output connections at birth |
-| `cost_synapse` | `GROW_COST_SYNAPSE` | 0.0 | 0.0 | Energy cost per step per active synapse |
-| `cost_neuron` | `GROW_COST_NEURON` | 0.0 | 0.0 | Energy cost per step per active hidden neuron |
-| `cost_hormone` | `GROW_COST_HORMONE` | 0.0 | 0.0 | Energy cost per step per active hormone weight |
 | `lifetime_rigl` | `GROW_LIFETIME_RIGL` | `False` | `True` | Synapse growth and pruning during life |
 | `hormones` | `GROW_HORMONES` | 4 | 0 | Slow hormone channels; 0 uses scalar signal only |
 | `hormones_phasic` | `GROW_HORMONES_PHASIC` | `True` | `False` | Phasic surprise receptors on hormone channels |

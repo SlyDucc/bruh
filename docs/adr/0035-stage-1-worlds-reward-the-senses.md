@@ -36,10 +36,10 @@ The number after ± is the standard error over the worlds.
 
 | Scripted agent | `ecosystem` | `sinkholes` |
 | :--- | ---: | ---: |
-| `RandomAgent` | 13.1 ± 3.6 | 16.4 ± 3.9 |
-| `BlindForager`, jumps and bites at the floor | 50.5 ± 9.4 | 28.2 ± 5.7 |
-| `BlindForager(patrol=True)`, long lines with timed turns | 40.8 ± 10.0 | 66.2 ± 10.5 |
-| `CarefulForager`, sees food and gaps | 48.2 ± 9.3 | 231.8 ± 9.9 |
+| `RandomAgent` | 11.6 ± 3.3 | 16.4 ± 3.9 |
+| `BlindForager`, jumps and bites at the floor | 55.8 ± 9.9 | 28.2 ± 5.7 |
+| `BlindForager(patrol=True)`, long lines with timed turns | 28.4 ± 7.1 | 65.3 ± 10.0 |
+| `CarefulForager`, sees food and gaps | 42.8 ± 8.9 | 207.5 ± 12.8 |
 
 In `ecosystem`, the senses bring no more food.
 Four agents share 900 columns of ground, and each agent can walk about 150 steps on its first energy.
@@ -73,7 +73,7 @@ Other stages keep their worlds. Saved Stage 1 runs that did not record a world t
 
 ### Positive
 
-- An agent that looks at the floor and at food eats about 3.5 times as much as the best blind agent that the gate runs.
+- An agent that looks at the floor and at food eats about 3 times as much as the best blind agent that the gate runs.
 - The skill grows in steps. Turning away from a gap pays before the agent can steer to food.
 
 ### Negative and risks

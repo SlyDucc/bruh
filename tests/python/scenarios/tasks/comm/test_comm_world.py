@@ -58,7 +58,7 @@ def _comm_bodies(chem_c, cells, spawn, meta):
 
 
 def test_trial_reset_restores_the_room_with_fruit_on_the_new_side(chem_c):
-    """Carried fruit, moved soil, heat and motion from one trial must not reach the next."""
+    """Carried fruit, a changed floor, heat and motion from one trial must not reach the next."""
     cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=7, side=0, food_side=0)
     west, east = jnp.asarray(meta["west_mask"]), jnp.asarray(meta["east_mask"])
     fruit, air = _mid(chem_c, "fruit"), _mid(chem_c, "air")
@@ -67,7 +67,7 @@ def test_trial_reset_restores_the_room_with_fruit_on_the_new_side(chem_c):
     ctx = _CommCtx(chem_c, brain, brain, cfg, steps_per_trial=2, trials=2, n_sig=2, fruit_id=fruit, air_id=air)
     start = _init_world_jit(chem_c, cfg, brain)(cells, jnp.asarray(spawn), jax.random.PRNGKey(7))
     motion = ("velocity_m_s", "displacement", "exchange_m_s", "exchange_displacement")
-    x, _y, z = spawn[1]  # the listener leaves a fruit on the walkway and digs the soil beside it
+    x, _y, z = spawn[1]  # the listener leaves a fruit on the walkway and opens the floor beside it
     used = start.cells.replace(
         material=start.cells.material.at[x, 3, z].set(fruit).at[x + 1, 2, z].set(air),
         temp=start.cells.temp + 5,
@@ -389,6 +389,18 @@ def test_listener_senses_nothing_of_the_food_side_before_it_enters(chem_c: Chemi
     np.testing.assert_array_equal(views[0][0], views[1][0])
     for with_west, with_east in zip(views[0][1], views[1][1], strict=True):
         np.testing.assert_array_equal(np.asarray(with_west), np.asarray(with_east))
+
+
+def test_listener_finds_nothing_to_build_with(chem_c: Chemistry) -> None:
+    """Steps of loose matter would lead over the baffle, where the listener sees the fruit without the signal."""
+    body = BodyConfig()
+    loose = chem_c.carryable | (chem_c.hardness <= body.dig_strength) | (chem_c.mass <= body.push_strength)
+    loose = np.asarray(loose & ~chem_c.empty)
+    behind_the_glass = [_mid(chem_c, "fruit"), _mid(chem_c, "glass")]  # out of reach before the first entry
+    assert loose[behind_the_glass].all()
+    for side in range(4):
+        material = np.asarray(build_comm_cells(GRID_MIN, chem_c, seed=3, side=side)[0].material)
+        assert set(material[loose[material]].tolist()) == set(behind_the_glass)
 
 
 def test_comm_fruit_gives_no_airborne_cue(chem_c: Chemistry) -> None:

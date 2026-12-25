@@ -64,7 +64,7 @@ def test_passes_by_name_and_by_list(sim) -> None:
     state = sim._state
     assert [i for i, on in enumerate(state._pass_enabled) if not on] == [2] and state._pass_rates[1] == 7
     rates = list(state._pass_rates)
-    assert state.runner._enabled_rates().tolist() == rates[:2] + rates[3:]
+    assert sim._runner._enabled_rates().tolist() == rates[:2] + rates[3:]
     with pytest.raises(ValueError, match="entries"):
         sim.control({"action": "passes", "enabled": [True]})
     sim.control({"action": "set", "physics_ticks": 2})
@@ -75,18 +75,18 @@ def test_passes_by_name_and_by_list(sim) -> None:
 
 
 def test_queued_steps_and_ticks(sim) -> None:
-    state, wait = sim._state, sim._state.loop._wait_until_ready
+    run, wait = sim._run, sim._run.wait_for_work
     sim.control({"action": "resume"})
-    assert wait()[2:] == (0, state._steps_per_tick)
+    assert wait()[1:] == (0, run._steps_per_tick)
     sim.control({"action": "step"})
     sim.control({"action": "tick", "n": 2})
     sim.control({"action": "tick", "n": 3})
     assert sim.status()["paused"]
-    assert [wait()[2:], wait()[2:]] == [(5, 0), (0, 1)]
+    assert [wait()[1:], wait()[1:]] == [(5, 0), (0, 1)]
     sim.control({"action": "step"})
     sim.control({"action": "resume"})
-    assert state._pending_steps == 0
-    state._stop = True
+    assert run._pending_steps == 0
+    run.stop()
     assert wait() is None and sim.status()["status"] == "stopped"
 
 
@@ -116,8 +116,8 @@ def test_a_scene_file_brings_back_the_whole_world(sim, chem) -> None:
 def test_a_preset_starts_a_new_history(sim) -> None:
     sim.control({"action": "edit", "edit": {"op": "paint", "x": 3, "y": 3, "z": 3, "material": 1}})
     sim.control({"action": "snapshot"})
-    state, epoch = sim._state, sim.status()["epoch"]
-    state._history.append({"step": 4})
+    epoch = sim.status()["epoch"]
+    sim._publisher._history.append({"step": 4})
     sim.control({"action": "preset", "name": "empty"})
     status = sim.status()
     assert (status["undo_depth"], status["epoch"], sim.history()) == (0, epoch + 1, [])
@@ -126,25 +126,25 @@ def test_a_preset_starts_a_new_history(sim) -> None:
 
 
 def test_metrics_rows_stay_in_step_order_and_in_their_world(sim) -> None:
-    state, publisher = sim._state, sim._state.publisher
+    state, publisher = sim._state, sim._publisher
     metrics = {"alive_count": 1, "energy_mean": 2.0, "health_mean": float("nan")}
 
     def capture(step):
         state._step = step
-        return publisher._capture_publish(metrics)
+        return publisher.capture(metrics)
 
     first, second, third = capture(1), capture(2), capture(3)
-    publisher._record_metrics_captured(third)
-    publisher._publish_captured(first)  # A slow publish of an older step.
-    publisher._record_metrics_captured(second)
-    publisher._record_metrics_captured(second)
+    publisher.record_metrics(third)
+    publisher.publish(first)  # A slow publish of an older step.
+    publisher.record_metrics(second)
+    publisher.record_metrics(second)
     assert [row["step"] for row in sim.history()] == [1, 2, 3]
     assert [row["step"] for row in sim.history(1)] == [2, 3]
     assert sim.history()[0]["health_mean"] is None
     late = [capture(8), capture(9)]
     sim.reset_state()
-    publisher._publish_captured(late[0])
-    publisher._record_metrics_captured(late[1])
+    publisher.publish(late[0])
+    publisher.record_metrics(late[1])
     assert sim.history() == [] and b'"step":0' in sim.state()[1]
 
 
@@ -172,7 +172,7 @@ def test_each_agent_gets_its_own_reward_and_memory(sim) -> None:
     for age, brains in enumerate((_Counter, _Counter, None)):
         if brains is None:  # A single agent takes the path without a batch.
             alive = alive & (np.arange(state._capacity) == 2)
-        logits = np.asarray(state.brain_runner._brain_logits(alive, blank, blank, blank))[:4, 0]
+        logits = np.asarray(sim._brains.logits(alive, blank, blank, blank))[:4, 0]
         want = np.array([slot * 100 + 10 * (slot + age) + slot + 1 for slot in range(4)]) * alive[:4]
         np.testing.assert_array_equal(logits, want)
     assert [float(state._brains[slot][2]) for slot in range(3)] == [2, 3, 5]

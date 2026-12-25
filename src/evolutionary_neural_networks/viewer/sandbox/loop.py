@@ -5,86 +5,49 @@ from __future__ import annotations
 import time
 import traceback
 
+from evolutionary_neural_networks.viewer.sandbox.publish import SandboxPublisher
+from evolutionary_neural_networks.viewer.sandbox.run_control import RunControl, Work
+from evolutionary_neural_networks.viewer.sandbox.runner import SandboxRunner
+from evolutionary_neural_networks.viewer.sandbox.step_gate import StepGate
+
 
 class SandboxLoop:
     """Wait for queued work, run it, and throttle to `max_tps`."""
 
-    def __init__(self, state):
-        self._state = state
+    def __init__(self, gate: StepGate, run: RunControl, runner: SandboxRunner, publisher: SandboxPublisher):
+        self._gate = gate
+        self._run = run
+        self._runner = runner
+        self._publisher = publisher
 
     def run(self) -> None:
         """Publish the first snapshot, then run queued work until the sandbox stops."""
         try:
-            with self._state._lock:
-                self._state._status = "initializing"
+            self._run.begin()
             # The CLI can import a running scene before the thread starts (test_sandbox_flow.py).
-            with self._state._step_lock:
-                initial = self._state.publisher._capture_publish(None)
-            self._state.publisher._publish_captured(initial)
-            while True:
-                ready = self._wait_until_ready()
-                if ready is None:
-                    return
-                seed, gen, ticks, steps = ready
-                if seed is not None:
-                    self._state.reset_state(seed)
-                    continue
-                self._step_iteration(gen, ticks, steps)
+            self._publish_current()
+            while (work := self._run.wait_for_work()) is not None:
+                self._run_frame(work)
         except Exception:
-            with self._state._lock:
-                self._state._status = "error"
-                self._state._error = traceback.format_exc(limit=5)
+            self._run.fail(traceback.format_exc(limit=5))
             raise
 
-    def _wait_until_ready(self):
-        """Block until work is queued. Return (seed, gen, ticks, steps), or None when stopped."""
-        with self._state._wake:
-            while (
-                not self._state._stop
-                and self._state._reset_seed is None
-                and self._state._paused
-                and self._state._pending_steps == 0
-                and self._state._pending_ticks == 0
-            ):
-                self._state._status = "paused"
-                self._state._wake.wait()
-            if self._state._stop:
-                self._state._status = "stopped"
-                return None
-            seed, self._state._reset_seed = self._state._reset_seed, None
-            gen = self._state._control_gen
-            ticks = 0
-            steps = 0
-            if seed is None and self._state._pending_ticks > 0:
-                ticks = self._state._pending_ticks
-                self._state._pending_ticks = 0
-            elif seed is None and self._state._paused and self._state._pending_steps > 0:
-                self._state._pending_steps -= 1
-                steps = 1
-            elif seed is None and not self._state._paused:
-                steps = self._state._steps_per_tick
-            self._state._status = "running" if self._state._compiled else "compiling"
-            return (seed, gen, ticks, steps)
+    def _publish_current(self) -> None:
+        with self._gate.hold():
+            captured = self._publisher.capture()
+        self._publisher.publish(captured)
 
-    def _step_iteration(self, gen: int, ticks: int, steps: int) -> None:
+    def _run_frame(self, work: Work) -> None:
         """Run one queued frame of physics ticks or agent steps, publish its last state, then throttle to `max_tps`."""
         started = time.perf_counter()
-        if ticks:
-            self._state.runner._physics_once(ticks)
-        else:
-            for index in range(steps):
-                self._state._yield_to_edits()
-                last = index == steps - 1
-                if not self._state.runner.step_once(publish=last) or last:
-                    break
-                with self._state._lock:
-                    interrupted = self._state._control_gen != gen or self._state._stop
-                if interrupted:
-                    with self._state._step_lock:
-                        captured = self._state.publisher._capture_publish(None)
-                    self._state.publisher._publish_captured(captured)
-                    break
-        elapsed = time.perf_counter() - started
-        if not self._state._paused and self._state._max_tps > 0 and elapsed < 1.0 / self._state._max_tps:
-            with self._state._wake:
-                self._state._wake.wait(1.0 / self._state._max_tps - elapsed)
+        if work.ticks:
+            self._runner.run_ticks_once(work.ticks)
+        for index in range(work.steps):
+            self._gate.yield_between_steps()
+            last = index == work.steps - 1
+            if not self._runner.step_once(publish=last) or last:
+                break
+            if self._run.interrupted(work.generation):
+                self._publish_current()
+                break
+        self._run.throttle(time.perf_counter() - started)

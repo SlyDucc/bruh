@@ -31,17 +31,19 @@ def test_replacement_first_observation_and_neighbor_reward(sim, monkeypatch):
     _spawn(sim, 0)
     observed = {}
 
-    def capture(slot, brain):
+    slots = {id(entry[1]): slot for slot, entry in sim._state._brains.items()}
+
+    def capture(agent):
         def apply(params, carry, obs):
-            observed[slot] = float(obs.reward_delta)
+            observed[slots[id(params)]] = float(obs.reward_delta)
             return BrainAction(logits=jnp.zeros(13)), carry
 
         return apply
 
-    monkeypatch.setattr(sim._state.brain_runner, "_brain_logits_vmap", lambda *_: None)
-    monkeypatch.setattr(sim._state.brain_runner, "_brain_apply", capture)
+    monkeypatch.setattr(sim._brains, "_logits_vmap", lambda *_: None)
+    monkeypatch.setattr(sim._brains, "_brain_apply", capture)
     features = jnp.zeros((sim._state._capacity, 1))
-    sim._state.brain_runner._brain_logits(sim._state._bodies.alive, features, features, features)
+    sim._brains.logits(sim._state._bodies.alive, features, features, features)
     assert observed == {0: 0.0, 1: 7.0}
 
 

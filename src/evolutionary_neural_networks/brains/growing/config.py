@@ -36,15 +36,6 @@ def stochastic_round(x: jnp.ndarray, u: jnp.ndarray) -> jnp.ndarray:
     return jnp.floor(x + u)
 
 
-def synapse_count(carry: dict) -> jnp.ndarray:
-    """Synapses for the size cost: the sum of |level| for level brains, else the number of active connections."""
-    if "level" in carry:
-        return jnp.abs(carry["level"].astype(jnp.float32)).sum()
-    if "syn_level" in carry:
-        return jnp.abs(carry["syn_level"].astype(jnp.float32)).sum()
-    return carry["conn_mask"].sum()
-
-
 # Kinds of input that can each have their own learning rule: far sight, near sight, the aimed cell, body, and neurons.
 INPUT_GROUPS = 5
 _FAR, _NEAR, _AIM, _BODY, _NEURON = range(INPUT_GROUPS)
@@ -93,29 +84,6 @@ _HORMONE_ZERO_KEYS = (
     "hormone_rec_eta",
     "hormone_rec_noise",
 )
-HORMONE_WEIGHT_THRESH = 0.05
-
-
-def hormone_weight_count(
-    params: dict,
-    node_mask: jnp.ndarray | None = None,
-    *,
-    thresh: float = HORMONE_WEIGHT_THRESH,
-) -> jnp.ndarray:
-    """Count of active hormone emission/receptor weights (`|w| > thresh` on active nodes) for fair size costing."""
-    if "hormone_emit" not in params:
-        nm = params["node_mask"] if node_mask is None else node_mask
-        return jnp.zeros(nm.shape[:-1], jnp.float32)
-    nm = (params["node_mask"] if node_mask is None else node_mask) > 0.5
-    total = jnp.zeros(nm.shape[:-1], jnp.float32)
-    for hk in _HORMONE_NODE_KEYS:
-        if hk in params:
-            act = (jnp.abs(params[hk]) > thresh) & nm[..., None, :]
-            total = total + act.sum(axis=(-2, -1)).astype(jnp.float32)
-    for hk in ("hormone_m_emit", "hormone_rec_eta", "hormone_rec_noise"):
-        if hk in params:
-            total = total + (jnp.abs(params[hk]) > thresh).sum(axis=-1).astype(jnp.float32)
-    return total
 
 
 def _input_source_mask(

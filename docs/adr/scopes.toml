@@ -103,6 +103,7 @@
   "src/evolutionary_neural_networks/scenarios/evaluation/foraging.py", "src/evolutionary_neural_networks/matter/scripted/agents.py",
   "experiments/gates/foraging_gate.py", "tests/python/scenarios/environments",
 ]
+0036 = ["src/evolutionary_neural_networks/matter/physics/move.py", "tests/python/matter/physics"]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

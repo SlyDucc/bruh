@@ -115,9 +115,29 @@ def test_powder_diagonal_slide_when_supported(chem: Chemistry, canonical_pass_ji
     np.testing.assert_array_equal(np.array(out.material), expected)
 
 
-def test_liquid_sideways_spread(chem: Chemistry, canonical_pass_jits) -> None:
-    _, out = _run_move(chem, 8, {(3, 2, 3): "water"}, KEY_SIDEWAYS, runner=canonical_pass_jits["move"])
-    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(2, 2, 3): "water"}))
+def test_liquid_moves_sideways_to_a_drop(chem: Chemistry, canonical_pass_jits) -> None:
+    """The block holds no drop, because the air below the neighbor lies in the block under it."""
+    ledge = {(3, 1, 3): "rock"}
+    _, out = _run_move(chem, 8, {(3, 2, 3): "water", **ledge}, KEY_SIDEWAYS, runner=canonical_pass_jits["move"])
+    np.testing.assert_array_equal(np.array(out.material), _expected_material(chem, 8, {(2, 2, 3): "water", **ledge}))
+
+
+def test_rising_warm_air_does_not_hold_back_water(chem: Chemistry, canonical_pass_jits) -> None:
+    cells = _cells_with(chem, 8, {(3, 3, 3): "water", (3, 2, 3): "rock"})
+    cells = cells.replace(temp=cells.temp.at[2, 2, 3].set(200).at[2, 3, 3].set(0))
+    out = canonical_pass_jits["move"](cells, jax.random.PRNGKey(KEY_VERTICAL), jnp.asarray(0, jnp.int32))
+    np.testing.assert_array_equal(
+        np.array(out.material), _expected_material(chem, 8, {(2, 2, 3): "water", (3, 2, 3): "rock"})
+    )
+
+
+def test_rising_warm_air_holds_back_a_powder(chem: Chemistry, canonical_pass_jits) -> None:
+    """Without this order, heaps slide more often and ecosystem worlds lose plants (ADR 0036)."""
+    cells = _cells_with(chem, 8, {(3, 3, 3): "sand", (3, 2, 3): "rock", (2, 2, 2): "rock", (3, 2, 2): "rock"})
+    cells = cells.replace(temp=cells.temp.at[2, 2, 3].set(200).at[2, 3, 3].set(0))
+    out = canonical_pass_jits["move"](cells, jax.random.PRNGKey(KEY_VERTICAL), jnp.asarray(0, jnp.int32))
+    np.testing.assert_array_equal(np.array(out.material), np.array(cells.material))
+    assert float(out.temp[2, 3, 3]) == 200
 
 
 def test_conservation_over_eight_ticks(chem: Chemistry, canonical_pass_jits, canonical_run_tick) -> None:
