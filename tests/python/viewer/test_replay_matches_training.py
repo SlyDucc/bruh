@@ -1,6 +1,7 @@
 """Check that a replayed world starts from the same state, settings and food rules as the training world it shows."""
 
 from argparse import Namespace
+from dataclasses import fields
 from pathlib import Path
 
 import jax
@@ -11,6 +12,7 @@ import pytest
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
+from evolutionary_neural_networks.matter.world import WorldState
 from evolutionary_neural_networks.scenarios import stage_common
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation import building
@@ -19,7 +21,7 @@ from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingE
 from evolutionary_neural_networks.scenarios.evaluation.stage2 import Stage2Evaluator
 from evolutionary_neural_networks.scenarios.evaluation.stage3 import Stage3Evaluator
 from evolutionary_neural_networks.scenarios.stages import STAGES
-from evolutionary_neural_networks.scenarios.tasks import comm, stage2
+from evolutionary_neural_networks.scenarios.tasks import comm, lifetime, stage2
 from evolutionary_neural_networks.viewer import replay, runs
 
 ROOT = Path(__file__).resolve().parents[3] / "tests/fixtures/runs"
@@ -94,6 +96,41 @@ def test_stage2_replay_starts_and_shifts_like_training(monkeypatch, chem):
     for step, rule in ((shift - 1, chem_b), (shift, chem_a)):
         energy = sim._step_fn(sim.initial.replace(step=jnp.int32(step)), None)
         np.testing.assert_array_equal(energy, rule.energy)
+
+
+class _Busy:
+    """Any brain, but its agent walks, and the view decides whether it turns and whether it bites, picks up or digs."""
+
+    def __init__(self, brain):
+        self.brain = brain
+
+    def __getattr__(self, name):
+        return getattr(self.brain, name)
+
+    def apply(self, genome, carry, obs):
+        action, carry = self.brain.apply(genome, carry, obs)
+        view = (jnp.sum(obs.spatial) * 7) % 1
+        act = jnp.array([8, 9, 11])[(view * 3).astype(int)]
+        logits = jnp.zeros_like(action.logits).at[1].set(1.0).at[0].set(view * 5 % 1).at[act].set(1.0)
+        return action.replace(logits=logits), carry
+
+
+@pytest.mark.parametrize("saved, meal_rest", [({}, 0), ({"meal_rest": 3}, 3)])
+def test_lifetime_replay_plays_like_training(monkeypatch, chem, saved, meal_rest):
+    make_brain = replay.make_brain
+    monkeypatch.setattr(replay, "make_brain", lambda *args, **kwargs: _Busy(make_brain(*args, **kwargs)))
+    steps, periods = 24, 2
+    options = dict(OPTIONS["stage2"], curriculum="lifetime", steps=steps, color_periods=periods, **saved)
+    sim = _replay("stage2", options)
+    run = lifetime.make_world_run(chem, sim._brain, sim._world_cfg, steps, meal_rest=meal_rest)
+    plan = map(jnp.asarray, lifetime.schedule(_training_schedule()[0][INDEX], periods, steps))
+    initial = WorldState(**{field.name: getattr(sim.initial, field.name) for field in fields(WorldState)})
+    expected, choices = jax.jit(run)(initial, sim._genomes, *plan)
+    assert np.any(choices)
+    sim.reset_state()
+    for _ in range(steps):
+        sim.step_once()
+    _assert_equal(sim._state, expected)
 
 
 @pytest.mark.parametrize("index, groups", [(0, 4), (2, 2)])

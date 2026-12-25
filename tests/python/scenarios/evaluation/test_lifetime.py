@@ -129,13 +129,64 @@ def test_a_reflex_on_the_body_senses_cannot_tell_the_rules_apart():
     np.testing.assert_array_equal(choices, -swapped)
 
 
-def batched_worlds(cfg, chem, brain):
+class PoseReflex:
+    """Walk and bite, and turn after poison. Only the facing can keep the answer, because the brain keeps nothing.
+
+    Some views also cause a turn, so that the agent does not stop at a wall.
+    """
+
+    def initialize_carry(self, key, obs=None):
+        return jnp.zeros(())
+
+    def apply(self, params, carry, obs):
+        wander = jnp.sum(obs.spatial) * 7 % 1 < 0.3
+        turn = jnp.where((obs.reward_delta < 0) | wander, 1.0, 0.0)
+        return BrainAction(logits=jnp.zeros(13).at[jnp.array([0, 1, 8])].set(jnp.stack([turn, 1.0, 1.0]))), carry
+
+
+@pytest.mark.parametrize(("meal_rest", "mirrored"), [(0, False), (2, True)])
+def test_only_a_meal_rest_hides_the_rule_from_a_brain_without_memory(meal_rest, mirrored):
+    chem = compile_catalog()
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=1, physics_ticks=1)
+    brain = PoseReflex()
+    states, genomes, starts, rules, colors = batched_worlds(cfg, chem, brain, steps=60)
+    run = jax.jit(jax.vmap(lifetime.make_world_run(chem, brain, cfg, 60, meal_rest=meal_rest)))
+    _, choices = run(states, genomes, starts, rules, colors)
+    _, swapped = run(states, genomes, starts, ~rules, colors)
+    assert (np.count_nonzero(choices, axis=1) > 2).all()
+    assert np.array_equal(choices, -swapped) == mirrored
+
+
+def test_a_resting_agent_feels_the_reward_but_cannot_act():
+    chem = compile_catalog()
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=1, physics_ticks=1)
+    cells, spawn = build_stage2_cells(cfg.grid, chem, 14, 1, per_cue=17)
+    brain = PoseReflex()
+    initial = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn, cells)
+    pair, fixed = lifetime.meals_only(lifetime.chemistry(chem), cfg)
+    plan = (jnp.zeros(1, jnp.int32), jnp.zeros(1, bool), jnp.asarray(lifetime.schedule(14, 1, 40)[2]))
+    sites = lifetime.food_sites(cells, chem)
+
+    def step(state, _):
+        nxt, choice = lifetime.transition(sites, state, jnp.zeros(1), brain, fixed, pair, plan, meal_rest=3)
+        return nxt, (choice[0], nxt.rest[0], nxt.last_reward_delta[0], nxt.bodies.pos[0], nxt.bodies.facing[0])
+
+    _, (choices, rest, reward, pos, facing) = jax.lax.scan(step, lifetime.start_awake(initial), None, length=40)
+    meals = np.flatnonzero(np.asarray(choices)[:-3])
+    assert len(meals) > 3
+    for meal in meals:
+        np.testing.assert_array_equal(rest[meal : meal + 4], [3, 2, 1, 0])
+        np.testing.assert_array_equal(np.asarray(reward[meal : meal + 4]) != 0, [True, False, False, False])
+        assert (pos[meal : meal + 4] == pos[meal]).all() and (facing[meal : meal + 4] == facing[meal]).all()
+
+
+def batched_worlds(cfg, chem, brain, steps=17):
     """Return the rollout inputs of two worlds with different cells, keys and color plans."""
     states, plans = [], []
     for seed in (3, 4):
         cells, spawn = build_stage2_cells(cfg.grid, chem, seed, cfg.max_agents, per_cue=4)
         states.append(init_world(cfg, chem, brain, jax.random.PRNGKey(seed), spawn, cells))
-        plans.append(lifetime.schedule(seed, 2, 17))
+        plans.append(lifetime.schedule(seed, 2, steps))
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states)
     return states, jnp.zeros((2, cfg.max_agents)), *(jnp.asarray(np.stack(x)) for x in zip(*plans, strict=True))
 
