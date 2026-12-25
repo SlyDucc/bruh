@@ -100,15 +100,21 @@ def test_step_up_gate_bar(monkeypatch, tmp_path, change, code):
 
 
 @pytest.mark.parametrize(
-    ("verified", "food", "life2", "code"),
-    [(0.5, 15.0, 2.0, 0), (0.4, 15.0, 2.0, 1), (0.5, 14.0, 2.0, 1), (0.5, 15.0, 1.0, 1)],
+    ("verified", "food", "life2", "undrained", "code"),
+    [
+        (0.5, 15.0, 2.0, 0.4, 0),
+        (0.4, 15.0, 2.0, 0.4, 1),
+        (0.5, 14.0, 2.0, 0.4, 1),
+        (0.5, 15.0, 1.0, 0.4, 1),
+        (0.5, 15.0, 2.0, 0.5, 1),  # the water stays without a dam
+    ],
 )
-def test_building_gate_bar(monkeypatch, verified, food, life2, code):
+def test_building_gate_bar(monkeypatch, verified, food, life2, undrained, code):
     gate = _script(monkeypatch, "gates/building_gate.py")
     monkeypatch.setattr(gate, "_build_worlds", lambda *args: ([], np.zeros((1, 3)), None, None))
 
     def rollout(chem, grid, seeds, steps, allow_place, worlds):
-        flags = dict.fromkeys(("placed", "dam_standing", "water_retained"), 1.0)
+        flags = {"placed": 1.0, "dam_standing": 1.0, "water_retained": 1.0 if allow_place else undrained}
         return {"food": food if allow_place else 10.0, "alive_steps": 5.0, "building_verified": verified, **flags}
 
     monkeypatch.setattr(gate, "_run_rollout", rollout)
@@ -120,6 +126,12 @@ def test_building_gate_bar(monkeypatch, verified, food, life2, code):
     monkeypatch.setattr(gate.jax, "jit", lambda run: run)
     monkeypatch.setattr(gate, "_food_total", lambda metrics: next(foods))
     assert gate.main(["--smoke", "--no-write", "--seeds", "1"]) == code
+
+
+def test_building_gate_sums_the_food_of_each_world(monkeypatch):
+    gate = _script(monkeypatch, "gates/building_gate.py")
+    food = np.arange(12.0).reshape(2, 3, 2)  # (worlds, steps, agents)
+    assert gate._food_total({"food_eaten": food}).tolist() == [7.5, 25.5]
 
 
 @pytest.mark.parametrize(("random_done", "passes"), [(0, True), (1, False)])
