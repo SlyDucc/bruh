@@ -181,7 +181,7 @@ _DEFINITIONS = (
         id="stage4",
         title="4 · Dam building",
         summary_key="stage4_pass",
-        # The food of one dam world is mostly 0 or one or two fruits, so 8 worlds decide the food bar by luck.
+        # The food of one dam world is mostly 0 or one plant (40), so 8 worlds decide the food bar by luck.
         defaults={
             **_SOLO,
             "eval_seeds": 32,
