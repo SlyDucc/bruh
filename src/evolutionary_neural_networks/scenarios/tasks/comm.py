@@ -14,6 +14,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
+from evolutionary_neural_networks.matter.agents.actions import N_ACTIONS
 from evolutionary_neural_networks.matter.agents.bodies import compute_grounded
 from evolutionary_neural_networks.matter.agents.senses import sense_all
 from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
@@ -97,9 +98,10 @@ def build_comm_cells(
     n = grid.size_x
     (cx, gz, z0, z1, bz, wx0, wx1, ex0, ex1, bx0, bx1, bz0, bz1, door_w, door_e, col_w, col_e) = _layout(grid)
     material = np.array(initial_cells(grid, chem).material)
-    soil, rock, air = material_id(chem, "soil"), material_id(chem, "rock"), material_id(chem, "air")
+    rock, air = material_id(chem, "rock"), material_id(chem, "air")
     fruit = material_id(chem, "fruit")
-    material[1:-1, 1:3, 1:-1] = soil
+    # The listener could push a soft floor into steps, climb the baffle, and look down at the fruit.
+    material[1:-1, 1:3, 1:-1] = rock
     material[wx0 : wx1 + 1, 1:3, z0 : z1 + 1] = air
     material[ex0 : ex1 + 1, 1:3, z0 : z1 + 1] = air
     material[cx - 1 : cx + 1, 1:6, z0 : z1 + 1] = rock
@@ -116,7 +118,6 @@ def build_comm_cells(
         # Shaft floor at y=2: the listener drops off it into the chamber,
         # but from the chamber floor the 2-high step (shaft fill plus
         # walkway floor) cannot be jumped or climbed.
-        # It is solid down to the bedrock, so that walkway soil cannot slide under it.
         material[d0 : d1 + 1, 1:3, bz] = rock
     material[bx0 - 1, 3:6, bz0 : bz1 + 1] = rock
     material[bx1 + 1, 3:6, bz0 : bz1 + 1] = rock
@@ -220,7 +221,10 @@ def _comm_step(st, c_s, c_l, offset, genome_s, genome_l, ctx):
     act_l, next_l = ctx.brain_listener.apply(genome_l, c_l, jax.tree.map(lambda x: x[1], obs))
     width = max(int(act_s.logits.shape[0]), int(act_l.logits.shape[0]))
     pad = lambda lg: lg if int(lg.shape[0]) >= width else jnp.pad(lg, (0, width - int(lg.shape[0])))  # noqa: E731
-    logits = jnp.where(alive[:, None], jnp.stack([pad(act_s.logits), pad(act_l.logits)]), 0.0)
+    # The scout can only signal: its noise, or its body in view of the listener, would replace the signal.
+    signals = (jnp.arange(width) == 6) | (jnp.arange(width) >= N_ACTIONS)
+    scout_logits = jnp.where(signals, pad(act_s.logits), 0.0)
+    logits = jnp.where(alive[:, None], jnp.stack([scout_logits, pad(act_l.logits)]), 0.0)
     next_s = jax.tree.map(lambda n_, o: jnp.where(alive[0], n_, o), next_s, c_s)
     next_l = jax.tree.map(lambda n_, o: jnp.where(alive[1], n_, o), next_l, c_l)
     nxt, food, _ = resolve_step(st, logits, st.brain_carry, chem, cfg, rate_tick=offset * cfg.physics_ticks)
@@ -341,7 +345,7 @@ def make_comm_rollout(
     """Return a jitted multi-trial rollout returning `(group_food, alive_steps, scout_sig_mean,
     chose_correct, chose_any, trial_correct, trial_food, food_side_seq, final_listener_carry)`.
     `scout_sig_mean` has shape `(W, trials, K)`, because the food side changes from trial to trial.
-    Scout brain drives agent 0, listener agent 1 (listener carry from `state.brain_carry[1]`;
+    Scout brain drives agent 0 and can only signal, listener agent 1 (listener carry from `state.brain_carry[1]`;
     scout carry inits from `state.key`). Choice seals at first chamber entry; the first eat
     (`trial_food >= 1`: one fruit nets 60, while a non-eating step's food is a ~1e-6 residual),
     a wrong choice or timeout ends a trial: bodies reset, fruit refills for the redrawn side
