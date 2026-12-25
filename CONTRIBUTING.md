@@ -39,7 +39,8 @@ Use `uv sync --locked --extra dev` with Python 3.12 to match the CPU dependencie
 Run `uv lock` after you change dependencies. Commit the updated `uv.lock`.
 
 GitHub Actions checks pull requests to any branch and pushes to `main`.
-For a stacked pull request, CI compares the merge with its target branch.
+CI checks the merge against the current target branch each time a pull request opens, reopens, or changes.
+Changing the target branch, title, or description also starts a new run.
 The `CI summary` check confirms that each selected job passed.
 
 - Markdown changes in `docs/` and edits to this file, `README.md`, or `AGENTS.md` run Vale.

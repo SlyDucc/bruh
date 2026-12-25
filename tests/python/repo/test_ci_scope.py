@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 SCRIPT = Path(__file__).resolve().parents[3] / ".github" / "check-scope.sh"
 SELECT = SCRIPT.with_name("select-jobs.sh")
@@ -81,6 +82,20 @@ def test_pull_request_scope_ignores_unrelated_base_changes(tmp_path: Path, targe
     expected = {"docs": "true", "test": "false", "package": "false"}
     assert _select(tmp_path, "pull_request", stale_base) == expected
     assert _select(tmp_path, "pull_request") == expected
+
+
+def test_retargeting_a_stacked_pull_request_rechecks_the_same_head(tmp_path: Path) -> None:
+    """A parent branch can carry source changes that become part of the PR when its target changes."""
+    workflow = (SCRIPT.parent / "workflows/ci.yml").read_text()
+    trigger = yaml.load(workflow, Loader=yaml.BaseLoader)["on"]["pull_request"]
+    assert {"opened", "synchronize", "reopened", "edited"} <= set((trigger or {}).get("types", []))
+    assert "branches" not in trigger and "branches-ignore" not in trigger
+
+    _pull_request_checkout(tmp_path, "docs/change.md", target="feat/parent")
+    assert _select(tmp_path, "pull_request") == {"docs": "true", "test": "false", "package": "false"}
+    _git(tmp_path, "checkout", "-q", "--detach", "main")
+    _git(tmp_path, "merge", "-q", "--no-ff", "--no-edit", "pr")
+    assert _select(tmp_path, "pull_request") == {"docs": "true", "test": "true", "package": "true"}
 
 
 def test_pull_request_scope_keeps_its_own_code_changes(tmp_path: Path) -> None:
