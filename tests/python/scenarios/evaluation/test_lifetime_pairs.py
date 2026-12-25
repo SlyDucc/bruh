@@ -77,7 +77,9 @@ def test_validation_uses_its_own_worlds(monkeypatch):
 def setup(monkeypatch):
     """Return `(setup, worlds)`: the stage setup without a population, and the config of each foraging evaluator."""
     worlds = []
-    monkeypatch.setattr(lifetime, "make_rollout", lambda chem, brain, cfg, steps: ("run", brain, cfg.grid))
+    monkeypatch.setattr(
+        lifetime, "make_rollout", lambda chem, brain, cfg, steps, meal_rest: ("run", brain, cfg.grid, meal_rest)
+    )
     monkeypatch.setattr(lifetime, "ForagingEvaluator", lambda chem, cfg, steps, mix: worlds.append((cfg, steps, mix)))
     context = lambda args, brain, config, init, **fields: SimpleNamespace(brain=brain, **fields)  # noqa: E731
     monkeypatch.setattr(lifetime, "stage_context", context)
@@ -86,14 +88,14 @@ def setup(monkeypatch):
 
 def test_growth_replaces_the_brain_of_every_rollout(setup):
     start, worlds = setup
-    ctx = start(_options(grid=(20, 10, 20), agents_per_world=4, forage_steps=7, auto_grow=True))
+    ctx = start(_options(grid=(20, 10, 20), agents_per_world=4, forage_steps=7, auto_grow=True, meal_rest=5))
     ((forage, steps, mix),) = worlds
     assert (forage.grid, forage.max_agents, steps) == (Config(32, 16, 32), 4, 7)
     assert set(mix.names) == {"arid", "ecosystem", "forest", "highlands", "wetland"}
     wider = SimpleNamespace(config="wider", h_max=48)
     ctx.capacity.rebuild(wider)
     assert ctx.brain is wider and (ctx.brain_cfg, ctx.h_max) == ("wider", 48)
-    assert ctx.run == ("run", wider, Config(20, 10, 20))
+    assert ctx.run == ("run", wider, Config(20, 10, 20), 5)
     assert len(worlds) == 2 and worlds[1] == worlds[0]
 
 

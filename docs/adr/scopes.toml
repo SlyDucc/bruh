@@ -98,6 +98,7 @@
   "tests/python/scenarios/evaluation/test_stage_checkpoints.py",
   "tests/python/scenarios/evaluation/test_stage3_eval.py",
 ]
+0036 = ["src/evolutionary_neural_networks/matter/physics/move.py", "tests/python/matter/physics"]
 0037 = [
   "src/evolutionary_neural_networks/matter/rust", "src/evolutionary_neural_networks/matter/native.py",
   "src/evolutionary_neural_networks/matter/step.py", "src/evolutionary_neural_networks/matter/physics",

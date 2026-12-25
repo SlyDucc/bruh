@@ -31,6 +31,7 @@ def _script(name):
         ("stage2", ["--finalists", "16", "--finalist-seeds", "0"], "--finalists"),
         ("stage2", ["--finalists", "16", "--curriculum", "classic"], "--curriculum lifetime"),
         ("stage2", ["--holdout-seeds", "-1"], "--holdout-seeds"),
+        *(("stage2", ["--meal-rest", rest], "--meal-rest") for rest in ("-1", "250")),
     ],
 )
 def test_bad_counts_are_usage_errors(name, flags, message, capsys):
@@ -43,8 +44,9 @@ def test_defaults_that_decide_the_score():
     stage1, stage2_script = _script("stage1"), _script("stage2")
     args = stage1.parse_args([])
     assert (args.survival_weight, args.food_metric) == (0.05, "food_energy_gain")
-    assert stage2_script.parse_args([]).steps == 4000
-    assert stage2_script.parse_args(["--curriculum", "classic"]).steps == 400
+    assert stage2_script.parse_args([]).steps == 4000 and stage2_script.parse_args([]).meal_rest == 16
+    classic = stage2_script.parse_args(["--curriculum", "classic"])
+    assert (classic.steps, classic.meal_rest) == (400, 0)
     options = stage2_script.parse_args([])
     assert (options.finalists, options.finalist_seeds, options.holdout_seeds) == (0, 0, 0)
     options = stage2_script.parse_args(["--seeds", "2", "--finalists", "16"])

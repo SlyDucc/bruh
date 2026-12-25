@@ -14,14 +14,13 @@ from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 STEPS = 8
 REWARDS = np.asarray([30.0, 5.0, -60.0, 3.0, 0.0, 60.0, -6.0, 12.0], np.float32)
 BORN = np.arange(STEPS) == 2  # a birth on the step with the largest loss, so that its sign shows which signal wins
-COSTS = dict(cost_synapse=0.3, cost_neuron=0.7, cost_hormone=0.11)
 CASES = {
-    "hormones": dict(hormones=3, stdp=True, **COSTS),
+    "hormones": dict(hormones=3, stdp=True),
     "tonic_hormones": dict(hormones=3, hormones_phasic=False),
     "retina_channels": dict(hormones=0, retina_out_channels=3, retina_evolve=True, input_rules=True),
     "inherited_decay": dict(hormones=2, inherit_decay=True, retina_out_channels=3, retina_evolve=True),
-    "levels": dict(hormones=2, synapse_levels=5, stdp=True, input_rules=True, **COSTS),
-    "lifetime_growth": dict(hormones=2, lifetime_rigl=True, **COSTS),
+    "levels": dict(hormones=2, synapse_levels=5, stdp=True, input_rules=True),
+    "lifetime_growth": dict(hormones=2, lifetime_rigl=True),
     "list_growth": dict(
         hormones=2,
         lifetime_rigl=True,
@@ -30,7 +29,6 @@ CASES = {
         candidates=12,
         retina_out_channels=3,
         retina_evolve=True,
-        **COSTS,
     ),
 }
 SALIENCE = dict(spatial_cells=54, spatial_channels=10, hormones=0, retina_out_channels=3)
@@ -89,7 +87,7 @@ def _senses(config, seed):
 
 def _as_matrix(brain, genome, carry):
     """The compared parts of a carry, with a synapse list spread over the full matrix."""
-    out = {k: np.asarray(carry[k]) for k in ("state", "last_pre", "last_cost", "ret_w", "ret_e")}
+    out = {k: np.asarray(carry[k]) for k in ("state", "last_pre", "ret_w", "ret_e")}
     out |= {k: np.asarray(carry[k]) for k in ("hormones", "sal_q_far", "sal_eq_far") if k in carry}
     if brain.list_rigl:
         genome = dict(syn={k: carry[f"syn_{k}"] for k in ("src", "dst", "on")})

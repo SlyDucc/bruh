@@ -81,7 +81,7 @@ The script uses the default JAX platform.
 | Stage | Script | Task | Extra flags |
 | :--- | :--- | :--- | :--- |
 | Stage 1 | `experiments/evolve/stage1.py` | Forage in a seeded ecosystem world | None |
-| Stage 2 | `experiments/evolve/stage2.py` | Learn food colors during one life | `--color-periods`, `--forage-weight`, `--finalists` |
+| Stage 2 | `experiments/evolve/stage2.py` | Learn food colors during one life | `--color-periods`, `--meal-rest`, `--finalists` |
 | Stage 3 | `experiments/evolve/stage3.py` | Dig, flood, and irrigate in solo depth worlds | `--init-genome` |
 | Stage 4 dam gate task | `experiments/evolve/stage4.py` | Build a dam in solo rotated worlds | `--breach-width`, `--bricks`, `--inventory-size`, `--init-genome` |
 | Stage 4 Step-Up | `experiments/evolve/stage4_stepup.py` | Climb a ledge by placing a brick | `--ledge-height`, `--bricks`, `--inventory-size`, `--init-genome` |
@@ -102,6 +102,7 @@ The default mode is `listener`.
 Comm defaults differ from the other stages.
 Comm uses `--steps 60`, `--trials 6`, `--physics-ticks 1`, and `--grid 16 10 16`.
 The fruit has no odor, and rock screens hide it from the doorways.
+The scout can only signal. It cannot move or use its hands, because its noise or its body could also show the food side.
 Thus the listener gets the food side only from the signal.
 The first chamber that the listener enters decides the trial. A wrong choice ends the trial without food.
 `--choice-weight` adds 20 fitness for each correct choice. One fruit adds 60.
@@ -229,15 +230,20 @@ Run each brain with the same options and the same seeds.
 Commit your changes first, because the comparison needs runs from the same code.
 
 ```bash
-for brain in growing gru gru_memory lstm transformer; do
-  for seed in 0 3000 6000 9000 12000; do
+for seed in 0 3000 6000 9000 12000; do
+  for brain in growing gru gru_memory lstm transformer; do
     python experiments/evolve/stage2.py --architecture $brain --seed $seed --holdout-seeds 32 \
       --out-dir runs/brains/$brain-$seed
   done
+  python experiments/evolve/stage2.py --architecture growing --inherit-decay --seed $seed --holdout-seeds 32 \
+    --out-dir runs/brains/growing-inherit-decay-$seed
 done
 JAX_PLATFORMS=cpu python experiments/analysis/compare_brains.py runs/brains/* --metric final_holdout_memory_score
 ```
 
+The sixth brain is `growing` with `--inherit-decay`.
+Without that option, the synapse and sight weights of the growing brain decay toward zero during a life.
+The option changes both, so a difference between the two growing brains does not come from sight alone.
 The table shows the score of each seed, the size of each brain, and the run time.
 The script stops when two runs differ in another option, in the code, in the kind of device, or in their seeds.
 It also stops when a run used uncommitted changes.
@@ -249,7 +255,7 @@ These fields start with `final_holdout_memory_off_`.
 A champion that scores as well without the writes does not use its reward memory.
 
 The same `--mut-std` does not move all brains equally far.
-One mutation of a fresh genome moves the actions of the transformer about 2.5 to 3 times as far as those of the others.
+One mutation of a fresh genome moves the actions of the transformer about 1.5 to 3 times as far as those of the others.
 For a check of this effect, repeat the comparison with one `--mutation-effect` value for all brains.
 
 The options `--inherit-decay`, `--input-rules`, `--evolve-retina`, `--auto-grow`, `--scale-connections`, `--sparse-synapses`, and the salience heads work only with the growing brain.
@@ -266,7 +272,21 @@ The agent stays alive even after repeated toxic meals or starvation.
 Empty food sites refill over time.
 The agent receives positive feedback for food and negative feedback for poison.
 Its health and energy stay constant, so only the feedback tells the agent which color was food.
-A good score does not prove that the brain stores the color. An agent can also keep it in the way it faces or in a carried cue.
+
+An agent that eats wakes on a random free cell, with a random facing.
+For the next `--meal-rest` steps (default `16`), it senses the world but cannot act.
+It feels the reward only in the first of these steps.
+It also cannot carry, dig or push anything in this task.
+Thus the way it faces, its place and the objects around it cannot keep the answer.
+
+A brain with no memory makes the same moves in both worlds of a pair, and its memory score is exactly zero.
+A brain needs to keep the color and the reward for the full rest.
+After the rest, the body can again hold the answer until the next meal.
+The score also shows how long a brain remembers: a brain that forgets soon after the rest scores less than one that keeps the colors.
+
+With `--meal-rest 0`, the agent stays in place and can act at once.
+An agent can then score with no memory in the brain, because it can turn or drop a carried cue when it feels poison.
+Scores with different `--meal-rest` values do not compare.
 
 The default `--color-periods 8` gives eight color pairs in one life.
 The colors change at random intervals.
@@ -460,6 +480,8 @@ The no-dig control runs only when the genome meets every other Stage 3 condition
 | 6. Communication | Active signal group food at least 1.5 times muted group food; plastic beats learning-off. |
 
 Stage 4 uses the step-up task after the dam task redesign in ADR 0013.
+Both building tasks must also verify the building in at least half of the evaluation worlds.
+A dam verifies when solid material fills the whole breach for the last half of the life, and at least a quarter of the reservoir water is still outside the pit at the end.
 Its scripted builder gate also needs at least twice its no-place food and a higher score than the Stage 3 best genome on eight rotated seeds.
 The separate communication listener experiment in ADR 0013 starts after Stage 3 and has its own scripted gate.
 The table gives the curriculum pass bars, not a claim that all stages pass or have runnable entry points.

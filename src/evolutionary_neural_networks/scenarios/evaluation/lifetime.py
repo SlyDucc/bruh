@@ -62,13 +62,13 @@ def setup(args):
         probe=record_probe(chem, cfg.body) if args.mutation_effect else None,
         chem=chem,
         cfg=cfg,
-        run=make_rollout(chem, brain, cfg, args.steps),
+        run=make_rollout(chem, brain, cfg, args.steps, meal_rest=args.meal_rest),
         forage=ForagingEvaluator(chem, forage_cfg, args.forage_steps, worlds),
     )
 
     def rebuild(updated):
         ctx.brain, ctx.brain_cfg, ctx.h_max = updated, updated.config, updated.h_max
-        ctx.run = make_rollout(chem, updated, cfg, args.steps)
+        ctx.run = make_rollout(chem, updated, cfg, args.steps, meal_rest=args.meal_rest)
         ctx.forage = ForagingEvaluator(chem, forage_cfg, args.forage_steps, worlds)
 
     if args.auto_grow or args.sparse_synapses or args.scale_connections:
@@ -226,6 +226,7 @@ def build_summary(ctx, result, started):
         steps=args.steps,
         agents_per_world=args.agents_per_world,
         color_periods=args.color_periods,
+        meal_rest=args.meal_rest,
         forage_steps=args.forage_steps,
         forage_weight=args.forage_weight,
         init_genome=str(args.init_genome) if args.init_genome else None,

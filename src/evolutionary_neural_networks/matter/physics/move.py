@@ -10,17 +10,33 @@ details:
   checks.
 - A gas cell uses the effective density `density * 293.15 / (temp + 273.15)`, with temp clamped to at least -200
   degrees. A gas source also swaps sideways with any gas cell of a different material, whatever the density order.
+- A liquid moves sideways only on a shortest path to a drop within `DROP_REACH` cells, so it stops on level ground.
 """
+
+import functools
 
 import jax
 import jax.numpy as jnp
 
-from ..cells import Cells, block_offset, block_valid_axes, effective_density, from_corners, to_corners
+from ..cells import (
+    FACE_NEIGHBOR_SLICES,
+    Cells,
+    block_offset,
+    block_valid_axes,
+    effective_density,
+    from_corners,
+    to_corners,
+)
 from ..chemistry import Chemistry
 from ..schema.base import GAS, LIQUID, POWDER, SOLID
 
 _VERTICAL = ((2, 0), (3, 1), (6, 4), (7, 5))
 _SIDEWAYS = ((0, 4), (1, 5), (2, 6), (3, 7), (0, 1), (2, 3), (4, 5), (6, 7))
+
+# How many cells away a liquid can find a drop. A film wider than this keeps its middle (ADR 0036).
+DROP_REACH = 8
+_BLOCKED = 255
+_LEVEL_FACES = tuple(FACE_NEIGHBOR_SLICES[i] for i in (0, 1, 4, 5))
 
 
 def _mirror_corners(corners: tuple[jax.Array, ...], bit: jax.Array) -> tuple[jax.Array, ...]:
@@ -49,8 +65,12 @@ def _vertical(
     perm: list[jax.Array],
     ok_y: jax.Array,
     powders_only=False,
+    gases=False,
 ) -> None:
-    """Rule (a): a denser movable upper cell swaps with the cell below it."""
+    """Rule (a): a denser movable upper cell swaps with the cell below it.
+
+    With `gases` only pairs of two gas cells swap, and without it only the other pairs swap.
+    """
     for upper, lower in _VERTICAL:
         do = (
             (state[upper] != SOLID)
@@ -60,7 +80,7 @@ def _vertical(
         )
         if powders_only:
             do = do & ((state[upper] == POWDER) | (state[lower] == POWDER))
-        do = do & ~moved[upper] & ~moved[lower] & ok_y
+        do = do & (((state[upper] == GAS) & (state[lower] == GAS)) == gases) & ~moved[upper] & ~moved[lower] & ok_y
         _swap(do, upper, lower, moved, perm)
 
 
@@ -72,26 +92,51 @@ def _diagonal(
     ok_x: jax.Array,
     ok_y: jax.Array,
     ok_z: jax.Array,
-    powders_only=False,
+    slider: int,
 ) -> None:
-    """Rule (b): an unsupported powder or liquid slides diagonally down."""
+    """Rule (b): an unsupported cell of the `slider` state (powder or liquid) slides diagonally down."""
     for upper in (2, 3, 6, 7):
         below = upper ^ 2
         supported = ~((state[below] != SOLID) & (eff[below] < eff[upper]))
-        is_source = (state[upper] == POWDER) | (state[upper] == LIQUID)
-        if powders_only:
-            is_source = state[upper] == POWDER
+        is_source = state[upper] == slider
         dx = (upper >> 2) & 1
         dz = upper & 1
         targets = (((dx ^ 1) << 2) | dz, (dx << 2) | (dz ^ 1), ((dx ^ 1) << 2) | (dz ^ 1))
         gates = (ok_y & ok_x, ok_y & ok_z, ok_y & ok_x & ok_z)
         for target, gate in zip(targets, gates, strict=True):
-            do = is_source & supported & (state[upper] != SOLID) & ((state[target] == GAS) | (state[target] == LIQUID))
+            do = is_source & supported & ((state[target] == GAS) | (state[target] == LIQUID))
             do = do & (eff[target] < eff[upper]) & ~moved[upper] & ~moved[target] & gate
             _swap(do, upper, target, moved, perm)
             # A later source can stand above this target even though the target cannot move again.
             eff[target] = jnp.where(do, eff[upper], eff[target])
             state[target] = jnp.where(do, state[upper], state[target])
+
+
+def _downhill(cells: Cells, chem: Chemistry, offset: tuple) -> jax.Array:
+    """Return where a liquid may leave each cell, for its two partners in the blocks of this offset.
+
+    Bit 1 stands for the partner along x and bit 2 for the partner along z. A bit is set when the partner is the
+    first cell of a shortest level path to a drop: every cell on the path, and the cell below its end, is lighter
+    than the liquid. Solids block a path. A liquid that can fall straight down gets no bit.
+    """
+    # One byte per cell keeps this search cheap: gases weigh nothing next to a liquid, and solids never give way.
+    order = 1 + jnp.sum(chem.density[:, None] > chem.density, axis=1)
+    rank = jnp.where(chem.state == GAS, 0, jnp.where(chem.state == SOLID, _BLOCKED, order)).astype(jnp.uint8)
+    weight = rank[cells.material]
+    # The heaviest cell that a liquid must push aside to reach a drop from here, over paths of growing length.
+    barrier = jnp.pad(weight, ((0, 0), (1, 0), (0, 0)), constant_values=_BLOCKED)[:, :-1]
+    size_x, _, size_z = weight.shape
+    lower_x = (jnp.arange(size_x)[:, None, None] - offset[0]) % 2 == 0
+    lower_z = (jnp.arange(size_z)[None, None, :] - offset[2]) % 2 == 0
+    along_x = along_z = jnp.zeros(weight.shape, bool)
+    for _ in range(DROP_REACH):
+        entry = jnp.pad(jnp.maximum(weight, barrier), 1, constant_values=_BLOCKED)
+        right, left, front, back = (entry[face] for face in _LEVEL_FACES)
+        waiting = barrier >= weight
+        along_x = along_x | (waiting & (jnp.where(lower_x, right, left) < weight))
+        along_z = along_z | (waiting & (jnp.where(lower_z, front, back) < weight))
+        barrier = functools.reduce(jnp.minimum, (right, left, front, back), barrier)
+    return along_x.astype(jnp.uint8) | (along_z.astype(jnp.uint8) << 1)
 
 
 def _sideways(
@@ -102,24 +147,30 @@ def _sideways(
     moved: list[jax.Array],
     perm: list[jax.Array],
     draws: jax.Array,
+    downhill: tuple[jax.Array, ...] | None,
     ok_x: jax.Array,
     ok_z: jax.Array,
 ) -> None:
     """Rule (c): a liquid or gas swaps sideways by its spread chance.
 
-    Each undirected edge gets one try with either end as the
-    source. A liquid source swaps only into a lighter cell. A gas
-    source swaps with any gas cell of a different material,
-    whatever the density order. The source end also needs its own
-    spread draw to pass.
+    With `downhill` the liquids move, and without it the gases move.
+
+    Each undirected edge gets one try with either end as the source. A liquid source swaps only into a lighter cell
+    on its way to a drop (`_downhill`). A gas source swaps with any gas cell of a different material, whatever the
+    density order. The source end also needs its own spread draw to pass.
     """
+
+    def leaves(source, target, way):
+        if downhill is None:
+            may_go = (state[source] == GAS) & (state[target] == GAS) & (mat[target] != mat[source])
+        else:
+            lighter = eff[target] < eff[source]
+            may_go = (state[source] == LIQUID) & lighter & ((downhill[source] & way) != 0)
+        return may_go & (draws[source] < spread[source])
+
     for a, b in _SIDEWAYS:
-        a_ok = (
-            ((state[a] == LIQUID) & (eff[b] < eff[a])) | ((state[a] == GAS) & (state[b] == GAS) & (mat[b] != mat[a]))
-        ) & (draws[a] < spread[a])
-        b_ok = (
-            ((state[b] == LIQUID) & (eff[a] < eff[b])) | ((state[b] == GAS) & (state[a] == GAS) & (mat[a] != mat[b]))
-        ) & (draws[b] < spread[b])
+        way = 1 if (a ^ b) == 4 else 2
+        a_ok, b_ok = leaves(a, b, way), leaves(b, a, way)
         gate = ok_x if (a ^ b) == 4 else ok_z
         do = (a_ok | b_ok) & (state[a] != SOLID) & (state[b] != SOLID) & ~moved[a] & ~moved[b] & gate
         _swap(do, a, b, moved, perm)
@@ -134,7 +185,7 @@ def _permute_corners(
     return from_corners(restored, offset)
 
 
-def _movement_rules(mat, temp_c, chem, draws, gates, powders_only=False, blocked=None):
+def _movement_rules(mat, temp_c, chem, draws, gates, powders_only=False, blocked=None, downhill=None):
     """Share the swap order between full grids and selected mirrored corners.
 
     The result only swaps cells, and solids stay (proof: tests/python/proofs/test_movement_proofs.py).
@@ -150,10 +201,17 @@ def _movement_rules(mat, temp_c, chem, draws, gates, powders_only=False, blocked
     moved = list(blocked) if blocked is not None else [jnp.zeros(block_shape, dtype=bool) for _ in range(8)]
     perm = [jnp.full(block_shape, i, dtype=jnp.uint8) for i in range(8)]
     _vertical(state, eff, moved, perm, ok_y, powders_only)
-    _diagonal(state, eff, moved, perm, ok_x, ok_y, ok_z, powders_only)
-    state, eff, moved, perm = (list(registers) for registers in jax.lax.optimization_barrier((state, eff, moved, perm)))
     if not powders_only:
-        _sideways(mat, state, eff, spread, moved, perm, draws, ok_x, ok_z)
+        _diagonal(state, eff, moved, perm, ok_x, ok_y, ok_z, LIQUID)
+        registers = jax.lax.optimization_barrier((state, eff, moved, perm))
+        state, eff, moved, perm = (list(register) for register in registers)
+        _sideways(mat, state, eff, spread, moved, perm, draws, downhill, ok_x, ok_z)
+        # Warm air rises on every tick and holds back what is beside it. The liquids go first, so that a wall of
+        # water falls. The powders go later, so that heaps slide no more often than they need to (ADR 0036).
+        _vertical(state, eff, moved, perm, ok_y, gases=True)
+    _diagonal(state, eff, moved, perm, ok_x, ok_y, ok_z, POWDER)
+    if not powders_only:
+        _sideways(mat, state, eff, spread, moved, perm, draws, None, ok_x, ok_z)
     return jnp.stack(perm, axis=-1)
 
 
@@ -183,7 +241,8 @@ def move_pass(
     draws = jax.random.uniform(sideways_key, (8, *block_shape))
     if blocked is not None:
         blocked = corners(blocked)
-    perm_idx = _movement_rules(mat, temp_c, chem, draws, (ok_x, ok_y, ok_z), powders_only, blocked)
+    downhill = None if powders_only else corners(_downhill(cells, chem, offset))
+    perm_idx = _movement_rules(mat, temp_c, chem, draws, (ok_x, ok_y, ok_z), powders_only, blocked, downhill)
     sources = _permute_corners(mirrored, mirror_bit, perm_idx, offset)
 
     def exchange(field):
@@ -249,13 +308,15 @@ def _move_selected(cells, chem, keys, phase, active, capacity):
     ids = jnp.flatnonzero(active, size=capacity, fill_value=active.size)
     # Read padding from a valid block, then discard its writes (test_sparse_move.py).
     safe = jnp.minimum(ids, active.size - 1)
-    indices, gates = _block_cells(safe, cells.material.shape[1:], block_offset(phase))
+    offset = block_offset(phase)
+    indices, gates = _block_cells(safe, cells.material.shape[1:], offset)
     mirror, draws = _selected_draws(keys, active.shape[1:], safe)
     flip = jnp.where(mirror, 5, 0)
     mirrored = jnp.take_along_axis(indices, jnp.arange(8)[:, None] ^ flip, axis=0)
     mat = tuple(cells.material.ravel()[mirrored])
     temp = cells.temp.ravel()[mirrored]
-    permutation = _movement_rules(mat, temp, chem, draws, gates)
+    downhill = jax.vmap(lambda world: _downhill(world, chem, offset))(cells).ravel()[mirrored]
+    permutation = _movement_rules(mat, temp, chem, draws, gates, downhill=downhill)
     sources = jnp.take_along_axis(mirrored, permutation.T, axis=0)
     targets = jnp.where(ids < active.size, mirrored, cells.material.size)
 

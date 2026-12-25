@@ -184,15 +184,19 @@ def advance_world(
     *,
     record_events=False,
     sense=None,
+    can_act=None,
 ) -> tuple[WorldState, jax.Array, Acted]:
     """Resolve actions before physics; return `(state, logits, what the actions did)`.
 
     `sense` replaces the observation encoder, so a caller can change what brains see and keep the world rules.
+    `can_act` is an optional `(A,)` mask. An agent outside it still senses and updates its brain, but does nothing.
     """
     if sense is None:
         sense = partial(sense_all, rust=config.rust_physics)
     view = sense(state.cells, state.bodies, chem, config.body)
     logits, brain_carry = think(brain, genomes, state.brain_carry, view, state.last_reward_delta, state.bodies.alive)
+    if can_act is not None:
+        logits = jnp.where(can_act[:, None], logits, jnp.zeros_like(logits))
     new_state, acted = resolve_step(
         state, logits, brain_carry, chem, config, rate_tick, static_rate_mod, record_events=record_events
     )

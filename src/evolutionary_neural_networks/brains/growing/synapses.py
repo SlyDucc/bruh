@@ -9,7 +9,6 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.growing.config import (
     hash_uniform,
-    hormone_weight_count,
     stochastic_round,
 )
 from evolutionary_neural_networks.brains.growing.synapses_dense import prune_dense, setup_dense, update_dense
@@ -84,15 +83,3 @@ def _prune_synapses(brain, carry, started, syn: dict, rigl: dict, eta_eff) -> di
     if brain.dense_rigl:
         return prune_dense(carry, started, syn, rigl, eta_eff)
     return dict(syn)
-
-
-def size_cost(brain, conn_mask, node_mask, genome=None, synapses=None):
-    """Metabolic size cost of the active wiring (and hormone weights when priced), zero when unpriced."""
-    if brain.cost_synapse == 0.0 and brain.cost_neuron == 0.0 and brain.cost_hormone == 0.0:
-        return jnp.asarray(0.0, jnp.float32)
-    conns = conn_mask.sum() if synapses is None else synapses
-    hidden = node_mask[: brain.h_max].sum()
-    cost = brain.cost_synapse * conns + brain.cost_neuron * hidden
-    if brain.cost_hormone > 0.0 and brain.n_hormones > 0 and genome is not None:
-        cost = cost + brain.cost_hormone * hormone_weight_count(genome, node_mask)
-    return cost

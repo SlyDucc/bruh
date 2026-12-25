@@ -9,6 +9,13 @@ use crate::chem::{effective_density, warm_density, Chem, GAS, LIQUID, POWDER, SO
 use crate::grid::{any_set, block_offset, classify, World};
 use crate::rng::{split, uniform, Key};
 
+/// How many cells away a liquid can find a drop.
+const DROP_REACH: usize = 8;
+/// The weight of a solid and of the space outside the grid.
+const BLOCKED: u8 = 255;
+/// Directions that `downhill` allows.
+const ALONG_X: u8 = 1;
+const ALONG_Z: u8 = 2;
 const VERTICAL: [(usize, usize); 4] = [(2, 0), (3, 1), (6, 4), (7, 5)];
 const SIDEWAYS: [(usize, usize); 8] = [(0, 4), (1, 5), (2, 6), (3, 7), (0, 1), (2, 3), (4, 5), (6, 7)];
 
@@ -17,10 +24,12 @@ pub fn run(world: &mut World, chem: &Chem, key: Key, phase: u32) {
 }
 
 /// The two random streams of a call. The draw of a block depends on its index alone, so settled blocks draw nothing.
-struct Draws {
+struct Draws<'a> {
     mirror: Key,
     sideways: Key,
     blocks: usize,
+    /// One entry per cell: the directions in which a liquid may leave it.
+    downhill: &'a [u8],
 }
 
 /// The flat cell index of each corner, and whether the block's pairs along x, y and z stay inside the grid.
@@ -123,13 +132,81 @@ fn rise(
     }
 }
 
+/// Return the directions in which a liquid may leave each cell, toward its partners in the blocks at `[ox, _, oz]`.
+///
+/// A direction is set when that partner is the first cell of a shortest level path to a drop: every cell on the path,
+/// and the cell below its end, is lighter than the liquid. A liquid that can fall straight down gets no direction.
+fn downhill(world: &World, chem: &Chem, [ox, _, oz]: [usize; 3]) -> Vec<u8> {
+    let (nx, ny, nz) = (world.nx, world.ny, world.nz);
+    let ranks: [u8; 256] = std::array::from_fn(|id| match chem.state[id] {
+        GAS => 0,
+        SOLID => BLOCKED,
+        _ => (1 + chem.density[..chem.n].iter().filter(|&&other| chem.density[id] > other).count()) as u8,
+    });
+    let liquid = chem.state.map(|state| (state == LIQUID) as u8);
+    let toward_next: Vec<u8> = (0..nz).map(|z| if z % 2 == oz { 255 } else { 0 }).collect();
+    let mut bits = vec![0; world.cell_count()];
+    let (mut weight, mut barrier) = (vec![0; nx * nz], vec![BLOCKED; nx * nz]);
+    // One blocked cell around the layer.
+    let width = nz + 2;
+    let mut entry = vec![BLOCKED; (nx + 2) * width];
+    for y in 0..ny {
+        let is_wet = |x: usize| {
+            let row = world.at(x, y, 0);
+            world.material[row..row + nz].iter().fold(0, |any, &id| any | liquid[id as usize]) != 0
+        };
+        if !(0..nx).any(is_wet) {
+            continue;
+        }
+        let rows = weight.chunks_exact_mut(nz).zip(barrier.chunks_exact_mut(nz));
+        for (x, (weight, barrier)) in rows.enumerate() {
+            let row = world.at(x, y, 0);
+            weight.iter_mut().zip(&world.material[row..]).for_each(|(weight, &id)| *weight = ranks[id as usize]);
+            if y > 0 {
+                let below = &world.material[row - nz..row];
+                barrier.iter_mut().zip(below).for_each(|(barrier, &id)| *barrier = ranks[id as usize]);
+            }
+        }
+        for _ in 0..DROP_REACH {
+            for (x, (weight, barrier)) in weight.chunks_exact(nz).zip(barrier.chunks_exact(nz)).enumerate() {
+                let entry = &mut entry[(x + 1) * width + 1..][..nz];
+                for ((entry, &weight), &barrier) in entry.iter_mut().zip(weight).zip(barrier) {
+                    *entry = weight.max(barrier);
+                }
+            }
+            let mut changed = 0;
+            for (x, (weight, barrier)) in weight.chunks_exact(nz).zip(barrier.chunks_exact_mut(nz)).enumerate() {
+                let around = |x: usize, z: usize| &entry[x * width + z..][..nz];
+                let (right, left, front, back) = (around(x + 2, 1), around(x, 1), around(x + 1, 2), around(x + 1, 0));
+                let partner = if x % 2 == ox { right } else { left };
+                let bits = &mut bits[world.at(x, y, 0)..][..nz];
+                let (weight, barrier, toward_next) = (&weight[..nz], &mut barrier[..nz], &toward_next[..nz]);
+                for z in 0..nz {
+                    let partner_z = front[z] & toward_next[z] | back[z] & !toward_next[z];
+                    let found = ((partner[z] < weight[z]) as u8 * ALONG_X) | ((partner_z < weight[z]) as u8 * ALONG_Z);
+                    bits[z] |= found * (barrier[z] >= weight[z]) as u8;
+                    let lowest = barrier[z].min(right[z]).min(left[z]).min(front[z]).min(back[z]);
+                    changed |= barrier[z] ^ lowest;
+                    barrier[z] = lowest;
+                }
+            }
+            if changed == 0 {
+                break;
+            }
+        }
+    }
+    bits
+}
+
 /// Swap cells inside the blocks of `phase`. `powders_only` keeps the swaps that involve a powder and drops the
 /// sideways rule. Callers pass `blocked` only with `powders_only`: a cell with it set never
 /// moves, and the slice has one entry per cell.
 pub fn exchange(world: &mut World, chem: &Chem, key: Key, phase: u32, powders_only: bool, blocked: Option<&[bool]>) {
     let [ox, oy, oz] = block_offset(phase);
     let (nx, ny, nz) = (world.nx, world.ny, world.nz);
-    let draws = Draws { mirror: split(key, 0), sideways: split(key, 1), blocks: world.cell_count() / 8 };
+    let downhill = if powders_only { Vec::new() } else { downhill(world, chem, [ox, oy, oz]) };
+    let draws =
+        Draws { mirror: split(key, 0), sideways: split(key, 1), blocks: world.cell_count() / 8, downhill: &downhill };
     // Every cell belongs to one block, so a swap never changes the class of a cell that is read later.
     let solid = classify(world.material, &chem.state.map(|state| if state == SOLID { 255 } else { 0 }));
     let mut gas_density = [f32::NAN; 256];
@@ -184,14 +261,15 @@ impl Block<'_, '_> {
         self.world.swap_matter(self.cells[a], self.cells[b]);
     }
 
-    /// A denser movable cell swaps with the cell below it.
-    fn fall(&mut self, powders_only: bool) {
+    /// A denser movable cell swaps with the cell below it. `gases` selects the pairs of two gases or the other pairs.
+    fn fall(&mut self, powders_only: bool, gases: bool) {
         for (upper, lower) in VERTICAL {
             let (above, below) = (self.state[upper], self.state[lower]);
             let powders = (above == POWDER) as u8 + (below == POWDER) as u8;
             if above != SOLID
                 && below != SOLID
                 && powders != 2
+                && (above == GAS && below == GAS) == gases
                 && (powders == 1 || !powders_only)
                 && self.density[lower] < self.density[upper]
                 && !self.moved[upper]
@@ -202,17 +280,16 @@ impl Block<'_, '_> {
         }
     }
 
-    /// A powder or liquid that cannot fall slides down to a lighter fluid beside or across the block.
+    /// A cell of the state `slider`, powder or liquid, that cannot fall slides down to a lighter fluid beside or across the block.
     ///
     /// The registers of the target stay as they are: `fall` has swapped every source above a lighter fluid, so a later
     /// source above this target is held up with either density.
-    fn slide(&mut self, powders_only: bool) {
+    fn slide(&mut self, slider: u8) {
         let [inside_x, _, inside_z] = self.inside;
         for upper in [2, 3, 6, 7] {
             let below = upper ^ 2;
-            let source = self.state[upper] == POWDER || (self.state[upper] == LIQUID && !powders_only);
             let can_fall = self.state[below] != SOLID && self.density[below] < self.density[upper];
-            if !source || can_fall || self.moved[upper] {
+            if self.state[upper] != slider || can_fall || self.moved[upper] {
                 continue;
             }
             for (target, inside) in [(below ^ 4, inside_x), (below ^ 1, inside_z), (below ^ 5, inside_x && inside_z)] {
@@ -225,17 +302,22 @@ impl Block<'_, '_> {
         }
     }
 
-    /// A liquid spreads into a lighter cell, and a gas into a gas of another material, by the chance of the source.
-    fn spread(&mut self, chem: &Chem, draws: &Draws, block: usize) {
+    /// A liquid spreads into a lighter cell on its way to a drop, or a gas into a gas of another material, by the chance
+    /// of the source. `mover` selects the liquids or the gases.
+    fn spread(&mut self, chem: &Chem, draws: &Draws, block: usize, mover: u8) {
         for (a, b) in SIDEWAYS {
-            let inside = if a ^ b == 4 { self.inside[0] } else { self.inside[2] };
+            let (inside, way) = if a ^ b == 4 { (self.inside[0], ALONG_X) } else { (self.inside[2], ALONG_Z) };
             if !inside || self.moved[a] || self.moved[b] || self.state[a] == SOLID || self.state[b] == SOLID {
                 continue;
             }
-            let gases = self.state[a] == GAS && self.state[b] == GAS && self.material[a] != self.material[b];
             let spreads = |source: usize, target: usize| {
-                let flows = self.state[source] == LIQUID && self.density[target] < self.density[source];
-                (flows || gases)
+                let may_go = if mover == GAS {
+                    self.state[target] == GAS && self.material[a] != self.material[b]
+                } else {
+                    self.density[target] < self.density[source] && draws.downhill[self.cells[source]] & way != 0
+                };
+                self.state[source] == mover
+                    && may_go
                     && uniform(draws.sideways, source * draws.blocks + block)
                         < chem.spread_chance[self.material[source] as usize]
             };
@@ -266,11 +348,23 @@ fn settle_block(
         cells,
         material,
     };
-    if block.inside[1] {
-        block.fall(powders_only);
-        block.slide(powders_only);
+    let has_depth = block.inside[1];
+    if has_depth {
+        block.fall(powders_only, false);
     }
     if !powders_only {
-        block.spread(chem, draws, place.block);
+        if has_depth {
+            block.slide(LIQUID);
+        }
+        block.spread(chem, draws, place.block, LIQUID);
+        if has_depth {
+            block.fall(false, true);
+        }
+    }
+    if has_depth {
+        block.slide(POWDER);
+    }
+    if !powders_only {
+        block.spread(chem, draws, place.block, GAS);
     }
 }

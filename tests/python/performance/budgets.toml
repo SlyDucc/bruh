@@ -16,12 +16,12 @@ bytes = 745090
 flops = 3589
 
 [tick]
-bytes = 40665172
-flops = 38056660
+bytes = 47615880
+flops = 54302692
 
 [step]
-bytes = 50764676
-flops = 35277776
+bytes = 58763996
+flops = 52309424
 
 [scaling]
 bytes_per_extra_body = 380
@@ -40,5 +40,5 @@ launch_bytes = 256071908
 # Mean of one step in the training rollout of 64 worlds, compiled for an A100. The count repeats exactly for one
 # JAX version, and the action loop multiplies each new field by the number of bodies, so a small rise already matters.
 [gpu]
-launches_per_step = 305.735
+launches_per_step = 315.235
 tolerance = 0.01

@@ -47,12 +47,14 @@ target-version = "py312"
 extend-exclude = ["vendor"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "C901"]
+select = ["E", "F", "W", "I", "B", "UP", "C901", "SLF001"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
+# The sandbox modules change the world only through the methods of its owner (ADR 0018, rule 3).
+"!src/evolutionary_neural_networks/viewer/sandbox/*.py" = ["SLF001"]
 
 # Not covered yet: tests/, which has about 600 findings.
 [tool.ty.src]

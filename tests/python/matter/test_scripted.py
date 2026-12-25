@@ -171,6 +171,17 @@ def test_near_layout_aims_match_senses() -> None:
         assert logits[5] == pytest.approx(yaw, abs=0.01), index
 
 
+@pytest.mark.parametrize("skip_bricks", [False, True])
+def test_reactive_forager_can_skip_bricks(skip_bricks) -> None:
+    """A brick passes for red fruit unless the forager skips bricks. Fruit is food either way."""
+    agent = ReactiveForager(skip_bricks=skip_bricks)
+    carry = agent.initialize_carry(jax.random.PRNGKey(0), None)
+    brick = (165 / 255, 80 / 255, 60 / 255)
+    for color, eats in ((RED, True), (brick, not skip_bricks)):
+        action, _carry = agent.apply(agent.default_params(), carry, _obs({22: (color, 0.0)}))
+        assert _eat_wins(np.asarray(action.logits)) == eats
+
+
 def _far_block(*parts: tuple[tuple[float, ...], int]) -> np.ndarray:
     """Return the mean channels of one far block from `(prototype, cell count)` parts."""
     total = sum(count for _proto, count in parts)

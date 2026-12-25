@@ -80,16 +80,19 @@ class Replay(MatterSimulation):
         self.initial = _group_state(state, key, self._brain, cfg.max_agents, groups)
         self._genomes = tile_genome(genome, cfg.max_agents)
         if stage == "stage2" and args["curriculum"] == "lifetime":
-            self._prepare_lifetime(seed, args["color_periods"])
+            self._prepare_lifetime(seed, args["color_periods"], args["meal_rest"])
         if stage == "stage4_stepup":
             self._chem = STEP_UP.rollout_chem(self._chem)
         if stage == "comm":
             self._prepare_comm(genome, args, masks, (index + generation) % 2, key)
         self.control({"action": "pause"})
 
-    def _prepare_lifetime(self, seed, periods):
+    def _prepare_lifetime(self, seed, periods, meal_rest):
         plan = tuple(map(jnp.asarray, lifetime.schedule(seed, periods, self.limit)))
-        pair = lifetime.chemistry(self._chem)
+        pair, cfg = lifetime.chemistry(self._chem), self._world_cfg
+        if meal_rest:
+            pair, cfg = lifetime.meals_only(pair, cfg)
+            self.initial = lifetime.start_awake(self.initial)
         sites = lifetime.food_sites(self.initial.cells, self._chem)
         self.details["cue_colors"] = {
             "starts": plan[0].tolist(),
@@ -100,7 +103,7 @@ class Replay(MatterSimulation):
 
         @jax.jit
         def advance(state, genomes):
-            nxt, _ = lifetime.transition(sites, state, genomes, self._brain, self._world_cfg, pair, plan)
+            nxt, _ = lifetime.transition(sites, state, genomes, self._brain, cfg, pair, plan, meal_rest=meal_rest)
             return nxt, _living_metrics(nxt.bodies)
 
         self._step_fn = advance

@@ -83,7 +83,7 @@ class BuildingTask:
 DAM = BuildingTask(
     dimension="breach_width",
     build_cells=build_building_cells,
-    masks=("breach_mask", "garden_soil_mask"),
+    masks=("breach_mask", "pit_mask"),
     rollout_chem=lambda chem: chem,
     make_rollout=lambda chem, brain, cfg, steps, meta: make_building_rollout(chem, brain, cfg, steps),
     builder=DamBuilder,

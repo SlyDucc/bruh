@@ -30,7 +30,7 @@ def _one_world(chem, cfg, brain, seed=0, side=0):
     cells, spawn, meta = build_building_cells(cfg.grid, chem, seed=seed, side=side)
     state = init_world(cfg, chem, brain, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
     states = jax.tree.map(lambda x: x[None, ...], state)
-    masks = (jnp.asarray(meta["breach_mask"])[None, ...], jnp.asarray(meta["garden_soil_mask"])[None, ...])
+    masks = (jnp.asarray(meta["breach_mask"])[None, ...], jnp.asarray(meta["pit_mask"])[None, ...])
     return states, masks
 
 

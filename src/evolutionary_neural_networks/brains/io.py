@@ -45,9 +45,6 @@ class BrainConfig:
     retina_out_channels: int = 2
     hidden_max: int = 64
     init_conns: int = 8
-    cost_synapse: float = 0.0
-    cost_neuron: float = 0.0
-    cost_hormone: float = 0.0
     lifetime_rigl: bool = True
     hormones: int = 0
     hormones_phasic: bool = False
@@ -140,7 +137,7 @@ class BrainConfig:
     @classmethod
     def from_dict(cls, saved: dict, *, defaults: BrainConfig | None = None) -> BrainConfig:
         """Overlay only explicitly saved keys before filling in field defaults, and warn about unknown keys."""
-        unknown = sorted(set(saved) - set(_FIELDS))
+        unknown = sorted(set(saved) - set(_FIELDS) - _RETIRED_KEYS)
         if unknown:
             warnings.warn(f"ignoring unknown brain settings: {', '.join(unknown)}", stacklevel=2)
         values = defaults.to_dict() if defaults is not None else {}
@@ -176,6 +173,9 @@ def _saved_key(name):
 
 
 _FIELDS = {_saved_key(f.name): f.name for f in fields(BrainConfig)}
+
+# Older saved genomes hold these keys. `from_dict` drops them silently, because the matter world charges no such cost.
+_RETIRED_KEYS = frozenset({"GROW_COST_SYNAPSE", "GROW_COST_NEURON", "GROW_COST_HORMONE"})
 
 
 def matter_brain_config(

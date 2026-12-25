@@ -7,6 +7,7 @@ import pytest
 from _native_helpers import assert_same_cells, native_pass, random_cells
 
 from evolutionary_neural_networks.matter.cells import Config
+from evolutionary_neural_networks.matter.schema.base import LIQUID
 from evolutionary_neural_networks.matter.step import DEFAULT_PASSES
 
 pytestmark = pytest.mark.xdist_group("native")
@@ -52,6 +53,24 @@ def test_move_matches_in_every_phase(chem, reference, kind):
         cells = open_shell(cells, chem, 1)
     changed = [check(MOVE, cells, chem, reference, tick, f"{kind} tick={tick}") for tick in range(8)]
     assert sum(changed) > 400 and min(changed[1:]) > 0, "aligned patches settle only the blocks of phase 0"
+
+
+def test_liquids_look_for_a_drop_like_jax(chem, reference):
+    """Films of three liquids lie on stone floors with a few holes, some of them farther away than a liquid can see."""
+    grid = Config(24, 12, 28)
+    cells = random_cells(chem, grid, 4)
+    rng = np.random.default_rng(4)
+    material = np.full(cells.material.shape, chem.names.index("air"), np.uint8)
+    liquids = np.flatnonzero(np.asarray(chem.state) == LIQUID)
+    for y in range(1, 11, 3):
+        material[:, y] = chem.names.index("rock")
+        for _ in range(3):
+            material[rng.integers(1, 23), y, rng.integers(1, 27)] = rng.choice([chem.names.index("air"), *liquids])
+        film = rng.random((24, 28)) < 0.8
+        material[:, y + 1] = np.where(film, rng.choice(liquids, (24, 28)), material[:, y + 1])
+    cells = cells.replace(material=jnp.asarray(material))
+    moved = [check(MOVE, cells, chem, reference, tick, f"film tick={tick}") for tick in range(8)]
+    assert min(moved) > 10
 
 
 def test_move_matches_in_warm_air(chem, reference):

@@ -4,12 +4,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from scipy import ndimage
 
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
-from evolutionary_neural_networks.matter.scripted.build import DamBuilder, _breach_scores, _brick_scores
+from evolutionary_neural_networks.matter.scripted.build import DamBuilder, _breach_scores
+from evolutionary_neural_networks.matter.scripted.scoring import _brick_scores
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.tasks.building import (
     build_building_cells,
@@ -20,6 +22,8 @@ from evolutionary_neural_networks.scenarios.tasks.building import (
 GRID = Config(16, 10, 16)
 SMOKE_GRID = Config(14, 8, 14)
 BRICK = (165 / 255, 80 / 255, 60 / 255)
+WATER = (0.157, 0.392, 0.863)
+FRUIT = (0.9, 0.2, 0.2)
 ROCK = (0.45, 0.45, 0.45)
 AIR = (170 / 255, 200 / 255, 235 / 255)
 # Height 6 puts the y=3 scenario row in the interior, below the top shell.
@@ -45,12 +49,12 @@ class _NoopBrain:
         return BrainAction(logits=jnp.zeros((13,), jnp.float32)), carry
 
 
-def _obs(cells: dict[int, tuple[tuple[float, float, float], float]] | None = None, fill: float = 0.0):
+def _obs(cells: dict[int, tuple[tuple[float, float, float], float] | None] | None = None, fill: float = 0.0):
     spatial = np.zeros((54, 10), dtype=np.float32)
     spatial[:, :3] = AIR
     spatial[:, 3] = 1.0
-    for index, (rgb, state) in (cells or {}).items():
-        spatial[index] = (rgb[0], rgb[1], rgb[2], state, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    for index, cell in (cells or {}).items():  # `None` hides a cell
+        spatial[index] = 0.0 if cell is None else (*cell[0], cell[1], 0.7, 0.0, 0.0, 0.0, 0.0, 0.0)
     scalar = np.zeros((16,), dtype=np.float32)
     scalar[8] = fill
     scalar[15] = 1.0
@@ -99,6 +103,19 @@ def test_build_building_cells_layout_all_sides(chem: Chemistry) -> None:
         assert material[sx, 2, sz] == soil
 
 
+def test_seed_and_bricks_lie_where_the_agent_can_reach_them(chem: Chemistry) -> None:
+    rock, air, brick, seed = (chem.names.index(name) for name in ("rock", "air", "brick", "seed"))
+    for world in range(24):
+        cells, spawn, _meta = build_building_cells(GRID, chem, seed=world, side=0, n_bricks=9)
+        material = np.array(cells.material)
+        rooms, _count = ndimage.label(material[:, 3, :] != rock)
+        items = np.argwhere((material[:, 3, :] == brick) | (material[:, 3, :] == seed))
+        assert len(items) == 10
+        for x, z in items:
+            assert rooms[x, z] == rooms[spawn[0, 0], spawn[0, 2]]
+            assert material[x, 4, z] == air
+
+
 def test_build_building_cells_deterministic_and_min_grid(chem: Chemistry) -> None:
     cells_a, spawn_a, _meta_a = build_building_cells(SMOKE_GRID, chem, seed=42, side=2)
     cells_b, spawn_b, _meta_b = build_building_cells(SMOKE_GRID, chem, seed=42, side=2)
@@ -113,7 +130,7 @@ def test_build_building_cells_deterministic_and_min_grid(chem: Chemistry) -> Non
 
 
 def _tiny_dam_states(chem: Chemistry, brain: _NoopBrain):
-    """Return plugged/open tiny worlds plus breach and garden masks.
+    """Return plugged/open tiny worlds plus breach and pit masks.
 
     The grid is 4 by 6 by 4, so the breach cell (2, 3, 2) is an
     interior cell (the top shell is y = 5), not a shell cell. It
@@ -146,14 +163,14 @@ def _tiny_dam_states(chem: Chemistry, brain: _NoopBrain):
         spawn = np.asarray([[1, 2, 1]], dtype=np.int32)
         states_list.append(make_state(jnp.asarray(material, jnp.uint8), jnp.asarray(spawn, jnp.int32)))
     states = jax.tree.map(lambda *xs: jnp.stack(xs), *states_list)
-    garden_mask = np.zeros((4, 4), dtype=bool)
-    return cfg, states, breach_mask, garden_mask
+    pit_mask = np.zeros((4, 4), dtype=bool)
+    return cfg, states, breach_mask, pit_mask
 
 
 def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
-    """A brick-plugged breach stands; an open breach does not (noop brain).
+    """The dam stands only while bricks fill the whole breach (noop brain).
 
-    The dam predicate runs under one jit on the real layout, built once and plugged in a copy for the true case. One
+    The dam predicate runs under one jit on the real layout, built once, with 0, 1, and 2 bricks in a copy. One
     jitted rollout step on a shared tiny grid then checks that the rollout reports the same flags.
     """
     brain = _NoopBrain()
@@ -162,16 +179,15 @@ def test_rollout_dam_flags_follow_breach_cells(chem: Chemistry) -> None:
     standing_jit = jax.jit(lambda mat, mask: dam_standing(mat, chem, mask))
     brick = chem.names.index("brick")
     open_material = np.array(_cells.material)
-    for plugged in (True, False):
+    for bricks in range(3):
         material = open_material.copy()
-        if plugged:
-            for x, z in np.argwhere(breach_mask_np):
-                material[x, 3, z] = brick
+        for x, z in np.argwhere(breach_mask_np)[:bricks]:
+            material[x, 3, z] = brick
         standing = standing_jit(jnp.asarray(material, jnp.uint8), jnp.asarray(breach_mask_np))
-        assert bool(standing) == plugged
-    cfg, states, breach_mask, garden_mask = _tiny_dam_states(chem, brain)
+        assert bool(standing) == (bricks == 2)
+    cfg, states, breach_mask, pit_mask = _tiny_dam_states(chem, brain)
     rollout = make_building_rollout(chem, brain, cfg, steps=1)
-    masks = (jnp.stack([breach_mask, breach_mask]), jnp.stack([garden_mask, garden_mask]))
+    masks = (jnp.stack([breach_mask, breach_mask]), jnp.stack([pit_mask, pit_mask]))
     food, _alive, placed, dam, _retained, verified = rollout(states, jnp.zeros((2, 1)), *masks)
     assert [bool(v) for v in np.asarray(dam)] == [True, False]
     assert not bool(np.asarray(verified)[1])
@@ -189,10 +205,22 @@ def test_dam_builder_scores() -> None:
     near = brick_obs.spatial[:27]
     assert float(_brick_scores(near)[22]) > 0.15
     assert float(_brick_scores(_obs({22: (ROCK, 0.0)}).spatial[:27])[22]) < 0.0
-    breach_obs = _obs({22: (AIR, 1.0), 19: (ROCK, 0.0)})
-    assert float(_breach_scores(breach_obs.spatial[:27])[22]) > 0.5
-    plain_obs = _obs({22: (AIR, 1.0), 19: (AIR, 1.0)})
-    assert float(_breach_scores(plain_obs.spatial[:27])[22]) < 0.0
+
+
+@pytest.mark.parametrize(
+    ("cells", "scores"),
+    [
+        ({}, True),
+        ({22: (WATER, 2 / 3)}, True),  # water in the breach moves on
+        ({22: (BRICK, 0.0)}, False),  # shut
+        ({25: (AIR, 1.0)}, False),  # open floor beside the breach
+        ({19: (AIR, 1.0)}, False),  # the edge of the pit
+        ({25: None}, False),  # hidden cells are not a wall
+    ],
+)
+def test_breach_scores_need_a_wall_above_and_below(cells, scores) -> None:
+    near = _obs({19: (ROCK, 0.0), 25: (ROCK, 0.0), **cells}).spatial[:27]
+    assert np.flatnonzero(np.asarray(_breach_scores(near)) > 0.5).tolist() == ([22] if scores else [])
 
 
 def test_dam_builder_phases() -> None:
@@ -202,10 +230,21 @@ def test_dam_builder_phases() -> None:
     carry = agent.initialize_carry(key)
     action, _next = agent.apply(None, carry, _obs({22: (BRICK, 0.0)}))
     assert _interact_choice(action.logits) == 2
+    breach = {19: (ROCK, 0.0), 25: (ROCK, 0.0)}
+    action, next_carry = agent.apply(None, carry, _obs(breach, fill=0.25))
+    assert _interact_choice(action.logits) == 3  # one brick goes in before the next is fetched
+    action, next_carry = agent.apply(None, next_carry, _obs({22: (BRICK, 0.0), **breach}))
+    assert _interact_choice(action.logits) != 2  # and stays in
+    assert int(next_carry["phase"]) == 0
+    _action, next_carry = agent.apply(None, {**next_carry, "fill": jnp.float32(0.25)}, _obs())
+    assert int(next_carry["phase"]) == 2  # two bricks fill the breach
+    for color, choice in ((FRUIT, 1), (BRICK, 0)):  # the harvest eats fruit, not loose bricks
+        action, _next = agent.apply(None, next_carry, _obs({22: (color, 0.0)}))
+        assert _interact_choice(action.logits) == choice
     _action, next_carry = agent.apply(None, carry, _obs({}, fill=0.5))
     assert int(next_carry["phase"]) == 1
     seal_carry = {**carry, "phase": jnp.int32(1), "timer": jnp.int32(5)}
-    breach_obs = _obs({22: (AIR, 1.0), 19: (ROCK, 0.0)}, fill=0.5)
+    breach_obs = _obs(breach, fill=0.5)
     action, _next = agent.apply(None, seal_carry, breach_obs)
     assert _interact_choice(action.logits) == 3
     _action, next_carry = agent.apply(None, seal_carry, _obs({}, fill=0.0))

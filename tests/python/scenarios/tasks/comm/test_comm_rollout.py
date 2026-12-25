@@ -22,7 +22,7 @@ from _comm_helpers import (
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain
-from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
+from evolutionary_neural_networks.brains.io import BrainAction, BrainObs, matter_brain_config
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedListener, ScriptedPeeker, ScriptedScout
@@ -376,6 +376,45 @@ def test_only_the_signal_beats_a_random_choice(chem_c: Chemistry) -> None:
     # A choice blind to the food side is right in half of the 24 trials, with a standard deviation of 0.1.
     assert 0.2 < peeked[5].mean() < 0.8
     np.testing.assert_array_equal(peeked[5], peeked[6] > 1.0)
+
+
+class _RestlessScout:
+    """Signals, moves, and uses its hands at random with the given strength of every action."""
+
+    def __init__(self, strength):
+        self.strength = jnp.asarray(strength, dtype=jnp.float32)
+
+    def initialize_carry(self, key, obs=None):
+        return key
+
+    def apply(self, params, carry, obs):
+        key, draw = jax.random.split(carry)
+        return BrainAction(logits=self.strength * jax.random.uniform(draw, (14,), minval=-1.0)), key
+
+
+def test_the_scout_changes_nothing_but_its_signal(chem_c: Chemistry) -> None:
+    """Noise, or a scout that takes out the glass and walks into view, would tell the food side without a signal."""
+    wcfg = WorldConfig(grid=GRID_MIN, body=BodyConfig(signal_channels=2), max_agents=2, physics_ticks=1)
+    cells, spawn, meta = build_comm_cells(GRID_MIN, chem_c, seed=1, side=0, food_side=0)
+    listener = _CounterListener()
+    state = init_world(wcfg, chem_c, listener, jax.random.PRNGKey(0), spawn_pos=spawn, cells=cells)
+    signal_only = np.isin(np.arange(14), (6, 13)).astype(np.float32)
+    ends = []
+    for strength in (np.ones(14), signal_only):
+        ctx = trial_context(chem_c, _RestlessScout(strength), listener, wcfg, steps_per_trial=40, trials=1)
+        init, scan_body, total = prepare_trial_scan(
+            state,
+            jnp.zeros(1),
+            jnp.zeros(1),
+            jnp.asarray(meta["west_mask"]),
+            jnp.asarray(meta["east_mask"]),
+            jnp.int32(0),
+            jax.random.PRNGKey(1),
+            ctx,
+        )
+        ends.append(jax.jit(lambda c, f=scan_body, n=total: jax.lax.scan(f, c, jnp.arange(n - 1))[0])(init))
+    jax.tree.map(np.testing.assert_array_equal, ends[0][0], ends[1][0])
+    assert np.abs(np.asarray(ends[0][14])).max() > 0.0
 
 
 def test_a_wrong_first_entry_ends_the_trial(chem_c: Chemistry) -> None:

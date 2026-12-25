@@ -160,6 +160,7 @@ class RunOptions:
     input_rules: bool | None = None
     mutation_effect: float = 0.0
     color_periods: int = 8
+    meal_rest: int = 0
     forage_weight: float = 0.25
     forage_steps: int = 1200
     bricks: int = 0

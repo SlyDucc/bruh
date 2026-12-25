@@ -1,14 +1,15 @@
 """Run the ADR 0012 Slice 9b building gate (water-retention dam).
 
-The gate checks three things over balanced seeds (four orientations
+The gate checks four things over balanced seeds (four orientations
 each). First, `DamBuilder` with placing allowed eats at least 1.5
 times the food of the same agent with placing denied (or survives
 1.5 times as long). Second, the dam verifies in at least half the
-worlds: a brick stands in the breach at the end and water sits on
-the garden beds late in the run. Third, persistence pays: a second
-life started in the world the builder left behind, with a plain
-forager that cannot place, eats more than a forager starting in a
-fresh undammed world.
+worlds: solids fill the whole breach late in the run and water is
+left behind it at the end. Third, most worlds lose their water
+without a dam, because water that stays anyway proves nothing.
+Fourth, persistence pays: a second life started in the world the
+builder left behind, with a plain forager that cannot place, eats
+more than a forager starting in a fresh undammed world.
 
 Use `--smoke` for a tiny CPU check (2 seeds, 60 steps, small grid).
 Run with `PYTHONPATH=src python experiments/gates/building_gate.py --smoke`.
@@ -41,7 +42,7 @@ SMOKE_GRID = Config(14, 8, 14)
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse gate runner arguments, applying `--smoke` overrides."""
     parser = argparse.ArgumentParser(description="Run the ADR 0012 Slice 9b building gate.")
-    parser.add_argument("--seeds", type=int, default=16, help="worlds to run, balanced over 4 sides (default 16)")
+    parser.add_argument("--seeds", type=int, default=32, help="worlds to run, balanced over 4 sides (default 32)")
     parser.add_argument("--steps", type=int, default=500, help="agent steps per life (default 500)")
     parser.add_argument("--smoke", action="store_true", help="tiny run: 2 seeds, 60 steps, 14 by 8 by 14 grid")
     parser.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT, help="JSON output path")
@@ -70,8 +71,8 @@ def _build_worlds(chem, grid: Config, seeds: int):
     cells_list = [cells for cells, _spawn, _meta in built]
     spawns = np.concatenate([spawn for _cells, spawn, _meta in built], axis=0)
     breach = jnp.stack([jnp.asarray(meta["breach_mask"]) for _c, _s, meta in built])
-    garden = jnp.stack([jnp.asarray(meta["garden_soil_mask"]) for _c, _s, meta in built])
-    return cells_list, spawns, breach, garden
+    pit = jnp.stack([jnp.asarray(meta["pit_mask"]) for _c, _s, meta in built])
+    return cells_list, spawns, breach, pit
 
 
 def _init_states(chem, agent, cfg: WorldConfig, cells_list, spawns):
@@ -91,12 +92,12 @@ def _genomes(agent, worlds: int):
 
 
 def _run_rollout(chem, grid: Config, seeds: int, steps: int, allow_place: bool, worlds) -> dict:
-    cells_list, spawns, breach, garden = worlds
+    cells_list, spawns, breach, pit = worlds
     cfg = _cfg(grid, allow_place)
     agent = DamBuilder()
     states = _init_states(chem, agent, cfg, cells_list, spawns)
     rollout = make_building_rollout(chem, agent, cfg, steps)
-    food, alive, placed, dam, retained, verified = rollout(states, _genomes(agent, seeds), breach, garden)
+    food, alive, placed, dam, retained, verified = rollout(states, _genomes(agent, seeds), breach, pit)
     jax.block_until_ready(verified)
     return {
         "food": float(np.asarray(food, dtype=np.float64).mean()),
@@ -109,12 +110,12 @@ def _run_rollout(chem, grid: Config, seeds: int, steps: int, allow_place: bool, 
 
 
 def _food_total(metrics) -> jax.Array:
-    """Return food per world, shape `(worlds,)`: summed over steps, averaged over agents."""
-    return metrics["food_eaten"].sum(axis=0).mean(axis=1)
+    """Sum food over steps and average it over agents: `(worlds, steps, agents)` to `(worlds,)`."""
+    return metrics["food_eaten"].sum(axis=1).mean(axis=1)
 
 
 def _run_carryover(chem, grid: Config, seeds: int, steps: int, worlds) -> dict:
-    cells_list, spawns, _breach, _garden = worlds
+    cells_list, spawns, _breach, _pit = worlds
     cfg_place = _cfg(grid, True)
     cfg_life2 = _cfg(grid, False)
     builder = DamBuilder()
@@ -130,7 +131,7 @@ def _run_carryover(chem, grid: Config, seeds: int, steps: int, worlds) -> dict:
 
     finals, _hist = life1(states)
     keys = jax.random.split(jax.random.PRNGKey(777), seeds)
-    forager = ReactiveForager()
+    forager = ReactiveForager(skip_bricks=True)
 
     @jax.jit
     def reset_all(world_states, spawn_batch):
@@ -174,7 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         placed_on["food"] >= 1.5 * placed_off["food"] or placed_on["alive_steps"] >= 1.5 * placed_off["alive_steps"]
     )
     verified_pass = bool(placed_on["building_verified"] >= 0.5)
-    passed = bool(food_pass and verified_pass and carryover["pass"])
+    drain_pass = bool(placed_off["water_retained"] < 0.5)
+    passed = bool(food_pass and verified_pass and drain_pass and carryover["pass"])
     print(f"Slice 9b building gate ({'smoke' if args.smoke else 'full'}), {elapsed:.1f}s")
     food_line = (
         f"Food: place {placed_on['food']:.1f} vs no-place {placed_off['food']:.1f}; "
@@ -186,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         f"retained {placed_on['water_retained']:.1%}, placed {placed_on['placed']:.1%})"
     )
     print(f"{dam_line} {_verdict(verified_pass)}")
+    print(f"Water kept without a dam: {placed_off['water_retained']:.1%} {_verdict(drain_pass)}")
     carry_line = f"Carryover life 2 food: {carryover['life2_food']:.1f} vs fresh {carryover['fresh_reactive_food']:.1f}"
     print(f"{carry_line} {_verdict(carryover['pass'])}")
     print(f"Overall: {_verdict(passed)}")
