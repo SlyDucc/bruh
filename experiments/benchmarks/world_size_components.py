@@ -16,15 +16,15 @@ import time
 
 import jax
 import jax.numpy as jnp
+from matter_physics.cells import Config
+from matter_physics.chemistry import compile_catalog
+from matter_physics.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 
 from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import BrainObs, matter_brain_config
 from evolutionary_neural_networks.matter.agents import BodyConfig, apply_body_effects, resolve_burial
 from evolutionary_neural_networks.matter.agents.actions import apply_actions, n_actions_for
 from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.evaluation.foraging import spawn_pos

@@ -5,10 +5,9 @@ from dataclasses import dataclass, field
 
 import jax.numpy as jnp
 import numpy as np
-
-from evolutionary_neural_networks.matter.cells import Cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.fluids.flow import refresh_flow
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
+from matter_physics.fluids.flow import refresh_flow
 
 _FIELDS = ("material", "temp", "charge", "burn", "age", "dig_progress")
 

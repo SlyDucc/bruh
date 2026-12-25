@@ -10,12 +10,12 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Config
+from matter_physics.chemistry import compile_catalog
 
 from evolutionary_neural_networks.brains.genome_io import load_genome
 from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import BrainConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import RandomAgent, ReactiveForager
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, judge_pass

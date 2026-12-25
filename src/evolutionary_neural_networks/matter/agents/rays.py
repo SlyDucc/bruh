@@ -15,9 +15,9 @@ from functools import cache
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
 
-from ..cells import Cells
-from ..chemistry import Chemistry
 from .bodies import Bodies, occupancy_mask
 
 YAW_ANGLES_DEG: tuple[float, ...] = (-50.0, -32.0, -18.0, -8.0, 0.0, 8.0, 18.0, 32.0, 50.0)

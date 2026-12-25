@@ -13,11 +13,11 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells, Config, initial_cells
+from matter_physics.chemistry import Chemistry
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, step_world
 from evolutionary_neural_networks.scenarios.environments.ecosystem import material_id
 

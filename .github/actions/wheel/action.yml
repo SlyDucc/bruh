@@ -18,10 +18,18 @@ runs:
         /tmp/wheel-venv/bin/python - <<'PY'
         from pathlib import Path
         import evolutionary_neural_networks as pkg
+        import matter_physics
+        from evolutionary_neural_networks.matter.cells import Cells
+        from matter_physics.cells import Cells as PhysicsCells
+        from matter_physics.chemistry import compile_catalog
 
         root = Path(pkg.__file__).resolve().parent
-        for rel in ("matter/catalog/land.toml", "matter/catalog/water.toml", "web/matter_viewer.html"):
-            target = root / rel
-            assert target.is_file(), f"Missing packaged data file: {target}"
-        print(f"Verified wheel install and packaged data under {root}")
+        physics = Path(matter_physics.__file__).resolve().parent
+        assert (root / "web/matter_viewer.html").is_file()
+        assert not (root / "matter/catalog").exists()
+        assert Cells is PhysicsCells
+        assert compile_catalog().names
+        for rel in ("catalog/land.toml", "catalog/water.toml", "CMakeLists.txt", "chemistry/react.cu"):
+            assert (physics / rel).is_file(), f"Missing physics package data: {rel}"
+        print(f"Verified wheel installation under {root} with physics from {physics}")
         PY

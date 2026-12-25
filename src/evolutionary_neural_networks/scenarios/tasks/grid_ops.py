@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import jax.numpy as jnp
 import numpy as np
-
-from evolutionary_neural_networks.matter.cells import Cells, Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from matter_physics.cells import Cells, Config
+from matter_physics.chemistry import Chemistry
 
 __all__ = ["cells_from_material", "rot_point", "rotate_grid", "rotate_mask", "validate_square_side"]
 

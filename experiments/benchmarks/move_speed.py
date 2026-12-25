@@ -8,10 +8,10 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Config, initial_cells
+from matter_physics.chemistry import compile_catalog
+from matter_physics.physics.move import idle_move_blocks, move_pass, sparse_move_batch
 
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.physics.move import idle_move_blocks, move_pass, sparse_move_batch
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 
 

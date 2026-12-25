@@ -16,7 +16,8 @@ import argparse
 import math
 from pathlib import Path
 
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from matter_physics.chemistry import compile_catalog
+
 from evolutionary_neural_networks.scenarios.environments import (
     ENVIRONMENTS,
     SPAWN_LAYOUTS,

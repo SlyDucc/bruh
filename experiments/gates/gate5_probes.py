@@ -1,4 +1,4 @@
-"""Movement probes for the Gate 5 workload: active blocks, full against sparse movement, and fluid solver cost.
+"""Compare physics implementations and measure movement and fluid solver costs on the Gate 5 workload.
 
 `gate5_speed.py` selects a probe with a flag. The helpers that both files use are here too.
 """
@@ -14,10 +14,10 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.fluids.flow import flow_pass
+from matter_physics.physics.move import idle_move_blocks
+from matter_physics.step import DEFAULT_PASS_RATES, rate_cycle_period
 
-from evolutionary_neural_networks.matter.fluids.flow import flow_pass
-from evolutionary_neural_networks.matter.physics.move import idle_move_blocks
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, rate_cycle_period
 from evolutionary_neural_networks.matter.world import run_steps
 
 
@@ -97,12 +97,16 @@ def movement_activity(ctx, args):
     return emit_report(args, report)
 
 
-def compare_movement(ctx, args):
+def compare_generations(ctx, args):
     """Alternate execution order and advance a single population after exact fitness checks."""
-    sparse = ctx.evaluator(replace(ctx.config, move_capacity=args.compare_move))
+    if args.compare:
+        paths = {"jax": ctx.evaluator(replace(ctx.config, cuda_passes=())), "cuda": ctx.eval_gen}
+    else:
+        sparse = ctx.evaluator(replace(ctx.config, move_capacity=args.compare_move))
+        paths = {"full": ctx.eval_gen, "sparse": sparse}
+    reference, candidate = paths
     genomes = ctx.genomes
     master = jax.random.PRNGKey(12345)
-    paths = {"full": ctx.eval_gen, "sparse": sparse}
     results: dict[str, dict[str, Any]] = {}
     compiled = {}
     for n in range(args.gens + 1):
@@ -121,16 +125,27 @@ def compare_movement(ctx, args):
                     "generation_s": [],
                 }
             scores[name], times[name] = timed(compiled[name], *inputs)
-        np.testing.assert_array_equal(scores["full"], scores["sparse"])
-        genomes, evolve_s = timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(scores["full"]), key)
+        np.testing.assert_array_equal(scores[reference], scores[candidate], strict=True)
+        genomes, evolve_s = timed(ctx.evolve_gen, genomes, ctx.reduce_fitness(scores[reference]), key)
         if n:
             for name in paths:
                 results[name]["generation_s"].append(times[name] + evolve_s)
     for path in results.values():
         path["median_s"] = float(np.median(path["generation_s"]))
+        path["projected_minutes"] = float(np.mean(path["generation_s"])) * args.target_gens / 60
+        path["meets_bar_on_this_device"] = path["projected_minutes"] <= args.bar_minutes
     report = {
         "device": jax.devices()[0].device_kind,
+        "jax_version": jax.__version__,
+        "combined_peak_bytes": (jax.devices()[0].memory_stats() or {}).get("peak_bytes_in_use"),
+        "agents_per_world": args.agents_per_world,
+        "gens_timed": args.gens,
         "parallel_actions": args.parallel_actions,
+        "cuda_passes": args.cuda_passes,
+        "target_gens": args.target_gens,
+        "bar_minutes": args.bar_minutes,
+        "speedup": results[reference]["median_s"] / results[candidate]["median_s"],
+        "fitness_exact": True,
         "grid": args.grid,
         "worlds": ctx.worlds,
         "pop": args.pop,

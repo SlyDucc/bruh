@@ -4,13 +4,13 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+from matter_physics.chemistry import Chemistry
+from matter_physics.step import configured_passes, pass_rates_for_ticks, run_ticks
 
 from ...brains.io import BrainObs
 from ..agents import Bodies, apply_body_effects, resolve_burial
 from ..agents.actions import apply_actions
 from ..agents.senses import sense_all
-from ..chemistry import Chemistry
-from ..step import movement_passes, pass_rates_for_ticks, run_ticks
 from .state import WorldConfig, WorldState
 
 
@@ -127,7 +127,7 @@ def resolve_step(
         acted.physics_key,
         state.tick,
         config.physics_ticks,
-        passes=movement_passes(config.move_capacity),
+        passes=configured_passes(config.move_capacity, config.cuda_passes),
         rates=rates,
         rate_tick=rate_tick,
         static_sched_mod=static_rate_mod,

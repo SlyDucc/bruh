@@ -12,13 +12,14 @@ import inspect
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from matter_physics import chemistry
+from matter_physics.cells import Config
+from matter_physics.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
+
 from evolutionary_neural_networks.brains import plasticity
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
-from evolutionary_neural_networks.matter import chemistry
 from evolutionary_neural_networks.matter.agents import actions, senses
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.step import DEFAULT_PASS_RATES, DEFAULT_PASSES
 from evolutionary_neural_networks.matter.world import WorldConfig
 
 Notes = dict[str, str]
