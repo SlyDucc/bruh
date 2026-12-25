@@ -7,7 +7,7 @@ import jax
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import upgrade_genome_io
-from evolutionary_neural_networks.brains.growing import GrowingBrain, network_size
+from evolutionary_neural_networks.brains.registry import make_brain, network_size
 
 
 def widen(genomes, config):
@@ -22,6 +22,8 @@ class Capacity:
     """Count consecutive saturated generations and rebuild shape-dependent rollouts on demand."""
 
     def __init__(self, args, config, rebuild):
+        if config.architecture != "growing":
+            raise ValueError(f"the {config.architecture} brain cannot grow or pack synapses")
         self.args = args
         self.config = config
         self.rebuild = rebuild
@@ -29,7 +31,7 @@ class Capacity:
         self.streak = saved.get("capacity_streak", 0)
         self.slots = 0
         self.minimum_slots = saved.get("sparse_slots", 0)
-        self.width = GrowingBrain(config).n_nodes
+        self.width = make_brain(config).n_nodes
 
     def prepare(self, genomes):
         """Check the whole population before tracing a fixed-size sparse rollout."""
@@ -45,7 +47,7 @@ class Capacity:
             slots = max(self.slots, self.minimum_slots, 1 << (max(1, maximum) - 1).bit_length())
         if slots != self.slots or previous != self.config:
             self.slots = slots
-            brain = GrowingBrain(self.config, float_slots=slots)
+            brain = make_brain(self.config, float_slots=slots)
             self.width = brain.n_nodes
             self.rebuild(brain)
         self.previous = previous.hidden_max

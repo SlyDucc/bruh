@@ -165,6 +165,7 @@ Run `--help` on the stage file for the full list.
 | `--salience-near-heads` | `0` | Attention heads over the 27 near slots; `0` disables |
 | `--no-salience-far-rays` | on without `--vision-rays` | Read the far slots as patch cells and not as rays |
 | `--init-conns` | `16` | Random input to output connections in a new genome |
+| `--architecture` | as in the starting file, else `growing` | Brain of a new population. Every stage has it |
 | `--input-rules` | as in the starting file, else off | Give each neuron a separate learning rule for each kind of input. Stage 2 has it too |
 | `--mutation-effect` | `0` | Limit on how far mutation noise can move the actions of a child; `0` disables. Stage 2 has it too |
 
@@ -198,6 +199,41 @@ No training run has tuned the value. Try `0.1` first.
 
 The limit runs all new children through the recorded steps at the same time, so mutation needs about three times the memory.
 With 256 children and 216 hidden slots, its working memory on a CPU rises from 0.69 GB to 1.87 GB.
+
+### Compare brains
+
+Every stage can evolve another brain with `--architecture`: `gru`, `gru_memory`, `lstm`, or `transformer`.
+[ADR 0033](../adr/0033-comparison-brains.md) describes them.
+A saved genome or population keeps its brain, and a run that asks for a different one stops.
+
+Run each brain with the same options and the same seeds.
+Commit your changes first, because the comparison needs runs from the same code.
+
+```bash
+for brain in growing gru gru_memory lstm transformer; do
+  for seed in 0 3000 6000 9000 12000; do
+    python experiments/evolve/stage2.py --architecture $brain --seed $seed --holdout-seeds 32 \
+      --out-dir runs/brains/$brain-$seed
+  done
+done
+JAX_PLATFORMS=cpu python experiments/analysis/compare_brains.py runs/brains/* --metric final_holdout_memory_score
+```
+
+The table shows the score of each seed, the size of each brain, and the run time.
+The script stops when two runs differ in another option, in the code, in the kind of device, or in their seeds.
+It also stops when a run used uncommitted changes.
+Do not compare `best_eval_memory_score`. It is the best of many checks on the worlds that chose the checkpoint, so it favors a brain with erratic scores.
+Five seeds show only a difference of about twice the spread between seeds.
+
+For `gru_memory`, the holdout also scores the last champion without writes to its reward memory.
+These fields start with `final_holdout_memory_off_`.
+A champion that scores as well without the writes does not use its reward memory.
+
+The same `--mut-std` does not move all brains equally far.
+One mutation of a fresh genome moves the actions of the transformer about 2.5 to 3 times as far as those of the others.
+For a check of this effect, repeat the comparison with one `--mutation-effect` value for all brains.
+
+The options `--inherit-decay`, `--input-rules`, `--evolve-retina`, `--auto-grow`, `--scale-connections`, `--sparse-synapses`, and the salience heads work only with the growing brain.
 
 ### Stage 2 and Stage 4 options
 
@@ -280,7 +316,7 @@ The field `fitness_best` reads high in both forms, because the same scores choos
 With finalists, it still includes the score that chose them. Do not compare it between the two forms.
 Each generation rotates which worlds come first, so that the first score covers all landscape types over time.
 
-With `--holdout-seeds N`, a lifetime run scores two genomes on N holdout worlds after selection ends.
+With `--holdout-seeds N`, a lifetime run scores the best checkpoint and the last champion on N holdout worlds after selection ends.
 Selection never reads these worlds, and they are the same for all runs.
 In `summary.json`, the `holdout_` fields belong to the best checkpoint and the `final_holdout_` fields to the last champion.
 To compare two forms of selection, use `final_holdout_fitness_mean` and `final_holdout_memory_score`.

@@ -7,8 +7,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain
+from evolutionary_neural_networks.brains.sequence import memory_off
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
 from evolutionary_neural_networks.scenarios.evaluation.foraging import ForagingEvaluator, holdout_pairs
@@ -48,7 +49,7 @@ def setup(args):
         raise ValueError("Use --init-population to discard the original Stage 2 fitness scores.")
     chem = compile_catalog()
     init, config = stage_start(args, matter_brain_config())
-    brain = GrowingBrain(config)
+    brain = make_brain(config)
     cfg = world_config(args)
     forage_grid, environment = forage_world(args.grid, args.smoke)
     forage_cfg = world_config(replace(args, grid=forage_grid))
@@ -197,9 +198,13 @@ def finalize(ctx, result, writer):
         return {f"{prefix}_{k}": v for k, v in row.items()}
 
     outcome = score(result.last_best_single, "final_holdout")
+    if "write" in result.last_best_single:
+        outcome.update(score(memory_off(result.last_best_single), "final_holdout_memory_off"))
     last = ctx.brain
-    hidden = result.best_single["node_mask"].shape[-1] - last.config.n_outputs
-    best = GrowingBrain(replace(last.config, hidden_max=hidden), float_slots=result.best_meta.get("float_slots", 0))
+    config = last.config
+    if config.architecture == "growing":
+        config = replace(config, hidden_max=result.best_single["node_mask"].shape[-1] - config.n_outputs)
+    best = make_brain(config, float_slots=result.best_meta.get("float_slots", 0))
     changed = (best.config, best.slots) != (last.config, last.slots)
     if changed:  # The brain grew after this checkpoint.
         ctx.capacity.rebuild(best)

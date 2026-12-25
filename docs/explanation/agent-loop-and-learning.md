@@ -183,6 +183,20 @@ No code hand-wires a cell type to a neuron.
 This sharing keeps input size small.
 It also lets one rule transfer across positions.
 
+## Other brains for comparison
+
+`make_brain` in `brains/registry.py` returns the brain that `BrainConfig.architecture` names.
+The brains in `brains/sequence/` keep their inherited weights fixed in life.
+They adapt with the activity that a GRU, an LSTM, or a transformer carries from step to step.
+So they also read the learning signal and their last action as inputs.
+
+The brain `gru_memory` adds one plastic vector in `brains/sequence/memory.py`.
+It learns to predict the learning signal from the cell in front of the body.
+The units read the prediction for the cell that is in front now.
+
+The function `learning_off` in `brains/registry.py` picks the control for each brain.
+For these brains, it clears the carried activity on each step and stops memory writes.
+
 ## Learning within one life
 
 Each active connection learns with a three-factor rule.

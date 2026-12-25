@@ -8,7 +8,7 @@ import jax
 import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome
-from evolutionary_neural_networks.brains.growing import GrowingBrain
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import alive_means, init_world, step_world
 from evolutionary_neural_networks.scenarios.evaluation.building import STEP_UP
@@ -49,7 +49,7 @@ class Replay(MatterSimulation):
         index = integer(index, "world", 0, item["seeds"] - 1)
         extra = args.get("finalist_seeds", 0)
         seed, key = train_worlds(item["seed"], generation, item["seeds"] - extra, extra, TRAIN_SEED_MOD)[index]
-        brain = GrowingBrain(brain_cfg, float_slots=meta.get("float_slots", 0))
+        brain = make_brain(brain_cfg, float_slots=meta.get("float_slots", 0))
         if meta.get("float_slots"):
             genome = brain.prepare(genome)
         cfg = MatterSimConfig(

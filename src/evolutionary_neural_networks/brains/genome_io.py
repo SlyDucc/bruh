@@ -249,6 +249,8 @@ def upgrade_genome_io(genome: dict, old_cfg: BrainConfig, new_cfg: BrainConfig, 
     before the scalar inputs, so every later index would move), or when a
     leaf cannot be embedded without dropping entries.
     """
+    if (old_cfg.architecture, new_cfg.architecture) != ("growing", "growing"):
+        raise ValueError(f"cannot change the inputs or outputs of a {old_cfg.architecture} genome")
     from evolutionary_neural_networks.brains.growing import GrowingBrain
 
     old_brain = GrowingBrain(old_cfg)

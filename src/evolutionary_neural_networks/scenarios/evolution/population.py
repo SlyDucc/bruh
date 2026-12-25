@@ -7,8 +7,9 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_init_genome
-from evolutionary_neural_networks.brains.growing import GrowingBrain, add_input_rules
+from evolutionary_neural_networks.brains.growing import add_input_rules
 from evolutionary_neural_networks.brains.io import BrainConfig
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.scenarios.evolution.evolve import evolve_with_elites
 from evolutionary_neural_networks.scenarios.stage_common import random_population
 
@@ -31,15 +32,17 @@ def population_state(gen, index, fitness, selection) -> dict:
     }
 
 
-BRAIN_OPTIONS = ("inherit_decay", "input_rules")
+BRAIN_OPTIONS = ("architecture", "inherit_decay", "input_rules")
 
 
-def _with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None, BrainConfig]:
+def with_brain_options(args, genomes, config: BrainConfig) -> tuple[dict | None, BrainConfig]:
     """Set the brain options that the run asks for. An option at None keeps the saved setting.
 
     `genomes` is one genome, a batch, or None. It gains or loses the rule offsets to match the config.
     """
     asked = {name: getattr(args, name, None) for name in BRAIN_OPTIONS}
+    if genomes is not None and asked["architecture"] not in (None, config.architecture):
+        raise ValueError(f"A {config.architecture} genome cannot start a run with a {asked['architecture']} brain")
     config = replace(config, **{name: value for name, value in asked.items() if value is not None})
     if genomes is not None and config.input_rules:
         genomes = add_input_rules(genomes)
@@ -53,7 +56,7 @@ def stage_start(args, default_config):
     saved = getattr(args, "population", None)
     if saved is not None:
         return None, saved.config
-    return _with_brain_options(args, *load_init_genome(getattr(args, "init_genome", None), default_config))
+    return with_brain_options(args, *load_init_genome(getattr(args, "init_genome", None), default_config))
 
 
 def _check_resume(state, config, args):
@@ -98,15 +101,15 @@ def load_population(path, args) -> Population:
         raise ValueError("Set --pop to the saved population size")
     if args.resume_population is not None:
         _check_resume(state, config, args)
-    expected = jax.eval_shape(lambda: random_population(GrowingBrain(config), args.pop, 0))
+    expected = jax.eval_shape(lambda: random_population(make_brain(config), args.pop, 0))
     if jax.tree.structure(expected) != jax.tree.structure(genomes):
         raise ValueError("Population leaves do not match the saved brain")
     for arr, ref in zip(jax.tree.leaves(genomes), jax.tree.leaves(expected), strict=True):
         if arr.shape != ref.shape or arr.dtype != ref.dtype:
             raise ValueError("Invalid population leaf shape or dtype")
-    if not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
+    if "node_mask" in genomes and not np.all(np.asarray(genomes["node_mask"])[:, -config.n_outputs :] > 0.5):
         raise ValueError("Population has masked output neurons")
-    genomes, config = _with_brain_options(args, genomes, config)
+    genomes, config = with_brain_options(args, genomes, config)
     assert genomes is not None
     return Population(genomes, config, state)
 

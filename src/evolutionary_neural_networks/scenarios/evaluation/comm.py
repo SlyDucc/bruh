@@ -10,14 +10,15 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.genome_io import load_genome, tile_genome, upgrade_genome_io
-from evolutionary_neural_networks.brains.growing import GrowingBrain, learning_off
 from evolutionary_neural_networks.brains.io import BrainConfig, matter_brain_config
+from evolutionary_neural_networks.brains.registry import learning_off, make_brain
 from evolutionary_neural_networks.matter.agents.bodies import BodyConfig
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.scripted.comm import ScriptedScout
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios import stage_common as sc
+from evolutionary_neural_networks.scenarios.evolution.population import with_brain_options
 from evolutionary_neural_networks.scenarios.runner.stage_runner import (
     CheckpointOutcome,
     RunOptions,
@@ -143,7 +144,8 @@ def setup(args: RunOptions, chem):
     elif args.init_genome is not None:
         loaded, loaded_cfg, _meta = load_genome(args.init_genome, defaults=matter_brain_config())
         init_genome, brain_cfg = _maybe_upgrade(loaded, loaded_cfg, jax.random.PRNGKey(args.seed + 31337))
-    brain = GrowingBrain(brain_cfg)
+    init_genome, brain_cfg = with_brain_options(args, init_genome, brain_cfg)
+    brain = make_brain(brain_cfg)
     grid = Config(args.grid[0], args.grid[1], args.grid[2])
     evaluator = CommEvaluator(chem, grid, args.steps, args.trials, args.physics_ticks, fluid_flow=args.fluid_flow)
     scout_brain = ScriptedScout() if args.mode == "listener" else brain

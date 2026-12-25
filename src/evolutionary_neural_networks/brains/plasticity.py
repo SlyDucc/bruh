@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import jax.numpy as jnp
+
 # Energy change that gives M = tanh(1) when net_dE is divided by this scale.
 M_SCALE = 8.0
 W_MAX = 4.0
@@ -9,6 +11,14 @@ REPRODUCE_SIGNAL = 1.0  # M(t) after a birth: the largest value the energy signa
 INIT_WEIGHT_STD = 0.1  # spread of the starting weights in fresh genomes
 RETAIN_MAX = 0.95  # largest share of a hidden neuron's last output that it keeps (time constant about 20 steps)
 OJA_START = 0.1  # the Oja strength F of fresh genomes; older genomes get 0 (off)
+
+
+def modulator_signal(carry: dict, obs) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """`M(t)` and the started flag: reproduce signal on birth, else `tanh(reward_delta / M_SCALE)`, zero pre-start."""
+    born = jnp.asarray(obs.born, jnp.bool_)
+    started = jnp.asarray(carry["started"], jnp.bool_)
+    m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh(obs.reward_delta / M_SCALE)) * started.astype(jnp.float32)
+    return m, started
 
 
 def decay_weights(w, decay, inherited=None):

@@ -41,6 +41,11 @@ BRAINS_LAYERS: dict[str, int] = {
     f"{ROOT_PKG}.brains.mutate.crossover": 6,
     f"{ROOT_PKG}.brains.mutate": 6,
     f"{ROOT_PKG}.brains.genome_io": 6,
+    f"{ROOT_PKG}.brains.sequence.cores": 2,
+    f"{ROOT_PKG}.brains.sequence.memory": 2,
+    f"{ROOT_PKG}.brains.sequence.brain": 3,
+    f"{ROOT_PKG}.brains.sequence": 4,
+    f"{ROOT_PKG}.brains.registry": 7,
 }
 
 SCENARIOS_LAYERS: dict[str, int] = {

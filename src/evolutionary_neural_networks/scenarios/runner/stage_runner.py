@@ -15,7 +15,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
-from evolutionary_neural_networks.brains.mutate import growing_mutator
+from evolutionary_neural_networks.brains.registry import make_mutator
 from evolutionary_neural_networks.scenarios.evolution.population import (
     Evolution,
     Population,
@@ -140,6 +140,7 @@ class RunOptions:
     scale_connections: bool = False
     sparse_synapses: bool = False
     # None keeps the setting of the starting genome or population.
+    architecture: str | None = None
     inherit_decay: bool | None = None
     input_rules: bool | None = None
     mutation_effect: float = 0.0
@@ -237,7 +238,7 @@ def stage_context(
 
     `probe` holds the observations for `--mutation-effect` (see `mutation_probe.py`).
     """
-    mutate = growing_mutator(
+    mutate = make_mutator(
         brain_cfg,
         scale_connections=getattr(args, "scale_connections", False),
         effect=getattr(args, "mutation_effect", 0.0),
@@ -261,6 +262,9 @@ def stage_context(
 
 def dead_outputs(genome, n_out: int) -> int:
     """Count output neurons that are masked off (`node_mask[-n_out:] <= 0.5`) in one genome."""
+    # Only the growing brain has a mask.
+    if "node_mask" not in genome:
+        return 0
     return int(np.sum(np.asarray(genome["node_mask"])[-n_out:] <= 0.5))
 
 

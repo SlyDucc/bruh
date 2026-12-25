@@ -28,7 +28,6 @@ from evolutionary_neural_networks.brains.growing.config import (
     input_groups,
 )
 from evolutionary_neural_networks.brains.growing.step import (
-    _modulator_signal,
     _next_carry,
     _node_masks,
     _recurrent_step,
@@ -48,7 +47,13 @@ from evolutionary_neural_networks.brains.growing.synapses import (
 from evolutionary_neural_networks.brains.growing.synapses import size_cost as _size_cost
 from evolutionary_neural_networks.brains.growing.synapses_list import synapse_list as _synapse_list
 from evolutionary_neural_networks.brains.io import BrainAction, BrainConfig
-from evolutionary_neural_networks.brains.plasticity import INIT_WEIGHT_STD, OJA_START, RETAIN_MAX, W_MAX
+from evolutionary_neural_networks.brains.plasticity import (
+    INIT_WEIGHT_STD,
+    OJA_START,
+    RETAIN_MAX,
+    W_MAX,
+    modulator_signal,
+)
 
 
 class GrowingBrain:
@@ -305,7 +310,7 @@ class GrowingBrain:
 
         # 1. The world supplies the exact net reward and birth flag: M(t) is 0 on an ordinary step, positive
         #    for a gain, negative for a loss, and REPRODUCE_SIGNAL on a birth step.
-        m, started = _modulator_signal(carry, obs)
+        m, started = modulator_signal(carry, obs)
         node_mask_b, node_mask = _node_masks(self, genome, carry, started)
         prep = _setup_synapses(self, genome, carry, started, node_mask_b)
         rigl = _rigl_params(genome)
