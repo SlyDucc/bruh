@@ -98,8 +98,8 @@ def test_stage2_replay_starts_and_shifts_like_training(monkeypatch, chem):
         np.testing.assert_array_equal(energy, rule.energy)
 
 
-class _Biting:
-    """Any brain, but its agent always walks, turns now and then, and bites."""
+class _Busy:
+    """Any brain, but its agent walks, and the view decides whether it turns and whether it bites, picks up or digs."""
 
     def __init__(self, brain):
         self.brain = brain
@@ -109,14 +109,16 @@ class _Biting:
 
     def apply(self, genome, carry, obs):
         action, carry = self.brain.apply(genome, carry, obs)
-        logits = jnp.zeros_like(action.logits).at[jnp.array([0, 1, 8])].set(jnp.array([0.4, 1.0, 1.0]))
+        view = (jnp.sum(obs.spatial) * 7) % 1
+        act = jnp.array([8, 9, 11])[(view * 3).astype(int)]
+        logits = jnp.zeros_like(action.logits).at[1].set(1.0).at[0].set(view * 5 % 1).at[act].set(1.0)
         return action.replace(logits=logits), carry
 
 
 @pytest.mark.parametrize("saved, meal_rest", [({}, 0), ({"meal_rest": 3}, 3)])
 def test_lifetime_replay_plays_like_training(monkeypatch, chem, saved, meal_rest):
     make_brain = replay.make_brain
-    monkeypatch.setattr(replay, "make_brain", lambda *args, **kwargs: _Biting(make_brain(*args, **kwargs)))
+    monkeypatch.setattr(replay, "make_brain", lambda *args, **kwargs: _Busy(make_brain(*args, **kwargs)))
     steps, periods = 24, 2
     options = dict(OPTIONS["stage2"], curriculum="lifetime", steps=steps, color_periods=periods, **saved)
     sim = _replay("stage2", options)

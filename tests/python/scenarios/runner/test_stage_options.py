@@ -45,7 +45,8 @@ def test_defaults_that_decide_the_score():
     args = stage1.parse_args([])
     assert (args.survival_weight, args.food_metric) == (0.05, "food_energy_gain")
     assert stage2_script.parse_args([]).steps == 4000 and stage2_script.parse_args([]).meal_rest == 16
-    assert stage2_script.parse_args(["--curriculum", "classic"]).steps == 400
+    classic = stage2_script.parse_args(["--curriculum", "classic"])
+    assert (classic.steps, classic.meal_rest) == (400, 0)
     options = stage2_script.parse_args([])
     assert (options.finalists, options.finalist_seeds, options.holdout_seeds) == (0, 0, 0)
     options = stage2_script.parse_args(["--seeds", "2", "--finalists", "16"])

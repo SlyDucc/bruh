@@ -99,6 +99,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.set_defaults(steps=None)  # The curriculum decides.
     args = p.parse_args(argv)
     _check_growth(p, args)
+    if args.curriculum == "classic":
+        args.meal_rest = 0  # Unused there. Another value would refuse to resume older classic populations.
     check_brain_options(p, args)
     if args.steps is None:
         args.steps = DEFINITION.defaults["steps"] if args.curriculum == "lifetime" else CLASSIC_STEPS

@@ -275,6 +275,7 @@ Thus the way it faces, its place and the objects around it cannot keep the answe
 A brain with no memory makes the same moves in both worlds of a pair, and its memory score is exactly zero.
 A brain needs to keep the color and the reward for the full rest.
 After the rest, the body can again hold the answer until the next meal.
+The score also shows how long a brain remembers: a brain that forgets soon after the rest scores less than one that keeps the colors.
 
 With `--meal-rest 0`, the agent stays in place and can act at once.
 An agent can then score with no memory in the brain, because it can turn or drop a carried cue when it feels poison.
