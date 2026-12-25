@@ -102,6 +102,7 @@ The default mode is `listener`.
 Comm defaults differ from the other stages.
 Comm uses `--steps 60`, `--trials 6`, `--physics-ticks 1`, and `--grid 16 10 16`.
 The fruit has no odor, and rock screens hide it from the doorways.
+The scout can only signal. It cannot move or use its hands, because its noise or its body could also show the food side.
 Thus the listener gets the food side only from the signal.
 The first chamber that the listener enters decides the trial. A wrong choice ends the trial without food.
 `--choice-weight` adds 20 fitness for each correct choice. One fruit adds 60.
