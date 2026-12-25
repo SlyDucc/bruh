@@ -23,16 +23,20 @@
   "src/evolutionary_neural_networks/viewer", "tests/python/viewer",
 ]
 0019 = [
-  "src/evolutionary_neural_networks/matter/physics/move", "src/evolutionary_neural_networks/matter/step.py",
-  "src/evolutionary_neural_networks/matter/cells.py", "src/evolutionary_neural_networks/matter/world",
-  "tests/python/matter/physics/test_sparse_move.py", "tests/python/matter/physics/test_move_activity.py",
-  "tests/python/matter/world", "scripts/bench_step_speed.py",
+  "src/evolutionary_neural_networks/matter/world",
+  "tests/python/matter/physics/test_sparse_move.py",
+  "tests/python/matter/physics/test_move_activity.py",
+  "tests/python/matter/world",
+  "scripts/bench_step_speed.py",
+  "experiments/gates/profile_physics.py",
+  "experiments/gates/gate5_speed.py",
+  "tests/python/matter/test_cuda_passes.py",
 ]
 0020 = [
-  "src/evolutionary_neural_networks/matter/fluids", "src/evolutionary_neural_networks/matter/flow.py",
-  "src/evolutionary_neural_networks/matter/cells.py", "src/evolutionary_neural_networks/matter/step.py",
-  "src/evolutionary_neural_networks/matter/physics/move", "src/evolutionary_neural_networks/matter/world/state.py",
-  "src/evolutionary_neural_networks/matter/sandbox/scene.py", "tests/python/matter/sandbox/test_sandbox_scene.py",
+  "src/evolutionary_neural_networks/matter/flow.py",
+  "src/evolutionary_neural_networks/matter/world/state.py",
+  "src/evolutionary_neural_networks/matter/sandbox/scene.py",
+  "tests/python/matter/sandbox/test_sandbox_scene.py",
   "tests/python/matter/fluids",
 ]
 0021 = ["AGENTS.md", "CONTRIBUTING.md", "docs/adr", "docs/how-to/add-an-adr.md", ".github", "tests/python/repo",
@@ -40,7 +44,7 @@
 0022 = [
   "src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents",
   "src/evolutionary_neural_networks/matter/world", "tests/python/matter/world",
-  "src/evolutionary_neural_networks/matter/catalog", "src/evolutionary_neural_networks/matter/cells.py",
+  "tests/python/matter/test_catalog.py",
   "src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis",
 ]
 0024 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
@@ -52,40 +56,31 @@
 ]
 0026 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0027 = [
-  "src/evolutionary_neural_networks/matter/fluids/flow.py", "tests/python/matter/fluids/test_flow.py",
-  "src/evolutionary_neural_networks/matter/fluids/parcels.py", "src/evolutionary_neural_networks/matter/physics/move",
-  "src/evolutionary_neural_networks/matter/physics/support.py", "tests/python/proofs",
+  "tests/python/matter/fluids/test_flow.py",
+  "tests/python/proofs",
 ]
 0028 = ["src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents"]
 0029 = [
-  "src/evolutionary_neural_networks/matter/cells.py",
-  "src/evolutionary_neural_networks/matter/catalog",
-  "src/evolutionary_neural_networks/matter/physics",
-  "src/evolutionary_neural_networks/matter/biology",
-  "src/evolutionary_neural_networks/matter/signals",
-  "src/evolutionary_neural_networks/matter/fluids",
-  "src/evolutionary_neural_networks/matter/step.py",
-  "src/evolutionary_neural_networks/matter/schema",
-  "src/evolutionary_neural_networks/matter/chemistry",
   "src/evolutionary_neural_networks/matter/agents/senses.py",
   "src/evolutionary_neural_networks/matter/render.py",
   "tests/python/matter",
 ]
 0030 = [
-  "src/evolutionary_neural_networks/matter/physics", "src/evolutionary_neural_networks/matter/chemistry",
-  "src/evolutionary_neural_networks/matter/biology", "src/evolutionary_neural_networks/matter/signals",
-  "src/evolutionary_neural_networks/matter/fluids", "src/evolutionary_neural_networks/matter/passes.py",
-  "src/evolutionary_neural_networks/matter/step.py", "tests/python/matter/physics",
-  "tests/python/matter/chemistry", "tests/python/matter/biology",
-  "tests/python/matter/fluids", "tests/python/matter/test_reference_harness.py",
+  "src/evolutionary_neural_networks/matter/__init__.py",
+  "src/evolutionary_neural_networks/matter/passes.py",
+  "src/evolutionary_neural_networks/matter/flow.py",
+  "tests/python/matter/physics",
+  "tests/python/matter/chemistry",
+  "tests/python/matter/biology",
+  "tests/python/matter/fluids",
+  "tests/python/matter/test_reference_harness.py",
   "tests/python/matter/test_import_layers.py",
 ]
 0031 = ["src/evolutionary_neural_networks/scenarios/tasks/stage3.py", "tests/python/scenarios/tasks/test_stage3.py"]
 0032 = [
-  "src/evolutionary_neural_networks/matter/step.py", "src/evolutionary_neural_networks/matter/catalog",
-  "src/evolutionary_neural_networks/matter/physics", "src/evolutionary_neural_networks/matter/chemistry",
-  "src/evolutionary_neural_networks/matter/biology", "src/evolutionary_neural_networks/matter/signals",
+  "src/evolutionary_neural_networks/matter/world/step.py",
   "tests/python/matter/world/test_tick_schedule.py",
+  "experiments/gates/profile_physics.py",
 ]
 0033 = [
   "src/evolutionary_neural_networks/brains", "tests/python/brains",
@@ -98,7 +93,9 @@
   "tests/python/scenarios/evaluation/test_stage_checkpoints.py",
   "tests/python/scenarios/evaluation/test_stage3_eval.py",
 ]
-0036 = ["src/evolutionary_neural_networks/matter/physics/move", "tests/python/matter/physics"]
+0036 = [
+  "tests/python/matter/physics",
+]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

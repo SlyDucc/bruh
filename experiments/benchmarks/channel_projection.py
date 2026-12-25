@@ -5,12 +5,11 @@ from time import perf_counter
 
 import jax
 import jax.numpy as jnp
-
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.fluids.flow import _interface_head, _predict, enable_flow
-from evolutionary_neural_networks.matter.fluids.parcels import fluid_density
-from evolutionary_neural_networks.matter.fluids.pressure import _incoming, project_velocity
+from matter_physics.cells import Config, initial_cells
+from matter_physics.chemistry import compile_catalog
+from matter_physics.fluids.flow import _interface_head, _predict, enable_flow
+from matter_physics.fluids.parcels import fluid_density
+from matter_physics.fluids.pressure import _incoming, project_velocity
 
 
 def channel(chem):

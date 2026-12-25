@@ -12,8 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 import jax.numpy as jnp
-
-from evolutionary_neural_networks.matter.chemistry import Chemistry, rate_to_chance
+from matter_physics.chemistry import Chemistry, rate_to_chance
 
 from .ecosystem import material_id
 

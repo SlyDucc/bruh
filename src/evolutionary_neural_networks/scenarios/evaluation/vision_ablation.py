@@ -7,10 +7,10 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.chemistry import Chemistry
 
 from evolutionary_neural_networks.brains.genome_io import tile_genome
 from evolutionary_neural_networks.matter.agents.senses import _mat_table, sense_all
-from evolutionary_neural_networks.matter.chemistry import Chemistry
 from evolutionary_neural_networks.matter.world import (
     WorldConfig,
     WorldState,

@@ -10,9 +10,9 @@ and 27 far cells pooled by 3 by 3 by 3 means, plus a 16-value scalar vector. Dea
 
 import jax
 import jax.numpy as jnp
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
 
-from ..cells import Cells
-from ..chemistry import Chemistry
 from .actions import _basis_jax
 from .bodies import Bodies, BodyConfig, occupancy_mask, signal_array
 from .los import _EYE_FLAT, PATCH_SIZE, _lazy_jax, los_visible

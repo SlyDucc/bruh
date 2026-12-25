@@ -25,7 +25,7 @@ JAX compiles a graph once per shape and config.
 Execution then reuses the compiled kernels.
 A scan with `unroll=1` keeps graph size flat.
 Tick counts and step counts stay out of graph size.
-`matter/step.py:run_ticks` uses a scan for static counts.
+`matter_physics/step.py:run_ticks` uses a scan for static counts.
 
 Traced counts use a `fori_loop` in one compiled call.
 

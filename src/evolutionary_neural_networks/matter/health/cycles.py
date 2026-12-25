@@ -5,9 +5,9 @@ from __future__ import annotations
 import flax.struct
 import jax
 import jax.numpy as jnp
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
 
-from ..cells import Cells
-from ..chemistry import Chemistry
 from .metrics import HealthMasks
 
 

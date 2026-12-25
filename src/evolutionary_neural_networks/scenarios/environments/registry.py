@@ -7,9 +7,8 @@ from dataclasses import dataclass
 
 import jax.numpy as jnp
 import numpy as np
-
-from evolutionary_neural_networks.matter.cells import Cells, Config
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from matter_physics.cells import Cells, Config
+from matter_physics.chemistry import Chemistry
 
 from .biomes import BIOMES, CURRICULUM_ENVIRONMENTS, BiomeBuilder
 from .extra_food import add_extra_food

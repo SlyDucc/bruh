@@ -16,11 +16,11 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells, Config, initial_cells
+from matter_physics.chemistry import Chemistry
+from matter_physics.physics.moisture import hydrate_cells
+from matter_physics.step import DEFAULT_PASSES, pass_rates_for_ticks
 
-from evolutionary_neural_networks.matter.cells import Cells, Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry
-from evolutionary_neural_networks.matter.physics.moisture import hydrate_cells
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
 from evolutionary_neural_networks.scenarios.environments import ENVIRONMENTS
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells, material_id
 from evolutionary_neural_networks.scenarios.tasks.building import build_building_cells

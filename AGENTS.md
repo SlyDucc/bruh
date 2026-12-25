@@ -35,10 +35,10 @@ Stage 1 also runs holdout worlds once on the winning checkpoint after selection 
 ## Find ADRs by path
 
 Before planning, pass the target files or directories to the lookup. Include new paths as the work expands.
-For example, run these commands from the repository root to look up a fluid change and then check the whole diff.
+For example, run these commands from the repository root to look up a world change and then check the whole diff.
 
 ```bash
-python scripts/adr_context.py src/evolutionary_neural_networks/matter/fluids/flow.py
+python scripts/adr_context.py src/evolutionary_neural_networks/matter/world/step.py
 python scripts/adr_context.py --diff origin/main
 ```
 
@@ -53,8 +53,11 @@ Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md
 
 ### `matter/` layers (ADR 0012, ADR 0030)
 
-A module imports only its own layer or earlier layers. Passes never import other passes. The fluid solver in `fluids/` runs `move_pass` for powders.
-The test `tests/python/matter/test_import_layers.py` checks this order. When this table and the test disagree, follow the test.
+Layers 1 to 4 live in [matter-physics](https://github.com/SlyDucc/matter-physics/tree/main/src/matter_physics).
+The package name for imports is `matter_physics`. This repository owns layers 5 to 7 in `matter/`.
+Existing imports under `evolutionary_neural_networks.matter` still resolve to the same physics modules.
+
+A module imports only its own layer or earlier layers. See `tests/python/matter/test_import_layers.py`.
 
 | Layer | Modules | Role |
 | :--- | :--- | :--- |
@@ -142,7 +145,7 @@ Each language keeps its tooling in its own section. Delete a section when you de
 
 ### CUDA physics
 
-- The optional C++20 and CUDA code lives next to each pass in `matter/chemistry/` and `matter/physics/` (ADR 0002).
+- The `matter_physics` package includes the optional C++20 and CUDA sources next to each pass.
 - See [CUDA physics](README.md#cuda-physics) for the CMake build, GPU tests against JAX, and benchmarks (ADR 0019).
 
 ### JavaScript

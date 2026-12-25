@@ -5,8 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-
-from evolutionary_neural_networks.matter.schema.base import POWDER, SOLID
+from matter_physics.schema.base import POWDER, SOLID
 
 EXTRA_FOODS = ("plant", "fruit", "seed")
 FOOD_SEED_SALT = 7919

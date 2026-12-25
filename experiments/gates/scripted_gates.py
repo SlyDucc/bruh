@@ -26,11 +26,11 @@ import time
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells, Config
+from matter_physics.chemistry import compile_catalog
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.senses import sense_all
-from evolutionary_neural_networks.matter.cells import Cells, Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
     ChainAgent,

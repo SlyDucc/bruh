@@ -10,10 +10,10 @@ from unittest.mock import patch
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Config
+from matter_physics.chemistry import compile_catalog
+from matter_physics.fluids import flow
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.fluids import flow
 from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
 
 

@@ -5,7 +5,8 @@ from __future__ import annotations
 import io
 import threading
 
-from evolutionary_neural_networks.matter.cells import Config
+from matter_physics.cells import Config
+
 from evolutionary_neural_networks.matter.sandbox import load_scene, save_scene
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.sandbox.publish import Capture, SandboxPublisher

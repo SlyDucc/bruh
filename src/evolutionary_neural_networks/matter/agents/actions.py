@@ -8,11 +8,11 @@ from functools import cache
 
 import jax
 import jax.numpy as jnp
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
+from matter_physics.schema.base import LIQUID
 
-from ..cells import Cells
-from ..chemistry import Chemistry
 from ..flow import refresh_flow
-from ..schema.base import LIQUID
 from .bodies import Bodies, BodyConfig, is_passable, signal_array
 from .grid import _inside, _mat_at, _occupied_by_other
 from .interact import _apply_interact

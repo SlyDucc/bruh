@@ -7,7 +7,13 @@ name = "evolutionary-neural-networks"
 version = "0.1.0"
 requires-python = ">=3.12"
 license = {text = "MIT"}
-dependencies = ["jax>=0.12", "numpy>=2.0", "flax>=0.12", "ml-dtypes>=0.5"]
+dependencies = [
+    "matter-physics @ git+https://github.com/SlyDucc/matter-physics.git@d1f228186e5f6877dd2c90dd8d0e57f178fba3bd",
+    "jax>=0.12",
+    "numpy>=2.0",
+    "flax>=0.12",
+    "ml-dtypes>=0.5",
+]
 
 [project.optional-dependencies]
 cuda = ["jax[cuda12]>=0.12"]
@@ -26,7 +32,6 @@ where = ["src"]
     "web/matter/*.css",
     "web/matter/*/*.js",
     "web/matter/*/*.css",
-    "matter/catalog/*.toml",
 ]
 
 [tool.pytest.ini_options]

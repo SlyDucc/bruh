@@ -11,11 +11,13 @@ from functools import cache
 from pathlib import Path
 from unittest import mock
 
+import matter_physics
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGE_NAME = "evolutionary_neural_networks"
 PACKAGE = ROOT / "src" / PACKAGE_NAME
+PHYSICS = Path(matter_physics.__path__[0])
 
 SANDBOX_PAGE = "docs/how-to/use-the-physics-sandbox.md"
 STAGES_PAGE = "docs/how-to/run-matter-evolution-stages.md"
@@ -66,7 +68,10 @@ def _tracked_py() -> frozenset[str]:
 
 
 def _files_for(ref: str) -> list[Path]:
-    """Return the tracked files that a doc path names, as a full path or a path suffix."""
+    """Resolve a path in the installed physics package or a tracked path in this repository."""
+    if ref.startswith("matter_physics/"):
+        path = PHYSICS / ref.removeprefix("matter_physics/")
+        return [path] if path.is_file() else []
     return [ROOT / p for p in sorted(_tracked_py()) if p == ref or p.endswith("/" + ref)]
 
 
@@ -88,7 +93,7 @@ def _top_names(path: Path) -> frozenset[str]:
 def _class_members() -> dict[str, frozenset[str]]:
     """Return the member names of every top-level class in the package, keyed by class name."""
     members: dict[str, set[str]] = {}
-    for path in PACKAGE.rglob("*.py"):
+    for path in (*PACKAGE.rglob("*.py"), *PHYSICS.rglob("*.py")):
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
             if isinstance(node, ast.ClassDef):
                 found = members.setdefault(node.name, set())
@@ -103,10 +108,10 @@ def _class_members() -> dict[str, frozenset[str]]:
 
 
 def _check_name_in_file(where: str, ref: str, name: str) -> list[str]:
-    """Return failures when `ref` names no tracked file, or no file that defines `name`."""
+    """Return failures when `ref` names no source file, or no file that defines `name`."""
     files = _files_for(ref)
     if not files:
-        return [f"{where}: `{ref}` is not a tracked file"]
+        return [f"{where}: `{ref}` does not resolve to a source file"]
     if not any(name in _top_names(f) for f in files):
         return [f"{where}: `{ref}` defines no top-level `{name}`"]
     return []
@@ -229,11 +234,11 @@ def _prose_targets(page: str) -> list[str]:
 
 
 @pytest.mark.parametrize("page", PAGES)
-def test_backticked_python_paths_are_tracked(page: str) -> None:
+def test_backticked_python_paths_resolve(page: str) -> None:
     failures = []
     for number, span in _spans(page):
         if PATH_RE.fullmatch(span) and not _files_for(span):
-            failures.append(f"{page}:{number}: `{span}` is not a tracked file")
+            failures.append(f"{page}:{number}: `{span}` does not resolve to a source file")
     assert not failures, "\n".join(failures)
 
 

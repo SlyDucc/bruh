@@ -17,11 +17,13 @@ import ast
 import importlib
 from pathlib import Path
 
+import matter_physics
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 MATTER_DIR = ROOT / "src" / "evolutionary_neural_networks" / "matter"
 PACKAGE = "evolutionary_neural_networks.matter"
+PHYSICS = Path(matter_physics.__path__[0])
 LAYER_BY_STEM = {
     "catalog": 1,
     "schema": 1,
@@ -98,12 +100,25 @@ def pass_of(module: str) -> str | None:
     return None
 
 
+def _layer_name(name: str) -> str:
+    """Resolve imports from either package against the original layer map."""
+    if name == "matter_physics":
+        return PACKAGE
+    if name.startswith("matter_physics."):
+        return PACKAGE + name.removeprefix("matter_physics")
+    return name
+
+
 def is_module(name: str) -> bool:
     """Return whether a dotted name is a module file or package of matter."""
+    name = _layer_name(name)
     if not name.startswith(PACKAGE + "."):
         return False
-    path = MATTER_DIR.joinpath(*name[len(PACKAGE) + 1 :].split("."))
-    return path.with_suffix(".py").is_file() or (path / "__init__.py").is_file()
+    rel = Path(*name[len(PACKAGE) + 1 :].split("."))
+    return any(
+        (root / rel.with_suffix(".py")).is_file() or (root / rel / "__init__.py").is_file()
+        for root in (MATTER_DIR, PHYSICS)
+    )
 
 
 def imports_of(path: Path, source: str | None = None) -> list[str]:
@@ -122,7 +137,7 @@ def imports_of(path: Path, source: str | None = None) -> list[str]:
                 found.append(module)
                 names = [name for name in names if is_module(name)]
             found += names
-    return found
+    return [_layer_name(name) for name in found]
 
 
 def dotted_name(path: Path) -> str:
@@ -159,8 +174,7 @@ def import_errors(path: Path, source: str | None = None) -> list[str]:
 
 def test_no_module_imports_a_later_layer() -> None:
     modules = sorted(MATTER_DIR.rglob("*.py"))
-    names = {path.name for path in modules}
-    assert {"__init__.py", "materials.py", "compile.py"} <= names
+    assert {"__init__.py", "bodies.py", "rollout.py"} <= {path.name for path in modules}
     assert [error for path in modules for error in import_errors(path)] == []
 
 
@@ -168,6 +182,7 @@ def test_no_module_imports_a_later_layer() -> None:
     ("file", "source"),
     [
         ("cells.py", "from .chemistry import react"),
+        ("cells.py", "from matter_physics.chemistry import react"),
         ("chemistry/__init__.py", "from . import fire"),
         ("chemistry/tables.py", "from ..cells import Cells"),
         ("physics/heat.py", "from .move import move_pass"),
@@ -219,13 +234,26 @@ def test_old_pass_paths_stop_at_the_pass(path: str) -> None:
         importlib.import_module(f"{PACKAGE}.passes.{path}")
 
 
+def test_physics_imports_share_one_module() -> None:
+    """Every previous import resolves to the installed module, including nested passes and CUDA registration."""
+    assert importlib.import_module(f"{PACKAGE}.catalog") is importlib.import_module("matter_physics.catalog")
+    for path in PHYSICS.rglob("*.py"):
+        parts = list(path.relative_to(PHYSICS).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        if parts:
+            name = ".".join(parts)
+            assert importlib.import_module(f"{PACKAGE}.{name}") is importlib.import_module(f"matter_physics.{name}")
+            assert not (MATTER_DIR / path.relative_to(PHYSICS)).exists()
+
+
 def test_layer_one_modules_exist() -> None:
-    assert (MATTER_DIR / "schema" / "__init__.py").is_file()
-    assert (MATTER_DIR / "schema" / "base.py").is_file()
-    assert (MATTER_DIR / "schema" / "materials.py").is_file()
-    assert (MATTER_DIR / "schema" / "reactions.py").is_file()
-    assert (MATTER_DIR / "chemistry" / "__init__.py").is_file()
-    assert (MATTER_DIR / "catalog").is_dir()
+    assert (PHYSICS / "schema" / "__init__.py").is_file()
+    assert (PHYSICS / "schema" / "base.py").is_file()
+    assert (PHYSICS / "schema" / "materials.py").is_file()
+    assert (PHYSICS / "schema" / "reactions.py").is_file()
+    assert (PHYSICS / "chemistry" / "__init__.py").is_file()
+    assert (PHYSICS / "catalog").is_dir()
     assert LAYER_BY_STEM["sandbox"] == 7
     assert (MATTER_DIR / "sandbox" / "__init__.py").is_file()
 

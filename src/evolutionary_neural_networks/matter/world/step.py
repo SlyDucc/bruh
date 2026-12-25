@@ -4,13 +4,13 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+from matter_physics.chemistry import Chemistry
+from matter_physics.step import configured_passes, pass_rates_for_ticks, run_ticks
 
 from ...brains.io import BrainObs
 from ..agents import Bodies, apply_body_effects, resolve_burial
 from ..agents.actions import apply_actions
 from ..agents.senses import sense_all
-from ..chemistry import Chemistry
-from ..step import configured_passes, pass_rates_for_ticks, run_ticks
 from .state import WorldConfig, WorldState
 
 

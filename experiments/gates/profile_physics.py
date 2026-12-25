@@ -19,10 +19,9 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import (
+from matter_physics.cells import Config
+from matter_physics.chemistry import compile_catalog
+from matter_physics.step import (
     CUDA_PASSES,
     DEFAULT_PASSES,
     configured_passes,
@@ -30,6 +29,7 @@ from evolutionary_neural_networks.matter.step import (
     rate_cycle_period,
     run_ticks,
 )
+
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
 
@@ -146,7 +146,7 @@ def _isolated_pass(pass_fn, chem, index, rate, calls):
 def profile(args):
     """Measure the same seeded batch for each pass and for their full schedule."""
     if args.cuda is not None:
-        from evolutionary_neural_networks.matter.cuda import register_cuda
+        from matter_physics.cuda import register_cuda
 
         register_cuda(args.cuda)
     passes = configured_passes(None, args.cuda_passes)
