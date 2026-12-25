@@ -328,3 +328,11 @@ def test_evaluate_best_alive_metric_works_with_knockout(monkeypatch):
     assert outcome.row_updates["eval_food_knockout"] == 4.0
     assert outcome.row_updates["eval_alive_frac"] == pytest.approx(0.3)
     assert outcome.key == (pytest.approx(0.3),)
+
+
+def test_paired_gate_runs_with_a_brain_of_fixed_size():
+    argv = ["--smoke", "--architecture", "gru", "--paired-gate", "--skip-baselines", "--no-write"]
+    assert stage1.main(argv) == 0
+    for option in ("--neuron-cost", "--mut-add-conn"):
+        with pytest.raises(ValueError, match="fixed size"):
+            stage1.main([*argv, option, "0.5"])

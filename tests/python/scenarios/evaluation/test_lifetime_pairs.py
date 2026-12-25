@@ -161,6 +161,14 @@ def test_holdout_scores_the_saved_checkpoint_with_the_brain_of_its_size(scored):
     assert [seeds for _, seeds, _ in scored] == [[31_000, 31_001, 31_002]] * 2
     outcome = final.holdout_outcome
     assert (outcome["final_holdout_fitness_mean"], outcome["holdout_fitness_mean"]) == (2.0, 1.0)
+    assert not any("memory_off" in name for name in outcome)
+    with_memory = {**champion, "write": np.ones(1)}
+    same = {**genome, "node_mask": np.ones(grown.m)}
+    rebuilt.clear()
+    scored.clear()
+    result_with_memory = StageResult({}, {}, 0, with_memory, best_single=same, best_meta={"float_slots": 64})
+    assert "final_holdout_memory_off_fitness_mean" in lifetime.finalize(ctx, result_with_memory, None).holdout_outcome
+    assert len(scored) == 3
     rebuilt.clear()
     lifetime.finalize(
         ctx,

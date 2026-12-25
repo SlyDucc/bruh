@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from evolutionary_neural_networks.brains.growing import GrowingBrain
 from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.scripted import (
     AdaptiveForager,
     ChainAgent,
@@ -49,16 +49,15 @@ def make_sandbox_agent(
     """Return `(brain, params)` for one sandbox agent `kind`.
 
     Scripted kinds return a fresh brain with its `default_params()`.
-    The `"genome"` kind requires `loaded_genome` and wraps it in a
-    `GrowingBrain` built from `loaded_brain_cfg` (or the default
-    matter brain config when no config is supplied). `vision_rays` tells
-    the reactive forager that far cells hold rays.
+    The `"genome"` kind requires `loaded_genome` and returns it with the
+    brain that `loaded_brain_cfg` names, or with the default matter brain.
+    `vision_rays` tells the reactive forager that far cells hold rays.
     """
     if kind == "genome":
         if loaded_genome is None:
             raise ValueError("genome agent requires a loaded genome (loaded_genome=None)")
         config = loaded_brain_cfg or matter_brain_config()
-        return GrowingBrain(config), loaded_genome
+        return make_brain(config), loaded_genome
     factory = _AGENT_FACTORIES.get(kind)
     if factory is None:
         raise ValueError(f"unknown sandbox agent kind {kind!r}; choices: {sorted(_AGENT_FACTORIES)}")

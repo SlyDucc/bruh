@@ -21,13 +21,22 @@ def effect_scale(config: BrainConfig, probe, target: float):
     rescaling (Lehman and others, 2018, https://arxiv.org/abs/1712.06563). It needs forward passes and no gradients.
     When even the smallest scale moves the logits more than `target`, the child gets the smallest scale.
     """
+
+    def brain_of(params):
+        # Auto growth widens the genome during a run, so the width comes from the genome.
+        return GrowingBrain(replace(config, hidden_max=params["node_mask"].shape[-1] - config.n_outputs))
+
+    return noise_scale(brain_of, probe, target)
+
+
+def noise_scale(brain_of, probe, target: float):
+    """Return the scale function of `effect_scale` for any brain, where `brain_of(params)` builds the brain."""
     if probe is None:
         raise ValueError("A mutation effect limit needs probe observations")
     scales = 0.5 ** jnp.arange(HALVINGS + 1, dtype=jnp.float32)
 
     def scale_of(params, noise):
-        # Auto growth widens the genome during a run, so the width comes from the genome.
-        brain = GrowingBrain(replace(config, hidden_max=params["node_mask"].shape[-1] - config.n_outputs))
+        brain = brain_of(params)
 
         def logits(genome):
             genome = brain.prepare(genome)

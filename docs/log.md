@@ -378,3 +378,7 @@ Entries before 2026-12-15 record changes one at a time.
 
 - Accepted [ADR 0031](adr/0031-follow-a-planted-seed.md): the Stage 3 checker follows a planted seed that water moves. It amends rule 4 of [ADR 0018](adr/0018-domain-boundaries-and-value-types.md).
 - Accepted [ADR 0032](adr/0032-pass-rates-do-not-scale-chances.md): a physics pass that skips ticks does not scale its rates. It replaces section 4, point 4 of [ADR 0012](adr/0012-material-world.md). No simulation result changes.
+
+## 2026-12-25
+
+- Accepted [ADR 0033](adr/0033-comparison-brains.md): a stage can evolve a GRU, an LSTM, or a transformer as a comparison. It amends rules 1 and 3 of [ADR 0013](adr/0013-matter-evolution-curriculum.md) for these runs. `GrowingBrain` stays the default, and the curriculum goes on from it.

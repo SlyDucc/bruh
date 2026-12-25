@@ -113,7 +113,7 @@ def test_setup_holds_out_balanced_worlds(monkeypatch, name):
     module = {"stage2": stage2, "stage3": stage3, "building": building}[name]
     fake = lambda *args, **fields: SimpleNamespace(**fields)  # noqa: E731
     monkeypatch.setattr(module, "stage_context", fake)
-    monkeypatch.setattr(module, "GrowingBrain", lambda config: None)
+    monkeypatch.setattr(module, "make_brain", lambda config: None)
     monkeypatch.setattr(
         module, {"stage2": "Stage2Evaluator", "stage3": "Stage3Evaluator"}.get(name, "BuildingEvaluator"), _Evaluator
     )

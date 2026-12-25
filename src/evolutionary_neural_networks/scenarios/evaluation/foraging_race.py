@@ -7,7 +7,7 @@ from dataclasses import replace
 import jax
 import numpy as np
 
-from evolutionary_neural_networks.brains.growing import network_size
+from evolutionary_neural_networks.brains.registry import network_size
 from evolutionary_neural_networks.scenarios.evolution.placement import population_order, restore_order, slot_order
 from evolutionary_neural_networks.scenarios.evolution.selection import top_genomes
 from evolutionary_neural_networks.scenarios.stage_common import grouped
@@ -25,9 +25,14 @@ _MUTATION_FIELDS = ("mut_add_conn", "mut_del_conn", "mut_add_neuron", "mut_del_n
 
 
 def apply_mutation_overrides(brain_cfg, args):
-    """Apply any explicitly set structural mutation rates from `args` onto `brain_cfg`."""
+    """Apply any explicitly set structural mutation rates from `args` onto `brain_cfg`.
+
+    Only the growing brain changes its size, so other brains refuse these rates and `neuron_cost`.
+    """
     updates = {name: getattr(args, name, None) for name in _MUTATION_FIELDS}
     updates = {name: value for name, value in updates.items() if value is not None}
+    if brain_cfg.architecture != "growing" and (updates or args.neuron_cost):
+        raise ValueError(f"the {brain_cfg.architecture} brain has a fixed size: it takes no --mut-* or --neuron-cost")
     return replace(brain_cfg, **updates) if updates else brain_cfg
 
 

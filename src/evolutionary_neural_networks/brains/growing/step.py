@@ -7,21 +7,11 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.brains.growing.attention import update_salience_attention
 from evolutionary_neural_networks.brains.plasticity import (
-    M_SCALE,
-    REPRODUCE_SIGNAL,
     W_MAX,
     _eligibility,
     _eligibility_terms,
     decay_weights,
 )
-
-
-def _modulator_signal(carry: dict, obs) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """`M(t)` and the started flag: reproduce signal on birth, else `tanh(reward_delta / M_SCALE)`, zero pre-start."""
-    born = jnp.asarray(obs.born, jnp.bool_)
-    started = jnp.asarray(carry["started"], jnp.bool_)
-    m = jnp.where(born, REPRODUCE_SIGNAL, jnp.tanh(obs.reward_delta / M_SCALE)) * started.astype(jnp.float32)
-    return m, started
 
 
 def _node_masks(brain, genome: dict, carry: dict, started: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
