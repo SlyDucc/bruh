@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from scipy import ndimage
 
 from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
@@ -98,6 +99,19 @@ def test_build_building_cells_layout_all_sides(chem: Chemistry) -> None:
         sx, sy, sz = (int(v) for v in spawn[0])
         assert sy == 3
         assert material[sx, 2, sz] == soil
+
+
+def test_seed_and_bricks_lie_where_the_agent_can_reach_them(chem: Chemistry) -> None:
+    rock, air, brick, seed = (chem.names.index(name) for name in ("rock", "air", "brick", "seed"))
+    for world in range(24):
+        cells, spawn, _meta = build_building_cells(GRID, chem, seed=world, side=0, n_bricks=9)
+        material = np.array(cells.material)
+        rooms, _count = ndimage.label(material[:, 3, :] != rock)
+        items = np.argwhere((material[:, 3, :] == brick) | (material[:, 3, :] == seed))
+        assert len(items) == 10
+        for x, z in items:
+            assert rooms[x, z] == rooms[spawn[0, 0], spawn[0, 2]]
+            assert material[x, 4, z] == air
 
 
 def test_build_building_cells_deterministic_and_min_grid(chem: Chemistry) -> None:

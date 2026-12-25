@@ -46,20 +46,14 @@ def _layout(grid: Config, rng: np.random.Generator, n_bricks: int = 4) -> dict:
             beds.append((x, z))
     bed_set = set(beds)
     spawn = (east - 1, zc)
-    near = [
-        (x, z) for (x, z) in sorted(bed_set) if east - 3 <= x <= east - 1 and zb - 2 <= z <= zb + 3 and (x, z) != spawn
-    ]
+    # The walls beside the reservoir run through the beds. Beds in or behind them get no light, water, or visitors.
+    open_beds = [(x, z) for (x, z) in sorted(bed_set) if zc - 3 <= z <= zc + 2 and (x, z) != spawn]
+    dry = [(x, z) for (x, z) in open_beds if x >= east - 2 and z in (zc - 3, zc + 2)]
+    seed_col = dry[int(rng.integers(len(dry)))]
+    near = [(x, z) for (x, z) in open_beds if x >= east - 3 and zb - 2 <= z <= zb + 3 and (x, z) != seed_col]
     if len(near) < n_bricks:
         raise ValueError(f"garden too small to place {n_bricks} bricks near the breach")
     bricks = [near[int(i)] for i in rng.permutation(len(near))[:n_bricks]]
-    dry = [
-        (x, z)
-        for (x, z) in sorted(bed_set)
-        if x >= east - 2 and (zc - 5 <= z <= zc - 3 or zc + 2 <= z <= zc + 4) and (x, z) != spawn
-    ]
-    if not dry:
-        raise ValueError("garden too small to place a dry seed away from the spill")
-    seed_col = dry[int(rng.permutation(len(dry))[0])]
     return {
         "zc": zc,
         "east": east,
