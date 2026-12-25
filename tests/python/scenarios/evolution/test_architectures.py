@@ -2,7 +2,6 @@
 
 import importlib.util
 import json
-from dataclasses import replace
 from pathlib import Path
 
 import jax
@@ -11,6 +10,8 @@ import numpy as np
 import pytest
 
 from evolutionary_neural_networks.brains.genome_io import load_archive, load_genome, save_genome
+from evolutionary_neural_networks.brains.io import matter_brain_config
+from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.scenarios.runner import result_writer
 from evolutionary_neural_networks.viewer import runs
 from evolutionary_neural_networks.viewer.replay import Replay
@@ -88,20 +89,19 @@ def test_stage_run_can_resume_replay_and_change_no_brain(stage3, tmp_path, monke
             compare.load_run(first, "best_eval_food_plastic")
 
 
-def test_comparison_treats_inherited_decay_as_another_brain(stage3, tmp_path, monkeypatch):
-    monkeypatch.setattr("sys.argv", ["stage3.py"])
-    monkeypatch.setattr(result_writer, "capture_run_environment", lambda argv: STATE)
+def test_comparison_treats_inherited_decay_as_another_brain(tmp_path):
     compare = _script("analysis/compare_brains.py")
-    plain, decay = _run(stage3, tmp_path / "plain"), tmp_path / "decay"
-    # Stage 3 has no option for it, so write the files that a Stage 2 run with `--inherit-decay` saves.
-    genome, config, meta = load_genome(plain / "best_genome.npz")
-    save_genome(decay / "best_genome.npz", genome, replace(config, inherit_decay=True), meta)
-    record = json.loads((plain / "summary.json").read_text())
-    record["manifest"]["config"]["arguments"]["inherit_decay"] = True
-    (decay / "summary.json").write_text(json.dumps(record))
-    both = [compare.load_run(folder, "best_eval_food_plastic") for folder in (plain, decay)]
-    assert [run["brain"] for run in both] == ["growing", "growing --inherit-decay"]
-    compare.check_fair(both)
+    runs_ = []
+    for on in (False, True):
+        config, folder = matter_brain_config(inherit_decay=on), tmp_path / str(on)
+        genome = make_brain(config).init(jax.random.PRNGKey(0), None, None)
+        save_genome(folder / "best_genome.npz", genome, config, {"stage": "stage2"})
+        manifest = {**STATE, "config": {"arguments": {"inherit_decay": on, "pop": 8}}}
+        summary = {"seed": 0, "food": 0.5, "elapsed_s": 1.0, "manifest": manifest}
+        (folder / "summary.json").write_text(json.dumps(summary))
+        runs_.append(compare.load_run(folder, "food"))
+    assert [run["brain"] for run in runs_] == ["growing", "growing --inherit-decay"]
+    compare.check_fair(runs_)
 
 
 def test_comparison_refuses_unequal_runs():
