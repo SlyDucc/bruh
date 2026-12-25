@@ -12,24 +12,13 @@ import jax.numpy as jnp
 
 from ...brains.io import BrainAction
 from .agents import _DEFAULT_RGB, _EAT, _PICK_UP, _PLACE, _params_or_default
-from .scoring import _edible_scores, _patches
+from .scoring import _brick_scores, _food_scores, _patches
 from .steering import _NONE, _make_logits, _seek, _steer
 
 __all__ = ["DamBuilder", "StepBuilder"]
 
 _COLLECT, _SEAL, _HARVEST = 0, 1, 2
 _STEP_PLACE, _CLIMB_AND_EAT = 1, 2
-
-
-def _brick_scores(cells: jax.Array, far: bool = False) -> jax.Array:
-    """Score terracotta solids: warm, red-dominant, not too bright."""
-    red, green, blue = cells[:, 0], cells[:, 1], cells[:, 2]
-    warm = (red > green + 0.15) & (red > blue + 0.25) & (red < 0.78)
-    if far:
-        ok = warm & (cells[:, 3] < 0.98) & (cells[:, 5] <= 0.4)
-    else:
-        ok = warm & (cells[:, 3] < 0.1) & (cells[:, 5] <= 0.4)
-    return jnp.where(ok, red - blue, jnp.float32(-1.0))
 
 
 def _solid_grid(cells: jax.Array) -> jax.Array:
@@ -89,11 +78,11 @@ class DamBuilder:
         seed_proto = params.get("seed_rgb", _DEFAULT_RGB[2])
         early = jnp.concatenate([params["target_rgb"][:1], seed_proto[None, :]], axis=0)
         late = jnp.concatenate([params["target_rgb"], seed_proto[None, :]], axis=0)
-        edible_n = jnp.where(timer > 220, _edible_scores(near_cells, late), _edible_scores(near_cells, early))
-        edible_f = jnp.where(
-            timer > 220, _edible_scores(far_cells, late, far=True), _edible_scores(far_cells, early, far=True)
+        food_n = jnp.where(timer > 220, _food_scores(near_cells, late), _food_scores(near_cells, early))
+        food_f = jnp.where(
+            timer > 220, _food_scores(far_cells, late, far=True), _food_scores(far_cells, early, far=True)
         )
-        harvest, _key, _i3, _a3 = _steer(edible_n, edible_f, near_cells, key, _EAT, 0.65, 0.65)
+        harvest, _key, _i3, _a3 = _steer(food_n, food_f, near_cells, key, _EAT, 0.65, 0.65)
         logits = jnp.where(phase == _COLLECT, collect, jnp.where(phase == _SEAL, seal, harvest))
         to_seal = (phase == _COLLECT) & ((fill >= 0.45) | (timer > 300))
         # Two bricks fill the widest breach.
@@ -123,12 +112,11 @@ def _airlike(cells: jax.Array) -> jax.Array:
     return (cells[:, 3] > 0.9) & (cells[:, 5] <= 0.4)
 
 
-def _phase_action(near_cells, far_cells, params, key, brick_n, brick_f, air, ahead_wall, has_brick, second_done):
+def _phase_action(near_cells, far_cells, params, key, brick_n, air, ahead_wall, has_brick, second_done):
     """Return the climb-phase logits and the second-brick trigger for one step."""
     zero = jnp.float32(0.0)
-    # Terracotta is close to the red prototype; never target it as food.
-    edible_n = jnp.where(brick_n > 0.15, jnp.float32(-1.0), _edible_scores(near_cells, params["target_rgb"]))
-    edible_f = jnp.where(brick_f > 0.15, jnp.float32(-1.0), _edible_scores(far_cells, params["target_rgb"], far=True))
+    edible_n = _food_scores(near_cells, params["target_rgb"])
+    edible_f = _food_scores(far_cells, params["target_rgb"], far=True)
     edible_logits, k3, _i3, hit_e = _steer(edible_n, edible_f, near_cells, key, _EAT, 0.65, 0.65)
     near_edible = edible_n[jnp.argmax(edible_n)] > 0.65
     # Explicit step-up geometry: climb a brick or wall directly ahead when
@@ -199,7 +187,7 @@ class StepBuilder:
         place_logits = _make_logits(zero, zero, zero, zero, zero, place_yaw, zero, _PLACE)
         place_phase = jnp.where(trig, place_logits, nav)
         climb_phase, second_trig, k3 = _phase_action(
-            near_cells, far_cells, params, key, brick_n, brick_f, air, ahead_wall, has_brick, carry["second"]
+            near_cells, far_cells, params, key, brick_n, air, ahead_wall, has_brick, carry["second"]
         )
         logits = jnp.where(phase == _COLLECT, collect, jnp.where(phase == _STEP_PLACE, place_phase, climb_phase))
         next_key = jnp.where(phase == _COLLECT, k1, jnp.where(phase == _STEP_PLACE, k2, k3))

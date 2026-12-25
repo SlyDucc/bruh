@@ -20,6 +20,7 @@ from .scoring import (
     _far_liquid_scores,
     _far_plant_scores,
     _far_seed_scores,
+    _food_scores,
     _liquid_mask,
     _patches,
     _place_scores,
@@ -84,8 +85,11 @@ class BlindForager:
 
 
 class ReactiveForager:
-    def __init__(self, *, vision_rays: bool = False):
+    """Forager without memory. `skip_bricks` keeps it from biting bricks, which look like red fruit."""
+
+    def __init__(self, *, vision_rays: bool = False, skip_bricks: bool = False):
         self._vision_rays = bool(vision_rays)
+        self._skip_bricks = bool(skip_bricks)
 
     def initialize_carry(self, key, obs=None):
         return {"key": key}
@@ -96,6 +100,9 @@ class ReactiveForager:
         near_cells, far_cells = _patches(obs)
         near_scores = _edible_scores(near_cells, params["target_rgb"], sharp=self._vision_rays)
         far_scores = _edible_scores(far_cells, params["target_rgb"], far=True, rays=self._vision_rays)
+        if self._skip_bricks:
+            near_scores = _food_scores(near_cells, params["target_rgb"])
+            far_scores = _food_scores(far_cells, params["target_rgb"], far=True)
         logits, next_key, _idx, _acted = _steer(
             near_scores,
             far_scores,

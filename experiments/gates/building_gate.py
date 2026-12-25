@@ -131,7 +131,7 @@ def _run_carryover(chem, grid: Config, seeds: int, steps: int, worlds) -> dict:
 
     finals, _hist = life1(states)
     keys = jax.random.split(jax.random.PRNGKey(777), seeds)
-    forager = ReactiveForager()
+    forager = ReactiveForager(skip_bricks=True)
 
     @jax.jit
     def reset_all(world_states, spawn_batch):

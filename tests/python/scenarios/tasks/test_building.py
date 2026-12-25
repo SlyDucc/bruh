@@ -10,7 +10,8 @@ from evolutionary_neural_networks.brains.io import BrainAction, BrainObs
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
 from evolutionary_neural_networks.matter.scripted import DamBuilder as ReexportedDamBuilder
-from evolutionary_neural_networks.matter.scripted.build import DamBuilder, _breach_scores, _brick_scores
+from evolutionary_neural_networks.matter.scripted.build import DamBuilder, _breach_scores
+from evolutionary_neural_networks.matter.scripted.scoring import _brick_scores
 from evolutionary_neural_networks.matter.world import WorldConfig, init_world, run_steps
 from evolutionary_neural_networks.scenarios.tasks.building import (
     build_building_cells,
@@ -22,6 +23,7 @@ GRID = Config(16, 10, 16)
 SMOKE_GRID = Config(14, 8, 14)
 BRICK = (165 / 255, 80 / 255, 60 / 255)
 WATER = (0.157, 0.392, 0.863)
+FRUIT = (0.9, 0.2, 0.2)
 ROCK = (0.45, 0.45, 0.45)
 AIR = (170 / 255, 200 / 255, 235 / 255)
 # Height 6 puts the y=3 scenario row in the interior, below the top shell.
@@ -236,6 +238,9 @@ def test_dam_builder_phases() -> None:
     assert int(next_carry["phase"]) == 0
     _action, next_carry = agent.apply(None, {**next_carry, "fill": jnp.float32(0.25)}, _obs())
     assert int(next_carry["phase"]) == 2  # two bricks fill the breach
+    for color, choice in ((FRUIT, 1), (BRICK, 0)):  # the harvest eats fruit, not loose bricks
+        action, _next = agent.apply(None, next_carry, _obs({22: (color, 0.0)}))
+        assert _interact_choice(action.logits) == choice
     _action, next_carry = agent.apply(None, carry, _obs({}, fill=0.5))
     assert int(next_carry["phase"]) == 1
     seal_carry = {**carry, "phase": jnp.int32(1), "timer": jnp.int32(5)}

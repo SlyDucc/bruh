@@ -48,6 +48,22 @@ def _edible_scores(
     return jnp.where(ok, prox + 0.25 * cells[:, 7], jnp.float32(-1.0))
 
 
+def _brick_scores(cells: jax.Array, far: bool = False) -> jax.Array:
+    """Score terracotta solids: warm, red-dominant, not too bright."""
+    red, green, blue = cells[:, 0], cells[:, 1], cells[:, 2]
+    warm = (red > green + 0.15) & (red > blue + 0.25) & (red < 0.78)
+    if far:
+        ok = warm & (cells[:, 3] < 0.98) & (cells[:, 5] <= 0.4)
+    else:
+        ok = warm & (cells[:, 3] < 0.1) & (cells[:, 5] <= 0.4)
+    return jnp.where(ok, red - blue, jnp.float32(-1.0))
+
+
+def _food_scores(cells: jax.Array, protos: jax.Array, far: bool = False) -> jax.Array:
+    """Score food, but never a brick: terracotta is close to the red fruit prototype."""
+    return jnp.where(_brick_scores(cells, far) > 0.15, jnp.float32(-1.0), _edible_scores(cells, protos, far))
+
+
 def _liquid_mask(cells: jax.Array) -> jax.Array:
     return (jnp.abs(cells[:, 3] - _LIQUID_STATE) < 0.1) & (cells[:, 2] > cells[:, 0] + 0.15)
 
