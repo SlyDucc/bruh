@@ -47,7 +47,7 @@ stale_after: "2027-06-10"
 
 # ADR 0012: a material world with physics and chemistry
 
-- **Status:** Accepted. Amended by [ADR 0032](0032-pass-rates-do-not-scale-chances.md)
+- **Status:** Accepted. Amended by [ADR 0032](0032-pass-rates-do-not-scale-chances.md) and [ADR 0036](0036-liquids-stop-on-level-ground.md)
 - **Date:** 2026-12-10
 - **Changes:** Extends [ADR 0011](0011-intelligence-roadmap.md) (step 3, environment richness, and step 4, open-endedness). The current arenas stay until the new world passes the gates in this ADR.
 

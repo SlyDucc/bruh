@@ -2,7 +2,7 @@
 type: ADR
 title: "0036: liquids stop on level ground"
 description: "Lets a liquid in block movement go sideways only toward a drop that is near, so that puddles and pools come to rest."
-status: proposed
+status: accepted
 tags:
   - environment
   - matter
@@ -19,7 +19,7 @@ sources:
 
 # ADR 0036: Liquids stop on level ground
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Implementation:** Complete in `matter/physics/move.py`. `tests/python/matter/physics/test_liquids_settle.py` checks the rules.
 - **Date:** 2026-12-25
 - **Changes:** Revises the sideways rule for liquids in section 3 of [ADR 0012](0012-material-world.md). The face solver of [ADR 0020](0020-fluid-flow.md) does not change.
