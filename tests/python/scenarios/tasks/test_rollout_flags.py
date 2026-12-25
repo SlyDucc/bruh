@@ -13,7 +13,7 @@ from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.scenarios.tasks import building, scripted_tasks, stage2, step_up
 
 CFG = SimpleNamespace(physics_ticks=4)
-SPOT, GARDEN = (1, 1), (0, 0)  # `(x, z)` of the breach or apron cell, and of the garden or plateau cell
+SPOT, PLATEAU = (1, 1), (0, 0)  # `(x, z)` of the apron cell and the plateau cell
 
 
 @flax.struct.dataclass
@@ -69,31 +69,44 @@ def _span(steps, first, last):
     return np.isin(np.arange(steps + 1), np.arange(first + 1, last + 2))
 
 
-STEPS = 160  # The dam must hold water at step 150 or later.
+STEPS = 20  # The breach must stay shut for the last 4 steps.
 
 
 @pytest.mark.parametrize(
-    ("dam", "wet", "carried_after", "expected"),
+    ("change", "expected"),
     [
-        # Each case lists the steps with a brick in the breach, the steps with water in the garden, the bricks that
-        # the agent holds after it places one, and the flags (placed, standing, retained, verified).
-        ((20, 159), (155, 155), 0, (1, 1, 1, 1)),
-        ((20, 159), (150, 150), 0, (1, 1, 1, 1)),
-        ((20, 159), (100, 149), 0, (1, 1, 0, 0)),  # wet only before the threshold
-        ((156, 159), (155, 155), 0, (1, 1, 0, 0)),  # wet only before the dam stood
-        ((20, 157), (155, 155), 0, (1, 0, 0, 0)),  # the dam is gone at the end
-        ((20, 159), (155, 155), 1, (0, 1, 1, 1)),  # the brick did not come from the agent
+        # Each case changes one part of a dam that verifies. The flags are (placed, standing, retained, verified).
+        ({}, (1, 1, 1, 1)),
+        ({"second": None}, (1, 0, 1, 0)),  # one brick leaves half of the breach open
+        ({"second": (16, 19)}, (1, 1, 1, 1)),
+        ({"second": (17, 19)}, (1, 0, 1, 0)),  # shut too late
+        ({"second": (5, 18)}, (1, 0, 1, 0)),  # the dam is gone at the end
+        ({"filler": "water"}, (1, 0, 1, 0)),  # water in the breach is not a dam
+        ({"filler": "soil"}, (1, 0, 1, 0)),  # soil is a powder, and water sinks through it
+        ({"filler": "rock"}, (1, 1, 1, 1)),  # any solid shuts the breach
+        ({"left": 2}, (1, 1, 1, 1)),
+        ({"left": 1}, (1, 1, 0, 0)),  # shut after the water drained into the pit
+        ({"carried_after": 1}, (0, 1, 1, 1)),  # the brick did not come from the agent
     ],
 )
-def test_dam_flags(chem, monkeypatch, dam, wet, carried_after, expected):
+def test_dam_flags(chem, monkeypatch, change, expected):
+    case = {"second": (5, 19), "filler": "brick", "left": 8, "carried_after": 0, **change}
     monkeypatch.setattr(building, "step_world", _scripted_step)
     material = np.zeros((STEPS + 1, 3, 5, 3))
-    material[_span(STEPS, *dam), SPOT[0], 3, SPOT[1]] = chem.names.index("brick")
-    material[_span(STEPS, *wet), GARDEN[0], 3, GARDEN[1]] = chem.names.index("water")
-    carried = np.where(np.arange(STEPS + 1) > dam[0], carried_after, 1)
+    material[_span(STEPS, 5, 19), 1, 3, 1] = chem.names.index("brick")
+    if case["second"]:
+        material[_span(STEPS, *case["second"]), 1, 3, 2] = chem.names.index(case["filler"])
+    # Eight water cells start behind the breach at x = 0. At the end, `left` of them are there and the pit has the rest.
+    water, stays = chem.names.index("water"), np.arange(8).reshape(4, 2) < case["left"]
+    material[:-1, 0, 1:5, :2] = water
+    material[-1, 0, 1:5, :2] = water * stays
+    material[-1, 2, 1:5, :2] = water * ~stays
+    carried = np.where(np.arange(STEPS + 1) > 5, case["carried_after"], 1)
+    breach, pit = np.zeros((1, 3, 3), bool), np.zeros((1, 3, 3), bool)
+    breach[0, 1, 1:] = pit[0, 2] = True
     rollout = building.make_building_rollout(chem, None, CFG, STEPS)
     state = _world(material, carried, np.zeros((STEPS + 1, 3)))
-    food, alive, *flags = rollout(state, jnp.ones((1, 1)), _mask(SPOT), _mask(GARDEN))
+    food, alive, *flags = rollout(state, jnp.ones((1, 1)), jnp.asarray(breach), jnp.asarray(pit))
     assert [int(flag[0]) for flag in flags] == list(expected)
     assert food[0, 0] == alive[0, 0] == STEPS
 
@@ -118,10 +131,10 @@ def test_step_up_flags(chem, monkeypatch, change, expected):
     material[3:, SPOT[0], case["brick_y"], SPOT[1]] = chem.names.index("brick")
     carried = np.array([1, 1, 1, case["carried_after"], case["carried_after"]])
     pos = np.tile([2, 3, 2], (5, 1))
-    pos[_span(4, *case["arrive"])] = [GARDEN[0], case["height"], GARDEN[1]]
+    pos[_span(4, *case["arrive"])] = [PLATEAU[0], case["height"], PLATEAU[1]]
     rollout = step_up.make_step_up_rollout(chem, None, CFG, 4, case["top_y"])
     state = _world(material, carried, pos)
-    _food, _alive, *flags = rollout(state, jnp.full((1, 1), case["meal"]), _mask(SPOT), _mask(GARDEN))
+    _food, _alive, *flags = rollout(state, jnp.full((1, 1), case["meal"]), _mask(SPOT), _mask(PLATEAU))
     assert [int(flag[0]) for flag in flags] == list(expected)
 
 
@@ -146,13 +159,13 @@ def test_rollouts_drive_the_pass_rates_by_physics_ticks(chem, monkeypatch, task)
         extras, rollout = (jnp.zeros(1, jnp.int32),) * 2, stage2.make_stage2_rollout(*chems, None, CFG, 3)
         ticks = rollout(state, jnp.zeros((1, 1)), *extras)[1]
     elif task == "building":
-        ticks = building.make_building_rollout(chem, None, CFG, 3)(state, 0 * _mask(SPOT), _mask(SPOT), _mask(GARDEN))[
+        ticks = building.make_building_rollout(chem, None, CFG, 3)(state, 0 * _mask(SPOT), _mask(SPOT), _mask(PLATEAU))[
             0
         ]
     else:
-        ticks = step_up.make_step_up_rollout(chem, None, CFG, 3, 5)(state, 0 * _mask(SPOT), _mask(SPOT), _mask(GARDEN))[
-            0
-        ]
+        ticks = step_up.make_step_up_rollout(chem, None, CFG, 3, 5)(
+            state, 0 * _mask(SPOT), _mask(SPOT), _mask(PLATEAU)
+        )[0]
     assert ticks[0, 0] == 0 + 4 + 8
 
 

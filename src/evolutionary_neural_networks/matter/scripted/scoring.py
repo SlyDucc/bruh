@@ -95,14 +95,6 @@ def _seed_scores(cells: jax.Array) -> jax.Array:
     return jnp.where(ok, golden, jnp.float32(-1.0))
 
 
-def _dilate26(mask27: jax.Array) -> jax.Array:
-    """Dilate a 27-cell mask to all 26 neighbors via the 27 shifted padded views."""
-    pad = jnp.pad(mask27.reshape(3, 3, 3).astype(jnp.int32), 1)
-    windows = (pad[i : i + 3, j : j + 3, k : k + 3] for i in range(3) for j in range(3) for k in range(3))
-    count = sum(windows, start=jnp.int32(0))
-    return (count > 0).reshape(27)
-
-
 def _place_scores(cells: jax.Array) -> jax.Array:
     """Plant cells: air above damp powder. Moisture darkens a cell, and a seed on dry soil does not sprout."""
     damp = _powder_mask(cells) & (cells[:, 0] < 0.40)

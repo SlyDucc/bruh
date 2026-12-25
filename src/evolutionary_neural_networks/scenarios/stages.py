@@ -181,7 +181,16 @@ _DEFINITIONS = (
         id="stage4",
         title="4 · Dam building",
         summary_key="stage4_pass",
-        defaults={**_SOLO, "inventory_size": 4, "breach_width": 2, "bricks": 4, "mix_fresh_frac": 0.0},
+        # The food of one dam world is mostly 0 or one or two fruits, so 8 worlds decide the food bar by luck.
+        defaults={
+            **_SOLO,
+            "eval_seeds": 32,
+            "inventory_size": 4,
+            "breach_width": 2,
+            "bricks": 4,
+            "mix_fresh_frac": 0.0,
+        },
+        estimates={"eval_seeds": 8},
         smoke={**_SOLO_SMOKE, "grid": [14, 8, 14]},
         layout=partial(_building_layout, DAM),
         body=_building_body,

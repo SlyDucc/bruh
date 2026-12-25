@@ -459,6 +459,8 @@ The no-dig control runs only when the genome meets every other Stage 3 condition
 | 6. Communication | Active signal group food at least 1.5 times muted group food; plastic beats learning-off. |
 
 Stage 4 uses the step-up task after the dam task redesign in ADR 0013.
+Both building tasks must also verify the building in at least half of the evaluation worlds.
+A dam verifies when solid material fills the whole breach for the last fifth of the life, and at least a quarter of the reservoir water is still outside the pit at the end.
 Its scripted builder gate also needs at least twice its no-place food and a higher score than the Stage 3 best genome on eight rotated seeds.
 The separate communication listener experiment in ADR 0013 starts after Stage 3 and has its own scripted gate.
 The table gives the curriculum pass bars, not a claim that all stages pass or have runnable entry points.
