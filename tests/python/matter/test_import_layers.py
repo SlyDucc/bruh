@@ -52,7 +52,6 @@ OLD_PATHS = {
     "fire": "chemistry.fire",
     "heat": "physics.heat",
     "moisture": "physics.moisture",
-    "move": "physics.move",
     "pressure": "fluids.pressure",
     "react": "chemistry.react",
     "support": "physics.support",
@@ -206,14 +205,14 @@ def test_allowed_import_passes(file: str, source: str) -> None:
 def test_old_pass_paths_reach_the_new_modules() -> None:
     for old, new in OLD_PATHS.items():
         assert importlib.import_module(f"{PACKAGE}.passes.{old}") is importlib.import_module(f"{PACKAGE}.{new}")
-    for old, new in {"life": "biology.life", "fluid": "fluids"}.items():
+    for old, new in {"life": "biology.life", "fluid": "fluids", "move": "physics.move"}.items():
         module, package = (importlib.import_module(f"{PACKAGE}.{name}") for name in (f"passes.{old}", new))
         assert module.__all__ == package.__all__
         for name in package.__all__:
             assert getattr(module, name) is getattr(package, name)
 
 
-@pytest.mark.parametrize("path", ["life.emit", "fluid.pipe"])
+@pytest.mark.parametrize("path", ["life.emit", "fluid.pipe", "move.cuda"])
 def test_old_pass_paths_stop_at_the_pass(path: str) -> None:
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module(f"{PACKAGE}.passes.{path}")

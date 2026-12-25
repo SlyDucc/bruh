@@ -107,7 +107,7 @@ Body harm lives in `bodies.py:apply_body_effects` instead.
 
 Passes in step order:
 
-1. Move, rate 1 (`physics/move.py:move_pass`).
+1. Move, rate 1 (`physics/move/__init__.py:move_pass`).
    Cells swap inside 2 by 2 by 2 blocks under gravity and flow rules.
    Denser movable cells drop, powders and liquids slide diagonally down.
    By default, a liquid also moves sideways by spread chance toward a drop at most 8 cells away, and rests on level ground.
@@ -173,7 +173,7 @@ Contact reactions are slower again, because `react` tries each pair of touching 
 
 Movement properties:
 
-- `state` chooses the move rules for a cell (`physics/move.py:move_pass`).
+- `state` chooses the move rules for a cell (`physics/move/__init__.py:move_pass`).
 
 - `density` sets swap order, with gas density scaled by temperature.
 

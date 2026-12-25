@@ -18,7 +18,7 @@ import functools
 import jax
 import jax.numpy as jnp
 
-from ..cells import (
+from ...cells import (
     FACE_NEIGHBOR_SLICES,
     Cells,
     block_offset,
@@ -27,8 +27,10 @@ from ..cells import (
     from_corners,
     to_corners,
 )
-from ..chemistry import Chemistry
-from ..schema.base import GAS, LIQUID, POWDER, SOLID
+from ...chemistry import Chemistry
+from ...schema.base import GAS, LIQUID, POWDER, SOLID
+
+__all__ = ["DROP_REACH", "idle_move_blocks", "move_pass", "sparse_move_batch"]
 
 _VERTICAL = ((2, 0), (3, 1), (6, 4), (7, 5))
 _SIDEWAYS = ((0, 4), (1, 5), (2, 6), (3, 7), (0, 1), (2, 3), (4, 5), (6, 7))
@@ -112,6 +114,14 @@ def _diagonal(
             state[target] = jnp.where(do, state[upper], state[target])
 
 
+def downhill_weights(cells: Cells, chem: Chemistry) -> jax.Array:
+    """Rank the materials once for both downhill implementations."""
+    # One byte per cell keeps this search cheap: gases weigh nothing next to a liquid, and solids never give way.
+    order = 1 + jnp.sum(chem.density[:, None] > chem.density, axis=1)
+    rank = jnp.where(chem.state == GAS, 0, jnp.where(chem.state == SOLID, _BLOCKED, order)).astype(jnp.uint8)
+    return rank[cells.material]
+
+
 def _downhill(cells: Cells, chem: Chemistry, offset: tuple) -> jax.Array:
     """Return where a liquid may leave each cell, for its two partners in the blocks of this offset.
 
@@ -119,10 +129,7 @@ def _downhill(cells: Cells, chem: Chemistry, offset: tuple) -> jax.Array:
     first cell of a shortest level path to a drop: every cell on the path, and the cell below its end, is lighter
     than the liquid. Solids block a path. A liquid that can fall straight down gets no bit.
     """
-    # One byte per cell keeps this search cheap: gases weigh nothing next to a liquid, and solids never give way.
-    order = 1 + jnp.sum(chem.density[:, None] > chem.density, axis=1)
-    rank = jnp.where(chem.state == GAS, 0, jnp.where(chem.state == SOLID, _BLOCKED, order)).astype(jnp.uint8)
-    weight = rank[cells.material]
+    weight = downhill_weights(cells, chem)
     # The heaviest cell that a liquid must push aside to reach a drop from here, over paths of growing length.
     barrier = jnp.pad(weight, ((0, 0), (1, 0), (0, 0)), constant_values=_BLOCKED)[:, :-1]
     size_x, _, size_z = weight.shape
@@ -215,20 +222,26 @@ def _movement_rules(mat, temp_c, chem, draws, gates, powders_only=False, blocked
     return jnp.stack(perm, axis=-1)
 
 
+def movement_draws(key, block_shape):
+    """Keep both movement backends on the same random stream."""
+    mirror_key, sideways_key = jax.random.split(key, 2)
+    mirror_bit = jax.random.uniform(mirror_key, block_shape) < 0.5
+    return mirror_bit, jax.random.uniform(sideways_key, (8, *block_shape))
+
+
 def move_pass(
     cells: Cells, chem: Chemistry, key: jax.Array, phase: int | jax.Array, *, powders_only=False, blocked=None
 ) -> Cells:
     """Return new cells with payload cells exchanged by gravity and flow rules.
 
     The key is split into a mirror key and a sideways draw key. The phase may be a Python int or a traced int32
-    scalar. `material`, `temp`, `charge`, `burn`, and `age` move together; `light`, `odor`, and `sound` stay. Swaps
-    that would cross a toroidal wrap edge are gated off by the `block_valid_axes` masks.
+    scalar. The material, temperature, charge, burn, age and moisture move together. Site fields stay in place.
+    See test_cuda_move.py for the shifted block boundaries and payload replay.
     """
     offset = block_offset(phase)
     ok_x, ok_y, ok_z = block_valid_axes(cells.material.shape, offset)
     block_shape = tuple(int(size) // 2 for size in cells.material.shape)
-    mirror_key, sideways_key = jax.random.split(key, 2)
-    mirror_bit = jax.random.uniform(mirror_key, block_shape) < 0.5
+    mirror_bit, draws = movement_draws(key, block_shape)
     indices = jnp.arange(cells.material.size, dtype=jnp.int32).reshape(cells.material.shape)
     mirrored = _mirror_corners(to_corners(indices, offset), mirror_bit)
 
@@ -238,12 +251,17 @@ def move_pass(
 
     mat = corners(cells.material)
     temp_c = corners(cells.temp)
-    draws = jax.random.uniform(sideways_key, (8, *block_shape))
     if blocked is not None:
         blocked = corners(blocked)
     downhill = None if powders_only else corners(_downhill(cells, chem, offset))
     perm_idx = _movement_rules(mat, temp_c, chem, draws, (ok_x, ok_y, ok_z), powders_only, blocked, downhill)
     sources = _permute_corners(mirrored, mirror_bit, perm_idx, offset)
+
+    return exchange_payload(cells, sources)
+
+
+def exchange_payload(cells: Cells, sources: jax.Array) -> Cells:
+    """Transport material and payload while leaving the site fields in place."""
 
     def exchange(field):
         return field.ravel()[sources]
@@ -295,11 +313,7 @@ def _block_cells(ids, shape, offset):
 def _selected_draws(keys, shape, ids):
     """Retain the reference random streams at each original world and block."""
 
-    def draws(key):
-        mirror_key, sideways_key = jax.random.split(key)
-        return jax.random.uniform(mirror_key, shape) < 0.5, jax.random.uniform(sideways_key, (8, *shape))
-
-    mirrors, sideways = jax.vmap(draws)(keys)
+    mirrors, sideways = jax.vmap(lambda key: movement_draws(key, shape))(keys)
     return mirrors.ravel()[ids], jnp.moveaxis(sideways, 1, 0).reshape(8, -1)[:, ids]
 
 

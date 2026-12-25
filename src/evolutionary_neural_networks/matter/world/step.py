@@ -127,7 +127,7 @@ def resolve_step(
         acted.physics_key,
         state.tick,
         config.physics_ticks,
-        passes=movement_passes(config.move_capacity),
+        passes=movement_passes(config.move_capacity, cuda_move=config.cuda_move),
         rates=rates,
         rate_tick=rate_tick,
         static_sched_mod=static_rate_mod,

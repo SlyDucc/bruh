@@ -17,7 +17,13 @@ import jax.numpy as jnp
 
 from evolutionary_neural_networks.matter.cells import Config
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks, rate_cycle_period, run_ticks
+from evolutionary_neural_networks.matter.step import (
+    DEFAULT_PASSES,
+    movement_passes,
+    pass_rates_for_ticks,
+    rate_cycle_period,
+    run_ticks,
+)
 from evolutionary_neural_networks.scenarios.environments.ecosystem import build_ecosystem_cells
 from evolutionary_neural_networks.scenarios.runner import stage1_defaults as sizes
 
@@ -34,6 +40,7 @@ def parse_args(argv=None):
     )
     parser.add_argument("--cycles", type=int, default=2, help="complete phase and rate cycles per sample")
     parser.add_argument("--reps", type=int, default=7, help="timed samples after one warmup")
+    parser.add_argument("--cuda-move", type=Path, metavar="PATH", help="use the CUDA movement library at PATH")
     parser.add_argument("--out", type=Path, help="also save the JSON report at this path")
     args = parser.parse_args(argv)
     if min(args.worlds, args.physics_ticks, args.cycles, args.reps) < 1:
@@ -77,8 +84,13 @@ def _isolated_pass(pass_fn, chem, index, rate, calls):
     return run
 
 
-def profile(args, passes=DEFAULT_PASSES):
+def profile(args):
     """Measure the same seeded batch for each pass and for their full schedule."""
+    if args.cuda_move is not None:
+        from evolutionary_neural_networks.matter.physics.move.cuda import register_cuda
+
+        register_cuda(args.cuda_move)
+    passes = movement_passes(None, cuda_move=args.cuda_move is not None)
     chem = compile_catalog()
     grid = Config(*args.grid)
     seeds = range(FIRST_SEED, FIRST_SEED + args.worlds)
@@ -91,7 +103,7 @@ def profile(args, passes=DEFAULT_PASSES):
     timings = {}
     for index, (fn, rate) in enumerate(zip(passes, rates, strict=True)):
         run = _isolated_pass(fn, chem, index, rate, calls)
-        timings[fn.__name__] = {"rate": rate, **_measure(run, inputs, calls, args.reps)}
+        timings[DEFAULT_PASSES[index].__name__] = {"rate": rate, **_measure(run, inputs, calls, args.reps)}
 
     def scheduled(state, key):
         return run_ticks(state, chem, key, 0, calls, passes=passes, rates=rates)
@@ -99,6 +111,7 @@ def profile(args, passes=DEFAULT_PASSES):
     return {
         "device": jax.devices()[0].device_kind,
         "backend": jax.default_backend(),
+        "movement_backend": "cuda" if args.cuda_move is not None else "jax",
         "jax_version": jax.__version__,
         "terrain": "ecosystem",
         "first_seed": FIRST_SEED,

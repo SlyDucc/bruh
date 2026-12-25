@@ -23,7 +23,7 @@
   "src/evolutionary_neural_networks/viewer", "tests/python/viewer",
 ]
 0019 = [
-  "src/evolutionary_neural_networks/matter/physics/move.py", "src/evolutionary_neural_networks/matter/step.py",
+  "src/evolutionary_neural_networks/matter/physics/move", "src/evolutionary_neural_networks/matter/step.py",
   "src/evolutionary_neural_networks/matter/cells.py", "src/evolutionary_neural_networks/matter/world",
   "tests/python/matter/physics/test_sparse_move.py", "tests/python/matter/physics/test_move_activity.py",
   "tests/python/matter/world", "scripts/bench_step_speed.py",
@@ -31,7 +31,7 @@
 0020 = [
   "src/evolutionary_neural_networks/matter/fluids", "src/evolutionary_neural_networks/matter/flow.py",
   "src/evolutionary_neural_networks/matter/cells.py", "src/evolutionary_neural_networks/matter/step.py",
-  "src/evolutionary_neural_networks/matter/physics/move.py", "src/evolutionary_neural_networks/matter/world/state.py",
+  "src/evolutionary_neural_networks/matter/physics/move", "src/evolutionary_neural_networks/matter/world/state.py",
   "src/evolutionary_neural_networks/matter/sandbox/scene.py", "tests/python/matter/sandbox/test_sandbox_scene.py",
   "tests/python/matter/fluids",
 ]
@@ -53,7 +53,7 @@
 0026 = ["src/evolutionary_neural_networks/scenarios", "tests/python/scenarios", "experiments/evolve", "experiments/analysis"]
 0027 = [
   "src/evolutionary_neural_networks/matter/fluids/flow.py", "tests/python/matter/fluids/test_flow.py",
-  "src/evolutionary_neural_networks/matter/fluids/parcels.py", "src/evolutionary_neural_networks/matter/physics/move.py",
+  "src/evolutionary_neural_networks/matter/fluids/parcels.py", "src/evolutionary_neural_networks/matter/physics/move",
   "src/evolutionary_neural_networks/matter/physics/support.py", "tests/python/proofs",
 ]
 0028 = ["src/evolutionary_neural_networks/matter/agents", "tests/python/matter/agents"]
@@ -98,7 +98,7 @@
   "tests/python/scenarios/evaluation/test_stage_checkpoints.py",
   "tests/python/scenarios/evaluation/test_stage3_eval.py",
 ]
-0036 = ["src/evolutionary_neural_networks/matter/physics/move.py", "tests/python/matter/physics"]
+0036 = ["src/evolutionary_neural_networks/matter/physics/move", "tests/python/matter/physics"]
 
 # Rejected as the default. The predictive-coding implementation still exists.
 [background]

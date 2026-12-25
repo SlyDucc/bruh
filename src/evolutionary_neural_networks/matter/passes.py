@@ -30,7 +30,7 @@ _OLD_PATHS = {
     "heat": heat,
     "life": _public_names("life", life),
     "moisture": moisture,
-    "move": move,
+    "move": _public_names("move", move),
     "pressure": pressure,
     "react": react,
     "support": support,

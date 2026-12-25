@@ -58,6 +58,7 @@ def parse_args(argv=None):
     parser.add_argument("--bar-minutes", type=float, default=20.0, help="ADR 0012 RTX 5080 bar in minutes")
     parser.add_argument("--out", type=pathlib.Path, help="JSON report path")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cuda-move", type=pathlib.Path, metavar="PATH", help="use the CUDA movement library at PATH")
     mode.add_argument("--fluid-flow", action="store_true", help="measure the full ADR 0020 face solver")
     mode.add_argument("--compare-move", type=int, metavar="CAPACITY", help="compare full and sparse movement")
     mode.add_argument(
@@ -78,6 +79,8 @@ def parse_args(argv=None):
             args.out = DEFAULT_OUT.with_name("matter_gate5_activity.json")
         elif args.compare_move is not None:
             args.out = DEFAULT_OUT.with_name("matter_gate5_compare.json")
+        elif args.cuda_move is not None:
+            args.out = DEFAULT_OUT.with_name("matter_gate5_cuda.json")
     if args.smoke:
         args.pop = 16
         args.agents_per_world = 4
@@ -118,6 +121,10 @@ def _initial_states(world_cfg, chem, brain, n_worlds: int, agents: int):
 
 
 def _setup_run(args):
+    if args.cuda_move is not None:
+        from evolutionary_neural_networks.matter.physics.move.cuda import register_cuda
+
+        register_cuda(args.cuda_move)
     groups = args.pop // args.agents_per_world
     worlds = groups * args.seeds
     chem = compile_catalog()
@@ -127,6 +134,7 @@ def _setup_run(args):
         grid=Config(*args.grid),
         body=BodyConfig(parallel_actions=args.parallel_actions),
         fluid_flow=args.fluid_flow,
+        cuda_move=args.cuda_move is not None,
         max_agents=args.agents_per_world,
         physics_ticks=args.physics_ticks,
     )
@@ -199,6 +207,7 @@ def _write_report(args, worlds, compile_eval_s, compile_evolve_s, eval_times, ev
     report = {
         "device": str(jax.devices()[0]),
         "fluid_flow": args.fluid_flow,
+        "movement_backend": "cuda" if args.cuda_move is not None else "jax",
         "movement_s_base_pressure_full": costs,
         "peak_bytes": args.peak_bytes,
         "pop": args.pop,

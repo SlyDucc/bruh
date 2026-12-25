@@ -214,13 +214,18 @@ The [generated matter tables](matter-materials.md) list per material numbers.
 | `persist_world` | `False` | Keep cells across body resets when true |
 | `move_capacity` | `None` | Maximum active movement blocks across a batch |
 | `fluid_flow` | `False` | Use the full grid for pressure and fluid transport ([ADR 0020](../adr/0020-fluid-flow.md)) |
+| `cuda_move` | `False` | Use the optional CUDA kernels for block movement |
 
 <!-- generated:end world-config -->
 
-With `None`, movement uses the full grid.
+With `move_capacity=None`, movement uses the full grid.
 A positive capacity allows sparse movement for batches of worlds.
 If active blocks exceed capacity or worlds have different movement phases, the whole batch uses the full grid.
 Single worlds use the full grid.
+
+For CUDA block movement, register the library with `matter.physics.move.cuda.register_cuda(path)` before you trace the step.
+Set `cuda_move=True` and leave `move_capacity=None`.
+If you set `fluid_flow=True`, the face solver takes priority over block movement.
 
 One agent step in `matter/world/step.py` senses, applies brains, and resolves actions.
 The step then runs `physics_ticks` physics ticks.

@@ -77,8 +77,14 @@ def pass_rates_for_ticks(physics_ticks: int, base_rates: tuple[int, ...] = DEFAU
     return tuple(max(1, (rate * ticks) // _REFERENCE_PHYSICS_TICKS) for rate in base_rates)
 
 
-def movement_passes(capacity: int | None) -> tuple[Pass, ...]:
-    """Select sparse movement only for batched worlds with shared chemistry."""
+def movement_passes(capacity: int | None, *, cuda_move: bool = False) -> tuple[Pass, ...]:
+    """Keep full-grid JAX as the default for training and the sandbox."""
+    if cuda_move:
+        if capacity is not None:
+            raise ValueError("CUDA movement and sparse movement are mutually exclusive")
+        from .physics.move.cuda import cuda_move_pass
+
+        return (cuda_move_pass, *DEFAULT_PASSES[1:])
     if capacity is None:
         return DEFAULT_PASSES
     if capacity < 1:
