@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
+from matter_physics.chemistry import compile_catalog
+
 from evolutionary_neural_networks.scenarios.evaluation import building as building_eval
 from evolutionary_neural_networks.scenarios.evaluation.building import build_summary as _build_summary
 from evolutionary_neural_networks.scenarios.evaluation.building import evaluate_best as _evaluate_best

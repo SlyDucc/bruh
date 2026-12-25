@@ -3,7 +3,8 @@
 import threading
 import time
 
-from evolutionary_neural_networks.matter.chemistry import Chemistry
+from matter_physics.chemistry import Chemistry
+
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, MAX_STEPS_PER_TICK, check_int, check_tps
 from evolutionary_neural_networks.viewer.sandbox.brain_runner import SandboxBrainRunner
 from evolutionary_neural_networks.viewer.sandbox.compile_tracker import CompileTracker

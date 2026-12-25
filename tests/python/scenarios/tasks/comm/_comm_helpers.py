@@ -42,7 +42,7 @@ def _mid(chem: Chemistry, name: str) -> int:
 
 
 class _StubBrain:
-    """Carry-only brain for `init_world`; tests drive actions directly."""
+    """Idle brain for the two-channel communication world."""
 
     def initialize_carry(self, key, obs=None):
         return {"key": key}
@@ -51,7 +51,7 @@ class _StubBrain:
         return {}
 
     def apply(self, params, carry, obs):
-        return BrainAction(logits=jnp.zeros((13,), jnp.float32)), carry
+        return BrainAction(logits=jnp.zeros((14,), jnp.float32)), carry
 
 
 class _CounterListener:

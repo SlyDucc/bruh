@@ -227,3 +227,47 @@ def test_the_face_holdout_counts_a_gain_when_learning_helps(monkeypatch):
     result = holdout.summarize({**scores, "random": np.ones(3), "reactive": np.ones(3)}, 4, False)
     assert (result["wins"], result["stage1_pass"]) == (2, True)
     assert result["mean_gain"] == pytest.approx(5 / 3)
+
+
+def test_speed_comparison_requires_a_cuda_library(monkeypatch):
+    gate = _script(monkeypatch, "gates/gate5_speed.py")
+    with pytest.raises(SystemExit):
+        gate.parse_args(["--compare"])
+    args = gate.parse_args(["--compare", "--cuda", "physics.so", "--cuda-passes", "react", "fire"])
+    assert args.cuda_passes == ("react", "fire")
+    assert args.out.name == "matter_gate5_cuda_compare.json"
+    assert gate.parse_args(["--cuda-move", "physics.so"]).cuda_passes == ("move",)
+
+
+def test_speed_comparison_checks_fitness_before_evolving(monkeypatch):
+    gate = _script(monkeypatch, "gates/gate5_speed.py")
+    args = gate.parse_args(["--smoke", "--no-write", "--compare", "--cuda", "physics.so"])
+    calls = []
+
+    def evaluate(config):
+        assert config.cuda_passes == ()
+        return gate.jax.jit(lambda states, genomes: states + genomes)
+
+    def evolve(genomes, fitness, key):
+        calls.append(fitness)
+        return genomes
+
+    ctx = SimpleNamespace(
+        config=gate.WorldConfig(gate.Config(*args.grid), cuda_passes=args.cuda_passes),
+        groups=4,
+        worlds=4,
+        genomes=gate.jnp.ones(16),
+        states=gate.jnp.zeros((4, 4)),
+        evaluator=evaluate,
+        eval_gen=gate.jax.jit(lambda states, genomes: states + genomes + 1),
+        reduce_fitness=lambda scores: scores,
+        evolve_gen=evolve,
+    )
+    with pytest.raises(AssertionError, match="Arrays are not equal"):
+        gate.compare_generations(ctx, args)
+    assert not calls
+    ctx.eval_gen = gate.jax.jit(lambda states, genomes: states + genomes)
+    report = gate.compare_generations(ctx, args)
+    assert len(calls) == 2
+    assert report["fitness_exact"]
+    assert len(report["jax"]["generation_s"]) == len(report["cuda"]["generation_s"]) == 1

@@ -11,10 +11,10 @@ import math
 
 import jax
 import numpy as np
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
 
 from .agents.bodies import Bodies
-from .cells import Cells
-from .chemistry import Chemistry
 from .world import WorldState
 
 OVERLAY_NAMES: tuple[str, ...] = ("temp", "light", "odor", "sound")

@@ -2,8 +2,8 @@
 
 import jax
 import jax.numpy as jnp
+from matter_physics.cells import Cells
 
-from ..cells import Cells
 from .bodies import Bodies
 
 

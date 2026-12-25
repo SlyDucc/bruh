@@ -231,9 +231,11 @@ class StubBrain:
         return BrainAction(jnp.zeros((13,))), carry
 
 
-def test_reset_with_unhashable_brain(chem):
+@pytest.mark.parametrize("private_config", [None, {"hidden": 16}])
+def test_reset_with_unhashable_brain(chem, private_config):
     class CustomBrain(StubBrain):
         __hash__ = None
+        config = private_config
 
         def init(self, key, carry, obs):
             return key

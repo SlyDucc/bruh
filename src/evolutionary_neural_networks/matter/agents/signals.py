@@ -2,8 +2,7 @@
 
 import jax
 import jax.numpy as jnp
-
-from ..cells import Cells
+from matter_physics.cells import Cells
 
 
 def _add_sound(

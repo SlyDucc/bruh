@@ -45,7 +45,7 @@ from evolutionary_neural_networks.brains.growing.synapses import (
     _update_synapses,
 )
 from evolutionary_neural_networks.brains.growing.synapses_list import synapse_list as _synapse_list
-from evolutionary_neural_networks.brains.io import BrainAction, BrainConfig
+from evolutionary_neural_networks.brains.io import BrainConfig, brain_result
 from evolutionary_neural_networks.brains.plasticity import (
     INIT_WEIGHT_STD,
     OJA_START,
@@ -187,7 +187,8 @@ class GrowingBrain:
         w0 = INIT_WEIGHT_STD * jax.random.normal(k_w, (self.m, self.n_nodes)) * conn_mask
         retain = jnp.zeros((self.m,), jnp.float32)
         if self.h_max > 0:
-            retain = retain.at[: self.h_max].set(jax.random.uniform(k_ret, (self.h_max,), minval=0.0, maxval=0.9))
+            initial = jax.random.uniform(k_ret, (self.h_max,), minval=0.0, maxval=0.9)
+            retain = retain.at[: self.h_max].set(initial.astype(retain.dtype))
         params = {
             "w0": w0,
             "conn_mask": conn_mask,
@@ -328,6 +329,5 @@ class GrowingBrain:
         syn = _prune_synapses(self, carry, started, syn, rigl, horm["eta_eff"])
 
         # The world handles metabolic/action costs and supplies the exact reward_delta next step.
-        action = BrainAction(logits=rec["y"])
         new_carry = _next_carry(self, genome, carry, syn, horm, retina, pc, rec, node_mask_b, carry["last_energy"], rng)
-        return action, new_carry
+        return brain_result(rec["y"], carry, new_carry)

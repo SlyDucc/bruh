@@ -13,6 +13,7 @@ import jax
 import jax.numpy as jnp
 
 from ...brains.io import BrainAction
+from ..agents.senses import signal_channels_for
 from .scoring import (
     _berm_candidates,
     _edible_scores,
@@ -53,6 +54,12 @@ def _params_or_default(params, agent) -> dict:
     return params
 
 
+def _base_action(logits, obs):
+    """These baselines use only the first signal and emit silence on every extra channel."""
+    extra = max(0, signal_channels_for(obs.scalar.shape[-1]) - 1)
+    return BrainAction(logits=jnp.pad(logits, (0, extra)) if extra else logits)
+
+
 class RandomAgent:
     def initialize_carry(self, key, obs=None):
         return {"key": key}
@@ -61,7 +68,7 @@ class RandomAgent:
         """Emit 13 uniform logits from a split of the carried key."""
         next_key, step_key = jax.random.split(carry["key"])
         logits = jax.random.uniform(step_key, (13,), dtype=jnp.float32) * 2.0 - 1.0
-        return BrainAction(logits=logits), {"key": next_key}
+        return _base_action(logits, obs), {"key": next_key}
 
     def default_params(self) -> dict:
         return {}
@@ -84,7 +91,7 @@ class BlindForager:
         """Return the action of this step, which depends only on the key and the step count."""
         next_key, key = jax.random.split(carry["key"])
         logits = self._patrol_logits(carry["step"]) if self._patrol else self._roam_logits(key, carry["step"])
-        return BrainAction(logits=logits), {"key": next_key, "step": carry["step"] + 1}
+        return _base_action(logits, obs), {"key": next_key, "step": carry["step"] + 1}
 
     @staticmethod
     def _roam_logits(key, step):
@@ -135,7 +142,7 @@ class ReactiveForager:
             0.65,
             vision_rays=self._vision_rays,
         )
-        return BrainAction(logits=logits), {"key": next_key}
+        return _base_action(logits, obs), {"key": next_key}
 
     def default_params(self) -> dict:
         return {"target_rgb": _DEFAULT_RGB}
@@ -154,7 +161,8 @@ class CarefulForager:
         next_key, key = jax.random.split(carry["key"])
         near_scores = _edible_scores(near, params["target_rgb"], sharp=True)
         logits, _hit = _seek(near_scores, _far_food_scores(far), near, key, _EAT, 0.65, _FAR_SHARE)
-        return BrainAction(logits=_stop_at_gap(logits, near, jax.random.fold_in(key, 2))), {"key": next_key}
+        logits = _stop_at_gap(logits, near, jax.random.fold_in(key, 2))
+        return _base_action(logits, obs), {"key": next_key}
 
     def default_params(self) -> dict:
         return {"target_rgb": _DEFAULT_RGB}
@@ -180,7 +188,7 @@ class WaitNearWater:
         )
         logits = jnp.where(hit, eat_logits, jnp.where(liquid_near, stay_logits, nav_logits))
         new_carry = {"key": next_key, "timer": carry["timer"] + 1}
-        return BrainAction(logits=logits), new_carry
+        return _base_action(logits, obs), new_carry
 
     def default_params(self) -> dict:
         return {"target_rgb": _DEFAULT_RGB}
@@ -223,7 +231,7 @@ class ChainAgent:
             "dug": dug,
             "away": away,
         }
-        return BrainAction(logits=logits), new_carry
+        return _base_action(logits, obs), new_carry
 
     def default_params(self) -> dict:
         """Return the prototypes of ripe food and of the plant that bears it."""
@@ -285,7 +293,7 @@ class _CueForager:
         dist_b = ((aim_rgb - params["cue_b"]) ** 2).sum()
         ate_a = acted & (dist_a < dist_b)
         ate_b = acted & (dist_b <= dist_a)
-        return BrainAction(logits=logits), self._next_carry(next_key, val_a, val_b, ate_a, ate_b)
+        return _base_action(logits, obs), self._next_carry(next_key, val_a, val_b, ate_a, ate_b)
 
     def default_params(self) -> dict:
         return {"cue_a": _DEFAULT_RGB[0], "cue_b": _DEFAULT_RGB[2]}

@@ -8,10 +8,9 @@ from statistics import median
 import jax
 import jax.numpy as jnp
 import numpy as np
-
-from evolutionary_neural_networks.matter.cells import Config, initial_cells
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
-from evolutionary_neural_networks.matter.fluids.pressure import project_velocity
+from matter_physics.cells import Config, initial_cells
+from matter_physics.chemistry import compile_catalog
+from matter_physics.fluids.pressure import project_velocity
 
 
 def _column(model, length, mixed):

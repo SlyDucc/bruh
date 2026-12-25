@@ -7,10 +7,10 @@ import flax.struct
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells, Config, initial_cells
+from matter_physics.chemistry import Chemistry
 
 from ..agents import Bodies, BodyConfig, compute_grounded, is_passable, signal_width
-from ..cells import Cells, Config, initial_cells
-from ..chemistry import Chemistry
 from ..flow import enable_flow
 
 
@@ -26,6 +26,7 @@ class WorldConfig:
     persist_world: bool = False
     move_capacity: int | None = None
     fluid_flow: bool = False
+    cuda_passes: tuple[str, ...] = ()
 
 
 class WorldState(flax.struct.PyTreeNode):

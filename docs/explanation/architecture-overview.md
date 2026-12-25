@@ -13,9 +13,14 @@ stale_after: "2027-06-12"
 
 # Architecture overview
 
-This document maps the current system.
-The 3D material world holds the center.
-One brain type serves the material world in matter mode.
+The [matter-physics repository](https://github.com/SlyDucc/matter-physics) contains the physics engine.
+The dependency in `pyproject.toml` pins the engine and its catalog to one commit.
+Python imports the engine as `matter_physics`.
+Older physics imports under `evolutionary_neural_networks.matter` still work.
+
+Each world step resolves agent actions, calls `run_ticks` with the updated cells, then applies body effects.
+The engine reads the chemistry tables, random key, tick number, and pass schedule.
+It returns the new cells as JAX arrays.
 
 ```text
 catalog TOML -> Chemistry -> cells -> passes -> senses -> brain
@@ -30,7 +35,8 @@ evolution <- fitness <- bodies <- actions <- logits <- growing brain
 
 | Part | Folder | Responsibility |
 | :--- | :--- | :--- |
-| Material world | `src/evolutionary_neural_networks/matter/` | Physics, materials, bodies, senses, and actions |
+| Physics engine | `matter_physics/` | Catalog, chemistry, cells, physics passes, CUDA kernels, and tick schedule |
+| Material world | `src/evolutionary_neural_networks/matter/` | Bodies, senses, actions, and world steps |
 | Brains | `src/evolutionary_neural_networks/brains/` | The brains, plasticity, and mutation |
 | Scenarios | `src/evolutionary_neural_networks/scenarios/` | Worlds in `environments/`, goals in `tasks/`, selection in `evolution/`, stage runs in `runner/`, stage scores in `evaluation/`, and the definition of each stage in `stages.py` |
 | Matter viewer | `src/evolutionary_neural_networks/viewer/` | Material world and sandbox HTTP servers |

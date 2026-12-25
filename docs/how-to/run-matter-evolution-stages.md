@@ -548,7 +548,8 @@ Both scripts exit with 1 when a gate fails.
 Pass `--full-adr` to `experiments/gates/ecosystem_gates.py` for 32 seeds and 10000 ticks.
 
 Gate 3 deletes every edible cell before it measures recovery.
-In the [life catalog](../../src/evolutionary_neural_networks/matter/catalog/life.toml), this deletes all seed, plant, fruit and rot cells.
+With the [life catalog](https://github.com/SlyDucc/matter-physics/blob/main/src/matter_physics/catalog/life.toml),
+this deletes all seed, plant, fruit, and rot cells.
 Only seeds produce plants, only plants produce fruit, and only fruit produces seeds.
 With this catalog, no food source remains after deletion.
 The gate can fail even when food grows in an intact world.

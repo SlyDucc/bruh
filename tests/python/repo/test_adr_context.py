@@ -23,7 +23,7 @@ def test_scope_map_names_current_paths():
 
 def test_planned_files_and_tests_share_one_decision():
     paths = [
-        Path(f"{PACKAGE}/matter/fluids/flow.py"),
+        Path(f"{PACKAGE}/matter/flow.py"),
         Path("tests/python/matter/fluids/test_pipe_flow.py"),
     ]
     output = router.render(paths)
@@ -32,7 +32,7 @@ def test_planned_files_and_tests_share_one_decision():
     assert "docs/adr/0015-" not in output
     assert "docs/adr/0022-" not in output
     assert output == router.render(paths[::-1])
-    assert "docs/adr/0020-" not in router.render([Path(f"{PACKAGE}/matter/physics/move.py.bak")])
+    assert "docs/adr/0020-" not in router.render([Path(f"{PACKAGE}/matter/flow.py.bak")])
 
 
 def test_future_paths_and_advisory_context():

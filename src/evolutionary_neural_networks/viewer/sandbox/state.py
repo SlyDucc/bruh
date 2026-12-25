@@ -7,13 +7,13 @@ from typing import Any, NamedTuple
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Cells, Config, FluidCells, initial_cells
+from matter_physics.chemistry import Chemistry, compile_catalog
+from matter_physics.fluids.flow import enable_flow
+from matter_physics.step import DEFAULT_PASSES, pass_rates_for_ticks
 
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig, compute_grounded
-from evolutionary_neural_networks.matter.cells import Cells, Config, FluidCells, initial_cells
-from evolutionary_neural_networks.matter.chemistry import Chemistry, compile_catalog
-from evolutionary_neural_networks.matter.fluids.flow import enable_flow
 from evolutionary_neural_networks.matter.sandbox import PASS_NAMES, Scene, apply_edit, empty_bodies
-from evolutionary_neural_networks.matter.step import DEFAULT_PASSES, pass_rates_for_ticks
 from evolutionary_neural_networks.viewer.limits import MAX_SEED, check_int
 from evolutionary_neural_networks.viewer.sandbox.body_slots import place_body, resize_bodies
 from evolutionary_neural_networks.viewer.sandbox.edit_history import EditHistory

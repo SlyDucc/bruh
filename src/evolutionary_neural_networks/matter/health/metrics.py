@@ -3,13 +3,13 @@
 import flax.struct
 import jax
 import jax.numpy as jnp
+from matter_physics.cells import Cells
+from matter_physics.chemistry import Chemistry
+from matter_physics.physics.move import move_pass
+from matter_physics.schema.base import GAS, LIQUID, SELF
+from matter_physics.step import run_ticks
 
-from ..cells import Cells
-from ..chemistry import Chemistry
 from ..flow import refresh_flow
-from ..physics.move import move_pass
-from ..schema.base import GAS, LIQUID, SELF
-from ..step import run_ticks
 
 
 @flax.struct.dataclass

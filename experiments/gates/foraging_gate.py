@@ -14,9 +14,9 @@ import argparse
 import jax
 import jax.numpy as jnp
 import numpy as np
+from matter_physics.cells import Config
+from matter_physics.chemistry import compile_catalog
 
-from evolutionary_neural_networks.matter.cells import Config
-from evolutionary_neural_networks.matter.chemistry import compile_catalog
 from evolutionary_neural_networks.matter.scripted import BlindForager, CarefulForager, RandomAgent
 from evolutionary_neural_networks.matter.world import WorldConfig
 from evolutionary_neural_networks.scenarios.environments import EnvironmentMix
