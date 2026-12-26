@@ -30,6 +30,12 @@ _FWD_BASIS = ((1, 0), (0, 1), (-1, 0), (0, -1))
 _RIGHT_BASIS = ((0, 1), (-1, 0), (0, -1), (1, 0))
 
 
+def _ray_proximity(entry: np.ndarray, vision_range: int) -> np.ndarray:
+    # Test the original face distance. Native cast_ray rounds the bucket to float32 before adding one.
+    step = np.ceil(entry).astype(np.float32)
+    return np.where(entry <= vision_range, np.float32(1) / (np.float32(1) + step), np.float32(0))
+
+
 @cache
 def _ray_offsets_np(vision_range: int) -> tuple[np.ndarray, np.ndarray]:
     """Return offsets and proximity per crossing, padded to the longest ray with zero proximity."""
@@ -50,7 +56,7 @@ def _ray_offsets_np(vision_range: int) -> tuple[np.ndarray, np.ndarray]:
     width = int((distances <= vision_range).sum(axis=1).max())
     order = np.argsort(distances, kind="stable")[:, :width]
     entry = np.take_along_axis(distances, order, axis=1)
-    proximity = np.where(entry <= vision_range, 1 / (1 + np.ceil(entry)), 0).astype(np.float32)
+    proximity = _ray_proximity(entry, vision_range)
     moves = np.eye(3, dtype=np.int32)[order // vision_range]
     counts = np.cumsum(moves, axis=1, dtype=np.int32)
     forward, up, right = np.moveaxis(counts * np.sign(dirs_arr).astype(np.int32)[:, None, :], -1, 0)

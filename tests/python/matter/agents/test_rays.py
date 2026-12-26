@@ -8,7 +8,13 @@ import numpy as np
 
 from evolutionary_neural_networks.brains.io import BrainObs
 from evolutionary_neural_networks.matter.agents.bodies import Bodies, BodyConfig
-from evolutionary_neural_networks.matter.agents.rays import N_RAYS, PITCH_ANGLES_DEG, YAW_ANGLES_DEG, cast_rays_all
+from evolutionary_neural_networks.matter.agents.rays import (
+    N_RAYS,
+    PITCH_ANGLES_DEG,
+    YAW_ANGLES_DEG,
+    _ray_proximity,
+    cast_rays_all,
+)
 from evolutionary_neural_networks.matter.agents.senses import _mat_table, sense_all
 from evolutionary_neural_networks.matter.cells import Config, initial_cells
 from evolutionary_neural_networks.matter.chemistry import compile_catalog
@@ -41,6 +47,17 @@ def _bodies(positions, facings, alive=None):
         inv_has=jnp.zeros((n, 1), dtype=jnp.bool_),
         alive=jnp.asarray(alive, dtype=jnp.bool_),
     )
+
+
+def test_ray_proximity_rounds_the_bucket_like_native_float32():
+    # A straight ray enters each voxel half a cell before its center. Avoid building a 2**24-cell table.
+    limit = 1 << 24
+    entry = np.array([limit - 1.5, limit - 0.5, limit + 0.5, limit + 1.5])
+    proximity = _ray_proximity(entry, limit + 1)
+    expected = np.float32(2.0**-24)
+    assert proximity.dtype == np.float32
+    np.testing.assert_array_equal(proximity, [expected, expected, expected, 0])
+    np.testing.assert_array_equal(_ray_proximity(entry, limit), [expected, expected, 0, 0])
 
 
 def test_foveated_ray_spots_distant_fruit_and_occludes_behind_rock():
