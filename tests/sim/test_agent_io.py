@@ -14,7 +14,7 @@ def replay(lower, *inputs):
     with native.reference():
         baseline = lower()
     candidate = lower()
-    for operation in ("sim_step", "sim_observe"):
+    for operation in ("sim_step", "bruh_observe"):
         assert operation in candidate.as_text() and operation not in baseline.as_text()
     assert "xla_python" not in candidate.as_text()
     # Timing-based GPU autotuning can select different arithmetic for the same brain update.

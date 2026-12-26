@@ -12,9 +12,10 @@ from sim.step import configured_passes, pass_rates_for_ticks, run_ticks
 
 from ..agents import Bodies, apply_body_effects, resolve_burial
 from ..agents.actions import apply_actions
+from ..agents.bodies import learning_signal
 from ..agents.senses import sense_all
 from . import environment
-from .brain_io import brain_actions, observations
+from .brain_io import brain_actions, decode_actions, observations
 from .state import WorldConfig, WorldState
 
 
@@ -49,9 +50,9 @@ def _metrics(bodies: Bodies, reward_delta: jax.Array, food_eaten: jax.Array, bef
 
 
 def _zero_metrics(count: int) -> dict:
-    """Return zero metrics with the step metric shapes, for loop starts."""
+    """Match the step metric shapes and the default integer width of the alive count."""
     return {
-        "alive_count": jnp.zeros((), jnp.int32),
+        "alive_count": jnp.zeros((), int),
         "energy_mean": jnp.zeros((), jnp.float32),
         "health_mean": jnp.zeros((), jnp.float32),
         "reward_delta": jnp.zeros((count,), jnp.float32),
@@ -98,8 +99,10 @@ def _native(state, chem):
 def observe_world(state, chem, config):
     """Read the same observation fields for every brain, without changing any part of the world."""
     if _native(state, chem):
-        return environment.observe(state, chem, config.body)
-    return observations(sense_all(state.cells, state.bodies, chem, config.body), state.last_reward_delta)
+        readings = environment.observe(state, chem, config.body)
+    else:
+        readings = sense_all(state.cells, state.bodies, chem, config.body)
+    return observations(readings, state.last_reward_delta)
 
 
 def resolve_step(
@@ -120,16 +123,24 @@ def resolve_step(
     avoid a second grid copy. When requested, action events always come last.
     """
     passes = configured_passes(config.move_capacity, config.cuda_passes)
-    # Sparse movement needs the batch-wide overflow decision in the movement pass.
-    if config.move_capacity is None and _native(state, chem):
-        result = environment.step(
-            state, logits, chem, config, rate_tick, static_rate_mod, snapshot=snapshot, record_events=record_events
-        )
-        after = WorldState(brain_carry=brain_carry, **result.frame._asdict())
-        resolved = (*result.snapshot, result.events) if record_events else result.snapshot
-        return after, result.food_eaten, resolved
     acted = act_step(state.cells, state.bodies, logits, chem, config.body, state.key, record_events=record_events)
     cells_1, bodies_1, expected_cost = acted.resolved[:3]
+    resolved = acted.resolved if snapshot else acted.resolved[3:]
+    # Sparse movement needs the batch-wide overflow decision in the movement pass.
+    if config.move_capacity is None and _native(state, chem):
+        frame = environment.step(state, decode_actions(logits), chem, config, rate_tick, static_rate_mod)
+        # Clipping and physics can erase the meal and action information needed by training.
+        feedback = learning_signal(
+            state.bodies.alive,
+            frame.bodies.energy,
+            frame.bodies.health,
+            acted.energy_before,
+            acted.health_before,
+            expected_cost,
+            config.body,
+        )
+        after = WorldState(brain_carry=brain_carry, last_reward_delta=feedback, **frame._asdict())
+        return after, acted.food_eaten, resolved
     rates = pass_rates_for_ticks(config.physics_ticks) if config.use_pass_rates else None
     cells_2 = run_ticks(
         cells_1,
@@ -154,7 +165,7 @@ def resolve_step(
         step=state.step + jnp.asarray(1, jnp.int32),
         key=acted.next_key,
     )
-    return new_state, acted.food_eaten, acted.resolved if snapshot else acted.resolved[3:]
+    return new_state, acted.food_eaten, resolved
 
 
 def advance_world(
@@ -192,6 +203,30 @@ def advance_world(
     return new_state, food_eaten, logits, resolved
 
 
+@jax.custom_batching.custom_vmap
+def _any_alive(alive):
+    """Keep one scalar predicate across all worlds so vmap can skip an entire branch."""
+    return jnp.any(alive)
+
+
+@_any_alive.def_vmap
+def _batch_any_alive(size, mapped, alive):
+    return _any_alive(alive), False
+
+
+def _idle_step(state, chem, config, rate_tick, static_rate_mod):
+    """Advance physics with the zero actions and frozen memory of dead bodies."""
+    count = state.bodies.pos.shape[0]
+    actions = environment.Actions(
+        jnp.zeros((count, 6), jnp.float32),
+        jnp.zeros((count,), jnp.uint8),
+        jnp.zeros_like(state.bodies.signal),
+    )
+    frame = environment.step(state, actions, chem, config, rate_tick, static_rate_mod)
+    metrics = _zero_metrics(count)
+    return state.replace(last_reward_delta=metrics["reward_delta"], **frame._asdict()), metrics
+
+
 def step_world(
     state: WorldState,
     genomes,
@@ -204,10 +239,19 @@ def step_world(
     record_events=False,
 ) -> tuple[WorldState, dict]:
     """Run one agent step and return its metrics. Only event-aware callers receive action arrays."""
-    new_state, food_eaten, _logits, resolved = advance_world(
-        state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events, snapshot=False
+
+    def active():
+        new_state, food_eaten, _logits, resolved = advance_world(
+            state, genomes, chem, brain, config, rate_tick, static_rate_mod, record_events=record_events, snapshot=False
+        )
+        metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, state.bodies)
+        if record_events:
+            metrics["action_events"] = resolved[-1]
+        return new_state, metrics
+
+    # On CPU the branch changes float fusion in live steps and shifts feedback (test_growing_brain_event_replay).
+    if jax.default_backend() != "gpu" or record_events or config.move_capacity is not None or not _native(state, chem):
+        return active()
+    return jax.lax.cond(
+        _any_alive(state.bodies.alive), active, lambda: _idle_step(state, chem, config, rate_tick, static_rate_mod)
     )
-    metrics = _metrics(new_state.bodies, new_state.last_reward_delta, food_eaten, state.bodies)
-    if record_events:
-        metrics["action_events"] = resolved[-1]
-    return new_state, metrics

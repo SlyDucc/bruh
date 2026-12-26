@@ -181,8 +181,11 @@ def _resolve(i, carry, cfg, *, active=None):
     cells, bodies, action_cost, result = _apply_interact(
         cells, bodies, chem, cfg, i, choice, tx, ty, tz, ax, ay, az, valid, alive_i, empty_id, active=active
     )
-    cells, bodies, signal_cost = _apply_signal(cells, bodies, cfg, i, nx, ny, nz, logits_i, alive_i, active=active)
-    step_cost = jnp.where(alive_i, jnp.float32(cfg.life_cost) + move_cost + action_cost + signal_cost, jnp.float32(0.0))
+    prior_cost = jnp.float32(cfg.life_cost) + move_cost + action_cost
+    cells, bodies, step_cost = _apply_signal(
+        cells, bodies, cfg, i, nx, ny, nz, logits_i, alive_i, prior_cost=prior_cost, active=active
+    )
+    step_cost = jnp.where(alive_i, step_cost, jnp.float32(0.0))
     energy_now = jnp.where(alive_i, bodies.energy[i] - step_cost, bodies.energy[i])
     grounded_now = jnp.where(alive_i, _grounded_at(bodies, cells, chem, nx, ny, nz, i), bodies.grounded[i])
     bodies = bodies.replace(

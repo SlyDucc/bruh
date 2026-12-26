@@ -54,7 +54,9 @@ Close the issue when the ADR is accepted or rejected (`docs/how-to/add-an-adr.md
 ### `matter/` layers (ADR 0012, ADR 0030)
 
 [Sim](https://github.com/SlyDucc/sim/tree/main/src) runs the environment in C++ and CUDA.
-The `sim` bindings and material catalog live in `src/sim/`. The brain adapters and tasks live in `matter/`.
+Sim accepts physical commands and writes only the current state.
+The `sim` package and material catalog live in `src/sim/`. Native bindings and sensors live in `bindings/sim/`.
+The brain adapters, action selection, and learning signals live in `matter/`.
 Existing imports under `evolutionary_neural_networks.matter` still resolve to the same physics modules.
 
 A module imports only its own layer or earlier layers. See `tests/python/matter/test_import_layers.py`.

@@ -95,11 +95,12 @@ def _reset(config, chem, brain, key, spawn_pos, cells, tick):
     if cells is not None and config.fluid_flow and tick is None:
         cells = enable_flow(cells, chem)
     if supported(cells, chem, key):
-        frame, failed = environment.reset(config, chem, key, spawn_pos, cells, tick)
-        if spawn_pos is None and not isinstance(failed, Tracer) and failed:
+        frame = environment.reset(config, chem, key, spawn_pos, cells, tick)
+        if spawn_pos is None and not isinstance(frame.bodies.alive, Tracer) and not frame.bodies.alive.all():
             # Recover the original floor capacity error only for failed eager placements.
             _default_positions(frame.cells, chem, count)
-        return WorldState(brain_carry=brain_carry, **frame._asdict())
+        feedback = jnp.zeros((count,), jnp.float32)
+        return WorldState(brain_carry=brain_carry, last_reward_delta=feedback, **frame._asdict())
     if cells is None:
         cells = initial_cells(config.grid, chem)
         if config.fluid_flow:

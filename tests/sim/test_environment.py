@@ -11,9 +11,11 @@ from evolutionary_neural_networks.brains.io import ARCHITECTURES, BrainObs, matt
 from evolutionary_neural_networks.brains.registry import make_brain
 from evolutionary_neural_networks.matter.agents import BodyConfig
 from evolutionary_neural_networks.matter.agents.senses import sense_all
+from evolutionary_neural_networks.matter.scripted import RandomAgent
 from evolutionary_neural_networks.matter.world import (
     WorldConfig,
     act_step,
+    brain_io,
     environment,
     init_world,
     reset_bodies,
@@ -27,7 +29,7 @@ from sim.chemistry import compile_catalog
 
 def _native_calls(lowered):
     hlo = lowered.as_text()
-    for name in ("sim_reset", "sim_observe", "sim_step"):
+    for name in ("sim_reset", "bruh_observe", "sim_step"):
         assert f"custom_call @{name}(" in hlo
     assert "xla_python" not in hlo
 
@@ -35,10 +37,10 @@ def _native_calls(lowered):
 def test_standalone_sensors_use_the_same_native_projection():
     chem = compile_catalog()
     cfg = WorldConfig(Config(8, 6, 6), max_agents=3)
-    state, failed = environment.reset(cfg, chem, jax.random.key(29))
-    assert not failed
+    state = environment.reset(cfg, chem, jax.random.key(29))
+    assert state.bodies.alive.all()
     program = jax.jit(lambda c, b: sense_all(c, b, chem, cfg.body)).lower(state.cells, state.bodies)
-    assert "custom_call @sim_observe(" in program.as_text()
+    assert "custom_call @bruh_observe(" in program.as_text()
     actual = program.compile()(state.cells, state.bodies)
     obs = environment.observe(state, chem, cfg.body)
     _same(actual, (obs.spatial, obs.scalar, obs.aim_features))
@@ -97,34 +99,61 @@ def test_brain_rollout(architecture):
     np.testing.assert_array_equal(metrics["reward_delta"][:, -1], state.last_reward_delta)
 
 
+def test_observation_depends_only_on_current_physical_state():
+    chem = compile_catalog()
+    cfg = WorldConfig(Config(8, 6, 6), max_agents=2)
+    state = init_world(cfg, chem, make_brain(matter_brain_config()), jax.random.key(8))
+    changed = state.replace(last_reward_delta=jnp.array([-999.0, 999.0]))
+    obs = environment.observe(state, chem, cfg.body)
+    _same(obs, environment.observe(changed, chem, cfg.body))
+    assert obs._fields == ("spatial", "scalar", "aim_features")
+
+
 @pytest.mark.parametrize("fluid", [False, True])
-def test_direct_policy_and_terminal_flags(fluid):
+def test_direct_policy_receives_only_the_current_frame(fluid):
     chem = compile_catalog()
     body = BodyConfig(initial_energy=0.5, max_health=1.0)
     cfg = WorldConfig(Config(8, 6, 6), body=body, max_agents=2, physics_ticks=1, fluid_flow=fluid)
 
     def two_steps(key, actions):
-        state, failed = environment.reset(cfg, chem, key)
+        state = environment.reset(cfg, chem, key)
         first = environment.step(state, actions, chem, cfg)
-        obs = environment.observe(first.frame, chem, body)
-        last = environment.step(first.frame, actions, chem, cfg)
-        return failed, first, obs, last
+        obs = environment.observe(first, chem, body)
+        last = environment.step(first, actions, chem, cfg)
+        return state, first, obs, last
 
     keys = jax.random.split(jax.random.key(1), 2)
-    actions = jnp.zeros((2, 2, 13)).at[0, :, 6].set(jnp.inf).at[0, :, 1].set(jnp.nan).at[0, :, 7].set(30.0)
+    actions = environment.Actions(
+        jnp.zeros((2, 2, 6)).at[0, :, 1].set(jnp.nan),
+        jnp.full((2, 2), 255, jnp.uint8),
+        jnp.full((2, 2, 1), jnp.inf),
+    )
     program = jax.jit(jax.vmap(two_steps)).lower(keys, actions)
     _native_calls(program)
     run = program.compile()
-    failed, first, obs, last = run(keys, actions)
-    clean = jnp.where(jnp.isfinite(actions), jnp.clip(actions, -1, 1), 0)
-    expected = run(keys, clean)
-    _same((failed, first, obs, last), expected)
-    np.testing.assert_array_equal(failed, False)
-    np.testing.assert_array_equal(first.done, False)
-    np.testing.assert_array_equal(last.done, True)
-    np.testing.assert_array_equal(obs.reward_delta, first.frame.last_reward_delta)
+    state, first, obs, last = run(keys, actions)
+    _same((state, first, obs, last), run(keys, jax.tree.map(jnp.zeros_like, actions)))
+    for frame in (state, first, last):
+        assert frame._fields == ("cells", "bodies", "key", "tick", "step")
+    np.testing.assert_array_equal(state.bodies.energy, 0.5)
+    np.testing.assert_array_equal(first.bodies.energy, 0.25)
+    np.testing.assert_array_equal(last.bodies.energy, 0.0)
+    np.testing.assert_array_equal(first.bodies.alive, True)
+    np.testing.assert_array_equal(last.bodies.alive, False)
     assert np.isfinite(obs.spatial).all()
     assert np.isfinite(obs.scalar).all()
+
+
+def test_brain_output_decoding_is_separate_from_physical_controls():
+    scores = jnp.zeros((4, 15)).at[:, 6].set(0.75).at[:, 13:].set(jnp.array([-2.0, 0.5]))
+    scores = scores.at[0, 1].set(jnp.inf).at[0, 9].set(jnp.nan)
+    scores = scores.at[1, 8:10].set(1.0).at[2, 11].set(2.0).at[2, 12].set(3.0).at[3, 12].set(0.5)
+    controls = jax.jit(brain_io.decode_actions)(scores)
+    assert controls.motion.shape == (4, 6)
+    assert controls.interaction.dtype == jnp.uint8
+    np.testing.assert_array_equal(controls.motion, 0.0)
+    np.testing.assert_array_equal(controls.interaction, [0, 1, 4, 5])
+    np.testing.assert_array_equal(controls.signal, [[0.75, -1.0, 0.5]] * 4)
 
 
 def _same(actual, expected):
@@ -134,6 +163,91 @@ def _same(actual, expected):
         if jax.dtypes.issubdtype(a.dtype, jax.dtypes.prng_key):
             a, b = jax.random.key_data(a), jax.random.key_data(b)
         assert np.asarray(a).tobytes() == np.asarray(b).tobytes(), jax.tree_util.keystr(path)
+
+
+@pytest.mark.parametrize(("batch", "x64"), [((), False), ((2, 3), True)])
+def test_idle_and_mixed_worlds_match_full_step(batch, x64):
+    """One live body anywhere in the batch must keep the regular action path."""
+    with jax.enable_x64(x64):
+        chem = compile_catalog()
+        body = BodyConfig(signal_channels=3)
+        cfg = WorldConfig(Config(6, 6, 6), body=body, max_agents=2, physics_ticks=2)
+        brain = RandomAgent()
+        cells = initial_cells(cfg.grid, chem)
+        cells = cells.replace(material=cells.material.at[3, 4, 3].set(chem.names.index("sand")))
+        state = init_world(cfg, chem, brain, jax.random.key(19), cells=cells)
+        state = state.replace(
+            last_reward_delta=jnp.array([-3.0, -1.0], jnp.float32),
+            bodies=state.bodies.replace(signal=jnp.ones_like(state.bodies.signal)),
+            tick=jnp.int32(10),
+            step=jnp.int32(5),
+        )
+        state = jax.tree.map(lambda x: jnp.broadcast_to(x, (*batch, *x.shape)), state)
+
+        def lower(events):
+            def step(s):
+                after, metrics = step_world(s, {}, chem, brain, cfg, jnp.int32(7), 3, record_events=events)
+                if events:
+                    del metrics["action_events"]
+                return after, metrics
+
+            for _ in batch:
+                step = jax.vmap(step)
+            return jax.jit(step).lower(state)
+
+        program = lower(False)
+        assert ("stablehlo.case" in program.as_text()) == (jax.default_backend() == "gpu")
+        run = program.compile()
+        # Event recording always evaluates the full action sequence.
+        full = lower(True).compile()
+        dead = jnp.zeros_like(state.bodies.alive)
+        for alive in (dead, dead.at[(-1,) * dead.ndim].set(True)):
+            before = state.replace(bodies=state.bodies.replace(alive=alive))
+            after, metrics = run(before)
+            _same((after, metrics), full(before))
+            np.testing.assert_array_equal(after.tick, 12)
+            np.testing.assert_array_equal(after.step, 6)
+            assert not np.array_equal(after.cells.material, before.cells.material)
+            if not alive.any():
+                _same(after.brain_carry, before.brain_carry)
+                for value in metrics.values():
+                    np.testing.assert_array_equal(value, 0)
+
+
+def test_growing_brain_event_replay():
+    """Event recording must preserve the commands, feedback and state of a long rollout."""
+    from evolutionary_neural_networks.matter.world.step import observe_world
+    from evolutionary_neural_networks.scenarios.stage_common import random_population
+    from evolutionary_neural_networks.viewer.matter_sim import build_demo_cells
+
+    chem = compile_catalog()
+    cfg = WorldConfig(Config(16, 12, 16), max_agents=4, physics_ticks=1)
+    brain = make_brain(matter_brain_config())
+    genomes = random_population(brain, cfg.max_agents, 0)
+    states = []
+    for seed in (1000, 1001):
+        cells, spots = build_demo_cells(cfg.grid, chem, seed)
+        spawn = spots[np.linspace(0, len(spots) - 1, cfg.max_agents).round().astype(int)]
+        states.append(init_world(cfg, chem, brain, jax.random.PRNGKey(seed), spawn, cells))
+    batch = jax.tree.map(lambda *xs: jnp.stack(xs), *states)
+
+    def run(events):
+        def rollout(state, genes):
+            def step(s, t):
+                after, metrics = step_world(s, genes, chem, brain, cfg, rate_tick=t, record_events=events)
+                if events:
+                    del metrics["action_events"]
+                obs = observe_world(s, chem, cfg)
+                logits, _ = brain_io.brain_actions(brain, cfg.body, genes, s.brain_carry, obs, s.bodies.alive)
+                return after, (metrics, after.bodies, obs, brain_io.decode_actions(logits))
+
+            return jax.lax.scan(step, state, jnp.arange(240, dtype=jnp.int32))
+
+        program = jax.jit(jax.vmap(rollout, (0, None))).lower(batch, genomes)
+        options = {"xla_gpu_autotune_level": 0} if jax.default_backend() == "gpu" else None
+        return program.compile(compiler_options=options)(batch, genomes)
+
+    _same(run(False), run(True))
 
 
 def test_reset_matches_original_world_and_preserves_custom_cells():
@@ -175,7 +289,7 @@ def test_eager_world_reset_rejects_a_blocked_floor(persistent):
             init_world(cfg, chem, brain, key, cells=blocked)
 
 
-def test_compiled_reset_reports_placement_failure_per_world():
+def test_compiled_reset_leaves_only_the_blocked_world_empty():
     chem = compile_catalog()
     cfg = WorldConfig(Config(8, 6, 8), max_agents=2)
     cells = initial_cells(cfg.grid, chem)
@@ -184,7 +298,6 @@ def test_compiled_reset_reports_placement_failure_per_world():
     def reset(material):
         return environment.reset(cfg, chem, jax.random.key(3), cells=cells.replace(material=material))
 
-    frame, failed = jax.jit(jax.vmap(reset))(jnp.stack((blocked, cells.material)))
-    np.testing.assert_array_equal(failed, [True, False])
+    frame = jax.jit(jax.vmap(reset))(jnp.stack((blocked, cells.material)))
     np.testing.assert_array_equal(frame.bodies.alive, [[False, False], [True, True]])
     np.testing.assert_array_equal(frame.bodies.pos[0], 1)

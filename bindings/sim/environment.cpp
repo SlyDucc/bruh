@@ -1,9 +1,12 @@
+// Bind Sim's frame operations and bruh's sensor projection to XLA.
+
 #include "agents/environment.h"
 
 #include <bit>
 #include <string_view>
 
 #include "buffers.h"
+#include "observe.h"
 
 #ifdef SIM_CUDA
 #include "agents/environment.cuh"
@@ -44,25 +47,30 @@ using binding::Options;
 
 enum class Call : uint8_t { Reset, Step, Observe };
 
-enum Mode : unsigned { kCustom = 1, kSpawn = 2, kEvents = 4, kSnapshot = 8, kPersistent = 16 };
+constexpr unsigned kCustom = 1U, kSpawn = 2U, kPersistent = 16U;
 
 template <class T>
 T decode(int32_t word) {
   if constexpr (std::is_same_v<T, float>) return std::bit_cast<float>(word);
+  if constexpr (std::is_same_v<T, bool>) {
+    if (word != 0 && word != 1) throw std::invalid_argument("invalid boolean option");
+  }
   return static_cast<T>(word);
 }
 
-sim::Environment environment(Options opts) {
+sim::Environment environment(Options opts, Call call) {
   constexpr size_t kFixed = 15;
   if (opts.size() < kFixed) throw std::invalid_argument("missing environment options");
+  const unsigned modes = call == Call::Reset ? kCustom | kSpawn | kPersistent : 0U;
+  if (static_cast<unsigned>(opts[14]) & ~modes) throw std::invalid_argument("invalid reset mode");
   sim::Environment env{sim::make_grid(opts[0], opts[1], opts[2], opts[3]), opts[9]};
   env.chem.kinds = opts[4];
   env.chem.air = opts[5];
   env.chem.slots = opts[6];
   env.chem.emits = opts[7];
-  env.flow = (opts[8] & binding::kFlow) != 0;
+  env.flow = (static_cast<unsigned>(opts[8]) & binding::kFlow) != 0;
   env.shell = opts[10];
-  env.use_pass_rates = opts[11] != 0;
+  env.use_pass_rates = decode<bool>(opts[11]);
   size_t i = kFixed;
 #define SIM_BODY_OPTION(type, name, value)                             \
   if (i >= opts.size()) throw std::invalid_argument("missing " #name); \
@@ -113,7 +121,8 @@ void bodies(Buffers& b, sim::BodyFields<ReadOnly>& body, const sim::Environment&
 template <bool ReadOnly>
 void frame(Buffers& b, sim::FrameFields<ReadOnly>& f, const sim::Environment& env, unsigned mode = 0) {
   const int w = env.grid.worlds;
-  const unsigned flags = binding::kDig | binding::kMoisture | (env.flow ? binding::kFlow : 0U);
+  unsigned flags = binding::kDig | binding::kMoisture;
+  if (env.flow) flags |= binding::kFlow;
   binding::cells(b, f.cells, env.grid, flags, sim::Operation::Move, (mode & kCustom) != 0);
   bodies(b, f.bodies, env);
   b.field(f.keys, {w, 2}, "key", false);
@@ -127,7 +136,7 @@ struct Target {
   bool gpu{};
 #endif
 
-  void reset(const sim::Environment& env, sim::AgentState state, const sim::Reset& opts,
+  void reset(const sim::Environment& env, sim::Frame state, const sim::Reset& opts,
              std::span<std::byte> scratch) const {
 #ifdef SIM_CUDA
     if (gpu) return sim::reset_cuda(env, state, opts, scratch, stream);
@@ -135,35 +144,36 @@ struct Target {
     sim::reset(env, state, opts, scratch);
   }
 
-  void observe(const sim::Environment& env, sim::ReadState state, sim::Observations obs) const {
+  void observe(const sim::Environment& env, sim::ReadFrame state, bruh::Perception perception,
+               bruh::Observations obs) const {
 #ifdef SIM_CUDA
-    if (gpu) return sim::observe_cuda(env, state, obs, stream);
+    if (gpu) return bruh::observe_cuda(env, state, perception, obs, stream);
 #endif
-    sim::observe(env, state, obs);
+    bruh::observe(env, state, perception, obs);
   }
 
-  void step(const sim::Environment& env, sim::ReadFrame in, std::span<const float> actions, sim::AgentState out,
-            std::span<uint8_t> done, int ticks, std::span<std::byte> scratch, const sim::StepOptions& opts) const {
+  void step(const sim::Environment& env, sim::ReadFrame in, sim::Actions actions, sim::Frame out, int ticks,
+            std::span<std::byte> scratch, const sim::StepOptions& opts) const {
 #ifdef SIM_CUDA
-    if (gpu) return sim::step_cuda(env, in, actions, out.frame, out.reward, done, ticks, scratch, stream, opts);
+    if (gpu) return sim::step_cuda(env, in, actions, out, ticks, scratch, stream, opts);
 #endif
-    sim::step(env, in, actions, out.frame, out.reward, done, ticks, scratch, opts);
+    sim::step(env, in, actions, out, ticks, scratch, opts);
   }
 };
 
-void reset(Target target, Buffers& b, sim::Environment& env, Options opts) {
+void reset(Target target, Buffers& b, Options opts) {
+  auto env = environment(opts, Call::Reset);
   const unsigned mode = opts[14];
+  if ((mode & kPersistent) && !(mode & kCustom)) throw std::invalid_argument("a persistent reset requires cells");
   const int w = env.grid.worlds, a = env.agents;
   const size_t count = static_cast<size_t>(w) * a;
-  sim::AgentState out{};
-  frame(b, out.frame, env, mode);
-  out.reward = {b.output<float>({w, a}, "reward"), count};
+  sim::Frame out{};
+  frame(b, out, env, mode);
   sim::Reset options{};
   if (mode & kCustom) options.mode = sim::ResetMode::UseCells;
   if (mode & kPersistent) options.mode = sim::ResetMode::BodiesOnly;
   options.seeds = {b.input<sim::Key>({w, 2}, "seeds"), static_cast<size_t>(w)};
   if (mode & kSpawn) options.spawn = {b.input<int32_t>({w, a, 3}, "spawn"), 3 * count};
-  options.failed = {b.output<uint8_t>({w}, "failed", ffi::PRED), static_cast<size_t>(w)};
   catalog(b, env, opts[8]);
   std::span<std::byte> workspace{};
   if (env.flow && !(mode & kCustom)) {
@@ -174,67 +184,56 @@ void reset(Target target, Buffers& b, sim::Environment& env, Options opts) {
   target.reset(env, out, options, workspace);
 }
 
-void observe(Target target, Buffers& b, sim::Environment& env, Options opts) {
+void observe(Target target, Buffers& b, Options opts) {
+  constexpr size_t kPerception = 4;
+  if (opts.size() < kPerception) throw std::invalid_argument("missing perception options");
+  auto env = environment(opts.first(opts.size() - kPerception), Call::Observe);
+  const auto p = opts.last(kPerception);
+  const bruh::Perception perception{decode<bool>(p[0]), decode<float>(p[1]), decode<bool>(p[2]), decode<int>(p[3])};
   const int w = env.grid.worlds, a = env.agents;
   const size_t count = static_cast<size_t>(w) * a;
-  sim::ReadState state{};
-  frame(b, state.frame, env);
+  sim::ReadFrame state{};
+  frame(b, state, env);
   catalog(b, env, opts[8]);
-  const int width = env.body.scalar_width();
-  constexpr int kCells = sim::kSpatialCells, kChannels = sim::kSpatialChannels;
-  sim::Observations obs{
+  const int width = bruh::scalar_width(env.body);
+  constexpr int kCells = bruh::kSpatialCells, kChannels = bruh::kSpatialChannels;
+  bruh::Observations obs{
       {b.output<float>({w, a, kCells, kChannels}, "spatial"), count * kCells * kChannels},
       {b.output<float>({w, a, width}, "scalar"), count * width},
       {b.output<float>({w, a, kChannels}, "aim_features"), count * kChannels},
   };
   b.finish();
-  target.observe(env, state, obs);
+  target.observe(env, state, perception, obs);
 }
 
-void step(Target target, Buffers& b, sim::Environment& env, Options opts) {
+void step(Target target, Buffers& b, Options opts) {
+  auto env = environment(opts, Call::Step);
   const int w = env.grid.worlds, a = env.agents;
   const size_t count = static_cast<size_t>(w) * a;
-  const Dims agents{w, a};
   sim::ReadFrame in{};
-  sim::AgentState out{};
+  sim::Frame out{};
   frame(b, in, env);
-  frame(b, out.frame, env);
-  out.reward = {b.output<float>(agents, "reward"), count};
-  const int width = env.body.action_width();
-  const auto* actions = b.input<float>({w, a, width}, "actions");
-  auto* done = b.output<uint8_t>({w}, "done", ffi::PRED);
+  frame(b, out, env);
+  const int width = env.body.signal_width();
+  const sim::Actions actions{
+      {b.input<float>({w, a, sim::kMotionWidth}, "motion"), count * sim::kMotionWidth},
+      {b.input<uint8_t>({w, a}, "interaction"), count},
+      {b.input<float>({w, a, width}, "signal"), count * width},
+  };
   sim::StepOptions options{};
   options.rate_tick = {b.input<int32_t>({w}, "rate_tick"), static_cast<size_t>(w)};
   options.rate_residue = opts[13];
-  options.food_eaten = {b.output<float>(agents, "food_eaten"), count};
-  const unsigned mode = opts[14];
-  if (mode & kSnapshot) {
-    binding::cells(b, options.acted_cells, env.grid, opts[8], sim::Operation::Move, false);
-    bodies(b, options.acted_bodies, env);
-    options.expected_cost = {b.output<float>(agents, "expected_cost"), count};
-  }
-  if (mode & kEvents) {
-    options.events = {b.output<uint8_t>(agents, "dug", ffi::PRED),
-                      b.output<uint8_t>(agents, "placed", ffi::PRED),
-                      b.output<int32_t>(agents, "x"),
-                      b.output<int32_t>(agents, "y"),
-                      b.output<int32_t>(agents, "z"),
-                      b.output<uint8_t>(agents, "before"),
-                      b.output<uint8_t>(agents, "after")};
-  }
   catalog(b, env, opts[8]);
-  target.step(env, in, {actions, count * width}, out, {done, static_cast<size_t>(w)}, opts[12],
-              b.scratch(sim::environment_bytes(env)), options);
+  target.step(env, in, actions, out, opts[12], b.scratch(sim::environment_bytes(env)), options);
 }
 
 template <Call Operation>
 ffi::Error dispatch(Target target, ffi::RemainingArgs args, ffi::RemainingRets rets, Options opts) {
   try {
     Buffers b(args, rets);
-    auto env = environment(opts);
-    if constexpr (Operation == Call::Reset) reset(target, b, env, opts);
-    if constexpr (Operation == Call::Observe) observe(target, b, env, opts);
-    if constexpr (Operation == Call::Step) step(target, b, env, opts);
+    if constexpr (Operation == Call::Reset) reset(target, b, opts);
+    if constexpr (Operation == Call::Observe) observe(target, b, opts);
+    if constexpr (Operation == Call::Step) step(target, b, opts);
     return ffi::Error::Success();
   } catch (const std::invalid_argument& e) {
     return ffi::Error::InvalidArgument(e.what());
@@ -262,7 +261,7 @@ ffi::Error gpu(cudaStream_t stream, ffi::RemainingArgs args, ffi::RemainingRets 
                                 ffi::Ffi::Bind().RemainingArgs().RemainingRets().Attr<Options>("options"))
 BIND_CPU(sim_reset_cpu, Reset);
 BIND_CPU(sim_step_cpu, Step);
-BIND_CPU(sim_observe_cpu, Observe);
+BIND_CPU(bruh_observe_cpu, Observe);
 #undef BIND_CPU
 
 #ifdef SIM_CUDA
@@ -274,6 +273,6 @@ BIND_CPU(sim_observe_cpu, Observe);
       {ffi::Traits::kCmdBufferCompatible})
 BIND_GPU(sim_reset_cuda, Reset);
 BIND_GPU(sim_step_cuda, Step);
-BIND_GPU(sim_observe_cuda, Observe);
+BIND_GPU(bruh_observe_cuda, Observe);
 #undef BIND_GPU
 #endif

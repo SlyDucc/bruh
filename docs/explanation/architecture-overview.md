@@ -18,24 +18,29 @@ The build fetches the commit in `pyproject.toml` and links the JAX bindings to S
 Python imports these bindings as `sim`.
 Older physics imports under `evolutionary_neural_networks.matter` still work.
 
-Sim resets worlds, places agents, and projects the scene into sensor arrays.
-Each brain reads the sensors and the previous reward, updates its own memory, and returns an action array.
-Sim bounds the actions, resolves conflicts, runs the physics ticks, and applies body effects.
-The next frame, rewards, and terminal flags stay on the device.
+Sim resets worlds and places agents. A frame holds cells, bodies, the random key, tick and step.
+An agent can read the frame directly. The [sensors](../../bindings/sim/observe.h) here project it into arrays.
+Each brain reads those arrays and its previous training signal, updates its memory and returns action scores.
+
+The [brain adapter](../../src/evolutionary_neural_networks/matter/world/brain_io.py) chooses physical commands.
+Sim bounds the commands, resolves conflicts, runs the physics ticks and applies body effects.
+It writes only the next frame. The training code computes feedback and decides when to reset.
 The [replay tests](../../tests/sim/test_agent_io.py) load the JAX reference from a separate checkout.
 
 ```text
-catalog TOML -> Chemistry -> reset -> frame -> observe -> brain
-                                        ^                   |
-                                        |                   v
-evolution <- fitness <- rewards <----- step <----------- actions
+catalog TOML -> Chemistry -> reset -> frame -> sensors -> brain
+                                       ^  |                 |
+                                       |  v                 v
+                                       |  training       commands
+                                       |                    |
+                                       +------ step <-------+
 ```
 
 ## System map
 
 | Part | Folder | Responsibility |
 | :--- | :--- | :--- |
-| Sim bindings | `bindings/sim/`, `src/sim/` | Catalog, array layouts, pass scheduling, and native calls |
+| Sim bindings | `bindings/sim/`, `src/sim/` | Catalog, array layouts, native sensors, and physics calls |
 | Material world | `src/evolutionary_neural_networks/matter/` | Body settings, sensors, actions, and rollouts |
 | Brains | `src/evolutionary_neural_networks/brains/` | The brains, plasticity, and mutation |
 | Scenarios | `src/evolutionary_neural_networks/scenarios/` | Worlds in `environments/`, goals in `tasks/`, selection in `evolution/`, stage runs in `runner/`, stage scores in `evaluation/`, and the definition of each stage in `stages.py` |

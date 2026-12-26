@@ -193,7 +193,7 @@ def run(args, report):
             execute = lowered.compile()
         elapsed = time.monotonic() - start
         hlo = lowered.as_text()
-        operations = ("sim_step", "sim_observe") if args.scope == "generation" else ("sim_ticks",)
+        operations = ("sim_step", "bruh_observe") if args.scope == "generation" else ("sim_ticks",)
         if any((f"custom_call @{op}(" in hlo) != (name == "native") for op in operations):
             raise RuntimeError(f"wrong executable for {name}")
         executables[name] = execute

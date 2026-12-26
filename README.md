@@ -16,8 +16,8 @@ Agents sense, eat, build, and talk inside a voxel world of physical materials.
 
 Install Git, CMake 3.24 or later, and a C++20 compiler.
 The installer fetches [Sim](https://github.com/SlyDucc/sim) at the commit in `pyproject.toml`.
-Sim runs the environment, including the body, sensors, actions, physics, rewards and terminal flags.
-This repository supplies the material catalog, the `sim` bindings for JAX, the brains, training code and viewer.
+Sim applies physical commands, advances the world and returns the current state.
+This repository supplies the material catalog, JAX bindings, sensors, brains, training code and viewer.
 
 ### Python
 
@@ -29,10 +29,14 @@ For a CPU install with `pip`, run `python3.12 -m venv .venv && .venv/bin/pip ins
 The commands assume Linux or WSL and the `.venv/bin/` folder.
 
 The installer builds the CPU library. Each brain receives the same observation fields and returns an action vector.
-The training loop keeps the brain memory and sends JAX arrays to Sim.
+The training loop keeps brain memory, chooses physical commands and computes feedback.
 
 For any policy, use the [environment calls](src/evolutionary_neural_networks/matter/world/environment.py).
-Call `reset` to get the first frame, `observe` to read it, and `step` to apply an action array.
+Call `reset` to get a frame. Read its fields directly or use `observe` for the sensors in this repository.
+Pass `Actions(motion, interaction, signal)` to `step` to get the next frame.
+Both frames contain only cells, bodies, the random key, tick and step.
+For example, `frame.bodies.energy` gives each body's current reserve.
+
 The [install check](scripts/check_sim_install.py) shows a two-agent policy with no learned parameters.
 See [Sim's native interface](https://github.com/SlyDucc/sim/blob/main/docs/reference/agent-interface.md)
 for shapes, action indices and a link to the C++ and CUDA headers.

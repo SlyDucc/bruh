@@ -17,7 +17,9 @@ stale_after: "2027-06-12"
 
 [Sim](https://github.com/SlyDucc/sim) runs the world in C++ and CUDA.
 The `sim` package in this repository passes JAX arrays to the native environment.
-Every brain uses the same reset, observation and step operations.
+Sim resets the world and applies physical commands. Each call writes only the current frame.
+The [sensor code](../../bindings/sim/observe.h) in this repository reads that frame for the brains.
+
 This page explains how its grid of cells produces falling sand, fire, growth, and standing structures.
 Materials carry numbers, passes exchange cells, and no pass names a material.
 

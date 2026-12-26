@@ -1,4 +1,4 @@
-"""Map the world arrays to Sim's brain-independent reset, step and observe operations."""
+"""Bind Sim frames and physical commands, and read a frame with bruh's sensors."""
 
 from typing import NamedTuple
 
@@ -8,9 +8,8 @@ import jax.numpy as jnp
 from sim.cells import Cells, FluidCells
 from sim.environment import Mode, call, frame_inputs
 
-from ..agents import Bodies, n_actions_for, signal_width
+from ..agents import Bodies, signal_width
 from ..agents.senses import project
-from .brain_io import observations
 
 
 class Frame(NamedTuple):
@@ -21,7 +20,22 @@ class Frame(NamedTuple):
     key: jax.Array
     tick: jax.Array
     step: jax.Array
-    last_reward_delta: jax.Array
+
+
+class Actions(NamedTuple):
+    """Body controls with one explicit interaction per agent."""
+
+    motion: jax.Array
+    interaction: jax.Array
+    signal: jax.Array
+
+
+class Readings(NamedTuple):
+    """A projection of the current frame for clients that use bruh's sensor layout."""
+
+    spatial: jax.Array
+    scalar: jax.Array
+    aim_features: jax.Array
 
 
 def _spec(shape, dtype=jnp.float32):
@@ -102,7 +116,7 @@ def reset(config, chem, key, spawn_pos=None, cells=None, tick=None):
     shapes = _cells(grid, flow)
     bodies = _bodies(count, cfg)
     clock = _spec((), jnp.int32)
-    frame = Frame(shapes, bodies, _spec((2,), jnp.uint32), clock, clock, _spec((count,)))
+    frame = Frame(shapes, bodies, _spec((2,), jnp.uint32), clock, clock)
     if cells is not None:
         mode |= Mode.CUSTOM
         inputs.extend(jax.tree.leaves(cells))
@@ -118,7 +132,7 @@ def reset(config, chem, key, spawn_pos=None, cells=None, tick=None):
         pos = jnp.asarray(spawn_pos, dtype=jnp.int32)
         assert pos.shape == (count, 3), f"spawn_pos shape {pos.shape} is not ({count}, 3)"
         inputs.append(pos)
-    result, failed = call(
+    result = call(
         "sim_reset",
         grid,
         chem,
@@ -126,54 +140,36 @@ def reset(config, chem, key, spawn_pos=None, cells=None, tick=None):
         count,
         flow,
         inputs,
-        (frame, _spec((), jnp.bool_)),
+        frame,
         key_index=key_index,
         mode=mode,
         aliases=aliases,
     )
-    return _restore(result, key), failed
+    return _restore(result, key)
 
 
-def observe(state, chem, body):
-    """Project the state to exactly the five arrays read by every brain."""
-    signals = project(state.cells, state.bodies, chem, body, state.key, state.tick, state.step)
-    return observations(signals, state.last_reward_delta)
+def observe(state, chem, body) -> Readings:
+    """Read spatial, body and aim information without advancing the frame."""
+    return Readings(*project(state.cells, state.bodies, chem, body, state.key, state.tick, state.step))
 
 
-class Result(NamedTuple):
-    """The next frame and world flags, with optional data for task metrics and the viewer."""
-
-    frame: Frame
-    done: jax.Array
-    food_eaten: jax.Array
-    snapshot: tuple
-    events: tuple
-
-
-def _results(state, count, mode):
-    clock = _spec((), jnp.int32)
-    energy = _spec((count,))
-    mask = _spec((count,), jnp.bool_)
-    coord = _spec((count,), jnp.int32)
-    material = _spec((count,), jnp.uint8)
-    frame = Frame(state.cells, state.bodies, _spec((2,), jnp.uint32), clock, clock, energy)
-    snapshot = (state.cells, state.bodies, energy) if mode & Mode.SNAPSHOT else ()
-    events = (mask, mask, coord, coord, coord, material, material) if mode & Mode.EVENTS else ()
-    return Result(frame, _spec((), jnp.bool_), energy, snapshot, events)
-
-
-def step(state, actions, chem, config, rate_tick=None, residue=None, *, snapshot=False, record_events=False):
-    """Apply the action tensor and K physics ticks, and emit per-agent rewards and a world terminal flag."""
+def step(state, actions: Actions, chem, config, rate_tick=None, residue=None) -> Frame:
+    """Apply the controls and physics once, returning only the new physical state."""
     body = config.body
     count = state.bodies.pos.shape[0]
-    expected = count, n_actions_for(body)
-    if actions.shape != expected or actions.dtype != jnp.float32:
-        raise ValueError(f"expected logits {expected} float32, got {actions.shape} {actions.dtype}")
+    if not isinstance(actions, Actions):
+        raise TypeError("expected Actions(motion, interaction, signal)")
+    for name, shape, dtype in (
+        ("motion", (count, 6), jnp.float32),
+        ("interaction", (count,), jnp.uint8),
+        ("signal", (count, signal_width(body)), jnp.float32),
+    ):
+        field = getattr(actions, name)
+        if field.shape != shape or field.dtype != dtype:
+            raise ValueError(f"expected {name} {shape} {jnp.dtype(dtype)}, got {field.shape} {field.dtype}")
     fields, key_index = frame_inputs(state.cells, state.bodies, state.key, state.tick, state.step)
-    mode = Mode.SNAPSHOT if snapshot else Mode(0)
-    if record_events:
-        mode |= Mode.EVENTS
     schedule = state.tick if rate_tick is None else jnp.asarray(rate_tick, jnp.int32)
+    clock = _spec((), jnp.int32)
     result = call(
         "sim_step",
         state.cells.material.shape,
@@ -181,12 +177,11 @@ def step(state, actions, chem, config, rate_tick=None, residue=None, *, snapshot
         body,
         count,
         isinstance(state.cells, FluidCells),
-        (*fields, actions, schedule),
-        _results(state, count, mode),
+        (*fields, *actions, schedule),
+        Frame(state.cells, state.bodies, _spec((2,), jnp.uint32), clock, clock),
         key_index=key_index,
-        mode=mode,
         ticks=config.physics_ticks,
         residue=residue,
         use_rates=config.use_pass_rates,
     )
-    return result._replace(frame=_restore(result.frame, state.key))
+    return _restore(result, state.key)
