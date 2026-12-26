@@ -209,6 +209,16 @@ def replace_senses(senses, aim):
 
 
 @pytest.mark.parametrize("architecture", SEQUENCE)
+def test_mutation_repeats_after_a_genome_round_trip(architecture, tmp_path):
+    brain, genome = _brain(architecture)
+    path = save_genome(tmp_path / "parent.npz", genome, brain.config)
+    loaded, config, _ = load_genome(path)
+    mutate = make_mutator(config)
+    key = jax.random.PRNGKey(911)
+    jax.tree.map(np.testing.assert_array_equal, mutate(key, loaded, 0.05), mutate(key, genome, 0.05))
+
+
+@pytest.mark.parametrize("architecture", SEQUENCE)
 def test_mutation_changes_every_inherited_number_but_not_the_control_switches(architecture):
     brain, genome = _brain(architecture)
     child = make_mutator(brain.config)(KEY, genome, 0.05)
