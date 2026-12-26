@@ -103,6 +103,23 @@ def test_chunks_reuse_one_compiled_rollout(chem, brain):
     assert all(kept is brain for kept, _executable in rollout._compiled.values())
 
 
+@pytest.mark.parametrize("steps", [40, 42])
+def test_different_early_stops_reuse_metric_shapes(chem, brain, steps):
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1)
+    rollout = ChunkedRollout(chem, cfg, steps, chunk_steps=4)
+    early, genomes = _batch(chem, brain, cfg, [[1.0, 1.0]] * 3)
+    late = early.replace(bodies=early.bodies.replace(health=jnp.full_like(early.bodies.health, 17.0)))
+    _, alive = rollout.food_alive(brain, late, genomes)
+    np.testing.assert_array_equal(alive, np.full((3, AGENTS), 4))
+    assert rollout.take_stats()["steps_run"] == 3 * 8
+
+    with jax.no_tracing():
+        food, alive = rollout.food_alive(brain, early, genomes)
+    np.testing.assert_array_equal(food, np.zeros((3, AGENTS)))
+    np.testing.assert_array_equal(alive, np.zeros((3, AGENTS)))
+    assert rollout.take_stats()["steps_run"] == 3 * 4
+
+
 def test_non_cpu_schedule_residue_matches_full_rollout(chem, brain, monkeypatch):
     cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=AGENTS, physics_ticks=1, use_pass_rates=True)
     assert _schedule_residue(cfg, 6, backend="cpu") is None
@@ -287,10 +304,6 @@ def test_repeated_compaction_keeps_bucket_shapes_and_drops_padding():
 def test_chunk_starts_and_step_counts_with_dying_worlds(chem, monkeypatch):
     """The food of a chunk is its start tick, and world `i` dies after chunk `i`."""
 
-    @flax.struct.dataclass
-    class States:
-        bodies: BodiesLeft
-
     def run(state, genome, chem, brain, cfg, length, rate_start_tick, rate_start_mod):
         left = state.bodies.left - 1
         food = jnp.zeros((length, 1), jnp.float32).at[0].set(rate_start_tick)
@@ -305,6 +318,24 @@ def test_chunk_starts_and_step_counts_with_dying_worlds(chem, monkeypatch):
     assert _schedule_residue(cfg, 1, backend="gpu") == 4
 
 
+def test_chunk_sums_keep_the_full_episode_reduction_order(chem, monkeypatch):
+    """Fusing a concatenation into the reduction can change the last bits of the food totals."""
+
+    def run(state, genome, chem, brain, cfg, length, rate_start_tick, rate_start_mod):
+        food = jax.lax.dynamic_slice_in_dim(genome, rate_start_tick, length)
+        return state, {"food_energy_gain": food, "alive": jnp.ones_like(food, dtype=bool)}
+
+    monkeypatch.setattr(chunked_rollout, "run_steps", run)
+    cfg = WorldConfig(grid=Config(8, 8, 8), max_agents=4, physics_ticks=1)
+    rollout = ChunkedRollout(chem, cfg, 40, chunk_steps=4)
+    rng = np.random.default_rng(44592)
+    gains = jnp.asarray(np.exp2(rng.uniform(-26, 8, size=(2, 40, 4))), dtype=jnp.float32)
+    states = States(BodiesLeft(jnp.ones((2, 4), dtype=jnp.int32)))
+    food, alive = rollout.food_alive(object(), states, gains)
+    np.testing.assert_array_equal(food, gains.sum(axis=1))
+    np.testing.assert_array_equal(alive, np.full((2, 4), 40))
+
+
 @flax.struct.dataclass
 class BodiesLeft:
     """Bodies that live for `left` more chunks."""
@@ -314,3 +345,8 @@ class BodiesLeft:
     @property
     def alive(self):
         return self.left > 0
+
+
+@flax.struct.dataclass
+class States:
+    bodies: BodiesLeft
