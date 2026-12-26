@@ -9,6 +9,7 @@ namespace bruh::senses {
 using sim::from_bf16;
 
 inline constexpr int kTiles = kSpatialCells / 2;
+inline constexpr int kAimTile = 22;
 inline constexpr int kBaseScalars = 16;
 
 SIM_HD inline void material_features(const ReadScene& scene, int material, uint8_t moisture, float* values) {
@@ -73,24 +74,12 @@ SIM_HD inline Reading patch_cell(const ReadScene& scene, const Frame& frame, int
   return reading;
 }
 
-SIM_HD inline void pool(const ReadScene& scene, const Frame& frame, int tile, float* out) {
+inline void pool(const ReadScene& scene, const Frame& frame, int tile, float* out) {
   const int f = 3 * (tile / 9) - 2;
   const int u = 3 * (tile / 3 % 3) - 4;
   const int r = 3 * (tile % 3) - 4;
   Counts counts;
   Reading sum;
-  // Preserve the order of the reference reductions on each backend.
-#ifdef __CUDA_ARCH__
-  for (int k = 0; k < 3; ++k) {
-    Reading plane;
-    for (int j = 0; j < 3; ++j) {
-      Reading row;
-      for (int i = 0; i < 3; ++i) row.add(patch_cell(scene, frame, f + i, u + j, r + k, counts));
-      plane.add(row);
-    }
-    sum.add(plane);
-  }
-#else
   for (int i = 0; i < 3; ++i) {
     for (int j = 0; j < 3; ++j) {
       Reading row;
@@ -99,7 +88,6 @@ SIM_HD inline void pool(const ReadScene& scene, const Frame& frame, int tile, fl
       if (scene.env.grid.worlds == 1) sum.add(row);
     }
   }
-#endif
   for (int c = 0; c < kSpatialChannels; ++c) {
     const int n = counts.for_channel(c);
     out[c] = n ? divide(sum.values[c], static_cast<float>(n)) : 0.f;
@@ -184,7 +172,6 @@ SIM_HD inline void hear(const ReadScene& scene, int agent, float* out) {
 SIM_HD inline void sense_tile(const ReadScene& scene, int agent, int tile, float* spatial, float* aim) {
   auto* near = spatial + static_cast<size_t>(tile) * kSpatialChannels;
   auto* far = near + static_cast<size_t>(kTiles) * kSpatialChannels;
-  constexpr int kAimTile = 22;
   const auto clear = [&] {
     Reading{}.write(near);
     Reading{}.write(far);
@@ -197,11 +184,10 @@ SIM_HD inline void sense_tile(const ReadScene& scene, int agent, int tile, float
   const auto cell = patch_cell(scene, frame, tile / 9 - 1, tile / 3 % 3 - 1, tile % 3 - 1, counts);
   cell.write(near);
   if (tile == kAimTile) cell.write(aim);
-  if (scene.perception.vision_rays) {
-    cast_ray(scene, frame, tile, far);
-  } else {
-    pool(scene, frame, tile, far);
-  }
+#ifndef __CUDA_ARCH__
+  if (!scene.perception.vision_rays) return pool(scene, frame, tile, far);
+#endif
+  cast_ray(scene, frame, tile, far);
 }
 
 SIM_HD inline void sense_scalars(const ReadScene& scene, int agent, float* scalar, int width) {
@@ -245,9 +231,12 @@ struct Projection {
   float* scalar{};
   float* aim{};
 
+  SIM_HD ReadScene scene_at(int world) const {
+    return {env, frame.cells.world(env.grid, world), frame.bodies.world(world, env.agents, env.body), perception};
+  }
+
   SIM_HD void project(int world, int i) const {
-    const ReadScene scene{env, frame.cells.world(env.grid, world), frame.bodies.world(world, env.agents, env.body),
-                          perception};
+    const auto scene = scene_at(world);
     const int agent = i / kTiles;
     const int tile = i % kTiles;
     const size_t row = static_cast<size_t>(world) * env.agents + agent;
