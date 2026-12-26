@@ -14,6 +14,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from evolutionary_neural_networks.brains.growing.synapses_list import check_list_capacity
 from evolutionary_neural_networks.brains.io import N_ACTIONS, BrainConfig
 from evolutionary_neural_networks.brains.registry import make_mutator
 from evolutionary_neural_networks.scenarios.evolution.population import (
@@ -375,9 +376,13 @@ def run_stage_loop(
                 evaluate_candidate = _CandidateEvaluation(evaluate_best)
                 brain_cfg = checkpoints.brain_cfg = capacity.config
                 h_max = brain_cfg.hidden_max
+        metrics = None
+        if slots := getattr(brain_cfg, "synapse_slots", 0):
+            metrics = capacity_metrics(genomes, h_max, n_out=n_out)
+            check_list_capacity(int(metrics["synapses_max"]), slots)
         fitness, train_row = train_step(gen, genomes)
         row = {"gen": gen, "elapsed_s": round(time.perf_counter() - started, 1), **train_row}
-        row.update(capacity_metrics(genomes, h_max, n_out=n_out))
+        row.update(metrics or capacity_metrics(genomes, h_max, n_out=n_out))
         if capacity is not None:
             capacity.observe(row)
         fitness, selection_row = selection.observe(fitness)

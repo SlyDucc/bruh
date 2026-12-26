@@ -14,11 +14,18 @@ from evolutionary_neural_networks.brains.growing.config import (
 from evolutionary_neural_networks.brains.plasticity import W_MAX
 
 
+def check_list_capacity(active: int, slots: int) -> None:
+    """A fixed-size `nonzero` silently drops connections that do not fit in the list."""
+    if active > slots:
+        raise ValueError(f"active synapses ({active}) exceed GROW_SYNAPSE_SLOTS ({slots})")
+
+
 def synapse_list(brain, genome: dict) -> dict:
     """The genome's active connections as a list of `slots` entries, in slot order `dst * n_nodes + src`.
 
     Each entry has endpoints, an active flag and a starting weight or quantized level.
-    The stage sizes traced lists before batching. See tests/python/scenarios/evolution/test_growth.py.
+    The stage checks fixed lists and sizes floating-point lists before a traced rollout.
+    See tests/python/scenarios/evolution/test_growth.py.
     """
     node_b = (genome["node_mask"] > 0.5).at[brain.h_max :].set(True)
     inputs = _input_source_mask(
@@ -27,8 +34,8 @@ def synapse_list(brain, genome: dict) -> dict:
     src_b = jnp.concatenate([inputs, node_b])
     mask = (genome["conn_mask"] > 0.5) & node_b[:, None] & src_b[None, :]
     active = mask.sum()
-    if not isinstance(active, Tracer) and int(active) > brain.slots:
-        raise ValueError(f"active synapses ({int(active)}) exceed GROW_SYNAPSE_SLOTS ({brain.slots})")
+    if not isinstance(active, Tracer):
+        check_list_capacity(int(active), brain.slots)
     (flat,) = jnp.nonzero(mask.reshape(-1), size=brain.slots, fill_value=-1)
     on = flat >= 0
     flat = jnp.where(on, flat, 0)
