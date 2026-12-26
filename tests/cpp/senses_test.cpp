@@ -277,9 +277,10 @@ int main() {
     std::cerr << "Projection dimensions or buffer checks failed\n";
     return 1;
   }
-  if (replay(false, 1) != 0x03f07629db26c37dULL || replay(false, 2) != 0x8a3c7f9430693fd6ULL ||
-      replay(true, 1) != 0x190279ffb9ba7ea2ULL) {
-    std::cerr << "JAX sensor replay failed\n";
-    return 1;
+  for (int worlds : {1, 2}) {
+    if (replay(false, worlds) != 0x8a3c7f9430693fd6ULL || replay(true, worlds) != 0x190279ffb9ba7ea2ULL) {
+      std::cerr << "JAX sensor replay failed for batch size " << worlds << '\n';
+      return 1;
+    }
   }
 }
