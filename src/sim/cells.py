@@ -219,11 +219,12 @@ def _initial_cells(shape: tuple[int, int, int], shell_id: int, air_id: int, star
 
 
 @cache
-def _bf16_gas_factors() -> np.ndarray:
+def _bf16_gas_factor_bits() -> np.ndarray:
     """Round the division in float32 before XLA can approximate it and change a pressure refresh decision."""
     with np.errstate(invalid="ignore"):  # The full bfloat16 range includes signaling NaNs.
         temp = np.arange(1 << 16, dtype=np.uint16).view(jnp.bfloat16).astype(np.float32)
-        return 293.15 / (np.maximum(temp, -200.0) + 273.15)
+        factors = 293.15 / (np.maximum(temp, -200.0) + 273.15)
+        return factors.view(np.uint32)
 
 
 def effective_density(chem: Chemistry, material: jax.Array, temp: jax.Array) -> jax.Array:
@@ -233,7 +234,9 @@ def effective_density(chem: Chemistry, material: jax.Array, temp: jax.Array) -> 
     clamped to at least -200 degrees. Other states use density.
     """
     if temp.dtype == jnp.bfloat16:
-        factor = jnp.asarray(_bf16_gas_factors())[temp.view(jnp.uint16)]
+        # Keep unused NaNs out of JAX's debug checks until we select the factors.
+        bits = jnp.asarray(_bf16_gas_factor_bits())[temp.view(jnp.uint16)]
+        factor = bits.view(jnp.float32)
     else:
         factor = 293.15 / (jnp.maximum(temp.astype(jnp.float32), -200.0) + 273.15)
     return jnp.where(chem.state[material] == GAS, chem.density[material] * factor, chem.density[material])
