@@ -20,6 +20,11 @@ def check_list_capacity(active: int, slots: int) -> None:
         raise ValueError(f"active synapses ({active}) exceed GROW_SYNAPSE_SLOTS ({slots})")
 
 
+def list_node_mask(node_mask, h_max: int):
+    """The brain always activates output nodes, even when a saved genome masks them."""
+    return (jnp.asarray(node_mask) > 0.5).at[..., h_max:].set(True)
+
+
 def synapse_list(brain, genome: dict) -> dict:
     """The genome's active connections as a list of `slots` entries, in slot order `dst * n_nodes + src`.
 
@@ -27,7 +32,7 @@ def synapse_list(brain, genome: dict) -> dict:
     The stage checks fixed lists and sizes floating-point lists before a traced rollout.
     See tests/python/scenarios/evolution/test_growth.py.
     """
-    node_b = (genome["node_mask"] > 0.5).at[brain.h_max :].set(True)
+    node_b = list_node_mask(genome["node_mask"], brain.h_max)
     inputs = _input_source_mask(
         brain.n_in, None if brain.levels else genome.get("ret_mask"), brain.n_spatial, jnp.bool_
     )
