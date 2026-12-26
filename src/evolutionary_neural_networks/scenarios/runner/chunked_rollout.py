@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from evolutionary_neural_networks.matter.world import WorldConfig, run_steps
+from evolutionary_neural_networks.matter.world.rollout import _run_chunk
 from sim.step import DEFAULT_PASS_RATES, pass_rates_for_ticks, rate_cycle_period
 
 # About 20 host checks for a 4,000-step episode; each check waits for the chunk to finish.
@@ -34,6 +35,21 @@ def _place_chunk(full_worlds: int, original, metrics):
         return out.at[original].set(values, mode="drop")
 
     return jax.tree.map(place, metrics)
+
+
+@jax.jit(donate_argnums=0)
+def _write_chunk(episode, metrics, start):
+    """Write into the episode's own buffers, keeping the time offset out of the compilation key."""
+    return jax.tree.map(lambda dst, src: jax.lax.dynamic_update_slice_in_dim(dst, src, start, axis=1), episode, metrics)
+
+
+def _record_chunk(episode, metrics, start: int, steps: int):
+    """Leave the unplayed time slots zero so every early stop uses the same reduction shape."""
+    if not episode:
+        if metrics["alive"].shape[1] == steps:
+            return metrics
+        episode = jax.tree.map(lambda x: jnp.zeros((x.shape[0], steps, *x.shape[2:]), x.dtype), metrics)
+    return _write_chunk(episode, metrics, start)
 
 
 @jax.jit
@@ -122,7 +138,7 @@ class ChunkedRollout:
         if self._steps <= 0:
             empty = np.zeros(states.bodies.alive.shape, np.float32)
             return empty, empty.copy()
-        foods, alives = [], []
+        episode = {}
         done, batch_size = 0, worlds
         active_orig = np.arange(worlds, dtype=np.int32)
         while done < self._steps:
@@ -131,8 +147,7 @@ class ChunkedRollout:
             states, metrics = run(states, genomes, jnp.asarray(done * self._cfg.physics_ticks, jnp.int32))
             if batch_size < worlds:
                 metrics = _place_chunk(worlds, active_orig, metrics)
-            foods.append(metrics["food_energy_gain"])
-            alives.append(metrics["alive"])
+            episode = _record_chunk(episode, metrics, done, self._steps)
             self.steps_run += batch_size * length
             done += length
             if done == self._steps:
@@ -146,20 +161,18 @@ class ChunkedRollout:
                 states, genomes, active_orig = _compact_batch(states, genomes, alive_world, active_orig, target, worlds)
                 batch_size = target
         self.steps_planned += worlds * self._steps
-        if done < self._steps:
-            foods.append(jnp.zeros((worlds, self._steps - done) + foods[0].shape[2:], foods[0].dtype))
-            alives.append(jnp.zeros((worlds, self._steps - done) + alives[0].shape[2:], alives[0].dtype))
-        food = jnp.concatenate(foods, axis=1).sum(axis=1)
-        alive = jnp.concatenate(alives, axis=1).sum(axis=1)
+        food = episode["food_energy_gain"].sum(axis=1)
+        alive = episode["alive"].sum(axis=1)
         return np.asarray(food, dtype=np.float32), np.asarray(alive, dtype=np.float32)
 
     def _program(self, brain, length: int, residue: int | None):
         """Return the uncompiled chunk `(states, genomes, start_tick) -> (states, metrics)` for a batch of worlds."""
         chem, cfg = self._chem, self._cfg
+        run = _run_chunk if length <= CHUNK_STEPS else run_steps
 
         def chunk(states, genomes, start_tick):
             def one(state, genome):
-                final, stacked = run_steps(
+                final, stacked = run(
                     state, genome, chem, brain, cfg, length, rate_start_tick=start_tick, rate_start_mod=residue
                 )
                 return final, {"food_energy_gain": stacked["food_energy_gain"], "alive": stacked["alive"]}

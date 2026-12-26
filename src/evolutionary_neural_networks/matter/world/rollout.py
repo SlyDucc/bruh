@@ -9,18 +9,18 @@ from sim.chemistry import Chemistry
 from sim.step import _static_clock_safe, pass_rates_for_ticks, rate_cycle_period
 
 from .state import WorldConfig, WorldState
-from .step import _zero_metrics, step_world
+from .step import _active_step, _zero_metrics, step_world
 
 # Static schedule only for small super-steps: k=1 (S=8) traces 8 step copies
 # (30.2 s, 2.23 GB) against 7.4 s on the runtime-cond path.
 MAX_STATIC_SUPER_STEPS = 2
 
 
-def _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period):
+def _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period, step):
     """Return one static-schedule step function with a per-step barrier."""
 
     def static_step(carry: WorldState, sched, position_in_super: int):
-        next_state, metrics = step_world(
+        next_state, metrics = step(
             carry,
             genomes,
             chem,
@@ -53,6 +53,7 @@ def _run_steps_static_int(
     ticks_per_step,
     rate_start,
     rate_start_arr=None,
+    step=step_world,
 ):
     """Run a static step count on the static schedule, scanning whole super-steps.
 
@@ -60,7 +61,7 @@ def _run_steps_static_int(
     """
     rate_start_arr = jnp.asarray(rate_start if rate_start_arr is None else rate_start_arr, jnp.int32)
     ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
-    static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period)
+    static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period, step)
     if n_steps <= 0:
         empty = {key: jnp.zeros((0,) + value.shape, value.dtype) for key, value in _zero_metrics(count).items()}
         return state, empty
@@ -112,11 +113,12 @@ def _run_steps_static_traced(
     ticks_per_step,
     rate_start,
     rate_start_arr=None,
+    step=step_world,
 ):
     """Run a traced step count on the static schedule with two `fori_loop`s."""
     rate_start_arr = jnp.asarray(rate_start if rate_start_arr is None else rate_start_arr, jnp.int32)
     ticks_arr = jnp.asarray(ticks_per_step, jnp.int32)
-    static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period)
+    static_step = _static_step_fn(genomes, chem, brain, config, rate_start, ticks_per_step, period, step)
     n_steps_arr = jnp.maximum(jnp.asarray(n_steps, jnp.int32), jnp.int32(0))
     whole_blocks_t = n_steps_arr // super_steps
     tail_steps_t = n_steps_arr % super_steps
@@ -133,19 +135,19 @@ def _run_steps_static_traced(
         # per iteration, so no S static copies are traced or run here.
         cur_state, _metrics = carry
         sched = rate_start_arr + (whole_blocks_t * super_steps + index) * ticks_arr
-        return step_world(cur_state, genomes, chem, brain, config, rate_tick=sched)
+        return step(cur_state, genomes, chem, brain, config, rate_tick=sched)
 
     init = (state, _zero_metrics(count))
     after_blocks = jax.lax.fori_loop(jnp.zeros((), jnp.int32), whole_blocks_t, super_body, init)
     return jax.lax.fori_loop(jnp.zeros((), jnp.int32), tail_steps_t, tail_body, after_blocks)
 
 
-def _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count):
+def _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count, step):
     def scan_body(carry: WorldState, offset: jax.Array) -> tuple[WorldState, dict]:
         sched = (
             None if rate_start_tick is None else jnp.asarray(rate_start_tick, jnp.int32) + offset * config.physics_ticks
         )
-        next_state, metrics = step_world(carry, genomes, chem, brain, config, rate_tick=sched)
+        next_state, metrics = step(carry, genomes, chem, brain, config, rate_tick=sched)
         return next_state, metrics
 
     if isinstance(n_steps, int) and not isinstance(n_steps, bool):
@@ -156,7 +158,7 @@ def _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start
         sched = (
             None if rate_start_tick is None else jnp.asarray(rate_start_tick, jnp.int32) + index * config.physics_ticks
         )
-        next_state, metrics = step_world(carry[0], genomes, chem, brain, config, rate_tick=sched)
+        next_state, metrics = step(carry[0], genomes, chem, brain, config, rate_tick=sched)
         return next_state, metrics
 
     init = (state, _zero_metrics(count))
@@ -184,6 +186,15 @@ def run_steps(
     is at most `MAX_STATIC_SUPER_STEPS`. Keep the same groups when a clock wrap could change the schedule,
     but let each pass check its actual clock. Other cases use a plain scan or `fori_loop`.
     """
+    return _run_steps(state, genomes, chem, brain, config, n_steps, rate_start_tick, rate_start_mod, step_world)
+
+
+def _run_chunk(state, genomes, chem, brain, config, n_steps, *, rate_start_tick, rate_start_mod):
+    """Let the caller check for death at chunk boundaries without a GPU readback on each step."""
+    return _run_steps(state, genomes, chem, brain, config, n_steps, rate_start_tick, rate_start_mod, _active_step)
+
+
+def _run_steps(state, genomes, chem, brain, config, n_steps, rate_start_tick, rate_start_mod, step):
     count = int(state.bodies.pos.shape[0])
     static_start = isinstance(rate_start_tick, int) and not isinstance(rate_start_tick, bool)
     if static_start:
@@ -212,5 +223,6 @@ def run_steps(
                 ticks_per_step,
                 hint,
                 rate_start_arr,
+                step,
             )
-    return _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count)
+    return _run_steps_fallback(state, genomes, chem, brain, config, n_steps, rate_start_tick, count, step)
